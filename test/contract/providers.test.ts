@@ -543,7 +543,7 @@ describe("a Codex ticket's Planning chat runs on Codex", () => {
 
 describe("a main ticket's tool tickets get their AI written on them", () => {
   test("from the kind's 'Who does tasks' row, else the main ticket's, else the board's", async () => {
-    const main = (await create({ title: "The feature", body: "Plan it." })).data;
+    const main = (await create({ title: "The feature", body: `Plan it. ${CALL_MARK}`, mode: "auto" })).data;
     const run = { "x-ckanban-run": `${SLUG}/${main.id}` };
     writeFileSync(calls, JSON.stringify([
       { method: "POST", path: `${P}/tickets`, headers: run, body: { title: "Build it", body: "b", kind: "build", planKey: "b" } },
@@ -551,7 +551,7 @@ describe("a main ticket's tool tickets get their AI written on them", () => {
       { method: "POST", path: `${P}/tickets`, headers: run, body: { title: "Test it", body: "t", kind: "test", planKey: "t", dependsOn: ["b"] } },
       { method: "POST", path: `${P}/tickets`, headers: run, body: { title: "Explore on Codex", body: "e", kind: "explore", provider: "codex", planKey: "e", dependsOn: ["b"] } },
     ]));
-    expect((await d.api("POST", `${T(main.id)}/chat`, { text: `${CALL_MARK}: plan` })).status).toBe(202);
+    expect((await d.api("PATCH", T(main.id), { status: "ready" })).status).toBe(200);
     await until(() => readJsonl(out).length >= 4, 30_000, "the main ticket's run to make its calls");
     const made = readJsonl(out).slice(0, 4).map((a: any) => ({ status: a.status, t: JSON.parse(a.text) }));
     expect(made.map((m) => m.status)).toEqual([201, 201, 201, 201]);

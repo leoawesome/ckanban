@@ -21,6 +21,7 @@ pub mod review;
 pub mod rights;
 pub mod routes;
 pub mod shared_files;
+pub mod start;
 pub mod task_who;
 pub mod upper_routes;
 pub mod writer;

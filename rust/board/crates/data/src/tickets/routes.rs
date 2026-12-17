@@ -507,7 +507,7 @@ impl Writes {
         }
         if let Some(pl) = &planner {
             let list = self.tickets.list(slug);
-            let kids: Vec<&Arc<Tk>> = list.tickets.iter().filter(|c| c.parent_id.as_deref() == Some(pl.id.as_str())).collect();
+            let kids: Vec<&Arc<Tk>> = list.direct_tasks(&pl.id).collect();
             let missing: Vec<&String> = depends_on
                 .iter()
                 .flatten()
@@ -647,8 +647,18 @@ impl Writes {
             p.insert("main".into(), true.into());
             self.tickets.patch(slug, &o.id, p)?;
         }
-        let t = match self.tickets.create(slug, input) {
-            Ok(t) => t,
+        let t = match self.tickets.create_with(slug, input, true) {
+            Ok((t, true)) => {
+                // A crash can leave just the task. Reconcile through the same
+                // guarded pass as restart, without un-parking a finished main.
+                if t.status == "backlog" && let Some(f) = self.families.get() {
+                    f.advance_plans(slug);
+                }
+                let mut out = self.view_now(slug, &t.id);
+                out["reused"] = true.into();
+                return Ok(Reply::Json(200, out));
+            }
+            Ok((t, false)) => t,
             Err((s, e)) => {
                 // No task was made: the ticket goes back to a plain one, as it was before this call.
                 if let Some(o) = &promote {
@@ -819,6 +829,9 @@ impl Writes {
         if one_session && status_in != Some("ready") {
             return Err(bad("oneSession goes with status \"ready\" (starting the work)"));
         }
+        if matches!(status_in, Some("ready" | "in_progress")) {
+            self.tickets.check_start(slug, &target).map_err(bad)?;
+        }
         // A run's own move to Ready waits for its reply to end (`apply_self_move` closes a finished huddle then); a
         // huddle that still holds the start refuses it now, so Claude hears why.
         if own_move(req.run.as_deref(), req.huddle, slug, id, &b) == Some("ready")
@@ -831,6 +844,12 @@ impl Writes {
             Some(s) => self.hooks().request_self_move(slug, id, s),
             None => SelfMove::Refused,
         };
+        if self_move == SelfMove::NeedsStart {
+            return Err((409, super::start::NEED_START.into()));
+        }
+        if self_move == SelfMove::SaveFailed {
+            return Err((500, "Could not save the start request. Please try again.".into()));
+        }
         if self_move != SelfMove::Refused {
             let mut v = match self.view(slug, &target) {
                 Value::Object(m) => m,

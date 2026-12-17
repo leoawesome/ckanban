@@ -178,6 +178,9 @@ async fn create_ticket(a: &Value, cx: &Ctx) -> R<String> {
         }
     }
     let tk = cx.client.create_ticket(&slug, &Value::Object(input), cx.run_env()).await?;
+    if t(&tk, "reused") {
+        return Ok(format!("Reused tool ticket {} ({}): {}", sh(&tk, "id"), sh(&tk, "status"), sh(&tk, "title")));
+    }
     // The AI is named only when it isn't Claude, so a Claude ticket's reply reads as before.
     let ai = s(&tk, "provider").filter(|p| !p.is_empty() && *p != ckanban_board::provider::CLAUDE).map(|p| ckanban_board::provider::provider_name(p).to_string());
     // Who does it, when it is somebody else than the AI by its own name.

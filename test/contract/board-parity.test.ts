@@ -56,7 +56,7 @@ async function script(d: Daemon, s: Scripts): Promise<Step[]> {
   await wait("b settled", b.id, (v) => v.runCount === 1);
 
   // A feature with one task that runs.
-  const m = (await call("create main", "POST", T, { title: "Feature", body: "The goal.", status: "backlog", mode: "auto" })).data;
+  const m = (await call("create main", "POST", T, { title: "Feature", body: "The goal.", status: "review", mode: "auto" })).data;
   // folderFiles counts the files changed in the plain folder from 1 s before the task's run: earlier runs' files stay
   // out only if they are older than that (Rust gets here sooner than Bun).
   await Bun.sleep(1500);

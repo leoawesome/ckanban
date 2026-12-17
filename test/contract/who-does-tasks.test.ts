@@ -39,7 +39,8 @@ async function start(root: string, boards: (home: string, project: string, claud
     const name = `main-${++n}`;
     const gate = s.gate(name);
     const t = (await d.api("POST", `${P(slug)}/tickets`, { title: `Feature ${n}`, body: `x ${s.set(name, [{ waitFile: gate.file }])}`, mode: "auto", ...more })).data;
-    await d.api("POST", `${P(slug)}/tickets/${t.id}/chat`, { text: "go" });
+    expect((await d.api("PATCH", `${P(slug)}/tickets/${t.id}`, { status: "ready" })).status).toBe(200);
+    await until(async () => (await view(d, slug, t.id)).status === "in_progress", 20_000, "main to start");
     const headers = { "x-ckanban-run": `${slug}/${t.id}` };
     const task = (title: string, body: object = {}) => d.api("POST", `${P(slug)}/tickets`, { title, body: "x", ...body }, headers);
     return { id: t.id as string, task, free: gate.release };
@@ -48,13 +49,17 @@ async function start(root: string, boards: (home: string, project: string, claud
   const table = async (slug: string) => {
     const m = await main(slug);
     const rows: Record<string, string> = {};
+    let assigned: string | undefined;
     for (const kind of KINDS) {
       const r = await m.task(`A ${kind}`, { kind });
       expect(r.status).toBe(201);
       const t = r.data;
+      if (kind === "test" && ["painter", "brush"].includes(t.teammate)) assigned = t.id;
       rows[kind] = [t.teammate ?? "-", t.provider, t.model ?? "-", t.effort ?? "-"].join(" ");
     }
     m.free();
+    // Handover checks the whole ticket. Wait for the final write after running turns false.
+    if (assigned) await settled(d, slug, assigned, t => t.status === "done" && t.runStartedAt == null);
     return rows;
   };
   return { d, s, P, meta, main, table };
@@ -144,10 +149,11 @@ describe("a board with every AI", () => {
     const rows = (await d.api("GET", P("alone"))).data.taskModels;
     expect(rows.test.teammate).toBe("brush");
     expect((await w.table("alone")).test).toBe("brush claude fable low");
-    // Its tasks still work at their desks, so the deletion says who takes each one over.
+    // Supply a replacement for every remaining desk.
     const desks = (await d.api("GET", `${P("alone")}/teammates/brush/handover?scope=board`)).data.desks as { key: string }[];
     const takers = Object.fromEntries(desks.map((x) => [x.key, "claude"]));
-    expect((await d.api("POST", `${P("alone")}/teammates/brush/delete`, { takers, scope: "board" })).status).toBe(200);
+    const deleted = await d.api("POST", `${P("alone")}/teammates/brush/delete`, { takers, scope: "board" });
+    expect(deleted.status, deleted.data.error).toBe(200);
     expect((await w.table("alone")).test).toBe("claude claude opus low");
     // The page sends every row back on each save: one whose teammate is gone doesn't stop it.
     expect((await d.api("PATCH", P("alone"), { name: "Alone", taskModels: rows })).status).toBe(200);
@@ -176,7 +182,7 @@ describe("a board with every AI", () => {
 
   test("follow-up work takes a teammate from its card", async () => {
     const { d, P } = w;
-    const t = (await d.api("POST", `${P("alone")}/tickets`, { title: "Ran", body: "x", mode: "auto", status: "review", partOf: (await d.api("POST", `${P("alone")}/tickets`, { title: "Top" })).data.id })).data;
+    const t = (await d.api("POST", `${P("alone")}/tickets`, { title: "Ran", body: "x", mode: "auto", status: "review", partOf: (await d.api("POST", `${P("alone")}/tickets`, { title: "Top", status: "review" })).data.id })).data;
     const at = `${P("alone")}/tickets/${t.id}/follow-up-work`;
     expect((await d.api("POST", at, { title: "More", body: "x", teammate: "ghost" })).status).toBe(404);
     expect((await d.api("POST", at, { title: "More", body: "x", teammate: "reviewer" })).data).toMatchObject({ kind: "build", tool: true, teammate: "reviewer" });

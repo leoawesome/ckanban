@@ -30,6 +30,8 @@ pub struct RunState {
 /// How the ticket's own run may move its card (`requestSelfMove`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelfMove {
+    NeedsStart,
+    SaveFailed,
     /// Not this way: the run has no such right (the usual run rights decide).
     Refused,
     /// The user asked in a message they typed: the card moves once the reply ends.

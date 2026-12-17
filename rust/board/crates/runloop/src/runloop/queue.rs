@@ -82,6 +82,12 @@ fn in_undo(meta: &Map<String, Value>, change: impl Fn(&mut Vec<Value>)) -> Optio
     Some((crate::index::desk::UNDO.to_string(), Value::Object(undo)))
 }
 
+pub(super) fn start_turn(msg: &Map<String, Value>) -> Option<bool> {
+    (crate::index::desk::of_user(msg) && !msg.contains_key("slash") && !js::truthy(msg.get("nudge"))
+        && !js::truthy(msg.get("boardResume")))
+        .then(|| super::wiring::explicit_start(msg.get("text").and_then(Value::as_str).unwrap_or("")))
+}
+
 impl RunLoop {
     /// `waiting`: messages Claude has not read yet.
     pub fn waiting(&self, slug: &str, id: &str) -> Vec<Map<String, Value>> {
@@ -113,6 +119,18 @@ impl RunLoop {
     /// `steer`: hand a queued message to the live claude process; false when there is none to take it yet.
     pub(super) fn steer(&self, run: &Arc<ActiveRun>, msg: &Map<String, Value>) -> bool {
         let id = msg_id(msg).to_string();
+        let turn = start_turn(msg);
+        if turn == Some(false) {
+            let _decision = self.decide.lock();
+            let token = {
+                let mut st = run.st.lock();
+                if st.latest_user_turn.as_ref().is_none_or(|last| last == &id) && st.prompt_msg_id.as_ref() != Some(&id) {
+                    st.latest_user_turn = Some(id.clone());
+                    st.withdraw_start()
+                } else { Value::Null }
+            };
+            self.clear_start(&run.slug, &run.id, &token);
+        }
         let b = |k: &str| js::truthy(msg.get(k));
         let slash = msg.get("slash").and_then(Value::as_str).map(str::to_string);
         let text_in = msg.get("text").and_then(Value::as_str).unwrap_or("");
@@ -146,6 +164,7 @@ impl RunLoop {
             Some((note, _)) => format!("{text}\n\n{note}"),
             None => text,
         };
+        let _decision = self.decide.lock();
         // Known as sent before it goes out, so its echo (`delivered`) always finds it.
         if let Some((_, ids)) = &guests {
             run.st.lock().guest_notes.push((Some(id.clone()), ids.clone()));
@@ -154,6 +173,9 @@ impl RunLoop {
             run.st.lock().guest_notes.retain(|(m, _)| m.as_deref() != Some(id.as_str()));
             return false;
         }
+        let latest = run.st.lock().latest_user_turn.as_ref().is_none_or(|last| last == &id);
+        // A fresh explicit steer may approve an edit that retired the earlier request.
+        let saved = if latest && turn == Some(true) { self.get(&run.slug, &run.id) } else { None };
         if slash.as_deref() == Some("local") {
             self.drop_queued(&run.slug, &run.id, &[id]);
         } else {
@@ -162,6 +184,12 @@ impl RunLoop {
         let mut st = run.st.lock();
         if !b("peer") && !b("fromPlanner") && !b("hostWake") && !b("followUp") && slash.is_none() {
             st.user_steered = true;
+            if latest && let Some(start) = turn {
+                if start && saved.is_some_and(|t| t.get("startRequested") != Some(&st.start_request)) {
+                    st.withdraw_start();
+                }
+                st.steer_starts_work = start;
+            }
         }
         true
     }

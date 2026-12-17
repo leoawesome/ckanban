@@ -1087,7 +1087,10 @@ impl Families {
             return;
         }
         let r = self.change(slug, id, |meta| {
-            if meta.get("status").and_then(Value::as_str) != Some("in_progress") {
+            if meta.get("status").and_then(Value::as_str) != Some("in_progress")
+                || meta.get("plan").and_then(|p| p.get("state")).and_then(Value::as_str) != Some("done")
+                || self.is_running(slug, id)
+            {
                 return Ok(None);
             }
             Ok(Some(one("status", "review".into())))
@@ -1314,6 +1317,83 @@ impl Families {
         working_in_family(list, &below, id, &|t| self.is_running(slug, &t.id)).len()
     }
 
+    pub fn build_task(task: &Tk) -> bool {
+        task.tool && !loop_task(task) && matches!(task.kind.as_deref(), Some("build" | "fix" | "test") | None)
+    }
+
+    /// Repair the gap between saving a task and opening its plan, and between
+    /// closing a plan and moving the card. Never infer permission from a queued
+    /// task in Planning. Older boards have no start marker, only the run itself.
+    pub fn sync_build(&self, slug: &str, list: &BoardList, main: &Tk) {
+        if !is_manager(main) || main.is("startRequested") || main.is(WOKE_FROM_DONE)
+            || !matches!(main.status.as_str(), "planning" | "in_progress" | "review" | "ready")
+            || main.status == "review" && (main.is(crate::git::pr::USER_HELD_REVIEW) || is_complete(main))
+        {
+            return;
+        }
+        // A round parked in Review is not an interrupted main build.
+        if main.tool && main.status == "review" && !main.is("plan") {
+            return;
+        }
+        // A missing plan can be restored while its creator is still running.
+        // Only legacy build evidence can also justify moving the main card.
+        let sync_status = main.main && !main.tool && main.status != "ready"
+            && !(main.status == "planning" && main.is("reopenedFrom"))
+            && (main.status != "review" || main.plan_state() == Some("running"));
+        if !sync_status && main.is("plan") {
+            return;
+        }
+        let mut has_build = false;
+        let mut building = false;
+        let mut pending = false;
+        for task in list.direct_tasks(&main.id).filter(|t| t.tool && !loop_task(t)) {
+            pending |= !is_complete(task);
+            if Self::build_task(task) {
+                has_build = true;
+                building |= task.status == "in_progress";
+            }
+        }
+        // Legacy Planning cards lack move history. Finished builds can restore Review,
+        // but only a build caught in progress proves work was underway at restart.
+        let started = sync_status && has_build && (main.status != "planning" || !pending || building)
+            && !self.is_running(slug, &main.id);
+        if !started && (main.is("plan") || !pending) {
+            return;
+        }
+        let waiting = started && (matches!(main.s("outcome"), Some("needs_input" | "blocked" | "failed" | "stopped" | "limit"))
+            || matches!(main.plan_state(), Some("paused" | "stuck"))
+            || main.status != "planning" && self.user_wait(main).is_some());
+        let status = if !started { main.status.as_str() } else if waiting || !pending { "review" } else { "in_progress" };
+        // Leave an ordinary completion to the plan pass (including its inbox and final wake).
+        if !pending && !waiting && main.status == "in_progress" && main.plan_state() == Some("running") {
+            return;
+        }
+        let repair = pending && matches!(main.plan_state(), None | Some("done"));
+        if main.status == status && !repair {
+            return;
+        }
+        let changed = self.change(slug, &main.id, |meta| {
+            let Some(now) = self.tickets.index.peek(slug) else { return Ok(None) };
+            if !now.get(&main.id).is_some_and(|t| std::ptr::eq(t.as_ref(), main))
+                || (started && self.is_running(slug, &main.id)) || meta.get("status") != main.get("status")
+                || meta.get("outcome") != main.get("outcome") || meta.get("plan") != main.get("plan")
+                || !now.direct_tasks(&main.id).map(Arc::as_ptr).eq(list.direct_tasks(&main.id).map(Arc::as_ptr))
+            {
+                return Ok(None);
+            }
+            let mut patch = Map::new();
+            if main.status != status { patch.insert("status".into(), status.into()); }
+            if repair && let Some(plan) = Self::ensured(plan_in(meta), now.direct_tasks(&main.id).count()) {
+                patch.insert("plan".into(), Value::Object(plan));
+            }
+            Ok(Some(patch))
+        });
+        if changed.is_ok() {
+            // Also retry a stale snapshot, within the plan pass limit.
+            self.again.lock().insert(slug.to_string());
+        }
+    }
+
     /// `advancePlans`: every running plan on the board moves forward. Cheap and idempotent. One pass per board at a
     /// time; a call during a pass makes it go again. A plan whose step panics is skipped (Bun catches per plan) and
     /// the board is never left marked as advancing (Bun's finally).
@@ -1345,19 +1425,20 @@ impl Families {
             self.again.lock().remove(slug);
             let list = self.list(slug);
             let mut started = false;
-            for p in &list.tickets {
-                if !p.is("plan") || matches!(p.plan_state(), Some("done" | "paused")) || !is_manager(p) {
-                    continue;
-                }
-                // The planner as its file is now (the listing is cached by folder, so an outside edit of its
-                // ticket.md would otherwise make every write of this pass find a different plan).
-                let Some(p) = self.get(slug, &p.id) else { continue };
-                if !p.is("plan") || matches!(p.plan_state(), Some("done" | "paused")) || !is_manager(&p) {
-                    continue;
-                }
-                let p = &p;
-                let kids = children(&list, &p.id);
-                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.advance_plan(slug, p, &kids))) {
+            for p in list.planners() {
+                let advance = || {
+                    self.sync_build(slug, &list, p);
+                    if !p.is("plan") || matches!(p.plan_state(), Some("done" | "paused")) || !is_manager(p) {
+                        return false;
+                    }
+                    // Recheck the file in case the cached listing predates an outside edit.
+                    let Some(p) = self.get(slug, &p.id) else { return false };
+                    if !p.is("plan") || matches!(p.plan_state(), Some("done" | "paused")) || !is_manager(&p) {
+                        return false;
+                    }
+                    self.advance_plan(slug, &p, &children(&list, &p.id))
+                };
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(advance)) {
                     Ok(s) => started = s || started,
                     Err(e) => {
                         let why = e.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| e.downcast_ref::<String>().cloned()).unwrap_or_default();
@@ -2050,7 +2131,170 @@ mod one_session_tests {
     }
 
     #[test]
-    fn a_finished_plan_leaves_its_main_ticket_in_review_and_moves_only_a_card_left_in_progress() {
+    fn build_replay_reuses_the_saved_task_even_after_completion() {
+        let (_d, core, _) = setup(json!({}));
+        struct Hooks;
+        impl crate::tickets::hooks::BoardHooks for Hooks {
+            fn place_in_feature(&self, _: &str, _: &mut Map<String, Value>) -> Result<(), String> { Ok(()) }
+        }
+        core.tickets.set_hooks(Arc::new(Hooks));
+        let main = make(&core, "Feature", json!({"main": true, "status":"in_progress"}));
+        let task = |key: Value| core.tickets.create("b", json!({
+            "title":"Build", "body":"Do it", "tool":true, "parentId":main, "kind":"build", "planKey":key
+        }).as_object().unwrap().clone()).unwrap().id.clone();
+        let (a,b) = std::thread::scope(|s| {
+            let other = s.spawn(|| task(json!("first")));
+            (task(json!("first")), other.join().unwrap())
+        });
+        assert_eq!(a,b);
+        core.tickets.patch("b",&a,one("status","done".into())).unwrap();
+        assert_eq!(task(json!("first")),a);
+        assert_ne!(task(json!("second")),a);
+        let unkeyed = task(Value::Null);
+        assert_ne!(unkeyed, a);
+        assert_eq!(task(Value::Null), unkeyed);
+    }
+
+    #[test]
+    fn legacy_planning_keeps_the_next_build_paused_until_start() {
+        for finished in ["done", "review"] {
+            let (_dir, core, f) = setup(json!({}));
+            let main = make(&core, "Main", json!({"main":true,"status":"planning","plan":{"state":"running"}}));
+            make(&core, "Built", json!({"tool":true,"kind":"build","parentId":main,"status":finished,"outcome":"done","runCount":1}));
+            let pending = make(&core, "Next", json!({"tool":true,"kind":"build","parentId":main,"status":"backlog"}));
+            assert!(!core.tickets.get("b", &main).unwrap().is("reopenedFrom"));
+            f.advance_plans("b");
+            assert_eq!(core.tickets.get("b", &main).unwrap().status, "planning");
+            assert!(core.tickets.check_start("b", &core.tickets.get("b", &pending).unwrap()).is_err());
+            core.tickets.update("b", &main, &one("status", "ready".into()), true).unwrap();
+            assert_eq!(core.tickets.get("b", &main).unwrap().status, "ready");
+            assert!(core.tickets.check_start("b", &core.tickets.get("b", &pending).unwrap()).is_err());
+            // The main run takes its slot before its children can start.
+            core.tickets.update_quiet("b", &main, one("status", "in_progress".into())).unwrap();
+            f.advance_plans("b");
+            assert_eq!(core.tickets.get("b", &pending).unwrap().status, "ready");
+            assert!(core.tickets.check_start("b", &core.tickets.get("b", &pending).unwrap()).is_ok());
+        }
+    }
+
+    #[test]
+    fn interrupted_creation_manual_planning_survives_restart_and_plan_pass() {
+        let (dir, core, _) = setup(json!({}));
+        let main = make(&core, "Main", json!({"main":true,"status":"in_progress","plan":{"state":"running"}}));
+        make(&core, "Built", json!({"tool":true,"kind":"build","parentId":main,"status":"done"}));
+        let pending = make(&core, "Next", json!({"tool":true,"kind":"build","parentId":main,"status":"backlog"}));
+        core.tickets.update("b", &main, &one("status", "planning".into()), true).unwrap();
+        let core = Core::new(dir.path(), Services::stand_ins());
+        let f = Families::new(core.tickets.clone(), core.reads.clone());
+        let saved = core.tickets.list("b");
+        f.sync_build("b", &saved, saved.get(&main).unwrap());
+        f.advance_plans("b");
+        assert_eq!(core.tickets.get("b", &main).unwrap().status, "planning");
+        assert!(core.tickets.check_start("b", &core.tickets.get("b", &pending).unwrap()).is_err());
+    }
+
+    #[test]
+    fn a_running_main_can_finish_its_stop_in_planning_before_the_move_returns() {
+        let (_dir, core, f) = setup(json!({}));
+        let main = make(&core, "Main", json!({"main":true,"status":"in_progress"}));
+        make(&core, "Built", json!({"tool":true,"kind":"build","parentId":main,"status":"done"}));
+        core.tickets.update_quiet("b", &main, one("status", "planning".into())).unwrap();
+        f.advance_plans("b");
+        assert_eq!(core.tickets.get("b", &main).unwrap().status, "planning");
+    }
+
+    #[test]
+    fn interrupted_creation_first_task_dispatches_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        #[derive(Default)]
+        struct Runs(AtomicUsize);
+        impl PlanRuns for Runs {
+            fn dispatch(&self, _: &str) { self.0.fetch_add(1, Ordering::SeqCst); }
+        }
+        for (group, kind) in [(false, "explore"), (false, "review"), (true, "build")] {
+            let (_dir, core, f) = setup(json!({}));
+            let runs = Arc::new(Runs::default());
+            f.set_runs(runs.clone());
+            let parent = make(&core, "Parent", if group {
+                let top = make(&core, "Main", json!({"main":true,"status":"in_progress"}));
+                json!({"tool":true,"kind":"group","status":"in_progress","parentId":top})
+            } else {
+                json!({"main":true,"status":"planning"})
+            });
+            let id = make(&core, "Task", json!({"tool":true,"kind":kind,"parentId":parent,"status":"backlog"}));
+            f.advance_plans("b");
+            f.advance_plans("b");
+            assert_eq!(core.tickets.get("b", &id).unwrap().status, "ready", "{kind}");
+            assert_eq!(runs.0.load(Ordering::SeqCst), 1);
+            assert_eq!(core.tickets.get("b", &parent).unwrap().status, if group { "in_progress" } else { "planning" });
+        }
+    }
+
+    #[test]
+    fn interrupted_creation_retry_repairs_only_missing_plans() {
+        use crate::tickets::{hooks::{BoardHooks, RunState}, routes::{Reply, Req, Writes}};
+        struct Hooks;
+        impl BoardHooks for Hooks {
+            fn run_state(&self, _: &str, _: &str) -> RunState {
+                RunState { active: true, ..Default::default() }
+            }
+            fn place_in_feature(&self, _: &str, _: &mut Map<String, Value>) -> Result<(), String> { Ok(()) }
+        }
+        let (_dir, core, f) = setup(json!({}));
+        core.tickets.set_hooks(Arc::new(Hooks));
+        let writes = Writes::new(core.tickets.clone(), core.reads.clone(), Arc::new(crate::api::StandIn), Arc::new(|_, _| Ok(vec![])));
+        writes.set_families(f);
+        for (plan, status, want) in [(None, "backlog", "ready"), (Some("paused"), "backlog", "backlog"), (Some("done"), "done", "done")] {
+            let parent = make(&core, "Parent", json!({"main":true,"status":"planning","plan":plan.map(|state| json!({"state":state}))}));
+            let id = make(&core, "Task", json!({"tool":true,"kind":"explore","parentId":parent,"planKey":"first","status":status}));
+            let req = Req {
+                method: "POST".into(), path: "/api/profiles/b/tickets".into(), query: String::new(),
+                run: Some(format!("b/{parent}")), huddle: false, source: None, agent: None,
+                content_type: "application/json".into(), file_name: None,
+                body: json!({"title":"Task","kind":"explore","planKey":"first"}).to_string().into_bytes(),
+                user: Arc::new(|| false), from_user: Arc::new(|| false),
+            };
+            let Some(Reply::Json(code, body)) = writes.answer(&req) else { panic!("expected a task") };
+            assert_eq!(code, 200, "{body}");
+            assert_eq!(body["id"], id);
+            assert_eq!(body["reused"], true);
+            assert_eq!(core.tickets.list("b").direct_tasks(&parent).count(), 1);
+            assert_eq!(core.tickets.get("b", &id).unwrap().status, want);
+            assert_eq!(core.tickets.get("b", &parent).unwrap().plan_state(), plan.or(Some("running")));
+        }
+    }
+
+    #[test]
+    fn build_recovery_repairs_closed_and_missing_plans_only_for_saved_work() {
+        let (_d, core, f) = setup(json!({}));
+        for (kind,status,want) in [("build","done","review"),("fix","in_progress","in_progress"),("build","backlog","planning"),("explore","done","planning")] {
+            let main = make(&core, kind, json!({"main":true,"status":"planning","plan": if status=="done" {json!({"state":"done"})} else {Value::Null}}));
+            make(&core,"Task",json!({"tool":true,"kind":kind,"parentId":main,"status":status}));
+            f.advance_plans("b");
+            assert_eq!(core.tickets.get("b",&main).unwrap().status,want);
+        }
+    }
+
+    #[test]
+    fn build_question_moves_to_review_until_reply() {
+        let (_d, core, f) = setup(json!({}));
+        let main = make(&core,"Feature", json!({"main":true,"status":"in_progress","outcome":"needs_input","plan":{"state":"running"}}));
+        make(&core,"Task",json!({"tool":true,"kind":"build","status":"in_progress","parentId":main}));
+        f.advance_plans("b");
+        assert_eq!(core.tickets.get("b",&main).unwrap().status,"review");
+        core.tickets.patch("b", &main, one("outcome", "done".into())).unwrap();
+        // A pass that read the reply cannot override a later move by the user.
+        let answered = core.tickets.list("b");
+        core.tickets.patch("b", &main, one("status", "backlog".into())).unwrap();
+        f.sync_build("b", &answered, answered.get(&main).unwrap());
+        assert_eq!(core.tickets.get("b", &main).unwrap().status, "backlog");
+        core.tickets.patch("b", &main, one("status", "review".into())).unwrap();
+        f.advance_plans("b");
+        assert_eq!(core.tickets.get("b",&main).unwrap().status,"in_progress");
+    }
+
+    #[test]
+    fn a_finished_build_leaves_planning_and_in_progress_but_preserves_ready() {
         let (_d, core, f) = setup(json!({}));
         let fin = |status: &str| {
             let main = make(&core, status, json!({ "main": true, "status": status, "plan": { "state": "running" } }));
@@ -2062,7 +2306,7 @@ mod one_session_tests {
         let planning = fin("planning");
         let ready = fin("ready");
         f.advance_plans("b");
-        for (id, want) in [(&stale, "review"), (&review, "review"), (&planning, "planning"), (&ready, "ready")] {
+        for (id, want) in [(&stale, "review"), (&review, "review"), (&planning, "review"), (&ready, "ready")] {
             let t = core.tickets.get("b", id).unwrap();
             assert_eq!(t.plan_state(), Some("done"), "{want}");
             assert_eq!(t.status, want);

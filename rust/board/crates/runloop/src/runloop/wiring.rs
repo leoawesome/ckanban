@@ -14,6 +14,68 @@ use crate::api::{BoardActions, Failure, RunControl};
 use crate::families::PlanRuns;
 use crate::tickets::hooks::{RunState, SelfMove};
 
+// A proposal, a design choice and a request to skip mockups are never sufficient.
+// The teammate requests the move. Check the actual user turn too, not its generated reply.
+pub(super) fn explicit_start(text: &str) -> bool {
+    let lower = text.trim().to_ascii_lowercase();
+    let words: Vec<_> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    if lower.contains('?') {
+        return false;
+    }
+    let line = words.join(" ");
+    let line = line.trim_start_matches("please ").trim_start_matches("yes ").trim_start_matches("skip mockups and ");
+    let line = line.trim_end_matches(" please");
+    let line = [" right now", " now", " right away", " immediately"]
+        .iter().find_map(|suffix| line.strip_suffix(suffix)).unwrap_or(line);
+    // Match the whole request. An arbitrary continuation can change either
+    // the object ("on a design") or the timing ("after I approve").
+    if matches!(line, "build this feature" | "implement this feature" | "implement this design"
+        | "build this ticket" | "implement this ticket") {
+        return true;
+    }
+    let commands = [
+        "build this", "implement this", "start the work", "start work", "start working",
+        "start building", "start implementation", "start the implementation", "start the build",
+        "start coding", "build it", "implement it", "go ahead and build", "go ahead and implement",
+        "go ahead with the build", "move to ready", "move it to ready",
+    ];
+    commands.iter().any(|command| {
+        let Some(rest) = line.strip_prefix(command) else { return false };
+        matches!(rest, "" | " it" | " this" | " this ticket" | " this feature" | " the feature"
+            | " the plan" | " the agreed plan" | " on it" | " on this" | " on this ticket"
+            | " on this feature" | " on the feature" | " on the plan" | " the approved design" | " as planned")
+    })
+}
+
+#[test]
+fn start_scope_design_only() {
+    for text in ["Start work on a design", "Start working on mockups", "Start building a prototype"] {
+        assert!(!explicit_start(text), "{text}");
+    }
+}
+
+#[test]
+fn start_scope_deferred() {
+    for text in ["Start building after I approve", "Start work once ready", "Build it tomorrow",
+        "Start coding when I say so", "Start work at noon", "Start building if approved"] {
+        assert!(!explicit_start(text), "{text}");
+    }
+    for text in ["Start work on this ticket", "Start building the feature now", "Build it right away",
+        "Implement this now please", "Start working", "Go ahead and build it", "Start building immediately", "Implement this feature right now"] {
+        assert!(explicit_start(text), "{text}");
+    }
+}
+
+#[test]
+fn design_and_generic_approval_are_not_build_permission() {
+    for text in ["go ahead with the design", "go ahead", "do it", "skip mockups", "don't start work", "start building?", "start work on the design now", "start building a mockup"] {
+        assert!(!explicit_start(text), "{text}");
+    }
+    for text in ["Start work", "Please start building now.", "go ahead and implement it", "Skip mockups and start building"] {
+        assert!(explicit_start(text), "{text}");
+    }
+}
+
 /// Which own move a run may ask for. A message the user typed (or steered the run with) allows done, backlog or
 /// ready, moved once the reply ends. Without one, only a plain work run (no chat reply: a Ready run, a scheduled
 /// run) may move its card to done, and only if it ends with status done. Tool tickets already go to done on their
@@ -188,17 +250,40 @@ impl RunHooks {
 
     /// `requestSelfMove`: the run's own move, stored for when the run ends (`apply_self_move`).
     pub fn request_self_move(&self, slug: &str, id: &str, status: &str) -> SelfMove {
+        let _decision = self.runs.decide.lock();
         let Some(r) = self.runs.run_of(slug, id) else { return SelfMove::Refused };
         let s = self.run_state(slug, id);
         // main as the run started (`no_edit`): a plain ticket's run that made a task (and so made its ticket a main
         // ticket) may still close its own card, as a scheduled run does.
-        let tool = self.runs.tickets.get(slug, id).is_some_and(|t| t.tool);
+        let Some(ticket) = self.runs.get(slug, id) else { return SelfMove::Refused };
+        let tool = ticket.tool;
         let main = r.no_edit;
         let kind = self_move_kind(&s, status, tool, main);
+        let mut token = Value::Null;
+        if kind == SelfMove::Asked && status == "ready" && matches!(ticket.status.as_str(), "planning" | "backlog") {
+            let permitted = {
+                let st = r.st.lock();
+                if !st.start_request.is_null() {
+                    // A retry cannot approve a revision that invalidated the first request.
+                    return if ticket.get("startRequested") == Some(&st.start_request) { SelfMove::Asked } else { SelfMove::NeedsStart };
+                }
+                if st.user_steered || st.latest_user_turn.is_some() {
+                    st.steer_starts_work
+                } else {
+                    st.chat.as_ref().is_some_and(|c| c.user && explicit_start(&c.text))
+                }
+            };
+            if !permitted { return SelfMove::NeedsStart; }
+            let Ok(saved) = self.runs.tickets.save_chat_start(slug, &ticket) else { return SelfMove::SaveFailed };
+            token = saved;
+        }
         if kind != SelfMove::Refused {
             let mut st = r.st.lock();
+            let old = std::mem::replace(&mut st.start_request, token);
             st.self_move = Some(status.to_string());
             st.self_move_on_done = kind == SelfMove::OnDone;
+            drop(st);
+            if status != "ready" { self.runs.clear_start(slug, id, &old); }
         }
         kind
     }

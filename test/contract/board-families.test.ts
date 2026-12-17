@@ -53,7 +53,7 @@ describe("plans: a main ticket's run adds tool tickets, and a ticket starts when
   const step = (title: string) => family.find((r) => r.title === title);
 
   beforeAll(async () => {
-    main = await newTicket("The feature", { body: "Split it in two steps." });
+    main = await newTicket("The feature", { body: `Split it in two steps. ${CALL_MARK}`, mode: "auto" });
     const run = { "x-ckanban-run": `${SLUG}/${main.id}` };
     writeFileSync(calls, JSON.stringify([
       { method: "POST", path: `${P}/tickets`, headers: run, body: { title: "Step A", body: "do a", planKey: "a" } },
@@ -62,8 +62,8 @@ describe("plans: a main ticket's run adds tool tickets, and a ticket starts when
       // A run may not pause its own plan (that is the user's).
       { method: "POST", path: `${P}/tickets/${main.id}/plan`, headers: run, body: { action: "pause" } },
     ]));
-    const sent = await d.api("POST", `${P}/tickets/${main.id}/chat`, { text: `${CALL_MARK}: make the plan` });
-    expect(sent.status).toBe(202);
+    const sent = await d.api("PATCH", `${P}/tickets/${main.id}`, { status: "ready" });
+    expect(sent.status).toBe(200);
     await until(() => readJsonl(out).length >= 4, 30_000, "the main ticket's run to make its calls");
     family = await until(async () => {
       const rows = (await d.api("GET", `${P}/tickets/${main.id}/family`)).data;
@@ -129,7 +129,8 @@ describe("plans: a main ticket's run adds tool tickets, and a ticket starts when
     expect(view.map((r: any) => [r.id, r.depth, r.parent])).toEqual(family.map((r) => [r.id, r.depth, r.parent]));
     for (const r of view) {
       expect(Object.keys(r).sort()).toEqual(["costUsd", "depth", "effort", "finishedAt", "id", "model", "needsYou", "parent", "report", "summary"]);
-      expect(r).toMatchObject({ needsYou: false, report: false, summary: "fake done" });
+      const summary = r.id === main.id ? "Plan done: every task finished, so it moved to Review for you to mark it done." : "fake done";
+      expect(r).toMatchObject({ needsYou: false, report: false, summary });
     }
   });
 

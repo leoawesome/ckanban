@@ -19,6 +19,8 @@ impl RunLoop {
     pub fn stop_run(&self, run: &Arc<ActiveRun>) {
         // Not between start's register and its task (a stop there must see `started` and the run in the list).
         let _g = self.decide.lock();
+        let token = run.st.lock().withdraw_start();
+        self.clear_start(&run.slug, &run.id, &token);
         let (started, has_handle) = {
             let st = run.st.lock();
             (st.started, st.handle.is_some())
@@ -422,9 +424,21 @@ impl RunLoop {
     /// events, chat replies cut off or held, and queued messages no run got to. Blocking.
     pub fn recover(&self) {
         let _g = self.decide.lock();
+        let mut starts = Vec::new();
         for slug in self.boards() {
+            // Read saved work before an interrupted child is put back in Ready.
+            let saved = self.tickets.list(&slug);
+            for t in saved.planners().filter(|t| t.main && t.status == "planning") {
+                self.families.sync_build(&slug, &saved, t);
+            }
             let list = self.tickets.list(&slug);
             for t in list.tickets.iter() {
+                if let Some(token) = t.get("startRequested").filter(|_| t.is("startRequested"))
+                    && matches!(t.status.as_str(), "planning" | "backlog")
+                {
+                    starts.push((slug.clone(), t.id.clone(), token.clone()));
+                    continue;
+                }
                 self.cut_ghosts(&slug, t);
                 // Older daemons parked work for a review slot. Resume it through normal
                 // restart handling below. A live room still owns its host until it closes.
@@ -458,6 +472,14 @@ impl RunLoop {
                     continue;
                 }
                 if t.main {
+                    // A delegating main can be In Progress with only its children running.
+                    // Let the plan pass settle it. Replaying a wake would reopen a closed plan.
+                    if !t.is("runStartedAt") && !t.is("interrupted")
+                        && !t.get("plan").is_some_and(|p| crate::runs::js::truthy(p.get("awaiting")))
+                        && list.direct_tasks(&t.id).any(|k| crate::families::board::Families::build_task(k))
+                    {
+                        continue;
+                    }
                     self.note(&slug, &t.id, "Interrupted by daemon restart; waking it again from its saved events.");
                     let mut plan = t
                         .get("plan")
@@ -498,7 +520,7 @@ impl RunLoop {
             let list = self.tickets.list(&slug);
             for t in list.tickets.iter() {
                 let Some(i) = t.get("interrupted").filter(|v| crate::runs::js::truthy(Some(v))).cloned() else { continue };
-                if self.is_running(&slug, &t.id) || t.status == "in_progress" || corrupt(t) {
+                if t.is("startRequested") || self.is_running(&slug, &t.id) || t.status == "in_progress" || corrupt(t) {
                     continue;
                 }
                 if !crate::runs::js::truthy(i.get("held")) {
@@ -521,7 +543,23 @@ impl RunLoop {
                 if crate::index::desk::rest(t).is_some() {
                     self.keep_held(&slug, &t.id);
                 }
-                self.answer_waiting(&slug, &t.id);
+                if !t.is("startRequested") {
+                    self.answer_waiting(&slug, &t.id);
+                }
+            }
+        }
+        // after_update dispatches on another thread. Release decide before waiting on it.
+        drop(_g);
+        for (slug, id, token) in starts {
+            if self.get(&slug, &id).is_some_and(|t| t.get("startRequested") == Some(&token)) {
+                if let Some(h) = crate::tickets::huddle_gate::start_gate(&*self.tickets.hooks(), &slug, &id, true) {
+                    self.note(&slug, &id, &crate::tickets::huddle_gate::user_message(&h));
+                } else if let Err((_, reason)) = self.tickets.start_from_chat(&slug, &id, &token) {
+                    self.note(&slug, &id, &reason);
+                } else {
+                    continue;
+                }
+                self.clear_start(&slug, &id, &token);
             }
         }
         // Requests to turn version history on saved before the restart, once their folder is free.
@@ -554,6 +592,12 @@ impl RunLoop {
 
     /// `requeue`: the ticket's work run starts now if it can, otherwise when it may.
     pub fn requeue(&self, slug: &str, id: &str) -> Result<Arc<Tk>, RunError> {
+        if let Some(t) = self.get(slug, id) {
+            if !t.tool && matches!(t.status.as_str(), "planning" | "backlog") {
+                return Err(RunError::conflict(crate::tickets::start::NEED_START));
+            }
+            self.tickets.check_start(slug, &t).map_err(RunError::conflict)?;
+        }
         self.patch(slug, id, obj(json!({ "status": "ready", "outcome": null, "error": null })))?;
         self.dispatch(slug);
         self.get(slug, id).ok_or_else(|| RunError::other(format!("ticket {id} not found")))

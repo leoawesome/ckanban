@@ -762,13 +762,20 @@ impl RunLoop {
         let pin = pin.or_else(|| row.as_ref().filter(|_| once.is_none() && !ckanban_core::claude_accounts::needs_chrome(&t.json)).and_then(|r| self.row_account(r)));
         let pin_chrome = pin.as_deref().is_none_or(|p| ckanban_core::claude_accounts::Accounts::load(&self.root).chrome == p);
         let once = if pin.is_some() { None } else { once };
+        let planning_task = t.tool && matches!(t.s("kind"), Some("explore" | "review"))
+            && self.tickets.main_of(slug, t).is_some_and(|m| matches!(m.status.as_str(), "planning" | "backlog" | "ready"));
+        let system_prompt = if planning_task {
+            Some(format!("{}\nThis is a read-only planning task. Do not change the project or start implementation. Save findings in your report.", system_prompt.unwrap_or_default()))
+        } else {
+            system_prompt
+        };
         crate::provider::RunSetup {
             conversation: Some(conversation),
             instructions: system_prompt,
             model,
             effort,
             planning: refine,
-            no_edit: t.main,
+            no_edit: t.main || planning_task,
             tools: Some(self.tool_set(servers)),
             identity: Identity { ticket: Some(format!("{slug}/{}", t.id)), output_dir: Some(output_dir.into()), ..Default::default() },
             env: (self.opts.key_env)(slug),

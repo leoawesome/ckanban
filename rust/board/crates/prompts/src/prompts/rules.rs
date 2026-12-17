@@ -796,11 +796,19 @@ Only if those tools are missing here, or publishing needs a file you can't write
 - New page: `publish_artifact` with a complete HTML document (and a title).
 Reply with the page's URL.";
 
+#[test]
+fn start_scope_is_saved_in_planning_proposals() {
+    let rule = mockups_rule("/outputs");
+    assert!(rule.contains("Screen changes: yes"));
+    assert!(rule.contains("Screen changes: no"));
+    assert!(rule.contains("## Target design"));
+}
+
 /// Planning chats draw HTML mockups for UI work as reply blocks (`mockupsRule`).
 pub fn mockups_rule(output_dir: &str) -> String {
     let dir = js::path_join(output_dir, MOCKUPS_DIR);
     cat!(
-        "# Mockups for UI work\nIf this ticket changes a user interface, show the user what you mean before the ticket is final:\n- For interactive mockups, prevent the blue tap flash on controls with `-webkit-tap-highlight-color: transparent`, give them visible pressed feedback and keep a clear keyboard focus ring.\n- Make self-contained HTML mockups: one complete HTML document each, inline CSS and JS, no external network needed, realistic content, matching the project's existing look if there is one (read its styles first).\n- You can't write files while planning. Put each mockup in your reply as a block like this; the board saves it to ",
+        "# Mockups for UI work\nIn every planning proposal, put exactly one plain line under ## Scope in the proposed description: 'Screen changes: yes' for changes to what users see or interact with (including removing a row or changing a button color), or 'Screen changes: no' for other work. Update it when scope changes. References to mockups or UI rules alone do not change a screen. A yes still requires a saved design decision. Only request Ready for an immediate build, never for design work alone or a conditional or deferred request.\nIf this ticket changes a user interface, show the user what you mean before the ticket is final:\n- For interactive mockups, prevent the blue tap flash on controls with `-webkit-tap-highlight-color: transparent`, give them visible pressed feedback and keep a clear keyboard focus ring.\n- Make self-contained HTML mockups: one complete HTML document each, inline CSS and JS, no external network needed, realistic content, matching the project's existing look if there is one (read its styles first).\n- You can't write files while planning. Put each mockup in your reply as a block like this; the board saves it to ",
         dir,
         r#"/<name> and hides it from the chat:
 <ckanban-mockup name="a-compact.html">
@@ -813,7 +821,7 @@ pub fn mockups_rule(output_dir: &str) -> String {
 - When answers ask for changes, resend those mockups (same name) and ask again, only about the decisions still open.
 - Don't propose the final ticket for UI work until every decision has a chosen mockup, unless the user says to skip mockups. The proposed ticket must list the chosen mockups by absolute path ("#,
         dir,
-        "/<name>) under a \"Target design\" heading.\n- Skip mockups for tickets with no UI change.",
+        "/<name>) under a \"Target design\" heading.\n- Save that choice in this ticket using propose_ticket. If the user explicitly skips mockups, put two lines under ## Target design instead: 'User skipped mockups' and 'Agreed design: ' followed by the concrete design. Never infer a skip. Neither choice starts work.\n- Skip mockups for tickets with no UI change.",
     )
 }
 

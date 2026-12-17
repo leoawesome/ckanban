@@ -37,6 +37,16 @@ pub const ONE_SESSION_NOT_STARTING: &str = "Couldn't run it as one session: it s
 /// A refusal: the HTTP status and Bun's message.
 pub type Refusal = (u16, String);
 
+// Ignore bookkeeping writes during a reply. A changed plan (including a direct
+// file edit) needs another approval. A different hasher after an upgrade safely
+// expires the request. The nonce distinguishes approvals of identical text.
+fn plan_revision(t: &Tk) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    (&t.id, &t.status, &t.title, &t.body).hash(&mut h);
+    format!(":{:016x}", h.finish())
+}
+
 pub fn bad(msg: impl Into<String>) -> Refusal {
     (400, msg.into())
 }
@@ -58,6 +68,8 @@ pub struct Tickets {
     mask: RwLock<TextMask>,
     ticket_mask: RwLock<Option<BoardTextMask>>,
     locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    // Only during a start. Do not hold the write lock while stopping a chat or calling hooks.
+    starting: Mutex<std::collections::HashSet<(String, String)>>,
     written: RwLock<Vec<Written>>,
     /// The board's teammates (`set_team`): the settings routes keep them in step, and `at_desk` asks them.
     team: std::sync::OnceLock<Arc<crate::team::Team>>,
@@ -95,6 +107,7 @@ impl Tickets {
             mask: RwLock::new(mask),
             ticket_mask: RwLock::new(None),
             locks: Mutex::new(HashMap::new()),
+            starting: Default::default(),
             written: RwLock::new(Vec::new()),
             team: Default::default(),
         })
@@ -230,6 +243,9 @@ impl Tickets {
         input.body = self.mask_ticket_text(slug, &input.body);
         let at = iso(created_ms());
         let id = new_ticket_id(now_ms());
+        if input.status == "ready" && !input.tool {
+            super::start::design(&input.title, &input.body, &self.ticket_dir(slug, &id).join("outputs/mockups")).map_err(bad)?;
+        }
         let order = self.entry_order(slug, &input.status);
         let t = tfile::new_ticket(input, &id, order, &at);
         let file = self.ticket_file(slug, &id);
@@ -272,6 +288,17 @@ impl Tickets {
             Err(e) => return Err((500, e.to_string())),
         };
         let mut patch = make(&current)?;
+        // A stop can write the requested column before update() resumes. Record
+        // the return here, in the same write, so legacy build repair leaves it alone.
+        if truthy(current.meta.get("main"))
+            && matches!(current.meta.get("status").and_then(Value::as_str), Some("ready" | "in_progress"))
+            && matches!(patch.get("status").and_then(Value::as_str), Some("planning" | "backlog"))
+            && !truthy(current.meta.get("reopenedFrom")) && !patch.contains_key("reopenedFrom")
+        {
+            patch.insert("reopenedFrom".into(), json!({
+                "status": current.meta.get("status"), "outcome": current.meta.get("outcome")
+            }));
+        }
         // The user's hold on Review (`USER_HELD_REVIEW`) ends when the card moves to Done, Backlog or Planning, whoever
         // moves it. A run of its own chat (Ready, In progress, then back to Review) keeps it: the user follows up there.
         let held = crate::git::pr::USER_HELD_REVIEW;
@@ -289,6 +316,12 @@ impl Tickets {
                     patch.insert(k.into(), Value::String(masked));
                 }
             }
+        }
+        if truthy(current.meta.get("startRequested"))
+            && (["status", "title"].iter().any(|k| patch.contains_key(*k) && patch.get(*k) != current.meta.get(*k))
+                || patch.get("body").is_some_and(|v| v.as_str() != Some(&current.body)))
+        {
+            patch.insert("startRequested".into(), Value::Null);
         }
         let next = tfile::apply_patch(&current, &patch, &now(), keep_updated_at, |st| self.entry_order(slug, st));
         tfile::write(&file, &next).map_err(|e| (500, e.to_string()))?;
@@ -429,16 +462,17 @@ impl Tickets {
 
     /// `Board.createTicket`. `input` holds `createTicket`'s fields by Bun's names.
     pub fn create(&self, slug: &str, input: Map<String, Value>) -> Result<Arc<Tk>, Refusal> {
-        self.create_with(slug, input, true)
+        self.create_with(slug, input, true).map(|(t, _)| t)
     }
 
     /// `store.createTicket`: written and sent, with no start of work after it (no dispatch, Planning interview or
     /// plan pass); Branch and Fork fill the ticket in before anything may run on it.
     pub fn create_quiet(&self, slug: &str, input: Map<String, Value>) -> Result<Arc<Tk>, Refusal> {
-        self.create_with(slug, input, false)
+        self.create_with(slug, input, false).map(|(t, _)| t)
     }
 
-    fn create_with(&self, slug: &str, mut input: Map<String, Value>, after: bool) -> Result<Arc<Tk>, Refusal> {
+    /// The flag tells the route to skip creation side effects on a replay.
+    pub(super) fn create_with(&self, slug: &str, mut input: Map<String, Value>, after: bool) -> Result<(Arc<Tk>, bool), Refusal> {
         if input.get("status").and_then(Value::as_str) == Some("in_progress") {
             input.insert("status".into(), "ready".into());
         }
@@ -484,9 +518,34 @@ impl Tickets {
             extra: input.get(EXTRA_FIELDS).and_then(Value::as_object).cloned(),
         };
         let parent_id = nt.parent_id.clone();
+        let check_replay = nt.tool && nt.schedule_id.is_none() && nt.job_id.is_none()
+            && nt.source.as_ref().and_then(|s| s.get("loopId")).is_none();
+        if check_replay {
+            // Warm the index before taking the lock. Every write updates it under that same lock.
+            self.list(slug);
+        }
         let t = {
             let lock = self.lock(slug);
             let _g = lock.lock();
+            if nt.tool || (nt.part_of.is_some() && (nt.kind.as_deref().is_some_and(|k| k != "group") || nt.status == "ready")) {
+                self.check_task(slug, nt.parent_id.as_deref().or(nt.part_of.as_deref()), nt.kind.as_deref()).map_err(bad)?;
+            }
+            // Check and insert under the same board lock. Scheduled runs repeat on
+            // purpose. For an unkeyed task require the same brief and dependencies.
+            if check_replay && let Some(parent) = parent_id.as_deref()
+            {
+                let list = self.index.peek(slug).ok_or_else(|| (409, "The board is reloading. Retry this task.".to_string()))?;
+                let existing = list.direct_tasks(parent).find(|t| {
+                    t.tool && !crate::families::plan::loop_task(t) && !t.is("jobId") && match &nt.plan_key {
+                        Some(key) => t.s("planKey") == Some(key.as_str()),
+                        None => !t.is("planKey") && t.kind == nt.kind && t.title.trim() == nt.title.trim()
+                            && t.body.trim() == nt.body.trim() && depends_on(t) == nt.depends_on,
+                    }
+                });
+                if let Some(t) = existing {
+                    return Ok((t.clone(), true));
+                }
+            }
             let t = self.store_create(slug, nt)?;
             self.emit(slug, &t);
             t
@@ -498,7 +557,7 @@ impl Tickets {
         if after {
             self.hooks().after_create(slug, &t.id, &status, parent_id.is_some());
         }
-        Ok(self.get(slug, &t.id).unwrap_or(t))
+        Ok((self.get(slug, &t.id).unwrap_or(t), false))
     }
 
     /// `markStartedBy`: who started the ticket's latest run (None: the user).
@@ -524,12 +583,56 @@ impl Tickets {
         Ok(())
     }
 
+    pub fn save_chat_start(&self, slug: &str, t: &Tk) -> Result<Value, Refusal> {
+        let token = Value::String(format!("{}{}", new_id(), plan_revision(t)));
+        self.update_with_file(slug, &t.id, |file| {
+            if file.body != t.body || file.meta.get("title") != t.get("title") || file.meta.get("status") != t.get("status") {
+                return Err(bad("The plan changed. Check this ticket before starting work."));
+            }
+            Ok(Map::from_iter([("startRequested".into(), token.clone())]))
+        })?;
+        Ok(token)
+    }
+
+    pub fn start_from_chat(&self, slug: &str, id: &str, token: &Value) -> Result<Arc<Tk>, Refusal> {
+        self.update_guarded(slug, id, &Map::from_iter([("status".into(), "ready".into())]), true, Some(token))
+    }
+
     /// `Board.updateTicket`: the user's or a run's change to a ticket. `patch` holds Bun's patch fields (`title`,
     /// `body`, `status`, `order`, `mode`, `notice`, `dependsOn`, `needs`, `tags`, `suggestedTags`,
     /// `runCapUsd`, `model`, `effort`, `provider`, `ultracode`, `chrome`, `browsers`, `expectedBody`, `parentId: null`, `pinned`).
     /// A Conflict is 409, other refusals 400.
     pub fn update(&self, slug: &str, id: &str, patch: &Map<String, Value>, by_user: bool) -> Result<Arc<Tk>, Refusal> {
+        self.update_guarded(slug, id, patch, by_user, None)
+    }
+
+    fn update_guarded(&self, slug: &str, id: &str, patch: &Map<String, Value>, by_user: bool, request: Option<&Value>) -> Result<Arc<Tk>, Refusal> {
+        if !matches!(patch.get("status").and_then(Value::as_str), Some("ready" | "in_progress")) {
+            return self.apply_update(slug, id, patch, by_user, request);
+        }
+        let key = (slug.to_owned(), id.to_owned());
+        if !self.starting.lock().insert(key.clone()) {
+            return Err((409, "Start work is already being processed.".into()));
+        }
+        let result = self.apply_update(slug, id, patch, by_user, request);
+        self.starting.lock().remove(&key);
+        result
+    }
+
+    fn apply_update(&self, slug: &str, id: &str, patch: &Map<String, Value>, by_user: bool, request: Option<&Value>) -> Result<Arc<Tk>, Refusal> {
         let mut current = self.get(slug, id).ok_or_else(|| bad(format!("ticket {id} not found")))?;
+        if let Some(token) = request {
+            let planning = matches!(current.status.as_str(), "planning" | "backlog");
+            let valid = if planning {
+                current.get("startRequested") == Some(token)
+                    && token.as_str().is_some_and(|v| v.ends_with(&plan_revision(&current)))
+            } else {
+                token.is_null()
+            };
+            if !valid {
+                return Err(bad("The start request changed. Check the plan and ask to start again."));
+            }
+        }
         if let (Some(Value::String(_)), Some(Value::String(expected))) = (patch.get("body"), patch.get("expectedBody")) {
             // The file keeps the text with saved keys left out: an editor that still holds the pasted key matches too.
             if *expected != current.body && self.mask_ticket_text(slug, expected) != current.body {
@@ -626,6 +729,25 @@ impl Tickets {
             }
         }
         let mut status = patch.get("status").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
+        let starting = matches!(status.as_deref(), Some("ready" | "in_progress"));
+        let from_plan = starting && matches!(current.status.as_str(), "planning" | "backlog") && !current.tool;
+        if starting {
+            if current.status == "in_progress" && status.as_deref() == Some("ready") && (current.main || current.is("oneSessionStart")) {
+                return Ok(current);
+            }
+            self.check_start(slug, &current).map_err(bad)?;
+            if from_plan {
+                if clean.contains_key("title") || clean.contains_key("body") {
+                    let field = |k: &str| clean.get(k).and_then(Value::as_str);
+                    super::start::design(field("title").unwrap_or(&current.title), field("body").unwrap_or(&current.body), &self.ticket_dir(slug, id).join("outputs/mockups")).map_err(bad)?;
+                }
+                status = Some("ready".into());
+            }
+        }
+        if status.is_some() && current.is("startRequested") {
+            clean.insert("startRequested".into(), Value::Null);
+            clean.insert("interrupted".into(), Value::Null);
+        }
         // A reply waiting for a slot stays put when reordered; moved elsewhere, it stops waiting.
         if current.slot_wait.is_some() && status.as_deref() == Some("in_progress") {
             status = None;
@@ -638,12 +760,16 @@ impl Tickets {
         }
         let was_running = self.runs.is_running(slug, id);
         let settings = Self::RUN_SETTINGS.iter().any(|k| clean.contains_key(*k));
+        if was_running && request.is_some() {
+            return Err(bad("A new reply is already running."));
+        }
         if was_running && settings {
             return Err((409, "Pause the ticket before changing settings.".into()));
         }
         if was_running && status.as_deref().is_some_and(|s| s != "in_progress") {
             let hooks = self.hooks();
-            block(hooks.stop_run(slug, id, status.as_deref()));
+            // Do not publish Ready until the session choice and fresh chat are in place.
+            block(hooks.stop_run(slug, id, if from_plan { Some(&current.status) } else { status.as_deref() }));
             current = self.get(slug, id).ok_or_else(|| bad(format!("ticket {id} not found")))?;
         }
         if let Some(st) = status.as_deref().filter(|s| *s != current.status) {
@@ -707,7 +833,17 @@ impl Tickets {
                     return Err((409, "The ticket changed or started working. Reload it before changing settings.".into()));
                 }
             }
-            self.patch(slug, id, clean)?;
+            if from_plan || request.is_some() {
+                self.update_with_file(slug, id, |file| {
+                    if request.is_some_and(|token| file.meta.get("startRequested").unwrap_or(&Value::Null) != token)
+                        || file.body != current.body || file.meta.get("title") != current.get("title") || file.meta.get("status") != current.get("status") {
+                        return Err((409, "The plan changed. Check this ticket before starting work.".into()));
+                    }
+                    Ok(clean)
+                })?;
+            } else {
+                self.patch(slug, id, clean)?;
+            }
         }
         let hooks = self.hooks();
         block(hooks.after_update(slug, id, new_status.as_deref(), by_user, was_running));
@@ -966,7 +1102,7 @@ pub fn release_refusal(list: &crate::index::store::BoardList, me: &Arc<Tk>) -> O
 }
 
 pub fn children_of<'a>(list: &'a crate::index::store::BoardList, planner: &str) -> Vec<&'a Arc<Tk>> {
-    let mut out: Vec<&Arc<Tk>> = list.tickets.iter().filter(|t| t.parent_id.as_deref() == Some(planner)).collect();
+    let mut out: Vec<&Arc<Tk>> = list.direct_tasks(planner).collect();
     out.sort_by(|a, b| a.created_at.cmp(&b.created_at).then(a.order.partial_cmp(&b.order).unwrap_or(std::cmp::Ordering::Equal)));
     out
 }
@@ -1051,6 +1187,34 @@ mod tests {
         m.insert("title".into(), title.into());
         m.insert("status".into(), status.into());
         m
+    }
+
+    #[test]
+    fn design_only_approval_cannot_start_a_build() {
+        let (_d, tickets) = board();
+        struct Links;
+        impl BoardHooks for Links {
+            fn place_in_feature(&self, _: &str, _: &mut Map<String, Value>) -> Result<(), String> { Ok(()) }
+        }
+        tickets.set_hooks(Arc::new(Links));
+        let main = tickets.create("b", json!({"title":"Improve UI","main":true,"status":"planning","body":"Go ahead with the design"}).as_object().unwrap().clone()).unwrap();
+        assert!(tickets.create("b", input("New screen", "ready")).is_err());
+        let task = |kind: &str| tickets.create("b", json!({"title":"Task","tool":true,"parentId":main.id,"kind":kind}).as_object().unwrap().clone());
+        assert!(task("build").is_err());
+        assert!(task("explore").is_ok());
+        assert!(task("review").is_ok());
+        for kind in ["test", "fix", "round", "group", "with_you"] {
+            assert!(task(kind).is_err(), "{kind}");
+        }
+        let start = json!({"status":"ready"}).as_object().unwrap().clone();
+        assert!(tickets.update("b", &main.id, &start, true).unwrap_err().1.contains("Target design"));
+        assert_eq!(tickets.get("b", &main.id).unwrap().status, "planning");
+        tickets.patch("b", &main.id, json!({"body":"## Target design\nUser skipped mockups\nAgreed design: blue tabs"}).as_object().unwrap().clone()).unwrap();
+        assert!(task("build").is_err());
+        assert_eq!(tickets.update("b", &main.id, &start, true).unwrap().status, "ready");
+        assert!(task("build").is_err());
+        tickets.patch("b", &main.id, json!({"status":"in_progress"}).as_object().unwrap().clone()).unwrap();
+        assert!(task("build").is_ok());
     }
 
     #[test]
@@ -1213,6 +1377,30 @@ mod tests {
                 t.patch(slug, id, json!({ "sessionId": "new", "freshSession": true }).as_object().unwrap().clone()).unwrap();
             }
         }
+    }
+
+    #[test]
+    fn simultaneous_starts_prepare_only_one_work_chat() {
+        let (_d, t) = board();
+        let spy = Arc::new(FreshSpy { calls: Mutex::new(vec![]), tickets: Default::default() });
+        spy.tickets.set(Arc::downgrade(&t)).ok();
+        t.set_hooks(spy.clone());
+        let main = t.create("b", input("Start", "planning")).unwrap();
+        let gate = std::sync::Barrier::new(2);
+        let start = || {
+            gate.wait();
+            let result = t.update("b", &main.id, json!({"status":"ready"}).as_object().unwrap(), true);
+            if let Err((code, message)) = result {
+                assert_eq!(code, 409, "{message}");
+                assert!(message.contains("already being processed"));
+            }
+        };
+        std::thread::scope(|scope| {
+            scope.spawn(start);
+            start();
+        });
+        assert_eq!(spy.calls.lock().len(), 1);
+        assert_eq!(t.get("b", &main.id).unwrap().status, "ready");
     }
 
     #[test]

@@ -1,0 +1,165 @@
+// Exercise real dispatch and recovery. Only the teammates are scripted.
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type Daemon, startDaemon, until } from "./daemon";
+import { Scripts, scriptDir, settled, view } from "./runs";
+
+const root = mkdtempSync(join(tmpdir(), "ck-build-start-"));
+const s = new Scripts(scriptDir(root));
+const slug = "starts";
+const T = `/api/profiles/${slug}/tickets`;
+const ready = { method: "PATCH", path: T + "/{ticket}", body: { status: "ready" } };
+const design = "## Target design\nUser skipped mockups\nAgreed design: Keep the compact list.";
+let d: Daemon;
+
+beforeAll(async () => {
+  d = await startDaemon({ env: { FAKE_SCRIPT_DIR: s.dir } });
+  expect((await d.api("POST", "/api/profiles", { name: "Starts", path: d.project })).status).toBe(201);
+}, 60_000);
+afterAll(async () => {
+  await d?.stop();
+  rmSync(root, { recursive: true, force: true });
+}, 30_000);
+
+async function main(body: string): Promise<string> {
+  const r = await d.api("POST", T, { title: "List UI", main: true, status: "planning", mode: "auto", body });
+  expect(r.status).toBe(201);
+  expect(r.data.status).toBe("planning");
+  // Planning runs a first refinement before the user speaks.
+  await settled(d, slug, r.data.id, t => !!t.runEndedAt);
+  return r.data.id;
+}
+const card = (id: string, status = "ready") => d.api("PATCH", T + "/" + id, { status });
+async function chat(id: string, text: string) {
+  expect((await d.api("POST", T + "/" + id + "/chat", { text, typed: true })).status).toBe(202);
+}
+async function tasks(id: string) {
+  const r = await d.api("GET", T + "/" + id + "/family");
+  expect(r.data[0].id).toBe(id);
+  return r.data.slice(1);
+}
+function task(name: string, kind = "build") {
+  return { method: "POST", path: T, body: { title: name, kind, planKey: name, body: `## Objective\nDo ${name}. [fake:${name}]` } };
+}
+async function complete(id: string, name: string) {
+  const m = await settled(d, slug, id, t => t.plan?.state === "done");
+  expect(m.status).toBe("review");
+  const rows = await tasks(id);
+  expect(rows).toHaveLength(1);
+  expect(rows[0].status).toBe("done");
+  expect((await view(d, slug, rows[0].id)).runCount).toBe(1);
+  expect(s.runs(name).map(r => r.ticket)).toEqual([slug + "/" + rows[0].id]);
+  return m.runCount;
+}
+
+test("approval alone cannot start work, explore and review can run in Planning", async () => {
+  for (const name of ["forbidden", "research", "audit"]) s.set(name, [{}]);
+  const marker = s.set("planning", [{ outputs: { "mockups/list.html": "<main>List</main>" } }, { calls: [ready, task("forbidden"), task("research", "explore"), task("audit", "review")] }]);
+  const id = await main(marker + "\n" + design);
+  const chosen = join(d.home, "profiles", slug, "tickets", id, "outputs/mockups/list.html");
+  const saved = await d.api("PATCH", T + "/" + id, { body: marker + "\n## Target design\n" + chosen });
+  expect(saved.status).toBe(200);
+  await chat(id, "Go ahead with the design");
+  await until(() => s.out("planning").length === 4);
+  expect(s.out("planning").map(a => a.status)).toEqual([409, 400, 201, 201]);
+  for (const a of s.out("planning").slice(0, 2)) expect(a.data.error).toContain("start building");
+  for (const name of ["research", "audit"]) {
+    await until(() => s.runs(name).length > 0);
+    expect(s.runs(name)).toHaveLength(1);
+  }
+  expect((await settled(d, slug, id, t => t.plan?.state === "done")).status).toBe("planning");
+  expect(await tasks(id)).toHaveLength(2);
+  expect(s.runs("forbidden")).toHaveLength(0);
+}, 60_000);
+
+test("missing UI decision blocks both card moves and an explicit chat request", async () => {
+  const id = await main(s.set("missing", [{}, { calls: [ready] }]));
+  for (const status of ["ready", "in_progress"]) {
+    const r = await card(id, status);
+    expect(r.status).toBe(400);
+    expect(r.data.error).toContain("Target design");
+  }
+  await chat(id, "Start building");
+  await until(() => s.out("missing").length === 1);
+  expect(s.out("missing")[0].status).toBe(400);
+  expect((await settled(d, slug, id)).status).toBe("planning");
+  expect(await tasks(id)).toHaveLength(0);
+}, 45_000);
+
+for (const restart of [false, true]) {
+  test("explicit chat start" + (restart ? " interrupted at handoff" : " and restart after completion"), async () => {
+    const name = restart ? "recovered" : "normal";
+    const gate = s.gate(name);
+    s.set(name, [{}, {}]);
+    const marker = s.set(name + "main", [
+      {},
+      { calls: [ready, ready], waitFile: gate.file },
+      { calls: [{ method: "GET", path: T + "/{ticket}" }, task(name), task(name)] },
+      {},
+    ]);
+    const id = await main(marker + "\n" + design);
+    try {
+      await chat(id, "Start building");
+      await until(() => s.out(name + "main").length >= 2);
+      for (const move of s.out(name + "main")) expect(move).toMatchObject({ status: 200, data: { selfMove: "ready" } });
+      expect(await tasks(id)).toHaveLength(0);
+      if (restart) {
+        d.kill("SIGKILL");
+        await d.exited();
+      }
+    } finally {
+      gate.release();
+    }
+    if (restart) await d.respawn();
+    await until(() => s.out(name + "main").length >= 5, 20_000, "implementation requests");
+    const [, , started, first, replay] = s.out(name + "main");
+    expect(started.data.status).toBe("in_progress");
+    expect(first.status).toBe(201);
+    expect(replay).toMatchObject({ status: 200, data: { reused: true, id: first.data.id } });
+    const count = await complete(id, name);
+    if (!restart) {
+      d.kill();
+      await d.respawn();
+      expect(await complete(id, name)).toBe(count);
+    }
+  }, 90_000);
+}
+
+for (const status of ["ready", "in_progress"]) {
+  test("concurrent card starts via " + status + ", question and resume", async () => {
+    const gate = s.gate(status);
+    const worker = s.gate(status + "worker");
+    const name = status + "task";
+    s.set(name, [{ waitFile: worker.file }, {}]);
+    const marker = s.set(status, [{}, { waitFile: gate.file, status: "questions", text: "Which list?" }, {}, {}]);
+    const id = await main(marker + "\n" + design);
+    try {
+      const moves = await Promise.all([card(id, status), card(id, status)]);
+      expect(moves.some(r => r.status === 200)).toBe(true);
+      await until(() => s.runs(status).length > 1);
+      expect((await view(d, slug, id)).status).toBe("in_progress");
+      expect([200, 409]).toContain((await card(id, status)).status);
+      expect(s.runs(status)).toHaveLength(2);
+      const create = () => d.api("POST", T, task(name).body, { "x-ckanban-run": slug + "/" + id });
+      const replies = await Promise.all([create(), create()]);
+      expect(replies.map(r => r.status).sort()).toEqual([200, 201]);
+      expect(replies[0].data.id).toBe(replies[1].data.id);
+      await until(() => s.runs(name).length > 0);
+      gate.release();
+      expect((await settled(d, slug, id, t => t.outcome === "needs_input")).status).toBe("review");
+      await chat(id, "Use the first list.");
+      await until(async () => {
+        const m = await view(d, slug, id);
+        return !m.running && m.status === "in_progress";
+      }, 15_000, "main to resume");
+      expect(s.runs(status)).toHaveLength(3);
+      expect(await tasks(id)).toHaveLength(1);
+    } finally {
+      gate.release();
+      worker.release();
+    }
+    await complete(id, name);
+  }, 75_000);
+}
