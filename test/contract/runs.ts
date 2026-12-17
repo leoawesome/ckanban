@@ -10,6 +10,8 @@ export interface Step {
   mode?: string;
   status?: "done" | "blocked" | "questions";
   summary?: string;
+  /** The reply above the result line, instead of "Work complete." ("" is an empty reply). */
+  text?: string;
   /** The result line's tryIt. */
   tryIt?: string;
   /** The result line's ideas. */

@@ -108,6 +108,9 @@ const TOOL_QUESTIONS: &str = "You never ask the user anything, and never use ask
 
 const WITH_YOU_QUESTIONS: &str = "You work with the user live: ask them with the ask_questions tool when you need them (a call to pick up, an approval, a code), and end with status \"questions\" while you wait. Your messages and forms show in the main ticket's chat, among its other messages, so make each one stand on its own: say what you need and what the user should do, in plain words. If they don't answer, you may remind them once with notify_user (tapping it opens the main ticket's chat). Your result still goes to your parent.";
 
+/// `RESULT_RULE`'s "done" also covers waiting on someone else; a tool ticket's "done" closes it for its parent.
+const TOOL_DONE: &str = "For your parent, status \"done\" means your work is finished. If it can't finish because it still waits on someone or something outside, don't end with \"done\": end with \"questions\" and say in your summary what it waits for, so your parent can decide.";
+
 /// The fixed header the board adds to a tool ticket's first prompt (`toolHeader`).
 pub fn tool_header(r: &ToolRole) -> String {
     let deps = if r.dep_reports.is_empty() {
@@ -155,7 +158,7 @@ pub fn tool_header(r: &ToolRole) -> String {
 /// Rules every run of a tool ticket gets (`toolRules`).
 pub fn tool_rules(r: &ToolRole) -> String {
     format!(
-        "- {}\n- {}\n- {}",
+        "- {}\n- {}\n- {}\n- {TOOL_DONE}",
         tool_land_rule(r),
         report_rule(&r.output_dir, r.same_reviewer),
         if r.with_you() { WITH_YOU_QUESTIONS } else { TOOL_QUESTIONS }

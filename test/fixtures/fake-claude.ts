@@ -23,7 +23,7 @@
 // FAKE_SCRIPT_DIR=<dir>: per-ticket scripts (outside-in contract tests, test/contract/runs-*.test.ts). A first prompt
 // containing `[fake:<name>]` ties the run's ticket (CKANBAN_TICKET) to <dir>/<name>.json, remembered in
 // <dir>/<slug>--<id>.name so later runs of that ticket use it too. The file is a JSON array of steps, one per run: the
-// first is taken and removed; none left behaves as FAKE_MODE. A step: { mode?, status?, summary?, prUrl?, noiseKb? (that
+// first is taken and removed; none left behaves as FAKE_MODE. A step: { mode?, status?, summary?, text? (the reply, instead of "Work complete."), prUrl?, noiseKb? (that
 // many assistant text events of about 1 KB each, for a long run log), files?: {rel: text}
 // (written in cwd), tryIt?: string (the result line's tryIt), ideas?: unknown[] (the result line's ideas), shape?: object (the result line's shape), writes?: {rel: text} (as files, each also named in a Write tool call), sh?: string[] (each run with sh -c in cwd), outputs?: {rel: text} (in CKANBAN_OUTPUT_DIR),
 // tools?: [{name, input, error?}] (each emitted as a tool call and its result, an error result when error is set; nothing is run),
@@ -165,7 +165,7 @@ if (process.env.FAKE_ARGS_FILE) {
     ...(env ? { env } : {}),
   }) + "\n");
 }
-type Step = { mode?: string; status?: string; summary?: string; tryIt?: string; ideas?: unknown[]; shape?: object; prUrl?: string; noiseKb?: number; files?: Record<string, string>; writes?: Record<string, string>; sh?: string[]; outputs?: Record<string, string>;
+type Step = { mode?: string; status?: string; summary?: string; text?: string; tryIt?: string; ideas?: unknown[]; shape?: object; prUrl?: string; noiseKb?: number; files?: Record<string, string>; writes?: Record<string, string>; sh?: string[]; outputs?: Record<string, string>;
   tools?: { name: string; input: Record<string, unknown>; error?: string }[];
   calls?: { method: string; path: string; body?: unknown }[]; waitFile?: string; limitResetInS?: number };
 let scriptName: string | null = null;
@@ -538,7 +538,7 @@ const steered = heard.slice(1);
 const status = step?.status ?? plan?.status ?? (mode === "blocked" ? "blocked" : mode === "questions" ? "questions" : "done");
 const text = mode === "noresult"
   ? "All done, no result line."
-  : `Work complete.${steered.length ? `\nSteered: ${steered.join(" | ")}` : ""}${decisions.length ? `\nAsks: ${decisions.join(" ")}` : ""}${process.env.FAKE_EXTRA ?? ""}${plan?.text ? `\n${plan.text}` : ""}\nCKANBAN_RESULT: ${JSON.stringify({ status, prUrl: pr, ...(process.env.FAKE_PRS ? { prUrls: process.env.FAKE_PRS.split(",") } : {}), ...(process.env.FAKE_QUIET ? { quiet: true } : {}), ...(process.env.FAKE_VERDICT ? { verdict: process.env.FAKE_VERDICT } : {}), ...(step?.tryIt !== undefined ? { tryIt: step.tryIt } : {}), ...(step?.shape ? { shape: step.shape } : {}), ...(step?.ideas ? { ideas: step.ideas } : {}), summary: step?.summary ?? `fake ${status}` })}`;
+  : `${step?.text ?? "Work complete."}${steered.length ? `\nSteered: ${steered.join(" | ")}` : ""}${decisions.length ? `\nAsks: ${decisions.join(" ")}` : ""}${process.env.FAKE_EXTRA ?? ""}${plan?.text ? `\n${plan.text}` : ""}\nCKANBAN_RESULT: ${JSON.stringify({ status, prUrl: pr, ...(process.env.FAKE_PRS ? { prUrls: process.env.FAKE_PRS.split(",") } : {}), ...(process.env.FAKE_QUIET ? { quiet: true } : {}), ...(process.env.FAKE_VERDICT ? { verdict: process.env.FAKE_VERDICT } : {}), ...(step?.tryIt !== undefined ? { tryIt: step.tryIt } : {}), ...(step?.shape ? { shape: step.shape } : {}), ...(step?.ideas ? { ideas: step.ideas } : {}), summary: step?.summary ?? `fake ${status}` })}`;
 for (const chunk of ["Work ", "complete."]) {
   if (process.env.FAKE_STREAM_DELAY) await Bun.sleep(Number(process.env.FAKE_STREAM_DELAY));
   emit({ type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: chunk } } });

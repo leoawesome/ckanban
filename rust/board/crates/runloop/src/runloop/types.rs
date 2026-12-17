@@ -26,6 +26,8 @@ pub struct Chat {
     pub nudge: bool,
     /// The first message read after a rest at a usage limit: the run is told to carry the cut-off work on too.
     pub after_limit: bool,
+    /// The board (not the user) sent this message while the ticket's last run still waited for the user's answer.
+    pub asked: bool,
 }
 
 impl Chat {

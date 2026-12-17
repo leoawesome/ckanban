@@ -91,22 +91,23 @@ pub fn chat_mode_for(status: &str) -> &'static str {
 pub fn chat_for(t: &Map<String, Value>, msg: &Map<String, Value>) -> Chat {
     let text = s(msg, "text").unwrap_or("").to_string();
     let status = s(t, "status").unwrap_or("").to_string();
+    let asked = s(t, "outcome") == Some("needs_input");
     // A follow-up comes back to the ticket's own work, wherever the card is; afterwards the card goes back there.
     if truthy(msg, "followUp") {
         let return_to = if status == "in_progress" { "review".to_string() } else { status };
-        return Chat { text, mode: "act".into(), raw: true, return_to: Some(return_to), follow_up: true, ..Default::default() };
+        return Chat { text, mode: "act".into(), raw: true, return_to: Some(return_to), follow_up: true, asked, ..Default::default() };
     }
     // The ticket's auto huddle wakes it: unattended work on its own ticket.
     if truthy(msg, "hostWake") {
-        return Chat { text, mode: "act".into(), raw: true, host_wake: true, ..Default::default() };
+        return Chat { text, mode: "act".into(), raw: true, host_wake: true, asked, ..Default::default() };
     }
     // A tool ticket's messages come from its parent: they continue its work, in any column.
     let mode = if truthy(t, "tool") { "act" } else { chat_mode_for(&status) }.to_string();
     if truthy(msg, "peer") {
-        return Chat { text, mode, raw: true, quiet: true, ..Default::default() };
+        return Chat { text, mode, raw: true, quiet: true, asked, ..Default::default() };
     }
     let outcome = t.get("outcome").cloned().unwrap_or(Value::Null);
-    let mut chat = Chat { text, mode, from: Some((status, outcome)), user: !truthy(msg, "fromPlanner"), after_limit: truthy(msg, "afterLimit"), ..Default::default() };
+    let mut chat = Chat { text, mode, from: Some((status, outcome)), user: !truthy(msg, "fromPlanner"), asked: asked && truthy(msg, "fromPlanner"), after_limit: truthy(msg, "afterLimit"), ..Default::default() };
     // `msg.slash` read as JS truthiness: an empty string is no command.
     let Some(slash) = s(msg, "slash").filter(|x| !x.is_empty()) else { return chat };
     // A local command (/compact) gets no reply from Claude: the card and outcome stay as they were.

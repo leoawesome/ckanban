@@ -331,30 +331,8 @@ fn own_attention(t: &Tk, s: Option<&Value>, running: bool, o: &Opts) -> Option<A
     if t.outcome_is("needs_input") && !closed {
         return Some(Attention::new("questions", "Needs your answer", since));
     }
-    if proposal_pending(t, s) {
-        return Some(Attention::new("proposal", "Review proposal", since));
-    }
-    if pending_unanswered(s, "pendingTeammates", t, "teammateCards") {
-        return Some(Attention::new("proposal", "Review proposed teammate", since));
-    }
-    if pending_unanswered(s, "pendingSquads", t, "squadCards") {
-        return Some(Attention::new("proposal", "Review proposed squad", since));
-    }
-    if pending_unanswered(s, "pendingAutomations", t, "automationCards") {
-        return Some(Attention::new("proposal", "Review proposed automation", since));
-    }
-    if let Some(Value::Array(a)) = get(s, "pendingScheduleDeletes") {
-        let waiting = a.iter().any(|c| {
-            let uuid = or_empty(c.get("uuid"));
-            let id = or_empty(c.get("id"));
-            !truthy(t.get("scheduleDeleteCards").and_then(|m| m.get(&uuid))) && o.schedules.as_ref().is_none_or(|s| s.contains(&id))
-        });
-        if waiting {
-            return Some(Attention::new("proposal", "Confirm deleting a schedule", since));
-        }
-    }
-    if pending_unanswered(s, "pendingHelperRules", t, "helperRuleCards") {
-        return Some(Attention::new("proposal", "Review a suggestion for your alerts", since));
+    if let Some(label) = card_waiting(t, s, o.schedules.as_ref()) {
+        return Some(Attention::new("proposal", label, since));
     }
     if t.status == "review" {
         return Some(Attention::new("review", "Ready for review", since));
@@ -364,6 +342,34 @@ fn own_attention(t: &Tk, s: Option<&Value>, running: bool, o: &Opts) -> Option<A
         return Some(Attention::new("reply", "New reply", since));
     }
     None
+}
+
+/// A card in the chat (a proposal, a teammate, a squad...) that still waits for the user, as the badge's words.
+/// `schedules`: the board's schedule ids, so a delete card for one that is gone doesn't count (None: every card does).
+pub fn card_waiting(t: &Tk, s: Option<&Value>, schedules: Option<&HashSet<String>>) -> Option<&'static str> {
+    if proposal_pending(t, s) {
+        return Some("Review proposal");
+    }
+    if pending_unanswered(s, "pendingTeammates", t, "teammateCards") {
+        return Some("Review proposed teammate");
+    }
+    if pending_unanswered(s, "pendingSquads", t, "squadCards") {
+        return Some("Review proposed squad");
+    }
+    if pending_unanswered(s, "pendingAutomations", t, "automationCards") {
+        return Some("Review proposed automation");
+    }
+    if let Some(Value::Array(a)) = get(s, "pendingScheduleDeletes") {
+        let waiting = a.iter().any(|c| {
+            let uuid = or_empty(c.get("uuid"));
+            let id = or_empty(c.get("id"));
+            !truthy(t.get("scheduleDeleteCards").and_then(|m| m.get(&uuid))) && schedules.is_none_or(|s| s.contains(&id))
+        });
+        if waiting {
+            return Some("Confirm deleting a schedule");
+        }
+    }
+    pending_unanswered(s, "pendingHelperRules", t, "helperRuleCards").then_some("Review a suggestion for your alerts")
 }
 
 /// A proposal card still waits for the user. In Backlog and Planning a card writes the ticket by itself

@@ -1456,6 +1456,19 @@ impl RunLoop {
                 result = Some(RunResult { status: "done".into(), ..r.clone() });
             }
         }
+        // So isn't a run that only waits for someone else (`waiting.rs`). Its work isn't finished: no done check, and
+        // neither the run's own move nor its follow-up's way back puts the card in Done.
+        let mut only_waits = false;
+        if let Some(r) = result.as_ref().filter(|r| r.status == "questions")
+            && self.only_waits(run, &current, r, &body, &[provider.turn_texts(&out.events), vec![final_text.clone()]].concat(), &out.events)
+        {
+            only_waits = true;
+            result = Some(RunResult { status: "done".into(), ..r.clone() });
+            let mut st = run.st.lock();
+            if st.self_move_on_done {
+                st.self_move = None;
+            }
+        }
         let nudge = chat.as_ref().is_some_and(|c| c.nudge);
         let prs = |cur: &Tk, urls: &[String]| crate::git::pr::add_prs(&Value::Object(cur.json.clone()), urls);
         if quiet && !refine && !nudge && let Some(r) = &result {
@@ -1571,7 +1584,7 @@ impl RunLoop {
             return Next::Done;
         }
         // The board's done check: a run that changed files and says it's done is checked before it can end that way.
-        let check_cmd = if !questions && !blocked && target.is_none() && result.as_ref().is_some_and(|r| r.status == "done") {
+        let check_cmd = if !questions && !only_waits && !blocked && target.is_none() && result.as_ref().is_some_and(|r| r.status == "done") {
             done_check::command(&prep.profile)
         } else {
             None
@@ -1588,6 +1601,9 @@ impl RunLoop {
                     self.patch_quiet(slug, id, obj(json!({ "doneChecks": done_check::with_entry(list, e) })));
                 }
             }
+        }
+        if only_waits && target.is_none() && base.get("status").and_then(Value::as_str) == Some("done") {
+            base.insert("status".into(), "review".into());
         }
         self.end_tail(slug, id, base, result, questions, blocked, chat, target, urls, &summary)
     }

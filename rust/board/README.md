@@ -742,6 +742,14 @@ After a run that may change files, a board with `reviewLimit` on (default 400 li
 undone (each run's `lines` in `run-undo.json`, counted from its undo copy). Main tickets with tasks are skipped. The
 view's `bigChange` compares it with the limit as it is now (`index/view.rs`); the card's chip offers to split the rest.
 
+## A run that only waits (`runloop/waiting.rs`)
+
+A run that ends with status `questions` but asks nothing, on a ticket (not a task, no live plan) with a follow-up set,
+is only waiting for someone else: `finish` ends it as `done`, so the card doesn't say "Needs your answer" and nobody is
+alerted. It stays in Review with its follow-up: no done check, and the run's own move to Done is dropped. Any sign of a
+question keeps `questions`: "?", bold text, tap replies, an open form, key box or card, a tool call that asks the user,
+an empty reply, or a question from an earlier run the user hasn't answered.
+
 ## Shape check (`runloop/shape.rs`, `prompts::rules::shape_rule`)
 
 A standalone ticket (not main, not a task) with `shapeCheck` on (set by the user only; the menu also offers it on a main

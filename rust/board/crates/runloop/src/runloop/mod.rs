@@ -21,6 +21,7 @@ pub mod done_check;
 pub use ckanban_board_sessions::runloop::{ask_pass, handoff_summary, ideas};
 pub mod try_it;
 pub mod shape;
+mod waiting;
 pub mod prompt;
 mod queue;
 mod resting;
