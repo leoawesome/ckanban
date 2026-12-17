@@ -26,20 +26,17 @@ documents name a Bun file (`src/...`), it is the code as it was before P4 (`git 
 `test/contract/` checks the contract from the outside only: it starts the daemon as its own process and then uses only
 HTTP, the CLI and reading the data folder. The tests import nothing from `src/` or `web/`
 (`test/contract/no-src-imports.test.ts` fails if one does). The server they start is the Rust binary
-(`rust/target/release/ckanban-rs`, which `bun run test` builds first). The tests that used to run Bun's server and the
+(reused or built by `bun run test`). The tests that used to run Bun's server and the
 Rust one side by side (`board-parity`, `board-reads`, `board-writes`, `board-family-writes`, `mcp-parity`) now check
 the server against Bun's answers and files recorded before P4 (`test/contract/golden/`, `golden.ts`).
 
 Which of these a `bun run test --related` runs after a server change: `RUST_AREAS` in `scripts/test-plan.ts` maps a
 Rust folder to the tests named for it (`rust/board/crates/runloop/src/quickchat/` runs `quickchat*.test.ts`), always with the smoke
 set `board-start`, `system` and `board-reads` (the daemon starts, takes its lock, serves health, version and the board
-reads). A changed Rust file in no listed area (unmapped) runs every contract test, so a missing entry never skips one;
-so do shared server code (the crates' top-level files such as `lib.rs`, `api.rs`, `main.rs`, `routes.rs`, any
-`Cargo.toml`/`Cargo.lock` or `build.rs`, and `rust/core/`) and a helper here (`daemon.ts` and the other non-test
-files). The run prints each changed file and the rule it matched. Name a new test after its area, or add its prefix to
-the table. The full `bun run test` always runs them all. When landing a ticket brings in new `main` commits, a clean
-rebase re-runs only `--related` (this branch's changed files, measured from the new `main`); a rebase with conflicts
-re-runs them all.
+reads). Shared or unmapped Rust changes keep the smoke set and any mapped matches. Contract helpers
+select their importers, with smoke checks for shared startup. Shared AI fakes select startup, run lifecycle and
+explicit users. Run `bun run test:contract` for all contracts or `bun run test --full` for all Bun tests.
+After bringing in new main commits, repeat related checks even when conflicts needed resolving.
 
 - `daemon.ts` starts a daemon: a free port, a temp data folder (`CKANBAN_HOME`), a temp `HOME`, a temp Claude config
   folder, a temp plain project folder (no git), the fake Claude from `test/fixtures/fake-claude.ts`, and stub
@@ -168,7 +165,7 @@ re-runs them all.
 - `memory.test.ts`: the move of a board's Notes for all at start, the `/memory` routes, and which lines reach a ticket's
   run, a visitor, a meeting seat and a floating chat.
 
-Run them with `bun test test/contract` (each file starts its own daemon, about half a second); `bun run test` runs them
+Run them with `bun test test/contract` (each file starts its own daemon, about half a second); `bun run test --full` runs them
 with everything else.
 
 To test another server: build it and run

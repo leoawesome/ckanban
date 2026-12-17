@@ -89,7 +89,7 @@ test("changed files count the branch's commits since main plus uncommitted and n
 test("shared setup uses a small server and UI sample", () => {
   for (const f of ["package.json", "test/preload.ts", "scripts/build-rust.sh"]) {
     const plan = relatedPlan(["web/src/app/App.tsx", f]);
-    expect(plan.extra).toEqual([...CONTRACT_SMOKE, "web/src/app/keynav.test.ts"].sort());
+    expect(plan.extra).toEqual([...CONTRACT_SMOKE, "scripts/style-scale.test.ts", "web/src/app/keynav.test.ts"].sort());
   }
   expect(relatedPlan(["rust/README.md"]).extra).toEqual([]);
 });
@@ -133,7 +133,7 @@ test("--related runs the tests that use a changed fixture, directly or through a
     ["test/support/board-env.ts", `export const FAKE = join(import.meta.dir, "..", "fixtures", "fake-claude.ts");`],
     ["test/contract/daemon.ts", `const FAKE = join(REPO, "test", "fixtures", "fake-claude.ts");`],
     ["src/board/a.test.ts", `import { FAKE } from "../../test/support/board-env";`],
-    ["test/contract/b.test.ts", `import { start } from "./daemon";`],
+    ["test/contract/b.test.ts", `import { start, FAKE_CLAUDE } from "./daemon";`],
     ["test/integration/c.test.ts", `import { x } from "../../src/cli/daemon";`],
     ["src/chat/d.test.ts", `readFileSync(join(dir, "fixtures", "context", "x.txt"))`],
     ["src/other.test.ts", `const y = 2;`],
@@ -195,4 +195,60 @@ test("Rust tests stay in the packages that changed", () => {
 test("a changed contract test still runs alongside a shared helper", () => {
   expect(relatedPlan(["test/contract/daemon.ts", "test/contract/tickets.test.ts"]).extra)
     .toEqual([...CONTRACT_SMOKE, "test/contract/tickets.test.ts"].sort());
+});
+
+test("a shared fake exercises startup and runs without pulling in every daemon importer", () => {
+  const { extra } = relatedPlan(["test/fixtures/fake-claude.ts"]);
+  for (const file of [...CONTRACT_SMOKE, "test/contract/runs-life.test.ts"]) expect(extra).toContain(file);
+  expect(extra).not.toContain("test/contract/board-cards.test.ts");
+});
+
+test("UI edits include the style checks that read files by path", () => {
+  for (const file of ["web/src/app/styles.css", "web/src/app/App.tsx"]) {
+    expect(relatedPlan([file]).extra).toContain("scripts/style-scale.test.ts");
+  }
+});
+
+test("daemon fixtures follow assistant controls through helpers, including Grok using agy", () => {
+  const files = new Map([
+    ["test/fixtures/fake-agy.ts", 'import "./protocol";'],
+    ["test/contract/daemon.ts", 'const bin = "fake-agy.ts"; const log = env.FAKE_GROK_LOG;'],
+    ["test/contract/turn.ts", 'import { start } from "./daemon"; export const turn = () => start().env.FAKE_GROK_LOG;'],
+    ["test/contract/chat.test.ts", 'import { turn } from "./turn";'],
+    ["test/contract/auth.test.ts", 'import { start } from "./daemon"; start().env.FAKE_AGY_STATE;'],
+    ["test/contract/other.test.ts", 'import { start } from "./daemon"; start().env.FAKE_CODEX_LOG;'],
+  ]);
+  expect(fixtureUsers(["protocol.ts"], files)).toEqual(["test/contract/auth.test.ts", "test/contract/chat.test.ts"]);
+});
+
+for (const [fake, users, excluded, crates] of [
+  ["claude", ["quickchat", "quickchat-ais", "quickchat-boxes", "runs-control", "huddle", "board-items", "tickets"], "quickchat-browser-turns", ["base", "runloop"]],
+  ["codex", ["quickchat-ais", "quickchat-browser-turns", "ask-ticket", "desk-moments", "huddle-meeting", "mcp", "teammates-delete"], "acp-send-now", ["ais"]],
+  ["agy", ["acp-send-now", "acp-stop-queue", "chat-guest", "desk-moments", "chat-rewind-ais"], "quickchat-ais", ["ais"]],
+] as const) {
+  test(`fake ${fake} selects indirect contract users and skips unrelated daemon users`, () => {
+    const { extra } = relatedPlan([`test/fixtures/fake-${fake}.ts`]);
+    for (const name of users) expect(extra).toContain(`test/contract/${name}.test.ts`);
+    for (const name of [excluded, "board-cards", "quickchat-read", "automations"]) expect(extra).not.toContain(`test/contract/${name}.test.ts`);
+  });
+  test(`fake ${fake} selects Rust tests that launch it by path`, () => {
+    expect(rustPackages([`test/fixtures/fake-${fake}.ts`])).toEqual(crates.map(name => `ckanban-board-${name}`));
+  });
+}
+
+test("prompt rules select board parity alongside the server smoke checks", () => {
+  const rules = "rust/board/crates/prompts/src/prompts/rules.rs";
+  expect(relatedPlan([rules]).extra).toEqual([...CONTRACT_SMOKE, "test/contract/board-parity.test.ts"].sort());
+});
+
+test.each([
+  ["board-parity", "board-parity"],
+  ["board-family-writes", "board-family-writes"],
+  ["board-reads", "board-reads"],
+  ["board-writes", "board-writes"],
+  ["mcp-parity", "mcp-parity"],
+  ["chat", "chat-golden"],
+  ["launches", "launch-golden"],
+])("recorded answers in %s.json select only their owning contract", (name, owner) => {
+  expect(relatedPlan([`test/contract/golden/${name}.json`]).extra).toEqual([`test/contract/${owner}.test.ts`]);
 });

@@ -261,6 +261,7 @@ fn every_prompt_is_buns_bytes() {
                 // Ticket and build (tool ticket) runs are told how to wait for a long command.
                 if matches!(c["fn"].as_str(), Some("firstRunPrompt" | "toolFirstPrompt")) {
                     assert!(t.contains(p::WAIT_RULE), "case {i} {name}: no wait rule");
+                    assert!(t.contains("related server and UI tests by default"), "case {i} {name}: no related test default");
                 }
                 let t = t.replace(&out_s, "@OUT@");
                 let ok = c["sha1"].as_str() == Some(sha1_hex(&t).as_str()) && c["len"].as_u64() == Some(t.len() as u64);

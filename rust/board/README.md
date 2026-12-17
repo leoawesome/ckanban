@@ -665,7 +665,7 @@ and `chats.ts`. Drafts, fresh chat and session, take-over and link-session came 
 F1 ran every contract test in board mode (`test:contract:rust-board`), a board parity script on Bun's full mode and
 the Rust board side by side, a dry run on a copy of the real data folder (`scripts/rust-board-dryrun.ts`) and the
 10,000-ticket bench (`scripts/rust-trial-bench.ts`). Results: `docs/rust-port.md`, "The Rust board: ready to
-switch?". Since P4 `bun run test` runs every contract test against this board, the parity script checks it against
+switch?". Since P4 `bun run test:contract` runs every contract test against this board, the parity script checks it against
 Bun's recorded answers (`test/contract/golden/board-parity.json`), and the big-board check is `bun run speedcheck`;
 the dry run and the bench are in version history (fca356b2).
 

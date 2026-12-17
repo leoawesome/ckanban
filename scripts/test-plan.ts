@@ -28,6 +28,7 @@ export const RUST_AREAS: [area: string, tests: string[]][] = [
   ["rust/board/crates/runloop/src/quickchat/", ["quickchat"]],
   ["rust/board/crates/huddles/src/huddles/", ["huddle"]],
   ["rust/board/crates/git/src/huddles/", ["huddle"]],
+  ["rust/board/crates/prompts/src/prompts/rules.rs", ["board-parity"]],
   ["rust/board/crates/prompts/src/team/", ["huddle", "board-extras", "memory", "teammates"]],
   ["rust/board/crates/base/src/team/", ["huddle", "board-extras"]],
   ["rust/board/src/teammates/", ["teammates", "huddle", "schedule-runs-on"]],
@@ -141,6 +142,12 @@ export const SAMPLE = [...CONTRACT_SMOKE, "web/src/app/keynav.test.ts"];
 export function rustPackages(changed: string[], cwd = process.cwd()): string[] {
   const names = new Set<string>();
   for (const file of changed) {
+    // runner_fake.rs and quickchat_fake.rs launch Claude, codex_fake.rs and acp_fake.rs launch the other two.
+    if (file === "test/fixtures/fake-claude.ts") {
+      names.add("ckanban-board-base");
+      names.add("ckanban-board-runloop");
+    }
+    if (file === "test/fixtures/fake-codex.ts" || file === "test/fixtures/fake-agy.ts") names.add("ckanban-board-ais");
     if (!file.startsWith(RUST) || file.endsWith(".md")) continue;
     if (file === "rust/board/tests/fixtures/prompts.json") {
       names.add("ckanban-board-prompts");
@@ -161,6 +168,9 @@ export function rustPackages(changed: string[], cwd = process.cwd()): string[] {
 
 export function relatedPlan(changed: string[], cwd = process.cwd()) {
   const extra = new Set<string>(changed.some(f => SHARED_SETUP.includes(f)) ? SAMPLE : []);
+  if (changed.some(f => f === "web/src/app/styles.css" || (f.startsWith("web/src/") && f.endsWith(".tsx")))) {
+    extra.add("scripts/style-scale.test.ts");
+  }
   const files = sourceFiles(cwd);
   const contract = [...files.keys()].filter((t) => t.startsWith(CONTRACT) && TEST_FILE.test(t)).sort();
   const picked = rustContract(changed, contract, files);
@@ -179,6 +189,17 @@ export function rustContract(changed: string[], contract: string[], files?: Map<
     for (const t of CONTRACT_SMOKE) if (contract.includes(t)) tests.add(t);
   };
   for (const f of changed) {
+    // Golden reads these by name. Chat and launches read their files directly.
+    const recording = /^test\/contract\/golden\/([^/]+)\.json$/.exec(f)?.[1];
+    if (recording) {
+      const owner = recording === "chat" ? "chat-golden" : recording === "launches" ? "launch-golden" : recording;
+      const test = `${CONTRACT}${owner}.test.ts`;
+      if (contract.includes(test)) {
+        tests.add(test);
+        why.push(`${f}: recorded answers -> ${test}`);
+      }
+      continue;
+    }
     if (f.startsWith(CONTRACT) && TEST_FILE.test(f) && contract.includes(f)) tests.add(f);
     if (f.startsWith(CONTRACT) && !TEST_FILE.test(f) && /\.tsx?$/.test(f)) {
       const users = files ? helperUsers(f, files) : { all: "importers not worked out" };
@@ -294,6 +315,26 @@ export function sourceFiles(cwd: string): Map<string, string> {
   return out;
 }
 
+// daemon.ts installs these on PATH. Follow controls through helpers, plus calls that use default
+// replies without setting a control (ticket runs, side calls, model lists, guest turns and handovers).
+const DAEMON_FAKES = [
+  {
+    file: "fake-claude.ts",
+    controls: /\bfakeMode\b|\bFAKE_(?:CLAUDE|MODE|TRANSCRIPT|SCRIPT_DIR|ARGS_FILE)\b/,
+    defaults: ["board-items", "tickets", "huddle", "mcp", "remote", "schedule-runs-on", "schedules"],
+  },
+  {
+    file: "fake-codex.ts",
+    controls: /\bFAKE_CODEX/,
+    defaults: ["ask-ticket", "desk-moments", "huddle-meeting", "mcp", "mcp-create-teammate", "teammates-delete"],
+  },
+  {
+    file: "fake-agy.ts",
+    controls: /\bFAKE_(?:AGY|GROK)/,
+    defaults: ["acp-send-now", "acp-stop-queue", "chat-guest", "desk-moments", "teammates-delete"],
+  },
+];
+
 /**
  * Test files that use one of these fixtures (names right under test/fixtures/, e.g. "fake-claude.ts" or "context"):
  * they name it in a path or import, or use a helper in test/ (support, contract, other fixtures) that does.
@@ -305,6 +346,18 @@ export function fixtureUsers(fixtures: string[], files: Map<string, string>): st
   // A fixture is named by its file name in a path or path part ("fake-claude.ts", "fixtures/context/x").
   const fixturePattern = (f: string) => ({ re: new RegExp(`["'/]${esc(stem(f))}(\\.tsx?)?["'/]`), dir: null as string | null });
   const patterns = fixtures.map(fixturePattern);
+  const controls: RegExp[] = [];
+  const defaults = new Set<string>();
+  const addControls = (name: string) => {
+    const fake = DAEMON_FAKES.find(f => f.file === name);
+    if (!fake) return;
+    // Claude's other controls have no provider prefix. Read the names from the fake itself.
+    const keys = files.get(FIXTURES + name)?.match(/\bFAKE_[A-Z_0-9]+\b/g) ?? [];
+    const re = keys.length ? new RegExp(`${fake.controls.source}|\\b(?:${[...new Set(keys)].join("|")})\\b`) : fake.controls;
+    controls.push(re);
+    for (const test of fake.defaults) defaults.add(`${CONTRACT}${test}.test.ts`);
+  };
+  for (const fixture of fixtures) addControls(fixture);
   // A helper by an import of it: "./board-env" from its own folder, or ".../support/board-env" from anywhere.
   const helperPattern = (h: string) => {
     const dir = h.split("/").slice(-2, -1)[0];
@@ -314,19 +367,29 @@ export function fixtureUsers(fixtures: string[], files: Map<string, string>): st
     const m = files.get(file)!.match(p.re);
     return !!m && (p.dir === null || !m[1]!.startsWith("./") || file.startsWith(p.dir + "/"));
   };
+  const affected = (file: string) => patterns.some(p => uses(file, p)) ||
+    (file.startsWith("test/") && !file.startsWith(FIXTURES) && controls.some(re => re.test(files.get(file)!)));
   // Until nothing new: helpers in test/ (support, contract, other fixtures) that use what changed count as changed too.
   const helpers = [...files.keys()].filter((f) => f.startsWith("test/") && !TEST_FILE.test(f));
   const reached = new Set<string>();
   for (let grew = true; grew; ) {
     grew = false;
     for (const h of helpers) {
-      if (!reached.has(h) && patterns.some((p) => uses(h, p))) {
+      if (!reached.has(h) && affected(h)) {
         reached.add(h);
+        // Every daemon importer would otherwise run, even tests that never start an AI.
+        if (SHARED_CONTRACT_HELPERS.includes(h)) continue;
+        if (h.startsWith(FIXTURES)) addControls(basename(h));
         patterns.push(h.startsWith(FIXTURES) ? fixturePattern(h) : helperPattern(h));
         grew = true;
       }
     }
   }
-  return [...files.keys()].filter((f) => TEST_FILE.test(f) && patterns.some((p) => uses(f, p))).sort();
+  const selected = new Set([...files.keys()].filter(f => TEST_FILE.test(f) && affected(f)));
+  if (SHARED_CONTRACT_HELPERS.some(h => reached.has(h))) {
+    for (const t of [...CONTRACT_SMOKE, "test/contract/runs-life.test.ts"]) if (files.has(t)) selected.add(t);
+    for (const test of defaults) if (files.has(test)) selected.add(test);
+  }
+  return [...selected].sort();
 }
 
