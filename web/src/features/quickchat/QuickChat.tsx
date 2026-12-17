@@ -744,7 +744,8 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, makeBar, onCreated,
     setSending(true);
     setBlock(null);
     try {
-      const c = id ? await api.chatSend(slug, id, text) : await api.newChat(slug, text, ai);
+      const origin = { restartEligible: given === undefined };
+      const c = id ? await api.chatSend(slug, id, text, origin) : await api.newChat(slug, text, ai, origin);
       if (!id) onCreated(c);
     } catch (e: any) {
       setPending((ps) => ps.filter((p) => p.text !== text));

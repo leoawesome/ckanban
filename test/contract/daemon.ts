@@ -268,7 +268,7 @@ export async function startDaemon(opts: StartOptions = {}): Promise<Daemon> {
     }
   };
 
-  return { pid: proc.pid, port, url, remotePort, cfPort, home, project, env, chromeStarts, api, cli, log, exited, respawn, kill, stop };
+  return { get pid() { return proc.pid; }, port, url, remotePort, cfPort, home, project, env, chromeStarts, api, cli, log, exited, respawn, kill, stop };
 }
 
 /** Polls `fn` until it returns a truthy value (or throws after `ms`). */

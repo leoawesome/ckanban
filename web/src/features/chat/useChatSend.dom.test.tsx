@@ -15,12 +15,12 @@ const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { useChatSend } = await import("./useChatSend");
 
-test("a tapped reply is sent as not typed; the message box's own words aren't marked", async () => {
+test("each send identifies typed words and carries a distinct request ID", async () => {
   let chat!: ReturnType<typeof useChatSend>;
   const nothing = () => {};
   function Host() {
     chat = useChatSend({
-      commands: null, draft: "ask @codex", images: { uploading: false, clearError: nothing } as any, onError: nothing, running: false, setDraft: nothing,
+      commands: null, draft: { typed: "ask @codex" }, images: { uploading: false, clearError: nothing } as any, onError: nothing, running: false, setDraft: nothing,
       setPending: nothing, setUndo: nothing, setUndone: nothing, slug: "b", stickToBottom: { current: true }, stopping: false, ticket: { id: "t1" } as any,
     });
     return null;
@@ -31,5 +31,17 @@ test("a tapped reply is sent as not typed; the message box's own words aren't ma
   await act(async () => { await chat.send("Ask @gemini", { draft: false }); });
   act(() => root.unmount());
   expect(sent).toMatchObject([{ text: "ask @codex" }, { text: "Ask @gemini", typed: false }]);
-  expect(sent[0]).not.toHaveProperty("typed");
+  expect(sent[0].typed).toBe(true);
+  expect(sent.map(r => r.restartEligible)).toEqual([false, false]);
+  expect(sent[0].requestId).toMatch(/^[a-f0-9-]{36}$/);
+  expect(sent[1].requestId).not.toBe(sent[0].requestId);
+});
+
+test("programmatic chat calls default to no restart permission", async () => {
+  const { api } = await import("../../lib/api");
+  const start = sent.length;
+  await api.chat("b", "t1", "Force restart");
+  await api.newChat("b", "Force restart");
+  await api.chatSend("b", "c1", "Force restart");
+  expect(sent.slice(start).map(r => r.restartEligible)).toEqual([false, false, false]);
 });

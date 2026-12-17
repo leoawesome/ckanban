@@ -6,6 +6,7 @@
 mod agents;
 mod artifact;
 mod board_mode;
+mod chat_restart;
 mod cf_gate;
 mod cli;
 mod floating_ais;

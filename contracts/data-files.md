@@ -4,6 +4,14 @@ Every file and folder the daemon keeps under its data folder, as of v0.18.1. Pat
 folder (`root`), which is `defaultRoot()` in `src/core/store.ts`: `$CKANBAN_HOME` if set, else `~/.claude-kanban`.
 `Store` creates `root/profiles/` when it starts; every other file and folder is created on its first write.
 
+## Chat restarts
+
+`restart-requests/<uuid>` is an empty file created exclusively when a verified owner submits a restart
+command, before checking conditions. It prevents reuse across processes, including after a refusal.
+There is no pending action on disk. `profiles/<slug>/tickets/<id>/restart-receipts.json` and
+`profiles/<slug>/chats/<id>.restarts.json` keep the last 32 successful chat restart exchanges for display.
+The accepting process hides its own confirmation so only a subsequent start shows it.
+
 ## Conventions
 
 ### Tiers

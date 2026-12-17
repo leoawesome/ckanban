@@ -209,6 +209,14 @@ type Later = Box<dyn FnOnce(&Huddles) + Send>;
 type HostStates = Arc<BTreeMap<String, Value>>;
 type Hosted = Arc<HashMap<String, Vec<Arc<Obj>>>>;
 
+#[derive(Default)]
+struct RestartDecision {
+    live_version: u64,
+    last_live: String,
+    // Some(false) allows active rooms to save interruption markers at shutdown.
+    accepted: Option<bool>,
+}
+
 pub struct Huddles {
     me: std::sync::Weak<Huddles>,
     pub files: Arc<HuddleFiles>,
@@ -220,6 +228,7 @@ pub struct Huddles {
     pub team: Arc<Team>,
     learn: RwLock<Option<Learn>>,
     op: ReentrantMutex<()>,
+    restart: Mutex<RestartDecision>,
     /// Held across a save and its recorded stamp, and across a read's guard.
     stamps: ReentrantMutex<()>,
     later: Mutex<Vec<Later>>,
@@ -252,6 +261,7 @@ impl Huddles {
             team,
             learn: RwLock::new(None),
             op: ReentrantMutex::new(()),
+            restart: Mutex::default(),
             stamps: ReentrantMutex::new(()),
             later: Mutex::new(Vec::new()),
             saved: Mutex::new(HashMap::new()),
@@ -379,8 +389,42 @@ impl Huddles {
         Some(self.guard(slug, h))
     }
 
+    /// The same stamp lock covers every creation, resume and live update. Walk
+    /// files outside it on the blocking pool, then validate the snapshot and
+    /// reserve shutdown before another huddle can save a live state.
+    pub fn reserve_chat_restart(&self, conditional: bool) -> Result<(), String> {
+        let version = { let _g = self.stamps.lock(); self.restart.lock().live_version };
+        if conditional && let Some(name) = self.files.restart_blocker().map_err(|e| format!("Could not verify huddles on every board ({e}). Nothing queued."))? {
+            return Err(format!("Huddle {name} is running. Nothing queued. Send “Force restart the board now” to override."));
+        }
+        self.commit_restart(version, conditional)
+    }
+
+    fn commit_restart(&self, version: u64, conditional: bool) -> Result<(), String> {
+        let _g = self.stamps.lock();
+        let mut state = self.restart.lock();
+        if state.accepted.is_some() { return Err("The board is already restarting.".into()); }
+        if conditional && version != state.live_version {
+            return Err(format!("Huddle {} became active during the check. Nothing queued. Send a fresh request.", state.last_live));
+        }
+        state.accepted = Some(conditional);
+        Ok(())
+    }
+
+    pub fn cancel_chat_restart(&self) {
+        self.restart.lock().accepted = None;
+    }
+
     fn save(&self, slug: &str, h: &Obj) -> R<()> {
         let _g = self.stamps.lock();
+        if s(h, "status") == "live" {
+            let mut state = self.restart.lock();
+            if state.accepted == Some(true) {
+                return fail(409, "The board is restarting. Try again after it returns.");
+            }
+            state.live_version = state.live_version.wrapping_add(1);
+            state.last_live = format!("{} on {slug}", s(h, "id"));
+        }
         self.files.save(slug, h).map_err(|e| Fail::new(500, e.to_string()))?;
         let id = s(h, "id").to_string();
         self.saved.lock().insert(format!("{slug}/{id}"), (self.files.stamp(slug, &id), h.clone()));
@@ -3020,3 +3064,27 @@ impl crate::team::LearningCards for Huddles {
     }
 }
 
+
+#[cfg(test)]
+mod restart_tests {
+    use super::*;
+
+    #[test]
+    fn a_start_after_the_scan_wins_and_a_start_after_the_decision_cannot_save() {
+        let root = tempfile::tempdir().unwrap();
+        let h = Huddles::new(root.path(), Arc::new(Team::new(root.path())));
+        std::fs::create_dir_all(root.path().join("profiles")).unwrap();
+        let version = h.restart.lock().live_version;
+        assert!(h.files.restart_blocker().unwrap().is_none());
+        let mut room = obj([("id", "h_race".into()), ("status", "live".into())]);
+        h.save("other", &room).unwrap();
+        let error = h.commit_restart(version, true).unwrap_err();
+        assert!(error.contains("h_race on other"));
+        room.insert("status".into(), "stopped".into());
+        h.save("other", &room).unwrap();
+        assert!(h.restart.lock().accepted.is_none());
+        h.reserve_chat_restart(true).unwrap();
+        room.insert("status".into(), "live".into());
+        assert!(h.save("other", &room).is_err());
+    }
+}

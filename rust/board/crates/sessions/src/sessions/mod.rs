@@ -29,3 +29,4 @@ pub mod routes;
 pub mod service;
 pub mod watcher;
 
+pub mod restart_receipts;

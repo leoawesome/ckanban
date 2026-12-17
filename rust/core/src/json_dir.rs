@@ -71,6 +71,13 @@ pub fn huddle_json(name: &str) -> bool {
 }
 
 impl<T> JsonDir<T> {
+    /// Reuse one verified entry during a strict scan. A normal list skips
+    /// unreadable records, so callers must check cache misses themselves.
+    pub fn unchanged(&self, dir: &Path, name: &str) -> Option<Arc<T>> {
+        let entry = self.dirs.get(dir)?.files.get(name)?;
+        (key_of(&dir.join(name))? == entry.key).then(|| entry.value.clone()).flatten()
+    }
+
     pub fn new(o: Options<T>) -> Self {
         Self { o, dirs: HashMap::new(), rechecking: false }
     }

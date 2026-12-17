@@ -287,7 +287,7 @@ impl Sessions {
         let parsed = sid.as_deref().and_then(|s| self.parse(&log, s));
         let dir = self.tickets.ticket_dir(slug, id);
         // `?earlier=<index>`: one earlier chat of the ticket alone (a chat left behind by a hand-off or a fresh chat).
-        let (all, current) = match query_get(q, "earlier") {
+        let (mut all, mut current) = match query_get(q, "earlier") {
             Some(e) => {
                 let Some(sid) = e.parse::<usize>().ok().and_then(|i| earlier_sessions(t).get(i).map(|(s, _)| s.clone())) else {
                     return err(404, "no such earlier chat on this ticket");
@@ -311,6 +311,9 @@ impl Sessions {
             }
             None => self.chat_entries_in(t, dir.as_deref(), &log),
         };
+        if query_get(q, "earlier").is_none() && let Some(dir) = dir {
+            current += super::restart_receipts::merge(&dir.join("restart-receipts.json"), &mut all);
+        }
         let len = all.len() as f64;
         // `Number(limit) || 100`: NaN counts as 0.
         let limit_raw = match query_get(q, "limit") {

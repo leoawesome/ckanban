@@ -72,6 +72,47 @@ impl HuddleFiles {
         self.dir.huddles_dir(slug)
     }
 
+    /// Unlike the normal best-effort list, missing or malformed records must
+    /// fail the condition. Stream one file at a time, never read message logs.
+    pub fn restart_blocker(&self) -> std::io::Result<Option<String>> {
+        use std::fs;
+        use std::io::{Error, ErrorKind};
+        for board in fs::read_dir(self.dir.profiles_dir())? {
+            let board = board?;
+            if !board.metadata()?.is_dir() { continue; }
+            let dir = board.path().join("huddles");
+            let rooms = match fs::read_dir(&dir) {
+                Err(e) if e.kind() == ErrorKind::NotFound => continue,
+                other => other?,
+            };
+            for room in rooms {
+                let room = room?;
+                let name = room.file_name();
+                let Some(file) = name.to_str().filter(|n| n.is_ascii() && huddle_json(n)) else { continue };
+                let cached = self.files.lock().unchanged(&dir, file);
+                let h: Arc<Obj> = match cached {
+                    Some(h) => h,
+                    None => {
+                        if !room.file_type()?.is_file() { return Err(Error::new(ErrorKind::InvalidData, file.to_string())); }
+                        Arc::new(serde_json::from_reader(std::io::BufReader::new(fs::File::open(room.path())?))?)
+                    }
+                };
+                if file != format!("{}.json", s(&h, "id")) {
+                    return Err(Error::new(ErrorKind::InvalidData, format!("invalid huddle in {file}")));
+                }
+                match h.get("status").and_then(Value::as_str) {
+                    Some("stopped" | "closed") => continue,
+                    Some("live") => {
+                        let topic: String = s(&h, "topic").chars().take(100).collect();
+                        return Ok(Some(format!("{topic} ({}) on {}", s(&h, "id"), board.file_name().to_string_lossy())));
+                    }
+                    _ => return Err(Error::new(ErrorKind::InvalidData, format!("unknown state in {file}"))),
+                }
+            }
+        }
+        Ok(None)
+    }
+
     /// `huddleIndex`: the board's huddles, oldest first (shared).
     pub fn index(&self, slug: &str) -> Arc<Vec<Arc<Obj>>> {
         self.files.lock().list(&self.huddles_dir(slug))

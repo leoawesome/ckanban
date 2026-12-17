@@ -278,6 +278,27 @@ session's running `total_cost_usd`; the growth counts, on the line's local day),
 quick chats' `chats/<id>.activity.jsonl` and `.side-spend.jsonl`, and its entry in `spend-days.json`. Files untouched
 since local midnight are skipped. The answer is reused for 5 seconds.
 
+### Immediate restarts in chat
+
+In a ticket or quick chat with any teammate, send **Force restart the board now** as a message on its own.
+Add **only if no huddle is running** to check every board. The board names a blocking huddle and leaves
+nothing queued. A stopped or closed room does not block. Send a fresh message to override or retry.
+An ordinary restart still waits for quiet.
+
+The board handles this command directly on ticket `POST /chat`, new quick chat `POST /chats` and
+`POST /chats/:cid/messages`. The composer supplies both `typed: true` and `restartEligible: true` for direct input.
+Missing or false flags disable the command. Legacy ticket drafts retain guest mentions with `typed: true`
+and no restart eligibility. Held suggestions and generated replies cannot opt in.
+The page supplies a fresh UUID `requestId` per send and
+`x-ckanban-source: ui`. The same owner check as Restart now is required. A run, an outside client,
+a generated reply, a file or a quote grants no permission. There is no permission for MCP to hold or replay.
+The server matches the entire message, ignoring case and optional “please” and final period or exclamation.
+“Force restart” and “Restart the board now” also work. Only the no-running-huddles condition is supported.
+Other messages cannot trigger an immediate restart. An unrecognized condition on the command is refused.
+A duplicate ID or blocked command returns 409. The normal chat response on success starts no new AI turn.
+After restart, the original conversation includes the request and one board confirmation. Active work
+uses the same recovery as the browser's Restart now control.
+
 ### Activity for the menu bar
 
 `GET /api/activity` (contract test `test/contract/activity.test.ts`) answers from memory and the Inbox's own rows,
@@ -2238,7 +2259,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
-| POST | `/chat` | `{text, fresh?, keep?, typed?}` | Verified teammate requests during automatic work wait for a user reply with Team access. Other callers wait for a verified user reply to finish. 202 `TicketView` (the user's message naming a guest, `@codex` or a teammate, goes to that guest only and adds `guestTurn: <id>`: see "Chat guests" below; a fourth message waiting for one busy guest is 429; the user's own message, not a run's, huddle's or outside session's, closes the chat's newest open Connect box as `connectCards[uuid] = {state: "carried", service, at}`, as in a quick chat; while a run works, the message is in `queued` and steers it; `/model` and `/effort` without arguments report the setting in `notice` even during work or shutdown. Changes including resets and `/effort ultracode` return 409 while working or stopping; from outside the board (see `x-ckanban-source`) also an `outsideIn` mark, newest 30) | 400 no text, 403 run rights, 409 loop or conflict, 500 other refusals (see Quirks) |
+| POST | `/chat` | `{text, fresh?, keep?, typed?, restartEligible?, requestId?}` | Verified teammate requests during automatic work wait for a user reply with Team access. Other callers wait for a verified user reply to finish. 202 `TicketView` (the user's message naming a guest, `@codex` or a teammate, goes to that guest only and adds `guestTurn: <id>`: see "Chat guests" below; a fourth message waiting for one busy guest is 429; the user's own message, not a run's, huddle's or outside session's, closes the chat's newest open Connect box as `connectCards[uuid] = {state: "carried", service, at}`, as in a quick chat; while a run works, the message is in `queued` and steers it; `/model` and `/effort` without arguments report the setting in `notice` even during work or shutdown. Changes including resets and `/effort ultracode` return 409 while working or stopping; from outside the board (see `x-ckanban-source`) also an `outsideIn` mark, newest 30) | 400 no text, 403 run rights, 409 loop or conflict, 500 other refusals (see Quirks) |
 | POST | `/queued/:msgId` (all three: not a run, a huddle helper or a remote agent, 403) | body ignored | 202 `TicketView` (sends a message left unsent by Stop now; a message waiting for the turn of an AI without `steer` (Gemini, Grok): Send now, the turn ends early (ACP `session/cancel`) and the message starts the next one) | 403, 404, 409 |
 | PATCH | `/queued/:msgId` | `{text}` | 200 `TicketView` | 400, 403, 404, 409 |
 | DELETE | `/queued/:msgId` | | 200 `TicketView` | 403, 404, 409 |

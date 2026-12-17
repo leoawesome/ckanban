@@ -98,7 +98,7 @@ import { recentOutputs } from "../files/outputsOnce";
 import { useStop } from "./useStop";
 import { WaitingCard, UserText, WakeNote, type Block, speaker, OLD_LINE_MIN_TOKENS, before, CARDS, group, HANDOFF_RETRY_MS, SENDING_RECHECK_MS, UNREADABLE, RESEND, RETRY, REFINE, ChatFiles, delivered, OPEN_REUSE_MS, SIDE_WAIT_MS } from "./ChatParts";
 import { useChatForms, type CardActions } from "./useChatForms";
-import { useChatSend } from "./useChatSend";
+import { type ChatDraft, draftText, isTypedDraft, useChatSend } from "./useChatSend";
 import { QuickReplies } from "./QuickReplies";
 import { quickReplies } from "./quickReplyRules";
 import { useQueuedEdits } from "./useQueuedEdits";
@@ -192,7 +192,15 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   pendingRef.current = pending;
   const queued = ticket.queued ?? [];
   // Unsent text survives closing the drawer, switching tickets and reloads.
-  const [draft, setDraft] = usePersistentState(draftKey(slug, ticket.id), () => "", (v) => !v.trim(), (v) => typeof v === "string");
+  // Older boards saved typed drafts and suggestions as plain strings. Keep guest mentions, but no restart until cleared.
+  const [stored, storeDraft] = usePersistentState<ChatDraft>(draftKey(slug, ticket.id), () => "",
+    (v) => !draftText(v).trim(), (v) => typeof v === "string" || isTypedDraft(v) || typeof v?.suggestion === "string");
+  const draft = draftText(stored);
+  const setDraft = (next: string | ((prev: string) => string)) => storeDraft((prev) => {
+    const text = typeof next === "function" ? next(draftText(prev)) : next;
+    if (!text.trim() || !draftText(prev).trim() || isTypedDraft(prev)) return { typed: text };
+    return typeof prev === "string" ? text : { suggestion: text };
+  });
   const images = useImagePaste(setDraft);
   // Typing `@` lists other AIs and teammates who can answer here (chat guests), then the snippets.
   const guests = useGuests(slug, ticket);
@@ -279,12 +287,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     return () => clearTimeout(t);
   }, [pageIn, ticket.id]);
 
-  // Resolves to the loaded tail (null when a newer load won or there is no session).
+  // A board command can have a reply before the first AI session exists.
   const loadTail = useCallback(async (): Promise<SessionEntry[] | null> => {
-    if (!ticket.sessionId) {
-      setPage({ entries: [], start: 0 });
-      return null;
-    }
     const seq = ++tailSeq.current;
     const r = await api.conversation(slug, ticket.id);
     if (seq < tailApplied.current) return null;
@@ -569,12 +573,12 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const {
     asking, old, send, sendFresh, submit,
   } = useChatSend({
-    commands, draft, images, onError, running, setDraft, setPending, setUndo, setUndone, slug, stickToBottom,
+    commands, draft: stored, images, onError, running, setDraft: storeDraft, setPending, setUndo, setUndone, slug, stickToBottom,
     stopping, ticket,
   });
   /** Hold on a quick reply: it goes into the message box to edit before sending. */
   const editQuick = (t: string) => {
-    setDraft(t);
+    storeDraft({ suggestion: t });
     requestAnimationFrame(() => {
       const box = composer.current;
       if (!box) return;

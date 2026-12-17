@@ -9,19 +9,24 @@ import { type Pending } from "../../lib/pendingBubbles";
 import { capMap } from "./chatMemo";
 import { oldChatOk, OLD_CHAT_OK_MAX } from "./ChatParts";
 
+export type ChatDraft = string | { suggestion: string } | { typed: string };
+export const isTypedDraft = (v: ChatDraft): v is { typed: string } =>
+  typeof v === "object" && v !== null && "typed" in v && typeof v.typed === "string";
+export const draftText = (v: ChatDraft) => typeof v === "string" ? v : isTypedDraft(v) ? v.typed : v.suggestion;
+
 /** Chat's Send: the old-chat ask, sending once and the optimistic bubble (moved from Chat.tsx). */
-type SendHow = { fresh?: boolean; keep?: boolean; draft?: boolean };
+type SendHow = { fresh?: boolean; keep?: boolean; draft?: boolean; restartEligible?: boolean };
 
 export function useChatSend({
-  commands, draft, images, onError, running, setDraft, setPending, setUndo, setUndone, slug, stickToBottom, stopping,
+  commands, draft: stored, images, onError, running, setDraft, setPending, setUndo, setUndone, slug, stickToBottom, stopping,
   ticket,
 }: {
   commands: SlashCommand[] | null;
-  draft: string;
+  draft: ChatDraft;
   images: ReturnType<typeof useImagePaste>;
   onError: (m: string) => void;
   running: boolean;
-  setDraft: (next: string | ((prev: string) => string)) => void;
+  setDraft: (next: ChatDraft) => void;
   setPending: Dispatch<SetStateAction<Pending[]>>;
   setUndo: Dispatch<SetStateAction<UndoInfo | null>>;
   setUndone: Dispatch<SetStateAction<string | null>>;
@@ -30,6 +35,7 @@ export function useChatSend({
   stopping: boolean;
   ticket: Ticket;
 }) {
+  const draft = draftText(stored);
   // An old chat re-reads in full: the footer says so, and the first Send asks (Send anyway / Send in a fresh chat).
   const old = oldChat({ cache: ticket.session?.cache, running, freshSession: ticket.freshSession, now: Date.now() });
   const okKey = `${slug}/${ticket.id}`;
@@ -50,7 +56,7 @@ export function useChatSend({
     }
     setAskOld(false);
     // An old chat the user confirmed (Send anyway, or Enter again): the server keeps it rather than starting fresh.
-    send(draft, { keep: !!old });
+    send(draft, { restartEligible: isTypedDraft(stored), keep: !!old });
   };
   const sendingNow = useRef(new Set<string>());
   const sendFresh = () => {
@@ -60,7 +66,7 @@ export function useChatSend({
       capMap(oldChatOk, OLD_CHAT_OK_MAX);
     }
     setAskOld(false);
-    send(draft, { fresh: true });
+    send(draft, { restartEligible: isTypedDraft(stored), fresh: true });
   };
 
   /** `draft: false` (a quick reply tap) leaves what the user is typing in the message box alone. */
@@ -91,14 +97,14 @@ export function useChatSend({
     setUndone(null);
     try {
       // Words the user only tapped (a ready reply) call no visitor, whoever they name.
-      const r = await api.chat(slug, ticket.id, t, fromBox ? how : { ...how, typed: false });
+      const r = await api.chat(slug, ticket.id, t, fromBox && (typeof stored === "string" || isTypedDraft(stored)) ? how : { ...how, typed: false });
       // Steering or waiting for a slot: the server queue now shows it. A reply it started keeps its plain bubble while the
       // board holds it until Claude reads it. /clear and /model: the board ran them, nothing reaches the session.
       // A message to a chat guest (@codex, @teammate): only the guest gets it, and its turn shows the user's line.
       if (r.guestTurn || (r.queued?.some((q) => q.text === t) && (steer || !r.running)) || messageCommand(t, commands)?.source === "board") setPending((ps) => ps.filter((p) => p.text !== t));
     } catch (e: any) {
       setPending((ps) => ps.filter((p) => p.text !== t));
-      if (fromBox) setDraft(t);
+      if (fromBox) setDraft(stored);
       onError(e.message);
     }
   };

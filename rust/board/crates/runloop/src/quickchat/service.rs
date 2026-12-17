@@ -611,22 +611,27 @@ impl QuickChats {
     /// `send`: a message in a new chat (id None), to a reply in progress, or as a new reply in the same conversation.
     /// Blocking (file reads and writes).
     pub fn send(&self, slug: &str, id: Option<&str>, text_in: &str) -> Result<Value, ChatError> {
-        self.send_with(slug, id, text_in, None, false)
+        self.send_with(slug, id, text_in, None, false, false)
     }
 
     /// A new chat with the AI or teammate `fields` names (`fields_for`), starting with its first message.
     pub fn send_new_on(&self, slug: &str, text_in: &str, fields: Map<String, Value>) -> Result<Value, ChatError> {
-        self.send_with(slug, None, text_in, Some(fields), false)
+        self.send_with(slug, None, text_in, Some(fields), false, false)
     }
 
     /// `send` to an existing chat for a new run: a reply in progress doesn't read it, the run after it does (a key
     /// box's or Connect box's answer: a key saved or a tool connected now reaches only runs that start afterwards).
     pub(crate) fn send_next_run(&self, slug: &str, id: &str, text_in: &str) -> Result<Value, ChatError> {
-        self.send_with(slug, Some(id), text_in, None, true)
+        self.send_with(slug, Some(id), text_in, None, true, false)
     }
 
     /// `with`: who a new chat is with (`fields_for`; none: Claude).
-    fn send_with(&self, slug: &str, id: Option<&str>, text_in: &str, with: Option<Map<String, Value>>, next_run: bool) -> Result<Value, ChatError> {
+    pub fn board_command(&self, slug: &str, id: Option<&str>, text: &str, ai: &str) -> Result<Value, ChatError> {
+        let fields = if id.is_none() { Some(self.fields_for(slug, ai)?) } else { None };
+        self.send_with(slug, id, text, fields, false, true)
+    }
+
+    fn send_with(&self, slug: &str, id: Option<&str>, text_in: &str, with: Option<Map<String, Value>>, next_run: bool, command: bool) -> Result<Value, ChatError> {
         let Some(profile) = self.profile(slug) else { return fail(404, format!("board {slug} not found")) };
         let msg = js::trim(text_in).to_string();
         if msg.is_empty() {
@@ -663,14 +668,19 @@ impl QuickChats {
                     c.insert("firstMessage".into(), Value::String(msg.clone()));
                 }
                 c.insert("updatedAt".into(), Value::String(at));
-                c.insert("error".into(), Value::Null);
-                c.shift_remove("accountBlock");
+                // A board command doesn't retry or replace the unsent message.
+                if !command {
+                    c.insert("error".into(), Value::Null);
+                    c.shift_remove("accountBlock");
+                }
                 c
             }
         };
         let cid = s(&c, "id").unwrap_or("").to_string();
         let run = self.runs.lock().get(&key(slug, &cid)).cloned();
-        let saved = if let Some(run) = run {
+        let saved = if command {
+            self.save(slug, c)
+        } else if let Some(run) = run {
             // Claude is replying: it reads the message at its next step. Once its input has closed, the next run takes it.
             let local = text::localize_attachments(&msg, &self.attachments_dir());
             let mut st = run.state.lock();
@@ -692,7 +702,11 @@ impl QuickChats {
             saved
         };
         drop(_w);
-        let saved = self.get(slug, &cid).unwrap_or(saved);
+        let saved = if command {
+            self.get(slug, &cid).ok_or(ChatError { status: 500, message: "Could not save the chat. Nothing queued.".into() })?
+        } else {
+            self.get(slug, &cid).unwrap_or(saved)
+        };
         self.emit(slug, &saved);
         Ok(self.view(slug, &saved))
     }
@@ -1334,7 +1348,7 @@ impl QuickChats {
                 let _ = std::fs::remove_dir(dir);
             }
             me.index.wrote(&s1, &i1, || std::fs::remove_file(&file), None).ok();
-            for f in [me.activity_path(&s1, &i1), me.simplified_path(&s1, &i1), me.side_spend_path(&s1, &i1), me.context_path(&s1, &i1)] {
+            for f in [me.chats_dir(&s1).join(format!("{i1}.restarts.json")), me.activity_path(&s1, &i1), me.simplified_path(&s1, &i1), me.side_spend_path(&s1, &i1), me.context_path(&s1, &i1)] {
                 let _ = std::fs::remove_file(f);
             }
             Ok(())

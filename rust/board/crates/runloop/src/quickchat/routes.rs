@@ -540,7 +540,11 @@ impl QuickChats {
                 Arc::new(all)
             }
         };
-        let all = with_swaps(all, chat.get("accountSwaps"));
+        let mut all = with_swaps(all, chat.get("accountSwaps"));
+        let receipts = self.chats_dir(slug).join(format!("{cid}.restarts.json"));
+        if receipts.exists() {
+            crate::sessions::restart_receipts::merge(&receipts, Arc::make_mut(&mut all));
+        }
         let len = all.len() as f64;
         let limit = query_get(q, "limit").map_or(f64::NAN, |v| rjs::number_of_str(&v));
         let limit = 500f64.min(1f64.max(if limit == 0.0 || limit.is_nan() { 100.0 } else { limit }));

@@ -1060,6 +1060,8 @@ impl BoardMode {
         let headers = h.clone();
         // The owner's phone (its gate passed) is the user when it really came through Tailscale from another device.
         let remote_port = self.remote_port;
+        let indirect = h.get(write_routes::SOURCE_HEADER).is_none_or(|source| source != "ui")
+            || h.contains_key("x-ckanban-quick-chat") || h.contains_key(write_routes::AGENT_HEADER);
         let user: UserCheck = match via {
             Listener::Remote => Box::new(move || Box::pin(async move { guard::phone_user(&headers, peer_port, remote_port).await })),
             Listener::Cloudflare => Box::new(move || Box::pin(async move { guard::cloudflare_user(&headers, peer_port).await })),
@@ -1080,6 +1082,31 @@ impl BoardMode {
         } else {
             Ok(None)
         };
+        if method == "POST"
+            && let Some(parts) = chat_routes::parts_of(&path)
+            && (parts.len() == 3 || (parts.len() == 5 && parts[4] == "messages"))
+            && let Some(command) = body.as_ref().ok().and_then(Option::as_ref).and_then(crate::chat_restart::Command::parse)
+        {
+            if indirect || !user().await { return Ok(self.error(StatusCode::FORBIDDEN, &guard::refusal("Restart now"))); }
+            let (chats, root, huddles, runs, exit) = (self.chats.clone(), self.root.clone(), self.huddles.clone(), self.runs.clone(), self.exit.clone());
+            let result = tokio::task::spawn_blocking(move || {
+                let slug = &parts[1];
+                let id = parts.get(3).map(String::as_str);
+                if !crate::chat_restart::component(slug) { return Err((400, "Invalid board".into())); }
+                let view = command.execute(&root, &huddles, &runs, exit, || {
+                    let view = chats.board_command(slug, id, &command.text, &command.ai).map_err(|e| (e.status, e.message))?;
+                    let cid = view["id"].as_str().ok_or((500, "Missing chat".to_string()))?;
+                    let path = chats.chats_dir(slug).join(format!("{cid}.restarts.json"));
+                    Ok((path, view))
+                })?;
+                Ok::<_, (u16, String)>((if id.is_none() { 201 } else { 200 }, view))
+            }).await;
+            return Ok(match result {
+                Ok(Ok((status, view))) => self.json(status, &view, true),
+                Ok(Err((status, why))) => self.json(status, &json!({"error":why}), false),
+                Err(_) => self.error(StatusCode::INTERNAL_SERVER_ERROR, "Restart failed"),
+            });
+        }
         let reply = self.chats.answer(&self.sessions, ChatReq { method, path, query, body }, user).await;
         let status = StatusCode::from_u16(reply.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
         Ok(match reply.body {
@@ -1516,6 +1543,7 @@ impl BoardMode {
         // The owner's phone (its gate passed on the phone listener) is the user when it really came through Tailscale
         // from another device (`guard::phone_user`).
         let conn = guard::conn();
+        let indirect = headers.contains_key("x-ckanban-quick-chat");
         let (c, fh) = (conn.clone(), headers.clone());
         let user: Arc<dyn Fn() -> bool + Send + Sync> = match via {
             Listener::Remote => Arc::new(move || ckanban_board::tickets::writer::block(guard::in_conn(c.clone(), crate::guard::phone_user(&headers, port, remote_port)))),
@@ -1525,7 +1553,31 @@ impl BoardMode {
         let from_user: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(move || ckanban_board::tickets::writer::block(guard::in_conn(conn.clone(), guard::from_user(via, &fh, port, remote_port))));
         let r = write_routes::Req { method, path, query, run, huddle, source, agent, content_type, file_name, body, user, from_user };
         let writes = self.writes.clone();
-        let reply = match tokio::task::spawn_blocking(move || writes.answer(&r)).await {
+        let (root, huddles, runs, exit) = (self.root.clone(), self.huddles.clone(), self.runs.clone(), self.exit.clone());
+        let reply = match tokio::task::spawn_blocking(move || {
+            if r.method == "POST" && r.path.ends_with("/chat")
+                && let Some(parts) = ckanban_board::index::routes::path_parts(&r.path)
+                && parts.len() == 5 && parts[0] == "profiles" && parts[2] == "tickets" && parts[4] == "chat"
+                && let Ok(body) = serde_json::from_slice(&r.body)
+                && let Some(command) = crate::chat_restart::Command::parse(&body)
+            {
+                if indirect || r.run.is_some() || r.huddle || r.source.as_deref() != Some("ui") || r.agent.is_some() || !(r.user)() {
+                    return Some(Reply::Json(403, json!({"error":guard::refusal("Restart now")})));
+                }
+                let (slug, id) = (&parts[1], &parts[3]);
+                if !crate::chat_restart::component(slug) || !crate::chat_restart::component(id) {
+                    return Some(Reply::Json(400, json!({"error":"Invalid chat"})));
+                }
+                let view = writes.view_now_pub(slug, id);
+                if view.is_null() { return Some(Reply::Json(404, json!({"error":"ticket not found"}))); }
+                let path = ckanban_core::DataDir::new(root.clone()).ticket_dir(slug, id).join("restart-receipts.json");
+                return Some(match command.execute(&root, &huddles, &runs, exit, || Ok((path, view))) {
+                    Ok(view) => Reply::Json(202, view),
+                    Err((status, why)) => Reply::Json(status, json!({"error":why})),
+                });
+            }
+            writes.answer(&r)
+        }).await {
             Ok(Some(reply)) => reply,
             Ok(None) => return Ok(plain(StatusCode::NOT_FOUND, "not found")),
             Err(e) => {

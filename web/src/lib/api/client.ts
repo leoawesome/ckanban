@@ -383,12 +383,12 @@ export const api = {
     req<{ chats: QuickChat[]; next: string | null }>("GET", `${chatsUrl(slug)}?limit=50${before ? `&before=${encodeURIComponent(before)}` : ""}${ai ? `&ai=${encodeURIComponent(ai)}` : ""}`),
   chat1: (slug: string, id: string) => req<QuickChat>("GET", chatsUrl(slug, id)),
   /** A new chat starts with its first message. */
-  newChat: (slug: string, text: string, ai?: string) => req<QuickChat>("POST", chatsUrl(slug), ai ? { text, ai } : { text }),
+  newChat: (slug: string, text: string, ai?: string, { restartEligible = false }: { restartEligible?: boolean } = {}) => req<QuickChat>("POST", chatsUrl(slug), { text, ai, typed: restartEligible, restartEligible, requestId: crypto.randomUUID() }),
   /** Who can float as a chat on this board (null: no board, the AIs alone) and who does. The choice is app wide. */
   floatingAis: (slug: string | null) => req<{ ais: FloatingAi[] }>("GET", floatingUrl(slug)),
   /** off: the AIs switched off; on: the other teammates switched on; order: every id in the chosen order. */
   saveFloatingAis: (slug: string | null, choice: { off?: string[]; on?: string[]; order?: string[] }) => req<{ ais: FloatingAi[] }>("PUT", floatingUrl(slug), choice),
-  chatSend: (slug: string, id: string, text: string) => req<QuickChat>("POST", `${chatsUrl(slug, id)}/messages`, { text }),
+  chatSend: (slug: string, id: string, text: string, { restartEligible = false }: { restartEligible?: boolean } = {}) => req<QuickChat>("POST", `${chatsUrl(slug, id)}/messages`, { text, typed: restartEligible, restartEligible, requestId: crypto.randomUUID() }),
   chatStop: (slug: string, id: string) => req<QuickChat>("POST", `${chatsUrl(slug, id)}/stop`, {}),
   chatRename: (slug: string, id: string, title: string) => req<QuickChat>("PATCH", chatsUrl(slug, id), { title }),
   chatDelete: (slug: string, id: string) => req<void>("DELETE", chatsUrl(slug, id)),
@@ -522,8 +522,8 @@ export const api = {
   /** fresh: "Send in a fresh chat" (the old chat stays visible, Claude no longer sees it). */
   /** `fresh`: "Send in a fresh chat". `keep`: "Send anyway" on an old chat, so the server keeps it (no automatic fresh chat).
    *  `typed: false`: words the page put together or the user only tapped, so an @name in them calls no visitor. */
-  chat: (slug: string, id: string, text: string, opts: { fresh?: boolean; keep?: boolean; typed?: false } = {}) =>
-    req<Ticket & { guestTurn?: string }>("POST", `${t(slug, id)}/chat`, { text, ...(opts.fresh ? { fresh: true } : {}), ...(opts.keep ? { keep: true } : {}), ...(opts.typed === false ? { typed: false } : {}) }),
+  chat: (slug: string, id: string, text: string, opts: { fresh?: boolean; keep?: boolean; typed?: false; restartEligible?: boolean } = {}) =>
+    req<Ticket & { guestTurn?: string }>("POST", `${t(slug, id)}/chat`, { text, requestId: crypto.randomUUID(), ...(opts.fresh ? { fresh: true } : {}), ...(opts.keep ? { keep: true } : {}), typed: opts.typed !== false, restartEligible: opts.restartEligible === true }),
   sendQueued: (slug: string, id: string, msgId: string) => req<Ticket>("POST", `${t(slug, id)}/queued/${msgId}`),
   discardQueued: (slug: string, id: string, msgId: string) => req<Ticket>("DELETE", `${t(slug, id)}/queued/${msgId}`),
   editQueued: (slug: string, id: string, msgId: string, text: string) => req<Ticket>("PATCH", `${t(slug, id)}/queued/${msgId}`, { text }),
