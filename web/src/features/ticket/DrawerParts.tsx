@@ -1,14 +1,10 @@
 import { useDeskName } from "./DeskName";
 import { useEffect, useRef, useState } from "react";
-import { api, type Profile, type Ticket } from "../../lib/api";
+import { api, type Ticket } from "../../lib/api";
 import { BellIcon } from "../../components/icons";
-import { useLayer } from "../../lib/layers";
-import { RunSettings, RunSheet } from "./RunSettings";
-import { UsedVersion } from "./ModelWarning";
 import { oldChat } from "../chat/cacheNote";
 import { PausedSteps, useFeatureStatus } from "./StatusBlock";
 import { taskProgress } from "./tasksText";
-import { usePhone } from "../../hooks/usePhone";
 import { messageHash } from "../helper/helper";
 import { useHelperLine } from "./TicketSheet";
 
@@ -43,26 +39,6 @@ export function HelperIcon({ slug, ticketId }: { slug: string; ticketId: string 
   return msg
     ? <a className={cls} href={messageHash(msg)} title={`${line} · open the message`} aria-label={`${line}. Open the message`}><BellIcon size={14} /></a>
     : <span className={cls} role="img" tabIndex={0} title={line} aria-label={line}><BellIcon size={14} /></span>;
-}
-
-/** "Model and effort" from the ⋯ menu: the dropdowns under the header's first row, with Done (Esc closes too). */
-/** "Model and effort": a row under the header on a desktop, a bottom sheet with one labelled row per setting on a phone. */
-export function RunPopover(props: { profile: Profile; ticket: Ticket; onError: (m: string) => void; onClose: () => void }) {
-  return usePhone() ? <RunSheet {...props} /> : <RunRow {...props} />;
-}
-
-function RunRow({ profile, ticket, onError, onClose }: { profile: Profile; ticket: Ticket; onError: (m: string) => void; onClose: () => void }) {
-  useLayer(onClose);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => { requestAnimationFrame(() => ref.current?.querySelector<HTMLElement>(".select-trigger")?.focus()); }, []);
-  return (
-    <div className="run-popover" ref={ref} role="group" aria-label="Model and effort for this ticket">
-      <span className="field-key">Model and effort</span>
-      <RunSettings profile={profile} ticket={ticket} onError={onError} startOpen />
-      <UsedVersion model={ticket.lastModel} />
-      <button className="btn small" onClick={onClose}>Done</button>
-    </div>
-  );
 }
 
 /**

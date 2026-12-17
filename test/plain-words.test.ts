@@ -27,7 +27,6 @@ const ALLOWED: [string, string, string][] = [
   ["features/files/ShareMenu.tsx", "Copy markdown", "names the copy format"],
   ["features/ticket/TicketMenu.tsx", "Copy branch", "only shown when the folder has version history"],
   ["features/ticket/TicketMenu.tsx", "{ticket.branch}", "the name that Copy branch copies"],
-  ["features/ticket/TicketMenu.tsx", "Branch and ticket ID", "the folded part of the ⋯ menu that holds Copy branch; name picked in the menu mockup"],
   ["features/ticket/PrBox.tsx", "branch", "pull request box: only for folders on GitHub"],
   ["features/ticket/PrBox.tsx", "{pr.base}", "pull request box: only for folders on GitHub"],
   ["features/ticket/PrList.tsx", "{p.base}", "pull request list: only for folders on GitHub"],

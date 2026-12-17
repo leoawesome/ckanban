@@ -134,8 +134,7 @@ impl BoardHooks for Wired {
 
     fn hand_off(&self, slug: &str, id: &str, to: &str) -> Result<(), (u16, String)> {
         let Some(r) = &self.runs else { return Err((409, format!("handing a ticket to another AI is {}", super::hooks::NOT_YET))) };
-        let paused = r.runs.tickets.get(slug, id).is_some_and(|t| t.s("outcome") == Some("limit"));
-        r.runs.hand_off(slug, id, to, paused).map(|_| ()).map_err(|e| (e.status, e.message))
+        r.runs.hand_off(slug, id, to, false).map(|_| ()).map_err(|e| (e.status, e.message))
     }
 
     fn seat_fields(&self, slug: &str, name: &str) -> Result<Map<String, Value>, (u16, String)> {

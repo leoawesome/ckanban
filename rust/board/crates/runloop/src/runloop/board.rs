@@ -666,7 +666,19 @@ impl RunLoop {
             }
             opts.after_limit = true;
         }
-        let user = !opts.peer && !opts.from_planner && !opts.host_wake;
+        let user = !opts.ticket_resume && !opts.peer && !opts.from_planner && !opts.host_wake;
+        // A successful reply normally clears some stuck reasons. Keep the plan
+        // held across later dispatch passes until chat or plan Resume takes it up.
+        if opts.ticket_resume && t.main && t.plan_state() == Some("stuck") {
+            t = self.tickets.update_with(slug, id, |meta| {
+                let Some(mut plan) = meta.get("plan").and_then(Value::as_object).cloned() else { return Ok(Map::new()) };
+                if plan.get("state").and_then(Value::as_str) != Some("stuck") {
+                    return Ok(Map::new());
+                }
+                plan.insert("ticketOnly".into(), true.into());
+                Ok(obj(json!({ "plan": plan })))
+            })?;
+        }
         // A main ticket parked in Done (or Backlog after its family started): the user wants more from it.
         // The user took a main ticket woken from Done in hand: it stays where it is after this.
         if t.main && user && !local && t.is(crate::families::plan::WOKE_FROM_DONE) {
@@ -701,6 +713,7 @@ impl RunLoop {
         }
         if t.main && t.plan_state() == Some("stuck") && user && !opts.follow_up {
             let mut plan = t.get("plan").and_then(Value::as_object).cloned().unwrap_or_default();
+            plan.remove("ticketOnly");
             for (k, v) in [("state", json!("running")), ("reason", Value::Null), ("awaiting", Value::Null), ("noProgress", json!(0))] {
                 plan.insert(k.into(), v);
             }
@@ -753,7 +766,10 @@ impl RunLoop {
             return self.get(slug, id).ok_or_else(|| RunError::other(format!("ticket {id} not found")));
         }
         if opts.peer || opts.host_wake || opts.follow_up {
-            if let Some(e) = self.start(slug, id, Some(chat), None) {
+            // A paused folder reply is already in the queue. Consume its id
+            // just as dispatch would, even when the folder is now free.
+            let queued = if opts.ticket_resume { opts.msg_id } else { None };
+            if let Some(e) = self.start(slug, id, Some(chat), queued) {
                 return Err(RunError::other(e));
             }
         } else {
@@ -1101,6 +1117,10 @@ impl RunLoop {
             _ => json!({ "status": "in_progress", "outcome": null, "error": null, "limit": null, "capHit": null, "lastActivity": "Starting…", "runStartedAt": now, "waitingOn": null, "stalled": null }),
         };
         let mut p = obj(p);
+        // Planning and main-ticket replies stay in their column, but a resume ends their stop too.
+        if t.as_ref().is_some_and(|t| t.s("outcome") == Some("stopped")) && chat.as_ref().is_some_and(|c| !c.quiet) {
+            p.insert("outcome".into(), Value::Null);
+        }
         if p.contains_key("refineStarted")
             && let Some(t) = &t
         {

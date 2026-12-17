@@ -95,10 +95,18 @@ impl RunLoop {
 
     /// `go_on`, sending `text` when no message waits (someone new starts with the words of its hand-off).
     pub(super) fn go_on_with(&self, slug: &str, id: &str, first: Option<&str>, text: &str) -> Result<Arc<Tk>, RunError> {
+        self.continue_chat(slug, id, first, text, false)
+    }
+
+    pub(super) fn resume_ticket(&self, slug: &str, id: &str) -> Result<Arc<Tk>, RunError> {
+        self.continue_chat(slug, id, None, CONTINUE_TEXT, true)
+    }
+
+    fn continue_chat(&self, slug: &str, id: &str, first: Option<&str>, text: &str, ticket_resume: bool) -> Result<Arc<Tk>, RunError> {
         let _g = self.decide.lock();
         let kept = self.kept(slug, id);
         let Some(m) = pick(&kept, first).cloned() else {
-            return self.chat_now(slug, id, text, ChatOptions { wake: true, ..Default::default() });
+            return self.chat_now(slug, id, text, ChatOptions { wake: true, ticket_resume, ..Default::default() });
         };
         self.requeue_held(slug, id, desk::HELD, "queued");
         if let Some(run) = self.run_of(slug, id) {
@@ -109,7 +117,8 @@ impl RunLoop {
         }
         let mut opts = ChatOptions::of_message(&m);
         opts.wake = true;
-        opts.after_limit = true;
+        opts.ticket_resume = ticket_resume;
+        opts.after_limit |= !ticket_resume;
         opts.msg_id = Some(msg_id(&m).to_string());
         let text = m.get("text").and_then(Value::as_str).unwrap_or("").to_string();
         let out = self.chat_now(slug, id, &text, opts);
@@ -140,13 +149,13 @@ impl RunLoop {
     pub fn start_held(&self) {
         for slug in self.boards() {
             let list = self.tickets.list(&slug);
-            for t in list.tickets.iter().filter(|t| desk::held(&t.json) > 0 && desk::rest(t).is_none() && matches!(t.status.as_str(), "planning" | "in_progress" | "review")) {
+            for t in list.tickets.iter().filter(|t| t.s("outcome") != Some("stopped") && desk::held(&t.json) > 0 && desk::rest(t).is_none() && matches!(t.status.as_str(), "planning" | "in_progress" | "review")) {
                 if self.is_running(&slug, &t.id) || self.restart_pending() || self.shutting_down() {
                     continue;
                 }
                 self.snap_for_go_on(&slug, &t.id, None);
                 let _g = self.decide.lock();
-                if self.is_running(&slug, &t.id) || !self.get(&slug, &t.id).is_some_and(|t| desk::held(&t.json) > 0 && desk::rest(&t).is_none()) {
+                if self.is_running(&slug, &t.id) || !self.get(&slug, &t.id).is_some_and(|t| t.s("outcome") != Some("stopped") && desk::held(&t.json) > 0 && desk::rest(&t).is_none()) {
                     continue;
                 }
                 if let Err(e) = self.go_on(&slug, &t.id, None) {

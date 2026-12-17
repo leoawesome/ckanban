@@ -45,6 +45,47 @@ pub(super) fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id:
         return Err((403, "only the user decides who works at a desk and when".into()));
     }
     match what {
+        "settings" | "pause" | "resume" => {
+            let b = body_obj(req)?;
+            let t = runs.get(slug, id).ok_or_else(|| (404, format!("ticket {id} not found")))?;
+            let out = match what {
+                "settings" => runs.save_settings(slug, &t, &b)?,
+                "pause" => {
+                    let _g = runs.decide.lock();
+                    if let Some(run) = runs.run_of(slug, id) {
+                        runs.stop_run(&run);
+                        runs.get(slug, id).unwrap_or(t)
+                    } else {
+                        // Dispatch takes decide too. Remove its trigger and hold the input in
+                        // the same write so restart recovery cannot pick up a queued reply.
+                        runs.tickets.update_with(slug, id, |meta| {
+                            let idle = || (409, "This ticket isn't running.".to_string());
+                            if meta.get("status").and_then(Value::as_str) != Some("in_progress")
+                                || !meta.get("slotWait").is_some_and(Value::is_object)
+                                || meta.get("autoHuddle").and_then(|h| h.get("state")).and_then(Value::as_str) == Some("live")
+                            {
+                                return Err(idle());
+                            }
+                            let q = desk::set_state(meta, "queued", HELD).ok_or_else(idle)?;
+                            Ok(obj(json!({ "status": "review", "outcome": "stopped", "slotWait": null,
+                                "queued": q, "lastActivity": null, "lastActivityAt": null })))
+                        })?
+                    }
+                }
+                _ => {
+                    if t.s("outcome") != Some("stopped") || runs.is_running(slug, id) {
+                        return Err((409, "This ticket isn't paused.".into()));
+                    }
+                    runs.snap_for_go_on(slug, id, None);
+                    let _g = runs.decide.lock();
+                    if runs.is_running(slug, id) || runs.get(slug, id).is_none_or(|now| now.json != t.json) {
+                        return Err((409, "This ticket changed. Reload it before resuming.".into()));
+                    }
+                    runs.resume_ticket(slug, id).map_err(err)?
+                }
+            };
+            Ok(Reply::Json(if what == "settings" { 200 } else { 202 }, w.view_pub(slug, &out)))
+        }
         "carry" => {
             let b = body_obj(req)?;
             let Some(who) = b.get("who").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) else {
@@ -70,7 +111,97 @@ pub(super) fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id:
     }
 }
 
+/// The picker sends the opening ticket revision, never a conversation id. Older callers
+/// still get the request-time check. Both save paths recheck under the start lock.
+pub(super) fn check_opening(t: &Tk, seat: &Seat, expected: Option<&Value>) -> Result<(), RunError> {
+    if let Some(expected) = expected && *expected != json!({
+        "updatedAt": t.get("updatedAt"), "who": seat.who, "ai": seat.ai,
+        "model": t.get("model"), "effort": t.get("effort"), "ultracode": t.get("ultracode"),
+        "sessionRevision": t.s("sessionId").map(|id| crate::chat::sha256::hex(id.as_bytes())),
+    }) {
+        return Err(RunError::conflict("This ticket changed. Close settings and reopen them to see the latest choices."));
+    }
+    Ok(())
+}
+
+pub(super) fn keep_legacy_ultracode(t: &Tk, from: &str, to: &str, patch: &mut Map<String, Value>) {
+    if from == crate::provider::CLAUDE && to == from && t.s("effort") == Some("ultracode") && t.get("ultracode").is_none_or(Value::is_null) {
+        patch.insert("ultracode".into(), Value::Bool(true));
+    }
+}
+
 impl RunLoop {
+    fn save_settings(&self, slug: &str, t: &Tk, b: &Map<String, Value>) -> Result<Arc<Tk>, Refusal> {
+        let err = |e: RunError| (e.status, e.message);
+        let id = t.id.as_str();
+        if self.is_running(slug, id) {
+            return Err((409, "Pause this ticket before changing settings.".into()));
+        }
+        let name = b.get("who").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).ok_or_else(|| bad("Choose a teammate or AI."))?;
+        if !b.contains_key("model") || !b.contains_key("effort") {
+            return Err(bad("Send model and effort, or null for each default."));
+        }
+        let old = self.seat_of(slug, t);
+        let expected = b.get("expected");
+        check_opening(t, &old, expected).map_err(err)?;
+        let chosen = self.seat(slug, name).map_err(err)?;
+        let mut seat = chosen.clone();
+        crate::tickets::routes::check_model_effort(b, seat.ai)?;
+        let change = old.who != seat.who || old.ai != seat.ai;
+        let look = self.look();
+        if change && let Some(blocked) = self.seat_blocked(slug, &seat, &look, Some(t)) {
+            return Err((409, blocked.why));
+        }
+        if let Some(m) = b["model"].as_str() {
+            seat.model = Some(m.into());
+        }
+        if let Some(e) = b["effort"].as_str() {
+            seat.effort = Some(e.into());
+        }
+        if let Some(ai) = look.ais.iter().find(|a| a.id == seat.ai) {
+            let profile = self.profile(slug);
+            let (mk, ek) = crate::tickets::norm::provider_setting_keys(seat.ai);
+            let board = |k: &str| profile.as_ref()?.get(k)?.as_str().filter(|s| !s.is_empty());
+            let model = seat.model.as_deref().or_else(|| (t.main && seat.ai == crate::provider::CLAUDE).then(|| board("mainModel")).flatten()).or(seat.own_model.as_deref()).or_else(|| board(mk));
+            let who = self.who(slug);
+            let own_effort = who.as_ref().and_then(|w| w.of_ai(seat.ai)).and_then(|r| r.get("effort")).and_then(Value::as_str).filter(|e| seat.teammate.is_none() && !e.is_empty());
+            let effort = seat.effort.as_deref().or(own_effort).or_else(|| board(ek));
+            if !ai.models.is_empty() && model.is_some_and(|m| !ai.knows_model(m)) {
+                return Err(bad("Choose a model this AI offers."));
+            }
+            let offered = ai.efforts(model);
+            if effort.is_some_and(|e| !offered.iter().any(|x| x == e)) {
+                if !b["effort"].is_null() || offered.is_empty() {
+                    return Err(bad("Choose an effort this model offers."));
+                }
+                // Only pin a fallback when inheritance would pass an unsupported argument.
+                let choice = model.and_then(|m| ai.model(m)).or_else(|| ai.default_model());
+                seat.effort = choice.and_then(|m| m.default_effort.as_ref()).filter(|e| offered.contains(e)).or_else(|| offered.first()).cloned();
+            }
+        }
+        if change {
+            return self.reseat_checked(slug, t, &seat, false, Some((&chosen, expected))).map(|(t, _)| t).map_err(err);
+        }
+        let team = self.team.get();
+        let _n = team.map(|t| t.naming());
+        if self.seat(slug, name).map_err(err)? != chosen {
+            return Err((409, "The teammate changed. Reload before saving.".into()));
+        }
+        // Changing just model and effort keeps the conversation, account and pending summary.
+        let _g = self.decide.lock();
+        let now = self.get(slug, id).ok_or_else(|| (404, format!("ticket {id} not found")))?;
+        check_opening(&now, &self.seat_of(slug, &now), expected).map_err(err)?;
+        if self.is_running(slug, id) || now.json != t.json {
+            return Err((409, "The ticket changed. Reload it before saving.".into()));
+        }
+        let mut patch = obj(json!({ "provider": seat.ai, "model": seat.model, "effort": seat.effort, "modelGone": null }));
+        keep_legacy_ultracode(t, old.ai, seat.ai, &mut patch);
+        if t.s("outcome") == Some("limit") {
+            patch.extend(obj(json!({ "outcome": "stopped", "error": null, "limit": null })));
+        }
+        self.patch(slug, id, patch).map_err(err)
+    }
+
     /// `POST desk/wait`: the resting teammate starts again by itself at `at` (an ISO time still to come; none: when its
     /// limit resets), also after the day's automatic continues are used up or were turned off.
     pub fn desk_wait(&self, slug: &str, id: &str, at: Option<&str>) -> Result<Arc<Tk>, RunError> {

@@ -1,3 +1,4 @@
+import { canResume, deskLocked } from "./deskLock";
 // "At this desk": whoever sits here with its state, the steps of its plan (the whole list on a tap), and the bench with
 // whoever worked or visited here: a tap asks that one again. Its buttons open the other sheets.
 import { useState } from "react";
@@ -37,7 +38,7 @@ export function DeskSheet({ ticket, view, options, boardAi, model, onAsk, onCarr
     : view.state === "resting" ? (back ? `Resting till ${back}` : "Resting")
     : view.state === "choose" ? `Rests${back ? ` till ${back}` : ""}. Pick who carries on`
     : view.state === "meeting" ? "Waits for the meeting" : view.state === "needs" ? "Needs your answer"
-    : view.state === "done" ? "Finished" : ticket.status === "backlog" ? "Starts here" : "Here, nothing running";
+    : canResume(ticket) ? "Paused" : view.state === "done" ? "Finished" : ticket.status === "backlog" ? "Starts here" : "Here, nothing running";
   const aiOf = (h: string) => options?.options.find((x) => x.who === h)?.ai ?? null;
   const nobody = allRest(options);
   const first = nobody ? backFirst(options, who, now) : null;
@@ -63,10 +64,10 @@ export function DeskSheet({ ticket, view, options, boardAi, model, onAsk, onCarr
       {!nobody && (
         <div className="dk-foot">
           {view.act === "look" ? <button type="button" className="btn" onClick={go(onLook)}><DoorIcon size={16} />Look in</button>
-            : view.state === "choose" ? <button type="button" className="btn primary" onClick={go(onCarry)}>Pick who carries on</button>
+            : view.state === "choose" ? <button type="button" className="btn primary" disabled={deskLocked(ticket)} onClick={go(onCarry)}>Pick who carries on</button>
             : <>
               <button type="button" className="btn" onClick={go(onMeeting)}><DoorIcon size={16} />Call a meeting</button>
-              <button type="button" className="btn" onClick={go(onCarry)}>Let someone else carry on</button>
+              <button type="button" className="btn" disabled={deskLocked(ticket)} onClick={go(onCarry)}>Let someone else carry on</button>
             </>}
         </div>
       )}

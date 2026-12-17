@@ -5,6 +5,7 @@ import type { Desk, DeskOption, DeskOptions } from "../../lib/api/types/desk";
 import { ASKED_IN_WORDS } from "../board/attentionGoal";
 import type { DeskState, EdgeKind } from "../desk/desk";
 import { planLive, progressLine, type PlanLike } from "../board/runPlan";
+import { canResume } from "./deskLock";
 import { clockTime } from "../usage/limitText";
 
 /** The ticket fields read here. */
@@ -174,6 +175,7 @@ export function deskView(t: DeskTicket, ai: string, seen: DeskSeen): DeskView {
     const w = needWords(who, t, null);
     return view("needs", w.title, w.sub, "needs", "answer");
   }
+  if (canResume(t)) return view("plain", "Paused", "Waiting for you to resume.", "idle", "call");
   if (d.state === "done") {
     const time = spent(t.runStartedAt, t.runEndedAt ? Date.parse(t.runEndedAt) : NaN);
     const steps = s.steps ? `${s.done} of ${s.steps} steps` : "";

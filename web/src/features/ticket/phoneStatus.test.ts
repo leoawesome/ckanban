@@ -99,3 +99,12 @@ test("the header drops \"· Your turn\" and its reason only while the chat's tur
   // Desktop has no turn bar and no phone header.
   expect(headerShowsTurn({ phone: false, tab: "chat", turnBarShown: true })).toBe(true);
 });
+
+test("a saved pause takes precedence over the Review column until work resumes", () => {
+  const review = { kind: "review", label: "Ready for review" };
+  const paused = t({ status: "review", outcome: "stopped", running: false });
+  expect(phoneStatus(paused, null, review)).toEqual({ label: "Paused", tone: "neutral" });
+  expect(phoneStatus({ ...paused, running: true }, null, null).label).toBe("Replying");
+  expect(phoneStatus({ ...paused, status: "done" }, null, null).label).toBe("Done");
+  expect(phoneStatus({ ...paused, outcome: "done" }, null, review).label).toBe("Ready for review");
+});

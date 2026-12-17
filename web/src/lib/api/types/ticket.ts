@@ -404,6 +404,7 @@ export interface Ticket {
   updatedAt: string;
   body: string;
   running?: boolean;
+  ticketPaused?: boolean;
   /** Linked session currently open in a terminal. */
   terminalOpen?: boolean;
   /** The last run's error has a one-click fix: Start fresh session (session_missing) or Take over here (session_open). */
@@ -611,7 +612,7 @@ export interface EarlierSession {
   sessionId: string;
   endedAt?: string;
   provider?: ProviderId;
-  handoff?: { from: ProviderId; to: ProviderId; at: string; reason: "limit" | "choice"; summaryFile: string } | null;
+  handoff?: HandoffRecord & { summaryFile: string } | null;
 }
 
 /** One AI in GET /handoff: ready = installed and signed in; atLimit with its resetAt (ISO or null); current = the ticket's. */
@@ -624,9 +625,16 @@ export interface HandoffInfo {
   ais: HandoffAi[];
 }
 
+interface HandoffRecord {
+  from: ProviderId; to: ProviderId; at: string; reason: "limit" | "choice";
+  /** Absent for default AI seats and older handoffs. */
+  fromTeammate?: string;
+  toTeammate?: string;
+}
+
 /** What a hand-off did (POST /handoff, and the conversation's handoff entry). earlier: its index in earlierSessions. */
-export interface Handoff {
-  from: ProviderId; to: ProviderId; at: string; reason: "limit" | "choice"; summaryFile?: string; summary: string; earlier: number;
+export interface Handoff extends HandoffRecord {
+  summaryFile?: string; summary: string; earlier: number;
   /** The old chat's entry count (conversation entry only); null when it can't be read. */
   messages?: number | null;
 }

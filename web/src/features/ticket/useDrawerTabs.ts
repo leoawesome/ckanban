@@ -57,16 +57,6 @@ export function useDrawerTabs({
     else if (t === "usage") ticketUsage.reload();
     setTab(t);
   };
-  // On the view selector: ←/→ (Home/End) move between tabs and open them, as tabs do.
-  const onTabKey = (e: React.KeyboardEvent<HTMLButtonElement>) => {
-    const at = tabs.indexOf(tab);
-    const to = e.key === "ArrowRight" ? at + 1 : e.key === "ArrowLeft" ? at - 1 : e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : null;
-    if (to === null || e.altKey || e.metaKey || e.ctrlKey) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const next = tabs[(to + tabs.length) % tabs.length];
-    openTab(next);
-  };
   useShareNotices(ticket);
   // A file to show when the Outputs tab opens (a mockup clicked in the chat).
   const [outputFocus, setOutputFocus] = useState<string | null>(linked0.file);
@@ -104,5 +94,5 @@ export function useDrawerTabs({
     sync();
     afterBackSteps(sync);
   }, [tab, fileForLink, ticket.id]);
-  return { backToChat, diffState, formRequest, hasUsage, help, onTabKey, openOutput, openTab, outputCount, outputFocus, outputFrom, setLinkFile, setOutputCount, setOutputFocus, tab, tabs, ticketUsage, usage, whereShown };
+  return { backToChat, diffState, formRequest, hasUsage, help, openOutput, openTab, outputCount, outputFocus, outputFrom, setLinkFile, setOutputCount, setOutputFocus, tab, tabs, ticketUsage, usage, whereShown };
 }

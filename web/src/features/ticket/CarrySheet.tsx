@@ -1,6 +1,6 @@
 // "Who carries on?": everyone who could take this desk over, the likely one first, each with how it knows the ticket or
 // why it can't come now. One tap sits them down. Opened from the desk's bar, its sheet, and "Pick" on a board card (over
-// the board, without opening the ticket). Where a run works now, the tap stops it first.
+// the board, without opening the ticket).
 import { useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { api, NotStarted, showTicket, type Ticket } from "../../lib/api";
@@ -18,16 +18,10 @@ import { OptionRow } from "../desk/rows";
 import { allRest, at, backFirst, deskWho, losesLine, optionLine } from "./deskView";
 import { useDeskOptions } from "./useDeskOptions";
 
-/** How long a carry on waits for the stopped run to end. */
-const STOP_WAIT_MS = 15_000, STOP_LOOK_MS = 400;
+import { deskLocked } from "./deskLock";
 
-/** `who` sits down at the ticket's desk and starts. A run working now is stopped first. Throws the board's plain words. */
 export async function carryOn(slug: string, ticket: Ticket, who: string): Promise<void> {
-  if (ticket.running) {
-    await api.stop(slug, ticket.id);
-    const until = Date.now() + STOP_WAIT_MS;
-    while (Date.now() < until && (await api.ticket(slug, ticket.id)).running) await new Promise((r) => setTimeout(r, STOP_LOOK_MS));
-  }
+  if (deskLocked(ticket)) throw new Error("Pause before switching teammates.");
   const r = await api.deskCarry(slug, ticket.id, who);
   showTicket(slug, r.ticket);
 }
@@ -72,11 +66,11 @@ export function CarrySheet({ slug, ticket, boardAi, onClose }: { slug: string; t
   const line = (x: DeskOption) => `${optionLine(x, now, who)}${!same && x.loses.length ? `. Can't use ${x.loses.map((l) => (l === "chrome" ? "your Chrome" : "your Connections")).join(" or ")}` : ""}`;
   const chromeWait = chromeWaitText(ticket), chromeWhy = chromeWhyText(ticket.limit?.chromeWhy);
   const first = allRest(o) ? backFirst(o, who, now) : null;
+  if (deskLocked(ticket) || o?.running) return overPage(<Modal title="Who carries on?" onClose={onClose}><p>Pause before switching teammates.</p></Modal>);
   return overPage(
     <Modal title="Who carries on?" className="dk-sheet" focusDialog onClose={onClose}
       subtitle={`They read the ticket, the chat and the changes first. @${who} keeps a seat on the bench.`}>
       <div className="dk-sheet-body">
-        {ticket.running && <p className="dk-note">@{who} is working. It stops first, and what it did so far stays.</p>}
         {chromeWait && <p className="dk-note">{chromeWait}.{chromeWhy ? ` ${chromeWhy}` : ""}</p>}
         {lost && <p className="dk-warn"><WarnIcon size={16} /><span>{lost}</span></p>}
         {!o && !error && <p className="muted">Looking who can come…</p>}

@@ -969,12 +969,18 @@ impl Writes {
             }
             ai = Some(next);
         }
-        if b.contains_key("chrome") || b.contains_key("browsers") {
+        let picks_browser = b.contains_key("chrome") || b.contains_key("browsers");
+        if picks_browser {
             if req.not_user() || req.huddle {
                 return Err((403, "only the user picks a ticket's browsers".into()));
             }
             // The old `chrome` field rewrites the ticket's list too: both need the user's own request.
             self.user_only(req, "Choosing a ticket's browsers")?;
+        }
+        if Tickets::RUN_SETTINGS.iter().any(|k| b.contains_key(*k)) {
+            self.tickets.require_idle_settings(slug, id)?;
+        }
+        if picks_browser {
             let (chrome, browsers) = self.hooks().browsers(slug, false, b.get("browsers"), b.get("chrome"))?;
             if b.contains_key("browsers") {
                 patch.insert("browsers".into(), browsers);
@@ -1874,7 +1880,7 @@ fn null_obj(v: Value) -> Value {
 
 /// The model and effort checks of create and PATCH, for a ticket worked by `provider` (a Codex ticket takes Codex's
 /// model names, a Claude ticket Claude's).
-fn check_model_effort(b: &Map<String, Value>, provider: &str) -> Result<(), Refusal> {
+pub fn check_model_effort(b: &Map<String, Value>, provider: &str) -> Result<(), Refusal> {
     if let Some(m) = b.get("model").filter(|v| !v.is_null())
         && !m.as_str().is_some_and(|m| valid_model_for(provider, m))
     {

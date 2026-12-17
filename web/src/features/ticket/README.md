@@ -5,12 +5,12 @@ The open ticket. `TicketDrawer.tsx` draws the panel; its layout and widths are i
 ## The desk
 `TicketDesk.tsx` is the one row under the title and tabs: who sits at this ticket, what is going on, who visits and the one thing to do now; its edge is the plan's progress. It took the place of the usage limit banner, the hand-over block in the chat and the guests' row. It draws `features/desk` parts and opens the sheets (all `Modal.tsx`, drawn over the page by `overPage` in `CarrySheet.tsx`):
 - `DeskSheet.tsx` "At this desk": the steps, the bench (who was here or visited, a tap asks again), and the ways on.
-- `CarrySheet.tsx` "Who carries on?": everyone who could take over, the likely one first. One tap does it (`carryOn`; a run working now is stopped first). Also opened by "Pick" on a board card. Below the list, while someone rests: try now, wait for the reset, another Claude account, don't start by itself.
+- `CarrySheet.tsx` "Who carries on?": everyone who could take over, the likely one first. One tap starts work when idle. Pause a running ticket first. Also opened by "Pick" on a board card. Below the list, while someone rests: try now, wait for the reset, another Claude account, don't start by itself.
 - `SignInSheet.tsx`: no AI is signed in.
 - `features/huddle`: `MeetingSheet.tsx` and `LookIn.tsx`.
 
 `deskView.ts` holds every word and state, pure and tested: `deskView` (the bar), `cardDesk` (a board card), `boxWords` (the message box), `optionLine`, `benchSeats`. Add a state there first. `useDeskOptions.ts` fetches who could come (shared, kept 20 s), only while someone rests or a sheet needs it.
 
-The feature's Paused row (`StatusBlock.tsx`) keeps its "On Codex" buttons next to Resume; the AI picker in `RunSettings.tsx` hands over after a confirm once a chat exists. `WaitBanner` (`DrawerParts.tsx`) is for other waits than the usage limit.
+The feature's Paused row (`StatusBlock.tsx`) keeps its "On Codex" buttons next to Resume; the avatar and ticket menu open `RunSettings.tsx` to stage teammate, model and effort for this ticket. Save keeps work idle. `useDeskRun.ts` handles Pause and Resume separately. `WaitBanner` (`DrawerParts.tsx`) is for other waits than the usage limit.
 
 Components are PascalCase `.tsx`, the rest camelCase. Unit tests sit next to their source (`*.test.ts`).

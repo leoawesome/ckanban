@@ -78,7 +78,7 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
   planTasks: Ticket[];
   onOpenTicket: (id: string) => void;
   onError: (m: string) => void;
-  onMarkDone: () => void;
+  onMarkDone?: () => void;
   onAddMore: () => void;
 }) {
   // Its own feature: a sub-feature is one row here, and opened it shows its own tasks.

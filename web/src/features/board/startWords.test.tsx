@@ -10,6 +10,7 @@ const say = (list: Teammate[], who = list[0], asks = false) => { const s = start
 test("the default teammate is picked, else the board's AI's own one, else the first", () => {
   expect(startsFirst([m("a"), m("b", { isDefault: true })])?.name).toBe("b");
   expect(startsFirst([m("a"), m("codex", { aiOf: "codex" })], "codex")?.name).toBe("codex");
+  expect(startsFirst([m("ink"), m("fox", { aiOf: "claude" })], null)?.name).toBe("fox");
   expect(startsFirst([m("a"), m("b")])?.name).toBe("a");
   expect(startsFirst([])).toBeNull();
 });

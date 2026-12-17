@@ -30,6 +30,10 @@ pub type Failure = String;
 
 /// Runs of board tickets (`Board` in `src/board/board.ts`).
 pub trait RunControl: Send + Sync {
+    /// Serialize the final settings write with registration of a new run.
+    fn start_guard(&self) -> Option<parking_lot::ReentrantMutexGuard<'_, ()>> {
+        None
+    }
     /// A run of this ticket is going now.
     fn is_running(&self, slug: &str, id: &str) -> bool;
     /// The key of the run this ticket's work is under (its own, or the ticket whose run it shares), if any.

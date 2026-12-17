@@ -247,3 +247,83 @@ test("New ticket keeps its slots on a pick outside the row and filters linked se
   await render(createElement(WhoStarts, { ...props, picked: claude, only: (m) => m.runsOn.ai === "claude" }));
   expect(slots()).toEqual(["@fox", "@m0", "@m1", "@m2", "@m3", "@m4"]);
 });
+
+for (const explicit of [false, true]) {
+  test(`New ticket shows full values and saves ${explicit ? "explicit picks" : "inherited defaults"}`, async () => {
+    const { NewTicketDialog } = await import("../board/NewTicketDialog");
+    answers["GET /api/profiles/demo/commands"] = [];
+    answers["GET /api/snippets?profile=demo"] = [];
+    const model = "gpt-6.3-astra";
+    setProviders([{ id: "codex", name: "Codex", capabilities: {}, models: [
+      { id: model, label: model, default: true, efforts: ["medium", "high"], defaultEffort: "medium" },
+    ] }] as never);
+    const first = mate("longteammatename", "codex", { isDefault: true });
+    const mates = { default: first.name, needsFirst: false, teammates: [first, mate("claude", "claude")] };
+    const saved: { model?: string; effort?: string }[] = [];
+    await render(createElement(NewTicketDialog, {
+      slug: "demo", folder: "/", mates, profile: { effort: "high" }, onClose() {}, onAddMate() {}, onSetup() {},
+      async onCreate(input) { saved.push(input); },
+    }));
+    await type(document.querySelector<HTMLInputElement>("#new-ticket-title")!, "Test");
+    await click(button("More options"));
+    const values = () => [...document.querySelectorAll(".new-ticket-run-panel .select-value")].map(el => el.textContent);
+    expect(values()).toEqual(["GPT-6.3 Astra", "Medium"]);
+    const chooseSame = async () => {
+      for (const field of ["Model", "Effort"]) {
+        await click(button(field + " for this ticket"));
+        const options = document.querySelectorAll<HTMLElement>('[role="option"]');
+        expect(options[0].textContent).toMatch(/default/i);
+        await click(options[1]);
+      }
+    };
+    await chooseSame();
+    await click(button(/@claude$/));
+    expect(values()[1]).toBe("High");
+    await click(button(/@longteammatename$/));
+    expect(button("Use teammate defaults").disabled).toBe(true);
+    await chooseSame();
+    expect(button("Use teammate defaults").disabled).toBe(false);
+    if (!explicit) await click(button("Use teammate defaults"));
+    expect(values()).toEqual(["GPT-6.3 Astra", "Medium"]);
+    await click(button(/^Save for later/));
+    expect(saved[0].model).toBe(explicit ? model : undefined);
+    expect(saved[0].effort).toBe(explicit ? "medium" : undefined);
+  });
+}
+
+for (const scenario of ["untouched", "reset", "override", "main model", "default AI", "named default"] as const) {
+  test(`New ticket keeps the displayed Claude teammate and settings: ${scenario}`, async () => {
+    const { NewTicketDialog } = await import("../board/NewTicketDialog");
+    answers["GET /api/profiles/demo/commands"] = [];
+    answers["GET /api/snippets?profile=demo"] = [];
+    providers("claude");
+    const ink = mate("ink", "claude", { aiOf: null, isDefault: scenario === "named default" });
+    ink.runsOn = { ...ink.runsOn, model: "opus", effort: "high" };
+    const own = mate("fox", "claude", { isDefault: scenario === "default AI" });
+    const teammates = own.isDefault || ink.isDefault ? [ink, own] : [ink];
+    const mates = { default: teammates.find(m => m.isDefault)?.name ?? null, needsFirst: false, teammates };
+    const saved: { teammate?: string; model?: string; effort?: string }[] = [];
+    await render(createElement(NewTicketDialog, {
+      slug: "demo", folder: "/", mates, profile: scenario === "main model" || mates.default ? { mainModel: "haiku" } : {},
+      onClose() {}, onAddMate() {}, onSetup() {}, async onCreate(input) { saved.push(input); },
+    }));
+    await type(document.querySelector<HTMLInputElement>("#new-ticket-title")!, "Test");
+    await click(button("More options"));
+    expect(document.querySelector(".who-says b")?.textContent).toBe(own.isDefault ? "@fox" : "@ink");
+    const values = () => [...document.querySelectorAll(".new-ticket-run-panel .select-value")].map(el => el.textContent);
+    if (scenario === "reset" || scenario === "override") {
+      for (const [field, label] of [["Model", "Sonnet"], ["Effort", "Low"]]) {
+        await click(button(field + " for this ticket"));
+        await click([...document.querySelectorAll<HTMLElement>('[role="option"]')].find(el => el.textContent?.startsWith(label))!);
+      }
+      if (scenario === "reset") await click(button("Use teammate defaults"));
+    }
+    const explicit = scenario === "override";
+    expect(values()[0]).toMatch(explicit ? /^Sonnet/ : own.isDefault ? /^Haiku/ : /^Opus/);
+    expect(values()[1]).toBe(explicit ? "Low" : own.isDefault ? "Default" : "High");
+    await click(button(/^Save for later/));
+    expect(saved[0].teammate).toBe(mates.default ? undefined : "ink");
+    expect(saved[0].model).toBe(explicit ? "sonnet" : undefined);
+    expect(saved[0].effort).toBe(explicit ? "low" : undefined);
+  });
+}

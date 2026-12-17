@@ -359,7 +359,14 @@ impl RunLoop {
     /// hand-off record and what Undo needs. `start`: the new one starts right away, with the messages that waited.
     /// Blocking: the summary asks git for the changed files, outside the board's choice.
     pub(super) fn reseat(&self, slug: &str, t0: &Tk, seat: &Seat, start: bool) -> Result<(Arc<Tk>, Value), RunError> {
+        self.reseat_checked(slug, t0, seat, start, None)
+    }
+
+    pub(super) fn reseat_checked(&self, slug: &str, t0: &Tk, seat: &Seat, start: bool, chosen: Option<(&Seat, Option<&Value>)>) -> Result<(Arc<Tk>, Value), RunError> {
         let id = t0.id.as_str();
+        if t0.s("workdir").is_some() && t0.s("sessionId").is_some() {
+            return Err(RunError::conflict("Unlink this chat before changing teammates."));
+        }
         let old = self.seat_of(slug, t0);
         let chat = conversation_provider(&t0.json).map(str::to_string);
         let (from, to) = (chat.clone().unwrap_or_else(|| old.ai.to_string()), seat.ai);
@@ -370,12 +377,24 @@ impl RunLoop {
         // nobody worked at yet and nobody starts at now has nothing to compare.
         let dir = if start || chat.is_some() { self.work_dir(slug, t0) } else { None };
         let head = dir.and_then(|d| super::guest::snap(&d, false).head);
+        // A settings save may have spent time collecting the summary. Check the teammate again
+        // after git, before taking the start lock. Carry and team removal handle naming themselves.
+        let _n = chosen.and_then(|_| self.team.get()).map(|t| t.naming());
+        if let Some((expected, _)) = chosen && self.seat(slug, &expected.who)? != *expected {
+            return Err(RunError::conflict("The teammate changed. Reload before saving."));
+        }
         // Then one decision: no run may start, and the ticket must still have the one the summary is about.
         let g = self.decide.lock();
         let t = self.get(slug, id).ok_or_else(|| RunError { status: 404, message: format!("ticket {id} not found") })?;
         let sits = self.seat_of(slug, &t);
+        if let Some((_, opening)) = chosen {
+            super::desk::check_opening(&t, &sits, opening)?;
+        }
         let same = t.s("sessionId") == t0.s("sessionId") && conversation_provider(&t.json).map(str::to_string) == chat && sits.who == old.who && sits.ai == old.ai;
-        if !same {
+        if let Some(e) = self.visits_now(slug, id, seat) {
+            return Err(e);
+        }
+        if !same || (!start && t.json != t0.json) {
             return Err(RunError::conflict(format!("Someone else took over meanwhile: @{} sits at this desk now.", sits.who)));
         }
         if self.is_running(slug, id) {
@@ -383,6 +402,13 @@ impl RunLoop {
         }
         let at = now_iso();
         let mut p = seat.fields();
+        if chosen.is_some() {
+            super::desk::keep_legacy_ultracode(&t, old.ai, to, &mut p);
+        }
+        p.insert("modelGone".into(), Value::Null);
+        if !start && t.status == "ready" && t.is("waitsForAi") {
+            p.extend(obj(json!({ "status": "review", "outcome": "stopped" })));
+        }
         if t.is("waitsForAi") {
             p.extend(obj(json!({ "waitsForAi": null, "lastActivity": null })));
         }
@@ -414,7 +440,7 @@ impl RunLoop {
             })));
         }
         if t.s("outcome") == Some("limit") {
-            p.extend(obj(json!({ "outcome": null, "error": null, "limit": null })));
+            p.extend(obj(json!({ "outcome": if start { Value::Null } else { json!("stopped") }, "error": null, "limit": null })));
         }
         if to != CLAUDE && t.get("ultracode").is_some_and(|u| !u.is_null()) {
             p.insert("ultracode".into(), Value::Null);

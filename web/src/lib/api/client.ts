@@ -538,6 +538,13 @@ export const api = {
     req<{ ticket: Ticket; handoff: Handoff }>("POST", `${t(slug, id)}/handoff`, { provider }),
   /** Who could sit at this ticket's desk, who rests till when, and the likely one to carry on. */
   deskOptions: (slug: string, id: string) => req<DeskOptions>("GET", `${t(slug, id)}/desk/options`),
+  deskSettings: (slug: string, id: string, settings: {
+    who: string; model: string | null; effort: string | null;
+    expected?: { updatedAt: string; who: string; ai: ProviderId; sessionRevision: string | null; model: string | null; effort: string | null; ultracode: boolean | null };
+  }) =>
+    req<Ticket>("POST", `${t(slug, id)}/desk/settings`, settings),
+  deskPause: (slug: string, id: string) => req<Ticket>("POST", `${t(slug, id)}/desk/pause`, {}),
+  deskResume: (slug: string, id: string) => req<Ticket>("POST", `${t(slug, id)}/desk/resume`, {}),
   /** `who` sits down here and starts at once. 409 while someone works here: stop that run first. */
   deskCarry: (slug: string, id: string, who: string) => req<{ ticket: Ticket; handoff: Handoff | null }>("POST", `${t(slug, id)}/desk/carry`, { who }),
   /** Takes the last carry on back: the one before sits here again. */

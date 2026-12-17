@@ -531,6 +531,12 @@ impl RunLoop {
     /// Starts a reply to the first message that waits in an idle ticket's queue (the rest follow in its run). A ticket in
     /// Ready or waiting for the folder takes them when it starts.
     pub(super) fn answer_waiting(&self, slug: &str, id: &str) {
+        // Skip idle tickets cheaply. Pause may hold the input before we take
+        // the same decision lock as dispatch, so read the queue again inside.
+        if self.waiting(slug, id).is_empty() {
+            return;
+        }
+        let _g = self.decide.lock();
         let Some(next) = self.waiting(slug, id).into_iter().next() else { return };
         let Some(t) = self.get(slug, id) else { return };
         if self.is_running(slug, id) || t.status == "ready" || t.is("slotWait") || corrupt(&t) {

@@ -111,6 +111,8 @@ pub struct ChatOptions {
     /// The rest at a usage limit ends with this message (the reset, try now, someone else carries on): it is never
     /// kept for later (`resting.rs`).
     pub wake: bool,
+    /// Explicit desk Resume continues one ticket, without restarting its family.
+    pub ticket_resume: bool,
     /// The first message read after a rest (`Chat::after_limit`).
     pub after_limit: bool,
 }

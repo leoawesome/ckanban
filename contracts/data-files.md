@@ -449,6 +449,9 @@ removes the whole folder (`Store.deleteTicket`).
   startFrom, chrome, browsers`; `chrome` and `browsers` only from a schedule's pick).
 - **Retired fields:** `dontTouch` and `dontTouchCheck` (the removed "Don't touch" list) may still be in old ticket
   files; they are left as they are and ignored. `body` is not in the front matter.
+- **Ticket Resume** sets `plan.ticketOnly: true` on a stuck main plan. While the ticket is stopped or this flag is
+  set, the stuck plan cannot dispatch children or clear its own reason. New user chat or explicit plan start or
+  resume clears the flag. Paused plans keep their existing state without a flag.
 - **Woken from Done:** `wokeFromDone: <iso>` on a main ticket that a schedule's or automation's task needing the user
   (or its stuck plan) moved from Done to Review. The board moves it back to Done and writes `wokeFromDone: null` once
   nothing waits on the user (see api.md, Schedules). Any status move through `updateTicket` (the user, a chat's own

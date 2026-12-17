@@ -34,10 +34,10 @@ export function EarlierChat({ slug, ticketId, earlier, title, summary, undone, a
   return (
     <Modal title={title} onClose={onClose} wide className="earlier-chat" focusDialog>
       <div className="earlier-body">
-        <p className="earlier-sub muted">{undone ? "Read only. This turn was undone, so it isn't part of the chat any more." : "Read only. The next one started from a summary of this chat."}</p>
+        <p className="earlier-sub muted">{undone ? "Read only. This turn was undone, so it isn't part of the chat any more." : "Read only. A summary of this chat was saved for the next teammate."}</p>
         {summary && (
           <details className="earlier-sum">
-            <summary>The summary it got</summary>
+            <summary>Chat summary</summary>
             <div className="earlier-sum-body"><Markdown text={summary} /></div>
           </details>
         )}

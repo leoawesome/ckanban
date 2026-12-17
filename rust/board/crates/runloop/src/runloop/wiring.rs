@@ -51,6 +51,9 @@ impl LateRuns {
 }
 
 impl RunControl for LateRuns {
+    fn start_guard(&self) -> Option<parking_lot::ReentrantMutexGuard<'_, ()>> {
+        self.get().map(|r| r.decide.lock())
+    }
     fn is_running(&self, slug: &str, id: &str) -> bool {
         self.get().is_some_and(|r| r.is_running(slug, id))
     }

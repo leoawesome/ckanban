@@ -1,3 +1,4 @@
+import { deskLocked } from "../ticket/deskLock";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { CarriedOn, DeskEvent, MeetingEvent, UndoneTurn } from "./DeskEvents";
 import type { ChatNeed } from "../ticket/TicketDesk";
@@ -683,7 +684,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     if (b.kind !== "entry") return [...base, b.kind, ...b.items];
     const e = b.e;
     if (CARDS.some((k) => e[k]) || e.mockups || e.unreadable) return null;
-    if (e.kind === "board" && e.handoff) return [...base, e, ticket.desk?.undo?.at, ticket.desk?.been?.length, ticket.runPlan?.at, ...(foldedTries.get(blocks.indexOf(b)) ?? []).map((t) => t.at)];
+    if (e.kind === "board" && e.handoff) return [...base, e, ticket.desk?.undo?.at, ...(foldedTries.get(blocks.indexOf(b)) ?? []).map((t) => t.at)];
     if (e.kind === "board" || e.commandOutput || e.peer?.automation || e.peer?.outside) return [...base, e];
     if (e.huddleId) return [...base, e, !!onOpenHuddle];
     if (e.peer?.ticketId) return [...base, e, ticketById.get(e.peer.ticketId)?.title];
@@ -1490,7 +1491,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           <ErrorTurn error={ticket.error} onRetry={() => send(RETRY)} retryDisabled={stopping} />
         )}
         {!running && ai.id === "claude" && (
-          <ModelWarningBanner warning={ticketModelWarning(ticket)}
+          <ModelWarningBanner disabled={deskLocked(ticket)} warning={ticketModelWarning(ticket)}
             onSwitch={(model) => api.updateTicket(slug, ticket.id, { model }).catch((e) => onError(`Not saved: ${e.message}`))} />
         )}
         {progress === undefined && ticket.notice && (

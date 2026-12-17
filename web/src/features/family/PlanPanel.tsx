@@ -42,7 +42,7 @@ export function PlanControls({ slug, ticket, tasks, onOpenTicket, onError, onMar
   tasks: Ticket[];
   onOpenTicket: (id: string) => void;
   onError: (m: string) => void;
-  onMarkDone: () => void;
+  onMarkDone?: () => void;
   onAddMore: () => void;
 }) {
   const [busy, setBusy] = useState(false);

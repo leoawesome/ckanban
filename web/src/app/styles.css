@@ -1829,7 +1829,7 @@ button.pg-head:hover, .pg-kid-btn:hover { background: var(--surface-2); }
   flex: 0 1 auto; min-width: 0; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; text-align: left;
   font-size: var(--fs-lg); font-weight: 700; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.ticket-title:focus-visible, .ticket-views:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ticket-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ticket-title:hover { text-decoration: underline; }
 .ticket-activity { color: var(--info); }
 .head-status { overflow-x: auto; }
@@ -1853,15 +1853,25 @@ button.pg-head:hover, .pg-kid-btn:hover { background: var(--surface-2); }
 .helper-icon.urgent { color: var(--err); }
 .run-popover { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2h) var(--sp-3h); padding: var(--sp-2h) 0 var(--sp-2); }
 .menu-label .menu-sub { display: block; color: var(--muted); font-size: var(--fs-2xs); font-weight: 400; }
-.ticket-views {
-  display: inline-flex; align-items: center; gap: var(--sp-2h); min-height: var(--sp-7); padding: 0 var(--sp-4);
-  border: 0; border-radius: var(--r-pill); background: var(--surface-2); color: var(--text); font-size: var(--fs-md); font-weight: 600; cursor: pointer;
+.head-row2 { min-height: 0; min-width: 0; display: flex; align-items: center; }
+/* Pill tabs: compact, the open one filled with the soft accent; counts are plain numbers after the name. The strip
+   scrolls sideways on its own when the tabs don't fit (the page never does). */
+.head-row2 .tabs {
+  flex: 1 1 auto; min-width: 0; gap: var(--sp-2); padding: var(--sp-2h) 0 var(--sp-3); margin-left: calc(-1 * var(--sp-2)); box-shadow: none;
 }
-.ticket-views:hover, .ticket-views[aria-expanded="true"] { background: var(--info-soft); color: var(--info); }
-.ticket-view-list .btn { width: 100%; min-height: var(--tap); justify-content: flex-start; padding: 0 var(--sp-5); }
-.ticket-view-list .btn[aria-current] { background: var(--info-soft); color: var(--info); }
-.ticket-view-list .tab-count { margin-left: auto; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
-.ticket-view-list .btn svg { margin-left: auto; }
+.head-row2 .tabs button {
+  position: relative; display: inline-flex; align-items: center; gap: var(--sp-2h); min-height: var(--sp-7); padding: 0 var(--sp-3h);
+  border: 0; border-radius: var(--r-pill); color: var(--muted); font-size: var(--fs-md); font-weight: 600;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.head-row2 .tabs button:hover { background: var(--surface-2); color: var(--text); }
+.head-row2 .tabs button.active, .head-row2 .tabs button.active:hover { background: var(--accent-soft); color: var(--accent-text); }
+.head-row2 .tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.head-row2 .tabs .tab-count { margin-left: 0; padding: 0; background: none; color: inherit; font-size: var(--fs-sm); font-weight: 500; font-variant-numeric: tabular-nums; }
+.head-row2 .tabs .tab-count.ok { color: var(--ok); }
+.head-row2 .tabs .tab-count.warn { color: var(--warn); }
+.head-row2 .tabs .for-you-pill { margin-left: 0; }
+.head-row2 .tabs .dot { margin-left: 0; vertical-align: 0; }
 .head-status .your-turn.inline { padding: var(--sp-1) var(--sp-3h); background: var(--warn-soft); font-weight: 600; }
 .head-status .your-turn.inline.att-failed, .head-status .your-turn.inline.att-blocked { background: var(--err-soft); }
 .head-status .your-turn.inline.att-review { background: var(--ok-soft); }
@@ -1901,6 +1911,10 @@ button.pg-head:hover, .pg-kid-btn:hover { background: var(--surface-2); }
 /* The drag bar above the description (useDetailsSplit): once dragged, the top part keeps that height. */
 .panel-details.split-set .details-pinned { max-height: none; }
 /* A short top part scrolls; its boxes (the PR list clips its corners) never get squeezed. */
+.ticket-copy-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
+.ticket-copy-row code { min-width: 0; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.ticket-copy-row .btn { flex: none; }
+.ticket-work-details summary { cursor: pointer; color: var(--muted); padding-block: var(--sp-2); }
 .details-pinned > * { flex-shrink: 0; }
 .details-split { flex: none; height: 9px; margin-bottom: calc(-1 * var(--sp-3h)); position: relative; z-index: 2; cursor: row-resize; touch-action: none; }
 .details-split + .details-desc { border-top-color: transparent; }
@@ -5130,6 +5144,7 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .new-ticket-modal .modal-head { padding-top: var(--sp-2h); }
   .new-ticket-modal .mode-hint-text .info-tip { min-height: var(--tap); min-width: var(--tap); margin: calc(-1 * var(--sp-4)) 0; vertical-align: middle; }
   /* Stacked on a phone, so "Board default (medium)" and the model name read in full. */
+  .new-ticket-reset { min-height: var(--tap); }
   .new-ticket-run-panel { gap: var(--sp-3); flex-direction: column; }
   .new-ticket-run-panel .select-trigger { font-size: var(--fs-lg); }
   .new-ticket-actions .btn.primary:disabled { opacity: 1; background: var(--surface-2); border-color: var(--border); color: var(--muted); }
@@ -5186,7 +5201,7 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .panel { border-left: 0; animation: none; }
   .panel-head { padding: calc(var(--sp-3h) + env(safe-area-inset-top)) max(var(--sp-2), env(safe-area-inset-right)) var(--sp-3h) max(var(--sp-2), env(safe-area-inset-left)); }
   .head-row1 { gap: var(--sp-1); min-height: 0; align-items: center; }
-  .ticket-views { min-height: var(--tap); }
+  .head-row2 .tabs button { min-height: var(--tap); }
   .panel-head .ticket-nav, .panel-head .save-state { display: none; }
   .panel-head .job-chip .job-chip-word { display: none; }
   .panel-head .phone-back, .panel-head .more-btn { width: var(--tap); height: var(--tap); }
@@ -5598,9 +5613,14 @@ details.ai-note > ul { margin: var(--sp-2) 0 var(--sp-1); padding-left: var(--sp
 @media (max-width: 720px) { details.ai-note > summary { padding-block: var(--sp-3); } }
 .run-ai-fixed { padding: var(--sp-1) var(--sp-3h); font-size: var(--fs-xs); border-radius: var(--r-pill); background: var(--surface-2); color: var(--muted); }
 .run-ai-value { font-size: var(--fs-md); color: var(--text); }
+.new-ticket-reset { align-self: flex-start; }
+.new-ticket-reset:disabled { color: var(--muted); cursor: default; text-decoration: none; }
 .new-ticket-run-panel { display: flex; gap: var(--sp-3h); width: 100%; }
 .new-ticket-run-panel > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
-.new-ticket-run-panel .select-trigger { min-height: 42px; }
+.new-ticket-run-panel .select-trigger { min-height: var(--tap); }
+.new-ticket-run-panel .select-value, .new-ticket-run-menu .select-label {
+  white-space: normal; overflow-wrap: anywhere; overflow: visible; min-width: 0;
+}
 .run-settings { display: inline-flex; align-items: center; gap: var(--sp-2h); margin-left: auto; }
 .run-chip { display: inline-flex; align-items: center; }
 .run-chip .select-trigger { padding: var(--sp-1) var(--sp-3h); font-size: var(--fs-xs); border-radius: var(--r-pill); background: var(--surface-2); color: var(--muted); min-width: 0; }
@@ -6979,6 +6999,9 @@ button.composer-old:hover { color: var(--text); }
 .status-fold-sum { color: var(--muted); font-size: var(--fs-sm); font-weight: 500; margin-left: auto; }
 .status-fold[aria-expanded="true"] .fold-chev.side { transform: rotate(90deg); }
 @media (max-width: 720px) {
+  .panel-ticket .ticket-work-details { order: -2; padding: var(--sp-3) var(--sp-5) 0; }
+  .ticket-work-details summary, .ticket-copy-row .btn { min-height: var(--tap); }
+  .ticket-work-details summary { line-height: var(--tap); padding: 0; }
   .panel-ticket .details-desc { order: -1; flex: none; border-top: 0; }
   .panel-ticket .details-pinned { border-top: 1px solid var(--border); }
   .panel-ticket .status-fold { width: 100%; min-height: 44px; margin: calc(-1 * var(--sp-2h)) 0; }
@@ -8911,9 +8934,34 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
 @keyframes md-asleep { 0% { opacity: 1; } 33% { opacity: 0; } }
 @keyframes md-awaken { 0% { opacity: 0; } 66% { opacity: 1; } }
 
-/* Keep live scenes beside the title at card width, with the full desk in details. */
-.header-desk { display: grid; place-items: center; min-height: var(--tap); padding: 0; border: 0; background: none; border-radius: var(--r-md); cursor: pointer; }
-.header-desk:empty { display: none; }
-.header-desk:hover { background: var(--surface-2); }
-.header-desk .dk-sit { margin: 0; }
-.header-desk .md-frame:not(.md-small) { width: var(--mini-card); }
+.header-desk {
+  display: flex; align-items: center; justify-content: center; gap: var(--sp-2); min-height: var(--tap); min-width: var(--tap); max-width: 28%;
+  padding: 0 var(--sp-2); border: 1px solid var(--border); background: var(--surface); color: var(--text);
+  font-size: var(--fs-sm); font-weight: 600; border-radius: var(--r-pill); cursor: pointer;
+}
+.header-desk > span { overflow-wrap: anywhere; }
+.header-desk > .dk-face, .head-row2 > .btn { flex: none; }
+.header-desk:hover:not(:disabled), .ticket-mates button:hover { background: var(--surface-2); }
+.header-desk:disabled, .ticket-mates button:disabled { cursor: default; opacity: .65; }
+.ticket-mates { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(var(--tap) * 2), 1fr)); gap: var(--sp-2); padding: var(--sp-3) 0; }
+.ticket-mates button {
+  display: flex; flex-direction: column; gap: var(--sp-2); align-items: center; min-width: 0;
+  padding: var(--sp-2); border-radius: var(--r-md); border: 1px solid transparent; background: none; color: var(--text);
+  font-size: var(--fs-sm); overflow-wrap: anywhere; cursor: pointer;
+}
+.ticket-mates button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
+.ticket-save { display: flex; flex-wrap: wrap; gap: var(--sp-3); justify-content: flex-end; margin-top: var(--sp-4); }
+.run-sheet .btn, .head-row2 > .btn { min-height: var(--tap); }
+.run-settings-item .menu-label, .ticket-options .select-item { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .header-desk > .ticket-setting-value { display: none; }
+  .header-desk { padding: 0; border: 0; }
+  .ticket-options .select-item { min-height: var(--tap); }
+}
+.ticket-fields { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: var(--sp-3); }
+.ticket-fields .run-row { flex-direction: column; align-items: stretch; gap: var(--sp-2); border: 0; }
+.ticket-fields .select { max-width: 100%; }
+.ticket-fields .select-trigger { min-height: var(--tap); }
+@media (max-width: 720px) {
+  .ticket-fields { grid-template-columns: minmax(0, 1fr); }
+}

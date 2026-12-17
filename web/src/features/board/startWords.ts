@@ -5,9 +5,13 @@ import type { ProviderId } from "../../lib/models";
 /** Faces in the row before "All" takes the rest. */
 export const ROW_DESKTOP = 6, ROW_PHONE = 4;
 
-/** Who is picked before the user picks: the board's default teammate, else the board's AI's own one, else the first. */
+/** Match Who::new: the saved default, else the board AI’s own teammate (Claude when unset). */
+export const boardStarter = (mates: Teammate[], boardAi?: ProviderId | null): Teammate | null =>
+  mates.find((m) => m.isDefault) ?? mates.find((m) => m.aiOf === (boardAi ?? "claude")) ?? null;
+
+/** A first face is still a ticket-specific choice when the board has no default. */
 export const startsFirst = (mates: Teammate[], boardAi?: ProviderId | null): Teammate | null =>
-  mates.find((m) => m.isDefault) ?? mates.find((m) => m.aiOf === boardAi) ?? mates[0] ?? null;
+  boardStarter(mates, boardAi) ?? mates[0] ?? null;
 
 /** Keep the starting default fixed. A choice from All is named below the row without moving any face. */
 export function faceRow(mates: Teammate[], first: Teammate | null, max: number): { shown: Teammate[]; all: boolean } {

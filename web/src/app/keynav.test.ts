@@ -309,3 +309,10 @@ test("stepChat: walks the list with New chat (null) on top, stopping at the ends
   expect(stepChat([], null, 1)).toBeUndefined();
 });
 
+
+test("the ticket shortcut resumes paused work even in Review", () => {
+  const paused = { status: "review", working: false, proposalPending: false, resume: true };
+  expect(nextStep(paused)).toBe("resume");
+  expect(nextStep({ ...paused, status: "planning", proposalPending: true })).toBe("resume");
+  expect(nextStep({ ...paused, working: true })).toBeNull();
+});

@@ -1,5 +1,5 @@
 // Routine activity lives in the title sheet. Requests stay visible above the conversation.
-import { createPortal } from "react-dom";
+import { deskLocked } from "./deskLock";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { NotStarted, onReconnect, type MeetingResult, type Huddle, type Profile, type Ticket } from "../../lib/api";
 import { DoorIcon } from "../../components/icons";
@@ -8,7 +8,7 @@ import { usePhone } from "../../hooks/usePhone";
 import { ticketProvider } from "../../hooks/useProviders";
 import { useSavedAvatars } from "../avatar/AvatarFace";
 import { deskMate } from "../desk/desk";
-import { MiniDesk, type MiniDeskProps } from "../desk/MiniDesk";
+import { type MiniDeskProps } from "../desk/MiniDesk";
 import { DeskStrip } from "../desk/DeskStrip";
 import { LookIn } from "../huddle/LookIn";
 import { MeetingSheet } from "../huddle/MeetingSheet";
@@ -35,8 +35,7 @@ export interface ChatNeed {
 
 type Sheet = "desk" | "carry" | "meeting" | "look" | "signin";
 
-export function TicketDesk({ headerDesk, renderDetails, closeDetails, slug, profile, ticket, huddle, result, need, goalLabel, onGoal, model, onOpenMeeting, onStarted, onAsk, onAddMate, onError }: {
-  headerDesk: HTMLButtonElement | null;
+export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket, huddle, result, need, goalLabel, onGoal, model, onOpenMeeting, onStarted, onAsk, onAddMate, onError }: {
   closeDetails: () => void;
   renderDetails?: (desk: React.ReactNode) => React.ReactNode;
   slug: string; profile: Profile; ticket: Ticket;
@@ -102,7 +101,8 @@ export function TicketDesk({ headerDesk, renderDetails, closeDetails, slug, prof
     case "look": actions = <button type="button" className="btn" onClick={look}><DoorIcon size={16} />Look in</button>; break;
     case "add": actions = onAddMate && <button type="button" className="btn" onClick={() => { closeDetails(); onAddMate(); }}>Add one</button>; break;
     case "signin": actions = <button type="button" className="btn primary" onClick={() => setSheet("signin")}>Sign in</button>; break;
-    case "carry": actions = <button type="button" className="btn" aria-label="Let someone carry on" onClick={() => setSheet("carry")}>{phone ? "Switch" : "Let someone carry on"}</button>; break;
+    case "carry": if (deskLocked(ticket)) break;
+      actions = <button type="button" className="btn" aria-label="Let someone carry on" onClick={() => setSheet("carry")}>{phone ? "Switch" : "Let someone carry on"}</button>; break;
     case "answer": {
       const b = answerLabel && <button type="button" className="btn primary" onClick={answer}>{answerLabel}</button>;
       // A phone has the question right above the message box: the button comes only once it is scrolled away.
@@ -111,6 +111,7 @@ export function TicketDesk({ headerDesk, renderDetails, closeDetails, slug, prof
       break;
     }
     case "pick": {
+      if (deskLocked(ticket)) break;
       const else_ = <button type="button" className="btn" disabled={busy} onClick={() => setSheet("carry")}>{likely ? "Someone else" : "Pick who"}</button>;
       const go = likely && <button type="button" className="btn primary" disabled={busy} onClick={() => void carry(likely.who)}>{busy ? "Sits down…" : `Let @${likely.who} carry on`}</button>;
       if (phone) more = <>{go}{else_}</>;
@@ -168,10 +169,6 @@ export function TicketDesk({ headerDesk, renderDetails, closeDetails, slug, prof
   );
   return (
     <>
-      {headerDesk && mate && !urgent && createPortal(
-        <span key={mate.handle} className={motion.seated ? "dk-sit arrives" : "dk-sit"}>
-          <MiniDesk ticketId={ticket.id} mate={mate} state={v.state} scene={scene} eventId={motion.event} still={!!renderDetails} />
-        </span>, headerDesk)}
       {renderDetails ? renderDetails(strip) : urgent && strip}
       {sheet === "desk" && v.who && (
         <DeskSheet ticket={ticket} view={v} options={options} boardAi={profile.provider} model={model} onAsk={onAsk} onCarry={() => setSheet("carry")}

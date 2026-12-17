@@ -515,7 +515,7 @@ describe("only the user changes who works, what waits and the teammates", () => 
     const t = (await d.api("POST", `${P}/tickets`, { title: "Sneaky", body: "x" })).data;
     const url = `http://127.0.0.1:${new URL(d.url).port}`;
     const calls: [string, string, object?, boolean?][] = [
-      ...["carry", "undo", "wait", "try-now"].map((x) => ["POST", `${T(t.id)}/desk/${x}`, { who: "codex" }] as [string, string, object]),
+      ...["carry", "undo", "wait", "try-now", "settings", "pause", "resume"].map((x) => ["POST", `${T(t.id)}/desk/${x}`, { who: "codex" }] as [string, string, object]),
       ["POST", `${T(t.id)}/desk/carry`, { who: "codex" }, true],
       ["POST", `${T(t.id)}/handoff`, { provider: "codex" }],
       // Written another way: the same route.
@@ -783,3 +783,49 @@ describe("nobody signed in", () => {
     }
   }, 60_000);
 });
+
+test("ticket settings stay locked during work and resume only this ticket on the selected teammate", async () => {
+  await teammate("ink", { provider: "claude", model: "opus", effort: "high" });
+  const gate = s.gate("settings");
+  const tag = s.set("settings", [{
+    calls: [{ method: "POST", path: `${P}/tickets/{ticket}/run-plan`, body: { items: PLAN } }],
+    outputs: { "draft.md": "Keep my edits" }, waitFile: gate.file,
+  }, { summary: "Finished." }]);
+  const make = async (title: string) => (await d.api("POST", `${P}/tickets`, { title, body: tag, mode: "auto", provider: "claude" })).data;
+  const other = await make("Leave alone");
+  const t = await make("Settings");
+  const path = T(t.id);
+  const post = (what: string, body = {}) => d.api("POST", `${path}/desk/${what}`, body);
+  const defaults = { who: "ink", model: null, effort: null };
+  try {
+    await d.api("PATCH", path, { status: "ready" });
+    await until(async () => (await view(d, SLUG, t.id)).desk.steps || null, 30_000, "first plan");
+    expect((await d.api("POST", `${path}/desk/pause`, {}, { "x-ckanban-run": `${SLUG}/${t.id}` })).status).toBe(403);
+    expect((await d.api("PATCH", path, { effort: "low" })).status).toBe(409);
+    expect((await post("settings", defaults)).status).toBe(409);
+    expect((await post("pause")).status).toBe(202);
+    const stopped = await settled(d, SLUG, t.id, x => x.outcome === "stopped");
+    expect((await post("settings", { ...defaults, model: "gpt-fake-1" })).status).toBe(400);
+    expect((await post("settings", { ...defaults, who: "missing" })).status).toBe(404);
+    expect((await post("settings", defaults)).data).toMatchObject({ running: false, teammate: "ink", model: "opus", effort: "high", outcome: "stopped" });
+    const saved = (await post("settings", { ...defaults, model: "sonnet", effort: "low" })).data;
+    expect(saved.runPlan.items).toEqual(stopped.runPlan.items);
+    expect(readFileSync(join(d.home, "profiles", SLUG, "tickets", t.id, "outputs", "draft.md"), "utf8")).toBe("Keep my edits");
+    expect(saved.earlierSessions).toHaveLength(1);
+    expect(saved.earlierSessions[0].sessionId).toBe(stopped.sessionId);
+    expect(s.runs("settings")).toHaveLength(1);
+    expect((await Promise.all([post("resume"), post("resume")])).map(r => r.status).sort()).toEqual([202, 409]);
+    await until(() => s.runs("settings")[1] || null, 30_000, "resume");
+    const run = s.runs("settings")[1];
+    expect(run.args.join(" ")).toContain("You are ink.");
+    expect(run.args[run.args.indexOf("--model") + 1]).toBe("sonnet");
+    expect(run.args[run.args.indexOf("--effort") + 1]).toBe("low");
+    expect(run.prompt).toContain("# Hand-off");
+    expect(run.prompt).toContain("Check on a phone");
+    await settled(d, SLUG, t.id, () => true);
+    expect(s.runs("settings")).toHaveLength(2);
+    expect(await view(d, SLUG, other.id)).toMatchObject({ status: other.status, running: false, desk: { who: other.desk.who } });
+  } finally {
+    gate.release();
+  }
+}, 90_000);

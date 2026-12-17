@@ -22,21 +22,21 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-test("the selector shows only available views, preserves counts and opens the chosen view", () => {
+test("the visible strip shows only available views, preserves counts and opens the chosen view", () => {
   const pick = mock(() => {});
   mount(createElement(TicketViews, {
     tab: "chat", tabs: ["chat", "family", "outputs", "usage"],
     labels: { ticket: "Ticket", chat: "Chat", family: "Tasks 5/6", outputs: "Outputs 7", changes: "Changes", usage: "Usage", huddle: "Huddle" },
-    onPick: pick, onKeyDown: () => {},
+    onPick: pick,
   }));
-  const trigger = document.querySelector<HTMLButtonElement>("#ticket-view")!;
-  act(() => trigger.click());
-  const options = [...document.querySelectorAll<HTMLButtonElement>(".ticket-view-list .btn")];
+  const options = [...document.querySelectorAll<HTMLButtonElement>("[role=tablist] [role=tab]")];
   expect(options.map((o) => o.textContent)).toEqual(["Chat", "Tasks 5/6", "Outputs 7", "Usage"]);
-  expect(options[0].getAttribute("aria-current")).toBe("page");
+  expect(options[0].getAttribute("aria-selected")).toBe("true");
   act(() => options[2].click());
   expect(pick).toHaveBeenCalledWith("outputs");
-  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  act(() => { options[0].dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true })); });
+  expect(pick).toHaveBeenCalledWith("usage");
+  expect(document.activeElement).toBe(options[3]);
 });
 
 test("progress counts tasks separately from the expanded task's steps and keeps Open task", () => {

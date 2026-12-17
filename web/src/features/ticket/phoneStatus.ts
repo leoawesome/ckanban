@@ -1,3 +1,4 @@
+import { canResume } from "./deskLock";
 import { COLUMNS, familyBusy, waitsForSlot, type Status } from "../board/columns";
 import { HUDDLE_WAIT, waitsForHuddle, HUDDLE_WORKING, type FinishMark } from "../board/cardState";
 
@@ -18,6 +19,8 @@ export interface PhoneStatus {
 /** The ticket fields the status reads (kept free of api.ts so tests can import it). */
 interface StatusTicket {
   status: Status;
+  ticketPaused?: boolean;
+  desk?: { state: string } | null;
   outcome?: string | null;
   running?: boolean;
   error?: string | null;
@@ -46,6 +49,7 @@ export const attTone = (kind: string): StatusTone => (kind === "failed" || kind 
  * else the column name in grey.
  */
 export function phoneStatus(t: StatusTicket, finish: FinishMark | null, att: { kind: string; label: string } | null): PhoneStatus {
+  if (canResume(t)) return { label: "Paused", tone: "neutral" };
   if (finish) return { label: finish.label, tone: finish.tone === "failed" ? "err" : finish.tone, icon: finish.icon };
   // A main ticket whose tasks still run sits in In Progress on the board: say so, not "Ready for review" (questions still lead).
   if ((!att || att.kind === "review") && familyBusy({ id: "", order: 0, ...t })) return { label: "Working on tasks", tone: "info", busy: true };

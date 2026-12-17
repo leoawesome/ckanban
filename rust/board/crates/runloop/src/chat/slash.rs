@@ -24,7 +24,11 @@ impl RunLoop {
     pub fn board_command(&self, slug: &str, id: &str, name: &str, args: &str) -> Result<Arc<Tk>, RunError> {
         let t = self.get(slug, id).ok_or_else(|| RunError::other(format!("ticket {id} not found")))?;
         let profile = self.profile(slug).unwrap_or_default();
-        let running = self.is_running(slug, id);
+        // chat_now holds decide through the patch. Bare commands only report the current setting.
+        if !args.is_empty() {
+            self.tickets.require_idle_settings(slug, id)?;
+        }
+        let when = "from the next run";
         if name == "model" {
             let fallback = match profile.get("model").and_then(Value::as_str).filter(|m| !m.is_empty()) {
                 Some(m) => format!("the board's model ({m})"),
@@ -41,7 +45,6 @@ impl RunLoop {
             if !reset && !valid_model(args) {
                 return Err(RunError::other(format!("\"{args}\" is not a model name. Use {}.", model_help())));
             }
-            let when = if running { "from the next run (the current one keeps its model)" } else { "from the next run" };
             let (model, notice) = if reset {
                 (Value::Null, format!("Model reset: this ticket uses {fallback} {when}."))
             } else {
@@ -61,7 +64,6 @@ impl RunLoop {
                 None => "Claude Code's default effort".to_string(),
             };
             let ultra_text = |on: bool| if on { ", ultracode on" } else { "" };
-            let when = if running { "from the next run (the current one keeps its settings)" } else { "from the next run" };
             let effort = t.get("effort").and_then(Value::as_str);
             if args.is_empty() {
                 let mine = level(effort);

@@ -790,6 +790,7 @@ impl Families {
                         let stuck = p.get("state").and_then(Value::as_str) == Some("stuck");
                         p.insert("state".into(), if finishing { "finishing" } else { "running" }.into());
                         p.insert("reason".into(), Value::Null);
+                        p.remove("ticketOnly");
                         if stuck {
                             p.insert("wakeups".into(), 0.into());
                             p.insert("awaiting".into(), Value::Null);
@@ -1384,6 +1385,13 @@ impl Families {
     /// this pass read (`orig`); when it doesn't, nothing more is written and the pass goes again.
     fn advance_plan(&self, slug: &str, planner: &Arc<Tk>, kids: &[Arc<Tk>]) -> bool {
         let Some(orig) = Self::plan_of(planner) else { return false };
+        // Stuck plans can otherwise still dispatch backlog tasks before a
+        // stopped main ticket resumes, or unstick when that reply finishes.
+        if planner.main && planner.plan_state() == Some("stuck")
+            && (planner.s("outcome") == Some("stopped") || orig.get("ticketOnly") == Some(&Value::Bool(true)))
+        {
+            return false;
+        }
         let mut plan = orig.clone();
         let busy = self.is_running(slug, &planner.id);
         let awaiting = plan.get("awaiting").filter(|a| ckanban_core::jsnum::truthy(Some(a))).and_then(Value::as_str).map(str::to_string);

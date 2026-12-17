@@ -161,3 +161,9 @@ test("card only counts reviewers actually working", () => {
   expect(card(2).note).toBe("2 reviewing · 2 of 6 done");
   expect(card(0).note).toBe("2 of 6 done");
 });
+
+test("the details sheet distinguishes a paused desk from a completed review", () => {
+  const ticket: DeskTicket = { status: "review", outcome: "stopped", desk: { who: "claude", state: "done" } };
+  expect(view(ticket)).toMatchObject({ state: "plain", title: "Paused" });
+  expect(view({ ...ticket, outcome: "done" }).state).toBe("done");
+});

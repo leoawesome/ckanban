@@ -25,7 +25,7 @@ export function ModelWarningChip({ warning }: { warning: ModelWarning | null }) 
 }
 
 /** The banner: what's wrong in one line, and one tap to use the family name instead. */
-export function ModelWarningBanner({ warning, onSwitch }: { warning: ModelWarning | null; onSwitch: (family: string) => Promise<unknown> }) {
+export function ModelWarningBanner({ warning, onSwitch, disabled }: { disabled?: boolean; warning: ModelWarning | null; onSwitch: (family: string) => Promise<unknown> }) {
   const [busy, setBusy] = useState(false);
   if (!warning) return null;
   const gone = warning.level === "gone";
@@ -34,7 +34,7 @@ export function ModelWarningBanner({ warning, onSwitch }: { warning: ModelWarnin
     <div className={`banner ${gone ? "error" : "warn"} inline model-warning`} role={gone ? "alert" : "status"}>
       <span>{warning.text}</span>
       {fam && (
-        <button className="btn small" disabled={busy}
+        <button className="btn small" disabled={busy || disabled}
           onClick={() => { setBusy(true); void onSwitch(fam).finally(() => setBusy(false)); }}>
           {busy ? "Switching…" : `Switch to ${fam}`}
         </button>

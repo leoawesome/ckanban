@@ -8,7 +8,7 @@ import type { Teammate, Teammates } from "../../lib/api/types/huddle";
 import { ChevronDownIcon } from "../../components/icons";
 import { clockTime } from "../usage/limitText";
 import { WhoStarts } from "./WhoStarts";
-import { startLabel, startsFirst } from "./startWords";
+import { boardStarter, startLabel, startsFirst } from "./startWords";
 import { Select } from "../../components/Select";
 import { FeatureChoice, useFeatureChoice } from "./FeatureChoice";
 import { DescriptionEditor } from "../ticket/DescriptionEditor";
@@ -23,6 +23,10 @@ import { MOD } from "../../app/Shortcuts";
 import { TagEditor } from "./Tags";
 import { usePhone } from "../../hooks/usePhone";
 import { FormError } from "../../components/formParts";
+
+function effortLabel(value: string) {
+  return value === "xhigh" ? "Extra high" : value.charAt(0).toUpperCase() + value.slice(1);
+}
 
 export function NewTicketDialog({ slug, folder, profile, mates, knownTags = [], tickets = [], onAddMate, onSetup, onClose, onCreate }: {
   slug: string;
@@ -85,9 +89,9 @@ export function NewTicketDialog({ slug, folder, profile, mates, knownTags = [], 
   const ai: ProviderId = session ? "claude" : picked?.runsOn.ai ?? ticketProvider(null, profile);
   const aiInfo = providerInfo(providers, ai);
   const who = picked ? `@${picked.name}` : "The board";
-  // What runs when nothing is picked here: a teammate picked for this ticket brings their own model; the default one
-  // leaves a main ticket to the board's Main ticket model.
-  const boardModel = (isMain && ai === "claude" && picked === first ? profile?.mainModel : null) || picked?.runsOn.model
+  // A named teammate’s model wins even when they are the default. The AI’s own model comes after mainModel.
+  const namedModel = picked?.aiOf ? null : picked?.runsOn.model;
+  const boardModel = namedModel || (isMain && ai === "claude" ? profile?.mainModel : null) || picked?.runsOn.model
     || (ai === "claude" ? profile?.model || null : boardAiModel(profile, ai) || defaultAiModel(aiInfo));
   const boardEffort = picked?.runsOn.effort || (ai === "claude" ? (profile?.effort === "ultracode" ? "xhigh" : profile?.effort) || null
     : boardAiEffort(profile, ai) || aiInfo?.models.find((m) => m.id === (model || boardModel))?.defaultEffort || null);
@@ -111,7 +115,7 @@ export function NewTicketDialog({ slug, folder, profile, mates, knownTags = [], 
     if (busy || !title.trim() || images.uploading) return;
     setBusy(true);
     try {
-      await onCreate({ title: title.trim(), body, status, sessionId: session?.id, mode, ...(tags.length ? { tags } : {}), ...(partOf ? { partOf } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(picked && picked !== startsFirst(mates!.teammates, profile?.provider) ? { teammate: picked.name } : {}) });
+      await onCreate({ title: title.trim(), body, status, sessionId: session?.id, mode, ...(tags.length ? { tags } : {}), ...(partOf ? { partOf } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(picked && picked !== boardStarter(mates!.teammates, profile?.provider) ? { teammate: picked.name } : {}) });
     } catch (e: any) {
       setErr(e.message);
       setBusy(false);
@@ -170,14 +174,22 @@ export function NewTicketDialog({ slug, folder, profile, mates, knownTags = [], 
               <div>
                 <span className="field-label">Model</span>
                 <Select ariaLabel="Model for this ticket" value={model} onChange={setModel}
-                  options={[{ value: "", label: `${picked ? `${who}'s own` : "Board default"}${boardModel ? ` (${aiModelLabel(ai, boardModel, aiInfo)})` : ""}` }, ...aiModelOptions(ai, aiInfo)]} />
+                  menuClassName="new-ticket-run-menu"
+                  options={[{ value: "", label: boardModel ? aiModelLabel(ai, boardModel, aiInfo) : "Default", hint: "Use default" },
+                    ...aiModelOptions(ai, aiInfo, model)]} />
               </div>
               <div>
                 <span className="field-label">Effort</span>
-                <Select ariaLabel="Effort for this ticket" value={effort} onChange={setEffort}
-                  options={[{ value: "", label: `${picked ? `${who}'s own` : "Board default"}${boardEffort ? ` (${boardEffort})` : ""}` }, ...aiEfforts(ai, aiInfo, model || boardModel).map((e) => ({ value: e, label: e }))]} />
+                <Select ariaLabel="Effort for this ticket" value={effort} onChange={setEffort} renderValue={option => option?.label ?? effortLabel(effort)}
+                  menuClassName="new-ticket-run-menu"
+                  options={[{ value: "", label: boardEffort ? effortLabel(boardEffort) : "Default", hint: "Use default" },
+                    ...aiEfforts(ai, aiInfo, model || boardModel).map((e) => ({ value: e, label: effortLabel(e) }))]} />
               </div>
             </div>
+            <button type="button" className="link-btn new-ticket-reset" disabled={!model && !effort}
+              onClick={() => { setModel(""); setEffort(""); }}>
+              {picked ? "Use teammate defaults" : "Use board defaults"}
+            </button>
             {/* Only with a teammate on Claude: the chat goes on with the same AI. */}
             {!session && mates?.teammates.some((m) => m.runsOn.ai === "claude") && (
               <button type="button" className="link-btn new-ticket-from-chat" onClick={() => setPicking(true)}>Continue a Claude Code chat instead…</button>

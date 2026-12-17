@@ -10,13 +10,13 @@ import { usePlanRate } from "../../hooks/usePlanTotals";
 
 /**
  * "⋯" menu in the ticket panel header: the resume command first (the button's live dot points at it), then the groups
- * "How Claude works", "Get help" and "This ticket" (its last row folds away the branch, the ID and the linked Claude
+ * "How Claude works", "Get help" and "This ticket" (its last row folds away the branch and the linked Claude
  * Code chat), then Report a bug and, alone at the end, Delete. Hints are a grey line under the label.
  * ↑↓ move, Esc closes only the menu.
  */
 export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, boardCap, onCap, onBranch, onMoveToBoard, onPickSession, onUnlink, onCheckPr, onReportBug, onRunSteps, onDelete, onHuddle, onContext, onPin, doneCheck, shapeCheck, otherAi, terminal = true, resumeNote, canBranch = true }: {
-  /** "Model and effort" with the current choice under it; picking it opens the dropdowns. */
-  runSettings?: { value: string; onOpen: () => void };
+  /** Opens the same staged settings as the avatar. */
+  runSettings?: { pause?: () => void; disabled?: boolean; value: string; onOpen: () => void };
   /** Open the chat's Context panel (how much Claude is holding in mind). */
   onContext?: () => void;
   ticket: Ticket;
@@ -60,7 +60,7 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
 }) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
-  // "Branch and ticket ID": shut each time the menu opens.
+  // "Work details": shut each time the menu opens.
   const [fold, setFold] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -95,9 +95,13 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
   };
   // Copy, show "Copied" for a moment, then close.
   const copyItem = async (key: string, text: string) => {
-    await copy(text);
-    setCopied(key);
+    const ok = await copy(text);
     clearTimeout(closeTimer.current);
+    if (!ok) {
+      setCopied(key === "id" ? "id-failed" : null);
+      return;
+    }
+    setCopied(key);
     closeTimer.current = setTimeout(() => close(), 700);
   };
   const pick = (fn: () => void) => () => { close(false); fn(); };
@@ -140,12 +144,15 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
             )}
             {howWorks && <div className="menu-heading">How {ai} works</div>}
             {runSettings && (
-              <button role="menuitem" className="menu-item run-settings-item" onClick={pick(runSettings.onOpen)}
+              <button role="menuitem" className="menu-item run-settings-item" disabled={runSettings.disabled} onClick={pick(runSettings.onOpen)}
                 title="Change the model and effort for this ticket's next runs">
                 <span className="menu-icon" aria-hidden><SparkIcon size={14} /></span>
-                <span className="menu-label">Model and effort<small className="menu-sub">{runSettings.value}</small></span>
+                <span className="menu-label">Teammate, model and effort<small className="menu-sub">{runSettings.disabled ? "Pause to make changes" : runSettings.value}</small></span>
               </button>
             )}
+            {runSettings?.pause && <button role="menuitem" className="menu-item" onClick={pick(runSettings.pause)}>
+              <span className="menu-label">Pause</span>
+            </button>}
             {shapeCheck && (
               <button role="menuitemcheckbox" aria-checked={!!ticket.shapeCheck} className="menu-item" onClick={pick(shapeCheck)}
                 title="The run builds a rough version first and waits for your look before the details and tests">
@@ -212,10 +219,17 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
                 <span className="menu-label">What the last run did…</span>
               </button>
             )}
-            <button role="menuitem" className="menu-item" aria-expanded={fold} onClick={() => setFold((f) => !f)}>
-              <span className="menu-icon" aria-hidden>{fold ? <ChevronDownIcon size={14} /> : <ChevronRightIcon size={14} />}</span>
-              <span className="menu-label">Branch and ticket ID</span>
+            <button role="menuitem" className="menu-item" onClick={() => copyItem("id", ticket.id)}>
+              <span className="menu-icon" aria-hidden>{copied === "id" ? <CheckIcon size={14} /> : <CopyIcon size={14} />}</span>
+              <span className="menu-label" aria-live="polite">{copied === "id" ? "Copied ✓" : copied === "id-failed" ? "Copy failed" : "Copy ticket ID"}</span>
+              <span className="menu-value">{ticket.id}</span>
             </button>
+            {(ticket.branch || showLinkEdit || showLinkNew) && (
+              <button role="menuitem" className="menu-item" aria-expanded={fold} onClick={() => setFold((f) => !f)}>
+                <span className="menu-icon" aria-hidden>{fold ? <ChevronDownIcon size={14} /> : <ChevronRightIcon size={14} />}</span>
+                <span className="menu-label">Work details</span>
+              </button>
+            )}
             {/* Folded rows are unmounted, not hidden, so ↑↓ skip them while the fold is shut. */}
             {fold && (
               <>
@@ -226,11 +240,6 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
                     <span className="menu-value">{ticket.branch}</span>
                   </button>
                 )}
-                <button role="menuitem" className="menu-item" onClick={() => copyItem("id", ticket.id)}>
-                  <span className="menu-icon" aria-hidden>{copied === "id" ? <CheckIcon size={14} /> : <CopyIcon size={14} />}</span>
-                  <span className="menu-label">{copied === "id" ? "Copied ✓" : "Copy ticket ID"}</span>
-                  <span className="menu-value">{ticket.id}</span>
-                </button>
                 {showLinkEdit && (
                   <>
                     <button role="menuitem" className="menu-item" onClick={pick(onPickSession)}>

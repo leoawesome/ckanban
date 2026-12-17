@@ -2,7 +2,7 @@
 // .../handoff`, `GET .../conversation` with a hand-off entry and `?earlier=<n>`). A Claude ticket paused at its usage
 // limit goes on with Codex (the fake `codex app-server`) in a new chat whose first prompt carries the summary; the old
 // chat stays readable; the refusals (same AI, unknown AI, no chat, from a run, not signed in, at its limit). A PATCH of
-// `provider` hands off too (and starts at once on a ticket paused at its limit); Gemini hands off to Grok.
+// `provider` hands off too (and stays idle even at a limit); Gemini hands off to Grok.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -134,7 +134,7 @@ const claudeChat = async (title: string) => {
   }, 30_000, "the chat run to end");
 };
 
-test("a PATCH of the AI on a ticket paused at its limit hands off and starts the new AI with only the summary", async () => {
+test("a PATCH of the AI on a ticket paused at its limit waits for Resume before starting the new AI with the summary", async () => {
   const tag = s.set("limit-then-patch", [{ mode: "limit" }]);
   const t = (await d.api("POST", `${P}/tickets`, { title: "Tidy the settings", body: `Group the settings. ${tag}`, mode: "auto", status: "ready" })).data;
   const paused = await until(async () => {
@@ -143,6 +143,8 @@ test("a PATCH of the AI on a ticket paused at its limit hands off and starts the
   }, 30_000, "the limit pause");
   const r = await d.api("PATCH", T(t.id), { provider: "gemini" });
   expect(r.status).toBe(200);
+  expect(r.data).toMatchObject({ running: false, outcome: "stopped", provider: "gemini" });
+  expect((await d.api("POST", `${T(t.id)}/desk/resume`, {})).status).toBe(202);
   const first = await until(() => agyLog(d.env.FAKE_AGY_LOG).find((l) => l.method === "session/prompt" && promptOf(l).includes("Tidy the settings")) ?? null, 30_000, "Gemini's first turn");
   const text = promptOf(first);
   expect(text).toContain("# Hand-off from Claude");
@@ -201,6 +203,106 @@ test("an AI that isn't signed in is refused with what to do", async () => {
     rmSync(d.env.FAKE_CODEX_STATE, { force: true });
     await d.api("POST", "/api/providers/refresh", {});
   }
+}, 60_000);
+
+test("ticket settings before chat and after Planning reach the next work run", async () => {
+  const tag = s.set("desk-plan", [{ summary: "Keep the blue button." }]);
+  const t = (await d.api("POST", `${P}/tickets`, { title: "Keep the button", body: tag, mode: "auto" })).data;
+  const save = (who: string, model: string | null, effort: string | null) => d.api("POST", `${T(t.id)}/desk/settings`, { who, model, effort });
+  expect((await d.api("POST", `${P}/huddle-presets`, { name: "draw", provider: "claude", prompt: "You draw.", model: "opus", effort: "high" })).status).toBe(201);
+  expect((await save("draw", null, null)).data).toMatchObject({ teammate: "draw", running: false, model: "opus", effort: "high" });
+  expect(s.runs("desk-plan")).toHaveLength(0);
+  await d.api("PATCH", T(t.id), { status: "planning" });
+  const plan = await until(async () => {
+    const x = await ticket(t.id);
+    return !x.running && x.sessionStarted ? x : null;
+  }, 30_000, "the Planning chat");
+  const args = s.runs("desk-plan")[0].args;
+  expect(args[args.indexOf("--model") + 1]).toBe("opus");
+  expect(args[args.indexOf("--effort") + 1]).toBe("high");
+  expect((await save("codex", "gpt-fake-mini", "high")).status).toBe(400);
+  expect((await ticket(t.id)).sessionId).toBe(plan.sessionId);
+  const saved = (await save("codex", "gpt-fake-mini", "low")).data;
+  expect(saved).toMatchObject({ running: false, status: "planning", provider: "codex", sessionStarted: false });
+  expect(saved.earlierSessions[0].sessionId).toBe(plan.sessionId);
+  expect((await d.api("GET", `${T(t.id)}/conversation?earlier=0`)).status).toBe(200);
+  expect((await d.api("PATCH", T(t.id), { status: "ready", freshChat: true })).status).toBe(200);
+  const turn = await until(() => codexLog().find(l => l.method === "turn/start" && l.params.input[0].text.includes("Keep the button")) ?? null, 30_000, "the work run");
+  expect(turn.params.input[0].text).toContain("# Hand-off");
+  expect(turn.params.effort).toBe("low");
+  expect(codexLog().some(l => l.method === "thread/start" && l.params.model === "gpt-fake-mini")).toBe(true);
+}, 90_000);
+
+const opening = (t: any) => ({
+  updatedAt: t.updatedAt, who: t.desk?.who || t.teammate || "claude", ai: t.conversationProvider || t.provider || "claude",
+  model: t.model ?? null, effort: t.effort ?? null, ultracode: t.ultracode ?? null,
+  sessionRevision: t.sessionId == null ? null : new Bun.CryptoHasher("sha256").update(t.sessionId).digest("hex"),
+});
+
+test("ticket settings reject a stale handoff and same-seat save without touching the pending chat", async () => {
+  const t = await claudeChat("Two windows");
+  expect((await d.api("POST", `${P}/huddle-presets`, { name: "paper", provider: "claude", prompt: "Keep the paper.", model: "opus", effort: "high" })).status).toBe(201);
+  const save = (view: any, who: string, effort: string) => d.api("POST", `${T(t.id)}/desk/settings`, { who, model: "sonnet", effort, expected: opening(view) });
+  const first = await save(t, "paper", "high");
+  expect(first.status).toBe(200);
+  const dir = join(d.home, "profiles", SLUG, "tickets", t.id);
+  const summary = readFileSync(join(dir, "handoff-0.md"), "utf8");
+  const before = meta(t.id);
+  expect(before).toMatchObject({ handoffPending: true, teammatePrompt: "Keep the paper.", model: "sonnet", effort: "high" });
+  expect((await save(t, "claude", "low")).status).toBe(409);
+  expect(meta(t.id)).toEqual(before);
+  expect(existsSync(join(dir, "handoff-1.md"))).toBe(false);
+  // A different conversation alone must invalidate the draft even if two updates share a timestamp.
+  const wrongChat = await save({ ...first.data, sessionId: t.sessionId }, "paper", "low");
+  expect(wrongChat.status).toBe(409);
+  expect(JSON.stringify(wrongChat.data)).toContain("reopen");
+  expect(meta(t.id)).toEqual(before);
+  const second = await save(first.data, "paper", "medium");
+  expect(second.status).toBe(200);
+  const changed = meta(t.id);
+  expect(changed).toMatchObject({ sessionId: before.sessionId, teammatePrompt: before.teammatePrompt, handoffPending: true, effort: "medium" });
+  expect((await save(first.data, "paper", "low")).status).toBe(409);
+  expect(meta(t.id)).toEqual(changed);
+  expect(readFileSync(join(dir, "handoff-0.md"), "utf8")).toBe(summary);
+  expect(await ticket(t.id)).toMatchObject({ running: false, runCount: t.runCount });
+}, 60_000);
+
+test("ticket settings preserve legacy Ultracode on a model edit and Claude teammate switch", async () => {
+  expect((await d.api("PATCH", P, { ultracode: false })).status).toBe(200);
+  expect((await d.api("POST", `${P}/huddle-presets`, { name: "pencil", provider: "claude", prompt: "Draw." })).status).toBe(201);
+  for (const [i, who] of ["claude", "pencil", "pencil"].entries()) {
+    const key = "legacy-" + i;
+    const t = (await d.api("POST", `${P}/tickets`, { title: key, body: s.set(key, [{ summary: "ok" }]), mode: "auto", effort: "high" })).data;
+    const file = join(d.home, "profiles", SLUG, "tickets", t.id, "ticket.md");
+    writeFileSync(file, readFileSync(file, "utf8").replace(/^effort: high$/m, "effort: ultracode" + (i === 2 ? "\nultracode: false" : "")));
+    await until(async () => (await ticket(t.id)).effort === "ultracode" || null, 10_000, "legacy ticket");
+    const saved = await d.api("POST", `${T(t.id)}/desk/settings`, { who, model: "sonnet", effort: i ? null : "xhigh" });
+    expect(saved.status).toBe(200);
+    expect(saved.data).toMatchObject({ running: false, ultracode: i !== 2 });
+    expect(s.runs(key)).toHaveLength(0);
+    await d.api("PATCH", T(t.id), { status: "ready" });
+    const run = await until(() => s.runs(key)[0] ?? null, 30_000, "next Claude run");
+    expect(JSON.parse(run.args[run.args.indexOf("--settings") + 1]).ultracode ?? false).toBe(i !== 2);
+  }
+  expect((await d.api("GET", P)).data.ultracode).toBe(false);
+}, 120_000);
+
+test("ticket settings use only supported inherited effort on a restricted model and reset", async () => {
+  expect((await d.api("POST", `${P}/huddle-presets`, { name: "scribe", provider: "codex", prompt: "Write.", model: "gpt-fake-1", effort: "high" })).status).toBe(201);
+  const create = async (title: string) => (await d.api("POST", `${P}/tickets`, { title, body: title, mode: "auto" })).data;
+  const t = await create("Restricted effort");
+  const other = await create("Unchanged");
+  const before = meta(other.id);
+  const save = (model: string | null, effort: string | null) => d.api("POST", `${T(t.id)}/desk/settings`, { who: "scribe", model, effort });
+  expect((await save("gpt-fake-mini", "high")).status).toBe(400);
+  expect((await save("gpt-fake-mini", null)).status).toBe(200);
+  expect(await ticket(t.id)).toMatchObject({ model: "gpt-fake-mini", effort: "low", running: false });
+  expect((await save(null, null)).data).toMatchObject({ model: "gpt-fake-1", effort: "high", running: false });
+  expect((await save("gpt-fake-mini", null)).status).toBe(200);
+  expect(meta(other.id)).toEqual(before);
+  await d.api("PATCH", T(t.id), { status: "ready" });
+  const turn = await until(() => codexLog().find(l => l.method === "turn/start" && l.params.input[0].text.includes("Restricted effort")) ?? null, 30_000, "next Codex run");
+  expect(turn.params.effort).toBe("low");
 }, 60_000);
 
 // Last: Codex stays at its limit for the rest of the file.

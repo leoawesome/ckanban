@@ -6,7 +6,7 @@ Chat guests (`@codex`, `@gemini`, `@grok`, `@claude` or a teammate, answering in
 
 The desk in the chat (the bar and its sheets are in `features/ticket`):
 - Messages go to the ticket owner unless the first recognized mention names a guest. Asking a guest leaves the owner in place. When the recipient rests, a line says when it reads the message. A message that waits for them shows under it with "Try now" and "Take back".
-- `DeskEvents.tsx`: small centred lines for what happened: ran out of credit, "@codex carries on from step 5" with Undo while `desk.undo` is there, a meeting began. "Earlier chat with @claude" opens `EarlierChat.tsx`, read only, with the summary the next one got. After Undo the turn shows as one line, "@codex's turn was undone", with its chat behind it (the `undone` entry of `GET /conversation`).
+- `DeskEvents.tsx`: small centred lines for what happened: ran out of credit, "Handed to @codex" with Undo while `desk.undo` is there, a meeting began. "Earlier chat with @claude" opens `EarlierChat.tsx`, read only, with the saved summary. After Undo the turn shows as one line, "@codex's turn was undone", with its chat behind it (the `undone` entry of `GET /conversation`).
 - A finished meeting's answer is one numbered list (`features/huddle/MeetingResult.tsx`) with "Fix both" and "Pick which"; they send a normal message.
 
 Components are PascalCase `.tsx`, the rest camelCase. Unit tests sit next to their source (`*.test.ts`).

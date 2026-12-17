@@ -67,12 +67,13 @@ export function canStartFromProposal(t: { status: string; working: boolean }): b
 }
 
 /**
- * ⌘⇧Enter in the ticket panel does the ticket's next step: apply a pending proposal first (and start work when it can),
+ * ⌘⇧Enter in the ticket panel resumes paused work. Otherwise apply a pending proposal first (and start work when it can),
  * then the column's action. A planner whose plan is finished moves to Done.
  */
-export type NextStep = "apply" | "apply-start" | "start" | "done" | null;
-export function nextStep(t: { status: string; working: boolean; proposalPending: boolean; planFinished?: boolean }): NextStep {
+export type NextStep = "apply" | "apply-start" | "start" | "resume" | "done" | null;
+export function nextStep(t: { status: string; working: boolean; proposalPending: boolean; planFinished?: boolean; resume?: boolean }): NextStep {
   if (t.working) return null;
+  if (t.resume) return "resume";
   if (t.proposalPending) return canStartFromProposal(t) ? "apply-start" : "apply";
   if (t.planFinished && t.status !== "done") return "done";
   if (t.status === "backlog" || t.status === "planning") return "start";

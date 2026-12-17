@@ -514,6 +514,16 @@ impl Tickets {
         }
     }
 
+    pub(super) const RUN_SETTINGS: [&str; 6] = ["provider", "model", "effort", "ultracode", "chrome", "browsers"];
+
+    /// For user edits only. Hold the start guard through the final check and write.
+    pub fn require_idle_settings(&self, slug: &str, id: &str) -> Result<(), Refusal> {
+        if self.runs.is_running(slug, id) {
+            return Err((409, "A teammate is working on this ticket. Pause it first.".into()));
+        }
+        Ok(())
+    }
+
     /// `Board.updateTicket`: the user's or a run's change to a ticket. `patch` holds Bun's patch fields (`title`,
     /// `body`, `status`, `order`, `mode`, `notice`, `dependsOn`, `needs`, `tags`, `suggestedTags`,
     /// `runCapUsd`, `model`, `effort`, `provider`, `ultracode`, `chrome`, `browsers`, `expectedBody`, `parentId: null`, `pinned`).
@@ -627,6 +637,10 @@ impl Tickets {
             current = self.cancel_slot_wait(slug, id)?;
         }
         let was_running = self.runs.is_running(slug, id);
+        let settings = Self::RUN_SETTINGS.iter().any(|k| clean.contains_key(*k));
+        if was_running && settings {
+            return Err((409, "Pause the ticket before changing settings.".into()));
+        }
         if was_running && status.as_deref().is_some_and(|s| s != "in_progress") {
             let hooks = self.hooks();
             block(hooks.stop_run(slug, id, status.as_deref()));
@@ -684,7 +698,17 @@ impl Tickets {
         } else if new_status.is_some() && !shaping && truthy(current.get("reopenedFrom")) {
             clean.insert("reopenedFrom".into(), Value::Null);
         }
-        self.patch(slug, id, clean)?;
+        {
+            let _guard = settings.then(|| self.runs.start_guard());
+            if settings {
+                self.require_idle_settings(slug, id)?;
+                let mut keys = Self::RUN_SETTINGS.into_iter().chain(["teammate", "conversationProvider"]);
+                if self.get(slug, id).is_none_or(|t| keys.any(|k| t.get(k) != current.get(k))) {
+                    return Err((409, "The ticket changed or started working. Reload it before changing settings.".into()));
+                }
+            }
+            self.patch(slug, id, clean)?;
+        }
         let hooks = self.hooks();
         block(hooks.after_update(slug, id, new_status.as_deref(), by_user, was_running));
         self.get(slug, id).ok_or_else(|| bad(format!("ticket {id} not found")))
