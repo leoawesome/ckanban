@@ -62,6 +62,7 @@ fn chat_of(v: &Value) -> Chat {
     let b = |k: &str| v.get(k).and_then(Value::as_bool).unwrap_or(false);
     let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
     Chat {
+        team_chat: v.get("teamChat") == Some(&Value::Bool(true)),
         text: s("text").unwrap_or_default(),
         mode: s("mode").unwrap_or_default(),
         raw: b("raw"),

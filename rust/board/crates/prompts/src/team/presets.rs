@@ -145,7 +145,7 @@ pub fn preset_name(s: &str) -> String {
         out.push('-');
     }
     let trimmed = out.trim_matches('-');
-    trimmed.chars().take(MAX_NAME).collect()
+    trimmed.chars().take(MAX_NAME).collect::<String>().trim_end_matches('-').to_owned()
 }
 
 pub use ckanban_board_base::team::names::label_of;

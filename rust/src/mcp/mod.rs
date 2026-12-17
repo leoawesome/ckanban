@@ -96,7 +96,8 @@ pub struct Ctx {
 /// command), deleting, files on this Mac by path, artifacts, cards and pushes in the user's name, a feature's status
 /// (`update_status`: a run may only write its own feature's, and its pull request links feed the PR checker) and the
 /// card note and plan (`set_note` and `set_plan` are only for runs).
-pub const REMOTE_ALLOWED: [&str; 15] = [
+pub const REMOTE_ALLOWED: [&str; 17] = [
+    "create_teammate", "manage_teammate",
     "list_profiles",
     "list_tickets",
     "get_ticket",
@@ -300,7 +301,7 @@ pub async fn handle_message(msg: &Value, ctx: &Ctx) -> Option<String> {
                 remote_tools_list()
             } else if !ctx.can_create_teammate() {
                 static LIMITED: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-                LIMITED.get_or_init(|| TOOLS_JSON.lines().filter(|l| l.starts_with('{') && !l.starts_with(r#"{"name":"create_teammate""#)).map(|l| l.trim_end_matches(',')).collect::<Vec<_>>().join(","))
+                LIMITED.get_or_init(|| TOOLS_JSON.lines().filter(|l| l.starts_with('{') && !l.starts_with(r#"{"name":"create_teammate""#) && !l.starts_with(r#"{"name":"manage_teammate""#)).map(|l| l.trim_end_matches(',')).collect::<Vec<_>>().join(","))
             } else {
                 tools_list()
             }
@@ -431,7 +432,7 @@ pub const OUTPUT_DIR_ENV: &str = "CKANBAN_OUTPUT_DIR";
 
 impl Ctx {
     fn can_create_teammate(&self) -> bool {
-        self.remote.is_none() && self.env.get(client::ASK_ENV).is_none() && self.env.get(client::HUDDLE_AGENT_ENV).is_none()
+        self.remote.is_some() || self.env.get(client::ASK_ENV).is_none() && self.env.get(client::HUDDLE_AGENT_ENV).is_none()
             && (self.outside_source().is_some() || (self.env.get("CKANBAN_TEAM_TOKEN").is_some()
                 && (self.run_ticket().is_some() || self.quick_chat().is_some())))
     }
@@ -729,8 +730,8 @@ mod tests {
     #[test]
     fn tools_json_is_complete() {
         let list: Vec<Value> = serde_json::from_str(&format!("[{}]", tools_list())).unwrap();
-        assert_eq!(list.len(), 75);
-        assert_eq!(flags().len(), 75);
+        assert_eq!(list.len(), 76);
+        assert_eq!(flags().len(), 76);
         for t in &list {
             assert!(flags().contains_key(t["name"].as_str().unwrap()));
         }

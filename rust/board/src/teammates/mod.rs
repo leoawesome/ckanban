@@ -11,6 +11,7 @@
 pub mod delete;
 pub mod handover;
 pub mod jobs;
+mod manage;
 pub mod now;
 
 use std::sync::{Arc, OnceLock};
@@ -66,6 +67,7 @@ enum Ask<'a> {
     Now(&'a str),
     Handover(&'a str),
     Delete(&'a str),
+    Manage,
     UndoDelete,
     Jobs,
     /// `DELETE huddle-presets/:name`.
@@ -78,6 +80,7 @@ fn ask<'a>(method: &str, parts: &'a [String]) -> Option<Ask<'a>> {
     }
     let p: Vec<&str> = parts[2..].iter().map(String::as_str).collect();
     Some(match (method, p.as_slice()) {
+        ("POST", ["teammates", "manage"]) => Ask::Manage,
         ("GET", ["teammates"]) => Ask::List,
         ("POST", ["teammates", "default"]) => Ask::Default,
         ("POST", ["teammates", "undo-delete"]) => Ask::UndoDelete,
@@ -150,6 +153,7 @@ impl Teammates {
 
     fn run(self: &Arc<Self>, slug: &str, ask: &Ask, call: &Call) -> Result<Value, Refused> {
         match ask {
+            Ask::Manage => self.manage(slug, &body(call)?),
             Ask::List => self.list(slug),
             Ask::Default => {
                 let a = routes::answer(&self.team, call);

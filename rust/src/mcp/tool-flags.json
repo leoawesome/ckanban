@@ -57,6 +57,7 @@
 {"name":"start_huddle","changes":true,"allowInRun":true,"plannerScope":false},
 {"name":"list_huddle_presets","changes":false,"allowInRun":false,"plannerScope":false},
 {"name":"create_teammate","changes":true,"allowInRun":true,"plannerScope":false},
+{"name":"manage_teammate","changes":true,"allowInRun":true,"plannerScope":false},
 {"name":"save_huddle_preset","changes":true,"allowInRun":true,"plannerScope":false},
 {"name":"delete_huddle_preset","changes":true,"allowInRun":true,"plannerScope":false},
 {"name":"read_artifact","changes":false,"allowInRun":false,"plannerScope":false},

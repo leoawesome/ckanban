@@ -1820,6 +1820,7 @@ impl Writes {
         }
         let r = (|| {
             let sent = if req.method == "PUT" { Some(body(req)?) } else { None };
+            let guard = files::AVATAR_WRITES.lock().unwrap_or_else(|e| e.into_inner());
             let map = files::list_avatars(&root);
             let next = if p.len() == 3 {
                 let Some(Value::Object(o)) = &sent else { return Err(bad("send {\"name\": \"...\"}")) };
@@ -1833,6 +1834,7 @@ impl Writes {
                 files::without_avatar(&map, p[1])
             };
             files::save_avatars(&root, &next)?;
+            drop(guard);
             // An AI's new name is its teammate's plain name too.
             if p.len() == 3
                 && let Some(team) = self.tickets.team()

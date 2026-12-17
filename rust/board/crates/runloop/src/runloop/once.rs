@@ -894,8 +894,11 @@ impl RunLoop {
         }
         // A "Run on B" choice whose account ran out meanwhile is dropped first: the run follows today's rules.
         let t = self.drop_spent_choice(&slug, &t).unwrap_or(t);
+        if chat.as_ref().is_some_and(|c| c.team_chat) {
+            add(&mut prep.system_prompt, crate::prompts::rules::CREATE_TEAMMATE.into());
+        }
         let mut setup = self.run_setup(&slug, &t, &prep.profile, prep.refine, &session.session_id, session.existed, prep.system_prompt.clone(), cap, browsers.as_ref(), &prep.output_dir.to_string_lossy());
-        if chat.as_ref().is_some_and(|c| c.user) {
+        if chat.as_ref().is_some_and(|c| c.team_chat) {
             live.lock().team_pass = super::team_pass::TeamPass::issue(&mut setup.identity);
         }
         // Which Claude account the card names ("Runs on B"); null with one account. Only written when it changed.

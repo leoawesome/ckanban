@@ -13,6 +13,19 @@ use crate::index::ticket::Tk;
 use crate::quickchat::text::localize_attachments;
 use crate::runs::js;
 
+/// Scheduling only. A possible Team request or approval needs a fresh user turn
+/// to discover the tools. Ordinary corrections can still interrupt ongoing work.
+/// No message text can grant a pass or elevate a running process.
+fn needs_team_turn(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let words = lower.split(|c: char| !c.is_alphanumeric());
+    lower.contains('@') || !lower.is_ascii() || words.into_iter().any(|word| matches!(word,
+        "team" | "teammate" | "teammates" | "role" | "roles" | "agent" | "agents" | "reviewer" | "helper"
+        | "create" | "save" | "hire" | "rename" | "delete" | "handover" | "avatar" | "memory"
+        | "yes" | "ok" | "okay" | "approved" | "approve" | "only" | "both" | "ahead"
+    )) || lower.contains("do it")
+}
+
 /// The ticket's outside-session marks (`outsideIn`).
 fn marks_of(meta: &Map<String, Value>) -> Vec<Value> {
     meta.get("outsideIn").and_then(Value::as_array).cloned().unwrap_or_default()
@@ -86,6 +99,12 @@ impl RunLoop {
             let st = run.st.lock();
             if st.in_flight.iter().any(|(m, _)| *m == id) || st.prompt_msg_id.as_deref() == Some(&id) {
                 return true;
+            }
+            // Keep messages from other callers out of a privileged reply.
+            // The queue starts a fresh turn with its own identity in drain_queue.
+            let privileged = st.chat.as_ref().is_some_and(|c| c.team_chat);
+            if privileged != b("teamChat") && (privileged || needs_team_turn(text_in)) {
+                return false;
             }
             st.handle.clone()
         };

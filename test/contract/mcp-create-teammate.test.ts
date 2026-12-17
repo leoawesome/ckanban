@@ -45,6 +45,10 @@ test("standalone MCP and both user chats create teammates without replacing anyo
     const make = (m: Mcp, name: string, prompt = "Review sums.") => m.call(tool, { name, prompt });
     const both = await Promise.all([make(quick, "alpha"), make(chat, "beta")]);
     expect(both.map(r => r.isError)).toEqual([false, false]);
+    for (const [client, name] of [[quick, "alpha"], [chat, "beta"]] as const) {
+      const edit = await client.call("manage_teammate", { action: "edit", name, settings: { does: "Check totals" } });
+      expect(edit.text).toContain("Check totals");
+    }
     const race = await Promise.all([make(quick, "Same Name", "First"), make(chat, "same-name", "Second")]);
     expect(race.filter(r => !r.isError)).toHaveLength(1);
     for (const name of ["sum-check", "everywhere", "main", "codex", "reviewer"]) {
@@ -53,7 +57,9 @@ test("standalone MCP and both user chats create teammates without replacing anyo
     expect((await chat.call(tool, { ...role, name: "invalid", model: "opus" })).isError).toBe(true);
     for (const env of [{ CKANBAN_TICKET: ticketEnv.CKANBAN_TICKET }, { ...ticketEnv, CKANBAN_HUDDLE_AGENT: "h/a" },
       { ...quickEnv, CKANBAN_TEAM_TOKEN: ticketEnv.CKANBAN_TEAM_TOKEN }, { CKANBAN_ASK: "team/t/pass" }]) {
-      expect((await make(await connect(env), "forbidden")).isError).toBe(true);
+      const denied = await connect(env);
+      expect((await make(denied, "forbidden")).isError).toBe(true);
+      expect((await denied.call("manage_teammate", { action: "delete", name: "alpha" })).isError).toBe(true);
     }
     const rows = (await d.api("GET", p + "/huddle-presets")).data;
     const find = (name: string) => rows.find((t: any) => t.name === name);
@@ -64,6 +70,70 @@ test("standalone MCP and both user chats create teammates without replacing anyo
     expect(find("forbidden")).toBeUndefined();
   } finally {
     await Promise.all(clients.map(m => m.close()));
+    await d.stop();
+  }
+}, 60000);
+
+test("long handles stay stable and management changes only existing teammates", async () => {
+  const d = await startDaemon();
+  const m = await startMcp(d);
+  try {
+    await d.api("POST", "/api/profiles", { name: "Team", path: d.project });
+    const role = { name: "accessibility and color checker", prompt: "Review colors." };
+    const name = "accessibility-and-color";
+    const create = () => m.call("create_teammate", role);
+    const outcomes = await Promise.all([create(), create()]);
+    expect(outcomes.map(r => r.text.split(" ")[0]).sort()).toEqual(["Created", "Reused"]);
+    expect((await m.call("create_teammate", { ...role, prompt: "Different" })).isError).toBe(true);
+    const act = async (action: string, args = {}) => {
+      const r = await m.call("manage_teammate", { action, ...args });
+      expect(r.isError, r.text).toBe(false);
+      return JSON.parse(r.text);
+    };
+    expect((await act("list")).teammates.some((t: any) => t.name === name)).toBe(true);
+    expect((await m.call("manage_teammate", { action: "edit", name: "absent", settings: { prompt: "test" } })).isError).toBe(true);
+    expect((await act("edit", { name, settings: { does: "Reads colors", lead: true, provider: "codex" } })).lead).toBe(true);
+    await act("rename", { name, newName: "contrast" });
+    const who = { name: "contrast" };
+    await act("now", who);
+    expect(await act("avatar", { ...who, animal: "fox", tile: "teal" })).toMatchObject({ animal: "fox", tile: "teal" });
+    await act("gallery");
+    const line = await act("remember", { ...who, line: { text: "Use dark mode." } });
+    const edited = await act("edit_memory", { ...who, id: line.id, line: { text: "Use light mode." } });
+    expect(JSON.stringify(await act("memory", who))).toContain("Use light mode.");
+    await act("forget", { ...who, id: edited.id });
+    await act("handover", who);
+    const removed = await act("delete", { ...who, takers: {} });
+    await act("undo_delete", { id: removed.deleted.id });
+    await act("default", { ...who, scope: "board" });
+    expect((await m.call("manage_teammate", { action: "jobs", jobs: { small: "contrast" } })).isError).toBe(true);
+    await act("edit", { ...who, settings: { provider: "claude" } });
+    await act("jobs", { jobs: { small: "contrast" }, scope: "board" });
+    await act("add_gallery", { name: "reviewer" });
+    const second = await startMcp(d);
+    try {
+      const [local, global] = await Promise.all([
+        m.call("create_teammate", { ...role, name: "shared" }),
+        second.call("create_teammate", { name: "shared", prompt: "Other role", scope: "global" }),
+      ]);
+      expect([local, global].filter(r => !r.isError)).toHaveLength(1);
+      const [added, renamed] = await Promise.all([
+        m.call("create_teammate", { ...role, name: "new-role" }),
+        second.call("manage_teammate", { action: "rename", name: "reviewer", newName: "auditor" }),
+      ]);
+      expect(added.isError || renamed.isError).toBe(false);
+      const file = d.home + "/profiles/team/huddle-presets.json";
+      const names = (await Bun.file(file).json()).map((r: any) => r.name);
+      expect(names).toContain("new-role");
+      expect(names).toContain("auditor");
+      await Bun.write(file, "[broken");
+      expect((await create()).isError).toBe(true);
+      expect(await Bun.file(file).text()).toBe("[broken");
+    } finally {
+      await second.close();
+    }
+  } finally {
+    await m.close();
     await d.stop();
   }
 }, 60000);

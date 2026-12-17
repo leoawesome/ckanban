@@ -474,7 +474,7 @@ AI agents elsewhere (first Grok, through xAI's remote MCP tool) use the board's 
 - `GET /mcp` 405 (`Allow: POST, DELETE`); `DELETE /mcp` with `Mcp-Session-Id` ends the session (204, else 404).
 - `tools/list` is only these tools of `ckanban-rs mcp` (an allowlist: tools added later stay hidden): `list_profiles`,
   `list_tickets`, `get_ticket`, `get_family`, `search_chat`, `read_chat`, `create_ticket`, `update_ticket`,
-  `move_ticket`, `stop_ticket`, `comment_ticket`, `chat_ticket`, `list_schedules`, `schedule_history`, `list_jobs`.
+  `move_ticket`, `stop_ticket`, `comment_ticket`, `chat_ticket`, `list_schedules`, `schedule_history`, `list_jobs`, `create_teammate`, `manage_teammate`.
   Calling any other tool is an error result (`... isn't available to remote agents`), `update_status` and `set_note`
   included: a feature's status and its pull request links, and a card's note, stay the user's and runs'.
   Without `profile` a tool uses the only board, else asks for one.
@@ -483,7 +483,7 @@ AI agents elsewhere (first Grok, through xAI's remote MCP tool) use the board's 
   either header is 403 unless it is on this Mac's listener with exactly one of each, the right pass, none of the
   run, huddle, quick chat or ask_ticket headers, and one of the routes those tools use (GET profiles,
   tickets, a ticket, its family and comments, chat search and read, schedules, a schedule's history, jobs; POST a
-  ticket; PATCH a ticket; POST a ticket's stop, comments and chat). The board treats the agent like a
+  ticket, teammates/create or teammates/manage; PATCH a ticket; POST a ticket's stop, comments and chat). The board treats the agent like a
   board run for every "the user's call, not a run's" check (it can't delete tickets, change caps, models or browsers,
   set follow-ups, or act in huddles). On tickets it has a working board run's rights (`Rights::agent`): it may
   create, change, move, start, stop and chat with any ticket, with a run's refusals: moving a working ticket to done
@@ -1305,7 +1305,8 @@ Prefix `/api/profiles/:slug`. Writes here refuse `x-ckanban-run` and `x-ckanban-
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
 | GET | `/huddle-presets` | | 200 the Team list: `@main` and the user's teammates (global and board), each with its AI settled (see "Teammates: AI, model and effort") and `about`; built-ins the user never changed are not in it (they are the gallery) | |
-| POST | `/teammates/create` | name, prompt and optional role settings, current board only, user or live chat pass | 201 created or 200 identical, `{created, teammate}` | 400 invalid, 403 caller, 409 conflicting or reserved name |
+| POST | `/teammates/manage` | action and fields per manage_teammate, same permissions as create | 200 Team action result | 400 invalid, 403 caller, 404 unknown teammate, 409 conflict |
+| POST | `/teammates/create` | name, prompt and optional role settings, board or global, user, live chat pass or keyed MCP | 201 created or 200 identical, `{created, teammate}` | 400 invalid, 403 caller, 409 conflicting or reserved name |
 | POST | `/huddle-presets` | preset fields plus `scope?` | 201 saved teammate (as the list shows it) | 403, 400 bad field or a model or effort its AI would refuse, 409 the name is an AI's own teammate (edit that one with PUT) |
 | PUT | `/huddle-presets/:name` | preset fields plus `scope?` (name from the path) | 200 saved teammate | 403, 400 as POST |
 | POST | `/huddle-presets/:name/rename` | `{name, scope?}` (the new name) | 200 `{teammate, squads, schedules}`: renamed at its level (the one asked, else the one in effect); every squad seat naming it (`preset` or `teammate`) follows: a board teammate's squads on this board, an all-boards teammate's squads for all boards and on every board without its own teammate of that name. `squads` lists `<scope>:<squad>` changed; schedules on those boards that run as it follow too, `schedules` lists `<board>:<id>` changed. Its notes files move with it, every line kept (onto a file under the new name, the lines it lacks are added; the all-boards file is copied, not moved, while a board keeps its own teammate of the old name); `notesNotMoved` (only when some file couldn't be written) lists the files left whole under the old name | 403 run/huddle header, 400 no name or `main`, 404 no such teammate, 409 the new name is taken (any teammate here or for all boards, `main`, a reserved handle) |
@@ -2232,7 +2233,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
-| POST | `/chat` | `{text, fresh?, keep?}` | 202 `TicketView` (the user's message naming a guest, `@codex` or a teammate, goes to that guest only and adds `guestTurn: <id>`: see "Chat guests" below; a fourth message waiting for one busy guest is 429; the user's own message, not a run's, huddle's or outside session's, closes the chat's newest open Connect box as `connectCards[uuid] = {state: "carried", service, at}`, as in a quick chat; while a run works, the message is in `queued` and steers it; `/model` and `/effort` only set the ticket and its `notice`; from outside the board (see `x-ckanban-source`) also an `outsideIn` mark, newest 30) | 400 no text, 403 run rights, 409 loop or conflict, 500 other refusals (see Quirks) |
+| POST | `/chat` | `{text, fresh?, keep?}` | Messages crossing between a verified user chat and an automatic run wait for their own turn. 202 `TicketView` (the user's message naming a guest, `@codex` or a teammate, goes to that guest only and adds `guestTurn: <id>`: see "Chat guests" below; a fourth message waiting for one busy guest is 429; the user's own message, not a run's, huddle's or outside session's, closes the chat's newest open Connect box as `connectCards[uuid] = {state: "carried", service, at}`, as in a quick chat; while a run works, the message is in `queued` and steers it; `/model` and `/effort` only set the ticket and its `notice`; from outside the board (see `x-ckanban-source`) also an `outsideIn` mark, newest 30) | 400 no text, 403 run rights, 409 loop or conflict, 500 other refusals (see Quirks) |
 | POST | `/queued/:msgId` (all three: not a run, a huddle helper or a remote agent, 403) | body ignored | 202 `TicketView` (sends a message left unsent by Stop now; a message waiting for the turn of an AI without `steer` (Gemini, Grok): Send now, the turn ends early (ACP `session/cancel`) and the message starts the next one) | 403, 404, 409 |
 | PATCH | `/queued/:msgId` | `{text}` | 200 `TicketView` | 400, 403, 404, 409 |
 | DELETE | `/queued/:msgId` | | 200 `TicketView` | 403, 404, 409 |

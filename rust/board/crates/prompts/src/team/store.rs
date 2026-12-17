@@ -260,10 +260,11 @@ impl Team {
     /// original rows (including fields from other versions) when appending.
     pub fn create_teammate(&self, slug: &str, input: &Value) -> Result<(bool, Obj), Fail> {
         self.need_board(slug)?;
-        let fields = ["name", "prompt", "provider", "model", "effort", "account", "mode", "lead", "canEdit", "workspace", "does", "label"];
+        let fields = ["name", "prompt", "provider", "model", "effort", "account", "mode", "lead", "canEdit", "workspace", "does", "label", "gallery"];
         let given = input.as_object().ok_or_else(|| Fail::new(400, "Expected a teammate."))?;
-        if let Some(key) = given.keys().find(|k| !fields.contains(&k.as_str())) {
-            return Err(Fail::new(400, format!("Unsupported teammate field {key}. Creation is for this board only.")));
+        let level = Level::of(Some(&input.get("scope").cloned().unwrap_or(json!("board")))).ok_or_else(|| Fail::new(400, "scope must be board or global"))?;
+        if let Some(key) = given.keys().find(|k| k.as_str() != "scope" && !fields.contains(&k.as_str())) {
+            return Err(Fail::new(400, format!("Unsupported teammate field {key}.")));
         }
         let name = presets::input_name(Some(input));
         if presets::is_reserved(&name) || presets::is_builtin(&name) || crate::provider::choice::ai_id(&name).is_some() {
@@ -274,6 +275,9 @@ impl Team {
         for key in fields.into_iter().filter(|k| *k != "name") {
             if let Some(value) = given.get(key).filter(|v| !v.is_null()) {
                 let requested = value.as_str().map(|s| Value::from(s.trim())).unwrap_or_else(|| value.clone());
+                if key == "label" && requested == name || key == "does" {
+                    continue; // The normal parser omits redundant labels and folds whitespace in descriptions.
+                }
                 if requested != "" && new.get(key) != Some(&requested) {
                     return Err(Fail::new(400, format!("Cannot keep the requested {key} with these settings.")));
                 }
@@ -286,16 +290,22 @@ impl Team {
                 let rows = super::ai_rows::read_list_strict(&file).map_err(|e| Fail::new(500, e))?;
                 for row in rows.iter().filter(|r| presets::input_name(Some(r)) == name) {
                     let row = row.as_object().ok_or_else(|| Fail::new(500, "Cannot read the team."))?;
+                    if level == Level::Global && scope.is_some() {
+                        return Err(Fail::new(409, format!("@{name} already exists on this board. Use an explicit edit to change scope.")));
+                    }
                     if presets::ai_of(row).is_none() && fields.iter().all(|k| row.get(*k).filter(|v| !v.is_null()) == new.get(*k).filter(|v| !v.is_null())) {
-                        return Ok((false, row.clone()));
+                        let mut saved = row.clone();
+                        saved.insert("source".into(), json!(if scope.is_some() { "board" } else { "global" }));
+                        return Ok((false, saved));
                     }
                     return Err(Fail::new(409, format!("@{name} already exists with different settings. Nothing changed. Ask which name to use.")));
                 }
             }
             new.insert("updatedAt".into(), Value::from(ckanban_core::time::iso(ckanban_core::time::now_ms())));
-            self.add_rows(Some(slug), vec![new.clone()])?;
+            self.add_rows((level == Level::Board).then_some(slug), vec![new.clone()])?;
         }
-        self.teammate_changed(slug, Level::Board, None);
+        new.insert("source".into(), json!(level.name()));
+        self.teammate_changed(slug, level, None);
         Ok((true, new))
     }
 
@@ -313,6 +323,21 @@ impl Team {
         }
         self.teammate_changed(slug, Level::Board, None);
         Ok(())
+    }
+
+    pub fn edit_teammate(&self, slug: &str, input: &Value) -> Result<Obj, Fail> {
+        let ais = self.ais();
+        let name = presets::input_name(Some(input));
+        let (saved, level) = {
+            let _w = WRITES.lock();
+            let current = self.own_teammates(slug).into_iter().find(|r| r["name"] == name)
+                .ok_or_else(|| Fail::new(404, format!("No saved teammate @{name}")))?;
+            let level = input.get("scope").or_else(|| current.get("source"));
+            let saved = self.save_checked(slug, Some(input), level, &ais, false)?;
+            (saved, Level::of(level).unwrap_or(Level::Board))
+        };
+        self.teammate_changed(slug, level, presets::ai_label(std::slice::from_ref(&saved), &name));
+        Ok(saved)
     }
 
     fn save_preset_as(&self, slug: &str, input: Option<&Value>, level: Option<&Value>, new: bool) -> Result<Obj, Fail> {
@@ -598,6 +623,9 @@ impl Team {
         }
         self.rename_picks(slug, lvl, &old, &new)?;
         let not_moved = self.rename_memory(slug, lvl, &old, &new);
+        // Delete takes the schedule lock before WRITES. Never enter the
+        // schedule hook with WRITES held.
+        drop(_w);
         let hook = self.rename_hook.read().clone();
         let schedules: Vec<String> = hook.map(|h| h(&old, &new, &boards)).unwrap_or_default();
         let t = self.presets(slug).into_iter().find(|p| p["name"] == new.as_str()).ok_or_else(|| Fail::new(500, "the renamed teammate is missing"))?;

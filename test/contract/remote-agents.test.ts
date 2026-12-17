@@ -40,7 +40,7 @@ async function mcp(body: unknown, opts: { key?: string; path?: string; method?: 
 /** The tools a remote agent gets (`REMOTE_ALLOWED` in rust/src/mcp/mod.rs). */
 const ALLOWED = [
   "list_profiles", "list_tickets", "get_ticket", "get_family", "search_chat", "read_chat", "create_ticket", "update_ticket", "move_ticket",
-  "stop_ticket", "comment_ticket", "chat_ticket", "list_schedules", "schedule_history", "list_jobs",
+  "stop_ticket", "comment_ticket", "chat_ticket", "list_schedules", "schedule_history", "list_jobs", "create_teammate", "manage_teammate",
 ];
 
 const rpc = (method: string, params: unknown = {}) => ({ jsonrpc: "2.0", id: ++seq, method, params });
@@ -318,7 +318,21 @@ describe("/mcp on the gate port", () => {
 describe("a key has no rights a board run lacks", () => {
   const call = (key: string, name: string, args: Record<string, unknown>) => mcp(rpc("tools/call", { name, arguments: { profile: slug, ...args } }), { key });
 
-  test("huddle tools and teammates (huddle presets) are refused", async () => {
+  test("keyed MCP can manage teammates without huddle access", async () => {
+    const { key } = await newKey("Team editor");
+    const name = "keyed-tester";
+    const run = async (tool: string, args: Record<string, unknown>) => {
+      const r = (await call(key, tool, { name, ...args })).data.result;
+      expect(r.isError, r.content[0].text).not.toBe(true);
+      return r.content[0].text;
+    };
+    expect(await run("create_teammate", { prompt: "Read carefully.", scope: "global" })).toContain("on all boards");
+    await run("manage_teammate", { action: "edit", settings: { prompt: "Review." }, scope: "global" });
+    expect(await run("manage_teammate", { action: "settings" })).toContain("Review.");
+    await run("manage_teammate", { action: "delete", scope: "global", takers: {} });
+  });
+
+  test("huddle tools and legacy preset tools are refused", async () => {
     const { key } = await newKey("No huddles");
     for (const [name, args] of [
       ["huddle_post", { huddle: "h_x", text: "hi @all" }],
