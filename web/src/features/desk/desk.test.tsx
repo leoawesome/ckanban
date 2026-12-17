@@ -105,13 +105,17 @@ describe("the strip", () => {
     const five = ["codex", "reviewer", "qa", "breaker", "security"].map((h) => deskMate(h));
     const html = draw(DeskStrip, { ...base, visitors: five });
     expect(html).toContain('aria-label="@codex, @reviewer, @qa, @breaker and @security visiting"');
-    expect(html).toContain("+4 visiting");
+    expect(html).toContain("@codex, @reviewer +3 visiting");
+    expect(html).toContain('class="sr-only"> including @qa, @breaker and @security');
+    const pair = five.slice(1, 3);
+    expect(draw(DeskStrip, { ...base, meeting: pair, reviewing: pair })).toContain("@reviewer, @qa are reviewing");
+    expect(draw(DeskStrip, { ...base, meeting: pair })).toContain("@reviewer, @qa are in the meeting");
     expect(html).toContain("md-typing");
     expect(html).toContain('class="dk-more">+2');
     expect(html.match(/dk-face/g)).toHaveLength(3); // visitors beside the miniature desk
     const met = draw(DeskStrip, { ...base, visitors: five, meeting: five.slice(0, 2) });
     expect(met).toContain("In the meeting: @codex and @reviewer");
-    expect(met).toContain("+4 visiting");
+    expect(met).toContain("+3 visiting");
     expect(met.match(/dk-face/g)).toHaveLength(2);
   });
   test("the part under the edge only shows when there is something in it", () => {
