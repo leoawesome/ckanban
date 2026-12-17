@@ -653,7 +653,7 @@ pub fn chat_prompt(
         None => cat!(
             "Act on the message as you would in an interactive session. ",
             if in_place && can_commit(repo) {
-                "You work in the project folder on its current branch: don't create or switch branches, commit only the files you change with a clear message, leave uncommitted changes you didn't make alone, and don't push unless the project's CLAUDE.md says to."
+                "You work in the project folder on its current branch: don't create or switch branches, commit only the files you change with a clear message, leave uncommitted changes you didn't make alone, and don't push unless the project's AGENTS.md or CLAUDE.md says to."
             } else if repo == "remote" {
                 "If a pull request already exists, push new commits to the same branch."
             } else if can_commit(repo) {

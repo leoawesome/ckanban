@@ -4,7 +4,7 @@ import { join } from "node:path";
 import ts from "typescript";
 
 /**
- * Plain words where users read them (CLAUDE.md "Users may not be technical"): no git, worktree, branch, commit,
+ * Plain words where users read them (AGENTS.md "Users may not be technical"): no git, worktree, branch, commit,
  * session, cron, raw tool names or token counts in the UI's text. Scans every web/src/*.tsx file: JSX text, strings
  * shown as JSX children, user-facing attributes (title, placeholder, aria-label…) and option labels/hints, plus raw
  * refs rendered as-is ({s.cron}, {diff.base}, {ticket.branch}).

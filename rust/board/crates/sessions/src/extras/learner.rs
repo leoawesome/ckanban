@@ -185,17 +185,17 @@ impl Learner {
         self.dir.profile(slug).and_then(|p| p.record.str("path").map(PathBuf::from)).filter(|p| !p.as_os_str().is_empty())
     }
 
-    /// The project's own lessons (its CLAUDE.md "## Lessons" bullets); the board's rules go to the learning call as SAVED.
+    /// The project's own lessons (the "## Lessons" bullets of its AGENTS.md or CLAUDE.md); the board's rules go to the learning call as SAVED.
     fn existing_rules(&self, slug: &str) -> Vec<String> {
         self.project(slug).map(|p| lessons::project_rules(&p)).unwrap_or_default()
     }
 
-    /// What every run on the board reads anyway (the board's instructions, the project's CLAUDE.md, the user's own),
+    /// What every run on the board reads anyway (the board's instructions, the project's AGENTS.md and CLAUDE.md, the user's own),
     /// read fresh each time: they change. Blocking.
     fn already(&self, slug: &str) -> String {
-        let project = self.project(slug).and_then(|p| std::fs::read_to_string(p.join(lessons::RULES_FILE)).ok());
+        let project = self.project(slug).map(|p| lessons::project_texts(&p)).unwrap_or_default();
         let user = self.o.user_rules.as_ref().and_then(|p| std::fs::read_to_string(p).ok());
-        learn::already_text(project.as_deref(), user.as_deref())
+        learn::already_text(&project, user.as_deref())
     }
 
     /// None: no file. A file that can't be read is an error: nothing may be written over lines nobody saw.
@@ -1536,6 +1536,23 @@ mod tests {
         assert!(texts(&w).contains(&"Gone".to_string()) && texts(&w).len() == 4);
     }
 
+    /// The repeat check sees the project's rules wherever they are: AGENTS.md, CLAUDE.md, or both without repeats.
+    #[tokio::test]
+    async fn the_repeat_check_reads_agents_md_and_claude_md() {
+        let w = World::new("", json!({}));
+        let project = w.root.parent().unwrap().join("project");
+        let already = || w.learner.already(SLUG);
+        assert!(already().contains("- Run the tests before landing."));
+        std::fs::write(project.join("AGENTS.md"), "# Project\n- Run the tests before landing.\n- Land on main.\n").unwrap();
+        std::fs::write(project.join("CLAUDE.md"), "# Project\n- Run the tests before landing.\n- Use Bun.\n").unwrap();
+        let both = already();
+        assert!(both.contains("- Land on main.") && both.contains("- Use Bun."), "{both}");
+        assert_eq!(both.matches("- Run the tests before landing.").count(), 1, "{both}");
+        std::fs::remove_file(project.join("CLAUDE.md")).unwrap();
+        let agents = already();
+        assert!(agents.contains("- Land on main.") && !agents.contains("- Use Bun."), "{agents}");
+    }
+
     /// A lesson the user made a standing rule is still not saved when it only repeats the user's own CLAUDE.md; one
     /// that adds a detail to it is saved.
     #[tokio::test]
@@ -1698,7 +1715,7 @@ mod tests {
                 new_id: Arc::new(new_id),
                 settle_ms: 0,
                 tidy_check_ms: 0,
-                user_rules: Some(crate::provider::claude::history::files::config_dir().join(lessons::RULES_FILE)),
+                user_rules: Some(crate::provider::claude::history::files::config_dir().join(lessons::USER_RULES_FILE)),
             },
         );
         let boards: Vec<String> = learner.dir.list_profiles().unwrap().iter().filter_map(|p| p.slug().map(str::to_string)).collect();
@@ -1735,9 +1752,9 @@ mod tests {
         assert!(sorted.contains(&(1, false)), "a customer message draft is work: {text}");
         assert!(sorted.contains(&(2, true)) && sorted.contains(&(3, false)), "{text}");
 
-        let user = std::fs::read_to_string(crate::provider::claude::history::files::config_dir().join(lessons::RULES_FILE)).ok();
-        let project = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../CLAUDE.md")).ok();
-        let already = learn::already_text(project.as_deref(), user.as_deref());
+        let user = std::fs::read_to_string(crate::provider::claude::history::files::config_dir().join(lessons::USER_RULES_FILE)).ok();
+        let project = lessons::project_texts(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../..")));
+        let already = learn::already_text(&project, user.as_deref());
         for (lesson, want) in [
             ("Lead with the answer: the yes or no, the number or the recommendation.", true),
             ("When the user asks whether a deploy is live, say yes or no first, then give the link to the live page and the time it went live.", false),

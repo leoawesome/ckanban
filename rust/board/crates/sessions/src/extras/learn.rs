@@ -791,7 +791,7 @@ pub fn rules_tidy_prompt(list: &[TidyNote], already: &str) -> String {
 // ---- What every run reads anyway ----
 
 /// How much of each instruction file a check is shown: they are read in full while they are this small (a project's
-/// CLAUDE.md is a few thousand characters); a bigger file is cut here so a check's cost stays flat.
+/// AGENTS.md or CLAUDE.md is a few thousand characters); a bigger file is cut here so a check's cost stays flat.
 pub const INSTRUCTIONS_MAX: usize = 20_000;
 
 /// The board's own instructions that every run and chat gets (`prompts::rules`), for spotting a lesson that only
@@ -810,17 +810,18 @@ pub static BOARD_INSTRUCTIONS: LazyLock<String> = LazyLock::new(|| {
     .join("\n\n")
 });
 
-/// What every run on a board reads anyway: the board's instructions, the project's CLAUDE.md and the user's own
+/// What every run on a board reads anyway: the board's instructions, the project's rules files (each cut on its own)
+/// and the user's own
 // Claude-only: the user's Claude Code instructions; another provider has its own file.
 /// `~/.claude/CLAUDE.md` (None: no such file), as one block for a prompt.
-pub fn already_text(project: Option<&str>, user: Option<&str>) -> String {
+pub fn already_text(project: &[String], user: Option<&str>) -> String {
     let cut = |t: &str| {
         let t = crate::prompts::js::trim(t);
         if crate::prompts::js::len16(t) > INSTRUCTIONS_MAX { format!("{}\n(cut here)", slice16(t, INSTRUCTIONS_MAX)) } else { t.to_string() }
     };
     let mut parts = vec![format!("<board-instructions>\n{}\n</board-instructions>", *BOARD_INSTRUCTIONS)];
-    if let Some(p) = project.filter(|p| !crate::prompts::js::trim(p).is_empty()) {
-        parts.push(format!("<project-claude-md>\n{}\n</project-claude-md>", cut(p)));
+    for p in project.iter().filter(|p| !crate::prompts::js::trim(p).is_empty()) {
+        parts.push(format!("<project-rules>\n{}\n</project-rules>", cut(p)));
     }
     if let Some(u) = user.filter(|u| !crate::prompts::js::trim(u).is_empty()) {
         parts.push(format!("<user-claude-md>\n{}\n</user-claude-md>", cut(u)));
@@ -831,7 +832,7 @@ pub fn already_text(project: Option<&str>, user: Option<&str>) -> String {
 /// The check a lesson gets before it is saved to a board's rules: does it only repeat what every run reads anyway?
 pub static REPEAT_SYSTEM: LazyLock<String> = LazyLock::new(|| {
     format!(
-        "You check a new lesson before a board of AI teammates saves it into every run's instructions. Every run already reads ALREADY: the board's own instructions, the project's CLAUDE.md and the user's own CLAUDE.md. A lesson that only says again what ALREADY says adds nothing.
+        "You check a new lesson before a board of AI teammates saves it into every run's instructions. Every run already reads ALREADY: the board's own instructions, the project's rules (its AGENTS.md or CLAUDE.md) and the user's own CLAUDE.md. A lesson that only says again what ALREADY says adds nothing.
 
 Set repeats to true only when everything the lesson asks for is already in ALREADY, in any words. When the lesson adds anything (a detail, a case, a when, a stricter or more exact step), set it to false.
 
@@ -1143,13 +1144,13 @@ mod tests {
 
     #[test]
     fn what_runs_read_anyway_has_the_board_the_project_and_the_user() {
-        let all = already_text(Some("# Project\n- Test first"), Some("- Lead with the answer"));
+        let all = already_text(&["# Project\n- Test first".to_string()], Some("- Lead with the answer"));
         assert!(all.starts_with("<board-instructions>\n") && all.contains(KEYS_PART));
-        assert!(all.contains("<project-claude-md>\n# Project\n- Test first\n</project-claude-md>"));
+        assert!(all.contains("<project-rules>\n# Project\n- Test first\n</project-rules>"));
         assert!(all.ends_with("<user-claude-md>\n- Lead with the answer\n</user-claude-md>"));
-        let none = already_text(None, Some("  "));
-        assert!(!none.contains("<project-claude-md>") && !none.contains("<user-claude-md>"));
-        let big = already_text(Some(&"x".repeat(INSTRUCTIONS_MAX + 10)), None);
+        let none = already_text(&[], Some("  "));
+        assert!(!none.contains("<project-rules>") && !none.contains("<user-claude-md>"));
+        let big = already_text(&["x".repeat(INSTRUCTIONS_MAX + 10)], None);
         assert!(big.contains("(cut here)") && big.len() < INSTRUCTIONS_MAX + BOARD_INSTRUCTIONS.len() + 200);
         assert_eq!(parse_repeat(r#"ok {"repeats":true,"why":"The board already says it."}"#), Some((true, "The board already says it.".into())));
         assert_eq!(parse_repeat(r#"{"repeats":"maybe"}"#), None);

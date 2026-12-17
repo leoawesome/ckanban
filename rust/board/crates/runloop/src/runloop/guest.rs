@@ -1041,19 +1041,30 @@ impl RunLoop {
         };
         let me = self.clone();
         let (sl, p2) = (slug.to_string(), pick.clone());
-        let Ok((profile, ais, (_, on, model_note, preset), rests, cant, pinned)) = tokio::task::spawn_blocking(move || {
+        let Ok((profile, ais, (_, on, model_note, preset), gone, rests, cant, pinned)) = tokio::task::spawn_blocking(move || {
             let profile = me.profile(&sl);
             let ais = me.ai_infos();
             let ai = me.guest_ai(&sl, &p2, &ais, profile.as_ref());
+            // As `guest_gone`, from this one read of the team.
+            let gone = ai.3.is_none() && matches!(p2.who, GuestWho::Teammate(_)) && me.team.get().is_some();
             let rests = me.guest_rests(&ais, ai.1.ai, ai.3.as_ref(), me.now());
             let cant = me.guest_cant(&ais, ai.1.ai, ai.3.as_ref(), me.now());
             let pinned = ai.3.as_ref().and_then(|p| me.row_account(p));
-            (profile, ais, ai, rests, cant, pinned)
+            (profile, ais, ai, gone, rests, cant, pinned)
         })
         .await
         else {
             return;
         };
+        if gone {
+            // Deleted while this waited behind its earlier answer: kept, so an Undo of the deletion still gets it answered.
+            let now = self.now();
+            let mut stub = obj(json!({ "status": super::guest_held::HELD, "statusLine": super::guest_held::gone_line(&pick.key), "restsTill": null, "heldAt": ckanban_core::time::iso(now), "gone": true }));
+            stub.extend(super::guest_held::full_text(&job.text));
+            let (me, s, i, turn) = (self.clone(), slug.to_string(), id.to_string(), job.turn.clone());
+            let _ = tokio::task::spawn_blocking(move || me.guest_patch(&s, &i, &turn, stub, None, None)).await;
+            return;
+        }
         if let Some(till) = rests {
             // At its limit by the time its turn came: it waits again.
             let (me, s, i, turn, w) = (self.clone(), slug.to_string(), id.to_string(), job.turn.clone(), who.clone());

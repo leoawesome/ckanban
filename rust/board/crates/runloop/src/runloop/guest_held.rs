@@ -2,7 +2,8 @@
 //! turn is kept with status "held" and `restsTill` (its reset, when known) instead of failing: it survives a restart,
 //! is kept past the 30-turn cut, and the limit watcher (`guest_holds_tick`) starts it once that AI can run. A turn the
 //! limit cut off with no answer and no file changed is held again. An AI that isn't installed or signed in still fails
-//! at once, as before. At most `QUEUE_MAX` held turns per guest; the user edits, takes back or sends one now through
+//! at once, as before. A turn whose teammate was deleted before it started is kept the same way, with `gone`: nobody
+//! answers in its place. At most `QUEUE_MAX` held turns per guest; the user edits, takes back or sends one now through
 //! the same `queued/:id` routes as a waiting message to the ticket's own AI.
 
 use std::sync::Arc;
@@ -35,7 +36,7 @@ pub fn held_line(ai: &str, who: &str, till: Option<f64>, now: f64) -> String {
 }
 
 /// "@gpt was deleted, so nobody answers this. Take it back, or ask someone else."
-fn gone_line(key: &str) -> String {
+pub(super) fn gone_line(key: &str) -> String {
     format!("@{key} was deleted, so nobody answers this. Take it back, or ask someone else.")
 }
 

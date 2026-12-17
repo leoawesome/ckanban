@@ -24,7 +24,7 @@ Each folder has a short `README.md`; read it before changing code there. Unit te
 
 Many ckanban users don't know git. Their project may be a plain folder, a git repo with no commits, or a repo with no remote or `gh`.
 - Never assume git, commits, an `origin` remote or `gh`. Every feature keeps a working path without them (runs edit the folder in place and list what changed; nothing ends `blocked` just because git or a remote is missing).
-- Run prompts say the same, so every user's Claude adapts (see `PLAIN_WORDS` and `land_rule` in `rust/board/crates/prompts/src/prompts/rules.rs`).
+- Run prompts say the same, so every user's AI adapts (see `PLAIN_WORDS` and `land_rule` in `rust/board/crates/prompts/src/prompts/rules.rs`).
 - Where users see it, use plain words: "version history", "copy of the folder", not "git", "worktree", "branch" or "commit".
 
 <!-- TEMPORARY: direct-to-main workflow. Remove this whole section when Leo says so. -->
@@ -37,7 +37,7 @@ The board is used on phones as much as on a Mac.
 
 ## Every UI change follows the design system
 
-- Use the UI UX Pro Max skill (`ui-ux-pro-max:ui-ux-pro-max`) and follow `design-system/kanban/MASTER.md`.
+- Use the UI UX Pro Max skill (`ui-ux-pro-max`; in Claude `ui-ux-pro-max:ui-ux-pro-max`) and follow `design-system/kanban/MASTER.md`. Where `CLAUDE_PLUGIN_ROOT` isn't set (outside Claude), its search script is `scripts/search.py` beside the skill's `SKILL.md`.
 - Build from existing components (`Modal.tsx`, `Select.tsx`, `MenuSheet.tsx`, `.btn`, `.chip`…) and the tokens at the top of `web/src/app/styles.css`. A new colour, size, spacing, duration or layer needs a token in the system first (styles.css and MASTER.md); `bun run test` rejects raw colours and off-token spacing in `styles.css` and inline styles.
 - Before landing, run the skill's pre-delivery checklist (`references/pro-rules.md`) and take phone and desktop screenshots in light and dark.
 
