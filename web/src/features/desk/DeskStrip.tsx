@@ -1,5 +1,5 @@
 // The strip on top of a ticket: who sits at the desk, what is going on, who visits, what you can do, and the desk's
-// edge as its bottom line. One row on desktop and phone; only `more` and `warn` make it taller, and those
+// edge as its bottom line. One row with wrapping labels. Extra rows (`more` and `warn`)
 // are for when the user must act. Every text and button comes from the caller.
 import type { ReactNode } from "react";
 import { ChevronDownIcon, WarnIcon } from "../../components/icons";
@@ -70,11 +70,11 @@ export function DeskStrip({ ticketId, eventId, scene, seated, reviewing = [], ma
 }
 
 function People({ mates, action }: { mates: DeskMate[]; action: string }) {
-  const names = handleList(mates);
+  const names = mates.slice(0, 2).map(m => `@${m.handle}`).join(", ");
   const verb = mates.length === 1 ? "is" : "are";
-  return <small className="dk-people" title={`${names} ${verb} ${action}`}>
-    <span>{mates.length > 2 ? handleList(mates.slice(0, 1)) : names}</span>
-    {mates.length > 2 ? ` +${mates.length - 1} ` : ` ${verb} `}{action}
-    {mates.length > 2 && <span className="sr-only"> including {handleList(mates.slice(1))}</span>}
+  const full = `${handleList(mates)} ${verb} ${action}`;
+  return <small className="dk-people" title={full}>
+    {names} {mates.length > 2 ? `+${mates.length - 2}` : verb} {action}
+    {mates.length > 2 && <span className="sr-only"> including {handleList(mates.slice(2))}</span>}
   </small>;
 }

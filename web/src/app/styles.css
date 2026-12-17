@@ -8186,7 +8186,14 @@ button.dk-who:active { background: var(--surface-2); }
 .dk-strip-t small { display: block; font-size: var(--fs-sm); line-height: 1.4; color: var(--muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .dk-crowd { display: flex; align-items: center; gap: var(--sp-2h); flex: none; padding-bottom: var(--sp-1); font-size: var(--fs-sm); color: var(--muted); }
 .dk-strip-t .dk-people { position: relative; }
-.dk-people > span:first-child { display: inline-block; max-width: 100%; vertical-align: bottom; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Fit the title, two lines of names and progress beside the phone desk.
+   Long handles and larger type can still grow the row. */
+@media (max-width: 720px) {
+  .dk-strip-in:has(.dk-people) { padding-top: var(--sp-2); }
+  .dk-strip-in:has(.dk-people) .dk-acts .btn:not(.ghost) { padding-inline: var(--sp-2); }
+  .dk-strip-t:has(.dk-people) { padding: 0 0 var(--sp-1); }
+  .dk-strip-t:has(.dk-people) small { line-height: 1.2; }
+}
 @container desk-strip (max-width: 800px) {
   .dk-strip-in { gap: var(--sp-4); }
   .dk-acts:has(.btn + .btn) { flex-direction: column; align-items: stretch; }
@@ -8195,7 +8202,7 @@ button.dk-who:active { background: var(--surface-2); }
 .dk-acts .btn:first-child:not(:only-child) { flex: none; }
 .dk-acts .btn, .dk-two .btn { white-space: normal; overflow-wrap: anywhere; }
 .dk-acts { display: flex; align-items: center; align-self: center; gap: var(--sp-2); flex: none; max-width: 40%; padding-bottom: var(--sp-1); }
-.dk-strip .btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2h); min-height: var(--sp-7); }
+.dk-strip .btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2h); min-height: var(--tap); }
 .dk-strip-more { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border-bottom: 1px solid var(--border); }
 .dk-two { display: flex; gap: var(--sp-3); }
 .dk-two .btn { flex: 1 1 auto; min-width: 0; white-space: normal; }
@@ -8287,7 +8294,6 @@ button.dk-bench-seat:focus-visible { outline-offset: -2px; }
   .dk-strip-in, .dk-who { gap: var(--sp-3); }
   .dk-acts .btn { padding-inline: var(--sp-3); }
   .dk-strip-t small, .dk-warn { font-size: var(--fs-md); }
-  .dk-strip .btn { min-height: var(--tap); }
   .dk-acts .btn.ghost { min-width: var(--tap); }
   .dk-acts .btn.ghost:last-child { margin-right: calc(-1 * var(--sp-4)); }
   .dk-crowd { display: none; }
@@ -8795,6 +8801,14 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
     animation: md-tap var(--mini-cycle) ease-in-out var(--md-phase) infinite;
   }
   .md-typing .md-right { animation-delay: calc(var(--md-phase) - .16s); }
+  /* Cover the tap loop during the head turn, then reveal its current phase. */
+  .md-live.md-visit.md-typing :is(.md-left,.md-right) {
+    animation-name: md-tap, md-rest-paws;
+    animation-duration: var(--mini-cycle), calc(var(--mini-action) * .7);
+    animation-delay: var(--md-phase), calc(var(--mini-action) * .18);
+    animation-iteration-count: infinite, 1;
+  }
+  .md-live.md-visit.md-typing .md-right { animation-delay: calc(var(--md-phase) - .16s), calc(var(--mini-action) * .18); }
   .md-work .md-tail { animation-name: md-flick; }
   .md-work .md-awake image { transform-box: fill-box; animation-name: av3-run; animation-timing-function: steps(32); }
   .md-work .md-steam { animation-name: md-steam; animation-duration: var(--mini-action); }
@@ -8833,6 +8847,7 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
 @keyframes md-peek { 0% { transform: translate(38px,79px); } 36% { transform: translateY(-10px); } 50%,70% { transform: none; } 58% { transform: translateY(-3px); } }
 @keyframes md-wave { 0%,35% { transform: rotate(-12deg); } 54%,75% { transform: rotate(-135deg); } 65% { transform: rotate(-90deg); } }
 @keyframes md-salute { 55% { transform: rotate(8deg); } }
+@keyframes md-rest-paws { from, to { transform: none; } }
 @keyframes md-greet { 0%,18% { transform: none; } 52% { transform: translate(5px,-3px) rotate(8deg); } 66% { transform: translate(4px,4px) rotate(4deg); } }
 @keyframes md-group { from { transform: scale(.1); opacity: 0; } }
 @keyframes md-deliver {
