@@ -77,7 +77,7 @@ pub fn thread_cwd(s: &RunSetup, r: &Rights) -> String {
 
 /// What the AI is told when it works in the outputs folder instead of the project folder.
 fn outputs_note(project: &str, dir: &str) -> String {
-    format!("The project folder is {project}: read it there (start commands with `cd {project}` or use full paths), but don't try to change it, this run can't. Your working folder is this ticket's outputs folder {dir}, the only place this run can write (notes, mockups, reports).")
+    format!("The project folder is {project}: read it there (start commands with `cd {project}` or use full paths), but don't try to change it, this run can't. Your working folder is this ticket's outputs folder {dir}, the only place this run can write (notes, mockups, reports). Codex doesn't load the project's own rules from here: before anything else, read {project}/AGENTS.md if it exists, and follow it.")
 }
 
 /// The daemon's own `CKANBAN_*` settings a board tool server needs to reach it (`CKANBAN_HOME`, `CKANBAN_PORT`...),
@@ -347,6 +347,7 @@ mod tests {
             assert_eq!(p["config"]["sandbox_workspace_write"], json!({ "writable_roots": [], "network_access": true, "exclude_slash_tmp": true, "exclude_tmpdir_env_var": true }));
             let i = p["developerInstructions"].as_str().unwrap();
             assert!(i.starts_with("Be brief.\n\nThe project folder is /w:") && i.contains("outputs folder /o"), "{i}");
+            assert!(i.contains("read /w/AGENTS.md if it exists"), "{i}");
             for m in ["item/commandExecution/requestApproval", "item/fileChange/requestApproval"] {
                 assert_eq!(answer(m, &json!({}), !r.may_edit(), s.planning, &board()).unwrap()["decision"], "decline");
             }

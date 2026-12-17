@@ -545,13 +545,13 @@ What the board learns on its own, Find links, recall, mockups and usage, ported 
 `src/huddle/huddle-usage.ts`. `Extras` (`mod.rs`) is built in `board_mode.rs` and started there.
 - `learn.rs`, `lessons.rs`: the pile of lessons (matching, promotion, pruning), the board's rules file, undo note by
   note, the side calls' answers and prompts, the user's corrections and the learning prompt (with `transcript` of
-  `src/chat/explain.ts`), the CLAUDE.md "## Lessons" bullets. Values kept in Bun's key order: `learned/pile.json` and
+  `src/chat/explain.ts`), the "## Lessons" bullets of a project's AGENTS.md and CLAUDE.md. Values kept in Bun's key order: `learned/pile.json` and
   `changes.json` are written like Bun's.
 - `learner.rs`: `Learner`: tickets that settle in Review or Done are read after 2 minutes (`CKANBAN_LEARN_SETTLE_MS`)
   with one cheap side call, which also sees the board's rules (SAVED): a correction that matches one is recorded on it
   and dates it, and one from a later ticket makes it sharper (`confirm`, change kind `sharpened`); a lesson about to be
   saved first gets a small repeat check against what every run reads anyway (`save_unless_repeat`, `already`: the
-  board's instructions, the project's CLAUDE.md, the user's `~/.claude/CLAUDE.md`); huddle lessons (`add_huddle_lessons`); the weekly tidy pass (board lessons get their own
+  board's instructions, the project's AGENTS.md and CLAUDE.md, the user's `~/.claude/CLAUDE.md`); huddle lessons (`add_huddle_lessons`); the weekly tidy pass (board lessons get their own
   instructions, `RULES_TIDY_SYSTEM`, with the 30-lesson limit `RULES_CAP`: only that many reach a run); the hourly trim
   that tidies a board over the limit at once (`trim_rules`, a failed try waits a day); the hourly sort pass that
   tags the board's untagged rules "for runs with you" or "for all runs" (`sort_rules`); save now, drop, keep, undo,

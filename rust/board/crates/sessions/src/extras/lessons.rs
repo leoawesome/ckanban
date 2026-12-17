@@ -1,7 +1,8 @@
 //! `src/board/lessons.ts`: the user's corrections on a finished ticket and the prompt that shows them to a learning
-//! call, plus the "## Lessons" section of a project's CLAUDE.md. The conversation is read as R5's session entries
+//! call, plus the "## Lessons" section of a project's rules files (AGENTS.md, CLAUDE.md). The conversation is read as R5's session entries
 //! (JSON with Bun's field names); `transcript` is `src/chat/explain.ts`'s.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use serde_json::{Map, Value};
@@ -11,7 +12,10 @@ use crate::prompts::js::{len16, slice16, trim};
 use crate::runs::js::tail16;
 use crate::runs::result::parse_result;
 
-pub const RULES_FILE: &str = "CLAUDE.md";
+/// The files a project's rules can be in, in reading order. A project with both gets both, without repeats.
+const PROJECT_RULES_FILES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
+/// The user's own instructions in Claude's folder (`~/.claude/CLAUDE.md`): always this name.
+pub const USER_RULES_FILE: &str = "CLAUDE.md";
 const SECTION: &str = "## Lessons";
 const CORRECTION_MAX: usize = 1_500;
 const TRANSCRIPT_MAX: usize = 30_000;
@@ -173,7 +177,7 @@ pub fn lessons_prompt(t: &Map<String, Value>, entries: &[Value], c: &Corrections
     parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n")
 }
 
-// ---- The project's rules (CLAUDE.md) ----
+// ---- The project's rules (AGENTS.md, CLAUDE.md) ----
 
 fn is_heading(l: &str) -> bool {
     let n = l.bytes().take_while(|b| *b == b'#').count();
@@ -205,22 +209,83 @@ pub fn lesson_bullets(text: &str) -> Vec<String> {
     out
 }
 
-/// `projectRules`.
+fn rules_texts(folder: &Path) -> impl Iterator<Item = String> {
+    PROJECT_RULES_FILES.iter().filter_map(move |f| std::fs::read_to_string(folder.join(f)).ok())
+}
+
+fn same(a: &str, b: &str) -> bool {
+    trim(a).to_lowercase() == trim(b).to_lowercase()
+}
+
+/// `projectRules`: the lessons in the project's rules files.
 pub fn project_rules(folder: &Path) -> Vec<String> {
-    std::fs::read_to_string(folder.join(RULES_FILE)).map(|t| lesson_bullets(&t)).unwrap_or_default()
+    let mut out: Vec<String> = Vec::new();
+    for t in rules_texts(folder) {
+        let new: Vec<String> = lesson_bullets(&t).into_iter().filter(|b| !out.iter().any(|o| same(o, b))).collect();
+        out.extend(new);
+    }
+    out
+}
+
+/// The whole text of each of the project's rules files, a later one without the lines an earlier one has.
+pub fn project_texts(folder: &Path) -> Vec<String> {
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut out = Vec::new();
+    for t in rules_texts(folder) {
+        let kept: Vec<&str> = t.split('\n').filter(|l| trim(l).is_empty() || !seen.contains(trim(l))).collect();
+        let kept = kept.join("\n");
+        seen.extend(t.split('\n').map(|l| trim(l).to_string()));
+        if !trim(&kept).is_empty() {
+            out.push(kept);
+        }
+    }
+    out
 }
 
 /// `lessonsBlock`: the project's saved lessons a run's own copy lacks.
 pub fn lessons_block(project: &Path, run_folder: Option<&Path>) -> String {
     let Some(run) = run_folder.filter(|r| *r != project) else { return String::new() };
     let have = project_rules(run);
-    let same = |a: &str, b: &str| trim(a).to_lowercase() == trim(b).to_lowercase();
     let missing: Vec<String> = project_rules(project).into_iter().filter(|r| !have.iter().any(|h| same(h, r))).collect();
     if missing.is_empty() {
         return String::new();
     }
     format!(
-        "# Project lessons\nRules the user saved from earlier tickets (the Lessons section of the project folder's {RULES_FILE}). Follow them:\n{}",
+        "# Project lessons\nRules the user saved from earlier tickets (the Lessons section of the project folder's {}). Follow them:\n{}",
+        PROJECT_RULES_FILES.join(" or "),
         missing.iter().map(|r| format!("- {r}")).collect::<Vec<_>>().join("\n")
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder(files: &[(&str, &str)]) -> tempfile::TempDir {
+        let d = tempfile::tempdir().unwrap();
+        for (name, text) in files {
+            std::fs::write(d.path().join(name), text).unwrap();
+        }
+        d
+    }
+
+    #[test]
+    fn lessons_are_read_from_agents_md_claude_md_or_both() {
+        let agents = ("AGENTS.md", "# App\n\n## Lessons\n- Test first\n- Ask before deleting\n\n## Other\n- not a lesson\n");
+        let claude = ("CLAUDE.md", "## Lessons\n- test first \n- Use plain words\n");
+        assert_eq!(project_rules(folder(&[agents]).path()), ["Test first", "Ask before deleting"]);
+        assert_eq!(project_rules(folder(&[claude]).path()), ["test first", "Use plain words"]);
+        assert_eq!(project_rules(folder(&[agents, claude]).path()), ["Test first", "Ask before deleting", "Use plain words"]);
+        assert!(project_rules(folder(&[]).path()).is_empty());
+    }
+
+    /// A run's copy made before the rules moved to the other file still has them: only what it lacks is shown.
+    #[test]
+    fn a_runs_copy_gets_only_the_lessons_neither_of_its_files_has() {
+        let project = folder(&[("AGENTS.md", "## Lessons\n- Test first\n- Ask before deleting\n")]);
+        let run = folder(&[("CLAUDE.md", "## Lessons\n- Test first\n")]);
+        let block = lessons_block(project.path(), Some(run.path()));
+        assert!(block.contains("- Ask before deleting") && !block.contains("- Test first"), "{block}");
+        assert!(block.contains("AGENTS.md or CLAUDE.md"), "{block}");
+    }
 }

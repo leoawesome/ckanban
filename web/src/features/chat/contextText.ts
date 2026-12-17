@@ -48,7 +48,7 @@ const KNOWN: Record<string, Known> = {
   "mcp tools": { label: "Connected app tools", hint: "Tools from connected apps (MCP servers) loaded up front", color: "#3fb68b" },
   "system prompt": { label: "System prompt", hint: "Claude Code's own standing instructions", color: "#e8a72c" },
   "skills": { label: "Skills", hint: "Short descriptions of the skills your teammate can use", color: "#8a8780" },
-  "memory files": { label: "Memory files", hint: "CLAUDE.md and saved memories", color: "#a29f97" },
+  "memory files": { label: "Memory files", hint: "AGENTS.md, CLAUDE.md and saved memories", color: "#a29f97" },
   "mcp server instructions": { label: "Connected app instructions", hint: "Instructions that connected apps give your teammate", color: "#b8b5ad" },
   "autocompact buffer": { label: "Room to summarise", hint: "Kept free so the chat can be summarised when it gets long", color: "#c9c6bd" },
   "free space": { label: "Free space", hint: "Space left before your teammate has to summarise", color: "transparent" },
@@ -101,7 +101,7 @@ export function phoneRows(rows: ContextRow[]): ContextRow[] {
   const onDemand = rows.filter((r) => r.deferred);
   for (const r of rows) {
     if (MERGE.has(r.key)) {
-      if (r === small[0]) out.push(small.length > 1 ? merge("small", "Skills, memory, app instructions", "Skills, CLAUDE.md and connected apps' instructions", "#8a8780", small, false) : r);
+      if (r === small[0]) out.push(small.length > 1 ? merge("small", "Skills, memory, app instructions", "Skills, rules files and connected apps' instructions", "#8a8780", small, false) : r);
       continue;
     }
     if (r.deferred) {

@@ -638,7 +638,7 @@ fn local_land(home: Option<&Home>) -> String {
     )
 }
 
-const FOLDER_LAND: &str = "Before you start, run `git status`: if the folder already has uncommitted changes you didn't make, leave them exactly as they are (don't stash, reset, check out, commit or delete them) and mention them in your summary. If it changes files: commit only the files you changed (`git add <paths>`, never `git add -A` or `git commit -a`) to the current branch with a clear message. Don't push or open a pull request unless the project's CLAUDE.md says to; prUrl is null otherwise.";
+const FOLDER_LAND: &str = "Before you start, run `git status`: if the folder already has uncommitted changes you didn't make, leave them exactly as they are (don't stash, reset, check out, commit or delete them) and mention them in your summary. If it changes files: commit only the files you changed (`git add <paths>`, never `git add -A` or `git commit -a`) to the current branch with a clear message. Don't push or open a pull request unless the project's AGENTS.md or CLAUDE.md says to; prUrl is null otherwise.";
 
 /// A run that edits the board's folder in place while other tickets may do the same (the board's "One ticket at a
 /// time in my folder" is off): how to share it, like several Claude Code windows in one folder.
