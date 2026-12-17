@@ -623,6 +623,38 @@ describe.skipIf(!chromeBin)("Office actions ask the board as before", () => {
     expect(await p.eval<string>("document.activeElement.id")).toBe("drawer-open");
   }, 30_000);
 
+  test("phone: a note held and let go without moving opens nothing, however late its click comes; the next tap and Enter open it", async () => {
+    const p = page!;
+    await show(390, 844, busyBoard("light"), "hold-still");
+    await p.eval("document.getElementById('drawer-open').click()");
+    await p.waitFor("document.querySelector('#drawer .note')");
+    const opened = async (ms: number) => { await settle("open", ms); return (await asks()).filter((m) => m.type !== "drag"); };
+    const r = (await el('[data-id="note-bn1"]'))!;
+    const touch = (type: string, points: object[]) => p.send("Input.dispatchTouchEvent", { type, touchPoints: points });
+    // A finger's click is an event of its own, and a busy phone can run the page's timers before it. Real touches do that
+    // only now and then, so the hold's events are sent by hand, in that order.
+    const holdStill = async () => {
+      const send = (type: string) => p.eval(`document.querySelector('[data-id="note-bn1"]').dispatchEvent(new PointerEvent(${JSON.stringify(type)}, { bubbles: true, pointerId: 77, pointerType: "touch", button: 0, clientX: ${r.x}, clientY: ${r.y} }))`);
+      await send("pointerdown");
+      expect(await p.waitFor("document.body.classList.contains('dragging')")).not.toBeNull();
+      await send("pointerup");
+      await Bun.sleep(50);
+      await p.eval(`document.querySelector('[data-id="note-bn1"]').dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }))`);
+    };
+    await asks();
+    await holdStill();
+    expect(await opened(400)).toEqual([]);
+    // Only that one click is ignored: the next tap opens the note.
+    await Promise.all([touch("touchStart", [{ x: r.x, y: r.y }]), touch("touchEnd", [])]);
+    expect(await opened(ASKED)).toEqual([{ type: "open", what: "ticket", id: "bn1" }]);
+    // And so does Enter right after a hold.
+    await holdStill();
+    expect(await opened(400)).toEqual([]);
+    await p.eval(`document.querySelector('[data-id="note-bn1"]').focus()`);
+    for (const type of ["keyDown", "keyUp"]) await p.send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: type === "keyDown" ? "\r" : undefined });
+    expect(await opened(ASKED)).toEqual([{ type: "open", what: "ticket", id: "bn1" }]);
+  }, 60_000);
+
   test("phone, dark: the drawer and its menu", async () => {
     await show(390, 844, busyBoard("dark"), "phone-dark");
     await page!.eval("document.getElementById('drawer-open').click()");

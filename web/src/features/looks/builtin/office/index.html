@@ -933,7 +933,7 @@ let drawerOpen = false, menuFor = null, focusNext = null;
 function note(x) {
   return h("li", { class: asked.has(x.id) ? "note waits" : "note", "data-note": x.id },
     h("button", { class: "open", "data-id": `note-${x.id}`, title: `${x.title}. Drag to reorder, or onto Start now or Plan first`, "aria-label": `${x.title}. In Backlog. Open`, "aria-describedby": "drag-help",
-      onclick: () => { if (eatClick) return; open("ticket", x.id); },
+      onclick: (e) => { if (eatClick && e.detail) return; open("ticket", x.id); }, // a key's click has no detail
       onkeydown: (e) => keyMove(e, x.id),
       onpointerdown: (e) => grab(e, x.id) },
       icon(I.grip, "grip"), h("span", { class: "t t2" }, x.title)),
@@ -1119,11 +1119,14 @@ document.addEventListener("visibilitychange", shapeCheck);
 
 // ---- Notes: tap to open, drag to move -------------------------------------------------------------------------
 
-/** The note being dragged: { id, el, x, y, lifted, moved, pointer, touch, scroller, copy, lastY } or null. */
+/** The note being dragged: { id, el, x, y, lifted, moved, pointer, touch, scroller, copy, lastY } or null.
+ *  `eatClick`: the press that just ended was a hold or a drag, so its click opens nothing. It lasts until the next
+ *  press (`grab`), since a finger's click is an event of its own, on a busy phone well after the finger is up. */
 let drag = null, redrawAfterDrag = false, holdTimer = 0, eatClick = false, edgeLoop = 0;
 
 /** A mouse or pen drags once it moves a few pixels. A finger first presses and holds, so a swipe scrolls. */
 function grab(e, id) {
+  if (!drag) eatClick = false;
   if (e.button !== 0 || drag) return;
   // Kit 4: a drag may start here. The board's frame notes it while the press still counts as a tap, so a mouse held
   // down longer than that still gets its one move.
@@ -1218,10 +1221,10 @@ addEventListener("pointerup", (e) => {
   if (!drag || e.pointerId !== drag.pointer) return;
   if (!drag.lifted) { dropOff(); return; }
   // Held but not moved: nothing moves (and it isn't a tap either).
-  if (!drag.moved) { eatClick = true; setTimeout(() => { eatClick = false; }, 0); dropOff(); return; }
+  if (!drag.moved) { eatClick = true; dropOff(); return; }
   const t = target(e.clientX, e.clientY), id = drag.id, el = drag.el;
   // The drop isn't also a tap on the note.
-  eatClick = true; setTimeout(() => { eatClick = false; }, 0);
+  eatClick = true;
   dropOff();
   if (!t) return;
   move(id, t.to, t.before, t.to === "backlog" ? el : t.el);
