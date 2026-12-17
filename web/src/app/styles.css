@@ -1718,9 +1718,8 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .ticket-nav .icon-btn:disabled { opacity: 0.35; cursor: default; background: none; }
 .panel.resizing * { cursor: col-resize !important; }
 .panel .drawer-resize { position: absolute; left: -5px; top: 0; bottom: 0; margin: 0; }
-/* Ticket header (chat-app style): the title with one status line under it, the buttons on the title's first line; then the
-   tabs as pills. */
-.panel-head { display: flex; flex-direction: column; padding: var(--sp-3) var(--sp-4) 0 var(--sp-5); border-bottom: 1px solid var(--border); }
+/* Ticket title, activity and view selector. */
+.panel-head { display: flex; flex-direction: column; padding: var(--sp-3) var(--sp-4) var(--sp-3) var(--sp-5); border-bottom: 1px solid var(--border); }
 .head-row1 { display: flex; align-items: flex-start; gap: var(--sp-2h); min-width: 0; min-height: 32px; }
 .head-row1 > * { flex-shrink: 0; }
 .head-spacer { flex: 1; }
@@ -1737,48 +1736,39 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 }
 .head-note.fresh { color: var(--text); animation: activity-in var(--dur-base) var(--ease-out); }
 .field-row > .head-note { margin-top: 0; }
-/* The opened ticket's Progress box at the top of the chat (ProgressBox.tsx). Its top row is this chat's Claude: chevron,
-   face, "Progress", the compact bar (desktop), "Step 3 of 7", the step on now, its time and age; the step list opens as a
-   dropdown floating over the chat. While the feature's tasks run or wait, each is an indented row under it, joined by a
-   line on the left; they scroll inside the box, which never grows past --working-max (less on a phone and with its
-   keyboard open), so the messages and the message box stay in view. The fold button on the right hides the task rows. */
-.progress-wrap {
-  position: relative; z-index: var(--z-raised); flex: none; background: var(--chat-bg); container: progress / inline-size;
-  padding: var(--sp-4) max(var(--sp-6), calc((100% - var(--read-max)) / 2)) var(--sp-1);
-}
+/* The task card scrolls with the conversation, including any expanded steps. */
+.panel-main > .chat { --chat-bg: var(--surface); }
+.progress-wrap { flex: none; min-width: 0; container: progress / inline-size; }
 .progress {
-  position: relative; display: flex; flex-direction: column; max-height: var(--working-max);
-  border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface);
+  border: 1px solid var(--border); border-radius: var(--r-bubble); background: var(--surface);
+  padding: 0 var(--sp-5) var(--sp-3);
 }
 .pg-head {
-  flex: 1; min-width: 0; overflow: hidden; display: flex; align-items: center; gap: var(--sp-3h); min-height: var(--tap); padding: var(--sp-2h) var(--sp-4);
-  border: 0; border-radius: var(--r-md); background: none; color: var(--text); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer;
+  width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2h); min-height: var(--tap); padding: var(--sp-2) 0;
+  border: 0; background: none; color: var(--info); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer;
 }
-.progress.has-tasks .pg-head { border-radius: var(--r-md) 0 0 0; }
+.pg-total { margin-left: auto; color: var(--muted); }
+.pg-meter { height: var(--sp-2h); border-radius: var(--r-pill); overflow: hidden; background: var(--border); margin-bottom: var(--sp-2);
+  mask: repeating-linear-gradient(to right, black 0 max(1px, calc(var(--task-width) - var(--sp-1))), transparent 0 var(--task-width)); }
+.pg-meter > span { display: block; height: 100%; background: var(--info); }
+.ticket-review { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-4); color: var(--muted); font-size: var(--fs-sm); }
+.ticket-review .btn { border-radius: var(--r-pill); min-height: var(--tap); }
 button.pg-head:hover, .pg-kid-btn:hover { background: var(--surface-2); }
 .pg-head:focus-visible, .pg-kid-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .pg-kid-chev, .pg-fold-chev { flex: none; color: var(--muted); transition: transform var(--dur-fast) var(--ease-out); }
 .pg-kid.open .pg-kid-chev { transform: rotate(90deg); }
-.pg-kid-chev.none { visibility: hidden; }
 .pg-kid-face { flex: none; display: inline-flex; }
 .pg-lbl { flex: none; font-weight: 600; }
 .pg-kid-bar { flex: none; }
 .pg-cnt { flex: none; font-weight: 600; color: var(--info); white-space: nowrap; }
-.pg-cur { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pg-cur.muted { color: var(--muted); }
 .pg-age { flex: none; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; font-variant-numeric: tabular-nums; }
-/* A narrow chat column (the desktop split view): the step on now keeps its room; "updated N min ago" gives way while
-   the step's own time shows. */
-.pg-fold-n { flex: none; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
 .pg-head[aria-expanded="true"] .pg-fold-chev { transform: rotate(180deg); }
-/* The task rows: the line on the left starts under Claude's face; the rows scroll while the top row stays. */
-.pg-tasks { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 var(--sp-4) var(--sp-2h); }
-.pg-kids { margin-left: calc(var(--sp-4) + 2 * var(--sp-3h)); padding-left: var(--sp-3); border-left: 2px solid var(--border); }
 .pg-kid-btn {
   display: flex; align-items: center; gap: var(--sp-3); width: 100%; min-height: var(--sp-7); padding: var(--sp-1) var(--sp-2);
   border: 0; border-radius: var(--r-sm); background: none; color: var(--text); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer;
 }
-.pg-kid-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pg-kid-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+@container progress (max-width: 360px) { .pg-kid-bar, .pg-age { display: none; } }
 .pg-kid-btn .pg-cnt { font-size: var(--fs-xs); }
 .pg-kid-wait { flex: none; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
 /* A task's unfolded plan lines up under its name. */
@@ -1787,7 +1777,7 @@ button.pg-head:hover, .pg-kid-btn:hover { background: var(--surface-2); }
 .pg-kid-body .plan-step-row:not(:last-child)::before { top: calc(var(--sp-2) + var(--plan-mark) + var(--sp-1)); bottom: calc(-1 * var(--sp-2)); }
 .pg-kid-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 0 var(--sp-4); margin-top: var(--sp-2h); font-size: var(--fs-xs); color: var(--muted); }
 .pg-open, .pg-all { display: inline-flex; align-items: center; gap: var(--sp-1); min-height: var(--sp-7); padding: 0; font-size: var(--fs-xs); font-weight: 600; color: var(--accent-text); }
-.pg-all { margin: var(--sp-1) 0 0 calc(var(--sp-7) + var(--sp-4) + var(--sp-1)); }
+.pg-all { margin: 0; }
 @media (pointer: coarse) { .pg-kid-btn, .pg-open, .pg-all, .ft-plan-btn { min-height: var(--tap); } }
 /* A run plan's full list (PlanSteps.tsx): a line joins the marks, green under done steps. */
 .plan-steps { list-style: none; margin: 0; padding: 0; }
@@ -1824,16 +1814,10 @@ button.pg-head:hover, .pg-kid-btn:hover { background: var(--surface-2); }
 .plan-tag.slow { background: var(--surface-2); color: var(--text); }
 @media (prefers-reduced-motion: reduce) { .plan-bar i.doing { animation: none; } .pg-kid-chev, .pg-fold-chev { transition: none; } }
 @media (max-width: 720px) {
-  .progress-wrap { padding: var(--sp-3h) var(--sp-4) var(--sp-1); }
-  .progress { max-height: var(--working-max-phone); }
-  .pg-head { font-size: var(--fs-md); min-height: calc(var(--tap) + var(--sp-2)); gap: var(--sp-3); }
-  .pg-fold-n { font-size: var(--fs-sm); }
   .pg-kid-btn { min-height: var(--tap); font-size: var(--fs-md); }
   .pg-kid-btn .pg-cnt, .pg-kid-wait { font-size: var(--fs-sm); }
   .pg-kid-body .plan-step-row { font-size: var(--fs-md); }
   .pg-open, .pg-all { min-height: var(--tap); font-size: var(--fs-md); }
-  /* Keyboard open: the box keeps its top row and about one task row, the rest scrolls, so the message box stays in view. */
-  .kb-open .progress { max-height: var(--working-max-kb); }
   .plan-step-row { font-size: var(--fs-lg); padding: var(--sp-3) 0; }
   .plan-step-row:not(:last-child)::before { top: calc(var(--sp-3) + var(--plan-mark) + var(--sp-2)); bottom: calc(-1 * var(--sp-3)); }
   .plan-step-row .plan-mark { margin-top: var(--sp-2); }
@@ -1841,11 +1825,14 @@ button.pg-head:hover, .pg-kid-btn:hover { background: var(--surface-2); }
   .plan-step-split { font-size: var(--fs-sm); }
 }
 .head-status .head-cost { margin-left: calc(-1 * var(--sp-2)); }
-.head-row1 .title-input {
-  flex: 0 1 auto; min-width: 8ch; field-sizing: content; max-width: 100%;
-  font-size: var(--fs-lg); font-weight: 700; line-height: 1.3; padding: var(--sp-1) var(--sp-2h); margin-left: calc(-1 * var(--sp-1));
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+.head-title-line > .ticket-title {
+  flex: 0 1 auto; min-width: 0; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; text-align: left;
+  font-size: var(--fs-lg); font-weight: 700; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+.ticket-title:focus-visible, .ticket-views:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ticket-title:hover { text-decoration: underline; }
+.ticket-activity { color: var(--info); }
+.head-status { overflow-x: auto; }
 /* Tags as small chips that give way to the title; "+ tag" shows on hover or keyboard focus. */
 .head-row1 .tag-editor { flex: 0 0 auto; max-width: 40%; min-width: 0; flex-wrap: nowrap; gap: var(--sp-2); padding: var(--sp-1); }
 .head-row1 .tag-editor:not(:has(.tag-input-wrap)) { overflow: hidden; }
@@ -1866,25 +1853,15 @@ button.pg-head:hover, .pg-kid-btn:hover { background: var(--surface-2); }
 .helper-icon.urgent { color: var(--err); }
 .run-popover { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2h) var(--sp-3h); padding: var(--sp-2h) 0 var(--sp-2); }
 .menu-label .menu-sub { display: block; color: var(--muted); font-size: var(--fs-2xs); font-weight: 400; }
-.head-row2 { min-height: 0; min-width: 0; display: flex; align-items: center; }
-/* Pill tabs: compact, the open one filled with the soft accent; counts are plain numbers after the name. The strip
-   scrolls sideways on its own when the tabs don't fit (the page never does). */
-.head-row2 .tabs {
-  flex: 1 1 auto; min-width: 0; gap: var(--sp-2); padding: var(--sp-2h) 0 var(--sp-3); margin-left: calc(-1 * var(--sp-2)); box-shadow: none;
+.ticket-views {
+  display: inline-flex; align-items: center; gap: var(--sp-2h); min-height: var(--sp-7); padding: 0 var(--sp-4);
+  border: 0; border-radius: var(--r-pill); background: var(--surface-2); color: var(--text); font-size: var(--fs-md); font-weight: 600; cursor: pointer;
 }
-.head-row2 .tabs button {
-  position: relative; display: inline-flex; align-items: center; gap: var(--sp-2h); min-height: var(--sp-7); padding: 0 var(--sp-3h);
-  border: 0; border-radius: var(--r-pill); color: var(--muted); font-size: var(--fs-md); font-weight: 600;
-  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
-}
-.head-row2 .tabs button:hover { background: var(--surface-2); color: var(--text); }
-.head-row2 .tabs button.active, .head-row2 .tabs button.active:hover { background: var(--accent-soft); color: var(--accent-text); }
-.head-row2 .tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.head-row2 .tabs .tab-count { margin-left: 0; padding: 0; background: none; color: inherit; font-size: var(--fs-sm); font-weight: 500; font-variant-numeric: tabular-nums; }
-.head-row2 .tabs .tab-count.ok { color: var(--ok); }
-.head-row2 .tabs .tab-count.warn { color: var(--warn); }
-.head-row2 .tabs .for-you-pill { margin-left: 0; }
-.head-row2 .tabs .dot { margin-left: 0; vertical-align: 0; }
+.ticket-views:hover, .ticket-views[aria-expanded="true"] { background: var(--info-soft); color: var(--info); }
+.ticket-view-list .btn { width: 100%; min-height: var(--tap); justify-content: flex-start; padding: 0 var(--sp-5); }
+.ticket-view-list .btn[aria-current] { background: var(--info-soft); color: var(--info); }
+.ticket-view-list .tab-count { margin-left: auto; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.ticket-view-list .btn svg { margin-left: auto; }
 .head-status .your-turn.inline { padding: var(--sp-1) var(--sp-3h); background: var(--warn-soft); font-weight: 600; }
 .head-status .your-turn.inline.att-failed, .head-status .your-turn.inline.att-blocked { background: var(--err-soft); }
 .head-status .your-turn.inline.att-review { background: var(--ok-soft); }
@@ -5205,37 +5182,24 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
 
   /* ticket: full screen */
   .panel { border-left: 0; animation: none; }
-  .panel-head { padding: calc(var(--sp-1) + env(safe-area-inset-top)) max(var(--sp-1), env(safe-area-inset-right)) 0 max(var(--sp-1), env(safe-area-inset-left)); }
-  /* Phone header: back, the title (up to two lines) with one status line under it (a tap opens the details sheet), the jobs
-     chip, ⋯; then the pill tabs. The row lines up at the top: the title's first line (20px: --fs-lg at line-height 1.25)
-     gets --sp-4 above it, so its centre sits 22px down, the centre of the 44px back and ⋯ buttons, for one-line and
-     two-line titles alike. */
-  .head-row1 { gap: var(--sp-1); min-height: 0; align-items: flex-start; }
+  .panel-head { padding: calc(var(--sp-3h) + env(safe-area-inset-top)) max(var(--sp-2), env(safe-area-inset-right)) var(--sp-3h) max(var(--sp-2), env(safe-area-inset-left)); }
+  .head-row1 { gap: var(--sp-1); min-height: 0; align-items: center; }
+  .ticket-views { min-height: var(--tap); }
   .panel-head .star-toggle, .panel-head .ticket-nav, .panel-head .save-state { display: none; }
   .panel-head .job-chip .job-chip-word { display: none; }
   .panel-head .phone-back, .panel-head .more-btn { width: var(--tap); height: var(--tap); }
-  /* The 32px chip: --sp-2h above it puts its centre on the same 22px line. */
-  .panel-head button.badge.job-chip { min-height: var(--sp-7); padding: 0 var(--sp-3h); border-radius: var(--r-pill); font-size: var(--fs-sm); margin: var(--sp-2h) var(--sp-1) 0; }
+  .panel-head button.badge.job-chip { min-height: var(--tap); padding: 0 var(--sp-3h); border-radius: var(--r-pill); font-size: var(--fs-sm); margin: 0; }
   .head-row1 > .phone-who { flex: 1 1 auto; min-width: 0; }
   .phone-who {
-    display: flex; flex-direction: column; align-items: stretch; gap: var(--sp-1); padding: var(--sp-4) var(--sp-2h) var(--sp-2h); margin: 0;
+    display: flex; flex-direction: column; align-items: stretch; gap: var(--sp-1); padding: 0; min-height: var(--tap); justify-content: center; margin: 0;
     border: 0; border-radius: var(--r-md); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer;
     -webkit-tap-highlight-color: transparent;
   }
   .phone-who:active { background: var(--surface-2); }
   .phone-who:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-  /* Up to two lines, "…" only past two; one line with "…" while the chat is scrolled down (head-slim). */
-  .pw-title {
-    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere;
-    font-size: var(--fs-lg); font-weight: 600; line-height: 1.25;
-  }
-  .panel.head-slim .pw-title { display: block; white-space: nowrap; text-overflow: ellipsis; }
-  /* "In Progress · Running 4m": the column and the status word never shrink; the reason after them is cut first. */
-  .pw-status { --pw-c: var(--muted); display: flex; align-items: center; gap: var(--sp-2); min-width: 0; font-size: var(--fs-sm); line-height: 1.3; color: var(--muted); font-variant-numeric: tabular-nums; }
-  .pw-col { flex: none; white-space: nowrap; color: var(--text); font-weight: 600; }
-  .pw-word { flex: none; white-space: nowrap; color: var(--pw-c); font-weight: 600; }
-  .pw-reason { flex: 0 1 auto; min-width: 0; margin-left: calc(-1 * var(--sp-2)); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .pw-chev { flex: none; font-size: var(--fs-2xs); color: var(--muted); }
+  .pw-title { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-lg); font-weight: 600; line-height: 1.25; }
+  .pw-status { --pw-c: var(--muted); display: flex; align-items: center; gap: var(--sp-2h); min-width: 0; font-size: var(--fs-sm); line-height: 1.3; }
+  .pw-word { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--pw-c); font-weight: 500; }
   .pw-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; color: var(--pw-c); }
   .pw-dot.busy { width: 10px; height: 10px; background: none; border: 2px solid currentColor; border-right-color: transparent; animation: spin 0.8s linear infinite; }
   .pw-dot.mark { width: auto; height: auto; background: none; font-weight: 700; animation: finish-pop var(--dur-slow) var(--ease-out); }
@@ -5243,12 +5207,6 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .phone-who.tone-warn .pw-status { --pw-c: var(--warn); }
   .phone-who.tone-err .pw-status { --pw-c: var(--err); }
   .phone-who.tone-info .pw-status { --pw-c: var(--info); }
-  /* Pill tabs at phone size: 36px pills with a 44px hit area (the ::after reaches into the gaps above and below). */
-  .head-row2 .tabs { padding: var(--sp-2) var(--sp-3) var(--sp-3); margin-left: 0; justify-content: flex-start; }
-  .head-row2 .tabs button { min-height: calc(var(--sp-7) + var(--sp-2)); padding: 0 var(--sp-3h); font-size: var(--fs-md); }
-  .head-row2 .tabs button::after { content: ""; position: absolute; inset: calc(-1 * var(--sp-2)) 0; }
-  .head-row2 > .head-spacer { display: none; }
-  @media (prefers-reduced-motion: reduce) { .pw-dot.busy { animation: none; } }
   .phone-tags { justify-content: flex-start; }
   .phone-tags .tag-editor { min-width: 0; }
   .panel-body.details-closed { grid-template-rows: minmax(0, 1fr); }
@@ -7516,7 +7474,6 @@ ul.family-tab-tree { list-style: none; margin: 0; }
   :is(.link-btn, .mini-link, .ws-act, .wake-note > summary)::after { height: var(--tap); }
   .steps-line > summary, .tool-row > summary, .md .path-fold-btn, .turn-bar .btn.turn-bar-btn { min-height: var(--tap); }
   /* D5: each ticket tab stays at least 44px wide; when they don't fit a 390px phone the strip scrolls sideways. */
-  .head-row2 .tabs button { min-width: var(--tap); }
   /* D6: New ticket's Start is full width at the bottom, its "Add a title" hint above it, Save for later under it. */
   .form-actions.new-ticket-actions { flex-wrap: wrap; }
   .new-ticket-actions .btn { flex: 1 1 100%; min-height: var(--tap); }

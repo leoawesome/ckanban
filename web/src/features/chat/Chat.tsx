@@ -124,7 +124,7 @@ const OutsideAvatar = () => <span className="turn-av outside-av" aria-hidden><Te
 /** How long the typing bubble stays out of view before the docked fox row stands in for it. */
 const DOCK_AFTER_MS = 250;
 
-export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenOutput, onError, onPendingProposal, huddle = null, onOpenHuddle, onOpenTeam, help, onFilesChanged, contextRequest = 0, formRequest = 0, turnBar, onTurnBarShown, boardAi = null, onNeed, askRequest }: {
+export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenOutput, onError, onPendingProposal, huddle = null, onOpenHuddle, onOpenTeam, help, onFilesChanged, contextRequest = 0, formRequest = 0, progress, turnBar, boardAi = null, onNeed, askRequest }: {
   /** The board's AI, for a ticket that inherits it (its chat's AI wins once there is one). */
   boardAi?: ProviderId | null;
   /** A Date.now() stamp: a new one opens the Context panel (the ticket ⋯ menu's Context item). */
@@ -153,18 +153,18 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   help?: HelpState;
   /** A rewind put files back: the Changes tab reloads its list. */
   onFilesChanged?: () => void;
+  /** The drawer supplies progress and owns routine notices. A task preview keeps its own notices. */
+  progress?: ReactNode;
   /**
-   * Phones: the "Your turn" line just above the message box (TicketDrawer). forForm: it asks to answer questions; while
+   * The review action in the log, or the phone's "Your turn" line just above the message box (TicketDrawer). forForm: it asks to answer questions; while
    * a form is open here its button scrolls to that form (render gets showOpenForm) and the waiting chip stays hidden.
    */
-  turnBar?: { forForm: boolean; render: (openForm: (() => void) | null) => ReactNode } | null;
+  turnBar?: { inline?: boolean; forForm: boolean; render: (openForm: (() => void) | null) => ReactNode } | null;
   /** Told what this chat waits for (null: nothing), for the desk's bar on top of the ticket, which says it and has its
    *  button. Without it (a task's side sheet) the chat keeps its own "Answer N questions" chip. */
   onNeed?: (need: ChatNeed | null) => void;
   /** The desk's sheet asks someone to visit: their @handle goes in the message box ("" opens the list). `n`: each request. */
   askRequest?: { handle: string; n: number } | null;
-  /** Told whether the phone's "Your turn" bar is drawn now, so the header can drop the reason it would repeat. */
-  onTurnBarShown?: (shown: boolean) => void;
 }) {
   // The ticket's AI, driven by its capabilities: rewind, fork and the / menu show greyed with a plain reason
   // (lib/aiGaps.ts) for an AI without them; parts with no meaning there (the old-chat line, Claude version warnings) are left out.
@@ -1075,13 +1075,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // The bar's button names what the user will do ("Add keys", "Connect a service", "See what Claude needs"): the
   // attention's own button words; "Answer" for a questions form.
   const needGoal = need?.to === "chat" ? attentionGoal(ticket.attention, ticket) : null;
-  // The "Your turn" bar is drawn only while the amber bar isn't; the header hears it (and false when the chat closes).
   const turnBarShown = !need && !!turnBar;
-  useEffect(() => {
-    onTurnBarShown?.(turnBarShown);
-    return () => onTurnBarShown?.(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [turnBarShown]);
   // Only a plain question or a block waits on words typed in the message box; keys, a service or the spending cap
   // are answered in their own box in the chat, where an opening phone keyboard would only cover it.
   const needTyped = need?.to === "chat" && !ticket.capHit
@@ -1269,7 +1263,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     <ChatBot.Provider value={ai.id}>
     <div className="chat">
       {/* Another AI than Claude: one line on what this ticket can't do; a tap opens the reason for each. */}
-      {ai.id !== "claude" && <AiNote name={aiName} caps={caps} />}
+      {progress === undefined && ai.id !== "claude" && <AiNote name={aiName} caps={caps} />}
       {/* A log for screen readers, but quiet: replies are announced once by ReplyAnnouncer, not chunk by chunk. */}
       <div className="chat-log" ref={scroller} role="log" aria-live="off" aria-label="Conversation"
         onScroll={(e) => {
@@ -1478,13 +1472,15 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           <ModelWarningBanner warning={ticketModelWarning(ticket)}
             onSwitch={(model) => api.updateTicket(slug, ticket.id, { model }).catch((e) => onError(`Not saved: ${e.message}`))} />
         )}
-        {ticket.notice && (
+        {progress === undefined && ticket.notice && (
           <div className="banner info inline notice" role="status">
             <span>{ticket.notice}</span>
             <button className="icon-btn" aria-label="Dismiss" title="Dismiss"
               onClick={() => api.updateTicket(slug, ticket.id, { notice: null }).catch((e) => onError(e.message))}><CloseIcon size={12} /></button>
           </div>
         )}
+        {progress}
+        {turnBarShown && turnBar?.inline && turnBar.render(null)}
         {/* Sticky inside the log, so it floats just above the composer. */}
         {chip && !need && (
           <button className="form-chip" onClick={() => showOpenForm("start")} aria-label={`${chip}: scroll up to the questions form`}>
@@ -1529,7 +1525,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       )}
       {undone && !undo && <UndoneNote line={undone} onClose={() => setUndone(null)} />}
       {waiting.length > 0 && <WaitingButton items={waiting} onPick={pickWaiting} />}
-      {turnBarShown && turnBar?.render(barForForm ? () => showOpenForm("start") : null)}
+      {turnBarShown && !turnBar?.inline && turnBar?.render(barForForm ? () => showOpenForm("start") : null)}
       {docked && dockLine && <DockedLive {...dockLine} onTap={toLive} />}
       <AccountLine slug={slug} ticket={ticket} onError={onError} />
       {boxOn && deskOptions && deskOptions.options.length > 0 && (
@@ -1615,7 +1611,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   );
 }
 
-function AiNote({ name, caps }: { name: string; caps: ProviderCapabilities }) {
+export function AiNote({ name, caps }: { name: string; caps: ProviderCapabilities }) {
   const gaps = aiGaps(caps);
   if (!gaps.length) return <div className="ai-note" role="note">{aiNoteText(name, caps)}</div>;
   return (
