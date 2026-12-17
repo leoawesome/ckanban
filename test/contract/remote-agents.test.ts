@@ -329,6 +329,8 @@ describe("a key has no rights a board run lacks", () => {
     expect(await run("create_teammate", { prompt: "Read carefully.", scope: "global" })).toContain("on all boards");
     await run("manage_teammate", { action: "edit", settings: { prompt: "Review." }, scope: "global" });
     expect(await run("manage_teammate", { action: "settings" })).toContain("Review.");
+    await run("manage_teammate", { action: "remember", line: { text: "Use the team style." } });
+    expect(await run("manage_teammate", { action: "memory" })).toContain("agent-team-editor");
     await run("manage_teammate", { action: "delete", scope: "global", takers: {} });
   });
 

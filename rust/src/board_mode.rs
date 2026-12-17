@@ -1155,6 +1155,7 @@ impl BoardMode {
             };
             return Ok(self.json(403, &serde_json::json!({ "error": crate::guard::refusal(what) }), false));
         }
+        let agent = agent_team.then(|| percent_encoding::percent_decode_str(&request::header_text(h, write_routes::AGENT_HEADER).unwrap_or_default()).decode_utf8_lossy().into_owned());
         let scope = query_param(req.uri().query().unwrap_or(""), "scope");
         let body: Bytes = if wants_body {
             match Limited::new(req.into_body(), MAX_BODY).collect().await {
@@ -1170,7 +1171,7 @@ impl BoardMode {
         let (t, mates) = (self.team.clone(), self.mates.clone());
         let answer = tokio::task::spawn_blocking(move || {
             let call = team::routes::Call { method: &method, parts: &parts, scope, from_run: from_run && !chat_create, body: &body };
-            if of_mates { mates.answer(&call) } else { team::routes::answer(&t, &call) }
+            if of_mates { mates.answer(&call, agent.as_deref()) } else { team::routes::answer(&t, &call) }
         })
         .await;
         Ok(match answer {

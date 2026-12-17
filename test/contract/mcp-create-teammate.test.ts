@@ -93,7 +93,13 @@ test("long handles stay stable and management changes only existing teammates", 
     expect((await act("list")).teammates.some((t: any) => t.name === name)).toBe(true);
     expect((await m.call("manage_teammate", { action: "edit", name: "absent", settings: { prompt: "test" } })).isError).toBe(true);
     expect((await act("edit", { name, settings: { does: "Reads colors", lead: true, provider: "codex" } })).lead).toBe(true);
+    await act("avatar", { name, animal: "owl", tile: "coral" });
     await act("rename", { name, newName: "contrast" });
+    const looks = async () => (await d.api("GET", "/api/avatars")).data;
+    expect((await looks())[name]).toBeUndefined();
+    expect((await looks()).contrast).toMatchObject({ animal: "owl", tile: "coral" });
+    await act("avatar", { name: "contrast" });
+    expect((await looks()).contrast).toBeUndefined();
     const who = { name: "contrast" };
     await act("now", who);
     expect(await act("avatar", { ...who, animal: "fox", tile: "teal" })).toMatchObject({ animal: "fox", tile: "teal" });
@@ -104,6 +110,7 @@ test("long handles stay stable and management changes only existing teammates", 
     await act("forget", { ...who, id: edited.id });
     await act("handover", who);
     const removed = await act("delete", { ...who, takers: {} });
+    expect((await looks()).contrast).toBeUndefined();
     await act("undo_delete", { id: removed.deleted.id });
     await act("default", { ...who, scope: "board" });
     expect((await m.call("manage_teammate", { action: "jobs", jobs: { small: "contrast" } })).isError).toBe(true);
@@ -128,10 +135,42 @@ test("long handles stay stable and management changes only existing teammates", 
       expect(names).toContain("auditor");
       await Bun.write(file, "[broken");
       expect((await create()).isError).toBe(true);
+      expect((await m.call("manage_teammate", { action: "edit", name: "contrast", settings: { lead: false } })).isError).toBe(true);
       expect(await Bun.file(file).text()).toBe("[broken");
     } finally {
       await second.close();
     }
+  } finally {
+    await m.close();
+    await d.stop();
+  }
+}, 60000);
+
+test("standalone first setup and explicit handover of a default and job", async () => {
+  const d = await startDaemon();
+  const m = await startMcp(d);
+  try {
+    await d.api("POST", "/api/profiles", { name: "Team", path: d.project });
+    const act = async (action: string, args = {}) => {
+      const r = await m.call("manage_teammate", { action, ...args });
+      expect(r.isError, r.text).toBe(false);
+      return JSON.parse(r.text);
+    };
+    await act("first", { ai: "claude", name: "Guide" });
+    expect((await act("settings", { name: "guide" })).name).toBe("guide");
+    expect((await m.call("manage_teammate", { action: "first", ai: "codex" })).isError).toBe(true);
+    const who = { name: "helper" };
+    expect((await m.call("create_teammate", { ...who, provider: "claude", prompt: "Help." })).isError).toBe(false);
+    await act("default", who);
+    await act("jobs", { jobs: { small: "helper" }, scope: "board" });
+    const h = await act("handover", who);
+    expect(h.jobs.length).toBeGreaterThan(0);
+    expect((await m.call("manage_teammate", { action: "delete", ...who })).isError).toBe(true);
+    const takers = Object.fromEntries(h.jobs.map((job: any) => [job.key, "guide"]));
+    const removed = await act("delete", { ...who, takers, default: "guide" });
+    expect(removed.deleted.moved.jobs).toBeGreaterThan(0);
+    await act("undo_delete", { id: removed.deleted.id });
+    expect((await act("handover", who)).jobs).toEqual(h.jobs);
   } finally {
     await m.close();
     await d.stop();

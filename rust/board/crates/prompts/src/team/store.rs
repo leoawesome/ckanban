@@ -328,15 +328,21 @@ impl Team {
     pub fn edit_teammate(&self, slug: &str, input: &Value) -> Result<Obj, Fail> {
         let ais = self.ais();
         let name = presets::input_name(Some(input));
-        let (saved, level) = {
+        let (saved, level, was) = {
             let _w = WRITES.lock();
+            for scope in [Some(slug), None] {
+                super::ai_rows::read_list_strict(&self.level_file(scope, "huddle-presets.json")).map_err(|e| Fail::new(500, e))?;
+            }
+            let was = presets::ai_label(&self.who(slug).rows, &name);
             let current = self.own_teammates(slug).into_iter().find(|r| r["name"] == name)
                 .ok_or_else(|| Fail::new(404, format!("No saved teammate @{name}")))?;
             let level = input.get("scope").or_else(|| current.get("source"));
             let saved = self.save_checked(slug, Some(input), level, &ais, false)?;
-            (saved, Level::of(level).unwrap_or(Level::Board))
+            (saved, Level::of(level).unwrap_or(Level::Board), was)
         };
-        self.teammate_changed(slug, level, presets::ai_label(std::slice::from_ref(&saved), &name));
+        let cleared = || was.as_ref().filter(|(ai, _)| presets::ai_of(&saved) == Some(*ai)).map(|(ai, _)| (*ai, String::new()));
+        let label = presets::ai_label(std::slice::from_ref(&saved), &name).or_else(cleared).filter(|l| Some(l) != was.as_ref());
+        self.teammate_changed(slug, level, label);
         Ok(saved)
     }
 
@@ -522,6 +528,7 @@ impl Team {
     /// as `<scope>:<name>`; `schedules`: the schedules that ran as it, rewritten through the rename hook, as
     /// `<board>:<id>`).
     pub fn rename_preset(&self, slug: &str, old: &str, new_in: Option<&Value>, level: Option<&str>) -> Result<Value, Fail> {
+        let _n = self.naming_closed();
         let _w = WRITES.lock();
         self.need_board(slug)?;
         let old = preset_name(old);

@@ -500,7 +500,7 @@ impl RunLoop {
                     let chat = Chat { team_chat: b("teamChat"), text: p.get("text").and_then(Value::as_str).unwrap_or("").into(), mode, raw: crate::runs::js::truthy(p.get("raw")), quiet: b("quiet"), user: b("user"), ..Default::default() };
                     self.start(&slug, &t.id, Some(chat), None);
                 } else if self.waiting(&slug, &t.id).is_empty() {
-                    let chat = Chat { text: crate::prompts::chat::interrupted_prompt(), mode, raw: true, quiet: b("quiet"), user: b("user"), ..Default::default() };
+                    let chat = Chat { team_chat: b("teamChat"), text: crate::prompts::chat::interrupted_prompt(), mode, raw: true, quiet: b("quiet"), user: b("user"), ..Default::default() };
                     self.start(&slug, &t.id, Some(chat), None);
                 }
             }

@@ -240,6 +240,7 @@ impl Teammates {
 
     /// Takes a record back, as far as it came, and removes it. Answers the desks that stay with who has them now.
     fn take_back(&self, r: &mut Value) -> Result<Vec<Value>, Refused> {
+        let fresh = r["state"] == DONE;
         r["state"] = UNDOING.into();
         self.write_record(r)?;
         let name = text(r, "name").to_string();
@@ -251,7 +252,13 @@ impl Teammates {
         // Nothing of the plan was done yet when the deletion was refused: what the user changed meanwhile stays.
         if r["applied"] != false {
             let mut plans: Vec<Value> = all.iter().map(|x| x["plan"].clone()).collect();
-            self.team.undo_removal(text(r, "board"), level(r), &mut plans, at)?;
+            if let Err(e) = self.team.restore_removal(text(r, "board"), level(r), &mut plans, at, fresh) {
+                if fresh && e.status == 409 {
+                    r["state"] = DONE.into();
+                    self.write_record(r)?;
+                }
+                return Err(e.into());
+            }
             for (x, plan) in all.iter_mut().zip(plans) {
                 x["plan"] = plan;
             }

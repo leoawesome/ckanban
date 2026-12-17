@@ -249,12 +249,13 @@ describe("resume, stop and messages", () => {
     const tag = s.set("steer", [{ waitFile: gate.file }]);
     const t = await create("Steer me", `x ${tag}`, "ready");
     await running(d, SLUG, t.id);
-    expect((await d.api("POST", `${T}/${t.id}/chat`, { text: "also do the footer" })).status).toBe(202);
+    const corrections = ["also do the footer", "Stop, don’t touch the login page", "don't delete the old table", "only change the header", "ok but use port 4000", "the save button should stay blue", "Escribe en español 👍", "use a@example.org"];
+    for (const text of corrections) expect((await d.api("POST", `${T}/${t.id}/chat`, { text })).status).toBe(202);
     await Bun.sleep(300);
     gate.release();
     await settled(d, SLUG, t.id, (x) => x.status === "review");
     const texts = activity(t.id).filter((l) => l.event.type === "result").map((l) => l.event.result).join("\n");
-    expect(texts).toContain("also do the footer");
+    for (const text of corrections) expect(texts).toContain(text);
   }, 60_000);
 
   test("a user message during unattended work gets a separate reply with teammate tools", async () => {

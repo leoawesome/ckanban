@@ -18,12 +18,13 @@ use crate::runs::js;
 /// No message text can grant a pass or elevate a running process.
 fn needs_team_turn(text: &str) -> bool {
     let lower = text.to_lowercase();
-    let words = lower.split(|c: char| !c.is_alphanumeric());
-    lower.contains('@') || !lower.is_ascii() || words.into_iter().any(|word| matches!(word,
-        "team" | "teammate" | "teammates" | "role" | "roles" | "agent" | "agents" | "reviewer" | "helper"
-        | "create" | "save" | "hire" | "rename" | "delete" | "handover" | "avatar" | "memory"
-        | "yes" | "ok" | "okay" | "approved" | "approve" | "only" | "both" | "ahead"
-    )) || lower.contains("do it")
+    let words = lower.split(|c: char| !c.is_alphanumeric()).filter(|s| !s.is_empty());
+    let team = words.clone().any(|word| matches!(word, "teammate" | "teammates"));
+    let handle = lower.split_whitespace().any(|s| s.starts_with('@') && s.len() > 1);
+    let change = words.clone().any(|word| matches!(word, "create" | "add" | "save" | "edit" | "rename" | "delete" | "remove" | "change" | "set" | "update" | "assign" | "give" | "make"));
+    let approval = lower.trim_matches(|c: char| !c.is_alphanumeric());
+    matches!(approval, "yes" | "approved" | "go ahead" | "do it" | "sure" | "go for it")
+        || ((team || handle) && change && !words.clone().any(|w| matches!(w, "stop" | "never" | "not" | "don" | "dont")))
 }
 
 /// The ticket's outside-session marks (`outsideIn`).
