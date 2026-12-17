@@ -37,7 +37,7 @@ Used by: the ticket's bar and sheets (`features/ticket`), the message box and th
 Rules worth knowing:
 - Small faces are 3D everywhere (Leo, 17 Dec 2026), from baked pictures only, never a live canvas per face. The flat
   animal (posed from 48px) is the fallback until the picture is there and where 3D can't run. The AI badge stays flat.
-- Board cards: `DeskFace size={24} still`, words, and `DeskEdge size="thin" still`. Never visitors.
+- Board cards: `MiniDesk small`, words, and `DeskEdge size="thin" still`. Never visitors.
 - A face on a coloured surface needs `--av-ai-ring` set to that colour (the ring round the mark and the badge).
 - Buttons in `actions` and `more` are plain `.btn`; the strip makes them 44px on a phone. "Call a meeting" is icon only
   on a phone: give it an `aria-label` and `DoorIcon` (`components/icons.tsx`).
@@ -46,3 +46,13 @@ Rules worth knowing:
   device px (`MAX_RENDER` in `../avatar/three/avatar3d.ts`), measured on 17 Dec 2026: 1024 looks the same up to a
   desk 420px tall and takes 1.5 to 2.3 times as long on the GPU.
 - `poses.ts` is the artwork, `desk.ts` the types, words and pure rules.
+
+
+`MiniDesk` takes `ticketId`, `mate` (from `deskMate` with the saved looks), `state`, and optional `small`, `still`, `scene`, `eventId`.
+Keep accessible names, progress and controls outside the decorative frame. Use EmptySeat for an unoccupied desk.
+Working and meeting type, resting and choose sleep, other states sit quietly. Small ignores scenes and events.
+Open scenes take `{kind: "visit", visitor}`, `{kind: "review", specialists}` (first two in the bubble), or `{kind: "note"}`.
+Supply actual DeskMates. Include all names in accompanying text. Rest takes priority.
+For an arrival, review, delivery, doze or wake into work, set a fresh eventId with the corresponding scene or state.
+Keep it stable across renders. Omit on load and reconnect. No eventId shows the settled scene, still also freezes loops.
+Card visibility comes from cardMotion, open visibility from IntersectionObserver. MiniDesk shares one tab listener.
