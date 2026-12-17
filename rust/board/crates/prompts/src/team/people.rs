@@ -120,3 +120,17 @@ impl Team {
         self.work(ai, text(p, "account").filter(|_| ai == CLAUDE))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_teammates_plain_name_has_the_right_capitals_and_a_typed_one_stays() {
+        let of = |v: Value| label(v.as_object().unwrap());
+        for (handle, want) in [("qa", "QA"), ("qa-lead", "QA lead"), ("ux-critic", "UX critic"), ("senior-qa", "Senior QA"), ("quality", "Quality"), ("blast-radius", "Blast radius")] {
+            assert_eq!(of(json!({ "name": handle })), want);
+        }
+        assert_eq!(of(json!({ "name": "qa", "label": "Qa pal" })), "Qa pal");
+    }
+}

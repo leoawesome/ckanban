@@ -148,23 +148,7 @@ pub fn preset_name(s: &str) -> String {
     trimmed.chars().take(MAX_NAME).collect()
 }
 
-/// "fixer-lead" -> "Fixer lead": the first word capitalised, dashes as spaces.
-pub fn label_of(name: &str) -> String {
-    name.split('-')
-        .enumerate()
-        .map(|(i, w)| {
-            if i > 0 {
-                return w.to_string();
-            }
-            let mut c = w.chars();
-            match c.next() {
-                Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
-                None => String::new(),
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
+pub use ckanban_board_base::team::names::label_of;
 
 /// `text(k)` of the input checkers: missing or null is None, a string is trimmed, anything else is an error.
 pub(crate) fn text_field(m: &Obj, k: &str, max: Option<usize>) -> Result<Option<String>, String> {

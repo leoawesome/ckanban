@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use super::text::js_re;
 use super::{Obj, js};
+use crate::team::names::label_of;
 
 /// Longest topic a squad starts with (start route, propose_huddle).
 pub const TOPIC_MAX: usize = 2000;
@@ -84,13 +85,6 @@ pub fn preset_name(s: &str) -> String {
 pub fn handle_base(s: &str) -> String {
     let n = preset_name(s);
     if n.is_empty() { "agent".into() } else { n }
-}
-
-/// `name.split("-").map((w, i) => (i ? w : w[0].toUpperCase() + w.slice(1))).join(" ")`.
-fn label_of(name: &str) -> String {
-    let mut c = name.chars();
-    let first: String = c.next().map(|f| f.to_uppercase().collect()).unwrap_or_default();
-    format!("{first}{}", c.as_str()).replace('-', " ")
 }
 
 /// The JSON number of a value (JS numbers read back as JS writes them).
@@ -638,6 +632,7 @@ mod tests {
         assert_eq!(js_number(&json!([7])), 7.0);
         assert!(js_number(&json!("inf")).is_nan());
         assert_eq!(label_of("plan-review"), "Plan review");
+        assert_eq!(label_of("qa-lead"), "QA lead");
         assert!(has_hidden_chars("a\u{200B}b"));
     }
 }

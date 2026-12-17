@@ -6,6 +6,7 @@ import { api, type HuddlePreset, type TeammateGallery, type Ticket } from "../..
 import { Modal } from "../../components/Modal";
 import { Select, type SelectOption } from "../../components/Select";
 import { ChevronRightIcon, HuddleIcon, PlusIcon } from "../../components/icons";
+import { handleName } from "../../lib/handleName";
 import { AI_NAMES } from "../../lib/models";
 import { aboutPct } from "../../lib/plan";
 import { usePlanRate } from "../../hooks/usePlanTotals";
@@ -17,7 +18,7 @@ import { aiOf, runsOnText, type RunsOn } from "../team/runsOn";
 import { TOPIC_MAX, ticketTopicText } from "../team/squadText";
 import { draftError, rosterDraft, SquadPicker, startFromDraft, useBoardLoad, usePresetsState, useTemplates, type RosterDraft, type RosterRow } from "./HuddleRoster";
 import { applyTemplate, handleBase } from "./huddleText";
-import { capCounts, costSplit, entryTitle, resolveSeat, seatSheetNote, type Seat } from "./seatText";
+import { capCounts, costSplit, resolveSeat, seatSheetNote, type Seat } from "./seatText";
 
 const STEP = 5;
 const sameRuns = (a: RunsOn, b: RunsOn) => a.provider === b.provider && (a.model ?? null) === (b.model ?? null) && (a.effort ?? null) === (b.effort ?? null);
@@ -233,7 +234,7 @@ function SeatRowButton({ row, seat, ais, unsure, onOpen }: {
         <span className="hs-seat-name">
           <b>@{seat.handle}</b>{(row.count ?? 1) > 1 && <span className="muted"> ×{row.count}</span>}
           {seat.kind === "gallery" && <span className="hs-tag">from the gallery</span>}
-          {seat.inPlaceOf && <span className="hs-tag">in place of {entryTitle(seat.inPlaceOf)}</span>}
+          {seat.inPlaceOf && <span className="hs-tag">in place of {handleName(seat.inPlaceOf)}</span>}
           {row.host ? <span className="hs-tag lead">runs the huddle</span> : seat.lead && <span className="hs-tag lead">lead</span>}
         </span>
         {seat.warn && <span className="hs-seat-warn">{seat.warn}</span>}
@@ -282,7 +283,7 @@ function SeatSheet({ slug, row, seat, gallery, onClose, onRemove, onSwap, onSave
   const creating = seat.kind === "gallery";
   const swap = seat.choices.length > 1 || (seat.inPlaceOf && seat.choices.length > 0) ? (
     <div className="hs-swap">
-      <span className="ro-step" id="hs-swap-label">Who sits in {entryTitle(seat.entry?.name ?? seat.inPlaceOf ?? name)}'s seat</span>
+      <span className="ro-step" id="hs-swap-label">Who sits in {handleName(seat.entry?.name ?? seat.inPlaceOf ?? name)}'s seat</span>
       <div className="segmented hs-swap-seg" role="radiogroup" aria-labelledby="hs-swap-label">
         {seat.choices.map((c) => (
           <button key={c} type="button" role="radio" aria-checked={c === name} className={c === name ? "on" : undefined} onClick={() => c !== name && onSwap(c)}>@{c}</button>

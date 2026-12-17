@@ -44,12 +44,6 @@ export interface Seat {
   lead: boolean;
 }
 
-/** "Designer" from "designer", "Blast radius" from "blast-radius". */
-export const entryTitle = (name: string) => {
-  const s = name.replace(/[-_]+/g, " ").trim();
-  return s ? s[0].toUpperCase() + s.slice(1) : name;
-};
-
 /** The user's teammates that can sit in gallery entry `entry`'s seat, edited last first (the server's `choices`). */
 export function seatChoices(entry: string, teammates: TeammateLike[]): string[] {
   return teammates

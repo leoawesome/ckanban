@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { capCounts, costSplit, entryTitle, resolveSeat, seatChoices, seatSheetNote } from "./seatText";
+import { capCounts, costSplit, resolveSeat, seatChoices, seatSheetNote } from "./seatText";
+import { handleName } from "../../lib/handleName";
 import type { RunsOnAi } from "../team/runsOn";
 
 const ai = (id: RunsOnAi["id"], over: Partial<RunsOnAi> = {}): RunsOnAi => ({
@@ -18,7 +19,7 @@ describe("resolveSeat", () => {
     expect(s.handle).toBe("pixel");
     expect(s.inPlaceOf).toBe("designer");
     expect(s.now).toBe("codex");
-    expect(entryTitle(s.inPlaceOf!)).toBe("Designer");
+    expect(handleName(s.inPlaceOf!)).toBe("Designer");
   });
 
   test("the pin wins over the edited-last teammate", () => {

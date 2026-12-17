@@ -2,6 +2,7 @@
 // "Fix both" (or "Pick which", then fix those). The buttons send a message to whoever sits at the desk.
 import { useEffect, useRef, useState } from "react";
 import type { Huddle, MeetingResult as Result } from "../../lib/api";
+import { handleName } from "../../lib/handleName";
 import { useSavedAvatars } from "../avatar/AvatarFace";
 import { Markdown } from "../chat/Transcript";
 import { deskMate, handleList } from "../desk/desk";
@@ -35,7 +36,7 @@ export function MeetingResultCard({ huddle: h, result, open, busy, onFix, onRead
   const ais = new Map(seatsIn(h).map((s) => [s.handle, s.ai]));
   const items = result.items, all = items.length;
   const time = h.closedAt ? spent(h.createdAt, Date.parse(h.closedAt)) : "";
-  const sub = [[h.template ? squadName(h.template) : "Your pick", time].filter(Boolean).join(", "), withoutLine(h.leftOut)?.replace(/\.$/, "")].filter(Boolean).join(". ");
+  const sub = [[h.template ? handleName(h.template) : "Your pick", time].filter(Boolean).join(", "), withoutLine(h.leftOut)?.replace(/\.$/, "")].filter(Boolean).join(". ");
   const fix = () => onFix(fixMessage(picked ? items.filter((i) => picked.includes(i.n)) : items, all));
   return (
     <section ref={card} className="dk-result" aria-label="What the meeting found">
@@ -70,6 +71,3 @@ export function MeetingResultCard({ huddle: h, result, open, busy, onFix, onRead
     </section>
   );
 }
-
-/** A squad's name in words: "auto-review-important" → "Auto review important". */
-const squadName = (n: string) => { const s = n.replace(/[-_]+/g, " ").trim(); return s ? s[0].toUpperCase() + s.slice(1) : n; };

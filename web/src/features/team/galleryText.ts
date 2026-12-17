@@ -1,4 +1,5 @@
 // Words and grouping for the teammate gallery (TeamGallery.tsx). Plain helpers, no React, so tests can import them.
+import { handleName } from "../../lib/handleName";
 import { AI_NAMES, type ProviderId } from "../../lib/models";
 
 /** The gallery's group headings, in order, and the entries under each. An entry in none goes under "More". */
@@ -15,11 +16,7 @@ const TITLES: Record<string, string> = {
   journey: "Journey walker", facilitator: "Facilitator",
 };
 
-export function entryTitle(name: string): string {
-  if (TITLES[name]) return TITLES[name];
-  const words = name.split("-");
-  return [words[0].charAt(0).toUpperCase() + words[0].slice(1), ...words.slice(1)].join(" ");
-}
+export const entryTitle = (name: string): string => TITLES[name] ?? handleName(name);
 
 /** Entries under their headings, in the gallery's order; empty groups left out. */
 export function groupEntries<E extends { name: string }>(entries: E[]): { title: string; entries: E[] }[] {

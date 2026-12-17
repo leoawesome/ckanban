@@ -13,6 +13,7 @@ test("entries sit under plain headings, unknown ones under More", () => {
   expect(g.map((x) => [x.title, x.entries.map((e) => e.name)])).toEqual([["Review", ["reviewer", "qa"]], ["Build and design", ["designer"]], ["More", ["odd-one"]]]);
   expect(entryTitle("qa")).toBe("QA tester");
   expect(entryTitle("a11y-tester")).toBe("A11y tester");
+  expect(entryTitle("senior-qa")).toBe("Senior QA");
 });
 
 test("a row says who added it, and New for a week", () => {
