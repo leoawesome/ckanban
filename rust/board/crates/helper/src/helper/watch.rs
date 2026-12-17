@@ -19,7 +19,7 @@ use super::notify_settings::kind_on;
 use super::waits::{NewWait, rs, sign_in_identity, wait_identity};
 use crate::bus::BusEvent;
 use crate::index::attention::{step_wait, ticket_attention};
-use crate::index::family::feature_rows;
+use crate::index::family::{feature_rows, form_closed};
 use crate::index::store::BoardList;
 use crate::index::ticket::Tk;
 use crate::runs::js;
@@ -218,7 +218,7 @@ impl Watcher {
 
     fn step_question(&self, slug: &str, main_id: &str, step: &Tk, label: &str, since: &str) -> NewWait {
         let s = self.session_of(step);
-        let form = open_form(s.as_ref());
+        let form = open_form(step, s.as_ref());
         let ask = form.as_ref().filter(|f| !f.is_empty()).and_then(|_| s.as_ref().and_then(|s| s.get("openAsk")).cloned());
         let identity = wait_identity("questions", Some(&format!("{}\n{}", step.id, form.clone().unwrap_or_default())));
         NewWait {
@@ -250,7 +250,7 @@ impl Watcher {
             w.label = att.label.clone();
             return Some(w);
         }
-        let form = if att.kind == "questions" { open_form(s.as_ref()) } else { None };
+        let form = if att.kind == "questions" { open_form(&t, s.as_ref()) } else { None };
         let ask = form.as_ref().filter(|f| !f.is_empty()).and_then(|_| s.as_ref().and_then(|s| s.get("openAsk")).cloned());
         Some(NewWait {
             board: slug.into(),
@@ -693,8 +693,11 @@ fn first_error(results: &[Value]) -> Option<String> {
         .and_then(|r| r.get("error").and_then(Value::as_str).map(str::to_string))
 }
 
-/// A session's open form as one question per line, or None.
-fn open_form(s: Option<&Value>) -> Option<String> {
+/// The ticket's open form as one question per line, or None (also when it was closed without an answer).
+fn open_form(t: &Tk, s: Option<&Value>) -> Option<String> {
+    if form_closed(t, s) {
+        return None;
+    }
     let f = s?.get("openForm")?.as_array().filter(|a| !a.is_empty())?;
     Some(f.iter().map(|q| match q.get("question") {
         Some(Value::String(s)) => s.clone(),

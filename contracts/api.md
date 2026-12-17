@@ -2233,7 +2233,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
-| POST | `/chat` | `{text, fresh?, keep?}` | Messages crossing between a verified user chat and an automatic run wait for their own turn. 202 `TicketView` (the user's message naming a guest, `@codex` or a teammate, goes to that guest only and adds `guestTurn: <id>`: see "Chat guests" below; a fourth message waiting for one busy guest is 429; the user's own message, not a run's, huddle's or outside session's, closes the chat's newest open Connect box as `connectCards[uuid] = {state: "carried", service, at}`, as in a quick chat; while a run works, the message is in `queued` and steers it; `/model` and `/effort` only set the ticket and its `notice`; from outside the board (see `x-ckanban-source`) also an `outsideIn` mark, newest 30) | 400 no text, 403 run rights, 409 loop or conflict, 500 other refusals (see Quirks) |
+| POST | `/chat` | `{text, fresh?, keep?, typed?}` | Verified teammate requests during automatic work wait for a user reply with Team access. Other callers wait for a verified user reply to finish. 202 `TicketView` (the user's message naming a guest, `@codex` or a teammate, goes to that guest only and adds `guestTurn: <id>`: see "Chat guests" below; a fourth message waiting for one busy guest is 429; the user's own message, not a run's, huddle's or outside session's, closes the chat's newest open Connect box as `connectCards[uuid] = {state: "carried", service, at}`, as in a quick chat; while a run works, the message is in `queued` and steers it; `/model` and `/effort` only set the ticket and its `notice`; from outside the board (see `x-ckanban-source`) also an `outsideIn` mark, newest 30) | 400 no text, 403 run rights, 409 loop or conflict, 500 other refusals (see Quirks) |
 | POST | `/queued/:msgId` (all three: not a run, a huddle helper or a remote agent, 403) | body ignored | 202 `TicketView` (sends a message left unsent by Stop now; a message waiting for the turn of an AI without `steer` (Gemini, Grok): Send now, the turn ends early (ACP `session/cancel`) and the message starts the next one) | 403, 404, 409 |
 | PATCH | `/queued/:msgId` | `{text}` | 200 `TicketView` | 400, 403, 404, 409 |
 | DELETE | `/queued/:msgId` | | 200 `TicketView` | 403, 404, 409 |
@@ -2293,7 +2293,11 @@ Run facts the contract tests pin down (`test/contract/runs-*.test.ts`):
   `@gemini`, `@grok`, `@claude` or a teammate by name goes to that guest only: 202 with the ticket view plus
   `guestTurn: <turn id>`; nothing is queued, steered or started on the ticket and its AI, conversation and model stay.
   Mentions in code spans or fences, emails (`a@b.com`), `@scope/pkg`, `@main` and unknown names don't count (an
-  unknown name is a normal message). One guest per message: the first that names a teammate (by handle) or an AI
+  unknown name is a normal message), nor do quoted lines (`> `), form answers (a text that starts `My answers:`) and
+  a message sent with `typed: false` (one the page put together or a ready reply the user tapped). A desk has one
+  owner and each teammate sits at it once: a message whose first name is whoever sits there is a normal message to
+  them, and `guest-options` leaves them out of `ais` and `teammates`. A visitor still answering can't take over the desk (`desk/carry` and `handoff`
+  answer 409), and a message held for one who has since taken it over goes to them as a normal message. One guest per message: the first that names a teammate (by handle) or an AI
   (an AI's name nobody else has means that AI's own teammate, also after a rename; an AI that is set up and has none
   gets one now); an AI's own teammate keeps the AI's id as `key` (`kind: "ai"`); the turn's `notice` says "Only @codex was asked; mention @gemini in its own message." when it
   named more. The guest's turn
@@ -2425,7 +2429,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | POST | `/key-cards/:uuid` | `{keys: {NAME: value}}` or `{self: true}`; user only | 202 `TicketView`; the resume message is a hidden board message as for `/connect-cards` | 403, 409 in flight or already answered or saved but not delivered, 404 box gone, 400 no key |
 | PUT | `/squad-cards/:uuid` | `{state: "saved"\|"dismissed", name?, scope?}` | 200 `TicketView` | 403 run/huddle header, 400 |
 | PUT | `/teammate-cards/:uuid` | `{state: "saved"\|"dismissed", name?, scope?}` | 200 `TicketView` | 403 run/huddle header, 400 |
-| PUT | `/closed-forms/:uuid` | body ignored; user only | 200 `TicketView` with `closedForms[uuid] = {at, by: "user", run}`; closing it again answers 200 unchanged | 403, 400 bad id, 409 a run works or the id isn't the open form, 404 unknown ticket |
+| PUT | `/closed-forms/:uuid` | body ignored; user only | 200 `TicketView` with `closedForms[uuid] = {at, by: "user", run, sessionId}`; closing it again answers 200 unchanged. A closed form stays closed after later runs of the same conversation (`sessionId`), though the conversation never answers it | 403, 400 bad id, 409 a run works or the id isn't the open form, 404 unknown ticket |
 | PUT | `/schedule-delete-cards/:uuid` | `{state: "deleted"\|"kept", scheduleId?}`; user only | 200 `TicketView` | 403, 400, 409 already answered, 404 schedule gone |
 | PUT | `/helper-rule-cards/:uuid` | `{state: "added"\|"dismissed", text?}`; user only | 200 `TicketView` | 403, 400, 404, 409 text changed or already answered or list full, 503 helper |
 | PUT | `/idea-cards/:ideaId` | `{state: "ticket"\|"dismissed"\|"doing"\|"open"}`; user only. ticket makes a Backlog ticket from the idea (title, why and where it came from; madeFrom this ticket, in its feature if any). doing: "Check and do it here", checked and written under the board's lock so two taps mark it once; the page then sends its chat message (`POST .../chat`). open: removes a doing answer (that message couldn't be sent) | 200 `TicketView` (`ideaCards[ideaId]`) | 403, 400, 404 no such idea, 409 already answered (open: answered other than doing) |

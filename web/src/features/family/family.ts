@@ -579,7 +579,12 @@ export function familyState(t: FeatureTicket, needsYou = false): FamilyState {
  * Ticket.closedForms: forms closed without an answer, by entry uuid. run: the ticket's runEndedAt when it closed (the
  * run that asked it); older closes without it fall back to their time.
  */
-export type ClosedForms = Record<string, { at: string; by?: "user" | "task"; taskId?: string; run?: string }>;
+export type ClosedForms = Record<string, { at: string; by?: "user" | "task"; taskId?: string; run?: string; sessionId?: string }>;
+
+/** The forms closed in the ticket's conversation now: Gemini's and Grok's ids are places in theirs, the same in the next
+ *  one. A close kept without its conversation (an older board) counts. */
+export const closedHere = (t: { closedForms?: ClosedForms | null; sessionId?: string | null }): string[] =>
+  Object.entries(t.closedForms ?? {}).filter(([, c]) => !c?.sessionId || c.sessionId === t.sessionId).map(([id]) => id);
 
 /**
  * Whether the user closed what the ticket's last run asked (Skip, or answered in its task's chat): a close

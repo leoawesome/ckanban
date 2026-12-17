@@ -107,7 +107,7 @@ export function TaskCard({ slug, step, msgs, onOpen, onError, onSent }: {
     if (!quick || busy) return;
     setBusy(true);
     try {
-      await api.chat(slug, step.id, quick.text);
+      await api.chat(slug, step.id, quick.text, { typed: false });
       if (form?.form) forget(browserStore(), formKey(slug, step.id, form.form.key));
       onSent(step.id);
     } catch (e) {

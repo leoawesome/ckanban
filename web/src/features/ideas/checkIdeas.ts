@@ -18,7 +18,7 @@ export async function checkIdeas(slug: string, ticketId: string, ideas: Idea[]):
     return;
   }
   try {
-    await api.chat(slug, ticketId, checkMessage(mine));
+    await api.chat(slug, ticketId, checkMessage(mine), { typed: false });
   } catch (e) {
     await Promise.all(mine.map((i) => api.answerIdea(slug, ticketId, i.id, "open").catch(() => null)));
     throw e;

@@ -25,6 +25,7 @@ const MOCKUP = '<ckanban-mockup name="b-blue.html"><html><body style="background
 
 writeFileSync(PLAN_FILE, JSON.stringify([
   { match: "ASK-TOOL", status: "questions", tools: [{ name: "mcp__ckanban__ask_questions", input: { questions: QUESTIONS, urgent: true, why: "The plan waits on it." } }] },
+  { match: "ASK-MATE", status: "questions", tools: [{ name: "mcp__ckanban__ask_questions", input: { questions: [{ question: "Keep @codex second?", options: [{ label: "Looks good" }, { label: "Ask @gemini" }] }] } }] },
   { match: "ASK-BLOCK", status: "questions", text: `Two things first.\n<ckanban-questions>${JSON.stringify(QUESTIONS)}</ckanban-questions>` },
   { match: "BAD-BLOCK", text: "<ckanban-questions>[{not json</ckanban-questions>" },
   { match: "PROPOSE", tools: [{ name: "mcp__ckanban__propose_ticket", input: { title: "⭐ Blue header", description: "## Goal\nMake the header blue." } }] },
@@ -140,6 +141,21 @@ describe("questions forms", () => {
     await entry(t.id, (e) => e.role === "user" && e.text === answer, "the answer in the conversation");
   }, 45_000);
 
+  test("answers that name a teammate go to the one at the desk, never to a visitor", async () => {
+    const t = await newTicket("Who comes second");
+    await chat(t.id, "ASK-MATE please");
+    await entry(t.id, (e) => e.questions, "the questions form");
+    await idle(t.id);
+    const answer = "My answers:\n- Keep @codex second? → Ask @gemini";
+    const r = await chat(t.id, answer);
+    expect(r.status).toBe(202);
+    expect(r.data.guestTurn).toBeUndefined();
+    const after = await idle(t.id);
+    expect((await runsOf(t.id)).at(-1).prompt).toContain(answer);
+    expect(after.guestTurns ?? []).toEqual([]);
+    expect(after.attention?.kind).not.toBe("questions");
+  }, 45_000);
+
   test("Skip marks the form closed on the ticket; unknown or repeated closes are refused", async () => {
     const t = await newTicket("Close me");
     await chat(t.id, "ASK-TOOL please");
@@ -151,13 +167,30 @@ describe("questions forms", () => {
     expect((await d.api("PUT", tp(t.id, `/closed-forms/${form.uuid}`), {})).status).toBe(403);
     const closed = await phone(d, "PUT", tp(t.id, `/closed-forms/${form.uuid}`), {});
     expect(closed.status).toBe(200);
-    expect(closed.data.closedForms[form.uuid]).toEqual({ at: expect.any(String), by: "user", run: expect.any(String) });
+    expect(closed.data.closedForms[form.uuid]).toEqual({ at: expect.any(String), by: "user", run: expect.any(String), sessionId: expect.any(String) });
     expect(ticketFile(t.id).meta.closedForms).toHaveProperty(form.uuid);
     expect(closed.data.attention?.kind).not.toBe("questions");
     // Closing it again changes nothing and answers 200.
     expect((await phone(d, "PUT", tp(t.id, `/closed-forms/${form.uuid}`), {})).status).toBe(200);
     // An id that is no form of this chat answers 409 (the 404 in api.md is only for a ticket without a chat).
     expect((await phone(d, "PUT", tp(t.id, "/closed-forms/no-such-form"), {})).status).toBe(409);
+    // A run the board starts by itself (a follow-up's wake) ends later: the form stays skipped.
+    expect((await d.api("POST", tp(t.id, "/follow-up"), { after: "2h", note: "Check the reply" })).status).toBe(201);
+    sentAt.set(t.id, Date.now());
+    expect((await d.api("POST", tp(t.id, "/follow-up/now"), {})).status).toBe(202);
+    const woken = await idle(t.id);
+    expect(woken.runEndedAt).not.toBe(closed.data.runEndedAt);
+    // Still unanswered in the conversation, so only the skip keeps it from asking again.
+    expect(woken.session.openQuestions).toBe(2);
+    expect(woken.attention?.kind).not.toBe("questions");
+  }, 45_000);
+
+  test("Skip tells Claude once", async () => {
+    const t = await newTicket("Close me too");
+    await chat(t.id, "ASK-TOOL please");
+    const form = await entry(t.id, (e) => e.questions, "the questions form");
+    await idle(t.id);
+    expect((await phone(d, "PUT", tp(t.id, `/closed-forms/${form.uuid}`), {})).status).toBe(200);
     // Skip tells Claude: the next message's prompt says the form was skipped, once (the run after it moves on).
     await chat(t.id, "carry on");
     await idle(t.id);

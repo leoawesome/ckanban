@@ -200,6 +200,12 @@ impl RunLoop {
     fn release_held_guest(&self, slug: &str, id: &str, stub: &Map<String, Value>) -> Result<(), RunError> {
         let turn = stub.get("id").and_then(Value::as_str).unwrap_or("").to_string();
         let pick = pick_of(stub).ok_or_else(|| RunError::other("this message's guest is unknown"))?;
+        // It took over the desk since: the message is an ordinary one to whoever sits here, not a visit. Sent before it
+        // leaves the list, so an error loses nothing.
+        if self.get(slug, id).is_some_and(|t| self.seat_key(slug, &t) == pick.key) {
+            self.chat(slug, id, &words(stub), super::types::ChatOptions::default())?;
+            return self.discard_held_guest(slug, id, &turn);
+        }
         let at_ms = stub.get("at").and_then(Value::as_str).and_then(ckanban_core::time::parse_date).unwrap_or_else(|| self.now());
         let who = super::guest::who_name(&pick);
         let job = Job { turn: turn.clone(), pick: pick.clone(), text: words(stub), at_ms };
@@ -225,6 +231,12 @@ impl RunLoop {
                     // Deleted: nobody answers in its place.
                     if self.guest_gone(&slug, &pick) {
                         self.mark_gone(&slug, &t.id, &stub, true, gone_line(&pick.key));
+                        continue;
+                    }
+                    if self.seat_key(&slug, &t) == pick.key {
+                        if let Err(e) = self.release_held_guest(&slug, &t.id, &stub) {
+                            eprintln!("[guest] {slug}/{}: a held message couldn't go to the desk: {}", t.id, e.message);
+                        }
                         continue;
                     }
                     let till = stub.get("restsTill").and_then(Value::as_str).and_then(ckanban_core::time::parse_date);

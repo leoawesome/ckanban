@@ -8,7 +8,7 @@ use ckanban_board_data::api::StandIn;
 use ckanban_board_data::bus::Bus;
 use ckanban_board_data::families::Families;
 use ckanban_board_data::index::Index;
-use ckanban_board_data::index::attention::{STUCK_ON_QUESTIONS, ticket_attention};
+use ckanban_board_data::index::attention::{STUCK_ON_QUESTIONS, ticket_attention, user_wait_reason};
 use ckanban_board_data::index::routes::Reads;
 use ckanban_board_data::index::ticket::Tk;
 use ckanban_board_data::index::view::Live;
@@ -165,6 +165,27 @@ fn a_main_that_still_asks_stays_stuck() {
     b.tickets.patch("b", &main, obj(json!({ "runEndedAt": "2026-11-20T00:00:00.000Z", "closedForms": { "f1": { "at": "2026-11-21T00:00:00.000Z", "by": "user", "run": "2026-11-20T00:00:00.000Z" } } }))).unwrap();
     b.f.advance_plans("b");
     assert_eq!(state(&b, &main), "running");
+}
+
+/// The user skipped a form, then the board started the work: the form stays in the conversation without an answer, and
+/// the next run's end must not make it wait on the user again.
+#[test]
+fn a_skipped_form_stays_closed_after_later_runs() {
+    let b = board();
+    let skipped = json!({ "f1": { "at": "2026-11-20T00:05:00.000Z", "by": "user", "run": "2026-11-20T00:00:00.000Z", "sessionId": "s1" } });
+    let main = stuck_main(&b, STUCK_ON_QUESTIONS, json!({ "outcome": "done", "runCount": 3, "runEndedAt": "2026-11-20T01:00:00.000Z", "closedForms": skipped }));
+    let k = ticket(&b, "Working", json!({ "tool": true, "parentId": main, "status": "in_progress" }));
+    mark_seen(&b, &main, &[&k]);
+    let summary = |form: &str| json!({ "openQuestions": 1, "openFormId": form, "openForm": [{ "question": "Which?" }] });
+    let waits = |form: &str| user_wait_reason(&b.tickets.get("b", &main).unwrap(), Some(&summary(form)));
+    assert_eq!(waits("f1"), None);
+    assert_eq!(waits("f2").as_deref(), Some("1 question for you"), "a new form still asks");
+    *b.live.session.lock().unwrap() = Some(summary("f1"));
+    b.f.advance_plans("b");
+    assert_eq!(state(&b, &main), "running");
+    // A fresh chat whose first form has the same id (Gemini and Grok count from its start): another form.
+    b.tickets.patch("b", &main, obj(json!({ "sessionId": "s2" }))).unwrap();
+    assert_eq!(waits("f1").as_deref(), Some("1 question for you"));
 }
 
 #[test]

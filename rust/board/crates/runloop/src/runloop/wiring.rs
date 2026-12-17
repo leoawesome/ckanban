@@ -245,7 +245,8 @@ impl RunHooks {
         if self.runs.is_running(slug, id) {
             return Err((409, "A teammate is working on this ticket; close the question once it has finished".into()));
         }
-        if t.get("closedForms").and_then(|c| c.get(uuid)).is_some_and(|v| crate::runs::js::truthy(Some(v))) {
+        // Closed already, in this conversation (an older board kept no conversation with it).
+        if t.get("closedForms").and_then(|c| c.get(uuid)).is_some_and(|c| c.get("sessionId").is_none_or(|s| s.as_str() == t.s("sessionId"))) {
             return Ok(t.json.clone());
         }
         let open = t.s("sessionId").filter(|s| !s.is_empty()).and_then(|s| self.runs.sessions.summary(s)).and_then(|s| s.get("openFormId").and_then(Value::as_str).map(str::to_string));
@@ -254,12 +255,13 @@ impl RunHooks {
         }
         let run = t.get("runEndedAt").cloned().filter(|v| !v.is_null()).unwrap_or_else(|| json!(""));
         let u = uuid.to_string();
+        let sid = t.s("sessionId").unwrap_or("").to_string();
         let t = self
             .runs
             .tickets
             .update_with(slug, id, move |meta| {
                 let mut c = meta.get("closedForms").and_then(Value::as_object).cloned().unwrap_or_default();
-                c.insert(u, json!({ "at": now_iso(), "by": "user", "run": run }));
+                c.insert(u, json!({ "at": now_iso(), "by": "user", "run": run, "sessionId": sid }));
                 Ok(obj(json!({ "closedForms": c })))
             })?;
         // A closed form may be all that kept a main ticket's plan stuck.
