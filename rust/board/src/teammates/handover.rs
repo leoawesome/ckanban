@@ -231,13 +231,15 @@ impl Teammates {
     }
 
     /// What becomes of `name`'s visit to ticket `id` once it is deleted: whether an answer still comes, and how many
-    /// messages get none (`guest_gone`: kept for it while it rests; an AI's own teammate leaves them to its AI).
+    /// messages get none (those not started, kept for it; an AI's own teammate leaves them to its AI, and one of the gallery's can still be
+    /// asked by name).
     fn visit(&self, slug: &str, id: &str, name: &str) -> (bool, usize) {
         let Some(t) = self.core.tickets.get(slug, id) else { return (false, 0) };
+        let gallery = crate::team::presets::is_builtin(name);
         let turns: Vec<bool> = desk::visits(&t, &self.core.index.people(slug))
             .into_iter()
             .filter(|(who, _)| who == name)
-            .map(|(_, x)| x["status"] == desk::HELD && x["kind"] == "teammate")
+            .map(|(_, x)| x["status"] != "working" && x["kind"] == "teammate" && !gallery)
             .collect();
         (turns.contains(&false), turns.iter().filter(|left| **left).count())
     }

@@ -3,7 +3,7 @@
 //!
 //! - Every change holds the value before and after. Doing it twice changes nothing more, and Undo puts a value back only
 //!   where the one the deletion wrote still stands, so a pick the user made since stays. Squad seats go back into the
-//!   squad as it is by then (`seats_back.rs`).
+//!   squad as it is by then (`seats_back.rs`), and what was handed on by a later deletion comes back too (`handed_on.rs`).
 //! - Desks and schedules live in crates above this one: `rust/board/src/teammates/delete.rs` does those, asks who takes
 //!   over, and keeps the plan file.
 
@@ -17,7 +17,7 @@ use super::jobs::{ALERTS, SMALL, outside_refusal};
 use super::jsv::Obj;
 use super::layers::{self, Level};
 use super::presets::{self, MAIN_PRESET};
-use super::{seats, seats_back};
+use super::{handed_on, seats, seats_back};
 use super::store::{Fail, Team, WRITES};
 use super::who::{DEFAULT_KEY, JOBS_KEY, Who, read_global};
 use crate::provider::CLAUDE;
@@ -262,7 +262,7 @@ impl Team {
     /// Does plan `p` for the teammate `name` at `level` (asked on board `slug`): picks, squads, what it learned, its row
     /// last. Again after a stop: only what is still to do.
     pub fn apply_removal(&self, slug: &str, name: &str, level: Level, p: &Value) -> Result<(), Fail> {
-        self.put_picks(p, "was", "now")?;
+        self.put_picks(each_pick(p).map(|x| (x, &x["was"], &x["now"])))?;
         {
             let _w = WRITES.lock();
             self.take_seats(p)?;
@@ -285,7 +285,7 @@ impl Team {
 
     /// Takes `apply_removal` back, as far as it came: the row first, then what it learned, squads and picks. `plans`: those
     /// of every deletion kept, oldest first; `plans[at]` is the one to take back. What the others say about its squads
-    /// changes along (the caller saves them).
+    /// and picks changes along (the caller saves them).
     pub fn undo_removal(&self, slug: &str, level: Level, plans: &mut [Value], at: usize) -> Result<(), Fail> {
         let p = &plans[at].clone();
         {
@@ -304,7 +304,9 @@ impl Team {
             }
             self.seats_back(plans, at)?;
         }
-        self.put_picks(p, "now", "was")?;
+        let (_, later) = plans.split_at_mut(at + 1);
+        let held: Vec<Value> = each_pick(p).map(|x| handed_on::take_out(x, later.iter_mut().filter_map(|l| l.get_mut("picks")))).collect();
+        self.put_picks(each_pick(p).zip(&held).map(|(x, held)| (x, held, &x["was"])))?;
         self.teammate_changed(slug, level, None);
         Ok(())
     }
@@ -328,10 +330,10 @@ impl Team {
         Ok(())
     }
 
-    /// Each pick that reads `from` gets `to`.
-    fn put_picks(&self, p: &Value, from: &str, to: &str) -> Result<(), Fail> {
-        for x in p["picks"].as_array().into_iter().flatten() {
-            let (key, from, to) = (x["key"].as_str().unwrap_or(""), &x[from], &x[to]);
+    /// Each pick `(entry, from, to)` that reads `from` gets `to`.
+    fn put_picks<'a>(&self, picks: impl Iterator<Item = (&'a Value, &'a Value, &'a Value)>) -> Result<(), Fail> {
+        for (x, from, to) in picks {
+            let key = x["key"].as_str().unwrap_or("");
             match x["board"].as_str() {
                 Some(b) if !self.has_board(b) => {}
                 Some(b) => self.patch_board(b, |m, _| swap(m, key, JOBS_KEY, DEFAULT_KEY, from, to))?,
@@ -393,6 +395,10 @@ impl Team {
     pub fn waits(&self, slug: &str) -> Option<&'static str> {
         self.who(slug).is_waiting().then_some(WAITING)
     }
+}
+
+fn each_pick(p: &Value) -> impl Iterator<Item = &Value> {
+    p["picks"].as_array().into_iter().flatten()
 }
 
 /// The board's own pick for the small jobs.

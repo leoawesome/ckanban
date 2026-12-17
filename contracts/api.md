@@ -1478,12 +1478,14 @@ Its jobs and desks get somebody else first, in one step with the deletion. `GET 
 - **What it does**: stops the work at its desks and gives each to its taker (the desk's own hand-over), then the
   schedules, jobs and default, takes its seat out of the squads (a squad with nobody left goes; the squads the board comes
   with stay as they are), sets aside what it learned, and takes it out of the list. Meetings and visits under way go on to
-  their end, and a meeting set for later still starts with it. A message kept for it while it rests gets no answer:
+  their end, and a meeting set for later still starts with it. A message kept for it while it rests, or waiting behind
+  its answer under way, gets none:
   `leaves.visits[]` says whether an answer still comes (`answers`) and how many messages get none (`unanswered`). The work at the desks goes on with the new teammate about 10 seconds later.
 - **All or nothing**: the whole plan is written to `teammates-deleted/<id>.json` first. Anything that fails takes the rest
   back; a board stopped halfway finishes the deletion (or the Undo) at its next start.
 - **Undo** (`POST /teammates/undo-delete`) puts everything back, also what it learned and work that was going on. A desk
-  somebody worked at since stays with them (`desksKept`), and so does a pick or schedule changed since. Its
+  somebody worked at since stays with them (`desksKept`), and so does a pick or schedule changed since;
+  one that a later deletion handed on comes back from whoever has it by then, in any order. Its
   squad seats go back into the squad as it is by then, also when several deletions took seats from one squad and are undone
   in any order; a squad deleted, made new or filled up since stays. Possible
   for 30 days, while nobody new has the name. A message a deleted teammate hadn't read goes to whoever takes the desk

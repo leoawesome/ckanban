@@ -21,6 +21,7 @@ use super::jobs::as_teammate;
 use super::{Refused, Teammates, refused};
 use crate::runloop::leaving::TakenBack;
 use crate::schedules::runs_on;
+use crate::team::handed_on;
 use crate::team::jobs::{ALERTS, SMALL};
 use crate::team::layers::Level;
 use crate::team::memory::{ASIDE_DAYS, new_aside};
@@ -242,22 +243,27 @@ impl Teammates {
         r["state"] = UNDOING.into();
         self.write_record(r)?;
         let name = text(r, "name").to_string();
+        // What the other deletions wrote down about its squads, jobs and schedules changes along, so each can still be
+        // undone. Saved once all of it is done: a stop before that does it again.
+        let mut all = self.records();
+        let was = all.clone();
+        let at = all.iter().position(|x| x["id"] == r["id"]).ok_or_else(|| refused(500, format!("the record of deleting @{name} is gone")))?;
         // Nothing of the plan was done yet when the deletion was refused: what the user changed meanwhile stays.
         if r["applied"] != false {
-            // What the other deletions wrote down about its squads changes along, so each can still be undone.
-            let mut all = self.records();
-            let at = all.iter().position(|x| x["id"] == r["id"]).ok_or_else(|| refused(500, format!("the record of deleting @{name} is gone")))?;
             let mut plans: Vec<Value> = all.iter().map(|x| x["plan"].clone()).collect();
             self.team.undo_removal(text(r, "board"), level(r), &mut plans, at)?;
-            for (i, (x, plan)) in all.iter_mut().zip(plans).enumerate() {
-                if i != at && x["plan"] != plan {
-                    x["plan"] = plan;
-                    self.write_record(x)?;
-                }
+            for (x, plan) in all.iter_mut().zip(plans) {
+                x["plan"] = plan;
             }
         }
         for s in each(r, "schedules") {
-            self.schedules.hand_schedule(text(s, "board"), text(s, "id"), &s["now"], &s["was"]).map_err(|e| refused(e.0, e.1))?;
+            let held = handed_on::take_out(s, all[at + 1..].iter_mut().filter_map(|x| x.get_mut("schedules")));
+            self.schedules.hand_schedule(text(s, "board"), text(s, "id"), &held, &s["was"]).map_err(|e| refused(e.0, e.1))?;
+        }
+        for (i, (x, was)) in all.iter().zip(&was).enumerate() {
+            if i != at && x != was {
+                self.write_record(x)?;
+            }
         }
         let mut kept = Vec::new();
         let mut failed = None;
