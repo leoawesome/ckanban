@@ -8754,7 +8754,19 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
 
 /* The illustrated desk. Transform distances inside the SVG are in its 240 x 144 drawing units. */
 .md-frame { position: relative; display: block; flex: none; width: var(--mini-open); aspect-ratio: 132/80; pointer-events: none; line-height: 0; }
-.md-frame.md-small { width: var(--mini-card); aspect-ratio: 60/39; }
+/* Reserve the scene's box and let the browser paint ahead of scroll. The
+   observer can lag a frame or a drawer slide, so data-still only pauses motion. */
+.md-frame.md-small { width: var(--mini-card); aspect-ratio: 60/39; content-visibility: auto; }
+.md-card-letter { position: absolute; inset: 0; opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  /* A delivery expires even if the card scrolls away mid-flight. */
+  .card .md-frame .md-card-letter { animation: md-card-deliver var(--mini-action) ease-out; animation-play-state: running !important; }
+}
+@keyframes md-card-deliver {
+  0% { opacity: 0; transform: translate(8%, -18%); }
+  30%, 80% { opacity: 1; transform: none; }
+  100% { opacity: 0; }
+}
 .md-frame > svg { display: block; width: 100%; height: 100%; border-radius: var(--r-md); overflow: hidden; }
 .md-frame .av-ai { left: 0; bottom: 0; }
 .md-frame .av-ai *, .md-frame .dk-mark * { animation: none !important; }

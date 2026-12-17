@@ -14,6 +14,8 @@ export interface MiniDeskProps {
   mate: DeskMate;
   state: DeskState;
   small?: boolean;
+  /** One live card delivery, separate from the looping scene. */
+  onDelivered?: () => void;
   scene?: Scene;
   /** Supply only for a live change. A new event id starts a fresh movement, even for the same visitor. */
   eventId?: string | number;
@@ -110,7 +112,7 @@ function Review({ specialists }: { specialists: readonly DeskMate[] }) {
   </g>;
 }
 
-export const MiniDesk = memo(function MiniDesk({ ticketId, mate, state, small = false, scene, eventId, still }: MiniDeskProps) {
+export const MiniDesk = memo(function MiniDesk({ ticketId, mate, state, small = false, onDelivered, scene, eventId, still }: MiniDeskProps) {
   const id = "room" + useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const ref = useVisibility(small);
   const nap = state === "resting" || state === "choose";
@@ -160,6 +162,9 @@ export const MiniDesk = memo(function MiniDesk({ ticketId, mate, state, small = 
       {live && kind === "work" && <g className="md-glint"><Spark x={143} y={31} r={8}/><Spark x={151} y={42} r={4}/></g>}
       <g transform={small ? "translate(145 52) scale(2.2)" : "translate(170 76) scale(1.65)"}><Mark state={state}/></g>
     </svg>
+    {small && onDelivered && <svg className="md-card-letter" viewBox="0 0 240 144" preserveAspectRatio="none" focusable="false" onAnimationEnd={onDelivered}>
+      <Letter/>
+    </svg>}
     {badge && <span className="av-ai"><AvatarFace look={badge} size={18} flat/></span>}
   </span>;
 });
