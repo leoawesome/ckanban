@@ -13,6 +13,7 @@ import { LookIn } from "../huddle/LookIn";
 import { MeetingSheet } from "../huddle/MeetingSheet";
 import { seatsIn } from "../huddle/meetingPeople";
 import { CarrySheet, carryOn } from "./CarrySheet";
+import { RunSheet, type Settings } from "./RunSettings";
 import { DeskSheet } from "./DeskSheet";
 import { SignInSheet } from "./SignInSheet";
 import { nextMotion, type Motion } from "./deskMotion";
@@ -32,11 +33,11 @@ export interface ChatNeed {
   answer: () => void;
 }
 
-type Sheet = "desk" | "carry" | "meeting" | "look" | "signin";
+export type DeskPanel = null | "switch" | "desk" | "carry" | "meeting" | "look" | "signin";
 
-export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket, huddle, result, need, goalLabel, onGoal, model, onOpenMeeting, onStarted, onAsk, onAddMate, onError }: {
+export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket, huddle, result, need, goalLabel, onGoal, sheet, selectSheet, settings, locked, pausing, onPause, onOpenMeeting, onStarted, onAsk, onAddMate, onError }: {
   closeDetails: () => void;
-  renderDetails?: (desk: React.ReactNode) => React.ReactNode;
+  renderDetails?: (desk: React.ReactNode, openDesk: () => void) => React.ReactNode;
   slug: string; profile: Profile; ticket: Ticket;
   /** The ticket's current meeting (open or just closed). */
   huddle: Huddle | null;
@@ -45,7 +46,12 @@ export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket,
   /** What the ticket waits for when the chat can't say (another tab is open): the button and where it leads. */
   goalLabel: string | null;
   onGoal: () => void;
-  model?: string | null;
+  sheet: DeskPanel;
+  selectSheet: (panel: DeskPanel) => void;
+  settings: Settings;
+  locked: boolean;
+  pausing: boolean;
+  onPause?: () => Promise<string | undefined>;
   /** The whole meeting; "say": with the cursor in its message box; "form": its start form. */
   onOpenMeeting: (how: "read" | "say" | "form", template?: string) => void;
   onStarted: () => void;
@@ -58,8 +64,7 @@ export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket,
   const now = useNow(true);
   const saved = useSavedAvatars();
   const ai = ticketProvider(ticket, profile);
-  const [sheet, selectSheet] = useState<Sheet | null>(null);
-  const setSheet = (next: Sheet | null) => {
+  const setSheet = (next: DeskPanel) => {
     if (next && renderDetails) closeDetails();
     selectSheet(next);
   };
@@ -155,21 +160,24 @@ export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket,
   const conclusion = count ? `${count} ${count === 1 ? "finding" : "findings"}` : "The summary is ready";
   const urgent = rests || v.state === "needs" || v.act === "signin" || !!huddle?.forYou;
   const mate = v.who ? deskMate(v.who, { ai, saved }) : null;
+  const openDesk = () => setSheet("desk");
   const strip = (
     <DeskStrip seated={motion.seated}
       mate={mate} state={v.state} edge={v.edge}
       title={acknowledge ? `@${v.who} has the review` : v.title}
       sub={acknowledge ? conclusion : v.sub}
       visitors={visits.map(x => x.mate)} meeting={meeting} reviewing={reviewing}
-      actions={actions} more={more} warn={v.warn} onOpen={v.who ? () => setSheet("desk") : undefined} />
+      actions={actions} more={more} warn={v.warn} onOpen={openDesk} />
   );
   return (
     <>
-      {renderDetails ? renderDetails(strip) : urgent && strip}
-      {sheet === "desk" && v.who && (
-        <DeskSheet ticket={ticket} view={v} options={options} boardAi={profile.provider} model={model} onAsk={onAsk} onCarry={() => setSheet("carry")}
+      {renderDetails ? renderDetails(strip, openDesk) : urgent && strip}
+      {sheet === "desk" && (
+        <DeskSheet ticket={ticket} view={v} options={options} boardAi={profile.provider} model={settings.effective.text} onSwitch={() => setSheet("switch")} onSignIn={() => setSheet("signin")} onAsk={onAsk} onCarry={() => setSheet("carry")}
           onMeeting={() => setSheet("meeting")} onLook={look} onClose={() => setSheet(null)} />
       )}
+      {sheet === "switch" && <RunSheet profile={profile} ticket={ticket} settings={settings}
+        locked={locked} pausing={pausing} onPause={onPause} onBack={openDesk} onClose={() => setSheet(null)} />}
       {sheet === "carry" && <CarrySheet slug={slug} ticket={ticket} boardAi={profile.provider} onClose={() => setSheet(null)} />}
       {sheet === "meeting" && <MeetingSheet slug={slug} ticketId={ticket.id} onStarted={onStarted} onLook={look} onMore={(template) => onOpenMeeting("form", template)} onClose={() => setSheet(null)} />}
       {sheet === "look" && open && <LookIn slug={slug} huddle={open} onRead={() => onOpenMeeting("read")} onSay={() => onOpenMeeting("say")} onError={onError} onClose={() => setSheet(null)} />}

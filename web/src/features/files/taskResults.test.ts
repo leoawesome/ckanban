@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { authorOf, mateOf, modelLabel, resultBadge, resultMeta, splitResults } from "./taskResults";
+import { matchUpdates, authorOf, mateOf, modelLabel, resultBadge, resultMeta, splitResults } from "./taskResults";
 
 test("good results go in the team message; problems are red, questions amber", () => {
   expect(resultBadge({ outcome: "done" })).toEqual({ text: "Done", tone: "done" });
@@ -59,4 +59,37 @@ test("result credits the person at the desk then, including same-AI handoffs", (
   expect(authorOf("2026-12-05", { teammate: "jo", teammateAt: "2026-12-06" })).toBeNull();
   expect(authorOf("2026-12-05", undefined)).toBeNull();
   expect(authorOf("2026-12-05", {})).toBeNull();
+});
+
+const card = { at: "2026-12-17T12:00:00Z", ticketId: "a", title: "Check", outcome: "done", summary: "Works", report: "/a/report.md" };
+const notice = { at: "2026-12-17T12:00:03Z", kind: "board", wake: "1 update from a tool ticket",
+  text: '1 update from your tool tickets.\n- finished: a "Check"; outcome done; summary: Works; report: /a/report.md' };
+
+test("only exact, unambiguous finished updates for visible results are folded", () => {
+  expect(matchUpdates([card], [notice]).merged.has(notice)).toBe(true);
+  expect(matchUpdates([], [notice]).merged.size).toBe(0);
+  expect(matchUpdates([card, { ...card }], [notice]).merged.size).toBe(0);
+  expect(matchUpdates([card], [notice, { ...notice }]).merged.size).toBe(0);
+  for (const change of [{ copied: true }, { kind: "text" }, { at: "2025" }, { wake: "status refresh" },
+    { text: notice.text + "\nExtra" }, { text: notice.text.replace("Works", "Other") },
+    { text: notice.text.replace("a/report", "b/report") }, { text: notice.text.replace("done", "blocked") }]) {
+    expect(matchUpdates([card], [{ ...notice, ...change }]).merged.size).toBe(0);
+  }
+});
+
+test("a group update keeps all results or stays visible in full", () => {
+  const other = { ...card, ticketId: "b", outcome: "needs_input", summary: "", report: null };
+  const batch = { ...notice, wake: "2 updates from tickets in this group",
+    text: notice.text.replace("1 update from your", "2 updates from this group's") +
+      '\n- finished: b "Check"; outcome questions; summary: (none); report: no report' };
+  expect(matchUpdates([card], [batch]).merged.size).toBe(0);
+  expect(matchUpdates([card, other], [batch]).deliveries.size).toBe(2);
+});
+
+test("the update can carry a longer summary and a test verdict", () => {
+  const summary = "a".repeat(599);
+  const testCard = { ...card, kind: "test", verdict: "problem" as const, summary: summary + "…" };
+  const update = { ...notice, text: notice.text.replace("done;", "done; verdict problem;").replace("Works", summary + " extra") };
+  expect(matchUpdates([testCard], [update]).deliveries.get(testCard)?.summary).toBe(summary + " extra");
+  expect(matchUpdates([testCard], [{ ...update, text: update.text.replace("problem", "passed") }]).merged.size).toBe(0);
 });

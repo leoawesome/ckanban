@@ -10,6 +10,7 @@ export interface PhoneStatus {
   tone: StatusTone;
   /** A run is going: the dot spins. */
   busy?: boolean;
+  count?: boolean;
   /** Claude's own run (not a huddle's): words and the run's time, no dot or face (the chat's avatar ring shows it working). */
   own?: true;
   /** The just-finished mark (✓, ✕ or !) shown in place of the dot. */
@@ -48,9 +49,12 @@ export const attTone = (kind: string): StatusTone => (kind === "failed" || kind 
  * Same order as the desktop header: the just-finished mark, then "Your turn" (its reason), then the run's outcome,
  * else the column name in grey.
  */
-export function phoneStatus(t: StatusTicket, finish: FinishMark | null, att: { kind: string; label: string } | null): PhoneStatus {
+export function phoneStatus(t: StatusTicket, finish: FinishMark | null, att: { kind: string; label: string } | null, activeTasks = 0): PhoneStatus {
   if (canResume(t)) return { label: "Paused", tone: "neutral" };
   if (finish) return { label: finish.label, tone: finish.tone === "failed" ? "err" : finish.tone, icon: finish.icon };
+  if (activeTasks && (!att || att.kind === "review")) {
+    return { label: `${activeTasks} task${activeTasks === 1 ? "" : "s"} running`, tone: "info", count: true };
+  }
   // A main ticket whose tasks still run sits in In Progress on the board: say so, not "Ready for review" (questions still lead).
   if ((!att || att.kind === "review") && familyBusy({ id: "", order: 0, ...t })) return { label: "Working on tasks", tone: "info", busy: true };
   if (att) return { label: att.kind === "limit" ? limitWord(t) : att.label, tone: attTone(att.kind) };

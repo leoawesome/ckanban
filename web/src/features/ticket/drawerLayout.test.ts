@@ -1,0 +1,22 @@
+import { expect, test } from "bun:test";
+
+const css = await Bun.file(new URL("../../app/styles.css", import.meta.url)).text();
+
+const stacked = css.match(/@media [^{]*900px[^{]*\{\s*\.panel-body \{[\s\S]*?\n\}/)![0];
+
+test("stacked drawer gives the whole row to chat when details close", () => {
+  expect(stacked).toMatch(/\.panel-body\.details-closed > \.panel-details\s*\{[^}]*display: none/);
+  expect(stacked).toMatch(/\.panel-body\.details-closed\s*\{[^}]*grid-template-rows: minmax\(0, 1fr\)/);
+});
+
+test("phone details targets keep their tap size even with a fine pointer", () => {
+  const phone = css.split("@media (max-width: 720px) {").slice(1).map(block => block.split("\n}")[0]).join("\n");
+  const targets = [...phone.matchAll(/([^{}]+)\{[^{}]*min-height: var\(--tap\)/g)].map(m => m[1]).join("\n");
+  for (const selector of [".brief-toggle", ".tag-add", ".desc-edit .form-actions .btn", ".action-stack > .btn"]) {
+    expect(targets.includes(".panel-ticket " + selector)).toBe(true);
+  }
+});
+
+test("short landscape windows keep the sidebar beside the composer", () => {
+  expect(stacked).toContain("(height > 500px)");
+});

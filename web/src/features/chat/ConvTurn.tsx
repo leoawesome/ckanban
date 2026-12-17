@@ -301,9 +301,11 @@ export function WorkingRow({ start, activity, startedAt, stalled, children }: {
   return (
     <Turn start={start} at={start ? startedAt ?? undefined : undefined} className="working">
       {/* The typing bubble: the one live line while Claude works. */}
-      <div className={`live-line typing${stalled ? " stalled" : ""}`} data-live-line="">
-        <LiveLine action={stalled ? `No output for ${stalled} min` : plainActivity(activity) ?? LIVE_THINKING}
-          since={startedAt} stalled={!!stalled} />
+      <div className={`live-line typing${stalled ? " stalled" : ""}`}>
+        <div data-live-line="">
+          <LiveLine action={stalled ? `No output for ${stalled} min` : plainActivity(activity) ?? LIVE_THINKING}
+            since={startedAt} stalled={!!stalled} />
+        </div>
       </div>
       {children}
     </Turn>

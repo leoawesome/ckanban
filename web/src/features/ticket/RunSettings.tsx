@@ -5,7 +5,7 @@ import { aiEfforts, aiFixed, aiModelLabel, aiModelOptions, boardAiEffort, boardA
 import type { ProviderId } from "../../lib/models";
 import { providerInfo, ticketProvider, useProviders } from "../../hooks/useProviders";
 import { useSavedAvatars } from "../avatar/AvatarFace";
-import { SlidersIcon, ChevronDownIcon } from "../../components/icons";
+import { CheckIcon } from "../../components/icons";
 import { Select } from "../../components/Select";
 import { allowedText, boardAllowed, BrowserChoiceDialog, ownPicks, picksText, realPicks, useBrowsers } from "../browsers/BrowserChoice";
 import { Modal } from "../../components/Modal";
@@ -17,7 +17,8 @@ import { DeskFace } from "../desk/DeskFace";
 import { deskMate } from "../desk/desk";
 import { deskWho, losesLine } from "./deskView";
 import { useDeskOptions } from "./useDeskOptions";
-import { deskLocked } from "./deskLock";
+import { carryOn } from "./CarrySheet";
+import { canResume, deskLocked } from "./deskLock";
 
 const NEXT_RUN = "applies from the next run";
 
@@ -58,24 +59,50 @@ export function useTicketSettings(profile: Profile, ticket: Ticket) {
   return { providers, saved, list, ai, who, draft, effective };
 }
 
-type Settings = ReturnType<typeof useTicketSettings>;
+export type Settings = ReturnType<typeof useTicketSettings>;
 
-export function SettingsTrigger({ settings, disabled, onOpen }: { settings: Settings; disabled: boolean; onOpen: () => void }) {
-  const { who, effective } = settings;
-  const title = `Ticket settings for @${who}, ${effective.text}${disabled ? ", pause to edit" : ""}`;
-  return <button type="button" className="header-desk" disabled={disabled} title={title} aria-label={title} aria-haspopup="dialog" onClick={onOpen}>
-    <SlidersIcon size={16} aria-hidden />
-    <span className="ticket-setting-value">{effective.text}</span>
-    {!disabled && <ChevronDownIcon size={14} aria-hidden />}
-  </button>;
+type SwitchProps = {
+  profile: Profile; ticket: Ticket; settings: Settings;
+  locked: boolean; pausing: boolean; onPause?: () => Promise<string | undefined>;
+  onBack: () => void; onClose: () => void;
+};
+
+export function RunSheet(props: SwitchProps) {
+  const { locked, pausing, settings, onBack, onClose, onPause } = props;
+  const [error, setError] = useState("");
+  if (!locked) return <Picker {...props} />;
+  return createPortal(<Modal title="Switch teammate" focusDialog onClose={onClose} className="run-sheet">
+    <div className="run-rows">
+      <div className="dk-here">
+        <DeskFace mate={deskMate(settings.who, settings)} size={48} />
+        <div><b>@{settings.who}</b><span className="muted">{settings.effective.text}</span></div>
+      </div>
+      <p role="status">{pausing ? "Waiting for work to pause…" : onPause
+        ? "Pause this run before changing the teammate, model or effort."
+        : "Wait for this ticket to stop before changing the teammate, model or effort."}</p>
+      {error && <p role="alert">{error}</p>}
+      <div className="ticket-save">
+        <button className="btn" onClick={onBack}>Back</button>
+        {onPause && <button className="btn primary" disabled={pausing} onClick={async () => setError(await onPause() || "")}>Pause and choose</button>}
+      </div>
+    </div>
+  </Modal>, document.body);
 }
 
-export function RunSheet({ profile, ticket, settings, onClose }: {
-  profile: Profile; ticket: Ticket; settings: Settings; onClose: () => void;
-}) {
+// Carry and resume accept no opening revision. Refresh immediately before either
+// action. The server still owns the final run and availability checks.
+function sameDesk(a: Ticket, b: Ticket, profile: Profile) {
+  const ai = ticketProvider(a, profile);
+  return a.updatedAt === b.updatedAt && a.sessionId === b.sessionId && ai === ticketProvider(b, profile)
+    && deskWho(a, ai) === deskWho(b, ai) && a.status === b.status && a.outcome === b.outcome
+    && a.model === b.model && a.effort === b.effort && a.ultracode === b.ultracode;
+}
+
+function Picker({ profile, ticket, settings, onBack, onClose }: SwitchProps) {
   const { providers, saved, list } = settings;
   const { options, error } = useDeskOptions(profile.slug, ticket, true);
   // Live ticket updates must not advance the revision behind an open draft.
+  const [opening] = useState(ticket);
   const [expected] = useState(() => ({
     updatedAt: ticket.updatedAt, who: settings.who, ai: settings.ai,
     sessionRevision: ticket.sessionId == null ? null : sha256Hex(new TextEncoder().encode(ticket.sessionId)),
@@ -83,7 +110,8 @@ export function RunSheet({ profile, ticket, settings, onClose }: {
   }));
   const [who, pick] = useState(settings.who);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({ [who]: settings.draft });
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"save" | "start" | null>(null);
+  const [savedOnly, setSavedOnly] = useState(false);
   const [failure, setFailure] = useState("");
   const choices = new Map(list.map(m => [m.name, m.runsOn.ai]));
   for (const p of providers ?? []) if (p.installed && !list.some(m => m.aiOf === p.id)) choices.set(p.id, p.id);
@@ -99,31 +127,62 @@ export function RunSheet({ profile, ticket, settings, onClose }: {
   const info = providerInfo(providers, ai);
   const unavailable = changed && (mate?.canWork === false || option?.canWork === false || info?.signedIn === false || info?.installed === false);
   const locked = deskLocked(ticket) || options?.running;
-  const disabled = busy || locked || unavailable || !choices.has(who) || (changed && !options);
-  async function save() {
-    if (disabled) return;
-    setBusy(true);
+  const disabled = !!busy || savedOnly || locked || unavailable || !choices.has(who) || (changed && (!options || !!error));
+  // Saving a new teammate at a usage limit leaves a stopped ticket. Other idle
+  // chats can only start via carry, which takes no model or effort overrides.
+  const resume = canResume(ticket) || (changed && (ticket.outcome === "limit" || !!ticket.waitsForAi));
+  const carry = !resume && changed && aiFixed(ticket) && !draft.model && !draft.effort;
+  const start = ticket.status !== "done" && (resume || carry);
+  const stale = !sameDesk(opening, ticket, profile);
+  const refresh = async (base: Ticket) => {
+    const latest = await api.ticket(profile.slug, base.id);
+    if (deskLocked(latest) || !sameDesk(base, latest, profile)) {
+      throw new Error("The ticket changed. Reopen Switch to refresh.");
+    }
+    return latest;
+  };
+  const startDisabled = disabled || stale || !options || !!error || (changed && !option?.canWork)
+    || mate?.canWork === false || info?.signedIn === false || info?.installed === false;
+  async function save(now: boolean) {
+    if (now ? startDisabled : disabled) return;
+    setBusy(now ? "start" : "save");
+    setFailure("");
+    let applied = false;
     try {
-      const next = await api.deskSettings(profile.slug, ticket.id, { who, ...draft, expected });
-      showTicket(profile.slug, next);
+      if (now && carry) {
+        await carryOn(profile.slug, await refresh(opening), who);
+      } else {
+        const next = await api.deskSettings(profile.slug, ticket.id, { who, ...draft, expected });
+        showTicket(profile.slug, next);
+        if (now) {
+          applied = true;
+          if (!canResume(await refresh(next)) || deskWho(next, ticketProvider(next, profile)) !== who) {
+            throw new Error("The desk changed. Check the ticket before resuming.");
+          }
+          showTicket(profile.slug, await api.deskResume(profile.slug, ticket.id));
+        }
+      }
       onClose();
     } catch (e) {
-      setFailure((e as Error).message);
-      setBusy(false);
+      setSavedOnly(applied);
+      setFailure((applied ? "Settings saved. Couldn’t resume. " : "") + (e as Error).message);
+      setBusy(null);
     }
   }
-  return createPortal(<Modal title="Ticket settings" focusDialog onClose={() => { if (!busy) onClose(); }} className="run-sheet">
+  return createPortal(<Modal title="Switch teammate" focusDialog onClose={() => { if (!busy) onClose(); }} className="run-sheet">
     <p className="run-sheet-sub muted">Changes apply only to this ticket.</p>
     <div className="run-rows">
       <strong>Teammate</strong>
       <div className="ticket-mates">
-        {[...choices].map(([name, id]) => <button key={name} type="button" aria-pressed={who === name} disabled={busy || locked}
+        {[...choices].map(([name, id]) => <button key={name} type="button" aria-pressed={who === name} disabled={!!busy || savedOnly || locked}
           onClick={() => { setFailure(""); pick(name); }}>
           <DeskFace mate={deskMate(name, { ai: id, saved })} size={40} ai={false} still />
-          @{name}
+          <span>@{name}</span>
+          {name === settings.who && <small>Current</small>}
+          {who === name && <CheckIcon size={16} aria-hidden />}
         </button>)}
       </div>
-      {!locked && !busy && <>
+      {!locked && !busy && !savedOnly && <>
         <div className="ticket-fields">
         <RunChip rows label="Model" value={draft.model || ""} board={v.baseModel} word={v.word} options={v.models}
           onChange={m => {
@@ -139,13 +198,18 @@ export function RunSheet({ profile, ticket, settings, onClose }: {
       {changed && aiFixed(ticket) && <p>The earlier chat stays available. @{who} gets the saved plan and a summary.</p>}
       {option?.loses.length ? <p className="dk-warn">{losesLine(option)}</p> : null}
       {unavailable && <p role="alert">{mate?.why || option?.why || "This AI is unavailable."}</p>}
-      {(failure || error || locked) && <p role="alert">{locked ? "Pause before changing settings." : failure || error}</p>}
-      <p className="muted">{ticket.ticketPaused || ticket.outcome === "stopped" ? "Work stays paused until you resume." : "Saving won’t start work."}</p>
+      {(failure || error || locked || (!busy && stale)) && <p role="alert">{failure || error || (locked ? "Pause before changing settings." : "The ticket changed. Reopen Switch to refresh.")}</p>}
+      {!savedOnly && <p className="muted">{canResume(ticket) ? "Save for later keeps work paused." : "Save for later won’t start work."}</p>}
+      {!resume && changed && aiFixed(ticket) && !carry && ticket.status !== "done" &&
+        <p>To switch and start now, use teammate defaults. You can save custom settings for the next run.</p>}
       {ticket.lastModel && <UsedVersion model={ticket.lastModel} />}
-      <div className="ticket-save">
-        <button className="btn" disabled={busy} onClick={onClose}>Cancel</button>
-        <button className="btn primary" disabled={disabled} onClick={save}>{busy ? "Saving…" : "Save for this ticket"}</button>
-      </div>
+      {!savedOnly && <div className="ticket-save">
+        <button className={start ? "btn" : "btn primary"} disabled={disabled} onClick={() => save(false)}>{busy === "save" ? "Saving…" : "Save for later"}</button>
+        {start && <button className="btn primary" disabled={startDisabled} onClick={() => save(true)}>
+          {busy === "start" ? "Starting…" : changed ? `Switch and start with @${who}` : `Resume with @${who}`}
+        </button>}
+      </div>}
+      <button className="btn ghost" disabled={!!busy} onClick={onBack}>Back to desk</button>
     </div>
   </Modal>, document.body);
 }

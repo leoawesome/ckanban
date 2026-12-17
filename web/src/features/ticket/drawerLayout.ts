@@ -100,7 +100,7 @@ export function useSidebarWidth(bodyRef: React.RefObject<HTMLDivElement | null>)
 }
 
 const SPLIT_KEY = "ckanban.detailsSplit";
-/** Room each side of the details' drag bar keeps: a few rows on top, the Description heading and some text below. */
+/** Room each side of the details' drag bar keeps: title and description above, controls below. */
 const PINNED_MIN = 56;
 const DESC_MIN = 96;
 
@@ -110,11 +110,11 @@ export function splitHeight(share: number, total: number): number {
 }
 
 /**
- * Drag the bar between the details' top part (status, PRs, family) and the description; double-click resets to the
+ * Drag the bar between the description and the controls below it. Double-click to reset to the
  * natural layout (the top part as tall as its content, up to 65%). The height persists per browser as a share of the
  * sidebar's height.
  */
-export function useDetailsSplit(detailsRef: React.RefObject<HTMLDivElement | null>, pinnedRef: React.RefObject<HTMLDivElement | null>, enabled: boolean) {
+export function useDetailsSplit(detailsRef: React.RefObject<HTMLDivElement | null>, upperRef: React.RefObject<HTMLDivElement | null>, enabled: boolean) {
   const [share, setShare] = useState<number | null>(() => {
     try {
       const v = Number(localStorage.getItem(SPLIT_KEY));
@@ -168,7 +168,7 @@ export function useDetailsSplit(detailsRef: React.RefObject<HTMLDivElement | nul
     if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
     e.preventDefault();
     const step = e.shiftKey ? 96 : 24;
-    const now = pinnedRef.current?.offsetHeight ?? 0;
+    const now = upperRef.current?.offsetHeight ?? 0;
     persist(setPx(now + (e.key === "ArrowDown" ? step : -step)));
   };
   const height = enabled && share !== null && total ? splitHeight(share, total) : null;

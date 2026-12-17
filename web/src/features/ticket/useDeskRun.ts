@@ -16,7 +16,9 @@ export function useDeskRun(slug: string, ticket: Ticket, stopping: boolean, onEr
       const next = await (resume ? api.deskResume : api.deskPause)(slug, ticket.id);
       showTicket(slug, next);
     } catch (e) {
-      onError((e as Error).message);
+      const message = (e as Error).message;
+      onError(message);
+      return message;
     } finally {
       setPending(false);
     }

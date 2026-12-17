@@ -10,7 +10,8 @@ mock.module("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({ default: "/pdf.w
 const { act, createElement: h, useState } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { setProviders } = await import("../../hooks/useProviders");
-const { useTicketSettings, SettingsTrigger, RunSheet } = await import("./RunSettings");
+const { useTicketSettings } = await import("./RunSettings");
+const { TicketDesk } = await import("./TicketDesk");
 const { StatusPill } = await import("../../components/StatusPill");
 const { useDeskRun } = await import("./useDeskRun");
 const { TicketMenu } = await import("./TicketMenu");
@@ -23,12 +24,15 @@ const calls: unknown[] = [];
 const prefix = "/api/profiles/sample/tickets/example/desk/";
 let response = initial;
 let conflict = false;
+let failResume = false;
+const asks: string[] = [];
 globalThis.fetch = (async (url: string, init?: RequestInit) => {
   if (init?.method === "POST") {
     calls.push([url, JSON.parse(String(init.body))]);
-    if (conflict) return Response.json({ error: "Close settings and reopen them." }, { status: 409 });
-    return Response.json(response);
+    if (conflict || (failResume && url.endsWith("/resume"))) return Response.json({ error: "Close settings and reopen them." }, { status: 409 });
+    return Response.json(url.endsWith("/carry") ? { ticket: response } : response);
   }
+  if (url === prefix.slice(0, -6)) return Response.json(response);
   if (url === "/api/plan") return Response.json({ plans: { claude: {} } });
   if (url.endsWith("/teammates")) return Response.json({ teammates: [
     { name: "claude", aiOf: "claude", runsOn: { ai: "claude", model: "sonnet", effort: "high" }, canWork: true },
@@ -43,16 +47,19 @@ setProviders([{ id: "codex", installed: true, models: [
   { id: "other", efforts: ["low"], defaultEffort: "low" },
 ] }] as any);
 function Editor({ ticket, stopping }: { ticket: Ticket; stopping: boolean }) {
-  const [open, setOpen] = useState(false);
+  const [sheet, selectSheet] = useState<import("./TicketDesk").DeskPanel>(null);
   const settings = useTicketSettings(profile, ticket);
-  const { locked, changeRun, pause, resume } = useDeskRun(profile.slug, ticket, stopping, message => { throw Error(message); });
-  const onOpen = () => setOpen(true);
+  const { pending, locked, changeRun, pause, resume } = useDeskRun(profile.slug, ticket, stopping, message => { throw Error(message); });
+  const onOpen = () => selectSheet("switch");
   return <>
     {h(StatusPill, { ticket, paused: resume, onPick: () => {} })}
-    {h(SettingsTrigger, { settings, disabled: locked, onOpen })}
+    <button className="ticket-face" onClick={() => selectSheet("desk")}>Desk</button>
     {h(TicketMenu, { ticket, working: !!ticket.running, runSettings: { disabled: locked, onOpen, value: settings.effective.text } } as any)}
     {(resume || pause) && <button onClick={changeRun}>{resume ? "Resume" : "Pause"}</button>}
-    {open && !locked && h(RunSheet, { ticket, settings, profile, onClose: () => setOpen(false) })}
+    {h(TicketDesk, { ticket, profile, slug: profile.slug, sheet, selectSheet, settings, locked,
+      pausing: pending || stopping, onPause: pause ? changeRun : undefined, closeDetails() {},
+      huddle: null, result: null, need: null, goalLabel: null, onGoal() {}, onOpenMeeting() {},
+      onStarted() {}, onAsk: (name: string) => asks.push(name), onError() {} })}
   </>;
 }
 let root: ReturnType<typeof createRoot>;
@@ -63,25 +70,33 @@ async function render(ticket = initial, stopping = false) {
 const el = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!;
 async function click(name: string) {
   const button = name.startsWith(".") ? el(name) :
-    [...document.querySelectorAll<HTMLElement>(el("[role=listbox]") ? "[role=option]" : "button")].find(b => b.textContent?.trim() === name)!;
+    [...document.querySelectorAll<HTMLElement>(el("[role=listbox]") ? "[role=option]" : "button")].find(b => b.textContent?.trim() === name || (name.startsWith("@") && b.querySelector("span:last-of-type")?.textContent === name))!;
   expect(button).toBeTruthy();
   await act(async () => button.click());
+}
+async function openSwitch() {
+  if (!el(".dk-model")) await click(".ticket-face");
+  await click("Switch");
 }
 afterEach(() => {
   act(() => root.unmount());
   root = undefined!;
   document.body.innerHTML = "";
   calls.length = 0;
-  conflict = false;
+  conflict = failResume = false;
+  asks.length = 0;
+  response = initial;
 });
 
-test("main Claude model follows the built-in teammate across the header, menu and picker", async () => {
+test("main Claude model follows the built-in teammate across the desk, menu and picker", async () => {
   await render(initial);
-  expect(el(".header-desk").textContent).toContain("Sonnet · high");
+  await click(".ticket-face");
+  expect(el(".dk-model").textContent).toContain("Sonnet · high");
   await render({ ...initial, main: true, teammate: "ink" });
-  expect(el(".header-desk").textContent).toContain("Opus · low");
+  expect(el(".dk-model").textContent).toContain("Opus · low");
   await render({ ...initial, main: true });
-  expect(el(".header-desk").textContent).toContain("Haiku · high");
+  expect(el(".dk-model").textContent).toContain("Haiku · high");
+  await click('.dk-sheet [aria-label="Close"]');
   await click(".more-btn");
   expect(el(".run-settings-item").textContent).toContain("Haiku · high");
   await click(".run-settings-item");
@@ -99,23 +114,25 @@ test("main Claude model follows the built-in teammate across the header, menu an
 
 test("reset previews the main model and saves inheritance after a ticket override", async () => {
   await render({ ...initial, main: true, model: "opus", effort: "low" });
-  expect(el(".header-desk").textContent).toContain("Opus · low");
-  await click(".header-desk");
+  await click(".ticket-face");
+  expect(el(".dk-model").textContent).toContain("Opus · low");
+  await openSwitch();
   await click("Use teammate defaults");
   expect(el(".run-sheet .select-trigger").textContent).toContain("Haiku");
   expect(el(".run-row + .run-row .select-trigger").textContent).toContain("high");
-  await click("Save for this ticket");
+  await click("Save for later");
   expect(calls).toEqual([[prefix + "settings", { who: "claude", model: null, effort: null, expected: { ...expected, model: "opus", effort: "low" } }]]);
 });
 
 test("cancel discards drafts, menu saves one named override and reopen shows full values", async () => {
   await render();
-  await click(".header-desk");
+  await openSwitch();
   await click("@sam");
   expect(el(".run-sheet").textContent).toContain("GPT-6.3 Astra");
   expect(el(".run-sheet").textContent).toContain("earlier chat");
   expect(el(".run-sheet").textContent).toContain("Chrome");
-  await click("Cancel");
+  await click("Back to desk");
+  await click('.dk-sheet [aria-label="Close"]');
   expect(calls).toEqual([]);
   await click(".more-btn");
   await click(".run-settings-item");
@@ -130,13 +147,14 @@ test("cancel discards drafts, menu saves one named override and reopen shows ful
   await click(".run-row + .run-row .select-trigger");
   await click("high");
   response = { ...initial, conversationProvider: null, teammate: "sam", provider: "codex", model: "gpt-6.3-astra", effort: "high" };
-  await click("Save for this ticket");
+  await click("Save for later");
   expect(calls).toEqual([[prefix + "settings", { who: "sam", model: "gpt-6.3-astra", effort: "high", expected }]]);
   await render(response);
-  expect(el(".header-desk").textContent).toContain("GPT-6.3 Astra · high");
-  await click(".header-desk");
+  await click(".ticket-face");
+  expect(el(".dk-model").textContent).toContain("GPT-6.3 Astra · high");
+  await openSwitch();
   await click("Use teammate defaults");
-  await click("Save for this ticket");
+  await click("Save for later");
   expect(calls.at(-1)).toEqual([prefix + "settings", { who: "sam", model: null, effort: null, expected: { ...expected, who: "sam", ai: "codex", model: "gpt-6.3-astra", effort: "high" } }]);
 });
 
@@ -144,17 +162,20 @@ test("pause keeps all switches locked until idle, resume is separate for either 
   const working = { ...initial, running: true };
   response = { ...working, ticketPaused: true };
   await render(working);
-  expect(el(".header-desk").disabled).toBe(true);
   await click(".more-btn");
   expect(el(".run-settings-item").disabled).toBe(true);
   await click(".more-btn");
   await expect(carryOn(profile.slug, working, "sam")).rejects.toThrow("Pause");
-  await click("Pause");
+  await openSwitch();
+  expect(el(".ticket-mates")).toBeNull();
+  expect(calls).toEqual([]);
+  await click("Pause and choose");
   await render(response, true);
-  expect(el(".header-desk").disabled).toBe(true);
+  expect(el(".ticket-mates")).toBeNull();
   expect(document.body.textContent).not.toContain("Resume");
   await render({ ...response, running: false });
-  expect(el(".header-desk").disabled).toBe(false);
+  expect(el(".ticket-mates")).toBeTruthy();
+  await click('.run-sheet [aria-label="Close"]');
   expect(document.body.textContent).toContain("Resume");
   await render({ ...initial, status: "review", outcome: "done" });
   expect(el(".status-pill").textContent).toBe("Review");
@@ -168,7 +189,8 @@ test("pause keeps all switches locked until idle, resume is separate for either 
 
 test("a ticket waiting on a meeting has no run to pause and keeps settings locked", async () => {
   await render({ ...initial, status: "in_progress", autoHuddle: { state: "live" } });
-  expect(el(".header-desk").disabled).toBe(true);
+  await openSwitch();
+  expect(el(".ticket-mates")).toBeNull();
   expect([...document.querySelectorAll("button")].some(b => b.textContent === "Pause")).toBe(false);
 });
 
@@ -184,10 +206,10 @@ test("an idle In Progress ticket only offers Pause for a queued folder reply", a
 
 test("live updates keep the opening revision and raw legacy level out of the new draft", async () => {
   await render({ ...initial, sessionId: "private", sessionStarted: true, effort: "ultracode" });
-  await click(".header-desk");
+  await openSwitch();
   await render({ ...initial, updatedAt: "later", teammate: "ink", effort: "medium" });
   conflict = true;
-  await click("Save for this ticket");
+  await click("Save for later");
   expect(el(".run-sheet [role=alert]").textContent).toContain("reopen");
   expect(calls).toEqual([[prefix + "settings", { who: "claude", model: null, effort: "xhigh",
     expected: { ...expected, sessionRevision: new Bun.CryptoHasher("sha256").update("private").digest("hex"), effort: "ultracode" } }]]);
@@ -196,16 +218,76 @@ test("live updates keep the opening revision and raw legacy level out of the new
 test("a restricted model previews the inherited fallback, saves, reloads and resets", async () => {
   const sam = { ...initial, teammate: "sam", conversationProvider: "codex" } as Ticket;
   await render(sam);
-  await click(".header-desk");
+  await openSwitch();
   await click(".run-sheet .select-trigger");
   await click("Other");
   expect(el(".run-row + .run-row .select-trigger").textContent).toContain("low");
-  await click("Save for this ticket");
+  await click("Save for later");
   expect(calls).toEqual([[prefix + "settings", { who: "sam", model: "other", effort: null,
     expected: { ...expected, who: "sam", ai: "codex" } }]]);
   await render({ ...sam, model: "other", effort: "low" });
-  expect(el(".header-desk").textContent).toContain("Other · low");
-  await click(".header-desk");
+  await click(".ticket-face");
+  expect(el(".dk-model").textContent).toContain("Other · low");
+  await openSwitch();
   await click("Use teammate defaults");
   expect(el(".run-row + .run-row .select-trigger").textContent).toContain("medium");
+});
+
+
+test("Invite opens the guest list without writing or changing the desk", async () => {
+  await render();
+  await click(".ticket-face");
+  await click(".dk-bench button");
+  expect(asks).toEqual([""]);
+  expect(calls).toEqual([]);
+});
+
+test("a paused switch saves overrides before resuming and reports partial failure", async () => {
+  await render({ ...initial, outcome: "stopped" });
+  await click(".ticket-face");
+  await click(".dk-model");
+  await click("@sam");
+  await click(".run-sheet .select-trigger");
+  await click("Other");
+  response = { ...initial, teammate: "sam", outcome: "stopped", model: "other" };
+  failResume = true;
+  await click("Switch and start with @sam");
+  expect(calls).toEqual([[prefix + "settings", { who: "sam", model: "other", effort: null, expected }], [prefix + "resume", {}]]);
+  expect(el(".run-sheet [role=alert]").textContent).toContain("Settings saved");
+  expect(el(".ticket-save")).toBeNull();
+});
+
+test("an idle chat can carry on immediately only with teammate defaults", async () => {
+  await render();
+  await openSwitch();
+  await click("@sam");
+  await click("Switch and start with @sam");
+  expect(calls).toEqual([[prefix + "carry", { who: "sam" }]]);
+});
+
+test("a changed ticket cannot start from an old choice", async () => {
+  await render();
+  await openSwitch();
+  await click("@sam");
+  await render({ ...initial, updatedAt: "later" });
+  expect(el(".ticket-save .primary").disabled).toBe(true);
+  expect(calls).toEqual([]);
+});
+
+test("a handoff checks for changes even before a live update arrives", async () => {
+  await render();
+  await openSwitch();
+  await click("@sam");
+  response = { ...initial, sessionId: "another" };
+  await click("Switch and start with @sam");
+  expect(el(".run-sheet [role=alert]").textContent).toContain("changed");
+  expect(calls).toEqual([]);
+});
+
+test("empty desks keep sign-in available", async () => {
+  await render({ ...initial, desk: { who: null, state: "empty" } });
+  await click(".ticket-face");
+  expect(el(".dk-sheet").textContent).toContain("Sign in");
+  expect(el(".dk-model")).toBeNull();
+  expect(calls).toEqual([]);
 });

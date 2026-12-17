@@ -51,7 +51,7 @@ import { UndoBar, UndoneNote, UserMessage } from "./MessageActions";
 import { SetupRow } from "../../components/SetupRow";
 import { HelpCardView, HelpPending, type HelpState } from "../../app/HelpMenu";
 import { StatusNoteView, useFeatureStatus } from "../ticket/StatusBlock";
-import { authorOf } from "../files/taskResults";
+import { authorOf, matchUpdates } from "../files/taskResults";
 import { TaskResults } from "../files/ResultCardView";
 import { RunUndoCard, useRunUndo } from "./RunUndoCard";
 import { byIdOf, familyOf, hiddenTool, withYouTool } from "../family/family";
@@ -123,7 +123,7 @@ const OutsideAvatar = () => <span className="turn-av outside-av" aria-hidden><Te
 /** How long the typing bubble stays out of view before the docked fox row stands in for it. */
 const DOCK_AFTER_MS = 250;
 
-export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenOutput, onError, onPendingProposal, huddle = null, meetingResult = null, onOpenHuddle, onOpenTeam, help, onFilesChanged, contextRequest = 0, formRequest = 0, progress, turnBar, boardAi = null, onNeed, askRequest }: {
+export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenOutput, onError, onPendingProposal, huddle = null, meetingResult = null, onOpenHuddle, onOpenTeam, help, onFilesChanged, contextRequest = 0, formRequest = 0, inDrawer, turnBar, boardAi = null, onNeed, askRequest }: {
   /** The board's AI, for a ticket that inherits it (its chat's AI wins once there is one). */
   boardAi?: ProviderId | null;
   /** A Date.now() stamp: a new one opens the Context panel (the ticket ⋯ menu's Context item). */
@@ -153,8 +153,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   help?: HelpState;
   /** A rewind put files back: the Changes tab reloads its list. */
   onFilesChanged?: () => void;
-  /** The drawer supplies progress and owns routine notices. A task preview keeps its own notices. */
-  progress?: ReactNode;
+  /** The drawer owns routine notices. A task preview keeps its own notices. */
+  inDrawer?: boolean;
   /**
    * The review action in the log, or the phone's "Your turn" line just above the message box (TicketDrawer). forForm: it asks to answer questions; while
    * a form is open here its button scrolls to that form (render gets showOpenForm) and the waiting chip stays hidden.
@@ -933,6 +933,11 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const resultsAt = placeByTime((ticket.results ?? []).map((r) => ({
     ...r, author: authorOf(r.at, ticketById.get(r.ticketId)),
   })), blockAts, page, ready);
+  const { merged, deliveries } = matchUpdates([...resultsAt.values()].flat(),
+    entries.filter(e => e.kind === "board" && !before(e, bp?.at)));
+  const taskResults = (i: number) => resultsAt.has(i) && <TaskResults
+    results={resultsAt.get(i)!.map(r => ({ ...r, delivery: deliveries.get(r) }))}
+    seenUntil={lastMineAt} onOpenTicket={onOpenTicket} />;
   const undoAt = placeByTime(runUndo.runs, blockAts, page, ready);
   // Chat guests (@codex, @teammate): the user's line and status while it works, then its answer where it came.
   const guestAt = placeByTime(guestParts(guests.turns), blockAts, page, ready);
@@ -1292,7 +1297,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     <ChatBot.Provider value={ai.id}>
     <div className="chat ticket-chat">
       {/* Another AI than Claude: one line on what this ticket can't do; a tap opens the reason for each. */}
-      {progress === undefined && ai.id !== "claude" && <AiNote name={aiName} caps={caps} />}
+      {!inDrawer && ai.id !== "claude" && <AiNote name={aiName} caps={caps} />}
       {/* A log for screen readers, but quiet: replies are announced once by ReplyAnnouncer, not chunk by chunk. */}
       <div className="chat-log" data-conversation={entries.length ? "" : undefined} ref={scroller} role="log" aria-live="off" aria-label="Conversation"
         onScroll={(e) => {
@@ -1351,7 +1356,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
             <Fragment key={first.uuid}>
               {helpAt.get(i)?.map((c) => <HelpCardView key={c.id} card={c} />)}
               {notesAt.get(i)?.map((nt) => <StatusNoteView key={nt.at} text={nt.text} />)}
-              {resultsAt.has(i) && <TaskResults results={resultsAt.get(i)!} seenUntil={lastMineAt} onOpenTicket={onOpenTicket} />}
+              {taskResults(i)}
               {undoCards(i)}
               {checkView(i)}
               {tryView(i)}
@@ -1363,7 +1368,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
               {i === dividerAt && divider}
               {layout[i].divider && <TimeDivider label={layout[i].divider!} />}
               {/* Drawn again only when its deps change (see blockDeps). */}
-              {i !== held && <MemoBlock deps={blockDeps(b, old, layout[i], newest)} render={() => renderBlock(b, old, layout[i], newest)} />}
+              {i !== held && !merged.has(first) && <MemoBlock deps={blockDeps(b, old, layout[i], newest)} render={() => renderBlock(b, old, layout[i], newest)} />}
               {i === newestReply && quickShown.length > 0 && (
                 <Turn start={false} avatar={null} className="no-av">
                   <QuickReplies key={quickEntry!.uuid} replies={quickShown} onTap={(t) => send(t, { draft: false })} onEdit={editQuick} />
@@ -1375,7 +1380,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         {dividerAt === blocks.length && divider}
         {helpAt.get(blocks.length)?.map((c) => <HelpCardView key={c.id} card={c} />)}
         {notesAt.get(blocks.length)?.map((nt) => <StatusNoteView key={nt.at} text={nt.text} />)}
-        {resultsAt.has(blocks.length) && <TaskResults results={resultsAt.get(blocks.length)!} seenUntil={lastMineAt} onOpenTicket={onOpenTicket} />}
+        {taskResults(blocks.length)}
         {undoCards(blocks.length)}
         {checkView(blocks.length)}
         {tryView(blocks.length)}
@@ -1501,14 +1506,13 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           <ModelWarningBanner disabled={deskLocked(ticket)} warning={ticketModelWarning(ticket)}
             onSwitch={(model) => api.updateTicket(slug, ticket.id, { model }).catch((e) => onError(`Not saved: ${e.message}`))} />
         )}
-        {progress === undefined && ticket.notice && (
+        {!inDrawer && ticket.notice && (
           <div className="banner info inline notice" role="status">
             <span>{ticket.notice}</span>
             <button className="icon-btn" aria-label="Dismiss" title="Dismiss"
               onClick={() => api.updateTicket(slug, ticket.id, { notice: null }).catch((e) => onError(e.message))}><CloseIcon size={12} /></button>
           </div>
         )}
-        {progress}
         {turnBarShown && turnBar?.inline && turnBar.render(null)}
         {/* Sticky inside the log, so it floats just above the composer. */}
         {chip && !need && (

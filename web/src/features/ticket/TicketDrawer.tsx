@@ -1,4 +1,3 @@
-import { ProgressBox } from "./ProgressBox";
 import { LiveTabCard } from "./LiveTabCard";
 import { shapeAllowed } from "../chat/shapeText";
 import { useKeyboardFit } from "../../lib/sheet";
@@ -19,7 +18,7 @@ import { CapActions } from "../../components/CapActions";
 import { capLabel, capWait } from "../usage/capText";
 import { limitLabel } from "../usage/limitText";
 import { chromeWaitText } from "../claudeAccounts/accountsText";
-import { TicketDesk, type ChatNeed } from "./TicketDesk";
+import { TicketDesk, type DeskPanel, type ChatNeed } from "./TicketDesk";
 import { StallActions, stallWait } from "../../components/StallActions";
 import { branchTicket } from "../../lib/branch";
 import { BugReportDialog } from "../settings/BugReportDialog";
@@ -51,7 +50,7 @@ import { PrList } from "./PrList";
 import { Select } from "../../components/Select";
 import { phoneStatus, tasksUnderWay, turnReason, turnStep } from "./phoneStatus";
 import { DeskName } from "./DeskName";
-import { DeskFace } from "../desk/DeskFace";
+import { DeskFace, EmptySeat } from "../desk/DeskFace";
 import { deskMate } from "../desk/desk";
 import { deskView, deskWho } from "./deskView";
 import { useBotName } from "../avatar/AvatarFace";
@@ -66,7 +65,7 @@ import { limitText, planOf, planPct } from "../../lib/plan";
 import { Markdown } from "../chat/Transcript";
 import { NeedsField } from "../helper/Needs";
 import { TagEditor } from "../board/Tags";
-import { useTicketSettings, RunSheet, SettingsTrigger, OtherRunSettings } from "./RunSettings";
+import { useTicketSettings, OtherRunSettings } from "./RunSettings";
 import { boardTags } from "../board/tagText";
 import { useMeetingResult } from "../huddle/meetingPeople";
 import { useHuddle, members } from "../huddle/huddle";
@@ -85,7 +84,7 @@ import { PartOfField } from "../family/FamilyPanel";
 import { taskStart, TASK_START_HINT } from "./taskStart";
 import { FileLinksProvider } from "../files/FileViewer";
 import { TicketWorkDetails } from "./TicketWorkDetails";
-import { TicketSheet } from "./TicketSheet";
+import { TicketSheet, TicketExtras, DeskRow } from "./TicketSheet";
 import { WaitBanner, HelperIcon, useGoalOnScreen, WhereWeAre, OldChatNote } from "./DrawerParts";
 import { LINK_CHIPS, windowRoom, besideRoom, CHANGES_WIDTH, CHAT_ROOM, clampWidth, useSidebarWidth, useDetailsSplit, usePanelWidth } from "./drawerLayout";
 import { useGoTo } from "./useGoTo";
@@ -272,12 +271,15 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const [leaving, setLeaving] = useState(false);
   const leaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (leaveTimer.current) clearTimeout(leaveTimer.current); }, []);
-  const onClose = useCallback(() => {
+  const leaveDrawer = useCallback(() => {
     if (leaveTimer.current) return;
     if (reducedMotion()) return closeNow();
     setLeaving(true);
     leaveTimer.current = setTimeout(closeNow, PANEL_LEAVE_MS);
   }, [closeNow]);
+  const dirtyDescription = editing && body !== baseBody;
+  const [discard, setDiscard] = useState<"drawer" | "editor" | null>(null);
+  const onClose = () => dirtyDescription ? setDiscard("drawer") : leaveDrawer();
   // base: the board's ⌘K, ⌘B, N, ? and B may open their dialogs over the panel.
   const isTopLayer = useLayer(onClose, { skipInInputs: true, base: true });
   useFocusTrap(panelRef, true);
@@ -326,7 +328,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   useEffect(() => {
     // ⌘\ / Ctrl+\ toggles the details column, like a sidebar.
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "\\" && (e.metaKey || e.ctrlKey)) {
+      if (isTopLayer() && e.key === "\\" && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();
         setDetailsOpen((v) => !v);
       }
@@ -334,7 +336,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [phone]);
-  // The desktop sidebar keeps the editable title. Both sizes can rename from the title sheet.
+  // The desktop sidebar keeps the editable title. The phone sheet saves explicitly.
   const titleRef = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   const revertTitle = useRef(false);
   // Leaving for the neighbouring ticket: keep a title edit, and don't drop an unsaved description edit.
@@ -361,26 +363,35 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const finish = resume ? null : mark;
   // Where "Your turn" leads: the header's reason and the main button both open it (goTo).
   const goal = attentionGoal(att, ticket);
-  const ps = phoneStatus(ticket, finish, att);
+  const headerRequest = need?.found === null && (!att || att.kind === "review")
+    ? { kind: "questions", label: "Needs your answer" } : att;
+  const ps = phoneStatus(ticket, finish, headerRequest, activeTasks);
   const bodyRef = useRef<HTMLDivElement>(null);
   const side = useSidebarWidth(bodyRef);
   const detailsRef = useRef<HTMLDivElement>(null);
-  const pinnedRef = useRef<HTMLDivElement>(null);
-  // A main ticket's sidebar leads with "Where we are"; its original description folds under "Original brief".
-  const [briefOpen, setBriefOpen] = useState(false);
+  const upperRef = useRef<HTMLDivElement>(null);
+  const headerTitle = useRef<HTMLButtonElement>(null);
+  const [briefOpen, setBriefOpen] = useState(true);
   // Phones' title sheet: the "Status" fold (null: the default, open on a feature only).
   const [statusOpen, setStatusOpen] = useState<boolean | null>(null);
   const statusShown = statusOpen ?? whereShown;
   const briefFolded = whereShown && !briefOpen && !editing;
-  const split = useDetailsSplit(detailsRef, pinnedRef, !phone && !briefFolded);
-  // "Model and effort" from the ⋯ menu: its dropdowns open under the header's first row.
-  const [runOpen, setRunOpen] = useState(false);
-  useEffect(() => setRunOpen(false), [locked, ticket.id]);
+  const split = useDetailsSplit(detailsRef, upperRef, !phone && !briefFolded);
+  // The face, details and menu share the same desk and picker.
+  const [deskPanel, setDeskPanel] = useState<DeskPanel>(null);
   // "What the last run did…" from the ⋯ menu (only once a run left a summary); the list is fetched when it opens.
   const [stepsOpen, setStepsOpen] = useState(false);
   // Phones: the details sheet under the header's title ("move": opened by M, the keyboard on the current column).
   const [sheet, setSheet] = useState<null | "open" | "move">(null);
   useEffect(() => setSheet(null), [ticket.id]);
+  // Restore focus after the confirmation releases its focus trap, even across a resize.
+  const resumeEdit = useRef(false);
+  useEffect(() => {
+    if (!discard && resumeEdit.current) {
+      resumeEdit.current = false;
+      bodyInput.current?.focus();
+    }
+  }, [discard]);
   // The old Ticket tab ("?tab=ticket" in a link, a result card's request): the details live behind the title now, so a
   // phone opens the title's sheet and a computer shows the details column, both over the Chat tab.
   useEffect(() => {
@@ -404,7 +415,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     onWidthRef.current?.(phone ? 0 : width);
   }, [width, phone]);
   useEffect(() => () => onWidthRef.current?.(0), []);
-  const [descScrolled, setDescScrolled] = useState(false);
   const { links } = useDrawerSync({
     editing, setBaseBody, setBody, setLinked, setOutputCount, setTitle, slug, ticket, titleRef,
   });
@@ -522,6 +532,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   letterRef.current = (k) => {
     if (k === "e" && !editing) {
       if (phone) setSheet("open");
+      else setDetailsOpen(() => true);
       return startEdit(), true;
     }
     if (k === "r" && !working && !editing && !isTask && ticket.status === "backlog") return setStatus("planning"), true;
@@ -573,6 +584,10 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     } else open();
   };
   const cancelEdit = () => { setBody(baseBody); setEditing(false); images.clearError(); };
+  const escapeEdit = () => {
+    cancelEdit();
+    panelRef.current?.focus({ preventScroll: true });
+  };
 
   // This ticket's ⌘K entries, read when the command bar opens (ticketActions.ts). Same handlers as the buttons and keys.
   const actionsRef = useRef<() => CommandAction[]>(() => []);
@@ -598,7 +613,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   // The plan used, for the header chip and the phone sheet: "6% of 5-hour · 1.2% of week" (null while unknown). Codex:
   // its own plan's share; Gemini and Grok: "Not reported by Gemini", greyed.
   const usagePlan = usagePlanOf(ai.id);
-  const planChip = usage && hasUsage ? usageChipText(usage, ai.id) : null;
   // On a phone the run cost joins the column's help line when it is the only result chip.
   // The column's help line: only while the ticket waits or is stuck, not while Claude works or once it is finished.
   const colHelp = !resume && !!col && !working && !familyBusy && ticket.status !== "done" && !finished;
@@ -619,7 +633,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   // The desktop title box's handlers.
   const titleProps = {
     value: title, "aria-label": "Title",
-    // A phone's box wraps, but the title stays one line: a new line (pasted) becomes a space.
+    // The title wraps visually. Replace pasted line breaks with spaces.
     onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setTitle(e.target.value.replace(/\s*\n\s*/g, " ")),
     // Esc's blur runs with this render's title, so it is told to skip the save.
     onBlur: () => { if (revertTitle.current) revertTitle.current = false; else saveTitle(); },
@@ -631,14 +645,90 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   };
   // Status, actions, links and the description: a sidebar on wider screens, the title sheet on phones.
   const workDetails = <TicketWorkDetails key={ticket.id} id={ticket.id} branch={ticket.branch} />;
+  const teammate = ticket.desk?.state === "empty" ? "Empty desk" : claude;
+  const planChip = usage && hasUsage ? usageChipText(usage, ai.id) : null;
+  const extras: React.ComponentProps<typeof TicketExtras> = {
+    slug, ticketId: ticket.id, cost: planChip, onCost: () => openTab("usage"),
+    onContext: ai.capabilities.contextPanel || ai.capabilities.contextTotal ? () => { setTab("chat"); setContextRequest(Date.now()); } : undefined,
+    pin: canPin ? { on: pinned, toggle: togglePin } : null,
+    help, onHelp: (kind) => { setTab("chat"); void help.ask(kind); },
+  };
+  const notices = <>
+    {otherAi && <AiNote name={aiName} caps={ai.capabilities} />}
+    {ticket.notice && <div className="banner info inline notice" role="status">
+      <span>{ticket.notice}</span>
+      <button className="icon-btn" aria-label="Dismiss" onClick={() => api.updateTicket(slug, ticket.id, { notice: null }).catch((e) => onError(e.message))}><CloseIcon size={12} /></button>
+    </div>}
+  </>;
   const details = (
     <div ref={detailsRef} className={`panel-details ${split.height !== null ? "split-set" : ""} ${split.dragging ? "splitting" : ""}`}>
-      {phone && !editing && workDetails}
-      <div ref={pinnedRef} className="details-pinned" style={split.height !== null ? { height: split.height } : undefined}>
-        {!phone && <input ref={titleRef} className="title-input" title={title} {...titleProps} />}
-        {!phone && workDetails}
-        {/* Phones: the description comes first (CSS order); everything here folds under one "Status" row, open at first
-            only on a feature, whose brief is folded and whose "Where we are" is the news. */}
+      <div className="details-upper" ref={upperRef} style={split.height !== null ? { height: split.height } : undefined}>
+        {!phone && <div className="details-intro">
+          <div className="ts-title">
+            <h3 tabIndex={-1}>Ticket details</h3>
+            <button type="button" className="icon-btn" aria-label="Close details" onClick={() => {
+              setDetailsOpen(() => false);
+              headerTitle.current?.focus();
+            }}><CloseIcon /></button>
+          </div>
+          <div className="ts-title">
+            <textarea rows={1} ref={titleRef} className="title-input" {...titleProps} />
+            <button type="button" className="btn ghost small" onClick={() => { titleRef.current?.focus(); titleRef.current?.select(); }}>Rename</button>
+          </div>
+          <div className="ts-row static">
+            Column
+            <Select className="status-select" ariaLabel="Column" value={boardColumnOf(ticket)}
+              onChange={(s) => setStatus(menuPick(ticket, s as Status))} options={statusOptions} />
+          </div>
+          <DeskRow teammate={teammate} openDesk={() => setDeskPanel("desk")} />
+        </div>}
+        <section className={`details-desc${briefFolded ? " brief-folded" : ""}`}>
+          <div className="section-head">
+            {whereShown ? (
+              <h3 className="sec-h"><button className="fold-head brief-toggle" aria-expanded={!briefFolded} onClick={() => setBriefOpen((v) => !v)} disabled={editing}>
+                <span className="fold-title">Original brief</span><span className="fold-chev side" aria-hidden>▸</span>
+              </button></h3>
+            ) : <h3 className="sec-h">Description</h3>}
+            {!editing && !briefFolded && <button className="btn ghost small" onClick={startEdit} title="Edit the description (E)">Edit<KeyHint keys="E" /></button>}
+          </div>
+          {briefFolded ? null : editing ? (
+            <div className="desc-edit">
+              <DescriptionEditor slug={slug} ticketId={ticket.id} value={body} setValue={setBody} images={images} inputRef={bodyInput} autoFocus fill
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.shiftKey) saveBody();
+                  else if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    if (dirtyDescription) setDiscard("editor");
+                    else escapeEdit();
+                  }
+                }} />
+              <div className="form-actions">
+                <button className="btn ghost" onClick={cancelEdit} title="Cancel (Esc)">Cancel<KeyHint keys="Esc" /></button>
+                <button className="btn primary" disabled={images.uploading} onClick={saveBody} title={`Save (${MOD}Enter)`}>{images.uploading ? "Uploading…" : "Save"}<KeyHint keys="⌘↵" /></button>
+              </div>
+            </div>
+          ) : (
+            <div className="desc-scroll">
+              {body.trim() ? (
+                <div className="body-view" onDoubleClick={startEdit}><Markdown text={body} commands={descCommands} /></div>
+              ) : (
+                <div className="muted small">No description yet. {ticket.status === "planning" ? `${claude} can propose one in the chat.` : ""}</div>
+              )}
+            </div>
+          )}
+        </section>
+      </div>
+      {!phone && !briefFolded && (
+        <div className="details-split" role="separator" aria-orientation="horizontal" aria-label="Resize the description"
+          aria-valuenow={split.height ?? undefined} tabIndex={0} title="Drag to resize · double-click to reset" {...split.handle} />
+      )}
+      <div className="details-pinned">
+        <div className="field-row details-tags">
+          <span className="field-key">Tags</span>
+          {tagEditor}
+        </div>
+        {workDetails}
+        {!phone && <>{noteLine}{notices}</>}
         {phone && (
           <h3 className="sec-h status-fold-h"><button className="fold-head status-fold" aria-expanded={statusShown} onClick={() => setStatusOpen(!statusShown)}>
             <span className="fold-title">Status</span><span className="status-fold-sum">{shortStatus}</span><span className="fold-chev side" aria-hidden>▸</span>
@@ -646,13 +736,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
         )}
         {(!phone || statusShown) && <>
         {whereShown && <WhereWeAre slug={slug} ticket={ticket} tickets={tickets} onOpen={() => openTab("family")} onOpenTicket={onOpenTicket} />}
-        {/* Phones: the tags live here (the header has room for the title only). */}
-        {phone && (
-          <div className="field-row phone-tags">
-            <span className="field-key">Tags</span>
-            {tagEditor}
-          </div>
-        )}
         {/* Phones: Claude's note ("did X, next is Y") sits here too; the header keeps the title and one status line. */}
         {phone && note && (
           <div className="field-row">
@@ -665,14 +748,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
           <div className="field-row">
             <span className="field-key">Done check</span>
             <span className="head-check" title={`The board runs ${profile.doneCheck!.trim()} before this ticket can end as done`}>On · skip it in the ⋯ menu</span>
-          </div>
-        )}
-        {/* Phones move the ticket with the header's picker, which shows the column. */}
-        {!phone && (
-          <div className="field-row">
-            <span className="field-key">Status</span>
-            <Select className="status-select" ariaLabel={resume ? "Status: Paused" : "Status"} renderValue={resume ? () => "Paused" : undefined} value={boardColumnOf(ticket)} onChange={(s) => setStatus(menuPick(ticket, s as Status))}
-              options={statusOptions} />
           </div>
         )}
         {/* Not while the desk says otherwise: nobody sits here, or whoever does rests. */}
@@ -688,7 +763,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
         {ticket.prUrl && review && <PrBox profile={profile} ticket={ticket as Ticket & { prUrl: string }} onError={onError} />}
 
         <div className="action-stack">
-          {goal && !working && !goalOnScreen && (
+          {goal && !phone && !working && !goalOnScreen && (
             <button className="btn primary goal-btn" onClick={goTo} title={`${att!.label}: show me where`}>{goal.button}</button>
           )}
           {working && !familyBusy && <button className="btn danger outline" disabled={stopping} onClick={stop} title={`Stop ${claude} (${MOD}.)`}>{stopping ? "Stopping…" : `Stop ${claude}`}<KeyHint keys="⌘." /></button>}
@@ -779,59 +854,25 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
         )}
         <OldChatNote slug={slug} ticket={ticket} working={working} feature={whereShown} onError={onError} />
         </>}
+        {detailsShown && <TicketExtras {...extras} />}
       </div>
-
-      {!phone && !briefFolded && (
-        <div className="details-split" role="separator" aria-orientation="horizontal" aria-label="Resize the description"
-          aria-valuenow={split.height ?? undefined} tabIndex={0} title="Drag to resize · double-click to reset" {...split.handle} />
-      )}
-      <section className={`details-desc ${descScrolled && !editing ? "scrolled" : ""}${briefFolded ? " brief-folded" : ""}`}>
-        <div className="section-head">
-          {whereShown ? (
-            <h3 className="sec-h"><button className="fold-head brief-toggle" aria-expanded={!briefFolded} onClick={() => setBriefOpen((v) => !v)} disabled={editing}>
-              <span className="fold-title">Original brief</span><span className="fold-chev side" aria-hidden>▸</span>
-            </button></h3>
-          ) : <h3 className="sec-h">Description</h3>}
-          {!editing && !briefFolded && <button className="btn ghost small" onClick={startEdit} title="Edit the description (E)">Edit<KeyHint keys="E" /></button>}
-        </div>
-        {briefFolded ? null : editing ? (
-          <div className="desc-edit">
-            <DescriptionEditor slug={slug} ticketId={ticket.id} value={body} setValue={setBody} images={images} inputRef={bodyInput} autoFocus fill
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.shiftKey) saveBody();
-                else if (e.key === "Escape" && !e.nativeEvent.isComposing) { e.preventDefault(); cancelEdit(); if (!phone) panelRef.current?.focus({ preventScroll: true }); }
-              }} />
-            <div className="form-actions">
-              <button className="btn ghost" onClick={cancelEdit} title="Cancel (Esc)">Cancel<KeyHint keys="Esc" /></button>
-              <button className="btn primary" disabled={images.uploading} onClick={saveBody} title={`Save (${MOD}Enter)`}>{images.uploading ? "Uploading…" : "Save"}<KeyHint keys="⌘↵" /></button>
-            </div>
-          </div>
-        ) : (
-          <div className="desc-scroll" onScroll={(e) => setDescScrolled(e.currentTarget.scrollTop > 0)}>
-            {body.trim() ? (
-              <div className="body-view" onDoubleClick={startEdit}><Markdown text={body} commands={descCommands} /></div>
-            ) : (
-              <div className="muted small">No description yet. {ticket.status === "planning" ? `${claude} can propose one in the chat.` : ""}</div>
-            )}
-          </div>
-        )}
-      </section>
     </div>
   );
   const reason = turnReason(att, attLabel);
   const runTime = ps.own && ticket.runStartedAt ? <Elapsed since={ticket.runStartedAt} /> : null;
   const colLabel = STATUS_MENU.find((c) => c.id === boardColumnOf(ticket))?.label ?? col?.label ?? ticket.status;
-  const activity = !resume && familyBusy && (!att || att.kind === "review") && !finish
-    ? `${activeTasks} task${activeTasks === 1 ? "" : "s"} running` : ps.label;
+  const activity = ps.label;
+  const titleLine = <span className="ticket-title-line"><b className="pw-title">{title || ticket.title}</b><ChevronDownIcon size={14} aria-hidden /></span>;
+  const who = <span className="ticket-teammate">{teammate}</span>;
   const phoneWho = (
-    <button type="button" className={`phone-who tone-${ps.tone}`} onClick={() => setSheet("open")} aria-haspopup="dialog"
-      aria-label={`${title || ticket.title}. ${resume ? activity : `${colLabel}, ${activity}`}. Ticket details and desk`}>
-      <b className="pw-title">{title || ticket.title}</b>
-      <span className="pw-status"><span className={`pw-dot${ps.icon ? " mark" : ""}`} aria-hidden>{ps.icon}</span>
-        <span className="pw-word">{activity}{runTime && !activeTasks && <> {runTime}</>}</span></span>
+    <button ref={headerTitle} type="button" className={`phone-who tone-${ps.tone}`} onClick={() => setSheet("open")} aria-haspopup="dialog"
+      aria-label={`${title || ticket.title}. ${resume ? activity : `${colLabel}, ${activity}`}. ${teammate}. Ticket details`}>
+      {titleLine}
+      <span className="pw-status" role={ps.count ? "status" : undefined}><span className={`pw-dot${ps.icon ? " mark" : ""}`} aria-hidden>{ps.icon}</span>
+        {who} · <span className="pw-word">{activity}{runTime && <> {runTime}</>}</span></span>
     </button>
   );
-  // Desktop, under the title: the column pill (a click opens Move to), then the short status and the cost.
+  // Desktop keeps the quick column picker and cost beside the activity.
   const pill = <StatusPill ticket={ticket} paused={resume} onPick={(s) => setStatus(s)} />;
   // Review follows the result on both sizes. Phone prompts that still need action stay above the composer.
   const turn = turnStep({ status: ticket.status, working, att, goalLabel: goal?.button ?? null, reason, finished, isTask,
@@ -893,7 +934,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
           title="Drag to resize · double-click to reset" {...handle} />
 
         <header className="panel-head">
-          {/* The page's heading for screen readers (the visible title opens the desk). */}
+          {/* The page's heading for screen readers (the visible title opens details). */}
           <h2 className="sr-only">{ticket.title}</h2>
           {/* Row 1: the title (with its status line under it), then the buttons, which line up with the title's first line. */}
           <div className="head-row1">
@@ -920,20 +961,24 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                 <KeyHint keys="P" />
               </button>
             )}
-            <button type="button" className="icon-btn ticket-face" title={claude} aria-label={`Ticket details and desk for ${claude}`}
-              aria-haspopup="dialog" onClick={() => setSheet("open")}>
-              <DeskFace mate={deskMate(sits, { ai: ai.id, saved: settings.saved })} size={40} ai={false}
-                state={deskView(ticket, ai.id, { phone, now: Date.now(), need: need?.found === null ? need : null, found: need?.found }).state} />
+            <button type="button" className="icon-btn ticket-face" title="At this desk" aria-label={ticket.desk?.state === "empty" ? "At this desk, sign in" : `At this desk, change teammate (${claude})`}
+              aria-haspopup="dialog" onClick={() => setDeskPanel("desk")}>
+              {ticket.desk?.state === "empty" ? <EmptySeat size={40} /> : <DeskFace mate={deskMate(sits, { ai: ai.id, saved: settings.saved })} size={40} ai={false}
+                state={deskView(ticket, ai.id, { phone, now: Date.now(), need: need?.found === null ? need : null, found: need?.found }).state} />}
             </button>
             {phone && phoneWho}
-            {/* Desktop: the title box (one line, cut short; the whole title is in its tooltip), its tags and the helper's
-                note; under them the status line: the column pill, the short status and the cost. */}
+            {/* Keep one line for the title and leave the status controls reachable in narrow panels. */}
             {!phone && (
               <div className="head-who">
                 <div className="head-title-line">
-                  <button type="button" className="ticket-title" title={title} aria-haspopup="dialog"
-                    onClick={() => setSheet("open")}>{title || ticket.title}</button>
-                  {tagEditor}
+                  <button ref={headerTitle} type="button" className="ticket-title" title={title} aria-expanded={detailsShown}
+                    aria-label={`Ticket details: ${title || ticket.title}`} onClick={() => {
+                      setDetailsOpen(() => true);
+                      requestAnimationFrame(() => {
+                        if (editing) bodyInput.current?.focus();
+                        else upperRef.current?.querySelector<HTMLElement>("h3")?.focus();
+                      });
+                    }}>{titleLine}</button>
                   <HelperIcon slug={slug} ticketId={ticket.id} />
                   <span className="save-state" aria-live="polite">
                     {titleSave === "saving" && <span className="muted small">Saving…</span>}
@@ -941,14 +986,16 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                   </span>
                 </div>
                 <div className="head-status">
+                  {who}
+                  {ps.count && <span className="ticket-activity" role="status">· {activity}</span>}
+                  {!ps.count && headerRequest && headerRequest.kind !== "review" && !finish && !resume && <span title={attLabel}>{activity}</span>}
                   {pill}
-                  {!resume && familyBusy && (!att || att.kind === "review") && !finish && <span className="ticket-activity">{activity}</span>}
-                  {finish ? finishBadge(finish) : att?.kind === "review" && (
-                    <span className={`your-turn inline att-${att.kind}`} title={attLabel}>
+                  {finish ? finishBadge(finish) : !ps.count && headerRequest?.kind === "review" && (
+                    <span className={`your-turn inline att-${headerRequest.kind}`} title={attLabel}>
                       <span className="yt-dot" aria-hidden /><span className="yt-label">Your turn</span>
                     </span>
                   )}
-                  {!resume && !finish && !att && !restsHere && !featureBusy(ticket) && (ticket.huddleBusy ? huddleBadge(ticket) : outcomeBadge(ticket, false))}
+                  {!ps.count && !resume && !finish && !headerRequest && !restsHere && !featureBusy(ticket) && (ticket.huddleBusy ? huddleBadge(ticket) : outcomeBadge(ticket, false))}
                   {costChip}
                   <SameFilesChip ticket={ticket} onOpenTicket={onOpenTicket} />
                   {!phone && <BigChangeChip slug={slug} ticket={ticket} onError={onError} />}
@@ -968,9 +1015,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                 <KeyHint keys="↑↓ J K" />
               </span>
             )}
-            <SettingsTrigger settings={settings} disabled={locked} onOpen={() => setRunOpen(true)} />
             <TicketMenu ticket={ticket} working={working} onPin={canPin ? togglePin : undefined} live={!!(ticket.terminalOpen || linked?.live)}
-              runSettings={{ value: settings.effective.text, disabled: locked, pause: pause && !pending && !stopping ? changeRun : undefined, onOpen: () => setRunOpen(true) }}
+              runSettings={{ value: settings.effective.text, disabled: locked, pause: pause && !pending && !stopping ? changeRun : undefined, onOpen: () => setDeskPanel("switch") }}
               linkedLabel={ticket.workdir && ticket.sessionId ? (linked ? sessionLabel(linked) : ticket.sessionId.slice(0, 8)) : null}
               boardCap={profile.runCapUsd ?? null}
               onCap={(usd) => api.updateTicket(slug, ticket.id, { runCapUsd: usd })}
@@ -1001,34 +1047,31 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
             {resume && <button className="btn primary" disabled={pending || stopping}
               title={`Resume (${MOD}⇧Enter)`} onClick={changeRun}>Resume</button>}
           </div>
-          {runOpen && !locked && <RunSheet key={ticket.id} settings={settings} profile={profile} ticket={ticket} onClose={() => setRunOpen(false)} />}
           {stepsOpen && <RunStepsDialog slug={slug} ticketId={ticket.id} onClose={() => setStepsOpen(false)} />}
         </header>
 
         <TicketDesk key={`${slug}/${ticket.id}`} slug={slug} profile={profile} ticket={ticket} huddle={huddle} result={meetingResult} need={need} goalLabel={goal?.button === REPLY ? "Answer" : goal?.button ?? null} onGoal={goTo}
-          model={settings.effective.label} onStarted={() => void huddleState.reload()} onError={onError}
+          sheet={deskPanel} selectSheet={setDeskPanel} settings={settings}
+          locked={locked} pausing={pending || stopping} onPause={pause ? changeRun : undefined} onStarted={() => void huddleState.reload()} onError={onError}
           onOpenMeeting={openMeeting} onAsk={(handle) => { openTab("chat"); setAskRequest({ handle, n: Date.now() }); }}
-          closeDetails={() => { if (!phone || !editing) setSheet(null); }}
-          renderDetails={sheet ? (desk) => (
-            <TicketSheet slug={slug} ticketId={ticket.id} title={title || ticket.title} focusMove={sheet === "move"}
+          closeDetails={() => {
+            if (phone && sheet && !editing) {
+              headerTitle.current?.focus();
+              setSheet(null);
+            }
+          }}
+          renderDetails={phone && sheet ? (desk, openDesk) => (
+            <TicketSheet editing={editing} teammate={teammate} openDesk={openDesk} title={title || ticket.title} focusMove={sheet === "move"}
               // An edited description asks before the sheet closes (Esc, ×, swipe, Back); closing drops the edit.
-              guard={phone && editing && body !== baseBody} onClose={() => { if (phone && editing) cancelEdit(); setSheet(null); }}
+              guard={dirtyDescription} onClose={() => { if (phone && editing) cancelEdit(); setSheet(null); }}
               desk={<>
+                {notices}
                 {desk}
-                {!phone && noteLine}
-                {otherAi && <AiNote name={aiName} caps={ai.capabilities} />}
-                {ticket.notice && <div className="banner info inline notice" role="status">
-                  <span>{ticket.notice}</span>
-                  <button className="icon-btn" aria-label="Dismiss" onClick={() => api.updateTicket(slug, ticket.id, { notice: null }).catch((e) => onError(e.message))}><CloseIcon size={12} /></button>
-                </div>}
               </>}
-              details={phone ? <div className={`panel-ticket ${editing ? "editing" : ""}`}>{details}</div> : null}
+              details={<div className={`panel-ticket ${editing ? "editing" : ""}`}>{details}</div>}
               columns={statusOptions} current={boardColumnOf(ticket)} onMove={(s) => setStatus(menuPick(ticket, s as Status))}
-              goal={att && goal && !working ? { label: goal.button, onGo: goTo } : null}
-              cost={planChip} onCost={() => openTab("usage")}
-              onContext={ai.capabilities.contextPanel || ai.capabilities.contextTotal ? () => { setTab("chat"); setContextRequest(Date.now()); } : undefined}
-              pin={canPin ? { on: pinned, toggle: togglePin } : null}
-              help={help} onHelp={(kind) => { setTab("chat"); void help.ask(kind); }} onRename={rename} />
+              goal={att && goal && !working && !(need && !need.onScreen) ? { label: goal.button, onGo: goTo } : null}
+              {...extras} onRename={rename} />
           ) : undefined}
           onAddMate={onOpenTeam && (() => onOpenTeam({ action: "new" }))} />
 
@@ -1081,8 +1124,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
               <>
               <LiveTabCard key={`live-${ticket.id}`} slug={slug} ticketId={ticket.id} running={!!ticket.running} />
               <Chat slug={slug} ticket={ticket} tickets={tickets} contextRequest={contextRequest} boardAi={profile.provider} onOpenTicket={onOpenTicket} onError={onError} onPendingProposal={onPendingProposal} onFilesChanged={diffState.reload}
-                progress={<ProgressBox key={ticket.id} ticket={ticket} tickets={tickets} tally={tally} onOpenTicket={onOpenTicket}
-                  onOpenTasks={tabs.includes("family") ? () => openTab("family") : undefined} />}
+                inDrawer
                 onOpenTasks={tabs.includes("family") ? () => openTab("family") : undefined}
                 huddle={huddle} meetingResult={meetingResult} onOpenHuddle={() => setTab("huddle")} onOpenTeam={onOpenTeam} help={help}
                 onOpenOutput={openOutput} formRequest={formRequest} onNeed={setNeed} askRequest={askRequest} turnBar={turnBar} />
@@ -1091,6 +1133,22 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
           </div>
         </div>
 
+        {discard && (
+          <ConfirmDialog title="Discard draft?" confirmLabel="Discard"
+            onCancel={() => {
+              resumeEdit.current = true;
+              if (phone) setSheet("open");
+              else setDetailsOpen(() => true);
+              setDiscard(null);
+            }}
+            onConfirm={() => {
+              setDiscard(null);
+              if (discard === "drawer") leaveDrawer();
+              else escapeEdit();
+            }}>
+            <p>What you typed here will be lost.</p>
+          </ConfirmDialog>
+        )}
         {picking && (
           <SessionPicker slug={slug} folder={profile.path} currentTicketId={ticket.id} onClose={() => setPicking(false)}
             onPick={(s) => act(async () => { await api.linkSession(slug, ticket.id, s.id); setPicking(false); })} />
@@ -1128,7 +1186,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
             onCancel={() => setMoveBoard(null)}
             onConfirm={async () => {
               const target = moveTo.boards.find((b) => b.slug === moveBoard);
-              if (target && await moveTo.onMove(ticket.id, target)) onClose();
+              if (target && await moveTo.onMove(ticket.id, target)) leaveDrawer();
               else setMoveBoard(null);
             }}>
             <p>Sends <b>{ticket.title}</b> to the Backlog of another board. Only the title, description and tags come along; chat and comments stay behind, and it leaves this board.</p>
@@ -1140,7 +1198,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
           <BugReportDialog ticket={{ profile: slug, id: ticket.id, title: ticket.title }} onClose={() => setReportingBug(false)} />
         )}
         {confirmDelete && (
-          <DeleteTicketDialog slug={slug} ticket={ticket} onCancel={() => setConfirmDelete(false)} onDeleted={onClose} />
+          <DeleteTicketDialog slug={slug} ticket={ticket} onCancel={() => setConfirmDelete(false)} onDeleted={leaveDrawer} />
         )}
       </aside>
     </div>

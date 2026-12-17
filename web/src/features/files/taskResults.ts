@@ -76,3 +76,56 @@ export function authorOf(at: string, ticket?: AuthorTicket): string | null {
   if (ticket.teammateAt && ticket.teammateAt > at) return null;
   return ticket.teammate || ticket.provider || null;
 }
+
+type Finished = ResultCard & { ticketId: string; at: string; title: string; summary: string; report: string | null };
+type Update = { kind: string; wake?: string; text?: string; at?: string; copied?: boolean };
+export type Delivery = { at: string; wake: string; summary: string };
+
+/** Match only complete main_wake_prompt batches of finished_line events against visible cards.
+ * No time/title guesses. A repeated task or repeated delivery is ambiguous. */
+export function matchUpdates<T extends Finished, U extends Update>(cards: T[], entries: U[]) {
+  const tasks = new Map<string, T | null>();
+  for (const r of cards) tasks.set(r.ticketId, tasks.has(r.ticketId) ? null : r);
+  const candidates = new Map<U, Map<T, Delivery>>();
+  const claimed = new Set<T>(), ambiguous = new Set<T>();
+  for (const e of entries) {
+    if (e.kind !== "board" || e.copied || !e.text || !e.at || !e.wake) continue;
+    const [head, ...lines] = e.text.split("\n");
+    const n = lines.length;
+    if (!n) continue;
+    const group = head === n + (n === 1 ? " update" : " updates") + " from this group's tool tickets.";
+    if (!group && head !== n + (n === 1 ? " update" : " updates") + " from your tool tickets.") continue;
+    const subject = group ? "ticket in this group" : "tool ticket";
+    if (e.wake !== (n === 1 ? "1 update from a " + subject : n + " updates from " + subject.replace("ticket", "tickets"))) continue;
+    const batch = new Map<T, Delivery>();
+    for (const line of lines) {
+      const id = /^- finished: (\S+) /.exec(line)?.[1];
+      const r = id && tasks.get(id);
+      if (!r || batch.has(r) || !(Date.parse(e.at) >= Date.parse(r.at))) break;
+      const outcome = r.outcome === "needs_input" ? "questions" : r.outcome;
+      const verdict = r.kind === "test" && r.verdict ? "; verdict " + r.verdict : "";
+      const prefix = '- finished: ' + id + ' "' + r.title + '"; outcome ' + outcome + verdict + '; summary: ';
+      const suffix = "; report: " + (r.report || "no report");
+      if (!line.startsWith(prefix) || !line.endsWith(suffix)) break;
+      const summary = line.slice(prefix.length, -suffix.length);
+      const short = r.summary?.trim().replace(/\s+/g, " ") || "(none)";
+      // The server clips cards at 600 UTF-16 units, but sends up to 1200 in updates.
+      const longer = r.summary?.length === 600 && short.endsWith("…") && summary.startsWith(short.slice(0, -1));
+      if (summary !== short && !longer) break;
+      batch.set(r, { at: e.at, wake: e.wake, summary: longer ? summary : r.summary });
+    }
+    if (batch.size !== n) continue;
+    for (const r of batch.keys()) {
+      if (claimed.has(r)) ambiguous.add(r);
+      claimed.add(r);
+    }
+    candidates.set(e, batch);
+  }
+  const merged = new Set<U>(), deliveries = new Map<T, Delivery>();
+  for (const [entry, batch] of candidates) {
+    if ([...batch.keys()].some(r => ambiguous.has(r))) continue;
+    merged.add(entry);
+    for (const [r, delivery] of batch) deliveries.set(r, delivery);
+  }
+  return { merged, deliveries };
+}

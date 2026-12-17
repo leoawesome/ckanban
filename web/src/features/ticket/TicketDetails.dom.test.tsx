@@ -1,0 +1,215 @@
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { afterAll, afterEach, expect, mock, test } from "bun:test";
+import type { Profile, Ticket } from "../../lib/api";
+
+GlobalRegistrator.register({ url: "http://localhost:4000/" });
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, EventSource: class { close() {} addEventListener() {} } });
+afterAll(() => GlobalRegistrator.unregister());
+mock.module("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({ default: "/pdf.worker.js" }));
+mock.module("../chat/Chat", () => ({ Chat: () => null, AiNote: () => null }));
+const { act, createElement } = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { TicketDrawer } = await import("./TicketDrawer");
+
+const profile = { slug: "sample", provider: "claude" } as Profile;
+const ticket = { id: "sample", title: "A full title", body: "Original", status: "planning", tags: [], createdAt: new Date().toISOString() } as unknown as Ticket;
+const writes: unknown[] = [];
+globalThis.fetch = (async (url: string, init?: RequestInit) => {
+  if (init?.method === "PATCH") writes.push(JSON.parse(String(init.body)));
+  return url.endsWith("/tickets/sample") ? Response.json(ticket) : new Response("", { status: 404 });
+}) as unknown as typeof fetch;
+
+let root: ReturnType<typeof createRoot>;
+const find = <T extends HTMLElement = HTMLButtonElement>(selector: string) => document.querySelector<T>(selector)!;
+async function click(selector: string) {
+  await act(async () => {
+    const button = find(selector);
+    button.focus();
+    button.click();
+  });
+}
+function type(selector: string, value: string) {
+  act(() => {
+    const box = find<HTMLTextAreaElement>(selector);
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, value);
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+async function mount(width: number, onClose = () => {}) {
+  window.happyDOM.setViewport({ width, height: 844 });
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root.render(createElement(TicketDrawer, { profile, ticket, tickets: [ticket], onOpenTicket() {}, onClose })));
+}
+afterEach(() => {
+  act(() => root.unmount());
+  writes.length = 0;
+  document.body.innerHTML = "";
+  localStorage.clear();
+});
+
+test("desktop title opens the sidebar and close returns focus", async () => {
+  localStorage.setItem("ckanban.detailsOpen", "0");
+  await mount(1280);
+  await click(".ticket-title");
+  expect(find(".ticket-title").getAttribute("aria-expanded")).toBe("true");
+  expect(find(".ticket-sheet")).toBeNull();
+  expect(find(".details-intro").textContent).toContain("@claude");
+  await click('[aria-label="Close details"]');
+  expect(document.activeElement === find(".ticket-title")).toBe(true);
+});
+
+test("phone opens columns only on request, preserves edits on cancelled dismissal and saves", async () => {
+  await mount(390);
+  await click(".phone-who");
+  expect(find(".ts-title").textContent).toContain(ticket.title);
+  expect(find(".ts-cols")).toBeNull();
+  expect(find(".ticket-work-details").textContent).toContain("Copy ID");
+  expect(find(".ts-rows").textContent).toContain("Chat memory used");
+  await click(".ts-row[aria-expanded]");
+  expect(find(".ts-col.current").textContent).toContain("Planning");
+  expect(find(".ts-col.current small").textContent).toBeTruthy();
+  await click(".ts-col.current");
+  await click(".ts-title button");
+  type(".ts-rename textarea", "New title");
+  await click(".ts-rename .primary");
+  expect(writes).toContainEqual({ title: "New title" });
+  await click(".details-desc .section-head .btn");
+  type(".desc-edit textarea", "Changed");
+  await click('.ticket-sheet [aria-label="Close"]');
+  expect(find(".confirm").textContent).toContain("Discard");
+  await click(".confirm .btn");
+  expect(find<HTMLTextAreaElement>(".desc-edit textarea").value).toBe("Changed");
+  await click(".desc-edit .form-actions .primary");
+  expect(writes).toContainEqual({ body: "Changed", expectedBody: "Original" });
+  await click('.ticket-sheet [aria-label="Close"]');
+  expect(document.activeElement === find(".phone-who")).toBe(true);
+});
+
+test("desktop rename saves on blur, M shows column hints, the desk row opens Switch", async () => {
+  await mount(1280);
+  await click(".details-intro .btn");
+  type(".title-input", "Desktop title");
+  await act(async () => find(".title-input").blur());
+  expect(writes).toContainEqual({ title: "Desktop title" });
+  await act(async () => { find(".panel").dispatchEvent(new KeyboardEvent("keydown", { key: "m", bubbles: true })); });
+  expect(find(".select-menu .select-hint").textContent).toBeTruthy();
+  await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+  await click(".details-intro button.ts-row");
+  expect(find(".dk-sheet").textContent).toContain("Switch");
+});
+
+test("phone M focuses the current column and the teammate opens the desk", async () => {
+  await mount(390);
+  await act(async () => { document.querySelector(".panel")!.dispatchEvent(new KeyboardEvent("keydown", { key: "m", bubbles: true })); });
+  await new Promise(requestAnimationFrame);
+  expect(find(".ts-col.current")).toBeTruthy();
+  expect(document.activeElement === find(".ts-col.current")).toBe(true);
+  await click(".ts-col.current");
+  await click(".ts-body > button.ts-row:not([aria-expanded])");
+  expect(find(".dk-sheet").textContent).toContain("Switch");
+  await click('.dk-sheet [aria-label="Close"]');
+  expect(document.activeElement === find(".phone-who")).toBe(true);
+});
+
+for (const width of [390, 1280]) test(`show one task count unless an answer is due at ${width}px`, async () => {
+  await mount(width);
+  const header = () => find(".head-row1").textContent!;
+  expect(header()).not.toContain("task running");
+  const show = async (changes: Partial<Ticket>) => {
+    const current = { ...ticket, ...changes };
+    await act(async () => root.render(createElement(TicketDrawer, {
+      profile, ticket: current, tickets: [current], onOpenTicket() {}, onClose() {},
+    })));
+  };
+  const main = { main: true, familyWorking: 1, familyCard: { running: ["one"], tools: 2 } } as Partial<Ticket>;
+  await show(main);
+  expect(header()).toContain("@claude");
+  expect(header().match(/1 task running/g)).toHaveLength(1);
+  await show({ ...main, familyCard: { ...main.familyCard!, running: ["one", "two"] } });
+  expect(header()).toContain("2 tasks running");
+  await show({ ...main, attention: { kind: "questions", label: "Answer 2 questions" } as Ticket["attention"] });
+  expect(header()).toContain("Answer 2 questions");
+  expect(header()).not.toContain("task running");
+});
+
+test("phone rename guards a draft while the sheet fits the keyboard", async () => {
+  const viewport = Object.assign(new EventTarget(), { height: 844, offsetTop: 0 });
+  Object.defineProperty(window, "visualViewport", { value: viewport, configurable: true });
+  await mount(390);
+  await click(".phone-who");
+  await click(".ts-title button");
+  type(".ts-rename textarea", "Unsaved");
+  viewport.height = 420;
+  viewport.dispatchEvent(new Event("resize"));
+  expect(find(".ticket-sheet").parentElement!.style.height).toBe("420px");
+  await click('.ticket-sheet [aria-label="Close"]');
+  expect(find(".confirm").textContent).toContain("Discard draft");
+  await click(".confirm .btn");
+  expect(find<HTMLTextAreaElement>(".ts-rename textarea").value).toBe("Unsaved");
+  expect(writes).toEqual([]);
+});
+
+async function escapeFrom(selector: string) {
+  await act(async () => {
+    find(selector).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  });
+}
+
+test("closing a hidden description asks first, then discard closes the drawer once", async () => {
+  const close = mock(() => {});
+  await mount(1280, close);
+  await click(".details-desc .section-head .btn");
+  type(".desc-edit textarea", "Keep this");
+  await click('[aria-label="Close details"]');
+  await click('[aria-label="Close"]');
+  expect(!!find(".drawer-wrap.leaving")).toBe(false);
+  expect(find(".confirm h3").textContent).toBe("Discard draft?");
+  await escapeFrom(".confirm .btn");
+  expect(document.activeElement === find(".desc-edit textarea")).toBe(true);
+  expect(find<HTMLTextAreaElement>(".desc-edit textarea").value).toBe("Keep this");
+  await act(async () => { find(".drawer-wrap").dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); });
+  await click(".confirm .btn");
+  expect(close).not.toHaveBeenCalled();
+  await escapeFrom(".panel");
+  await click(".confirm .danger");
+  const { PANEL_LEAVE_MS } = await import("../../lib/motion");
+  await new Promise(resolve => setTimeout(resolve, PANEL_LEAVE_MS + 20));
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(writes).toEqual([]);
+});
+
+test("editor Escape guards the edit alone and explicit Cancel needs no prompt", async () => {
+  await mount(1280);
+  await click(".details-desc .section-head .btn");
+  type(".desc-edit textarea", "Keep this");
+  await escapeFrom(".desc-edit textarea");
+  expect(document.querySelectorAll(".confirm").length).toBe(1);
+  await click(".confirm .danger");
+  expect(find(".desc-edit")).toBeNull();
+  expect(!!find(".drawer-wrap.leaving")).toBe(false);
+  await click(".details-desc .section-head .btn");
+  type(".desc-edit textarea", "Cancel this");
+  await click(".desc-edit .ghost");
+  await click('[aria-label="Close"]');
+  expect(find(".confirm")).toBeNull();
+  expect(find(".drawer-wrap.leaving")).toBeTruthy();
+});
+
+test("resize during dismissal keeps one phone guard and a saved draft closes normally", async () => {
+  await mount(1280);
+  await click(".details-desc .section-head .btn");
+  type(".desc-edit textarea", "Changed");
+  await click('[aria-label="Close"]');
+  await act(async () => { window.happyDOM.setViewport({ width: 390, height: 844 }); });
+  await click(".confirm .btn");
+  expect(find<HTMLTextAreaElement>(".ticket-sheet textarea").value).toBe("Changed");
+  await escapeFrom(".desc-edit textarea");
+  expect(document.querySelectorAll(".confirm").length).toBe(1);
+  await click(".confirm .btn");
+  await act(async () => { window.happyDOM.setViewport({ width: 1280, height: 800 }); });
+  await click(".desc-edit .form-actions .primary");
+  await click('[aria-label="Close"]');
+  expect(!!find(".confirm")).toBe(false);
+  expect(find(".drawer-wrap.leaving")).toBeTruthy();
+  expect(writes).toContainEqual({ body: "Changed", expectedBody: "Original" });
+});
