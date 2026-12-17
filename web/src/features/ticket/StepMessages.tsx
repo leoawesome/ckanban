@@ -3,7 +3,7 @@
 // (TaskSheet.tsx) and the step's own chat opens in a side sheet, where answers go straight to the step's session.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, subscribe, type SessionEntry, type Ticket } from "../../lib/api";
-import { askClosed, featureRows, withYouTool } from "../family/family";
+import { askClosed, closedHere, featureRows, withYouTool } from "../family/family";
 import { stepMessages, type StepMsg } from "./stepTalk";
 
 export type { StepMsg };
@@ -24,7 +24,7 @@ export interface StepInfo {
 export function useStepMessages(slug: string, ticket: Ticket, tickets: Ticket[]): { steps: StepInfo[]; messages: StepMsg[]; reload: (id: string) => void; loaded: boolean } {
   const steps: StepInfo[] = ticket.main
     ? featureRows(tickets, ticket.id).map((r) => r.ticket).filter((t) => withYouTool(t) && !!t.sessionId).map((t) => ({
-      id: t.id, title: t.title, running: !!t.running, closed: Object.keys(t.closedForms ?? {}), closeLatest: !t.running && askClosed(t),
+      id: t.id, title: t.title, running: !!t.running, closed: closedHere(t), closeLatest: !t.running && askClosed(t),
       waiting: !t.running && t.outcome === "needs_input" && !askClosed(t) && t.status !== "done" && t.status !== "ready" && t.status !== "in_progress" && !(t.queued?.length),
     }))
     : [];

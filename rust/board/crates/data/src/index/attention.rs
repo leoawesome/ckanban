@@ -8,7 +8,7 @@ use ckanban_core::jsnum::{js_string, truthy};
 use ckanban_core::time::parse_date;
 use serde_json::{Map, Value};
 
-use super::family::{ask_closed, feature_rows};
+use super::family::{ask_closed, feature_rows, form_closed};
 use super::store::BoardList;
 use super::text::{clip, fixed2, js_trim};
 use super::ticket::Tk;
@@ -318,7 +318,7 @@ fn own_attention(t: &Tk, s: Option<&Value>, running: bool, o: &Opts) -> Option<A
         return Some(Attention::new("blocked", label, since));
     }
     let closed = ask_closed(t);
-    let q = if closed { 0.0 } else { get(s, "openQuestions").and_then(Value::as_f64).unwrap_or(0.0) };
+    let q = if form_closed(t, s) { 0.0 } else { get(s, "openQuestions").and_then(Value::as_f64).unwrap_or(0.0) };
     if q > 0.0 {
         return Some(Attention::new("questions", format!("Answer {} question{}", js_string(q), if q == 1.0 { "" } else { "s" }), since));
     }
@@ -485,7 +485,7 @@ pub fn user_wait_reason(t: &Tk, s: Option<&Value>) -> Option<String> {
         return None;
     }
     let closed = ask_closed(t);
-    let q = if closed { 0.0 } else { get(s, "openQuestions").and_then(Value::as_f64).unwrap_or(0.0) };
+    let q = if form_closed(t, s) { 0.0 } else { get(s, "openQuestions").and_then(Value::as_f64).unwrap_or(0.0) };
     if q > 0.0 {
         return Some(format!("{} question{} for you", js_string(q), if q == 1.0 { "" } else { "s" }));
     }

@@ -1695,10 +1695,11 @@ impl RunLoop {
 
     /// `openForm`: the questions form in the ticket's chat still waiting for the user's answers.
     pub fn open_form(&self, t: &Tk) -> Vec<Value> {
-        if crate::index::family::ask_closed(t) {
+        let s = ts(t, "sessionId").and_then(|s| self.sessions.summary(s));
+        if crate::index::family::form_closed(t, s.as_ref()) {
             return Vec::new();
         }
-        ts(t, "sessionId").and_then(|s| self.sessions.summary(s)).and_then(|s| s.get("openForm").and_then(Value::as_array).cloned()).unwrap_or_default()
+        s.and_then(|s| s.get("openForm").and_then(Value::as_array).cloned()).unwrap_or_default()
     }
 
     /// How many questions the last run's form had when the user skipped it (Skip: `closedForms[id].by == "user"`

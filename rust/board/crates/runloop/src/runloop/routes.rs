@@ -404,10 +404,14 @@ fn chat(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str) -> Res
     };
     // The user's own typed message that names a guest (@codex, @reviewer): it goes to that guest only. Nothing reaches
     // the ticket's AI: no queued message, no steer, no run, and its AI, conversation and model stay as they are.
+    // Answers to a form and ready replies (`typed: false`) are for the one at the desk: the words in them are the
+    // form's or the AI's, so a name there calls nobody.
     let users_own = sender.is_none() && r.agent.is_none() && req.agent.is_none() && req.run.is_none() && !req.not_user() && !req.huddle && outside.is_none();
     if users_own
         && !text.starts_with('/')
-        && let Some(pick) = runs.guest_pick(slug, &text)
+        && !text.starts_with(super::rules::ANSWER_PREFIX)
+        && b.get("typed") != Some(&Value::Bool(false))
+        && let Some(pick) = runs.guest_pick(slug, &target, &text)
     {
         let turn = runs.ask_guest(slug, id, &text, pick).map_err(err)?;
         let now = runs.tickets.get(slug, id).unwrap_or(target);
@@ -510,20 +514,24 @@ impl RunLoop {
         let above = task.parent_link().and_then(|(p, _)| list.get(p)).cloned()?;
         let main = crate::index::family::main_of(&list, &above).map(|i| list.tickets[i].clone()).or_else(|| above.main.then(|| above.clone()))?;
         let sid = ts(&main, "sessionId")?;
-        if self.is_running(slug, &main.id) || crate::index::family::ask_closed(&main) {
+        if self.is_running(slug, &main.id) {
             return None;
         }
         let s = self.sessions.summary(sid)?;
+        if crate::index::family::form_closed(&main, Some(&s)) {
+            return None;
+        }
         let form = s.get("openFormId").and_then(Value::as_str)?.to_string();
         let about = s.get("openAsk").and_then(|a| a.get("about")).and_then(Value::as_array).is_some_and(|a| a.iter().any(|x| x.as_str() == Some(&task.id)));
-        if !crate::runs::js::truthy(s.get("openQuestions")) || !about || main.get("closedForms").and_then(|c| c.get(&form)).is_some_and(|v| crate::runs::js::truthy(Some(v))) {
+        if !crate::runs::js::truthy(s.get("openQuestions")) || !about {
             return None;
         }
         let run = main.get("runEndedAt").cloned().filter(|v| !v.is_null()).unwrap_or_else(|| json!(""));
         let tid = task.id.clone();
+        let conversation = sid.to_string();
         let _ = self.tickets.update_with(slug, &main.id, move |meta| {
             let mut c = meta.get("closedForms").and_then(Value::as_object).cloned().unwrap_or_default();
-            c.insert(form, json!({ "at": super::board::now_iso(), "by": "task", "taskId": tid, "run": run }));
+            c.insert(form, json!({ "at": super::board::now_iso(), "by": "task", "taskId": tid, "run": run, "sessionId": conversation }));
             Ok(super::board::obj(json!({ "closedForms": c })))
         });
         self.note(slug, &main.id, &format!("Closed the question about \"{}\": you answered it in that task's chat.", task.title));

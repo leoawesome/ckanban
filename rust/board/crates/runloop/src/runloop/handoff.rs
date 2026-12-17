@@ -325,6 +325,9 @@ impl RunLoop {
             effort: t0.s("effort").filter(|e| crate::tickets::norm::valid_effort_for(to, e)).map(str::to_string),
             ..self.ai_seat(slug, ai)
         };
+        if let Some(e) = self.visits_now(slug, id, &seat) {
+            return Err(e);
+        }
         self.reseat(slug, &t0, &seat, start)
     }
 
@@ -342,6 +345,9 @@ impl RunLoop {
         }
         if now.who == seat.who && now.ai == seat.ai {
             return Err(RunError::conflict(format!("@{} already sits at this desk.", seat.who)));
+        }
+        if let Some(e) = self.visits_now(slug, id, &seat) {
+            return Err(e);
         }
         if let Some(b) = self.seat_blocked(slug, &seat, &self.look(), Some(&t0)) {
             return Err(RunError::conflict(format!("@{} can't carry on now: {}.", seat.who, b.why.trim_end_matches(", the run waits for it").trim_end_matches(", the run waits"))));

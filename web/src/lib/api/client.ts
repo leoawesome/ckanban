@@ -520,9 +520,10 @@ export const api = {
   diff: (slug: string, id: string, ignoreWhitespace: boolean) =>
     req<TicketDiff>("GET", `${t(slug, id)}/diff${ignoreWhitespace ? "?w=1" : ""}`),
   /** fresh: "Send in a fresh chat" (the old chat stays visible, Claude no longer sees it). */
-  /** `fresh`: "Send in a fresh chat". `keep`: "Send anyway" on an old chat, so the server keeps it (no automatic fresh chat). */
-  chat: (slug: string, id: string, text: string, opts: { fresh?: boolean; keep?: boolean } = {}) =>
-    req<Ticket & { guestTurn?: string }>("POST", `${t(slug, id)}/chat`, { text, ...(opts.fresh ? { fresh: true } : {}), ...(opts.keep ? { keep: true } : {}) }),
+  /** `fresh`: "Send in a fresh chat". `keep`: "Send anyway" on an old chat, so the server keeps it (no automatic fresh chat).
+   *  `typed: false`: words the page put together or the user only tapped, so an @name in them calls no visitor. */
+  chat: (slug: string, id: string, text: string, opts: { fresh?: boolean; keep?: boolean; typed?: false } = {}) =>
+    req<Ticket & { guestTurn?: string }>("POST", `${t(slug, id)}/chat`, { text, ...(opts.fresh ? { fresh: true } : {}), ...(opts.keep ? { keep: true } : {}), ...(opts.typed === false ? { typed: false } : {}) }),
   sendQueued: (slug: string, id: string, msgId: string) => req<Ticket>("POST", `${t(slug, id)}/queued/${msgId}`),
   discardQueued: (slug: string, id: string, msgId: string) => req<Ticket>("DELETE", `${t(slug, id)}/queued/${msgId}`),
   editQueued: (slug: string, id: string, msgId: string, text: string) => req<Ticket>("PATCH", `${t(slug, id)}/queued/${msgId}`, { text }),

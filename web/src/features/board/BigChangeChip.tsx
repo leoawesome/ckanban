@@ -18,7 +18,7 @@ export function BigChangeChip({ slug, ticket, disabled, onError }: {
     if (!slug || !b) return;
     setSending(true);
     try {
-      await api.chat(slug, ticket.id, splitMessage(b));
+      await api.chat(slug, ticket.id, splitMessage(b), { typed: false });
       close();
     } catch (e: any) {
       onError?.(e.message);

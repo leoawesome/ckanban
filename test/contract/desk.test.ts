@@ -335,6 +335,18 @@ describe("carry on", () => {
     expect(v.earlierSessions).toHaveLength(1);
   }, 60_000);
 
+  test("a visitor still answering can't take over the desk: nobody sits here twice", async () => {
+    const { id } = await resting("Visitor moves in");
+    await write(id, "@codex SLOW visit");
+    await until(async () => (await desk(id)).visiting ?? null, 10_000, "the visitor");
+    const r = await carry(id, "codex");
+    expect(r.status).toBe(409);
+    expect(r.data.error).toContain("still answering here as a visitor");
+    await until(async () => ((await desk(id)).visiting ? null : true), 20_000, "its answer");
+    expect((await carry(id, "codex")).status).toBe(202);
+    expect((await settled(d, SLUG, id, (x) => x.desk.who === "codex" && x.sessionStarted)).desk.visiting).toBeUndefined();
+  }, 60_000);
+
   test("undo while the new one works stops it first", async () => {
     const { id, v: before } = await resting("Undo while working");
     await write(id, "SLEEP until you are stopped");
@@ -671,6 +683,20 @@ describe("a new ticket whose teammate rests", () => {
 
 describe("a message to a visitor who rests", () => {
   const turns = async (id: string) => (await d.api("GET", `${T(id)}/guests`)).data.turns;
+  test("goes to the desk as a normal message once that visitor sits there", async () => {
+    await codexRunsOut();
+    const t = (await d.api("POST", `${P}/tickets`, { title: "Visitor takes the desk", body: "x" })).data;
+    await write(t.id, "@codex moved-in hello");
+    expect((await turns(t.id))[0]).toMatchObject({ key: "codex", status: "held" });
+    expect((await d.api("PATCH", T(t.id), { provider: "codex" })).status).toBe(200);
+    const v = await until(async () => { const x = await view(d, SLUG, t.id); return x.guestTurns?.length ? null : x; }, 10_000, "the visit to end");
+    expect(v.desk).toMatchObject({ who: "codex" });
+    expect(v.desk.heldForVisitors ?? 0).toBe(0);
+    // Once: still waiting for the desk's Codex, or read by it.
+    await until(async () => ((await view(d, SLUG, t.id)).queued ?? []).filter((q: any) => q.text.includes("moved-in hello")).length + codexRead("moved-in hello").length === 1 || null, 10_000, "its message at the desk");
+    await d.api("DELETE", T(t.id));
+  }, 60_000);
+
   test("waits held, survives a restart, can be changed, taken back or sent now, and runs once its AI is back", async () => {
     await codexRunsOut();
     const t = (await d.api("POST", `${P}/tickets`, { title: "Visitor rests", body: "x" })).data;

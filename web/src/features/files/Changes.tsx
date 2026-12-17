@@ -106,7 +106,7 @@ export function Changes({ slug, ticket, state, onSent, onError, compact = false 
     try {
       await saveSent(withSent(sent, fresh));
       try {
-        await api.chat(slug, ticket.id, reviewMessage(fresh));
+        await api.chat(slug, ticket.id, reviewMessage(fresh), { typed: false });
       } catch (e) {
         await saveSent(sent).catch(() => {});
         throw e;
@@ -127,7 +127,7 @@ export function Changes({ slug, ticket, state, onSent, onError, compact = false 
     try {
       await saveSent(sent.map((c) => (isOpen(c, running) ? { ...c, state: "sent" as const, note: undefined } : c)));
       try {
-        await api.chat(slug, ticket.id, reviewMessage(openSent, true));
+        await api.chat(slug, ticket.id, reviewMessage(openSent, true), { typed: false });
       } catch (e) {
         await saveSent(sent).catch(() => {});
         throw e;

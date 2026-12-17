@@ -85,7 +85,8 @@ export function useChatSend({
     setUndo(null);
     setUndone(null);
     try {
-      const r = await api.chat(slug, ticket.id, t, how);
+      // Words the user only tapped (a ready reply) call no visitor, whoever they name.
+      const r = await api.chat(slug, ticket.id, t, fromBox ? how : { ...how, typed: false });
       // Steering or waiting for a slot: the server queue now shows it. A reply it started keeps its plain bubble while the
       // board holds it until Claude reads it. /clear and /model: the board ran them, nothing reaches the session.
       // A message to a chat guest (@codex, @teammate): only the guest gets it, and its turn shows the user's line.

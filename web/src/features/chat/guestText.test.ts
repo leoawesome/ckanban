@@ -24,7 +24,7 @@ test("picker: AIs first in a fixed order, then teammates, greyed with a short re
   expect(r.ais[0]).toMatchObject({ sub: "Codex · GPT-6.1 Sol · ready", off: null, joined: true });
   expect(r.ais[1]).toMatchObject({ sub: "Gemini · not signed in", off: "not signed in" });
   expect(r.ais[2].off).toBe("at its limit till 16:00");
-  expect(r.ais[3].sub).toBe("A fresh start, outside this chat");
+  expect(r.ais[3].sub).toBe("Claude · Opus 5.5 · ready");
   expect(r.teammates[0].sub).toBe("Claude · Opus 5.5 · Finds bugs in a change.");
   expect(r.teammates[1]).toMatchObject({ off: "not signed in", sub: "Codex · not signed in" });
 });
@@ -112,19 +112,25 @@ test("file chips show the first three and count the rest", () => {
   expect(fileChips(null).total).toBe(0);
 });
 
-test("who the message box talks to: only a known handle in front counts", () => {
-  const known = ["codex", "reviewer"];
-  expect(aimedAt("@Codex fix it", known)).toBe("codex");
-  expect([aimedAt("fix it @codex", known), aimedAt("@nobody hi", known), aimedAt("", known)]).toEqual([null, null, null]);
+const known = [{ who: "dev" }, { who: "hoot", ai: "codex" }, { who: "gemini", ai: "gemini" }, { who: "reviewer" }];
+
+test("who gets the message: the first known name anywhere, as the server reads it", () => {
+  expect(aimedAt("@Reviewer fix it", known)).toBe("reviewer");
+  expect(aimedAt("can you ask @gemini to check, then @reviewer", known)).toBe("gemini");
+  expect(aimedAt("@codex look", known)).toBe("hoot");
+  // Whoever sits here, named first, gets it.
+  expect(aimedAt("@dev is @gemini right?", known)).toBe("dev");
+  for (const none of ["fix it", "", "@nobody hi", "mail a@gemini.com", "`@gemini` in code", "```\n@gemini\n```", "> @gemini said so", "@gemini/pkg", "/model @gemini"]) expect([none, aimedAt(none, known)]).toEqual([none, null]);
 });
 
-test("a tap on a face swaps the @ in front; whoever sits here needs none", () => {
-  const known = ["codex", "reviewer"];
-  expect(aim("", "codex", known)).toBe("@codex ");
-  expect(aim("fix it", "codex", known)).toBe("@codex fix it");
-  expect(aim("@codex fix it", "codex", known)).toBe("@codex fix it");
-  expect(aim("@codex fix it", "reviewer", known)).toBe("@reviewer fix it");
-  expect(aim("@codex fix it", null, known)).toBe("fix it");
+test("a tap on a face swaps the @ in front; whoever sits here needs one only when the text names somebody else", () => {
+  expect(aim("", "hoot", "dev", known)).toBe("@hoot ");
+  expect(aim("fix it", "hoot", "dev", known)).toBe("@hoot fix it");
+  expect(aim("@codex fix it", "hoot", "dev", known)).toBe("@hoot fix it");
+  expect(aim("@hoot fix it", "reviewer", "dev", known)).toBe("@reviewer fix it");
+  expect(aim("@hoot fix it", "dev", "dev", known)).toBe("fix it");
+  expect(aim("ask @gemini too", "dev", "dev", known)).toBe("@dev ask @gemini too");
+  expect(aim("@nobody hi", "dev", "dev", known)).toBe("@nobody hi");
 });
 
 test("live check A: when both AIs worked, the card says either could have saved, as the server did", () => {
