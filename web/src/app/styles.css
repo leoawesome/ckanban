@@ -651,7 +651,11 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
   margin-right: var(--sp-2h); vertical-align: 1px;
 }
 .card-ghost { transition: none; }
-/* Done steps back: flat and muted, title, PR and age only; the full card comes back on hover or focus. */
+/* Done steps back: flat and muted, keep follow-ups visible; the full card comes back on hover or focus. */
+.card.is-done > .follow-up { display: flex; margin-top: var(--sp-2h); }
+@media (max-width: 720px) {
+  .card.is-done > .follow-up { min-height: var(--tap); }
+}
 .card.is-done { box-shadow: none; background: var(--surface-2); }
 .card.is-done .card-title { color: color-mix(in srgb, var(--text) 80%, var(--surface-2)); }
 .sortable-card:not(:focus-visible) > .card.is-done:not(:hover):not(:focus-within) :is(.card-last, .card-activity, .card-meta > :not(.card-facts)) { display: none; }

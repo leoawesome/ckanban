@@ -4,7 +4,8 @@
 // whose picks all fall outside it gets no browser and the card says why; take_devices and a browser's claim are
 // refused for a board whose list doesn't have the browser. No real Chrome or AI starts: stubs and fakes.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
 import { type Mcp, startMcp } from "./mcp";
@@ -24,8 +25,13 @@ const CHROMES = {
 const refusal = (picked: string, board: string, can: string) =>
   `"${picked}" isn't on the ${board} board's browser list (it can use: ${can}). Change the list in the Browsers window, under Browsers each board uses.`;
 
+/** The board's own check of how full a chat is, after each run, waits while this file is away (FAKE_CONTEXT_GATE). */
+const gateDir = mkdtempSync(join(tmpdir(), "ck-contract-gate-"));
+const gate = join(gateDir, "open");
+
 beforeAll(async () => {
-  d = await startDaemon({ fakeMode: "slow", env: { FAKE_ENV_KEYS: "CKANBAN_TICKET" }, before: ({ home }) => writeFileSync(join(home, "browsers.json"), JSON.stringify(CHROMES, null, 2)) });
+  writeFileSync(gate, "");
+  d = await startDaemon({ fakeMode: "slow", env: { FAKE_ENV_KEYS: "CKANBAN_TICKET", FAKE_CONTEXT_GATE: gate }, before: ({ home }) => writeFileSync(join(home, "browsers.json"), JSON.stringify(CHROMES, null, 2)) });
   expect((await d.api("POST", "/api/profiles", { name: "Kanban", path: d.project })).status).toBe(201);
   const fattFolder = join(d.home, "..", "fatt-folder");
   mkdirSync(fattFolder, { recursive: true });
@@ -41,6 +47,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await d?.stop();
+  rmSync(gateDir, { recursive: true, force: true });
 }, 30_000);
 
 const user = (method: string, path: string, body?: unknown) => asUser(d.url, method, path, body);
@@ -56,9 +63,13 @@ const servers = (c: any): Record<string, any> => {
   return i < 0 ? {} : JSON.parse(c.args[i + 1]).mcpServers ?? {};
 };
 const browserKeys = (c: any) => Object.keys(servers(c)).filter((k) => k.startsWith("browser-")).sort();
-/** Starts a run on the ticket and gives the run's own Claude call (the fake then sleeps until stopped). */
-async function runOf(slug: string, id: string) {
+/**
+ * Starts a run on the ticket and gives the run's own Claude call (the fake then sleeps until stopped). `first`: what
+ * happens right before the message is sent.
+ */
+async function runOf(slug: string, id: string, first?: () => Promise<unknown>) {
   const sent = calls().length;
+  await first?.();
   expect((await d.api("POST", `${T(slug, id)}/chat`, { text: "go" })).status).toBe(202);
   return until(() => calls().slice(sent).find((c: any) => !c.side && c.env?.CKANBAN_TICKET === `${slug}/${id}`) ?? null, 15_000, "the run's Claude");
 }
@@ -164,6 +175,39 @@ test("run start: an inherited pick outside the list is dropped; the run gets no 
   expect(browserKeys(p)).toEqual(["browser-everyday"]);
   expect(p.args).toContain("--no-chrome");
   await stopRun(KANBAN, plain);
+}, MANY_USER_REQUESTS_MS);
+
+test("the last run's chat check starting late isn't taken for the next run, whose notice is gone", async () => {
+  // After a run the board checks how full its chat is (`claude -p /context`, the same ticket in its environment). On a
+  // busy Mac that check can start only when the next message is sent, before the new run cleared the old notice.
+  const list = async (browsers: unknown) => expect((await user("PATCH", `/api/profiles/${KANBAN}`, { browsers })).status).toBe(200);
+  await list([{ kind: "chrome", id: "dev-work-1" }]);
+  const t = await ticket(KANBAN, "Late check");
+  expect((await user("PATCH", T(KANBAN, t), { browsers: [{ kind: "chrome", id: "dev-work-1" }] })).status).toBe(200);
+  await list(null);
+  try {
+    const c1 = await runOf(KANBAN, t);
+    expect((await d.api("GET", T(KANBAN, t))).data.notice).toBe(`This run has no browser: ${refusal("Work", "Kanban", "Everyday")}`);
+    // Only a chat that was saved is checked.
+    const saved = `${c1.args[c1.args.indexOf("--session-id") + 1]}.jsonl`;
+    await until(() => readdirSync(d.env.CLAUDE_CONFIG_DIR, { recursive: true }).some((f) => String(f).endsWith(saved)), 15_000, "the chat to be saved");
+    rmSync(gate);
+    await stopRun(KANBAN, t);
+    await until(() => existsSync(`${gate}.waiting`) || null, 15_000, "the chat check to start");
+    await list([{ kind: "chrome", id: "dev-work-1" }]);
+    const before = calls().length;
+    const c = await runOf(KANBAN, t, async () => {
+      writeFileSync(gate, "");
+      await until(() => calls().slice(before).find((x: any) => x.args.includes("/context") && x.env?.CKANBAN_TICKET === `${KANBAN}/${t}`) ?? null, 15_000, "the late chat check");
+    });
+    expect((await d.api("GET", T(KANBAN, t))).data.notice ?? null).toBeNull();
+    expect(c.args).not.toContain("/context");
+    expect(c.args).not.toContain("--no-chrome");
+    await stopRun(KANBAN, t);
+  } finally {
+    writeFileSync(gate, "");
+    await list(null);
+  }
 }, MANY_USER_REQUESTS_MS);
 
 test("take_devices and claim: a browser off the run's board list is refused", async () => {

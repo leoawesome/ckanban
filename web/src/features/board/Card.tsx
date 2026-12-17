@@ -344,6 +344,10 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   const sameFiles = sameFilesOthers(ticket).length > 0;
   // Its change is past the board's review limit (measured after each run).
   const bigChange = !!bigChangeOf(ticket);
+  // Keep the Done button above details that appear on hover so it stays under the pointer.
+  const followUp = limit && ticket.followUp && (
+    <FollowUpChip slug={limit.slug} ticket={ticket} onError={limit.onError} disabled={dragging} />
+  );
   const pill = signInChip || (finish ? finishBadge(finish) : badge) || (ticket.autoHuddle && ownWorking && autoHuddleChip(ticket.autoHuddle)) || shareChip || planPill || null;
   // Something on this card moves (a face, spinner, pulse, the running edge, the arrival ring): watched so its motion
   // pauses while it is off screen or under the open ticket (cardMotion.ts). Generous on purpose: a card left out
@@ -379,6 +383,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
         {arrival.isNew && <span className="arrived-dot" role="img" aria-label="New here" title="A teammate moved this card here" />}
         {ticket.important && <ImportantStar />}{ticket.title}
       </div>
+      {done && followUp}
       {part?.note && <div className="card-shown-note" title={part.note}>{part.note}</div>}
       {via && <div className="card-via" title={`Found in the step “${via}”`}>via {via}</div>}
       {note && (
@@ -411,7 +416,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
           {tryIt.warn ? tryIt.text : <><span className="card-try-label">Try this:</span> {tryIt.text}</>}
         </div>
       )}
-      {(pill || facts.length > 0 || modelWarn || ticket.scheduleId || ticket.needs?.length || ticket.devices || ticket.signInPause || ticket.followUp || shape || sameFiles || bigChange || ideas || hasJobs || ticket.terminalOpen || extras.length > 0) && (
+      {(pill || facts.length > 0 || modelWarn || ticket.scheduleId || ticket.needs?.length || ticket.devices || ticket.signInPause || (!done && followUp) || shape || sameFiles || bigChange || ideas || hasJobs || ticket.terminalOpen || extras.length > 0) && (
         <div className="card-meta" id={a11yId && `${a11yId}-meta`}>
           {pill}
           {ticket.scheduleId && (
@@ -422,10 +427,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
           <ModelWarningChip warning={modelWarn} />
           <DeviceChips ticket={ticket} />
           <SignInPauseChip ticket={ticket} />
-          {/* Why Claude stopped following up is history: the ticket shows it, the card doesn't. */}
-          {limit && ticket.followUp && (
-            <FollowUpChip slug={limit.slug} ticket={ticket} onError={limit.onError} disabled={dragging} />
-          )}
+          {!done && followUp}
           {shape && <span className="pill warn" title="A rough version is ready: open the ticket to check its shape">Shape check</span>}
           {sameFiles && <SameFilesChip ticket={ticket} onOpenTicket={onOpenTicket} disabled={dragging} />}
           {bigChange && <BigChangeChip slug={limit?.slug} ticket={ticket} onError={limit?.onError} disabled={dragging} />}
