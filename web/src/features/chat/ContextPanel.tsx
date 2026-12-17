@@ -109,7 +109,7 @@ export function ContextChip({ slug, kind, id, openRequest = 0, quietBelow, ai = 
   return (
     <div className={`ctx${quietBelow !== undefined && pct < quietBelow ? " ctx-quiet" : ""}`} ref={root}>
       {/* A small ring filled to the share used, then "34%" ("Context" before the first check); accent when nearly full. */}
-      <button ref={chip} className={`ctx-chip${pct >= 80 ? " warn" : ""}`} aria-haspopup="dialog" aria-expanded={open}
+      <button ref={chip} className={`ctx-chip${report ? " has-percent" : ""}${pct >= 80 ? " warn" : ""}`} aria-haspopup="dialog" aria-expanded={open}
         aria-label={report ? `Context: ${chipText(view)} used. ${totalOnly(report) ? "Show how full it is" : "Show what fills it"}` : `Context: show how much ${ai} is holding in mind`}
         title={report ? `${ai} is holding ${tokenText(report.used)} of ${tokenText(report.window)} in mind for this chat` : `How much ${ai} is holding in mind for this chat`}
         onClick={() => setOpen((v) => !v)}>

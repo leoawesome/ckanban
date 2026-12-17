@@ -61,7 +61,7 @@ import { TaskCard, TaskSheet, TaskTrail, useSheet, WaitingButton } from "../tick
 import { shortNote, waitingItems, type WaitingItem } from "../ticket/taskCards";
 import { useSimpler } from "../ticket/Simpler";
 import { blankReply, replyText, simplifiable } from "../ticket/simplifyText";
-import { ChatBot, ErrorTurn, LIVE_THINKING, LetterAvatar, ReplyActions, ReplyAnnouncer, SendOrStop, StepsLine, TimeDivider, Turn, WorkingRow, useWorkingRing } from "./ConvTurn";
+import { ChatBot, ErrorTurn, LIVE_THINKING, LetterAvatar, TicketReplyMenu, ReplyAnnouncer, SendOrStop, StepsLine, TimeDivider, Turn, WorkingRow, useWorkingRing } from "./ConvTurn";
 import { DoneCheckCard } from "./DoneCheckCard";
 import { TryItCard } from "./TryItCard";
 import { IdeasCard } from "../ideas/IdeasCard";
@@ -123,7 +123,7 @@ const OutsideAvatar = () => <span className="turn-av outside-av" aria-hidden><Te
 /** How long the typing bubble stays out of view before the docked fox row stands in for it. */
 const DOCK_AFTER_MS = 250;
 
-export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenOutput, onError, onPendingProposal, huddle = null, meetingResult = null, onOpenHuddle, onOpenTeam, help, onFilesChanged, contextRequest = 0, formRequest = 0, turnBar, onTurnBarShown, boardAi = null, onNeed, askRequest }: {
+export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenOutput, onError, onPendingProposal, huddle = null, meetingResult = null, onOpenHuddle, onOpenTeam, help, onFilesChanged, contextRequest = 0, formRequest = 0, progress, turnBar, boardAi = null, onNeed, askRequest }: {
   /** The board's AI, for a ticket that inherits it (its chat's AI wins once there is one). */
   boardAi?: ProviderId | null;
   /** A Date.now() stamp: a new one opens the Context panel (the ticket ⋯ menu's Context item). */
@@ -153,18 +153,18 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   help?: HelpState;
   /** A rewind put files back: the Changes tab reloads its list. */
   onFilesChanged?: () => void;
+  /** The drawer supplies progress and owns routine notices. A task preview keeps its own notices. */
+  progress?: ReactNode;
   /**
-   * Phones: the "Your turn" line just above the message box (TicketDrawer). forForm: it asks to answer questions; while
+   * The review action in the log, or the phone's "Your turn" line just above the message box (TicketDrawer). forForm: it asks to answer questions; while
    * a form is open here its button scrolls to that form (render gets showOpenForm) and the waiting chip stays hidden.
    */
-  turnBar?: { forForm: boolean; render: (openForm: (() => void) | null) => ReactNode } | null;
+  turnBar?: { inline?: boolean; forForm: boolean; render: (openForm: (() => void) | null) => ReactNode } | null;
   /** Told what this chat waits for (null: nothing), for the desk's bar on top of the ticket, which says it and has its
    *  button. Without it (a task's side sheet) the chat keeps its own "Answer N questions" chip. */
   onNeed?: (need: ChatNeed | null) => void;
   /** The desk's sheet asks someone to visit: their @handle goes in the message box ("" opens the list). `n`: each request. */
   askRequest?: { handle: string; n: number } | null;
-  /** Told whether the phone's "Your turn" bar is drawn now, so the header can drop the reason it would repeat. */
-  onTurnBarShown?: (shown: boolean) => void;
 }) {
   // The ticket's AI, driven by its capabilities: rewind, fork and the / menu show greyed with a plain reason
   // (lib/aiGaps.ts) for an AI without them; parts with no meaning there (the old-chat line, Claude version warnings) are left out.
@@ -722,7 +722,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           if (b.kind === "tools") {
             return (
               <Turn key={b.items[0].uuid} start={l.start} at={b.items[0].at} className={inherited}>
-                <StepsLine items={b.items} live={!old && newest ? stepsLive : false} activity={activity}>
+                <StepsLine compact items={b.items} live={!old && newest ? stepsLive : false} activity={activity}>
                   <ToolRows slug={slug} ticketId={ticket.id} live={running && !old}
                     items={b.items.map((t) => ({ key: t.uuid, label: t.text, toolUseId: t.toolUseId, error: t.error }))} />
                 </StepsLine>
@@ -801,23 +801,26 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
               </div>
             );
           }
+          const form = e.questions && formState(b.index);
+          // A pending bubble can still fail. Keep the saved picks until the reply reaches the conversation.
+          const pendingReply = (form?.state === "answered" || form?.state === "replied") && form.by === undefined;
           const shown = () => simpler.textFor(e.uuid) ?? replyText(e.text);
           // Only the result line (as after a question form): no empty bubble and lone face.
           if (blankReply(e, !!cards.get(e.uuid)?.length)) return null;
+          const hasActions = !!e.text && !!replyText(e.text);
+          const rewrite = hasActions && simplifiable(e) ? simpler.link(e.uuid) : null;
           return (
-            <Turn key={e.uuid} entry={e.uuid} start={l.start} at={e.at} className={inherited}>
+            <Turn key={e.uuid} entry={e.uuid} start={l.start || hasActions} at={e.at} className={inherited}
+              actions={hasActions && <TicketReplyMenu text={shown} simpler={simpler.active(e.uuid) ? null : rewrite} />}>
               {!!shown() && <div className="reply-text"><Markdown text={shown()} drafts /></div>}
-              {e.text && replyText(e.text) && (
-                <ReplyActions text={shown} simpler={simplifiable(e) ? simpler.link(e.uuid) : undefined}
-                  newest={newest} lastOfTurn={l.lastReply} active={simpler.active(e.uuid)} />
-              )}
+              {simpler.active(e.uuid) && rewrite}
               {e.questions && (
-                <QuestionsForm questions={e.questions} answered={formState(b.index).state === "answered"} answer={answerOf(b.index)}
-                  replaced={replacedBy(b.index)} closed={formState(b.index).state === "closed"} replied={formState(b.index).state === "replied"} onClose={() => closeForm(e.uuid)}
-                  disabled={running} onSubmit={send}
+                <QuestionsForm questions={e.questions} answered={form?.state === "answered"} answer={answerOf(b.index)}
+                  replaced={replacedBy(b.index)} closed={form?.state === "closed"} replied={form?.state === "replied"} onClose={() => closeForm(e.uuid)}
+                  disabled={running} onSubmit={(text) => send(text, { draft: false })}
                   onPreview={onOpenOutput && ((m, step) => onOpenOutput(mockupPath(m), { key: formKey(slug, ticket.id, openKey(b.index) ?? e.uuid), questions: e.questions!, step }))}
                   loadMockup={loadMockup}
-                  storageKey={formKey(slug, ticket.id, openKey(b.index) ?? e.uuid)} />
+                  storageKey={pendingReply ? undefined : formKey(slug, ticket.id, openKey(b.index) ?? e.uuid)} />
               )}
               {e.proposal && (
                 <ProposalCard proposal={e.proposal} state={stateOf(e.uuid, e.proposal)}
@@ -1108,13 +1111,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // The bar's button names what the user will do ("Add keys", "Connect a service", "See what Claude needs"): the
   // attention's own button words; "Answer" for a questions form.
   const needGoal = need?.to === "chat" ? attentionGoal(ticket.attention, ticket) : null;
-  // The "Your turn" bar is drawn only while the amber bar isn't; the header hears it (and false when the chat closes).
   const turnBarShown = !need && !!turnBar;
-  useEffect(() => {
-    onTurnBarShown?.(turnBarShown);
-    return () => onTurnBarShown?.(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [turnBarShown]);
   // Only a plain question or a block waits on words typed in the message box; keys, a service or the spending cap
   // are answered in their own box in the chat, where an opening phone keyboard would only cover it.
   const needTyped = need?.to === "chat" && !ticket.capHit
@@ -1301,9 +1298,9 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   ];
   return (
     <ChatBot.Provider value={ai.id}>
-    <div className="chat">
+    <div className="chat ticket-chat">
       {/* Another AI than Claude: one line on what this ticket can't do; a tap opens the reason for each. */}
-      {ai.id !== "claude" && <AiNote name={aiName} caps={caps} />}
+      {progress === undefined && ai.id !== "claude" && <AiNote name={aiName} caps={caps} />}
       {/* A log for screen readers, but quiet: replies are announced once by ReplyAnnouncer, not chunk by chunk. */}
       <div className="chat-log" data-conversation={entries.length ? "" : undefined} ref={scroller} role="log" aria-live="off" aria-label="Conversation"
         onScroll={(e) => {
@@ -1512,13 +1509,15 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           <ModelWarningBanner warning={ticketModelWarning(ticket)}
             onSwitch={(model) => api.updateTicket(slug, ticket.id, { model }).catch((e) => onError(`Not saved: ${e.message}`))} />
         )}
-        {ticket.notice && (
+        {progress === undefined && ticket.notice && (
           <div className="banner info inline notice" role="status">
             <span>{ticket.notice}</span>
             <button className="icon-btn" aria-label="Dismiss" title="Dismiss"
               onClick={() => api.updateTicket(slug, ticket.id, { notice: null }).catch((e) => onError(e.message))}><CloseIcon size={12} /></button>
           </div>
         )}
+        {progress}
+        {turnBarShown && turnBar?.inline && turnBar.render(null)}
         {/* Sticky inside the log, so it floats just above the composer. */}
         {chip && !need && (
           <button className="form-chip" onClick={() => showOpenForm("start")} aria-label={`${chip}: scroll up to the questions form`}>
@@ -1563,7 +1562,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       )}
       {undone && !undo && <UndoneNote line={undone} onClose={() => setUndone(null)} />}
       {waiting.length > 0 && <WaitingButton items={waiting} onPick={pickWaiting} />}
-      {turnBarShown && turnBar?.render(barForForm ? () => showOpenForm("start") : null)}
+      {turnBarShown && !turnBar?.inline && turnBar?.render(barForForm ? () => showOpenForm("start") : null)}
       {docked && dockLine && <DockedLive {...dockLine} onTap={toLive} />}
       <AccountLine slug={slug} ticket={ticket} onError={onError} />
       {boxOn && deskOptions && deskOptions.options.length > 0 && (
@@ -1575,12 +1574,14 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       )}
       {waitsFor && <p className="dk-reads" role="status"><ClockIcon size={14} aria-hidden />{waitsFor}</p>}
       <div className="composer">
-        <textarea ref={composer} rows={phone ? 1 : 2} value={draft} disabled={stopping} className={images.dragOver ? "drop-target" : undefined} {...images.handlers}
+        <div className="ticket-attach">
+          <ImagePickButton images={images} target={composer} disabled={stopping} merged extra={phone ? plusExtras : undefined} />
+        </div>
+        <textarea ref={composer} rows={1} value={draft} disabled={stopping} className={images.dragOver ? "drop-target" : undefined} {...images.handlers}
           aria-label={running && caps.steer ? `Steer ${sitter}` : `Message ${sitter}`} aria-describedby={images.error ? "chat-attach-error" : undefined}
           onFocus={() => setBoxFocus(true)}
-          placeholder={boxSays ? boxSays : formWaiting && !running ? (phone ? "Or reply here…" : `Or reply to ${sitter} here instead…`) : phone
-            ? running ? (caps.steer ? `Steer ${sitter}…` : `Message ${sitter}…`) : refine ? "Describe your idea…" : `Ask ${sitter}…`
-            : running ? (caps.steer ? `Steer ${sitter}: it reads this at its next step, no restart…` : `Message ${sitter}: it reads this after its current turn…`) : refine ? `Describe your idea or answer ${sitter}…` : `Ask ${sitter} to change or continue something…`}
+          placeholder={boxSays ? boxSays : formWaiting && !running ? (phone ? "Or reply here…" : `Or reply to ${sitter} here instead…`)
+            : running && caps.steer ? `Steer ${sitter}…` : refine && !running ? "Describe your idea…" : `Message ${sitter}`}
           onChange={(e) => setDraft(e.target.value)}
           {...(slash.aria ?? snippets.aria ?? {})}
           onSelect={() => { snippets.handlers.onSelect(); slash.handlers.onSelect(); }}
@@ -1613,13 +1614,10 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
             <button className="btn small" onClick={sendFresh}>Send in a fresh chat</button>
           </div>
         )}
-        {/* Desktop: a row under the text with + (photo, file), the Context ring, the key hints and the round Send/Stop.
-            Phone (mockup B): one row, + on the left of the text field, the round Send/Stop on its right (styles.css
-            lays the row's parts around the text; on a phone + also holds snippet, skill and the old-chat line). */}
+        {/* The grid places these around the field, with desktop hints below. */}
         <div className="composer-foot one-row">
-          <ImagePickButton images={images} target={composer} disabled={stopping} merged extra={phone ? plusExtras : undefined} />
           {/* Claude: the full panel; another AI that reports its tokens: the total only (the old-chat line stays Claude's). */}
-          {(caps.contextPanel || caps.contextTotal) && <ContextChip slug={slug} kind="ticket" id={ticket.id} ai={claude} openRequest={Math.max(contextRequest, contextLocal)} quietBelow={phone ? 80 : undefined} />}
+          {(caps.contextPanel || caps.contextTotal) && <ContextChip slug={slug} kind="ticket" id={ticket.id} ai={claude} openRequest={Math.max(contextRequest, contextLocal)} />}
           {/* The old-chat line only for a big re-read (over 100k tokens); Send still asks for any old chat. */}
           <span className="composer-meta">
             {phone ? null : caps.contextPanel && old && old.tokens > OLD_LINE_MIN_TOKENS ? (
@@ -1649,7 +1647,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   );
 }
 
-function AiNote({ name, caps }: { name: string; caps: ProviderCapabilities }) {
+export function AiNote({ name, caps }: { name: string; caps: ProviderCapabilities }) {
   const gaps = aiGaps(caps);
   if (!gaps.length) return <div className="ai-note" role="note">{aiNoteText(name, caps)}</div>;
   return (
