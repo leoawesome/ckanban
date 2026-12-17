@@ -154,6 +154,17 @@ pub fn ask_closed(t: &Tk) -> bool {
     }
 }
 
+/// The questions form open in the ticket's conversation (its session summary `s`) was closed without an answer. By the
+/// form's own id: `ask_closed` only knows the last run, and a skipped form stays unanswered in the conversation after it.
+/// The close must be of this conversation: Gemini's and Grok's form ids are places in theirs, the same in the next one.
+/// (A close kept without its conversation, by an older board, counts through `ask_closed` alone.)
+pub fn form_closed(t: &Tk, s: Option<&Value>) -> bool {
+    ask_closed(t) || s.and_then(|s| s.get("openFormId")).and_then(Value::as_str).is_some_and(|f| {
+        let of = t.get("closedForms").and_then(|c| c.get(f)).and_then(|c| c.get("sessionId")).and_then(Value::as_str);
+        of.is_some_and(|s| !s.is_empty()) && of == t.s("sessionId")
+    })
+}
+
 /// `familyState`; running: the ticket's run is going (`t.running`).
 pub fn family_state(t: &Tk, running: bool, needs_you: bool) -> &'static str {
     if t.status == "done" {

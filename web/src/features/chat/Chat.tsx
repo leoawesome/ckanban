@@ -77,7 +77,7 @@ import { useChatFollow } from "../../hooks/useChatFollow";
 import { StallActions, stallWait } from "../../components/StallActions";
 import { useSnippetPicker } from "../board/SnippetPicker";
 import { GuestPartView, guestParts, useGuests } from "./GuestTurn";
-import { aim, aimedAt } from "./guestText";
+import { aim, aimedAt, type Reach } from "./guestText";
 import { useSlashCommands, useSlashPicker } from "../../components/SlashPicker";
 import { filesByReply, STATUS_FILES } from "../files/fileCards";
 
@@ -211,10 +211,10 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     snippets.handlers.onSelect();
     slash.handlers.onSelect();
   });
-  const callers = [sits, ...(deskOptions?.options ?? []).map((o) => o.who)];
-  /** Turns the box to someone (null: whoever sits here), with the cursor at its end. */
-  const aimBox = (h: string | null) => {
-    setDraft((d) => aim(d, h, h ? [...callers, h] : callers));
+  const callers: Reach[] = [{ who: sits }, ...(deskOptions?.options ?? []).map((o) => ({ who: o.who, ai: o.kind === "ai" ? o.ai : null }))];
+  /** Turns the box to someone, with the cursor at its end. */
+  const aimBox = (h: string) => {
+    setDraft((d) => aim(d, h, sits, [...callers, { who: h }]));
     requestAnimationFrame(() => {
       const el = composer.current;
       if (!el) return;
@@ -1264,7 +1264,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // The faces over the box while it is in use: whoever sits here first, then those who know the ticket. Someone who
   // can't come and has no time for it isn't shown; one who rests is, since a message waits for them.
   const reach = (deskOptions?.options ?? []).filter((o) => o.canWork || o.restsTill);
-  const asked = aimedAt(draft, reach.map((o) => o.who));
+  const named = aimedAt(draft, callers);
+  const asked = reach.some((o) => o.who === named) ? named : null;
   const restsHere = ticket.desk?.state === "rest" || ticket.desk?.state === "pick";
   const room = phone ? 4 : 6;
   const shownReach = reach.slice(0, room - 1);
@@ -1567,8 +1568,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       {boxOn && deskOptions && deskOptions.options.length > 0 && (
         // A press on a face keeps the cursor in the box (and a phone's keyboard up).
         <div className="dk-ask" onMouseDown={(e) => e.preventDefault()}>
-          <FaceRow label="Who gets this message" mates={faces} picked={asked ?? sits} onPick={(h) => aimBox(h === sits ? null : h)}
-            more={faces.length < callers.length ? { label: "All", onClick: () => { if (asked) aimBox(null); typeTrigger("@"); } } : undefined} />
+          <FaceRow label="Who gets this message" mates={faces} picked={asked ?? sits} onPick={aimBox}
+            more={faces.length < callers.length ? { label: "All", onClick: () => { if (asked) aimBox(sits); typeTrigger("@"); } } : undefined} />
         </div>
       )}
       {waitsFor && <p className="dk-reads" role="status"><ClockIcon size={14} aria-hidden />{waitsFor}</p>}

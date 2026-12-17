@@ -1128,8 +1128,9 @@ impl Families {
     /// family is looked at. True when it was written (the pass goes again and moves the plan on, its inbox waking the
     /// main ticket through the usual wake).
     fn unstick(&self, slug: &str, planner: &Arc<Tk>, orig: &Map<String, Value>, plan: &Map<String, Value>, kids: &[Arc<Tk>]) -> bool {
-        let asks = !crate::index::family::ask_closed(planner)
-            && self.session(planner).and_then(|s| s.get("openQuestions").and_then(Value::as_f64)).is_some_and(|q| q > 0.0);
+        let s = self.session(planner);
+        let asks = !crate::index::family::form_closed(planner, s.as_ref())
+            && s.as_ref().and_then(|s| s.get("openQuestions").and_then(Value::as_f64)).is_some_and(|q| q > 0.0);
         let running = |id: &str| self.is_running(slug, id);
         let kid_waits = |t: &Tk| kid_waits_on_user(t, running(&t.id), self.user_wait(t));
         let step = plan_step(plan, kids, &running, &|t| self.user_wait(t), &|t| self.last_summary(slug, &t.id), &|t| self.report_of(slug, &t.id));
@@ -1577,10 +1578,11 @@ impl Families {
 
     /// `openForm`: the questions form in the ticket's chat still waiting for the user's answers.
     fn open_form(&self, t: &Tk) -> Value {
-        if crate::index::family::ask_closed(t) {
+        let s = self.session(t);
+        if crate::index::family::form_closed(t, s.as_ref()) {
             return json!([]);
         }
-        self.session(t).and_then(|s| s.get("openForm").cloned()).filter(|f| !f.is_null()).unwrap_or_else(|| json!([]))
+        s.and_then(|s| s.get("openForm").cloned()).filter(|f| !f.is_null()).unwrap_or_else(|| json!([]))
     }
 
     /// `wake`: the planner's session resumes with what happened (several events as one message). Nothing happens

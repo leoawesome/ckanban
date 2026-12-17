@@ -68,6 +68,8 @@ describe("a guest in a ticket chat", () => {
   let feature: any;
   let t: any;
   let first: any;
+  /** A ticket with Codex at its desk, where Claude can visit. */
+  let codexDesk: any;
 
   test("an @codex message makes a guest turn and nothing on the ticket", async () => {
     // The user's own new ticket is a main ticket, which doesn't edit; its task does, so the guest may edit there.
@@ -146,7 +148,36 @@ describe("a guest in a ticket chat", () => {
     expect(JSON.stringify(ticketRuns(t.id)[1].prompt)).not.toContain("Visitors in this chat");
   }, 90_000);
 
-  test("@claude is a fresh Claude that reads only this ticket, on the ticket's side spend", async () => {
+  test("each teammate sits here once: naming the one at the desk is a normal message, and it isn't offered as a visitor", async () => {
+    const x = await create({ title: "One seat", partOf: feature.id });
+    const v = await say(x.id, "@claude please carry on, as @codex said");
+    expect(v.guestTurn).toBeUndefined();
+    const run = await until(() => ticketRuns(x.id)[0], 30_000, "the ticket's own run");
+    expect(JSON.stringify(run.prompt)).toContain("@claude please carry on");
+    const ids = async (id: string) => (await d.api("GET", `${T(id)}/guest-options`)).data.ais.map((a: any) => a.id);
+    expect(await ids(x.id)).toEqual(["codex", "gemini", "grok"]);
+    const c = await create({ title: "Codex's desk", partOf: feature.id, provider: "codex" });
+    expect((await say(c.id, "@codex hello there")).guestTurn).toBeUndefined();
+    expect(await ids(c.id)).toEqual(["claude", "gemini", "grok"]);
+    // Also an AI nobody has met on this board yet, whose desk has no teammate of its own.
+    const k = await create({ title: "Grok's desk", partOf: feature.id, provider: "grok" });
+    expect(await ids(k.id)).toEqual(["claude", "codex", "gemini"]);
+    // A visitor named first still comes; the one at the desk isn't counted as a second one asked.
+    const w = await say(x.id, "@codex is @claude right?");
+    expect((await settled(x.id, w.guestTurn)).notice ?? null).toBeNull();
+  }, 90_000);
+
+  test("only an @ the user typed calls a visitor: not a quoted one, nor a ready reply they tapped", async () => {
+    const x = await create({ title: "Typed only", partOf: feature.id });
+    expect((await say(x.id, "> ask @codex about it\nno need")).guestTurn).toBeUndefined();
+    const r = await d.api("POST", `${T(x.id)}/chat`, { text: "Ask @codex", typed: false });
+    expect([r.status, r.data.guestTurn]).toEqual([202, undefined]);
+  }, 60_000);
+
+  test("@claude on another AI's desk is a Claude that reads only this ticket, on the ticket's side spend", async () => {
+    const t = await create({ title: "Codex shelf", partOf: feature.id, provider: "codex" });
+    codexDesk = t;
+    await settled(t.id, (await say(t.id, "@gemini hello")).guestTurn);
     const other = await create({ title: "Other work", partOf: feature.id });
     writeFileSync(calls, JSON.stringify([
       { method: "GET", path: T(t.id), headers: { "x-ckanban-ask": "$CKANBAN_ASK" } },
@@ -163,12 +194,12 @@ describe("a guest in a ticket chat", () => {
     expect(run.env.CKANBAN_TICKET).toBeUndefined();
     const answers = readJsonl(out);
     expect(answers.map((a: any) => a.status)).toEqual([200, 403, 403, 403]);
-    // Its own conversation: not the ticket's, not Codex's.
+    // Its own conversation: not the ticket's, not Gemini's.
     const g = await guests(t.id);
     const claude = g.guests.find((x: any) => x.key === "claude");
-    const codex = g.guests.find((x: any) => x.key === "codex");
+    const gemini = g.guests.find((x: any) => x.key === "gemini");
     const tk = await ticket(t.id);
-    expect(new Set([claude.sessionId, codex.sessionId, tk.sessionId]).size).toBe(3);
+    expect(new Set([claude.sessionId, gemini.sessionId, tk.sessionId]).size).toBe(3);
     // A Claude guest's dollars are a "guest" line of the ticket's side spend.
     const side = join(d.home, "profiles", SLUG, "tickets", t.id, "side-spend.jsonl");
     await until(() => existsSync(side) && readFileSync(side, "utf8").includes('"kind":"guest"'), 10_000, "the guest's side spend");
@@ -210,7 +241,7 @@ describe("a guest in a ticket chat", () => {
     expect(go.params.sandboxPolicy).toMatchObject({ type: "workspaceWrite", networkAccess: true });
     const opts = (await d.api("GET", `${T(p.id)}/guest-options`)).data;
     expect(opts.readOnlyWhy).toBe("read only in Planning");
-    expect(opts.ais.map((a: any) => a.id)).toEqual(["claude", "codex", "gemini", "grok"]);
+    expect(opts.ais.map((a: any) => a.id)).toEqual(["codex", "gemini", "grok"]);
     expect(opts.ais.find((a: any) => a.id === "codex")).toMatchObject({ canRun: true, why: null });
     expect(opts.teammates.find((m: any) => m.name === "gptqa")).toMatchObject({ ai: "codex", model: "gpt-fake-1", canRun: true });
     expect(opts.teammates.some((m: any) => m.name === "main")).toBe(false);
@@ -220,6 +251,7 @@ describe("a guest in a ticket chat", () => {
   }, 60_000);
 
   test("a guest's process that leaves out its pass can't act as the user", async () => {
+    const t = codexDesk;
     const other = await create({ title: "Not for guests", partOf: feature.id });
     const count = async () => (await d.api("GET", `${P}/tickets`)).data.length;
     const before = await count();

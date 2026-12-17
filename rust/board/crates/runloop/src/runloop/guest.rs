@@ -1,9 +1,12 @@
-//! The chat guest: a message the user types in a ticket chat that names `@codex`, `@gemini`, `@grok`, `@claude` (a
-//! fresh Claude outside this chat) or a teammate (`@reviewer`) goes to that guest instead of the ticket's own AI. The
+//! The chat guest: a message the user types in a ticket chat that names `@codex`, `@gemini`, `@grok`, `@claude`
+//! or a teammate (`@reviewer`) goes to that guest instead of the ticket's own AI. The
 //! guest reads the ticket, its chat and files, may change files, and answers as its own chat message. The ticket's own
 //! AI, conversation and model never change, and nothing reaches it until the user's next message (the note,
 //! `guest_notes`).
 //!
+//! - A desk has one owner, and each teammate sits at it once: naming the one who sits there (`seat_key`) is an ordinary
+//!   message to them, and the @ picker doesn't offer them. Only an `@` the user typed calls a guest: form answers,
+//!   ready replies they tapped (`typed: false`) and quoted lines never do (`routes.rs`, `parse_mentions`).
 //! - One guest per message: the first mention that names an AI or teammate (`pick_guest`); `@main` and unknown names
 //!   are ordinary words. A teammate's handle comes first; an AI's name that no teammate has means that AI's own
 //!   teammate (`aiOf`), so `@codex` still finds it after a rename. An AI with no teammate gets one when it is asked
@@ -65,9 +68,13 @@ const TURNS_FILE_COMPACT: u64 = 2 * 1024 * 1024;
 /// A read of the answers file reads at most its last this many bytes (the kept turns' answers fit well inside).
 const TURNS_FILE_TAIL: u64 = 1024 * 1024;
 
+fn ts_of<'a>(m: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
+    m.get(k).and_then(Value::as_str)
+}
+
 // ---- mentions ----
 
-/// The `@names` in a message, lowercased, first seen first, each once. Code spans and fenced code are skipped; a name
+/// The `@names` in a message, lowercased, first seen first, each once. Code spans, fenced code and quoted lines (`> `) are skipped; a name
 /// right after a letter, digit, `@`, `.`, `/` or `-` is not a mention (an email such as a@b.com), nor one followed by
 /// `/` or `@` (`@types/node`). Pure.
 pub fn parse_mentions(text: &str) -> Vec<String> {
@@ -79,7 +86,7 @@ pub fn parse_mentions(text: &str) -> Vec<String> {
             fence = !fence;
             continue;
         }
-        if !fence {
+        if !fence && !t.starts_with('>') {
             scan(&without_code_spans(line), &mut out);
         }
     }
@@ -201,8 +208,9 @@ pub enum Mate {
 }
 
 /// The guest among `names` (as `parse_mentions` gives them): the first that names a teammate (`teammate` finds the
-/// board's by its handle) or an AI. `@main` and unknown names never are. Pure.
-pub fn pick_guest(names: &[String], teammate: impl Fn(&str) -> Option<Mate>) -> Option<Pick> {
+/// board's by its handle) or an AI. `@main` and unknown names never are. None too when the first is `seat`, the desk key
+/// of whoever sits here: the message is for them. Pure.
+pub fn pick_guest(names: &[String], seat: &str, teammate: impl Fn(&str) -> Option<Mate>) -> Option<Pick> {
     let mut found: Vec<(String, String, GuestWho)> = Vec::new();
     for n in names {
         if n == crate::team::presets::MAIN_PRESET {
@@ -220,8 +228,8 @@ pub fn pick_guest(names: &[String], teammate: impl Fn(&str) -> Option<Mate>) -> 
         }
     }
     let mut it = found.into_iter();
-    let (key, handle, who) = it.next()?;
-    Some(Pick { key, handle, who, others: it.map(|(_, n, _)| n).collect() })
+    let (key, handle, who) = it.next().filter(|(k, _, _)| k != seat)?;
+    Some(Pick { key, handle, who, others: it.filter(|(k, _, _)| k != seat).map(|(_, n, _)| n).collect() })
 }
 
 // ---- files changed in a turn ----
@@ -775,8 +783,28 @@ impl RunLoop {
         }
     }
 
-    /// The guest a message the user typed asks, if it names one (blocking: reads the board's teammate files).
-    pub fn guest_pick(&self, slug: &str, text: &str) -> Option<Pick> {
+    /// The desk key of whoever works at `t`'s desk, as a guest of that name would have it (`Pick::key`): the teammate
+    /// there while it runs on the ticket's AI, as `desk_row`. Else (deleted, or an AI with no teammate yet, for whom
+    /// `at_desk` names the board's default) the AI's own.
+    pub(super) fn seat_key(&self, slug: &str, t: &Tk) -> String {
+        let ai = self.tickets.provider_of(slug, t, self.profile(slug).as_ref());
+        let row = self.at_desk(slug, t).and_then(|d| d.row).filter(|r| ts_of(r, "provider") == Some(ai.as_str()));
+        match row {
+            Some(r) if crate::team::presets::ai_of(&r).is_none() => ts_of(&r, "name").map(str::to_string).unwrap_or(ai),
+            _ => ai,
+        }
+    }
+
+    /// Why `key` can't take over this desk now: it is answering here as a visitor, or has a message waiting for that
+    /// answer, and nobody sits at one desk twice.
+    pub(super) fn visits_now(&self, slug: &str, id: &str, seat: &super::seat::Seat) -> Option<RunError> {
+        let key = seat.teammate.as_deref().unwrap_or(seat.ai);
+        self.guest_jobs.lock().contains_key(&format!("{slug}/{id}/{key}")).then(|| RunError::conflict(format!("@{} is still answering here as a visitor: try again once it has answered.", seat.who)))
+    }
+
+    /// The guest a message the user typed on `t` asks, if it names one who doesn't sit there (blocking: reads the
+    /// board's teammate files).
+    pub fn guest_pick(&self, slug: &str, t: &Tk, text: &str) -> Option<Pick> {
         let names = parse_mentions(text);
         if names.is_empty() {
             return None;
@@ -785,7 +813,7 @@ impl RunLoop {
         // The gallery's teammates can be asked too before they are added.
         let needs_team = names.iter().any(|n| choice::ai_id(n).is_none() && n != crate::team::presets::MAIN_PRESET && who.as_ref().is_none_or(|w| w.get(n).is_none()));
         let presets = if needs_team { self.team.get().map(|t| t.presets(slug)) } else { None };
-        pick_guest(&names, |n| match who.as_ref().and_then(|w| w.get(n)) {
+        pick_guest(&names, &self.seat_key(slug, t), |n| match who.as_ref().and_then(|w| w.get(n)) {
             Some(r) => Some(crate::team::presets::ai_of(r).map(Mate::OfAi).unwrap_or(Mate::Own)),
             None => presets.as_ref().is_some_and(|l| l.iter().any(|p| p.get("name").and_then(Value::as_str) == Some(n))).then_some(Mate::Own),
         })
@@ -1552,7 +1580,7 @@ impl RunLoop {
     }
 
     /// `GET .../guest-options`: who the @ picker offers on this ticket: every AI (can it run, why not, the model and
-    /// effort it would use) and every teammate (its AI and model, can it run, about), and the guests already here.
+    /// effort it would use) and every teammate (its AI and model, can it run, about) but the one who sits here, and the guests already here.
     /// Blocking: one look at the AIs and the teammate files; no other ticket is read.
     pub fn guest_options(&self, slug: &str, id: &str) -> Result<Value, RunError> {
         let t = self.get(slug, id).ok_or_else(|| RunError { status: 404, message: format!("ticket {id} not found") })?;
@@ -1560,8 +1588,10 @@ impl RunLoop {
         let ais = self.ai_infos();
         let now = self.now();
         let who = self.who(slug);
+        let seat = self.seat_key(slug, &t);
         let ai_list: Vec<Value> = crate::provider::PROVIDER_IDS
             .iter()
+            .filter(|ai| **ai != seat)
             .map(|ai| {
                 let mate = who.as_ref().and_then(|w| w.of_ai(ai));
                 let saved = match mate {
@@ -1588,7 +1618,7 @@ impl RunLoop {
             .filter(|p| {
                 let n = p.get("name").and_then(Value::as_str).unwrap_or("");
                 // The AIs' own teammates are the list above.
-                !n.is_empty() && n != crate::team::presets::MAIN_PRESET && crate::team::presets::ai_of(p).is_none()
+                !n.is_empty() && n != seat && n != crate::team::presets::MAIN_PRESET && crate::team::presets::ai_of(p).is_none()
             })
             .map(|p| {
                 let name = p.get("name").and_then(Value::as_str).unwrap_or("").to_string();
@@ -1842,31 +1872,70 @@ mod tests {
         assert_eq!(names("(@qa-lead) and @qa-lead- again"), ["qa-lead"]);
         assert_eq!(names("@codex @codex"), ["codex"]);
         assert_eq!(names("@ alone and @-dash"), Vec::<String>::new());
+        assert_eq!(names("> @codex said so\n  > and @grok\nask @gemini"), ["gemini"]);
     }
 
     #[test]
     fn the_first_ai_or_teammate_is_the_guest_and_the_rest_get_one_line() {
         let has = |n: &str| (n == "reviewer").then_some(Mate::Own);
-        let p = pick_guest(&names("@nobody @main @gemini then @reviewer"), has).unwrap();
+        let p = pick_guest(&names("@nobody @main @gemini then @reviewer"), "claude-desk", has).unwrap();
         assert_eq!((p.key.as_str(), p.who.clone()), ("gemini", GuestWho::Ai("gemini")));
         assert_eq!(p.others, ["reviewer"]);
         assert_eq!(p.notice().unwrap(), "Only @gemini was asked; mention @reviewer in its own message.");
         // An AI's name nobody has means that AI's own teammate; one who has it comes first.
-        assert_eq!(pick_guest(&names("@codex"), has).unwrap().who, GuestWho::Ai("codex"));
+        assert_eq!(pick_guest(&names("@codex"), "claude-desk", has).unwrap().who, GuestWho::Ai("codex"));
         let named = |n: &str| (n == "codex").then_some(Mate::Own);
-        assert_eq!(pick_guest(&names("@codex"), named).unwrap().who, GuestWho::Teammate("codex".into()));
+        assert_eq!(pick_guest(&names("@codex"), "claude-desk", named).unwrap().who, GuestWho::Teammate("codex".into()));
         // Renamed: the new handle and the AI's name are the same guest, on the same desk.
         let renamed = |n: &str| (n == "hoot").then_some(Mate::OfAi("codex"));
         for m in ["@hoot", "@codex", "@hoot and @codex"] {
-            let p = pick_guest(&names(m), renamed).unwrap();
+            let p = pick_guest(&names(m), "claude-desk", renamed).unwrap();
             assert_eq!((p.key.as_str(), p.who, p.others.len()), ("codex", GuestWho::Ai("codex"), 0), "{m}");
         }
-        assert_eq!(pick_guest(&names("@hoot"), renamed).unwrap().handle, "hoot");
-        assert_eq!(pick_guest(&names("@reviewer"), has).unwrap().who, GuestWho::Teammate("reviewer".into()));
-        assert_eq!(pick_guest(&names("@main and @someone"), has), None);
-        let p = pick_guest(&names("@claude @grok @codex"), has).unwrap();
+        assert_eq!(pick_guest(&names("@hoot"), "claude-desk", renamed).unwrap().handle, "hoot");
+        assert_eq!(pick_guest(&names("@reviewer"), "claude-desk", has).unwrap().who, GuestWho::Teammate("reviewer".into()));
+        assert_eq!(pick_guest(&names("@main and @someone"), "claude-desk", has), None);
+        let p = pick_guest(&names("@claude @grok @codex"), "claude-desk", has).unwrap();
         assert_eq!(p.notice().unwrap(), "Only @claude was asked; mention @grok and @codex each in its own message.");
-        assert_eq!(pick_guest(&names("@claude"), has).unwrap().notice(), None);
+        assert_eq!(pick_guest(&names("@claude"), "claude-desk", has).unwrap().notice(), None);
+    }
+
+    #[test]
+    fn the_one_at_the_desk_is_never_its_own_guest() {
+        let renamed = |n: &str| (n == "hoot").then_some(Mate::OfAi("codex"));
+        for m in ["@codex go on", "@hoot go on", "@codex, as @gemini said"] {
+            assert_eq!(pick_guest(&names(m), "codex", renamed), None, "{m}");
+        }
+        let p = pick_guest(&names("@gemini is @hoot right?"), "codex", renamed).unwrap();
+        assert_eq!((p.key.as_str(), p.notice()), ("gemini", None));
+        // A teammate of the user's own on the same AI is somebody else.
+        let dev = |n: &str| (n == "dev").then_some(Mate::Own);
+        assert_eq!(pick_guest(&names("@codex look"), "dev", dev).unwrap().key, "codex");
+        assert_eq!(pick_guest(&names("@dev look"), "dev", dev), None);
+    }
+
+    /// The board's default teammate doesn't sit at the desk of an AI that has none of its own, nor does a deleted one:
+    /// the AI there isn't offered as a visitor of itself.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_ai_without_a_teammate_sits_at_its_own_desk() {
+        let b = super::super::accounts::tests::board();
+        let rows = json!([{ "name": "dev", "prompt": "You build.", "provider": "claude" }, { "name": "hoot", "prompt": "", "provider": "codex", "aiOf": "codex" }]);
+        std::fs::write(b.runs.root.join("profiles/b/huddle-presets.json"), rows.to_string()).unwrap();
+        std::fs::write(b.runs.root.join("teammates.json"), json!({ "default": "dev" }).to_string()).unwrap();
+        std::fs::write(b.runs.root.join("teammates-moved.json"), "{}").unwrap();
+        let team = Arc::new(crate::team::Team::new(&b.runs.root));
+        b.core.tickets.set_team(team.clone());
+        b.runs.set_team(team);
+        let at = |f: Value| {
+            let id = super::super::accounts::tests::ticket(&b, "Desk", f);
+            b.runs.seat_key("b", &b.runs.get("b", &id).unwrap())
+        };
+        assert_eq!(b.runs.who("b").unwrap().default().map(|r| r["name"].clone()), Some(json!("dev")));
+        assert_eq!(at(json!({})), "dev");
+        assert_eq!(at(json!({ "teammate": "dev", "provider": "claude" })), "dev");
+        assert_eq!(at(json!({ "provider": "codex" })), "codex");
+        assert_eq!(at(json!({ "provider": "grok" })), "grok");
+        assert_eq!(at(json!({ "teammate": "gone", "provider": "grok" })), "grok");
     }
 
     #[test]

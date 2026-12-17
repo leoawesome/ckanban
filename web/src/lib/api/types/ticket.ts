@@ -441,7 +441,7 @@ export interface Ticket {
   /** Connect boxes (ask_connection) answered, by entry uuid: connected, or skipped by the user. */
   connectCards?: Record<string, ConnectCard>;
   /** Question forms closed without an answer, by entry uuid (questionForms.ts ClosedForms). */
-  closedForms?: Record<string, { at: string; by?: "user" | "task"; taskId?: string }>;
+  closedForms?: Record<string, { at: string; by?: "user" | "task"; taskId?: string; run?: string; sessionId?: string }>;
   /** The last proposal card write (rust/board/crates/data/src/tickets/proposal_write.rs): uuid is the card that wrote it (Undo puts
    *  `before` back), skipped the newest card that didn't write because the description was edited since. */
   cardWrite?: {

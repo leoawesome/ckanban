@@ -45,8 +45,8 @@ function matching<T extends { handle: string }>(list: T[], q: string): T[] {
 }
 
 /**
- * The picker's guest rows for `@query`: the AIs first (Codex, Gemini, Grok, Claude: "a fresh Claude outside this
- * chat"), then the teammates (their AI, model and the first sentence of what they do). One that can't run stays in
+ * The picker's guest rows for `@query`: the AIs first (Codex, Gemini, Grok, Claude), then the teammates (their AI,
+ * model and the first sentence of what they do). Whoever sits at the desk isn't in it (the server leaves them out). One that can't run stays in
  * the list, greyed, with the short reason ("not signed in", "at its limit till 16:00").
  */
 export function guestRows(o: GuestOptions | null, query: string): { ais: GuestRow[]; teammates: GuestRow[] } {
@@ -56,7 +56,7 @@ export function guestRows(o: GuestOptions | null, query: string): { ais: GuestRo
   const ais = [...o.ais].sort((a, b) => order(a.id) - order(b.id)).map((a): GuestRow => {
     const model = modelOnly(a.modelLabel, a.id);
     const sub = a.canRun
-      ? a.id === "claude" ? "A fresh start, outside this chat" : [a.name, model, "ready"].filter(Boolean).join(" · ")
+      ? [a.name, model, "ready"].filter(Boolean).join(" · ")
       : `${a.name} · ${shortWhy(a.why, a.id)}`;
     return { handle: a.handle, kind: "ai", ai: a.id, sub, off: a.canRun ? null : shortWhy(a.why, a.id), joined: joined.has(a.handle) };
   });
@@ -191,16 +191,34 @@ export function noteLine(t: GuestTurn, ticketAi: string): string | null {
   return null;
 }
 
-/** Who the message box talks to: the handle it starts with, when it is one of `known`; null: whoever sits at the desk. */
-export function aimedAt(draft: string, known: readonly string[]): string | null {
-  const m = /^\s*@([\w.-]+)/.exec(draft);
-  if (!m) return null;
-  return known.find((h) => h.toLowerCase() === m[1].toLowerCase()) ?? null;
+/** Someone a message can name: the handle, and the AI whose own teammate it is (its id finds it too, also renamed). */
+export type Reach = { who: string; ai?: string | null };
+
+/**
+ * Who gets the message: the first in `known` (whoever sits here included) that it names, anywhere, as the server reads
+ * it (`parse_mentions` in guest.rs): not in code, a quoted line, an email or `@scope/pkg`, and never in a `/` command.
+ * Null: it names nobody, so it goes to whoever sits at the desk.
+ */
+export function aimedAt(draft: string, known: readonly Reach[]): string | null {
+  if (draft.trimStart().startsWith("/")) return null;
+  let fence = false;
+  for (const line of draft.split("\n")) {
+    const l = line.trimStart();
+    if (l.startsWith("```") || l.startsWith("~~~")) { fence = !fence; continue; }
+    if (fence || l.startsWith(">")) continue;
+    for (const m of line.replace(/(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/g, " ").matchAll(/(?<![\p{L}\p{N}_@./-])@([a-z0-9][a-z0-9_-]*)(?![/@])/giu)) {
+      const name = m[1].toLowerCase().replace(/[-_]+$/, "");
+      const hit = known.find((k) => k.who.toLowerCase() === name) ?? known.find((k) => k.ai === name);
+      if (hit) return hit.who;
+    }
+  }
+  return null;
 }
 
-/** The message box turned to someone else: `@handle ` in front in place of the one it started with. Null: to whoever
- *  sits at the desk, so no @ at all (a leading @ always calls a visitor). */
-export function aim(draft: string, handle: string | null, known: readonly string[]): string {
-  const rest = aimedAt(draft, known) ? draft.replace(/^\s*@[\w.-]+\s*/, "") : draft;
-  return handle ? `@${handle} ${rest}` : rest;
+/** The message box turned to `handle`: `@handle ` in front, in place of a known one it started with. For whoever `sits`
+ *  here no @ is needed, unless the text still names somebody else: the first name decides. */
+export function aim(draft: string, handle: string, sits: string, known: readonly Reach[]): string {
+  const lead = /^\s*@[\w-]+(?![\w./@-])\s*/.exec(draft)?.[0];
+  const rest = lead && aimedAt(lead, known) ? draft.slice(lead.length) : draft;
+  return handle === sits && (aimedAt(rest, known) ?? sits) === sits ? rest : `@${handle} ${rest}`;
 }
