@@ -75,7 +75,7 @@ pub async fn snapshot_commit(dir: &Path) -> Result<String, String> {
         must(v(&["read-tree", "HEAD"])).await?;
         must(v(&["add", "-A"])).await?;
         let tree = must(v(&["write-tree"])).await?;
-        must(v(&["commit-tree", &tree, "-p", "HEAD", "-m", "Copy of the ticket's folder for a huddle helper (ckanban)"])).await
+        must(v(&["commit-tree", &tree, "-p", "HEAD", "-m", "Copy of the ticket's folder for a teammate in a huddle (ckanban)"])).await
     }
     .await;
     let _ = fs::remove_file(&index);
@@ -120,7 +120,7 @@ pub async fn make_git_copy(repo: &Path, host_dir: &Path, dest: &Path, branch: &s
     let d = dest.to_string_lossy().to_string();
     let r = no_hooks(&["worktree", "add", "--no-track", "-b", branch, &d, &sha], repo).await;
     if !r.ok() {
-        return Err(format!("couldn't make a copy of the ticket's folder for the helper: {}", r.stderr.trim()));
+        return Err(format!("couldn't make a copy of the ticket's folder for the teammate: {}", r.stderr.trim()));
     }
     let dest = dest.to_path_buf();
     blocking(move || {
@@ -161,7 +161,7 @@ pub async fn make_folder_copy(host_dir: &Path, dest: &Path) -> Result<(), String
         if let Some(p) = dest.parent() {
             fs::create_dir_all(p).map_err(|e| e.to_string())?;
         }
-        copy_tree(&src, &dest).map_err(|e| format!("couldn't copy the ticket's folder for the helper: {e}"))?;
+        copy_tree(&src, &dest).map_err(|e| format!("couldn't copy the ticket's folder for the teammate: {e}"))?;
         let base = scan(&dest, "folder")?;
         write_state(&dest.to_string_lossy(), &CopyState { base, handed: None }).map_err(|e| e.to_string())
     })
@@ -255,7 +255,7 @@ pub async fn remove_own_worktree(repo: &Path, dir: &Path, branch: Option<&str>, 
 pub async fn head_of(dir: &Path) -> Result<(String, Option<String>), String> {
     let head = git(&["rev-parse", "HEAD"], dir).await;
     if !head.ok() {
-        return Err(format!("couldn't read the host worktree's HEAD: {}", head.stderr.trim()));
+        return Err(format!("couldn't read the ticket copy's HEAD: {}", head.stderr.trim()));
     }
     let branch = git(&["branch", "--show-current"], dir).await;
     Ok((head.out().to_string(), Some(branch.out().to_string()).filter(|b| !b.is_empty())))
@@ -307,10 +307,10 @@ pub async fn move_aside(repo: &Path, dir: &Path, label: &str) -> Result<Option<P
         }
         let r = git(&["worktree", "move", &d, &t], repo).await;
         if !r.ok() {
-            return Err(format!("couldn't move an earlier helper's copy {d} aside: {}", r.stderr.trim()));
+            return Err(format!("couldn't move an earlier teammate's copy {d} aside: {}", r.stderr.trim()));
         }
     } else {
-        fs::rename(dir, &to).map_err(|e| format!("couldn't move an earlier helper's copy {d} aside: {e}"))?;
+        fs::rename(dir, &to).map_err(|e| format!("couldn't move an earlier teammate's copy {d} aside: {e}"))?;
     }
     for ext in ["copy.json", "handins", "kept"] {
         let from = PathBuf::from(format!("{d}.{ext}"));

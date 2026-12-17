@@ -230,7 +230,7 @@ describe("feature status", () => {
     expect(out.status).toBe(403);
     expect(out.data.error).toBe(`only runs of tickets in this feature may update its status (${stranger.id} is not in ${top.id}'s family), or a chat replying to a message the user typed there`);
     const helper = await d.api("POST", `${P}/tickets/${top.id}/status`, { broken: "x" }, { "x-ckanban-huddle-agent": "tok" });
-    expect(helper).toMatchObject({ status: 403, data: { error: "huddle helpers can't change the feature's status; tell @main what to put there" } });
+    expect(helper).toMatchObject({ status: 403, data: { error: "teammates in a huddle can't change the feature's status; tell @main what to put there" } });
   });
 
   test("bad bodies", async () => {

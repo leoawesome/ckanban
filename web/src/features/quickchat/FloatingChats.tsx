@@ -2,8 +2,8 @@ import { type CSSProperties, useEffect, useRef, useState } from "react";
 import type { FloatingAi, Profile } from "../../lib/api";
 import { useLayer } from "../../lib/layers";
 import { useSavedAvatars } from "../avatar/AvatarFace";
-import { AiFace, FloatChooser } from "./AiPick";
-import { aiName, chatPlace, facesFit, floatingOnly, foldFaces } from "./floatingAis";
+import { ChatFace, FloatChooser } from "./AiPick";
+import { aiName, cantLine, chatPlace, facesFit, floatingOnly, foldFaces } from "./floatingAis";
 import { QuickChatPane } from "./QuickChat";
 
 /** A face's height plus the gap to the next (--ai-face and --sp-3h in styles.css). */
@@ -65,7 +65,7 @@ function useTicketBox(ticket: string | null, cover: number): { left: number; top
 }
 
 /**
- * Computer only: a round face for each floating AI at the bottom right (left of the open panel and ticket panel, from
+ * Computer only: a round face for each floating teammate at the bottom right (left of the open panel and ticket panel, from
  * --right-cover), and the chat window of the one clicked beside them. One window at a time; the same face or minimise
  * closes it, and the reply keeps going on the board. Hovering the faces shows Edit (the chooser); faces that don't fit
  * the window's height fold into "+N".
@@ -77,7 +77,7 @@ export function FloatingChats({ profile, ais, open, fresh, chooser, switchReques
   /** The open ticket (null: none): the window stays clear of its message box. */
   ticketId: string | null;
   ais: FloatingAi[] | null;
-  /** The AI whose window is open (null: closed). */
+  /** The face whose window is open (null: closed). */
   open: string | null;
   fresh: Set<string>;
   chooser: boolean;
@@ -144,12 +144,13 @@ export function FloatingChats({ profile, ais, open, fresh, chooser, switchReques
   const face = (a: FloatingAi) => {
     const name = aiName(a, saved);
     const dot = fresh.has(a.id);
+    const more = [cantLine(a), dot ? "new reply" : null].filter(Boolean);
     return (
       <button key={a.id} data-ai={a.id} className={`ai-fab${open === a.id ? " on" : ""}`} onClick={() => toggle(a.id)} aria-pressed={open === a.id}
-        aria-label={`Chat with ${name}${dot ? ", new reply" : ""}`}>
-        <AiFace ai={a} size={52} />
+        aria-label={[`Chat with ${name}`, ...more].join(", ")}>
+        <ChatFace ai={a} size={50} />
         {dot && <span className="ai-dot" aria-hidden />}
-        <span className="ai-tip" aria-hidden>{name}{dot ? " · new reply" : ""}</span>
+        <span className="ai-tip" aria-hidden>{[name, ...more].join(" · ")}</span>
       </button>
     );
   };
@@ -157,33 +158,33 @@ export function FloatingChats({ profile, ais, open, fresh, chooser, switchReques
   const place = chatPlace({ width, height, cover: rightCover, faces: floating.length > 0, big, box });
   return (
     <>
-      <div className={`ai-stack${chooser ? " editing" : ""}`} aria-label="AI chats" role="group">
-        <button className="ai-edit" onClick={() => onChooser(!chooser)} aria-expanded={chooser} aria-haspopup="dialog" title="Choose which AIs float">Edit</button>
+      <div className={`ai-stack${chooser ? " editing" : ""}`} aria-label="Chats with teammates" role="group">
+        <button className="ai-edit" onClick={() => onChooser(!chooser)} aria-expanded={chooser} aria-haspopup="dialog" title="Choose who floats">Edit</button>
         {folded.length > 0 && (
           <div className="ai-more-wrap">
             <button className={`ai-fab ai-more${foldedOpen ? " on" : ""}`} onClick={() => setMoreOpen((o) => !o)} aria-expanded={moreOpen} aria-haspopup="menu"
-              aria-label={`${folded.length} more AIs${folded.some((a) => fresh.has(a.id)) ? ", new reply" : ""}`}>
+              aria-label={`${folded.length} more teammates${folded.some((a) => fresh.has(a.id)) ? ", new reply" : ""}`}>
               +{folded.length}
               {folded.some((a) => fresh.has(a.id)) && <span className="ai-dot" aria-hidden />}
               <span className="ai-tip" aria-hidden>{folded.length} more</span>
             </button>
             {moreOpen && (
-              <div className="inbox-menu ai-more-menu" role="menu" aria-label="More AIs" ref={moreRef}>
+              <div className="inbox-menu ai-more-menu" role="menu" aria-label="More teammates" ref={moreRef}>
                 {folded.map((a) => (
                   <button key={a.id} role="menuitem" className="menu-item ai-menu-row" onClick={() => toggle(a.id)}>
-                    <AiFace ai={a} size={28} />
-                    <span className="ai-row-text"><b>{aiName(a, saved)}</b>{fresh.has(a.id) && <small>new reply</small>}</span>
+                    <ChatFace ai={a} size={28} />
+                    <span className="ai-row-text"><b>{aiName(a, saved)}</b>{(fresh.has(a.id) || cantLine(a)) && <small>{[cantLine(a), fresh.has(a.id) ? "new reply" : null].filter(Boolean).join(" · ")}</small>}</span>
                   </button>
                 ))}
               </div>
             )}
           </div>
         )}
-        {/* The first AI sits lowest, nearest the corner. */}
+        {/* The first one sits lowest, nearest the corner. */}
         {[...shown].reverse().map(face)}
       </div>
       {open && (
-        <div className={`ai-chat${big ? " big" : ""}${place.width < HINT_W ? " slim" : ""}`} role="dialog" aria-label="AI chat" style={{ right: place.right, width: place.width, "--ai-chat-bottom": `${place.bottom}px` } as CSSProperties}
+        <div className={`ai-chat${big ? " big" : ""}${place.width < HINT_W ? " slim" : ""}`} role="dialog" aria-label="Chat" style={{ right: place.right, width: place.width, "--ai-chat-bottom": `${place.bottom}px` } as CSSProperties}
           onKeyDown={(e) => {
             if (e.key === "Escape" && !e.defaultPrevented && !e.nativeEvent.isComposing) {
               e.preventDefault();

@@ -295,6 +295,9 @@ fn proposal_error(a: &Value) -> Option<String> {
     if get(a, "partOf").is_some_and(|p| !p.is_null() && !is_text(Some(p))) {
         return Some("partOf must be a ticket id, or \"none\" to take the ticket out of its family".into());
     }
+    if get(a, "teammate").is_some_and(|v| !v.is_string()) {
+        return Some("teammate must be a teammate's name".into());
+    }
     title_error(get(a, "title"), "").or_else(|| (!is_text(get(a, "description"))).then(|| "description is required".to_string()))
 }
 

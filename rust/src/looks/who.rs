@@ -49,7 +49,7 @@ pub fn caller(get: impl Fn(&str) -> Option<String>) -> Caller {
 }
 
 /// The refusal for `Caller::Board`.
-pub const BOARD_REFUSAL: &str = "a look can be installed only by a look ticket's run (the Looks list's New look or Ask Claude to change it starts one) or in your own Claude session or terminal, not from a board chat or helper";
+pub const BOARD_REFUSAL: &str = "a look can be installed only by a look ticket's run (the Looks list's New look or Ask for a change starts one) or in your own Claude Code session or terminal, not from a board chat or huddle";
 
 /// A board or ticket name from the run's variable: plain characters only, so the path stays in the data folder.
 fn plain(s: &str) -> bool {
@@ -123,7 +123,7 @@ pub fn run_look(root: &Path, board: &str, ticket: &str, id: &str, replace: bool)
     let start = t.body.trim_start();
     let changes = start.starts_with("Change the look ") || start.starts_with("The look ");
     if replace && !changes && !made_here(root, &dir, own) {
-        return Err(format!("a run that makes a new look can replace only the look it installed itself, unchanged since: install `{own}` without replace (if someone changed it meanwhile, ask the user to press Ask Claude to change it in Looks)"));
+        return Err(format!("a run that makes a new look can replace only the look it installed itself, unchanged since: install `{own}` without replace (if someone changed it meanwhile, ask the user to press Ask for a change in Looks)"));
     }
     Ok(dir.join("outputs").join("look"))
 }

@@ -234,7 +234,8 @@ impl CfGate {
                     let (me, deadline) = (me.clone(), deadline.clone());
                     async move { Ok::<_, std::convert::Infallible>(me.handle(req, peer, &deadline).await) }
                 });
-                let _ = http1::Builder::new().half_close(true).serve_connection(TokioIo::new(stream), svc).with_upgrades().await;
+                // One `Conn` per connection: what the caller check found out is kept while it is open.
+                let _ = crate::guard::per_connection(http1::Builder::new().half_close(true).serve_connection(TokioIo::new(stream), svc).with_upgrades()).await;
             });
         }
     }

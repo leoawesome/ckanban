@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ckanban.dev/contracts/schemas/teammates.schema.json",
+  "title": "Default teammate and jobs",
+  "description": "teammates.json in the data folder root: who is the default teammate and who does which job, for all boards. A board's own picks are in its profile.json (defaultTeammate, teammateJobs). Missing until the first teammate exists. Pretty JSON, final newline, atomic.",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "default": { "type": "string", "description": "A teammate's handle (huddle-presets.json). One that no longer exists: the teammate of the board's AI." },
+    "jobs": {
+      "type": "object",
+      "additionalProperties": { "type": "string" },
+      "description": "Job to teammate handle: alerts (telling the user what needs them) and small (lessons, simpler words, explanations, related tickets). A missing one is the default's.",
+      "properties": { "alerts": { "type": "string" }, "small": { "type": "string" } }
+    }
+  }
+}

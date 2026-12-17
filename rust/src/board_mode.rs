@@ -56,6 +56,7 @@ use ckanban_board::sessions::routes::{self as session_routes, HUDDLE_HEADER, RUN
 use ckanban_board::sessions::service::Sessions;
 use ckanban_board::huddles::{self as huddle_mod, AgentOptions, Agents, Huddles};
 use ckanban_board::team::{self, Team};
+use ckanban_board::teammates;
 use ckanban_board::tickets::routes::{self as write_routes, Reply, Writes};
 use ckanban_board::tickets::wiring::{TicketOps, Wired};
 use ckanban_board::runloop::wiring::RunHooks;
@@ -88,6 +89,8 @@ pub struct BoardMode {
     pub core: Arc<Core>,
     /// Teammates, squads and role notes (R11b).
     pub team: Arc<Team>,
+    /// Who does which job, where each one is, and deleting one with a hand-over.
+    mates: Arc<teammates::Teammates>,
     /// Huddle rooms (R11a).
     pub huddles: Arc<Huddles>,
     /// What runs for the huddles (R11c).
@@ -174,11 +177,34 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     services.satellite = outside_sat.clone();
     // R11a: huddle rooms (their live state goes into every ticket view).
     let team = Arc::new(Team::new(root));
+    // First: an older version of the board may have saved the teammates since (`team::kept`).
+    let t = team.clone();
+    let _ = tokio::task::spawn_blocking(move || t.restore_kept()).await;
+    let t = team.clone();
+    if let Ok(Err(e)) = tokio::task::spawn_blocking(move || ckanban_board::team::moving::mark_new_folder(&t)).await {
+        eprintln!("ckanban-rs: couldn't mark the new data folder: {e}");
+    }
+    // A board's own Notes for all move into its board file, once, before anything runs (`team::memory`).
+    let t = team.clone();
+    let _ = tokio::task::spawn_blocking(move || team::memory::move_all(t.data_dir())).await;
     let huddles = Huddles::new(root, team.clone());
     huddles.files.set_mask(masker(root));
     services.huddles = huddles.clone();
     let core = Core::new(root, services);
     browsers.attach(core.bus.clone());
+    // A board's settings and its teammates follow each other (`team::ai_rows`): the settings page hears of a change
+    // the teammates made, and an AI's plain name is the same in both places.
+    core.tickets.set_team(team.clone());
+    let bus = core.bus.clone();
+    team.set_board_saved(Arc::new(move |slug: &str, p: &serde_json::Map<String, Value>| bus.emit_json(json!({ "type": "profile.updated", "slug": slug, "profile": p }))));
+    let r = root.to_path_buf();
+    team.set_label_saved(Arc::new(move |ai: &str, name: &str| {
+        use ckanban_board::tickets::files;
+        let saved = files::with_bot_name(&files::list_avatars(&r), ai, Some(&Value::from(name))).and_then(|m| files::save_avatars(&r, &m));
+        if let Err((_, e)) = saved {
+            eprintln!("[team] {ai}: its name isn't saved for the older screens: {e}");
+        }
+    }));
     browsers.set_linked(browsers::linked_from_index(core.index.clone(), browsers.lookup.clone()));
     if let Err(e) = core.start(Core::steps()).await {
         drop(lock);
@@ -332,7 +358,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         families: families.clone(),
         runs: runs.clone(),
         satellite: core.services.satellite.clone(),
-        side: ckanban_board::extras::side_caller(),
+        side: ckanban_board::extras::side_caller(Some(team.clone())),
         passes: ckanban_board::schedules::passbook::PassBook::new(root, Arc::new(move |t: &str| mask::mask_text(t, &pass_secrets()[..]))),
         port: public_port,
     });
@@ -341,7 +367,13 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     schedules.set_team(team.clone());
     {
         let weak = Arc::downgrade(&schedules);
-        team.set_rename_hook(Arc::new(move |old: &str, new: &str, boards: &[String]| weak.upgrade().map(|s| s.rename_teammate(old, new, boards)).unwrap_or_default()));
+        let rooms = Arc::downgrade(&huddles);
+        team.set_rename_hook(Arc::new(move |old: &str, new: &str, boards: &[String]| {
+            if let Some(h) = rooms.upgrade() {
+                h.teammate_renamed(old, new, boards);
+            }
+            weak.upgrade().map(|s| s.rename_teammate(old, new, boards)).unwrap_or_default()
+        }));
     }
     let helper_runner: Arc<OnceLock<Arc<ckanban_board::helper::runner::HelperRunner>>> = Arc::new(OnceLock::new());
     core.tickets.set_hooks(Arc::new(Wired {
@@ -416,6 +448,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     let chat_key_root = root.to_path_buf();
     chats.set_keys(Arc::new(move |slug: &str| passes::board_key_env(&chat_key_root, slug)), save_keys.clone());
     chats.set_connections(connections.clone());
+    chats.set_team(team.clone());
     // A board's quick chats get Claude in Chrome only when its browser list has one of the user's own Chromes.
     let chat_browsers = browsers.clone();
     chats.set_chrome_allowed(Arc::new(move |slug: &str| chat_browsers.allowed(slug).any_own_chrome()));
@@ -433,7 +466,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         huddles.clone(),
         chats.clone(),
         core.bus.clone(),
-        ckanban_board::extras::side_caller(),
+        ckanban_board::extras::side_caller(Some(team.clone())),
     );
     chat_extras.set_runs(runs.clone());
     writes.set_chat_extras(chat_extras.clone());
@@ -479,10 +512,10 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     // Chat guests: a ticket chat message naming a teammate (@reviewer) asks it.
     runs.set_team(team.clone());
     // R12: the learner watches tickets settle; new tickets get a parent suggestion.
-    let extras = ckanban_board::extras::Extras::new(&core, ckanban_board::extras::side_caller());
+    let extras = ckanban_board::extras::Extras::new(&core, ckanban_board::extras::side_caller(Some(team.clone())));
     extras.start();
     let x = extras.clone();
-    runs.set_recall(Arc::new(move |slug: &str, t: &serde_json::Map<String, Value>, with_user: bool| x.recall(slug, t, with_user)));
+    runs.set_recall(Arc::new(move |slug: &str, t: &serde_json::Map<String, Value>, with_user: bool, who: &str| x.recall(slug, t, with_user, who)));
     // A huddle agent's lessons go to the learner's pile (Bun's `learn` option of Huddles).
     let learner = extras.learner.clone();
     huddles.set_learn(Arc::new(move |slug, h, p, role, lessons| {
@@ -518,7 +551,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         Arc::new(move || ckanban_board::helper::board::HelperBoard::base_url(&*hb)),
         clock,
     );
-    let helper = ckanban_board::helper::Helper::new(root, helper_board, Arc::new(channels.clone()), ckanban_board::extras::side_caller(), core.bus.clone(), None);
+    let helper = ckanban_board::helper::Helper::new(root, helper_board, Arc::new(channels.clone()), ckanban_board::extras::side_caller(Some(team.clone())), core.bus.clone(), None);
     let notify = ckanban_board::helper::notify::Notify::new(helper.core.clone(), channels.clone());
     let _ = helper.notify.set(notify);
     // A plan done: only on this Mac.
@@ -615,8 +648,15 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     core.on_stop("helper", stop);
     let hc = helper.core.clone();
     writes.set_opened(Arc::new(move |slug: &str, id: &str, auto: bool| hc.opened_how(slug, id, auto)));
+    // The teammates' jobs, where they are, and deleting one. What a stop cut off is put right now, in the background: the
+    // first look at the AIs may take a moment.
+    let mates = teammates::Teammates::new(core.clone(), team.clone(), runs.clone(), schedules.clone());
+    let hc = helper.core.clone();
+    mates.on_alerts_job(Arc::new(move |by, off| hc.set_alerts_job(by, off)));
+    start_teammates(&core, &mates);
     Ok(Arc::new(BoardMode {
         core,
+        mates,
         team,
         huddles,
         agents,
@@ -658,6 +698,37 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     }))
 }
 
+/// The teammates' own timers: a deletion the last stop cut off is finished first; who tells the user what needs them is
+/// looked at again every 15 seconds (an AI signed in or out, a teammate edited); deletions of over 30 days ago go daily.
+fn start_teammates(core: &Arc<Core>, mates: &Arc<teammates::Teammates>) {
+    let m = mates.clone();
+    let task = tokio::spawn(async move {
+        let f = m.clone();
+        let _ = tokio::task::spawn_blocking(move || f.finish()).await;
+        let mut tick = tokio::time::interval(Duration::from_secs(15));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut cleaned: Option<std::time::Instant> = None;
+        loop {
+            tick.tick().await;
+            let clean = cleaned.is_none_or(|t| t.elapsed() > Duration::from_secs(86_400));
+            if clean {
+                cleaned = Some(std::time::Instant::now());
+            }
+            let f = m.clone();
+            let done = tokio::task::spawn_blocking(move || {
+                f.look_at_alerts();
+                if clean {
+                    f.clean_up(ckanban_core::time::now_ms(), housekeeping::deletes_on());
+                }
+            });
+            if done.await.is_err() {
+                eprintln!("[board] teammates tick failed");
+            }
+        }
+    });
+    core.on_stop("teammates", move || task.abort());
+}
+
 /// The run loop's timers (Bun's `startDaemon` after `recover()`): automatic continues after a usage limit, due
 /// follow-ups (`CKANBAN_TICK_MS` shortens their period for tests), the PR poller, keep-awake. Each stops with the core.
 fn start_run_timers(core: &Arc<Core>, runs: &Arc<RunLoop>, ops: Arc<TicketOps>, root: &Path, helper: Arc<OnceLock<Arc<ckanban_board::helper::runner::HelperRunner>>>) -> Arc<ckanban_board::runs::awake::StayAwake> {
@@ -676,7 +747,7 @@ fn start_run_timers(core: &Arc<Core>, runs: &Arc<RunLoop>, ops: Arc<TicketOps>, 
     };
     let tick_ms = std::env::var("CKANBAN_TICK_MS").ok().and_then(|v| v.parse::<u64>().ok()).filter(|n| *n > 0);
     let r = runs.clone();
-    every("limit-watcher", 30_000, Arc::new(move || r.limit_tick()));
+    every("limit-watcher", tick_ms.unwrap_or(30_000), Arc::new(move || r.limit_tick()));
     let r = runs.clone();
     every("followups", tick_ms.unwrap_or(30_000), Arc::new(move || r.follow_up_tick()));
     let minutes = std::fs::read_to_string(root.join("config.json"))
@@ -686,6 +757,11 @@ fn start_run_timers(core: &Arc<Core>, runs: &Arc<RunLoop>, ops: Arc<TicketOps>, 
         .unwrap_or(5.0);
     let poller = ckanban_board::git::pr::start_poller(ops, Arc::new(ckanban_board::git::pr::GhCli), minutes.max(0.0) as u64);
     core.on_stop("pr-poller", move || poller.abort());
+    // What teammates deleted over 30 days ago had learned is removed for good: now and then once a day.
+    let dir = ckanban_core::DataDir::new(root.to_path_buf());
+    every("memory-clean-up", 86_400_000, Arc::new(move || {
+        team::memory::drop_old_asides(&dir, ckanban_core::time::now_ms(), housekeeping::deletes_on());
+    }));
     // Run logs of tickets Done for over 30 days are compressed a few at a time (report-only with
     // CKANBAN_RUST_DELETE=0, plan 5.3).
     let compressor = ckanban_board::runs::run_log_compress::RunLogCompressor::new(root, runs.clone(), Default::default());
@@ -1014,11 +1090,17 @@ impl BoardMode {
         })
     }
 
+    /// Whether a change comes from the user, whatever its headers say: their browser or phone, or a program on this Mac
+    /// that the board didn't start (their own terminal). Nothing the board started passes: no run, job or check script.
+    async fn from_user(&self, h: &HeaderMap, peer: SocketAddr, via: Listener) -> bool {
+        guard::from_user(via, h, peer.port(), self.remote_port).await
+    }
+
     /// The team routes (`ckanban_board::team::routes`), or the request back when they don't take it. Bun's gate
     /// first, as `src/api/server.ts` runs it: the Host (403), the Origin of a change (403), then a JSON body type for
     /// POST, PATCH and PUT (415). Headers sent twice are joined, as Bun's `headers.get` does.
     #[allow(clippy::result_large_err)] // the request goes back whole, as `Native::answer` does
-    pub async fn answer_team(&self, req: Request<Incoming>) -> Result<Response<Body>, Request<Incoming>> {
+    pub async fn answer_team(&self, req: Request<Incoming>, peer: SocketAddr, via: Listener) -> Result<Response<Body>, Request<Incoming>> {
         let h = req.headers();
         if wants_upgrade(h) {
             return Err(req);
@@ -1027,7 +1109,9 @@ impl BoardMode {
         // A path Bun can't decode gets its "malformed URL" answer from Bun.
         let Some(parts) = path.strip_prefix("/api/").and_then(api_parts) else { return Err(req) };
         let method = req.method().as_str().to_string();
-        if !team::routes::claims(&method, &parts) {
+        // Jobs, right now and deleting need the run loop, schedules and meetings too (`ckanban_board::teammates`).
+        let of_mates = teammates::claims(&method, &parts);
+        if !of_mates && !team::routes::claims(&method, &parts) {
             return Err(req);
         }
         let host_ok = joined(h, HOST.as_str()).is_some_and(|host| ["localhost", "127.0.0.1"].iter().any(|l| host == format!("{l}:{}", self.public_port)));
@@ -1047,6 +1131,18 @@ impl BoardMode {
         }
         let has = |n: &str| request::has(h, n);
         let from_run = has(RUN_HEADER) || has(HUDDLE_HEADER);
+        // The teammates and what they remember go into every later run, and who works at all is the user's to say, so a run
+        // can't change them by leaving its header out (`from_user`).
+        if mutation && !from_run && !self.from_user(h, peer, via).await {
+            let what = if teammates::only_user(&method, &parts) {
+                "Deleting teammates or changing who does what"
+            } else if parts.get(2).is_some_and(|p| p == "memory" || p == "huddle-notes") {
+                "Changing what the teammates know"
+            } else {
+                "Changing the teammates"
+            };
+            return Ok(self.json(403, &serde_json::json!({ "error": crate::guard::refusal(what) }), false));
+        }
         let scope = query_param(req.uri().query().unwrap_or(""), "scope");
         let body: Bytes = if wants_body {
             match Limited::new(req.into_body(), MAX_BODY).collect().await {
@@ -1059,10 +1155,10 @@ impl BoardMode {
         } else {
             Bytes::new()
         };
-        let t = self.team.clone();
+        let (t, mates) = (self.team.clone(), self.mates.clone());
         let answer = tokio::task::spawn_blocking(move || {
             let call = team::routes::Call { method: &method, parts: &parts, scope, from_run, body: &body };
-            team::routes::answer(&t, &call)
+            if of_mates { mates.answer(&call) } else { team::routes::answer(&t, &call) }
         })
         .await;
         Ok(match answer {
@@ -1104,6 +1200,11 @@ impl BoardMode {
         }
         let text = |n: &str| request::header_text(h, n).filter(|v| !v.is_empty());
         let (run, agent, source) = (text(RUN_HEADER), text(HUDDLE_HEADER), text(write_routes::SOURCE_HEADER));
+        // Saving a huddle's learning saves a teammate, a squad or a note: the same caller check as the team routes, so a
+        // helper can't approve its own proposal by leaving its header out.
+        if mutation && run.is_none() && agent.is_none() && parts.get(4).is_some_and(|p| p == "learnings") && !self.from_user(h, peer, via).await {
+            return Ok(self.json(403, &json!({ "error": guard::refusal("Saving, editing or discarding learnings") }), false));
+        }
         let headers = h.clone();
         let method = req.method().as_str().to_string();
         let query = req.uri().query().unwrap_or("").to_string();
@@ -1124,8 +1225,9 @@ impl BoardMode {
         // before it; reads take no lock and ask only when a route needs it.
         let (port, remote_port, phone) = (peer.port(), self.remote_port, via.is_phone());
         let checked = if phone && method != "GET" { Some(crate::guard::user_on(via, &headers, port, remote_port).await) } else { None };
+        let conn = guard::conn();
         let answer = tokio::task::spawn_blocking(move || {
-            let phone_user = move || checked.unwrap_or_else(|| ckanban_board::tickets::writer::block(crate::guard::user_on(via, &headers, port, remote_port)));
+            let phone_user = move || checked.unwrap_or_else(|| ckanban_board::tickets::writer::block(guard::in_conn(conn.clone(), guard::user_on(via, &headers, port, remote_port))));
             let user: Option<&(dyn Fn() -> bool + Sync)> = if phone { Some(&phone_user) } else { None };
             let r = huddle_mod::routes::Req { method: &method, parts: &parts, query: &query, run, agent, source, body: &body, user };
             huddle_mod::routes::answer(&hs, &r)
@@ -1170,6 +1272,10 @@ impl BoardMode {
         }
         let has = |n: &str| request::has(h, n);
         let from_run = has(RUN_HEADER) || has(HUDDLE_HEADER);
+        // Saving, dropping or undoing a lesson (opening the page, `seen`, changes none): as the memory itself.
+        if mutation && !from_run && parts.get(2).is_some_and(|p| p == "learned") && parts.len() > 4 && !self.from_user(h, peer, via).await {
+            return Ok(self.json(403, &json!({ "error": guard::refusal("Changing what the teammates know") }), false));
+        }
         let count_only = query_param(req.uri().query().unwrap_or(""), "count").as_deref() == Some("1");
         let headers = h.clone();
         let remote_port = self.remote_port;
@@ -1241,11 +1347,12 @@ impl BoardMode {
         // `userOnly` and `isOutsideBoard` look at the caller (the phone that passed its gate is the user).
         let (port, phone, remote_port) = (peer.port(), via.is_phone(), self.remote_port);
         let (uh, oh) = (headers.clone(), headers);
+        let (uc, oc) = (guard::conn(), guard::conn());
         let user = move |what: &str| -> Result<(), (u16, String)> {
-            let allowed = ckanban_board::tickets::writer::block(crate::guard::user_on(via, &uh, port, remote_port));
+            let allowed = ckanban_board::tickets::writer::block(guard::in_conn(uc.clone(), crate::guard::user_on(via, &uh, port, remote_port)));
             if allowed { Ok(()) } else { Err((403, crate::guard::refusal(what))) }
         };
-        let outside = move || !phone && !request::has(&oh, "origin") && ckanban_board::tickets::writer::block(crate::guard::outside_board(port, std::process::id()));
+        let outside = move || !phone && !request::has(&oh, "origin") && ckanban_board::tickets::writer::block(guard::in_conn(oc.clone(), crate::guard::outside_board(port, std::process::id())));
         let (s, writes) = (self.schedules.clone(), self.writes.clone());
         let answer = tokio::task::spawn_blocking(move || {
             let view = |slug: &str, id: &str| writes.view_now_pub(slug, id);
@@ -1374,6 +1481,11 @@ impl BoardMode {
         let content_type = header("content-type").map(|t| t.split(';').next().unwrap_or("").trim().to_lowercase()).unwrap_or_default();
         let file_name = header("x-file-name").and_then(|n| ckanban_board::tickets::files::decode_uri_component(&n));
         let (run, huddle, source) = (header(RUN_HEADER), header(HUDDLE_HEADER).is_some(), header(write_routes::SOURCE_HEADER));
+        // Who works at a desk, its limit wait and its waiting messages are the user's: a run the route sees as one gets
+        // the route's own refusal, anything else the board started this one.
+        if mutation && run.is_none() && !huddle && users_desk(&path) && !self.from_user(h, peer, via).await {
+            return Ok(self.json(403, &json!({ "error": guard::refusal("Changing who works at a ticket, its usage limit wait or a waiting message") }), false));
+        }
         // A remote agent's name (only the daemon's own /mcp endpoint sets it; it names, it grants nothing).
         let agent = header(write_routes::AGENT_HEADER).map(|n| percent_encoding::percent_decode_str(&n).decode_utf8_lossy().into_owned()).filter(|n| !n.trim().is_empty());
         let headers = h.clone();
@@ -1389,12 +1501,15 @@ impl BoardMode {
         let (port, remote_port) = (peer.port(), self.remote_port);
         // The owner's phone (its gate passed on the phone listener) is the user when it really came through Tailscale
         // from another device (`guard::phone_user`).
+        let conn = guard::conn();
+        let (c, fh) = (conn.clone(), headers.clone());
         let user: Arc<dyn Fn() -> bool + Send + Sync> = match via {
-            Listener::Remote => Arc::new(move || ckanban_board::tickets::writer::block(crate::guard::phone_user(&headers, port, remote_port))),
-            Listener::Cloudflare => Arc::new(move || ckanban_board::tickets::writer::block(crate::guard::cloudflare_user(&headers, port))),
-            Listener::Local => Arc::new(move || ckanban_board::tickets::writer::block(crate::guard::user_only(&headers, port))),
+            Listener::Remote => Arc::new(move || ckanban_board::tickets::writer::block(guard::in_conn(c.clone(), crate::guard::phone_user(&headers, port, remote_port)))),
+            Listener::Cloudflare => Arc::new(move || ckanban_board::tickets::writer::block(guard::in_conn(c.clone(), crate::guard::cloudflare_user(&headers, port)))),
+            Listener::Local => Arc::new(move || ckanban_board::tickets::writer::block(guard::in_conn(c.clone(), crate::guard::user_only(&headers, port)))),
         };
-        let r = write_routes::Req { method, path, query, run, huddle, source, agent, content_type, file_name, body, user };
+        let from_user: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(move || ckanban_board::tickets::writer::block(guard::in_conn(conn.clone(), guard::from_user(via, &fh, port, remote_port))));
+        let r = write_routes::Req { method, path, query, run, huddle, source, agent, content_type, file_name, body, user, from_user };
         let writes = self.writes.clone();
         let reply = match tokio::task::spawn_blocking(move || writes.answer(&r)).await {
             Ok(Some(reply)) => reply,
@@ -1509,6 +1624,10 @@ impl BoardMode {
 
     /// Every request in board mode, from this Mac's listener (`via` Local) or the phone access listener (Remote).
     pub async fn handle(self: &Arc<Self>, req: Request<Incoming>, peer: SocketAddr, via: Listener, native: &Native, web: &Web) -> Response<Body> {
+        // The page in the user's browser: find out who holds this connection now, so their first click doesn't wait.
+        if via == Listener::Local && guard::looks_like_browser(req.headers()) {
+            guard::warm(peer.port());
+        }
         let mut res = self.route(req, peer, via, native, web).await;
         if via == Listener::Remote {
             res.headers_mut().insert(LISTENER_HEADER, HeaderValue::from_static("remote"));
@@ -1671,7 +1790,7 @@ impl BoardMode {
             Ok(res) => return res,
             Err(r) => r,
         };
-        let req = match self.answer_team(req).await {
+        let req = match self.answer_team(req, peer, via).await {
             Ok(res) => return res,
             Err(r) => r,
         };
@@ -1756,9 +1875,51 @@ impl BoardMode {
             mcp.start();
             phone.watch();
             self.watch_claude_signin(claude);
+            self.move_to_teammates();
             // The helper offers a check-in only when some MCP server works (`checkinOffer`).
             self.mirror_mcp(mcp);
         }
+    }
+
+    /// Older boards get their AIs' own teammates once (`team::moving`), in the background: after the ticket lists are
+    /// in memory and the AIs were looked at, so nothing waits for it.
+    fn move_to_teammates(&self) {
+        use ckanban_board::team::moving;
+        let (root, team, runs, index, catalog) = (self.root.clone(), self.team.clone(), self.runs.clone(), self.core.index.clone(), self.catalog.clone());
+        tokio::spawn(async move {
+            let r = root.clone();
+            if tokio::task::spawn_blocking(move || moving::done(&r)).await.unwrap_or(true) {
+                return;
+            }
+            // Whether Claude is signed in is asked at start too; a check that takes longer counts as signed in, as it
+            // does everywhere.
+            for _ in 0..60 {
+                if catalog.claude_login().is_none_or(|l| l.signed_in().is_some()) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            let moved = tokio::task::spawn_blocking(move || {
+                index.wait_loaded(Duration::from_secs(600));
+                if index.still_loading() {
+                    return Err("the tickets aren't read yet".to_string());
+                }
+                let ready = runs.ai_states().into_iter().filter(|s| s.ready).map(|s| s.id).collect();
+                // One look over each board's tickets in memory, once in the life of a data folder.
+                let tickets = |slug: &str| {
+                    let list = runs.tickets.list(slug);
+                    list.tickets.iter().filter_map(|t| ckanban_board::provider::conversation_provider(&t.json).or_else(|| t.s("provider"))).map(str::to_string).collect()
+                };
+                moving::move_boards(&team, &moving::InUse { ready, tickets: &tickets }, &mut |_| true)
+            })
+            .await;
+            match moved {
+                Ok(Ok(m)) if m.added.is_empty() && m.twins == 0 => {}
+                Ok(Ok(m)) => eprintln!("ckanban-rs: every AI in use has its own teammate now ({} added, {} twins are ordinary teammates)", m.added.len(), m.twins),
+                Ok(Err(e)) => eprintln!("ckanban-rs: the teammates weren't set up, tried again at the next start: {e}"),
+                Err(e) => eprintln!("ckanban-rs: the teammates weren't set up, tried again at the next start: {e}"),
+            }
+        });
     }
 
     /// Phone access through Cloudflare's setup, with the daemon's gate port (set before this) and the connector, which
@@ -2001,9 +2162,10 @@ impl BoardMode {
                 if put && !self.is_owner(h, via, peer_port).await {
                     return self.error(StatusCode::FORBIDDEN, &guard::refusal("Changing the floating AIs"));
                 }
-                let ais = crate::floating_ais::on_this_mac(&self.catalog, &self.root).await;
+                // The board whose teammates are asked for (none: the AIs alone).
+                let faces = crate::floating_ais::of_board(&self.catalog, &self.team, &self.root, query_value(query, "profile")).await;
                 let root = self.root.clone();
-                let choice = if put {
+                let v = if put {
                     let b = match read_body(body).await {
                         Ok(bytes) => match std::str::from_utf8(&bytes).ok().and_then(ckanban_board::runs::js::parse) {
                             Some(v) => v,
@@ -2011,19 +2173,23 @@ impl BoardMode {
                         },
                         Err(e) => return self.error(StatusCode::PAYLOAD_TOO_LARGE, &e),
                     };
-                    let listed = crate::floating_ais::ids(&ais);
-                    match tokio::task::spawn_blocking(move || ckanban_core::floating_ais::put(&root, &b, &listed)).await {
-                        Ok(Ok(c)) => c,
+                    let saved = tokio::task::spawn_blocking(move || {
+                        let r = ckanban_core::floating_ais::put(&root, &b, &faces.here, |n| faces.renamed(n));
+                        r.map(|c| faces.answer(c))
+                    });
+                    match saved.await {
+                        Ok(Ok(v)) => v,
                         Ok(Err((status, why))) => return self.error(StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST), &why),
                         Err(_) => return self.error(StatusCode::INTERNAL_SERVER_ERROR, "save failed"),
                     }
                 } else {
-                    tokio::task::spawn_blocking(move || ckanban_core::floating_ais::Choice::load(&root)).await.unwrap_or_default()
+                    let kept = tokio::task::spawn_blocking(move || faces.answer(ckanban_core::floating_ais::Choice::load(&root)));
+                    kept.await.unwrap_or_else(|_| json!({ "ais": [] }))
                 };
-                let v = crate::floating_ais::answer(ais, &choice);
                 if put {
-                    // Every open page (other browsers, the phone) follows the change.
-                    self.core.bus.emit_json(json!({ "type": "floating-ais.updated", "ais": v["ais"] }));
+                    // Every open page (other browsers, the phone) follows the change. It asks for its own board's list:
+                    // each board has its own teammates.
+                    self.core.bus.emit_json(json!({ "type": "floating-ais.updated" }));
                 }
                 self.json_at(StatusCode::OK, &v)
             }
@@ -2165,6 +2331,15 @@ fn boards(root: &Path) -> Vec<String> {
 fn joined(h: &HeaderMap, name: &str) -> Option<String> {
     let vals: Vec<String> = h.get_all(name).iter().map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned()).collect();
     (!vals.is_empty()).then(|| vals.join(", "))
+}
+
+/// The ticket routes only the user changes whose caller is checked (`BoardMode::from_user`): the desk, its limit wait, the
+/// hand-off and a waiting message.
+fn users_desk(path: &str) -> bool {
+    // Read the way the write routes read it, so no spelling of the path gets past.
+    let parts = ckanban_board::index::routes::path_parts(path).unwrap_or_default();
+    let p: Vec<&str> = parts.iter().map(String::as_str).collect();
+    matches!(p.as_slice(), ["profiles", _, "tickets", _, "desk", _] | ["profiles", _, "tickets", _, "limit" | "handoff"] | ["profiles", _, "tickets", _, "queued", _])
 }
 
 /// The path parts after `/api/` as Bun splits them (`split("/").filter(Boolean)`, then `decodeURIComponent`); None

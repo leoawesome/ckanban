@@ -20,6 +20,7 @@ import { AiSection } from "./AiSection";
 import { GeneralSection } from "./GeneralSection";
 import { WorkSection } from "./WorkSection";
 import { ChecksSection } from "./ChecksSection";
+import { useBoardTeammates } from "./TasksGroup";
 import { ToolsSection } from "./ToolsSection";
 import { useBoardForm } from "./useBoardForm";
 import {
@@ -34,7 +35,7 @@ const ICONS: Record<SectionId, ReactNode> = {
   tools: <PlugIcon size={16} />,
 };
 
-export function BoardSettingsDialog({ profile, onClose, onSaved, onDeleted, onManageAccounts }: {
+export function BoardSettingsDialog({ profile, onClose, onSaved, onDeleted, onManageAccounts, onOpenTeam }: {
   profile: Profile;
   onClose: () => void;
   /** Saved: the window stays open and says so; the board reloads its list of boards. */
@@ -42,6 +43,8 @@ export function BoardSettingsDialog({ profile, onClose, onSaved, onDeleted, onMa
   onDeleted: () => void;
   /** Close and open the header usage panel's account list (Claude accounts are switched there, for every board). */
   onManageAccounts: () => void;
+  /** Close and open this teammate in the Team screen. */
+  onOpenTeam?: (name: string) => void;
 }) {
   const f = useBoardForm(profile);
   const phone = usePhone();
@@ -121,10 +124,11 @@ export function BoardSettingsDialog({ profile, onClose, onSaved, onDeleted, onMa
     }
   };
 
+  const team = useBoardTeammates(profile.slug);
   const inUse = aisInUse(list, f);
   const summary: Record<SectionId, string> = {
     general: generalSummary(f.name, f.keepAwake, machine()),
-    ai: aiSummary(AI_NAMES[f.boardAi], 1 + aiCards(list, f).length),
+    ai: aiSummary(team.list?.default ? `@${team.list.default}` : AI_NAMES[f.boardAi], 1 + aiCards(list, f).length),
     work: workSummary(f.shownWorkspace === "folder", f.folderTurns, f.setupCommand),
     checks: checksSummary(f.doneCheck, f.cap),
     tools: toolsSummary(f.artifacts, f.connectorMode, f.keepConnectors.length),
@@ -170,7 +174,7 @@ export function BoardSettingsDialog({ profile, onClose, onSaved, onDeleted, onMa
                   <h3 className="bset-sec-title">{s.name}</h3>
                   <p className="bset-sec-intro">{s.intro}</p>
                   {s.id === "general" && <GeneralSection f={f} ticketCount={ticketCount} onDelete={() => setConfirmDelete(true)} />}
-                  {s.id === "ai" && <AiSection f={f} onManageAccounts={() => ask.leave(onManageAccounts)} />}
+                  {s.id === "ai" && <AiSection f={f} team={team} onManageAccounts={() => ask.leave(onManageAccounts)} onOpenTeam={onOpenTeam && ((name) => ask.leave(() => onOpenTeam(name)))} />}
                   {s.id === "work" && <WorkSection f={f} />}
                   {s.id === "checks" && <ChecksSection f={f} slug={profile.slug} shown={active === "checks" && (!phone || phoneOpen)} otherNames={orList(inUse.map((id) => AI_NAMES[id]))} />}
                   {s.id === "tools" && <ToolsSection f={f} />}

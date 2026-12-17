@@ -47,13 +47,13 @@ const KNOWN: Record<string, Known> = {
   "system tools": { label: "Built-in tools", hint: "Claude Code's built-in tools: read, edit, run commands", color: "#e07a3a" },
   "mcp tools": { label: "Connected app tools", hint: "Tools from connected apps (MCP servers) loaded up front", color: "#3fb68b" },
   "system prompt": { label: "System prompt", hint: "Claude Code's own standing instructions", color: "#e8a72c" },
-  "skills": { label: "Skills", hint: "Short descriptions of the skills Claude can use", color: "#8a8780" },
+  "skills": { label: "Skills", hint: "Short descriptions of the skills your teammate can use", color: "#8a8780" },
   "memory files": { label: "Memory files", hint: "CLAUDE.md and saved memories", color: "#a29f97" },
-  "mcp server instructions": { label: "Connected app instructions", hint: "Instructions that connected apps give Claude", color: "#b8b5ad" },
+  "mcp server instructions": { label: "Connected app instructions", hint: "Instructions that connected apps give your teammate", color: "#b8b5ad" },
   "autocompact buffer": { label: "Room to summarise", hint: "Kept free so the chat can be summarised when it gets long", color: "#c9c6bd" },
-  "free space": { label: "Free space", hint: "Space left before Claude has to summarise", color: "transparent" },
-  "mcp tools (deferred)": { label: "Connected app tools (on demand)", hint: "Available but only loaded when Claude asks for them: not counted as used", color: "var(--border)" },
-  "system tools (deferred)": { label: "Built-in tools (on demand)", hint: "Available but only loaded when Claude asks for them: not counted as used", color: "var(--border)" },
+  "free space": { label: "Free space", hint: "Space left before your teammate has to summarise", color: "transparent" },
+  "mcp tools (deferred)": { label: "Connected app tools (on demand)", hint: "Available but only loaded when your teammate asks for them: not counted as used", color: "var(--border)" },
+  "system tools (deferred)": { label: "Built-in tools (on demand)", hint: "Available but only loaded when your teammate asks for them: not counted as used", color: "var(--border)" },
 };
 /** Colours for rows Claude Code adds later (they keep their own label). */
 const EXTRA = ["#9b6bd1", "#d0598a", "#4fa3b5", "#7a8f3a"];

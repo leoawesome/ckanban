@@ -263,7 +263,10 @@ describe("team", () => {
     expect(general.endsWith("-->\n")).toBe(true);
     const repo = await d.api("PUT", `${base}/huddle-notes/_all/repo`, { notes: [{ text: "This repo has no git." }] });
     expect(repo.status).toBe(200);
-    expect(readFileSync(join(d.home, "profiles", SLUG, "huddle-notes", "_all.md"), "utf8")).toStartWith("# Huddle notes: all roles, this repo\n");
+    // What every teammate on one board knows is the board's own file (the Memory's shared part).
+    expect(repo.data).toEqual([{ text: "This repo has no git.", by: "you", date: null, huddle: null, replies: false }]);
+    expect(readFileSync(join(d.home, "profiles", SLUG, "learned-rules.md"), "utf8")).toEndWith("\n\n- This repo has no git. <!-- by you, for all runs -->\n");
+    expect(existsSync(join(d.home, "profiles", SLUG, "huddle-notes", "_all.md"))).toBe(false);
 
     const all = (await d.api("GET", `${base}/huddle-notes`)).data.notes;
     expect(all.reviewer.general.map((n: any) => n.text)).toEqual(["Read the tests first.", "Name the file."]);

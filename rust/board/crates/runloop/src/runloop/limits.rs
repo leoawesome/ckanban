@@ -5,9 +5,10 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 
-use super::board::{RunError, RunLoop, now_iso, obj};
+use super::board::{RunError, RunLoop, msg_state, now_iso, obj, queued_of};
 use super::limit::{AUTO_CONTINUE_PER_DAY, CONTINUE_DELAY_MS, CONTINUE_TEXT, clock_time, day_key, parse_reset};
 use super::types::ChatOptions;
+use crate::index::desk;
 use crate::index::ticket::Tk;
 use crate::provider::run::DEFAULT_STALL_MINUTES;
 
@@ -61,7 +62,7 @@ impl RunLoop {
         let msg = format!("Stopped at ${} cap", fixed2(cap));
         let why = match with_workflows {
             None => "this run spent its budget before it finished".to_string(),
-            Some(w) => format!("this run and its workflow's helper agents spent ${}, so the board stopped the run and its workflow", fixed2(w)),
+            Some(w) => format!("this run and its extra agents spent ${}, so the board stopped the run and its workflow", fixed2(w)),
         };
         self.note(slug, id, &format!("{msg}: {why}. Continue it with more budget, or change the ticket's cap in its ⋯ menu."));
         let mut p = base;
@@ -116,8 +117,11 @@ impl RunLoop {
         if capped && !off {
             limit.insert("capped".into(), Value::Bool(true));
         }
+        // A message of the user's this run never read waits for the reset too, and turns the automatic continue on, as one
+        // sent while it rests does (`hold`).
+        let unread = queued_of(&t).iter().any(|m| msg_state(m) == "queued" && desk::of_user(m));
         let when = clock_time(reset, now);
-        let next = if auto {
+        let next = if auto || unread {
             format!("It continues automatically at {when}.")
         } else if capped && !off {
             format!("It resets at {when}; it already continued automatically {AUTO_CONTINUE_PER_DAY} times today, so continue it yourself.")
@@ -128,10 +132,28 @@ impl RunLoop {
         let mut p = base;
         p.extend(obj(json!({ "outcome": "limit", "error": message, "limit": limit })));
         self.patch_quiet(slug, id, p);
+        // Messages this run never read wait for the teammate (after the write above, so one sent meanwhile counts too).
+        let _ = self.tickets.update_with(slug, id, |meta| {
+            let mut p = Map::new();
+            let mine = |m: &Value| m.as_object().is_some_and(|m| msg_state(m) == "queued" && desk::of_user(m));
+            if meta.get("queued").and_then(Value::as_array).is_some_and(|q| q.iter().any(mine))
+                && let Some(l) = meta.get("limit").and_then(Value::as_object).and_then(desk::hold_limit)
+            {
+                p.insert("limit".into(), l);
+            }
+            if let Some(q) = desk::set_state(meta, "queued", desk::HELD) {
+                p.insert("queued".into(), q);
+            }
+            Ok(p)
+        });
     }
 
     /// `continueAfterLimit`: "continue" to the same session through the normal chat path. auto: the board's own.
     pub fn continue_after_limit(&self, slug: &str, id: &str, auto: bool) -> Result<Arc<Tk>, RunError> {
+        if !auto {
+            self.get(slug, id).ok_or_else(|| RunError::other(format!("ticket {id} not found")))?;
+        }
+        self.snap_for_go_on(slug, id, None);
         // One decision: Continue now and the automatic continue can't both send "continue".
         let _g = self.decide.lock();
         let t = self.get(slug, id).ok_or_else(|| RunError::other(format!("ticket {id} not found")))?;
@@ -143,9 +165,15 @@ impl RunLoop {
             let day = day_key(self.now());
             let prev = t.get("autoContinued").filter(|a| a.get("day").and_then(Value::as_str) == Some(&day)).and_then(|a| a.get("count")).and_then(Value::as_f64).unwrap_or(0.0);
             self.patch(slug, id, obj(json!({ "autoContinued": { "day": day, "count": ckanban_core::jsnum::num(prev + 1.0) } })))?;
-            self.note(slug, id, "The usage limit has reset: sent \"continue\".");
+            let n = crate::index::desk::held(&t.json);
+            let sent = match n {
+                0 => "sent \"continue\".".to_string(),
+                1 => "sent the message that waited.".to_string(),
+                n => format!("sent the {n} messages that waited."),
+            };
+            self.note(slug, id, &format!("The usage limit has reset: {sent}"));
         }
-        self.chat(slug, id, CONTINUE_TEXT, ChatOptions::default())
+        self.go_on(slug, id, None)
     }
 
     /// `setAutoContinue`: for the current wait and later limit hits of this ticket.
@@ -175,7 +203,7 @@ impl RunLoop {
         let now = self.now();
         let list = self.tickets.list(slug);
         let carry: Vec<String> = match to {
-            Some(to) => list.tickets.iter().filter(|t| Self::carry_due(t, to) && !self.is_running(slug, &t.id)).map(|t| t.id.clone()).collect(),
+            Some(to) => list.tickets.iter().filter(|t| Self::carry_due(t, to) && !self.is_running(slug, &t.id) && self.desk_account(slug, t).is_none()).map(|t| t.id.clone()).collect(),
             None => Vec::new(),
         };
         let due = list
@@ -188,7 +216,7 @@ impl RunLoop {
                     && l.and_then(|l| l.get("auto")).is_some_and(|a| crate::runs::js::truthy(Some(a)))
                     && !self.is_running(slug, &t.id)
                     && t.status != "done"
-                    && l.and_then(|l| l.get("resetAt")).and_then(Value::as_str).map(super::followup::iso_ms).is_some_and(|r| r + delay_ms <= now)
+                    && l.and_then(|l| l.get("resetAt")).and_then(Value::as_str).map(super::followup::iso_ms).is_some_and(|r| r + if l.is_some_and(|l| crate::runs::js::truthy(l.get("userSet"))) { 0.0 } else { delay_ms } <= now)
             })
             .map(|t| t.id.clone())
             .collect();
@@ -198,6 +226,7 @@ impl RunLoop {
     /// One pass of the limit watcher (blocking): Claude accounts that reset first, so the continues below use them.
     pub fn limit_tick(&self) {
         self.accounts_tick();
+        self.refresh_work();
         let to = self.carry_target();
         // Whether the account in use is signed in: asked once per pass, and only when a ticket could carry on with it.
         let mut signed_in: Option<bool> = None;
@@ -233,6 +262,10 @@ impl RunLoop {
                 }
             }
         }
+        // Messages to visitors who rested: the ones whose AI is back start.
+        self.guest_holds_tick();
+        // Resting teammates the user moved to another AI carry on there.
+        self.moved_teammates_tick();
         // Tickets that wait for their own AI or Claude account before their first run (a schedule's pick).
         self.ai_waits_tick();
     }
@@ -240,5 +273,36 @@ impl RunLoop {
     /// The boards (folders under `profiles/`).
     pub fn boards(&self) -> Vec<String> {
         self.tickets.index.board_slugs()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Map, Value, json};
+
+    use super::super::accounts::tests::{board, ticket};
+    use crate::provider::CLAUDE;
+
+    /// `limit` and the queue after a run with automatic continue off hits its limit with `queued` unread.
+    fn after_limit(queued: Value) -> (Value, String, super::super::accounts::tests::Board) {
+        let b = board();
+        let id = ticket(&b, "Footer", json!({ "status": "in_progress", "runCount": 1, "autoContinue": false, "queued": queued }));
+        b.runs.limit_hit("b", &id, Map::new(), "You've hit your limit", None, CLAUDE);
+        (b.core.tickets.get("b", &id).unwrap().get("limit").cloned().unwrap(), id, b)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_unread_message_put_back_at_the_limit_turns_the_automatic_continue_on() {
+        let mine = json!({ "id": "m1", "text": "blue footer", "state": "queued" });
+        let peers = json!({ "id": "m2", "text": "Message from ticket", "state": "queued", "fromPlanner": true });
+        let (limit, id, b) = after_limit(json!([mine, peers]));
+        assert_eq!((&limit["auto"], &limit["autoFor"]), (&json!(true), &json!({ "message": true, "was": "off" })));
+        assert!(b.core.tickets.get("b", &id).unwrap().get("queued").unwrap().as_array().unwrap().iter().all(|m| m["state"] == "held"));
+        // Taken back: the user's own setting counts again, whatever another ticket sent.
+        let t = b.runs.discard_queued("b", &id, "m1").unwrap();
+        assert_eq!(t.get("limit").unwrap()["auto"], json!(false));
+        // Only another ticket's message, or none: it stays off.
+        assert_eq!(after_limit(json!([peers])).0["auto"], json!(false));
+        assert_eq!(after_limit(json!([])).0["auto"], json!(false));
     }
 }

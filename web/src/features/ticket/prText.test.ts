@@ -47,30 +47,30 @@ describe("checksStateOf: the card's row and the ticket's bar", () => {
   };
 
   test("the board's own try is running: quiet line with the try number, no button", () => {
-    expect(line({ pr: one, status: "in_progress", running: true, prAutoFix: fix(1) })).toBe("1 check failed. Claude is fixing it (try 1 of 2).");
-    expect(line({ status: "in_progress", running: true, prAutoFix: fix(2) })).toBe("2 checks failed. Claude is fixing it (try 2 of 2).");
+    expect(line({ pr: one, status: "in_progress", running: true, prAutoFix: fix(1) })).toBe("1 check failed. Your teammate is fixing it (try 1 of 2).");
+    expect(line({ status: "in_progress", running: true, prAutoFix: fix(2) })).toBe("2 checks failed. Your teammate is fixing it (try 2 of 2).");
   });
 
   test("another run, a task of the feature, or the board about to send: Claude is on it", () => {
-    expect(line({ pr: one, status: "in_progress", running: true })).toBe("1 check failed. Claude is on it.");
-    expect(line({ pr: one, familyWorking: 1 })).toBe("1 check failed. Claude is on it.");
-    expect(line({ pr: one, familyWorking: 2, prAutoFix: fix(2) })).toBe("1 check failed. Claude is on it.");
+    expect(line({ pr: one, status: "in_progress", running: true })).toBe("1 check failed. Your teammate is on it.");
+    expect(line({ pr: one, familyWorking: 1 })).toBe("1 check failed. Your teammate is on it.");
+    expect(line({ pr: one, familyWorking: 2, prAutoFix: fix(2) })).toBe("1 check failed. Your teammate is on it.");
     // Not sent yet, or a new push since the last send: the board sends within minutes.
-    expect(line({ pr: one })).toBe("1 check failed. Claude is on it.");
-    expect(line({ pr: one, prAutoFix: fix(1, "old") })).toBe("1 check failed. Claude is on it.");
+    expect(line({ pr: one })).toBe("1 check failed. Your teammate is on it.");
+    expect(line({ pr: one, prAutoFix: fix(1, "old") })).toBe("1 check failed. Your teammate is on it.");
     // A try for an older PR doesn't count for this one.
-    expect(line({ pr: one, prAutoFix: { ...fix(2), url: "https://github.com/o/r/pull/1" } })).toBe("1 check failed. Claude is on it.");
+    expect(line({ pr: one, prAutoFix: { ...fix(2), url: "https://github.com/o/r/pull/1" } })).toBe("1 check failed. Your teammate is on it.");
   });
 
   test("after 2 tries: the red chip, Try again and the note", () => {
     const s = checksStateOf(ticket({ pr: one, prAutoFix: fix(2) }));
     expect(s).toEqual({ kind: "retry", f: { number: 412, names: ["test"] }, triedOut: true });
     expect(failingChipText(s!.f)).toBe("1 check failed");
-    expect(triedOutNote(s!.f)).toBe("Claude tried twice and the check still fails.");
-    expect(triedOutNote({ number: 412, names: ["test", "lint"] })).toBe("Claude tried twice and the checks still fail.");
+    expect(triedOutNote(s!.f)).toBe("Your teammate tried twice and the check still fails.");
+    expect(triedOutNote({ number: 412, names: ["test", "lint"] })).toBe("Your teammate tried twice and the checks still fail.");
   });
 
-  test("Claude ended without pushing a new commit: Try again without the tried-twice note", () => {
+  test("Your teammate ended without pushing a new commit: Try again without the tried-twice note", () => {
     expect(checksStateOf(ticket({ prAutoFix: fix(1) }))).toMatchObject({ kind: "retry", triedOut: false });
   });
 

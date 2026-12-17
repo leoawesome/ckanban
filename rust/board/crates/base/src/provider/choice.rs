@@ -191,6 +191,28 @@ pub fn stand_in_text(ai: &str, stand_in: Option<&str>) -> String {
     }
 }
 
+/// Words in a model's id that say it is the AI's light one.
+const LIGHT_WORDS: [&str; 5] = ["flash", "lite", "mini", "nano", "haiku"];
+
+fn is_light(id: &str) -> bool {
+    id.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| LIGHT_WORDS.contains(&w))
+}
+
+/// What a short background call runs with on an AI other than Claude: never more than the board's own `model` and
+/// `effort` for it. The AI's light model when it lists one (else the board's), at "low" or the lowest effort it has.
+pub fn light(info: Option<&AiInfo>, model: Option<&str>, effort: Option<&str>) -> (Option<String>, Option<String>) {
+    let Some(info) = info else { return (model.map(str::to_string), effort.map(str::to_string)) };
+    let now = model.or_else(|| info.default_model().map(|m| m.id.as_str()));
+    let lighter = info.models.iter().find(|m| is_light(&m.id)).map(|m| m.id.as_str()).filter(|_| !now.is_some_and(is_light));
+    let model = lighter.or(model);
+    let offered = info.efforts(model);
+    let cap = effort.and_then(rank).unwrap_or(usize::MAX).min(rank("low").unwrap_or(0));
+    let at = |e: &String| rank(e).unwrap_or(usize::MAX);
+    // The highest one that is not over "low" or what the board has; none that low: the lowest there is.
+    let effort = offered.iter().filter(|e| at(e) <= cap).max_by_key(|e| at(e)).or_else(|| offered.iter().min_by_key(|e| at(e)));
+    (model.map(str::to_string), effort.cloned())
+}
+
 fn rank(effort: &str) -> Option<usize> {
     EFFORT_SCALE.iter().position(|e| *e == effort)
 }
@@ -295,6 +317,26 @@ mod tests {
 
     fn claude(ready: bool, at_limit: bool) -> AiInfo {
         ai(CLAUDE, ready, at_limit, super::super::catalog::claude_model_choices(None))
+    }
+
+    #[test]
+    fn a_background_call_gets_the_light_model_and_never_more_than_the_board_has() {
+        let o = |m: Option<&str>, e: Option<&str>| (m.map(String::from), e.map(String::from));
+        // Codex lists a lighter one; an effort over "low" comes down to it.
+        assert_eq!(light(Some(&codex()), None, Some("high")), o(Some("gpt-6.1-mini"), Some("low")));
+        assert_eq!(light(Some(&codex()), Some("gpt-6.1-sol"), None), o(Some("gpt-6.1-mini"), Some("low")));
+        // Gemini lists none: the board's model (None: the AI's default), at "low".
+        assert_eq!(light(Some(&gemini()), None, None), o(None, Some("low")));
+        // The board's own light pick stays, also when another light one comes first in the list.
+        let two = ai(GEMINI, true, false, vec![m("gemini-4-flash", &["low", "high"], false, None), m("gemini-4-flash-lite", &["minimal", "low"], true, None)]);
+        assert_eq!(light(Some(&two), Some("gemini-4-flash-lite"), Some("minimal")), o(Some("gemini-4-flash-lite"), Some("minimal")));
+        assert_eq!(light(Some(&two), None, None), o(None, Some("low")), "its default is light already");
+        // No effort as low as "low": the lowest there is. Unknown AI: the board's own words.
+        let high = ai(GEMINI, true, false, vec![m("g", &["high", "medium"], true, None)]);
+        assert_eq!(light(Some(&high), None, Some("high")), o(None, Some("medium")));
+        assert_eq!(light(None, Some("x"), Some("high")), o(Some("x"), Some("high")));
+        // A word of its own, not a piece of one.
+        assert!(is_light("gpt-5-mini") && !is_light("gemini-4-hydrogen") && !is_light("minimax-2"));
     }
 
     #[test]

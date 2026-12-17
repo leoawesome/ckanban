@@ -28,9 +28,14 @@ pub struct Req<'a> {
     pub user: Option<&'a (dyn Fn() -> bool + Sync)>,
 }
 
+/// `/profiles/:p/tickets/:id/meeting/options`.
+fn is_options(parts: &[String]) -> bool {
+    parts.len() == 6 && parts[2] == "tickets" && parts[4] == "meeting" && parts[5] == "options"
+}
+
 /// Whether the huddle routes take this request.
 pub fn claims(parts: &[String]) -> bool {
-    parts.len() >= 3 && parts[0] == "profiles" && parts[2] == "huddles"
+    parts.len() >= 3 && parts[0] == "profiles" && (parts[2] == "huddles" || is_options(parts))
 }
 
 type Out = Result<(u16, Value), Fail>;
@@ -86,12 +91,15 @@ const NOT_YET: &str = "not in the Rust board yet";
 pub fn answer(hs: &Huddles, r: &Req) -> (u16, Value) {
     // Reads go without the lock (a list of every huddle takes a while); changes one at a time.
     let out = if r.method == "GET" {
-        route(hs, r, &[])
+        route(hs, r, &[], &[])
     } else {
         // Starting a huddle or adding a helper needs the AIs' states, and the first read waits for each AI's probe:
         // read them before the lock, so other huddles don't wait with it.
         let ais = if needs_ais(r) { hs.team.ais() } else { Vec::new() };
-        hs.op(|hs| route(hs, r, &ais))
+        // Who is left out of a start with only some says why they rest: their Claude accounts, read before the lock too.
+        let start = r.method == "POST" && r.parts.len() == 3;
+        let accts = if start && body(r).is_ok_and(|b| get(&b, "only").is_some_and(|o| !o.is_null())) { hs.people_now().accts } else { Vec::new() };
+        hs.op(|hs| route(hs, r, &ais, &accts))
     };
     match out {
         Ok(x) => x,
@@ -111,10 +119,36 @@ fn needs_ais(r: &Req) -> bool {
     r.method == "POST" && (rest.is_empty() || rest == ["auto"] || (rest.len() == 2 && rest[1] == "participants"))
 }
 
-fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo]) -> Out {
+/// `only` and `waitUntil` of a start (the user's own only).
+fn meeting_start(b: &Value, accts: &[super::seat_account::Acct]) -> Result<super::meeting::MeetingStart, Fail> {
+    let only = match get(b, "only") {
+        None | Some(Value::Null) => None,
+        Some(Value::Array(a)) => Some(a.iter().map(|x| x.as_str().map(str::to_string).ok_or_else(|| Fail::new(400, "only must be a list of names"))).collect::<Result<Vec<_>, _>>()?),
+        Some(_) => return Err(Fail::new(400, "only must be a list of names")),
+    };
+    let wait_until = match get(b, "waitUntil") {
+        None | Some(Value::Null) => None,
+        Some(v) => {
+            let at = v.as_str().and_then(ckanban_core::time::parse_date).filter(|t| t.is_finite()).ok_or_else(|| Fail::new(400, "waitUntil must be a time, like 2026-12-17T16:00:00Z"))?;
+            if at - ckanban_core::time::now_ms() > super::meeting::WAIT_AHEAD_MS {
+                return Err(Fail::new(400, "waitUntil is too far ahead: a meeting waits at most 8 days"));
+            }
+            Some(at)
+        }
+    };
+    Ok(super::meeting::MeetingStart { only, wait_until, accts: accts.to_vec() })
+}
+
+fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo], accts: &[super::seat_account::Acct]) -> Out {
     let slug = r.parts[1].as_str();
     if !hs.team.has_board(slug) {
         return Err(Fail::new(404, format!("board {slug} not found")));
+    }
+    if is_options(r.parts) {
+        if r.method != "GET" {
+            return Err(Fail::new(404, "not found"));
+        }
+        return Ok((200, hs.meeting_options(slug, &r.parts[3])?));
     }
     let rest = &r.parts[3..];
     let m = r.method;
@@ -130,7 +164,7 @@ fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo]) -> Out 
         let mut it = run.split('/');
         let (run_slug, ticket) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
         if who.run.is_none() || who.agent.is_some() || run_slug != slug || ticket.is_empty() {
-            return Err(Fail::new(403, "only a board run of the host ticket can start an auto huddle; propose a roster with propose_huddle instead"));
+            return Err(Fail::new(403, "only a board run of the huddle's ticket can start an auto huddle; propose a roster with propose_huddle instead"));
         }
         let b = body(r)?;
         let str_of = |k: &str| get(&b, k).and_then(Value::as_str).map(str::to_string);
@@ -178,7 +212,10 @@ fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo]) -> Out 
             let roster = get(&b, "roster").and_then(Value::as_array).cloned().unwrap_or_default();
             let max_p = number(get(&b, "maxParticipants")).filter(|x| *x != 0.0 && !x.is_nan());
             let max_c = number(get(&b, "maxCostUsd"));
-            let h = hs.create_by(slug, &ticket, roster, max_p, max_c, squad.as_deref(), get(&b, "topic"), &super::service::Origin::default(), ais)?;
+            // `question` is what the meeting should answer: the huddle's topic.
+            let question = get(&b, "question").filter(|q| !q.is_null()).or(get(&b, "topic"));
+            let origin = super::service::Origin { how: meeting_start(&b, accts)?, ..Default::default() };
+            let h = hs.create_by(slug, &ticket, roster, max_p, max_c, squad.as_deref(), question, &origin, ais)?;
             return Ok((201, hs.view(slug, &h)));
         }
         return Err(Fail::new(404, "not found"));
@@ -189,9 +226,13 @@ fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo]) -> Out 
     let (action, handle, sub, part, part_id) = (at(1), at(2), at(3), at(4), at(5));
     let view = |hs: &Huddles| -> Result<Value, Fail> { Ok(hs.view(slug, &hs.get(slug, &hid)?)) };
     if action.is_none() && m == "GET" {
-        let page = hs.messages_seen_by(slug, &hid, s(&me, "handle"), qnum(r.query, "before"), qnum(r.query, "since"), qnum(r.query, "limit"))?;
+        let page = hs.messages(slug, &hid, qnum(r.query, "before"), qnum(r.query, "since"), qnum(r.query, "limit"))?;
         let mut out = Map::new();
-        out.insert("huddle".into(), hs.huddle_seen_by(slug, &h, s(&me, "handle")));
+        out.insert("huddle".into(), hs.view(slug, &h));
+        // The meeting's answer, with the newest page only (a page further back changes nothing about it).
+        if qnum(r.query, "before").is_none() && qnum(r.query, "since").is_none() {
+            out.insert("result".into(), hs.result(slug, &h));
+        }
         out.insert("you".into(), me.get("handle").cloned().unwrap_or(Value::Null));
         if let Value::Object(p) = page {
             out.extend(p);
@@ -297,15 +338,6 @@ fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo]) -> Out 
         let seq = number(get(&b, "seq")).or(Some(f64::NAN));
         let h = hs.mark_seen(slug, &hid, seq)?;
         return Ok((200, hs.view(slug, &h)));
-    }
-    if m == "POST" && action == Some("twins") && handle.is_none() {
-        let b = body(r)?;
-        let seat = text_of(&b, "handle").unwrap_or_default();
-        if seat.trim().is_empty() {
-            return Err(Fail::new(400, "handle is required: the seat to add a twin of"));
-        }
-        let (twin, created, p) = hs.add_twin(slug, &hid, &me, &seat, text_of(&b, "provider").as_deref())?;
-        return Ok((201, json!({ "twin": twin, "created": created, "added": no_token(&p), "huddle": view(hs)? })));
     }
     if m == "POST" && action == Some("teammates") && handle.is_none() {
         let b = body(r)?;

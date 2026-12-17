@@ -5,8 +5,9 @@
 //! `guest_notes`).
 //!
 //! - One guest per message: the first mention that names an AI or teammate (`pick_guest`); `@main` and unknown names
-//!   are ordinary words. A teammate can't be saved with an AI's name (`team::presets::ai_name_taken`); an old one
-//!   with such a name loses to the AI.
+//!   are ordinary words. A teammate's handle comes first; an AI's name that no teammate has means that AI's own
+//!   teammate (`aiOf`), so `@codex` still finds it after a rename. An AI with no teammate gets one when it is asked
+//!   (`ask_guest`). An AI's own teammate keeps the AI's id as its desk key, so its conversation goes on after a rename.
 //! - What the ticket keeps: `guestTurns` (the newest `TURNS_KEEP` turn stubs, the user's line written before the run
 //!   starts) and `guests` (the desk: one entry per guest with its own conversation), both in the ticket file and only
 //!   written through `tickets.update_with` (merged by id or key inside the closure); answer bodies are lines of
@@ -14,8 +15,7 @@
 //! - Each guest keeps one conversation per ticket (the huddle helper's shape): resumed when it exists on the same AI,
 //!   else a fresh one with the full context and one status line saying so; a resume the AI no longer has is retried
 //!   once fresh. A guest's conversation is never the ticket's own and never another guest's.
-//! - The run: the named AI's own provider (never the ticket's), the board's model and effort for that AI (a teammate:
-//!   its own AI, model, effort and prompt), otherwise a run of the ticket as its own AI gets it (`guest_setup`: the
+//! - The run: the teammate's own AI (never the ticket's), model, effort, prompt and Claude account, otherwise a run of the ticket as its own AI gets it (`guest_setup`: the
 //!   same limits in Planning, Backlog and on a main ticket, tool servers, saved keys), board tools through an Ask pass
 //!   on this ticket (`ask_gate`), and `RunSetup.guest` (git's guest hooks: never saves or pushes, `provider::guest`).
 //!   30 minutes at most. A second mention of the same guest waits and runs next (at most `QUEUE_MAX` waiting);
@@ -163,7 +163,7 @@ fn scan(s: &str, out: &mut Vec<String>) {
 /// Who a mention names.
 #[derive(Debug, Clone, PartialEq)]
 pub enum GuestWho {
-    /// An AI by its id (`codex`): the board's model and effort for it.
+    /// An AI's own teammate by the AI's id (`codex`), also when it has another handle now.
     Ai(&'static str),
     /// A teammate by name: its own AI, model, effort and prompt.
     Teammate(String),
@@ -172,8 +172,10 @@ pub enum GuestWho {
 /// The guest a message asks.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pick {
-    /// The desk key and handle: the AI id or the teammate's name.
+    /// The desk key: the AI id or the teammate's name.
     pub key: String,
+    /// The name the user wrote.
+    pub handle: String,
     pub who: GuestWho,
     /// The other guests it named, which were not asked.
     pub others: Vec<String>,
@@ -185,31 +187,41 @@ impl Pick {
         let o: Vec<String> = self.others.iter().map(|n| format!("@{n}")).collect();
         match o.len() {
             0 => None,
-            1 => Some(format!("Only @{} was asked; mention {} in its own message.", self.key, o[0])),
-            _ => Some(format!("Only @{} was asked; mention {} and {} each in its own message.", self.key, o[..o.len() - 1].join(", "), o[o.len() - 1])),
+            1 => Some(format!("Only @{} was asked; mention {} in its own message.", self.handle, o[0])),
+            _ => Some(format!("Only @{} was asked; mention {} and {} each in its own message.", self.handle, o[..o.len() - 1].join(", "), o[o.len() - 1])),
         }
     }
 }
 
-/// The guest among `names` (as `parse_mentions` gives them): the first that names an AI or a teammate (`teammate`
-/// says whether the board has one by that name). `@main` and unknown names never are. Pure.
-pub fn pick_guest(names: &[String], teammate: impl Fn(&str) -> bool) -> Option<Pick> {
-    let mut found: Vec<(String, GuestWho)> = Vec::new();
+/// The board's teammate by a name: an AI's own one (its AI), or another.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Mate {
+    OfAi(&'static str),
+    Own,
+}
+
+/// The guest among `names` (as `parse_mentions` gives them): the first that names a teammate (`teammate` finds the
+/// board's by its handle) or an AI. `@main` and unknown names never are. Pure.
+pub fn pick_guest(names: &[String], teammate: impl Fn(&str) -> Option<Mate>) -> Option<Pick> {
+    let mut found: Vec<(String, String, GuestWho)> = Vec::new();
     for n in names {
         if n == crate::team::presets::MAIN_PRESET {
             continue;
         }
-        // An AI's own name always means the AI, even if an old teammate has it.
-        let who = match choice::ai_id(n) {
-            Some(ai) => GuestWho::Ai(ai),
-            None if teammate(n) => GuestWho::Teammate(n.clone()),
-            None => continue,
+        let who = match (teammate(n), choice::ai_id(n)) {
+            (Some(Mate::OfAi(ai)), _) | (None, Some(ai)) => GuestWho::Ai(ai),
+            (Some(Mate::Own), _) => GuestWho::Teammate(n.clone()),
+            (None, None) => continue,
         };
-        found.push((n.clone(), who));
+        // "@hoot" and "@codex" are the same one when Hoot is Codex's own teammate.
+        let key = if let GuestWho::Ai(ai) = who { ai.to_string() } else { n.clone() };
+        if !found.iter().any(|(k, _, _)| *k == key) {
+            found.push((key, n.clone(), who));
+        }
     }
     let mut it = found.into_iter();
-    let (key, who) = it.next()?;
-    Some(Pick { key, who, others: it.map(|(n, _)| n).collect() })
+    let (key, handle, who) = it.next()?;
+    Some(Pick { key, handle, who, others: it.map(|(_, n, _)| n).collect() })
 }
 
 // ---- files changed in a turn ----
@@ -565,13 +577,13 @@ fn column(status: &str) -> String {
 pub fn guest_instructions(handle: &str, ticket: (&str, &str), ticket_ai: &str, dir: &str, read_only: Option<&str>, teammate_prompt: Option<&str>) -> String {
     let (id, title) = ticket;
     let mut s = format!(
-        "You are @{handle}, a guest the user asked into the chat of ticket {id} \"{title}\" on their ckanban board. The ticket has its own AI ({ticket_ai}), which keeps working on it; you are not that AI and you don't take over its work. Your answer goes into the ticket chat as your own message, and {ticket_ai} reads it with the user's next message.\n\n# How to work\n- Answer the user's message in plain words, as long as it needs. Don't write a CKANBAN_RESULT line.\n- Read the ticket with the board tools: get_ticket (id: \"{id}\") for its description, column and comments; search_chat (ticket: \"{id}\") and read_chat for its chat. They only read this one ticket.\n- The ticket's files are in {dir}.\n"
+        "You are @{handle}, a teammate visiting ticket {id} \"{title}\" on the user's ckanban board: they asked you into its chat. {ticket_ai} sits at the ticket's desk and keeps working on it; you are not {ticket_ai} and you don't take over its work. Your answer goes into the ticket chat as your own message, and {ticket_ai} reads it with the user's next message.\n\n# How to work\n- Answer the user's message in plain words, as long as it needs. Don't write a CKANBAN_RESULT line.\n- Read the ticket with the board tools: get_ticket (id: \"{id}\") for its description, column and comments; search_chat (ticket: \"{id}\") and read_chat for its chat. They only read this one ticket.\n- The ticket's files are in {dir}.\n"
     );
     match read_only {
-        Some(why) => s.push_str(&format!("- You only read here ({why}): read and answer, and don't change the ticket's files; its own AI doesn't change them here either.\n")),
-        None => s.push_str("- You may change files when the user asks for it. List every file you changed in your answer.\n- Commands may use the internet, install packages and run tests, as the ticket's own AI's do.\n"),
+        Some(why) => s.push_str(&format!("- You only read here ({why}): read and answer, and don't change the ticket's files; {ticket_ai} doesn't change them here either.\n")),
+        None => s.push_str(&format!("- You may change files when the user asks for it. List every file you changed in your answer.\n- Commands may use the internet, install packages and run tests, as {ticket_ai} does.\n")),
     }
-    s.push_str("- Never save to version history or send changes anywhere: no git commit, push, merge, rebase, reset, stash, tag or new branch, and no pull requests or releases (git fetch and git clone are fine). The ticket's own AI saves the work.\n");
+    s.push_str(&format!("- Never save to version history or send changes anywhere: no git commit, push, merge, rebase, reset, stash, tag or new branch, and no pull requests or releases (git fetch and git clone are fine). {ticket_ai} saves the work.\n"));
     s.push_str("- Never move, create, start, stop or change tickets, and don't send messages to other tickets: your board tools only read this one.\n");
     if let Some(p) = teammate_prompt.map(js::trim).filter(|p| !p.is_empty()) {
         s.push_str(&format!("\n# Your role (@{handle})\n{p}\n"));
@@ -629,10 +641,10 @@ fn chat_digest(entries: &[Value], after: Option<&str>, ticket_ai: &str, now: f64
 /// What the guest is told about the ticket's AI mid-turn.
 pub fn mid_turn_note(ticket_ai: &str, files: &[String]) -> String {
     if files.is_empty() {
-        format!("{ticket_ai}, the ticket's own AI, is mid-turn right now and hasn't changed a file in this turn yet. Stay away from the files it is working on; if you must change one it touches, say so plainly in your answer.")
+        format!("{ticket_ai}, who sits at this ticket's desk, is mid-turn right now and hasn't changed a file in this turn yet. Stay away from the files it is working on; if you must change one it touches, say so plainly in your answer.")
     } else {
         format!(
-            "{ticket_ai}, the ticket's own AI, is mid-turn right now and has changed these files in this turn: {}. Leave those files alone; if you have to change one of them, say so plainly in your answer.",
+            "{ticket_ai}, who sits at this ticket's desk, is mid-turn right now and has changed these files in this turn: {}. Leave those files alone; if you have to change one of them, say so plainly in your answer.",
             names_line(files)
         )
     }
@@ -715,8 +727,8 @@ pub fn with_turn(mut turns: Vec<Value>, stub: &Map<String, Value>) -> Vec<Value>
         }
         _ => turns.push(Value::Object(stub.clone())),
     }
-    let cut = turns.len().saturating_sub(TURNS_KEEP);
-    turns.split_off(cut)
+    // A held turn stays past the cut: it still has to run (`guest_held`).
+    super::guest_held::cut_turns(turns, TURNS_KEEP)
 }
 
 /// The desk with `patch` merged into guest `key`'s entry.
@@ -769,27 +781,65 @@ impl RunLoop {
         if names.is_empty() {
             return None;
         }
-        let needs_team = names.iter().any(|n| choice::ai_id(n).is_none() && n != crate::team::presets::MAIN_PRESET);
+        let who = self.who(slug);
+        // The gallery's teammates can be asked too before they are added.
+        let needs_team = names.iter().any(|n| choice::ai_id(n).is_none() && n != crate::team::presets::MAIN_PRESET && who.as_ref().is_none_or(|w| w.get(n).is_none()));
         let presets = if needs_team { self.team.get().map(|t| t.presets(slug)) } else { None };
-        pick_guest(&names, |n| presets.as_ref().is_some_and(|l| l.iter().any(|p| p.get("name").and_then(Value::as_str) == Some(n))))
+        pick_guest(&names, |n| match who.as_ref().and_then(|w| w.get(n)) {
+            Some(r) => Some(crate::team::presets::ai_of(r).map(Mate::OfAi).unwrap_or(Mate::Own)),
+            None => presets.as_ref().is_some_and(|l| l.iter().any(|p| p.get("name").and_then(Value::as_str) == Some(n))).then_some(Mate::Own),
+        })
     }
 
-    /// The teammate `name` with its AI settled, or None.
+    /// The teammate `name` with its AI settled, also under the name it has now when it was renamed, or None.
     fn teammate_of(&self, slug: &str, name: &str) -> Option<Map<String, Value>> {
-        self.team.get()?.resolved_presets(slug).into_iter().find(|p| p.get("name").and_then(Value::as_str) == Some(name))
+        let all = self.team.get()?.resolved_presets(slug);
+        let by = |n: &str| all.iter().find(|p| p.get("name").and_then(Value::as_str) == Some(n)).cloned();
+        by(name).or_else(|| by(self.who(slug)?.named(name, "")?.get("name")?.as_str()?))
+    }
+
+    /// The guest is a teammate the board doesn't have any more.
+    pub(super) fn guest_gone(&self, slug: &str, pick: &Pick) -> bool {
+        matches!(&pick.who, GuestWho::Teammate(n) if self.team.get().is_some() && self.teammate_of(slug, n).is_none())
     }
 
     /// What `pick` is saved with and runs on now.
-    fn guest_ai(&self, slug: &str, pick: &Pick, ais: &[AiInfo], profile: Option<&Map<String, Value>>) -> (Saved, RunOn, Option<String>, Option<Map<String, Value>>) {
+    pub(super) fn guest_ai(&self, slug: &str, pick: &Pick, ais: &[AiInfo], profile: Option<&Map<String, Value>>) -> (Saved, RunOn, Option<String>, Option<Map<String, Value>>) {
         let (saved, preset) = match &pick.who {
-            GuestWho::Ai(ai) => (Saved { provider: ai, model: None, effort: None, picked: true, from: "gallery" }, None),
+            GuestWho::Ai(ai) => match self.who(slug).and_then(|w| w.of_ai(ai).cloned()) {
+                Some(p) => (saved_for(Some(&p), ais), Some(p)),
+                None => (Saved { provider: ai, model: None, effort: None, picked: true, from: "gallery" }, None),
+            },
             GuestWho::Teammate(n) => {
                 let p = self.teammate_of(slug, n);
                 (saved_for(p.as_ref(), ais), p)
             }
         };
-        let (on, note) = run_on(saved.provider, &saved, profile, ais, &pick.key);
+        let (on, note) = run_on(saved.provider, &saved, profile, ais, &pick.handle);
         (saved, on, note, preset)
+    }
+
+    /// Some(reset, when known): guest `ai` (`preset`: its teammate) is set up but at its usage limit, or the Claude account
+    /// it is pinned to is: its messages wait. None: it can run, or it can't for another reason. Blocking.
+    pub(super) fn guest_rests(&self, ais: &[AiInfo], ai: &str, preset: Option<&Map<String, Value>>, now: f64) -> Option<Option<String>> {
+        if let Some(till) = super::guest_held::rests(ais, ai) {
+            return Some(till);
+        }
+        let account = preset.filter(|_| ais.iter().any(|a| a.id == ai && a.ready)).and_then(|p| self.row_account(p))?;
+        self.account_rests(&account, now).map(|r| Some(ckanban_core::time::iso(r)))
+    }
+
+    /// Why guest `who` on `ai` can't answer now, in words; None when it can. One pinned to a Claude account can't while
+    /// that account is out or signed out, whatever the others are. Blocking.
+    fn guest_cant(&self, ais: &[AiInfo], ai: &'static str, preset: Option<&Map<String, Value>>, now: f64) -> Option<String> {
+        if self.providers.get(ai).is_none() {
+            return Some(format!("{} isn't available on this board", provider_name(ai)));
+        }
+        if !choice::can_run(ais, ai) {
+            return Some(cant_run_words(ais, ai, now));
+        }
+        let account = preset.and_then(|p| self.row_account(p))?;
+        self.account_words(&account, now)
     }
 
     /// The user's message to a guest: its turn stub is written first (with the user's line), then the guest runs in
@@ -800,6 +850,14 @@ impl RunLoop {
         let profile = self.profile(slug);
         let ais = self.ai_infos();
         let now = self.now();
+        // An AI asked for the first time, or whose teammate was deleted, has its teammate from now on. Only one that is
+        // set up: a mention of another answers why it can't, and leaves nothing behind.
+        if let (GuestWho::Ai(ai), Some(team)) = (&pick.who, self.team.get())
+            && ais.iter().any(|a| a.id == *ai && a.ready)
+            && let Err(e) = team.ensure_ai(slug, ai)
+        {
+            eprintln!("[team] {slug}: no teammate for {ai} yet: {}", e.message);
+        }
         let (_, on, _, preset) = self.guest_ai(slug, &pick, &ais, profile.as_ref());
         let who = who_name(&pick);
         let turn = new_turn_id(now);
@@ -823,9 +881,20 @@ impl RunLoop {
             "notice": pick.notice(),
         }));
         let job = Job { turn: turn.clone(), pick: pick.clone(), text: text.to_string(), at_ms: now };
+        // At its usage limit: the message waits for it (`guest_held`).
+        if let Some(till) = self.guest_rests(&ais, on.ai, preset.as_ref(), now)
+            && self.providers.get(on.ai).is_some()
+        {
+            if let Some(e) = self.guest_hold_full(&t, &pick.key) {
+                return Err(e);
+            }
+            stub.extend(super::guest_held::held_fields(on.ai, &who, till.as_deref().and_then(ckanban_core::time::parse_date), now));
+            stub.extend(super::guest_held::full_text(text));
+            self.guest_write(slug, id, stub, None, None)?;
+            return Ok(turn);
+        }
         // Can't run now: the turn fails at once and nothing starts.
-        if !choice::can_run(&ais, on.ai) || self.providers.get(on.ai).is_none() {
-            let words = if self.providers.get(on.ai).is_none() { format!("{} isn't available on this board", provider_name(on.ai)) } else { cant_run_words(&ais, on.ai, now) };
+        if let Some(words) = self.guest_cant(&ais, on.ai, preset.as_ref(), now) {
             stub.insert("status".into(), "failed".into());
             stub.insert("statusLine".into(), Value::from(format!("{words}, so {who} didn't answer.")));
             stub.insert("endedAt".into(), Value::from(ckanban_core::time::iso(now)));
@@ -839,7 +908,7 @@ impl RunLoop {
         let slot = jobs.entry(full.clone()).or_default();
         if slot.current.is_some() {
             if slot.queue.len() >= QUEUE_MAX {
-                return Err(RunError { status: 429, message: format!("@{} already has {QUEUE_MAX} messages waiting; ask again once it answers.", pick.key) });
+                return Err(RunError { status: 429, message: format!("@{} already has {QUEUE_MAX} messages waiting; ask again once it answers.", pick.handle) });
             }
             stub.insert("status".into(), "queued".into());
             stub.insert("statusLine".into(), Value::from(format!("Waits for {who} to finish its answer, then goes next.")));
@@ -861,6 +930,53 @@ impl RunLoop {
         let (s, i) = (slug.to_string(), id.to_string());
         self.rt.spawn(async move { me.guest_worker(s, i, full, job).await });
         Ok(turn)
+    }
+
+    /// A held turn goes in its guest's line (`guest_held`): it runs now when the guest is free, else after its turn.
+    pub(super) fn guest_enqueue(&self, slug: &str, id: &str, mut job: Job, who: &str) -> Result<(), RunError> {
+        let full = format!("{slug}/{id}/{}", job.pick.key);
+        let mut jobs = self.guest_jobs.lock();
+        let slot = jobs.entry(full.clone()).or_default();
+        let busy = slot.current.is_some();
+        let (status, line) = if busy { ("queued", format!("Waits for {who} to finish its answer, then goes next.")) } else { ("working", format!("{who} is starting.")) };
+        // Only a turn still held: one the user took back or sent meanwhile stays as it is.
+        let turn = job.turn.clone();
+        let line2 = line.clone();
+        // The words as they are at this write: the user may have changed them since the caller read the turn.
+        let words = Arc::new(parking_lot::Mutex::new(None));
+        let w = words.clone();
+        let took = self.tickets.update_with(slug, id, move |meta| {
+            let mut turns = turns_of(meta);
+            let Some(Value::Object(m)) = turns.iter_mut().find(|x| x.get("id").and_then(Value::as_str) == Some(turn.as_str()) && x.get("status").and_then(Value::as_str) == Some(super::guest_held::HELD)) else {
+                return Err((409, "this message isn't waiting any more".into()));
+            };
+            *w.lock() = Some(super::guest_held::words(m));
+            m.insert("status".into(), status.into());
+            m.insert("statusLine".into(), Value::from(line2));
+            m.shift_remove("restsTill");
+            m.shift_remove("fullText");
+            m.shift_remove("cutOff");
+            Ok(obj(json!({ "guestTurns": turns })))
+        });
+        if let Err(e) = took.map_err(RunError::from) {
+            if !busy && slot.queue.is_empty() {
+                jobs.remove(&full);
+            }
+            return Err(e);
+        }
+        if let Some(text) = words.lock().take() {
+            job.text = text;
+        }
+        if busy {
+            slot.queue.push_back(job);
+            return Ok(());
+        }
+        slot.current = Some(job.turn.clone());
+        drop(jobs);
+        let me = self.arc();
+        let (s, i) = (slug.to_string(), id.to_string());
+        self.rt.spawn(async move { me.guest_worker(s, i, full, job).await });
+        Ok(())
     }
 
     /// Runs a guest's turns one after another until none waits.
@@ -920,19 +1036,29 @@ impl RunLoop {
         };
         let me = self.clone();
         let (sl, p2) = (slug.to_string(), pick.clone());
-        let Ok((profile, ais, (_, on, model_note, preset))) = tokio::task::spawn_blocking(move || {
+        let Ok((profile, ais, (_, on, model_note, preset), rests, cant, pinned)) = tokio::task::spawn_blocking(move || {
             let profile = me.profile(&sl);
             let ais = me.ai_infos();
             let ai = me.guest_ai(&sl, &p2, &ais, profile.as_ref());
-            (profile, ais, ai)
+            let rests = me.guest_rests(&ais, ai.1.ai, ai.3.as_ref(), me.now());
+            let cant = me.guest_cant(&ais, ai.1.ai, ai.3.as_ref(), me.now());
+            let pinned = ai.3.as_ref().and_then(|p| me.row_account(p));
+            (profile, ais, ai, rests, cant, pinned)
         })
         .await
         else {
             return;
         };
-        let now = self.now();
-        if !choice::can_run(&ais, on.ai) {
-            fail(&self, format!("{}, so {who} didn't answer.", cant_run_words(&ais, on.ai, now))).await;
+        if let Some(till) = rests {
+            // At its limit by the time its turn came: it waits again.
+            let (me, s, i, turn, w) = (self.clone(), slug.to_string(), id.to_string(), job.turn.clone(), who.clone());
+            let mut stub = super::guest_held::held_fields(on.ai, &w, till.as_deref().and_then(ckanban_core::time::parse_date), self.now());
+            stub.extend(super::guest_held::full_text(&job.text));
+            let _ = tokio::task::spawn_blocking(move || me.guest_patch(&s, &i, &turn, stub, None, None)).await;
+            return;
+        }
+        if let Some(words) = cant {
+            fail(&self, format!("{words}, so {who} didn't answer.")).await;
             return;
         }
         let Some(provider) = self.providers.get(on.ai) else {
@@ -947,7 +1073,7 @@ impl RunLoop {
         let dirp = PathBuf::from(&dir);
         let read_only = read_only_why(&t);
         let ticket_ai_id = self.tickets.provider_of(slug, &t, profile.as_ref());
-        let ticket_ai = provider_name(&ticket_ai_id).to_string();
+        let ticket_ai = self.at_desk(slug, &t).map_or_else(|| provider_name(&ticket_ai_id).to_string(), |d| format!("@{}", d.name));
         // The ticket's AI mid-turn: what it changed in this turn so far.
         let mid = self.run_of(slug, id).map(|r| {
             let st = r.st.lock();
@@ -979,7 +1105,7 @@ impl RunLoop {
             false
         };
         let fresh_why = if switched {
-            Some(format!("@{} now runs on {}, so it starts a new conversation.", pick.key, provider_name(on.ai)))
+            Some(format!("@{} now runs on {}, so it starts a new conversation.", pick.handle, provider_name(on.ai)))
         } else if started && !resume {
             Some(format!("{who}'s earlier conversation is gone, so it starts fresh."))
         } else {
@@ -998,6 +1124,17 @@ impl RunLoop {
             }
             _ => Vec::new(),
         };
+        // What this guest remembers: in the first message of its conversation here, never again on a resume.
+        let memory = {
+            let (me, s, who) = (self.clone(), slug.to_string(), pick.who.clone());
+            tokio::task::spawn_blocking(move || {
+                let name = match who {
+                    GuestWho::Ai(ai) => me.who(&s).map_or_else(|| ai.to_string(), |w| w.name_of_ai(ai)),
+                    GuestWho::Teammate(n) => n,
+                };
+                crate::team::memory::for_run(&ckanban_core::DataDir::new(me.root.clone()), &s, Some(&name), true)
+            }).await.unwrap_or_default()
+        };
         let ctx = PromptCtx {
             t: &t,
             ticket_ai: &ticket_ai,
@@ -1010,6 +1147,7 @@ impl RunLoop {
             mid: avoided.as_deref(),
             model_note: model_note.as_deref(),
             fresh_why: fresh_why.as_deref(),
+            memory: &memory,
         };
         let fresh_prompt = full_prompt(&ctx);
         let prompt = if resume { delta_prompt(&ctx) } else { fresh_prompt.clone() };
@@ -1040,16 +1178,17 @@ impl RunLoop {
             let _ = tokio::task::spawn_blocking(move || me.guest_patch(&s, &i, &turn, p, Some((&key, desk_patch)), None)).await;
         }
         let instructions = guest_instructions(
-            &pick.key,
+            &pick.handle,
             (&t.id, &t.title),
             &ticket_ai,
             &dir,
             read_only.as_deref(),
-            preset.as_ref().and_then(|p| p.get("prompt")).and_then(Value::as_str),
+            preset.as_ref().and_then(crate::team::presets::own_prompt),
         );
         let claude = on.ai == CLAUDE;
         let cap = if claude { super::prompt::run_cap_for(&t, profile.as_ref()) } else { None };
-        let account = if claude { self.claude_login().and_then(|c| c.account()) } else { None };
+        // The teammate's own account, else a signed-in one when the one new runs use is signed out.
+        let account = if claude { pinned.or_else(|| self.claude_login().and_then(|c| c.account())) } else { None };
         // The run, once more fresh when the AI no longer has the conversation it was asked to resume.
         let mut attempt = (if resume { Conversation::Resume(session_id.clone()) } else { Conversation::New(session_id.clone()) }, prompt);
         let mut retried = false;
@@ -1112,7 +1251,10 @@ impl RunLoop {
             #[allow(unreachable_patterns)]
             _ => session_id.clone(),
         });
-        let answer_raw = js::trim(&super::text::result_body(&provider.final_text(&out.events))).to_string();
+        let hit = if stopped || timed_out { None } else { provider.limit(&out.events, if out.code != 0 { &out.stderr } else { "" }) };
+        // The AI's "you've hit your limit" is its last text too, and no answer.
+        let last = provider.final_text(&out.events);
+        let answer_raw = if hit.as_ref().is_some_and(|h| js::trim(&h.message) == js::trim(&last)) { String::new() } else { js::trim(&super::text::result_body(&last)).to_string() };
         let answer = if answer_raw.is_empty() { String::new() } else { clip(&answer_raw, ANSWER_MAX) };
         let end_ms = self.now();
         // What changed in its turn. A file the ticket's AI had changed too stays in the list, marked: either one may
@@ -1145,7 +1287,6 @@ impl RunLoop {
         let (files, both) = guest_files(files, avoided.as_deref().unwrap_or(&[]), read_only.is_some());
         let moved = start.git && (start.head != end.head || start.refs != end.refs) && read_only.is_none();
         let saved_line = saved_words(moved, read_only.is_some(), ticket_busy, &who, &ticket_ai);
-        let hit = if stopped || timed_out { None } else { provider.limit(&out.events, if out.code != 0 { &out.stderr } else { "" }) };
         let (state, mut line) = if timed_out {
             ("failed", format!("{who} didn't answer within {} minutes, so the board stopped it.", GUEST_TIMEOUT_MS / 60_000))
         } else if stopped {
@@ -1181,6 +1322,13 @@ impl RunLoop {
             "status": state, "statusLine": line, "endedAt": ckanban_core::time::iso(end_ms), "files": fj, "moreFiles": more,
             "savedToHistory": moved, "bothWorked": ticket_busy, "notePending": note_pending, "hasAnswer": !answer.is_empty(),
         }));
+        // Cut off by its limit before it answered or changed anything: the message waits for it again, whole.
+        if let Some(h) = hit.as_ref().filter(|_| answer.is_empty() && files.is_empty() && !moved) {
+            let till = h.resets_at_ms.or_else(|| Some(super::limit::parse_reset(&h.message, end_ms)).filter(|r| r.is_finite() && *r > end_ms));
+            stub = super::guest_held::held_fields(on.ai, &who, till, end_ms);
+            stub.insert("cutOff".into(), true.into());
+            stub.extend(super::guest_held::full_text(&job.text));
+        }
         if let Some(c) = cost {
             stub.insert("costUsd".into(), ckanban_core::jsnum::num(c));
         }
@@ -1209,6 +1357,11 @@ impl RunLoop {
     /// Starts one run of a guest and waits for it (at most `GUEST_TIMEOUT_MS`): (its output, timed out, stopped, the
     /// conversation id its AI reported, whether its conversation started). None: the board is shutting down.
     #[allow(clippy::too_many_arguments)]
+    /// A guest's handle: the teammate named, or the AI's own teammate.
+    fn guest_name(&self, slug: &str, pick: &Pick) -> String {
+        self.who(slug).map_or_else(|| pick.key.clone(), |w| w.name_of_ai(&pick.key))
+    }
+
     async fn guest_run(
         self: Arc<Self>,
         slug: &str,
@@ -1276,6 +1429,12 @@ impl RunLoop {
                 }
             })
         };
+        // On the list of work going on now, by its teammate's handle, until its answer is there.
+        let work = {
+            let (me, s, p) = (self.clone(), slug.to_string(), job.pick.clone());
+            let name = tokio::task::spawn_blocking(move || me.guest_name(&s, &p)).await.ok();
+            crate::activity::start_by(crate::activity::Kind::Visit, slug, Some(id), None, name.as_deref(), None)
+        };
         let handle = Arc::new(provider.start(setup, RunWatch { on_event, on_waiting: None, stall_ms: 0, on_stall: None }));
         let cut: super::board::CutOff = {
             let (me, s, i, key, who) = (self.clone(), slug.to_string(), id.to_string(), job.pick.key.clone(), who.to_string());
@@ -1292,6 +1451,7 @@ impl RunLoop {
         }
         let out = handle.wait().await;
         self.asks.lock().retain(|(h, _)| !Arc::ptr_eq(h, &handle));
+        drop(work);
         drop(tx);
         let _ = writer.await;
         if self.shutting_down() {
@@ -1324,6 +1484,23 @@ impl RunLoop {
         });
         if let Err((_, e)) = r {
             eprintln!("[guest] {slug}/{id}: {e}");
+        }
+    }
+
+    /// The board starts: a visitor whose answer an earlier run of the daemon left going isn't here any more. Its turn
+    /// says so on the ticket, so no card shows a visitor nobody runs. (A daemon that stopped cleanly did it on its way
+    /// out, `guest_cut`; one that was killed didn't.)
+    pub(super) fn cut_ghosts(&self, slug: &str, t: &Tk) {
+        let live = self.guest_live(slug, &t.id);
+        let ghost = |x: &Value| matches!(x.get("status").and_then(Value::as_str), Some("working" | "queued")) && !x.get("id").and_then(Value::as_str).is_some_and(|i| live.contains(i));
+        if !t.get("guestTurns").and_then(Value::as_array).is_some_and(|a| a.iter().any(ghost)) {
+            return;
+        }
+        let mut keys: Vec<String> = turns_of(&t.json).iter().filter(|x| ghost(x)).filter_map(|x| x.get("key").and_then(Value::as_str).map(str::to_string)).collect();
+        keys.sort();
+        keys.dedup();
+        for k in keys {
+            self.guest_cut(slug, &t.id, &k, &format!("@{k}"));
         }
     }
 
@@ -1362,16 +1539,21 @@ impl RunLoop {
         let profile = self.profile(slug);
         let ais = self.ai_infos();
         let now = self.now();
+        let who = self.who(slug);
         let ai_list: Vec<Value> = crate::provider::PROVIDER_IDS
             .iter()
             .map(|ai| {
-                let saved = Saved { provider: ai, model: None, effort: None, picked: true, from: "gallery" };
+                let mate = who.as_ref().and_then(|w| w.of_ai(ai));
+                let saved = match mate {
+                    Some(p) => saved_for(Some(p), &ais),
+                    None => Saved { provider: ai, model: None, effort: None, picked: true, from: "gallery" },
+                };
                 let (on, _) = run_on(ai, &saved, profile.as_ref(), &ais, ai);
                 let info = ais.iter().find(|a| a.id == *ai);
-                let can = choice::can_run(&ais, ai) && self.providers.get(ai).is_some();
+                let cant = self.guest_cant(&ais, ai, mate, now);
                 json!({
-                    "id": ai, "handle": ai, "name": provider_name(ai), "canRun": can,
-                    "why": if can { Value::Null } else { Value::from(cant_run_words(&ais, ai, now)) },
+                    "id": ai, "handle": ai, "name": provider_name(ai), "canRun": cant.is_none(),
+                    "why": cant,
                     "resetAt": info.filter(|i| i.at_limit).and_then(|i| i.reset_at.clone()),
                     "model": on.model, "effort": on.effort, "modelLabel": ai_label(&ais, ai, on.model.as_deref()),
                 })
@@ -1385,17 +1567,18 @@ impl RunLoop {
             .into_iter()
             .filter(|p| {
                 let n = p.get("name").and_then(Value::as_str).unwrap_or("");
-                !n.is_empty() && n != crate::team::presets::MAIN_PRESET && choice::ai_id(n).is_none()
+                // The AIs' own teammates are the list above.
+                !n.is_empty() && n != crate::team::presets::MAIN_PRESET && crate::team::presets::ai_of(p).is_none()
             })
             .map(|p| {
                 let name = p.get("name").and_then(Value::as_str).unwrap_or("").to_string();
                 let saved = saved_for(Some(&p), &ais);
                 let (on, _) = run_on(saved.provider, &saved, profile.as_ref(), &ais, &name);
-                let can = choice::can_run(&ais, on.ai) && self.providers.get(on.ai).is_some();
+                let cant = self.guest_cant(&ais, on.ai, Some(&p), now);
                 json!({
                     "name": name, "handle": name, "ai": on.ai, "aiName": provider_name(on.ai), "model": on.model, "effort": on.effort,
-                    "modelLabel": ai_label(&ais, on.ai, on.model.as_deref()), "canRun": can,
-                    "why": if can { Value::Null } else { Value::from(cant_run_words(&ais, on.ai, now)) },
+                    "modelLabel": ai_label(&ais, on.ai, on.model.as_deref()), "canRun": cant.is_none(),
+                    "why": cant,
                     "about": p.get("about").cloned().unwrap_or(Value::Null), "avatar": p.get("avatar").cloned().unwrap_or(Value::Null),
                     "builtin": p.get("source").and_then(Value::as_str) == Some("builtin"),
                 })
@@ -1431,10 +1614,10 @@ impl RunLoop {
             ids.push(tid);
         }
         let body = format!(
-            "# Guests in this chat\nWhile you worked or waited, the user asked other AIs in this ticket's chat. They are guests: they don't take over your work. What they said and changed:\n\n{}\n\nTake their answers into account; check a file a guest changed before you edit it.",
+            "# Visitors in this chat\nWhile you worked or waited, the user asked other teammates in this ticket's chat. They only visit: they don't take over your work. What they said and changed:\n\n{}\n\nTake their answers into account; check a file a visitor changed before you edit it.",
             parts.join("\n\n")
         );
-        Some((crate::prompts::rules::context("Guests", &body, &[]), ids))
+        Some((crate::prompts::rules::context("Visitors", &body, &[]), ids))
     }
 
     /// The guests' answers in `ids` reached the ticket's AI (blocking).
@@ -1481,10 +1664,10 @@ fn note_part(x: &Value, answer: Option<&str>, now: f64) -> String {
     }
     let both: Vec<&str> = x.get("files").and_then(Value::as_array).map(|l| l.iter().filter(|f| f.get("both") == Some(&Value::Bool(true))).filter_map(|f| f.get("path")?.as_str()).collect()).unwrap_or_default();
     if !both.is_empty() {
-        s.push_str(&format!("\nBoth of you changed {}: you had changed it in your turn, and it changed again during the guest's. Read it again before you go on, and check that your change is still there.", both.join(", ")));
+        s.push_str(&format!("\nBoth of you changed {}: you had changed it in your turn, and it changed again during the visitor's. Read it again before you go on, and check that your change is still there.", both.join(", ")));
     }
     if x.get("savedToHistory") == Some(&Value::Bool(true)) {
-        s.push_str("\nVersion history changed during its turn (a guest should never save to it); the board did not undo it. Check it before you save or land.");
+        s.push_str("\nVersion history changed during its turn (a visitor should never save to it); the board did not undo it. Check it before you save or land.");
     }
     s
 }
@@ -1544,6 +1727,8 @@ struct PromptCtx<'a> {
     mid: Option<&'a [String]>,
     model_note: Option<&'a str>,
     fresh_why: Option<&'a str>,
+    /// `team::memory::for_run` for this guest, for a new conversation's first message.
+    memory: &'a str,
 }
 
 fn question(c: &PromptCtx) -> String {
@@ -1577,6 +1762,9 @@ fn full_prompt(c: &PromptCtx) -> String {
     let (lines, _) = chat_digest(c.entries, None, c.ticket_ai, c.now);
     if !lines.is_empty() {
         s.push_str(&format!("\n\nThe ticket chat's latest messages:\n{}", lines.join("\n")));
+    }
+    if !c.memory.is_empty() {
+        s.push_str(&format!("\n\n{}", c.memory));
     }
     s.push_str("\n\n");
     s.push_str(&question(c));
@@ -1638,13 +1826,22 @@ mod tests {
 
     #[test]
     fn the_first_ai_or_teammate_is_the_guest_and_the_rest_get_one_line() {
-        let has = |n: &str| n == "reviewer" || n == "codex";
+        let has = |n: &str| (n == "reviewer").then_some(Mate::Own);
         let p = pick_guest(&names("@nobody @main @gemini then @reviewer"), has).unwrap();
         assert_eq!((p.key.as_str(), p.who.clone()), ("gemini", GuestWho::Ai("gemini")));
         assert_eq!(p.others, ["reviewer"]);
         assert_eq!(p.notice().unwrap(), "Only @gemini was asked; mention @reviewer in its own message.");
-        // A teammate named like an AI loses to the AI.
+        // An AI's name nobody has means that AI's own teammate; one who has it comes first.
         assert_eq!(pick_guest(&names("@codex"), has).unwrap().who, GuestWho::Ai("codex"));
+        let named = |n: &str| (n == "codex").then_some(Mate::Own);
+        assert_eq!(pick_guest(&names("@codex"), named).unwrap().who, GuestWho::Teammate("codex".into()));
+        // Renamed: the new handle and the AI's name are the same guest, on the same desk.
+        let renamed = |n: &str| (n == "hoot").then_some(Mate::OfAi("codex"));
+        for m in ["@hoot", "@codex", "@hoot and @codex"] {
+            let p = pick_guest(&names(m), renamed).unwrap();
+            assert_eq!((p.key.as_str(), p.who, p.others.len()), ("codex", GuestWho::Ai("codex"), 0), "{m}");
+        }
+        assert_eq!(pick_guest(&names("@hoot"), renamed).unwrap().handle, "hoot");
         assert_eq!(pick_guest(&names("@reviewer"), has).unwrap().who, GuestWho::Teammate("reviewer".into()));
         assert_eq!(pick_guest(&names("@main and @someone"), has), None);
         let p = pick_guest(&names("@claude @grok @codex"), has).unwrap();
@@ -1698,7 +1895,7 @@ mod tests {
     #[test]
     fn instructions_forbid_saving_and_read_only_forbids_edits() {
         let s = guest_instructions("codex", ("t_1", "Paging"), "Claude", "/tmp/x", None, None);
-        assert!(s.contains("You are @codex, a guest"));
+        assert!(s.contains("You are @codex, a teammate visiting"));
         assert!(s.contains("Never save to version history"));
         assert!(s.contains("get_ticket (id: \"t_1\")"));
         let r = guest_instructions("reviewer", ("t_1", "Paging"), "Claude", "/tmp/x", Some("read only in Planning"), Some("Review the work."));

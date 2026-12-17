@@ -62,7 +62,7 @@ export function whoHint(w: ScheduleWho, accounts: AccountName[] | null): string 
   if (w.provider !== "claude") return `When ${name} can't run (not signed in or at its limit), the run waits for it.`;
   if (w.account) {
     const n = accountName(w.account, accounts);
-    return `Always uses Claude ${n}. When ${n} is at its limit, the run waits for it.`;
+    return `Always uses Claude account ${n}. When ${n} is at its limit, the run waits for it.`;
   }
   return "Uses whichever Claude account is in use and moves to the other one when it runs out, as today.";
 }

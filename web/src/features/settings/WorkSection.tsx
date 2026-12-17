@@ -18,7 +18,7 @@ export function WorkSection({ f }: { f: BoardForm }) {
             ? "Copies need version history: turn it on in General to give each ticket its own copy."
             : "Off: each ticket works on its own copy. On: tickets change the files in your folder. Affects new tickets only."} />
         <SwitchRow label="One ticket at a time in my folder" checked={f.folderTurns} onChange={f.setFolderTurns}
-          help="Off: tickets that work in your folder run at the same time, like several Claude Code windows. On: they take turns, so two can never change the same file at once." />
+          help="Off: tickets that work in your folder run at the same time, like several teammates at once. On: they take turns, so two can never change the same file at once." />
       </Group>
       <Group title="Getting each copy ready" off={inFolder} offNote="Not used while tickets work in your folder directly."
         action={<HeadAction onClick={f.detectAgain} disabled={f.detecting} icon={<RefreshIcon size={12} aria-hidden />}>{f.detecting ? "Detecting…" : "Detect again"}</HeadAction>}>
@@ -41,7 +41,7 @@ export function WorkSection({ f }: { f: BoardForm }) {
             placeholder="Add a path or glob, then Enter" autoCapitalize="off" autoCorrect="off" />
         </Row>
         <Row stack label={<>Setup command {f.setupAuto && <span className="auto-badge">Auto-detected</span>}</>} htmlFor={`${id}-setup`}
-          help={`${f.setupAuto && f.detected?.setupFrom.length ? `From ${f.detected.setupFrom.join(", ")}. ` : ""}Runs when Claude first needs the project's dependencies.`}>
+          help={`${f.setupAuto && f.detected?.setupFrom.length ? `From ${f.detected.setupFrom.join(", ")}. ` : ""}Runs when your teammate first needs the project's dependencies.`}>
           <textarea id={`${id}-setup`} className="mono" rows={2} value={f.setupCommand} onChange={(e) => f.setSetupCommand(e.target.value)} spellCheck={false}
             placeholder="e.g. npm ci" autoCapitalize="off" autoCorrect="off" />
         </Row>

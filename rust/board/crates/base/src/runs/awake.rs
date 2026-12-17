@@ -42,7 +42,7 @@ pub fn caffeinate_argv(pid: u32) -> Vec<String> {
 
 /// The Linux hold: idle sleep and suspend held off until the daemon (`pid`) exits or the hold is ended.
 pub fn inhibit_argv(pid: u32) -> Vec<String> {
-    ["systemd-inhibit", "--what=idle:sleep", "--who=ckanban", "--why=Claude is working on a ticket", "--mode=block", "tail", &format!("--pid={pid}"), "-f", "/dev/null"]
+    ["systemd-inhibit", "--what=idle:sleep", "--who=ckanban", "--why=A teammate is working on a ticket", "--mode=block", "tail", &format!("--pid={pid}"), "-f", "/dev/null"]
         .iter()
         .map(|s| s.to_string())
         .collect()

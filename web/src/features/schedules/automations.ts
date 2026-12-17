@@ -9,8 +9,8 @@ export const COLUMN_LABEL: Record<LoopColumn, string> = { backlog: "Backlog", pl
 /** One line under each "New tickets go to" choice. */
 export const COLUMN_MEANING: Record<LoopColumn, string> = {
   backlog: "You look at them and start the ones you want.",
-  planning: "Claude opens a chat on each one and waits for you.",
-  ready: "Claude starts working on each one right away.",
+  planning: "Your teammate opens a chat on each one and waits for you.",
+  ready: "Your teammate starts working on each one right away.",
 };
 
 export const EVERY_CHOICES = [5, 15, 60];
@@ -19,7 +19,7 @@ export const EVERY_CHOICES = [5, 15, 60];
 export function saveBlocker(f: { name: string; script: string; column: LoopColumn; autoStart: boolean }): string | null {
   if (!f.name.trim()) return "Give it a name to save it.";
   if (!f.script.trim()) return "Add a check script under How it checks to save it.";
-  if (f.column !== "backlog" && !f.autoStart) return `Tick "Let Claude start by itself" in Settings, or pick Backlog, to save it.`;
+  if (f.column !== "backlog" && !f.autoStart) return `Tick "Let the work start by itself" in Settings, or pick Backlog, to save it.`;
   return null;
 }
 
@@ -66,7 +66,7 @@ export function boardCell(s: ClaudeServer, passes: Pass[]): BoardCell {
   const pass = passes.find((p) => p.claudeName === s.name) ?? null;
   if (pass?.status === "connected") return { kind: "ok", pass };
   if (s.scope === "claude.ai") return { kind: "none", why: "The board can't use Claude's claude.ai sign-in. Add the service for automations with its own sign-in or a key (+ Add a key or address)." };
-  if (s.scope !== "user" && s.scope !== "local") return { kind: "none", why: "Only servers from your own Claude settings can be used by automations." };
+  if (s.scope !== "user" && s.scope !== "local") return { kind: "none", why: "Only servers from your own Claude Code settings can be used by automations." };
   if (pass) return { kind: "connect", pass, how: pass.kind === "local" ? "local" : "mcp" };
   return { kind: "connect", pass: null, how: s.transport === "stdio" ? "local" : "mcp" };
 }

@@ -12,6 +12,8 @@ mod floating_ais;
 mod guard;
 mod js;
 mod looks;
+#[cfg(target_os = "macos")]
+mod mac_procs;
 mod mask;
 mod mcp;
 mod outside;
@@ -246,7 +248,8 @@ async fn serve(listener: TcpListener, web: Arc<web::Web>, native: Arc<routes::Na
                 web::normalize_target(&mut req);
                 async move { Ok::<_, std::convert::Infallible>(board.handle(req, peer, ckanban_board::gate::request::Listener::Local, &native, &web).await) }
             });
-            let _ = http1::Builder::new().half_close(true).serve_connection(TokioIo::new(stream), svc).with_upgrades().await;
+            // One `Conn` per connection: what the caller check found out is kept while it is open.
+            let _ = crate::guard::per_connection(http1::Builder::new().half_close(true).serve_connection(TokioIo::new(stream), svc).with_upgrades()).await;
         });
     }
 }

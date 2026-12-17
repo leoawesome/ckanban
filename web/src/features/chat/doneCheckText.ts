@@ -21,7 +21,7 @@ export function checkTitle(c: DoneCheck, live: boolean): string {
     case "passed":
       return n > 1 ? `The check passed on try ${n}.` : "The check passed.";
     case "failed":
-      return `The check failed (try ${n} of ${CHECK_TRIES}). Claude is fixing it.`;
+      return `The check failed (try ${n} of ${CHECK_TRIES}). Your teammate is fixing it.`;
     case "gaveUp":
       return "The check failed twice, so the ticket came back to you.";
     case "stopped":
@@ -29,7 +29,7 @@ export function checkTitle(c: DoneCheck, live: boolean): string {
     case "skipped":
       return "Done check skipped for this ticket.";
     case "retry":
-      return "You asked Claude to try the done check again.";
+      return "You asked your teammate to try the done check again.";
     case "overridden":
       return "Marked done anyway: the done check was skipped this time.";
   }

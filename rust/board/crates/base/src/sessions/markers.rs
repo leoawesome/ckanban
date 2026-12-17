@@ -267,6 +267,10 @@ pub fn parse_proposal(v: &Value) -> Option<Value> {
     if get(v, "oneSession") == Some(&Value::Bool(true)) {
         out.insert("oneSession".into(), true.into());
     }
+    let teammate = str_trim(get(v, "teammate")).trim_start_matches('@');
+    if !teammate.is_empty() {
+        out.insert("teammate".into(), teammate.into());
+    }
     Some(Value::Object(out))
 }
 
@@ -506,7 +510,7 @@ pub fn user_text(content: &Value) -> Option<UserText> {
             return Some(UserText { setup, huddle: huddle.filter(|h| !h.is_empty()), ..plain("text", typed) });
         }
         let note = attr(&NOTE_ATTR, &content[ctx..]).filter(|n| !n.is_empty());
-        return Some(UserText { setup, ..plain("board", note.unwrap_or_else(|| "Board sent instructions to Claude".into())) });
+        return Some(UserText { setup, ..plain("board", note.unwrap_or_else(|| "Board sent instructions".into())) });
     }
     let t = text::without_attachment_note(js::trim(content));
     // A slash command the user ran: Claude Code stores it as tags; show it as typed.

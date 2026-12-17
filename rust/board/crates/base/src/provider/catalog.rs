@@ -129,6 +129,11 @@ impl Catalog {
         Some(self.with_login(list))
     }
 
+    /// When the kept answer was probed (None: not yet): what is worked out from it is made again when this changes.
+    pub fn probed_at(&self) -> Option<Instant> {
+        self.kept.lock().as_ref().map(|(at, _)| *at)
+    }
+
     /// The first probe's answer, waiting for it (each AI's own timeout bounds it).
     pub async fn probed(&self) -> Option<Arc<Vec<Value>>> {
         Some(self.with_login(self.probe().await))

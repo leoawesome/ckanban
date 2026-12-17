@@ -33,7 +33,7 @@ export function GeneralSection({ f, ticketCount, onDelete }: { f: BoardForm; tic
         </Row>
       </Group>
       <Group title={`This ${m}`}>
-        <SwitchRow label={`Keep this ${m} awake while Claude works`} checked={f.keepAwake} onChange={f.setKeepAwake}
+        <SwitchRow label={`Keep this ${m} awake while a teammate works`} checked={f.keepAwake} onChange={f.setKeepAwake}
           help={`Only while this board's work runs. The screen can still turn off.`} />
       </Group>
       <Group title="Delete">

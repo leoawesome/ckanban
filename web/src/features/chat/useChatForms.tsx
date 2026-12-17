@@ -158,7 +158,7 @@ export function useChatForms({
   const place = onState === undefined ? null : followUpPlace(tickets, ticket.id);
   const startFollowUp = async (p: Proposal, start: boolean) => {
     try {
-      const f = await api.followUpWork(slug, ticket.id, { title: p.title, body: p.description, start, ...(p.important ? { important: true } : {}) });
+      const f = await api.followUpWork(slug, ticket.id, { title: p.title, body: p.description, start, ...(p.important ? { important: true } : {}), ...(p.teammate ? { teammate: p.teammate } : {}) });
       const runner = place?.as === "step" ? tickets.find((t) => t.id === place.manager) : place?.as === "main" ? ticket : undefined;
       const where = runner?.plan?.state === "paused" ? "Step added; it waits until you press Resume on the Tasks tab"
         : place?.as === "step" ? "Step started; follow it on the feature's card"

@@ -4,7 +4,7 @@
 //! A board's cost today is today's share of: its tickets' `activity.jsonl` result lines (each carries the session's
 //! running `total_cost_usd`; the growth counts, on the line's local day), its tickets' `side-spend.jsonl`, its quick
 //! chats' `chats/<id>.activity.jsonl` and `.side-spend.jsonl`, and its entry in `spend-days.json` (huddle agents).
-//! The helper's `helper-spend.jsonl` adds a last "Helper" line. Files untouched since local midnight are skipped;
+//! The helper's `helper-spend.jsonl` adds a last "Alerts" line. Files untouched since local midnight are skipped;
 //! activity logs are read incrementally (only what was appended since), and a ticket Done long ago may have only a
 //! compressed `activity.jsonl.gz` (run-log.ts), read the same way.
 //!
@@ -331,10 +331,10 @@ impl SpendIndex {
             }
             boards.push(BoardSpend { slug, name: p.name(), cost_usd: cost });
         }
-        // The helper covers every board: its own "Helper" line.
+        // The alerts job covers every board: its own "Alerts" line.
         let helper = Self::side_spend(&mut inner, &self.dir.helper_spend()).on(&day);
         if helper > 0.0 {
-            boards.push(BoardSpend { slug: "~helper".into(), name: "Helper".into(), cost_usd: helper });
+            boards.push(BoardSpend { slug: "~helper".into(), name: "Alerts".into(), cost_usd: helper });
         }
         let cost_usd = boards.iter().fold(0.0, |s, b| s + b.cost_usd);
         Ok(TodaySpend { day, cost_usd, boards })

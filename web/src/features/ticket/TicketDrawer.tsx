@@ -13,15 +13,14 @@ import { boardColumnOf, columnHint, menuPick, STATUS_MENU } from "../board/colum
 import { StatusPill } from "../../components/StatusPill";
 import { PANEL_LEAVE_MS, reducedMotion } from "../../lib/motion";
 import { Elapsed, finishBadge, huddleBadge, outcomeBadge, useFinishMark } from "../board/Card";
-import { TeammateChip } from "../team/TeammateChip";
 import { cardNote, featureBusy } from "../board/cardState";
 import { JobChip } from "../schedules/Jobs";
 import { CapActions } from "../../components/CapActions";
 import { capLabel, capWait } from "../usage/capText";
-import { LimitBanner } from "./LimitBanner";
+import { limitLabel } from "../usage/limitText";
+import { chromeWaitText } from "../claudeAccounts/accountsText";
+import { TicketDesk, type ChatNeed } from "./TicketDesk";
 import { StallActions, stallWait } from "../../components/StallActions";
-import { clockTime, limitHint, limitLabel, limitWait } from "../usage/limitText";
-import { chromeWaitText, chromeWhyText } from "../claudeAccounts/accountsText";
 import { branchTicket } from "../../lib/branch";
 import { BugReportDialog } from "../settings/BugReportDialog";
 import { Changes } from "../files/Changes";
@@ -39,7 +38,7 @@ import { ticketBeside } from "../chat/sideChatLayout";
 import { escLeavesField, isStopKey, nextStep, stepTab, type DrawerTab } from "../../app/keynav";
 import { afterBar, provideTicketActions } from "../board/ticketActions";
 import type { CommandAction } from "../../app/CommandBar";
-import { attentionGoal } from "../board/attentionGoal";
+import { attentionGoal, REPLY } from "../board/attentionGoal";
 import { KeyHint } from "../../components/KeyHint";
 import { MOD } from "../../app/Shortcuts";
 import { PlanFinished, planDone } from "../family/PlanPanel";
@@ -51,6 +50,8 @@ import { FixChecksBanner } from "./FixChecks";
 import { PrList } from "./PrList";
 import { Select } from "../../components/Select";
 import { headerShowsTurn, phoneStatus, tasksUnderWay, turnReason, turnStep } from "./phoneStatus";
+import { DeskName } from "./DeskName";
+import { deskWho } from "./deskView";
 import { useBotName } from "../avatar/AvatarFace";
 import { ChatBot } from "../chat/ConvTurn";
 import { useProvider } from "../../hooks/useProviders";
@@ -128,9 +129,13 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   // Claude's in the panel's words (Stop, notes), and its face in the finish mark.
   const ai = useProvider(ticket, profile);
   const aiName = useBotName(ai.id);
-  const claude = aiName;
+  /** Who the panel's words name: whoever sits at the desk. */
+  const sits = deskWho(ticket, ai.id), claude = `@${sits}`;
   const otherAi = ai.id === "claude" ? null : aiName;
   const aiModel = ai.id !== "claude" ? ticket.model || boardAiModel(profile, ai.id) || defaultAiModel(ai.info) : null;
+  // Claude's model, when the ticket or the board names one ("Opus"), for the desk's sheet.
+  const claudeModel = ai.id === "claude" ? ticket.model || profile.model : null;
+  const deskModel = claudeModel ? claudeModel[0].toUpperCase() + claudeModel.slice(1) : null;
   const aiTag = otherAi ? `${aiName}${aiModel ? ` · ${aiModelLabel(ai.id, aiModel, ai.info)}` : ""}` : null;
   // Errors from actions in this ticket show here, next to what failed, not in the page's top strip.
   const [panelError, setPanelError] = useState<string | null>(null);
@@ -212,6 +217,25 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const plan = useMemo(() => planDone(ownTasks), [ownTasks]);
   const tally = useMemo(() => (runsTasks(ticket) ? plan : taskTally(featRows)), [ticket, plan, featRows]);
   const huddle = huddleState.latest;
+  // What the open chat waits for, as it tells the desk's bar; and the desk's own "ask someone" for the message box.
+  const [need, setNeed] = useState<ChatNeed | null>(null);
+  const [askRequest, setAskRequest] = useState<{ handle: string; n: number } | null>(null);
+  // "Change who does what" in Call a meeting: the Huddle tab's whole form, with that squad filled in.
+  const [formSeed, setFormSeed] = useState<{ seed: HuddleSeed; n: number } | null>(null);
+  const openMeeting = (how: "read" | "say" | "form", template?: string) => {
+    setHuddlePick(null);
+    setTab("huddle");
+    if (how === "form") setFormSeed({ seed: template ? { template } : { preset: "reviewer" }, n: Date.now() });
+    if (how === "say") {
+      const until = performance.now() + 2000;
+      const look = () => {
+        const box = panelRef.current?.querySelector<HTMLElement>(".huddle-composer textarea");
+        if (box) box.focus();
+        else if (performance.now() < until) requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    }
+  };
   // The shown huddle just closed (by you, by itself or by a start): back to the Chat, where its line and summary are.
   const shownStatus = huddleState.huddle ? `${huddleState.huddle.id}:${huddleState.huddle.status}` : null;
   const prevShown = useRef(shownStatus);
@@ -560,7 +584,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     const add = (id: string, label: string, run: () => void, keys?: string[], hint = "this ticket") =>
       list.push({ id: `ticket-${id}`, label, hint, keys, run: afterBar(run) });
     if (goal && !working) add("goal", "Go to what needs you", goTo, undefined, att?.label ?? "this ticket");
-    add("message", "Write a message to Claude", focusComposer, ["/"]);
+    add("message", `Write a message to ${claude}`, focusComposer, ["/"]);
     if (ticket.status !== "done" && (finished || ticket.status === "review")) add("done", "Mark done", () => setStatus("done"), next === "done" ? [MOD, "Shift", "Enter"] : undefined);
     if (offersStart) add("start", isTask ? "Start this task" : "Start work", startWork, next === "start" ? [MOD, "Shift", "Enter"] : undefined);
     if (!working && !editing && !isTask && ticket.status === "backlog") add("refine", `Refine with ${aiName}`, () => setStatus("planning"), ["R"]);
@@ -583,6 +607,10 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const colHelp = !!col && !working && !familyBusy && ticket.status !== "done" && !finished;
   // What the ticket waits on, for the status pill's tooltip (the pill itself only says "Your turn").
   const attLabel = att ? (att.kind === "limit" ? (chromeWaitText(ticket) ?? limitLabel(ticket)) : att.label) : "";
+  // Someone rests here: the desk's bar says that and what to do, so the header and the phone's turn bar don't.
+  const restsHere = ticket.desk?.state === "rest" || ticket.desk?.state === "pick";
+  // Nor while a meeting looks at the work: there is nothing to check until it answers.
+  const inMeeting = !!ticket.desk?.meeting;
   const shortStatus = att ? "Your turn" : ps.label;
   const tagEditor = (
     <TagEditor tags={ticket.tags ?? []} suggested={ticket.suggestedTags ?? []} known={boardTags(tickets)}
@@ -633,7 +661,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
               options={statusOptions} />
           </div>
         )}
-        {colHelp && (
+        {/* Not while the desk says otherwise: nobody sits here, or whoever does rests. */}
+        {colHelp && !restsHere && !inMeeting && ticket.desk?.state !== "empty" && (
           <p className="field-help">
             {taskWait ? TASK_START_HINT[taskWait] : att?.kind === "questions" ? `Your turn: ${turnReason(att)}`
               : <>{col!.claude && <SparkIcon className="icon spark" />}{columnHint(col!.hint, claude)}</>}
@@ -652,12 +681,12 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
           {finished && <PlanFinished ticket={ticket} total={plan.total} onAddMore={addMoreTickets} />}
           {offersStart && (
             <button className={`btn ${goal ? "" : "primary"}`}
-              onClick={startWork} title={`${isTask ? "Claude works on it now, like its main ticket's other tasks" : startTarget === "planning" ? "Claude interviews you first" : "Claude works on its own"} (${proposalPending ? `${MOD}⇧Enter starts with the proposed ticket` : `${MOD}⇧Enter`})`}>
+              onClick={startWork} title={`${isTask ? `${claude} works on it now, like its main ticket's other tasks` : startTarget === "planning" ? `${claude} interviews you first` : `${claude} works on its own`} (${proposalPending ? `${MOD}⇧Enter starts with the proposed ticket` : `${MOD}⇧Enter`})`}>
               {isTask ? "Start this task" : "Start work"}{!proposalPending && <KeyHint keys="⌘⇧↵" />}
             </button>
           )}
           {!working && !isTask && ticket.status === "backlog" && (
-            <button className="btn" onClick={() => setStatus("planning")} title="Move to Planning: Claude interviews you (R)">
+            <button className="btn" onClick={() => setStatus("planning")} title={`Move to Planning: ${claude} interviews you (R)`}>
               Refine with {aiName}<KeyHint keys={startTarget === "planning" && !proposalPending ? "⌘⇧↵ · R" : "R"} />
             </button>
           )}
@@ -691,7 +720,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
         )}
         {(ticket.followUp || ticket.followUpStopped) && (
           <div className="field-row">
-            <span className="field-key" title="Claude comes back to this ticket by itself at that time">Follow-up</span>
+            <span className="field-key" title={`${claude} comes back to this ticket by itself at that time`}>Follow-up</span>
             <span><FollowUpChip slug={slug} ticket={ticket} onError={onError} /></span>
           </div>
         )}
@@ -767,7 +796,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
             {body.trim() ? (
               <div className="body-view" onDoubleClick={startEdit}><Markdown text={body} commands={descCommands} /></div>
             ) : (
-              <div className="muted small">No description yet. {ticket.status === "planning" ? "Claude can propose one in the chat." : ""}</div>
+              <div className="muted small">No description yet. {ticket.status === "planning" ? `${claude} can propose one in the chat.` : ""}</div>
             )}
           </div>
         )}
@@ -798,13 +827,14 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   // The column alone when the status says nothing more (a ticket waiting in Backlog says "Backlog" once).
   const sameAsCol = !att && shortStatus === colLabel;
   // While the chat's green turn bar is up, "· Your turn: reason" is said there; the header reads just "Review ▾".
-  const showTurn = headerShowsTurn({ phone, tab, turnBarShown });
+  // Everything but "check the result" is said by the desk's bar under the tabs, so the header doesn't repeat it.
+  const showTurn = headerShowsTurn({ phone, tab, turnBarShown }) && !inMeeting && !need?.found && (!att || att.kind === "review");
   const phoneWho = (
     <button type="button" className={`phone-who tone-${ps.tone}`} onClick={() => setSheet("open")} aria-haspopup="dialog"
-      aria-label={`${title || ticket.title}.${ticket.teammate ? ` Runs as @${ticket.teammate}.` : ""} ${colLabel}${sameAsCol ? "" : `, ${shortStatus}`}${reason ? `: ${reason}` : ""}. Ticket details and move to a column`}>
+      aria-label={`${title || ticket.title}. ${colLabel}${sameAsCol ? "" : `, ${shortStatus}`}${reason ? `: ${reason}` : ""}. Ticket details and move to a column`}>
       <b className="pw-title">{title || ticket.title}</b>
-      <span className="pw-status">{ticket.teammate && <><TeammateChip name={ticket.teammate} ai={ai.id} className="bare" /><span aria-hidden>·</span></>}{statusMark}<span className="pw-col">{colLabel}</span>
-        {!sameAsCol && (showTurn || !att) && <span className="pw-word">· {shortStatus}{runTime && <> {runTime}</>}</span>}
+      <span className="pw-status">{statusMark}<span className="pw-col">{colLabel}</span>
+        {!sameAsCol && !restsHere && (showTurn || !att) && <span className="pw-word">· {shortStatus}{runTime && <> {runTime}</>}</span>}
         {reason && showTurn && <span className="pw-reason">: {reason}</span>}<span className="pw-chev" aria-hidden>▾</span></span>
     </button>
   );
@@ -816,7 +846,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     taskWaits: taskWait === "waits", proposalPending, cardOffersStart, tasksRun });
   const stepRun = turn?.kind === "goal" ? goTo : turn?.kind === "start" ? startWork : () => setStatus("done");
   // For questions, the chat hands in its own "show the open form" (the chip's), so the bar replaces the chip.
-  const turnBar = phone && turn ? {
+  const turnBar = phone && turn && !restsHere && !inMeeting && !need?.found ? {
     forForm: turn.kind === "goal" && goal?.targets[0] === ".qcard:not(.answered)",
     render: (openForm: (() => void) | null) => (
       <div className={`turn-bar tone-${turn.tone}`} role="status">
@@ -858,7 +888,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     )}</>,
   };
   return (
-    <ChatBot.Provider value={ai.id}>
+    <ChatBot.Provider value={ai.id}><DeskName.Provider value={sits}>
     <FileLinksProvider slug={slug} ticketId={ticket.id} panel={panelRef}>
     <div ref={wrapRef} className={`drawer-wrap${slideIn ? "" : " no-fade"}${leaving ? " leaving" : ""}${beside ? " beside-panels" : ""}${!beside && top ? " below-top" : ""}`}
       // A custom property, not an inline top: useKeyboardFit clears the wrap's inline top when it mounts.
@@ -912,19 +942,14 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                 </div>
                 <div className="head-status">
                   {pill}
-                  {/* Only the short status; what it waits on is in the tooltip (and in the chat's waiting list). */}
-                  {finish ? finishBadge(finish) : att && goal ? (
-                    <button className={`your-turn inline go att-${att.kind}`} onClick={goTo} title={`${attLabel}: show me where`} aria-label={`Your turn: ${attLabel}. Show me where`}>
-                      <span className="yt-dot" aria-hidden /><span className="yt-label">Your turn</span>
-                    </button>
-                  ) : att && (
+                  {/* Only the short status: what it waits for, and the button to it, are in the desk's bar under the tabs. */}
+                  {finish ? finishBadge(finish) : att?.kind === "review" && (
                     <span className={`your-turn inline att-${att.kind}`} title={attLabel}>
                       <span className="yt-dot" aria-hidden /><span className="yt-label">Your turn</span>
                     </span>
                   )}
-                  {!finish && !att && !featureBusy(ticket) && (ticket.huddleBusy ? huddleBadge(ticket) : outcomeBadge(ticket, false))}
+                  {!finish && !att && !restsHere && !featureBusy(ticket) && (ticket.huddleBusy ? huddleBadge(ticket) : outcomeBadge(ticket, false))}
                   {costChip}
-                  {ticket.teammate && <TeammateChip name={ticket.teammate} ai={ai.id} />}
                   {aiTag && <span className="ai-tag" title={`This ticket runs on ${aiTag}`}>{aiTag}</span>}
                   <SameFilesChip ticket={ticket} onOpenTicket={onOpenTicket} />
                   {!phone && <BigChangeChip slug={slug} ticket={ticket} onError={onError} />}
@@ -986,6 +1011,11 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
           </div>
         </header>
 
+        <TicketDesk slug={slug} profile={profile} ticket={ticket} huddle={huddle} need={need} goalLabel={goal?.button === REPLY ? "Answer" : goal?.button ?? null} onGoal={goTo}
+          model={aiModel ? aiModelLabel(ai.id, aiModel, ai.info) : deskModel} onStarted={() => void huddleState.reload()} onError={onError}
+          onOpenMeeting={openMeeting} onAsk={(handle) => { openTab("chat"); setAskRequest({ handle, n: Date.now() }); }}
+          onAddMate={onOpenTeam && (() => onOpenTeam({ action: "new" }))} />
+
         <div ref={bodyRef} className={`panel-body ${detailsShown ? "" : "details-closed"} ${side.dragging ? "resizing" : ""}`}
           id="ticket-tabpanel" role="tabpanel" aria-labelledby={`ticket-tab-${tab}`}
           style={{ "--side-w": `${side.width}px` } as React.CSSProperties}>
@@ -1006,10 +1036,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
             <FixChecksBanner slug={slug} ticket={ticket} onError={onError} />
             {/* The task waits for the user to sign in to a site in a board browser; its chat shows the same card. */}
             <SignInPauseBanner slug={slug} ticket={ticket} onError={onError} />
-            {limitWait(ticket) && (
-              <LimitBanner slug={slug} ticket={ticket} chromeLine={chromeLimitLine(ticket)} onError={onError}
-                details={<>{chromeWhyText(ticket.limit?.chromeWhy) && <span>{chromeWhyText(ticket.limit?.chromeWhy)}</span>}{limitHint(ticket)}{ticket.limit?.message && <span className="muted small">{ticket.limit.message}</span>}</>} />
-            )}
             {capWait(ticket) && (
               <WaitBanner line={ticket.capHit ? `Used its budget: ${limitText(ticket.capHit.capUsd, planRate)}` : capLabel(ticket, planRate)}
                 details="The run used its budget before it finished. Continue the same conversation with more, or change the cap in ⋯."
@@ -1026,7 +1052,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                   onMarkDone={() => setStatus("done")} onAddMore={addMoreTickets} />
               </div>
             ) : tab === "huddle" ? (
-              <HuddlePanel slug={slug} ticket={ticket} tickets={tickets} state={huddleState} onError={onError} seed={huddleSeed ?? null} onSelect={setHuddlePick}
+              <HuddlePanel slug={slug} ticket={ticket} tickets={tickets} state={huddleState} onError={onError} seed={formSeed && (!huddleSeed || formSeed.n > huddleSeed.n) ? formSeed : huddleSeed ?? null} onSelect={setHuddlePick}
                 onOpenOutput={(name) => openOutput(name)}
                 onOpenChat={() => setTab("chat")} onOpenTicket={onOpenTicket} onOpenTeam={onOpenTeam} />
             ) : tab === "changes" ? (
@@ -1037,13 +1063,13 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
               <div className="panel-scroll panel-outputs"><Outputs slug={slug} ticket={ticket} onCount={setOutputCount} focus={outputFocus} from={outputFrom} onBackToChat={backToChat} onOpenFile={(name) => setLinkFile({ id: ticket.id, name })} /></div>
             ) : (
               <>
-              <ProgressBox key={ticket.id} ticket={ticket} tickets={tickets} working={working} ai={ai.id} onOpenTicket={onOpenTicket}
+              <ProgressBox key={ticket.id} ticket={ticket} tickets={tickets} onOpenTicket={onOpenTicket}
                 onOpenTasks={tabs.includes("family") ? () => openTab("family") : undefined} />
               <LiveTabCard key={`live-${ticket.id}`} slug={slug} ticketId={ticket.id} running={!!ticket.running} />
               <Chat slug={slug} ticket={ticket} tickets={tickets} contextRequest={contextRequest} boardAi={profile.provider} onOpenTicket={onOpenTicket} onError={onError} onPendingProposal={onPendingProposal} onFilesChanged={diffState.reload}
                 onOpenTasks={tabs.includes("family") ? () => openTab("family") : undefined}
                 huddle={huddle} onOpenHuddle={() => setTab("huddle")} onOpenTeam={onOpenTeam} help={help}
-                onOpenOutput={openOutput} formRequest={formRequest} turnBar={turnBar} onTurnBarShown={setTurnBarShown} />
+                onOpenOutput={openOutput} formRequest={formRequest} onNeed={setNeed} askRequest={askRequest} turnBar={turnBar} onTurnBarShown={setTurnBarShown} />
               </>
             )}
           </div>
@@ -1115,12 +1141,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
       </aside>
     </div>
     </FileLinksProvider>
-    </ChatBot.Provider>
+    </DeskName.Provider></ChatBot.Provider>
   );
-}
-
-/** The banner line for a wait on Chrome's account: "Waiting for A: it uses your Chrome · starts 22:00" (null otherwise). */
-function chromeLimitLine(t: Ticket): string | null {
-  const w = chromeWaitText(t);
-  return w && t.limit?.resetAt ? `${w} · starts ${clockTime(t.limit.resetAt)}` : w;
 }

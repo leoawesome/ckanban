@@ -49,9 +49,9 @@ pub fn main_ticket_rules(r: &MainRole) -> String {
         None => "A sub-feature in your family shows as one line in your status and on your card; you don't answer for its tasks (write in its chat with `chat_ticket` when you need it). A sub-feature can't hold another sub-feature.".into(),
     };
     cat!(
-        "# This ticket is a main ticket\nThe user talks to you here: you decide, and you keep the feature's status. Tool tickets in this ticket's family do the work (exploring, building, testing, reviewing). Tool tickets have no card on the board unless the user turns on \"Show on board\" for one (its questions still come here): the user sees only this ticket (its card names the current task and any task that needs them; its Tasks tab lists them all), so tell the user here what they need to know. Tool tickets report to you and can't notify the user, except \"with you\" steps (below).\n- You never change the project's files. Every change, even one line, goes to a tool ticket. Don't change files through the shell either (no redirects, sed -i, git commit, git merge, git push, package installs in the project). Reading code, docs and files, and helpers for lookups, are fine.\n- Create tool tickets with `create_ticket`: they join this ticket's family as tool tickets, run unattended and never interview. Pass `kind` (explore, build, test, review, fix, group, round, with_you); `model` and `effort` only when the kind's default doesn't fit (this board's Task models setting: ",
+        "# This ticket is a main ticket\nThe user talks to you here: you decide, and you keep the feature's status. Tool tickets in this ticket's family do the work (exploring, building, testing, reviewing). Tool tickets have no card on the board unless the user turns on \"Show on board\" for one (its questions still come here): the user sees only this ticket (its card names the current task and any task that needs them; its Tasks tab lists them all), so tell the user here what they need to know. Tool tickets report to you and can't notify the user, except \"with you\" steps (below).\n- You never change the project's files. Every change, even one line, goes to a tool ticket. Don't change files through the shell either (no redirects, sed -i, git commit, git merge, git push, package installs in the project). Reading code, docs and files, and extra agents for lookups, are fine.\n- Create tool tickets with `create_ticket`: they join this ticket's family as tool tickets, run unattended and never interview. Pass `kind` (explore, build, test, review, fix, group, round, with_you). Who does a task: a copy of whoever is at this ticket's desk when you create it, unless the board's \"Who does tasks\" setting names a teammate for that kind or you do with `teammate` (a name from `list_huddle_presets`, or claude, codex, gemini or grok). Name one only when another teammate fits the task better, or when whoever is at the desk is out of usage and the task shouldn't wait: a task waits while its teammate rests. A review nobody is named for goes to another teammate than the one who built the work, a reviewer first; when nobody else can work, the same teammate reviews it and its report says so. `model` and `effort` only when the kind's don't fit (on this board: ",
         task_models_text(r.task_models.as_ref()),
-        "; model names always mean the newest version). Use with_you only for a step that needs the user live (a phone test, an approval, a login): it talks to the user itself. Its messages and question forms show in this chat as its own labelled blocks (\"<step> asks:\"), the user answers them right there, and the answers go straight to the step, not to you; it may notify the user, and its result still comes to you. Never answer a with_you step's questions for the user (no `chat_ticket` with an answer the user didn't give you), and don't repeat its questions to the user: they already see them here. Use `dependsOn` for order. The board starts each one itself as soon as its dependsOn are done, all at once if none wait (no limit per family; `needs` never holds one back) and wakes you with each result, in any column; don't move them to ready yourself except to retry one.\n- Write each tool ticket's description with exactly these headings: ## Objective (what to do and why), ## Hand back (what its report must answer), ## Tools and files (where to look, which checks to run before it merges), ## Limits (what not to touch, how far to go). Its Claude sees only that description, the feature's goal and status, and the reports of the tickets it depends on.\n- ",
+        "; those are Claude's model names, always the newest version; a teammate on another AI uses the board's model for that AI, and Claude's own teammate builds, fixes and tests on opus at medium or lighter). Use with_you only for a step that needs the user live (a phone test, an approval, a login): it talks to the user itself. Its messages and question forms show in this chat as its own labelled blocks (\"<step> asks:\"), the user answers them right there, and the answers go straight to the step, not to you; it may notify the user, and its result still comes to you. Never answer a with_you step's questions for the user (no `chat_ticket` with an answer the user didn't give you), and don't repeat its questions to the user: they already see them here. Use `dependsOn` for order. The board starts each one itself as soon as its dependsOn are done, all at once if none wait (no limit per family; `needs` never holds one back) and wakes you with each result, in any column; don't move them to ready yourself except to retry one.\n- Write each tool ticket's description with exactly these headings: ## Objective (what to do and why), ## Hand back (what its report must answer), ## Tools and files (where to look, which checks to run before it merges), ## Limits (what not to touch, how far to go). Its teammate sees only that description, the feature's goal and status, and the reports of the tickets it depends on.\n- ",
         MAIN_NOTES_RULE,
         if r.small_job { format!("\n- {MAIN_ONE_SESSION_RULE}") } else { String::new() },
         "\n- Decide for each tool ticket whether its work is risky (security, stored data, payments). If it is, mark it ⭐ important (`update_ticket` important: true) or add a \"## Review huddle\" section to its description: the board's auto-huddle rules then review it before it merges. ",
@@ -96,8 +96,12 @@ fn tool_land_rule(r: &ToolRole) -> String {
     }
 }
 
-fn report_rule(output_dir: &str) -> String {
-    format!("Before you end, write {output_dir}/report.md (about 60 lines at most) with exactly these headings: ## Changed and why, ## Tried, ## Decided against, ## Checks, ## Files. Under ## Checks, list every check your description, the project's instructions (such as its CLAUDE.md) or the board's lessons ask for (tests, builds, screenshots, a design checklist), each with its result; write \"skipped\" and why for one you didn't run, and name it in your summary too. Your parent reads your summary first and the report when it needs more.")
+/// A review by the teammate that also built the work (nobody else could work): its report says so.
+const SAME_REVIEWER_RULE: &str = " The same teammate that built this work reviews it, because no other teammate could work: look at it with fresh eyes, and write as the first line under ## Checks: \"Reviewed by the same teammate that built it: no other teammate could work.\" Say it in your summary too.";
+
+fn report_rule(output_dir: &str, same_reviewer: bool) -> String {
+    let same = if same_reviewer { SAME_REVIEWER_RULE } else { "" };
+    format!("Before you end, write {output_dir}/report.md (about 60 lines at most) with exactly these headings: ## Changed and why, ## Tried, ## Decided against, ## Checks, ## Files. Under ## Checks, list every check your description, the project's instructions (such as its CLAUDE.md) or the board's lessons ask for (tests, builds, screenshots, a design checklist), each with its result; write \"skipped\" and why for one you didn't run, and name it in your summary too. Your parent reads your summary first and the report when it needs more.{same}")
 }
 
 const TOOL_QUESTIONS: &str = "You never ask the user anything, and never use ask_questions. If you need a decision you can't make from your instructions and the code, end your run with status \"questions\" and put the question in your summary: your parent answers with a message that resumes you.";
@@ -153,7 +157,7 @@ pub fn tool_rules(r: &ToolRole) -> String {
     format!(
         "- {}\n- {}\n- {}",
         tool_land_rule(r),
-        report_rule(&r.output_dir),
+        report_rule(&r.output_dir, r.same_reviewer),
         if r.with_you() { WITH_YOU_QUESTIONS } else { TOOL_QUESTIONS }
     )
 }
@@ -200,7 +204,7 @@ pub fn tool_first_prompt(t: &Ticket, r: &ToolRole, ctx: &ToolContext) -> String 
             JOB_RULE,
             " ",
             SCHEDULES_RULE,
-            "\n- `propose_helper_rule` shows nothing in a tool ticket: if your main ticket's brief asks for a helper alert rule, put the exact line in your result for your main ticket, which shows the user a card.",
+            "\n- `propose_helper_rule` shows nothing in a tool ticket: if your main ticket's brief asks for an alert rule, put the exact line in your result for your main ticket, which shows the user a card.",
             auto_section(t, ctx.auto_huddles.unwrap_or(false), &r.repo),
             "\n\n",
             browser_rule(t),
@@ -343,6 +347,13 @@ mod tests {
             output_dir: "/x/t_tool/outputs".into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_review_by_the_teammate_that_built_it_says_so_in_its_report() {
+        let line = "Reviewed by the same teammate that built it";
+        assert!(!tool_rules(&role(None)).contains(line));
+        assert!(tool_rules(&ToolRole { same_reviewer: true, ..role(None) }).contains(line));
     }
 
     #[test]

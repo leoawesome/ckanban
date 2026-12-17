@@ -44,7 +44,7 @@ pub const ACTIVITY_THROTTLE_MS: f64 = 1000.0;
 /// Most message text one wake hands a session (`DIGEST_MAX_CHARS`).
 pub const DIGEST_MAX_CHARS: usize = 100_000;
 /// The note when an earlier huddle's copy at a helper's place was moved aside (the path follows).
-const MOVED_NOTE: &str = "An earlier huddle on this ticket left a copy of the folder where this helper's goes; it was moved, untouched, to";
+const MOVED_NOTE: &str = "An earlier huddle on this ticket left a copy of the folder where this teammate's goes; it was moved, untouched, to";
 /// How long a shutdown waits for the helpers' runs to end.
 const SHUTDOWN_WAIT: std::time::Duration = std::time::Duration::from_secs(6);
 
@@ -114,6 +114,9 @@ pub struct Agents {
     ticket_ctx: Mutex<HashMap<String, (f64, f64, f64)>>,
     /// Per board: the ticket last woken because the auto-huddle slot freed (`slotWoken`).
     pub(super) slot_woken: Mutex<HashMap<String, String>>,
+    /// Hosts in In progress whose auto huddle closed, by "<slug>/<ticket>": moved on once nothing runs on them
+    /// (`go_on`). In memory only: after a restart `recovery.rs` carries on a ticket left in In progress.
+    pub(super) go_on: Mutex<HashMap<String, super::auto::Closed>>,
     /// Background clean-ups and refreshes `when_idle` waits for.
     chores: Mutex<usize>,
     chores_done: tokio::sync::Notify,
@@ -210,6 +213,7 @@ impl Agents {
             ticket_totals: Mutex::new(HashMap::new()),
             ticket_ctx: Mutex::new(HashMap::new()),
             slot_woken: Mutex::new(HashMap::new()),
+            go_on: Mutex::new(HashMap::new()),
             chores: Mutex::new(0),
             chores_done: tokio::sync::Notify::new(),
             cleaning: Mutex::new(HashMap::new()),
@@ -461,7 +465,7 @@ impl Agents {
             let (h, _) = self.op_read(slug, hid, handle).await.ok_or_else(|| format!("huddle {hid} not found"))?;
             let host = s(&h, "hostTicket");
             if hs.ticket(slug, host).is_none() {
-                return Err(format!("host ticket {host} not found"));
+                return Err(format!("ticket {host} not found"));
             }
         }
         // The seat's AI first (`seat_ai`): one that waits or pauses makes no copy and starts nothing; the messages this
@@ -480,7 +484,7 @@ impl Agents {
         }
         let (h, p) = self.op_read(slug, hid, handle).await.ok_or_else(|| format!("huddle {hid} not found"))?;
         let host_id = s(&h, "hostTicket").to_string();
-        let host = hs.ticket(slug, &host_id).ok_or_else(|| format!("host ticket {host_id} not found"))?;
+        let host = hs.ticket(slug, &host_id).ok_or_else(|| format!("ticket {host_id} not found"))?;
         let profile = self.board.profile(slug).ok_or_else(|| format!("board {slug} not found"))?;
         // The AI `settle_ai` picked: the teammate's own, or the one it fell back to. A helper whose conversation is on
         // another AI (a fallback) starts a new conversation there that reads the huddle so far. A helper that started
@@ -504,9 +508,7 @@ impl Agents {
                 let x = h.load(&sl, &hi)?;
                 let p = participant(&x, &ha)?.clone();
                 let msgs = h.files.messages(&sl, &hi);
-                let apart = super::twins::kept_apart(&x, &ha);
-                let first = super::twins::first_post(&msgs, &ha);
-                let all: Vec<Value> = msgs.iter().filter(|m| m.get("from").and_then(Value::as_str) != Some(ha.as_str()) && !super::twins::hidden(m, &apart, first)).cloned().collect();
+                let all: Vec<Value> = msgs.iter().filter(|m| m.get("from").and_then(Value::as_str) != Some(ha.as_str())).cloned().collect();
                 Some(hp::huddle_agent_prompt("start", &typed_p(&p), &digest(&x, &all), false, None))
             })
             .await
@@ -521,7 +523,12 @@ impl Agents {
         let _ = std::fs::create_dir_all(&output_dir);
         let summary = outputs.join(summary_file(hid));
         let plan = outputs.join(proposal_file(hid));
-        let lessons = self.lessons_for(&hs, slug, opt_s(&p, "preset"));
+        // What this seat's teammate remembers (a one-off seat: only what every teammate knows). A seat reports to @main,
+        // so the lines for runs with the user stay out.
+        let lessons = {
+            let (t, sl, who) = (hs.team.clone(), slug.to_string(), opt_s(&p, "preset").map(str::to_string));
+            tokio::task::spawn_blocking(move || crate::team::memory::for_run(t.data_dir(), &sl, who.as_deref(), false)).await.unwrap_or_default()
+        };
         let base = profile.get("baseBranch").and_then(Value::as_str);
         let system = hp::huddle_agent_system_prompt(
             &typed_huddle(&h),
@@ -621,7 +628,7 @@ impl Agents {
         let started = Arc::new(Mutex::new(resume));
         let mut last_write = 0.0;
         // Listed for the menu bar under its host ticket while this helper's process runs (idle between turns).
-        let work = crate::activity::start(crate::activity::Kind::Huddle, slug, Some(&host_id), None);
+        let work = crate::activity::start_by(crate::activity::Kind::Huddle, slug, Some(&host_id), None, Some(opt_s(&p, "preset").unwrap_or(handle)), Some(hid));
         let on_event: OnEvent = {
             let (me, run, started, wtx) = (self.clone(), run.clone(), started.clone(), wtx.clone());
             let (slug, hid, handle, hs) = (slug.to_string(), hid.to_string(), handle.to_string(), hs.clone());
@@ -868,14 +875,6 @@ impl Agents {
         })
         .await;
         Ok(())
-    }
-
-    /// `lessonsFor`: the "Lessons from past huddles" section for a helper of `preset` (ad-hoc: All-roles notes only).
-    fn lessons_for(&self, hs: &Huddles, slug: &str, preset: Option<&str>) -> String {
-        use crate::team::notes::{ALL_ROLES, RoleNotes, Scope, lessons_section, note_role};
-        let read = |role: &str| RoleNotes { general: hs.team.read_notes(slug, role, Scope::General), repo: hs.team.read_notes(slug, role, Scope::Repo) };
-        let role = preset.filter(|p| *p != ALL_ROLES && note_role(Some(&Value::from(*p))).is_some());
-        lessons_section(&read(ALL_ROLES), role.map(read).as_ref(), role)
     }
 
     /// `deliverNow` for a helper: into its live run, or a new run.
@@ -1166,7 +1165,7 @@ impl Agents {
         }
         let mut lines = Vec::new();
         if !out.removed.is_empty() {
-            lines.push(format!("Removed copies of the project the helpers left in the ticket's outputs ({}). Reports and other results stay.", out.removed.join(", ")));
+            lines.push(format!("Removed copies of the project the teammates left in the ticket's outputs ({}). Reports and other results stay.", out.removed.join(", ")));
         }
         if !out.failed.is_empty() {
             lines.push(format!("Couldn't fully remove: {}. Delete what's left yourself if you don't need it.", out.failed.join(", ")));
@@ -1508,6 +1507,10 @@ impl HuddleRunner for Agents {
         self.auto_ended_now(h, slug, hid, how, why);
     }
 
+    fn people_now(&self) -> Option<super::meeting::Now> {
+        Some(self.people_now_blocking())
+    }
+
     fn recheck_held(&self, h: &Huddles, slug: &str, hid: &str) {
         self.recheck_held_now(h, slug, hid);
     }
@@ -1520,6 +1523,7 @@ impl HuddleRunner for Agents {
     fn wants_ticket(&self, slug: &str, t: &Obj) -> bool {
         let id = s(t, "id");
         (s(t, "status") == "done" && opt_s(t, "doneAt").is_some()) || self.slot_woken.lock().get(slug).is_some_and(|w| w == id)
+            || self.go_on.lock().contains_key(&format!("{slug}/{id}"))
     }
 
     fn ticket_updated(&self, h: &Huddles, slug: &str, t: &Obj) {

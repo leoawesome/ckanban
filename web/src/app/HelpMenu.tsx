@@ -9,7 +9,7 @@ import { BulbIcon } from "../components/icons";
 
 /** The menu's questions: a bold question and a grey line saying what the answer gives. */
 export const HELP_ITEMS: { kind: HelpKind; question: string; hint: string; heading: string }[] = [
-  { kind: "recap", question: "What happened while I was away?", hint: "Short summary since your last message, and what Claude needs from you", heading: "While you were away" },
+  { kind: "recap", question: "What happened while I was away?", hint: "Short summary since your last message, and what your teammate needs from you", heading: "While you were away" },
   { kind: "changes", question: "Explain the changes", hint: "What changed and why, in plain words with a small picture", heading: "The change, explained" },
 ];
 
@@ -119,7 +119,7 @@ export function HelpMenu({ help, phone, onAsk }: { help: HelpState; phone: boole
           <span>{help.busy.includes(i.kind) ? "Working on it…" : i.hint}</span>
         </button>
       ))}
-      <p className="help-foot">The answer shows in the chat. Claude's conversation on this ticket doesn't see it.</p>
+      <p className="help-foot">The answer shows in the chat. Your teammate's conversation on this ticket doesn't see it.</p>
     </div>
   );
   return (
@@ -140,7 +140,7 @@ function CardMeta({ card }: { card: HelpCard }) {
   const about = aboutPct(card.costUsd, usePlanRate());
   return (
     <div className="help-meta muted small">
-      <time dateTime={card.at} title={fullTime(card.at)}>{timeAgo(card.at)}</time>{about ? ` · ${about}` : ""} · not part of Claude's conversation
+      <time dateTime={card.at} title={fullTime(card.at)}>{timeAgo(card.at)}</time>{about ? ` · ${about}` : ""} · not part of your teammate's conversation
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { useDeskName } from "./DeskName";
 import { useState } from "react";
 import type { Ticket } from "../../lib/api";
 import { modelWarning, usedVersion, type ModelWarning } from "../../lib/models";
@@ -44,13 +45,14 @@ export function ModelWarningBanner({ warning, onSwitch }: { warning: ModelWarnin
 
 /** "Last run used Sonnet 5.5" with a "New version" tag in the first days after Claude switched it. */
 export function UsedVersion({ model, prefix = "Last run used" }: { model: string | null | undefined; prefix?: string }) {
+  const { Who } = useDeskName();
   const v = usedVersion(model);
   if (!v) return null;
   return (
     <span className="used-version muted small">
       {prefix} {v.label}
       {v.isNew && (
-        <span className="badge model-new" title={`Claude switched to this version on ${new Date(v.since!).toLocaleDateString()}`}>New version</span>
+        <span className="badge model-new" title={`${Who} switched to this version on ${new Date(v.since!).toLocaleDateString()}`}>New version</span>
       )}
     </span>
   );

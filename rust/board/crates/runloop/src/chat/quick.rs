@@ -15,7 +15,8 @@ use crate::runs::js;
 use crate::tickets::writer::block;
 
 /// Makes the ticket for Make ticket: (board, title, body, partOf, the chat's session, the chat's box answers) → the
-/// new ticket's view, or (status, message). The box answers are the chat's `keyCards` / `connectCards` (only those
+/// new ticket's view, or (status, message). With the box answers goes the teammate the chat is with (`teammate`,
+/// `teammateAt`, `teammatePrompt`). The box answers are the chat's `keyCards` / `connectCards` (only those
 /// present), copied onto the ticket so a box answered in the quick chat stays answered in the ticket's chat. Board
 /// mode builds it from the ticket writes and the run loop's link-session.
 pub type MakeTicket = Arc<dyn Fn(&str, &str, &str, Option<&str>, &str, &Map<String, Value>) -> Result<Value, (u16, String)> + Send + Sync>;
@@ -80,7 +81,7 @@ impl QuickChats {
             return Some("This chat is being made into a ticket.".into());
         }
         if self.is_running(slug, id) {
-            return Some("Claude is working. Stop it or wait until it has replied.".into());
+            return Some("Your teammate is working. Stop it or wait until it has replied.".into());
         }
         if c.get("pending").and_then(Value::as_array).is_some_and(|p| !p.is_empty()) {
             return Some("A message is still waiting to be sent. Try again once it has gone.".into());
@@ -192,6 +193,12 @@ impl QuickChats {
             "id": ckanban_core::atomic::new_id(), "sessionId": crate::quickchat::text::random_uuid(), "title": title, "firstMessage": null,
             "createdAt": now, "updatedAt": now, "started": false, "ticketId": null, "error": null,
         }));
+        // With the same teammate, in the conversation that already has its words.
+        for k in ["teammate", "teammateAt", "teammateLabel", "conversationWith"] {
+            if let Some(v) = c.get(k) {
+                next.insert(k.into(), v.clone());
+            }
+        }
         if !cut.empty {
             let path = profile.get("path").and_then(Value::as_str).unwrap_or("");
             let to = next.get("sessionId").and_then(Value::as_str).unwrap_or("").to_string();
@@ -243,11 +250,11 @@ impl QuickChats {
             return fail(409, "This chat is already a ticket.");
         }
         if self.is_running(slug, id) {
-            return fail(409, "Claude is still replying. Wait for it to finish, or stop it, then try again.");
+            return fail(409, "Your teammate is still replying. Wait for it to finish, or stop it, then try again.");
         }
         let sid = s(&c, "sessionId").unwrap_or("").to_string();
         if !js::truthy(c.get("started")) && !self.session_exists(&sid) {
-            return fail(409, "Send Claude a message first.");
+            return fail(409, "Send a message first.");
         }
         let title = match c.get("title").and_then(Value::as_str) {
             Some(t) => t.to_string(),
@@ -256,11 +263,18 @@ impl QuickChats {
         let first = js::trim(s(&c, "firstMessage").unwrap_or("")).to_string();
         let quoted = first.split('\n').map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n");
         let body = if first.is_empty() {
-            "Started from a quick chat with Claude on the board.".to_string()
+            "Started from a quick chat on the board.".to_string()
         } else {
-            format!("Started from a quick chat with Claude on the board.\n\nFirst message:\n\n{quoted}")
+            format!("Started from a quick chat on the board.\n\nFirst message:\n\n{quoted}")
         };
+        // The teammate the chat is with sits at the new ticket's desk (an AI's own is found by the AI alone).
         let mut cards = Map::new();
+        let talk = self.talk(slug, &c);
+        if let Some(row) = talk.row.filter(|_| talk.face.starts_with(ckanban_core::floating_ais::TEAMMATE_PREFIX)) {
+            cards.insert("teammate".into(), row.get("name").cloned().unwrap_or(Value::Null));
+            cards.insert("teammateAt".into(), json!(crate::tickets::writer::now()));
+            cards.insert("teammatePrompt".into(), json!(crate::team::presets::own_prompt(&row)));
+        }
         for field in ["keyCards", "connectCards"] {
             if let Some(m) = c.get(field).and_then(Value::as_object).filter(|m| !m.is_empty()) {
                 cards.insert(field.into(), Value::Object(m.clone()));
@@ -317,7 +331,7 @@ pub fn make_ticket_hook(runs: Arc<crate::runloop::RunLoop>, writes: Arc<crate::t
             let _ = tickets.delete(slug, &t.id);
             return Err((400, m));
         }
-        tickets.note(slug, &t.id, "Made from a quick chat: its conversation with Claude continues in this ticket's chat.");
+        tickets.note(slug, &t.id, "Made from a quick chat: its conversation continues in this ticket's chat.");
         if part_of.is_none() {
             crate::extras::suggest_parent(slug, &t.id);
         }

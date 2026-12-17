@@ -1,6 +1,6 @@
 # Installing ckanban — guide for AI assistants
 
-You are helping a user install **ckanban**: a local web kanban board where tickets are worked by headless Claude Code sessions. Follow these steps in order. Run each command, check its result, and only move on when the check passes. Tell the user briefly what you did at the end.
+You are helping a user install **ckanban**: a local web kanban board where tickets are worked by AI teammates that run on Claude Code, Codex, Gemini or Grok. Follow these steps in order. Run each command, check its result, and only move on when the check passes. Tell the user briefly what you did at the end.
 
 Supported: **macOS** (Apple Silicon or Intel) and **Linux** (x64 or arm64). If `uname -s` is neither `Darwin` nor `Linux`, stop and tell the user it is not supported yet. Steps that differ say "Mac" or "Linux".
 
@@ -8,14 +8,14 @@ Supported: **macOS** (Apple Silicon or Intel) and **Linux** (x64 or arm64). If `
 
 ```bash
 uname -s && uname -m
-command -v claude && claude --version
+command -v claude codex gemini grok   # any one of them is enough
 git --version   # Mac: xcode-select -p must also succeed, else /usr/bin/git is only a placeholder
 command -v gh && gh auth status
 ```
 
-- `claude` missing → tell the user to install Claude Code (https://claude.com/claude-code) and log in, then continue. The board cannot run tickets without it.
+- None of `claude`, `codex`, `gemini` and `grok` found → tell the user to install and sign in to one they already pay for, for example Claude Code (https://claude.com/claude-code), then continue. One AI is enough; the board can't run tickets without any.
 - `git` missing → optional. Without it, tickets edit the folder directly. If the user wants version history (each ticket works in its own copy of the folder), suggest `xcode-select --install` on a Mac (they accept the dialog themselves), or their package manager on Linux (for example `sudo apt install git`, which the user runs).
-- `gh` missing or not logged in → optional. Without it Claude cannot open pull requests. Suggest `brew install gh && gh auth login` on a Mac, or https://cli.github.com on Linux (interactive; the user must run the login themselves).
+- `gh` missing or not logged in → optional. Without it the board cannot open pull requests. Suggest `brew install gh && gh auth login` on a Mac, or https://cli.github.com on Linux (interactive; the user must run the login themselves).
 
 ## 2. Install
 
@@ -57,9 +57,10 @@ Expected: a version number, JSON like `{"claude":true,"git":true,"gh":true,"pty"
 
 Tell them:
 - Open http://localhost:7777.
-- Board switcher (top left) → **New board…** → pick a folder they have used Claude Code in (or Browse…). One board per folder.
-- **New ticket** → describe the task. **Start: Claude asks first** (default) has Claude ask clarifying questions in the ticket chat and propose a clear ticket; switch to *Just do it* and **Start: Claude just does it** (or move the card to **Ready**) starts the work. **Save for later** parks it in Backlog.
-- Runs use `--permission-mode bypassPermissions`: Claude can run any command in that folder without asking. Only create boards for folders they trust Claude to change.
+- Board switcher (top left) → **New board…** → pick a project folder (or Browse…). One board per folder.
+- The first board asks them to make their first teammate: a face, a name and the AI it runs on.
+- **New ticket** → describe the task and pick who starts. The teammate asks questions first and proposes a clear ticket, or does the work right away. **Save for later** parks it in Backlog.
+- Runs use `--permission-mode bypassPermissions`: teammates can run any command in that folder without asking. Only create boards for folders they trust an AI to change.
 
 ## Updating, restarting, uninstalling
 

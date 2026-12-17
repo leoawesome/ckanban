@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { GuestOptions, GuestTurn } from "../../lib/api/types/guests";
-import { answerState, deskFaces, fileChips, guestRows, guestTurnsKey, noteLine, pathParts, readOnlyLine, shortWhy, turnNotes, withMention, workingWords } from "./guestText";
+import { aim, aimedAt, answerState, fileChips, guestRows, guestTurnsKey, noteLine, pathParts, readOnlyLine, shortWhy, turnNotes, workingWords } from "./guestText";
 
 const opts: GuestOptions = {
   ais: [
@@ -24,7 +24,7 @@ test("picker: AIs first in a fixed order, then teammates, greyed with a short re
   expect(r.ais[0]).toMatchObject({ sub: "Codex · GPT-6.1 Sol · ready", off: null, joined: true });
   expect(r.ais[1]).toMatchObject({ sub: "Gemini · not signed in", off: "not signed in" });
   expect(r.ais[2].off).toBe("at its limit till 16:00");
-  expect(r.ais[3].sub).toBe("A fresh Claude, outside this chat");
+  expect(r.ais[3].sub).toBe("A fresh start, outside this chat");
   expect(r.teammates[0].sub).toBe("Claude · Opus 5.5 · Finds bugs in a change.");
   expect(r.teammates[1]).toMatchObject({ off: "not signed in", sub: "Codex · not signed in" });
 });
@@ -40,9 +40,9 @@ test("picker: the query keeps prefix matches first, then the ones containing it"
 test("short reasons and the read-only line never say main ticket", () => {
   expect(shortWhy("Codex is at its limit till 16:00", "codex")).toBe("at its limit till 16:00");
   expect(shortWhy(null, "codex")).toBe("can't run now");
-  expect(readOnlyLine(true, "read only in Planning")).toBe("Guests only read here, since this ticket is in Planning.");
+  expect(readOnlyLine(true, "read only in Planning")).toBe("Visitors only read here, since this ticket is in Planning.");
   expect(readOnlyLine(true, "read only here: this ticket plans the work, and its tasks change the files"))
-    .toBe("Guests only read here: this ticket plans the work, and its tasks change the files.");
+    .toBe("Visitors only read here: this ticket plans the work, and its tasks change the files.");
   expect(readOnlyLine(true, "a main ticket only plans its tasks")).not.toContain("main ticket");
   expect(readOnlyLine(false, "read only in Planning")).toBeNull();
 });
@@ -112,18 +112,19 @@ test("file chips show the first three and count the rest", () => {
   expect(fileChips(null).total).toBe(0);
 });
 
-test("desk faces: first to join first, teammates by name", () => {
-  expect(deskFaces({
-    reviewer: { key: "reviewer", kind: "teammate", ai: "claude", teammate: "reviewer", firstAt: "2026-12-16T10:00:00Z" },
-    codex: { key: "codex", kind: "ai", ai: "codex", firstAt: "2026-12-16T09:00:00Z" },
-  })).toEqual([{ key: "codex", kind: "ai", ai: "codex", name: "Codex" }, { key: "reviewer", kind: "teammate", ai: "claude", name: "reviewer" }]);
-  expect(deskFaces(null)).toEqual([]);
+test("who the message box talks to: only a known handle in front counts", () => {
+  const known = ["codex", "reviewer"];
+  expect(aimedAt("@Codex fix it", known)).toBe("codex");
+  expect([aimedAt("fix it @codex", known), aimedAt("@nobody hi", known), aimedAt("", known)]).toEqual([null, null, null]);
 });
 
-test("a desk face tap puts its mention in front once", () => {
-  expect(withMention("", "codex")).toBe("@codex ");
-  expect(withMention("fix it", "codex")).toBe("@codex fix it");
-  expect(withMention("@codex fix it", "codex")).toBe("@codex fix it");
+test("a tap on a face swaps the @ in front; whoever sits here needs none", () => {
+  const known = ["codex", "reviewer"];
+  expect(aim("", "codex", known)).toBe("@codex ");
+  expect(aim("fix it", "codex", known)).toBe("@codex fix it");
+  expect(aim("@codex fix it", "codex", known)).toBe("@codex fix it");
+  expect(aim("@codex fix it", "reviewer", known)).toBe("@reviewer fix it");
+  expect(aim("@codex fix it", null, known)).toBe("fix it");
 });
 
 test("live check A: when both AIs worked, the card says either could have saved, as the server did", () => {

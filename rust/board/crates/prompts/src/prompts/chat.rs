@@ -12,13 +12,13 @@ use super::types::{Comment, FollowUpPlace, FreshContext, FreshFeature, PromptCon
 use crate::cat;
 
 pub const AUTOMATION_SETUP: &str = r#"# This chat sets up an automation
-This ticket exists to set up an automation for this board with the user, not to shape a ticket. An automation is a check script the board runs on a timer without Claude (free); each item it finds for the first time becomes a ticket in Backlog.
+This ticket exists to set up an automation for this board with the user, not to shape a ticket. An automation is a check script the board runs on a timer without an AI (free); each item it finds for the first time becomes a ticket in Backlog.
 1. Ask what to watch and how often, in plain words, if the user hasn't said.
 2. Call `list_connections` to see which services the board can already check by itself. If the one you need isn't connected yet, the user connects it once in ⋯ → Connections: Add connection with the address or key you tell them, or Share with every AI on a Claude-only one (claude.ai connectors can't lend their sign-in; for an online MCP server give its address, the board signs in by itself). A connection that is off for automations or for this board must be turned on there. Wait until list_connections shows it connected. A command-line tool that is already logged in on this computer (for example `gh`) needs no connection.
 3. For a connected service, call `connection_tools` and write the check script: bash that prints JSON items {"id","title","text","link","thread"} (one per line or one list) for the current open items, calling the service with `ckanban call <name> <tool> '<json>'`. Never put a key or token in the script. When several items can be about the same thing (comments or notifications on one issue, messages in one conversation), give them that thing's id as "thread" and print the oldest first: the first item of a thread makes a ticket, later ones go into that ticket instead of new cards. Leave "thread" out when each item is its own thing.
 4. Test it with `test_automation_script` and fix it until it finds what the user expects. Tell the user in plain words what it found. Its first check after saving only notes what is already there, so items the test found never become tickets: say so, and that only new ones will. A test can't use a connection or a pasted key (only the user's Test can): test what you can without them (for example the script's shaping on a sample answer like the ones connection_tools describes), and tell the user to press Test in Automations once it is saved.
 5. Call `propose_automation` with the tested script. The user's click on the card saves it (and connects what still needs connecting); you can't save it yourself, and don't try through the API.
-If the user wants each new item as a task of a feature instead of its own card, pass that main ticket's id (or one of its groups') as partOf (list_tickets finds it). Set autoStart when new tickets or tasks should start Claude by themselves: the user asked for that, or the tasks only make sense if they start right away (often the case with partOf). The card shows it pre-ticked with a note on the cost, and the user can untick it. Leave it out when the user should look at each item first. Don't use propose_ticket in this chat. Offer "Ask Claude first" only when the user wants Claude to filter items: it costs a little per new item."#;
+If the user wants each new item as a task of a feature instead of its own card, pass that main ticket's id (or one of its groups') as partOf (list_tickets finds it). Set autoStart when new tickets or tasks should start by themselves: the user asked for that, or the tasks only make sense if they start right away (often the case with partOf). The card shows it pre-ticked with a note on the cost, and the user can untick it. Leave it out when the user should look at each item first. Don't use propose_ticket in this chat. Offer "Ask a teammate first" only when the user wants a teammate to filter items: it costs a little per new item."#;
 
 /// The board's part of a quiet schedule's run (`quietSection`).
 pub fn quiet_section(q: &QuietContext) -> String {
@@ -186,7 +186,7 @@ pub fn resume_prompt(
         None => land_rule(repo, in_place || !can_commit(repo), false, home),
     };
     context(
-        "Board sent the ticket back to Claude",
+        "Board sent the ticket back",
         &cat!(
             "The ticket \"",
             t.title,
@@ -349,6 +349,12 @@ pub fn quick_lost_block(carried: &str) -> String {
     )
 }
 
+/// What the teammate remembers (`team::memory::for_run`), given once with the first message of a conversation whose
+/// prompt doesn't carry it ("" for none). Hidden from the chat like every board context.
+pub fn memory_block(memory: &str) -> String {
+    if memory.is_empty() { String::new() } else { context("What you remember", memory, &[]) }
+}
+
 /// A chat message's context in a new session that continues a lost one: the ticket, its last result, recent comments
 /// (a main ticket's or feature's status) and the old chat as text.
 pub fn lost_chat_note(t: &Ticket, last_result: Option<&str>, comments: &[Comment], feature: Option<&FreshFeature>, carried: &str) -> String {
@@ -422,7 +428,7 @@ pub fn fresh_session_prompt(t: &Ticket, ctx: &FreshContext) -> String {
     context(
         "Board started a fresh session on the ticket",
         &cat!(
-            "You are continuing a kanban ticket in a new Claude session: the previous session's conversation is no longer available, so you don't have its history. Pick up where it left off.\n\n",
+            "You are continuing a kanban ticket in a new session: the previous session's conversation is no longer available, so you don't have its history. Pick up where it left off.\n\n",
             remote_agent_note(t),
             "# Ticket: ",
             t.title,
@@ -478,9 +484,14 @@ pub fn steer_prompt(text: &str) -> String {
     )
 }
 
+/// The user's message waited while the AI was at its usage limit: one prompt carries both it and the cut-off work.
+pub fn after_limit_note() -> String {
+    context("", "(Your usage limit cut your last turn off, and it has reset. The user sent this message while you were out. Take it into account and carry on with the work you were doing, unless the message says to do something else instead; keep following the instructions you were given for this run, including how to end it. More messages they sent meanwhile may follow right after this one: answer them all in this turn, each once.)", &[])
+}
+
 /// The daemon restarted while Claude was replying (`interruptedPrompt`).
 pub fn interrupted_prompt() -> String {
-    context("Reply interrupted by daemon restart; Claude continues", "The board restarted while you were replying, so your last reply was cut off and the user never saw its end. Continue from where you stopped: finish what you were doing and give the user your full reply. Keep following the instructions you were given earlier in this conversation (same mode, same rules, same way to end).", &[])
+    context("Reply interrupted by daemon restart; the reply continues", "The board restarted while you were replying, so your last reply was cut off and the user never saw its end. Continue from where you stopped: finish what you were doing and give the user your full reply. Keep following the instructions you were given earlier in this conversation (same mode, same rules, same way to end).", &[])
 }
 
 pub const GO_AHEAD_RULE: &str = "A change to this ticket's own work (fix, revert or adjust what it already did) is not follow-up work. Once the user, in a message they typed in this chat, clearly says to go ahead with it (e.g. answers your question with \"Revert it too\", or says \"do it\"), call `move_ticket` on this ticket with status ready yourself instead of asking them to move it, and say in your reply that the work is starting. While your questions are still open, don't move it.";
@@ -509,7 +520,7 @@ pub fn follow_up_rule(t: &Ticket, place: Option<&FollowUpPlace>) -> String {
     let how = match place {
         FollowUpPlace::Step { main } => format!("This ticket {state} and belongs to the feature “{}”. Treat a new requirement that follows on from this ticket's work as follow-up work: unless the user asks to rewrite this ticket itself, call `propose_ticket` with a title for the new work (not this ticket's title) and {step} The card's Start button runs it as a step of the feature: it reports to the feature's main ticket, and the user follows it on that ticket's card. Say that in one plain sentence; this ticket keeps its title and description, and you don't do the work here.", main.title),
         FollowUpPlace::Main => format!("This ticket {state} and stands on its own. Treat a new requirement that follows on from this ticket's work as follow-up work: unless the user asks to rewrite this ticket itself, call `propose_ticket` with a title for the new work (not this ticket's title) and {step} The card's Start button turns this ticket into one the user follows a bigger piece of work in: the work runs as its first step, the user keeps talking to you here, and from then on steps do the work while you talk and decide. Say that in one or two plain sentences; this ticket keeps its title and description."),
-        FollowUpPlace::Ticket {} => format!("This ticket {state}. Treat a new requirement that follows on from this ticket's work as follow-up work: unless the user asks to rewrite this ticket itself, call `propose_ticket` with a title for the new work (not this ticket's title) and a description whose ## Context starts with \"Follow-up to “{}”\", then {shipped}, so the new ticket's Claude needs no other context. The card then creates a new ticket next to this one in its family, and this one keeps its title and description.", t.title),
+        FollowUpPlace::Ticket {} => format!("This ticket {state}. Treat a new requirement that follows on from this ticket's work as follow-up work: unless the user asks to rewrite this ticket itself, call `propose_ticket` with a title for the new work (not this ticket's title) and a description whose ## Context starts with \"Follow-up to “{}”\", then {shipped}, so the new ticket's teammate needs no other context. The card then creates a new ticket next to this one in its family, and this one keeps its title and description.", t.title),
     };
     format!("\n{how}\n{GO_AHEAD_RULE}\n")
 }
@@ -577,7 +588,7 @@ pub fn chat_prompt(
             if planned.is_some() {
                 "When you know enough, put the plan and the decisions in the status, and update the ticket only as described below (no fresh rewrite)."
             } else {
-                "When you know enough (or the user asks), propose the improved ticket. The card writes it into the ticket by itself; the user starts it with Start work (now or later), and Claude then works on it autonomously, so make it self-contained. Shape it the way a top expert would: drop constraints that don't serve the goal, leave the user's choices open, and put one outside check that the result is right in Acceptance criteria. Don't narrate this framing."
+                "When you know enough (or the user asks), propose the improved ticket. The card writes it into the ticket by itself; the user starts it with Start work (now or later), and a teammate then works on it autonomously, so make it self-contained. Shape it the way a top expert would: drop constraints that don't serve the goal, leave the user's choices open, and put one outside check that the result is right in Acceptance criteria. Don't narrate this framing."
             },
             "\n- ",
             FILE_LINK_RULE,
@@ -632,7 +643,7 @@ pub fn chat_prompt(
         let asked = match &t.ai_name {
             _ if !typed.is_empty() => String::new(),
             Some(ai) => format!("Board asked {ai} to help refine this ticket"),
-            None => "Board asked Claude to help refine this ticket".to_string(),
+            None => "Board asked for help refining this ticket".to_string(),
         };
         return cat!(typed, if typed.is_empty() { "" } else { "\n\n" }, context(&asked, &body, &[]),);
     }
@@ -908,7 +919,7 @@ mod tests {
     fn refine_context_names_the_ai() {
         let mut t = crate::prompts::types::Ticket { id: "t1".into(), title: "T".into(), status: "planning".into(), ..Default::default() };
         let ask = |t: &crate::prompts::types::Ticket| super::chat_prompt(t, "", "refine", "/o", false, "none", false, "", None, None);
-        assert!(ask(&t).contains("<ckanban-context note=\"Board asked Claude to help refine this ticket\">"));
+        assert!(ask(&t).contains("<ckanban-context note=\"Board asked for help refining this ticket\">"));
         t.ai_name = Some("Hoot".into());
         assert!(ask(&t).contains("<ckanban-context note=\"Board asked Hoot to help refine this ticket\">"));
     }

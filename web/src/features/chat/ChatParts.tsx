@@ -1,3 +1,4 @@
+import { useDeskName } from "../ticket/DeskName";
 import { useEffect, useState } from "react";
 import { type SessionEntry, type Ticket } from "../../lib/api";
 import { CopyIcon, DownloadIcon, FileTextIcon, MoreIcon } from "../../components/icons";
@@ -24,6 +25,7 @@ export function clock(iso: string, now: number): string {
 
 /** Claude ended its turn to wait for background tasks; the run stays open and it resumes when they finish. */
 export function WaitingCard({ tasks }: { tasks: NonNullable<Ticket["waitingOn"]> }) {
+  const { Who } = useDeskName();
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -37,7 +39,7 @@ export function WaitingCard({ tasks }: { tasks: NonNullable<Ticket["waitingOn"]>
           <li key={t.id}><span>{t.description}</span><span className="waiting-time" title={`Started ${fullTime(t.startedAt)}`}>{clock(t.startedAt, now)}</span></li>
         ))}
       </ul>
-      <div className="waiting-note">Claude continues automatically when they finish.</div>
+      <div className="waiting-note">{Who} continues automatically when they finish.</div>
     </div>
   );
 }

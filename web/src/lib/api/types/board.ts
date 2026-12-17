@@ -3,7 +3,6 @@ import type { Status } from "../../../features/board/columns";
 import type { ProviderId, TaskModels } from "../../models";
 import type { BrowserPick } from "./browsers";
 import type { QuickChat, SessionSummary } from "./chat";
-import type { FloatingAi } from "./floatingAis";
 import type { McpState } from "./connections";
 import type { Huddle, HuddleMessage } from "./huddle";
 import type { Job, Schedule } from "./schedules";
@@ -68,8 +67,6 @@ export interface Profile {
   setupDetected?: SetupDetection | null;
   /** Unattended runs start a review huddle themselves before landing important or risky work. Missing: on. */
   autoHuddles?: boolean;
-  /** "Second opinion": each automatic review also gets a twin of each reviewer on another AI. Missing: off. */
-  twinReviewers?: boolean;
   /** While this board has work going, the daemon keeps the Mac from idle sleep. Missing: on. */
   keepAwake?: boolean;
   /** Tickets that change the board's folder in place take turns (one at a time). Missing: off, they run at the same time. */
@@ -88,7 +85,7 @@ export interface Profile {
   workspace?: Workspace;
   /** Connectors from the claude.ai account this board's runs get: "all" (missing), "none" or the names to keep ("Slack"). */
   claudeAiConnectors?: "all" | "none" | string[];
-  /** "Task models": model and effort per kind of task, only the kinds changed from the defaults (models.ts KIND_DEFAULTS). */
+  /** "Who does tasks": teammate, model and effort per kind of task, only the kinds the user changed (models.ts TaskModels). */
   taskModels?: TaskModels | null;
   /** The board's default AI for its tickets; missing or null: Claude. */
   provider?: ProviderId | null;
@@ -180,7 +177,7 @@ export type BusEvent =
   | { type: "huddle.activity"; profile: string; huddleId: string; handle: string; lastActivity: string | null; liveCostUsd?: number; contextTokens?: number }
   | { type: "huddle.session"; profile: string; huddleId: string; handle: string }
   | { type: "chat.updated"; profile: string; id: string; chat: QuickChat | null }
-  | { type: "floating-ais.updated"; ais: FloatingAi[] }
+  | { type: "floating-ais.updated" }
   | { type: "chat.draft"; profile: string; id: string; text: string; final?: string }
   | { type: "chat.activity"; profile: string; id: string; activity: string | null }
   | { type: "context.updated"; profile: string; kind: "ticket" | "chat"; id: string };

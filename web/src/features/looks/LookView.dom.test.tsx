@@ -371,7 +371,7 @@ test("a look that isn't built in gets no frame until Use it; then it runs", asyn
   expect(frame()).toBeNull();
   expect(plain()).toBe(true);
   expect(search()).toBe("board search");
-  expect(note()).toContain("Night shift isn't built in. A look can't change your board, but in Chrome it could send what it shows, like ticket titles, to the internet. Use it only if you or your Claude made it, or you have read it.");
+  expect(note()).toContain("Night shift isn't built in. A look can't change your board, but in Chrome it could send what it shows, like ticket titles, to the internet. Use it only if you or a teammate made it, or you have read it.");
   expect(document.querySelector(".look-note")!.getAttribute("role")).toBe("status");
   await tap("Use it");
   await settle();

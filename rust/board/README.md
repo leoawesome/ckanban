@@ -26,7 +26,7 @@ as `src/runloop/` are module folders: the table says which crate holds each.
 | `ckanban-board-huddles` (`huddles`) | huddles | 6.2k | runloop |
 | `ckanban-board-schedules` (`schedules`) | schedules | 4.3k | runloop |
 | `ckanban-board-helper` (`helper`) | helper | 9k | runloop, schedules |
-| `ckanban-board` (`src/`, top) | re-exports; `provider::install_ais` (called first in `rust/src/main.rs`); `tickets/wiring.rs`; `provider/{leak_tests,replay_tests}.rs`; `tests/shared_photos.rs` (needs Codex's chats) | 0.8k | all |
+| `ckanban-board` (`src/`, top) | re-exports; `teammates/` (jobs, right now, deleting with a hand-over, [README](src/teammates/README.md)); `provider::install_ais` (called first in `rust/src/main.rs`); `tickets/wiring.rs`; `provider/{leak_tests,replay_tests}.rs`; `tests/shared_photos.rs` (needs Codex's chats) | 0.8k | all |
 
 A module split across crates (sessions, prompts, team, index, chat, git, huddles, runloop) has its lower part in a
 lower crate and the rest re-exports it (`pub use ...::sessions::{markers, ...}`), so its paths don't change.
@@ -81,7 +81,8 @@ satellite, Bun answering a route or board mode being off, that is how it was bef
 - `src/mode.rs`: the switch, the fallbacks and the status file. `src/lock.rs`: `board.lock`.
 - `src/index/` (R1): every board's ticket files parsed once and kept by mtime and size, each board's listing shared as
   one `Arc<BoardList>`; the start-up load on a few threads in the background (a board's first listing waits for it);
-  the 30 s re-check; families, scopes and Done paging, a main ticket's card, attention, links, the command bar;
+  the 30 s re-check; families, scopes and Done paging, a main ticket's card, attention, links, the command bar,
+  the desk block (`desk.rs`: who works, in what state; no file read);
   `TicketView` with live state through `Live` (the services' stand-ins until their tasks land); the read routes
   `GET /api/profiles`, `/api/profiles/:p`, `/api/profiles/:p/tickets` (every scope), `/api/profiles/:p/tickets/:id`,
   `/api/tickets`, `/api/inbox`. `api::TicketViews` is filled from it (`core.rs` `IndexViews`).
@@ -209,12 +210,13 @@ in Bun's exact format (key order kept), so Bun and Rust read each other's chats.
   conversation carried on in a new one, `shutdown` (replies in progress marked `interrupted`) and `recover`.
 - `routes.rs`: in board mode Rust answers every `/api/profiles/:p/chats...` route. User actions use the same caller check
   as the passes routes (`guard::user_only`).
-- `ai.rs`: each chat's AI (`ai`: `claude:<account id>`, `codex`, `gemini`, `grok`; none counts as `claude:default`),
-  for the floating AI chats. `?ai=` filters the kept list in memory. A Claude chat runs on its own account
-  (`RunSetup::account`); a new chat or a message on an account that is out of usage, signed out or gone gets a 409 with
-  plain words and an `offer` of another account (`blocked`), before anything is saved. Codex, Gemini and Grok chats get
-  a Claude chat's access (`fit_to_ai` in `service.rs`). PATCH `{ai}` moves a chat: another Claude account keeps the conversation, another kind
-  of AI starts a fresh one with the old one kept in `earlierSessions`.
+- `ai.rs`: who a chat is with (`Talk`: `claude`, `codex`, `gemini`, `grok` or `teammate:<handle>`; every Claude chat is
+  Claude's, whichever account its saved `ai` names) and the Claude account of its next reply (`pick_account`: the
+  teammate's own, else the one new runs use, else the next with usage left). `?ai=` filters the kept list in memory by
+  that face. With none left a new chat or a message gets a 409 saying until when, before anything is saved; a limit in
+  the middle of a reply goes on at once on the next account (`after_limit` in `service.rs`). Codex, Gemini and Grok chats
+  get a Claude chat's access (`fit_to_ai`). PATCH `{ai}` moves a chat to another teammate or AI, in a fresh
+  conversation with the old one kept in `earlierSessions`.
 
 Stand-ins, each marked `STAND-IN` in the code: the restart gate (`RestartGate`, R7a: never "pending" until then; R7a
 also counts `restart_busy()` among what a restart waits for), board browsers for the runs (R9). The Context panel, Say it simpler, Rewind,
@@ -231,7 +233,7 @@ in Rust (the same known gap as R3 and R5).
 `src/prompts/`: the run prompts of `src/runs/prompts-*.ts` (`rules`, `chat`, `planning`, `huddle`, `main_role`) and
 `web/src/features/ticket/questionForms.ts` (`question_forms`), the same bytes as Bun's. `deps` holds the helpers
 they need from other areas (helper command, review huddle section, digest lines, huddle topic, check-in setup chat,
-Task models line, automation label), `js` the JavaScript string behaviours (`trim`, UTF-16 lengths, `toFixed`,
+"Who does tasks" line, automation label), `js` the JavaScript string behaviours (`trim`, UTF-16 lengths, `toFixed`,
 `path.join`), `types` the fields of Bun's types they read (same JSON names). The helper command a prompt names is this
 program unless `deps::set_helper_command` sets it.
 
@@ -249,9 +251,33 @@ the squad save plan, the "Save as squad…" prompt and the plan review file (`sr
 `huddle-templates*.ts`, `huddle-notes.ts`, `huddle-roster.ts` checks, `squad.ts`, `teammate-proposal.ts`,
 `plan-review-file.ts`, `src/core/layers.ts`). `store.rs` (`Team`) reads and writes the files with Bun's checks and
 statuses; `routes.rs` answers `/api/profiles/:p/huddle-presets`, `/huddle-templates`, `POST /squads` and
-`/huddle-notes` in board mode (`rust/src/board_mode.rs` runs Bun's Host, Origin and JSON type checks first).
+`/huddle-notes` and `/memory` in board mode (`rust/src/board_mode.rs` runs Bun's Host, Origin and JSON type checks first).
 `/learned` and `/api/team-usage` are R12's.
 
+Every AI is an ordinary teammate: a row with `aiOf` (`presets.rs` `ai_of`, `own_prompt`) for each AI in use, one
+`defaultTeammate` per board, and `teammates.json` for all boards (contracts/data-files.md "The one-time move").
+- `who.rs` (`Who::at_desk`, cached by file stamps): the one answer to "who sits at a ticket's desk"; runs, chats,
+  guests and schedules ask it through `TicketWriter::at_desk` or `RunLoop::at_desk`, never on their own. A board that
+  isn't moved yet, or whose teammates can't be read, is `Who::waiting`: its older settings are the only truth.
+- `jobs.rs`: who does the alerts and small jobs, and on what AI, account and model (`job_run`); `removal.rs`: the team files'
+  half of deleting a teammate, as a plan that is done or taken back.
+- `ai_rows.rs`: an AI's row and the board's older keys (`provider`, `model`, `effort`...) kept equal both ways;
+  every `profile.json` writer goes through `save_profile_keeping_team` or `save_profile_changes` (`PROFILE_WRITES`).
+- `moving.rs`: the one-time move of an older data folder (backups, steps safe to cut off, marker `teammates-moved.json`
+  last); `board_mode.rs` `move_to_teammates` runs it off the request path once the tickets are read.
+- `kept.rs`: `teammates-kept.json`, what an older version drops from a teammate's row, put back at start; every writer of
+  a `huddle-presets.json` calls `keep_rows`.
+- `people.rs` and `routes.rs`: `GET /api/profiles/:p/teammates` and `POST .../teammates/default`. `ai.rs` `Work`:
+  who can work now (`runloop/teammate.rs` `work_now`, refreshed with the 30 s limit pass).
+- Tests: `tests/all/teammates.rs`, `test/contract/teammates.test.ts`.
+
+- `memory.rs`: what the teammates remember, one memory in two parts (every teammate knows: the board's
+  `learned-rules.md` and the root `huddle-notes/_all.md`; only this one: `huddle-notes/<name>.md`). `for_run(dir, slug,
+  teammate, with_user)` is the only place that gives it to a run; whose it is comes from `RunLoop::at_desk`. Its
+  callers: `Extras::recall` (a ticket's, task's, planning chat's or schedule's first prompt), `runloop/once.rs` (a chat message that
+  starts a new conversation elsewhere), `runloop/guest.rs`, `quickchat/service.rs` and the huddles' `agents.rs`. Every
+  writer holds `memory::lock()` over its read and write. Also here: the one-time move of a board's `_all.md`, the
+  `/memory` routes' work, and a deleted or renamed teammate's lines.
 - The built-in teammates and squads and the long texts are `src/team/builtins.json`, written by Bun.
 - A squad card on a ticket (R2a) and a huddle's proposed squad (R11a) are marked saved through
   `Team::set_ticket_cards` and `set_learning_cards`; without them such a save answers 503 before writing anything.
@@ -365,6 +391,9 @@ The only code that writes `ticket.md` in board mode (plan 2.2). Ported from `src
   ticket in the index's listing (`Index::saved`, Bun's `placeTicket`) and sends `ticket.updated`/`ticket.deleted`.
   The cached ticket keeps Bun's in-memory key order. Comments are masked with the pass store's secrets as they are
   written (`set_mask`). Blocking: call from the blocking pool; async hooks run through `writer::block`.
+- `task_who.rs`: who does a new task (contracts/api.md "Who does tasks"): the call's teammate, the board's row for the
+  kind, for a review somebody else than the builder, else a copy of whoever is at the main ticket's desk. The choice is
+  copied onto the task when it is made (`Tickets::task_seat`, then `put_seat`), so later changes leave it alone.
 - `hooks::BoardHooks`: what later steps plug in (R2b families and plans, R7a runs and run rights, R10 schedules,
   R11a huddles, R12 the linker, R13 the helper). Stand-ins refuse family links (`partOf`, gather, rounds) rather
   than write them unchecked; in board mode `Wired` answers them with R2b's `Families`. `wiring::Wired` plugs in what is already in Rust: R6's Done cleanup and the copy of a
@@ -477,7 +506,15 @@ once the ticket writes, families and R6's `landing::Git` exist.
   `guest.rs` (chat guests: a user's `@codex` or `@teammate` message answered by that AI in its own kept conversation
   on the ticket, the note to the ticket's AI, `GET .../guests` and `.../guest-options`), `branch.rs` (Branch and the PR box), `followwork.rs`, `handoff.rs` (hand a ticket to another AI: a new chat whose
   first prompt carries a capped summary built from the ticket, the old chat kept in `earlierSessions`; which AIs are
-  set up or at their limit), `routes.rs`.
+  set up or at their limit; `reseat`, the one path for every change of who sits at a desk), `leaving.rs` (the desks of a
+  teammate being deleted: handed over without starting, started a little later, or taken back), `teammate.rs` (the desk's teammate for a run: its model, effort, account and
+  instructions, and the cached "who can work now"), `routes.rs`.
+- The desk (contracts/api.md "The desk"): `seat.rs` (who a name means: a teammate or an AI, and whether it can work
+  now), `desk.rs` (`desk/*` routes: carry on, undo, who can carry on, start again at a time, try now),
+  `resting.rs` (a user's message to a resting teammate is held and read once when the rest ends, `go_on`; a resting
+  teammate moved to another AI carries on there), `guest_held.rs` (a message to a visitor at its limit waits),
+  `ai_wait.rs` (`start_wait`: a ticket about to start while its teammate rests or no AI is signed in waits). The
+  block itself is built from memory in the data crate's `index/desk.rs`.
 - `rules.rs`, `limit.rs`, `followup.rs`: the pure rules, checked against Bun by `tests/fixtures/runloop.json`
   (written by `test/rust-board-runloop-fixtures.test.ts`, `UPDATE_RUST_FIXTURES=1`; `tests/all/runloop_rules.rs`).
 - `wiring.rs`: `LateRuns` (the `RunControl` the services made before the loop ask), `PlanRuns` for R2b, `RunHooks`
@@ -518,11 +555,13 @@ What the board learns on its own, Find links, recall, mockups and usage, ported 
   instructions, `RULES_TIDY_SYSTEM`, with the 30-lesson limit `RULES_CAP`: only that many reach a run); the hourly trim
   that tidies a board over the limit at once (`trim_rules`, a failed try waits a day); the hourly sort pass that
   tags the board's untagged rules "for runs with you" or "for all runs" (`sort_rules`); save now, drop, keep, undo,
-  redo, seen and the Learned view. One step at a time (one lock held across the side call).
+  redo, seen and the Learned view. A lesson over the limit (`MERGED_MAX`, 600 characters) is never cut: `ask` sends the call
+  once more naming the limit, and an answer still too long leaves the saved line as it was. A file that can't
+  be read is never written over, and a tidy step is logged first and writes the file a note goes to before the one it leaves. One step at a time (one lock held across the side call).
 - `linker.rs`: parent suggestions for tickets the user creates (R2a's `suggest_parent` hook calls
   `extras::suggest_parent`) and Find links.
 - `recall.rs`: the "What we did before" index per board, scored exactly as Bun; `Extras::recall` gives the whole block
-  a run's first prompt gets (recall, learned rules, project lessons), for R7a. An unattended tool ticket gets no
+  a run's first prompt gets (recall, its teammate's memory from `team::memory::for_run`, project lessons), for R7a. An unattended tool ticket gets no
   "What we did before" (its brief already says what to do) and no rules tagged "for runs with you".
 - `mockups.rs`: saving a planning reply's mockup blocks (R7a calls `save_mockups`; stripping is R5's).
 - `usage.rs`: a ticket's runs and cost (`RunLogIndex` reads a run log from where it stopped), the Usage tab's answer,

@@ -24,6 +24,8 @@ pub struct Chat {
     pub host_wake: bool,
     pub follow_up: bool,
     pub nudge: bool,
+    /// The first message read after a rest at a usage limit: the run is told to carry the cut-off work on too.
+    pub after_limit: bool,
 }
 
 impl Chat {
@@ -66,6 +68,9 @@ impl Chat {
         if self.nudge {
             m.insert("nudge".into(), Value::Bool(true));
         }
+        if self.after_limit {
+            m.insert("afterLimit".into(), Value::Bool(true));
+        }
         Value::Object(m)
     }
 }
@@ -98,6 +103,11 @@ pub struct ChatOptions {
     pub msg_id: Option<String>,
     /// A Connect box's or key box's "carry on" message: Claude reads it, the chat never shows it (`boardResume`).
     pub board_resume: bool,
+    /// The rest at a usage limit ends with this message (the reset, try now, someone else carries on): it is never
+    /// kept for later (`resting.rs`).
+    pub wake: bool,
+    /// The first message read after a rest (`Chat::after_limit`).
+    pub after_limit: bool,
 }
 
 impl ChatOptions {
@@ -139,6 +149,9 @@ impl ChatOptions {
         if self.board_resume {
             m.insert("boardResume".into(), Value::Bool(true));
         }
+        if self.after_limit {
+            m.insert("afterLimit".into(), Value::Bool(true));
+        }
         m
     }
 
@@ -156,7 +169,9 @@ impl ChatOptions {
             host_wake: b("hostWake"),
             follow_up: b("followUp"),
             next_run: b("nextRun"),
+            keep: b("keep"),
             board_resume: b("boardResume"),
+            after_limit: b("afterLimit"),
             ..Default::default()
         }
     }

@@ -6,10 +6,18 @@
 //! lookup works directly. Every process this server started (the Bun daemon, and through it every board run) descends
 //! from this process, so "not started by the board" is "not a descendant of this process". Anything that can't be
 //! told counts as not the user (fail closed).
+//!
+//! The answer about a connection is kept for as long as that connection is open (`Conn`, one per connection, set by
+//! the listeners with `per_connection`): the program holding a socket can't change, so a page pays for the look once
+//! and not on every click. A browser's first request on a connection starts the look at once (`warm`), so the click
+//! that needs it finds it done. A look that finds nobody, or is too slow, is not kept.
 
-use std::collections::HashMap;
-use std::sync::LazyLock;
+use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
+use tokio::sync::OnceCell;
 
 use hyper::header::HeaderMap;
 use regex::Regex;
@@ -26,6 +34,99 @@ pub fn refusal(what: &str) -> String {
     )
 }
 
+/// What was found out about one connection's caller, kept while the connection is open. Each check has its own answer
+/// (a browser on this Mac, a program outside the board, Tailscale's forwarder, the Cloudflare connector); the headers
+/// are still checked on every request.
+#[derive(Default)]
+pub struct Conn {
+    browser: OnceCell<bool>,
+    outside: OnceCell<bool>,
+    forwarder: OnceCell<bool>,
+    connector: OnceCell<bool>,
+    warming: AtomicBool,
+}
+
+tokio::task_local! {
+    static CONN: Arc<Conn>;
+}
+
+/// Runs one connection's requests with a `Conn` of their own: the listeners wrap each connection in it.
+pub async fn per_connection<F: Future>(f: F) -> F::Output {
+    CONN.scope(Arc::new(Conn::default()), f).await
+}
+
+/// The connection the current request came on, to hand to work done on another thread (`in_conn`).
+pub fn conn() -> Option<Arc<Conn>> {
+    CONN.try_with(Arc::clone).ok()
+}
+
+/// Runs `f` as part of the connection `c` (from `conn`): for checks made on the blocking pool.
+pub async fn in_conn<F: Future>(c: Option<Arc<Conn>>, f: F) -> F::Output {
+    match c {
+        Some(c) => CONN.scope(c, f).await,
+        None => f.await,
+    }
+}
+
+/// How many first looks for browsers may run at once (`warm`): anyone can send a browser's headers, so a flood of
+/// connections only costs this many looks at a time.
+static WARMERS: LazyLock<Arc<tokio::sync::Semaphore>> = LazyLock::new(|| Arc::new(tokio::sync::Semaphore::new(4)));
+
+/// Whether a request carries what every web browser sends with each request (the page's fetches included): an Origin,
+/// `Sec-Fetch-Mode` or a Mozilla user agent. It only decides when the look starts, never its answer.
+pub fn looks_like_browser(h: &HeaderMap) -> bool {
+    has(h, "origin") || has(h, "sec-fetch-mode") || h.get("user-agent").and_then(|v| v.to_str().ok()).is_some_and(|u| u.starts_with("Mozilla/"))
+}
+
+/// Starts the browser look for the current connection in the background, once, so the user's first click on it
+/// doesn't wait for it (on a busy Mac it can take seconds). For this Mac's listener.
+pub fn warm(peer_port: u16) {
+    let Some(c) = conn() else { return };
+    if peer_port == 0 || c.browser.initialized() || c.warming.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let Ok(permit) = WARMERS.clone().try_acquire_owned() else {
+        c.warming.store(false, Ordering::SeqCst);
+        return;
+    };
+    tokio::spawn(in_conn(Some(c.clone()), async move {
+        let _permit = permit;
+        from_user_browser(peer_port, std::process::id()).await;
+        // A look that kept nothing (a tool too slow) lets a later request on this connection warm it again.
+        if !c.browser.initialized() {
+            c.warming.store(false, Ordering::SeqCst);
+        }
+    }));
+}
+
+/// A check's answer: (allowed, keep it for the connection). None: a tool was too slow.
+type Look = Option<(bool, bool)>;
+
+/// A check of the current connection's caller, kept in its `Conn` (`pick`) once it found somebody. Two requests that
+/// ask at once share one look. Without a connection (a test) or when not kept, it is asked every time.
+async fn remembered<F, Fut>(what: &str, pick: fn(&Conn) -> &OnceCell<bool>, check: F) -> bool
+where
+    F: Fn(Duration) -> Fut,
+    Fut: Future<Output = Look>,
+{
+    let look = || async { slow_retry(what, &check).await };
+    let Some(c) = conn() else { return look().await.is_some_and(|(ok, _)| ok) };
+    let cell = pick(&c);
+    match cell
+        .get_or_try_init(|| async {
+            match look().await {
+                Some((ok, true)) => Ok(ok),
+                Some((ok, false)) => Err(ok),
+                None => Err(false),
+            }
+        })
+        .await
+    {
+        Ok(ok) => *ok,
+        Err(ok) => ok,
+    }
+}
+
 /// `req.headers.get(name)` is a non-empty string (JS truthiness): every line of the header joined with ", ", as
 /// Fetch reads it (two lines, the first empty, are ", x": truthy).
 fn has(headers: &HeaderMap, name: &str) -> bool {
@@ -40,6 +141,15 @@ pub fn headers_allow(headers: &HeaderMap) -> bool {
 /// `userOnly` on the board's own port: the headers, then the caller must be the user's own browser.
 pub async fn user_only(headers: &HeaderMap, peer_port: u16) -> bool {
     headers_allow(headers) && from_user_browser(peer_port, std::process::id()).await
+}
+
+/// Whether a change comes from the user, whatever its headers say: their browser or phone (`user_on`), or a program
+/// on this Mac that the board didn't start (their own terminal: no Origin, no run or huddle header, `outside_board`).
+/// Nothing the board started passes: no run, job or check script, nor a program in a live run's or job's process
+/// group or session.
+pub async fn from_user(via: ckanban_board::gate::request::Listener, h: &HeaderMap, peer_port: u16, remote_port: u16) -> bool {
+    let outside = !via.is_phone() && !has(h, "origin") && !has(h, HUDDLE_HEADER) && !has(h, RUN_HEADER) && outside_board(peer_port, std::process::id()).await;
+    outside || user_on(via, h, peer_port, remote_port).await
 }
 
 /// The header Tailscale fills with the visitor's tailnet address; `tailscale serve` replaces any copy the client sent.
@@ -68,9 +178,9 @@ pub async fn from_connector(peer_port: u16, connector: Option<u32>, own_pid: u32
     if peer_port == 0 {
         return false;
     }
-    let ok = with_slow_retry("Cloudflare user-only check", |limit| async move {
+    let ok = remembered("Cloudflare user-only check", |c| &c.connector, |limit| async move {
         let pids = caller_pids(peer_port, limit).await?;
-        Some(only_connector(&pids, connector, own_pid))
+        Some((only_connector(&pids, connector, own_pid), pids.iter().any(|p| *p != own_pid)))
     })
     .await;
     if !ok {
@@ -79,7 +189,7 @@ pub async fn from_connector(peer_port: u16, connector: Option<u32>, own_pid: u32
     ok
 }
 
-/// The caller's pids (from lsof, this daemon's own left out) are exactly the connector: at least one, all of them it.
+/// The caller's pids (`caller_pids`, this daemon's own left out) are exactly the connector: at least one, all of them it.
 pub fn only_connector(pids: &[u32], connector: u32, own_pid: u32) -> bool {
     let callers: Vec<u32> = pids.iter().copied().filter(|p| *p != own_pid).collect();
     !callers.is_empty() && callers.iter().all(|p| *p == connector)
@@ -127,43 +237,17 @@ pub async fn user_on(via: ckanban_board::gate::request::Listener, headers: &Head
 ///   and carries the owner's login, so a board run could pass that way; the user's own browser on this Mac uses
 ///   localhost instead.
 ///
-/// Each step runs a system tool (netstat, ps, tailscale: about 50 ms together), which is fine for user-only actions,
-/// which are rare; nothing is kept between requests.
+/// Each step runs a system tool (netstat, ps, tailscale: about 50 ms together, seconds on a very busy Mac). The first
+/// step's answer is kept for the connection (`Conn`): Tailscale's forwarder holds it for as long as it is open. The
+/// settings and the visitor's address are checked on every request.
 pub async fn from_phone(headers: &HeaderMap, peer_port: u16, remote_port: u16) -> bool {
     if peer_port == 0 || remote_port == 0 {
         return false;
     }
-    let refuse = |why: &str| {
-        eprintln!("ckanban-rs: phone access: refused a user-only request: {why}");
-        false
-    };
-    // SAFETY: getuid has no preconditions and can't fail.
-    let me = unsafe { libc::getuid() };
     let forwarder = std::env::var(FORWARDER_UID_ENV).ok().filter(|f| !f.trim().is_empty());
-    if cfg!(target_os = "linux") {
-        // Linux: the kernel's table names each connection's owner; tailscaled runs as root, which this user's
-        // programs can't be.
-        let uids = blocking(TOOL_TIMEOUT, move || ckanban_core::procs::caller_uids(peer_port, remote_port)).await.unwrap_or_default();
-        if uids.is_empty() {
-            return refuse("its caller isn't Tailscale's forwarder (no socket found)");
-        }
-        if !uids.iter().all(|u| linux_forwarder_uid(*u, me, forwarder.as_deref())) {
-            return refuse("its caller is a program on this computer, not Tailscale's forwarder");
-        }
-    } else {
-        // netstat lists every TCP socket on the Mac (a few hundred rows): fine for rare user-only actions.
-        let netstat = out(&[NETSTAT, "-anv", "-p", "tcp"]).await;
-        let pids = netstat_caller_pids(&netstat, peer_port, remote_port);
-        if pids.is_empty() {
-            return refuse("its caller isn't Tailscale's forwarder (no socket found)");
-        }
-        // A socket has one owner in netstat; every row found must be the forwarder's.
-        for pid in &pids {
-            let line = out(&[PS, "-o", "uid=,comm=", "-p", &pid.to_string()]).await;
-            if !is_forwarder(&line, me, forwarder.as_deref()) {
-                return refuse("its caller is a program on this Mac, not Tailscale's forwarder");
-            }
-        }
+    let f = forwarder.clone();
+    if !remembered("phone access check", |c| &c.forwarder, |limit| forwarder_check(peer_port, remote_port, f.clone(), limit)).await {
+        return false;
     }
     // The tests' stand-in forwarder has no Tailscale settings to read.
     if forwarder.is_none() {
@@ -182,6 +266,46 @@ pub async fn from_phone(headers: &HeaderMap, peer_port: u16, remote_port: u16) -
         return refuse("it came from this Mac itself, not the phone");
     }
     true
+}
+
+/// A phone access refusal, written to the daemon's log.
+fn refuse(why: &str) -> bool {
+    eprintln!("ckanban-rs: phone access: refused a user-only request: {why}");
+    false
+}
+
+/// `from_phone`'s first step: the caller's end of the connection belongs to Tailscale's forwarder. None when a tool
+/// was too slow.
+async fn forwarder_check(peer_port: u16, remote_port: u16, forwarder: Option<String>, limit: Duration) -> Look {
+    // SAFETY: getuid has no preconditions and can't fail.
+    let me = unsafe { libc::getuid() };
+    if cfg!(target_os = "linux") {
+        // Linux: the kernel's table names each connection's owner; tailscaled runs as root, which this user's
+        // programs can't be.
+        let uids = blocking(limit, move || ckanban_core::procs::caller_uids(peer_port, remote_port)).await?;
+        if uids.is_empty() {
+            return Some((refuse("its caller isn't Tailscale's forwarder (no socket found)"), false));
+        }
+        if !uids.iter().all(|u| linux_forwarder_uid(*u, me, forwarder.as_deref())) {
+            return Some((refuse("its caller is a program on this computer, not Tailscale's forwarder"), true));
+        }
+    } else {
+        // netstat lists every TCP socket on the Mac (a few hundred rows), with root's too, which this user can't see
+        // otherwise.
+        let netstat = run_tool(&[NETSTAT, "-anv", "-p", "tcp"], limit).await?;
+        let pids = netstat_caller_pids(&netstat, peer_port, remote_port);
+        if pids.is_empty() {
+            return Some((refuse("its caller isn't Tailscale's forwarder (no socket found)"), false));
+        }
+        // A socket has one owner in netstat; every row found must be the forwarder's.
+        for pid in &pids {
+            let line = run_tool(&[PS, "-o", "uid=,comm=", "-p", &pid.to_string()], limit).await?;
+            if !is_forwarder(&line, me, forwarder.as_deref()) {
+                return Some((refuse("its caller is a program on this Mac, not Tailscale's forwarder"), true));
+            }
+        }
+    }
+    Some((true, true))
 }
 
 /// Whether a `ps -o uid=,comm=` line (uid, then the program's path) is Tailscale's forwarder: a root process that is the
@@ -306,14 +430,18 @@ fn own_addrs() -> Vec<std::net::IpAddr> {
 /// (~/.local/bin, /opt/homebrew/bin), where a fake `ps` could vouch for any caller.
 const NETSTAT: &str = "/usr/sbin/netstat";
 const PS: &str = "/bin/ps";
-const LSOF: &str = "/usr/sbin/lsof";
 
 /// How long one of those tools may take on a caller check's first try.
 const TOOL_TIMEOUT: Duration = Duration::from_secs(3);
 /// The second try's limit, when a tool was slower than `TOOL_TIMEOUT`: a busy Mac (test suites, security software
-/// checking every file) can make lsof or ps slow, and refusing then turns the user's own browser away. Past this limit
-/// the check refuses.
-const SLOW_TOOL_TIMEOUT: Duration = Duration::from_secs(10);
+/// checking every file) can make a look slow, and refusing then turns the user's own browser away. Past this limit
+/// the check refuses. It was 10 s, which a Mac at a load of 100 passed (t_20261216_msmu); waiting longer once per
+/// connection is better than refusing the user.
+const SLOW_TOOL_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// For tests: every look for a caller's process waits this long first (`CKANBAN_CALLER_LOOKUP_DELAY_MS`), as on a Mac
+/// too busy to answer quickly. It can only make the check slower (and refuse more), never let anyone through.
+const LOOKUP_DELAY_ENV: &str = "CKANBAN_CALLER_LOOKUP_DELAY_MS";
 
 /// Runs a command and returns its stdout; None when it can't start or takes longer than `limit` (it is killed then).
 /// A tool that ends with an error still gives its output (lsof ends with 1 when it finds nothing).
@@ -325,68 +453,123 @@ async fn run_tool(argv: &[&str], limit: Duration) -> Option<String> {
     }
 }
 
-/// `run_tool` with `TOOL_TIMEOUT`; "" when it fails or is too slow.
-async fn out(argv: &[&str]) -> String {
-    run_tool(argv, TOOL_TIMEOUT).await.unwrap_or_default()
+/// Runs a caller check with each tool limited to `TOOL_TIMEOUT`; when one was too slow (None), once more with
+/// `SLOW_TOOL_TIMEOUT`. Still too slow: None (refused).
+async fn slow_retry<T, F, Fut>(what: &str, check: F) -> Option<T>
+where
+    F: Fn(Duration) -> Fut,
+    Fut: Future<Output = Option<T>>,
+{
+    if let Some(v) = check(TOOL_TIMEOUT).await {
+        return Some(v);
+    }
+    eprintln!("ckanban-rs: {what}: looking up the caller took over {}s; checking once more", TOOL_TIMEOUT.as_secs());
+    let v = check(SLOW_TOOL_TIMEOUT).await;
+    if v.is_none() {
+        eprintln!("ckanban-rs: {what}: looking up the caller took over {}s again; refused", SLOW_TOOL_TIMEOUT.as_secs());
+    }
+    v
 }
 
-/// Runs a caller check with each tool limited to `TOOL_TIMEOUT`; when one was too slow (None), once more with
-/// `SLOW_TOOL_TIMEOUT`. Still too slow: refused.
+/// `slow_retry` for a yes or no; too slow twice is no.
 async fn with_slow_retry<F, Fut>(what: &str, check: F) -> bool
 where
     F: Fn(Duration) -> Fut,
-    Fut: std::future::Future<Output = Option<bool>>,
+    Fut: Future<Output = Option<bool>>,
 {
-    if let Some(ok) = check(TOOL_TIMEOUT).await {
-        return ok;
-    }
-    eprintln!("ckanban-rs: {what}: lsof or ps took over {}s; checking once more", TOOL_TIMEOUT.as_secs());
-    check(SLOW_TOOL_TIMEOUT).await.unwrap_or_else(|| {
-        eprintln!("ckanban-rs: {what}: lsof or ps took over {}s again; refused", SLOW_TOOL_TIMEOUT.as_secs());
-        false
-    })
+    slow_retry(what, check).await.unwrap_or(false)
 }
 
 /// `fromUserBrowser`: whether every process on the caller's end of `peer_port` is a browser this server didn't start
-/// and no program drives.
+/// and no program drives. Kept for the connection (`Conn`).
 pub async fn from_user_browser(peer_port: u16, own_pid: u32) -> bool {
     if peer_port == 0 {
         return false;
     }
-    with_slow_retry("user-only check", |limit| user_browser_check(peer_port, own_pid, limit)).await
+    remembered("user-only check", |c| &c.browser, |limit| user_browser_check(peer_port, own_pid, limit)).await
 }
 
 /// One try of `from_user_browser`; None when a tool was too slow.
-async fn user_browser_check(peer_port: u16, own_pid: u32, limit: Duration) -> Option<bool> {
+async fn user_browser_check(peer_port: u16, own_pid: u32, limit: Duration) -> Look {
     let pids: Vec<u32> = caller_pids(peer_port, limit).await?.into_iter().filter(|p| *p != own_pid).collect();
     if pids.is_empty() {
-        return Some(false);
+        return Some((false, false));
     }
-    let (parents, commands, args) = process_maps(limit).await?;
-    Some(pids.iter().all(|p| {
-        !descends_from(*p, own_pid, &parents) && is_browser(commands.get(p).map_or("", String::as_str)) && !driven_browser(*p, &parents, &args)
-    }))
+    let tree = tree(limit).await?;
+    let marks = board_marks(own_pid, &tree);
+    let (commands, args) = programs(&pids, &tree.parents, limit).await?;
+    Some((
+        pids.iter().all(|p| {
+            !of_board(*p, own_pid, &tree, &marks) && is_browser(commands.get(p).map_or("", String::as_str)) && !driven_browser(*p, &tree.parents, &args)
+        }),
+        true,
+    ))
 }
 
 /// `outsideBoard`: whether every process on the caller's end of `peer_port` is a program this server didn't start (the
-/// user's own Claude or terminal, a browser): not a board run, its shell, a job's command or the satellite. Nothing
-/// found counts as the board's. Like `from_user_browser` it can't see a process a run detached from the server.
+/// user's own Claude or terminal, a browser): not a board run, its shell, a job's command or the satellite, nor a
+/// program left in a live run's or job's process group or session (`of_board`). Nothing found counts as the board's.
+/// Kept for the connection (`Conn`).
 pub async fn outside_board(peer_port: u16, own_pid: u32) -> bool {
     if peer_port == 0 {
         return false;
     }
-    with_slow_retry("outside-board check", |limit| outside_board_check(peer_port, own_pid, limit)).await
+    remembered("outside-board check", |c| &c.outside, |limit| outside_board_check(peer_port, own_pid, limit)).await
 }
 
-/// One try of `outside_board`; None when a tool was too slow. A ps that doesn't answer refuses: with no process tree
-/// every caller would look like it came from outside.
-async fn outside_board_check(peer_port: u16, own_pid: u32, limit: Duration) -> Option<bool> {
+/// One try of `outside_board`; None when a tool was too slow. A process list that doesn't come refuses: with no
+/// process tree every caller would look like it came from outside.
+async fn outside_board_check(peer_port: u16, own_pid: u32, limit: Duration) -> Look {
     let pids: Vec<u32> = caller_pids(peer_port, limit).await?.into_iter().filter(|p| *p != own_pid).collect();
     if pids.is_empty() {
-        return Some(false);
+        return Some((false, false));
     }
-    let parents = parents(limit).await?;
-    Some(pids.iter().all(|p| !descends_from(*p, own_pid, &parents)))
+    let tree = tree(limit).await?;
+    let marks = board_marks(own_pid, &tree);
+    Some((pids.iter().all(|p| !of_board(*p, own_pid, &tree, &marks)), true))
+}
+
+/// Every process's parent, process group and session.
+#[derive(Default)]
+pub struct Tree {
+    pub parents: HashMap<u32, u32>,
+    pub groups: HashMap<u32, u32>,
+    pub sessions: HashMap<u32, u32>,
+}
+
+/// The process groups and sessions of what the board runs now (the groups, then the sessions): those of every live
+/// process below this server (each run and job starts a group of its own), and this server's own group and session
+/// when it leads them (under launchd it does; started from a terminal it doesn't, and that group and session are the
+/// terminal's, which stay the user's). A program a run or job detached from itself keeps its group and session, so
+/// it is still found while that run or job lives. One that starts a session of its own (`setsid`), or outlives every
+/// process of its group and session, is not.
+pub fn board_marks(own: u32, t: &Tree) -> (HashSet<u32>, HashSet<u32>) {
+    let (own_group, own_session) = (t.groups.get(&own).copied(), t.sessions.get(&own).copied());
+    let (mut groups, mut sessions) = (HashSet::new(), HashSet::new());
+    for &pid in t.parents.keys() {
+        if pid == own || !descends_from(pid, own, &t.parents) {
+            continue;
+        }
+        if let Some(g) = t.groups.get(&pid).copied().filter(|g| Some(*g) != own_group) {
+            groups.insert(g);
+        }
+        if let Some(s) = t.sessions.get(&pid).copied().filter(|s| Some(*s) != own_session) {
+            sessions.insert(s);
+        }
+    }
+    if own_group == Some(own) {
+        groups.insert(own);
+    }
+    if own_session == Some(own) {
+        sessions.insert(own);
+    }
+    (groups, sessions)
+}
+
+/// Whether `pid` is the board's: below this server, or in a group or session of what the board runs now
+/// (`board_marks`).
+pub fn of_board(pid: u32, own: u32, t: &Tree, marks: &(HashSet<u32>, HashSet<u32>)) -> bool {
+    descends_from(pid, own, &t.parents) || t.groups.get(&pid).is_some_and(|g| marks.0.contains(g)) || t.sessions.get(&pid).is_some_and(|s| marks.1.contains(s))
 }
 
 /// Whether the caller on `peer_port` is a process of one of the runs in `runs` (the pids of chat guests and ask_ticket
@@ -417,99 +600,92 @@ pub fn of_runs(pid: u32, runs: &[u32], parents: &HashMap<u32, u32>, groups: &Has
     runs.iter().any(|r| descends_from(pid, *r, parents) || groups.get(&pid) == Some(r))
 }
 
-/// pid -> parent pid and pid -> process group for every process (Linux: parents only).
+/// pid -> parent pid and pid -> process group for every process.
 async fn parents_and_groups(limit: Duration) -> Option<(HashMap<u32, u32>, HashMap<u32, u32>)> {
-    if cfg!(target_os = "linux") {
-        return Some((parents(limit).await?, HashMap::new()));
-    }
-    let ps = run_tool(&[PS, "-A", "-o", "pid=,ppid=,pgid="], limit).await?;
-    let groups = ps.lines().filter_map(|l| {
-        let mut w = l.split_whitespace();
-        Some((w.next()?.parse().ok()?, w.nth(1)?.parse().ok()?))
-    });
-    Some((parent_map(&ps), groups.collect()))
+    let t = tree(limit).await?;
+    Some((t.parents, t.groups))
 }
 
-/// The pids on the caller's end of 127.0.0.1:<peer_port>: lsof on a Mac, /proc on Linux (crate::procs). None when
-/// the look took longer than `limit`.
+/// Every process's parent, group and session: asked of the kernel on a Mac (`crate::mac_procs`), /proc on Linux.
+async fn tree(limit: Duration) -> Option<Tree> {
+    lookup_delay(limit).await?;
+    blocking(limit, || {
+        #[cfg(target_os = "macos")]
+        {
+            let (parents, groups) = crate::mac_procs::parents_and_groups();
+            let sessions = parents.keys().filter_map(|p| Some((*p, crate::mac_procs::session(*p)?))).collect();
+            Tree { parents, groups, sessions }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let mut t = Tree::default();
+            for (pid, (ppid, group, session)) in ckanban_core::procs::stat_map() {
+                t.parents.insert(pid, ppid);
+                t.groups.insert(pid, group);
+                t.sessions.insert(pid, session);
+            }
+            t
+        }
+    })
+    .await
+}
+
+/// Waits `LOOKUP_DELAY_ENV` (tests only), given up (None) past `limit` as a slow tool is.
+async fn lookup_delay(limit: Duration) -> Option<()> {
+    let ms: u64 = std::env::var(LOOKUP_DELAY_ENV).ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+    if ms > 0 {
+        tokio::time::timeout(limit, tokio::time::sleep(Duration::from_millis(ms))).await.ok()?;
+    }
+    Some(())
+}
+
+/// The pids on the caller's end of 127.0.0.1:<peer_port>: asked of the kernel on a Mac (`crate::mac_procs`; this
+/// server itself is in the list too), /proc on Linux (crate::procs). None when the look took
+/// longer than `limit`.
 async fn caller_pids(peer_port: u16, limit: Duration) -> Option<Vec<u32>> {
-    if cfg!(target_os = "linux") {
-        return blocking(limit, move || ckanban_core::procs::caller_pids(peer_port)).await;
-    }
-    let lsof = run_tool(&[LSOF, "-nP", &caller_lsof_addr(peer_port), "-sTCP:ESTABLISHED", "-Fp"], limit).await?;
-    Some(lsof_pids(&lsof))
+    lookup_delay(limit).await?;
+    #[cfg(target_os = "macos")]
+    return blocking(limit, move || crate::mac_procs::caller_pids(peer_port)).await;
+    #[cfg(not(target_os = "macos"))]
+    return blocking(limit, move || ckanban_core::procs::caller_pids(peer_port)).await;
 }
 
-/// pid -> parent pid for every process: ps on a Mac, /proc on Linux.
-async fn parents(limit: Duration) -> Option<HashMap<u32, u32>> {
-    if cfg!(target_os = "linux") {
-        return blocking(limit, ckanban_core::procs::parent_map).await;
-    }
-    Some(parent_map(&run_tool(&[PS, "-A", "-o", "pid=,ppid="], limit).await?))
-}
-
-/// Parents, programs (their full path) and arguments of every process: ps on a Mac, /proc on Linux.
-async fn process_maps(limit: Duration) -> Option<(HashMap<u32, u32>, HashMap<u32, String>, HashMap<u32, String>)> {
-    if cfg!(target_os = "linux") {
-        return blocking(limit, || (ckanban_core::procs::parent_map(), ckanban_core::procs::command_map(), ckanban_core::procs::args_map())).await;
-    }
-    let (parents, commands, args) =
-        tokio::join!(run_tool(&[PS, "-A", "-o", "pid=,ppid="], limit), run_tool(&[PS, "-A", "-o", "pid=,comm="], limit), run_tool(&[PS, "-A", "-o", "pid=,args="], limit));
-    Some((parent_map(&parents?), command_map(&commands?), command_map(&args?)))
+/// The programs (the path each was started by, as `ps -o comm=` shows it on a Mac) of `pids`, and the arguments of
+/// them and every process above them (`driven_browser` reads those): kern.procargs2 on a Mac, /proc on Linux.
+async fn programs(pids: &[u32], parents: &HashMap<u32, u32>, limit: Duration) -> Option<(HashMap<u32, String>, HashMap<u32, String>)> {
+    let (pids, parents) = (pids.to_vec(), parents.clone());
+    blocking(limit, move || {
+        let (mut commands, mut args) = (HashMap::new(), HashMap::new());
+        for pid in pids {
+            let mut p = pid;
+            for depth in 0..200 {
+                if p <= 1 || (depth > 0 && args.contains_key(&p)) {
+                    break;
+                }
+                #[cfg(target_os = "macos")]
+                let found = crate::mac_procs::command_and_args(p);
+                #[cfg(not(target_os = "macos"))]
+                let found = {
+                    let a = ckanban_core::procs::args(p);
+                    ckanban_core::procs::exe(p).or_else(|| a.as_ref().map(|a| a.split(' ').next().unwrap_or("").to_string())).map(|c| (c, a.unwrap_or_default()))
+                };
+                if let Some((command, arguments)) = found {
+                    if depth == 0 {
+                        commands.insert(p, command);
+                    }
+                    args.insert(p, arguments);
+                }
+                p = parents.get(&p).copied().unwrap_or(0);
+            }
+        }
+        (commands, args)
+    })
+    .await
 }
 
 /// A look through /proc on the blocking pool, given up (None) past `limit`.
 async fn blocking<T: Send + 'static>(limit: Duration, f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
     tokio::time::timeout(limit, tokio::task::spawn_blocking(f)).await.ok()?.ok()
-}
-
-/// `callerLsofArgs` in guard.ts: lsof's `-i` for the caller (it matches 127.0.0.1 on one end and the port on either
-/// end, not one exact connection; an extra pid can only refuse). This server listens on
-/// 127.0.0.1 only, so the caller's end is 127.0.0.1:<peer_port>. A bare `-iTCP:<port>` also matched any other socket on
-/// the Mac with that port number (another address, or as its remote port), such as a desktop app's connection to the
-/// internet: that pid isn't a browser, so the user's own browser was refused.
-pub fn caller_lsof_addr(peer_port: u16) -> String {
-    format!("-iTCP@127.0.0.1:{peer_port}")
-}
-
-/// Pids in `lsof -F` output (lines `p<pid>`).
-pub fn lsof_pids(text: &str) -> Vec<u32> {
-    text.lines().filter_map(|l| l.strip_prefix('p')).filter_map(|n| n.parse::<u32>().ok()).filter(|n| *n > 0).collect()
-}
-
-/// pid -> parent pid, from `ps -A -o pid=,ppid=`.
-pub fn parent_map(ps: &str) -> HashMap<u32, u32> {
-    let mut m = HashMap::new();
-    for line in ps.lines() {
-        let mut it = line.split_whitespace();
-        if let (Some(Ok(pid)), Some(Ok(ppid))) = (it.next().map(str::parse::<u32>), it.next().map(str::parse::<u32>))
-            && pid > 0
-        {
-            m.insert(pid, ppid);
-        }
-    }
-    m
-}
-
-/// pid -> the rest of the line, from `ps -A -o pid=,comm=` (macOS prints the full path) or `pid=,args=`.
-pub fn command_map(ps: &str) -> HashMap<u32, String> {
-    let mut m = HashMap::new();
-    for line in ps.lines() {
-        let t = line.trim_start();
-        let digits = t.find(|c: char| !c.is_ascii_digit()).unwrap_or(t.len());
-        if digits == 0 {
-            continue;
-        }
-        let rest = &t[digits..];
-        if !rest.starts_with(char::is_whitespace) {
-            continue;
-        }
-        let cmd = rest.trim();
-        if let (Ok(pid), false) = (t[..digits].parse::<u32>(), cmd.is_empty()) {
-            m.insert(pid, cmd.to_string());
-        }
-    }
-    m
 }
 
 /// Whether `pid` is `ancestor` or one of its descendants.
@@ -738,7 +914,7 @@ tcp4       0      0  127.0.0.1.7778         *.*                    LISTEN       
         let c = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         let (_s, peer) = l.accept().await.unwrap();
         assert_eq!(peer.port(), c.local_addr().unwrap().port());
-        let pids = netstat_caller_pids(&out(&[NETSTAT, "-anv", "-p", "tcp"]).await, peer.port(), port);
+        let pids = netstat_caller_pids(&run_tool(&[NETSTAT, "-anv", "-p", "tcp"], TOOL_TIMEOUT).await.unwrap_or_default(), peer.port(), port);
         assert_eq!(pids, vec![std::process::id()]);
         let forged = h(&[("origin", "https://mac.tail.ts.net"), ("x-forwarded-for", "100.64.1.2")]);
         assert!(!phone_user(&forged, peer.port(), port).await);
@@ -763,24 +939,75 @@ tcp4       0      0  127.0.0.1.7778         *.*                    LISTEN       
     }
 
     #[test]
-    fn parses_ps_and_lsof_like_guard_ts() {
-        assert_eq!(lsof_pids("p123\nf7\np456\nx\np0\n"), vec![123, 456]);
-        // Only the caller's end on 127.0.0.1 (guard.test.ts checks lsof skips the same port number elsewhere).
-        assert_eq!(caller_lsof_addr(51234), "-iTCP@127.0.0.1:51234");
-        let parents = parent_map("  1 0\n 50 1\n 60 50\n 70 60\nbad line\n");
-        assert_eq!(parents.get(&70), Some(&60));
+    fn reads_browsers_and_driven_browsers_like_guard_ts() {
+        let parents = HashMap::from([(1, 0), (50, 1), (60, 50), (70, 60)]);
         assert!(descends_from(70, 50, &parents));
         assert!(!descends_from(70, 99, &parents));
         assert!(!descends_from(1, 1, &parents));
-        let cmds = command_map("  70 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome\n 71 /bin/zsh\n");
-        assert!(is_browser(&cmds[&70]));
-        assert!(!is_browser(&cmds[&71]));
+        assert!(is_browser("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"));
+        assert!(!is_browser("/bin/zsh"));
         assert!(is_browser("/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.Networking.xpc/Contents/MacOS/com.apple.WebKit.Networking"));
         assert!(!is_browser("/usr/local/bin/curl"));
-        let args = command_map(" 60 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --headless=new\n 70 helper --type=renderer\n");
+        let s = |v: &[(u32, &str)]| v.iter().map(|(p, a)| (*p, a.to_string())).collect::<HashMap<u32, String>>();
+        let args = s(&[(60, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --headless=new"), (70, "helper --type=renderer")]);
         assert!(driven_browser(70, &parents, &args));
-        let calm = command_map(" 60 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --no-first-run\n");
+        let calm = s(&[(60, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --no-first-run")]);
         assert!(!driven_browser(70, &parents, &calm));
+    }
+
+    /// What the board runs now, by group and session: a program a run or job detached from itself is still the board's
+    /// while that run or job lives; the user's terminal never is, also when the daemon was started from it.
+    #[test]
+    fn a_program_detached_from_a_live_run_is_the_boards() {
+        // 100 the daemon; 200 a run (its own group); 201 a program the run detached (parent launchd, the run's group);
+        // 300 a job that started a session of its own; 301 detached from it; 400 the user's terminal and 401 a program
+        // in it; 500 a board browser (setsid) gone, 501 left over from it.
+        let tree = |own_group: u32, own_session: u32| Tree {
+            parents: HashMap::from([(100, 1), (200, 100), (201, 1), (300, 100), (301, 1), (400, 1), (401, 400), (501, 1)]),
+            groups: HashMap::from([(100, own_group), (200, 200), (201, 200), (300, 300), (301, 300), (400, 400), (401, 401), (501, 500)]),
+            sessions: HashMap::from([(100, own_session), (200, own_session), (201, own_session), (300, 300), (301, 300), (400, 400), (401, 400), (501, 500)]),
+        };
+        // Under launchd: the daemon leads its own group and session.
+        let t = tree(100, 100);
+        let m = board_marks(100, &t);
+        assert!(of_board(200, 100, &t, &m) && of_board(201, 100, &t, &m), "a run and what it detached");
+        assert!(of_board(301, 100, &t, &m), "detached from a job with a session of its own");
+        assert!(!of_board(400, 100, &t, &m) && !of_board(401, 100, &t, &m), "the user's terminal");
+        assert!(!of_board(501, 100, &t, &m), "nothing of the board's lives in its group or session any more");
+        // Started from the user's terminal: the daemon is in the terminal's group and session, which stay the user's.
+        let t = tree(400, 400);
+        let m = board_marks(100, &t);
+        assert!(!of_board(401, 100, &t, &m), "the terminal's other programs");
+        assert!(of_board(201, 100, &t, &m), "still found by the run's group");
+    }
+
+    /// The same with real processes: a shell in a group of its own (as every run and job starts) detaches `nc`, which
+    /// calls this test's port; the caller check finds it by its group, not below this process.
+    #[tokio::test]
+    async fn a_detached_caller_of_a_live_job_is_not_outside_the_board() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // The outer shell starts `sh -c '...' &`, whose child is left to launchd when it ends; then waits, as a live job.
+        let script = format!("/bin/sh -c '(sleep 20 | /usr/bin/nc 127.0.0.1 {port}) &'; sleep 20");
+        let mut job = tokio::process::Command::new("/bin/sh").args(["-c", &script]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).process_group(0).kill_on_drop(true).spawn().unwrap();
+        let (_held, peer) = listener.accept().await.unwrap();
+        let me = std::process::id();
+        let caller = *caller_pids(peer.port(), TOOL_TIMEOUT).await.unwrap().iter().find(|p| **p != me).expect("nc found");
+        // The shell in between ends a moment after nc connects.
+        let mut detached = false;
+        for _ in 0..50 {
+            if !descends_from(caller, me, &tree(TOOL_TIMEOUT).await.unwrap().parents) {
+                detached = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(detached, "nc was detached from this process");
+        assert!(!outside_board_check(peer.port(), me, TOOL_TIMEOUT).await.unwrap().0, "found by the job's group");
+        let job_pid = job.id().unwrap();
+        let _ = job.kill().await;
+        // SAFETY: kill on the job's process group only (the shell's own group), to end nc and sleep.
+        unsafe { libc::kill(-(job_pid as i32), libc::SIGKILL) };
     }
 
     #[tokio::test]

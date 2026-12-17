@@ -126,6 +126,38 @@ pub fn renamed(roster: &[Value], old: &str, new: &str) -> Option<Vec<Value>> {
     changed.then_some(out)
 }
 
+/// `roster` once teammate `name` is deleted; None when it had no seat there. `teammates`: the user's own, `name` still
+/// among them. A seat somebody else fills then too keeps its place (a pin on `name` goes); every other seat of `name`
+/// goes, also one that names the gallery entry it was made from.
+pub fn without(roster: &[Value], teammates: &[Obj], name: &str) -> Option<Vec<Value>> {
+    let rest: Vec<Obj> = teammates.iter().filter(|t| name_of(t) != name).cloned().collect();
+    let mut changed = false;
+    let mut out = Vec::with_capacity(roster.len());
+    for e in roster {
+        let Some(seat) = e.as_object().and_then(|o| text(o, "preset")) else {
+            out.push(e.clone());
+            continue;
+        };
+        let pin = e.as_object().and_then(|o| text(o, "teammate"));
+        let mine = pin == Some(name) || seat == name || fill(teammates, seat, pin) == Fill::Teammate(name.to_string());
+        if !mine {
+            out.push(e.clone());
+            continue;
+        }
+        changed = true;
+        if let Fill::Teammate(_) = fill(&rest, seat, pin) {
+            let mut e = e.clone();
+            if pin == Some(name)
+                && let Some(o) = e.as_object_mut()
+            {
+                o.shift_remove("teammate");
+            }
+            out.push(e);
+        }
+    }
+    (changed && out != roster).then_some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,6 +181,21 @@ mod tests {
         assert_eq!(fill(&ts, "tea-taster", None), Fill::Teammate("tea-taster".into()));
         assert_eq!(fill(&ts, "nobody", None), Fill::Unknown);
         assert_eq!(fill(&ts, "main", Some("main")), Fill::Unknown);
+    }
+
+    #[test]
+    fn a_squad_loses_the_seats_of_a_deleted_teammate() {
+        let ts = vec![t("designer", None, Some("2026-12-01T00:00:00.000Z")), t("pixel", Some("designer"), Some("2026-12-10T00:00:00.000Z")), t("tea-taster", None, None), t("owl", Some("qa"), None)];
+        let roster = |v: Value| v.as_array().unwrap().clone();
+        // Not in it: nothing to change.
+        assert_eq!(without(&roster(json!([{ "preset": "tea-taster" }])), &ts, "pixel"), None);
+        assert_eq!(without(&roster(json!([{ "preset": "tea-taster", "lead": true }, { "preset": "owl" }])), &ts, "tea-taster"), Some(roster(json!([{ "preset": "owl" }]))));
+        // Somebody else takes a seat that named it, and only its pin goes.
+        assert_eq!(without(&roster(json!([{ "preset": "designer", "teammate": "pixel", "lead": true }])), &ts, "pixel"), Some(roster(json!([{ "preset": "designer", "lead": true }]))));
+        // The same without a pin: the seat reads as before, so nothing is written.
+        assert_eq!(without(&roster(json!([{ "preset": "designer" }])), &ts, "pixel"), None);
+        // The gallery entry it was made from doesn't come back in its place.
+        assert_eq!(without(&roster(json!([{ "preset": "qa" }])), &ts, "owl"), Some(vec![]));
     }
 
     #[test]

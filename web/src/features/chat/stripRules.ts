@@ -1,3 +1,5 @@
+import { ASKED_IN_WORDS } from "../board/attentionGoal";
+
 /** What the strip above the message box shows (ComposerStrip.tsx). Pure, so it can be tested without a browser. */
 
 /** Claude needs the user: what the amber bar says under "Claude needs you", and what its Answer button leads to. */
@@ -21,7 +23,7 @@ export function needsYou(o: {
   const a = o.att;
   if (!a || a.step) return null;
   if (a.kind === "questions") {
-    if (a.label === "Answer Claude") return { detail: "It asked you something", to: "chat" };
+    if (ASKED_IN_WORDS.has(a.label)) return { detail: "It asked you something", to: "chat" };
     return { detail: a.label, to: "chat" };
   }
   if (a.kind === "blocked" && a.label !== "Plan stuck" && a.label !== "Missed follow-up") {

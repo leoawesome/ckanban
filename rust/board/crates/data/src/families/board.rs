@@ -292,7 +292,7 @@ impl Families {
     pub fn view(&self, slug: &str, t: &Tk) -> Value {
         let p = self.profile(slug).unwrap_or_default();
         let list = self.list(slug);
-        Value::Object(self.reads.viewer.view(slug, &p, &list, t, &*self.reads.live))
+        Value::Object(self.reads.viewer.view(slug, &p, &list, &self.reads.index.people(slug), t, &*self.reads.live))
     }
 
     // ---- Families (board-families.ts) ----
@@ -1166,12 +1166,12 @@ impl Families {
         let host = self.reads.live.host(slug, &t.id);
         let is_running = |x: &str| self.is_running(slug, x);
         let root = self.tickets.root().to_path_buf();
-        ticket_attention(list, t, self.session(t).as_ref(), running, host.as_ref(), &is_running, &|| schedule_ids(&root, slug), &|ai| crate::tickets::files::bot_name(&root, ai))
+        ticket_attention(list, t, self.session(t).as_ref(), running, host.as_ref(), &is_running, &|| schedule_ids(&root, slug))
     }
 
     /// `lastSummary`: the ticket's newest Claude comment that isn't a board note.
     pub fn last_summary(&self, slug: &str, id: &str) -> String {
-        const NOTES: [&str; 8] = [
+        const NOTES: [&str; 9] = [
             "Run failed",
             "Could not start",
             "Run stopped",
@@ -1179,7 +1179,7 @@ impl Families {
             "Started a fresh session",
             "Started a fresh chat",
             "Took over the session",
-            "This ticket's Claude session is still open",
+            "This ticket's chat is still open", "This ticket's Claude session is still open",
         ];
         let ai = self.reads.viewer.comments.ai(&self.tickets.ticket_dir(slug, id));
         ai.iter().rev().find(|(t, _)| !NOTES.iter().any(|n| t.starts_with(n))).map(|(t, _)| t.clone()).unwrap_or_default()

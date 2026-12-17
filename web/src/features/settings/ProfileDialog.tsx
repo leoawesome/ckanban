@@ -7,6 +7,7 @@ import { Select } from "../../components/Select";
 import { timeAgo } from "../../lib/time";
 import { VersionHistoryOffer } from "../board/VersionHistoryOffer";
 import { hostKind } from "../../lib/host";
+import { unpickedAi, useProviders } from "../../hooks/useProviders";
 import { PICK_FOLDER_ERROR, useBoardForm } from "./useBoardForm";
 
 /**
@@ -19,6 +20,7 @@ export function ProfileDialog({ onClose, onSaved }: {
 }) {
   const f = useBoardForm(null);
   const { name, path, model, effort, ultracode, saving } = f;
+  const claude = unpickedAi(useProviders()) === "claude";
   const [recent, setRecent] = useState<ClaudeProject[] | null>(null);
   const [filter, setFilter] = useState("");
   // A new board asks only for a folder and a name; the rest waits under "More options".
@@ -68,7 +70,7 @@ export function ProfileDialog({ onClose, onSaved }: {
             )}
             {recent === null && <div className="picker-empty">Loading…</div>}
             {recent !== null && shown.length === 0 && (
-              <div className="picker-empty">{recent.length ? "No match." : `No recent Claude Code folders. ${hostKind() === "mac" ? "Browse for one." : "Type its path."}`}</div>
+              <div className="picker-empty">{recent.length ? "No match." : `No recent project folders. ${hostKind() === "mac" ? "Browse for one." : "Type its path."}`}</div>
             )}
             {shown.map((p) => (
               <button
@@ -135,11 +137,13 @@ export function ProfileDialog({ onClose, onSaved }: {
           <span>
             <span id={`${ids}-turns`}>One ticket at a time in my folder</span>
             <span id={`${ids}-turns-help`} className="muted small">
-              Off: tickets that work in your folder run at the same time, like several Claude Code windows. On: they take turns, so two can never change the same file at once.
+              Off: tickets that work in your folder run at the same time, like several people in one folder. On: they take turns, so two can never change the same file at once.
             </span>
           </span>
         </label>
 
+        {/* Claude's own settings: left out where Claude isn't set up. Each teammate has its own model. */}
+        {claude && <>
         <div className="row two">
           <label>
             Model
@@ -172,11 +176,12 @@ export function ProfileDialog({ onClose, onSaved }: {
             <span>
               Ultracode
               <span className="muted small">
-                Helper agents on every big task: more thorough, uses much more of your plan.
+                Extra agents on every big task: more thorough, uses much more of your plan.
               </span>
             </span>
           </label>
         </div>
+        </>}
         </>}
 
         <FormError>{f.err}</FormError>

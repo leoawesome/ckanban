@@ -13,9 +13,11 @@ import { machine } from "../../lib/host";
 import { TicketText } from "../../components/TicketText";
 import { CardMenu } from "./AlertMenu";
 import { useSignInActions } from "./signInAlert";
+import { useAlertsMate, AlertsMateFace } from "../helper/AlertsMate";
+import { watchLineBare, watchLineWithTotal, alertsMateWords } from "../helper/alertsMateText";
 
 /**
- * The helper's status line: "Helper on, checked 2:41, nothing waits on you", red when it is paused or failing, and
+ * Who watches the alerts, with its face: "@scout is watching, checked 2:41, nothing waits on you", red when it can't, and
  * "I can only reach you on this Mac" under it when no phone channel works (reach: show that part too).
  */
 export function HelperStatusLine({ status, reach = true, compact, total, bare }: {
@@ -27,11 +29,12 @@ export function HelperStatusLine({ status, reach = true, compact, total, bare }:
 }) {
   if (!status) return null;
   const red = status.problem || status.paused;
-  const line = bare ? helperLineBare(status.line) : total === undefined ? status.line : helperLineWithTotal(status.line, total);
+  const line = bare ? watchLineBare(status.line) : total === undefined ? status.line : watchLineWithTotal(status.line, total);
   return (
     <div className={`helper-status-wrap${compact ? " compact" : ""}`}>
       <div className={`helper-status${red ? " red" : status.on ? "" : " off"}`} role="status">
         <i aria-hidden />
+        {status.on && <AlertsMateFace name={status.by?.name} size={20} />}
         <span>{line}</span>
       </div>
       {reach && status.on && status.onlyMac && (
@@ -41,25 +44,11 @@ export function HelperStatusLine({ status, reach = true, compact, total, bare }:
   );
 }
 
-/**
- * "Helper on, checked 21:07, 16 wait on you" → "Helper on, checked 21:07 · 7 need you on all boards", with the Inbox's
- * count (the one the tab badges and board picker use). Other lines (off, paused, failed) stay as they are.
- */
-export function helperLineWithTotal(line: string, total: number): string {
-  const m = /^(Helper on, [^,]+), (?:\d+ waits? on you|nothing waits on you)$/.exec(line);
-  if (!m) return line;
-  return `${m[1]} · ${total ? `${total} need${total === 1 ? "s" : ""} you on all boards` : "nothing needs you"}`;
-}
-
-/** "Helper on, checked 21:07, 16 wait on you" → "Helper on, checked 21:07". Other lines (off, paused, failed) stay as they are. */
-export function helperLineBare(line: string): string {
-  return /^(Helper on, [^,]+), (?:\d+ waits? on you|nothing waits on you)$/.exec(line)?.[1] ?? line;
-}
-
 const TELL_HINT = "For lasting preferences it should always follow, not one-off requests.";
 
-/** "Tell the helper": a line for "What the helper knows about you" (the helper reads it at once). */
+/** "Tell @scout": a line for "What @scout knows about you" (read at the next look). */
 export function TellHelper({ hint = TELL_HINT, multiline }: { hint?: string; multiline?: boolean }) {
+  const { who, Who } = useAlertsMate();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const save = async () => {
@@ -69,7 +58,7 @@ export function TellHelper({ hint = TELL_HINT, multiline }: { hint?: string; mul
     try {
       await helperApi.addFeedback(t);
       setText("");
-      toast("Saved. The helper will remember this.", { tone: "ok" });
+      toast(`Saved. ${Who} will remember this.`, { tone: "ok" });
     } catch (e) {
       toast((e as Error).message, { tone: "error" });
     } finally {
@@ -79,16 +68,16 @@ export function TellHelper({ hint = TELL_HINT, multiline }: { hint?: string; mul
   const placeholder = "For example: pricing questions are always urgent";
   return (
     <form className="msg-card tell-helper" onSubmit={(e) => { e.preventDefault(); void save(); }}>
-      <div className="msg-ttl">Tell the helper</div>
+      <div className="msg-ttl">Tell {who}</div>
       {hint && <div className="muted small">{hint}</div>}
       {multiline ? (
         <>
-          <textarea rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder={placeholder} aria-label="Tell the helper" maxLength={300} />
+          <textarea rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder={placeholder} aria-label={`Tell ${who}`} maxLength={300} />
           <div><button className="btn small" disabled={!text.trim() || busy}>Save note</button></div>
         </>
       ) : (
         <div className="tell-row">
-          <input type="text" value={text} onChange={(e) => setText(e.target.value)} placeholder="Type a note" aria-label="Tell the helper" maxLength={300} />
+          <input type="text" value={text} onChange={(e) => setText(e.target.value)} placeholder="Type a note" aria-label={`Tell ${who}`} maxLength={300} />
           <button className="btn primary" disabled={!text.trim() || busy}>Add</button>
         </div>
       )}
@@ -101,7 +90,7 @@ const isAlertMessage = (m: Message) => m.level === "urgent" || m.level === "remi
 
 /**
  * #/~messages/<id>: the full text in large type, why, each ticket with Open, what was sent where (the reminder trail),
- * a "Tell the helper" box and, on urgent ones, its buttons: Open ticket and ⋯ (Stop reminders, Not urgent) for an alert
+ * a "Tell @scout" box and, on urgent ones, its buttons: Open ticket and ⋯ (Stop reminders, Not urgent) for an alert
  * about one ticket; Signed in, carry on, Open window, Open task and ⋯ for a sign-in alert; Stop reminders and Not urgent
  * for one with nothing else to tap. Opening the page only marks the message read.
  */
@@ -131,7 +120,7 @@ export function MessagePage({ id, onBack, onOpenTicket }: { id: string; onBack: 
         // The bell comes from messages.updated: reading a message doesn't settle an alert.
         if (r && live) setM(r.message);
       }
-    }, (e) => live && setError(/not found/i.test(e.message) ? "This message is gone: messages are kept for 30 days (the last 500), and what the helper kept quiet for 7 days (the last 200)." : e.message));
+    }, (e) => live && setError(/not found/i.test(e.message) ? "This message is gone: messages are kept for 30 days (the last 500), and what was kept quiet for 7 days (the last 200)." : e.message));
     return () => { live = false; };
   }, [id]);
 
@@ -192,6 +181,7 @@ export function MessagePage({ id, onBack, onOpenTicket }: { id: string; onBack: 
       <div className="messages-body">
         <div className="msg-row-head">
           <span className={`msg-badge b-${levelTone(m.level, m.held, m.practice)}`}>{levelLabel(m.level, m.held, m.practice)}</span>
+          {m.by && <span className="msg-by"><AlertsMateFace name={m.by.name} size={20} />@{m.by.name}</span>}
           <span className="muted small">{dayLabel(m.at, now)} {clock(m.at)}{boards.length ? ` · ${boards.join(", ")}` : ""}</span>
         </div>
         {m.heldOvernight && (
@@ -394,14 +384,14 @@ function channelLine(s: Message["sends"][number]): string {
 }
 
 /**
- * The one-time notice after the helper arrives (upgrade or fresh install): what changed, my night, the awake rule.
+ * The one-time notice after a teammate starts watching the alerts (upgrade or fresh install): what changed, my night, the awake rule.
  * Got it (or Settings) tells the board it was seen, on every screen.
  */
 export function HelperNotice({ status, onSettings, onSeen, inline }: { status: HelperStatus; onSettings: () => void; onSeen: () => void; inline?: boolean }) {
   return (
     <div className={`banner info helper-notice${inline ? " inline" : ""}`} role="status">
       <span>
-        <b>Notifications now come grouped.</b> A helper sends routine waits together in a summary and interrupts you only when
+        <b>Notifications now come grouped.</b> {alertsMateWords(status.by).Who} sends routine waits together in a summary and interrupts you only when
         something is urgent, reminding you until you act. Your night is {status.night.start} to {status.night.end}.
         {" "}Alerts need this {machine()} on and awake; a closed lid means no alerts.
       </span>

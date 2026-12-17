@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { MAIN_HINT, mainHint, runsOn } from "./newTicketText";
+import { MAIN_HINT, mainHint } from "./newTicketText";
 import { plural } from "../team/teamText";
 
 test("the New ticket form shows the main-ticket hint only for a top-level ticket", () => {
@@ -19,12 +19,4 @@ test("the feature chip never adds a new ticket to a feature by itself", async ()
   const src = await Bun.file(new URL("./FeatureChoice.tsx", import.meta.url)).text();
   expect(src).toContain('useState<FeatureChoiceValue>("own")');
   expect(src).not.toContain("useEffect");
-});
-
-test("New ticket chip: board default wording, picked values drop it, empty values read plainly", () => {
-  expect(runsOn({ model: "", effort: "", boardModel: "sonnet", boardEffort: "medium" })).toEqual({ what: "Sonnet · medium", boardDefault: true });
-  expect(runsOn({ model: "opus", effort: "", boardModel: "sonnet", boardEffort: "medium" })).toEqual({ what: "Opus · medium", boardDefault: false });
-  expect(runsOn({ model: "", effort: "high", boardModel: null, boardEffort: null })).toEqual({ what: "Default model · high", boardDefault: false });
-  expect(runsOn({ model: "", effort: "", boardModel: null, boardEffort: null })).toEqual({ what: "Default model", boardDefault: true });
-  expect(runsOn({ model: "", effort: "", boardModel: "claude-opus-5-5", boardEffort: null }).what).toBe("claude-opus-5-5");
 });

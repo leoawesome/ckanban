@@ -16,6 +16,7 @@ const queryOf = (q: Record<string, number | undefined>): string => {
 };
 import type { Health, Profile, RepoKind, SetupDetection, Snippet, SnippetInput, TicketPage, TicketRow, VersionHistory } from "./types/board";
 import type { BrowsersState, ChromeProfile, ChromeProfileSite, CopiedLogin, CopyLoginsResult, DeviceView, LoginHealth } from "./types/browsers";
+import type { DeskOptions, DeskUndone } from "./types/desk";
 import type { DiskSpace, FreeUp, RestartState, UpdateInstall, VersionInfo } from "./types/disk";
 import type { ProviderInfo } from "./types/providers";
 import type { GuestOptions, GuestsView } from "./types/guests";
@@ -28,7 +29,7 @@ import type { AgentStatus, Connection, ConnectionInput, ConnectionPatch, Connect
 import type { FileContent, FileEntry, FileRootName, OutputFile, TicketDiff, TicketFile } from "./types/files";
 import type { RecapAnswer } from "./types/recap";
 import type { DroppedPushDevice, InboxItem, NotifyPatch, NotifyState, PushDevice } from "./types/helper";
-import type { GenericSquadResult, HandIn, Huddle, HuddleFinding, HuddleLearning, HuddleMessage, HuddleMode, HuddleNote, HuddleNotes, HuddleParticipant, HuddlePreset, HuddleTemplate, LayerInfo, TeammateGallery, Level, ParticipantSession, RosterEntry, SquadCardRef, SquadCardState, SquadDraft, TeammateCardState } from "./types/huddle";
+import type { GenericSquadResult, HandIn, Huddle, HuddleFinding, HuddleLearning, HuddleMessage, HuddleMode, HuddleParticipant, HuddlePreset, HuddleTemplate, LayerInfo, MeetingOptions, MeetingResult, TeammateGallery, Teammates, TeammateNow, Handover, MemoryLine, MemoryView, Level, ParticipantSession, RosterEntry, SquadCardRef, SquadCardState, SquadDraft, TeammateCardState } from "./types/huddle";
 import type { CronPreview, Job, Schedule, ScheduleHistoryItem, ScheduleInput } from "./types/schedules";
 import type { BugBlock, BugBlockId, BugReportResult, LearnCandidate, LearnChange, LearnedView, RemoteState, CfState, RemoteAgentsState, RemoteAgent, RemoteAgentLog } from "./types/settings";
 import type { RunStepsEntry } from "../../features/board/runSteps";
@@ -56,6 +57,7 @@ const jb = (slug: string, id?: string) =>
 const t = (slug: string, id?: string) =>
   `/api/profiles/${encodeURIComponent(slug)}/tickets${id ? `/${encodeURIComponent(id)}` : ""}`;
 
+const floatingUrl = (slug: string | null) => `/api/floating-ais${slug ? `?profile=${encodeURIComponent(slug)}` : ""}`;
 const chatsUrl = (slug: string, id?: string) =>
   `/api/profiles/${encodeURIComponent(slug)}/chats${id ? `/${encodeURIComponent(id)}` : ""}`;
 
@@ -243,6 +245,41 @@ export const api = {
   /** Adds the gallery entry with its defaults (this board unless scope is global); a taken name gets -2, -3. Undo: deleteHuddlePreset. */
   addFromGallery: (slug: string, name: string, scope?: Level) =>
     req<{ teammate: HuddlePreset; scope: Level; where: string }>("POST", `/api/profiles/${encodeURIComponent(slug)}/teammate-gallery/${encodeURIComponent(name)}`, scope ? { scope } : {}),
+  /** The board's teammates: the default one first, with what each runs on and whether it can work now. */
+  teammates: (slug: string) => req<Teammates>("GET", `/api/profiles/${encodeURIComponent(slug)}/teammates`),
+  /** Setup: makes the first teammate on `ai` under the name on its nameplate; `also`: other signed-in AIs that join. */
+  firstTeammate: (slug: string, first: { ai: ProviderId; name?: string; also?: ProviderId[] }) =>
+    req<Teammates>("POST", `/api/profiles/${encodeURIComponent(slug)}/teammates/first`, first),
+  /** Who starts at every new ticket (scope: this board or every board). */
+  setDefaultTeammate: (slug: string, name: string, scope: Level) =>
+    req<Teammates>("POST", `/api/profiles/${encodeURIComponent(slug)}/teammates/default`, { name, scope }),
+  /** Where a teammate is right now on this board. */
+  teammateNow: (slug: string, name: string) => req<TeammateNow>("GET", `/api/profiles/${encodeURIComponent(slug)}/teammates/${encodeURIComponent(name)}/now`),
+  /** Edits a saved teammate (any, an AI's own too): only the fields given change. */
+  updateTeammate: (slug: string, name: string, p: Record<string, unknown>, scope: Level) =>
+    req<HuddlePreset>("PUT", `/api/profiles/${encodeURIComponent(slug)}/huddle-presets/${encodeURIComponent(name)}`, { ...p, scope }),
+  /** Who does which job (`alerts`, `small`, `schedule:<id>`). */
+  setJobs: (slug: string, jobs: Record<string, string>, scope?: Level) =>
+    req<Teammates>("PUT", `/api/profiles/${encodeURIComponent(slug)}/jobs`, { jobs, ...(scope ? { scope } : {}) }),
+  /** What deleting a teammate needs: its jobs and desks with their takers, a new default. */
+  handover: (slug: string, name: string) => req<Handover>("GET", `/api/profiles/${encodeURIComponent(slug)}/teammates/${encodeURIComponent(name)}/handover`),
+  /** Hands everything over and deletes the teammate; 409 carries `missing` and a fresh `handover`. */
+  deleteTeammate: (slug: string, name: string, takers: Record<string, string>, def: string | null) =>
+    req<Teammates & { deleted: { id: string; name: string; label: string } }>("POST", `/api/profiles/${encodeURIComponent(slug)}/teammates/${encodeURIComponent(name)}/delete`,
+      { takers, ...(def ? { default: def } : {}) }),
+  undoDeleteTeammate: (slug: string, id: string) =>
+    req<Teammates & { restored: { name: string; desksKept: { title: string; who: string }[] } }>("POST", `/api/profiles/${encodeURIComponent(slug)}/teammates/undo-delete`, { id }),
+  /** What every teammate knows (`_all`'s lines) and who learned something of its own. */
+  memory: (slug: string) => req<MemoryView>("GET", `/api/profiles/${encodeURIComponent(slug)}/memory`),
+  /** What only this teammate learned. */
+  teammateMemory: (slug: string, name: string) => req<MemoryView>("GET", `/api/profiles/${encodeURIComponent(slug)}/memory/${encodeURIComponent(name)}`),
+  /** Adds a line (`name` "_all": every teammate), or puts back a line DELETE gave back. */
+  addMemory: (slug: string, name: string, line: { text: string; scope?: "board" | "all"; withUser?: boolean } | MemoryLine) =>
+    req<MemoryLine>("POST", `/api/profiles/${encodeURIComponent(slug)}/memory/${encodeURIComponent(name)}`, line),
+  editMemory: (slug: string, name: string, id: string, patch: { text?: string; withUser?: boolean }) =>
+    req<MemoryLine>("PUT", `/api/profiles/${encodeURIComponent(slug)}/memory/${encodeURIComponent(name)}/${encodeURIComponent(id)}`, patch),
+  forgetMemory: (slug: string, name: string, id: string) =>
+    req<MemoryLine>("DELETE", `/api/profiles/${encodeURIComponent(slug)}/memory/${encodeURIComponent(name)}/${encodeURIComponent(id)}`),
   /** How every teammate and template was used, from the huddles on every board. */
   teamUsage: () => req<{ teammates: Record<string, TeamUsage>; templates: Record<string, TeamUsage> }>("GET", "/api/team-usage"),
   /** Every huddle on the board (live, stopped and closed). */
@@ -251,14 +288,23 @@ export const api = {
   huddles: (slug: string, ticketId: string) => req<Huddle[]>("GET", `${hud(slug)}?ticket=${encodeURIComponent(ticketId)}`),
   /** A huddle and its newest messages (`before`: the page before that seq; `since`: the ones after it). */
   huddle: (slug: string, id: string, q: { before?: number; since?: number; limit?: number } = {}) =>
-    req<{ huddle: Huddle; you: string; messages: HuddleMessage[]; hasMore: boolean }>("GET",
+    req<{ huddle: Huddle; you: string; messages: HuddleMessage[]; hasMore: boolean; result?: MeetingResult | null }>("GET",
       `${hud(slug, id)}${query(q)}`),
+  /** Who can be called to a ticket's desk: squads and teammates, who can come now and the likely share of the credit. */
+  meetingOptions: (slug: string, ticketId: string) =>
+    req<MeetingOptions>("GET", `/api/profiles/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(ticketId)}/meeting/options`),
   /**
    * template: a squad's name (its roster when `roster` is empty, its budget unless given, its rules as the brief).
    * topic: what this run of the squad works on (default: the ticket's title and description).
    */
   startHuddle: (slug: string, ticketId: string, roster: RosterEntry[], maxParticipants?: number, maxCostUsd?: number, template?: string, topic?: string) =>
     req<Huddle>("POST", hud(slug), { ticketId, roster, maxParticipants, maxCostUsd, template, ...(topic?.trim() ? { topic: topic.trim() } : {}) }),
+  /**
+   * A meeting at a ticket's desk: a squad (`template`) or teammates (`roster`), with one question. `only`: these go in
+   * now, the rest stay out. `waitUntil`: it starts by itself then, once everyone can come. Not both.
+   */
+  startMeeting: (slug: string, ticketId: string, m: { template?: string; roster?: RosterEntry[]; question?: string; only?: string[]; waitUntil?: string }) =>
+    req<Huddle>("POST", hud(slug), { ticketId, ...m }),
   /** "Save as squad…": Claude writes a generic squad from a huddle (running or closed). Saves nothing; always resolves unless the request fails. */
   genericSquad: (slug: string, id: string) => req<GenericSquadResult>("POST", `${hud(slug, id)}/generic-squad`, {}),
   /**
@@ -278,9 +324,6 @@ export const api = {
   postHuddle: (slug: string, id: string, text: string) => req<HuddleMessage>("POST", `${hud(slug, id)}/messages`, { text }),
   addHuddleParticipants: (slug: string, id: string, entry: RosterEntry) =>
     req<{ added: HuddleParticipant[]; huddle: Huddle }>("POST", `${hud(slug, id)}/participants`, entry),
-  /** "Also ask <AI>": adds a twin of a helper's seat on another AI (`provider` left out: the first other AI that can run). */
-  addHuddleTwin: (slug: string, id: string, handle: string, provider?: ProviderId) =>
-    req<{ twin: HuddlePreset; created: boolean; added: HuddleParticipant; huddle: Huddle }>("POST", `${hud(slug, id)}/twins`, provider ? { handle, provider } : { handle }),
   setHuddleMode: (slug: string, id: string, handle: string, mode: HuddleMode) =>
     req<Huddle>("PATCH", `${hud(slug, id)}/participants/${encodeURIComponent(handle)}`, { mode }),
   stopHuddleParticipant: (slug: string, id: string, handle: string) =>
@@ -326,9 +369,6 @@ export const api = {
   /** A lesson seen once: save it now, drop it, or keep it after a drop. */
   learnedLesson: (slug: string, id: string, act: "save" | "drop" | "keep") =>
     req<LearnCandidate>("POST", `/api/profiles/${encodeURIComponent(slug)}/learned/lessons/${encodeURIComponent(id)}/${act}`),
-  huddleNotes: (slug: string) => req<{ notes: HuddleNotes; cap: number }>("GET", `/api/profiles/${encodeURIComponent(slug)}/huddle-notes`),
-  setHuddleNotes: (slug: string, role: string, scope: "general" | "repo", notes: HuddleNote[]) =>
-    req<HuddleNote[]>("PUT", `/api/profiles/${encodeURIComponent(slug)}/huddle-notes/${encodeURIComponent(role)}/${scope}`, { notes }),
   inviteToHuddle: (slug: string, id: string, ticketId: string) => req<HuddleParticipant>("POST", `${hud(slug, id)}/invite`, { ticketId }),
   huddleFindings: (slug: string, id: string, action: "add" | "resolve", arg: { text?: string; id?: string }) =>
     req<HuddleFinding[]>("POST", `${hud(slug, id)}/findings`, { action, ...arg }),
@@ -338,18 +378,16 @@ export const api = {
   file: (slug: string, path: string, ticket?: string | null) =>
     req<FileContent>("GET", `/api/profiles/${encodeURIComponent(slug)}/file?path=${encodeURIComponent(path)}${inTicket(ticket)}`),
   ticket: (slug: string, id: string) => req<Ticket>("GET", t(slug, id)),
-  /** A page of the board's chats, latest first; next: pass it as `before` for the older ones (null: none left). ai: only that AI's chats. */
+  /** A page of the board's chats, latest first; next: pass it as `before` for the older ones (null: none left). ai: only the chats with that face. */
   chats: (slug: string, before?: string | null, ai?: string) =>
     req<{ chats: QuickChat[]; next: string | null }>("GET", `${chatsUrl(slug)}?limit=50${before ? `&before=${encodeURIComponent(before)}` : ""}${ai ? `&ai=${encodeURIComponent(ai)}` : ""}`),
   chat1: (slug: string, id: string) => req<QuickChat>("GET", chatsUrl(slug, id)),
   /** A new chat starts with its first message. */
   newChat: (slug: string, text: string, ai?: string) => req<QuickChat>("POST", chatsUrl(slug), ai ? { text, ai } : { text }),
-  /** Moves a chat to another AI (its next replies; another Claude account keeps the conversation). */
-  chatSetAi: (slug: string, id: string, ai: string) => req<QuickChat>("PATCH", chatsUrl(slug, id), { ai }),
-  /** Every AI on this Mac and which float as chats (app wide). */
-  floatingAis: () => req<{ ais: FloatingAi[] }>("GET", "/api/floating-ais"),
-  /** off: the switched-off ids; order: every id in the chosen order. */
-  saveFloatingAis: (choice: { off?: string[]; order?: string[] }) => req<{ ais: FloatingAi[] }>("PUT", "/api/floating-ais", choice),
+  /** Who can float as a chat on this board (null: no board, the AIs alone) and who does. The choice is app wide. */
+  floatingAis: (slug: string | null) => req<{ ais: FloatingAi[] }>("GET", floatingUrl(slug)),
+  /** off: the AIs switched off; on: the other teammates switched on; order: every id in the chosen order. */
+  saveFloatingAis: (slug: string | null, choice: { off?: string[]; on?: string[]; order?: string[] }) => req<{ ais: FloatingAi[] }>("PUT", floatingUrl(slug), choice),
   chatSend: (slug: string, id: string, text: string) => req<QuickChat>("POST", `${chatsUrl(slug, id)}/messages`, { text }),
   chatStop: (slug: string, id: string) => req<QuickChat>("POST", `${chatsUrl(slug, id)}/stop`, {}),
   chatRename: (slug: string, id: string, title: string) => req<QuickChat>("PATCH", chatsUrl(slug, id), { title }),
@@ -371,7 +409,7 @@ export const api = {
   chatSimplified: (slug: string, id: string) => req<Record<string, string>>("GET", `${chatsUrl(slug, id)}/simplified`),
   chatSimplify: (slug: string, id: string, uuid: string) => req<{ text: string; cached: boolean }>("POST", `${chatsUrl(slug, id)}/simplify`, { uuid }),
   sessions: (slug: string) => req<ClaudeSession[]>("GET", `/api/profiles/${encodeURIComponent(slug)}/sessions`),
-  followUpWork: (slug: string, id: string, input: { title: string; body: string; start?: boolean; important?: boolean }) =>
+  followUpWork: (slug: string, id: string, input: { title: string; body: string; start?: boolean; important?: boolean; teammate?: string }) =>
     req<Ticket>("POST", `${t(slug, id)}/follow-up-work`, input),
   branchTicket: (slug: string, id: string) => req<{ ticket: Ticket; warning: string | null }>("POST", `${t(slug, id)}/branch`),
   /** external: the session is open in a terminal the board can't close (nothing changed). */
@@ -409,6 +447,8 @@ export const api = {
     model?: string; effort?: string;
     /** Which AI works it (left out = inherited: the board's for a ticket of its own). */
     provider?: ProviderId;
+    /** Who starts at the desk (its handle): the AI, model, effort and account come with it. */
+    teammate?: string;
   }) => req<Ticket>("POST", t(slug), input),
   /** The feature's "Where we are" status (on any ticket of its family). */
   featureStatus: (slug: string, id: string) => req<FeatureStatus>("GET", `${t(slug, id)}/status`),
@@ -495,6 +535,16 @@ export const api = {
   /** Hand the ticket to another AI: a new chat that starts with a summary; the new AI starts at once. */
   handoff: (slug: string, id: string, provider: ProviderId) =>
     req<{ ticket: Ticket; handoff: Handoff }>("POST", `${t(slug, id)}/handoff`, { provider }),
+  /** Who could sit at this ticket's desk, who rests till when, and the likely one to carry on. */
+  deskOptions: (slug: string, id: string) => req<DeskOptions>("GET", `${t(slug, id)}/desk/options`),
+  /** `who` sits down here and starts at once. 409 while someone works here: stop that run first. */
+  deskCarry: (slug: string, id: string, who: string) => req<{ ticket: Ticket; handoff: Handoff | null }>("POST", `${t(slug, id)}/desk/carry`, { who }),
+  /** Takes the last carry on back: the one before sits here again. */
+  deskUndo: (slug: string, id: string) => req<{ ticket: Ticket; undone: DeskUndone }>("POST", `${t(slug, id)}/desk/undo`, {}),
+  /** Whoever rests starts again by itself, at its reset. */
+  deskWait: (slug: string, id: string) => req<Ticket>("POST", `${t(slug, id)}/desk/wait`, {}),
+  /** "Try now": whoever rests starts at once, with the messages that wait for it. */
+  deskTryNow: (slug: string, id: string) => req<Ticket>("POST", `${t(slug, id)}/desk/try-now`, {}),
   /** Rewind: what going back to one of the user's messages would change (files null: they can't be changed back, filesReason says why). */
   rewindPreview: (slug: string, id: string, uuid: string) =>
     req<{ blocked: string | null; files: { path: string; status: "A" | "D" | "M" }[] | null; filesReason: "no-history" | "no-snapshot" | null }>(
@@ -642,7 +692,7 @@ export const api = {
   openFile: (slug: string, path: string, ticket?: string | null) =>
     req<{ ok: true }>("POST", `/api/profiles/${encodeURIComponent(slug)}/open-file`, ticket ? { path, ticket } : { path }),
   stop: (slug: string, id: string) => req<{ stopped: boolean }>("POST", `${t(slug, id)}/stop`).then((r) => {
-    if (!r.stopped) throw new Error("Claude is not running on this ticket.");
+    if (!r.stopped) throw new Error("Your teammate is not running on this ticket.");
     return r;
   }),
   checkPr: (slug: string, id: string) => req<{ state: string | null }>("POST", `${t(slug, id)}/check-pr`),

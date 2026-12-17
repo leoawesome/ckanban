@@ -1,0 +1,15 @@
+// Who a ticket's screens talk about: the teammate at its desk by name ("@rex"). The ticket panel provides it; a screen
+// outside a ticket says "your teammate", because any AI can sit at any desk.
+import { createContext, useContext } from "react";
+
+/** The handle of whoever sits at the desk of the ticket shown (no @); null outside a ticket. */
+export const DeskName = createContext<string | null>(null);
+
+/** Outside a ticket, inside a sentence and at its start. */
+export const SOMEONE = { who: "your teammate", Who: "Your teammate" };
+
+/** The name in a sentence (`who`) and at its start (`Who`): "@rex", or "your teammate" / "Your teammate". */
+export function useDeskName(): { who: string; Who: string } {
+  const at = useContext(DeskName);
+  return at ? { who: `@${at}`, Who: `@${at}` } : SOMEONE;
+}

@@ -41,7 +41,7 @@ export function HuddleList({ huddles, onOpen }: { huddles: Huddle[]; onOpen?: (t
           {brake ? <span className="hr-brake">{brake}</span> : h.status === "stopped" && <span className="hr-brake">paused</span>}
           {quiet && <span className="hr-quiet">all quiet · {quiet}</span>}
           {failed > 0 && <span className="hb-failed">{failed} failed</span>}
-          <span className="hr-cost" title="How much of your 5-hour window the huddle's helpers used">{planPct(huddleUsed(h, rate))}</span>
+          <span className="hr-cost" title="How much of your 5-hour window the huddle used">{planPct(huddleUsed(h, rate))}</span>
         </span>
       </button>
     );

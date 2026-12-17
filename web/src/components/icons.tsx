@@ -54,6 +54,10 @@ export const MoreIcon = (p: IconProps) => svg(<><circle cx="3.5" cy="8" r=".9" f
 export const SearchIcon = (p: IconProps) => svg(<><circle cx="7" cy="7" r="4.2" /><path d="M10.2 10.2L13.5 13.5" /></>, p);
 export const TerminalIcon = (p: IconProps) => svg(<><rect x="2" y="3" width="12" height="10" rx="1.8" /><path d="M5 6.5L7 8.3 5 10M8.5 10.5H11" /></>, p);
 export const ChatIcon = (p: IconProps) => svg(<path d="M3.8 2.8h8.4c.7 0 1.3.6 1.3 1.3v5.6c0 .7-.6 1.3-1.3 1.3H7.5L4.5 13.5V11h-.7c-.7 0-1.3-.6-1.3-1.3V4.1c0-.7.6-1.3 1.3-1.3z" />, p);
+/** A line you can write on (a nameplate). */
+export const PenIcon = (p: IconProps) => svg(<path d="M10.8 2.8l2.4 2.4-7.6 7.6-3 .6.6-3z" />, p);
+/** "Surprise me": a die. */
+export const DiceIcon = (p: IconProps) => svg(<path d="M3.5 2.5h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1zM5.5 5.5h.01M10.5 5.5h.01M8 8h.01M5.5 10.5h.01M10.5 10.5h.01" strokeWidth={1.9} />, p);
 /** Teammates (the Team side panel). */
 export const TeamIcon = (p: IconProps) => svg(<><circle cx="6" cy="5.4" r="2.2" /><path d="M2 13.2c0-2.2 1.8-3.9 4-3.9s4 1.7 4 3.9" /><path d="M10.4 3.4a2.1 2.1 0 0 1 0 4.1M11.6 9.5c1.4.4 2.4 1.9 2.4 3.7" /></>, p);
 export const RefreshIcon = (p: IconProps) => svg(<><path d="M13 8a5 5 0 1 1-1.5-3.6" /><path d="M13 2.5v3h-3" /></>, p);
@@ -69,6 +73,8 @@ export const AtIcon = (p: IconProps) => svg(<><circle cx="8" cy="8" r="2.4" /><p
 export const PlugIcon = (p: IconProps) => svg(<path d="M6 2v3M10 2v3M4.5 5h7v2.5a3.5 3.5 0 0 1-7 0V5zM8 11v3" />, p);
 export const BugIcon = (p: IconProps) => svg(<><rect x="5" y="5" width="6" height="8.5" rx="3" /><path d="M6.3 5.2a1.7 1.7 0 0 1 3.4 0M8 8v5.5M5 8.5H2.5M13.5 8.5H11M5.2 11.5l-2 1.2M10.8 11.5l2 1.2M5.3 6.3L3.5 5M10.7 6.3L12.5 5" /></>, p);
 export const TrashIcon = (p: IconProps) => svg(<path d="M2.8 4.5h10.4M6.3 4.5V3.2c0-.4.3-.7.7-.7h2c.4 0 .7.3.7.7v1.3M4.2 4.5l.6 8.3c0 .4.4.7.8.7h4.8c.4 0 .8-.3.8-.7l.6-8.3" />, p);
+/** The meeting room's door: "Call a meeting", "Look in". */
+export const DoorIcon = (p: IconProps) => svg(<path d="M4 13.5V3.3c0-.5.4-.8.8-.8h6.4c.4 0 .8.3.8.8v10.2M2.2 13.5h11.6M9.6 8.2h.01" />, p);
 /** A huddle: two speech bubbles (agents talking together). */
 export const HuddleIcon = (p: IconProps) => svg(<><path d="M2.5 3.6c0-.6.5-1.1 1.1-1.1h5.8c.6 0 1.1.5 1.1 1.1v3.8c0 .6-.5 1.1-1.1 1.1H5.6L3.5 10.3V8.5h0c-.6 0-1-.5-1-1.1V3.6z" /><path d="M12.2 5.5h.2c.6 0 1.1.5 1.1 1.1v3.8c0 .6-.4 1.1-1 1.1v1.8l-2.1-1.8H7.6c-.6 0-1.1-.5-1.1-1.1" /></>, p);
 /** An idea ("Help me understand"). */

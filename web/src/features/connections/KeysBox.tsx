@@ -1,3 +1,4 @@
+import { useDeskName } from "../ticket/DeskName";
 import { useState } from "react";
 import { api, safeHref, type KeysAsk } from "../../lib/api";
 import { machine } from "../../lib/host";
@@ -22,6 +23,7 @@ export function KeysBox({ slug, ticketId, chatId, uuid, ask, answered, old, onEr
   old?: boolean;
   onError: (m: string) => void;
 }) {
+  const { Who } = useDeskName();
   const [values, setValues] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<"save" | "self" | null>(null);
   const names = ask.keys.map((k) => `$${k.envName}`);
@@ -30,11 +32,11 @@ export function KeysBox({ slug, ticketId, chatId, uuid, ask, answered, old, onEr
   if (answered) {
     const n = answered.saved.length;
     return answered.self || !n
-      ? <BoxDone ok verb="Answered" at={answered.at}>✓ You'll add it yourself. Claude is carrying on without it.</BoxDone>
-      : <BoxDone ok verb="Saved" at={answered.at}>✓ {answered.saved.join(", ")} saved on this {machine()}. Claude is carrying on.</BoxDone>;
+      ? <BoxDone ok verb="Answered" at={answered.at}>✓ You'll add it yourself. {Who} is carrying on without it.</BoxDone>
+      : <BoxDone ok verb="Saved" at={answered.at}>✓ {answered.saved.join(", ")} saved on this {machine()}. {Who} is carrying on.</BoxDone>;
   }
   if (old) {
-    return <div className="keys-box done"><span className="muted small">🔒 Claude asked for {names.join(", ")} here; the newer key box below replaces this one.</span></div>;
+    return <div className="keys-box done"><span className="muted small">🔒 {Who} asked for {names.join(", ")} here; the newer key box below replaces this one.</span></div>;
   }
 
   const send = async (kind: "save" | "self") => {
@@ -54,7 +56,7 @@ export function KeysBox({ slug, ticketId, chatId, uuid, ask, answered, old, onEr
     <form className="keys-box" onSubmit={(e) => { e.preventDefault(); if (filled.length && !busy) void send("save"); }} autoComplete="off">
       <div className="keys-title">🔒 Keys for this {chatId ? "board" : "ticket"}</div>
       <div className="keys-sub">
-        Saved on this {machine()} only. Claude gets {names.length === 1 ? "it" : "them"} as {names.join(" and ")}, not as text.
+        Saved on this {machine()} only. {Who} gets {names.length === 1 ? "it" : "them"} as {names.join(" and ")}, not as text.
         {ask.replace && ` This replaces the ${names.length === 1 ? "key" : "keys"} already saved for this board.`}
         {ask.reason && <> For: {ask.reason}</>}
       </div>

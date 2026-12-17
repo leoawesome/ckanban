@@ -105,7 +105,7 @@ export function TopicBox({ value, onChange, filled, disabled }: { value: string;
       <span className="topic-label">Topic for this huddle</span>
       <textarea rows={4} value={value} maxLength={TOPIC_MAX} disabled={disabled} onChange={(e) => onChange(e.target.value)} />
       <span className="topic-note">
-        {filled === "ticket" ? "Filled in from this ticket." : "Written by the AI for this ticket."} The host posts it as the starting position, then runs the squad's rules.
+        {filled === "ticket" ? "Filled in from this ticket." : "Written for this ticket."} Whoever runs the huddle posts it as the starting position, then runs the squad's rules.
       </span>
     </label>
   );
@@ -163,12 +163,12 @@ export function RosterEditor({ presets, draft, setDraft, tickets, hostId, max = 
         <tbody>
           {!hideMain && <tr>
             <td>
-              <b>@main</b> <span className="pill lead">{hosted ? "this ticket's AI" : "in charge"}</span>
-              <div className="roster-desc">this ticket's own AI · {hosted ? "woken for decisions and the host's final report" : "only one who edits code"}</div>
+              <b>@main</b> <span className="pill lead">{hosted ? "at the desk" : "in charge"}</span>
+              <div className="roster-desc">who sits at this desk · {hosted ? "asked for decisions and the final report" : "only one who edits code"}</div>
             </td>
             <td className="roster-num">1</td>
             <td>
-              <Select ariaLabel="@main mode" className="roster-select" value={draft.mainMode ?? main?.mode ?? "tagged"} options={MODE_OPTIONS}
+              <Select ariaLabel="When the one at the desk wakes" className="roster-select" value={draft.mainMode ?? main?.mode ?? "tagged"} options={MODE_OPTIONS}
                 onChange={(v) => setDraft({ ...draft, mainMode: v })} />
             </td>
             {!noFocus && <td className="roster-desc">Fixes what the team reports</td>}
@@ -192,12 +192,12 @@ export function RosterEditor({ presets, draft, setDraft, tickets, hostId, max = 
                   {lead && !r.host && <> <span className="pill lead">lead</span></>}
                   {(!hideMain || pickHost) && count === 1 && (lead || r.host) && (
                     <> <button type="button" className={`pill ${r.host ? "host" : "host-off"}`} disabled={disabled} aria-pressed={!!r.host}
-                      title={r.host ? "Runs the huddle instead of @main. Click to let @main run it." : "Make this lead the host: it runs the huddle, so @main is only woken for decisions and the final report"}
-                      onClick={() => setHost(r.key)}>{r.host ? "host" : "make host"}</button></>
+                      title={r.host ? "Runs the huddle. Click to let the one at the desk run it." : "Let this teammate run the huddle: the one at the desk is only asked for decisions and the final report"}
+                      onClick={() => setHost(r.key)}>{r.host ? "runs it" : "let it run it"}</button></>
                   )}
                   <div className="roster-desc">
                     {r.preset ? (p?.about || `@${r.preset}`) : "custom role"}
-                    {lead ? " · can add agents" : ""}
+                    {lead ? " · can add teammates" : ""}
                     {edits ? " · changes files (own copy)" : ""}
                   </div>
                 </td>
@@ -226,7 +226,7 @@ export function RosterEditor({ presets, draft, setDraft, tickets, hostId, max = 
               <tr key={id}>
                 <td colSpan={noFocus ? 3 : 4}>
                   <b>Ticket</b> {t?.title ?? id}
-                  <div className="roster-desc">invited: its own AI joins as @{handleBase(`${t?.planKey || t?.title.split(/\s+/)[0] || "ticket"}-main`)}</div>
+                  <div className="roster-desc">invited: whoever sits there joins as @{handleBase(`${t?.planKey || t?.title.split(/\s+/)[0] || "ticket"}-main`)}</div>
                 </td>
                 <td>
                   <button className="icon-btn tiny" aria-label="Remove invite" title="Remove" disabled={disabled}

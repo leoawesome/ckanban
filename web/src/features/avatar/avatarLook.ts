@@ -82,7 +82,7 @@ export const YOU_LOOK = look("penguin", "sky");
 export const TEAMMATE_LOOKS: Record<string, AvatarLook> = {
   main: look("lion", "navy"),
   facilitator: look("koala", "mint"),
-  reviewer: look("owl", "violet"),
+  reviewer: look("panda", "violet"),
   qa: look("cat", "teal"),
   "qa-lead": look("cat", "navy"),
   engineer: look("bear", "sky"),

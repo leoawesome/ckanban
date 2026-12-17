@@ -1,5 +1,5 @@
-// Models and efforts the pickers offer, the board's Task models table and how model names read to people.
-// Shared by the server (main-ticket.ts, prompts.ts) and the UI: keep it free of browser or server imports.
+// Models and efforts the pickers offer, the kinds of task in the board's "Who does tasks" table and how model names
+// read to people. Keep it free of browser imports.
 import type { TicketKind } from "../features/family/family";
 
 /** Model aliases in every picker. An alias always means Claude Code's newest version of that model. */
@@ -20,16 +20,19 @@ export const isProviderId = (v: unknown): v is ProviderId => typeof v === "strin
 export interface ModelPick {
   model: string;
   effort: string;
-  /** A Task models row's AI; missing or "": the ticket's (model and effort are then Claude's names). A row that picks
-   *  another AI holds that AI's names, "" for the board's model and effort for it (codexModel, geminiModel...). */
+  /** A "Who does tasks" row: the AI its model and effort are for; missing or "": Claude's names, for whoever does the
+   *  task. Alone (older rows) it picks that AI's own teammate. */
   provider?: ProviderId | "";
+  /** Who does this kind of task; missing: a copy of whoever is at the desk. */
+  teammate?: string;
 }
 
-/** Board setting "Task models": only the kinds the user changed (see taskModel). */
+/** Board setting "Who does tasks" (contracts/api.md): only the kinds the user changed; "" for a model or effort: the usual one. */
 export type TaskModels = Partial<Record<TicketKind, ModelPick>>;
 
-/** Model and effort a tool ticket gets from its kind when the board's table and create_ticket leave them out. */
-export const KIND_DEFAULTS: Record<TicketKind, ModelPick> = {
+/** Claude's usual model and effort per kind of task. Build, fix and test run on their teammate's own instead (Claude's
+ *  own teammate: these, or its own where lighter). The server's `KIND_DEFAULTS` says the same. */
+export const KIND_DEFAULTS: Record<TicketKind, { model: string; effort: string }> = {
   explore: { model: "sonnet", effort: "medium" },
   build: { model: "opus", effort: "medium" },
   fix: { model: "opus", effort: "medium" },
@@ -40,40 +43,17 @@ export const KIND_DEFAULTS: Record<TicketKind, ModelPick> = {
   round: { model: "sonnet", effort: "low" },
 };
 
-/** The rows of the Task models table; a row sets every kind it lists. */
-export const TASK_ROWS: { label: string; what: string; kinds: TicketKind[] }[] = [
-  { label: "Explore", what: "Finds files and facts", kinds: ["explore"] },
-  { label: "Build and fix", what: "Writes code and tests", kinds: ["build", "fix"] },
-  { label: "Test", what: "Tries it in the app or browser", kinds: ["test"] },
-  { label: "Review", what: "Independent check, read only", kinds: ["review"] },
-  { label: "Steps with you", what: "Phone tests, logins", kinds: ["with_you"] },
-  { label: "Grouping", what: "Bookkeeping only", kinds: ["group", "round"] },
+/** The rows of the "Who does tasks" table, one per kind. */
+export const TASK_ROWS: { kind: TicketKind; label: string; what: string }[] = [
+  { kind: "explore", label: "Look things up", what: "Finds files and facts" },
+  { kind: "build", label: "Build", what: "Writes the code" },
+  { kind: "fix", label: "Fix", what: "Repairs what a check found" },
+  { kind: "test", label: "Test", what: "Tries it in the app or browser" },
+  { kind: "review", label: "Review", what: "Checks the work, changes nothing" },
+  { kind: "with_you", label: "Steps with you", what: "Phone tests, logins" },
+  { kind: "group", label: "Group", what: "Keeps a set of tasks together" },
+  { kind: "round", label: "Testing round", what: "Runs a round of tests and fixes" },
 ];
-
-const validPick = (p: unknown): p is ModelPick =>
-  !!p && typeof (p as ModelPick).model === "string" && !!(p as ModelPick).model && typeof (p as ModelPick).effort === "string" && !!(p as ModelPick).effort;
-
-/** The Claude model and effort a kind of tool ticket gets on a board: its Task models override, else the default.
- *  A row that picks another AI isn't Claude's override (as the server's `kind_defaults`). */
-export function taskModel(kind: TicketKind, overrides?: TaskModels | null): ModelPick {
-  const o = overrides?.[kind];
-  return validPick(o) && (!o.provider || o.provider === "claude") ? { model: o.model, effort: o.effort } : KIND_DEFAULTS[kind];
-}
-
-/** The kinds' models in a line for prompts: "explore, with_you: sonnet at medium; build, fix, test: opus at medium; …".
- *  A row that picks an AI names it ("review: Codex gpt-6.2-sol at high"), as the server's `task_models_text`. */
-export function taskModelsText(overrides?: TaskModels | null): string {
-  const groups = new Map<string, TicketKind[]>();
-  for (const kind of Object.keys(KIND_DEFAULTS) as TicketKind[]) {
-    const row = overrides?.[kind];
-    const p = taskModel(kind, overrides);
-    const key = row?.provider
-      ? `${AI_NAMES[row.provider] ?? row.provider} ${row.model || "its default model"} at ${row.effort || "its default effort"}`
-      : `${p.model} at ${p.effort}`;
-    groups.set(key, [...(groups.get(key) ?? []), kind]);
-  }
-  return [...groups].map(([pick, kinds]) => `${kinds.join(", ")}: ${pick}`).join("; ");
-}
 
 /** Version each alias means in Claude Code 2.1.322, for labels until a run reports the real one. */
 export const KNOWN_VERSIONS: Record<string, string> = { opus: "5.5", fable: "5.2", sonnet: "5.5", haiku: "5.5" };
@@ -152,8 +132,8 @@ export interface RunPick {
 /**
  * The model and effort a ticket runs on, in the order the server picks them (board.ts chatArgs, commands.ts runOptions):
  * the ticket's own; for a main ticket the board's Main ticket model; then the board's model and effort; then the model
- * and effort Claude Code itself defaults to (its settings.json, from /api/claude/defaults). A tool ticket's kind (Task models) is
- * written onto the ticket when it is made, so it shows as the ticket's own. "ultracode" saved as the effort reads as
+ * and effort Claude Code itself defaults to (its settings.json, from /api/claude/defaults). What a task's teammate
+ * gives it is written onto the ticket when it is made, so it shows as the ticket's own. "ultracode" saved as the effort reads as
  * xhigh with ultracode on.
  */
 export function resolveRun(

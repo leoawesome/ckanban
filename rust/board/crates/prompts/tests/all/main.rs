@@ -5,4 +5,7 @@
 
 mod prompts;
 mod team;
+mod team_jobs;
+mod team_memory;
 mod team_store;
+mod teammates;

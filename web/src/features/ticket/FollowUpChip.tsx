@@ -1,3 +1,4 @@
+import { useDeskName } from "./DeskName";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { LoopIcon } from "../../components/icons";
 import { createPortal } from "react-dom";
@@ -16,6 +17,7 @@ const MENU_WIDTH = 340;
 export function FollowUpChip({ slug, ticket, onError, disabled }: {
   slug: string; ticket: Ticket; onError: (msg: string) => void; disabled?: boolean;
 }) {
+  const { Who } = useDeskName();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<"now" | "stop" | null>(null);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
@@ -59,7 +61,7 @@ export function FollowUpChip({ slug, ticket, onError, disabled }: {
   if (!f) {
     if (!ticket.followUpStopped) return null;
     return (
-      <span className="badge follow-up-stopped" title={`Claude stopped following up ${followUpDate(ticket.followUpStopped.at)}`}>
+      <span className="badge follow-up-stopped" title={`${Who} stopped following up ${followUpDate(ticket.followUpStopped.at)}`}>
         Stopped following up: {ticket.followUpStopped.reason}
       </span>
     );
@@ -89,16 +91,16 @@ export function FollowUpChip({ slug, ticket, onError, disabled }: {
         <MenuSheet onClose={close}>
           <div className="follow-up-menu" role="dialog" aria-label="Follow-up" ref={menu} onClick={(e) => e.stopPropagation()}
             style={pos ? { top: pos.top, left: pos.left } : { visibility: "hidden" }}>
-            <h3>{f.missedAt ? "Claude missed a follow-up" : "Claude follows up on this ticket"}</h3>
+            <h3>{f.missedAt ? `${Who} missed a follow-up` : `${Who} follows up on this ticket`}</h3>
             <div className="fu-when">
               {f.missedAt
                 ? `It was due ${followUpDate(f.dueAt)}, while the board was off.`
                 : `Next: ${followUpDate(f.dueAt)}${new Date(f.dueAt) > now ? ` (${followUpWhen(f.dueAt, now)})` : ""}`}
             </div>
-            <div className="fu-note"><b>Claude's note:</b> {f.note}</div>
+            <div className="fu-note"><b>{Who}'s note:</b> {f.note}</div>
             {history.length > 0 && <ul className="fu-hist">{history.map((h, i) => <li key={i}>{h}</li>)}</ul>}
             <div className="fu-row">
-              <button className="btn primary small" disabled={!!busy || !!ticket.running} title={ticket.running ? "Claude is working on this ticket" : undefined} onClick={act("now")}>
+              <button className="btn primary small" disabled={!!busy || !!ticket.running} title={ticket.running ? `${Who} is working on this ticket` : undefined} onClick={act("now")}>
                 {busy === "now" ? "Starting…" : "Follow up now"}
               </button>
               <button className="btn small" disabled={!!busy} onClick={act("stop")}>{busy === "stop" ? "Stopping…" : "Stop following up"}</button>

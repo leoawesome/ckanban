@@ -5,6 +5,9 @@
 //! - `presets`, `templates`, `layers`: the three levels (built-in, global, board) and their checks.
 //! - `ai`: a teammate's AI, model and effort, settled on save and read; `gallery`: the built-ins as a gallery the board
 //!   adds teammates from.
+//! - `who`: a board's teammates in memory, its default one, and who sits at a ticket's desk; `ai_rows`: the AIs' own
+//!   teammates (`aiOf`) and the older board settings that follow them; `moving`: the one-time move that made them on
+//!   older boards; `people`: `GET /teammates`; `first`: the first teammate, made at setup.
 //! - `roster`: roster checks shared with the huddle start (R11a).
 //! - `notes`: role notes files and lessons.
 //! - `proposal`, `squad`: propose_teammate and propose_squad cards, saving a squad, "Save as squad…".
@@ -17,11 +20,19 @@
 
 pub use ckanban_board_base::team::jsv;
 pub mod ai;
+pub mod ai_rows;
+pub mod first;
 pub mod gallery;
+pub mod jobs;
+pub mod kept;
 pub mod layers;
+pub mod memory;
+pub mod moving;
 pub mod notes;
+pub mod people;
 pub mod plan_review;
 pub mod presets;
+pub mod removal;
 pub mod proposal;
 pub mod roster;
 pub mod routes;
@@ -29,6 +40,7 @@ pub mod seats;
 pub mod squad;
 pub mod store;
 pub mod templates;
+pub mod who;
 
 use std::sync::LazyLock;
 

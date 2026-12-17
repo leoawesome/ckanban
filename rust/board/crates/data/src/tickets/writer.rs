@@ -59,6 +59,8 @@ pub struct Tickets {
     ticket_mask: RwLock<Option<BoardTextMask>>,
     locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     written: RwLock<Vec<Written>>,
+    /// The board's teammates (`set_team`): the settings routes keep them in step, and `at_desk` asks them.
+    team: std::sync::OnceLock<Arc<crate::team::Team>>,
 }
 
 pub fn now() -> String {
@@ -94,6 +96,7 @@ impl Tickets {
             ticket_mask: RwLock::new(None),
             locks: Mutex::new(HashMap::new()),
             written: RwLock::new(Vec::new()),
+            team: Default::default(),
         })
     }
 
@@ -112,6 +115,16 @@ impl Tickets {
             (false, Some(m)) => m(slug, text),
             _ => text.to_string(),
         }
+    }
+
+    /// The board's teammates; tests without them work on the AI settings alone.
+    pub fn set_team(&self, team: Arc<crate::team::Team>) {
+        self.index.set_team(team.clone());
+        let _ = self.team.set(team);
+    }
+
+    pub fn team(&self) -> Option<&Arc<crate::team::Team>> {
+        self.team.get()
     }
 
     /// The later board steps' hooks (R2b, R6, R7a...); stand-ins until set.
@@ -513,7 +526,7 @@ impl Tickets {
         if let (Some(Value::String(_)), Some(Value::String(expected))) = (patch.get("body"), patch.get("expectedBody")) {
             // The file keeps the text with saved keys left out: an editor that still holds the pasted key matches too.
             if *expected != current.body && self.mask_ticket_text(slug, expected) != current.body {
-                return Err((409, "description changed since you started editing (Claude may have updated it); reload and retry".into()));
+                return Err((409, "description changed since you started editing (your teammate may have updated it); reload and retry".into()));
             }
         }
         let mut clean = Map::new();
@@ -526,6 +539,11 @@ impl Tickets {
             clean.insert("title".into(), t.into());
         }
         for k in ["body", "order", "mode", "notice", "runCapUsd", "model", "effort", "provider", "ultracode", "chrome", "browsers"] {
+            if let Some(v) = patch.get(k) {
+                clean.insert(k.into(), v.clone());
+            }
+        }
+        for k in super::task_who::EXTRA {
             if let Some(v) = patch.get(k) {
                 clean.insert(k.into(), v.clone());
             }
@@ -636,6 +654,12 @@ impl Tickets {
                     clean.insert(k.into(), Value::Null);
                 }
             }
+            // A message waiting for the resting teammate goes with the work when it starts now; else the user sends it.
+            if new_status.as_deref() != Some("ready")
+                && let Some(q) = crate::index::desk::set_state(&current.json, crate::index::desk::HELD, "unsent")
+            {
+                clean.insert("queued".into(), q);
+            }
             if truthy(current.get("waitsForStart")) {
                 clean.insert("waitsForStart".into(), Value::Bool(false));
             }
@@ -643,6 +667,9 @@ impl Tickets {
             if truthy(current.get(crate::families::plan::WOKE_FROM_DONE)) {
                 clean.insert(crate::families::plan::WOKE_FROM_DONE.into(), Value::Null);
             }
+        }
+        if by_user && new_status.is_some() && truthy(current.get(crate::index::desk::UNDO)) {
+            clean.insert(crate::index::desk::UNDO.into(), Value::Null);
         }
         // The user moved it into Review by hand: a merged PR no longer closes it (`holds_review`).
         if by_user && new_status.as_deref() == Some("review") {
@@ -703,8 +730,45 @@ impl Tickets {
         }
     }
 
+    /// The AI a ticket nobody picked one for gets on a board without a default teammate, when Claude isn't set up on this
+    /// Mac and another AI is: the first that can run, else the first that is set up. None: as ever (Claude).
+    pub fn ai_before_setup(&self, slug: &str, profile: Option<&Map<String, Value>>) -> Option<String> {
+        use crate::provider::choice::first_can_run;
+        let team = self.team()?;
+        if profile.and_then(|p| p.get("provider")).and_then(Value::as_str).is_some_and(crate::provider::known_provider) {
+            return None;
+        }
+        let who = team.who(slug);
+        if who.is_waiting() || who.default().is_some() {
+            return None;
+        }
+        let ais = team.ais();
+        if ais.iter().any(|a| a.id == crate::provider::CLAUDE && a.ready) {
+            return None;
+        }
+        first_can_run(&ais).or_else(|| ais.iter().find(|a| a.ready).map(|a| a.id)).map(str::to_string)
+    }
+
+    /// `index::desk::picked` for one ticket: the AI it is on or picked; None when it only follows the board.
+    pub fn picked_provider(&self, slug: &str, t: &Tk, profile: Option<&Map<String, Value>>) -> Option<String> {
+        crate::index::desk::picked(&self.list(slug), t, profile).map(str::to_string)
+    }
+
+    pub(super) fn runs_on(&self, row: &Map<String, Value>) -> Option<&'static str> {
+        match self.team() {
+            Some(t) => t.ai_for(row),
+            None => row.get("provider").and_then(Value::as_str).and_then(crate::provider::choice::ai_id),
+        }
+    }
+
+    /// Who sits at ticket `t`'s desk (`index::desk::at_desk`). None: the board has no teammates yet (a new data folder).
+    /// Reads the ticket list in memory; `who` is `Team::who(slug)`, taken once for a whole list.
+    pub fn at_desk<'a>(&self, slug: &str, t: &Tk, profile: Option<&Map<String, Value>>, who: &'a crate::team::who::Who) -> Option<crate::team::who::Seat<'a>> {
+        crate::index::desk::at_desk(&self.list(slug), t, profile, who, &|r| self.runs_on(r))
+    }
+
     /// The AI ticket `t` gets without its own `provider` (`provider::resolve_provider`'s later layers): its kind's
-    /// Task models row (tool tickets), else its main ticket's, else the board's (`profile`), else Claude.
+    /// "Who does tasks" row (tool tickets), else its main ticket's, else the board's (`profile`), else Claude.
     pub fn inherited_provider(&self, slug: &str, t: &Tk, profile: Option<&Map<String, Value>>) -> String {
         let row = if t.tool { super::norm::kind_provider(t.s("kind"), profile.and_then(|p| p.get("taskModels"))) } else { None };
         let main = if row.is_none() { self.main_of(slug, t).filter(|m| m.id != t.id) } else { None };
@@ -803,7 +867,7 @@ impl Tickets {
             return Err(bad("Only tickets in Backlog can move to another board."));
         }
         if self.runs.is_running(slug, id) {
-            return Err(bad("Claude is working on this ticket. Stop it first."));
+            return Err(bad("A teammate is working on this ticket. Stop it first."));
         }
         if truthy(t.get("worktree")) || truthy(t.get("branch")) {
             return Err(bad("This ticket has work in a copy of the folder. Delete the ticket or finish it instead of moving it."));
@@ -977,6 +1041,38 @@ mod tests {
         m.insert("title".into(), title.into());
         m.insert("status".into(), status.into());
         m
+    }
+
+    #[test]
+    fn a_step_sits_with_its_main_ticket_s_teammate() {
+        let (d, t) = board();
+        let row = |v: Value| v.as_object().cloned().unwrap();
+        let who = crate::team::who::Who::new(
+            vec![
+                row(serde_json::json!({ "name": "claude", "provider": "claude", "aiOf": "claude", "source": "global" })),
+                row(serde_json::json!({ "name": "codex", "provider": "codex", "aiOf": "codex", "source": "global" })),
+                row(serde_json::json!({ "name": "critic", "provider": "claude", "source": "global" })),
+                // Saved by an older version, without an AI.
+                row(serde_json::json!({ "name": "oldie", "source": "global" })),
+            ],
+            None,
+            None,
+        );
+        let mut n = 0;
+        let mut seat = |main: &str, more: &str| {
+            n += 2;
+            let file = |id: i32, head: String| {
+                let dir = d.path().join(format!("profiles/b/tickets/t_{id}"));
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(dir.join("ticket.md"), format!("---\nid: t_{id}\ntitle: T\nstatus: backlog\norder: {id}\n{head}---\nx")).unwrap();
+            };
+            file(n, format!("main: true\nteammate: {main}\n"));
+            file(n + 1, format!("partOf: t_{n}\n{more}"));
+            let s = t.get("b", &format!("t_{}", n + 1)).unwrap();
+            t.at_desk("b", &s, None, &who).unwrap().name
+        };
+        assert_eq!((seat("critic", ""), seat("oldie", "")), ("critic".into(), "oldie".into()));
+        assert_eq!((seat("critic", "provider: codex\n"), seat("critic", "teammate: claude\n")), ("codex".into(), "claude".into()));
     }
 
     #[test]
@@ -1185,7 +1281,7 @@ fn slot_wait_patch(t: &Map<String, Value>) -> Map<String, Value> {
             .iter()
             .map(|m| {
                 let mut m = m.clone();
-                if m.get("state").and_then(Value::as_str) == Some("queued") {
+                if m.get("state").and_then(Value::as_str) .is_some_and(|s| s == "queued" || s == crate::index::desk::HELD) {
                     m["state"] = "unsent".into();
                 }
                 m

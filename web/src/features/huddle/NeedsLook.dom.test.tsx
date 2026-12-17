@@ -49,7 +49,7 @@ test("a running huddle with nothing to look at keeps the heading, a 0 count and 
   expect(el).not.toBeNull();
   expect(el!.querySelector("h3")!.textContent).toContain("Needs a look");
   expect(el!.querySelector(".hd-cap")!.textContent).toBe("0");
-  expect(el!.querySelector(".hd-look-empty")!.textContent).toBe("Nothing needs a look. Every helper runs on its own AI.");
+  expect(el!.querySelector(".hd-look-empty")!.textContent).toBe("Nothing needs a look. Everyone runs on their own AI.");
   expect(el!.querySelectorAll(".hd-look-row").length).toBe(0);
 });
 

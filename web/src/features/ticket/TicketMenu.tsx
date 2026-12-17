@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { copy, type Ticket } from "../../lib/api";
+import { useDeskName } from "./DeskName";
 import { BranchIcon, BugIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, CopyIcon, HuddleIcon, InfoIcon, MoreIcon, MoveIcon, PinIcon, RefreshIcon, ShieldCheckIcon, SparkIcon, TerminalIcon, TrashIcon } from "../../components/icons";
 import { capInputText, parseCap } from "../usage/capText";
 import { useLayer } from "../../lib/layers";
@@ -103,7 +104,7 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
 
   const hasSession = !!(ticket.workdir && ticket.sessionId);
   const canLink = !hasSession && !working && ticket.status !== "done" && ticket.runCount === 0;
-  const ai = otherAi ?? "Claude";
+  const { who: ai } = useDeskName();
   const wait = `Wait until ${ai} is done`;
   const showResume = !!(terminal && ticket.resumeCommand);
   const showTry = !!(canBranch && ticket.session);
@@ -169,7 +170,7 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
             {onHuddle && (
               <button role="menuitem" className="menu-item" onClick={pick(onHuddle)}>
                 <span className="menu-icon" aria-hidden><HuddleIcon size={14} /></span>
-                <span className="menu-label">Start a huddle…<small className="menu-sub">Helpers review or work with {ai}</small></span>
+                <span className="menu-label">Start a huddle…<small className="menu-sub">Teammates review or work with {ai}</small></span>
               </button>
             )}
             {showTry && (
@@ -193,9 +194,9 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
             )}
             {ticket.status === "backlog" && onMoveToBoard && (
               <button role="menuitem" className="menu-item" disabled={working}
-                title={working ? "Wait until Claude is done" : "Send this ticket to the Backlog of another board"} onClick={pick(onMoveToBoard)}>
+                title={working ? wait : "Send this ticket to the Backlog of another board"} onClick={pick(onMoveToBoard)}>
                 <span className="menu-icon" aria-hidden><MoveIcon size={14} /></span>
-                <span className="menu-label">Move to board…<small className="menu-sub">{working ? "Wait until Claude is done" : "Title, description, tags"}</small></span>
+                <span className="menu-label">Move to board…<small className="menu-sub">{working ? wait : "Title, description, tags"}</small></span>
               </button>
             )}
             {ticket.prUrl && ticket.status === "review" && (

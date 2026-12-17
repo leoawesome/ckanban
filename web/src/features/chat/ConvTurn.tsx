@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { copy } from "../../lib/api";
+import { DeskName } from "../ticket/DeskName";
 import { avatarColor, avatarLetter } from "../avatar/avatar";
 import { plainActivity, stepsSummary } from "./chatTurns";
 import { ArrowUpIcon, CheckIcon, ChevronRightIcon, CopyIcon, StopSquareIcon } from "../../components/icons";
@@ -23,10 +24,23 @@ import { stillOffscreen } from "./stillOffscreen";
  *  button are Codex's. Everywhere else it is Claude. */
 export const ChatBot = createContext<NamedBot>("claude");
 
+/** A chat with a teammate that isn't an AI's own: its handle (for its face) and its plain name, in place of the AI's. */
+export const ChatTeammate = createContext<{ handle: string; name: string } | null>(null);
+
+/** Who speaks in this chat: the teammate (a floating chat's, or whoever sits at the ticket's desk), else the AI. `who`: whose face. */
+function useSpeaker(): { who: string; name: string } {
+  const bot = useContext(ChatBot);
+  const ai = useBotName(bot);
+  const mate = useContext(ChatTeammate);
+  const desk = useContext(DeskName);
+  if (!mate && desk && desk !== bot) return { who: desk, name: `@${desk}` };
+  return mate ? { who: mate.handle, name: mate.name } : { who: bot, name: ai };
+}
+
 /** The chat AI's face (Claude's unless a ChatBot says otherwise; the user's saved choice or the default animal); a
  *  turn's avatar rests (idle). `live`: drawn in live 3D, not as a baked loop. */
 export function ClaudeFace({ mood = "idle", size, live }: { mood?: AvatarMood; size: number; live?: boolean }) {
-  return <AvatarFace look={useAvatar(useContext(ChatBot))} mood={mood} size={size} live={live} />;
+  return <AvatarFace look={useAvatar(useSpeaker().who)} mood={mood} size={size} live={live} />;
 }
 
 /**
@@ -35,14 +49,14 @@ export function ClaudeFace({ mood = "idle", size, live }: { mood?: AvatarMood; s
  * picked (name and face), the same one as the Team page.
  */
 export function ClaudeAvatar() {
-  const bot = useContext(ChatBot);
-  const label = `Change ${possessive(useBotName(bot))} avatar`;
+  const { who, name } = useSpeaker();
+  const label = `Change ${possessive(name)} avatar`;
   // Its blink pauses while scrolled out of view (stillOffscreen.ts).
   const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => (ref.current ? stillOffscreen(ref.current) : undefined), []);
   return (
     <button ref={ref} type="button" className="turn-av claude turn-av-btn" aria-label={label} title={label}
-      onClick={(e) => { e.stopPropagation(); openAvatarEditor(bot); }}>
+      onClick={(e) => { e.stopPropagation(); openAvatarEditor(who); }}>
       <ClaudeFace size={36} />
     </button>
   );
@@ -96,7 +110,7 @@ export function Turn({ start, avatar = <ClaudeAvatar />, name: given, sub, at, c
   entry?: string;
   children: ReactNode;
 }) {
-  const claude = useBotName(useContext(ChatBot));
+  const { name: claude } = useSpeaker();
   const name = given ?? claude;
   return (
     <div className={`turn${start ? " start" : ""}${className ? ` ${className}` : ""}`} style={style} data-entry={entry}>
@@ -298,7 +312,7 @@ export function TimeDivider({ label }: { label: string }) {
  * aria-busy (not live), so it isn't read again on every chunk.
  */
 export function ReplyAnnouncer({ live }: { live: boolean }) {
-  const claude = useBotName(useContext(ChatBot));
+  const { name: claude } = useSpeaker();
   const was = useRef(live);
   const [said, setSaid] = useState("");
   useEffect(() => {
@@ -330,7 +344,7 @@ export function SendOrStop({ running, hasDraft, stopping, onStop, onSend, sendOf
   /** Desktop: the ↵ key hint on Send. */
   keyHint?: ReactNode;
 }) {
-  const claude = useBotName(useContext(ChatBot));
+  const { name: claude } = useSpeaker();
   const isStop = running && !hasDraft;
   const shownAt = useRef(0);
   const wasStop = useRef(isStop);

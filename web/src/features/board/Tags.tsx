@@ -100,7 +100,7 @@ export function TagEditor({ tags, suggested = [], known, onChange, onSuggested, 
         </span>
       ))}
       {sugg.filter((g) => !list.includes(g)).map((g) => (
-        <span key={g} className="tag-chip suggested" style={tagStyle(g)} title="Claude suggested this tag">
+        <span key={g} className="tag-chip suggested" style={tagStyle(g)} title="Suggested tag">
           #{g}
           <button type="button" className="tag-x" aria-label={`Keep tag ${g}`} title="Keep" disabled={disabled} onClick={() => add(g)}><CheckIcon size={12} /></button>
           <button type="button" className="tag-x" aria-label={`Drop suggested tag ${g}`} title="Drop" disabled={disabled}

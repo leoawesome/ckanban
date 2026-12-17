@@ -8,6 +8,9 @@
 //! `{sessionId, endedAt, provider, handoff: {from, to, at, reason, summaryFile}}`, `handoffPending: true` (the next run's
 //! prompt carries the summary; cleared once that run starts the new chat), a limit pause cleared (`outcome`, `error`,
 //! `limit`: no automatic continue for the old AI any more), and a model or effort the new AI doesn't know reset.
+//! With a teammate on either side the hand-off also names them (`fromTeammate`, `toTeammate`): two teammates on the same
+//! AI hand over the same way (a new chat, the old one kept). What the ticket held before is kept in `deskUndo` until the
+//! user's next message or another hand-over (`undo`).
 //! The summary itself is a file in the ticket's folder (`handoff-<n>.md`), so ticket views stay small.
 //!
 //! Which AIs a ticket can go to (`GET .../handoff`): each AI set up (installed and signed in, from the kept
@@ -19,7 +22,8 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use super::board::{RunError, RunLoop, now_iso, obj, ts, uuid};
-use super::types::ChatOptions;
+use super::seat::Seat;
+use crate::index::desk;
 use crate::index::ticket::Tk;
 use crate::provider::choice::{self, AiInfo};
 use crate::provider::{CLAUDE, CODEX, PROVIDER_IDS, conversation_provider, known_provider, provider_name};
@@ -36,9 +40,10 @@ const FILES_LISTED: usize = 60;
 /// Open tasks of a main ticket listed.
 const TASKS_LISTED: usize = 15;
 
-/// The chat message a hand-off sends to start the new AI (its prompt then carries the summary).
+/// The chat message a hand-off sends to start the new AI (its prompt then carries the summary). `from`: the old one's
+/// name ("Claude", "@designer (Codex)").
 pub fn handoff_text(from: &str) -> String {
-    format!("Continue the work on this ticket. You take over from {}: the hand-off summary sent with this message says where it stands.", provider_name(from))
+    format!("Continue the work on this ticket. You take over from {from}: the hand-off summary sent with this message says where it stands.")
 }
 
 /// `text` cut to its first `n` words (whitespace kept as written), with "…" when it was longer.
@@ -74,7 +79,7 @@ fn cap(text: &str, n: usize) -> String {
 }
 
 /// Board notes written as the AI's comments that aren't a result (the limit pause, its continue, a hand-off).
-const NOT_RESULTS: [&str; 4] = ["Usage limit hit", "The usage limit has reset", "Handed off from", "Carrying on with"];
+const NOT_RESULTS: [&str; 5] = ["Usage limit hit", "The usage limit has reset", "Handed off from", "Carrying on with", "Undone: "];
 
 /// At most this much of `status.md` is read.
 const STATUS_BYTES: u64 = 64 * 1024;
@@ -146,6 +151,17 @@ impl RunLoop {
     /// Every AI's state for a hand-off, Codex first. Blocking (waits for the first probe if none is kept yet).
     pub fn ai_states(&self) -> Vec<AiState> {
         let setups: Option<Arc<Vec<Value>>> = self.catalog.get().and_then(|c| c.kept().or_else(|| self.rt.block_on(c.probed())));
+        self.ai_states_from(setups)
+    }
+
+    /// Every AI's state from the probe kept so far, without asking any AI (None: none kept yet). Safe inside the
+    /// board's choice: it reads the kept probe and the Claude accounts' small files.
+    pub fn ai_infos_kept(&self) -> Option<Vec<AiInfo>> {
+        let setups = self.catalog.get().and_then(|c| c.kept())?;
+        Some(self.infos_from(self.ai_states_from(Some(setups.clone())), Some(setups)))
+    }
+
+    fn ai_states_from(&self, setups: Option<Arc<Vec<Value>>>) -> Vec<AiState> {
         let now = self.now();
         handoff_order()
             .into_iter()
@@ -168,6 +184,10 @@ impl RunLoop {
     pub fn ai_infos(&self) -> Vec<AiInfo> {
         let states = self.ai_states();
         let setups: Option<Arc<Vec<Value>>> = self.catalog.get().and_then(|c| c.kept());
+        self.infos_from(states, setups)
+    }
+
+    fn infos_from(&self, states: Vec<AiState>, setups: Option<Arc<Vec<Value>>>) -> Vec<AiInfo> {
         PROVIDER_IDS
             .iter()
             .filter_map(|id| states.iter().find(|s| s.id == *id))
@@ -287,11 +307,10 @@ impl RunLoop {
         }))
     }
 
-    /// The hand-off: the ticket's chat moves from its AI to `to` (see the module). `start`: the new AI starts right
-    /// away (a chat message through the usual chat path). Errors: no chat yet (400), `handoff_refusal`. Blocking.
+    /// The hand-off: the ticket's chat moves from its AI to `to` (see the module), who sits there by the AI's own name. A
+    /// model or effort `to` knows stays. `start`: the new AI starts right away. Errors: no chat yet (400),
+    /// `handoff_refusal`. Blocking.
     pub fn hand_off(&self, slug: &str, id: &str, to: &str, start: bool) -> Result<(Arc<Tk>, Value), RunError> {
-        // The slow parts first, outside the board's decision lock: the AIs' state (may wait for the first probe) and
-        // the summary (the copy's changed files ask git).
         let t0 = self.get(slug, id).ok_or_else(|| RunError { status: 404, message: format!("ticket {id} not found") })?;
         let Some(from) = conversation_provider(&t0.json).map(str::to_string) else {
             return Err(RunError { status: 400, message: format!("This ticket has no chat yet: pick {} in its settings instead.", provider_name(to)) });
@@ -299,70 +318,150 @@ impl RunLoop {
         if let Some((status, msg)) = self.handoff_refusal(slug, id, &from, to) {
             return Err(RunError { status, message: msg });
         }
-        let reason = if t0.s("outcome") == Some("limit") { "limit" } else { "choice" };
-        let summary = self.handoff_summary(slug, &t0, &from, to, reason);
-        // Then one decision: no run may start, and the ticket must still have the chat the summary is about.
-        let _g = self.decide.lock();
-        let t = self.get(slug, id).ok_or_else(|| RunError { status: 404, message: format!("ticket {id} not found") })?;
+        let ai = choice::ai_id(to).unwrap_or(CLAUDE);
+        // Model names belong to one AI ("opus" means nothing to Codex): one the new AI doesn't know goes back to its default.
+        let seat = Seat {
+            model: t0.s("model").filter(|m| crate::tickets::norm::valid_model_for(to, m)).map(str::to_string),
+            effort: t0.s("effort").filter(|e| crate::tickets::norm::valid_effort_for(to, e)).map(str::to_string),
+            ..self.ai_seat(slug, ai)
+        };
+        self.reseat(slug, &t0, &seat, start)
+    }
+
+    /// `POST desk/carry`: `who` carries on at this desk. Every change of who sits there comes through `reseat`. A ticket
+    /// with no chat yet just gets its new one, and starts when it was waiting to.
+    pub fn carry(&self, slug: &str, id: &str, who: &str) -> Result<(Arc<Tk>, Value), RunError> {
+        // `who` isn't deleted meanwhile.
+        let team = self.team.get().cloned();
+        let _n = team.as_ref().map(|t| t.naming());
+        let t0 = self.get(slug, id).ok_or_else(|| RunError { status: 404, message: format!("ticket {id} not found") })?;
+        let seat = self.seat(slug, who)?;
+        let now = self.seat_of(slug, &t0);
         if self.is_running(slug, id) {
-            return Err(RunError::conflict(format!("{} is working on this ticket right now: stop it first, then hand it to {}.", provider_name(&from), provider_name(to))));
+            return Err(RunError::conflict(if now.who == seat.who { format!("@{} already works at this desk.", now.who) } else { format!("@{} is working at this desk right now: stop it first, then @{} can carry on.", now.who, seat.who) }));
         }
-        if t.s("sessionId") != t0.s("sessionId") || conversation_provider(&t.json) != Some(from.as_str()) {
-            return Err(RunError::conflict("The ticket's chat changed meanwhile: try the hand-off again."));
+        if now.who == seat.who && now.ai == seat.ai {
+            return Err(RunError::conflict(format!("@{} already sits at this desk.", seat.who)));
+        }
+        if let Some(b) = self.seat_blocked(slug, &seat, &self.look(), Some(&t0)) {
+            return Err(RunError::conflict(format!("@{} can't carry on now: {}.", seat.who, b.why.trim_end_matches(", the run waits for it").trim_end_matches(", the run waits"))));
+        }
+        self.reseat(slug, &t0, &seat, true)
+    }
+
+    /// Puts `seat` at the desk of `t0` (as the caller read it, its checks done): one write with the new conversation, the
+    /// hand-off record and what Undo needs. `start`: the new one starts right away, with the messages that waited.
+    /// Blocking: the summary asks git for the changed files, outside the board's choice.
+    pub(super) fn reseat(&self, slug: &str, t0: &Tk, seat: &Seat, start: bool) -> Result<(Arc<Tk>, Value), RunError> {
+        let id = t0.id.as_str();
+        let old = self.seat_of(slug, t0);
+        let chat = conversation_provider(&t0.json).map(str::to_string);
+        let (from, to) = (chat.clone().unwrap_or_else(|| old.ai.to_string()), seat.ai);
+        let reason = if t0.s("outcome") == Some("limit") || desk::waits_to_start(t0) { "limit" } else { "choice" };
+        let names = (if old.teammate.is_some() || old.ai == from { old.label() } else { provider_name(&from).to_string() }, seat.label());
+        let summary = chat.is_some().then(|| self.handoff_summary_named(slug, t0, (&from, &names.0), (to, &names.1), reason));
+        // Where its version history stands, so Undo can say what the new one changed. Asks git, so before the choice. A desk
+        // nobody worked at yet and nobody starts at now has nothing to compare.
+        let dir = if start || chat.is_some() { self.work_dir(slug, t0) } else { None };
+        let head = dir.and_then(|d| super::guest::snap(&d, false).head);
+        // Then one decision: no run may start, and the ticket must still have the one the summary is about.
+        let g = self.decide.lock();
+        let t = self.get(slug, id).ok_or_else(|| RunError { status: 404, message: format!("ticket {id} not found") })?;
+        let sits = self.seat_of(slug, &t);
+        let same = t.s("sessionId") == t0.s("sessionId") && conversation_provider(&t.json).map(str::to_string) == chat && sits.who == old.who && sits.ai == old.ai;
+        if !same {
+            return Err(RunError::conflict(format!("Someone else took over meanwhile: @{} sits at this desk now.", sits.who)));
+        }
+        if self.is_running(slug, id) {
+            return Err(RunError::conflict(format!("{} is working on this ticket right now: stop it first, then hand it to {}.", names.0, names.1)));
         }
         let at = now_iso();
+        let mut p = seat.fields();
+        if t.is("waitsForAi") {
+            p.extend(obj(json!({ "waitsForAi": null, "lastActivity": null })));
+        }
+        let mut handoff = json!({ "from": from, "to": to, "at": at, "reason": reason });
+        for (k, s) in [("fromTeammate", &old.teammate), ("toTeammate", &seat.teammate)] {
+            if let Some(n) = s {
+                handoff[k] = json!(n);
+            }
+        }
         let mut earlier: Vec<Value> = t.get("earlierSessions").and_then(Value::as_array).cloned().unwrap_or_default();
         let index = earlier.len();
-        let file = format!("handoff-{index}.md");
-        std::fs::write(self.tickets.ticket_dir(slug, id).join(&file), &summary).map_err(|e| RunError::other(format!("could not save the hand-off summary: {e}")))?;
-        let handoff = json!({ "from": from, "to": to, "at": at, "reason": reason, "summaryFile": file });
-        if let Some(sid) = ts(&t, "sessionId") {
-            earlier.push(json!({ "sessionId": sid, "endedAt": at, "provider": from, "handoff": handoff }));
+        if let Some(summary) = &summary {
+            let file = format!("handoff-{index}.md");
+            std::fs::write(self.tickets.ticket_dir(slug, id).join(&file), summary).map_err(|e| RunError::other(format!("could not save the hand-off summary: {e}")))?;
+            handoff["summaryFile"] = json!(file);
+            if let Some(sid) = ts(&t, "sessionId") {
+                earlier.push(json!({ "sessionId": sid, "endedAt": at, "provider": from, "handoff": handoff }));
+            }
+            p.extend(obj(json!({
+                "conversationProvider": to,
+                "sessionId": uuid(),
+                "sessionStarted": false,
+                "refineStarted": false,
+                "freshSession": true,
+                "freshAuto": null,
+                "freshFromPlanning": null,
+                "earlierSessions": earlier,
+                "handoffPending": true,
+            })));
         }
-        let mut p = obj(json!({
-            "provider": to,
-            "conversationProvider": to,
-            "sessionId": uuid(),
-            "sessionStarted": false,
-            "refineStarted": false,
-            "freshSession": true,
-            "freshAuto": null,
-            "freshFromPlanning": null,
-            "earlierSessions": earlier,
-            "handoffPending": true,
-        }));
         if t.s("outcome") == Some("limit") {
             p.extend(obj(json!({ "outcome": null, "error": null, "limit": null })));
-        }
-        // Model names belong to one AI ("opus" means nothing to Codex): one the new AI doesn't know goes back to its default.
-        if t.s("model").is_some_and(|m| !crate::tickets::norm::valid_model_for(to, m)) {
-            p.insert("model".into(), Value::Null);
-        }
-        if t.s("effort").is_some_and(|e| !crate::tickets::norm::valid_effort_for(to, e)) {
-            p.insert("effort".into(), Value::Null);
         }
         if to != CLAUDE && t.get("ultracode").is_some_and(|u| !u.is_null()) {
             p.insert("ultracode".into(), Value::Null);
         }
-        let why = if reason == "limit" { format!(" ({}'s usage limit)", provider_name(&from)) } else { String::new() };
-        self.note(slug, id, &format!("Handed off from {} to {}{why}: {} starts a new chat with a summary of the work. The chat with {} stays on the ticket.", provider_name(&from), provider_name(to), provider_name(to), provider_name(&from)));
-        let mut out = self.patch(slug, id, p)?;
-        // The ticket is handed off: the chat start below takes its own decisions and a git snapshot (no lock across git).
-        drop(_g);
-        if start {
-            out = self.chat(slug, id, &handoff_text(&from), ChatOptions::default())?;
+        p.insert(desk::UNDO.into(), super::desk::before(&t, &handoff, &old.who, &seat.who, head));
+        if summary.is_some() {
+            let why = if reason == "limit" { format!(" ({}'s usage limit)", provider_name(&from)) } else { String::new() };
+            self.note(slug, id, &format!("Handed off from {} to {}{why}: {} starts a new chat with a summary of the work. The chat with {} stays on the ticket.", names.0, names.1, names.1, names.0));
         }
-        let mut h = handoff;
-        h["summary"] = Value::String(summary);
-        h["earlier"] = json!(index);
-        Ok((out, h))
+        let mut out = self.patch(slug, id, p)?;
+        // The ticket is handed over: the chat start below takes its own decisions and a git snapshot (no lock across git).
+        drop(g);
+        if start && summary.is_some() {
+            self.snap_for_go_on(slug, id, None);
+            let _g = self.decide.lock();
+            // Undo (or the user's own message, which starts the new one itself) may have come while the folder was saved.
+            let now = self.get(slug, id).ok_or_else(|| RunError { status: 404, message: format!("ticket {id} not found") })?;
+            let last = now.get("earlierSessions").and_then(Value::as_array).and_then(|e| e.iter().rev().find_map(|e| e.get("handoff")?.get("at")?.as_str()));
+            // By the hand-off, since an AI that names its own conversations changes `sessionId` when it starts.
+            if now.s("sessionId") != out.s("sessionId") && last != Some(at.as_str()) {
+                return Err(RunError::conflict(format!("This was undone meanwhile: @{} sits at this desk.", self.seat_of(slug, &now).who)));
+            }
+            // A message that came in between started the new one with the summary: it needs no second start, also when
+            // that run has ended already.
+            let started = self.is_running(slug, id) || now.is("sessionStarted");
+            out = if started { now } else { self.go_on_with(slug, id, None, &handoff_text(&names.0))? };
+        } else if start && out.status == "ready" {
+            self.dispatch(slug);
+            out = self.get(slug, id).unwrap_or(out);
+        }
+        if let Some(summary) = summary {
+            handoff["summary"] = Value::String(summary);
+            handoff["earlier"] = json!(index);
+        }
+        Ok((out, handoff))
+    }
+
+    /// The folder the ticket's work happens in.
+    pub(super) fn work_dir(&self, slug: &str, t: &Tk) -> Option<std::path::PathBuf> {
+        let own = ts(t, "workdir").or_else(|| ts(t, "worktree")).map(str::to_string);
+        let dir = own.or_else(|| self.profile(slug)?.get("path").and_then(Value::as_str).map(str::to_string)).map(std::path::PathBuf::from)?;
+        dir.is_dir().then_some(dir)
     }
 
     /// The summary a hand-off sends (see `SUMMARY_WORDS`): the ticket's title and goal, its last result, its status file,
     /// what is left (the card's note, open tasks), what only the old AI had, and the changed files. Blocking; no
     /// transcript is read.
     pub fn handoff_summary(&self, slug: &str, t: &Tk, from: &str, to: &str, reason: &str) -> String {
-        let (f, n) = (provider_name(from), provider_name(to));
+        self.handoff_summary_named(slug, t, (from, provider_name(from)), (to, provider_name(to)), reason)
+    }
+
+    /// `handoff_summary` with the names to call both by (a teammate's handle and its AI).
+    fn handoff_summary_named(&self, slug: &str, t: &Tk, (_from, f): (&str, &str), (to, n): (&str, &str), reason: &str) -> String {
         let mut s = format!(
             "# Hand-off from {f}\nThis ticket was worked by {f} until now, when {}. You ({n}) take over in a new chat: {f}'s chat isn't available to you, so this summary says where it stands. Look at the files before you change anything and continue from their current state; don't redo work that is already done.\n\n## Ticket\n{}\n",
             if reason == "limit" { format!("{f} reached its usage limit") } else { "the user handed it to you".to_string() },
@@ -371,6 +470,9 @@ impl RunLoop {
         let body = crate::runs::js::trim(&t.body);
         if !body.is_empty() {
             s.push_str(&format!("\n## Goal\n{}\n", cap(body, GOAL_WORDS)));
+        }
+        if let Some(p) = plan_lines(t, f) {
+            s.push_str(&format!("\n## {f}'s plan\n{p}\n"));
         }
         let comments = self.comments(slug, &t.id);
         let last = comments.iter().rev().filter(|c| c.get("author").and_then(Value::as_str) == Some("ai")).filter_map(|c| c.get("text").and_then(Value::as_str)).find(|x| !super::prompt::board_note(x) && !NOT_RESULTS.iter().any(|n| crate::runs::js::trim(x).starts_with(n)) && !x.contains(" ran out of usage at "));
@@ -383,7 +485,7 @@ impl RunLoop {
             s.push_str(&format!("\n## Where it stands (status.md)\n{}\n", cap(status, STATUS_WORDS)));
         }
         let report = read_capped(&self.tickets.ticket_dir(slug, &t.id).join("outputs").join("report.md"));
-        let mut left = left_items(&LeftFrom { from: &f, outcome: t.s("outcome"), last_result: last, body, status, report: &report });
+        let mut left = left_items(&LeftFrom { from: f, outcome: t.s("outcome"), last_result: last, body, status, report: &report });
         if let Some(note) = t.s("runNote").map(crate::runs::js::trim).filter(|x| !x.is_empty()) {
             left.push(format!("- Last step noted on the card: {}", cap(note, LEFT_WORDS)));
         }
@@ -451,6 +553,37 @@ impl RunLoop {
         let file = h.get("summaryFile").and_then(Value::as_str).filter(|f| !f.contains('/') && !f.contains(".."))?;
         std::fs::read_to_string(self.tickets.ticket_dir(slug, &t.id).join(file)).ok()
     }
+}
+
+/// The steps of the plan the old one wrote (`set_plan`) and where it stopped, so the new one carries on from the same
+/// step and can say what was done before it. None: it wrote none.
+pub fn plan_lines(t: &Tk, from: &str) -> Option<String> {
+    let (at, n, words) = desk::steps(t)?;
+    let items = t.get("runPlan")?.get("items")?.as_array()?;
+    let s = |i: &Value, k: &str| i.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let mut k = 0;
+    let lines: Vec<String> = items
+        .iter()
+        .map(|i| {
+            let (text, state) = (s(i, "text"), s(i, "state"));
+            if state == "dropped" {
+                return format!("- (dropped) {text}");
+            }
+            k += 1;
+            format!("{k}. [{}] {text}", match state.as_str() {
+                "done" => "done",
+                "doing" => "stopped here",
+                _ => "not started",
+            })
+        })
+        .collect();
+    let open = items.iter().any(|i| matches!(s(i, "state").as_str(), "doing" | "todo"));
+    let last = if open {
+        format!("{from} stopped at step {at} of {n}: {words}. Write the same steps as your own plan (set_plan, the done ones as done), carry on from that step, and check what it left half done. If the user asks what {from} did, this list says it.")
+    } else {
+        format!("{from} had ticked every step off.")
+    };
+    Some(format!("{}\n\n{last}", lines.join("\n")))
 }
 
 /// What the summary's "What is left" is built from: things the ticket already has (no transcript).
@@ -566,6 +699,9 @@ impl crate::team::ai::AiSource for RunLoop {
     fn ais(&self) -> Vec<AiInfo> {
         self.ai_infos()
     }
+    fn work(&self, ai: &str, account: Option<&str>) -> crate::team::ai::Work {
+        RunLoop::work(self, ai, account)
+    }
 }
 
 #[cfg(test)]
@@ -611,7 +747,7 @@ mod tests {
         let left = left_items(&LeftFrom { from: "Codex", outcome: None, last_result: None, body: &many, status: &format!("## Next step\n{}", "w ".repeat(5000)), report: "" });
         assert!(word_count(&left[0]) <= LEFT_WORDS + 4);
         assert_eq!(left.len(), 1 + UNCHECKED_LISTED + 1);
-        assert_eq!(handoff_text("claude"), "Continue the work on this ticket. You take over from Claude: the hand-off summary sent with this message says where it stands.");
+        assert_eq!(handoff_text("Claude"), "Continue the work on this ticket. You take over from Claude: the hand-off summary sent with this message says where it stands.");
     }
 
     #[test]

@@ -61,10 +61,10 @@ pub fn side_result(events: &[Value], code: i32, stderr: &str, schema: bool, mode
         return SideCallResult::Err { error: why, cost_usd: None };
     }
     if !schema {
-        return SideCallResult::Ok { text, cost_usd: 0.0, model: model.to_string() };
+        return SideCallResult::Ok { text, cost_usd: 0.0, model: model.to_string(), by: None };
     }
     match json_in(&text) {
-        Some(j) => SideCallResult::Ok { text: j, cost_usd: 0.0, model: model.to_string() },
+        Some(j) => SideCallResult::Ok { text: j, cost_usd: 0.0, model: model.to_string(), by: None },
         None => SideCallResult::Err { error: "The answer wasn't the JSON asked for".into(), cost_usd: None },
     }
 }
@@ -107,7 +107,7 @@ mod tests {
     #[test]
     fn the_last_answer_is_the_text() {
         let ok = [json!({ "type": "result", "result": "first" }), json!({ "type": "result", "result": " Short title \n" })];
-        assert_eq!(side_result(&ok, 0, "", false, "codex"), SideCallResult::Ok { text: "Short title".into(), cost_usd: 0.0, model: "codex".into() });
+        assert_eq!(side_result(&ok, 0, "", false, "codex"), SideCallResult::Ok { text: "Short title".into(), cost_usd: 0.0, model: "codex".into(), by: None });
         let schema = [json!({ "type": "result", "result": "```json\n{\"ok\":true}\n```" })];
         assert!(matches!(side_result(&schema, 0, "", true, "m"), SideCallResult::Ok { text, .. } if text == "{\"ok\":true}"));
         let err = [json!({ "type": "result", "is_error": true, "result": "quota" })];

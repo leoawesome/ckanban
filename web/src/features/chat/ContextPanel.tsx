@@ -1,3 +1,4 @@
+import { SOMEONE } from "../ticket/DeskName";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, subscribe } from "../../lib/api";
 import {
@@ -16,9 +17,9 @@ import { usePhone } from "../../hooks/usePhone";
  * without one, or on Refresh; the daemon refreshes it after each run of a chat that was checked. Whatever happens
  * here, the chat keeps working: every failure stays inside the panel.
  * openRequest: a Date.now() stamp; a new one opens the panel from elsewhere (the ticket ⋯ menu, the old-chat line).
- * ai: the AI's name in the words ("Claude"); another AI (Codex, Gemini, Grok) reports only its total, shown on one line.
+ * ai: who answers, in the words ("@rex"); another AI (Codex, Gemini, Grok) reports only its total, shown on one line.
  */
-export function ContextChip({ slug, kind, id, openRequest = 0, quietBelow, ai = "Claude" }: {
+export function ContextChip({ slug, kind, id, openRequest = 0, quietBelow, ai = SOMEONE.who }: {
   slug: string; kind: "ticket" | "chat"; id: string; openRequest?: number; ai?: string;
   /** Hide the chip until this share is used (the panel still opens on a request): the phone message box shows it only from 80%. */
   quietBelow?: number;

@@ -49,7 +49,7 @@ export function DevicesDialog({ board, onClose, onOpenTicket }: {
     <Modal title="Devices" onClose={onClose} focusDialog>
       <div className="devices">
         <p className="muted small devices-intro">
-          Things only a few tickets can use at once. Claude asks for one just before it uses it and lets go when done. Shared by every board.
+          Things only a few tickets can use at once. Your teammate asks for one just before it uses it and lets go when done. Shared by every board.
         </p>
         {devices && devices.length > 0 && !adding && (
           <button className="btn small icon-label device-new-btn" onClick={() => setAdding(true)}><PlusIcon size={14} aria-hidden /> New device</button>
@@ -63,7 +63,7 @@ export function DevicesDialog({ board, onClose, onOpenTicket }: {
         {devices?.length === 0 && !adding && (
           <EmptyState icon={<DevicesIcon size={20} />} title="No devices yet"
             actions={<button className="btn primary icon-label" onClick={() => setAdding(true)}><PlusIcon size={14} aria-hidden /> New device</button>}>
-            For example "chrome-whatsapp": a browser signed in to one account. Claude also adds one the first time it asks for a name that isn't here.
+            For example "chrome-whatsapp": a browser signed in to one account. Your teammate also adds one the first time it asks for a name that isn't here.
           </EmptyState>
         )}
         {devices?.map((d) => (
@@ -124,7 +124,7 @@ function DeviceRow({ device: d, board, onSave, onRemove, onFree, onOpenTicket }:
     </>
   );
   const tag = d.addedByClaude && (
-    <span className="device-pill new" title="Claude asked for this name, so the board added it. Describe it so every Claude knows what it is.">Added by Claude</span>
+    <span className="device-pill new" title="Your teammate asked for this name, so the board added it. Describe it so every teammate knows what it is.">Added by your teammate</span>
   );
   const busy = d.using.length > 0 || d.waiting.length > 0;
   return (

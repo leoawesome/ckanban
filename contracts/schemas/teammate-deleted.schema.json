@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ckanban.dev/contracts/schemas/teammate-deleted.schema.json",
+  "title": "Deleted teammate",
+  "description": "teammates-deleted/<id>.json in the data folder root: everything one deletion changes, with each value before and after. Written before anything changes, so a stop halfway is finished (state doing) or taken back (state undoing) at the next start, and Undo can put it all back. Removed by Undo, or 30 days after `at` by the daily clean-up. Pretty JSON, final newline, atomic.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["id", "at", "state", "name", "label", "level", "board", "desks", "schedules", "plan", "started"],
+  "properties": {
+    "id": { "type": "string" },
+    "at": { "type": "string", "description": "ISO time of the deletion." },
+    "state": { "enum": ["doing", "done", "undoing"] },
+    "name": { "type": "string", "description": "The deleted teammate's handle." },
+    "label": { "type": "string" },
+    "level": { "enum": ["board", "global"] },
+    "board": { "type": "string", "description": "The board it was deleted from." },
+    "started": { "type": "boolean", "description": "The work at its desks went on with who took over." },
+    "desks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["board", "id", "to", "running", "start"],
+        "properties": {
+          "board": { "type": "string" },
+          "id": { "type": "string", "description": "The ticket." },
+          "to": { "type": "string", "description": "Who took the desk over." },
+          "running": { "type": "boolean", "description": "It was at work, and was stopped for the hand-over." },
+          "start": { "type": "boolean", "description": "Its work goes on by itself a few seconds later." }
+        }
+      }
+    },
+    "schedules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["board", "id", "was", "now"],
+        "properties": { "board": { "type": "string" }, "id": { "type": "string" }, "was": { "$ref": "#/$defs/worker" }, "now": { "$ref": "#/$defs/worker" } }
+      }
+    },
+    "plan": {
+      "type": "object",
+      "required": ["picks", "squads", "rows", "memory"],
+      "properties": {
+        "picks": {
+          "type": "array",
+          "description": "The default and who does alerts and small, for all boards (board null) or one board's own.",
+          "items": {
+            "type": "object",
+            "required": ["board", "key", "was", "now"],
+            "properties": { "board": { "type": ["string", "null"] }, "key": { "enum": ["default", "alerts", "small"] }, "was": { "type": ["string", "null"] }, "now": { "type": ["string", "null"] } }
+          }
+        },
+        "squads": {
+          "type": "array",
+          "description": "Each squad that had a seat for it, whole, before and after (now null: nobody was left, so it goes).",
+          "items": { "type": "object", "required": ["board", "name", "was", "now"], "properties": { "board": { "type": ["string", "null"] }, "name": { "type": "string" }, "was": { "type": "object" }, "now": { "type": ["object", "null"] } } }
+        },
+        "rows": {
+          "type": "array",
+          "description": "Its rows as they were in huddle-presets.json, per level (board null: for all boards).",
+          "items": { "type": "object", "required": ["board", "row"], "properties": { "board": { "type": ["string", "null"] }, "row": { "type": ["object", "null"] } } }
+        },
+        "memory": { "type": ["string", "null"], "description": "The folder in huddle-notes/set-aside/ with what it learned." }
+      }
+    }
+  },
+  "$defs": {
+    "worker": { "type": "object", "description": "A schedule's teammate, provider, model and effort.", "properties": { "teammate": { "type": ["string", "null"] }, "provider": { "type": ["string", "null"] }, "model": { "type": ["string", "null"] }, "effort": { "type": ["string", "null"] } } }
+  }
+}

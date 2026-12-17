@@ -45,7 +45,7 @@ export function useQueuedEdits({ composer, onError, pendingRef, queued, running,
   const prevQueued = useRef(queued);
   useEffect(() => {
     // Peer messages show up in the session as another ticket's message, not as the user's bubble.
-    const read = prevQueued.current.filter((q) => q.state === "queued" && fromUser(q) && !discarded.current.has(q.id) && !queued.some((n) => n.id === q.id)).map((q) => q.text);
+    const read = prevQueued.current.filter((q) => (q.state === "queued" || q.state === "held") && fromUser(q) && !discarded.current.has(q.id) && !queued.some((n) => n.id === q.id)).map((q) => q.text);
     prevQueued.current = queued;
     // The reply's own message already has its plain bubble.
     if (read.length) setPending((ps) => [...ps, ...read.filter((text) => !ps.some((p) => !p.steer && p.text === text)).map((text) => ({ text, steer: false, seen: true }))]);

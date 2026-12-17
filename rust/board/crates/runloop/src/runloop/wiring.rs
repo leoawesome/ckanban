@@ -243,7 +243,7 @@ impl RunHooks {
     pub fn closes_form(&self, slug: &str, id: &str, uuid: &str) -> Result<Map<String, Value>, (u16, String)> {
         let t = self.runs.tickets.get(slug, id).ok_or((404, format!("ticket {id} not found")))?;
         if self.runs.is_running(slug, id) {
-            return Err((409, "Claude is working on this ticket; close the question once it has finished".into()));
+            return Err((409, "A teammate is working on this ticket; close the question once it has finished".into()));
         }
         if t.get("closedForms").and_then(|c| c.get(uuid)).is_some_and(|v| crate::runs::js::truthy(Some(v))) {
             return Ok(t.json.clone());

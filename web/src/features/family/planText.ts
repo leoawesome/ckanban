@@ -15,7 +15,7 @@ export function planDone(tasks: FeatureTicket[]): { finished: boolean; done: num
 }
 
 /** The plan's wake-up count in plain words: "Claude checked in 3 times". */
-export const checkInsText = (n: number) => `Claude checked in ${n === 1 ? "once" : `${n} times`}`;
+export const checkInsText = (n: number) => `Your teammate checked in ${n === 1 ? "once" : `${n} times`}`;
 
 /**
  * What a main ticket's task waits on the user for, as the end of "Waiting on you: <title> …", from the server's userWaitReason

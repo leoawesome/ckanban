@@ -28,7 +28,7 @@ pub const SIMPLIFY_SYSTEM: &str = "You rewrite one message an AI coding assistan
 
 Rules:
 - Keep every fact, decision, result and question that matters to the reader. Drop the rest. Never add anything new.
-- Plain everyday words. Say what a technical term means instead of using it (\"a saved copy of the project\" rather than \"a commit\"; \"the copy of the folder Claude works in\" rather than \"a worktree\").
+- Plain everyday words. Say what a technical term means instead of using it (\"a saved copy of the project\" rather than \"a commit\"; \"the copy of the folder the teammate works in\" rather than \"a worktree\").
 - No file paths, file names, code, commands, version numbers or hashes, unless the reader must type, open or act on one themselves.
 - Leave out how the work was done and checked (test counts, builds, merges, restarts) unless something went wrong or the reader must wait or act; \"it was checked and works\" is enough.
 - Whole sentences, also in list items. No arrows, no symbols standing in for words, no abbreviations, no filler, no hype.
@@ -82,7 +82,21 @@ fn read_saved(file: &Path) -> Map<String, Value> {
     }
 }
 
-type Pending = Shared<BoxFuture<'static, Result<String, Fail>>>;
+type Pending = Shared<BoxFuture<'static, Result<(String, Option<Value>), Fail>>>;
+
+/// `GET simplified?by=1`: each text with who wrote it. Without it only the texts, as older pages read them.
+pub fn wants_by(query: &str) -> bool {
+    query.trim_start_matches('?').split('&').any(|p| p == "by=1")
+}
+
+/// `by`: the teammate that rewrote it, when there is one.
+fn answer(text: Value, cached: bool, by: Option<Value>) -> Value {
+    let mut v = json!({ "text": text, "cached": cached });
+    if let Some(by) = by {
+        v["by"] = by;
+    }
+    v
+}
 
 /// `Simplifier`.
 pub struct Simplifier {
@@ -97,7 +111,7 @@ impl Simplifier {
     }
 
     /// `savedIn`: the saved rewrites in one file by message uuid (only ones still matching their reply). Blocking.
-    pub fn saved_in(&self, file: &Path, entries: &[Value]) -> Value {
+    pub fn saved_in(&self, file: &Path, entries: &[Value], with_by: bool) -> Value {
         let saved = read_saved(file);
         let mut out = Map::new();
         for e in entries {
@@ -105,7 +119,8 @@ impl Simplifier {
             if let Some(v) = saved.get(uuid)
                 && fresh(Some(v), &hash(&reply_text(s(e, "text"))))
             {
-                out.insert(uuid.to_string(), v.get("text").cloned().unwrap_or(Value::Null));
+                let text = v.get("text").cloned().unwrap_or(Value::Null);
+                out.insert(uuid.to_string(), if with_by { json!({ "text": text, "by": v.get("by") }) } else { text });
             }
         }
         Value::Object(out)
@@ -122,7 +137,8 @@ impl Simplifier {
         let f2 = file.clone();
         let hit = tokio::task::spawn_blocking(move || read_saved(&f2)).await.unwrap_or_default().remove(&uuid);
         if fresh(hit.as_ref(), &source) {
-            return Ok(json!({ "text": hit.and_then(|h| h.get("text").cloned()).unwrap_or(Value::Null), "cached": true }));
+            let get = |k: &str| hit.as_ref().and_then(|h| h.get(k)).cloned();
+            return Ok(answer(get("text").unwrap_or(Value::Null), true, get("by")));
         }
         let key = format!("{}|{uuid}", file.display());
         let p = {
@@ -136,17 +152,18 @@ impl Simplifier {
                         let r = (me.side)(SideCallInput { system: SIMPLIFY_SYSTEM.into(), prompt, board: Some(board), ..Default::default() }).await;
                         let out = match r {
                             SideCallResult::Err { error, .. } => Err((502, error)),
-                            SideCallResult::Ok { text, cost_usd, model } => tokio::task::spawn_blocking(move || {
+                            SideCallResult::Ok { text, cost_usd, model, by } => tokio::task::spawn_blocking(move || {
                                 let _ = add_side_spend(&spend, "simplify", cost_usd, None);
                                 // Read again: other messages may have been saved meanwhile.
                                 let mut saved = read_saved(&file);
                                 let at = ckanban_core::time::iso(ckanban_core::time::now_ms());
-                                saved.insert(
-                                    uuid,
-                                    json!({ "text": text, "version": SIMPLIFY_VERSION, "source": source, "at": at, "costUsd": num(cost_usd), "model": model }),
-                                );
+                                let mut v = json!({ "text": text, "version": SIMPLIFY_VERSION, "source": source, "at": at, "costUsd": num(cost_usd), "model": model });
+                                if let Some(by) = &by {
+                                    v["by"] = by.clone();
+                                }
+                                saved.insert(uuid, v);
                                 write_json(&file, &Value::Object(saved), formats::SIMPLIFIED).map_err(|e| (500, e.to_string()))?;
-                                Ok(text)
+                                Ok((text, by))
                             })
                             .await
                             .unwrap_or_else(|e| Err((500, e.to_string()))),
@@ -160,7 +177,7 @@ impl Simplifier {
                 }
             }
         };
-        p.await.map(|text| json!({ "text": text, "cached": false }))
+        p.await.map(|(text, by)| answer(text.into(), false, by))
     }
 }
 

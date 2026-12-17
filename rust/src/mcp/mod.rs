@@ -59,7 +59,7 @@ schedule_job runs a ticket or a command once at a set time. Board chats and runs
 delete_schedule there deletes nothing: in a ticket's chat or run it shows the user a card to confirm (a tool ticket reports it to its main ticket instead), \
 and a quick chat can't delete schedules (the user does it in the Schedules window). \
 ask_questions, propose_ticket, propose_branch, propose_teammate and propose_squad are for the board's ticket chats: they show a form or cards to the user. \
-propose_helper_rule suggests a line for what the helper knows about the user, only when the user asked for that alert rule in a message they typed; the user's Add on its card saves it.";
+propose_helper_rule suggests a line for what the teammate that watches the alerts knows about the user, only when the user asked for that alert rule in a message they typed; the user's Add on its card saves it.";
 
 /// This process's environment; `get` gives only set, non-empty values (JS truthiness of `env[X]`).
 pub struct Env(HashMap<String, String>);

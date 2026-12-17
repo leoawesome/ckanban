@@ -67,9 +67,12 @@ impl SideCaller {
         let bin = self.bin.clone().or_else(|| std::env::var("CKANBAN_CLAUDE_BIN").ok()).unwrap_or_else(|| "claude".into());
         let env = self.env.clone().unwrap_or_else(|| {
             let mut env: Vec<(String, String)> = std::env::vars().map(|(k, v)| if k == "PATH" { (k, claude::path_for_runs(&v)) } else { (k, v) }).collect();
-            // With several Claude accounts, side calls use the active one (they never need Chrome).
+            // With several Claude accounts, side calls use the active one (they never need Chrome), or the one their
+            // teammate is pinned to while it exists.
             let root = ckanban_core::DataDir::from_env().root;
-            if let Some(dir) = ckanban_core::claude_accounts::for_run(&root, false).and_then(|a| a.dir) {
+            let accounts = ckanban_core::claude_accounts::Accounts::load(&root);
+            let pinned = i.account.as_deref().filter(|a| accounts.get(a).is_some()).and_then(|a| accounts.run_on(&root, a));
+            if let Some(dir) = pinned.or_else(|| accounts.for_run(&root, false)).and_then(|a| a.dir) {
                 env.retain(|(k, _)| k != "CLAUDE_CONFIG_DIR");
                 env.push(("CLAUDE_CONFIG_DIR".into(), dir.to_string_lossy().into_owned()));
             }
@@ -159,7 +162,7 @@ pub fn parse_side_result(out: &str, code: i32, err: &str, model: &str) -> SideCa
         Some(Value::Array(a)) => (!a.is_empty()).then(|| "0".to_string()),
         _ => None,
     };
-    SideCallResult::Ok { text, cost_usd, model: used.unwrap_or_else(|| model.to_string()) }
+    SideCallResult::Ok { text, cost_usd, model: used.unwrap_or_else(|| model.to_string()), by: None }
 }
 
 #[cfg(test)]
@@ -169,7 +172,7 @@ mod tests {
     #[test]
     fn parses_answers() {
         let ok = parse_side_result(r#"{"result":" hi ","total_cost_usd":0.002,"modelUsage":{"claude-haiku-5-5":{}}}"#, 0, "", "haiku");
-        assert_eq!(ok, SideCallResult::Ok { text: "hi".into(), cost_usd: 0.002, model: "claude-haiku-5-5".into() });
+        assert_eq!(ok, SideCallResult::Ok { text: "hi".into(), cost_usd: 0.002, model: "claude-haiku-5-5".into(), by: None });
         let bad = parse_side_result("oops\nline2\nline3", 1, "", "haiku");
         assert_eq!(bad, SideCallResult::Err { error: "line2 line3".into(), cost_usd: None });
     }

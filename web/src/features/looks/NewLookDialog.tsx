@@ -59,8 +59,8 @@ export function NewLookDialog({ board, boardName, base, look, onClose, onStarted
       <form className="form new-look-form" onSubmit={submit}>
         <p className="muted small new-look-hint">
           {change
-            ? `Say what to change. Claude changes ${look?.name} in a small job, following the guide for looks; it keeps working as it is until then.`
-            : "Describe it in your own words. Claude makes it in a small job, following the guide for looks, and it shows up under Yours."}
+            ? `Say what to change. Your teammate changes ${look?.name} in a small job, following the guide for looks; it keeps working as it is until then.`
+            : "Describe it in your own words. Your teammate makes it in a small job, following the guide for looks, and it shows up under Yours."}
         </p>
         <label>
           {change ? "What to change" : "Describe the look"}
@@ -79,7 +79,7 @@ export function NewLookDialog({ board, boardName, base, look, onClose, onStarted
         <div className="form-actions">
           <ModalCancel disabled={busy} />
           <button type="submit" className="btn primary" disabled={busy || !words.trim()}>
-            {busy ? "Starting…" : change ? "Ask Claude to change it" : "Ask Claude to make it"}
+            {busy ? "Starting…" : change ? "Ask your teammate to change it" : "Ask your teammate to make it"}
           </button>
         </div>
       </form>

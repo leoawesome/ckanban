@@ -1,6 +1,6 @@
 // Chat guests in the ticket chat (@codex, @gemini, @grok, @claude or a teammate): their faces, the guest's turn (the
 // user's line, the short status line while it works, its answer as its own message with file chips and notes, the
-// line saying the ticket's AI gets it), the desk of guests that joined, and the data behind them. Words: guestText.ts.
+// line saying the ticket's AI gets it), and the data behind them. Words: guestText.ts.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, onReconnect, type GuestOptions, type GuestTurn, type Ticket } from "../../lib/api";
 import { AvatarFace, useAvatar } from "../avatar/AvatarFace";
@@ -9,7 +9,7 @@ import type { Lead, LeadRow } from "../board/SnippetPicker";
 import { Markdown } from "./Transcript";
 import { Turn } from "./ConvTurn";
 import { fullTime, timeAgo } from "../../lib/time";
-import { aiName, answerState, deskFaces, fileChips, guestName, guestRows, guestTurnsKey, modelOnly, noteLine, pathParts, readOnlyLine, turnNotes, workingWords } from "./guestText";
+import { aiName, answerState, fileChips, guestName, guestRows, guestTurnsKey, modelOnly, noteLine, pathParts, readOnlyLine, turnNotes, workingWords } from "./guestText";
 
 /** How long the picker's list of who can join is reused before it is asked for again. */
 const OPTIONS_FRESH_MS = 30_000;
@@ -31,6 +31,8 @@ export function useGuests(slug: string, ticket: Ticket) {
   const stubs = ticket.guestTurns ?? [];
   const key = guestTurnsKey(stubs);
   const [answers, setAnswers] = useState<Map<string, string | null>>(new Map());
+  // The full turns, for a stub a board list cut short (`cut`: no text).
+  const [full, setFull] = useState<Map<string, GuestTurn>>(new Map());
   // Whether the answers of this `key` came, or the last try failed: an answer not here yet is never "no answer".
   const [got, setGot] = useState<{ key: string; ok: boolean } | null>(null);
   const [reload, setReload] = useState(0);
@@ -42,11 +44,12 @@ export function useGuests(slug: string, ticket: Ticket) {
     api.guests(slug, ticket.id).then((v) => {
       if (!live) return;
       setAnswers(new Map(v.turns.map((t) => [t.id, t.answer ?? null])));
+      setFull(new Map(v.turns.map((t) => [t.id, t])));
       setGot({ key, ok: true });
     }).catch(() => { if (live) setGot({ key, ok: false }); });
     return () => { live = false; };
   }, [slug, ticket.id, key, reload]);
-  const turns: GuestTurn[] = stubs.map((t) => ({ ...t, answer: answers.get(t.id) ?? null }));
+  const turns: GuestTurn[] = stubs.map((t) => ({ ...(t.cut ? full.get(t.id) : undefined), ...t, text: t.text ?? full.get(t.id)?.text ?? "", answer: answers.get(t.id) ?? null }));
 
   const [options, setOptions] = useState<GuestOptions | null>(null);
   const [loading, setLoading] = useState(false);
@@ -82,7 +85,7 @@ export function guestParts(turns: readonly GuestTurn[]): GuestPart[] {
   const out: GuestPart[] = [];
   for (const t of turns) {
     out.push({ at: t.at, part: "ask", turn: t });
-    if (t.status !== "queued" && t.status !== "working") out.push({ at: t.endedAt && t.endedAt > t.at ? t.endedAt : t.at, part: "answer", turn: t });
+    if (t.status !== "queued" && t.status !== "working" && t.status !== "held") out.push({ at: t.endedAt && t.endedAt > t.at ? t.endedAt : t.at, part: "answer", turn: t });
   }
   return out.sort((a, b) => a.at.localeCompare(b.at));
 }
@@ -110,12 +113,16 @@ function FileChips({ t }: { t: GuestTurn }) {
 }
 
 /** One part of a guest turn. ticketAi: the ticket's own AI's name, for the line saying it gets the answer. */
-export function GuestPartView({ p, ticketAi, load }: { p: GuestPart; ticketAi: string; load: AnswersLoad }) {
+export function GuestPartView({ p, ticketAi, load, held }: {
+  p: GuestPart; ticketAi: string; load: AnswersLoad;
+  /** A message that waits for a visitor's credit: send it now, or take it back. */
+  held?: { now: (t: GuestTurn) => void; back: (t: GuestTurn) => void };
+}) {
   const t = p.turn;
   const who = guestName(t);
   const face = (size: number) => <GuestFace kind={t.kind} ai={t.ai} name={t.teammate || t.key} size={size} />;
   if (p.part === "ask") {
-    const busy = t.status === "queued" || t.status === "working";
+    const busy = t.status === "queued" || t.status === "working" || t.status === "held";
     return (
       <>
         <div className="me-wrap guest-ask">
@@ -130,6 +137,12 @@ export function GuestPartView({ p, ticketAi, load }: { p: GuestPart; ticketAi: s
               {t.status === "working" && t.activity && <span className="guest-status-activity">{t.activity}</span>}
             </span>
             {t.status === "working" && <span className="guest-dot" aria-hidden />}
+            {t.status === "held" && held && (
+              <span className="dk-held">
+                <button type="button" className="link-btn" onClick={() => held.now(t)}>Try now</button>
+                <button type="button" className="link-btn" onClick={() => held.back(t)}>Take back</button>
+              </span>
+            )}
           </div>
         )}
       </>
@@ -176,27 +189,5 @@ export function GuestPartView({ p, ticketAi, load }: { p: GuestPart; ticketAi: s
       </Turn>
       {note && <div className="chat-note guest-handover">{note}</div>}
     </>
-  );
-}
-
-/**
- * The guests that joined this ticket, near the message box: each face with its AI badge; a tap puts its @mention in
- * the box and focuses it. One row; past what fits, "+N".
- */
-export function GuestDesk({ ticket, max, onPick }: { ticket: Ticket; max: number; onPick: (handle: string) => void }) {
-  const faces = deskFaces(ticket.guests);
-  if (!faces.length) return null;
-  const shown = faces.slice(0, max);
-  return (
-    <div className="guest-desk" role="group" aria-label="Guests in this chat">
-      <span className="guest-desk-label">Guests</span>
-      {shown.map((g) => (
-        <button key={g.key} type="button" className="guest-desk-face" onClick={() => onPick(g.key)}
-          aria-label={`Ask @${g.key} again`} title={`Ask @${g.key} (${g.name}) again`}>
-          <GuestFace kind={g.kind} ai={g.ai} name={g.key} size={28} />
-        </button>
-      ))}
-      {faces.length > shown.length && <span className="guest-desk-more">+{faces.length - shown.length}</span>}
-    </div>
   );
 }

@@ -1,6 +1,6 @@
 // The teammate editor: the big face (tap for its look), one name (the @handle), the Runs on card, "Who it is and what it
-// does" (the prompt) and plain rows for files, when it joins, lead, where it is used and what it learned (LearnedSheet). Save sits in the dock at the
-// bottom. The Team tab opens it for a teammate, for a new one, and filled in from the gallery (TeamGallery.tsx).
+// does" (the prompt) and plain rows for files, when it joins, lead, where it is used. Save sits in the dock at the
+// bottom. The Team tab opens it for a proposed teammate (a chat card's Edit first).
 // On a phone Runs on opens a sheet (RunsOnSheet); on a desktop it opens in place as three columns.
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api, type HuddlePreset, type Level } from "../../lib/api";
@@ -82,7 +82,7 @@ export function TeammateEditor({ slug, boardName, initial, isNew, scope: initial
   /** Whether the form differs from what it opened with. */
   onDirty?: (dirty: boolean) => void;
   onAvatar?: () => void;
-  /** The last plain row: what it has learned (LearnedSheet's LearnedRow); a saved teammate only. */
+  /** A last plain row under the settings (none today). */
   learned?: ReactNode;
   /** More under the fields (notes, recent huddles), above the dock. */
   children?: ReactNode;
@@ -182,7 +182,7 @@ export function TeammateEditor({ slug, boardName, initial, isNew, scope: initial
   const runsCard = main ? (
     <div className="ro-card static">
       <TeammateAvatar name="claude" size={40} />
-      <span className="ro-card-text"><span className="ro-card-k">Runs on</span><span className="ro-card-v">The ticket's own AI</span></span>
+      <span className="ro-card-text"><span className="ro-card-k">Runs on</span><span className="ro-card-v">Whoever sits at the ticket</span></span>
     </div>
   ) : runs && (() => {
     const accountChoice: AccountChoice = {
@@ -219,7 +219,7 @@ export function TeammateEditor({ slug, boardName, initial, isNew, scope: initial
           <span className="tme-at" aria-hidden>@</span>
           <input className="mono" value={draft.name} onChange={(e) => set({ name: e.target.value.toLowerCase().replace(/\s+/g, "-") })} disabled={main && !isNew}
             placeholder="designer" spellCheck={false} autoFocus={isNew && !draft.name} aria-required="true" autoCapitalize="off" autoCorrect="off" autoComplete="off"
-            title={main ? "@main is the ticket's own AI: its name stays" : undefined} />
+            title={main ? "This is whoever sits at a ticket: the name stays" : undefined} />
         </span>
       </label>
       {runsCard}

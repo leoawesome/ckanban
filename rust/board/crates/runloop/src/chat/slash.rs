@@ -79,7 +79,7 @@ impl RunLoop {
                 let on = words.get(1) != Some(&"off");
                 // The first version saved ultracode as the effort level: keep its level (xhigh).
                 let keep = if effort == Some("ultracode") { json!("xhigh") } else { t.get("effort").cloned().unwrap_or(Value::Null) };
-                let extra = if on { " Claude runs a workflow of helper agents for every substantial task, which uses much more of your plan." } else { "" };
+                let extra = if on { " Claude runs several extra agents for every substantial task, which uses much more of your plan." } else { "" };
                 let notice = format!("Ultracode {} for this ticket, {when}.{extra}", if on { "on" } else { "off" });
                 return self.patch(slug, id, obj(json!({ "ultracode": on, "effort": keep, "notice": notice })));
             }

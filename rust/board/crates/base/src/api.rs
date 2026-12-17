@@ -106,6 +106,11 @@ pub trait HuddleInfo: Send + Sync {
     fn teammates(&self, _slug: &str, _id: &str) -> Vec<(String, String)> {
         Vec::new()
     }
+    /// The seats of the board's open meetings, for "Right now" and the teammates' counts: `{huddleId, ticketId, who,
+    /// state, note, restsTill, done, total}` each. From memory, no message is read.
+    fn seats(&self, _slug: &str) -> Vec<Value> {
+        Vec::new()
+    }
     /// The ticket's huddles (`Huddles::list`), for the chat extras' recap (its findings).
     fn list(&self, _slug: &str, _ticket: Option<&str>, _open: bool) -> Vec<Value> {
         Vec::new()

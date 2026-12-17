@@ -173,7 +173,7 @@ impl Who<'_> {
         }
         Err((
             403,
-            "changing the board is disabled inside a board run that isn't working right now (or is a Planning chat without the user's message, a reply to another ticket's question or a huddle helper): only a ticket's active run or chat reply, a Planning chat answering the user's message, and a main ticket on its own tool tickets may change other tickets".into(),
+            "changing the board is disabled inside a board run that isn't working right now (or is a Planning chat without the user's message, a reply to another ticket's question or a teammate in a huddle): only a ticket's active run or chat reply, a Planning chat answering the user's message, and a main ticket on its own tool tickets may change other tickets".into(),
         ))
     }
 
@@ -245,7 +245,7 @@ pub fn other_board(what: &str, slug: &str, run_slug: &str) -> Refusal {
     (
         403,
         format!(
-            "{what} on another board ({slug}) only works in a chat reply to a message the user typed in that chat (on {run_slug}); work runs, follow-ups, plan wake-ups, replies to other tickets and huddle helpers stay on their own board"
+            "{what} on another board ({slug}) only works in a chat reply to a message the user typed in that chat (on {run_slug}); work runs, follow-ups, plan wake-ups, replies to other tickets and teammates in a huddle stay on their own board"
         ),
     )
 }

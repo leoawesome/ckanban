@@ -1,5 +1,12 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { HandoffBlock } from "./HandoffBlock";
+import { CarriedOn, DeskEvent, MeetingEvent, UndoneTurn } from "./DeskEvents";
+import type { ChatNeed } from "../ticket/TicketDesk";
+import { at as clockAt, boxWords, deskView, deskWho } from "../ticket/deskView";
+import { useDeskOptions } from "../ticket/useDeskOptions";
+import { FaceRow } from "../desk/rows";
+import { deskMate } from "../desk/desk";
+import { MeetingResultCard } from "../huddle/MeetingResult";
+import { useMeetingResult } from "../huddle/meetingPeople";
 import { taskStart, TASK_START_HINT } from "../ticket/taskStart";
 import { finishJump, useChatJump } from "../chatsearch/chatJump";
 import {
@@ -21,7 +28,7 @@ import { DeleteCard } from "../../components/DeleteCard";
 import { ScheduleDeleteCard } from "../schedules/ScheduleDeleteCard";
 import { HelperRuleCard } from "../helper/HelperRuleCard";
 import { AgentRows } from "./AgentRow";
-import { useBotName } from "../avatar/AvatarFace";
+import { useBotName, useSavedAvatars } from "../avatar/AvatarFace";
 import { useProvider } from "../../hooks/useProviders";
 import { aiGaps, aiNoteText, gapReason } from "../../lib/aiGaps";
 import type { ProviderCapabilities } from "../../lib/api/types/providers";
@@ -63,15 +70,15 @@ import { ideaGroups } from "../ideas/ideasText";
 import { ShapeCard } from "./ShapeCard";
 import { shapeWaiting } from "./shapeText";
 import { fromAutomation, fromTicket, heldSteps, labelOutside, layoutTurns, outsideKey, mergeTurnSteps, placeByTime, plainActivity, splitFolded, stepsSummary, type TurnLayout } from "./chatTurns";
-import { AccountLine, DockedLive, NeedsYouBar } from "./ComposerStrip";
+import { AccountLine, DockedLive } from "./ComposerStrip";
 import { dockShown, needsYou } from "./stripRules";
-import { attentionGoal } from "../board/attentionGoal";
+import { ASKED_IN_WORDS, attentionGoal, REPLY } from "../board/attentionGoal";
 import { gapOf, jumpAfterScroll, stickAfterScroll } from "./chatFollow";
 import { useChatFollow } from "../../hooks/useChatFollow";
 import { StallActions, stallWait } from "../../components/StallActions";
 import { useSnippetPicker } from "../board/SnippetPicker";
-import { GuestDesk, GuestPartView, guestParts, useGuests } from "./GuestTurn";
-import { withMention } from "./guestText";
+import { GuestPartView, guestParts, useGuests } from "./GuestTurn";
+import { aim, aimedAt } from "./guestText";
 import { useSlashCommands, useSlashPicker } from "../../components/SlashPicker";
 import { filesByReply, STATUS_FILES } from "../files/fileCards";
 
@@ -117,7 +124,7 @@ const OutsideAvatar = () => <span className="turn-av outside-av" aria-hidden><Te
 /** How long the typing bubble stays out of view before the docked fox row stands in for it. */
 const DOCK_AFTER_MS = 250;
 
-export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenOutput, onError, onPendingProposal, huddle = null, onOpenHuddle, onOpenTeam, help, onFilesChanged, contextRequest = 0, formRequest = 0, turnBar, onTurnBarShown, boardAi = null }: {
+export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenOutput, onError, onPendingProposal, huddle = null, onOpenHuddle, onOpenTeam, help, onFilesChanged, contextRequest = 0, formRequest = 0, turnBar, onTurnBarShown, boardAi = null, onNeed, askRequest }: {
   /** The board's AI, for a ticket that inherits it (its chat's AI wins once there is one). */
   boardAi?: ProviderId | null;
   /** A Date.now() stamp: a new one opens the Context panel (the ticket ⋯ menu's Context item). */
@@ -151,6 +158,11 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
    * a form is open here its button scrolls to that form (render gets showOpenForm) and the waiting chip stays hidden.
    */
   turnBar?: { forForm: boolean; render: (openForm: (() => void) | null) => ReactNode } | null;
+  /** Told what this chat waits for (null: nothing), for the desk's bar on top of the ticket, which says it and has its
+   *  button. Without it (a task's side sheet) the chat keeps its own "Answer N questions" chip. */
+  onNeed?: (need: ChatNeed | null) => void;
+  /** The desk's sheet asks someone to visit: their @handle goes in the message box ("" opens the list). `n`: each request. */
+  askRequest?: { handle: string; n: number } | null;
   /** Told whether the phone's "Your turn" bar is drawn now, so the header can drop the reason it would repeat. */
   onTurnBarShown?: (shown: boolean) => void;
 }) {
@@ -158,7 +170,10 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // (lib/aiGaps.ts) for an AI without them; parts with no meaning there (the old-chat line, Claude version warnings) are left out.
   const ai = useProvider(ticket, { provider: boardAi });
   const caps = ai.capabilities;
-  const claude = useBotName(ai.id);
+  // Who the chat's words name: whoever sits at the desk.
+  const claude = `@${deskWho(ticket, ai.id)}`;
+  /** The AI's own name, for what that AI can't do. */
+  const aiName = useBotName(ai.id);
   const [page, setPage] = useState<{ entries: SessionEntry[]; start: number } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   // Scrolled up: offer a jump back down; "fresh" = something new arrived meanwhile.
@@ -184,12 +199,35 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const snippets = useSnippetPicker({ slug, ref: composer, setValue: setDraft, lead: guests.lead });
   const commands = useSlashCommands(slug, ticket.id);
   const simpler = useSimpler(slug, ticket.id, claude);
+  // Who sits at this ticket's desk, and (while the box is in use) who else the message could go to.
+  const sits = deskWho(ticket, ai.id);
+  const savedLooks = useSavedAvatars();
+  const [boxFocus, setBoxFocus] = useState(false);
+  const boxOn = boxFocus || !!draft.trim();
+  const { options: deskOptions } = useDeskOptions(slug, ticket, boxOn);
   const slash = useSlashPicker({ commands: caps.slashCommands ? commands : [], ref: composer, setValue: setDraft });
   // The phone "+" sheet's Snippet and Skill type `@` / `/` at the caret and open their picker.
   const typeTrigger = useTypeTrigger(composer, setDraft, () => {
     snippets.handlers.onSelect();
     slash.handlers.onSelect();
   });
+  const callers = [sits, ...(deskOptions?.options ?? []).map((o) => o.who)];
+  /** Turns the box to someone (null: whoever sits here), with the cursor at its end. */
+  const aimBox = (h: string | null) => {
+    setDraft((d) => aim(d, h, h ? [...callers, h] : callers));
+    requestAnimationFrame(() => {
+      const el = composer.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    });
+  };
+  useEffect(() => {
+    if (!askRequest) return;
+    if (askRequest.handle) return aimBox(askRequest.handle);
+    const frame = requestAnimationFrame(() => { composer.current?.focus(); typeTrigger("@"); });
+    return () => cancelAnimationFrame(frame);
+  }, [askRequest?.n]);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   // Text Claude is writing right now (from the run's partial-message stream); not yet in the session file.
   const [live, setLive] = useState("");
@@ -375,7 +413,15 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // Problem and question results from before the user's last own message were already seen: they start closed.
   // Runs that edited a folder without version history in place: their card with Undo, placed at each run's end.
   const runUndo = useRunUndo(slug, ticket.id, ticket.runEndedAt);
-  const lastMineAt = useMemo(() => entries.findLast((e) => e.role === "user" && e.kind === "text" && !e.peer)?.at, [entries]);
+  // A message saved without its time counts as just before what came after it.
+  const lastMineAt = useMemo(() => {
+    const i = entries.findLastIndex((e) => e.role === "user" && e.kind === "text" && !e.peer);
+    return i < 0 ? undefined : entries.slice(i).find((e) => e.at)?.at;
+  }, [entries]);
+  const meetingResult = useMeetingResult(slug, huddle);
+  // Its things to fix wait for the user until they write something after it (a meeting the board called itself is its AI's to answer).
+  const found = meetingResult?.items.length && huddle?.closedAt && !huddle.auto && ticket.status !== "done" && !running
+    && !(lastMineAt && lastMineAt > huddle.closedAt) && !pending.length && !queued.some((q) => !q.peer) ? meetingResult.items.length : null;
   // Finished replies still waiting for their saved copy; filtered here so both never show at once.
   const waitingHandoff = useMemo(() => handoff.filter((h) => !saved(entries, h)), [handoff, entries]);
   useEffect(() => {
@@ -576,6 +622,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     io.observe(form);
     return () => io.disconnect();
   }, [openAt, openCount, page === null, entries.length]);
+  const [resultOnScreen, setResultOnScreen] = useState(true);
   // Whether Claude's typing bubble shows in the log (the docked fox row stands in for it when it doesn't).
   const [liveInView, setLiveInView] = useState(true);
   const barForForm = !!turnBar?.forForm && !!openCount;
@@ -606,7 +653,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     if (b.kind !== "entry") return [...base, b.kind, ...b.items];
     const e = b.e;
     if (CARDS.some((k) => e[k]) || e.mockups || e.unreadable) return null;
-    if (e.kind === "board" && e.handoff) return [...base, e, ...(foldedTries.get(blocks.indexOf(b)) ?? []).map((t) => t.at)];
+    if (e.kind === "board" && e.handoff) return [...base, e, ticket.desk?.undo?.at, ticket.desk?.been?.length, ticket.runPlan?.at, ...(foldedTries.get(blocks.indexOf(b)) ?? []).map((t) => t.at)];
     if (e.kind === "board" || e.commandOutput || e.peer?.automation || e.peer?.outside) return [...base, e];
     if (e.huddleId) return [...base, e, !!onOpenHuddle];
     if (e.peer?.ticketId) return [...base, e, ticketById.get(e.peer.ticketId)?.title];
@@ -651,8 +698,9 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           }
           const e = b.e;
           if (e.kind === "board" && e.handoff) {
-            return <HandoffBlock key={e.uuid} slug={slug} ticketId={ticket.id} entry={e} old={old} tries={foldedTries.get(blocks.indexOf(b))} />;
+            return <CarriedOn key={e.uuid} slug={slug} ticket={ticket} entry={e} old={old} tries={foldedTries.get(blocks.indexOf(b))} onError={latestError} />;
           }
+          if (e.kind === "board" && e.undone) return <UndoneTurn key={e.uuid} slug={slug} ticketId={ticket.id} entry={e} old={old} />;
           if (e.kind === "board" && e.wake) return <WakeNote key={e.uuid} entry={e} old={old} />;
           if (e.kind === "board") {
             return <div key={e.uuid} className={`chat-note${old ? " inherited" : ""}`}><TicketText text={e.text} />{e.at && <span title={fullTime(e.at)}> · {timeAgo(e.at)}</span>}</div>;
@@ -804,7 +852,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
               )}
               {e.unreadable && (
                 <div className="chat-unreadable" role="status">
-                  <span>Couldn't read Claude's {UNREADABLE[e.unreadable]}.</span>
+                  <span>Couldn't read {claude}'s {UNREADABLE[e.unreadable]}.</span>
                   {e.unreadable !== "tickets" && !answeredAfter(b.index) && (
                     <button className="btn small" disabled={running} onClick={() => send(RESEND[e.unreadable as keyof typeof RESEND])}>Resend</button>
                   )}
@@ -847,7 +895,15 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const undoAt = placeByTime(runUndo.runs, blockAts, page, ready);
   // Chat guests (@codex, @teammate): the user's line and status while it works, then its answer where it came.
   const guestAt = placeByTime(guestParts(guests.turns), blockAts, page, ready);
-  const guestView = (i: number) => guestAt.get(i)?.map((p) => <GuestPartView key={`${p.turn.id}-${p.part}`} p={p} ticketAi={claude} load={guests.answers} />);
+  const guestView = (i: number) => guestAt.get(i)?.map((p) => <GuestPartView key={`${p.turn.id}-${p.part}`} p={p} ticketAi={claude} load={guests.answers} held={heldTurn} />);
+  // The ticket's meeting: who went in, and its answer as one list where it came back.
+  const meetingParts = huddle ? [{ at: huddle.createdAt, part: "in" as const }, ...(huddle.closedAt && meetingResult ? [{ at: huddle.closedAt, part: "back" as const }] : [])] : [];
+  const meetingAt = placeByTime(meetingParts, blockAts, page, ready);
+  const meetingView = (i: number) => meetingAt.get(i)?.map((m) => m.part === "in" ? <MeetingEvent key="meeting-in" huddle={huddle!} /> : (
+    <MeetingResultCard key={`meeting-${huddle!.id}`} huddle={huddle!} result={meetingResult!} open={found !== null} busy={running || stopping} onSeen={setResultOnScreen}
+      onFix={(text) => void send(text, { draft: false })} onRead={() => onOpenHuddle?.()}
+      onSummary={meetingResult!.summary && onOpenOutput ? () => onOpenOutput(meetingResult!.summary!) : undefined} />
+  ));
   const undoCards = (i: number) => undoAt.get(i)?.map((r) => (
     <Turn key={r.id} start={false} avatar={null} className="no-av">
       <RunUndoCard slug={slug} ticketId={ticket.id} run={r} onChange={runUndo.set} />
@@ -860,7 +916,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     <DoneCheckCard key={`check-${c.n}-${c.at}`} slug={slug} ticketId={ticket.id} check={c} last={c.n === checks.length - 1} running={running} onError={onError} />
   ));
   // Each run's "Try this" (or the warning that it named nothing), after that run's last reply.
-  // A handed-off chat's own "Try this" goes inside its fold (HandoffBlock), not loose before it.
+  // An earlier chat's own "Try this" goes inside it (EarlierChat), not loose before it.
   const foldAt = new Set(blocks.flatMap((b, i) => (b.kind === "entry" && b.e.kind === "board" && b.e.handoff ? [i] : [])));
   const { main: triesAt, folded: foldedTries } = splitFolded(placeByTime(ticket.tryIts ?? [], blockAts, page, ready), foldAt);
   const tryView = (i: number) => triesAt.get(i)?.map((t) => <TryItCard key={`try-${t.at}`} item={t} />);
@@ -879,7 +935,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   type Note = { kind: "note"; at: string; ticketId: string; text: string; file?: string };
   type Side = Note | { kind: "step"; at: string; step: StepInfo; msgs: StepMsg[] };
   const sideItems: (Note | { kind: "msg"; at: string; m: StepMsg })[] = [
-    ...(ticket.boardNotes ?? []).map((n) => ({ kind: "note" as const, ...n })),
+    // The meeting's answer card says what the board's line about it says.
+    ...(ticket.boardNotes ?? []).filter((n) => !(meetingResult && n.huddleId === huddle?.id)).map((n) => ({ kind: "note" as const, ...n })),
     ...stepTalk.messages.map((m) => ({ kind: "msg" as const, at: m.at, m })),
   ].sort((a, b) => a.at.localeCompare(b.at));
   const sideAt = new Map<number, Side[]>();
@@ -1007,13 +1064,14 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     busy: running || stopping || !!live || waitingHandoff.length > 0 || pending.length > 0 || userQueued.length > 0 || !!ticket.interrupted?.partial,
     old: before(quickEntry, bp?.at),
   }) : [];
-  // The strip above the message box. "Claude needs you" (amber bar): a questions form waits, or the board says Claude
-  // asked something or its run waits on the user, while nothing is on its way (stripRules.ts). It takes the quick
-  // replies, the "Answer N questions" chip and the phone's "Your turn" line, which would say the same thing.
-  const need = needsYou({
+  // What the desk's bar on top says in amber: a questions form waits, or the board says Claude asked something or its run
+  // waits on the user, while nothing is on its way (stripRules.ts). It takes the "Answer N questions" chip and the
+  // phone's "Your turn" line, which would say the same thing.
+  const asks = needsYou({
     busy: running || stopping || !!live || waitingHandoff.length > 0 || pending.length > 0 || userQueued.length > 0,
     openQuestions: openCount, att: ticket.attention,
   });
+  const need = onNeed ? asks : null;
   // The bar's button names what the user will do ("Add keys", "Connect a service", "See what Claude needs"): the
   // attention's own button words; "Answer" for a questions form.
   const needGoal = need?.to === "chat" ? attentionGoal(ticket.attention, ticket) : null;
@@ -1027,7 +1085,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // Only a plain question or a block waits on words typed in the message box; keys, a service or the spending cap
   // are answered in their own box in the chat, where an opening phone keyboard would only cover it.
   const needTyped = need?.to === "chat" && !ticket.capHit
-    && (ticket.attention?.label === "Answer Claude" || (ticket.attention?.kind === "blocked" && ticket.attention.label === "Blocked"));
+    && (ASKED_IN_WORDS.has(ticket.attention?.label ?? "") || (ticket.attention?.kind === "blocked" && ticket.attention.label === "Blocked"));
   const answerNeed = () => {
     if (need?.to === "form" && openFormEl()) return showOpenForm("start");
     // Claude's ask in the chat (the attention's own targets, newest match), then the message box for a typed answer.
@@ -1037,6 +1095,22 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     else toBottom();
     if (needTyped) composer.current?.focus({ preventScroll: true });
   };
+  /** The meeting's answer, when nothing else is asked. */
+  const showFound = () => {
+    const el = scroller.current?.querySelector<HTMLElement>(".dk-result");
+    if (el) flash(el, "center");
+  };
+  const needNow: Omit<ChatNeed, "answer"> | null = need
+    ? { detail: need.detail, label: needGoal?.button === REPLY ? "Answer" : needGoal?.button ?? "Answer", onScreen: need.to === "form" ? formOnScreen : true, found: null }
+    : onNeed && found ? { detail: "", label: "See them", onScreen: resultOnScreen, found } : null;
+  const answerRef = useRef(answerNeed);
+  answerRef.current = need ? answerNeed : showFound;
+  const needKey = needNow ? JSON.stringify(needNow) : "";
+  useEffect(() => {
+    onNeed?.(needKey ? { ...JSON.parse(needKey), answer: () => answerRef.current() } : null);
+    return () => onNeed?.(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [needKey]);
   // The docked fox row: Claude works and its typing bubble ([data-live-line]) is scrolled out of view. The same words
   // as the bubble: the newest steps' summary, or the working row's activity.
   const lastBlock = blocks.at(-1);
@@ -1084,6 +1158,12 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   };
   // An AI that reads messages only between turns (Gemini, Grok): Send now ends its turn early.
   const waitsForTurn = (q: QueuedMessage) => running && !caps.steer && q.state !== "unsent" && !q.slash && !editable(q);
+  // A message the user takes back goes into the box again, unless something new is typed there.
+  const takeBack = (text: string) => { if (!draft.trim()) editQuick(text); };
+  const heldTurn = {
+    now: (t: { id: string }) => void api.sendQueued(slug, ticket.id, t.id).catch((e) => onError(e.message)),
+    back: (t: { id: string; text: string }) => void api.discardQueued(slug, ticket.id, t.id).then(() => takeBack(t.text), (e) => onError(e.message)),
+  };
   const userBubble = (q: QueuedMessage) => {
     tail = "user";
     return (
@@ -1119,12 +1199,14 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
             )}
             {editable(q) && (
               <div className="queued-actions">
+                {q.state === "held" && <button className="btn small" disabled={stopping} title={`@${sits} starts now and reads it; it rests again when its credit is still used up`}
+                  onClick={() => api.deskTryNow(slug, ticket.id).catch((e) => onError(e.message))}>Try now</button>}
                 <button className="btn small" onClick={() => setEditing({ id: q.id, text: q.text })}>Edit</button>
                 {q.state === "unsent" && (
                   <button className="btn primary small" disabled={stopping}
                     onClick={() => api.sendQueued(slug, ticket.id, q.id).catch((e) => onError(e.message))}>Send</button>
                 )}
-                <button className="btn ghost small" onClick={() => discard(q.id)}>Discard</button>
+                <button className="btn ghost small" onClick={() => { discard(q.id); if (q.state === "held") takeBack(q.text); }}>{q.state === "held" ? "Take back" : "Discard"}</button>
               </div>
             )}
           </>
@@ -1133,7 +1215,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       <div className="me-meta">{q.state === "unsent" ? `Not sent · ${claude} was stopped before reading it` : (
         <>
           <ClockIcon size={12} aria-hidden />
-          {running ? (q.slash || !caps.steer ? `Queued · runs after ${claude}'s current turn` : `Queued · ${claude} reads it at its next step`)
+          {q.state === "held" ? `Waits · @${sits} reads this ${ticket.desk?.restsTill ? `at ${clockAt(ticket.desk.restsTill)}` : "when it is back"}`
+            : running ? (q.slash || !caps.steer ? `Queued · runs after ${claude}'s current turn` : `Queued · ${claude} reads it at its next step`)
             : ticket.slotWait ? "Queued · starts when the other ticket is done with the folder" : "Queued · the board restarts soon; your message is sent right after (at most 2 minutes)"}
         </>
       )}</div>
@@ -1148,6 +1231,26 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     </div>
   );
 
+  // The faces over the box while it is in use: whoever sits here first, then those who know the ticket. Someone who
+  // can't come and has no time for it isn't shown; one who rests is, since a message waits for them.
+  const reach = (deskOptions?.options ?? []).filter((o) => o.canWork || o.restsTill);
+  const asked = aimedAt(draft, reach.map((o) => o.who));
+  const restsHere = ticket.desk?.state === "rest" || ticket.desk?.state === "pick";
+  const room = phone ? 4 : 6;
+  const shownReach = reach.slice(0, room - 1);
+  if (asked && !shownReach.some((o) => o.who === asked)) shownReach[shownReach.length - 1] = reach.find((o) => o.who === asked)!;
+  const faces = [
+    { ...deskMate(sits, { ai: ai.id, saved: savedLooks }), state: restsHere ? "resting" as const : "plain" as const },
+    ...shownReach.map((o) => ({ ...deskMate(o.who, { ai: o.ai, saved: savedLooks }), state: o.canWork ? "plain" as const : "resting" as const })),
+  ];
+  // What happens to the message when the one it goes to rests: said once there is text (the empty box says it itself).
+  const askedRest = asked ? reach.find((o) => o.who === asked && !o.canWork)?.restsTill ?? null : restsHere ? ticket.desk?.restsTill ?? null : null;
+  const waitsFor = draft.trim() && askedRest ? `@${asked ?? sits} reads this at ${clockAt(askedRest)}` : null;
+  // The box's own words for the desk's state, unless it shapes a plan, steers a run or stands beside an open form.
+  const nowView = deskView(ticket, ai.id, { phone, now: Date.now(), need: asks });
+  // Who the box talks to, by its handle (a teammate, or the AI itself).
+  const sitter = nowView.who ? `@${nowView.who}` : claude;
+  const boxSays = refine || (running && caps.steer) || (formWaiting && !running && !restsHere) ? null : boxWords(nowView, ticket.desk, phone, Date.now());
   const toolNoteMore = withYouTool(ticket)
     ? "This step talks to you in its feature's chat too; what you say here or there goes straight to it."
     : "What you say here is passed to it.";
@@ -1159,14 +1262,14 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     // Another AI has no / menu: the row stays, greyed, with the reason under it.
     ...(!caps.slashCommands ? [{ label: "Skill", icon: <kbd className="sheet-kbd">/</kbd>, off: gapReason("slashCommands", claude), onSelect: () => {} }] : []),
     ...(caps.contextPanel && old && old.tokens > OLD_LINE_MIN_TOKENS
-      ? [{ label: old.phoneLine, icon: <ClockIcon />, title: `${old.title} Tap to see what fills Claude's memory.`, onSelect: () => setContextLocal(Date.now()) }]
+      ? [{ label: old.phoneLine, icon: <ClockIcon />, title: `${old.title} Tap to see what fills ${claude}'s memory.`, onSelect: () => setContextLocal(Date.now()) }]
       : []),
   ];
   return (
     <ChatBot.Provider value={ai.id}>
     <div className="chat">
       {/* Another AI than Claude: one line on what this ticket can't do; a tap opens the reason for each. */}
-      {ai.id !== "claude" && <AiNote name={claude} caps={caps} />}
+      {ai.id !== "claude" && <AiNote name={aiName} caps={caps} />}
       {/* A log for screen readers, but quiet: replies are announced once by ReplyAnnouncer, not chunk by chunk. */}
       <div className="chat-log" ref={scroller} role="log" aria-live="off" aria-label="Conversation"
         onScroll={(e) => {
@@ -1213,7 +1316,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
                 </button>
               </>
             ) : (
-              <p className="muted">No conversation yet. Move the card to In Progress to let {claude} work on it, or send a message.</p>
+              <p className="muted">{nowView.who ? <>No conversation yet. Move the card to In Progress to let {sitter} work on it, or send a message.</> : "No conversation yet. The work starts once an AI is signed in."}</p>
             )}
           </div>
         )}
@@ -1233,11 +1336,12 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
               {shapeView(i)}
               {sideView(i)}
               {guestView(i)}
+              {meetingView(i)}
               {i === dividerAt && divider}
               {layout[i].divider && <TimeDivider label={layout[i].divider!} />}
               {/* Drawn again only when its deps change (see blockDeps). */}
               {i !== held && <MemoBlock deps={blockDeps(b, old, layout[i], newest)} render={() => renderBlock(b, old, layout[i], newest)} />}
-              {i === newestReply && quickShown.length > 0 && !need && (
+              {i === newestReply && quickShown.length > 0 && (
                 <Turn start={false} avatar={null} className="no-av">
                   <QuickReplies key={quickEntry!.uuid} replies={quickShown} onTap={(t) => send(t, { draft: false })} onEdit={editQuick} />
                 </Turn>
@@ -1256,6 +1360,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         {shapeView(blocks.length)}
         {sideView(blocks.length)}
         {guestView(blocks.length)}
+        {meetingView(blocks.length)}
         {help && <HelpPending help={help} />}
         {/* Replies sent while Claude wasn't working are part of the timeline: plain bubbles, before Claude's reply. */}
         {pending.filter((p) => !p.steer).map((p, i) => {
@@ -1354,8 +1459,9 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
             </Turn>
           );
         })}
+        {!running && ticket.outcome === "limit" && restsHere && <DeskEvent time={ticket.desk?.since}>@{sits} ran out of credit{ticket.desk?.since ? ` at ${clockAt(ticket.desk.since)}` : ""}</DeskEvent>}
         {/* Held for Claude: sent while it works, or waiting for a slot or a restart. */}
-        {userQueued.filter((q) => q.state === "queued").map(userBubble)}
+        {userQueued.filter((q) => q.state === "queued" || q.state === "held").map(userBubble)}
         {/* Under the messages Claude is answering (the reply's own, steering ones, ones sent again after Stop). */}
         {workingRow && (
           <WorkingRow start={tailStart()} startedAt={ticket.runStartedAt} stalled={stalled} activity={activity}>
@@ -1365,7 +1471,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         {/* Left unsent by Stop: Claude isn't answering these, so they stay at the bottom until sent or discarded. */}
         {userQueued.filter((q) => q.state === "unsent").map(userBubble)}
         {!running && ticket.recovery && <RecoveryBanner slug={slug} ticket={ticket} onError={onError} />}
-        {!running && !ticket.recovery && ticket.error && !ticket.error.startsWith("corrupt") && (
+        {!running && !ticket.recovery && ticket.error && ticket.outcome !== "limit" && !ticket.error.startsWith("corrupt") && (
           <ErrorTurn error={ticket.error} onRetry={() => send(RETRY)} retryDisabled={stopping} />
         )}
         {!running && ai.id === "claude" && (
@@ -1424,34 +1530,27 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       {undone && !undo && <UndoneNote line={undone} onClose={() => setUndone(null)} />}
       {waiting.length > 0 && <WaitingButton items={waiting} onPick={pickWaiting} />}
       {turnBarShown && turnBar?.render(barForForm ? () => showOpenForm("start") : null)}
-      {need && (
-        <NeedsYouBar detail={need.detail} onAnswer={answerNeed} answerLabel={needGoal?.button ?? "Answer"}>
-          {quickShown.length > 0 && (
-            <QuickReplies key={quickEntry!.uuid} replies={quickShown} onTap={(t) => send(t, { draft: false })} onEdit={editQuick} />
-          )}
-        </NeedsYouBar>
-      )}
       {docked && dockLine && <DockedLive {...dockLine} onTap={toLive} />}
       <AccountLine slug={slug} ticket={ticket} onError={onError} />
-      <GuestDesk ticket={ticket} max={phone ? 5 : 8} onPick={(h) => {
-        setDraft((d) => withMention(d, h));
-        requestAnimationFrame(() => {
-          const el = composer.current;
-          if (!el) return;
-          el.focus();
-          el.setSelectionRange(el.value.length, el.value.length);
-        });
-      }} />
+      {boxOn && deskOptions && deskOptions.options.length > 0 && (
+        // A press on a face keeps the cursor in the box (and a phone's keyboard up).
+        <div className="dk-ask" onMouseDown={(e) => e.preventDefault()}>
+          <FaceRow label="Who gets this message" mates={faces} picked={asked ?? sits} onPick={(h) => aimBox(h === sits ? null : h)}
+            more={faces.length < callers.length ? { label: "All", onClick: () => { if (asked) aimBox(null); typeTrigger("@"); } } : undefined} />
+        </div>
+      )}
+      {waitsFor && <p className="dk-reads" role="status"><ClockIcon size={14} aria-hidden />{waitsFor}</p>}
       <div className="composer">
         <textarea ref={composer} rows={phone ? 1 : 2} value={draft} disabled={stopping} className={images.dragOver ? "drop-target" : undefined} {...images.handlers}
-          aria-label={running && caps.steer ? `Steer ${claude}` : `Message ${claude}`} aria-describedby={images.error ? "chat-attach-error" : undefined}
-          placeholder={formWaiting && !running ? (phone ? "Or reply here…" : `Or reply to ${claude} here instead…`) : phone
-            ? running ? (caps.steer ? `Steer ${claude}…` : `Message ${claude}…`) : refine ? "Describe your idea…" : `Ask ${claude}…`
-            : running ? (caps.steer ? `Steer ${claude}: it reads this at its next step, no restart…` : `Message ${claude}: it reads this after its current turn…`) : refine ? `Describe your idea or answer ${claude}…` : `Ask ${claude} to change or continue something…`}
+          aria-label={running && caps.steer ? `Steer ${sitter}` : `Message ${sitter}`} aria-describedby={images.error ? "chat-attach-error" : undefined}
+          onFocus={() => setBoxFocus(true)}
+          placeholder={boxSays ? boxSays : formWaiting && !running ? (phone ? "Or reply here…" : `Or reply to ${sitter} here instead…`) : phone
+            ? running ? (caps.steer ? `Steer ${sitter}…` : `Message ${sitter}…`) : refine ? "Describe your idea…" : `Ask ${sitter}…`
+            : running ? (caps.steer ? `Steer ${sitter}: it reads this at its next step, no restart…` : `Message ${sitter}: it reads this after its current turn…`) : refine ? `Describe your idea or answer ${sitter}…` : `Ask ${sitter} to change or continue something…`}
           onChange={(e) => setDraft(e.target.value)}
           {...(slash.aria ?? snippets.aria ?? {})}
           onSelect={() => { snippets.handlers.onSelect(); slash.handlers.onSelect(); }}
-          onBlur={() => { snippets.handlers.onBlur(); slash.handlers.onBlur(); }}
+          onBlur={() => { setBoxFocus(false); snippets.handlers.onBlur(); slash.handlers.onBlur(); }}
           onKeyDown={(e) => {
             if (slash.onKeyDown(e)) return;
             if (snippets.onKeyDown(e)) return;
@@ -1490,7 +1589,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           {/* The old-chat line only for a big re-read (over 100k tokens); Send still asks for any old chat. */}
           <span className="composer-meta">
             {phone ? null : caps.contextPanel && old && old.tokens > OLD_LINE_MIN_TOKENS ? (
-              <button className="muted small composer-hint composer-old" title={`${old.title} Click to see what fills Claude's memory.`}
+              <button className="muted small composer-hint composer-old" title={`${old.title} Click to see what fills ${claude}'s memory.`}
                 onClick={() => setContextLocal(Date.now())}>{old.line}</button>
             ) : (
               <span className="muted small composer-hint">

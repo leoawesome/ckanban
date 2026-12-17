@@ -28,6 +28,8 @@
     "model": { "type": ["string", "null"] },
     "effort": { "type": ["string", "null"], "description": "low, medium, high, xhigh, max; empty or null: Claude's own." },
     "provider": { "enum": ["claude", "codex", "gemini", "grok", null], "description": "The board's default AI for its tickets; missing or null: claude." },
+    "defaultTeammate": { "type": "string", "description": "The board's own default teammate (its handle): who sits at a ticket nobody else was picked for. Missing: the one for all boards (teammates.json), else the teammate of the board's AI. provider is that teammate's AI." },
+    "teammateJobs": { "type": "object", "additionalProperties": { "type": "string" }, "description": "The board's own teammates for jobs, by job: small (lessons, simpler words, explanations, related tickets). Missing: teammates.json's." },
     "huddleProvider": { "enum": ["codex", "gemini", "grok", null], "description": "The AI of the board's huddle helpers; missing or null: claude. A helper that already started keeps its AI." },
     "frontDeskProvider": { "enum": ["gemini", null], "description": "Left from older versions: the AI of the removed Telegram front desk. Kept in the file, never used; a PATCH that sends it is ignored." },
     "helperProvider": { "enum": ["gemini", null], "description": "The AI of the board's short helper answers (side calls: naming, linker, learner, Say it simpler, Help me understand, Ask Claude first); missing or null: claude." },
@@ -57,7 +59,7 @@
       }
     },
     "autoHuddles": { "type": "boolean", "description": "Missing: on." },
-    "twinReviewers": { "type": "boolean", "description": "Automations, Second opinion: automatic reviews add a twin of each reviewer seat on the first other AI that can run. Missing: off." },
+    "twinReviewers": { "description": "Old switch of an earlier version: ignored, never written." },
     "keepAwake": { "type": "boolean", "description": "Missing: on." },
     "folderTurns": { "type": "boolean", "description": "Tickets that edit the board's folder in place take turns (one at a time). Missing: off (they run at the same time)." },
     "lessUsed": { "type": "boolean", "description": "The user moved this board to the folded \"Less used\" group of the board picker: the page lists it after the main boards and gives it no 1 to 9 key. Missing: off (a main board)." },
@@ -69,6 +71,6 @@
     "claudeAiConnectors": { "type": ["string", "array"], "items": { "type": "string" }, "description": "\"all\", \"none\" or a list of connector names. Missing: all." },
     "mainModel": { "type": ["string", "null"] },
     "freshChatTokens": { "type": ["number", "null"] },
-    "taskModels": { "type": ["object", "null"], "additionalProperties": true, "description": "Per ticket kind: {model, effort, provider?} (web/src/lib/models.ts TaskModels). provider empty or missing: the ticket's AI, model and effort in Claude's names; \"codex\": Codex names, empty for the board's codexModel/codexEffort." }
+    "taskModels": { "type": ["object", "null"], "additionalProperties": true, "description": "\"Who does tasks\", per ticket kind: {model, effort, provider?, teammate?} (web/src/lib/models.ts TaskModels; api.md \"Who does tasks\"). teammate: who does that kind, with the AI it ran on when saved as provider. provider alone (older rows): that AI's own teammate. Neither: whoever does the task, model and effort in Claude's names. An empty model or effort: the usual one." }
   }
 }

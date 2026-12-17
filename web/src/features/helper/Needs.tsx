@@ -84,7 +84,7 @@ export function NeedsField({ slug, ticket, onError }: { slug: string; ticket: Ti
             } else if (e.key === "Backspace" && !draft && needs.length) void save(needs.slice(0, -1));
           }} />
       </div>
-      <span className="field-help">Shared devices this ticket expects to use. A hint only: the ticket still starts right away, and Claude takes a device just while it uses it.</span>
+      <span className="field-help">Shared devices this ticket expects to use. A hint only: the ticket still starts right away, and your teammate takes a device just while it uses it.</span>
     </div>
   );
 }

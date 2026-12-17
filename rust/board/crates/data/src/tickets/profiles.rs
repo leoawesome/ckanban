@@ -15,9 +15,11 @@ use super::norm::{EFFORTS, KIND_DEFAULTS, TICKET_KINDS, effort_help, effort_help
 use crate::provider::{CLAUDE, known_provider, provider_help, provider_name};
 use crate::tickets::norm::{OTHER_AIS, provider_setting_keys};
 use super::routes::{Reply, Req, Writes, cap_value, user_only_refusal};
+use super::task_who::OWN_MODEL_KINDS;
 use super::writer::{Refusal, bad, block, now};
 use crate::git::{repo, setup};
 use crate::index::text::js_trim;
+use crate::team::ai_rows;
 use crate::runs::connectors::{Connectors, parse_connector_setting};
 
 fn body_obj(req: &Req) -> Result<Map<String, Value>, Refusal> {
@@ -177,10 +179,14 @@ fn ai_settings(b: &Map<String, Value>) -> Result<Map<String, Value>, Refusal> {
     Ok(out)
 }
 
-/// `parseTaskModels`: null clears; else kind → {model, effort, provider?}, only overrides kept. `provider` empty or
-/// missing: the row's AI is the ticket's (model and effort are Claude's names, as before). A row that picks Codex
-/// holds Codex names, and may leave them empty for the board's `codexModel`/`codexEffort`.
-fn parse_task_models(v: &Value) -> Result<Value, String> {
+/// "Who does tasks" (`taskModels`): null clears; else kind → {model, effort, provider?, teammate?}, only overrides kept.
+/// - No `teammate` or `provider`: whoever does the task, with model and effort in Claude's names ("" for one of them:
+///   the usual one). The kinds that run on the teammate's own model keep a row that says today's default too.
+/// - `provider` (older pages): that AI's own teammate. Another AI than Claude holds that AI's names, "" for the board's.
+/// - `teammate`: one of the board's, or an AI's id; saved with the AI it runs on, so an older version reads the row.
+///
+/// A row the board already had (`saved`) is kept as it is, also when its teammate was deleted since.
+fn parse_task_models(v: &Value, saved: Option<&Value>, mate: &dyn Fn(&str) -> Option<(String, &'static str)>) -> Result<Value, String> {
     if v.is_null() {
         return Ok(Value::Null);
     }
@@ -193,14 +199,23 @@ fn parse_task_models(v: &Value) -> Result<Value, String> {
         if pick.is_null() {
             continue;
         }
+        if saved.and_then(|s| s.get(kind)) == Some(pick) {
+            out.insert(kind.clone(), pick.clone());
+            continue;
+        }
         let model = pick.get("model");
         let effort = pick.get("effort");
-        let provider = pick.get("provider").and_then(Value::as_str).filter(|p| !p.is_empty());
+        let some = |k: &str| pick.get(k).and_then(Value::as_str).map(str::trim).filter(|p| !p.is_empty());
+        let who = match some("teammate") {
+            Some(n) => Some(mate(n).ok_or_else(|| format!("taskModels.{kind}: there is no teammate @{} on this board.", n.trim_start_matches('@')))?),
+            None => None,
+        };
+        let provider = who.as_ref().map(|w| w.1).or(some("provider"));
         if let Some(ai) = provider {
             if !known_provider(ai) {
                 return Err(format!("taskModels.{kind}: \"{ai}\" is not an AI. Use {}.", provider_help()));
             }
-            if ai != CLAUDE {
+            if ai != CLAUDE || who.is_some() {
                 let text = |v: Option<&Value>| v.and_then(Value::as_str).unwrap_or("").to_string();
                 let (model, effort) = (text(model), text(effort));
                 let name = provider_name(ai);
@@ -210,21 +225,29 @@ fn parse_task_models(v: &Value) -> Result<Value, String> {
                 if !(effort.is_empty() || valid_effort_for(ai, &effort)) {
                     return Err(format!("taskModels.{kind}: \"{effort}\" is not a {name} effort level. Use {}.", effort_help_for(ai)));
                 }
-                out.insert(kind.clone(), json!({ "provider": ai, "model": model, "effort": effort }));
+                let mut row = json!({ "provider": ai, "model": model, "effort": effort });
+                if let Some((name, _)) = who {
+                    row["teammate"] = name.into();
+                }
+                out.insert(kind.clone(), row);
                 continue;
             }
         }
-        if !model.and_then(Value::as_str).is_some_and(valid_model) {
+        let empty = |v: Option<&Value>| v.and_then(Value::as_str) == Some("");
+        if empty(model) && empty(effort) && provider.is_none() {
+            continue;
+        }
+        if !empty(model) && !model.and_then(Value::as_str).is_some_and(valid_model) {
             return Err(format!("taskModels.{kind}: \"{}\" is not a model name. Use {}.", js_string(model, "undefined"), model_help()));
         }
-        if !effort.and_then(Value::as_str).is_some_and(valid_effort) {
+        if !empty(effort) && !effort.and_then(Value::as_str).is_some_and(valid_effort) {
             return Err(format!("taskModels.{kind}: \"{}\" is not an effort level. Use {}.", js_string(effort, "undefined"), EFFORTS.join(", ")));
         }
         let (model, effort) = (model.and_then(Value::as_str).unwrap_or(""), effort.and_then(Value::as_str).unwrap_or(""));
         let d = KIND_DEFAULTS.iter().find(|(k, _, _)| k == kind).map(|(_, m, e)| (*m, *e)).unwrap_or(("", ""));
         if let Some(ai) = provider {
             out.insert(kind.clone(), json!({ "provider": ai, "model": model, "effort": effort }));
-        } else if model != d.0 || effort != d.1 {
+        } else if model != d.0 || effort != d.1 || OWN_MODEL_KINDS.contains(&kind.as_str()) {
             out.insert(kind.clone(), json!({ "model": model, "effort": effort }));
         }
     }
@@ -275,11 +298,51 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
         }
         set(&mut next, "mainModel", if truthy(Some(v)) { v.clone() } else { Value::Null });
     }
+    // The board's AI, "Who does tasks" and the AI of its meetings and small jobs pick which teammate or AI does the
+    // work: only the user changes them, not a run, a huddle helper or a program one of them started (`from_user`,
+    // asked only for a changed value). Sending what the board already has changes nothing and passes (a resent form).
+    let not_user = || req.not_user() || req.huddle || !(req.from_user)();
     if let Some(v) = b.get("taskModels") {
-        set(&mut next, "taskModels", parse_task_models(v).map_err(bad)?);
+        let who = w.tickets.team().map(|t| t.who(slug)).unwrap_or_default();
+        let mate = |n: &str| w.tickets.task_mate(&who, n);
+        let picked = parse_task_models(v, profile.get("taskModels"), &mate).map_err(bad)?;
+        if &picked != profile.get("taskModels").unwrap_or(&Value::Null) && not_user() {
+            return Err((403, "only the user can change who does tasks".into()));
+        }
+        set(&mut next, "taskModels", picked);
     }
-    for (k, v) in ai_settings(&b)? {
+    let ai = ai_settings(&b)?;
+    // Unset and "claude" are told apart, so a run can't flip between them either.
+    let board_ai = |v: Option<&Value>| v.and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
+    if let Some(v) = ai.get("provider")
+        && board_ai(Some(v)) != board_ai(profile.get("provider"))
+        && not_user()
+    {
+        return Err((403, "only the user can change the board's AI (who works its new tickets)".into()));
+    }
+    // Unset and "claude" mean Claude for these (`ai_settings` saves both as null).
+    let helper_ai = |v: Option<&Value>| v.and_then(Value::as_str).filter(|s| !s.is_empty() && *s != CLAUDE).map(str::to_string);
+    for k in crate::provider::HELPER_AI_KEYS {
+        if let Some(v) = ai.get(k)
+            && helper_ai(Some(v)) != helper_ai(profile.get(k))
+            && not_user()
+        {
+            return Err((403, format!("only the user can change which AI runs the board's {}", if k == crate::provider::HELPER_AI { "small jobs" } else { "meetings" })));
+        }
+    }
+    for (k, v) in ai {
         set(&mut next, &k, v);
+    }
+    // The model and effort of each AI are its teammate's (`board_settings_changed`): the user's, as on the Team screen.
+    let same = |k: &str, v: &Value| {
+        let of = |v: Option<&Value>| v.and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
+        of(Some(v)) == of(profile.get(k))
+    };
+    for id in crate::provider::PROVIDER_IDS {
+        let (m, e) = crate::provider::catalog::provider_setting_keys(id);
+        if [m, e].iter().any(|k| b.get(*k).is_some_and(|v| !same(k, v))) && not_user() {
+            return Err((403, format!("only the user can change the model and effort {} works with", crate::provider::provider_name(id))));
+        }
     }
     if let Some(v) = b.get("freshChatTokens") {
         let ok = v.is_null() || v.as_f64().is_some_and(|n| n > 0.0 && n <= 10_000_000.0);
@@ -348,7 +411,7 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
         }
         set(&mut next, "doneCheck", js_trim(&js_string(Some(v), "")).into());
     }
-    for k in ["autoHuddles", "keepAwake", "folderTurns", "lessUsed", "twinReviewers"] {
+    for k in ["autoHuddles", "keepAwake", "folderTurns", "lessUsed"] {
         if let Some(v) = b.get(k) {
             set(&mut next, k, truthy(Some(v)).into());
         }
@@ -401,7 +464,16 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
     if new_path != folder {
         w.tickets.hooks().kill_shells(slug);
     }
-    save(w, slug, next.clone())?;
+    // Only what this request changed goes onto the file as it is now: the teammates write their settings there too.
+    let mut saved = ai_rows::save_profile_changes(&root, slug, &profile, &next).map_err(|e| (500, e))?;
+    w.tickets.bus.emit_json(json!({ "type": "profile.updated", "slug": slug, "profile": Value::Object(saved.clone()) }));
+    // A changed AI, model or effort is the board's teammates' too.
+    if let Some(team) = w.tickets.team() {
+        if let Err(e) = team.board_settings_changed(slug, &profile, &next) {
+            eprintln!("[team] {slug}: its teammates don't follow the changed AI settings: {}", e.message);
+        }
+        saved = data.profile(slug).map(|p| p.record.0).unwrap_or(saved);
+    }
     // "One ticket at a time in my folder" changed: the running cards' "Shares the folder" pill comes or goes now.
     if profile.get("folderTurns") != next.get("folderTurns") {
         for (s, id) in w.tickets.runs.running_tickets() {
@@ -413,5 +485,5 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
         }
     }
     w.tickets.hooks().board_changed(slug);
-    Ok(Reply::Json(200, Value::Object(next)))
+    Ok(Reply::Json(200, Value::Object(saved)))
 }

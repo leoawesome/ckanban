@@ -28,8 +28,8 @@ test("the menu counts follow-ups and their cost, and tells the history in plain 
   expect(followUpCount(undefined)).toBe("0 so far");
   expect(followUpHistory(log)).toEqual([
     "Mon 19 Oct 14:00 · Follow-up set for Tue 20 Oct 09:00",
-    "Tue 20 Oct 09:00 · Claude followed up",
+    "Tue 20 Oct 09:00 · Your teammate followed up",
     "Tue 20 Oct 10:00 · You wrote in the chat",
-    "Wed 21 Oct 09:00 · Claude stopped: 2 nudges, no reply",
+    "Wed 21 Oct 09:00 · Your teammate stopped: 2 nudges, no reply",
   ]);
 });

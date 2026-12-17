@@ -49,7 +49,7 @@ export function mergeSteps<S extends StepLike>(shown: S[], tail: S[]): S[] {
 /** The footer's state line. */
 export function sessionState(s: { kind: string; live: boolean; status: string; sessionId: string | null }, closed: boolean): string {
   if (s.kind !== "agent") return "Its session is the ticket's own chat";
-  if (!s.sessionId) return "No session yet: it starts when the agent first runs";
+  if (!s.sessionId) return "No session yet: it starts when they first work";
   if (s.live) return "Live";
   const keep = closed ? "the huddle is closed; its steps stay viewable" : "steps stay viewable after the huddle closes";
   const word = { failed: "Failed", stopped: "Stopped", done: "Done", blocked: "Blocked", idle: "Finished its turn", working: "Between turns" }[s.status] ?? "Finished";

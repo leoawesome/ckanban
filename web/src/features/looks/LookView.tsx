@@ -342,7 +342,7 @@ export function LookView(p: LookViewProps) {
           <span>
             <b>{look.name}</b> {state.changed ? "changed since you last used it." : "isn't built in."} A look can't change
             your board, but in Chrome it could send what it shows, like ticket titles, to the internet. Use it only if you
-            or your Claude made it, or you have read it.
+            or a teammate made it, or you have read it.
           </span>
           <button className="btn small primary" onClick={useIt}>Use it</button>
           {/* Not now: Board shows and stays the choice; the switch keeps this look on its other side, so picking it
@@ -390,7 +390,7 @@ export function LookArea(p: LookViewProps) {
       <div className="banner warn look-note" role="status">
         <span>
           <b>{off.name}</b> was switched off because it tried to leave its page. In Chrome that can send what it shows
-          to the internet. Use it again only if you or your Claude made it, or you have read it.
+          to the internet. Use it again only if you or a teammate made it, or you have read it.
         </span>
         <button className="btn small ghost" onClick={p.onOpenLooks}>Looks</button>
         <button className="btn small ghost" onClick={dismissSwitchedOff}>OK</button>

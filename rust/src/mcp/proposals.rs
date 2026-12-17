@@ -12,7 +12,7 @@ use super::js::{self, utf16_len};
 use super::{Ctx, SHOWN, hidden_tool};
 
 /// NO_HELPER_RULE_CARD: propose_helper_rule outside a board ticket's chat or run.
-const NO_HELPER_RULE_CARD: &str = "Nothing was saved and no card was shown: only a board ticket's chat can show the user a card for this, and only the user adds lines to the helper. Tell them how: open the Notifications window, find \"What the helper knows about you\" and add the line there (give them the exact line to paste).";
+const NO_HELPER_RULE_CARD: &str = "Nothing was saved and no card was shown: only a board ticket's chat can show the user a card for this, and only the user adds alert rules. Tell them how: open the Notifications window, find \"What @name knows about you\" and add the line there (give them the exact line to paste).";
 /// TOOL_NO_HELPER_RULE: propose_helper_rule in a tool ticket.
 const TOOL_NO_HELPER_RULE: &str = "Nothing was saved and no card was shown: this is a tool ticket, and the user doesn't see its chat. Put the suggestion in your result for your main ticket (the exact line and why); your main ticket shows it to the user with propose_helper_rule in its own chat, and only if the user asked for that alert rule there.";
 
@@ -72,7 +72,7 @@ fn automation_error(input: &Value) -> Option<String> {
 
 async fn propose_helper_rule(a: &Value, cx: &Ctx) -> R<String> {
     if cx.env.get(HUDDLE_AGENT_ENV).is_some() {
-        return err("huddle participants can't suggest helper lines; ask @main");
+        return err("huddle participants can't suggest alert rules; ask @main");
     }
     let text = helper_line_text(js::get(a, "text"));
     if let Some(bad) = suggested_line_error(&text) {
@@ -89,7 +89,7 @@ async fn propose_helper_rule(a: &Value, cx: &Ctx) -> R<String> {
     if hidden_tool(Some(&me)) {
         return err(TOOL_NO_HELPER_RULE);
     }
-    Ok("Nothing is saved yet: the board shows the user a card in this ticket's chat with this exact line, and only their tap on Add saves it to \"What the helper knows about you\" (Not now saves nothing). You don't need to wait for it; tell the user in one line that the card is there.".into())
+    Ok("Nothing is saved yet: the board shows the user a card in this ticket's chat with this exact line, and only their tap on Add saves it to \"What @name knows about you\" (Not now saves nothing). You don't need to wait for it; tell the user in one line that the card is there.".into())
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { ANIMALS, animalMarkup, tileOf } from "./animals";
 import {
-  aiAnimals, aiBadgeSize, AVATAR_ANIMALS, AVATAR_MOODS, AVATAR_TILES, avatarFor, avatarKey, CLAUDE_LOOK, galleryLook, usedByText, claudeName, cleanAvatarLook, cleanClaudeName, defaultAvatar, hashedLook, lookLeftBehind, TEAMMATE_LOOKS, YOU_LOOK,
+  AI_LOOKS, aiAnimals, aiBadgeSize, AVATAR_ANIMALS, AVATAR_MOODS, AVATAR_TILES, avatarFor, avatarKey, CLAUDE_LOOK, galleryLook, usedByText, claudeName, cleanAvatarLook, cleanClaudeName, defaultAvatar, hashedLook, lookLeftBehind, TEAMMATE_LOOKS, YOU_LOOK,
 } from "./avatarLook";
 
 test("the lists, in the order the server has them", () => {
@@ -14,7 +14,7 @@ test("defaults: Claude, you and every built-in teammate", () => {
   expect(defaultAvatar("you")).toEqual({ animal: "penguin", tile: "sky" });
   expect(defaultAvatar({ handle: "x", kind: "human" })).toEqual(YOU_LOOK);
   const want: Record<string, string> = {
-    main: "lion/navy", facilitator: "koala/mint", reviewer: "owl/violet", qa: "cat/teal", "qa-lead": "cat/navy", engineer: "bear/sky",
+    main: "lion/navy", facilitator: "koala/mint", reviewer: "panda/violet", qa: "cat/teal", "qa-lead": "cat/navy", engineer: "bear/sky",
     designer: "rabbit/coral", security: "tiger/forest", researcher: "panda/forest", "ux-critic": "frog/white", "blast-radius": "dog/sand",
     breaker: "tiger/black", ponytail: "rabbit/violet",
   };
@@ -187,19 +187,27 @@ test("the look sheet's mark names who uses an animal", () => {
 
 test("a gallery teammate's look avoids the animals the AIs wear, and a saved one is kept", () => {
   const worn = new Set(aiAnimals({}).keys());
-  // reviewer's default is an owl, Codex's animal: the next free animal, same tile.
-  expect(galleryLook("reviewer", {})).toEqual({ animal: "bear", tile: "violet" });
+  // reviewer's panda is free: it stays. With Codex a panda, the next free animal on the same tile.
+  expect(galleryLook("reviewer", {})).toEqual({ animal: "panda", tile: "violet" });
+  expect(galleryLook("reviewer", { codex: { animal: "panda" } })).toEqual({ animal: "owl", tile: "violet" });
   // designer's rabbit (Gemini's) moves on too; security's tiger is free and stays.
   expect(galleryLook("designer", {})).toEqual({ animal: "koala", tile: "coral" });
   expect(galleryLook("security", {})).toEqual(TEAMMATE_LOOKS.security);
   for (const name of [...Object.keys(TEAMMATE_LOOKS), "garden-planner", "copywriter", "qa-2"]) expect(worn.has(galleryLook(name, {}).animal)).toBe(false);
-  // The AIs' current looks count: Codex now a tiger, so security moves; the owl is free again.
+  // The AIs' current looks count: Codex now a tiger, so security moves.
   expect(galleryLook("security", { codex: { animal: "tiger" } }).animal).toBe("panda");
   expect(galleryLook("reviewer", { codex: { animal: "tiger" } })).toEqual(TEAMMATE_LOOKS.reviewer);
   // Once saved, never changed by itself, even when an AI wears it later.
   expect(galleryLook("reviewer", { reviewer: { animal: "bear", tile: "violet" }, claude: { animal: "bear" } })).toEqual({ animal: "bear", tile: "violet" });
   // A saved tile alone is kept under the moved animal.
-  expect(galleryLook("reviewer", { reviewer: { tile: "sand" } })).toEqual({ animal: "bear", tile: "sand" });
+  expect(galleryLook("reviewer", { reviewer: { tile: "sand" }, codex: { animal: "panda" } })).toEqual({ animal: "owl", tile: "sand" });
+});
+
+test("@reviewer is a panda by default, not Codex's owl; a face the user picked never changes", () => {
+  expect(defaultAvatar("reviewer").animal).toBe("panda");
+  expect(defaultAvatar("reviewer-2").animal).toBe("panda");
+  for (const l of Object.values(AI_LOOKS)) expect(defaultAvatar("reviewer").animal).not.toBe(l.animal);
+  expect(avatarFor("reviewer", { reviewer: { animal: "owl", tile: "violet" } })).toEqual({ animal: "owl", tile: "violet" });
 });
 
 describe("lookLeftBehind", () => {

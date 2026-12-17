@@ -37,7 +37,7 @@ describe("card routes", () => {
       ["PUT", "automation-cards", "Answering an automation card"],
       ["PUT", "closed-forms", "Closing a question"],
       ["PUT", "schedule-delete-cards", "Deleting a schedule"],
-      ["PUT", "helper-rule-cards", "Adding to what the helper knows about you"],
+      ["PUT", "helper-rule-cards", "Adding to what a teammate knows about you"],
       ["POST", "key-cards", "Saving keys"],
     ];
     for (const [m, card, what] of cases) {

@@ -203,7 +203,7 @@ impl TicketViews for IndexViews {
         let p = ckanban_core::home::DataDir::new(self.reads.index.root().to_path_buf()).profile(profile)?;
         let t = crate::index::ticket::Tk::from_json(m.clone(), false);
         let list = self.reads.index.peek(profile).unwrap_or_else(|| self.reads.index.list(profile));
-        Some(serde_json::Value::Object(self.reads.viewer.view(profile, &p.record.0, &list, &t, &*self.reads.live)))
+        Some(serde_json::Value::Object(self.reads.viewer.view(profile, &p.record.0, &list, &self.reads.index.people(profile), &t, &*self.reads.live)))
     }
     fn view_of(&self, profile: &str, id: &str) -> Option<serde_json::Value> {
         let t = self.reads.index.ticket(profile, id)?;

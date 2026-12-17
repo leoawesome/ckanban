@@ -81,7 +81,7 @@ impl RunLoop {
             return Some(crate::runloop::rules::REWINDING.into());
         }
         if self.is_running(slug, id) {
-            return Some("Claude is working. Stop it or wait until it has replied.".into());
+            return Some("Your teammate is working. Stop it or wait until it has replied.".into());
         }
         if t.get("queued").and_then(Value::as_array).is_some_and(|q| !q.is_empty()) {
             return Some("A message is still waiting to be sent. Send or discard it first.".into());

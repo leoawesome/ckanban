@@ -27,7 +27,7 @@ fn strs(v: &Value) -> Vec<String> {
     arr(v).iter().map(st).collect()
 }
 fn note(v: &Value) -> Note {
-    Note { text: st(&v["text"]), by: st(&v["by"]), date: v["date"].as_str().map(String::from), huddle: v["huddle"].as_str().map(String::from), replies: v["replies"].as_bool() }
+    Note { text: st(&v["text"]), by: st(&v["by"]), date: v["date"].as_str().map(String::from), huddle: v["huddle"].as_str().map(String::from), replies: v["replies"].as_bool(), ..Default::default() }
 }
 fn notes(v: &Value) -> Vec<Note> {
     arr(v).iter().map(note).collect()
@@ -110,7 +110,6 @@ fn run(f: &str, a: &[Value]) -> Value {
             pile
         }
         "serializeRules" => json!(learn::serialize_rules(&notes(&a[0]))),
-        "rulesBlock" => json!(learn::rules_block(&notes(&a[0]))),
         "shiftNotes" => notes_json(&learn::shift_notes(&notes(&a[0]), a[1].as_str(), a[2].as_str())),
         "parseLearned" => {
             let o = n(2);

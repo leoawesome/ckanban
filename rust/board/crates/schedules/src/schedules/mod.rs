@@ -259,6 +259,18 @@ impl Schedules {
         if backlog {
             input.insert("waitsForStart".into(), true.into());
         }
+        // Nobody picked: a copy of whoever is at the main ticket's desk, as for the main ticket's own tasks. A teammate's
+        // account isn't taken along by a task that picked its browser: the run's account follows that Chrome.
+        let picked = ["provider", "model"].iter().any(|k| !st(&input, k).is_empty()) || input.get(crate::tickets::writer::EXTRA_FIELDS).is_some();
+        if !picked && let Some(manager) = tickets.get(slug, &place.manager_id) {
+            let profile = ckanban_core::DataDir::new(self.d.root.clone()).profile(slug).map(|p| p.record.0);
+            let ask = crate::tickets::task_who::TaskAsk { kind: input.get("kind").and_then(Value::as_str), ..Default::default() };
+            let mut seat = tickets.task_seat(slug, &manager, profile.as_ref(), ask).map_err(|(_, e)| e)?;
+            if input.contains_key("browsers") {
+                seat.shift_remove("accountPin");
+            }
+            crate::tickets::task_who::put_seat(&mut input, seat);
+        }
         let t = tickets.create(slug, input).map_err(|(_, e)| e)?;
         let manager = self.title_of(slug, &place.manager_id).unwrap_or_default();
         tickets.note(

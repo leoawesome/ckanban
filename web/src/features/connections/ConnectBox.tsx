@@ -1,3 +1,4 @@
+import { useDeskName } from "../ticket/DeskName";
 import { useEffect, useRef, useState } from "react";
 import { api, safeHref, subscribe, type ConnectAsk, type McpServer } from "../../lib/api";
 import { openSignIn } from "./passConnect";
@@ -26,6 +27,7 @@ export function ConnectBox({ slug, ticketId, chatId, uuid, ask, answered, old, o
   old?: boolean;
   onError: (m: string) => void;
 }) {
+  const { who, Who } = useDeskName();
   const live = !answered && !old;
   const [servers, setServers] = useState<McpServer[] | null>(null);
   // The user clicked Connect here: this sign-in tells Claude by itself once the tool is connected.
@@ -125,20 +127,20 @@ export function ConnectBox({ slug, ticketId, chatId, uuid, ask, answered, old, o
   }, [signing, claudeAi, live]);
 
   if (state === "connected") {
-    return <BoxDone ok className="connect-box" verb="Connected" at={answered?.at}>✓ {name} is connected. Claude is carrying on.</BoxDone>;
+    return <BoxDone ok className="connect-box" verb="Connected" at={answered?.at}>✓ {name} is connected. {Who} is carrying on.</BoxDone>;
   }
   if (state === "skipped") {
-    return <BoxDone ok={false} className="connect-box" verb="Skipped" at={answered?.at}>Skipped. Claude carries on without {name}.</BoxDone>;
+    return <BoxDone ok={false} className="connect-box" verb="Skipped" at={answered?.at}>Skipped. {Who} carries on without {name}.</BoxDone>;
   }
   if (state === "carried") {
     return (
       <BoxDone ok={false} className="connect-box" verb="Closed" at={answered?.at}>
-        Closed because you wrote in the chat. If Claude still needs {name}, connect it in Connections (the ⋯ menu).
+        Closed because you wrote in the chat. If {who} still needs {name}, connect it in Connections (the ⋯ menu).
       </BoxDone>
     );
   }
   if (state === "old") {
-    return <div className="keys-box done connect-box"><span className="muted small">🔌 Claude asked to connect {name} here; the newer connect box below replaces this one.</span></div>;
+    return <div className="keys-box done connect-box"><span className="muted small">🔌 {Who} asked to connect {name} here; the newer connect box below replaces this one.</span></div>;
   }
 
   const connect = () => {
@@ -182,7 +184,7 @@ export function ConnectBox({ slug, ticketId, chatId, uuid, ask, answered, old, o
     }
   };
 
-  const skip = <button type="button" className="btn ghost" disabled={!!busy} onClick={() => void answer("skipped")}>{busy === "skip" ? "Telling Claude…" : "Skip, carry on without it"}</button>;
+  const skip = <button type="button" className="btn ghost" disabled={!!busy} onClick={() => void answer("skipped")}>{busy === "skip" ? `Telling ${who}…` : "Skip, carry on without it"}</button>;
   const login = server?.login;
   const again = claudeAi ? CLAUDE_AI_CONNECTORS : safeHref(login?.url);
 
@@ -226,7 +228,7 @@ export function ConnectBox({ slug, ticketId, chatId, uuid, ask, answered, old, o
         </>
       ) : (
         <>
-          <div className="keys-sub">{reason} You sign in once, and every Claude run can use it after that.</div>
+          <div className="keys-sub">{reason} You sign in once, and {who} can use it from then on.</div>
           {(state === "failed" || note) && (
             <div className="keys-sub connect-note" role="status">{note ?? "The last sign-in didn't finish. Try again, or skip it."}</div>
           )}

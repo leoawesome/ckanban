@@ -81,7 +81,7 @@ export function stepAge(lastActivityAt: string | null | undefined, now: number):
 interface FamilyLike { tools: number; toolsDone?: number; tasks?: number; tasksDone?: number; running: string[]; working?: string[] }
 
 /** The card's task count: its tasks by the Tasks tab's rule (an older daemon without them: its tool tickets). */
-const taskCount = (f: FamilyLike) => (f.tasks !== undefined ? { done: f.tasksDone ?? 0, total: f.tasks } : { done: f.toolsDone ?? 0, total: f.tools });
+export const taskCount = (f: FamilyLike) => (f.tasks !== undefined ? { done: f.tasksDone ?? 0, total: f.tasks } : { done: f.toolsDone ?? 0, total: f.tools });
 
 /** Every family ticket working now (tool tickets and tickets the user added); older servers sent tool tickets only. */
 export const familyWorkingNames = (f: FamilyLike): string[] => f.working ?? f.running;
@@ -121,16 +121,6 @@ export function stepsText(f: FamilyLike): string {
   return `${done} of ${total} task${total === 1 ? "" : "s"}`;
 }
 
-/**
- * The card's attention strip label: "Task failed" when a failed step put it there, "Needs you · n" for steps waiting
- * on the user, "Needs you" while the feature still works (never "Your turn" then), else "Your turn".
- */
-export function attentionLabel(att: { kind: string; step?: string }, stepsWaiting: number, familyWorks: boolean): string {
-  if (att.kind === "failed" && att.step === "failed") return "Task failed";
-  if (stepsWaiting > 0) return `Needs you · ${stepsWaiting}`;
-  return familyWorks ? "Needs you" : "Your turn";
-}
-
 /** The card's muted line names the steps only while some are done and some aren't (not at 0, not when all are done). */
 export function stepsShown(f: FamilyLike): boolean {
   const { done, total } = taskCount(f);
@@ -157,12 +147,12 @@ export const HUDDLE_WORKING = "Huddle working";
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /**
- * The card's huddle line: "Huddle: 6 helpers working, 4 findings so far", or "2 of 6 helpers working" when only some
- * are mid-reply. With nobody mid-reply yet (a wake on its way), it counts the helpers in the huddle.
+ * The card's huddle line: "Huddle: 6 teammates working, 4 findings so far", or "2 of 6 teammates working" when only some
+ * are mid-reply. With nobody mid-reply yet (a wake on its way), it counts the teammates in the huddle.
  */
 export function huddleLineText(h: HuddleLine): string {
   const helpers = Math.max(h.helpers, h.working);
-  const who = h.working > 0 && h.working < helpers ? `${h.working} of ${helpers} helpers working` : `${plural(helpers || 1, "helper")} working`;
+  const who = h.working > 0 && h.working < helpers ? `${h.working} of ${helpers} teammates working` : `${plural(helpers || 1, "teammate")} working`;
   return `Huddle: ${who}${h.findings > 0 ? `, ${plural(h.findings, "finding")} so far` : ""}`;
 }
 

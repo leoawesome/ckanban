@@ -94,7 +94,7 @@ describe("an automation's life", () => {
     expect(await err({ name: "L", script: "  " })).toBe("The automation needs its check script");
     expect(await err({ name: "L", script: SCRIPT, everyMinutes: 0 })).toBe("Check every 1 to 1440 minutes");
     expect(await err({ name: "L", script: SCRIPT, column: "done" })).toBe("Pick Backlog, Planning or Ready for the new tickets");
-    expect(await err({ name: "L", script: SCRIPT, column: "ready" })).toBe('Ready starts Claude on text from a script: switch on "Start Claude by itself" first');
+    expect(await err({ name: "L", script: SCRIPT, column: "ready" })).toBe('Ready starts a teammate on text from a script: switch on "Let the work start by itself" first');
     expect(await err({ name: "L", script: SCRIPT, instructions: "{{nope}}" })).toBe("Unknown variable in the ticket text: {{nope}}");
     expect(await err({ name: "L", script: SCRIPT, passes: ["gmail"] })).toBe('"gmail" isn\'t connected for automations yet: connect it in Connections first');
     });
@@ -225,7 +225,7 @@ describe("an automation's life", () => {
     // Auto start off: only Backlog.
     const off = await asUser("PATCH", `${P}/loops/${l.id}`, { autoStart: false });
     expect(off.status).toBe(400);
-    expect(off.data.error).toStartWith("Ready starts Claude on text from a script");
+    expect(off.data.error).toStartWith("Ready starts a teammate on text from a script");
     await asUser("DELETE", `${P}/loops/${l.id}`);
   }, 60_000);
 

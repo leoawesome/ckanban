@@ -1,10 +1,10 @@
 // The "Get started" checklist's steps, worked out from what the board already knows. Pure: no React, no DOM.
 
-export type SetupStepId = "signin" | "folder" | "ticket" | "alerts" | "phone";
+export type SetupStepId = "teammate" | "folder" | "ticket" | "alerts" | "phone";
 
 export interface SetupFacts {
-  /** Claude Code is signed in on the Mac (null: not checked yet). */
-  signedIn: boolean | null;
+  /** Somebody sits at the desk: the first teammate is made, on whichever AI is signed in (null: not known yet). */
+  teammate: boolean | null;
   /** The board has a folder (every board is made with one). */
   folder: boolean;
   /** A ticket of this board has finished a run (it sits in Review or Done). */
@@ -22,7 +22,7 @@ export interface SetupStep {
 }
 
 export const SETUP_LABELS: Record<SetupStepId, string> = {
-  signin: "Sign in to Claude",
+  teammate: "Meet your first teammate",
   folder: "Pick your project folder",
   ticket: "Run your first ticket",
   alerts: "Get alerts on your phone",
@@ -43,9 +43,9 @@ export function boardIsNew(createdAt: string | undefined | null): boolean {
 
 /** The steps in order, or null until every fact is known (so the card doesn't show a step ticking a moment later). */
 export function setupSteps(f: SetupFacts): SetupStep[] | null {
-  if (f.signedIn === null || f.phoneAlerts === null || f.phoneOpened === null) return null;
+  if (f.teammate === null || f.phoneAlerts === null || f.phoneOpened === null) return null;
   const done: Record<SetupStepId, boolean> = {
-    signin: f.signedIn, folder: f.folder, ticket: f.ranTicket, alerts: f.phoneAlerts, phone: f.phoneOpened,
+    teammate: f.teammate, folder: f.folder, ticket: f.ranTicket, alerts: f.phoneAlerts, phone: f.phoneOpened,
   };
   return (Object.keys(SETUP_LABELS) as SetupStepId[]).map((id) => ({ id, label: SETUP_LABELS[id], done: done[id] }));
 }

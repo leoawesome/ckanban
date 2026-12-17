@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://ckanban.dev/contracts/schemas/floating-ais.schema.json",
-  "title": "Floating AIs",
-  "description": "floating-ais.json (data folder root): the user's choice of floating AI chats, the same on every board, browser and phone. Only the user's changes are saved: off lists the AIs switched off, order the user's order (AIs not in it go after, in the default order: Claude accounts in their list order, then codex, gemini, grok). Ids of AIs not on this Mac now are kept, so one that comes back keeps its choice. Written by ckanban_core::floating_ais::put (rust/core/src/floating_ais.rs; PUT /api/floating-ais; pretty JSON, 2-space indent, final newline, atomic temp+rename). Reading drops ids that aren't AI ids and repeats, and keeps at most 64 of each.",
+  "title": "Floating chats",
+  "description": "floating-ais.json (data folder root): the user's choice of who floats as a chat, the same on every board, browser and phone. Only the user's changes are saved: off lists the AIs switched off, on the other teammates switched on, order the user's order (the ones not in it go after, in the default order: claude, codex, gemini, grok, then teammates by handle). Ids the board doesn't know now are kept. claude:<account id> ids are one face per Claude account in older versions: without claude in order the file is theirs, and Claude takes the place of the first one and is off only when all are. Written by ckanban_core::floating_ais::put (rust/core/src/floating_ais.rs; PUT /api/floating-ais; pretty JSON, 2-space indent, final newline, atomic temp+rename). Reading drops ids in another shape and repeats, and keeps at most 200 of each.",
   "type": "object",
   "required": [
     "off",
@@ -15,17 +15,20 @@
     },
     "order": {
       "$ref": "#/$defs/ids"
+    },
+    "on": {
+      "$ref": "#/$defs/ids"
     }
   },
   "$defs": {
     "ids": {
       "type": "array",
-      "maxItems": 64,
+      "maxItems": 200,
       "items": {
         "type": "string",
-        "pattern": "^(claude:[A-Za-z0-9_-]{1,32}|codex|gemini|grok)$"
+        "pattern": "^[A-Za-z0-9:_@-]{1,80}$"
       },
-      "description": "AI ids, each at most once."
+      "description": "claude, codex, gemini, grok, teammate:<handle>, claude:<account id>, or a newer version's id; each at most once."
     }
   }
 }

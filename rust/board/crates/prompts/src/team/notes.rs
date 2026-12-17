@@ -1,8 +1,7 @@
-//! Huddle role notes (`src/huddle/huddle-notes.ts`): lessons the user saved from past huddles, added to the system
-//! prompt of every new agent of that role. Only the user writes them. General notes are global
-//! (`<home>/huddle-notes/<role>.md`), repo notes one board's (`profiles/<slug>/huddle-notes/<role>.md`); `_all` holds
-//! the notes for every role. Each file is a Markdown list, newest first, one note per line with its source in a
-//! trailing HTML comment. Plain helpers; files are in `store.rs`.
+//! One line of the teammates' memory and the Markdown files it is kept in (`memory.rs` says which file holds what and
+//! which lines a run gets). Each file is a Markdown list, newest first, one line per note, with where it came from, its
+//! date and its mark in a trailing HTML comment. The board's lessons, the lines for all boards and each teammate's own
+//! lines all use this one format. Plain helpers on text.
 
 use std::sync::LazyLock;
 
@@ -20,8 +19,9 @@ pub const ALL_ROLES: &str = "_all";
 pub const NOTES_CAP: usize = 30;
 /// A proposed lesson's text.
 pub const LESSON_MAX: usize = 200;
-/// A note's text (the user may write longer than an agent).
-pub const NOTE_MAX: usize = 400;
+/// A line's text, whoever writes it: room for two or three full sentences. A longer one is refused with this number,
+/// never cut (a cut line ends mid-sentence, and every run reads it like that).
+pub const NOTE_MAX: usize = 600;
 /// Lessons one done can propose.
 pub const MAX_LESSONS: usize = 3;
 
@@ -54,9 +54,12 @@ impl Scope {
 pub const REPLIES_TAG: &str = "for runs with you";
 /// A board lesson's tag when it is about doing the work: every run gets it.
 pub const WORK_TAG: &str = "for all runs";
+/// In the comment of a line whose source isn't known (written by hand without a comment, or kept from before sources
+/// were).
+pub const OLDER_TAG: &str = "older line";
 
 /// `HuddleNote`, fields in Bun's order.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Note {
     pub text: String,
     /// "you" (written by the user) or the handle of the agent that proposed it.
@@ -65,10 +68,17 @@ pub struct Note {
     pub date: Option<String>,
     /// The huddle it came from.
     pub huddle: Option<String>,
-    /// Board lessons only: Some(true) when it is only for runs the user talks to, Some(false) when it is about the work,
-    /// None when not sorted yet (older lines and huddle notes; every run gets those).
+    /// The ticket it came from (a correction the user made on it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ticket: Option<String>,
+    /// The mark "only when the user is there": Some(true) when it is only for runs the user talks to, Some(false) when
+    /// every run gets it, None when not sorted yet (every run gets those too).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub replies: Option<bool>,
+    /// Its source isn't known (`by` is then "you", so the clean-ups leave it alone as they always did). Not in the
+    /// JSON the old routes answer.
+    #[serde(skip)]
+    pub older: bool,
 }
 
 impl Note {
@@ -98,6 +108,8 @@ static COMMENT: LazyLock<Regex> = LazyLock::new(|| Regex::new("<!--|-->").expect
 static FROM: LazyLock<Regex> = LazyLock::new(|| Regex::new("^from @([a-zA-Z0-9_-]+)$").expect("from pattern"));
 static DATE: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[0-9]{4}-[0-9]{2}-[0-9]{2}$").expect("date pattern"));
 static HUDDLE: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[hH][uU][dD][dD][lL][eE] [hH]_[a-zA-Z0-9]+$").expect("huddle pattern"));
+static TICKET: LazyLock<Regex> = LazyLock::new(|| Regex::new("^ticket t_[a-zA-Z0-9_]+$").expect("ticket pattern"));
+static TICKET_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new("^t_[a-zA-Z0-9_]+$").expect("ticket id pattern"));
 static BY: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[a-zA-Z0-9_-]+$").expect("by pattern"));
 static HUDDLE_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[hH]_[a-zA-Z0-9]+$").expect("huddle id pattern"));
 
@@ -131,9 +143,11 @@ pub fn parse_notes(md: &str) -> Vec<Note> {
         let from = FROM.captures(src[0]).map(|c| c[1].to_string());
         out.push(Note {
             text: text.to_string(),
+            older: from.is_none() && src[0] != "by you",
             by: from.unwrap_or_else(|| "you".into()),
             date: src.iter().find(|s| DATE.is_match(s)).map(|s| s.to_string()),
             huddle: src.iter().find(|s| HUDDLE.is_match(s)).map(|s| s[7..].to_string()),
+            ticket: src.iter().find(|s| TICKET.is_match(s)).map(|s| s[7..].to_string()),
             replies: if src.contains(&REPLIES_TAG) {
                 Some(true)
             } else if src.contains(&WORK_TAG) {
@@ -151,11 +165,20 @@ pub fn replies_tag(n: &Note) -> Option<&'static str> {
     n.replies.map(|r| if r { REPLIES_TAG } else { WORK_TAG })
 }
 
-/// `noteSource`: "from @qa-1, 2026-10-10, huddle h_x" or "by you, 2026-10-10".
+/// Where a line came from, as its comment says it: "from @qa-1, 2026-10-10, huddle h_x", "from @board, 2026-12-01,
+/// ticket t_x, for all runs", "by you, 2026-10-10" or "older line".
 pub fn note_source(n: &Note) -> String {
-    let mut parts = vec![if n.by == "you" { "by you".to_string() } else { format!("from @{}", n.by) }];
+    let who = if n.older {
+        OLDER_TAG.to_string()
+    } else if n.by == "you" {
+        "by you".to_string()
+    } else {
+        format!("from @{}", n.by)
+    };
+    let mut parts = vec![who];
     parts.extend(n.date.clone().filter(|d| !d.is_empty()));
     parts.extend(n.huddle.clone().filter(|h| !h.is_empty()).map(|h| format!("huddle {h}")));
+    parts.extend(n.ticket.clone().filter(|t| !t.is_empty()).map(|t| format!("ticket {t}")));
     parts.extend(replies_tag(n).map(String::from));
     parts.join(", ")
 }
@@ -169,6 +192,24 @@ pub fn serialize_notes(role: &str, scope: Scope, notes: &[Note]) -> String {
         s.push_str(&format!("- {} <!-- {} -->\n", note_text(&n.text), note_source(n)));
     }
     s
+}
+
+/// The board's own file (`learned-rules.md`), the same lines under its own heading.
+pub fn serialize_rules(notes: &[Note]) -> String {
+    let mut out = String::from(RULES_HEAD);
+    for n in notes {
+        out.push_str(&format!("- {} <!-- {} -->\n", note_text(&n.text), note_source(n)));
+    }
+    out
+}
+
+/// The heading of `learned-rules.md`.
+pub const RULES_HEAD: &str =
+    "# Lessons learned on this board\n<!-- Newest first. Every run on this board gets these. Undo them from the Team tab's Learned view. -->\n\n";
+
+/// What makes two lines the same one: the text, spaces, capitals and the last full stop aside.
+pub fn note_key(text: &str) -> String {
+    note_text(text).to_lowercase().trim_end_matches('.').to_string()
 }
 
 /// `cleanNotes`: notes from a request body, checked (text required, one line, NOTE_MAX), source kept when well formed.
@@ -192,6 +233,8 @@ pub fn clean_notes(v: Option<&Value>) -> Result<Vec<Note>, String> {
                 by: f("by").filter(|b| BY.is_match(b)).unwrap_or("you").to_string(),
                 date: f("date").filter(|d| DATE.is_match(d)).map(String::from),
                 huddle: f("huddle").filter(|h| HUDDLE_ID.is_match(h)).map(String::from),
+                ticket: f("ticket").filter(|t| TICKET_ID.is_match(t)).map(String::from),
+                older: false,
                 replies: jsv::field(Some(x), "replies").and_then(Value::as_bool),
             })
         })
@@ -203,26 +246,6 @@ pub fn clean_notes(v: Option<&Value>) -> Result<Vec<Note>, String> {
 pub struct RoleNotes {
     pub general: Vec<Note>,
     pub repo: Vec<Note>,
-}
-
-/// `lessonsSection`: the "Lessons from past huddles" part of an agent's system prompt; empty when there are none.
-pub fn lessons_section(all: &RoleNotes, role: Option<&RoleNotes>, role_name: Option<&str>) -> String {
-    let lines = |ns: &[Note]| ns.iter().take(NOTES_CAP).map(|n| format!("- {}", note_text(&n.text))).collect::<Vec<_>>();
-    let every: Vec<String> = [lines(&all.general), lines(&all.repo)].concat();
-    let own: Vec<String> = role.map(|r| [lines(&r.general), lines(&r.repo)].concat()).unwrap_or_default();
-    let name = role_name.map_or("null".to_string(), String::from);
-    let parts: Vec<String> = [("For every role".to_string(), every), (format!("For your role ({name})"), own)]
-        .into_iter()
-        .filter(|(_, ls)| !ls.is_empty())
-        .map(|(title, ls)| format!("{title}:\n{}", ls.join("\n")))
-        .collect();
-    if parts.is_empty() {
-        return String::new();
-    }
-    format!(
-        "# Lessons from past huddles\nThe user saved these from earlier huddles. Follow them unless the brief or the user says otherwise here.\n{}",
-        parts.join("\n")
-    )
 }
 
 /// `cleanLessons`: lessons from a huddle_status / huddle_post call, checked.
@@ -277,5 +300,27 @@ mod tests {
         // An untagged note's JSON has no replies field, as before.
         assert!(serde_json::to_value(&ns[2]).unwrap().get("replies").is_none());
         assert_eq!(serde_json::to_value(&ns[0]).unwrap()["replies"], Value::Bool(true));
+    }
+
+    #[test]
+    fn a_line_keeps_where_it_came_from_and_one_without_a_source_says_so() {
+        let md = "- A <!-- from @board, 2026-12-01, ticket t_20261201_ab1c, for runs with you -->\n- B <!-- from @qa, 2026-11-10, huddle h_abc -->\n- C <!-- by you, 2026-12-02, for all runs -->\n- D\n- E <!-- note to self, 2026-10-01 -->\n";
+        let ns = parse_notes(md);
+        assert_eq!(ns[0].ticket.as_deref(), Some("t_20261201_ab1c"));
+        assert_eq!((ns[1].by.as_str(), ns[1].huddle.as_deref(), ns[1].ticket.as_deref()), ("qa", Some("h_abc"), None));
+        assert_eq!(ns.iter().map(|n| n.older).collect::<Vec<_>>(), vec![false, false, false, true, true]);
+        let out = serialize_rules(&ns);
+        assert!(out.starts_with(RULES_HEAD));
+        for l in [
+            "- A <!-- from @board, 2026-12-01, ticket t_20261201_ab1c, for runs with you -->",
+            "- B <!-- from @qa, 2026-11-10, huddle h_abc -->",
+            "- C <!-- by you, 2026-12-02, for all runs -->",
+            "- D <!-- older line -->",
+            "- E <!-- older line, 2026-10-01 -->",
+        ] {
+            assert!(out.lines().any(|x| x == l), "{l} in {out}");
+        }
+        assert_eq!(parse_notes(&out), ns, "it reads back as it was");
+        assert_eq!(serialize_notes("qa", Scope::Repo, &ns).lines().filter(|l| l.starts_with("- ")).collect::<Vec<_>>(), out.lines().filter(|l| l.starts_with("- ")).collect::<Vec<_>>(), "one format for every file");
     }
 }

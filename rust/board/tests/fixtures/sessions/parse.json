@@ -14966,7 +14966,7 @@
        "at": "2026-11-17T10:17:00.007Z",
        "role": "user",
        "kind": "board",
-       "text": "Board sent instructions to Claude"
+       "text": "Board sent instructions"
       },
       {
        "uuid": "a8",
@@ -15861,7 +15861,7 @@
        "at": "2026-11-17T10:17:00.007Z",
        "role": "user",
        "kind": "board",
-       "text": "Board sent instructions to Claude"
+       "text": "Board sent instructions"
       },
       {
        "uuid": "a8",

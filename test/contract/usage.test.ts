@@ -252,7 +252,7 @@ describe("GET /api/spend", () => {
     expect(boards[slug].name).toBe("Spender");
     // 0.25 + 0.05 (runs) + 0.02 (side call) + 0.4 (huddle agents) + 0.07 (quick chat)
     expect(boards[slug].costUsd).toBeCloseTo(0.79, 9);
-    expect(boards["~helper"]).toEqual({ slug: "~helper", name: "Helper", costUsd: 0.011 });
+    expect(boards["~helper"]).toEqual({ slug: "~helper", name: "Alerts", costUsd: 0.011 });
     expect(r.data.costUsd).toBeCloseTo(0.801, 9);
   });
 });

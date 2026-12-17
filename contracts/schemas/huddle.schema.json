@@ -64,6 +64,24 @@
     "host": { "type": ["string", "null"], "description": "Handle of the lead that runs the huddle. Null or missing: @main runs it." },
     "learnings": { "type": "array", "items": { "$ref": "#/$defs/learning" } },
     "handIns": { "type": "array", "items": { "$ref": "#/$defs/handIn" }, "description": "Oldest first." },
+    "waitUntil": { "type": ["string", "null"], "format": "date-time", "description": "The meeting hasn't started: it starts then, when everyone can come. Removed once it starts or is called off." },
+    "waitedUntil": { "type": "string", "format": "date-time", "description": "When a meeting that waited for everyone stopped waiting." },
+    "cancelledAt": { "type": "string", "format": "date-time", "description": "The user called it off before it started." },
+    "leftOut": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": ["handle"],
+        "properties": {
+          "handle": { "type": "string" },
+          "name": { "type": ["string", "null"] },
+          "restsTill": { "type": ["string", "null"], "format": "date-time" },
+          "why": { "type": ["string", "null"] }
+        }
+      },
+      "description": "People of the meeting it went ahead without (start option only)."
+    },
     "createdAt": { "type": "string", "format": "date-time" },
     "updatedAt": { "type": "string", "format": "date-time" },
     "closedAt": { "type": ["string", "null"], "format": "date-time" }
@@ -80,7 +98,7 @@
         "preset": { "type": ["string", "null"] },
         "prompt": { "type": "string", "description": "Empty for @you and invited ticket mains." },
         "focus": { "type": "string" },
-        "twinOf": { "type": "string", "description": "A twin's seat: the handle of the seat it copies (POST /huddles/:hid/twins)." },
+        "twinOf": { "type": "string", "description": "Old huddles only: the seat this one copied when twins existed. Not read." },
         "model": { "type": ["string", "null"] },
         "mode": { "enum": ["tagged", "monitor"] },
         "lead": { "type": "boolean" },
@@ -146,6 +164,7 @@
             "reason": { "type": "string" },
             "from": { "type": "string", "description": "The AI that couldn't run." },
             "to": { "type": ["string", "null"], "description": "fallback: the AI it runs on for the rest of the huddle." },
+            "meeting": { "type": "boolean", "description": "Paused because the whole meeting waits for everyone (waitUntil on the huddle)." },
             "told": { "type": "array", "items": { "type": "string" }, "description": "Senders already told when it reads their message." }
           },
           "description": "Agents: null, or why it isn't on its saved AI now."
@@ -154,6 +173,7 @@
         "aiHeld": { "type": ["string", "null"], "description": "The reason whose wait or pause note went out; no new note for it until a run works." },
         "aiBack": { "type": ["string", "null"], "description": "The \"can run again\" note, posted once a run on that AI works." },
         "modelNoted": { "type": "boolean", "description": "The note that its saved model is gone went out." },
+        "gone": { "type": "boolean", "description": "Written when the huddle closes: its teammate had been deleted." },
         "galleryNew": { "type": "boolean", "description": "Its teammate was added from the gallery by itself just before it joined." },
         "statusReason": { "type": ["string", "null"] },
         "kind": { "enum": ["agent", "ticket-main", "human"] },

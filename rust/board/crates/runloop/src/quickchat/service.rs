@@ -23,9 +23,11 @@ use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 use tokio::sync::watch;
 
-use super::ai::{self, ChatAi};
+use super::ai::{self, Talk};
 use super::index::{CHAT_PAGE, Chat, ChatIndex};
 use ckanban_core::claude_accounts::{self as claude_accounts, Accounts};
+use crate::team::ai::{RunOn, run_on, saved_for};
+use crate::team::who::Who;
 use super::text::{self, CONTINUE_TEXT, Draft, DraftTracker, MESSAGE_MAX, TITLE_MAX};
 use crate::bus::Bus;
 use crate::runs::activity::summarize_event;
@@ -157,6 +159,7 @@ pub struct QuickChats {
     /// The ckanban connection list for runs (board mode sets it): a chat's run gets the connections on for its AI and
     /// board.
     connections: std::sync::OnceLock<Arc<crate::runs::connections::Connections>>,
+    team: std::sync::OnceLock<Arc<crate::team::Team>>,
     /// Whether a board's list has one of the user's own Chromes (board mode sets it): Claude in Chrome only then.
     chrome_on: std::sync::OnceLock<Arc<dyn Fn(&str) -> bool + Send + Sync>>,
     /// Saves a key box's keys for a board (board mode sets it; the same store as a ticket's key box).
@@ -170,25 +173,41 @@ pub struct QuickChats {
     account_signed_in: std::sync::OnceLock<Arc<dyn Fn(&str) -> Option<bool> + Send + Sync>>,
 }
 
-/// The AI a chat's runs use and, for Claude, the account: the chat's own `ai` (none: Claude A; an account no longer on
-/// the list: no account, and `execute` refuses to start that reply).
-fn chat_ai(c: &Map<String, Value>, list: &Accounts) -> (&'static str, Option<String>) {
-    match ai::parse(&ai::chat_ai_id(c), list) {
-        Some(ChatAi::Claude(a)) => (crate::provider::CLAUDE, Some(a)),
-        Some(ChatAi::Other(k)) => (k, None),
-        None => (crate::provider::CLAUDE, None),
-    }
+/// The most notes of an account change a chat keeps (the newest).
+const SWAPS_MAX: usize = 50;
+
+/// What the AI gets when its reply was cut off by a usage limit and goes on with another account, or is sent again
+/// after one. Never shown in the chat.
+fn limit_resume() -> String {
+    crate::prompts::js::context(
+        "Board: carry on after a usage limit",
+        "Your reply stopped at a usage limit. Carry on now where you stopped: answer the user's last message if you haven't yet.",
+        &[(crate::sessions::markers::HIDDEN_ATTR, crate::sessions::markers::HIDDEN_RESUME.to_string())],
+    )
 }
 
-/// What a chat's run on AI `ai` (and Claude `account`) changes in its setup. Another AI gets the same access a Claude
-/// chat has, on the board's model for it. A Claude chat runs on its own account, not the one new runs use (Claude in
-/// Chrome then only on Chrome's account).
-fn fit_to_ai(setup: &mut RunSetup, profile: &Map<String, Value>, ai: &str, account: Option<String>) {
+/// What a chat's run on AI `ai` (and Claude `account`) changes in its setup: the model and effort of its teammate
+/// (`on`), else the board's for that AI. Another AI gets the same access a Claude chat has. A Claude chat runs on the
+/// account picked for this reply (Claude in Chrome then only on Chrome's account).
+fn fit_to_ai(setup: &mut RunSetup, profile: &Map<String, Value>, ai: &str, on: Option<&RunOn>, account: Option<String>) {
     if ai != crate::provider::CLAUDE {
         (setup.model, setup.effort) = crate::provider::board_model(Some(profile), ai);
     } else {
         setup.account = account;
     }
+    if let Some(on) = on {
+        setup.model = on.model.clone().or(setup.model.take());
+        setup.effort = on.effort.clone().or(setup.effort.take());
+    }
+}
+
+/// How a reply goes round again: in a new conversation after the old one was lost (`healed`), or with another message
+/// (`prompt`) on another account after a usage limit (`swaps` so far).
+#[derive(Clone, Default)]
+struct Again {
+    healed: bool,
+    prompt: Option<String>,
+    swaps: usize,
 }
 
 fn key(slug: &str, id: &str) -> String {
@@ -246,6 +265,7 @@ impl QuickChats {
                 extras: std::sync::OnceLock::new(),
                 key_env: std::sync::OnceLock::new(),
                 connections: std::sync::OnceLock::new(),
+                team: std::sync::OnceLock::new(),
                 chrome_on: std::sync::OnceLock::new(),
                 save_keys: std::sync::OnceLock::new(),
                 mask_json: std::sync::OnceLock::new(),
@@ -257,6 +277,11 @@ impl QuickChats {
 
     fn arc(&self) -> Arc<Self> {
         self.me.upgrade().expect("quick chats alive")
+    }
+
+    /// The boards' teammates: an AI's own may have another handle, which its memory is under.
+    pub fn set_team(&self, t: Arc<crate::team::Team>) {
+        let _ = self.team.set(t);
     }
 
     /// Board mode plugs in the ckanban connection list for runs.
@@ -295,45 +320,77 @@ impl QuickChats {
         }
     }
 
-    /// Why a reply of a chat on AI `ai_id` can't start now (its Claude account is out of usage, signed out or gone), as
-    /// the 409 answer's body (`ai::blocked`); None when it can (and for every AI other than Claude). Blocking (the
-    /// small accounts file, and the account's saved usage).
-    pub fn account_block(&self, ai_id: &str) -> Option<Value> {
-        let acct = ckanban_core::floating_ais::claude_account(ai_id)?;
-        let list = Accounts::load(&self.dir.root);
-        let now = now_ms();
-        let clock = |at: f64| crate::runloop::limit::clock_time(at, now);
-        ai::blocked(&list, &self.dir.root, acct, now, &|id| self.account_is_signed_in(id), &clock)
+    /// The board's teammates, from memory. None without a team (tests).
+    fn who(&self, slug: &str) -> Option<Arc<Who>> {
+        self.team.get().map(|t| t.who(slug))
     }
 
-    /// The account check for a message to an existing chat (`account_block`): only when no reply is under way (a
+    /// Who chat `c` is with.
+    pub fn talk(&self, slug: &str, c: &Map<String, Value>) -> Talk {
+        ai::talk(c, self.who(slug).as_deref())
+    }
+
+    /// The Claude account a reply of `talk` starts on now (None for another AI), or why it can't start, as the 409
+    /// answer's body (`ai::block`): every account it may use is out of usage or signed out, or another AI is at its
+    /// limit. Blocking (the small accounts file, and the accounts' saved usage).
+    pub fn ready(&self, talk: &Talk) -> Result<Option<String>, Value> {
+        let now = now_ms();
+        let clock = |at: f64| crate::runloop::limit::clock_time(at, now);
+        if talk.ai == crate::provider::CLAUDE {
+            let list = Accounts::load(&self.dir.root);
+            return ai::pick_account(talk, &list, &self.dir.root, now, &|id| self.account_is_signed_in(id), &clock).map(Some);
+        }
+        // Only a limit with a known reset: not set up or signed out is left to the run, which says what is missing.
+        let till = self.team.get().map(|t| t.work(talk.ai, None)).filter(|w| !w.can).and_then(|w| w.rests_till);
+        match till.as_deref().and_then(ckanban_core::time::parse_date).filter(|t| *t > now) {
+            Some(t) => Err(self.other_out(talk, Some(t), &clock)),
+            None => Ok(None),
+        }
+    }
+
+    fn other_out(&self, talk: &Talk, until: Option<f64>, clock: &dyn Fn(f64) -> String) -> Value {
+        let what = if talk.face == talk.ai { "it is".to_string() } else { format!("{} is", crate::provider::provider_name(talk.ai)) };
+        ai::block(&talk.face, "account-out", ai::resting(&talk.name, &what, until, clock), until)
+    }
+
+    /// Why a message to an existing chat can't be answered now (`ready`): asked only when no reply is under way (a
     /// message during one goes to it). Blocking.
     pub fn chat_block(&self, slug: &str, c: &Map<String, Value>) -> Option<Value> {
         if js::truthy(c.get("ticketId")) || self.is_running(slug, s(c, "id").unwrap_or("")) {
             return None;
         }
-        self.account_block(&ai::chat_ai_id(c))
+        self.ready(&self.talk(slug, c)).err()
     }
 
-    /// The AI id a new chat may be made on: Err 400 for an id the board doesn't know now. Blocking (the small
-    /// accounts file).
-    pub fn check_ai(&self, id: &str) -> Result<(), ChatError> {
-        match ai::parse(id, &Accounts::load(&self.dir.root)) {
-            Some(_) => Ok(()),
-            None => fail(400, format!("unknown AI: {id} (use claude:<account id> for a Claude account on this Mac, codex, gemini or grok)")),
+    /// What a chat with `id` (an AI or a teammate's face id) saves: Err 400 for an id the board doesn't know now.
+    /// Blocking (the small accounts file).
+    pub fn fields_for(&self, slug: &str, id: &str) -> Result<Map<String, Value>, ChatError> {
+        match ai::fields_for(id, self.who(slug).as_deref(), &Accounts::load(&self.dir.root), &now()) {
+            Some(f) => Ok(f),
+            None => fail(400, format!("unknown AI: {id} (use claude, codex, gemini, grok or teammate:<name> for a teammate on this board)")),
         }
     }
 
-    /// PATCH `{ai}`: the chat's next replies use that AI. Another Claude account carries on in the same conversation
-    /// (Claude's history is shared between accounts); another kind of AI starts a fresh conversation at its next reply
-    /// (`execute`). Blocking.
-    pub fn set_ai(&self, slug: &str, id: &str, ai_id: &str) -> Result<Value, ChatError> {
-        self.get_or_404(slug, id)?;
-        self.check_ai(ai_id)?;
-        match self.patch(slug, id, obj(json!({ "ai": ai_id }))) {
-            Some(c) => Ok(self.view(slug, &c)),
-            None => fail(404, "chat not found"),
+    /// PATCH `{ai}`: the chat's next replies are from that AI or teammate, in a fresh conversation (`execute`); nothing
+    /// changes when the chat is with it already. Blocking.
+    pub fn set_ai(&self, slug: &str, id: &str, face: &str) -> Result<Value, ChatError> {
+        let c = self.get_or_404(slug, id)?;
+        let fields = self.fields_for(slug, face)?;
+        let who = self.who(slug);
+        if ai::face_of(&c, who.as_deref()) == ai::face_of(&fields, who.as_deref()) && !c.contains_key("teammate") {
+            return Ok(self.view(slug, &c));
         }
+        let next = {
+            let _w = self.writes.lock();
+            let mut c = (*self.get_or_404(slug, id)?).clone();
+            for k in ai::TALK_FIELDS {
+                c.shift_remove(k);
+            }
+            c.extend(fields);
+            self.save(slug, c)
+        };
+        self.emit(slug, &next);
+        Ok(self.view(slug, &next))
     }
 
     /// R7a plugs the restart gate in here.
@@ -413,30 +470,40 @@ impl QuickChats {
         self.page_on(slug, limit, before, None)
     }
 
-    /// The board's chats on one AI (`ai`: its id; a chat without one counts as `claude:default`), latest first, from the
-    /// kept index (no file read). Every chat with None.
-    pub fn list_on(&self, slug: &str, ai_id: Option<&str>) -> Arc<Vec<Chat>> {
+    /// The board's chats with one AI or teammate (`face`), latest first, from the kept index (no file read): every
+    /// Claude chat is under `claude`, whichever account it was made on. Every chat with None.
+    pub fn list_on(&self, slug: &str, face: Option<&str>) -> Arc<Vec<Chat>> {
         let all = self.index.all(slug);
-        match ai_id {
-            None => all,
-            // A pass over the chats already in memory (one string compare each): no file is read.
-            Some(want) => Arc::new(all.iter().filter(|c| ai::chat_ai_id(c) == want).cloned().collect()),
-        }
+        let Some(face) = face else { return all };
+        let who = self.who(slug);
+        let want = ai::face_now(face, who.as_deref());
+        // A pass over the chats already in memory (a few string compares each): no file is read.
+        Arc::new(all.iter().filter(|c| ai::face_of(c, who.as_deref()) == want).cloned().collect())
     }
 
-    /// `page` of the chats on one AI (`list_on`).
-    pub fn page_on(&self, slug: &str, limit: f64, before: Option<&str>, ai_id: Option<&str>) -> (Vec<Chat>, Option<String>) {
-        let list = self.list_on(slug, ai_id);
+    /// `page` of the chats with one AI or teammate (`list_on`).
+    pub fn page_on(&self, slug: &str, limit: f64, before: Option<&str>, face: Option<&str>) -> (Vec<Chat>, Option<String>) {
+        let list = self.list_on(slug, face);
         ChatIndex::page(&list, if limit.is_nan() { CHAT_PAGE } else { limit }, before)
+    }
+
+    /// `view` of each chat of a list: the board's teammates are asked for once.
+    pub fn views(&self, slug: &str, chats: &[Chat]) -> Vec<Value> {
+        let who = self.who(slug);
+        chats.iter().map(|c| self.view_in(slug, c, who.as_deref())).collect()
     }
 
     /// `view`: the chat plus its live state.
     pub fn view(&self, slug: &str, c: &Map<String, Value>) -> Value {
+        self.view_in(slug, c, self.who(slug).as_deref())
+    }
+
+    fn view_in(&self, slug: &str, c: &Map<String, Value>, who: Option<&Who>) -> Value {
         let id = s(c, "id").unwrap_or("");
         let run = self.runs.lock().get(&key(slug, id)).cloned();
         let mut out = Map::new();
         for (k, v) in c {
-            if k != "pending" && k != "interrupted" && k != "title" {
+            if !["pending", "interrupted", "title", "accountSwaps"].contains(&k.as_str()) {
                 out.insert(k.clone(), v.clone());
             }
         }
@@ -446,6 +513,11 @@ impl QuickChats {
             None => Value::String(text::auto_title(s(c, "firstMessage"))),
         });
         out.insert("renamed".into(), Value::Bool(js::truthy(title)));
+        // Who it is with now: the list's filter and the floating faces go by it.
+        out.insert("face".into(), Value::String(ai::face_of(c, who)));
+        if let Some(gone) = ai::gone_of(c, who) {
+            out.insert("goneTeammate".into(), Value::String(gone));
+        }
         out.insert("running".into(), Value::Bool(run.is_some()));
         let (activity, later) = run.as_ref().map_or((None, 0), |r| {
             let st = r.state.lock();
@@ -536,9 +608,9 @@ impl QuickChats {
         self.send_with(slug, id, text_in, None, false)
     }
 
-    /// A new chat on AI `ai_id` (checked by the caller with `check_ai`), starting with its first message.
-    pub fn send_new_on(&self, slug: &str, text_in: &str, ai_id: Option<String>) -> Result<Value, ChatError> {
-        self.send_with(slug, None, text_in, ai_id, false)
+    /// A new chat with the AI or teammate `fields` names (`fields_for`), starting with its first message.
+    pub fn send_new_on(&self, slug: &str, text_in: &str, fields: Map<String, Value>) -> Result<Value, ChatError> {
+        self.send_with(slug, None, text_in, Some(fields), false)
     }
 
     /// `send` to an existing chat for a new run: a reply in progress doesn't read it, the run after it does (a key
@@ -547,8 +619,8 @@ impl QuickChats {
         self.send_with(slug, Some(id), text_in, None, true)
     }
 
-    /// `new_ai`: the AI a new chat is made on (none: Claude A).
-    fn send_with(&self, slug: &str, id: Option<&str>, text_in: &str, new_ai: Option<String>, next_run: bool) -> Result<Value, ChatError> {
+    /// `with`: who a new chat is with (`fields_for`; none: Claude).
+    fn send_with(&self, slug: &str, id: Option<&str>, text_in: &str, with: Option<Map<String, Value>>, next_run: bool) -> Result<Value, ChatError> {
         let Some(profile) = self.profile(slug) else { return fail(404, format!("board {slug} not found")) };
         let msg = js::trim(text_in).to_string();
         if msg.is_empty() {
@@ -566,9 +638,7 @@ impl QuickChats {
                     "updatedAt": at, "started": false, "ticketId": null, "error": null,
                 });
                 let mut m = v.as_object().cloned().unwrap_or_default();
-                if let Some(a) = new_ai {
-                    m.insert("ai".into(), Value::String(a));
-                }
+                m.extend(with.unwrap_or_default());
                 m
             }
             Some(id) => {
@@ -644,7 +714,7 @@ impl QuickChats {
         self.runs.lock().insert(key(slug, &id), run.clone());
         let me = self.arc();
         self.rt.spawn(async move {
-            if let Err(e) = me.clone().execute(run.clone(), profile, c, false).await {
+            if let Err(e) = me.clone().execute(run.clone(), profile, c, Again::default()).await {
                 eprintln!("[board] quick chat {}/{}: {e}", run.slug, run.id);
                 let (m, r) = (me.clone(), run.clone());
                 let _ = tokio::task::spawn_blocking(move || m.patch(&r.slug, &r.id, obj(json!({ "error": e })))).await;
@@ -656,42 +726,46 @@ impl QuickChats {
         });
     }
 
-    fn execute(self: Arc<Self>, run: Arc<ActiveChat>, profile: Map<String, Value>, c: Chat, healed: bool) -> futures_util::future::BoxFuture<'static, Result<(), String>> {
+    fn execute(self: Arc<Self>, run: Arc<ActiveChat>, profile: Map<String, Value>, c: Chat, again: Again) -> futures_util::future::BoxFuture<'static, Result<(), String>> {
         Box::pin(async move {
             let (slug, id) = (run.slug.clone(), run.id.clone());
-            // A chat runs on its own AI (`ai`, Claude A without one), a Claude chat on its own account. A chat whose
-            // conversation is on another AI than that (the chat's AI changed) carries on in a new conversation and keeps
-            // the old one listed in `earlierSessions`, so it still shows above a "Fresh chat from here." note.
-            let root = self.dir.root.clone();
-            let list = tokio::task::spawn_blocking(move || Accounts::load(&root)).await.unwrap_or_default();
-            let (ai, account) = chat_ai(&c, &list);
-            // A Claude chat's own account is out of usage, signed out or gone (a box answer's reply, a queued message, or
-            // it changed after the route's check): no run starts, and never on another account. The chat keeps the
-            // route's 409 words in `error` and the whole answer (and the message not sent) in `accountBlock`.
-            if ai == crate::provider::CLAUDE {
-                let me = self.clone();
-                let (sl, cid, ai_id, prompt) = (slug.clone(), id.clone(), ai::chat_ai_id(&c), run.prompt.clone());
-                let blocked = tokio::task::spawn_blocking(move || {
-                    let mut block = me.account_block(&ai_id)?;
-                    let error = block.get("error").cloned().unwrap_or(Value::Null);
-                    if let Some(b) = block.as_object_mut() {
-                        b.insert("unsent".into(), Value::String(prompt));
+            let prompt_in = again.prompt.clone().unwrap_or_else(|| run.prompt.clone());
+            // Who it is with, and the Claude account with usage left that answers: picked now, for this reply. None (a
+            // box answer's reply, a queued message, or it ran out after the route's check): no run starts. The chat
+            // keeps the route's 409 words in `error` and the whole answer (and the message not sent) in `accountBlock`.
+            let me = self.clone();
+            let (sl, cid, c0, unsent) = (slug.clone(), id.clone(), c.clone(), prompt_in.clone());
+            let got = tokio::task::spawn_blocking(move || {
+                let talk = me.talk(&sl, &c0);
+                match me.ready(&talk) {
+                    Ok(account) => Some((talk, account)),
+                    Err(block) => {
+                        me.hold(&sl, &cid, block, &unsent);
+                        None
                     }
-                    me.patch(&sl, &cid, obj(json!({ "error": error, "accountBlock": block })));
-                    Some(())
-                })
-                .await
-                .ok()
-                .flatten();
-                if blocked.is_some() {
-                    return Ok(());
                 }
-            }
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+            let Some((talk, account)) = got else { return Ok(()) };
+            let ai = talk.ai;
             let mut c = c;
-            if c.get("provider").and_then(Value::as_str).unwrap_or(crate::provider::CLAUDE) != ai {
+            // A chat whose conversation is on another AI, or with another teammate, than it is with now carries on in a
+            // new conversation and keeps the old one listed in `earlierSessions`, so it still shows above a "Fresh chat
+            // from here." note. `conversationWith`: the teammate (as the chat names it) the conversation is with.
+            let with = |c: &Map<String, Value>, k: &str| s(c, k).filter(|x| !x.is_empty()).map(str::to_string);
+            let teammate = with(&c, "teammate");
+            if with(&c, "provider").as_deref().unwrap_or(crate::provider::CLAUDE) != ai || with(&c, "conversationWith") != teammate {
                 let me = self.clone();
                 let (sl, cid) = (slug.clone(), id.clone());
                 let mut fresh = obj(json!({ "sessionId": text::random_uuid(), "started": false, "provider": if ai == crate::provider::CLAUDE { Value::Null } else { ai.into() } }));
+                if teammate.is_some() || c.contains_key("conversationWith") {
+                    fresh.insert("conversationWith".into(), json!(teammate));
+                }
+                // The AI it runs on, for when the teammate is deleted later.
+                if teammate.is_some() && talk.gone.is_none() {
+                    fresh.insert("ai".into(), if ai == crate::provider::CLAUDE { json!("claude:default") } else { json!(ai) });
+                }
                 if js::truthy(c.get("started")) && let Some(old) = s(&c, "sessionId").filter(|x| !x.is_empty()) {
                     let mut earlier = c.get("earlierSessions").and_then(Value::as_array).cloned().unwrap_or_default();
                     earlier.push(json!({ "sessionId": old, "endedAt": now() }));
@@ -705,7 +779,7 @@ impl QuickChats {
             let provider = self.providers.get(ai).unwrap_or_else(|| self.provider.clone());
             // Claude's file for a conversation that already started is gone (Claude Code deletes old ones): carry on in a
             // new conversation that gets the old chat as text, before trying a resume that can only fail.
-            if !healed && ai == crate::provider::CLAUDE && js::truthy(c.get("started")) {
+            if !again.healed && ai == crate::provider::CLAUDE && js::truthy(c.get("started")) {
                 let me = self.clone();
                 let (sl, cid, c0) = (slug.clone(), id.clone(), c.clone());
                 let next = tokio::task::spawn_blocking(move || {
@@ -732,8 +806,18 @@ impl QuickChats {
                     return Ok(());
                 }
             }
-            let mut setup = self.run_setup(&slug, &profile, &c, resume)?;
-            fit_to_ai(&mut setup, &profile, ai, account);
+            let mut setup = {
+                let me = self.clone();
+                let (sl, p, c0, t, a) = (slug.clone(), profile.clone(), c.clone(), talk.clone(), account.clone());
+                tokio::task::spawn_blocking(move || me.run_setup(&sl, &p, &c0, &t, a, resume)).await.map_err(|e| e.to_string())??
+            };
+            if let Some(a) = account.clone() {
+                let me = self.clone();
+                let (sl, cid) = (slug.clone(), id.clone());
+                if let Ok(Some(next)) = tokio::task::spawn_blocking(move || me.note_account(&sl, &cid, &a)).await {
+                    c = next;
+                }
+            }
             setup.cwd = PathBuf::from(profile.get("path").and_then(Value::as_str).unwrap_or("."));
             // The chat gets the ckanban connections on for its AI and board, under a claim that ends with this reply's run.
             let conn_key = format!("chat:{slug}/{id}");
@@ -754,9 +838,26 @@ impl QuickChats {
                 None
             };
             let did_carry = carried.is_some();
+            // What this AI remembers, once: with the first message of its conversation. A slash command must stay the
+            // whole message, so then it goes with the run's instructions.
+            let memory = if resume {
+                String::new()
+            } else {
+                let (root, sl) = (self.dir.root.clone(), slug.clone());
+                let name = talk.row.as_ref().and_then(|r| s(r, "name")).unwrap_or(ai).to_string();
+                tokio::task::spawn_blocking(move || crate::team::memory::for_run(&DataDir::new(root), &sl, Some(&name), true)).await.unwrap_or_default()
+            };
             let prompt = match carried {
-                Some(t) => format!("{}\n\n{}", run.prompt, crate::prompts::chat::quick_lost_block(&t.text)),
-                None => run.prompt.clone(),
+                Some(t) => format!("{prompt_in}\n\n{}", crate::prompts::chat::quick_lost_block(&t.text)),
+                None => prompt_in.clone(),
+            };
+            let prompt = if memory.is_empty() {
+                prompt
+            } else if prompt_in.trim_start().starts_with('/') {
+                setup.instructions = Some(format!("{}\n\n{memory}", setup.instructions.unwrap_or_default()));
+                prompt
+            } else {
+                format!("{prompt}\n\n{}", crate::prompts::chat::memory_block(&memory))
             };
             setup.prompt = Some(text::localize_attachments(&prompt, &self.attachments_dir()));
             let me = self.clone();
@@ -774,6 +875,11 @@ impl QuickChats {
                 }
                 me.on_event(&r, ev)
             });
+            let _work = {
+                let (team, sl) = (self.team.get().cloned(), slug.clone());
+                let name = tokio::task::spawn_blocking(move || team.map_or_else(|| ai.to_string(), |t| t.who(&sl).name_of_ai(ai))).await.ok();
+                crate::activity::start_by(crate::activity::Kind::Floating, &slug, None, s(&c, "title"), name.as_deref(), Some(&id))
+            };
             let handle = {
                 let mut st = run.state.lock();
                 let h = provider.start(setup, RunWatch { on_event, on_waiting: None, stall_ms: 0, on_stall: None });
@@ -798,7 +904,8 @@ impl QuickChats {
             }
             let me = self.clone();
             let (run2, out2, handle2, c2, pv) = (run.clone(), out.clone(), handle.clone(), c.clone(), provider.clone());
-            let next = tokio::task::spawn_blocking(move || {
+            let healed = again.healed;
+            let next = tokio::task::spawn_blocking(move || -> Option<(Chat, Again)> {
                 let started = resume || run2.state.lock().started || me.session_exists(&sid);
                 let mut patch = obj(json!({ "started": started, "updatedAt": now() }));
                 if started && js::truthy(c2.get("carryChat")) {
@@ -809,6 +916,22 @@ impl QuickChats {
                     {
                         patch.insert("earlierSessions".into(), list);
                     }
+                }
+                // A usage limit: another account with usage left goes on at once in the same conversation; with none the
+                // chat says until when it rests.
+                let limit = if out2.code != 0 && !handle2.stopped() { pv.limit(&out2.events, &out2.stderr) } else { None };
+                if let Some(hit) = limit {
+                    let reset = hit.resets_at_ms.unwrap_or_else(|| crate::runloop::limit::parse_reset(&hit.message, now_ms()));
+                    let text = if started { limit_resume() } else { prompt_in.clone() };
+                    let saved = me.patch(&run2.slug, &run2.id, patch)?;
+                    return match me.after_limit(&talk, account.as_deref(), reset) {
+                        Ok(()) if again.swaps < claude_accounts::MAX_ACCOUNTS => Some((saved, Again { prompt: Some(text), swaps: again.swaps + 1, healed: false })),
+                        Ok(()) => None,
+                        Err(block) => {
+                            me.hold(&run2.slug, &run2.id, block, &text);
+                            None
+                        }
+                    };
                 }
                 if out2.code != 0 && !handle2.stopped() {
                     let result = out2.events.iter().rev().find(|e| e.get("type").and_then(Value::as_str) == Some("result"));
@@ -828,7 +951,7 @@ impl QuickChats {
                         let fresh = me.continue_lost(&run2.slug, &run2.id, &cur);
                         if let Some(f) = fresh {
                             run2.state.lock().started = false;
-                            return Some(f);
+                            return Some((f, Again { healed: true, ..again.clone() }));
                         }
                     }
                     patch.insert("error".into(), Value::String(text::error_line(&error)));
@@ -839,11 +962,84 @@ impl QuickChats {
             })
             .await
             .unwrap_or(None);
-            if let Some(fresh) = next {
-                return self.execute(run, profile, fresh, true).await;
+            if let Some((c, again)) = next {
+                let stopped = {
+                    let st = run.state.lock();
+                    st.stop_requested || self.shutting_down.load(Ordering::SeqCst)
+                };
+                if !stopped {
+                    return self.execute(run, profile, c, again).await;
+                }
             }
             Ok(())
         })
+    }
+
+    /// The reply can't start, or stopped at a limit with no account left: the chat says why and until when
+    /// (`error`), and keeps the whole answer with the message that would go on (`accountBlock`). Blocking.
+    fn hold(&self, slug: &str, id: &str, mut block: Value, unsent: &str) {
+        let error = block.get("error").cloned().unwrap_or(Value::Null);
+        block["unsent"] = json!(unsent);
+        self.patch(slug, id, obj(json!({ "error": error, "accountBlock": block })));
+    }
+
+    /// Saves the account this reply runs on (`claudeAccount`, with several accounts), and a line for the chat when it
+    /// isn't the one before (`accountSwaps`). None: nothing to save. Blocking.
+    fn note_account(&self, slug: &str, id: &str, account: &str) -> Option<Chat> {
+        let list = Accounts::load(&self.dir.root);
+        let now_on = list.get(account).filter(|_| list.list.len() > 1)?;
+        let c = self.get(slug, id)?;
+        // A chat from when each account had its own face ran on that one.
+        let before = match c.get("claudeAccount").and_then(|a| a.get("id")).and_then(Value::as_str) {
+            Some(a) => Some(a.to_string()),
+            None if js::truthy(c.get("started")) && !c.contains_key("teammate") => {
+                Some(s(&c, "ai").and_then(ckanban_core::floating_ais::claude_account).unwrap_or(claude_accounts::DEFAULT_ID).to_string())
+            }
+            None => None,
+        };
+        if before.as_deref() == Some(account) && c.contains_key("claudeAccount") {
+            return None;
+        }
+        let mut patch = obj(json!({ "claudeAccount": { "id": account, "name": now_on.name } }));
+        if let Some(from) = before.filter(|b| b != account) {
+            let at = now_ms();
+            let back = list.out.get(&from).copied().filter(|r| *r > at).or_else(|| claude_accounts::full_until(&self.dir.root, &from, at));
+            let line = ai::swap_line(&list, &from, account, back, &|t| crate::runloop::limit::clock_time(t, at));
+            let mut swaps = c.get("accountSwaps").and_then(Value::as_array).cloned().unwrap_or_default();
+            swaps.push(json!({ "at": iso(at), "text": line }));
+            let old = swaps.len().saturating_sub(SWAPS_MAX);
+            patch.insert("accountSwaps".into(), Value::Array(swaps.split_off(old)));
+        }
+        self.patch(slug, id, patch)
+    }
+
+    /// A reply of `talk` stopped at a usage limit that resets at `reset`: marks its Claude account out, as a ticket's run
+    /// does (new runs move on when "Switch by itself" is on). Ok: another account can go on now. Err: why not (`block`).
+    /// Blocking.
+    fn after_limit(&self, talk: &Talk, account: Option<&str>, reset: f64) -> Result<(), Value> {
+        let now = now_ms();
+        let clock = |at: f64| crate::runloop::limit::clock_time(at, now);
+        let Some(account) = account else { return Err(self.other_out(talk, Some(reset), &clock)) };
+        let root = self.dir.root.clone();
+        let marked = claude_accounts::update(&root, |a| if a.list.len() < 2 { (false, None) } else { (true, Some(a.ran_out(&root, account, reset, now))) });
+        match marked {
+            Ok(Some(switch)) => {
+                if let Some(s) = switch {
+                    let text = crate::runloop::accounts::switch_text(&s, now);
+                    eprintln!("[board] Claude accounts: {text}");
+                    self.bus.emit_json(json!({ "type": "claude-accounts.switched", "text": text }));
+                }
+                let next = self.ready(talk)?;
+                // Never the same account again: it just said it is out.
+                if next.as_deref() != Some(account) {
+                    return Ok(());
+                }
+            }
+            Ok(None) => {}
+            Err(e) => eprintln!("[board] Claude accounts: could not save: {e}"),
+        }
+        let what = if talk.face == crate::provider::CLAUDE { "it is" } else { "Claude is" };
+        Err(ai::block(&talk.face, "account-out", ai::resting(&talk.name, what, Some(reset), &clock), Some(reset)))
     }
 
     /// One event of a chat's run: drafts, the run log, the activity line. Runs on the run's task: no waiting.
@@ -914,14 +1110,15 @@ impl QuickChats {
     pub fn context_spec(&self, slug: &str, id: &str) -> Result<Option<crate::chat::context::ContextSpec>, String> {
         let (Some(c), Some(profile)) = (self.get(slug, id), self.profile(slug)) else { return Ok(None) };
         // Claude's own `/context` only reads a Claude conversation.
-        if chat_ai(&c, &Accounts::load(&self.dir.root)).0 != crate::provider::CLAUDE {
+        let talk = self.talk(slug, &c);
+        if talk.ai != crate::provider::CLAUDE {
             return Ok(None);
         }
         let sid = s(&c, "sessionId").unwrap_or("").to_string();
         if !self.session_exists(&sid) {
             return Ok(None);
         }
-        let setup = self.run_setup(slug, &profile, &c, true)?;
+        let setup = self.run_setup(slug, &profile, &c, &talk, None, true)?;
         // Claude-only: the Context panel runs Claude's own `/context` with the chat's command line (`Capabilities::context_panel`).
         let args = crate::provider::claude::run_args(&setup);
         let mut env = crate::provider::claude::run_env(&setup);
@@ -930,8 +1127,9 @@ impl QuickChats {
         Ok(Some(crate::chat::context::ContextSpec { session_id: sid, cwd, args, env, reported: None }))
     }
 
-    /// The run a message of the chat starts (`runSetup`), without its folder and message.
-    fn run_setup(&self, slug: &str, profile: &Map<String, Value>, c: &Map<String, Value>, resume: bool) -> Result<RunSetup, String> {
+    /// The run a message of the chat starts (`runSetup`), without its folder and message: as the teammate it is with
+    /// (`talk`: its instructions, model and effort), on Claude account `account`. Blocking.
+    fn run_setup(&self, slug: &str, profile: &Map<String, Value>, c: &Map<String, Value>, talk: &Talk, account: Option<String>, resume: bool) -> Result<RunSetup, String> {
         // A chat an older ckanban's Telegram front desk made took outside text: it never runs with a chat's rights.
         if js::truthy(c.get("frontDesk")) {
             return Err(FRONT_DESK_GONE.into());
@@ -955,8 +1153,16 @@ impl QuickChats {
         };
         let mut note = text::quick_chat_note(profile.get("name").unwrap_or(&Value::Null), slug, profile.get("path").unwrap_or(&Value::Null));
         note = format!("{note} {}", text::quick_chat_keys_note(&key_names));
+        let row = talk.row.as_ref();
+        if let Some(p) = row.and_then(crate::team::presets::own_prompt) {
+            note = format!("{note}\n\n{}", text::teammate_note(row.and_then(|r| s(r, "name")).unwrap_or(talk.ai), p));
+        }
+        let on = row.map(|r| {
+            let ais = self.team.get().map(|t| t.ais()).unwrap_or_default();
+            run_on(talk.ai, &saved_for(Some(r), &ais), Some(profile), &ais, &talk.name).0
+        });
         let sid = s(c, "sessionId").unwrap_or("").to_string();
-        Ok(RunSetup {
+        let mut setup = RunSetup {
             conversation: Some(if resume { Conversation::Resume(sid) } else { Conversation::New(sid) }),
             instructions: Some(note),
             model: profile.get("model").and_then(Value::as_str).map(str::to_string),
@@ -967,7 +1173,9 @@ impl QuickChats {
             board: profile.clone(),
             features: Features { chrome: self.chrome_on.get().is_none_or(|f| f(slug)), artifacts: crate::provider::artifacts_on(Some(profile)), ultracode: false },
             ..Default::default()
-        })
+        };
+        fit_to_ai(&mut setup, profile, talk.ai, on.as_ref(), account);
+        Ok(setup)
     }
 
     /// `mcpConfig(helperArgv + "mcp", board tools)`: the board's own servers, then this program's `mcp`.
@@ -1225,27 +1433,94 @@ mod tests {
     }
 
     #[test]
-    fn a_chat_on_any_ai_gets_full_access_and_a_claude_chat_its_own_account() {
+    fn a_chat_on_any_ai_gets_full_access_and_a_claude_chat_the_account_picked_for_it() {
         let profile = json!({ "geminiModel": "gemini-x", "codexModel": "gpt-y", "codexEffort": "low" }).as_object().cloned().unwrap();
         // On Codex: the same access a Claude chat has, on the board's Codex model.
         let mut s = RunSetup::default();
-        fit_to_ai(&mut s, &profile, crate::provider::CODEX, None);
+        fit_to_ai(&mut s, &profile, crate::provider::CODEX, None, None);
         assert!(!s.no_edit && !s.no_commands);
         assert_eq!((s.model.as_deref(), s.effort.as_deref()), (Some("gpt-y"), Some("low")));
         // On Claude: its own account.
         let mut s = RunSetup::default();
-        fit_to_ai(&mut s, &profile, crate::provider::CLAUDE, Some("b".into()));
+        fit_to_ai(&mut s, &profile, crate::provider::CLAUDE, None, Some("b".into()));
         assert_eq!(s.account.as_deref(), Some("b"));
+        // As a teammate: its model, and the board's effort where it has none.
+        let mut s = RunSetup::default();
+        let on = RunOn { ai: crate::provider::CODEX, model: Some("gpt-z".into()), effort: None };
+        fit_to_ai(&mut s, &profile, crate::provider::CODEX, Some(&on), None);
+        assert_eq!((s.model.as_deref(), s.effort.as_deref()), (Some("gpt-z"), Some("low")));
     }
 
-    #[test]
-    fn a_chat_runs_on_its_own_ai_and_old_chats_on_claude_a() {
-        let list = Accounts::from_json(&json!({ "accounts": [{ "id": "default", "name": "A" }, { "id": "b", "name": "B" }], "active": "b" }));
-        let c = |v: Value| v.as_object().cloned().unwrap();
-        assert_eq!(chat_ai(&c(json!({})), &list), ("claude", Some("default".into())), "an old chat: Claude A, not the account new runs use");
-        assert_eq!(chat_ai(&c(json!({ "ai": "claude:b" })), &list), ("claude", Some("b".into())));
-        assert_eq!(chat_ai(&c(json!({ "ai": "codex" })), &list), ("codex", None));
-        assert_eq!(chat_ai(&c(json!({ "ai": "claude:gone" })), &list), ("claude", None));
+    /// The board's teammates: Claude's own ("Momo"), and `rex`, once called `qa`, on account B.
+    fn with_team(dir: &Path, c: &QuickChats) {
+        let rows = json!([
+            { "name": "claude", "prompt": crate::team::presets::AI_PROMPT, "label": "Momo", "provider": "claude", "aiOf": "claude", "effort": "low" },
+            { "name": "rex", "prompt": "Check every sum twice.", "label": "Rex", "provider": "claude", "model": "opus", "effort": "high", "account": "b", "renamedFrom": [{ "name": "qa", "at": "2026-12-10T00:00:00.000Z" }] },
+        ]);
+        std::fs::write(dir.join("huddle-presets.json"), rows.to_string()).unwrap();
+        std::fs::write(dir.join(crate::team::moving::MOVED_FILE), json!({ "at": "x" }).to_string()).unwrap();
+        c.set_team(Arc::new(crate::team::Team::new(dir)));
+    }
+
+    fn accounts(dir: &Path, v: Value) {
+        std::fs::write(dir.join(claude_accounts::FILE), v.to_string()).unwrap();
+    }
+
+    #[tokio::test]
+    async fn chats_of_both_accounts_are_one_list_newest_first_and_a_deleted_teammates_chats_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = chats(dir.path());
+        with_team(dir.path(), &c);
+        for (i, f) in [
+            json!({}),
+            json!({ "ai": "claude:default" }),
+            json!({ "ai": "claude:b" }),
+            json!({ "ai": "claude:gone" }),
+            json!({ "ai": "codex" }),
+            json!({ "teammate": "qa", "teammateAt": "2026-12-09T00:00:00.000Z", "teammateLabel": "QA" }),
+            json!({ "teammate": "old", "teammateAt": "2026-12-09T00:00:00.000Z", "teammateLabel": "Old friend" }),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let id = format!("c{i}");
+            chat(&c, &id, false);
+            c.patch(SLUG, &id, obj(f));
+            c.patch(SLUG, &id, obj(json!({ "updatedAt": format!("2026-12-1{i}T00:00:00.000Z") })));
+        }
+        let ids = |face: &str| c.list_on(SLUG, Some(face)).iter().map(|c| s(c, "id").unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(ids("claude"), ["c6", "c3", "c2", "c1", "c0"]);
+        assert_eq!(ids("claude:b"), ids("claude"), "an id of an older page");
+        assert_eq!(ids("codex"), ["c4"]);
+        assert_eq!(ids("teammate:rex"), ["c5"], "renamed since");
+        assert_eq!(ids("teammate:qa"), ["c5"]);
+        // A page at a time.
+        let (page, next) = c.page_on(SLUG, 2.0, None, Some("claude"));
+        assert_eq!(page.len(), 2);
+        let (page, _) = c.page_on(SLUG, 2.0, next.as_deref(), Some("claude"));
+        assert_eq!(page.iter().map(|c| s(c, "id").unwrap()).collect::<Vec<_>>(), ["c2", "c1"]);
+        let v = c.view(SLUG, &c.get(SLUG, "c6").unwrap());
+        assert_eq!((&v["face"], &v["goneTeammate"]), (&json!("claude"), &json!("Old friend")));
+        assert_eq!(c.view(SLUG, &c.get(SLUG, "c5").unwrap())["face"], "teammate:rex");
+    }
+
+    #[tokio::test]
+    async fn a_chat_with_a_teammate_runs_with_its_words_model_effort_and_memory() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = chats(dir.path());
+        with_team(dir.path(), &c);
+        chat(&c, "a1", false);
+        c.patch(SLUG, "a1", obj(json!({ "teammate": "rex", "teammateAt": "2026-12-12T00:00:00.000Z", "teammateLabel": "Rex" })));
+        let spec = c.context_spec(SLUG, "a1").unwrap().unwrap();
+        let after = |flag: &str| spec.args.iter().position(|a| a == flag).map(|i| spec.args[i + 1].clone());
+        assert!(note_of(&spec.args).contains("Check every sum twice."));
+        assert_eq!((after("--model").as_deref(), after("--effort").as_deref()), (Some("opus"), Some("high")));
+        // Claude's own chat has no words of another teammate.
+        chat(&c, "a2", false);
+        let spec = c.context_spec(SLUG, "a2").unwrap().unwrap();
+        assert!(!note_of(&spec.args).contains("Check every sum twice."));
+        let effort = spec.args.iter().position(|a| a == "--effort").map(|i| spec.args[i + 1].clone());
+        assert_eq!(effort.as_deref(), Some("low"));
     }
 
     #[tokio::test]
@@ -1312,40 +1587,44 @@ mod tests {
         }
     }
 
-    /// A box answer's reply (or a queued message) on a chat whose Claude account is gone or out never runs on another
-    /// account: no run starts, and the chat keeps the route's 409 answer.
+    /// A box answer's reply (or a queued message) when every account the chat may use is out: no run starts, and the
+    /// chat keeps the route's 409 answer.
     #[tokio::test]
-    async fn a_box_answer_on_a_chat_whose_account_is_gone_or_out_starts_no_run() {
+    async fn a_box_answer_when_every_account_is_out_starts_no_run_and_says_until_when() {
         let dir = tempfile::tempdir().unwrap();
-        // Only A and C are on this Mac now; C is the account new runs use, A is out of usage.
-        let now = now_ms();
-        std::fs::write(
-            dir.path().join(claude_accounts::FILE),
-            json!({ "accounts": [{ "id": "default", "name": "A" }, { "id": "c", "name": "C" }], "active": "c", "out": { "default": now + 3_600_000.0 } }).to_string(),
-        )
-        .unwrap();
+        let (soon, later) = (now_ms() + 3_600_000.0, now_ms() + 7_200_000.0);
+        let list = json!([{ "id": "default", "name": "A" }, { "id": "b", "name": "B" }]);
+        accounts(dir.path(), json!({ "accounts": list, "active": "default", "out": { "default": later, "b": soon } }));
         let c = chats(dir.path());
+        with_team(dir.path(), &c);
         c.set_account_signed_in(Arc::new(|_| Some(true)));
         let e = entries();
-        for (id, ai_id, code) in [("b1", "claude:b", "account-gone"), ("a1", "claude:default", "account-out")] {
-            chat(&c, id, false);
-            c.patch(SLUG, id, obj(json!({ "ai": ai_id })));
-            c.answer_key_box(SLUG, id, "tu_keys", &json!({ "self": true }), &e).unwrap();
-            c.idle().await;
-            let got = c.get(SLUG, id).unwrap();
-            let block = got.get("accountBlock").unwrap_or_else(|| panic!("{id}: a run started anyway, error: {:?}", got.get("error")));
-            assert_eq!(block["code"], code, "{id}");
-            assert_eq!(got["error"], block["error"], "{id}");
-            assert_eq!(block["ai"], ai_id);
-            assert_eq!(block["offer"]["ai"], "claude:c", "{id}: Continue on C is offered, never taken");
-            assert!(block["unsent"].as_str().unwrap().contains(r#"hidden="resume""#), "{id}: the message not sent");
-        }
-        assert_eq!(c.get(SLUG, "b1").unwrap()["error"], "Claude B isn't on this Mac anymore.");
+        chat(&c, "a1", false);
+        // Made when A had its own face.
+        c.patch(SLUG, "a1", obj(json!({ "ai": "claude:default" })));
+        c.answer_key_box(SLUG, "a1", "tu_keys", &json!({ "self": true }), &e).unwrap();
+        c.idle().await;
+        let got = c.get(SLUG, "a1").unwrap();
+        let block = got.get("accountBlock").unwrap_or_else(|| panic!("a run started anyway, error: {:?}", got.get("error")));
+        assert_eq!((&block["code"], &block["ai"], &block["until"]), (&json!("account-out"), &json!("claude"), &json!(iso(soon))));
+        assert!(got["error"].as_str().unwrap().starts_with("Momo is resting: every Claude account is out of usage until "), "{}", got["error"]);
+        assert_eq!(got["error"], block["error"]);
+        assert!(block["unsent"].as_str().unwrap().contains(r#"hidden="resume""#), "the message not sent");
         // The next message clears it.
         c.shutting_down.store(true, Ordering::SeqCst);
-        c.send(SLUG, Some("b1"), "again").unwrap();
-        let got = c.get(SLUG, "b1").unwrap();
+        c.send(SLUG, Some("a1"), "again").unwrap();
+        let got = c.get(SLUG, "a1").unwrap();
         assert!(got.get("accountBlock").is_none() && got["error"].is_null());
+        // B has usage again: Claude goes on there. Rex works on B only, and rests while B does.
+        accounts(dir.path(), json!({ "accounts": list, "active": "default", "out": { "default": later } }));
+        chat(&c, "r1", false);
+        c.patch(SLUG, "r1", obj(json!({ "teammate": "rex", "teammateAt": "2026-12-12T00:00:00.000Z" })));
+        assert!(c.chat_block(SLUG, &c.get(SLUG, "a1").unwrap()).is_none());
+        assert!(c.chat_block(SLUG, &c.get(SLUG, "r1").unwrap()).is_none());
+        accounts(dir.path(), json!({ "accounts": list, "active": "default", "out": { "b": soon } }));
+        assert!(c.chat_block(SLUG, &c.get(SLUG, "a1").unwrap()).is_none());
+        let b = c.chat_block(SLUG, &c.get(SLUG, "r1").unwrap()).expect("pinned to B");
+        assert!(b["error"].as_str().unwrap().ends_with("Rex works on that account only."), "{b}");
     }
 
     #[tokio::test]

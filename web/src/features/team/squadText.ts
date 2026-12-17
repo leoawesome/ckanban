@@ -75,7 +75,7 @@ export function personChips(roster: SquadPerson[], newTeammates: { index: number
     const mode = e.mode ?? (e.preset ? presetMode(e.preset) : undefined) ?? "tagged";
     const extra = [count, personModeLabel(mode)].filter(Boolean).join(" · ");
     const title = [
-      `@${handle}${e.host ? " hosts the huddle" : ""}`,
+      `@${handle}${e.host ? " runs the huddle" : ""}`,
       e.role && !e.preset ? e.role : e.preset ? `teammate ${e.preset}` : "",
       isNew ? "saved as a new teammate" : "",
       mode === "monitor" ? "reads every message" : mode === "tagged" ? "wakes when @mentioned" : personModeLabel(mode),

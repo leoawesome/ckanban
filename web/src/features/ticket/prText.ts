@@ -163,12 +163,12 @@ export function checksStateOf(t: ChecksTicket): ChecksState | null {
 /** The quiet line: "1 check failed. Claude is fixing it (try 1 of 2)." or "2 checks failed. Claude is on it." */
 export function checksQuietLine(s: ChecksState): string {
   const head = `${failingChipText(s.f)}.`;
-  return s.kind === "fixing" ? `${head} Claude is fixing it (try ${s.attempt} of ${AUTO_FIX_TRIES}).` : `${head} Claude is on it.`;
+  return s.kind === "fixing" ? `${head} Your teammate is fixing it (try ${s.attempt} of ${AUTO_FIX_TRIES}).` : `${head} Your teammate is on it.`;
 }
 
 /** The note beside Try again once the board's tries ran out: "Claude tried twice and the check still fails." */
 export function triedOutNote(f: FailingChecks): string {
-  return Math.max(f.names.length, 1) === 1 ? "Claude tried twice and the check still fails." : "Claude tried twice and the checks still fail.";
+  return Math.max(f.names.length, 1) === 1 ? "Your teammate tried twice and the check still fails." : "Your teammate tried twice and the checks still fail.";
 }
 
 /** The card's chip: "1 check failed", "3 checks failed". */

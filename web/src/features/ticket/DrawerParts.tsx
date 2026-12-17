@@ -1,6 +1,7 @@
+import { useDeskName } from "./DeskName";
 import { useEffect, useRef, useState } from "react";
 import { api, type Profile, type Ticket } from "../../lib/api";
-import { BellIcon, CloseIcon } from "../../components/icons";
+import { BellIcon } from "../../components/icons";
 import { useLayer } from "../../lib/layers";
 import { RunSettings, RunSheet } from "./RunSettings";
 import { UsedVersion } from "./ModelWarning";
@@ -12,35 +13,20 @@ import { messageHash } from "../helper/helper";
 import { useHelperLine } from "./TicketSheet";
 
 /**
- * A run waiting on the user (usage limit, spending cap, stall): one line and its main button; "Details" opens the
+ * A run waiting on the user (spending cap, stall; someone resting is the desk's bar, TicketDesk.tsx): one line and its main button; "Details" opens the
  * longer explanation and the other choices.
  */
-export function WaitBanner({ line, details, actions, onDismiss }: {
-  line: string; details: React.ReactNode; actions: (open: boolean) => React.ReactNode;
-  /** A ✕ in the top-right corner that hides the banner (the limit banner's). */
-  onDismiss?: () => void;
-}) {
+export function WaitBanner({ line, details, actions }: { line: string; details: React.ReactNode; actions: (open: boolean) => React.ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className={`banner warn inline limit-banner${onDismiss ? " closable" : ""}`} role="status">
+    <div className="banner warn inline limit-banner" role="status">
       <span className="limit-line">
         <strong>{line}</strong>
         <button className="link-btn limit-details" aria-expanded={open} onClick={() => setOpen((v) => !v)}>{open ? "Less" : "Details"}</button>
       </span>
-      {onDismiss && <DismissX onClick={onDismiss} />}
       {actions(open)}
       {open && <div className="limit-more">{details}</div>}
     </div>
-  );
-}
-
-
-/** A banner's ✕ in its top-right corner (a 44px tap area): "Dismiss", hidden until the next limit hit. */
-export function DismissX({ onClick }: { onClick: () => void }) {
-  return (
-    <button type="button" className="icon-btn banner-x" aria-label="Dismiss" title="Hide until the next limit" onClick={onClick}>
-      <CloseIcon />
-    </button>
   );
 }
 
@@ -157,6 +143,7 @@ export function WhereWeAre({ slug, ticket, tickets, onOpen, onOpenTicket }: {
 
 /** The chat is old (cacheNote.ts): the next message re-reads it all. Fresh chat starts a new session; the status stays. */
 export function OldChatNote({ slug, ticket, working, feature, onError }: { slug: string; ticket: Ticket; working: boolean; feature: boolean; onError: (m: string) => void }) {
+  const { who } = useDeskName();
   const [busy, setBusy] = useState(false);
   // Re-checked every minute: a chat turns old an hour (or 5 minutes) after Claude's last reply.
   const [now, setNow] = useState(() => Date.now());
@@ -180,7 +167,7 @@ export function OldChatNote({ slug, ticket, working, feature, onError }: { slug:
     <div className="old-chat-note" title={old.title}>
       <span>{old.line}</span>
       <button className="btn small" disabled={busy} onClick={fresh}
-        title={`Your next message starts a new chat: Claude starts from ${feature ? "the status" : "the ticket and its last result"}. The chat history${feature ? ", status" : ""} and outputs stay.`}>
+        title={`Your next message starts a new chat: ${who} starts from ${feature ? "the status" : "the ticket and its last result"}. The chat history${feature ? ", status" : ""} and outputs stay.`}>
         {busy ? "Starting…" : feature ? "Fresh chat (keeps status)" : "Fresh chat"}
       </button>
     </div>

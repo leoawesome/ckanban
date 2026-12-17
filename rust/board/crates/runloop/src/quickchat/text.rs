@@ -48,7 +48,7 @@ pub fn quick_chat_note(name: &Value, slug: &str, path: &Value) -> String {
     let name = rjs::to_string(name);
     let path = rjs::to_string(path);
     [
-        "You are running in a quick chat of ckanban, a local kanban board that runs tickets through Claude. This chat is not a ticket.".to_string(),
+        "You are running in a quick chat of ckanban, a local kanban board where AI teammates work on tickets. This chat is not a ticket.".to_string(),
         format!("It belongs to the board (profile) \"{name}\" (slug: {slug}), whose folder is {path}, your working folder."),
         "You can read, edit and run commands there when the user asks.".to_string(),
         "For board work (making, finding, updating or moving tickets) use the ckanban MCP tools: create_ticket, list_tickets, get_ticket, update_ticket, move_ticket, comment_ticket.".to_string(),
@@ -58,6 +58,11 @@ pub fn quick_chat_note(name: &Value, slug: &str, path: &Value) -> String {
         format!("The user may not be technical and may read this on a phone: answer in plain words. {}", *WRITING_RULE),
     ]
     .join(" ")
+}
+
+/// The instructions of the teammate a chat is with.
+pub fn teammate_note(name: &str, prompt: &str) -> String {
+    format!("You answer in this chat as the teammate @{name}. Your instructions as @{name}:\n\n{prompt}")
 }
 
 /// What a quick chat adds to `quick_chat_note`: the board's saved key names

@@ -12,8 +12,8 @@ const ORDER: AiGap[] = ["rewind", "slashCommands", "artifacts", "browser", "bran
 export function gapReason(gap: AiGap, name: string): string {
   switch (gap) {
     case "rewind": return `${name} can't go back to an earlier message: its program has no way to cut a chat.`;
-    case "slashCommands": return `The / menu holds Claude's skills and commands; ${name} doesn't have them.`;
-    case "artifacts": return "Only Claude tickets can publish claude.ai pages.";
+    case "slashCommands": return `The / menu's skills and commands don't work with ${name}.`;
+    case "artifacts": return `${name} can't publish web pages.`;
     case "browser": return `${name} can't drive a browser here; it can read pages and search the web.`;
     case "branch": return `${name} can't copy its chat into a new ticket.`;
     case "terminal": return `${name}'s chat can't be opened in your terminal.`;
@@ -26,7 +26,7 @@ export function gapReason(gap: AiGap, name: string): string {
 const SHORT: Record<AiGap, string[]> = {
   rewind: ["rewind", "fork from here"],
   slashCommands: ["the / menu"],
-  artifacts: ["claude.ai pages"],
+  artifacts: ["published web pages"],
   browser: ["its own browser"],
   branch: ["copying the chat"],
   terminal: ["the terminal"],
@@ -36,7 +36,7 @@ const SHORT: Record<AiGap, string[]> = {
 /** The gaps of an AI, in list order (none for Claude, whose capabilities are all on). */
 export const aiGaps = (caps: Partial<ProviderCapabilities>): AiGap[] => ORDER.filter((g) => caps[g] === false);
 
-/** "Runs on Gemini: rewind, fork from here, the / menu, claude.ai pages and its own browser aren't available."; with
+/** "Runs on Gemini: rewind, fork from here, the / menu, published web pages and its own browser aren't available."; with
  *  nothing missing, "Runs on Gemini." */
 export function aiNoteText(name: string, caps: Partial<ProviderCapabilities>): string {
   const missing = aiGaps(caps).flatMap((g) => SHORT[g]);

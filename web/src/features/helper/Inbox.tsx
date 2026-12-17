@@ -1,4 +1,3 @@
-import { useClaudeName } from "../avatar/AvatarFace";
 import { useEffect, useRef, useState, type ButtonHTMLAttributes } from "react";
 import { openedAt, shouldPulse } from "../board/cardState";
 import type { InboxItem } from "../../lib/api";
@@ -14,6 +13,7 @@ import { SwipeRow } from "./SwipeRow";
 import { MoreIcon } from "../../components/icons";
 import { KeyHint } from "../../components/KeyHint";
 import { isHeldLine, type HelperStatus } from "./helper";
+import { alertsMateWords } from "./alertsMateText";
 import { HelperStatusLine } from "../chat/Messages";
 
 /** What the Inbox shows of the helper: its status line, the line per row, the one-time notice (Alerts is the bell). */
@@ -104,7 +104,6 @@ interface InboxProps {
  * (InboxPage.tsx).
  */
 export function Inbox({ items, snoozed = [], openRequest, ...rest }: InboxProps & { openRequest?: number }) {
-  const claude = useClaudeName();
   const [open, setOpen] = useState(false);
   // Set by I and ⌘K "Open inbox": the list focuses its first entry once on screen. 0 while a plain click opened it.
   const [focusReq, setFocusReq] = useState(0);
@@ -152,7 +151,7 @@ export function Inbox({ items, snoozed = [], openRequest, ...rest }: InboxProps 
             setOpen(true);
           }
         }}
-        title={`Tickets on any board where ${claude} is waiting on you (I)`} aria-keyshortcuts="I">
+        title={"Tickets on any board where a teammate is waiting on you (I)"} aria-keyshortcuts="I">
         {items.length ? <><span className={`yt-dot ${fresh ? "pulse" : ""}`} aria-hidden /> {items.length} need you</>
           : snoozed.length ? <>{snoozed.length} snoozed</> : <span className="muted">Inbox</span>}
         <KeyHint keys="I" />
@@ -183,7 +182,6 @@ export function InboxList({ items, snoozed = [], onPick, onMarkDone, onSnooze, o
   /** The phone's Inbox tab: no helper status block (the tab shows its own), and no "Tab closes". */
   page?: boolean;
 }) {
-  const claude = useClaudeName();
   const [showSnoozed, setShowSnoozed] = useState(false);
   const [showOlder, setShowOlder] = useState(false);
   const { page, more } = usePaged();
@@ -274,7 +272,7 @@ export function InboxList({ items, snoozed = [], onPick, onMarkDone, onSnooze, o
     ];
     const primary = marksDone(i) ? markDone : open;
     const line = helper?.status?.on ? helper.status.lines[key] : undefined;
-    const pinged = { label: "Should have pinged me", title: "Tell the helper you wanted to hear about this sooner", run: () => helper?.onShouldHavePinged(i) };
+    const pinged = { label: "Should have pinged me", title: `Tell ${alertsMateWords(helper?.status?.by).who} you wanted to hear about this sooner`, run: () => helper?.onShouldHavePinged(i) };
     const others = [...(isHeldLine(line) ? [pinged] : []), ...(marksDone(i) ? [snoozeIt] : [markDone, snoozeIt])];
     return (
       <div key={key} className={`inbox-entry${leaving(key) ? " leaving" : ""}`}>
@@ -320,7 +318,7 @@ export function InboxList({ items, snoozed = [], onPick, onMarkDone, onSnooze, o
               </div>
             )}
             {!items.length && <p className="inbox-empty muted small">Nothing needs you right now.</p>}
-            {groups.waiting.length > 0 && <div className="inbox-board" role="presentation">{claude} is waiting on you · {groups.waiting.length}</div>}
+            {groups.waiting.length > 0 && <div className="inbox-board" role="presentation">Waiting on you · {groups.waiting.length}</div>}
             {page("waiting", groups.waiting).map(row)}
             {moreRow("waiting", groups.waiting)}
             {groups.check.length > 0 && <div className="inbox-board" role="presentation">Ready to check · {groups.check.length}</div>}

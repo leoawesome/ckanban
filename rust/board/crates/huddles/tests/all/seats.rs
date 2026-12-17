@@ -76,7 +76,7 @@ fn ticket(b: &Board, title: &str) -> String {
 }
 
 fn auto() -> Origin {
-    Origin { auto: Some(AutoStart { reason: "Billing feature".into(), asked: None, trigger: Some("important".into()) }), by_user: None }
+    Origin { auto: Some(AutoStart { reason: "Billing feature".into(), asked: None, trigger: Some("important".into()) }), by_user: None, how: Default::default() }
 }
 
 fn messages(b: &Board, hid: &str) -> Vec<String> {

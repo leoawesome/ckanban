@@ -270,14 +270,26 @@ pub fn list_sessions(project_path: &str, d: &Dirs, limit: usize) -> Vec<ClaudeSe
         .collect()
 }
 
-static CLAUDE_CMD_RE: LazyLock<Regex> = LazyLock::new(|| {
-    let ws = js::WS;
-    Regex::new(&format!(r"(^|{ws}|/)claude({ws}|$)|claude(-code)?/cli\.js")).expect("claude command regex")
-});
+/// The program names that run a script given as their next word (`node /x/claude-code/cli.js`, or `/bin/sh /x/claude`
+/// for a `claude` that is a shell script).
+const SCRIPT_RUNNERS: [&str; 8] = ["node", "nodejs", "bun", "sh", "bash", "zsh", "dash", "fish"];
 
-/// A process command line that runs Claude Code.
+/// A word that names Claude Code: a file called `claude`, or Claude Code's `cli.js`.
+fn names_claude(word: &str) -> bool {
+    word.rsplit('/').next() == Some("claude") || word.ends_with("claude/cli.js") || word.ends_with("claude-code/cli.js")
+}
+
+/// A process command line that runs Claude Code: its program (the first word) is `claude`, or it is node (or bun)
+/// (or a shell) running `claude` or Claude Code's `cli.js` (the first word after the runner's own options). A word `claude` further
+/// along is only an argument (`bun …/scratchpad/trial.ts claude`) and doesn't count.
 pub fn is_claude_command(cmd: &str) -> bool {
-    CLAUDE_CMD_RE.is_match(cmd)
+    let mut words = cmd.split(js::is_ws).filter(|w| !w.is_empty());
+    let Some(program) = words.next() else { return false };
+    if names_claude(program) {
+        return true;
+    }
+    let runner = program.rsplit('/').next().unwrap_or(program);
+    SCRIPT_RUNNERS.contains(&runner) && words.find(|w| !w.starts_with('-')).is_some_and(names_claude)
 }
 
 /// True if any command line looks like a claude CLI resuming this session (by id or title).
@@ -404,5 +416,25 @@ mod tests {
         assert!(!is_claude_command("claudette"));
         assert!(live_session_match(&["claude --resume s1".into()], "s1", None));
         assert!(!live_session_match(&["vim s1".into()], "s1", None));
+    }
+
+    /// A run's own background command with the word `claude` as an argument, in a path holding the session id (Claude
+    /// Code's scratchpad), is not an open session; only the program itself counts.
+    #[test]
+    fn only_the_program_counts_as_claude() {
+        let id = "d9fd9556-2a83-41c8-87ca-093dfefe48b3";
+        let live = |cmd: &str, title: Option<&str>| live_session_match(&[cmd.to_string()], id, title);
+        assert!(!live(&format!("bun /private/tmp/claude-501/-Users-a-proj/{id}/scratchpad/trial.ts claude"), None));
+        assert!(!live(&format!("bash -c bun /tmp/{id}/trial.ts claude"), None));
+        assert!(!live(&format!("grep claude /tmp/{id}.log"), None));
+        assert!(live(&format!("claude --resume {id}"), None));
+        assert!(live(&format!("claude -r {id}"), None));
+        assert!(live(&format!("/Users/a/.local/bin/claude --resume {id}"), None));
+        assert!(live("claude --resume \"My title\"", Some("My title")));
+        assert!(live(&format!("node /opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/cli.js --resume {id}"), None));
+        assert!(live(&format!("/usr/local/bin/node --no-warnings /opt/homebrew/bin/claude -r {id}"), None));
+        assert!(!is_claude_command("node /x/server.js claude"));
+        assert!(!is_claude_command("x claude"));
+        assert!(is_claude_command(&format!("/bin/sh /tmp/bin/claude --resume {id}")));
     }
 }

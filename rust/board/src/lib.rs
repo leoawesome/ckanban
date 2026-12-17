@@ -33,6 +33,9 @@ pub mod provider {
     }
 }
 
+/// A teammate's jobs, where it is right now, and deleting it with a hand-over.
+pub mod teammates;
+
 /// Tickets (`ckanban-board-data`), plus the wiring of the board's services into the ticket writer (`wiring.rs`).
 pub mod tickets {
     pub use ckanban_board_data::tickets::*;

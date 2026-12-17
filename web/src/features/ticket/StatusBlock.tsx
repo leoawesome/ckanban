@@ -5,6 +5,7 @@
 // requests and "Add a note" sit behind "More". Counts, test results and pull requests come from the board; goal, done,
 // broken, waiting on you and next step from Claude's update_status. The chat lists what waits on the user in its
 // "N waiting on you" button (TaskSheet.tsx).
+import { useDeskName } from "./DeskName";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { api, NotStarted, type FeatureStatus, type Ticket } from "../../lib/api";
 import { familyOf, featureRows, isFeature, STATE_WORDS, shownState, workingInFamily, type FamilyState } from "../family/family";
@@ -64,7 +65,7 @@ function countText(c: Record<string, number>, total: number): string {
 }
 
 /** Where the words come from, behind the info icon (it used to be two grey lines under the box). */
-export const STATUS_SOURCE = "Counts, tests, pull requests and saved changes come from the board; the summary, decisions and next step are written by Claude. " +
+export const STATUS_SOURCE = `Counts, tests, pull requests and saved changes come from the board; the summary, decisions and next step are written by your teammate. ` +
   "\"Add a note\" adds what happened outside the board.";
 
 /** Long text folded to `lines` lines (2 by default) with "Show all" / "Show less"; short text gets no button. */
@@ -157,6 +158,7 @@ export function PausedSteps({ slug, paused, onChanged, onOpenTicket }: {
 export function StatusBlock({ slug, ticket, tickets, status, onChanged, onOpenTicket }: {
   slug: string; ticket: Ticket; tickets: Ticket[]; status: FeatureStatus; onChanged: () => void; onOpenTicket: (id: string) => void;
 }) {
+  const { Who } = useDeskName();
   const [more, setMore] = useState(false);
   const [noting, setNoting] = useState(false);
   const [note, setNote] = useState("");
@@ -183,7 +185,7 @@ export function StatusBlock({ slug, ticket, tickets, status, onChanged, onOpenTi
       setBusy(false);
     }
   };
-  const source = saved?.claudeAt ? STATUS_SOURCE : `Claude fills in the goal, what is done and the next step as the work goes on. ${STATUS_SOURCE}`;
+  const source = saved?.claudeAt ? STATUS_SOURCE : `${Who} fills in the goal, what is done and the next step as the work goes on. ${STATUS_SOURCE}`;
   const { done, total } = taskProgress(f);
   const pct = total ? Math.round((done / total) * 100) : 0;
 
@@ -306,7 +308,7 @@ export function StatusBlock({ slug, ticket, tickets, status, onChanged, onOpenTi
               if (e.key === "Escape") setNoting(false);
             }} />
           <div className="ws-note-actions">
-            <span className="muted small">Claude gets it at its next turn; nothing starts now.</span>
+            <span className="muted small">{Who} gets it at its next turn; nothing starts now.</span>
             <button className="btn small" onClick={() => setNoting(false)}>Cancel</button>
             <button className="btn small primary" disabled={busy || !note.trim()} onClick={() => void save()}>Save note</button>
           </div>

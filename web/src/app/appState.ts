@@ -3,10 +3,16 @@ import { toast } from "../components/toast";
 import { hasOpenPr } from "../features/board/boardStats";
 
 export const LAST_PROFILE = "ckanban.profile";
-/** The AI the phone's Ask tab last talked to (this browser). */
+/** Who the phone's Ask tab last talked to (a face id, this browser). */
 export const ASK_AI_KEY = "ckanban.askAi";
-/** Board slug the sample ticket is offered on, until it is started or dismissed. */
-export const SAMPLE_OFFER = "ckanban.sample-offer";
+/** "Look around the board first" on setup's empty desk: it doesn't open by itself again on this board, in this browser. */
+const setupSkipKey = (slug: string) => `ckanban.setupSkipped.${slug}`;
+export function setupSkipped(slug: string): boolean {
+  try { return localStorage.getItem(setupSkipKey(slug)) === "1"; } catch { return false; }
+}
+export function skipSetup(slug: string) {
+  try { localStorage.setItem(setupSkipKey(slug), "1"); } catch {}
+}
 
 /** Board filter chips; several on = tickets matching any of them. */
 export const NO_VIA = new Map<string, string>();

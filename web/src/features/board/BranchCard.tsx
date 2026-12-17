@@ -31,12 +31,12 @@ export function BranchCard({ reason, branch, here, running, onBranch, onOpen }: 
           </>
         ) : (
           <>
-            <button className="btn primary small" disabled={busy || running} title={running ? "Wait until Claude is done" : undefined}
+            <button className="btn primary small" disabled={busy || running} title={running ? "Wait until your teammate is done" : undefined}
               onClick={async () => { setBusy(true); try { await onBranch(); } finally { setBusy(false); } }}>
               {busy ? "Copying…" : "Copy ticket"}
             </button>
             <span className="muted small">
-              {running ? "Wait until Claude is done." : "New ticket in Planning with a copy of this conversation and the saved work. This one stays as it is."}
+              {running ? "Wait until your teammate is done." : "New ticket in Planning with a copy of this conversation and the saved work. This one stays as it is."}
             </span>
           </>
         )}

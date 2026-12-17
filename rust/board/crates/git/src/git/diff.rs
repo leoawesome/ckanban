@@ -14,7 +14,7 @@ pub const MAX_DIFF_FILES: usize = 300;
 pub const MAX_DIFF_LINES: usize = 20_000;
 
 /// Says why a folder's changes can't be shown since its start.
-pub const REWRITTEN_NOTE: &str = "The project folder's version history changed since this ticket started (for example a branch switch or a reset), so its changes can't be shown here. Claude's summary lists the files it changed.";
+pub const REWRITTEN_NOTE: &str = "The project folder's version history changed since this ticket started (for example a branch switch or a reset), so its changes can't be shown here. The result's summary lists the files it changed.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiffError {

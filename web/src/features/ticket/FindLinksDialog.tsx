@@ -80,13 +80,13 @@ export function FindLinksDialog({ slug, tickets, onClose }: { slug: string; tick
       <div className="find-links-body">
         {waiting && (
           <p className="muted small find-links-wait" role="status">
-            <span className="spinner" aria-hidden /> Claude is reading your open and recent tickets to find which belong together. This takes about a minute
+            <span className="spinner" aria-hidden /> Your teammate is reading your open and recent tickets to find which belong together. This takes about a minute
             <span className="find-links-elapsed"> ({secs}s so far)</span>.
           </p>
         )}
         {found && (
           <p className="muted small">
-            Claude checked {found.checked} open and recent tickets. {shown.length ? `${shown.length} link${shown.length === 1 ? "" : "s"} suggested.` : "No links to suggest."} Nothing changes until you click Link selected.
+            Your teammate checked {found.checked} open and recent tickets. {shown.length ? `${shown.length} link${shown.length === 1 ? "" : "s"} suggested.` : "No links to suggest."} Nothing changes until you click Link selected.
           </p>
         )}
         <div className="find-links-list">

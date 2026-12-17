@@ -11,7 +11,7 @@ export interface AvatarPerson {
 
 /** The built-in teammates with their own look, as named on the Team page; the list until the board's teammates load. */
 export const BUILTIN_TEAMMATES: AvatarPerson[] = [
-  { who: "main", label: "Coordinator" }, { who: "reviewer", label: "Code reviewer" }, { who: "qa", label: "QA tester" },
+  { who: "main", label: "Whoever sits at the ticket" }, { who: "reviewer", label: "Code reviewer" }, { who: "qa", label: "QA tester" },
   { who: "qa-lead", label: "QA lead" }, { who: "engineer", label: "Engineer" }, { who: "designer", label: "Designer" },
   { who: "security", label: "Security reviewer" }, { who: "blast-radius", label: "What could this break" },
   { who: "breaker", label: "Tries to break it" }, { who: "researcher", label: "Researcher" }, { who: "ux-critic", label: "Solo-dev UX critic" },

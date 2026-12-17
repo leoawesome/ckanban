@@ -30,6 +30,10 @@ pub struct SideCallInput {
     /// The board the call is for (its slug), when it has one: its "Short helper answers use" setting
     /// (`helperProvider`) picks the AI (`extras::side_caller`). None: Claude.
     pub board: Option<String>,
+    /// The job the call belongs to ("alerts", "small"), whose teammate makes it (`team::jobs`). None: "small".
+    pub job: Option<&'static str>,
+    /// The one Claude account it runs on (its teammate's, filled in by `extras::side_caller`). None: the one in use.
+    pub account: Option<String>,
     /// The effort level for an AI other than Claude (filled in from the board's setting for that AI).
     pub effort: Option<String>,
 }
@@ -37,15 +41,24 @@ pub struct SideCallInput {
 /// A failed call may still have cost money: `cost_usd` then.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SideCallResult {
-    Ok { text: String, cost_usd: f64, model: String },
+    /// `by`: the teammate that made the call, as screens show it (`{name, label, face}`); None without one.
+    Ok { text: String, cost_usd: f64, model: String, by: Option<Value> },
     Err { error: String, cost_usd: Option<f64> },
 }
 
 impl SideCallResult {
+    /// The answer with the teammate that gave it.
+    pub fn by(self, who: Option<Value>) -> SideCallResult {
+        match self {
+            SideCallResult::Ok { text, cost_usd, model, .. } => SideCallResult::Ok { text, cost_usd, model, by: who },
+            e => e,
+        }
+    }
+
     pub fn to_json(&self) -> Value {
         let mut m = Map::new();
         match self {
-            SideCallResult::Ok { text, cost_usd, model } => {
+            SideCallResult::Ok { text, cost_usd, model, .. } => {
                 m.insert("ok".into(), Value::Bool(true));
                 m.insert("text".into(), Value::String(text.clone()));
                 m.insert("costUsd".into(), ckanban_core::jsnum::num(*cost_usd));

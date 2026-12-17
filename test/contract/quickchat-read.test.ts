@@ -58,7 +58,7 @@ describe("reading quick chats", () => {
     expect(all.data[0]).toEqual({
       id: "aaa1", sessionId: S1, firstMessage: "## What is [here](http://x)?\nmore", createdAt: "2026-11-01T09:00:00.000Z",
       updatedAt: "2026-11-01T12:00:00.000Z", started: true, ticketId: null, error: null,
-      title: "What is here?", renamed: false, running: false, activity: null, waiting: 0,
+      title: "What is here?", renamed: false, running: false, activity: null, waiting: 0, face: "claude",
     });
     expect(all.data[1]).toMatchObject({ title: "Renamed one", renamed: true, extra: { kept: 1 } });
     expect(all.data[2]).toMatchObject({ title: "New chat", error: "claude exited with code 1" });

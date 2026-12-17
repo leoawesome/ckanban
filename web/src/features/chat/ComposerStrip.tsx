@@ -1,10 +1,9 @@
-import { useContext, useState, type ReactNode } from "react";
+import { useState } from "react";
 import { api, type Ticket } from "../../lib/api";
 import { useClaudeAccounts } from "../claudeAccounts/useClaudeAccounts";
 import { noChromeRunLine } from "../claudeAccounts/accountsText";
 import { ArrowDownIcon } from "../../components/icons";
-import { ChatBot, ClaudeFace, LiveLine } from "./ConvTurn";
-import { useBotName } from "../avatar/AvatarFace";
+import { LiveLine } from "./ConvTurn";
 
 /**
  * The strip just above the message box (mockup C's two parts, drawn in B's style).
@@ -26,35 +25,6 @@ export function DockedLive({ action, meta, since, stalled, onTap }: {
       <span className="dock-live-line"><LiveLine action={action} meta={meta} since={since} stalled={stalled} fox quiet /></span>
       <ArrowDownIcon size={16} className="icon dock-live-down" />
     </button>
-  );
-}
-
-/**
- * NeedsYouBar: Claude asked something (a questions form waits) or the run waits on the user. An amber bar with
- * Claude's face and a small "!", "Claude needs you", what it waits on, an Answer button, and the quick replies (moved
- * here from under the reply while the bar shows).
- */
-export function NeedsYouBar({ detail, onAnswer, answerLabel = "Answer", children }: {
-  /** "2 questions", "Claude asked you something". */
-  detail?: string | null;
-  onAnswer: () => void;
-  answerLabel?: string;
-  /** The quick replies. */
-  children?: ReactNode;
-}) {
-  const claude = useBotName(useContext(ChatBot));
-  return (
-    <div className="needs-bar" role="region" aria-label={`${claude} needs you`}>
-      <div className="needs-head">
-        <span className="needs-fox" aria-hidden><ClaudeFace size={28} /><i>!</i></span>
-        <span className="needs-text" role="status">
-          <b>{claude} needs you</b>
-          {detail && <span className="needs-detail">{detail}</span>}
-        </span>
-        <button type="button" className="btn needs-answer" onClick={onAnswer}>{answerLabel}</button>
-      </div>
-      {children}
-    </div>
   );
 }
 

@@ -6,8 +6,12 @@ import { aboutPct } from "../../lib/plan";
 import { usePlanRate } from "../../hooks/usePlanTotals";
 import { useSquadSave } from "../team/SquadCard";
 import { personHandle } from "../team/squadText";
-import { resetTitle, scopeChip, usageText } from "../team/teamText";
-import { TeammateAvatar } from "../team/Team";
+import { resetTitle, usageText } from "../team/teamText";
+import { Modal } from "../../components/Modal";
+import { PlusIcon } from "../../components/icons";
+import { useSavedAvatars } from "../avatar/AvatarFace";
+import { DeskFace, FaceStack } from "../desk/DeskFace";
+import { deskMate } from "../desk/desk";
 
 type Draft = { name: string; label: string; description: string; rounds: string; budget: string; report: string; hostRules: string; roster: RosterDraft };
 
@@ -50,7 +54,7 @@ export function TeamSquads({ slug, squads, loading, filtered, presets, usage, st
   presets: HuddlePreset[] | null;
   usage: Record<string, TeamUsage> | null;
   startHint: string;
-  /** Changes when "+ New squad" is pressed. */
+  /** Changes when a new squad is asked for. */
   newRequest: number;
   /** The editor filled in from a squad card (Edit first, or "Save as squad…"'s Open the editor); n changes per request. */
   editRequest?: { draft: SquadDraft; card?: SquadCardRef; n: number } | null;
@@ -59,6 +63,8 @@ export function TeamSquads({ slug, squads, loading, filtered, presets, usage, st
   onStart: (name: string) => void;
 }) {
   const [editing, setEditing] = useState<Editing | null>(null);
+  const [opened, setOpened] = useState<string | null>(null);
+  const saved = useSavedAvatars();
   const rate = usePlanRate();
   const [busy, setBusy] = useState(false);
   const cardSave = useSquadSave(slug, editing?.card, () => { setEditing(null); onChanged(); }, (m) => onError(m));
@@ -141,9 +147,9 @@ export function TeamSquads({ slug, squads, loading, filtered, presets, usage, st
           </label>
         </div>
         <label>
-          How the host runs it
+          How it is run
           <textarea rows={4} value={draft.hostRules} onChange={(e) => set({ hostRules: e.target.value })}
-            placeholder={"The steps the host follows each time, e.g.\n1. Post the topic's points, no names.\n2. Everyone posts on their own first.\n3. Debate by name; report only when nobody has anything missing."} />
+            placeholder={"The steps whoever runs it follows each time, e.g.\n1. Post the topic's points, no names.\n2. Everyone posts on their own first.\n3. Debate by name; report only when nobody has anything missing."} />
         </label>
         <label>
           Report format
@@ -186,56 +192,44 @@ export function TeamSquads({ slug, squads, loading, filtered, presets, usage, st
     );
   }
 
-  if (loading) return <div className="muted small tm-empty">Loading…</div>;
-  if (!squads.length) {
-    return (
-      <div className="muted small tm-empty">
-        {filtered ? "No squad matches." : "No squads yet. Save a huddle that worked with Save as squad… in its ⋯ menu, or press + New squad."}
-      </div>
-    );
-  }
+  if (loading) return <div className="tp-muted tp-pad">Loading…</div>;
+  const open = squads.find((t) => t.name === opened) ?? null;
   return (
-    <div className="tt-list">
-      {squads.map((t) => {
-        const chip = scopeChip(t);
-        const changed = t.source !== "builtin";
-        const rules = [templateRules(t, rate), t.hostRules?.trim() && "host rules"].filter(Boolean).join(" · ");
-        return (
-          <div key={t.name} className="tt-row">
-            <div className="tt-main">
-              <span className="tt-label">{t.label}</span>
-              <span className="tm-name mono">{t.name}</span>
-              {chip && <span className={`tm-chip ${chip.tone}`}>{chip.text}</span>}
-              <span className="tm-stats">{usage ? usageText(usage[t.name]) : ""}</span>
-            </div>
-            {t.description && <div className="tt-desc">{t.description}</div>}
-            {/* Phone: people as chips, then the rules on their own line. Desktop: one grey line, people first. */}
-            <div className="tt-people">
-              {t.roster.map((e, i) => (
-                <span key={i} className={e.host ? "tt-person host" : "tt-person"}>
-                  {/* The teammate's face with its AI's badge (a seat the board doesn't have yet: its face alone). */}
-                  <TeammateAvatar name={e.preset ?? e.handle ?? e.role ?? "agent"} size={22} ai={presets?.find((p) => p.name === (e.preset ?? e.handle))?.provider ?? null} />
-                  @{e.handle ?? e.preset ?? e.role}{e.count && e.count > 1 ? ` ×${e.count}` : ""}{e.host ? " · host" : ""}
-                </span>
-              ))}
-            </div>
-            <div className={rules ? "tt-meta" : "tt-meta no-rules"}>
-              <span className="tt-meta-people">
-                {t.roster.map((e) => `@${e.handle ?? e.preset ?? e.role}${e.host ? " (host)" : ""}${e.count && e.count > 1 ? ` ×${e.count}` : ""}`).join(", ")}
-                {rules && t.roster.length > 0 && " · "}
-              </span>
-              {rules}
-            </div>
-            <div className="tt-actions">
-              <button className="btn small primary" onClick={() => onStart(t.name)} title={startHint} disabled={busy}>Start huddle…</button>
-              <button className="btn small" onClick={() => edit(t)} disabled={busy}>{changed ? "Edit" : "Copy to customise"}</button>
-              {changed && t.base && <button className="btn small ghost" onClick={() => remove(t)} disabled={busy} title={resetTitle(t)}>Reset</button>}
-              {changed && !t.base && <button className="btn small ghost danger" onClick={() => remove(t)} disabled={busy}>Delete</button>}
-            </div>
+    <div className="tp-squads">
+      <p className="tp-muted tp-pad-s">Who is invited when a desk calls a meeting, and what for.</p>
+      {!squads.length && <p className="tp-quiet tp-pad-s">{filtered ? "No squad matches." : "No squads yet. Save a meeting that worked with Save as squad… in its ⋯ menu, or make one here."}</p>}
+      {squads.map((t) => (
+        <button key={t.name} type="button" className="tp-ln" onClick={() => setOpened(t.name)}>
+          <span className="tp-ln-n"><span className="tp-ln-t">{t.label}</span>{t.description && <small className="tp-clamp2">{t.description}</small>}</span>
+          <FaceStack mates={t.roster.map((e) => deskMate(e.preset ?? e.handle ?? e.role ?? "agent", { saved }))} size={28} max={6} still label={`${t.roster.length} in it`} />
+        </button>
+      ))}
+      <div className="tp-act"><button type="button" className="btn" onClick={() => edit(null)}><PlusIcon size={16} /> New squad</button></div>
+      {open && (
+        <Modal title={open.label} onClose={() => setOpened(null)} className="tp-sheet">
+          {open.description && <p className="tp-sub">{open.description}</p>}
+          <p className="tp-grp">Who is in it</p>
+          {open.roster.map((e, i) => {
+            const who = e.preset ?? e.handle ?? e.role ?? "agent";
+            const p = presets?.find((x) => x.name === who);
+            return (
+              <div key={i} className="tp-ln">
+                <DeskFace mate={deskMate(who, { ai: p?.provider ?? null, saved })} size={40} still />
+                <span className="tp-ln-n"><span className="tp-ln-t">@{e.handle ?? who}{e.count && e.count > 1 ? ` ×${e.count}` : ""}{e.host ? " (runs it)" : ""}</span>
+                  {(e.focus || p?.about) && <small>{e.focus || p?.about}</small>}</span>
+              </div>
+            );
+          })}
+          <p className="tp-note">{[templateRules(open, rate), usage ? usageText(usage[open.name]) : ""].filter(Boolean).join(" · ")}</p>
+          <p className="tp-note">{startHint}</p>
+          <div className="tp-foot">
+            <button type="button" className="btn primary" onClick={() => { setOpened(null); onStart(open.name); }} disabled={busy}>Start a meeting…</button>
+            <button type="button" className="btn" onClick={() => { setOpened(null); edit(open); }} disabled={busy}>{open.source !== "builtin" ? "Edit" : "Copy to change"}</button>
+            {open.source !== "builtin" && open.base && <button type="button" className="btn ghost" onClick={() => { setOpened(null); void remove(open); }} disabled={busy} title={resetTitle(open)}>Reset</button>}
+            {open.source !== "builtin" && !open.base && <button type="button" className="btn ghost danger-text" onClick={() => { setOpened(null); void remove(open); }} disabled={busy}>Delete</button>}
           </div>
-        );
-      })}
-      <div className="tm-hint tt-foot">Start huddle… {startHint} You can change the topic before it starts.</div>
+        </Modal>
+      )}
     </div>
   );
 }

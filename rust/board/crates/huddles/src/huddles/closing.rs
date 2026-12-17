@@ -31,7 +31,7 @@ pub fn close_ask(hs: &Huddles, slug: &str, h: &Obj, msgs: &[Value], now_ms: f64)
     match close_at(h) {
         Some(at) if at > now_ms => None,
         Some(_) => match hs.close_waits_for(slug, h, msgs)? {
-            "a helper is still working" => None,
+            "a teammate is still working" => None,
             "the huddle is paused" => Some("Huddle stays open: it is paused".into()),
             why => Some(format!("Huddle stays open: {why}")),
         },
@@ -72,7 +72,7 @@ impl Huddles {
             return Some("a message for you is unread");
         }
         if !self.quiet(slug, h, msgs).0 {
-            return Some("a helper is still working");
+            return Some("a teammate is still working");
         }
         None
     }
@@ -175,9 +175,11 @@ impl Huddles {
         if !crate::team::jsv::truthy(t.json.get("sessionStarted")) {
             return;
         }
-        let ask = format!(
+        // The board's own message (`wake`): the chat shows it as one grey line, never as the user's words.
+        let words = format!(
             "{line} Its summary is in your outputs folder: {file}. If it changes what this ticket should do next, tell the user in one or two lines; otherwise just end your turn. The huddle is closed, so don't post there."
         );
+        let ask = crate::prompts::js::context("The board says the meeting is over", &words, &[("wake", "the meeting is over".to_string())]);
         if let Some(fut) = self.runner().chat_ticket(slug, &host, ask) {
             super::service::spawn(async move {
                 if let Err(e) = fut.await {

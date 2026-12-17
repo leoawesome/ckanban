@@ -1,0 +1,81 @@
+// The chat of whoever sat at the desk before, read only: newest page first with "Show earlier messages", the summary the
+// next one started from on top, and that chat's own "Try this" cards at its end. Opened from its line in the chat
+// (DeskEvents.tsx).
+import { useCallback, useEffect, useState } from "react";
+import { api, type SessionEntry, type TryIt } from "../../lib/api";
+import { Modal } from "../../components/Modal";
+import { fullTime, timeAgo } from "../../lib/time";
+import { earlierText } from "../usage/handoffText";
+import { Markdown } from "./Transcript";
+import { TryItCard } from "./TryItCard";
+
+/** The old chat, read-only, newest page first with "Show earlier messages" (GET /conversation?earlier=n). */
+export function EarlierChat({ slug, ticketId, earlier, title, summary, undone, ai, tries, onClose }: {
+  slug: string; ticketId: string; earlier: number; title: string; summary?: string; undone?: boolean; ai: string; tries?: TryIt[]; onClose: () => void;
+}) {
+  const [entries, setEntries] = useState<SessionEntry[] | null>(null);
+  const [start, setStart] = useState(0);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async (before?: number) => {
+    setBusy(true);
+    try {
+      const r = await api.conversation(slug, ticketId, before, 100, earlier);
+      setEntries((cur) => (before !== undefined && cur ? [...r.entries, ...cur] : r.entries));
+      setStart(r.start);
+      setErr(null);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }, [slug, ticketId, earlier]);
+  useEffect(() => { void load(); }, [load]);
+  return (
+    <Modal title={title} onClose={onClose} wide className="earlier-chat" focusDialog>
+      <div className="earlier-body">
+        <p className="earlier-sub muted">{undone ? "Read only. This turn was undone, so it isn't part of the chat any more." : "Read only. The next one started from a summary of this chat."}</p>
+        {summary && (
+          <details className="earlier-sum">
+            <summary>The summary it got</summary>
+            <div className="earlier-sum-body"><Markdown text={summary} /></div>
+          </details>
+        )}
+        {err && <p className="form-error" role="alert">{err}</p>}
+        {!entries && !err && <p className="muted">Loading…</p>}
+        {entries && (
+          <div className="earlier-log">
+            {start > 0 && (
+              <button type="button" className="btn small earlier-more" disabled={busy} onClick={() => void load(start)}>Show earlier messages</button>
+            )}
+            {entries.length === 0 && <p className="muted">No messages.</p>}
+            {entries.map((e) => <EarlierEntry key={e.uuid} e={e} ai={ai} />)}
+            {tries?.map((t) => <TryItCard key={`try-${t.at}`} item={t} />)}
+          </div>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+function EarlierEntry({ e, ai }: { e: SessionEntry; ai: string }) {
+  const when = e.at ? <time className="muted small" dateTime={e.at} title={fullTime(e.at)}>{timeAgo(e.at)}</time> : null;
+  if (e.kind === "tool" || e.kind === "agent" || e.kind === "workflow") return <div className="earlier-step muted">{e.text.split("\n")[0]}</div>;
+  if (e.kind === "board") return <div className="earlier-note">{e.text.split("\n")[0]}</div>;
+  if (e.role === "user") {
+    return (
+      <div className="earlier-msg me">
+        <div className="earlier-who">You {when}</div>
+        <div className="earlier-bubble"><Markdown text={e.text.split("<ckanban-context")[0].trim()} /></div>
+      </div>
+    );
+  }
+  const text = earlierText(e.text);
+  if (!text) return null;
+  return (
+    <div className="earlier-msg">
+      <div className="earlier-who">{ai} {when}</div>
+      <div className="earlier-bubble"><Markdown text={text} /></div>
+    </div>
+  );
+}

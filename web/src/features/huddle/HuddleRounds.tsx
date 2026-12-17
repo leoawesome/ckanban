@@ -86,7 +86,7 @@ export function HuddleRounds({ list, shown, onPick, onNew, onSummary }: {
                     onClick={pick(() => onPick(h.id === current?.id ? null : h.id))}>
                     <span className="hd-round-title">{roundLabel(list, h)}</span>
                     <span className="hd-round-meta">
-                      {[handles.join(", ") || "no agents", span(h), `${planPct(huddleUsed(h, rate))} of your 5-hour window`, `${n} finding${n === 1 ? "" : "s"}`].join(" · ")}
+                      {[handles.join(", ") || "nobody", span(h), `${planPct(huddleUsed(h, rate))} of your 5-hour window`, `${n} finding${n === 1 ? "" : "s"}`].join(" · ")}
                     </span>
                   </button>
                   <span className={`hd-round-pill ${h.status}`}>{PILL[h.status]}</span>

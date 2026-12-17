@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type HelpKind } from "../../lib/api";
 import { chipText, type ContextView } from "../chat/contextText";
 import { HELP_ITEMS, type HelpState } from "../../app/HelpMenu";
@@ -6,8 +6,7 @@ import { messageHash, useHelper } from "../helper/helper";
 import { CheckIcon, ChevronRightIcon } from "../../components/icons";
 import { Modal } from "../../components/Modal";
 import { columnHint, PHONE_MOVE_HINT, type Status } from "../board/columns";
-import { ChatBot } from "../chat/ConvTurn";
-import { useBotName } from "../avatar/AvatarFace";
+import { useDeskName } from "./DeskName";
 
 /** The helper's line about this ticket's open wait (the Inbox's "Urgent: Phone 14:02; …") and its message, while the helper is on. */
 export function useHelperLine(slug: string, ticketId: string): { line: string; msg?: string } | null {
@@ -52,8 +51,8 @@ export function TicketSheet({ slug, ticketId, title, details, columns, current, 
 }) {
   const box = useRef<HTMLDivElement>(null);
   const alert = useHelperLine(slug, ticketId);
-  // The ticket's AI (the panel's ChatBot): the Move to hints name it.
-  const aiName = useBotName(useContext(ChatBot));
+  // Who sits at the ticket: the Move to hints name them.
+  const { who } = useDeskName();
   const [ctx, setCtx] = useState<ContextView | null>(null);
   const hasContext = !!onContext;
   useEffect(() => {
@@ -95,7 +94,7 @@ export function TicketSheet({ slug, ticketId, title, details, columns, current, 
         <div className="ts-cols" role="group" aria-labelledby="ts-move">
           {columns.map((c) => {
             const here = c.value === current;
-            const hint = PHONE_MOVE_HINT[c.value as Status] && columnHint(PHONE_MOVE_HINT[c.value as Status]!, aiName);
+            const hint = PHONE_MOVE_HINT[c.value as Status] && columnHint(PHONE_MOVE_HINT[c.value as Status]!, who);
             return (
               <button key={c.value} type="button" className={`ts-col sp-col-${c.value}${here ? " current" : ""}`} aria-pressed={here}
                 onClick={() => { onClose(); if (!here) onMove(c.value); }}>

@@ -18,6 +18,42 @@ use ckanban_core::claude_accounts::Accounts;
 /// Where the board's AI states come from: the run loop's readiness (`RunLoop::ai_infos`) in the server. Blocking.
 pub trait AiSource: Send + Sync {
     fn ais(&self) -> Vec<AiInfo>;
+    /// Whether a teammate on `ai` (Claude: pinned to `account`, or None for any) can work now. The run loop answers
+    /// from memory (`RunLoop::work`); here from `ais` alone.
+    fn work(&self, ai: &str, _account: Option<&str>) -> Work {
+        Work::of(self.ais().iter().find(|a| a.id == ai), ai)
+    }
+}
+
+/// Whether a teammate can work now, and if not, till when it rests and why.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Work {
+    pub can: bool,
+    /// When its credit comes back (ISO), when that is known. None also for an AI that isn't signed in or installed.
+    pub rests_till: Option<String>,
+    /// One plain line: "Codex isn't signed in.", "Claude is out of usage."
+    pub why: Option<String>,
+}
+
+impl Work {
+    pub fn yes() -> Work {
+        Work { can: true, rests_till: None, why: None }
+    }
+
+    pub fn no(why: impl Into<String>, rests_till: Option<String>) -> Work {
+        Work { can: false, rests_till, why: Some(why.into()) }
+    }
+
+    /// From one AI's state (None: the board knows nothing of it).
+    pub fn of(info: Option<&AiInfo>, ai: &str) -> Work {
+        let name = provider_name(ai);
+        match info {
+            None => Work::no(format!("{name} isn't installed on this Mac."), None),
+            Some(i) if !i.ready => Work::no(i.why.clone().unwrap_or_else(|| format!("{name} isn't signed in.")), None),
+            Some(i) if i.at_limit => Work::no(format!("{name} is out of usage."), i.reset_at.clone()),
+            Some(_) => Work::yes(),
+        }
+    }
 }
 
 fn text<'a>(p: &'a Obj, k: &str) -> Option<&'a str> {

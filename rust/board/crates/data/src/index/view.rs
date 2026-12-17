@@ -169,14 +169,15 @@ fn coalesce(vals: &[Option<&Value>]) -> String {
 
 /// `recoveryFor`: run errors the board offers a one-click fix for.
 fn recovery_for(error: Option<&str>) -> Value {
-    const SESSION_OPEN_MSG: &str = "This ticket's Claude session is still open in a terminal. Exit it there (Ctrl+D or /exit), then try again.";
+    const SESSION_OPEN_MSG: &str = "This ticket's chat is still open in a terminal. Exit it there (Ctrl+D or /exit), then try again.";
     let Some(e) = error.filter(|e| !e.is_empty()) else { return Value::Null };
     static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     let re = RE.get_or_init(|| Regex::new(r"(?i)No conversation found with session ID").expect("valid regex"));
     if re.is_match(e) {
         return "session_missing".into();
     }
-    if e == SESSION_OPEN_MSG {
+    // Tickets saved by older boards keep the older words.
+    if e == SESSION_OPEN_MSG || e.starts_with("This ticket's Claude session is still open in a terminal.") {
         return "session_open".into();
     }
     Value::Null
@@ -291,7 +292,7 @@ pub fn attention_of(root: &Path, slug: &str, list: &BoardList, t: &Tk, live: &dy
     let running = live.running(slug, &t.id);
     let host = live.host(slug, &t.id);
     let is_running = |x: &str| live.running(slug, x);
-    let a = ticket_attention(list, t, session, running, host.as_ref(), &is_running, &|| schedule_ids(root, slug), &|ai| crate::tickets::files::bot_name(root, ai));
+    let a = ticket_attention(list, t, session, running, host.as_ref(), &is_running, &|| schedule_ids(root, slug));
     let (a, z) = with_snooze(t, session, a, now_ms(), host.as_ref());
     (
         a.map(|a| a.to_json()).unwrap_or(Value::Null),
@@ -324,7 +325,8 @@ impl Viewer {
     }
 
     /// The ticket's `TicketView`. profile: the board's `profile.json`; list: the board's listing (families).
-    pub fn view(&self, slug: &str, profile: &Map<String, Value>, list: &BoardList, t: &Tk, live: &dyn Live) -> Map<String, Value> {
+    /// people: its teammates (`Index::people`), taken once for a list.
+    pub fn view(&self, slug: &str, profile: &Map<String, Value>, list: &BoardList, people: &super::desk::People, t: &Tk, live: &dyn Live) -> Map<String, Value> {
         let root = self.index.root();
         let id = t.id.as_str();
         let running = live.running(slug, id);
@@ -378,6 +380,13 @@ impl Viewer {
         m.insert("bigChange".into(), big_change(profile, t));
         let user_wait = if t.parent_id.is_some() && !is_complete(t) { user_wait_reason(t, session.as_ref()).map(Value::String).unwrap_or(Value::Null) } else { Value::Null };
         m.insert("userWait".into(), user_wait);
+        let mut desk = super::desk::block(list, t, profile, people, running, host.as_ref(), &attention);
+        let been = super::desk::been(t, &people.sits(list, t, profile), people, running);
+        if !been.is_empty() {
+            desk.insert("been".into(), Value::Array(been));
+        }
+        m.insert("desk".into(), Value::Object(desk));
+        m.shift_remove(super::desk::UNDO);
         m.insert("attention".into(), attention);
         m.insert("snoozed".into(), snoozed);
         m.insert("huddleBusy".into(), huddle_works.into());

@@ -19,13 +19,93 @@ pub const ADDED_BY: [&str; 2] = ["review", "squad"];
 /// The coordinator's preset: the host ticket's own session.
 pub const MAIN_PRESET: &str = "main";
 
-/// Why a teammate can't take `name`: it is an AI's own name, which `@codex` (etc.) in a ticket chat already means
-/// (the chat guest asks that AI itself). None: the name is free of that rule.
-pub fn ai_name_taken(name: &str) -> Option<String> {
-    let ai = crate::provider::choice::ai_id(name)?;
-    let shown = crate::provider::provider_name(ai);
-    Some(format!("\"{name}\" is {shown}'s own name: @{name} in a ticket chat asks {shown} itself. Pick another name for this teammate, such as \"{name}-helper\"."))
+/// What an AI's own teammate (`aiOf`) is told until the user writes words of their own. It adds nothing to a run
+/// (`own_prompt`): the run's other instructions already say what to do.
+pub const AI_PROMPT: &str = "Works your tickets and answers in their chats.";
+
+/// The longest plain name (`label`) and one-line description (`does`).
+pub const MAX_LABEL: usize = 40;
+pub const MAX_DOES: usize = 140;
+
+/// The AI this teammate belongs to (`aiOf`: `@claude`, `@codex`..., also after a rename), if it is an AI's own.
+pub fn ai_of(p: &Obj) -> Option<&'static str> {
+    p.get("aiOf").and_then(Value::as_str).and_then(ai_id)
 }
+
+/// The plain name of the AI's own teammate `name` among `rows`, with its AI; None when `name` is no AI's own.
+pub(super) fn ai_label(rows: &[Obj], name: &str) -> Option<(&'static str, String)> {
+    let r = rows.iter().find(|r| r.get("name").and_then(Value::as_str) == Some(name))?;
+    Some((ai_of(r)?, r.get("label").and_then(Value::as_str)?.to_string()))
+}
+
+/// The teammate's own instructions for a run; None for an AI's own teammate that still has the built-in words.
+pub fn own_prompt(p: &Obj) -> Option<&str> {
+    let text = p.get("prompt").and_then(Value::as_str).map(js::trim).filter(|s| !s.is_empty())?;
+    (ai_of(p).is_none() || text != AI_PROMPT).then_some(text)
+}
+
+/// The AI whose own teammate `p` would be by its name alone (`fit_ai_of`), when it isn't that already (`was`: the row it
+/// is made from). The board makes those itself; the older lists leave them out, so a save there can't make one.
+pub(super) fn would_become(p: &Obj, was: Option<&Obj>) -> Option<&'static str> {
+    let named = p.get("name").and_then(Value::as_str).and_then(ai_id)?;
+    let runs_on = p.get("provider").and_then(Value::as_str).and_then(ai_id);
+    (runs_on == Some(named) && was.and_then(ai_of).is_none()).then_some(named)
+}
+
+/// The names a teammate had before, each with when it was renamed (`renamedFrom`), oldest first.
+pub fn renamed_from(p: &Obj) -> impl Iterator<Item = (&str, &str)> {
+    let list = p.get("renamedFrom").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    list.iter().filter_map(|x| Some((x.get("name")?.as_str()?, x.get("at")?.as_str()?)))
+}
+
+/// The most old names kept.
+const MAX_RENAMED: usize = 20;
+
+/// Notes that the teammate was called `old` until `at`. Its name now is no old one.
+pub(super) fn note_rename(p: &mut Obj, old: &str, new: &str, at: &str) {
+    let mut list: Vec<(String, String)> = renamed_from(p).filter(|(n, _)| *n != new).map(|(n, a)| (n.to_string(), a.to_string())).collect();
+    list.push((old.to_string(), at.to_string()));
+    put_renamed(p, &list);
+}
+
+fn put_renamed(p: &mut Obj, list: &[(String, String)]) {
+    let list: Vec<Value> = list.iter().skip(list.len().saturating_sub(MAX_RENAMED)).map(|(n, at)| serde_json::json!({ "name": n, "at": at })).collect();
+    if !list.is_empty() {
+        p.insert("renamedFrom".into(), Value::Array(list));
+    }
+}
+
+/// Adds the old names of `from` to `p`'s own.
+pub(super) fn add_renamed(p: &mut Obj, from: &Obj) {
+    let mut list: Vec<(String, String)> = renamed_from(from).chain(renamed_from(p)).map(|(n, a)| (n.to_string(), a.to_string())).collect();
+    list.sort_by(|a, b| a.1.cmp(&b.1));
+    list.dedup();
+    put_renamed(p, &list);
+}
+
+/// The old names of a row as it is in the file, put on the row read from it (or saved over it).
+fn keep_renamed(p: &mut Obj, from: &Obj) {
+    let list: Vec<(String, String)> = renamed_from(from).map(|(n, a)| (n.to_string(), a.to_string())).collect();
+    put_renamed(p, &list);
+}
+
+/// `aiOf` follows the AI the teammate runs on: it goes when the teammate moves to another AI, and one named after the
+/// AI it runs on is that AI's own, unless another teammate already is (`taken`: that AI's was renamed, and this is a
+/// new one under the old name).
+fn fit_ai_of(p: &mut Obj, taken: impl Fn(&str) -> bool) {
+    let runs_on = p.get("provider").and_then(Value::as_str).and_then(ai_id);
+    let named = p.get("name").and_then(Value::as_str).and_then(ai_id);
+    let of = ai_of(p).filter(|a| Some(*a) == runs_on).or_else(|| named.filter(|n| Some(*n) == runs_on && !taken(n)));
+    match of {
+        Some(a) => {
+            p.insert("aiOf".into(), Value::from(a));
+        }
+        None => {
+            p.shift_remove("aiOf");
+        }
+    }
+}
+
 /// Preset names that would clash with special handles.
 const RESERVED_NAMES: [&str; 4] = ["you", "all", "system", "current"];
 const MAX_NAME: usize = 24;
@@ -34,6 +114,11 @@ pub const MAX_PROMPT: usize = 8000;
 /// `BUILTIN_PRESETS`.
 pub fn builtins() -> &'static [Obj] {
     &super::builtins().presets
+}
+
+/// Handles with a meaning of their own, which no teammate can have.
+pub fn is_reserved(name: &str) -> bool {
+    name == MAIN_PRESET || RESERVED_NAMES.contains(&name)
 }
 
 pub fn is_builtin(name: &str) -> bool {
@@ -195,11 +280,19 @@ pub fn preset_from_input(input: Option<&Value>, base: Option<&Obj>) -> Result<Ob
         return Err(format!("addedBy must be one of {}, or null", ADDED_BY.join(", ")));
     }
     let added_at = if added_by.is_null() { Value::Null } else { kept("addedAt")? };
-    // A twin (the same teammate on another AI, added from a huddle seat): the name of the teammate it copies.
+    // Left by the old "twin" reviewers. Nothing reads it any more; it is kept as stored so no save drops it.
     let twin_of = kept("twinOf")?.as_str().map(preset_name).filter(|t| !t.is_empty());
     // The Claude account its runs use (an id from `claude-accounts.json`); none: any with usage left. Checked against
     // the accounts on save (`ai::settle_account`).
     let account = kept("account")?.as_str().map(str::to_string).filter(|a| !a.is_empty());
+    let label = some_text(kept("label")?.as_str().map(|l| js::trim(l).to_string())).filter(|l| *l != name);
+    let does = some_text(kept("does")?.as_str().map(|d| d.split_whitespace().collect::<Vec<_>>().join(" ")));
+    for (k, v, max) in [("label", &label, MAX_LABEL), ("does", &does, MAX_DOES)] {
+        if v.as_deref().is_some_and(|v| js::len16(v) > max) {
+            return Err(format!("{k} is too long (max {max} characters)"));
+        }
+    }
+    let ai_of = kept("aiOf")?.as_str().and_then(ai_id);
     let mut out = Obj::new();
     out.insert("name".into(), Value::from(name));
     out.insert("prompt".into(), Value::from(prompt));
@@ -214,13 +307,18 @@ pub fn preset_from_input(input: Option<&Value>, base: Option<&Obj>) -> Result<Ob
     out.insert("canEdit".into(), Value::Bool(can_edit));
     out.insert("addedBy".into(), added_by);
     out.insert("addedAt".into(), added_at);
-    // Only twins carry it, so other teammates' files stay as they were.
     if let Some(t) = twin_of {
         out.insert("twinOf".into(), Value::from(t));
     }
     // Only a teammate with an account picked carries it, so other teammates' files stay as they were.
     if let Some(a) = account {
         out.insert("account".into(), Value::from(a));
+    }
+    // The plain name, the one line for lists and whose own teammate it is: only when set, for the same reason.
+    for (k, v) in [("label", label), ("does", does), ("aiOf", ai_of.map(str::to_string))] {
+        if let Some(v) = v {
+            out.insert(k.into(), Value::from(v));
+        }
     }
     Ok(out)
 }
@@ -237,14 +335,21 @@ pub fn input_name(input: Option<&Value>) -> String {
 /// `accounts`: the Claude accounts, for the teammate's `account` (`ai::settle_account`).
 pub fn save_preset(list: &[Obj], input: Option<&Value>, lower: &[Obj], ais: &[AiInfo], accounts: &Accounts) -> Result<(Vec<Obj>, Obj), String> {
     let name = input_name(input);
-    if let Some(e) = ai_name_taken(&name) {
-        return Err(e);
-    }
     let base = layers::find(list, &name).or_else(|| layers::find(lower, &name));
     let mut preset = preset_from_input(input, base)?;
     let given = jsv::obj_like(input).unwrap_or_default();
     super::ai::settle(&mut preset, base, &given, ais)?;
     super::ai::settle_account(&mut preset, &given, accounts)?;
+    // Only the board says whose own teammate one is: it comes from the saved row or the name, never from the input.
+    match base.and_then(ai_of) {
+        Some(a) => preset.insert("aiOf".into(), Value::from(a)),
+        None => preset.shift_remove("aiOf"),
+    };
+    if let Some(b) = base {
+        keep_renamed(&mut preset, b);
+    }
+    let others: Vec<&'static str> = list.iter().chain(lower).filter(|p| p.get("name").and_then(Value::as_str) != Some(name.as_str())).filter_map(ai_of).collect();
+    fit_ai_of(&mut preset, |a| others.contains(&a));
     mark_gallery_prompt(&mut preset);
     Ok((layers::with_item(list, preset.clone()), preset))
 }
@@ -307,13 +412,19 @@ pub fn clean_presets(v: Option<&Value>) -> Vec<Obj> {
             if !o.get("addedBy").and_then(Value::as_str).is_some_and(|a| ADDED_BY.contains(&a)) {
                 o.remove("addedBy");
             }
-            for k in ["model", "effort", "gallery", "addedAt", "twinOf", "account"] {
+            for k in ["model", "effort", "gallery", "addedAt", "twinOf", "account", "label", "does", "aiOf"] {
                 if o.get(k).is_some_and(|v| !v.is_string()) {
                     o.remove(k);
                 }
             }
             if o.get("providerPicked").is_some_and(|v| !v.is_boolean()) {
                 o.remove("providerPicked");
+            }
+            // Too long (edited by hand): the teammate stays, without it.
+            for (k, max) in [("label", MAX_LABEL), ("does", MAX_DOES)] {
+                if o.get(k).and_then(Value::as_str).is_some_and(|v| js::len16(v) > max) {
+                    o.remove(k);
+                }
             }
         }
         if let Ok(mut p) = preset_from_input(Some(&x), None)
@@ -324,9 +435,14 @@ pub fn clean_presets(v: Option<&Value>) -> Vec<Obj> {
             if let Some(at) = x.get("updatedAt").and_then(Value::as_str).filter(|a| !a.is_empty()) {
                 p.insert("updatedAt".into(), Value::from(at));
             }
+            if let Some(o) = x.as_object() {
+                keep_renamed(&mut p, o);
+            }
             if let Some(h) = x.get("galleryPrompt").and_then(Value::as_str) {
                 follow_gallery_prompt(&mut p, h);
             }
+            let claimed = |a: &str| items.iter().any(|o| o.get("aiOf").and_then(Value::as_str) == Some(a));
+            fit_ai_of(&mut p, claimed);
             out.push(p);
         }
     }
@@ -344,9 +460,12 @@ pub fn prompt_hash(prompt: &str) -> String {
     format!("{h:016x}")
 }
 
-/// `mergePresets`.
+/// `mergePresets`. A board's own version of an AI's teammate is that AI's only own one there, also under another name
+/// than the one for all boards.
 pub fn merge_presets(global: &[Obj], board: &[Obj]) -> Vec<Obj> {
-    layers::merge_layers(builtins(), global, board)
+    let hidden = |g: &&Obj| ai_of(g).is_some_and(|a| board.iter().any(|b| ai_of(b) == Some(a) && b.get("name") != g.get("name")));
+    let shown: Vec<Obj> = global.iter().filter(|g| !hidden(g)).cloned().collect();
+    layers::merge_layers(builtins(), &shown, board)
 }
 
 /// `presetSourceText`: "built-in", "built-in, changed on this board", "all boards", "this board only"...
@@ -433,18 +552,45 @@ pub fn first_sentence(prompt: &str) -> String {
 }
 
 #[cfg(test)]
-mod guest_name_tests {
+mod ai_teammate_tests {
     use super::*;
+    use serde_json::json;
+
+    fn saved(list: &[Obj], v: Value) -> (Vec<Obj>, Obj) {
+        let mut ais = crate::provider::choice::offline_ais();
+        ais.iter_mut().for_each(|a| a.ready = true);
+        save_preset(list, Some(&v), &[], &ais, &Accounts::default()).unwrap()
+    }
 
     #[test]
-    fn a_teammate_cant_take_an_ais_name() {
-        let input = serde_json::json!({ "name": "Codex", "prompt": "x" });
-        let e = save_preset(&[], Some(&input), &[], &[], &Accounts::default()).unwrap_err();
-        assert!(e.contains("\"codex\" is Codex's own name: @codex in a ticket chat asks Codex itself"), "{e}");
-        for n in ["gemini", "grok", "claude"] {
-            assert!(ai_name_taken(n).is_some(), "{n}");
+    fn an_ai_s_name_is_allowed_and_marks_its_own_teammate() {
+        let (list, p) = saved(&[], json!({ "name": "Codex", "prompt": "x", "provider": "codex", "label": " Hoot ", "does": "Builds  things" }));
+        assert_eq!((&p["name"], &p["aiOf"], &p["label"], &p["does"]), (&json!("codex"), &json!("codex"), &json!("Hoot"), &json!("Builds things")));
+        // Moved to another AI: no longer Codex's own.
+        let (list, p) = saved(&list, json!({ "name": "codex", "provider": "claude" }));
+        assert!(p.get("aiOf").is_none());
+        assert_eq!(p["label"], "Hoot");
+        // Back again: Codex's own once more.
+        let (_, p) = saved(&list, json!({ "name": "codex", "provider": "codex" }));
+        assert_eq!(p["aiOf"], "codex");
+        // An input can't claim it.
+        let (_, p) = saved(&[], json!({ "name": "nova", "prompt": "x", "provider": "codex", "aiOf": "codex" }));
+        assert!(p.get("aiOf").is_none());
+    }
+
+    #[test]
+    fn a_renamed_ai_teammate_stays_its_own_and_a_plain_one_keeps_its_fields() {
+        let file = json!([{ "name": "nova", "prompt": AI_PROMPT, "provider": "codex", "aiOf": "codex" }, { "name": "qa", "prompt": "x", "provider": "claude" }]);
+        let list = clean_presets(Some(&file));
+        assert_eq!(ai_of(&list[0]), Some("codex"));
+        assert_eq!((own_prompt(&list[0]), own_prompt(&list[1])), (None, Some("x")));
+        for k in ["label", "does", "aiOf"] {
+            assert!(!list[1].contains_key(k), "{k}");
         }
-        assert!(ai_name_taken("reviewer").is_none());
-        assert!(ai_name_taken("codex-helper").is_none());
+        // A new teammate under the old name is not that AI's own.
+        let again = json!([file[0], { "name": "codex", "prompt": "x", "provider": "codex" }]);
+        assert!(clean_presets(Some(&again))[1].get("aiOf").is_none());
+        let long = json!([{ "name": "qa", "prompt": "x", "label": "y".repeat(200) }]);
+        assert!(clean_presets(Some(&long))[0].get("label").is_none());
     }
 }

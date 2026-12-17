@@ -71,12 +71,25 @@ export function useProviders(): ProviderInfo[] | null {
 /** One AI's entry, or null when the server didn't list it (yet). */
 export const providerInfo = (list: ProviderInfo[] | null, id: ProviderId): ProviderInfo | null => list?.find((p) => p.id === id) ?? null;
 
-/** The AI a ticket runs on: the AI of its chat once there is one, else its own pick, else the board's default, else Claude. */
+/** Can work on this Mac as far as the list says (`signedIn` null: the AI can't tell before a run). */
+const usable = (p: ProviderInfo): boolean => p.installed && p.signedIn !== false;
+
+/** Another AI than Claude can work here. */
+export const otherAiReady = (list: ProviderInfo[] | null): boolean => !!list?.some((p) => p.id !== "claude" && usable(p));
+
+/** The AI nobody picked: Claude, or where Claude isn't set up, the first AI that is (the server does the same). */
+export function unpickedAi(list: ProviderInfo[] | null): ProviderId {
+  const claude = providerInfo(list, "claude");
+  return claude && !usable(claude) ? list!.find((p) => p.id !== "claude" && usable(p))?.id ?? "claude" : "claude";
+}
+
+/** The AI a ticket runs on: the AI of its chat once there is one, else its own pick, else the board's default, else the
+ *  one for a board that picked none (`unpickedAi`). */
 export function ticketProvider(
   t: { provider?: ProviderId | null; conversationProvider?: ProviderId | null } | null | undefined,
   board?: { provider?: ProviderId | null } | null,
 ): ProviderId {
-  return t?.conversationProvider || t?.provider || board?.provider || "claude";
+  return t?.conversationProvider || t?.provider || board?.provider || unpickedAi(kept);
 }
 
 /** A ticket's AI and the board features it has. Claude: every feature, also before the list loads. */

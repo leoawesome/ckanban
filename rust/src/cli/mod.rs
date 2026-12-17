@@ -88,7 +88,7 @@ fn service_usage() -> &'static str {
 
 fn usage() -> String {
     format!(
-        "ckanban — kanban board for Claude Code
+        "ckanban — kanban board for your AI teammates
 
 Usage:
 {}

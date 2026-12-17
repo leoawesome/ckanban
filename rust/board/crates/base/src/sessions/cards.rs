@@ -151,7 +151,7 @@ fn roster_entry_error(e: &Value, at: &str) -> Option<String> {
         return Some(format!("{at}handle \"{}\" is reserved", f("handle").and_then(Value::as_str).unwrap_or("")));
     }
     if js::truthy(f("host")) && f("count").and_then(Value::as_f64).unwrap_or(1.0) > 1.0 {
-        return Some(format!("{at}the host is one participant: count must be 1"));
+        return Some(format!("{at}whoever runs the huddle is one participant: count must be 1 with host"));
     }
     None
 }
@@ -168,7 +168,7 @@ pub fn roster_error(roster: &Value, max: usize) -> Option<String> {
         }
     }
     if list.iter().filter(|e| js::truthy(get(e, "host"))).count() > 1 {
-        return Some("a huddle has one host: set host on one entry only".into());
+        return Some("one teammate runs a huddle: set host on one entry only".into());
     }
     let total = 1.0 + list.iter().map(|e| get(e, "count").and_then(Value::as_f64).unwrap_or(1.0)).sum::<f64>();
     if total > max as f64 {

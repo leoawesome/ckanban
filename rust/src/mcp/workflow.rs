@@ -178,7 +178,7 @@ async fn update_status(a: &Value, cx: &Ctx) -> R<String> {
 async fn set_note(a: &Value, cx: &Ctx) -> R<String> {
     let Some(own) = cx.run_ticket() else { return err("set_note works inside a board run or ticket chat, on its own ticket") };
     if cx.env.get(HUDDLE_AGENT_ENV).is_some() {
-        return err("huddle helpers don't have a card note; tell @main what you found");
+        return err("teammates in a huddle don't have a card note; tell @main what you found");
     }
     let slug = cx.slug(a).await?;
     let text = match get(a, "text") {
@@ -202,7 +202,7 @@ async fn set_note(a: &Value, cx: &Ctx) -> R<String> {
 async fn set_plan(a: &Value, cx: &Ctx) -> R<String> {
     let Some(own) = cx.run_ticket() else { return err("set_plan works inside a board run or ticket chat, on its own ticket") };
     if cx.env.get(HUDDLE_AGENT_ENV).is_some() {
-        return err("huddle helpers don't keep a plan; tell @main what you found");
+        return err("teammates in a huddle don't keep a plan; tell @main what you found");
     }
     let slug = cx.slug(a).await?;
     let items = get(a, "items").cloned().unwrap_or(Value::Null);

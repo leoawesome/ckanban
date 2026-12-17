@@ -134,13 +134,13 @@ impl QuickChats {
         let q = req.query.as_deref();
         if parts.len() == 3 && m == "GET" {
             let me = self.clone();
-            // `?ai=`: only the chats on that AI (a chat without one counts as the first Claude account).
+            // `?ai=`: only the chats with that AI or teammate (every Claude chat is under `claude`).
             let on = query_get(q, "ai").filter(|a| !a.is_empty());
             // No limit: every chat, for a page opened before the list came in pages.
             let Some(limit) = query_get(q, "limit") else {
                 return blocking(move || {
                     let all = me.list_on(&slug, on.as_deref());
-                    reply(200, Value::Array(all.iter().map(|c| me.view(&slug, c)).collect()))
+                    reply(200, Value::Array(me.views(&slug, &all)))
                 })
                 .await
                 .unwrap_or_else(|| err(500, "list failed"));
@@ -150,7 +150,7 @@ impl QuickChats {
             let before = query_get(q, "before");
             return blocking(move || {
                 let (chats, next) = me.page_on(&slug, n, before.as_deref(), on.as_deref());
-                reply(200, json!({ "chats": chats.iter().map(|c| me.view(&slug, c)).collect::<Vec<_>>(), "next": next }))
+                reply(200, json!({ "chats": me.views(&slug, &chats), "next": next }))
             })
             .await
             .unwrap_or_else(|| err(500, "list failed"));
@@ -167,23 +167,22 @@ impl QuickChats {
             let ai = match b.as_ref().and_then(|b| b.get("ai")) {
                 None | Some(Value::Null) => None,
                 Some(Value::String(a)) => Some(a.clone()),
-                Some(_) => return err(400, "ai must be an AI id, such as claude:default or codex"),
+                Some(_) => return err(400, "ai must be an AI or teammate id, such as claude, codex or teammate:qa"),
             };
             let me = self.clone();
             let text = text_of(&b);
             return blocking(move || {
-                if let Some(a) = &ai
-                    && let Err(e) = me.check_ai(a)
-                {
-                    return from(e);
-                }
-                // Its Claude account is out of usage or signed out: no chat is made, the page offers another account.
+                let fields = match me.fields_for(&slug, ai.as_deref().unwrap_or(crate::provider::CLAUDE)) {
+                    Ok(f) => f,
+                    Err(e) => return from(e),
+                };
+                // Every account it may use is out or signed out: no chat is made, the page says until when.
                 if !js_trim_empty(&text)
-                    && let Some(block) = me.account_block(ai.as_deref().unwrap_or(&super::ai::default_id()))
+                    && let Err(block) = me.ready(&me.talk(&slug, &fields))
                 {
                     return reply(409, block);
                 }
-                me.send_new_on(&slug, &text, ai).map_or_else(from, |v| reply(201, v))
+                me.send_new_on(&slug, &text, fields).map_or_else(from, |v| reply(201, v))
             })
             .await
             .unwrap_or_else(|| err(500, "send failed"));
@@ -234,7 +233,7 @@ impl QuickChats {
                 let ai = match b.get("ai") {
                     None | Some(Value::Null) => None,
                     Some(Value::String(a)) => Some(a.clone()),
-                    Some(_) => return err(400, "ai must be an AI id, such as claude:default or codex"),
+                    Some(_) => return err(400, "ai must be an AI or teammate id, such as claude, codex or teammate:qa"),
                 };
                 let rename = ai.is_none() || b.get("title").is_some();
                 let title = b.get("title").and_then(Value::as_str).map(str::to_string);
@@ -274,7 +273,7 @@ impl QuickChats {
                 let sessions = sessions.clone();
                 let sid = chat.get("sessionId").and_then(Value::as_str).unwrap_or("").to_string();
                 blocking(move || {
-                    // Its Claude account is out of usage or signed out: nothing is sent, the page offers another account.
+                    // Every account it may use is out or signed out: nothing is sent, the page says until when.
                     if !js_trim_empty(&text)
                         && let Some(block) = me.chat_block(&slug, &chat)
                     {
@@ -425,9 +424,10 @@ impl QuickChats {
                 let Some(x) = self.chat_extras() else { return later_task("Say it simpler", "R7b") };
                 let sid = chat.get("sessionId").and_then(Value::as_str).unwrap_or("").to_string();
                 let file = self.simplified_path(&slug, &cid);
+                let by = crate::chat::simplify::wants_by(req.query.as_deref().unwrap_or(""));
                 blocking(move || {
                     let entries = x.sessions.cache.get(&sid).map(|p| (*p.entries).clone()).unwrap_or_default();
-                    reply(200, x.simplifier.saved_in(&file, &entries))
+                    reply(200, x.simplifier.saved_in(&file, &entries, by))
                 })
                 .await
                 .unwrap_or_else(|| err(500, "simplified failed"))
@@ -540,6 +540,7 @@ impl QuickChats {
                 Arc::new(all)
             }
         };
+        let all = with_swaps(all, chat.get("accountSwaps"));
         let len = all.len() as f64;
         let limit = query_get(q, "limit").map_or(f64::NAN, |v| rjs::number_of_str(&v));
         let limit = 500f64.min(1f64.max(if limit == 0.0 || limit.is_nan() { 100.0 } else { limit }));
@@ -575,9 +576,39 @@ impl QuickChats {
     }
 }
 
+/// The conversation with a board line where its Claude account changed (`accountSwaps`, oldest first), each before the
+/// first entry after it.
+fn with_swaps(all: Arc<Vec<Value>>, swaps: Option<&Value>) -> Arc<Vec<Value>> {
+    let Some(swaps) = swaps.and_then(Value::as_array).filter(|s| !s.is_empty()) else { return all };
+    let at = |v: &Value| v.get("at").and_then(Value::as_str).unwrap_or("").to_string();
+    let line = |s: &Value| json!({ "uuid": format!("account-{}", at(s)), "at": s.get("at"), "role": "assistant", "kind": "board", "text": s.get("text") });
+    let mut left = swaps.iter().peekable();
+    let mut out = Vec::with_capacity(all.len() + swaps.len());
+    for e in all.iter() {
+        let when = at(e);
+        while !when.is_empty() && let Some(s) = left.next_if(|s| at(s) <= when) {
+            out.push(line(s));
+        }
+        out.push(e.clone());
+    }
+    out.extend(left.map(line));
+    Arc::new(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_account_change_is_a_line_before_the_next_message() {
+        let e = |id: &str, at: &str| json!({ "uuid": id, "at": at });
+        let all = Arc::new(vec![e("1", "2026-12-17T10:00:00.000Z"), e("x", ""), e("2", "2026-12-17T12:00:00.000Z")]);
+        let swaps = json!([{ "at": "2026-12-17T11:00:00.000Z", "text": "B" }, { "at": "2026-12-17T13:00:00.000Z", "text": "A" }]);
+        let out = with_swaps(all.clone(), Some(&swaps));
+        let ids: Vec<&str> = out.iter().map(|x| x["text"].as_str().or(x["uuid"].as_str()).unwrap()).collect();
+        assert_eq!(ids, ["1", "x", "B", "2", "A"]);
+        assert_eq!(with_swaps(all.clone(), None), all);
+    }
 
     #[test]
     fn paths_and_queries() {

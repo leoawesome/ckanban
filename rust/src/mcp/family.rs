@@ -65,7 +65,7 @@ async fn send_to_ticket_chat(a: &Value, cx: &Ctx) -> R<String> {
         ));
     };
     if cx.env.get(super::client::HUDDLE_AGENT_ENV).is_some() {
-        return err(format!("huddle helpers don't post files into the ticket chat: tell @main the file is at {path}, and it can send it with send_file."));
+        return err(format!("teammates in a huddle don't post files into the ticket chat: tell @main the file is at {path}, and it can send it with send_file."));
     }
     let r = cx.client.send_ticket_file(slug, id, path, cx.run_env()).await?;
     let name = sh(&r, "name");

@@ -61,7 +61,7 @@ const PLAIN_TOOL: Record<string, string | ((arg: string) => string)> = {
   Bash: "Ran a command", BashOutput: "Checked a command", KillShell: "Stopped a command", Monitor: "Watched a command",
   Grep: "Searched the files", Glob: "Looked for files", LS: "Listed files",
   WebFetch: "Opened a web page", WebSearch: (q) => `Searched the web for ${q}`,
-  ToolSearch: "Got tools ready", Task: "Started a helper", Agent: "Started a helper", TodoWrite: "Updated its to-do list",
+  ToolSearch: "Got tools ready", Task: "Started an extra agent", Agent: "Started an extra agent", TodoWrite: "Updated its to-do list",
   Skill: "Used a skill", AskUserQuestion: "Asked you a question", ExitPlanMode: "Finished the plan", EnterPlanMode: "Started planning",
 };
 
@@ -121,7 +121,7 @@ const PLAIN_ACTION: Record<string, string> = {
   Edit: "Editing files", MultiEdit: "Editing files", Write: "Editing files", NotebookEdit: "Editing files",
   WebSearch: "Searching the web", WebFetch: "Searching the web",
   BashOutput: "Checking on a command", Monitor: "Checking on a command", KillShell: "Stopping a command",
-  Task: "Working with a helper", Agent: "Working with a helper", TodoWrite: "Updating its plan", ToolSearch: "Getting tools ready",
+  Task: "Working with an extra agent", Agent: "Working with an extra agent", TodoWrite: "Updating its plan", ToolSearch: "Getting tools ready",
   Skill: "Using a skill", AskUserQuestion: "Asking you a question", EnterPlanMode: "Planning", ExitPlanMode: "Finishing the plan",
 };
 
@@ -156,7 +156,7 @@ export function plainActivity(activity: string | null | undefined): string | nul
   if (/^Reading \S+$/.test(a)) return /(?::\d+|\.(?:com|org|net|io|dev|app|ai|co|uk|my|gov|edu))$/.test(a) ? "Searching the web" : "Looking through files";
   if (/^(?:Searching for ".*"|Finding \S+)$/.test(a)) return "Looking through files";
   if (/^(?:Running \S+|Git: \S+|Bash: .*)$/.test(a)) return "Running a command";
-  if (/^Delegating: /.test(a)) return "Working with a helper";
+  if (/^Delegating: /.test(a)) return "Working with an extra agent";
   if (a === "Updating the plan") return "Updating its plan";
   // An MCP tool: "<server>: <tool>" with underscores as spaces ("claude-in-chrome: computer", "claude ai Gmail: search
   // threads"). Lower case on both sides, so a sentence Claude wrote ("Plan: check it") doesn't count.
@@ -311,5 +311,6 @@ export function wakeLabel(wake: string): string {
   const m = /^(\d+) updates? from (?:a |)(?:tool )?tickets?(?: in this group)?$/.exec(wake);
   if (m) return m[1] === "1" ? "Update from 1 task" : `Updates from ${m[1]} tasks`;
   if (/^every tool ticket finished$|^every ticket in this group finished$/.test(wake)) return "Every task finished";
+  if (wake === "the meeting is over") return "The meeting is over";
   return `Board update: ${wake}`;
 }

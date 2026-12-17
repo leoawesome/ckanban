@@ -21,26 +21,50 @@ use parking_lot::Mutex;
 
 use crate::core::Core;
 use crate::runs::side_call::{SideCallInput, SideCallResult};
+use crate::team::jobs::{JobRun, SMALL};
 
 /// A side call (`Provider::side_call`), replaceable in tests.
 pub type SideFn = Arc<dyn Fn(SideCallInput) -> BoxFuture<'static, SideCallResult> + Send + Sync>;
 
-/// The real side caller: Claude's, or the AI the call's board picks for short helper answers (`helperProvider`) with
-/// the board's model and effort for it. A call without a board stays Claude.
-pub fn side_caller() -> SideFn {
+/// The real side caller: each background call runs as the teammate that has its job (`SideCallInput::job`, "small" when
+/// it names none), on that teammate's AI and account (`Team::job_run`). Claude keeps the model the call asks for. Nobody
+/// to do it: an error without a call. Without teammates to ask (no `team`, a board that isn't moved yet): Claude, or the
+/// AI the call's board picks for short answers (`helperProvider`) with the board's model and effort for it.
+pub fn side_caller(team: Option<Arc<crate::team::Team>>) -> SideFn {
     let claude_bin = std::env::var("CKANBAN_CLAUDE_BIN").ok().filter(|b| !b.is_empty()).unwrap_or_else(|| "claude".into());
     let providers = crate::provider::Providers::new(claude_bin);
     Arc::new(move |mut i: SideCallInput| {
-        // A small file per call (the board's settings), never a walk.
-        let profile = i.board.as_deref().and_then(board_profile);
-        let ai = crate::provider::board_pick(profile.as_ref(), crate::provider::HELPER_AI);
-        let provider = providers.get(ai).unwrap_or_else(|| providers.claude());
-        if ai != crate::provider::CLAUDE {
-            let (model, effort) = crate::provider::board_model(profile.as_ref(), ai);
-            i.model = model;
-            i.effort = effort;
-        }
-        provider.side_call(i)
+        let (team, providers) = (team.clone(), providers.clone());
+        Box::pin(async move {
+            let (board, job) = (i.board.clone(), i.job.unwrap_or(SMALL));
+            // The AIs' states and a few small files (never a walk), off the runtime.
+            let run = tokio::task::spawn_blocking(move || match team.map(|t| t.job_run(board.as_deref(), job)) {
+                Some(JobRun::Settings) | None => (JobRun::Settings, board.as_deref().and_then(board_profile)),
+                Some(run) => (run, None),
+            })
+            .await;
+            let (ai, by) = match run {
+                Err(e) => return SideCallResult::Err { error: e.to_string(), cost_usd: None },
+                Ok((JobRun::Off(why), _)) => return SideCallResult::Err { error: why, cost_usd: None },
+                Ok((JobRun::On(seat), _)) => {
+                    i.account = seat.account;
+                    if seat.ai != crate::provider::CLAUDE {
+                        i.model = seat.model;
+                        i.effort = seat.effort;
+                    }
+                    (seat.ai, Some(seat.card))
+                }
+                Ok((JobRun::Settings, profile)) => {
+                    let ai = crate::provider::board_pick(profile.as_ref(), crate::provider::HELPER_AI);
+                    if ai != crate::provider::CLAUDE {
+                        (i.model, i.effort) = crate::provider::board_model(profile.as_ref(), ai);
+                    }
+                    (ai, None)
+                }
+            };
+            let provider = providers.get(ai).unwrap_or_else(|| providers.claude());
+            provider.side_call(i).await.by(by)
+        })
     })
 }
 
@@ -125,8 +149,9 @@ impl Extras {
     /// `Board.recall`: "What we did before" for a ticket's first prompt, the rules the board learned and the project's
     /// lessons a run in another folder can't see yet; "" for none (blocking: reads changed tickets' summaries).
     /// `with_user` false is a run nobody talks to (an unattended tool ticket): its brief already says what to do, so it
-    /// gets no "What we did before" and none of the lessons about replies to the user.
-    pub fn recall(&self, slug: &str, ticket: &serde_json::Map<String, serde_json::Value>, with_user: bool) -> String {
+    /// gets no "What we did before" and none of the lessons about replies to the user. `teammate`: who works it
+    /// (`RunLoop::at_desk`); the lessons are the memory of that one (`team::memory::for_run`).
+    pub fn recall(&self, slug: &str, ticket: &serde_json::Map<String, serde_json::Value>, with_user: bool, teammate: &str) -> String {
         let picked = if with_user { self.picked(slug, ticket) } else { String::new() };
         let id = ticket.get("id").and_then(serde_json::Value::as_str).unwrap_or("");
         let dir = ckanban_core::DataDir::new(&self.root);
@@ -136,7 +161,7 @@ impl Extras {
             Some(project) => lessons::lessons_block(&project, folder("worktree").or_else(|| folder("workdir")).as_deref()),
             None => String::new(),
         };
-        [picked, learn::learned_rules_block(&self.root, slug, with_user), lessons].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n")
+        [picked, crate::team::memory::for_run(&dir, slug, Some(teammate), with_user), lessons].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n")
     }
 
     /// "What we did before": related tickets of the board, found by matching words.
@@ -156,9 +181,9 @@ impl Extras {
 
     /// `Store.lastAiSummary`: the newest Claude comment that isn't a board note.
     fn last_summary(&self, ticket_dir: &Path) -> Option<String> {
-        const NOTES: [&str; 8] = [
+        const NOTES: [&str; 9] = [
             "Run failed", "Could not start", "Run stopped", "Planner stopped", "Started a fresh session", "Started a fresh chat",
-            "Took over the session", "This ticket's Claude session is still open",
+            "Took over the session", "This ticket's chat is still open", "This ticket's Claude session is still open",
         ];
         self.comments.ai(ticket_dir).iter().rev().find(|(t, _)| !NOTES.iter().any(|n| t.starts_with(n))).map(|(t, _)| t.clone())
     }

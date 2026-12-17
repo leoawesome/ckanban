@@ -47,7 +47,7 @@ function TeammateLines({ teammates: t }: { teammates: TeammateUsage }) {
   const several = t.huddles.length > 1;
   return (
     <div className="usage-teammates">
-      <b>Huddle helpers: {dollars(t.costUsd)}</b>
+      <b>Teammates in huddles: {dollars(t.costUsd)}</b>
       {t.huddles.map((h) => (
         <div key={h.id} className="usage-teammates-huddle">
           {several && (
@@ -146,7 +146,7 @@ export function UsagePanel({ usage, error, ai = "claude" }: { usage: TicketUsage
   if (t && t.huddles.length) {
     const helpers = t.huddles.reduce((n, h) => n + h.teammates.length, 0);
     rows.push({
-      key: "helpers", label: `Huddle helpers${helpers ? ` (${helpers})` : ""}`, title: "The agents of this ticket's huddles. Your huddle replies are runs of this ticket, in their own rows.",
+      key: "helpers", label: `Teammates in huddles${helpers ? ` (${helpers})` : ""}`, title: "Everyone in this ticket's huddles but the one at the desk, who has their own rows.",
       at: t.huddles.map((h) => h.createdAt).sort().at(-1) ?? null,
       five: five ? five.helpers : null, week: week ? week.helpers : null, usd: t.costUsd,
     });
@@ -154,7 +154,7 @@ export function UsagePanel({ usage, error, ai = "claude" }: { usage: TicketUsage
   // Newest first; the helpers' row sits at its newest huddle.
   rows.sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""));
   if (usage.sideCostUsd) rows.push({
-    key: "side", label: "Plain-words help", title: "Say it simpler and Help me understand answers. They are not part of Claude's conversation.", at: null,
+    key: "side", label: "Plain-words help", title: "Say it simpler and Help me understand answers. They are not part of the conversation.", at: null,
     five: usdToPlanPct(usage.sideCostUsd, five?.pctPerUsd), week: usdToPlanPct(usage.sideCostUsd, week?.pctPerUsd), usd: usage.sideCostUsd,
   });
   return (
@@ -190,7 +190,7 @@ export function UsagePanel({ usage, error, ai = "claude" }: { usage: TicketUsage
         {t && t.huddles.length > 0 && <TeammateLines teammates={t} />}
       </details>
       <p className="usage-note" title={`Each share is this ticket's part of everything Claude Code did on this ${machine()} in that window, times how full the window got. Claude use elsewhere (claude.ai, other computers) isn't seen, so shares can come out a little high.`}>
-        Estimated from this {machine()}'s Claude activity. Numbers are kept even when nobody opened the usage screen.
+        Estimated from this {machine()}'s Claude Code activity. Numbers are kept even when nobody opened the usage screen.
       </p>
     </div>
   );

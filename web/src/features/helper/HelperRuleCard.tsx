@@ -1,10 +1,12 @@
 import { useState } from "react";
 import { api, type HelperRuleCardState } from "../../lib/api";
 import { BellIcon } from "../../components/icons";
+import { useDeskName } from "../ticket/DeskName";
+import { useAlertsMate, AlertsMateFace } from "./AlertsMate";
 
 /**
- * Claude suggested a line for "What the helper knows about you" (propose_helper_rule in this ticket's chat or run).
- * Runs can't change the helper, so only the user's Add saves it, through the ticket's helper-rule-cards route, which
+ * A teammate suggested a line for "What @scout knows about you" (@scout: who watches the alerts; propose_helper_rule in this ticket's chat or run).
+ * Runs can't change what it knows, so only the user's Add saves it, through the ticket's helper-rule-cards route, which
  * saves the line from this chat's transcript (the text shown here) and notes the answer on the ticket. Not now saves
  * nothing. Once answered the card says so and has nothing to click.
  */
@@ -19,6 +21,8 @@ export function HelperRuleCard({ slug, ticketId, uuid, text, reason, answered, o
   answered?: HelperRuleCardState;
   onError: (msg: string) => void;
 }) {
+  const { name, who, Who } = useAlertsMate();
+  const desk = useDeskName();
   // Which button is in flight, so only that one says so.
   const [busy, setBusy] = useState<"added" | "dismissed" | null>(null);
 
@@ -36,13 +40,13 @@ export function HelperRuleCard({ slug, ticketId, uuid, text, reason, answered, o
   return (
     <div className={`proposal helper-rule-card${answered ? " done" : ""}`}>
       <div className="proposal-head">
-        <span className="proposal-tag"><BellIcon size={12} /> Suggestion for the helper</span>
+        <span className="proposal-tag">{name ? <AlertsMateFace name={name} size={20} /> : <BellIcon size={12} />} Suggestion for {who}</span>
       </div>
-      <div className="small">Claude suggests adding this to what the helper knows about you:</div>
+      <div className="small">{desk.Who} suggests adding this to what {who} knows about you:</div>
       <blockquote className="hrc-line">“{text}”</blockquote>
       {reason && <div className="muted small">Reason: {reason}</div>}
       {!answered && (
-        <div className="muted small">The helper reads this list to decide which alerts need you. You can remove the line any time in Notifications.</div>
+        <div className="muted small">{Who} reads this list to decide which alerts need you. You can remove the line any time in Notifications.</div>
       )}
       <div className="proposal-actions">
         {answered ? (

@@ -75,6 +75,7 @@ it listed).
     huddle-templates.json           CORE
     learned-rules.md                CORE
     huddle-notes/<role>.md          CORE
+    memory-backup/<time>-<id>/      CORE   (the two files as they were before Notes for all moved into learned-rules.md)
     run-logs-compressed.jsonl       CACHE
     .key-backups/...                CORE   (secrets)
     tickets/<ticket id>/
@@ -106,6 +107,8 @@ it listed).
   attachments/<32 hex>.<ext>        CORE
   floating-ais.json                                                                               CORE
   avatars.json  snippets.json  snippet-starters.json  huddle-presets.json  huddle-templates.json  huddle-notes/<role>.md   CORE
+  huddle-notes/set-aside/<YYYY-MM-DD>-<id>/                                                       CORE   (deleted teammates' lines, 30 days)
+  teammates-deleted/<id>.json                                                                     CORE   (deletions, for Undo and for finishing one, 30 days)
   learned/pile.json  learned/changes.json                                                         CORE
   learned/scanned-at.json                                                                         CACHE
   notify.json  push.json  remote.json  automation-passes.json  helper.json                        CORE (some secrets)
@@ -140,9 +143,12 @@ profiles/<slug>/profile.json
 profiles/<slug>/board-tools.json
 profiles/<slug>/board-tools.json.bak-<date>   # a copy before its online tools moved into the connection list
 profiles/<slug>/huddle-presets.json
+profiles/<slug>/huddle-presets.json.bak-<date>   # a copy before the move to one list of teammates
+profiles/<slug>/profile.json.bak-<date>          # the same
 profiles/<slug>/huddle-templates.json
 profiles/<slug>/learned-rules.md
 profiles/<slug>/huddle-notes/<role>.md
+profiles/<slug>/memory-backup/**
 profiles/<slug>/run-logs-compressed.jsonl
 profiles/<slug>/.key-backups/**
 profiles/<slug>/tickets/<id>/ticket.md
@@ -175,8 +181,15 @@ floating-ais.json
 snippets.json
 snippet-starters.json
 huddle-presets.json
+huddle-presets.json.bak-<date>    # a copy before the move to one list of teammates
+teammates.json
+teammates.json.bak-<date>         # the same, when there was one
+teammates-moved.json
+teammates-kept.json
 huddle-templates.json
 huddle-notes/<role>.md
+huddle-notes/set-aside/**
+teammates-deleted/<id>.json
 learned/pile.json
 learned/changes.json
 learned/scanned-at.json
@@ -271,20 +284,24 @@ usage), then checks every one against its schema and its write style (pretty or 
 | `loops/<id>.json`, `loops/<id>.state.json` | `loop.schema.json`, `loop-state.schema.json` | yes |
 | `huddles/<h_id>.json`, `huddles/<h_id>.messages.jsonl` (per line) | `huddle.schema.json`, `huddle-message.schema.json` | yes |
 | `huddle-presets.json`, `huddle-templates.json` (root and per board) | `huddle-presets.schema.json`, `huddle-templates.schema.json` | yes |
+| `teammates.json`, `teammates-moved.json` | `teammates.schema.json`, `teammates-moved.schema.json` | yes (`teammates.test.ts`) |
+| `teammates-kept.json` | `teammates-kept.schema.json` | yes (`teammates-edits.test.ts`) |
+| `teammates-deleted/<id>.json` | `teammate-deleted.schema.json` | yes (`teammates-delete.test.ts`) |
 | `learned/pile.json` | `learned-pile.schema.json` | yes |
 | `avatars.json`, `snippets.json`, `devices.json` | `avatars.schema.json`, `snippets.schema.json`, `devices.schema.json` | yes |
-| `floating-ais.json` | `floating-ais.schema.json` | yes |
+| `floating-ais.json` | JSON object, pretty +nl: `{off: string[], order: string[], on?: string[]}`, the user's choice of floating chats, app wide: the AIs switched off, the user's order, the other teammates switched on (off without it). Ids: `claude`, `codex`, `gemini`, `grok`, `teammate:<handle>`, and `claude:<account id>`, one face per Claude account in older versions; at most 200 each, cleaned on read (bad ids and repeats dropped). Only the user's changes are saved, and ids the board doesn't know now are kept. An older version's file has no `claude` in `order`: Claude then sits where the first of its accounts' ids is and is off only when `off` has the id of every account. A save puts `claude` in `order` with the accounts' ids after it, and all of them in `off` when Claude is off, so an older version reads the same choice. Schema: `schemas/floating-ais.schema.json` | `ckanban_core::floating_ais::put` (`PUT /api/floating-ais`; atomic, one at a time) | every read |
 | `notify.json`, `push.json`, `remote.json`, `automation-passes.json`, `helper.json` | `notify`, `push`, `remote`, `automation-passes`, `helper-settings` `.schema.json` | yes |
 | `spend-days.json` | `spend-days.schema.json` | yes (a huddle agent's cost) |
 | `usage-windows.json`, `usage-last.json` | `usage-windows.schema.json`, `usage-last.schema.json` | yes (a local fake of Anthropic) |
 | `waits.json` | `waits.schema.json` | yes |
 | `version-history-pending.json` | `version-history-pending.schema.json` | yes (`runs-git.test.ts`) |
 
-Checked without a JSON Schema: the attachment's bytes and name, the automation's `.sh` script, and both
-`huddle-notes/_all.md` files (exact Markdown layout).
+Checked without a JSON Schema: the attachment's bytes and name, the automation's `.sh` script, the root
+`huddle-notes/_all.md` and the board's `learned-rules.md` (exact Markdown layout).
 
 Saved files with no schema or check yet, and why: `remote-agents.json` and `remote-agents/` (checked by `remote-agents.test.ts`), `run-undo.json` (checked by `run-undo.test.ts`), `run-steps.json` (checked by `run-steps.test.ts`), `activity.jsonl.gz` (only for tickets Done for 30 days),
-`learned/changes.json` and `profiles/<slug>/learned-rules.md` (need the learner to find a lesson in a real run),
+`learned/changes.json` (needs the learner to find a lesson in a real run), `memory-backup/` (checked by `memory.test.ts`),
+`huddle-notes/set-aside/` (checked by `teammates-delete.test.ts`: the lines come back with Undo),
 `.key-backups/` (raw file copies written by the `ckanban mcp` process's `backup_file` tool, not by the daemon), `outputs/` files other than `status.json` (made by runs or the
 board on events the test doesn't cause), `browsers.json`, `board-browsers.json` and `browsers/` (start Chrome),
 `helper-spend.jsonl`, `messages.json` and `helper-state.json` (the helper's first check waits a minute and needs a
@@ -567,13 +584,13 @@ Fix it.
 ### `tickets/<id>/help.json`
 
 - **Format:** JSON array, pretty +nl, of `{ id: "h_<base36 time><4 chars>", kind: "recap" | "changes", at, text,
-  costUsd, model }` (`explain.ts`), the last 50.
+  costUsd, model, by? }` (`explain.ts`; `by`: the teammate that wrote it), the last 50.
 - **Writer:** `explain.ts` (re-read, append, atomic). **Outside edits:** every read. **Tier:** CORE (shown in chat).
 
 ### `tickets/<id>/simplified.json`
 
 - **Format:** JSON object, pretty +nl, by message uuid: `{ text, version?: 2, source: <16 hex of sha256 of the
-  reply>, at, costUsd, model }` (`simplify.ts`).
+  reply>, at, costUsd, model, by? }` (`by`: `{name, label, face}`, the teammate that wrote it).
 - **Writer:** `Simplifier` (re-read, merge, atomic). **Outside edits:** every read. **Tier:** CACHE (rebuilding costs
   money).
 
@@ -619,10 +636,15 @@ Fix it.
 ### `chats/<id>.json`
 
 - **Format:** JSON object, pretty +nl. **Type:** `QuickChat` (`src/chat/quickchat.ts`): `{ id, sessionId, title,
-  firstMessage, createdAt, updatedAt, started, ticketId, error, accountBlock?, ai?, provider?, earlierSessions?, pending?, interrupted?,
+  firstMessage, createdAt, updatedAt, started, ticketId, error, accountBlock?, ai?, teammate?, teammateAt?, teammateLabel?, conversationWith?, claudeAccount?, accountSwaps?, provider?, earlierSessions?, pending?, interrupted?,
   frontDesk? (only on a chat an older version's Telegram front desk saved), rewindUndo?, keyCards?, connectCards? }`.
-  `ai`: the AI the chat runs on (`claude:<account id>`, `codex`, `gemini`, `grok`; missing on chats made before it, which
-  count as `claude:default`); `provider`: the AI its current conversation is on (missing for Claude).
+  `ai`: the AI the chat runs on (`codex`, `gemini`, `grok`; missing or `claude:<account id>`: Claude. The account in it is
+  only from when each Claude account had its own face, and isn't used to pick one any more);
+  `teammate`: the handle of the teammate it is with when that isn't an AI's own, with `teammateAt` (when it was picked,
+  so a rename is followed) and `teammateLabel` (its plain name then); `conversationWith`: the teammate the current
+  conversation is with; `claudeAccount`: `{id, name}`, the account the last reply ran on (only with several accounts);
+  `accountSwaps`: `{at, text}`, each change of account as the chat shows it (the last 50; not in the view);
+  `provider`: the AI its current conversation is on (missing for Claude).
   `keyCards` and `connectCards` (by box entry uuid) are the key and Connect box answers,
   shaped like a ticket's (`{saved, self?, at}`, `{state, service, at}`; `state` is `connected`, `skipped` or `carried`, a
   box closed by a message the user sent while it was open), never on a chat with `frontDesk`. ckanban no longer has
@@ -785,7 +807,11 @@ chat.
   or `{state: "fallback"|"waiting"|"paused", since, until, reason, from, to, told?}`), `aiAlerted`, `modelNoted`,
   `aiHeld` (the reason whose wait or pause note went out, until a run works), `aiBack` (the "can run again" note,
   posted once a run works), `galleryNew`; status `paused` while it waits or is paused. The huddle's `claudeCapped` is true once Claude reached
-  `maxCostUsd` while helpers on another AI carried on. CORE.
+  `maxCostUsd` while helpers on another AI carried on.
+  A meeting (`meeting.rs`): `waitUntil` while it waits for everyone (its helpers' `aiState` has `meeting: true`),
+  `waitedUntil` once it started, `cancelledAt` when called off before that, `leftOut [{handle, name, restsTill, why}]`
+  when it went ahead without some; `gone: true` on a participant whose teammate was deleted by the time it closed.
+  Huddles of older versions may hold `twinOf`, `addedBy: "second-opinion"` and `heldSeen` on a participant: not read. CORE.
 - `huddles/<h_id>.messages.jsonl`: append-only JSONL of `HuddleMessage` `{ id, seq, ts, from, text, mentions, kind,
   source?, handIn?, provider?, model? }` (`provider`/`model`: the AI and model a helper's run was on when it posted,
   from its `runsOn`); saved keys masked. Read incrementally from the last byte offset; a shorter file is read again
@@ -795,10 +821,16 @@ chat.
 
 | Path | Format | Writer | Outside edits |
 | --- | --- | --- | --- |
-| `huddle-presets.json`, `profiles/<slug>/huddle-presets.json` | JSON array, pretty +nl, of the user's teammates `{ name, prompt, provider, model, effort, providerPicked, gallery, mode, workspace, lead, canEdit, addedBy, addedAt }` (`team/presets.rs`; plus `updatedAt`, and `galleryPrompt` while the prompt is its gallery entry's word for word, see the schema): `provider` the teammate's AI (`claude`, `codex`, `gemini`, `grok`; null only for `main` and older entries), `model` and `effort` in that AI's own names (null: its default; a save checks both against what the AI lists), `providerPicked` true when the user picked the AI by hand, `gallery` the built-in entry it was made from, `addedBy` `review`/`squad` (with `addedAt`) when added by itself (a squad, roster or auto review that named a gallery entry the board lacked), `updatedAt` the time of its last save or rename (a squad seat naming a gallery entry is filled by the teammate made from it edited last; missing in older entries), `twinOf` only on a twin (the same teammate on another AI, made from a huddle seat): the name of the teammate it copies, `account` only on a Claude teammate pinned to one Claude account (its id in `claude-accounts.json`; missing: any account). No label: the old `role` is dropped. Global then board, merged over built-ins; built-ins are the gallery (`GET /teammate-gallery`), not teammates, and the Team list leaves out the ones the user never changed. Saving at `global` also removes the board's own entry of that name (the board file can become `[]`); the same for templates. Schema: `schemas/huddle-presets.schema.json` | the Team store's save (atomic) | every read; bad entries and repeated names dropped and each entry rebuilt by `cleanPresets` (unknown fields and `role` are lost on the next save; an unknown `provider` or `addedBy` reads as none). An entry with no `provider` is read (not written) as Claude when its model is a Claude one and Claude can run, else as the gallery's AI with that AI's default model and the closest effort |
+| `huddle-presets.json`, `profiles/<slug>/huddle-presets.json` | JSON array, pretty +nl, of the user's teammates `{ name, prompt, provider, model, effort, providerPicked, gallery, mode, workspace, lead, canEdit, addedBy, addedAt }` (`team/presets.rs`; plus `updatedAt`, and `galleryPrompt` while the prompt is its gallery entry's word for word, see the schema): `provider` the teammate's AI (`claude`, `codex`, `gemini`, `grok`; null only for `main` and older entries), `model` and `effort` in that AI's own names (null: its default; a save checks both against what the AI lists), `providerPicked` true when the user picked the AI by hand, `gallery` the built-in entry it was made from, `addedBy` `review`/`squad` (with `addedAt`) when added by itself (a squad, roster or auto review that named a gallery entry the board lacked), `updatedAt` the time of its last save or rename (a squad seat naming a gallery entry is filled by the teammate made from it edited last; missing in older entries), `twinOf` only on a teammate an older version made as a "twin" of another: read by nothing, and taken off by the one-time move below, `label` (the plain name), `does` (one line on what it does) and `aiOf` (an AI's own teammate) only when set, `account` only on a Claude teammate pinned to one Claude account (its id in `claude-accounts.json`; missing: any account). No label: the old `role` is dropped. Global then board, merged over built-ins; built-ins are the gallery (`GET /teammate-gallery`), not teammates, and the Team list leaves out the ones the user never changed. Saving at `global` also removes the board's own entry of that name (the board file can become `[]`) and starts from that entry, so what the save doesn't name (AI, model, effort, account, gallery, old names) stays as it was on the board. A board's own version of an AI's teammate (`aiOf`) stands in for the global one there also under another name; the same for templates. Schema: `schemas/huddle-presets.schema.json` | the Team store's save (atomic) | every read; bad entries and repeated names dropped and each entry rebuilt by `cleanPresets` (unknown fields and `role` are lost on the next save; an unknown `provider` or `addedBy` reads as none). An entry with no `provider` is read (not written) as Claude when its model is a Claude one and Claude can run, else as the gallery's AI with that AI's default model and the closest effort |
+| `teammates.json` | JSON object, pretty +nl: `{default, jobs: {alerts, small}}`, handles: the default teammate for all boards and who does which job. A board's own picks: `defaultTeammate` and `teammateJobs` in its `profile.json`. Missing until the first teammate exists. Schema: `schemas/teammates.schema.json` | `Team` (`team/ai_rows.rs`; atomic, under the team's lock; a damaged file is refused, never written over) | every read (kept by its time and size) |
+| `teammates-kept.json` | JSON object, pretty +nl: path of a teammates file (`huddle-presets.json`, `profiles/<slug>/huddle-presets.json`) -> handle -> `{aiOf?, label?, does?, renamedFrom?, provider}`: the fields a version from before one list of teammates drops when it saves that file. Written with every save of a teammates file; at start a row that lost one gets it back (`aiOf` only while the row runs on the same AI and no other row has it). An older version never touches it. Schema: `schemas/teammates-kept.schema.json` | `Team` (`team/kept.rs`; atomic, under the team's lock) | at start |
+| `teammates-moved.json` | JSON object, pretty +nl: `{movedAt, teammates, boards, left}`, the marker of the one-time move below. Schema: `schemas/teammates-moved.schema.json` | the move (`team/moving.rs`), last | at start |
 | `huddle-templates.json`, `profiles/<slug>/huddle-templates.json` | JSON array, pretty +nl, of `HuddleTemplate` `{ name, label, description, roster, rounds, maxCostUsd, report, hostRules }` (`huddle-templates.ts`); older files may lack `hostRules` (reads as `""`). Squads name teammates only: no model per seat (a seat `model` in an older file still loads and is dropped on the next save; a huddle ignores it). A seat may pin its teammate with `teammate`. Renaming a teammate rewrites the seats that name it (`POST /huddle-presets/:name/rename`). Schema: `schemas/huddle-templates.schema.json` | `Store.saveHuddleTemplates` (atomic) | every read; bad entries and repeated names dropped and top-level fields rebuilt by `cleanTemplates` |
-| `huddle-notes/<role>.md` (general), `profiles/<slug>/huddle-notes/<role>.md` (this repo) | Markdown: `# Huddle notes: role <role>, all repos` (or `all roles` / `this repo`), a `<!-- Newest first. ... -->` line, a blank line, then `- <text> <!-- from @qa-1, 2026-11-10, huddle h_abc -->` or `<!-- by you, 2026-11-10 -->` per note; the date and huddle parts are left out when the note has none (`- <text> <!-- by you -->`). The file ends with one newline. `<role>` is `_all` or a preset name | `Store.writeHuddleNotes`, `Learner` (atomic) | every read |
-| `profiles/<slug>/learned-rules.md` | Markdown: `# Lessons learned on this board`, a `<!-- ... -->` line, a blank line, then `- <text> <!-- by you, 2026-11-10 -->` lines; a line's comment may end with `, for runs with you` or `, for all runs` (its tag, set when the lesson is learned or by the hourly sort pass). The date is when the lesson was saved or last confirmed (the latest correction that matched it), and the file is newest first by it: a confirmed lesson moves to the top, a merge keeps the newest merged lesson's place and date. Every run on the board gets the first 30 (`RULES_CAP`; a board with more is tidied back under it within the hour), except that an unattended tool ticket skips the `for runs with you` ones. Deleted when empty | `Learner.put` (atomic) | every read |
+| `huddle-notes/<role>.md` (general), `profiles/<slug>/huddle-notes/<role>.md` (this repo) | Markdown: `# Huddle notes: role <role>, all repos` (or `all roles` / `this repo`), a `<!-- Newest first. ... -->` line, a blank line, then `- <text> <!-- from @qa-1, 2026-11-10, huddle h_abc -->` or `<!-- by you, 2026-11-10 -->` per note; the date and huddle parts are left out when the note has none (`- <text> <!-- by you -->`). The file ends with one newline. `<role>` is `_all` or a preset name; `_all` only in the root folder: a board's own `_all.md` (until Dec 2026) moves into its `learned-rules.md` at start. A line's comment is the one format of both files, see `learned-rules.md` | `Team` (`team/store.rs`, `team/memory.rs`), `Learner` (atomic) | every read |
+| `huddle-notes/set-aside/<YYYY-MM-DD>-<id>/` | What a deleted teammate had learned: `about.json` `{name, level, board, at}`, `general.md` and `board-<slug>.md` (its files as they were). Removed 30 days after `at` by the daily clean-up | `Team::set_aside_memory` (atomic) | not read by runs |
+| `teammates-deleted/<id>.json` | JSON object, pretty +nl: one deletion of a teammate, with every value before and after: `{id, at, state, name, label, level, board, desks, schedules, plan, started}`. Written before anything changes (`state: "doing"`), `"done"` after the last change, `"undoing"` while it is taken back, gone after that. `plan.memory` names its folder in `huddle-notes/set-aside/`. Removed 30 days after `at`. An older version of the board ignores it. Schema: `schemas/teammate-deleted.schema.json` | `Teammates` (`rust/board/src/teammates/delete.rs`; atomic) | at start (finishes what a stop cut off), on Undo, by the daily clean-up |
+| `profiles/<slug>/memory-backup/<time>-<id>/` | `learned-rules.md` (when there was one) and `_all.md` as they were before the move; a folder with `_all.md` is a whole backup. Never removed by the board | `team/memory.rs` `move_shared` | never read again |
+| `profiles/<slug>/learned-rules.md` | Markdown: `# Lessons learned on this board`, a `<!-- ... -->` line, a blank line, then `- <text> <!-- by you, 2026-11-10 -->` lines; what every teammate on this board knows. A line's comment says where it came from: `by you` or `from @<who>`, or `older line` when nobody noted it; then, when known, `, <date>`, `, huddle h_abc`, `, ticket t_abc`; it may end with `, for runs with you` or `, for all runs` (its tag, set when the lesson is learned or by the hourly sort pass). A lesson is at most 600 characters: a longer one from the learner is asked again once and then left out, never cut. The date is when the lesson was saved or last confirmed (the latest correction that matched it), and the file is newest first by it: a confirmed lesson moves to the top, a merge keeps the newest merged lesson's place and date. Every run on the board gets the first 30 (`RULES_CAP`; a board with more is tidied back under it within the hour), except that an unattended tool ticket and a meeting seat skip the `for runs with you` ones. Deleted when empty by the learner | `Learner.put`, `team/memory.rs` (atomic) | every read |
 | `learned/pile.json` | JSON object, pretty +nl: `Pile` `{ candidates, scanned, since?, tidyAt?, sortTriedAt?, trimTriedAt?, seen? }` (`learn.ts`); a helper's lessons (huddle status done) are added as `watching` candidates even when the side call that sorts them fails. A board lesson's candidate may also have `repeats` (why it was dropped instead of saved: it only repeats what every run reads anyway) and `sharpenedAt` (when a repeat correction from a later ticket last made its rule sharper); a correction that matches a saved rule is added to that rule's `saved` candidate, made for it when there is none | `Learner` (atomic) | every read |
 | `learned/changes.json` | JSON array, pretty +nl, of `LearnChange` (last 500); `kind` is `saved`, `merged`, `rewrote`, `removed` or `sharpened` (a saved rule made sharper after the same mistake came back); what Undo uses | `Learner` (atomic) | every read |
 | `floating-ais.json` | JSON object, pretty +nl: `{off: string[], order: string[]}`, the AIs the user switched off as floating chats and the user's order, app wide; AI ids `claude:<account id>`, `codex`, `gemini`, `grok`; at most 64 each, cleaned on read (bad ids and repeats dropped). Only the user's changes are saved: no file, or an AI not in it, floats in the default order. Ids of AIs not on this Mac now are kept. Schema: `schemas/floating-ais.schema.json` | `ckanban_core::floating_ais::put` (`PUT /api/floating-ais`; atomic, one at a time) | every read |
@@ -808,6 +840,38 @@ chat.
 | `attachments/<32 hex>.<ext>` | The pasted or uploaded file's bytes. Types: png, jpg, gif, webp, pdf, docx, xlsx, pptx and common text/code extensions; at most 25 MB; magic bytes checked. Shared by all boards; tickets link to them in Markdown | `saveAttachment` (`attachments.ts`, plain write) | n/a |
 
 All CORE.
+
+### The one-time move to one list of teammates
+
+At the daemon's start, in the background, boards from before get an ordinary teammate for every AI in use
+(`team/moving.rs`). An AI is in use when it is installed and signed in, or a board, its `taskModels`, a schedule or a
+ticket picked it, or the user gave it a name or a face. One step after another, each file written whole, under the
+team's lock (a save or a settings change made meanwhile comes after it):
+
+1. Each board's `huddle-presets.json`: the board's own version of an AI's teammate where its model or effort differs
+   from the one of step 2. Twins lose `twinOf`.
+2. Root `huddle-presets.json`: a teammate per AI in use (`aiOf`), with its saved name and the model and effort most
+   boards have for it; twins as above.
+3. Each board's `profile.json`: `defaultTeammate` (the teammate of the AI its tickets start on) and `teammateJobs`
+   where they differ from the ones for all boards; `provider` only when none was saved and Claude isn't in use.
+4. `teammates.json`: the default and the jobs for all boards.
+5. `teammates-moved.json`: done.
+
+It deletes nothing, changes no teammate that exists, keeps each file it changes as `<file>.bak-<date>` (never written
+over), and may be cut off after any step: the next start goes on from there. A board whose `profile.json`,
+`huddle-presets.json` or a schedule can't be read is left as it is, said in the log, listed in `left` and tried again at
+each start; a damaged root file (`huddle-presets.json`, `teammates.json`, `avatars.json`) stops the move until the next
+start. A later try adds only what its boards need, and gives every other board whose settings differ from a row that is
+new for all boards its own version, so no board changes model. A new data folder gets only the marker.
+
+**Until its move** (no marker yet, or the board is in `left`), and while its or the root `huddle-presets.json` or
+`teammates.json` can't be read, a board works on its older settings alone: its AIs have no teammates, it has no default,
+and no save of a teammate writes its `profile.json`.
+
+**Both ways from then on:** an AI's teammate and the board's older settings for that AI (`provider`, `model`, `effort`,
+`codexModel`...) always say the same. A save of the teammate writes them, a save in Settings writes the teammate (the
+board's own version), so older screens and an older version of the board keep working. A setting changed while an
+older version runs is not read back: the teammate wins again at its next save.
 
 ## Core: settings and connections (root)
 
@@ -879,7 +943,7 @@ Read once and held in memory; the daemon's next save overwrites outside edits.
 
 | Path | Format | Writer |
 | --- | --- | --- |
-| `messages.json` | compact JSON +nl `{ version: 1, messages: StoredMessage[] }` (helper's sent and held alerts) | `MessageStore.save` (`helper/messages.ts`), fixed-tmp |
+| `messages.json` | compact JSON +nl `{ version: 1, messages: StoredMessage[] }` (helper's sent and held alerts; each new one with `by: {name, label, face}`, the teammate that told you) | `MessageStore.save` (`helper/messages.ts`), fixed-tmp |
 | `claude-signin.json` | compact JSON `{ warnedFor?: string, signedOutTold?: boolean, missingTold?: boolean }` (which sign-in notifications were sent) | `claude_signin.rs`, atomic | read at each status check |
 | `claude-accounts.json` | pretty JSON `{ accounts: [{ id, name, email? }], active, chrome, home, auto, out: { id: resetMs } }` (missing `home`: `active`; missing `auto`: on) (account A is id `default`, Claude Code's own folder); missing: one account, runs unchanged | `claude_accounts.rs`, atomic | read at each run start and side call (small) |
 | `claude-accounts/<id>/` | an added account's `CLAUDE_CONFIG_DIR`: links to A's history and settings folders, its own `.claude.json`; `claude-accounts/usage-<id>.json` its usage cache (`usage-last.json` format) | `ckanban_core::claude_accounts::prepare`, never deleted by the board | Claude Code |

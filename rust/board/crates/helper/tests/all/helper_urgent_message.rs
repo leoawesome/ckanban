@@ -255,6 +255,7 @@ async fn two_urgent_alerts_seconds_apart_both_go_out_and_the_helper_never_sends_
         text: js::stringify(&json!({ "sends": [{ "level": "urgent", "oneLine": "Problems", "why": "x", "itemKeys": keys, "escalation": [{ "channel": "push", "afterMin": 0 }] }], "nextWakeIn": 30, "notes": "", "log": "urgent" })),
         cost_usd: 0.01,
         model: "claude-sonnet".into(),
+        by: None,
     });
     rig.h.runner.wake().await;
     assert_eq!(rig.sends("urgent").len(), 3, "no second send from the helper: {:?}", rig.log.lock());

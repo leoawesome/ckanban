@@ -133,7 +133,7 @@ describe("a guest in a ticket chat", () => {
     await say(t.id, "hello, carry on");
     const run = await until(() => ticketRuns(t.id)[0], 30_000, "the ticket's own run");
     const prompt = JSON.stringify(run.prompt);
-    expect(prompt).toContain("Guests in this chat");
+    expect(prompt).toContain("Visitors in this chat");
     expect(prompt).toContain("@codex on ");
     expect(prompt).toContain("Done:");
     await until(async () => {
@@ -143,7 +143,7 @@ describe("a guest in a ticket chat", () => {
     expect((await guests(t.id)).turns.every((x: any) => x.notePending === false && x.noteAt)).toBe(true);
     await say(t.id, "and again");
     await until(() => ticketRuns(t.id)[1], 30_000, "the ticket's next run");
-    expect(JSON.stringify(ticketRuns(t.id)[1].prompt)).not.toContain("Guests in this chat");
+    expect(JSON.stringify(ticketRuns(t.id)[1].prompt)).not.toContain("Visitors in this chat");
   }, 90_000);
 
   test("@claude is a fresh Claude that reads only this ticket, on the ticket's side spend", async () => {
@@ -182,10 +182,11 @@ describe("a guest in a ticket chat", () => {
     expect(turn).toMatchObject({ status: "done", key: "gptqa", kind: "teammate", teammate: "gptqa", ai: "codex", model: "gpt-fake-1", effort: "high" });
     expect(turn.notice).toBe("Only @gptqa was asked; mention @gemini in its own message.");
     expect(codexLog().some((l) => l.method === "thread/start" && l.params.model === "gpt-fake-1")).toBe(true);
-    // A teammate can't take an AI's name.
-    const bad = await d.api("POST", `${P}/huddle-presets`, { name: "codex", prompt: "x" });
-    expect(bad.status).toBe(400);
-    expect(JSON.stringify(bad.data)).toContain("@codex in a ticket chat asks Codex itself");
+    // Codex has its own teammate since its first mention; a new one can't take its place.
+    const named = await d.api("POST", `${P}/huddle-presets`, { name: "codex", prompt: "x", provider: "codex" });
+    expect(named).toMatchObject({ status: 409, data: { error: "@codex is Codex's own teammate; pick another name" } });
+    const rows = await d.api("GET", `${P}/teammates`);
+    expect(rows.data.teammates.filter((m: any) => m.name === "codex")).toMatchObject([{ aiOf: "codex" }]);
   }, 60_000);
 
   test("unknown names, @main and code are normal messages", async () => {
@@ -354,7 +355,7 @@ echo x > "$PWD/inside.txt" && echo inside=yes || echo inside=no
 // The note to the ticket's AI goes with the user's own next message: never with one the board sends, and it isn't lost
 // when that message's run dies before its AI read it.
 describe("the note waits for the user's message", () => {
-  const hasNote = (r: any) => JSON.stringify(r.prompt).includes("Guests in this chat");
+  const hasNote = (r: any) => JSON.stringify(r.prompt).includes("Visitors in this chat");
   // Launches without a prompt are the board's own side launches.
   const runs = (id: string) => ticketRuns(id).filter((l) => l.prompt);
   const nth = (id: string, n: number) => until(() => runs(id)[n - 1], 30_000, `run ${n}`);

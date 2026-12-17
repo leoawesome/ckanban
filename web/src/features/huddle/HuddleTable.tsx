@@ -4,13 +4,10 @@
 // that wait or are paused, that came new from the gallery or that wait on you need a look. Words: runningSeatText.ts.
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { api, type Huddle, type HuddleMessage, type HuddleParticipant } from "../../lib/api";
-import type { ProviderId } from "../../lib/models";
 import { Modal } from "../../components/Modal";
 import { CheckIcon } from "../../components/icons";
-import { AvatarFace, copyLookToTwin, useAvatar } from "../avatar/AvatarFace";
+import { useAvatar } from "../avatar/AvatarFace";
 import { FaceWithAi } from "../avatar/AiBadge";
-import { useTeammateGallery } from "../team/useTeammateGallery";
-import { twinChoices, twinHint, twinNote, type TwinOption } from "./twinText";
 import { participantMood } from "../avatar/avatarMood";
 import { useProviders } from "../../hooks/useProviders";
 import { isForYou, members, participantActivity } from "./huddle";
@@ -89,7 +86,7 @@ function SeatButton({ s, closed, open, onOpen, lead }: { s: Seat; closed: boolea
       </span>
       <span className="hd-seat-plate">@{s.p.handle}</span>
       {sub && <span className={`hd-seat-sub${sub.warn ? " warn" : ""}`}>{sub.text}</span>}
-      {s.p.twinOf && <span className="hd-seat-twin">{twinNote(s.p.twinOf)}</span>}
+      {s.p.gone && <span className="hd-seat-sub">deleted from your team</span>}
       <span className={`hd-seat-st ${s.v.tone}`}>{s.v.status}</span>
     </button>
   );
@@ -211,7 +208,7 @@ export function NeedsLook({ h, seats, open, onOpen }: { h: Huddle; seats: Seat[]
     <section className="hd-look">
       <h3>Needs a look <span className="hd-cap">{list.length}</span></h3>
       {!list.length && (
-        <p className="hd-look-empty"><span className="hd-look-ok" aria-hidden><CheckIcon size={16} /></span>Nothing needs a look. Every helper runs on its own AI.</p>
+        <p className="hd-look-empty"><span className="hd-look-ok" aria-hidden><CheckIcon size={16} /></span>Nothing needs a look. Everyone runs on their own AI.</p>
       )}
       {list.map((s) => (
         <button key={s.p.handle} className={`hd-look-row${open === s.p.handle ? " open" : ""}`} onClick={() => onOpen(s.p.handle)} aria-haspopup="dialog">
@@ -230,8 +227,8 @@ export function NeedsLook({ h, seats, open, onOpen }: { h: Huddle; seats: Seat[]
  * The face sheet: what the seat runs on (Saved against Now), why, and Open teammate, Message and Its work. No AI picker:
  * to change its AI, open the teammate (a running seat keeps the AI it started on).
  */
-export function SeatSheet({ slug, h, p, onClose, onMessage, onOpenTeammate, onWork, onOpenChat }: {
-  slug: string; h: Huddle; p: HuddleParticipant; onClose: () => void; onMessage: (handle: string) => void;
+export function SeatSheet({ h, p, onClose, onMessage, onOpenTeammate, onWork, onOpenChat }: {
+  h: Huddle; p: HuddleParticipant; onClose: () => void; onMessage: (handle: string) => void;
   onOpenTeammate?: (name: string) => void; onWork: (handle: string) => void; onOpenChat?: () => void;
 }) {
   const providers = useProviders();
@@ -239,8 +236,8 @@ export function SeatSheet({ slug, h, p, onClose, onMessage, onOpenTeammate, onWo
   const accounts = useSeatAccounts();
   const v = seatView(p, { closed, waitingOnYou: false, accounts });
   const t = sheetText(p, providers, undefined, accounts);
-  const role = p.handle === "main" ? (h.host ? "this ticket's AI" : "runs the huddle") : participantRole(p);
-  const teammate = p.kind === "agent" && p.preset ? p.preset : null;
+  const role = p.handle === "main" ? (h.host ? "at the desk" : "runs the huddle") : participantRole(p);
+  const teammate = p.kind === "agent" && p.preset && !p.gone ? p.preset : null;
   return (
     <Modal title={`@${p.handle}`} subtitle={[role, v.status].filter(Boolean).join(" · ")} onClose={onClose} className="hd-face-sheet">
       <div className="hd-fs">
@@ -254,9 +251,8 @@ export function SeatSheet({ slug, h, p, onClose, onMessage, onOpenTeammate, onWo
         </div>
         {t.why && <p className={`hd-fs-why ${t.tone ?? ""}`}>{t.why}</p>}
         {t.plan && <p className="hd-fs-plan muted small">{t.plan}</p>}
-        {p.twinOf && <p className="hd-fs-twin small">The same prompt as @{p.twinOf}, on another AI, for a second opinion.</p>}
-        {p.kind === "agent" && !closed && <TwinActions slug={slug} h={h} p={p} />}
-        {p.kind === "agent" && !closed && <p className="muted small hd-fs-hint">To change its AI, open the teammate. A seat already at work keeps the AI it started on.</p>}
+        {p.gone && <p className="hd-fs-why">@{p.handle} was deleted from your team. What it said and found in this huddle stays.</p>}
+        {p.kind === "agent" && !closed && !p.gone && <p className="muted small hd-fs-hint">To change its AI, open the teammate. A seat already at work keeps the AI it started on.</p>}
         <div className="hd-fs-actions">
           {teammate && onOpenTeammate && <button className="btn" onClick={() => { onClose(); onOpenTeammate(teammate); }}>Open teammate</button>}
           {p.kind === "ticket-main" && onOpenChat && <button className="btn" onClick={() => { onClose(); onOpenChat(); }}>Open chat</button>}
@@ -265,83 +261,6 @@ export function SeatSheet({ slug, h, p, onClose, onMessage, onOpenTeammate, onWo
         </div>
       </div>
     </Modal>
-  );
-}
-
-/** An AI's own face (its current look), as the badge shows it. Decorative. */
-function AiFace({ ai, size }: { ai: ProviderId; size: number }) {
-  return <AvatarFace look={useAvatar(ai)} size={size} flat />;
-}
-
-/**
- * "Also ask <AI>" on a helper's sheet: adds its twin on the first other AI that can run (one tap), "Another AI…" lists
- * the rest, greyed with why. Only where the server allows a twin (`twin.can`: not @main, not a twin, not a one-off
- * seat). Once added, the twin shows as at the table. Rules: twinText.ts.
- */
-function TwinActions({ slug, h, p }: { slug: string; h: Huddle; p: HuddleParticipant }) {
-  const gallery = useTeammateGallery(slug);
-  const [busy, setBusy] = useState<ProviderId | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const [others, setOthers] = useState(false);
-  const [added, setAdded] = useState<string[]>([]);
-  const c = twinChoices(p, gallery?.ais ?? null, h.participants, undefined, !!h.claudeCapped);
-  if (!c) return null;
-  const at = [...new Set([...c.added, ...added])];
-  // With a twin here the "Also ask <AI>" button is gone: its AI is in the list instead.
-  const list = at.length ? c.all : c.rest;
-  const ask = async (o: TwinOption) => {
-    setBusy(o.id);
-    setErr(null);
-    try {
-      const r = await api.addHuddleTwin(slug, h.id, p.handle, o.id);
-      // The server copies a saved look; with none, the twin keeps the face the screen shows for this seat.
-      if (r.created) await copyLookToTwin(p, r.twin.name).catch(() => {});
-      setAdded((a) => [...a, r.added.handle]);
-      setOthers(false);
-    } catch (e) {
-      setErr((e as Error).message);
-    } finally {
-      setBusy(null);
-    }
-  };
-  const loading = !gallery;
-  return (
-    <div className="hd-twin">
-      {at.length > 0 && (
-        <p className="hd-twin-added small" role="status">
-          {at.map((x) => <b key={x}>@{x} </b>)}{at.length === 1 ? "is" : "are"} at the table: {at.length === 1 ? "a twin" : "twins"} of @{p.handle} on another AI.
-        </p>
-      )}
-      {at.length === 0 && (
-        <>
-          <button className="btn icon-label hd-twin-ask" disabled={!c.first || !!busy} onClick={() => c.first && ask(c.first)}>
-            {c.first && <span aria-hidden><AiFace ai={c.first.id} size={22} /></span>}
-            {busy && busy === c.first?.id ? `Adding @${p.handle}-${c.first.id}…` : c.first ? `Also ask ${c.first.name}` : loading ? "Also ask another AI" : "No other AI can run now"}
-          </button>
-          {c.first && <p className="muted small hd-twin-hint">{twinHint(p.handle, c.first.id)}</p>}
-        </>
-      )}
-      {list.length > 0 && (
-        <button className="btn ghost hd-twin-more" aria-expanded={others} onClick={() => setOthers((o) => !o)} disabled={!!busy}>
-          {at.length ? "Also ask another AI…" : "Another AI…"}
-        </button>
-      )}
-      {others && (
-        <ul className="hd-twin-list" aria-label="Other AIs">
-          {list.map((o) => (
-            <li key={o.id}>
-              <button className="hd-twin-ai" disabled={!o.can || !!busy} onClick={() => ask(o)}
-                aria-label={o.can ? `Also ask ${o.name}` : `${o.name}: ${o.why}`}>
-                <span aria-hidden><AiFace ai={o.id} size={28} /></span>
-                <span className="hd-twin-ai-text"><b>{o.name}</b>{o.why && <small>{o.why}</small>}</span>
-                {busy === o.id && <small className="muted">Adding…</small>}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {err && <p className="hd-fs-why warn" role="alert">{err}</p>}
-    </div>
   );
 }
 

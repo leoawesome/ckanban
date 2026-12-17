@@ -3,31 +3,18 @@
 // fixing, and which settings differ from the form as opened or last saved. updateBody is the one place the Board
 // settings save is built: it sends the same fields, with the same "only when changed" rules, as the old one-column form.
 import { useEffect, useState } from "react";
-import { KIND_DEFAULTS, setLearnedVersions, taskModel, TASK_ROWS, type ModelPick, type ProviderId, type TaskModels } from "../../lib/models";
+import { setLearnedVersions, type ProviderId, type TaskModels } from "../../lib/models";
 import type { TicketKind } from "../family/family";
 import { boardAiEffort, boardAiModel } from "../../lib/aiModels";
 import { api, type Profile, type RepoKind, type SetupDetection, type Workspace } from "../../lib/api";
 import { capInputText, parseCap } from "../usage/capText";
 import { HELPER_PICKS, NO_OUTSIDE_TEXT, OTHER_AIS, type AiDefaults, type HelperAis, type HelperKey } from "./AiSection";
 import { boardFields, changes, type FieldProblem } from "./boardSettingsText";
+import { setPick, setWho } from "./taskWho";
+import type { BoardTeammates } from "../../lib/api/types/teammates";
 
-/** The table's picks as the board's setting: every kind of each row (the server keeps only the ones off their default). */
 /** Under the folder field when Browse… couldn't open the Mac's folder chooser. */
 export const PICK_FOLDER_ERROR = "Couldn't open the folder picker. Type the folder's path instead.";
-
-export function taskModelsOf(picks: ModelPick[]): TaskModels {
-  const out: TaskModels = {};
-  TASK_ROWS.forEach((r, i) => r.kinds.forEach((k) => { out[k] = picks[i]; }));
-  return out;
-}
-
-/** A row's pick as saved: a row that picks another AI than Claude keeps that AI's names ("" = the board's settings for
- *  it); any other row holds Claude names (taskModel), with its AI ("" = the ticket's). */
-export function rowPick(kind: TicketKind, overrides?: TaskModels | null): ModelPick {
-  const o = overrides?.[kind];
-  if (o?.provider && o.provider !== "claude") return { provider: o.provider, model: o.model ?? "", effort: o.effort ?? "" };
-  return { ...taskModel(kind, overrides), provider: o?.provider === "claude" ? "claude" : "" };
-}
 
 export const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
@@ -46,18 +33,12 @@ export function useBoardForm(profile: Profile | null) {
   const [err, setErr] = useState<string | null>(null);
   const [model, setModel] = useState(profile?.model ?? "");
   const [mainModel, setMainModel] = useState(profile?.mainModel ?? "");
-  // Task models: one pick per row of the table (a row's first kind; saving sets every kind of the row).
-  const [taskPicks, setTaskPicks] = useState<ModelPick[]>(() => TASK_ROWS.map((r) => rowPick(r.kinds[0], profile?.taskModels)));
-  const taskPicksDefault = TASK_ROWS.every((r, i) => !taskPicks[i].provider && taskPicks[i].model === KIND_DEFAULTS[r.kinds[0]].model && taskPicks[i].effort === KIND_DEFAULTS[r.kinds[0]].effort);
-  // A row's AI: another AI than Claude starts on the board's settings for it, Claude or "same as ticket" on the kind's
-  // Claude default.
-  const setTaskAi = (i: number, ai: ProviderId | "") => setTaskPicks((ps) => ps.map((p, j) => {
-    if (j !== i || (p.provider ?? "") === ai) return p;
-    if (ai && ai !== "claude") return { provider: ai, model: "", effort: "" };
-    return p.provider && p.provider !== "claude" ? { ...KIND_DEFAULTS[TASK_ROWS[i].kinds[0]], provider: ai } : { ...p, provider: ai };
-  }));
-  const setTaskPick = (i: number, patch: Partial<ModelPick>) => setTaskPicks((ps) => ps.map((p, j) => (j === i ? { ...p, ...patch } : p)));
-  const resetTaskPicks = () => setTaskPicks(TASK_ROWS.map((r) => KIND_DEFAULTS[r.kinds[0]]));
+  // Who does tasks: the rows as saved, changed one at a time (taskWho.ts), so a row nobody touched is sent as it was.
+  const [tasks, setTasks] = useState<TaskModels>(() => profile?.taskModels ?? {});
+  const tasksDefault = !Object.keys(tasks).length;
+  const setTaskWho = (kind: TicketKind, value: string, list: BoardTeammates | null) => setTasks((t) => setWho(t, kind, value, list));
+  const setTaskPick = (kind: TicketKind, patch: Partial<{ model: string; effort: string }>, list: BoardTeammates | null) => setTasks((t) => setPick(t, kind, patch, list));
+  const resetTasks = () => setTasks({});
   // The board's AI settings: its default AI and, per other AI, the model and effort its tickets use without their own.
   const [boardAi, setBoardAi] = useState<ProviderId>(profile?.provider ?? "claude");
   const [aiDefaults, setAiDefaults] = useState<AiDefaults>(() => Object.fromEntries(OTHER_AIS.map((id) =>
@@ -78,7 +59,6 @@ export function useBoardForm(profile: Profile | null) {
   const [effort, setEffort] = useState(profile?.effort === "ultracode" ? "xhigh" : profile?.effort ?? "");
   const [ultracode, setUltracode] = useState(!!profile?.ultracode || profile?.effort === "ultracode");
   const [autoHuddles, setAutoHuddles] = useState(profile?.autoHuddles !== false);
-  const [twinReviewers, setTwinReviewers] = useState(profile?.twinReviewers === true);
   const [keepAwake, setKeepAwake] = useState(profile?.keepAwake !== false);
   const [folderTurns, setFolderTurns] = useState(!!profile?.folderTurns);
   const [capText, setCapText] = useState(capInputText(profile?.runCapUsd));
@@ -172,10 +152,11 @@ export function useBoardForm(profile: Profile | null) {
 
   /** Board settings' save: every field, as the one-column form sent it. */
   const updateBody = (p: Profile): Partial<Profile> => ({
-    name, path, model: model || null, effort: effort || null, ultracode, autoHuddles, twinReviewers, keepAwake, folderTurns, runCapUsd: cap || null, artifacts, stallMinutes, workspace,
-    mainModel: mainModel || null, taskModels: taskModelsOf(taskPicks),
-    provider: boardAi === "claude" ? null : boardAi,
-    ...Object.fromEntries(HELPER_PICKS.map(({ key }) => [key, helperAis[key] === "claude" ? null : helperAis[key]])),
+    name, path, model: model || null, effort: effort || null, ultracode, autoHuddles, keepAwake, folderTurns, runCapUsd: cap || null, artifacts, stallMinutes, workspace,
+    mainModel: mainModel || null, taskModels: tasksDefault ? null : tasks,
+    // Sent only when changed: Team changes these too (the default teammate, who does small jobs) while this is open.
+    ...(boardAi !== (p.provider ?? "claude") ? { provider: boardAi === "claude" ? null : boardAi } : {}),
+    ...Object.fromEntries(HELPER_PICKS.filter((key) => helperAis[key] !== (p[key] ?? "claude")).map((key) => [key, helperAis[key] === "claude" ? null : helperAis[key]])),
     ...Object.fromEntries(OTHER_AIS.flatMap((id) => [[`${id}Model`, aiDefaults[id].model || null], [`${id}Effort`, aiDefaults[id].effort || null]])),
     freshChatTokens: freshK === null ? null : Math.round(freshK * 1000),
     claudeAiConnectors: connectorMode === "some" ? keepConnectors : connectorMode,
@@ -200,8 +181,8 @@ export function useBoardForm(profile: Profile | null) {
   ];
 
   const fields = boardFields({
-    name, path, keepAwake, boardAi, model, effort, ultracode, mainModel, aiDefaults, helperAis, taskPicks, workspace, folderTurns,
-    copyFiles: copyFilesNow, setupCommand, cleanupCommand, detected, doneCheck, autoHuddles, twinReviewers, reviewText, capText, stallText,
+    name, path, keepAwake, boardAi, model, effort, ultracode, mainModel, aiDefaults, helperAis, tasks, workspace, folderTurns,
+    copyFiles: copyFilesNow, setupCommand, cleanupCommand, detected, doneCheck, autoHuddles, reviewText, capText, stallText,
     freshText, artifacts, connectorMode, keepConnectors,
   });
   const [opened, setOpened] = useState(fields);
@@ -219,9 +200,9 @@ export function useBoardForm(profile: Profile | null) {
   return {
     isNew, name, typeName, nameTouched, path, choose, browse, picking, pickErr, saving, setSaving, err, setErr,
     model, setModel, effort, setEffort, ultracode, setUltracode, claudeModel, mainModel, setMainModel,
-    taskPicks, taskPicksDefault, setTaskAi, setTaskPick, resetTaskPicks,
+    tasks, tasksDefault, setTaskWho, setTaskPick, resetTasks,
     boardAi, setBoardAi, aiDefaults, setAiDefaults, helperAis, setHelperAis,
-    freshText, setFreshText, freshError, autoHuddles, setAutoHuddles, twinReviewers, setTwinReviewers, keepAwake, setKeepAwake, folderTurns, setFolderTurns,
+    freshText, setFreshText, freshError, autoHuddles, setAutoHuddles, keepAwake, setKeepAwake, folderTurns, setFolderTurns,
     capText, setCapText, cap, capError, artifacts, setArtifacts, connectorMode, setConnectorMode, keepConnectors, setKeepConnectors,
     workspace, setWorkspace, repo, setRepo, noHistory, shownWorkspace,
     stallText, setStallText, stallError, reviewText, setReviewText, reviewError,

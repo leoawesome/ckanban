@@ -47,7 +47,7 @@ pub const WORKFLOW_STOPPED_TEXT: &str = "The user stopped your workflow from the
 pub const WORKFLOW_CAP_POLL_MS: u64 = 5_000;
 /// Why a message or a second rewind waits while a rewind, undo or fork runs.
 pub const REWINDING: &str = "The chat is being rewound, undone or forked right now. Try again in a moment.";
-pub const SESSION_OPEN_MSG: &str = "This ticket's Claude session is still open in a terminal. Exit it there (Ctrl+D or /exit), then try again.";
+pub const SESSION_OPEN_MSG: &str = "This ticket's chat is still open in a terminal. Exit it there (Ctrl+D or /exit), then try again.";
 /// The first work run after a main ticket switched to one session gets this after the plain first-run prompt.
 pub const ONE_SESSION_LINE: &str = "This ticket now runs as one session: the earlier rule that you never change the project's files no longer applies. Do the work yourself, run the checks and land it as the rules above say.";
 
@@ -68,7 +68,7 @@ pub const ONE_SESSION_RECOVERED: &str = "The board restarted before the switch t
 pub const ONE_SESSION_MOVED: &str = "Didn't switch to one session: the card was moved while the run was going. Ask again in the chat to do the job as one session.";
 
 /// The chat note when a cold, large main or feature chat starts its next turn fresh.
-pub const AUTO_FRESH_NOTE: &str = "Started a fresh chat to keep this cheap: Claude starts from the status and can look up earlier messages.";
+pub const AUTO_FRESH_NOTE: &str = "Started a fresh chat to keep this cheap: your teammate starts from the status and can look up earlier messages.";
 /// Marks kept per ticket for messages from Claude sessions outside the board (outsideIn).
 pub const OUTSIDE_KEEP: usize = 30;
 
@@ -106,7 +106,7 @@ pub fn chat_for(t: &Map<String, Value>, msg: &Map<String, Value>) -> Chat {
         return Chat { text, mode, raw: true, quiet: true, ..Default::default() };
     }
     let outcome = t.get("outcome").cloned().unwrap_or(Value::Null);
-    let mut chat = Chat { text, mode, from: Some((status, outcome)), user: !truthy(msg, "fromPlanner"), ..Default::default() };
+    let mut chat = Chat { text, mode, from: Some((status, outcome)), user: !truthy(msg, "fromPlanner"), after_limit: truthy(msg, "afterLimit"), ..Default::default() };
     // `msg.slash` read as JS truthiness: an empty string is no command.
     let Some(slash) = s(msg, "slash").filter(|x| !x.is_empty()) else { return chat };
     // A local command (/compact) gets no reply from Claude: the card and outcome stay as they were.
@@ -205,7 +205,8 @@ pub fn recovery_for(error: Option<&str>) -> Option<&'static str> {
     if session_missing(error, &[]) {
         return Some("session_missing");
     }
-    (error == SESSION_OPEN_MSG).then_some("session_open")
+    // Tickets saved by older boards keep the older words.
+    (error == SESSION_OPEN_MSG || error.starts_with("This ticket's Claude session is still open in a terminal.")).then_some("session_open")
 }
 
 /// `autoHuddleActivity`: what the card says while the ticket waits for its auto huddle.

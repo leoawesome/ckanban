@@ -19,6 +19,7 @@ use super::js_str;
 use crate::provider::choice::{self, AiInfo};
 use crate::provider::{CLAUDE, provider_name};
 use crate::runs::js;
+use crate::team::who::Who;
 use ckanban_core::claude_accounts::Accounts;
 
 /// The new fields, in the order they are written after `model`.
@@ -145,6 +146,32 @@ pub fn find<'a>(teammates: &'a [Obj], name: &str) -> Option<&'a Obj> {
     teammates.iter().find(|p| p.get("name").and_then(Value::as_str) == Some(name))
 }
 
+/// Whose job a schedule is: its teammate, else the teammate of the AI it names (an account alone names Claude), else the
+/// default, who takes it along. `named`: it says so itself. None: that teammate is gone, or the board has none yet.
+pub struct Worker {
+    pub name: String,
+    pub named: bool,
+}
+
+pub fn worker(s: &Obj, who: &Who) -> Option<Worker> {
+    let text = |k: &str| s.get(k).and_then(Value::as_str).filter(|v| !v.is_empty());
+    let name = |p: &Obj| p.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+    if let Some(t) = text("teammate") {
+        return who.get(t).map(|p| Worker { name: name(p), named: true });
+    }
+    match text("provider").and_then(choice::ai_id).or_else(|| text("account").map(|_| CLAUDE)) {
+        Some(ai) => who.of_ai(ai).map(|p| Worker { name: name(p), named: true }),
+        None => who.default().map(|p| Worker { name: name(p), named: false }),
+    }
+}
+
+/// What a hand-over of a schedule changes: who runs it. Its own account stays.
+pub const WORKER_FIELDS: [&str; 4] = ["teammate", "provider", "model", "effort"];
+
+pub fn worker_fields(s: &Obj) -> Value {
+    Value::Object(WORKER_FIELDS.iter().map(|k| (k.to_string(), s.get(*k).cloned().unwrap_or(Value::Null))).collect())
+}
+
 /// A teammate's Claude account (`account`), when it runs on Claude and picked one.
 pub fn teammate_account(p: &Obj) -> Option<String> {
     let (ai, _, _) = teammate_ai(p);
@@ -175,6 +202,20 @@ mod tests {
         let mut list = choice::offline_ais();
         list[1] = codex;
         list
+    }
+
+    #[test]
+    fn a_schedule_is_its_teammate_s_else_its_ai_s_else_the_default_s() {
+        let rows = vec![o(json!({ "name": "hoot", "provider": "codex", "aiOf": "codex" })), o(json!({ "name": "claude", "provider": "claude", "aiOf": "claude" })), o(json!({ "name": "owl", "provider": "claude" }))];
+        let who = Who::new(rows, Some(&o(json!({ "default": "owl" }))), None);
+        let w = |v: Value| worker(&o(v), &who).map(|w| (w.name, w.named));
+        assert_eq!(w(json!({ "teammate": "owl", "provider": "codex" })), Some(("owl".into(), true)));
+        assert_eq!(w(json!({ "provider": "codex" })), Some(("hoot".into(), true)));
+        assert_eq!(w(json!({ "account": "b" })), Some(("claude".into(), true)), "an account alone names Claude");
+        assert_eq!(w(json!({ "model": "opus" })), Some(("owl".into(), false)));
+        assert_eq!(w(json!({ "teammate": "gone", "provider": "codex" })), None, "nobody else takes it by itself");
+        assert_eq!(w(json!({ "provider": "gemini" })), None);
+        assert_eq!(worker_fields(&o(json!({ "teammate": "owl", "account": "b" }))), json!({ "teammate": "owl", "provider": null, "model": null, "effort": null }));
     }
 
     fn two_accounts() -> Accounts {

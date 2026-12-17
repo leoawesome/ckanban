@@ -20,6 +20,7 @@
 pub mod attention;
 pub mod card;
 pub mod cmdbar;
+pub mod desk;
 pub mod family;
 pub mod links;
 pub mod lookup;

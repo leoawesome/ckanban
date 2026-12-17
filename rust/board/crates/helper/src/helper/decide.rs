@@ -12,8 +12,16 @@ use super::settings::{Night, hm, in_night};
 use super::text::{ONE_LINE_MAX, cut};
 use crate::runs::js::{self, head16, trim};
 
-/// `HELPER_SYSTEM`, Bun's text byte for byte (written from Bun; the fixtures check it).
+/// What every look at the waits starts from (the fixtures check the text as a whole).
 pub const HELPER_SYSTEM: &str = include_str!("system.txt");
+
+/// The same for the teammate that does the job now: it knows its own name.
+pub fn system(me: Option<&str>) -> String {
+    match me {
+        Some(h) => format!("You are {h}. {HELPER_SYSTEM}"),
+        None => HELPER_SYSTEM.to_string(),
+    }
+}
 /// `DECISION_SCHEMA` as `JSON.stringify` writes it.
 pub const DECISION_SCHEMA_TEXT: &str = include_str!("schema.json");
 pub static DECISION_SCHEMA: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(DECISION_SCHEMA_TEXT).expect("schema"));
@@ -154,7 +162,7 @@ pub fn parse_decision(text: &str) -> Result<Value, String> {
     let t = trim(text);
     let t = FENCE_START.replace(t, "");
     let t = FENCE_END.replace(&t, "");
-    js::parse(&t).ok_or_else(|| "the helper's answer was not valid JSON".to_string())
+    js::parse(&t).ok_or_else(|| "the answer was not valid JSON".to_string())
 }
 
 /// `JSON.stringify(v)` for a fix line (`undefined` when missing).
@@ -176,7 +184,7 @@ pub fn js_round(x: f64) -> f64 {
 
 /// The board's checks on one decision (`checkDecision`).
 pub fn check_decision(raw: &Value, c: &CheckContext) -> Result<CheckedDecision, String> {
-    let bad = || "the helper's answer is missing sends or nextWakeIn".to_string();
+    let bad = || "the answer is missing sends or nextWakeIn".to_string();
     let r = raw.as_object().ok_or_else(bad)?;
     let sends_raw = r.get("sends").and_then(Value::as_array).ok_or_else(bad)?;
     let wake = r.get("nextWakeIn").and_then(Value::as_f64).filter(|x| x.is_finite()).ok_or_else(bad)?;

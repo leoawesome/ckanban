@@ -73,6 +73,7 @@ fn chat_of(v: &Value) -> Chat {
         host_wake: b("hostWake"),
         follow_up: b("followUp"),
         nudge: b("nudge"),
+        after_limit: b("afterLimit"),
     }
 }
 

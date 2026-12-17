@@ -20,7 +20,6 @@ use serde_json::{Value, json};
 
 use super::board::{RunLoop, obj};
 use super::limit::{CONTINUE_TEXT, clock_time};
-use super::types::ChatOptions;
 use ckanban_core::claude_accounts::{self as accounts, Accounts, Switch};
 
 /// Claude in Chrome's tool names start with this.
@@ -47,13 +46,18 @@ fn run_account(t: &crate::index::ticket::Tk) -> Option<(String, bool)> {
     Some((a.get("id")?.as_str()?.to_string(), a.get("chrome").and_then(Value::as_bool).unwrap_or(false)))
 }
 
+/// What a switch of the account new runs use says (the page's toast).
+pub(crate) fn switch_text(s: &Switch, now: f64) -> String {
+    match s {
+        Switch::Out { from, to, until } => format!("{from} ran out. New runs use {to} until {from} resets at {}.", clock_time(*until, now)),
+        Switch::Reset { name, again: true } => format!("{name} reset. New runs use {name} again."),
+        Switch::Reset { name, again: false } => format!("{name} reset. New runs use {name}."),
+    }
+}
+
 impl RunLoop {
     fn account_switched(&self, s: &Switch, now: f64) {
-        let text = match s {
-            Switch::Out { from, to, until } => format!("{from} ran out. New runs use {to} until {from} resets at {}.", clock_time(*until, now)),
-            Switch::Reset { name, again: true } => format!("{name} reset. New runs use {name} again."),
-            Switch::Reset { name, again: false } => format!("{name} reset. New runs use {name}."),
-        };
+        let text = switch_text(s, now);
         eprintln!("[board] Claude accounts: {text}");
         self.bus.emit_json(json!({ "type": "claude-accounts.switched", "text": text }));
     }
@@ -85,7 +89,8 @@ impl RunLoop {
         let root = self.root.clone();
         // Pinned to its account ("only B", `accountPin`): it marks the account out like any run, then waits for that
         // account's reset instead of carrying on with another.
-        let pinned = super::ai_wait::account_pin(&t).is_some();
+        // Its teammate's own account is the same; a "Run on B" choice that just ended was not a pin.
+        let pinned = super::ai_wait::account_pin(&t).is_some() || (!chosen && self.desk_account(slug, &t).is_some());
         let (switch, to) = accounts::update(&root, |a| {
             if a.list.len() < 2 {
                 return (false, (None, None));
@@ -156,9 +161,10 @@ impl RunLoop {
 
     /// Carries a waiting ticket on with `to` (its account ran out; nothing counts against the daily continues).
     pub(super) fn carry_on(&self, slug: &str, id: &str, to: &Accounts) {
+        self.snap_for_go_on(slug, id, None);
         let _g = self.decide.lock();
         let Some(t) = self.get(slug, id) else { return };
-        if !Self::carry_due(&t, to) || self.is_running(slug, id) {
+        if !Self::carry_due(&t, to) || self.is_running(slug, id) || self.desk_account(slug, &t).is_some() {
             return;
         }
         let from = t.get("claudeAccount").and_then(|a| a.get("name")).and_then(Value::as_str).unwrap_or("A").to_string();
@@ -167,7 +173,7 @@ impl RunLoop {
         let when = clock_time(at, self.now());
         self.note(slug, id, &format!("{from} ran out of usage at {when}. Carrying on with {name} in the same conversation."));
         self.patch_quiet(slug, id, obj(json!({ "accountSwap": { "from": from, "to": name, "at": ckanban_core::time::iso(at) } })));
-        if let Err(e) = self.chat(slug, id, CONTINUE_TEXT, ChatOptions::default()) {
+        if let Err(e) = self.go_on(slug, id, None) {
             eprintln!("ticket {slug}/{id}: carrying on with account {name} failed: {e}");
         }
     }
@@ -201,6 +207,7 @@ impl RunLoop {
     /// runs without Claude in Chrome. Returns the account's name.
     pub fn run_without_chrome(&self, slug: &str, id: &str) -> Result<String, super::board::RunError> {
         use super::board::RunError;
+        self.snap_for_go_on(slug, id, None);
         let _g = self.decide.lock();
         let t = self.get(slug, id).ok_or_else(|| RunError::other(format!("ticket {id} not found")))?;
         if t.s("outcome") != Some("limit") || t.get("limit").and_then(|l| l.get("account")).and_then(Value::as_str).is_none() {
@@ -223,7 +230,7 @@ impl RunLoop {
         } else {
             self.note(slug, id, &format!("Continuing on {name} from now on. Tap Use {a_name} again to switch back."));
         }
-        if let Err(e) = self.chat(slug, id, CONTINUE_TEXT, ChatOptions::default()) {
+        if let Err(e) = self.go_on(slug, id, None) {
             self.patch_quiet(slug, id, obj(json!({ "noChromeRun": null })));
             return Err(e);
         }
@@ -300,6 +307,7 @@ impl RunLoop {
 
     /// Carries a waiting ticket on with its "Run on B" choice (`choice_due`).
     pub(super) fn follow_choice(&self, slug: &str, id: &str) {
+        self.snap_for_go_on(slug, id, None);
         let _g = self.decide.lock();
         let Some(t) = self.get(slug, id) else { return };
         if t.s("outcome") != Some("limit") || self.is_running(slug, id) {
@@ -309,7 +317,7 @@ impl RunLoop {
         let name = Accounts::load(&self.root).get(&c).map(|a| a.name.clone()).unwrap_or(c);
         let whose = if super::prompt::no_chrome_run(&t).is_some() { "as chosen" } else { "as its main ticket chose" };
         self.note(slug, id, &format!("Carrying on with {name} without Claude in Chrome, {whose}."));
-        if let Err(e) = self.chat(slug, id, CONTINUE_TEXT, ChatOptions::default()) {
+        if let Err(e) = self.go_on(slug, id, None) {
             eprintln!("ticket {slug}/{id}: carrying on with account {name} failed: {e}");
         }
     }
@@ -327,7 +335,7 @@ impl RunLoop {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
@@ -340,14 +348,14 @@ mod tests {
     use crate::git::landing::Git;
     use crate::git::ops::mem::MemBoard;
 
-    struct Board {
+    pub(in crate::runloop) struct Board {
         d: tempfile::TempDir,
-        core: Arc<Core>,
-        runs: Arc<RunLoop>,
+        pub core: Arc<Core>,
+        pub runs: Arc<RunLoop>,
     }
 
     /// A board on a plain folder with two Claude accounts: A (Chrome's, in use, out of usage) and B, signed in.
-    fn board() -> Board {
+    pub(in crate::runloop) fn board() -> Board {
         let d = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(d.path().join("profiles/b/tickets")).unwrap();
         std::fs::create_dir_all(d.path().join("project")).unwrap();
@@ -386,7 +394,7 @@ mod tests {
         (core, runs)
     }
 
-    fn ticket(b: &Board, title: &str, fields: Value) -> String {
+    pub(in crate::runloop) fn ticket(b: &Board, title: &str, fields: Value) -> String {
         let mut m = Map::new();
         m.insert("title".into(), title.into());
         m.insert("body".into(), "".into());

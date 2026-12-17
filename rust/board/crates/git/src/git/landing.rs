@@ -423,7 +423,7 @@ impl Git {
             match base {
                 None => {
                     // A fresh `git init` with no commits: run in the folder rather than fail.
-                    patch.insert("notice".into(), json!("This repo has no commits yet, so Claude works directly in your folder instead of an isolated worktree. Make a first commit to give new tickets their own worktree."));
+                    patch.insert("notice".into(), json!("This repo has no commits yet, so your teammate works directly in your folder instead of in a copy. Make a first commit to give new tickets their own worktree."));
                 }
                 Some(base) => {
                     if base != saved_base {

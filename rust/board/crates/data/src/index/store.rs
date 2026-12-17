@@ -52,6 +52,7 @@ pub struct BoardList {
     newest: OnceLock<Vec<usize>>,
     inboxable: OnceLock<Vec<usize>>,
     open: OnceLock<Vec<usize>>,
+    seated: OnceLock<Vec<usize>>,
 }
 
 impl BoardList {
@@ -71,6 +72,7 @@ impl BoardList {
             newest: OnceLock::new(),
             inboxable: OnceLock::new(),
             open: OnceLock::new(),
+            seated: OnceLock::new(),
         }
     }
 
@@ -125,6 +127,11 @@ impl BoardList {
     pub fn open(&self) -> &[usize] {
         self.open.get_or_init(|| (0..self.tickets.len()).filter(|&i| self.tickets[i].status != "done").collect())
     }
+    /// The open tickets somebody sits at or visits (`desk::taken`), worked out once per listing: what "Right now" and
+    /// the teammates' counts look through, instead of the board.
+    pub fn seated(&self) -> &[usize] {
+        self.seated.get_or_init(|| self.open().iter().copied().filter(|&i| super::desk::taken(&self.tickets[i])).collect())
+    }
 }
 
 /// `placeTicket`: `t` (None: none) where it belongs in a list sorted by order, replacing the entry with its id; kept
@@ -172,6 +179,8 @@ pub struct Index {
     /// same files a second time.
     loading: Mutex<bool>,
     loaded: Condvar,
+    /// The boards' teammates (`Tickets::set_team`): who sits at a ticket's desk.
+    team: std::sync::OnceLock<Arc<crate::team::Team>>,
 }
 
 impl Index {
@@ -183,7 +192,18 @@ impl Index {
             seq: AtomicU64::new(1),
             loading: Mutex::new(false),
             loaded: Condvar::new(),
+            team: Default::default(),
         })
+    }
+
+    pub fn set_team(&self, team: Arc<crate::team::Team>) {
+        let _ = self.team.set(team);
+    }
+
+    /// The board's teammates for "who sits at this desk", from memory (a look at five files' times): take it once for a
+    /// whole list. Nobody without a team (tests) or before the board has its first teammate.
+    pub fn people(&self, slug: &str) -> super::desk::People {
+        super::desk::People::of(self.team.get().cloned(), slug)
     }
 
     pub fn root(&self) -> &Path {
@@ -247,6 +267,11 @@ impl Index {
             }
         }
         true
+    }
+
+    /// True while the start-up load still runs.
+    pub fn still_loading(&self) -> bool {
+        *self.loading.lock()
     }
 
     /// The listing as it is now, without a stat (None: not read yet).

@@ -58,10 +58,10 @@ describe("sheetText", () => {
     expect(t.rows[1]).toEqual(["Waits", "till 14:20"]);
     expect(t.why).toContain("waits till 14:20 and then picks up by itself");
   });
-  test("a twin the Second opinion switch added says so; one from Also ask keeps picked by you", () => {
-    const picked = ai({ saved: { ...ai().saved, picked: true, from: "teammate" } });
-    expect(sheetText(p({ ai: picked, addedBy: "second-opinion" }), providers).rows[1]).toEqual(["Chosen", "added by Second opinion"]);
-    expect(sheetText(p({ ai: picked }), providers).rows[1]).toEqual(["Chosen", "picked by you"]);
+  test("a meeting that hasn't started: no limit, only when it starts", () => {
+    const wait = ai({ state: "paused", until: paused.until, reason: "The meeting waits for everyone", line: "The meeting starts at 14:20, when everyone can come.", meeting: true });
+    expect(sheetText(p({ ai: wait }), providers, clock).why).toBe("The meeting starts at 14:20, when everyone can come.");
+    expect(seatView(p({ ai: wait, status: "paused" }), { closed: false, waitingOnYou: false, clock })).toMatchObject({ flag: null, tag: null, status: "starts 14:20" });
   });
   test("on its saved AI: one Runs on row; on Codex it is on your plan", () => {
     const t = sheetText(p({ ai: ai() }), providers);

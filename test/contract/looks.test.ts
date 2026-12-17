@@ -344,7 +344,7 @@ describe("looks: installing one (ckanban look install, install_look)", () => {
       try {
         const r = await m.call("install_look", { id: "from-chat", from: dir });
         expect({ env, err: r.isError }).toEqual({ env, err: true });
-        expect(r.text).toContain("your own Claude session");
+        expect(r.text).toContain("your own Claude Code session");
       } finally {
         await m.close();
       }
@@ -381,7 +381,7 @@ describe("looks: installing one (ckanban look install, install_look)", () => {
     expect(pr.stderr).toContain("only a look ticket's run");
     const chat = await cliIn({ CKANBAN_QUICK_CHAT: "looks/c1" }, ["look", "install", src("cli-chat"), "--id", "cli-chat"]);
     expect(chat.code).toBe(1);
-    expect(chat.stderr).toContain("your own Claude session");
+    expect(chat.stderr).toContain("your own Claude Code session");
     expect(existsSync(join(d.home, "looks", "cli-plain"))).toBe(false);
     expect(existsSync(join(d.home, "looks", "cli-chat"))).toBe(false);
   });

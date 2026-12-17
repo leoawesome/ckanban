@@ -91,7 +91,7 @@ function AgentRow({ slug, ticketId, agent: a }: { slug: string; ticketId: string
             {a.result && <div className="agent-result"><h6>Result</h6><Markdown text={a.result} /></div>}
             {a.error && <div className="agent-result error"><h6>{a.status === "stopped" ? "Stopped" : "Error"}</h6>{a.error}</div>}
             {!a.result && !a.error && a.status === "stopped" && (
-              <div className="agent-result error"><h6>Stopped</h6>The agent stopped before it reported back.</div>
+              <div className="agent-result error"><h6>Stopped</h6>The extra agent stopped before it reported back.</div>
             )}
           </div>
         )}

@@ -100,6 +100,15 @@ pub trait BoardHooks: Send + Sync {
     fn hand_off(&self, _slug: &str, _id: &str, _to: &str) -> Result<(), (u16, String)> {
         Err((409, format!("handing a ticket to another AI is {NOT_YET}")))
     }
+    /// What a new ticket made with `teammate` holds (its name, instructions, AI, model, effort and Claude account;
+    /// a missing value is null), or 404 with the words for a name nobody has. Reads the teammate files: blocking.
+    fn seat_fields(&self, _slug: &str, _name: &str) -> Result<Map<String, Value>, (u16, String)> {
+        Err((409, format!("teammates on tickets are {NOT_YET}")))
+    }
+    /// Whether a teammate on `ai` (pinned to Claude account `account`, or None) can work now, from memory.
+    fn can_work(&self, _ai: &str, _account: Option<&str>) -> bool {
+        true
+    }
     /// Asks the ticket's own run to move its card once the reply ends (`requestSelfMove`, R7a).
     fn request_self_move(&self, _slug: &str, _id: &str, _status: &str) -> SelfMove {
         SelfMove::Refused
@@ -203,7 +212,7 @@ pub trait BoardHooks: Send + Sync {
     }
     /// Adds a line to what the helper knows about the user (the satellite, R13).
     fn helper_rule(&self, _text: &str) -> BoxFuture<'_, Result<bool, (u16, String)>> {
-        Box::pin(async { Err((503, "the helper isn't running".to_string())) })
+        Box::pin(async { Err((503, "nothing watches the alerts right now".to_string())) })
     }
 }
 

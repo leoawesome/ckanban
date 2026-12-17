@@ -15,14 +15,19 @@ export interface AttentionGoal {
   find?: "ask";
 }
 
+/** The labels of a question asked in words, with no form: today's, and the one an older server sent. */
+export const ASKED_IN_WORDS = new Set(["Needs your answer", "Answer Claude"]);
+/** The button for such a question. */
+export const REPLY = "Reply";
+
 /** The thing to do for a ticket that waits on the user, or null when there is nothing to lead to. */
 export function attentionGoal(att: { kind: string; label: string } | null | undefined, t: { capHit?: unknown } = {}): AttentionGoal | null {
   if (!att) return null;
   switch (att.kind) {
     case "questions":
-      // "Answer Claude": Claude asked in words, with no form left to answer (also when the user typed instead of
+      // ASKED_IN_WORDS: it asked in words, with no form left to answer (also when the user typed instead of
       // answering one): the message box, unless a form is open after all.
-      if (att.label === "Answer Claude") return { button: "Reply to Claude", tab: "chat", targets: [".qcard:not(.answered)", ".composer"] };
+      if (ASKED_IN_WORDS.has(att.label)) return { button: REPLY, tab: "chat", targets: [".qcard:not(.answered)", ".composer"] };
       // A key box or a connect box waits in the chat: its own words, and the box itself (the newest open one).
       if (att.label === "Connect a service") return { button: "Connect a service", tab: "chat", targets: [".connect-box:not(.done)", ".reply-text"] };
       if (att.label === "Add keys") return { button: "Add keys", tab: "chat", targets: [".keys-box:not(.done):not(.connect-box)", ".reply-text"] };
@@ -31,8 +36,8 @@ export function attentionGoal(att: { kind: string; label: string } | null | unde
       return { button: att.label, tab: "chat", targets: [".proposal:not(.applied)", ".reply-text"] };
     case "blocked":
       if (att.label === "Plan stuck") return { button: "Open plan", tab: "family", targets: [".plan-waiting", ".plan-reason", ".plan-panel"] };
-      if (t.capHit) return { button: "See what Claude needs", tab: "chat", targets: [".cap-banner", ".reply-text"] };
-      return { button: "See what Claude needs", tab: "chat", targets: [".reply-text", ".conv-msg"], find: "ask" };
+      if (t.capHit) return { button: "See what is needed", tab: "chat", targets: [".cap-banner", ".reply-text"] };
+      return { button: "See what is needed", tab: "chat", targets: [".reply-text", ".conv-msg"], find: "ask" };
     case "failed":
       return { button: "See what went wrong", tab: "chat", targets: [".reply-text", ".conv-msg"] };
     case "huddle":
@@ -62,7 +67,7 @@ export function asksUser(text: string, bold: string[] = []): boolean {
 export const ASK_LOOKBACK = 15;
 
 /**
- * The chat item "See what Claude needs" lands on: the newest of Claude's replies that asks the user something, among
+ * The chat item "See what is needed" lands on: the newest of Claude's replies that asks the user something, among
  * the replies since the user's last message (an earlier question was already answered) and at most the newest
  * ASK_LOOKBACK of them. items: the chat in order, newest last. -1 when none asks.
  */

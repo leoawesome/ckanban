@@ -165,6 +165,8 @@ re-runs them all.
 - `huddle-team.test.ts`: brief, status, adding participants, mode, stop and restart one, invite, seen, close request,
   learnings, an auto huddle started from a work run (fake Claude in `call` mode), `learned`, role notes and
   `/api/team-usage`.
+- `memory.test.ts`: the move of a board's Notes for all at start, the `/memory` routes, and which lines reach a ticket's
+  run, a visitor, a meeting seat and a floating chat.
 
 Run them with `bun test test/contract` (each file starts its own daemon, about half a second); `bun run test` runs them
 with everything else.

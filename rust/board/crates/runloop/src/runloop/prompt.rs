@@ -17,8 +17,9 @@ use crate::index::ticket::Tk;
 use crate::prompts::types::{self as pt, BoardBrowserChoice, Comment, FollowUpPlace, IdTitle, MainRole, RunRole, ToolRole};
 use crate::provider::{Conversation, Features, Identity};
 
-/// `BOARD_NOTE_RE` of `src/core/store.ts`: the board's own notes, not a result.
-pub const BOARD_NOTES: [&str; 8] = [
+/// `BOARD_NOTE_RE` of `src/core/store.ts`: the board's own notes, not a result. The last one is how older boards wrote
+/// the line before it.
+pub const BOARD_NOTES: [&str; 9] = [
     "Run failed",
     "Could not start",
     "Run stopped",
@@ -26,7 +27,7 @@ pub const BOARD_NOTES: [&str; 8] = [
     "Started a fresh session",
     "Started a fresh chat",
     "Took over the session",
-    "This ticket's Claude session is still open",
+    "This ticket's chat is still open", "This ticket's Claude session is still open",
 ];
 
 /// "Run on B" on a ticket waiting for Chrome's account (`noChromeRun: {account, at}`, set by the limit route): the
@@ -42,7 +43,18 @@ pub fn no_chrome_run(t: &Tk) -> Option<String> {
 pub fn teammate_instructions(t: &Tk) -> Option<String> {
     let name = t.get("teammate").and_then(Value::as_str).filter(|s| !s.is_empty())?;
     let prompt = t.get("teammatePrompt").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())?;
-    Some(format!("You work this ticket as the teammate @{name}. Your instructions as @{name}:\n\n{prompt}"))
+    Some(teammate_words(name, prompt))
+}
+
+pub fn teammate_words(name: &str, prompt: &str) -> String {
+    format!("{}\n\nYour instructions as @{name}:\n\n{prompt}", desk_words(name))
+}
+
+/// Who the run is and how the board's teammates work together: short, every ticket run gets it.
+pub fn desk_words(name: &str) -> String {
+    format!(
+        "# You are @{name}\nYou are one of the board's teammates, and this ticket is at your desk: you do its work until the user gives the desk to another teammate, who goes on from this chat. When you name yourself or another teammate, use these names (@{name}), not the AI behind them. Teammates the user asks into this chat only visit: their answers come with their own name, and the work stays yours. A meeting (huddle) is a room of its own where several teammates talk and end with one result. The board keeps what you should remember from the user's corrections; you don't save lessons yourself."
+    )
 }
 
 pub fn board_note(text: &str) -> bool {
@@ -318,7 +330,7 @@ impl RunLoop {
             "goal": goal, "statusPath": status_path, "depReports": [], "mainBranch": if in_place { Value::Null } else { ts(&main, "branch").map(Value::from).unwrap_or(Value::Null) },
             "outputDir": out.to_string_lossy(), "withYou": (t.kind.as_deref() == Some("with_you")).then_some(true),
             "folderCopy": !in_place && repo == "plain" && !t.is("workdir") && t.is(crate::git::folder_copy::FOLDER_CLONE),
-            "landOnMain": crate::prompts::deps::land_on_main(&t.body),
+            "landOnMain": crate::prompts::deps::land_on_main(&t.body), "sameReviewer": t.is(crate::tickets::task_who::SAME_REVIEWER),
         });
         let mut role: ToolRole = serde_json::from_value(v).ok()?;
         role.dep_reports = dep_reports;
@@ -530,9 +542,9 @@ impl RunLoop {
         let text = if auto {
             crate::runloop::rules::AUTO_FRESH_NOTE
         } else if self.seeds_from_status(slug, &t) {
-            "Started a fresh chat: Claude starts from the status and can look up earlier messages."
+            "Started a fresh chat: your teammate starts from the status and can look up earlier messages."
         } else {
-            "Started a fresh chat: Claude no longer sees the earlier messages; it gets the ticket, its last result and recent comments instead."
+            "Started a fresh chat: your teammate no longer sees the earlier messages; it gets the ticket, its last result and recent comments instead."
         };
         let extra = obj(json!({ "freshAuto": if auto { Value::Bool(true) } else { Value::Null }, "freshFromPlanning": null }));
         self.begin_fresh_chat(slug, &t, text, extra)
@@ -554,10 +566,10 @@ impl RunLoop {
         }
         let text = match tokens.filter(|n| *n > PLANNING_FRESH_TOKENS && choice.is_none()) {
             Some(n) => format!(
-                "Started a fresh chat for the work: the planning chat was long ({}), so Claude starts from the ticket and can look back at the planning chat when it needs to.",
+                "Started a fresh chat for the work: the planning chat was long ({}), so your teammate starts from the ticket and can look back at the planning chat when it needs to.",
                 k_tokens(n)
             ),
-            None => "Started a fresh chat for the work, as chosen: Claude starts from the ticket and can look back at the planning chat when it needs to.".into(),
+            None => "Started a fresh chat for the work, as chosen: your teammate starts from the ticket and can look back at the planning chat when it needs to.".into(),
         };
         let extra = obj(json!({ "freshAuto": null, "freshFromPlanning": true }));
         match self.begin_fresh_chat(slug, &t, &text, extra) {
@@ -725,14 +737,22 @@ impl RunLoop {
                 servers.extend(self.browser_servers(&ids, Some(&out), None, &[]));
             }
         }
-        let mut model = ts(t, "model").map(str::to_string).or_else(|| if t.main { profile.get("mainModel").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string) } else { None }).or_else(|| profile.get("model").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string));
+        // The teammate at the desk says what the ticket doesn't: model, effort and Claude account.
+        let row = self.desk_row(slug, t, Some(profile), &ai);
+        let theirs = |k: &str| row.as_ref().and_then(|r| r.get(k)).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
+        // The board's model for main tickets is for its AI's own teammate; another teammate brings its own.
+        let named = theirs("model").filter(|_| row.as_ref().is_some_and(|r| crate::team::presets::ai_of(r).is_none()));
+        if ts(t, "effort").is_none() {
+            effort = theirs("effort").or(effort);
+        }
+        let mut model = ts(t, "model").map(str::to_string).or(named).or_else(|| if t.main { profile.get("mainModel").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string) } else { None }).or_else(|| theirs("model")).or_else(|| profile.get("model").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string));
         // Another AI than Claude: the ticket's own names, else the board's setting for that AI (Codex: `codexModel`,
         // `codexEffort`); Claude's board model, main ticket model and ultracode don't apply to it.
         if ai != crate::provider::CLAUDE {
             let (mk, ek) = crate::tickets::norm::provider_setting_keys(&ai);
             let text = |k: &str| profile.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
-            model = ts(t, "model").map(str::to_string).or_else(|| text(mk));
-            effort = ts(t, "effort").map(str::to_string).or_else(|| text(ek));
+            model = ts(t, "model").map(str::to_string).or_else(|| theirs("model")).or_else(|| text(mk));
+            effort = ts(t, "effort").map(str::to_string).or_else(|| theirs("effort")).or_else(|| text(ek));
             ultracode = false;
         }
         let conversation = if resume { Conversation::Resume(session_id.into()) } else { Conversation::New(session_id.into()) };
@@ -742,6 +762,8 @@ impl RunLoop {
         // A schedule's "only A" / "only B" (`accountPin`): every run on that account, Claude in Chrome only when it is
         // Chrome's account. It wins over a "Run on B" choice inherited from the main ticket.
         let pin = super::ai_wait::account_pin(t).filter(|_| ai == crate::provider::CLAUDE);
+        // Else the account its teammate is pinned to, the same way (`desk_account`: the ticket's own picks win).
+        let pin = pin.or_else(|| row.as_ref().filter(|_| once.is_none() && !ckanban_core::claude_accounts::needs_chrome(&t.json)).and_then(|r| self.row_account(r)));
         let pin_chrome = pin.as_deref().is_none_or(|p| ckanban_core::claude_accounts::Accounts::load(&self.root).chrome == p);
         let once = if pin.is_some() { None } else { once };
         crate::provider::RunSetup {
@@ -958,6 +980,15 @@ impl RunLoop {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_ticket_run_knows_its_name_and_the_desks_rules() {
+        let w = desk_words("scout");
+        assert!(w.starts_with("# You are @scout\n"), "{w}");
+        for part in ["at your desk", "only visit", "meeting (huddle)", "what you should remember"] {
+            assert!(w.contains(part), "{part}: {w}");
+        }
+    }
 
     #[test]
     fn the_shared_folder_rule_goes_inside_the_board_context() {

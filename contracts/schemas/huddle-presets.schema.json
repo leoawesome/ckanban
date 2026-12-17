@@ -27,7 +27,11 @@
         "addedAt": { "type": ["string", "null"], "description": "ISO time it was added by a review or squad; null otherwise." },
         "galleryPrompt": { "type": "string", "description": "Fingerprint (FNV-1a, 16 hex digits) of the gallery prompt it was saved with, while its prompt is that one word for word. On read, a teammate whose prompt still matches it gets the gallery entry's prompt as this version has it; a save with other words drops it." },
         "account": { "type": "string", "description": "Claude only: the Claude account its runs use (an id in claude-accounts.json, \"default\" is A). Missing: any account with usage left. Only teammates that picked one have it; a save that moves the teammate off Claude drops it." },
-        "twinOf": { "type": "string", "description": "A twin (the same teammate on another AI, made from a huddle seat): the name of the teammate it copies. Only twins have it; a rename of that teammate moves it." },
+        "twinOf": { "type": "string", "description": "Old marker: an earlier version made this teammate as a \"twin\" of the named one. Not read; the one-time move of older boards (teammates-moved.json) takes it off." },
+        "label": { "type": "string", "description": "The plain name shown for it, at most 40 characters. Missing: the handle as words." },
+        "does": { "type": "string", "description": "One line: what it does, at most 140 characters. Missing: its gallery entry's line, else its prompt's first sentence." },
+        "aiOf": { "enum": ["claude", "codex", "gemini", "grok"], "description": "An AI's own teammate: the one a ticket, schedule, chat or @mention that only names that AI means, also after a rename. Made by the board (the one-time move, or a first mention); goes when the teammate moves to another AI. Its model and effort are the board's older settings for that AI (profile.json), kept equal both ways." },
+        "renamedFrom": { "type": "array", "maxItems": 20, "items": { "type": "object", "required": ["name", "at"], "properties": { "name": { "type": "string" }, "at": { "type": "string" } } }, "description": "The names it had before, each with when it was renamed (ISO time), oldest first. Tickets keep the name they started with and find their teammate by this. Only when it was renamed." },
         "updatedAt": { "type": "string", "description": "ISO time of its last save or rename (missing in older files). A squad seat naming a gallery entry is filled by the teammate made from it that was edited last." }
       }
     }

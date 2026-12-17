@@ -11,7 +11,7 @@ Components are PascalCase `.tsx`, the rest camelCase. Unit tests sit next to the
 - A tap opens the face sheet (`SeatSheet`, a Modal): Saved against Now, why, Open teammate, Its work, Message. No AI picker.
 - AI notes in the chat (limit, pause, "It reads this at", back on, added from the gallery) are tinted pills with the seat's face; a byline names the AI only while a seat runs on another AI than its saved one. The bar counts helpers per AI when they differ: Claude against the budget, the others "on your plan".
 
-## Twin reviewers ("Second opinion")
-- The face sheet of a helper the server allows a twin for (`twin.can`) has "Also ask <AI>" (the first other AI that can run) and "Another AI…" (the rest, greyed with why). One tap calls `POST /huddles/:hid/twins`; a new twin with no saved look gets the face the screen shows (`copyLookToTwin`). Words and which AI comes first: `twinText.ts`.
-- A twin seat says "twin of @x" (role line, table plate, sheet).
-- A summary with the server's headings (`### Both found: @a and @b`, `### Only @a`) shows grouped with faces (`BothFound.tsx`), in the huddle chat and in Outputs (`huddles/<hid>/summary.md`); others render as plain Markdown.
+## Meetings
+- `api.meetingOptions`, and `progress`, `doing`, `gone`, `waitUntil`, `leftOut` and `result` in `lib/api/types/huddle.ts`, follow contracts/api.md "Huddles: a meeting called from a desk". The Huddle tab also marks a deleted teammate ("deleted from your team") and a waiting meeting ("starts 16:00").
+- `MeetingSheet.tsx` "Call a meeting": one question, a squad or teammates picked by hand, then Start (the likely squad is picked already). With someone resting: "Start with 4" or "Wait for all". Spending limits and own roles stay in the Huddle tab's form (`HuddleStart.tsx`), opened from its last line.
+- `LookIn.tsx`: who is in the meeting and what each one is doing. `MeetingResult.tsx`: the answer in the chat. Words and rules: `meetingText.ts`; who is in, and fetching the result: `meetingPeople.ts`.

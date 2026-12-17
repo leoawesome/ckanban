@@ -83,10 +83,10 @@ export function startedTag(stage: StartedStage): string {
 export function proposalNote(s: ProposalState, canStart: boolean): string {
   switch (s.kind) {
     case "started":
-      return s.stage === "working" ? "Claude is working on it."
-        : s.stage === "review" ? "Claude finished. Check the result, then mark it done."
+      return s.stage === "working" ? "Your teammate is working on it."
+        : s.stage === "review" ? "Your teammate finished. Check the result, then mark it done."
         : s.stage === "done" ? "The work is done."
-        : "Claude starts when a slot is free.";
+        : "Your teammate starts when a slot is free.";
     case "written": {
       const kept = s.keptTitle ? "Kept your own title. " : "";
       return kept + (canStart ? "Keep talking to change it, or start when ready." : "Keep talking to change it.");

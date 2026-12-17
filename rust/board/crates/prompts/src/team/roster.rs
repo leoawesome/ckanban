@@ -105,7 +105,7 @@ pub fn roster_entry_error(e: &Value, at: &str, presets: Option<&[String]>) -> Op
         }
     }
     if jsv::truthy(m.get("host")) && count_of(&m) > 1.0 {
-        return Some(format!("{at}the host is one participant: count must be 1"));
+        return Some(format!("{at}whoever runs the huddle is one participant: count must be 1 with host"));
     }
     None
 }
@@ -127,7 +127,7 @@ pub fn roster_error(roster: Option<&Value>, max: usize, presets: Option<&[String
     }
     let field = |e: &Value, k: &str| e.as_object().and_then(|m| m.get(k).cloned());
     if entries.iter().filter(|e| jsv::truthy(field(e, "host").as_ref())).count() > 1 {
-        return Some("a huddle has one host: set host on one entry only".into());
+        return Some("one teammate runs a huddle: set host on one entry only".into());
     }
     let total = 1.0 + entries.iter().map(|e| e.as_object().map(count_of).unwrap_or(1.0)).sum::<f64>();
     if total > max as f64 {

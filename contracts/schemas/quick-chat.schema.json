@@ -94,12 +94,47 @@
         "offer": { "type": ["object", "null"], "additionalProperties": true },
         "unsent": { "type": "string" }
       },
-      "description": "A reply that didn't start because the chat's Claude account is out of usage, signed out or gone: the 409 AccountBlock body plus the message not sent (cleared by the next message)."
+      "description": "A reply that didn't start, or stopped at a limit, because every account the chat may use is out of usage or signed out: the 409 AccountBlock body plus the message that would go on (cleared by the next message). account-gone and a filled offer: older versions."
     },
     "ai": {
       "type": "string",
       "pattern": "^(claude:[A-Za-z0-9_-]{1,32}|codex|gemini|grok)$",
-      "description": "The AI the chat runs on: claude:<account id> (a Claude account; claude:default is A), codex, gemini or grok. Missing on chats made before it, which count as claude:default."
+      "description": "The AI the chat runs on; missing or claude:<account id>: Claude, on whichever account has usage left."
+    },
+    "teammate": {
+      "type": "string",
+      "description": "The handle of the teammate the chat is with, when that isn't an AI's own."
+    },
+    "teammateAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When that teammate was picked: one renamed since is followed."
+    },
+    "teammateLabel": {
+      "type": "string",
+      "description": "Its plain name then, shown once it is deleted."
+    },
+    "conversationWith": {
+      "type": ["string", "null"],
+      "description": "The teammate the current conversation is with; another one starts a fresh conversation."
+    },
+    "claudeAccount": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["id", "name"],
+      "properties": { "id": { "type": "string" }, "name": { "type": "string" } },
+      "description": "The Claude account the last reply ran on (only with several accounts)."
+    },
+    "accountSwaps": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": ["at", "text"],
+        "properties": { "at": { "type": "string", "format": "date-time" }, "text": { "type": "string" } }
+      },
+      "description": "Each change of Claude account, as the line the conversation shows."
     },
     "provider": {
       "type": [

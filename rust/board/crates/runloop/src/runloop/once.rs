@@ -103,7 +103,9 @@ pub(super) fn continue_now(t: &Map<String, Value>, now_ms: f64) -> Option<Value>
     if t.get("outcome").and_then(Value::as_str) != Some("limit") {
         return None;
     }
-    if matches!(t.get("status").and_then(Value::as_str), Some("backlog" | "planning" | "done")) {
+    // A planning card has no work to carry on, unless a message waits there for the AI that just worked.
+    let status = t.get("status").and_then(Value::as_str);
+    if status == Some("done") || (matches!(status, Some("backlog" | "planning")) && crate::index::desk::held(t) == 0) {
         return None;
     }
     let mut l = t.get("limit")?.as_object()?.clone();
@@ -496,8 +498,8 @@ impl RunLoop {
         }
         let how = done_check::how(res.exit_code, res.timed_out);
         if try_no < done_check::TRIES {
-            self.note(slug, id, &format!("The done check failed (try {try_no} of {}, {how}): {cmd}. Claude is fixing it.", done_check::TRIES));
-            self.patch_quiet(slug, id, obj(json!({ "doneChecks": done_check::with_entry(list, entry("failed", Some(&res))), "lastActivity": "The check failed, Claude is fixing it…" })));
+            self.note(slug, id, &format!("The done check failed (try {try_no} of {}, {how}): {cmd}. Your teammate is fixing it.", done_check::TRIES));
+            self.patch_quiet(slug, id, obj(json!({ "doneChecks": done_check::with_entry(list, entry("failed", Some(&res))), "lastActivity": "The check failed, your teammate is fixing it…" })));
             return Some(done_check::failure_prompt(&cmd, try_no, res.exit_code, res.timed_out, &res.output));
         }
         // Back to the user: Review, blocked (the Inbox and alerts take it from there).
@@ -595,8 +597,19 @@ impl RunLoop {
             };
         // A tool ticket that runs unattended reports to its main ticket, not to the user: no chat, no "with you" step.
         let with_user = chat.is_some() || !matches!(&role, Some(RunRole::Tool(r)) if !r.with_you());
+        let seat = self.at_desk(slug, &t).map(|s| s.name).or_else(|| t.s("teammate").map(str::to_string));
+        let teammate = crate::team::memory::whose(seat.as_deref(), provider.id());
         let recall = match (wants_recall, self.recall.get()) {
-            (true, Some(f)) => f(slug, &t.json, with_user),
+            (true, Some(f)) => f(slug, &t.json, with_user, &teammate),
+            _ => String::new(),
+        };
+        // A chat message that starts a new conversation anywhere else (a fresh chat in Review, a hand-off, a tool
+        // ticket's chat, whose prompt has no recall): what the teammate remembers goes with it, once. A raw message is
+        // sent as written unless it carries the fresh-chat context anyway.
+        let chat_memory = match &chat {
+            Some(c) if resume.is_none() && !session.existed && (!c.raw || fresh_chat) && (!wants_recall || matches!(&role, Some(RunRole::Tool(_)))) => {
+                crate::prompts::chat::memory_block(&crate::team::memory::for_run(&ckanban_core::DataDir::new(self.root.clone()), slug, Some(&teammate), with_user))
+            }
             _ => String::new(),
         };
         if !t.is("worktree") && !t.is("branch") && !t.is("workdir") && matches!(session.repo, RepoKind::Plain | RepoKind::Empty) {
@@ -645,6 +658,11 @@ impl RunLoop {
                     // Typed instead of answering the open form: tell Claude the form closed unanswered.
                     if c.user && c.slash.is_none() && !c.text.trim_start().starts_with(super::rules::ANSWER_PREFIX) {
                         x.push_str(&crate::prompts::chat::form_skipped_note(self.open_form(&t).len()));
+                    }
+                    // It waited while this AI rested: the work the limit cut off goes on too.
+                    if c.after_limit && c.slash.is_none() && session.existed {
+                        x.push_str("\n\n");
+                        x.push_str(&crate::prompts::chat::after_limit_note());
                     }
                     // The user pressed Skip on the last run's form: say so once (the next run moves runEndedAt on).
                     x.push_str(&crate::prompts::chat::form_closed_note(self.skipped_form(&t)));
@@ -719,6 +737,7 @@ impl RunLoop {
                     None => body,
                 };
                 let body = self.with_setup_note(slug, &t, &profile, &session.dir, refine, body);
+                let body = if chat_memory.is_empty() { body } else { format!("{body}\n\n{chat_memory}") };
                 // The first prompt of the new AI's chat after a hand-off: the summary of where the work stands.
                 match handoff_summary.as_deref() {
                     Some(h) => format!("{body}\n\n{h}"),
@@ -805,9 +824,9 @@ impl RunLoop {
         {
             add(&mut prep.system_prompt, crate::prompts::main_role::main_ticket_rules(m));
         }
-        // A schedule that runs as a teammate: the teammate's prompt is the run's instructions (saved on the ticket
-        // when the schedule fired).
-        if let Some(n) = super::prompt::teammate_instructions(&prep.ticket) {
+        // The teammate at its desk: its prompt is the run's instructions (saved on the ticket when its schedule fired
+        // or its first conversation started).
+        if let Some(n) = self.desk_instructions(&slug, &prep.ticket) {
             add(&mut prep.system_prompt, n);
         }
         if !chat.as_ref().is_some_and(|c| c.nudge) && !prep.quiet {
@@ -867,7 +886,9 @@ impl RunLoop {
         // The AI of the ticket's conversation, saved when its first conversation starts (a Planning chat counts): it
         // can't change afterwards, and the chat history is read with it.
         if t.s("conversationProvider").is_none_or(str::is_empty) {
-            self.patch_quiet(&slug, &id, obj(json!({ "conversationProvider": prep.provider.id() })));
+            let mut mark = obj(json!({ "conversationProvider": prep.provider.id() }));
+            mark.extend(self.desk_mark(&slug, &t, prep.provider.id()));
+            self.patch_quiet(&slug, &id, mark);
         }
         // A "Run on B" choice whose account ran out meanwhile is dropped first: the run follows today's rules.
         let t = self.drop_spent_choice(&slug, &t).unwrap_or(t);
@@ -917,7 +938,8 @@ impl RunLoop {
         let init_projects = vec![prep.profile.get("path").and_then(Value::as_str).unwrap_or("").to_string()];
         // Listed for the menu bar while this process runs; the closure owns the guard, so the run's end unlists it.
         let kind = if refine || chat.is_some() { crate::activity::Kind::Chat } else { crate::activity::Kind::Run };
-        let work = crate::activity::start(kind, &slug, Some(&id), None);
+        let who = self.sits_at(&slug, &t, &prep.profile);
+        let work = crate::activity::start_by(kind, &slug, Some(&id), None, Some(&who), None);
         let pulse = work.work.clone();
         let on_event: OnEvent = Box::new(move |ev: &Value| {
             work.work.event(ev);
@@ -1461,7 +1483,7 @@ impl RunLoop {
         }
         if refine || quiet {
             let mut p = with(json!({ "lastActivity": null, "error": null }));
-            if clears_stale_limit(current.s("outcome"), &current.status, refine) {
+            if clears_stale_limit(current.s("outcome"), &current.status, refine) && crate::index::desk::held(&current.json) == 0 {
                 p.extend(obj(json!({ "outcome": null, "limit": null })));
             } else if let Some(l) = continue_now(&current.json, self.now()) {
                 p.insert("limit".into(), l);
@@ -2004,7 +2026,7 @@ mod one_session_prompt_tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn an_unattended_tool_ticket_asks_for_the_recall_without_the_user() {
         let (_d, core, runs) = board();
-        runs.set_recall(Arc::new(|_: &str, _: &Map<String, Value>, with_user: bool| format!("RECALL with_user={with_user}")));
+        runs.set_recall(Arc::new(|_: &str, _: &Map<String, Value>, with_user: bool, _: &str| format!("RECALL with_user={with_user}")));
         let main = make(&core, json!({ "main": true, "status": "in_progress" }));
         let tool = make(&core, json!({ "tool": true, "parentId": main, "kind": "build", "status": "in_progress" }));
         let (prompt, _) = prompt_of(&runs, &tool, None, false).await;
@@ -2018,5 +2040,43 @@ mod one_session_prompt_tests {
         // The main ticket gets everything.
         let (prompt, _) = prompt_of(&runs, &main, None, false).await;
         assert!(prompt.contains("RECALL with_user=true"), "{prompt}");
+    }
+
+    /// A run gets the memory of the ticket's teammate, else of the AI that works it. A chat message that starts a new
+    /// conversation outside Planning gets it once, with the lines for runs with the user only where the user is there.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_new_conversation_gets_its_teammates_memory_once() {
+        let (d, core, runs) = board();
+        let put = |f: &str, t: &str| {
+            let p = d.path().join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, t).unwrap();
+        };
+        put("profiles/b/learned-rules.md", "- Shared line <!-- by you, for all runs -->\n- Ask first <!-- by you, for runs with you -->\n");
+        put("huddle-notes/claude.md", "- Claude line <!-- by you -->\n");
+        put("huddle-notes/mia.md", "- Mia line <!-- by you -->\n");
+        runs.set_recall(Arc::new(|_: &str, _: &Map<String, Value>, _: bool, teammate: &str| format!("RECALL for {teammate}")));
+        let ai = make(&core, json!({ "status": "in_progress" }));
+        assert!(prompt_of(&runs, &ai, None, false).await.0.contains("RECALL for claude"));
+        let mia = make(&core, json!({ "status": "in_progress", "teammate": "mia" }));
+        assert!(prompt_of(&runs, &mia, None, false).await.0.contains("RECALL for mia"));
+
+        // A fresh chat in Review: in the first message only.
+        let review = make(&core, json!({ "status": "review", "runCount": 1, "teammate": "mia" }));
+        let (first, _) = prompt_of(&runs, &review, Some(act("Hi")), false).await;
+        assert!(first.contains("- Shared line\n- Ask first") && first.contains("# What only @mia learned") && first.contains("- Mia line"), "{first}");
+        assert!(!first.contains("Claude line"), "{first}");
+        let (next, _) = prompt_of(&runs, &review, Some(act("And?")), true).await;
+        assert!(!next.contains("Shared line") && !next.contains("Mia line"), "{next}");
+        // The user's message to a tool ticket: the user is there.
+        let main = make(&core, json!({ "main": true, "status": "in_progress" }));
+        let tool = make(&core, json!({ "tool": true, "parentId": main, "kind": "build", "status": "in_progress" }));
+        let (p, _) = prompt_of(&runs, &tool, Some(act("Why did you stop?")), false).await;
+        assert!(p.contains("- Ask first") && p.contains("- Claude line") && !p.contains("RECALL"), "{p}");
+        // Planning has it in the block of its first prompt: not twice.
+        let plan = make(&core, json!({ "status": "planning" }));
+        let refine = Chat { text: "Plan it".into(), mode: "refine".into(), user: true, ..Default::default() };
+        let (p, _) = prompt_of(&runs, &plan, Some(refine), false).await;
+        assert!(p.contains("RECALL for claude") && !p.contains("Shared line"), "{p}");
     }
 }

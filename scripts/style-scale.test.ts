@@ -19,10 +19,10 @@ test("components use on-scale icon sizes, spacing and colours", () => {
   expect(problems).toEqual([]);
 });
 
-test("the stylesheet has at most 6 text sizes, 4 weights, 4 corners and 3 shadows, none under 11px", () => {
+test("the stylesheet has at most 7 text sizes, 4 weights, 4 corners and 3 shadows, none under 11px", () => {
   const css = readFileSync(join(WEB, "app", "styles.css"), "utf8");
   const tokens = (re: RegExp) => new Set([...css.matchAll(re)].map((m) => m[1]));
-  expect(tokens(/^\s*(--fs-[\w-]+):/gm).size).toBe(6);
+  expect(tokens(/^\s*(--fs-[\w-]+):/gm).size).toBe(7);
   expect(tokens(/(?<![-\w])font-weight:\s*(\d+)/g).size).toBeLessThanOrEqual(4);
   expect(tokens(/^\s*(--r-[\w-]+):/gm).size).toBe(4);
   expect(tokens(/^\s*(--shadow-[\w-]+):/gm).size).toBe(3);

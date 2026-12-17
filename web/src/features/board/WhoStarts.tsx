@@ -1,0 +1,79 @@
+// "Who starts at the desk" in the New ticket form: the teammates' faces on the desk's edge, one to pick, and a sentence
+// under them that says what will happen. Many teammates: the first ones and "All", a list with a search. One teammate:
+// "Add" brings in another. Nobody yet: an empty seat that opens setup.
+import { useState } from "react";
+import { Modal } from "../../components/Modal";
+import { usePhone } from "../../hooks/usePhone";
+import type { Teammate, Teammates } from "../../lib/api/types/huddle";
+import { useSavedAvatars } from "../avatar/AvatarFace";
+import { deskMate } from "../desk/desk";
+import { EmptySeat } from "../desk/DeskFace";
+import { FaceRow, TeammateRow } from "../desk/rows";
+import { clockTime } from "../usage/limitText";
+import { everyoneRests, faceRow, findMates, restsText, ROW_DESKTOP, ROW_PHONE, startSentence } from "./startWords";
+
+const clock = (iso: string) => clockTime(iso);
+
+export function WhoStarts({ mates, only, picked, asks, onPick, onAdd, onSetup }: {
+  mates: Teammates;
+  /** Left out of the row: they can't take this ticket (a linked Claude Code chat goes on with a teammate on Claude). */
+  only?: (m: Teammate) => boolean;
+  picked: Teammate | null;
+  asks: boolean;
+  onPick: (m: Teammate) => void;
+  onAdd: () => void;
+  onSetup: () => void;
+}) {
+  const phone = usePhone();
+  const saved = useSavedAvatars();
+  const [all, setAll] = useState(false);
+  const list = only ? mates.teammates.filter(only) : mates.teammates;
+  if (!list.length || !picked) {
+    return (
+      <div className="who-starts">
+        <span className="field-label">Who starts at the desk</span>
+        <button type="button" className="who-empty" onClick={mates.needsFirst ? onSetup : onAdd}>
+          <EmptySeat size={40} />
+          <span><b>Nobody here yet</b><small>{mates.needsFirst ? "Meet your first teammate. The ticket waits for them." : "Add a teammate. The ticket waits for them."}</small></span>
+        </button>
+      </div>
+    );
+  }
+  const face = (m: Teammate) => ({ ...deskMate(m.name, { ai: m.runsOn.ai, name: m.label, saved }), state: m.canWork ? "plain" as const : "resting" as const });
+  const row = faceRow(list, picked, phone ? ROW_PHONE : ROW_DESKTOP);
+  const says = startSentence(list, picked, clock, asks);
+  return (
+    <div className="who-starts">
+      <span className="field-label" aria-hidden>Who starts at the desk</span>
+      <FaceRow label="Who starts at the desk" mates={row.shown.map(face)} picked={picked.name} onPick={(h) => { const m = list.find((x) => x.name === h); if (m) onPick(m); }}
+        more={row.all ? { label: "All", onClick: () => setAll(true) } : list.length === 1 && !only ? { label: "Add", onClick: onAdd } : undefined} />
+      <p className="who-says" role="status">{everyoneRests(list) && "Everyone is resting. "}<b>{says.who}</b>{says.rest}</p>
+      {all && <EveryoneSheet list={list} picked={picked} face={face} onPick={(m) => { onPick(m); setAll(false); }} onClose={() => setAll(false)} />}
+    </div>
+  );
+}
+
+function EveryoneSheet({ list, picked, face, onPick, onClose }: {
+  list: Teammate[];
+  picked: Teammate;
+  face: (m: Teammate) => ReturnType<typeof deskMate>;
+  onPick: (m: Teammate) => void;
+  onClose: () => void;
+}) {
+  const phone = usePhone(); // the keyboard would hide the list
+  const [q, setQ] = useState("");
+  const found = findMates(list, q);
+  return (
+    <Modal title="Who starts at the desk" onClose={onClose} className="who-all" focusDialog={phone}>
+      <div className="who-all-in">
+        <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a teammate" aria-label="Find a teammate" autoComplete="off" />
+        <div className="who-list">
+          {found.map((m) => (
+            <TeammateRow key={m.name} mate={face(m)} state={m.canWork ? "plain" : "resting"} does={m.does} where={restsText(m, clock)} quiet isDefault={m.isDefault} selected={m.name === picked.name} onClick={() => onPick(m)} />
+          ))}
+          {!found.length && <p className="muted" role="status">No teammate matches “{q.trim()}”.</p>}
+        </div>
+      </div>
+    </Modal>
+  );
+}

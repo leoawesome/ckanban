@@ -307,7 +307,7 @@ fn is_pr_url(u: &str) -> bool {
 /// `POST .../status` (update_status): the user, a run in the same feature, or a chat answering the user's message.
 fn update_status(f: &Families, req: &Req, slug: &str, id: &str) -> Result<Reply, Refusal> {
     if req.huddle {
-        return Err((403, "huddle helpers can't change the feature's status; tell @main what to put there".into()));
+        return Err((403, "teammates in a huddle can't change the feature's status; tell @main what to put there".into()));
     }
     if req.agent.is_some() {
         // A remote agent (a key through /mcp) has no run, so the run check below wouldn't stop it; it may not write a

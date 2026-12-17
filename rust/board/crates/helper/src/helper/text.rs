@@ -171,7 +171,7 @@ pub fn stopped_why(why: &str) -> String {
         "got-it" => "you tapped Stop reminders",
         "not-urgent" => "you tapped Not urgent",
         "expired" => "their time ran out",
-        "off" => "the helper was turned off",
+        "off" => "alert watching was turned off",
         "deleted" => "the ticket was deleted",
         "cleared" | "closed" => "it no longer waits on you",
         other => return other.to_string(),

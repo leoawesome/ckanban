@@ -40,6 +40,8 @@ pub fn runloop_wanted(method: &str, rest: &[&str]) -> bool {
             | ("POST", ["run-undo", _, "undo" | "redo"])
             | ("POST", ["done-check"])
             | ("GET" | "POST", ["handoff"])
+            | ("GET", ["desk", "options"])
+            | ("POST", ["desk", "carry" | "undo" | "wait" | "try-now"])
             | ("POST", ["send-file"])
     )
 }

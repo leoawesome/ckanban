@@ -36,7 +36,7 @@ pub const HANDIN_SUMMARY_MAX: usize = 300;
 /// The single summary file older huddles wrote.
 pub const LEGACY_SUMMARY_FILE: &str = "huddle-summary.md";
 /// `closeForTicket`'s reason when the host ticket is gone (nobody writes a summary).
-pub const DELETED: &str = "the host ticket was deleted";
+pub const DELETED: &str = "the ticket was deleted";
 
 /// Where a huddle's summary goes, relative to the host ticket's outputs folder.
 pub fn summary_file(hid: &str) -> String {
@@ -108,10 +108,11 @@ pub fn is_snapshot(p: &Obj) -> bool {
     s(p, "kind") == "agent" && s(p, "workspace") == "shared" && !b(p, "canEdit")
 }
 /// `activeHost`: the huddle's host while it can act, else @main.
+/// Also while the meeting waits to start (`meeting.rs`): its host is paused with everyone else, not gone.
 pub fn active_host(h: &Obj) -> String {
     if let Some(host) = opt_s(h, "host")
         && let Some(p) = participant(h, host)
-        && matches!(s(p, "status"), "idle" | "working")
+        && (matches!(s(p, "status"), "idle" | "working") || (s(p, "status") == "paused" && super::meeting::waiting(h)))
     {
         return s(p, "handle").to_string();
     }

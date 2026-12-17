@@ -123,7 +123,7 @@ export function useSnippetPicker({ slug, ref, setValue, lead }: {
       if (leadRows.length) style.maxHeight = Math.max(160, Math.min(400, rect.top - top - GAP - 8));
     } else style.top = rect.bottom + GAP;
     popup = createPortal(
-      <div id={listId} className={`snippet-pop${lead ? " guest-pop" : ""}`} role="listbox" aria-label={lead ? "Guests and snippets" : "Snippets"} style={style} onMouseDown={(e) => e.preventDefault()}>
+      <div id={listId} className={`snippet-pop${lead ? " guest-pop" : ""}`} role="listbox" aria-label={lead ? "Teammates and snippets" : "Snippets"} style={style} onMouseDown={(e) => e.preventDefault()}>
         {note && <div className="guest-pop-note" role="note">{note}</div>}
         {empty ? (
           <div className="snippet-empty">

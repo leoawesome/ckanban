@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { KIND_DEFAULTS, TASK_ROWS } from "../../lib/models";
 import type { ClaudeAccountsState } from "../../lib/api/types/claudeAccounts";
 import { accountsNote, accountWarning, accountWindowsLine, aiSummary, boardFields, changes, checksSummary, generalSummary, problemText, toolsSummary, unsavedText, workSummary, type BoardValues, type FieldMap } from "./boardSettingsText";
 
@@ -31,8 +30,8 @@ describe("side list summaries", () => {
   test("each section", () => {
     expect(generalSummary("rocketbots", true, "Mac")).toBe("rocketbots · Mac stays awake");
     expect(generalSummary(" ", false, "computer")).toBe("No name · computer can sleep");
-    expect(aiSummary("Claude", 4)).toBe("New tickets on Claude · 4 AIs");
-    expect(aiSummary("Codex", 1)).toBe("New tickets on Codex · 1 AI");
+    expect(aiSummary("@scout", 4)).toBe("New tickets: @scout · 4 AIs");
+    expect(aiSummary("Codex", 1)).toBe("New tickets: Codex · 1 AI");
     expect(workSummary(false, false, "npm ci\nnpm run build")).toBe("Own copy each · npm ci");
     expect(workSummary(false, true, "")).toBe("Own copy each");
     expect(workSummary(true, true, "npm ci")).toBe("In your folder · one at a time");
@@ -88,10 +87,10 @@ const opened: BoardValues = {
   boardAi: "claude", model: "", effort: "", ultracode: false, mainModel: "",
   helperAis: { huddleProvider: "claude", helperProvider: "claude" },
   aiDefaults: { codex: { model: "", effort: "" }, gemini: { model: "", effort: "" }, grok: { model: "", effort: "" } },
-  taskPicks: TASK_ROWS.map((r) => ({ ...KIND_DEFAULTS[r.kinds[0]], provider: "" })),
+  tasks: { review: { model: "opus", effort: "high" } },
   workspace: "worktree", folderTurns: false, copyFiles: [".env", ".env.local"], setupCommand: "npm ci", cleanupCommand: "",
   detected: { at: "2026-12-10T10:00:00Z", copyFiles: [".env"], setupCommand: "npm ci", setupFrom: ["package-lock.json"] },
-  doneCheck: "", autoHuddles: true, twinReviewers: false, reviewText: "400", capText: "", stallText: "20", freshText: "",
+  doneCheck: "", autoHuddles: true, reviewText: "400", capText: "", stallText: "20", freshText: "",
   artifacts: true, connectorMode: "some", keepConnectors: ["Gmail", "Slack"],
 };
 const count = (now: Partial<BoardValues>) => changes(boardFields(opened), boardFields({ ...opened, ...now }));
@@ -101,24 +100,18 @@ describe("unsaved count", () => {
     expect(count({})).toEqual({ count: 0, sections: [] });
   });
 
-  test("Reset to defaults back to the stored defaults is no change (rows without a provider)", () => {
-    const reset = TASK_ROWS.map((r) => KIND_DEFAULTS[r.kinds[0]]);
-    expect(reset.some((p) => "provider" in p)).toBe(false);
-    expect(count({ taskPicks: reset }).count).toBe(0);
+  test("a task row changed and changed back is no change, whatever keys it holds", () => {
+    expect(count({ tasks: { review: { provider: "", effort: "high", model: "opus" } } }).count).toBe(0);
   });
 
-  test("one task row changed is one change in AI and models", () => {
-    const picks = opened.taskPicks.map((p, i) => (i === 1 ? { ...p, effort: "high" } : p));
-    expect(count({ taskPicks: picks })).toEqual({ count: 1, sections: ["ai"] });
+  test("who, model and effort of one kind are one change in AI and models; a reset row too", () => {
+    expect(count({ tasks: { review: { teammate: "hoot", provider: "codex", model: "", effort: "low" } } })).toEqual({ count: 1, sections: ["ai"] });
+    expect(count({ tasks: {} })).toEqual({ count: 1, sections: ["ai"] });
   });
 
   test("Detect again with a new result counts in Where tickets work, even with the same files and command", () => {
     const again = { ...opened.detected!, at: "2026-12-12T09:00:00Z" };
     expect(count({ detected: again })).toEqual({ count: 1, sections: ["work"] });
-  });
-
-  test("the Second opinion switch counts in Checks and limits", () => {
-    expect(count({ twinReviewers: true })).toEqual({ count: 1, sections: ["checks"] });
   });
 
   test("files and connectors ticked again in another order are no change", () => {

@@ -68,14 +68,14 @@ export function SquadCardView({ proposal, presets, kicker, busy, dismissed, dism
       <div className="sqc-chips">
         {chips.map((c) => (
           <span key={c.key} className={`sqc-chip${c.host ? " host" : c.isNew ? " new" : ""}`} title={c.title}>
-            @{c.handle}{c.host && " (host)"}{c.isNew && " · new teammate"}
+            @{c.handle}{c.host && " (runs it)"}{c.isNew && " · new teammate"}
             {c.extra && <span className="sqc-extra"> · {c.extra}</span>}
           </span>
         ))}
       </div>
       {(s.hostRules.trim() || focus.length > 0 || s.report.trim()) && (
         <details className="sqc-more">
-          <summary>How the host runs it, and each person's focus</summary>
+          <summary>How it is run, and each person's focus</summary>
           {s.hostRules.trim() && <div className="sqc-rules">{s.hostRules.trim()}</div>}
           {focus.length > 0 && (
             <ul className="sqc-focus">

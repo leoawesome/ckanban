@@ -129,7 +129,7 @@ impl RunLoop {
         let sid = ts(&src, "sessionId").map(str::to_string);
         let src_file = sid.as_deref().and_then(|s| crate::provider::claude::history::files::find_session_file(&crate::provider::claude::history::files::projects_dir(None), s));
         let what = if before.is_some() { "fork" } else { "branch" };
-        let (Some(sid), Some(src_file)) = (sid, src_file) else { return Err(RunError::other(format!("this ticket has no Claude conversation to {what} yet"))) };
+        let (Some(sid), Some(src_file)) = (sid, src_file) else { return Err(RunError::other(format!("this ticket has no conversation to {what} yet"))) };
         if let Some(w) = ts(&src, "workdir")
             && !Path::new(w).exists()
         {

@@ -79,29 +79,29 @@ fn line(e: &Value) -> String {
     }
     match s(e, "kind") {
         "board" => return format!("Board (automatic message): {text}"),
-        "agent" => return format!("Claude started a helper: {text}"),
-        "workflow" => return format!("Claude started a workflow of helper agents: {text}"),
+        "agent" => return format!("Started an extra agent: {text}"),
+        "workflow" => return format!("Started several extra agents: {text}"),
         _ => {}
     }
     if s(e, "role") == "user" {
         return format!("User: {text}");
     }
-    let mut parts = vec![format!("Claude: {text}")];
+    let mut parts = vec![format!("Teammate: {text}")];
     if let Some(qs) = e.get("questions").and_then(Value::as_array).filter(|q| !q.is_empty()) {
         let q: Vec<&str> = qs.iter().map(|q| s(q, "question")).collect();
-        parts.push(format!("Claude asked the user: {}", q.join(" / ")));
+        parts.push(format!("The teammate asked the user: {}", q.join(" / ")));
     }
     if let Some(p) = e.get("proposal").filter(|p| truthy(Some(p))) {
-        parts.push(format!("Claude proposed a new title and description: \"{}\"", s(p, "title")));
+        parts.push(format!("The teammate proposed a new title and description: \"{}\"", s(p, "title")));
     }
     if let Some(b) = e.get("branch").filter(|p| truthy(Some(p))) {
-        parts.push(format!("Claude offered to branch the ticket: {}", s(b, "reason")));
+        parts.push(format!("The teammate offered to branch the ticket: {}", s(b, "reason")));
     }
     if let Some(h) = e.get("huddle").filter(|p| truthy(Some(p))) {
-        parts.push(format!("Claude proposed a review huddle: {}", s(h, "reason")));
+        parts.push(format!("The teammate proposed a review huddle: {}", s(h, "reason")));
     }
     if let Some(d) = e.get("deletion").filter(|p| truthy(Some(p))) {
-        parts.push(format!("Claude asked to delete tickets: {}", s(d, "reason")));
+        parts.push(format!("The teammate asked to delete tickets: {}", s(d, "reason")));
     }
     parts.join("\n")
 }
@@ -113,7 +113,7 @@ pub fn transcript(entries: &[Value]) -> String {
     let flush = |out: &mut Vec<String>, tools: &mut usize| {
         if *tools > 0 {
             out.push(format!(
-                "(Claude used {} tool{}: reading, searching, running commands or editing files)",
+                "(The teammate used {} tool{}: reading, searching, running commands or editing files)",
                 tools,
                 if *tools > 1 { "s" } else { "" }
             ));
@@ -162,7 +162,7 @@ pub fn lessons_prompt(t: &Map<String, Value>, entries: &[Value], c: &Corrections
         format!("Task: \"{title}\""),
         if trim(body).is_empty() { String::new() } else { format!("What was asked:\n<description>\n{}\n</description>", clip(trim(body), 3_000)) },
         format!("The user's corrections:\n{}", said.join("\n")),
-        summary.map(|s| format!("Claude's own summary of its last run: {s}")).unwrap_or_default(),
+        summary.map(|s| format!("The teammate's own summary of its last run: {s}")).unwrap_or_default(),
         if existing.is_empty() {
             String::new()
         } else {

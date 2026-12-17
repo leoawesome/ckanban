@@ -18,7 +18,7 @@ pub async fn run(name: &str, a: &Value, cx: &Ctx) -> Option<R<String>> {
 
 async fn install_look(a: &Value, cx: &Ctx) -> R<String> {
     if cx.env.get(HUDDLE_AGENT_ENV).is_some() {
-        return err("install_look is for the ticket's own run, not huddle helpers");
+        return err("install_look is for the ticket's own run, not teammates in a huddle");
     }
     let id = req_str(a, "id")?.trim().to_string();
     let replace = matches!(a.get("replace"), Some(Value::Bool(true)));

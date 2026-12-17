@@ -166,6 +166,14 @@ pub struct Linker {
     pub now: Arc<dyn Fn() -> f64 + Send + Sync>,
 }
 
+/// `v` with the teammate that wrote it (`by`), when there is one.
+pub(super) fn with_by(mut v: Value, by: Option<Value>) -> Value {
+    if let Some(by) = by {
+        v["by"] = by;
+    }
+    v
+}
+
 impl Linker {
     fn board(&self, slug: &str, skip: Option<&str>) -> Vec<LinkTicket> {
         let list = self.index.list(slug);
@@ -189,7 +197,7 @@ impl Linker {
         .flatten();
         let Some((t, list)) = prep else { return };
         if list.is_empty() {
-            self.suggest_parent(slug, id, None).await;
+            self.suggest_parent(slug, id, None, None).await;
             return;
         }
         let r = (self.side)(SideCallInput {
@@ -206,17 +214,17 @@ impl Linker {
         }
         match r {
             SideCallResult::Err { error, .. } => eprintln!("suggesting a parent for {slug}/{id}: {error}"),
-            SideCallResult::Ok { text, cost_usd, .. } => {
+            SideCallResult::Ok { text, cost_usd, by, .. } => {
                 let file = ckanban_core::DataDir::new(self.index.root()).side_spend_path(slug, id);
                 let _ = add_side_spend(&file, "link", cost_usd, None);
                 let ids: Vec<String> = list.iter().map(|o| o.id.clone()).collect();
-                self.suggest_parent(slug, id, parse_suggestion(&text, &ids)).await;
+                self.suggest_parent(slug, id, parse_suggestion(&text, &ids), by).await;
             }
         }
     }
 
     /// `Board.suggestParent`: unless the ticket got a parent or was settled meanwhile.
-    async fn suggest_parent(self: &Arc<Self>, slug: &str, id: &str, suggestion: Option<(String, String)>) {
+    async fn suggest_parent(self: &Arc<Self>, slug: &str, id: &str, suggestion: Option<(String, String)>, by: Option<Value>) {
         let me = self.clone();
         let (s, i) = (slug.to_string(), id.to_string());
         let _ = tokio::task::spawn_blocking(move || {
@@ -226,7 +234,7 @@ impl Linker {
             }
             let suggestion = suggestion.filter(|(p, _)| me.index.ticket(&s, p).is_some());
             let mut patch = Map::new();
-            patch.insert("parentSuggestion".into(), suggestion.map_or(Value::Null, |(p, r)| json!({ "id": p, "reason": r })));
+            patch.insert("parentSuggestion".into(), suggestion.map_or(Value::Null, |(p, r)| with_by(json!({ "id": p, "reason": r }), by)));
             patch.insert("parentChecked".into(), Value::Bool(true));
             if let Err(e) = me.tickets.patch(&s, &i, patch) {
                 eprintln!("suggesting a parent for {s}/{i}: {e:?}");
@@ -252,11 +260,11 @@ impl Linker {
             ..Default::default()
         })
         .await;
-        let text = match r {
+        let (text, by) = match r {
             SideCallResult::Err { error, .. } => return Err(error),
-            SideCallResult::Ok { text, .. } => text,
+            SideCallResult::Ok { text, by, .. } => (text, by),
         };
-        let links = parse_found(&text, &list).ok_or_else(|| "Claude's answer wasn't in the expected form; try again".to_string())?;
-        Ok(json!({ "links": links, "checked": list.len() }))
+        let links = parse_found(&text, &list).ok_or_else(|| "The answer wasn't in the expected form; try again".to_string())?;
+        Ok(with_by(json!({ "links": links, "checked": list.len() }), by))
     }
 }

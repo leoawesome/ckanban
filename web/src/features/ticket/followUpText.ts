@@ -48,13 +48,13 @@ export function followUpLine(e: LogEntry): string {
   const when = followUpDate(e.at);
   switch (e.kind) {
     case "set": return `${when} · Follow-up set for ${e.dueAt ? followUpDate(e.dueAt) : "later"}`;
-    case "woke": return `${when} · Claude followed up`;
+    case "woke": return `${when} · Your teammate followed up`;
     case "replied": return `${when} · You wrote in the chat`;
     case "missed": return `${when} · Missed: the board was off when it was due`;
     case "cancelled":
       return e.by === "user" ? `${when} · You stopped it`
         : e.by === "reply" ? `${when} · Cancelled because you replied`
-        : `${when} · Claude stopped${e.note ? `: ${e.note}` : ""}`;
+        : `${when} · Your teammate stopped${e.note ? `: ${e.note}` : ""}`;
     default: return when;
   }
 }

@@ -1,0 +1,252 @@
+//! What a teammate would leave behind: its jobs and desks, each with who can take it, on this board and for one all
+//! boards share on every board that has it. `GET teammates/:name/handover` shows it, `delete.rs` asks it again at the
+//! moment of deleting.
+//!
+//! - A job is listed by who does it now, also when that is only so because it is the default.
+//! - A desk is listed while work goes on there, rests or waits, and for a ticket not started yet that names it (or its
+//!   AI). What only follows the default teammate goes along with the new default, and Done tickets keep the name.
+
+use serde_json::{Map, Value, json};
+
+use super::jobs::{ALERTS_NOTE, ALERTS_TITLE, SMALL_NOTE, SMALL_TITLE};
+use super::{Refused, Teammates};
+use crate::index::desk;
+use crate::index::ticket::Tk;
+use crate::index::view::attention_of;
+use crate::provider::{conversation_provider, known_provider};
+use crate::schedules::{cron, runs_on};
+use crate::team::ai_rows::runs_on as settle;
+use crate::team::jobs::{ALERTS, SMALL, outside_refusal};
+use crate::team::layers::Level;
+use crate::team::removal::{Holds, Target};
+
+/// A job or desk that needs somebody.
+pub struct Item {
+    /// "alerts", "small", "small:<board>", "schedule:<board>/<id>" or "desk:<board>/<ticket>".
+    pub key: String,
+    /// The board it is on; None: for all boards.
+    pub board: Option<String>,
+    /// The schedule's or ticket's id.
+    pub id: String,
+    pub desk: bool,
+    /// It reads text from outside (`NO_OUTSIDE_TEXT`): with nobody who may take it, it goes off instead of holding the
+    /// deletion up.
+    pub outside: bool,
+    pub takers: Vec<String>,
+    pub suggested: Option<String>,
+    /// What the route shows besides.
+    pub view: Map<String, Value>,
+}
+
+impl Item {
+    pub fn needs_someone(&self) -> bool {
+        !(self.outside && self.takers.is_empty())
+    }
+
+    fn json(&self, names: &dyn Fn(&str) -> String) -> Value {
+        let mut v = self.view.clone();
+        v.insert("key".into(), self.key.clone().into());
+        v.insert("board".into(), self.board.clone().map(Value::from).unwrap_or(Value::Null));
+        v.insert("boardName".into(), self.board.as_deref().map(|b| names(b).into()).unwrap_or(Value::Null));
+        v.insert("suggested".into(), self.suggested.clone().map(Value::from).unwrap_or(Value::Null));
+        v.insert("takers".into(), json!(self.takers));
+        Value::Object(v)
+    }
+}
+
+/// Everything the deletion of one teammate touches now.
+pub struct Leaving {
+    pub target: Target,
+    pub holds: Holds,
+    pub items: Vec<Item>,
+    /// Who could be the new default, the suggested one first; empty when it is nobody's default.
+    pub defaults: Vec<String>,
+    /// Why it can't be deleted at all.
+    pub why: Option<String>,
+}
+
+impl Leaving {
+    pub fn is_default(&self) -> bool {
+        self.holds.default_everywhere || !self.holds.default_on.is_empty()
+    }
+}
+
+/// A ticket not started yet that names its teammate or an AI itself.
+fn names_somebody(t: &Tk) -> bool {
+    t.s("teammate").is_some_and(|n| !n.trim().is_empty()) || conversation_provider(&t.json).is_some() || t.s("provider").is_some_and(known_provider)
+}
+
+fn object(v: Value) -> Map<String, Value> {
+    v.as_object().cloned().unwrap_or_default()
+}
+
+impl Teammates {
+    fn board_name(&self, slug: &str) -> String {
+        self.runs.profile(slug).and_then(|p| p.get("name").and_then(Value::as_str).filter(|n| !n.is_empty()).map(str::to_string)).unwrap_or_else(|| slug.to_string())
+    }
+
+    /// Whether `name` can work now, as board `slug` has it.
+    fn can_work(&self, slug: &str, name: &str) -> bool {
+        let who = self.team.who(slug);
+        who.get(name).is_some_and(|r| self.team.work_of(&settle(r, &self.team.ais())).can)
+    }
+
+    /// The suggested one of `takers`: `first` (the default) when it is among them, else the first who can work now.
+    fn suggest(&self, slug: &str, takers: &[String], first: Option<&str>) -> Option<String> {
+        let first = first.filter(|f| takers.iter().any(|t| t == f)).map(str::to_string);
+        first.or_else(|| takers.iter().find(|t| self.can_work(slug, t)).cloned()).or_else(|| takers.first().cloned())
+    }
+
+    /// What `target` holds now and who can take each. Goes over the open tickets of the boards that lose it, in memory.
+    pub fn leaving(&self, target: Target) -> Leaving {
+        let slug = target.board.clone();
+        let holds = self.team.holds(&target);
+        let why = if let Some(w) = self.team.waits(&slug) {
+            Some(w.to_string())
+        } else if holds.last_on.is_empty() {
+            None
+        } else {
+            let on: Vec<String> = holds.last_on.iter().filter(|b| **b != slug).map(|b| self.board_name(b)).collect();
+            let place = if holds.last_on.contains(&slug) { "this board".to_string() } else { on.join(", ") };
+            Some(format!("@{} is the only teammate on {place}. Add another one first.", target.name))
+        };
+        let mut out = Leaving { holds, items: Vec::new(), defaults: Vec::new(), why, target };
+        if out.target.reset {
+            return out;
+        }
+        let t = &out.target;
+        if out.is_default() {
+            // The new default must be there on every board that needs one.
+            let mut can = self.team.takers(t, (!out.holds.default_everywhere).then_some(slug.as_str()), None);
+            can.retain(|n| out.holds.default_on.iter().all(|b| self.team.who(b).get(n).is_some()));
+            if let Some(s) = self.suggest(&slug, &can, None) {
+                can.retain(|n| *n != s);
+                can.insert(0, s);
+            }
+            out.defaults = can;
+        }
+        let next = out.defaults.first().cloned();
+        let default_of = |b: &str| if out.holds.default_on.iter().any(|x| x == b) { next.clone() } else { self.team.who(b).default().and_then(|r| r.get("name")).and_then(Value::as_str).map(str::to_string) };
+        let mut items = Vec::new();
+        let mut job = |key: String, board: Option<&str>, kind: &str, title: &str, note: &str| {
+            let takers = self.team.takers(t, board, Some(kind));
+            let suggested = self.suggest(board.unwrap_or(&slug), &takers, default_of(board.unwrap_or(&slug)).as_deref());
+            items.push(Item { key, board: board.map(str::to_string), id: kind.to_string(), desk: false, outside: true, takers, suggested, view: object(json!({ "kind": kind, "title": title, "note": note })) });
+        };
+        if out.holds.alerts {
+            job(ALERTS.into(), None, ALERTS, ALERTS_TITLE, ALERTS_NOTE);
+        }
+        if out.holds.small {
+            job(SMALL.into(), None, SMALL, SMALL_TITLE, SMALL_NOTE);
+        }
+        for b in &out.holds.small_on {
+            job(format!("{SMALL}:{b}"), Some(b), SMALL, SMALL_TITLE, SMALL_NOTE);
+        }
+        for b in &t.boards {
+            let who = self.team.who(b);
+            let takers = self.team.takers(t, Some(b), None);
+            let suggested = self.suggest(b, &takers, default_of(b).as_deref());
+            let item = |key: String, id: &str, desk: bool, view: Value| Item { key, board: Some(b.clone()), id: id.into(), desk, outside: false, takers: takers.clone(), suggested: suggested.clone(), view: object(view) };
+            for s in self.schedules.files.list_schedules(b) {
+                if runs_on::worker(&s, &who).is_some_and(|w| w.named && w.name == t.name) {
+                    let text = |k: &str| s.get(k).and_then(Value::as_str).unwrap_or("");
+                    let view = json!({ "kind": "schedule", "title": text("name"), "note": cron::describe(text("cron")), "scheduleId": text("id"), "enabled": s.get("enabled") == Some(&Value::Bool(true)) });
+                    items.push(item(format!("schedule:{b}/{}", text("id")), text("id"), false, view));
+                }
+            }
+            items.extend(self.desks(b, &t.name).into_iter().map(|(id, v)| item(format!("desk:{b}/{id}"), &id, true, v)));
+        }
+        out.items = items;
+        out
+    }
+
+    /// The desks on board `slug` where `name` sits: (ticket, what the route shows).
+    fn desks(&self, slug: &str, name: &str) -> Vec<(String, Value)> {
+        let list = self.core.tickets.list(slug);
+        let people = self.core.index.people(slug);
+        let profile = self.runs.profile(slug).unwrap_or_default();
+        let live = &*self.core.reads.live;
+        let mut at: Vec<usize> = list.open().to_vec();
+        at.extend(self.core.services.runs.running_tickets().iter().filter(|(b, _)| b == slug).filter_map(|(_, id)| list.idx(id)));
+        at.sort_unstable();
+        at.dedup();
+        let mut out = Vec::new();
+        for t in at.into_iter().map(|i| list.at(i)) {
+            let running = live.running(slug, &t.id);
+            if !(running || desk::worked(t) || names_somebody(t)) || people.sits(&list, t, &profile) != name {
+                continue;
+            }
+            let session = t.s("sessionId").filter(|s| !s.is_empty()).and_then(|s| live.session(s));
+            let (attention, _) = attention_of(&self.core.root, slug, &list, t, live, session.as_ref());
+            let b = desk::block(&list, t, &profile, &people, running, live.host(slug, &t.id).as_ref(), &attention);
+            let of = |k: &str| b.get(k).cloned().unwrap_or(Value::Null);
+            out.push((
+                t.id.clone(),
+                json!({
+                    "kind": if t.tool { "task" } else { "desk" }, "ticketId": t.id, "title": t.title, "status": t.status, "state": of("state"), "restsTill": of("restsTill"),
+                    "step": of("step"), "steps": of("steps"), "running": running,
+                }),
+            ));
+        }
+        out
+    }
+
+    /// `GET teammates/:name/handover`.
+    pub fn handover(&self, slug: &str, name: &str, scope: Option<&str>) -> Result<Value, Refused> {
+        let target = self.team.delete_target(slug, name, scope, false)?;
+        Ok(self.handover_view(&self.leaving(target)))
+    }
+
+    pub fn handover_view(&self, l: &Leaving) -> Value {
+        let t = &l.target;
+        let names = |b: &str| self.board_name(b);
+        let (mut meetings, mut visits) = (Vec::new(), Vec::new());
+        for b in t.boards.iter().filter(|_| !t.reset) {
+            for (_, p) in self.places(b).into_iter().filter(|(w, _)| *w == t.name) {
+                let to = match p["kind"].as_str() {
+                    Some("meeting") => &mut meetings,
+                    Some("visit") => &mut visits,
+                    _ => continue,
+                };
+                to.push(json!({ "board": b, "boardName": names(b), "ticketId": p["ticketId"], "huddleId": p["huddleId"], "title": p["title"] }));
+            }
+        }
+        let of = |desk: bool| l.items.iter().filter(|i| i.desk == desk).map(|i| i.json(&names)).collect::<Vec<_>>();
+        let default = l.is_default().then(|| {
+            json!({
+                "everywhere": l.holds.default_everywhere, "boards": l.holds.default_on.iter().map(|b| json!({ "board": b, "boardName": names(b) })).collect::<Vec<_>>(),
+                "suggested": l.defaults.first(), "takers": l.defaults,
+            })
+        });
+        json!({
+            "name": t.name, "label": crate::team::people::label(&t.row), "scope": if t.level == Level::Global { "global" } else { "board" }, "reset": t.reset,
+            "canDelete": l.why.is_none(), "why": l.why, "default": default, "jobs": of(false), "desks": of(true),
+            "leaves": { "meetings": meetings, "visits": visits }, "squads": self.team.squads_of(t), "people": self.takers_view(l),
+        })
+    }
+
+    /// Everybody named as a taker, once: whether they can work now and why they can't do a job that reads outside text.
+    fn takers_view(&self, l: &Leaving) -> Vec<Value> {
+        let ais = self.team.ais();
+        let faces = crate::team::people::faces(&self.core.root);
+        let mut out: Vec<Value> = Vec::new();
+        for b in std::iter::once(&l.target.board).chain(l.target.boards.iter().filter(|b| **b != l.target.board)) {
+            for r in self.team.who(b).rows.iter().filter(|r| r.get("name").and_then(Value::as_str) != Some(l.target.name.as_str())) {
+                let name = r.get("name").cloned().unwrap_or(Value::Null);
+                if out.iter().any(|p| p["name"] == name) {
+                    continue;
+                }
+                let r = settle(r, &ais);
+                let w = self.team.work_of(&r);
+                let mut v = crate::team::people::card(&r, &faces);
+                v["ai"] = r.get("provider").cloned().unwrap_or(Value::Null);
+                v["canWork"] = json!(w.can);
+                v["restsTill"] = json!(w.rests_till);
+                v["why"] = json!(w.why);
+                v["outsideJobs"] = json!(outside_refusal(r.get("provider").and_then(Value::as_str).unwrap_or("")));
+                out.push(v);
+            }
+        }
+        out
+    }
+}

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 
 import { alertMeta, alertTarget, handledWord, isSignInCard, hashMoved, helperApi, messageHash, setUnread, useHelper, waitedFor, whenLine } from "../helper/helper";
 import type { AlertCard, AlertsView, HandledAlert } from "../../lib/api";
 import { CheckIcon } from "../../components/icons";
+import { AlertsMateFace } from "../helper/AlertsMate";
 import { PushHint } from "../helper/PushHint";
 import { HelperStatusLine } from "./Messages";
 import { openFromInbox, openFromList } from "./msgNav";
@@ -26,8 +27,8 @@ function openDetails(id: string, fromInbox = false) {
 }
 
 /**
- * The alerts list from the server: reloads on messages.updated and on each new urgent alert or reminder (the helper
- * store's messagesRev), and keeps the bell's count in step. Shared by the Alerts page and the phone's Inbox tab.
+ * The alerts list from the server: reloads on messages.updated and on each new urgent alert or reminder (the
+ * `messagesRev` of helper.ts), and keeps the bell's count in step. Shared by the Alerts page and the phone's Inbox tab.
  */
 export function useAlertsView() {
   const { messagesRev } = useHelper();
@@ -158,6 +159,7 @@ function WaitingCard({ card: c, now, onDone, fromInbox, onNavigate }: { card: Al
         {c.practice && <span className="msg-badge b-urgent alert-practice">Practice</span>}
         <p className="alert-text">{c.oneLine}</p>
         <p className="alert-meta">
+          {c.by && <span className="msg-by"><AlertsMateFace name={c.by.name} size={16} />@{c.by.name} · </span>}
           {where && <>{where} · </>}
           <span className="alert-wait">{waited}</span>
           {reminded && <> · {reminded}</>}

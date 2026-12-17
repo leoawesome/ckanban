@@ -1741,7 +1741,7 @@
         }
       ],
       "expect": {
-        "value": "entry 1: the host is one participant: count must be 1"
+        "value": "entry 1: whoever runs the huddle is one participant: count must be 1 with host"
       }
     },
     {
@@ -1757,7 +1757,7 @@
         }
       ],
       "expect": {
-        "value": "a huddle has one host: set host on one entry only"
+        "value": "one teammate runs a huddle: set host on one entry only"
       }
     },
     {
@@ -2861,7 +2861,7 @@
       "expect": {
         "value": {
           "kind": "board",
-          "text": "Board sent instructions to Claude"
+          "text": "Board sent instructions"
         }
       }
     },
@@ -2871,7 +2871,7 @@
       "expect": {
         "value": {
           "kind": "board",
-          "text": "Board sent instructions to Claude"
+          "text": "Board sent instructions"
         }
       }
     },
@@ -2892,7 +2892,7 @@
       "expect": {
         "value": {
           "kind": "board",
-          "text": "Board sent instructions to Claude"
+          "text": "Board sent instructions"
         }
       }
     },

@@ -114,7 +114,7 @@ export function AutomationsDialog({ profile, boards, tickets, refreshKey, initia
   const detail = phone && phoneOpen;
   const title = detail ? (selected === "new" ? "New automation" : loop?.name ?? "Automation") : `Automations · ${profile.name}`;
   // One "Set up with Claude" at a time: in the right pane while nothing is open there (desktop), else under the list.
-  const setUpButton = <button className="btn primary icon-label" disabled={busy} onClick={setUpWithClaude}><SparkIcon size={14} aria-hidden /> {busy ? "Starting…" : "Set up with Claude"}</button>;
+  const setUpButton = <button className="btn primary icon-label" disabled={busy} onClick={setUpWithClaude}><SparkIcon size={14} aria-hidden /> {busy ? "Starting…" : "Set up with your teammate"}</button>;
 
   return (
     <Modal title={title} onClose={onClose} wide className="auto-modal" bare={detail} guard={dirty} guardKind="changes">
@@ -156,8 +156,8 @@ export function AutomationsDialog({ profile, boards, tickets, refreshKey, initia
           {(!phone || phoneOpen) && (
             <div className="auto-main">
               {!selected && (
-                <EmptyState title="Set one up with Claude" actions={setUpButton}>
-                  Say what to watch; Claude writes and tests the check, and you save it. Or make one by hand on the left.
+                <EmptyState title="Set one up with your teammate" actions={setUpButton}>
+                  Say what to watch; your teammate writes and tests the check, and you save it. Or make one by hand on the left.
                 </EmptyState>
               )}
               {selected === "new" && (
@@ -402,7 +402,7 @@ function LoopEditor({ slug, passes, tickets, loop, otherBoards = [], phone, just
           {tab === "settings" && (
             <>
               <div className="auto-field">
-                <FieldHead label="Watch" htmlFor={`${ids}-service`} help="Only items that show up after it's switched on count. Each one becomes a ticket. Checking is free; Claude only runs for tickets it makes." />
+                <FieldHead label="Watch" htmlFor={`${ids}-service`} help="Only items that show up after it's switched on count. Each one becomes a ticket. Checking is free; only the tickets it makes use your plan." />
                 <div className="auto-val">
                   <div className="auto-line">
                     <input id={`${ids}-service`} className="auto-service" value={service} onChange={(e) => setService(e.target.value)} placeholder={svc} aria-label="What it checks" />
@@ -428,10 +428,10 @@ function LoopEditor({ slug, passes, tickets, loop, otherBoards = [], phone, just
                     <>
                       <label className={`auto-check${autoStart ? "" : " need"}`}>
                         <input type="checkbox" checked={autoStart} onChange={(e) => setAutoStart(e.target.checked)} />
-                        <span>Let Claude start by itself</span>
+                        <span>Let the work start by itself</span>
                       </label>
                       <div className="auto-hint">{autoStart
-                        ? `Anyone who can write in ${svc} can start Claude here.`
+                        ? `Anyone who can write in ${svc} can start work here.`
                         : `Needed for ${COLUMN_LABEL[column]}. Without it, pick Backlog.`}</div>
                     </>
                   )}
@@ -451,7 +451,7 @@ function LoopEditor({ slug, passes, tickets, loop, otherBoards = [], phone, just
 
               <div className="auto-field">
                 <FieldHead label="Each ticket" id={`${ids}-each`} help={askOn
-                  ? "Claude looks at each new item first and decides whether it needs a ticket (a small cost per new item). Quiet checks cost nothing."
+                  ? "Your teammate looks at each new item first and decides whether it needs a ticket (a small cost per new item). Quiet checks cost nothing."
                   : `Free. ${"{{title}}"}, ${"{{link}}"} and ${"{{service}}"} are filled in, and the item's own text is added below, marked as copied from ${svc}.`} />
                 <div className="auto-val">
                   <div className="auto-seg" role="radiogroup" aria-labelledby={`${ids}-each`}>
@@ -461,11 +461,11 @@ function LoopEditor({ slug, passes, tickets, loop, otherBoards = [], phone, just
                     </label>
                     <label className={askOn ? "on" : ""}>
                       <input type="radio" name={`${ids}-ask`} checked={askOn} onChange={() => setAskOn(true)} />
-                      <span>Ask Claude first</span>
+                      <span>Ask your teammate first</span>
                     </label>
                   </div>
                   {askOn ? (
-                    <textarea rows={4} value={askPrompt} onChange={(e) => setAskPrompt(e.target.value)} aria-label="What Claude should make tickets for"
+                    <textarea rows={4} value={askPrompt} onChange={(e) => setAskPrompt(e.target.value)} aria-label="What your teammate should make tickets for"
                       placeholder="e.g. Skip questions and duplicates. Make a ticket for bugs, with the steps to reproduce." />
                   ) : (
                     <textarea rows={4} value={instructions} onChange={(e) => setInstructions(e.target.value)} aria-label="Ticket text" />
@@ -571,7 +571,7 @@ function ItemRow({ item: i, onOpenTicket }: { item: SeenItem; onOpenTicket?: (id
       {(i.state === "new" || i.state === "added" || i.state === "waiting") && i.ticketId && onOpenTicket && (
         <button type="button" className="link-btn" onClick={() => onOpenTicket(i.ticketId!)}>Open ticket</button>
       )}
-      {i.state === "skipped" && <span className="auto-tag skip">Claude skipped: {i.note ?? "no ticket"}</span>}
+      {i.state === "skipped" && <span className="auto-tag skip">Your teammate skipped: {i.note ?? "no ticket"}</span>}
       {(i.state === "new" || i.state === "added" || i.state === "waiting") && i.note && <span className="auto-tag skip">{i.note}</span>}
     </li>
   );

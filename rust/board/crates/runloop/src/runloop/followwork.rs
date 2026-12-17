@@ -48,12 +48,19 @@ pub fn follow_up_place(list: &BoardList, id: &str) -> Option<Place> {
 }
 
 impl RunLoop {
-    /// `followUpWork`. Blocking.
-    pub fn follow_up_work(&self, slug: &str, id: &str, title: &str, body: &str, start: bool, important: bool) -> Result<Arc<Tk>, RunError> {
+    /// `followUpWork`. `teammate`: who does it (None: as for any task, or the board's default on a ticket of its own).
+    /// Blocking.
+    #[allow(clippy::too_many_arguments)]
+    pub fn follow_up_work(&self, slug: &str, id: &str, title: &str, body: &str, start: bool, important: bool, teammate: Option<&str>) -> Result<Arc<Tk>, RunError> {
         let src = self.get(slug, id).ok_or_else(|| RunError::other(format!("ticket {id} not found")))?;
         let title = crate::runs::js::trim(title).to_string();
         if title.is_empty() {
             return Err(RunError::other("title is required"));
+        }
+        // Before anything is written: a name nobody has changes nothing.
+        let teammate = teammate.map(str::trim).filter(|n| !n.is_empty());
+        if let Some(n) = teammate {
+            self.seat(slug, n)?;
         }
         let list = self.tickets.list(slug);
         let own: Vec<&Arc<Tk>> = list.tickets.iter().filter(|t| t.s("madeFrom") == Some(&src.id)).collect();
@@ -83,6 +90,9 @@ impl RunLoop {
             Place::Ticket { part_of } => {
                 let mut input = obj(json!({ "title": title, "body": body, "status": "backlog", "mode": "auto", "proposedAs": title, "madeFrom": src.id, "partOf": part_of }));
                 input.extend(extra);
+                if let Some(n) = teammate {
+                    crate::tickets::task_who::put_seat(&mut input, self.seat(slug, n)?.fields().into_iter().filter(|(_, v)| !v.is_null()).collect());
+                }
                 if was_status == "review" && let Some(b) = ts(&src, "branch") && !src.is("workdir") {
                     input.insert("startFrom".into(), Value::String(b.into()));
                 }
@@ -101,12 +111,13 @@ impl RunLoop {
                 let mgr = self.get(slug, &mgr_id).ok_or_else(|| RunError::other(format!("ticket {mgr_id} not found")))?;
                 let top = self.tickets.main_of(slug, &mgr).unwrap_or_else(|| mgr.clone());
                 let start_from = (top.is("branch") && top.is("worktree")).then(|| ts(&top, "branch").unwrap_or("").to_string());
-                let models = self.profile(slug).and_then(|p| p.get("taskModels").cloned());
-                let (model, effort) = crate::tickets::norm::kind_defaults(Some("build"), models.as_ref()).unwrap_or_default();
+                let ask = crate::tickets::task_who::TaskAsk { kind: Some("build"), teammate, ..Default::default() };
+                let seat = self.tickets.task_seat(slug, &mgr, self.profile(slug).as_ref(), ask).map_err(|(status, message)| RunError { status, message })?;
                 let mut input = obj(json!({
                     "title": title, "body": body, "status": "backlog", "mode": "auto", "proposedAs": title, "madeFrom": src.id, "parentId": mgr.id,
-                    "kind": "build", "tool": true, "model": model, "effort": effort,
+                    "kind": "build", "tool": true,
                 }));
+                crate::tickets::task_who::put_seat(&mut input, seat);
                 if let (Place::Step { .. }, Some(po)) = (&p, part_of) {
                     input.insert("partOf".into(), Value::String(po));
                 }

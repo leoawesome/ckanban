@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { onReconnect, req, subscribe, type AlertsView } from "../../lib/api";
+import { onReconnect, req, subscribe, type AlertsView, type ByTeammate } from "../../lib/api";
 
 // The helper (src/helper/): its status line, the helper line per Inbox row, settings, "What the helper knows
 // about you", and the messages it (or the board) sent the user. One shared copy for every screen, kept fresh by the
@@ -8,6 +8,9 @@ import { onReconnect, req, subscribe, type AlertsView } from "../../lib/api";
 /** GET /api/helper (src/helper/runner.ts HelperStatus). */
 export interface HelperStatus {
   on: boolean;
+  /** The teammate that watches the alerts, and the AI it runs on now (the model setting only counts on Claude). */
+  by?: ByTeammate | null;
+  ai?: string | null;
   model: "sonnet" | "haiku";
   night: { start: string; end: string };
   nightOptIn: boolean | null;
@@ -21,7 +24,7 @@ export interface HelperStatus {
   onlyMac: boolean;
   /** Show the one-time "Notifications now come grouped" notice. */
   notice: boolean;
-  /** "Helper on, checked 2:41, nothing waits on you". */
+  /** "@scout is watching, checked 2:41, nothing waits on you". */
   line: string;
   /** Red: failing or paused. */
   problem: boolean;

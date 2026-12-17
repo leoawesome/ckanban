@@ -2,6 +2,8 @@ import { copy } from "../request";
 import type { PlanUsed } from "./usage";
 import type { ProviderModel } from "./providers";
 import type { ProviderId } from "../../models";
+import type { TeammateJob } from "./teammates";
+export type { TeammateJob };
 
 /** Where a teammate or template is saved (src/core/layers.ts): built-in, for every board (global) or this board. */
 export type LayerSource = "builtin" | "global" | "board";
@@ -31,6 +33,10 @@ export interface HuddlePreset extends LayerInfo {
   effort?: string | null;
   /** Claude only: the Claude account its helper runs use ("default" = A, "b" = B); null: any with usage left. */
   account?: string | null;
+  /** The plain name on the nameplate ("QA tester"); null: the handle as words. */
+  label?: string | null;
+  /** One line on what it does, for lists; null: worked out from the prompt. */
+  does?: string | null;
   /** The user picked the AI by hand (false: it came from the gallery's default). */
   providerPicked?: boolean;
   /** The gallery entry it was made from (e.g. "designer"); null: made from scratch. */
@@ -38,8 +44,6 @@ export interface HuddlePreset extends LayerInfo {
   /** An automatic review or a squad added it by itself (with when); null: the user did. */
   addedBy?: "review" | "squad" | null;
   addedAt?: string | null;
-  /** A twin: the teammate it is a copy of, on another AI (made by "Also ask <AI>" in a review). */
-  twinOf?: string | null;
   /** When it was last saved or renamed. */
   updatedAt?: string | null;
   /** The first sentence of the prompt (computed by the server for lists). */
@@ -234,13 +238,10 @@ export interface HuddleParticipant {
   /** The Claude account this seat's current or last run used (helpers and @main); null off Claude, before the first
    *  run, or (@main) with one account. */
   account?: string | null;
-  /** A twin seat: the handle of the seat it copies (contracts/api.md "Huddles: twin reviewers"). */
-  twinOf?: string | null;
-  /** "second-opinion": a twin the Second opinion switch added (not a tap on Also ask). */
-  addedBy?: string | null;
-  /** Helpers: whether this seat can have a twin (`can`, `why`), the seat it is a twin of (`of`), and the AIs its twins
-   *  here already run on (`seated`). Older daemons leave it out. */
-  twin?: { of: string | null; can: boolean; why: string | null; seated: string[] } | null;
+  /** Its teammate was deleted while the huddle went on: the seat stays, under the name it had. */
+  gone?: boolean;
+  /** What it is doing, in a few words ("Reading a.rs", "Found 3 things", "Rests till 16:00"); helpers only. */
+  doing?: string | null;
 }
 
 /** What a helper runs on (null model or effort: the board's for that AI). */
@@ -269,6 +270,8 @@ export interface SeatAi {
   onPlan: boolean;
   /** Its teammate was added from the gallery by itself just before it joined. */
   newFromGallery: boolean;
+  /** Paused only because the whole meeting waits for everyone to have credit (`waitUntil` on the huddle). */
+  meeting?: boolean;
 }
 
 /** Changes a helper handed in from its copy (src/core/types.ts HandIn). */
@@ -380,9 +383,65 @@ export interface Huddle {
   handIns?: HandIn[];
   /** Its summary, relative to the host ticket's outputs folder (huddles/<id>/summary.md, or the older huddle-summary.md); null while there is none. */
   summary?: string | null;
+  /** How many helpers are done: "4 of 6 done"; while it waits for everyone, when it starts. */
+  progress?: { done: number; total: number; line: string };
+  /** A meeting that waits until everyone has credit: when it starts (close it to call it off). Null once it started. */
+  waitUntil?: string | null;
+  /** Started without these people, and when each can come again (null: not known). */
+  leftOut?: { handle: string; name: string; restsTill: string | null; why: string | null }[];
+  /** The board or its AI started it (a review before landing), not the user. */
+  auto?: { reason: string } | null;
+  /** Called off before it started. */
+  cancelledAt?: string | null;
   createdAt: string;
   updatedAt: string;
   closedAt?: string | null;
+}
+
+/** A meeting's answer: one list without repeats, each line with who found it (the huddle's `result`). */
+export interface MeetingResult {
+  items: { n: number; level: "must" | "should" | "could" | null; text: string; by: string[] }[];
+  /** The summary file in the ticket's outputs, when one was written. */
+  summary: string | null;
+}
+
+/** About how much of Claude's 5-hour credit, from what these teammates cost before. */
+export interface CreditShare { fiveHourPct: number; estimate: true }
+
+export interface MeetingPerson {
+  handle: string;
+  name: string;
+  ai: ProviderId;
+  lead: boolean;
+  canCome: boolean;
+  /** When its AI can run again; null: it can now, or nobody knows when. */
+  restsTill: string | null;
+  why: string | null;
+  credit: CreditShare | null;
+}
+
+export interface MeetingSquad {
+  name: string;
+  label: string;
+  /** What it is good for, in one plain line. */
+  purpose: string;
+  people: MeetingPerson[];
+  of: number;
+  canCome: number;
+  /** When all of them can come; null: they can now, or nobody knows when. */
+  allAt: string | null;
+  credit: CreditShare | null;
+  /** Only those who can come now. */
+  creditNow: CreditShare | null;
+}
+
+/** GET /tickets/:id/meeting/options: who can be called to this ticket's desk. */
+export interface MeetingOptions {
+  ticketId: string;
+  squads: MeetingSquad[];
+  teammates: MeetingPerson[];
+  /** The ticket's open meeting (one at a time). */
+  open: { id: string; waitUntil: string | null } | null;
 }
 
 /** A lesson an agent proposed (src/core/types.ts). target: "_all", a preset name, or "new" (a preset from the ad-hoc role). */
@@ -404,16 +463,6 @@ export interface HuddleLearning {
   squad?: SquadProposal;
 }
 
-/** A role note (src/huddle/huddle-notes.ts): by "you" or the agent's handle. */
-export interface HuddleNote {
-  text: string;
-  by: string;
-  date: string | null;
-  huddle: string | null;
-}
-
-export type HuddleNotes = Record<string, { general: HuddleNote[]; repo: HuddleNote[] }>;
-
 export interface HuddleMessage {
   id: string;
   seq: number;
@@ -430,4 +479,143 @@ export interface HuddleMessage {
    *  messages, @main's and yours have none. */
   provider?: string;
   model?: string | null;
+}
+
+/** One teammate from GET /teammates: who it is, what it runs on and whether it can work now. */
+export interface Teammate {
+  /** The @handle. */
+  name: string;
+  /** The plain name on the nameplate. */
+  label: string;
+  /** One line on what it does. */
+  does: string;
+  /** The face the user picked; null: its default look. */
+  face: { animal?: string | null; tile?: string | null } | null;
+  runsOn: { ai: ProviderId; aiName: string; model: string | null; effort: string | null; modelLabel: string | null };
+  account: string | null;
+  accountName: string | null;
+  /** The AI whose own teammate this is, also after a rename; null: one the user added. */
+  aiOf: ProviderId | null;
+  scope: Level;
+  gallery: string | null;
+  isDefault: boolean;
+  canWork: boolean;
+  /** When its credit comes back (ISO), when that is known; null also for an AI that isn't signed in. */
+  restsTill: string | null;
+  /** Why it can't work now, one plain line. */
+  why: string | null;
+  learned: number;
+  /** Its instructions and how it joins meetings (what the editor needs; older servers leave them out). */
+  prompt?: string;
+  mode?: "tagged" | "monitor";
+  lead?: boolean;
+  canEdit?: boolean;
+  workspace?: "shared" | "own";
+  /** The jobs it does (contracts/api.md "Jobs"). */
+  jobs?: TeammateJob[];
+  /** Where it is right now, counted by kind ("Right now"). */
+  counts?: PlaceCounts;
+  /** Whether it may do jobs that read text from outside (alerts, small jobs), and why not. */
+  outsideJobs?: { can: boolean; why: string | null };
+}
+
+export interface PlaceCounts { desks: number; visiting: number; meetings: number; tasks: number; chats?: number; needsYou: number }
+
+/** GET /api/profiles/:slug/teammates: the board's teammates, the default one first. */
+export interface Teammates {
+  default: string | null;
+  /** Nobody has been picked yet: setup's "Meet your first teammate" shows. */
+  needsFirst?: boolean;
+  teammates: Teammate[];
+  /** Every job of the board, alerts and small first. */
+  jobs?: TeammateJob[];
+}
+
+/** One place a teammate is now (GET teammates/:name/now). */
+export interface TeammatePlace {
+  kind: "desk" | "task" | "visit" | "meeting" | "chat";
+  ticketId: string | null;
+  huddleId: string | null;
+  chatId?: string | null;
+  title: string;
+  state: string;
+  note: string | null;
+  step: number | null;
+  steps: number | null;
+  restsTill: string | null;
+  since?: string | null;
+}
+
+export interface TeammateNow {
+  name: string;
+  canWork: boolean;
+  restsTill?: string | null;
+  why?: string | null;
+  places: TeammatePlace[];
+  counts: PlaceCounts;
+}
+
+/** Someone who may take a job or desk in a hand-over. */
+export interface HandoverPerson {
+  name: string;
+  label: string;
+  face: { animal?: string | null; tile?: string | null } | null;
+  ai: string;
+  canWork: boolean;
+  restsTill: string | null;
+  why: string | null;
+  outsideJobs: { can: boolean; why: string | null } | null;
+}
+
+export interface HandoverItem {
+  key: string;
+  kind: string;
+  title: string;
+  note?: string;
+  /** Null for the two jobs that cover every board. */
+  board: string | null;
+  boardName: string | null;
+  suggested: string | null;
+  takers: string[];
+  ticketId?: string;
+  status?: string;
+  state?: string;
+  restsTill?: string | null;
+  step?: number | null;
+  steps?: number | null;
+  running?: boolean;
+}
+
+/** GET teammates/:name/handover: what deleting it needs. */
+export interface Handover {
+  name: string;
+  label: string;
+  scope: string;
+  reset: boolean;
+  canDelete: boolean;
+  why: string | null;
+  default: { everywhere: boolean; boards: { board: string; boardName: string }[]; suggested: string | null; takers: string[] } | null;
+  jobs: HandoverItem[];
+  desks: HandoverItem[];
+  leaves: { meetings: { board: string; boardName: string; ticketId: string; huddleId: string; title: string }[]; visits: { board: string; boardName: string; ticketId: string; title: string }[] };
+  squads: { name: string; label: string; board: string | null; goes: boolean }[];
+  people: HandoverPerson[];
+}
+
+/** One line of what the teammates remember (contracts/api.md "Memory"). */
+export interface MemoryLine {
+  id: string;
+  text: string;
+  scope: "board" | "all";
+  source: { kind: "user" | "teammate" | "meeting" | "ticket" | "older"; by?: string | null; ticket?: string | null; huddle?: string | null };
+  date: string | null;
+  withUser: boolean;
+}
+
+export interface MemoryView {
+  lines: MemoryLine[];
+  /** Only those who learned something. */
+  teammates?: { name: string; learned: number }[];
+  cap: number;
+  maxLength: number;
 }

@@ -10,8 +10,8 @@ export function useSimpler(slug: string, ticketId: string, ai: string) {
 }
 
 /** The same for a quick chat (Claude panel, phone Ask tab); no chat yet: nothing to load. */
-export function useChatSimpler(slug: string, chatId: string | null) {
-  return useSimplerFor(`${slug}/chat:${chatId}`, () => (chatId ? api.chatSimplified(slug, chatId) : Promise.resolve({})), (uuid) => api.chatSimplify(slug, chatId!, uuid), "Claude");
+export function useChatSimpler(slug: string, chatId: string | null, ai: string) {
+  return useSimplerFor(`${slug}/chat:${chatId}`, () => (chatId ? api.chatSimplified(slug, chatId) : Promise.resolve({})), (uuid) => api.chatSimplify(slug, chatId!, uuid), ai);
 }
 
 /** key: whose replies (reloads when it changes); load: the saved versions; rewrite: one reply's plain-words version;

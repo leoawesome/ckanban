@@ -25,7 +25,12 @@ export interface GuestTurn {
   at: string;
   /** The user's line. */
   text: string;
-  status: "queued" | "working" | "done" | "failed" | "cut";
+  /** "held": its AI was at its usage limit; it runs once the AI is back (`restsTill`). */
+  status: "queued" | "working" | "done" | "failed" | "cut" | "held";
+  /** When a held turn's AI is back, when known. */
+  restsTill?: string | null;
+  /** In a board list the stub is short (no text): the full turn comes from GET .../guests. */
+  cut?: boolean;
   statusLine?: string | null;
   activity?: string | null;
   /** "Only @codex was asked; mention @gemini in its own message." */

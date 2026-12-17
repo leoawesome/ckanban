@@ -32,10 +32,10 @@ import { ToolRows } from "../chat/ToolRows";
 import { KeysBox } from "../connections/KeysBox";
 import { ConnectBox } from "../connections/ConnectBox";
 import { useSavedAvatars } from "../avatar/AvatarFace";
-import { botName } from "../avatar/avatarLook";
+import { botName, type NamedBot } from "../avatar/avatarLook";
 import { AiChips, AiSwitch } from "./AiPick";
-import { aiLine, aiName, botOfId, chatAiId } from "./floatingAis";
-import { ChatBot, ClaudeFace, ErrorTurn, ReplyActions, ReplyAnnouncer, SendOrStop, StepsLine, TimeDivider, Turn, WorkingRow, useWorkingRing } from "../chat/ConvTurn";
+import { aiLine, aiName, faceId, kindOfId } from "./floatingAis";
+import { ChatBot, ChatTeammate, ClaudeFace, ErrorTurn, ReplyActions, ReplyAnnouncer, SendOrStop, StepsLine, TimeDivider, Turn, WorkingRow, useWorkingRing } from "../chat/ConvTurn";
 import { layoutTurns, mergeTurnSteps, type TurnLayout } from "../chat/chatTurns";
 import { keepSame, laterCounts, MemoBlock } from "../chat/chatMemo";
 import { useChatSimpler } from "../ticket/Simpler";
@@ -46,14 +46,20 @@ import { useNow } from "../../hooks/useNow";
 import { usePersistentState } from "../../hooks/usePersistentState";
 
 /**
- * The chat each board last had open with each AI ("" = a new, empty one), so the window and the Ask tab reopen it.
- * Claude A keeps the key it had before chats had an AI.
+ * The chat each board last had open with each teammate ("" = a new, empty one), so the window and the Ask tab reopen it.
+ * Claude keeps the key it had when it was the only one.
  */
 const SELECTED_KEY = "ckanban.chat.";
 const selectedKey = (slug: string, ai: string) => SELECTED_KEY + slug + (ai === DEFAULT_CHAT_AI ? "" : `|${ai}`);
 const readSelected = (slug: string, ai: string): string | null | undefined => {
   try {
-    const v = localStorage.getItem(selectedKey(slug, ai));
+    let v = localStorage.getItem(selectedKey(slug, ai));
+    // Claude's: the key of one of its accounts, from when each had its own face.
+    for (let i = 0; v === null && ai === DEFAULT_CHAT_AI && i < localStorage.length; i++) {
+      const k = localStorage.key(i)!;
+      const [board, face] = k.slice(SELECTED_KEY.length).split("|");
+      if (k.startsWith(SELECTED_KEY) && board === slug && face && face !== ai && faceId(face) === ai) v = localStorage.getItem(k);
+    }
     return v === null ? undefined : v || null;
   } catch {
     return undefined;
@@ -71,10 +77,11 @@ const HANDOFF_RETRY_MS = 500;
 const RETRY = "That reply stopped with an error. Please try again.";
 
 /**
- * Quick chats with one AI in the board's folder, no ticket: the phone's Ask tab (full screen, AI chips under the top
+ * Quick chats with one teammate in the board's folder, no ticket: the phone's Ask tab (full screen, chips under the top
  * bar, Chats and ⋯ open bottom sheets) and the computer's floating chat window (FloatingChats.tsx; Past chats slides
- * over the conversation). Each AI has its own chats (`?ai=`); the same chats show on both. Each runs on the daemon, so a
- * reply keeps going when the window or page is closed. The caller remounts it (key) when the AI changes.
+ * over the conversation). Each teammate has its own chats (`?ai=`, Claude's on every account together); the same chats
+ * show on both. Each runs on the daemon, so a reply keeps going when the window or page is closed. The caller remounts
+ * it (key) when the teammate changes.
  */
 export function QuickChatPane({ profile, phone, onOpenTicket, onBack, ai, ais, fresh, onSwitchAi, onChoose, big, onBig, onMinimise, switchRequest }: {
   profile: Profile;
@@ -82,27 +89,28 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, ai, ais, f
   onOpenTicket: (id: string) => void;
   /** Phone: the top bar's ‹, back to the board (the same history entry as the Back gesture, App.tsx). */
   onBack?: () => void;
-  /** The AI this chat talks to (`claude:<account>`, `codex`...). */
+  /** Who this chat is with: a face id (`claude`, `codex`, `teammate:qa`...). */
   ai: string;
-  /** Every AI on this Mac (null while loading). */
+  /** Everyone who can float on this board (null while loading). */
   ais: FloatingAi[] | null;
-  /** AIs with a new reply (the phone chips' dots). */
+  /** Faces with a new reply (the phone chips' dots). */
   fresh?: Set<string>;
   onSwitchAi: (id: string) => void;
-  /** Opens the floating AIs chooser. */
+  /** Opens the chooser of who floats. */
   onChoose: () => void;
   /** Computer: the window is the bigger size. */
   big?: boolean;
   onBig?: () => void;
   onMinimise?: () => void;
-  /** Computer: opens the AI switch when it changes. */
+  /** Computer: opens the teammate switch when it changes. */
   switchRequest?: number;
 }) {
   const slug = profile.slug;
   const saved = useSavedAvatars();
   const info = ais?.find((a) => a.id === ai) ?? null;
-  const bot = botOfId(ai);
+  const bot = info?.kind ?? kindOfId(ai);
   const name = info ? aiName(info, saved) : botName(saved, bot);
+  const mate = useMemo(() => (ai.startsWith("teammate:") ? { handle: info?.teammate ?? ai.slice("teammate:".length), name } : null), [ai, info?.teammate, name]);
   const [chats, setChats] = useState<QuickChat[] | null>(null);
   const [selected, setSelected] = useState<string | null | undefined>(() => readSelected(slug, ai));
   // Changes when the user picks a chat (not when a new chat gets its id), so the open thread keeps its state then.
@@ -146,8 +154,8 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, ai, ais, f
       setChats((cs) => {
         if (!cs) return cs;
         const rest = cs.filter((c) => c.id !== e.id);
-        // Only this AI's chats (one moved to another AI leaves the list).
-        return e.chat && chatAiId(e.chat) === ai ? [e.chat, ...rest].sort(newestFirst) : rest;
+        // Only this face's chats (one moved to another teammate leaves the list).
+        return e.chat && e.chat.face === ai ? [e.chat, ...rest].sort(newestFirst) : rest;
       });
     } else if (e.type === "chat.activity" && e.profile === slug) {
       setChats((cs) => cs?.map((c) => (c.id === e.id ? { ...c, activity: e.activity } : c)) ?? cs);
@@ -159,7 +167,7 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, ai, ais, f
   const currentId = selected === undefined ? (latest && !latest.ticketId ? latest.id : null) : selected;
   const current = currentId ? chats?.find((c) => c.id === currentId) ?? null : null;
   // A picked chat that isn't in the pages loaded so far is fetched on its own; one that is gone (deleted elsewhere) or
-  // is on another AI now: fall back to a new one.
+  // is with someone else now: fall back to a new one.
   const fetching = useRef<string | null>(null);
   useEffect(() => {
     if (!chats || !currentId || current) return;
@@ -167,7 +175,7 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, ai, ais, f
     if (fetching.current === currentId) return;
     fetching.current = currentId;
     api.chat1(slug, currentId).then((c) => {
-      if (chatAiId(c) !== ai) return pick(null);
+      if (c.face !== ai) return pick(null);
       setChats((cs) => (cs && !cs.some((x) => x.id === c.id) ? [...cs, c].sort(newestFirst) : cs));
     }).catch(() => pick(null)).finally(() => { fetching.current = null; });
   }, [chats, currentId, current, next]);
@@ -261,11 +269,6 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, ai, ais, f
     setSelected(c.id);
     writeSelected(slug, ai, c.id);
   };
-  // "Continue on A": the chat is on another AI now; that AI's chat opens on it.
-  const moved = (to: string, chatId: string) => {
-    writeSelected(slug, to, chatId);
-    onSwitchAi(to);
-  };
 
   // With an open feature on the board, ask which one the ticket joins first; with none, one click makes it.
   const makeTicket = async (c: QuickChat) => {
@@ -319,7 +322,7 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, ai, ais, f
   ) : null;
 
   const thread = (
-    <ChatThread key={`${slug}:${ai}:${threadKey}`} slug={slug} ai={ai} name={name} chat={current} phone={phone} makeBar={makeBar} onCreated={created} onMoved={moved}
+    <ChatThread key={`${slug}:${ai}:${threadKey}`} slug={slug} ai={ai} claudeAi={bot === "claude"} name={name} chat={current} phone={phone} makeBar={makeBar} onCreated={created}
       onForked={(c) => {
         setChats((cs) => [c, ...(cs ?? []).filter((x) => x.id !== c.id)]);
         pick(c.id);
@@ -349,7 +352,7 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, ai, ais, f
     </>
   );
   const where = (
-    <div className="qc-where" title={profile.path}><FolderIcon size={14} aria-hidden /><span>Works in the board folder · {profile.name}</span></div>
+    <div className="qc-where" title={profile.path}><FolderIcon size={14} aria-hidden /><span>Works in the board folder · {profile.name}{current?.claudeAccount ? ` · answered on Claude account ${current.claudeAccount.name}` : ""}</span></div>
   );
 
   if (phone) {
@@ -363,10 +366,10 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, ai, ais, f
     ];
     const chips = (ais ?? []).filter((a) => a.floating);
     return (
-      <ChatBot.Provider value={bot}>
+      <Speaker bot={bot} mate={mate}>
         <div className="qc qc-phone">
           {/* Full screen like the ticket chat (no app header or tab bar): ‹ to the board, the title opens the chat list,
-              the round + starts a new chat, ⋯ holds Rename and Delete. Under it, a chip per floating AI and Edit. */}
+              the round + starts a new chat, ⋯ holds Rename and Delete. Under it, a chip per floating teammate and Edit. */}
           <div className="qc-head">
             <button className="icon-btn pp-btn" onClick={onBack} aria-label="Back to the board" title="Back to the board"><ChevronLeftIcon size={20} /></button>
             <button className="qc-title-btn" onClick={() => setSheet("list")} aria-haspopup="dialog" aria-label={`${current?.title ?? "New chat"}. Show all chats with ${name}`}>
@@ -384,18 +387,18 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, ai, ais, f
           {sheet === "menu" && <MoreSheet label="Chat actions" items={items} onClose={() => setSheet(null)} />}
           {dialogs}
         </div>
-      </ChatBot.Provider>
+      </Speaker>
     );
   }
 
-  // The computer's floating window: the AI (a click switches it), Past chats, New chat, ⋯, bigger, minimise.
+  // The computer's floating window: the teammate (a click switches it), Past chats, New chat, ⋯, bigger, minimise.
   const actions = current ? [
     ...(current.ticketId ? [{ label: "Open the ticket", onSelect: () => onOpenTicket(current.ticketId!), separator: true }] : []),
     { label: "Rename", onSelect: () => setRenaming(current), separator: true },
     { label: "Delete chat", icon: <TrashIcon size={14} />, danger: true, onSelect: () => setDeleting(current) },
   ] : [];
   return (
-    <ChatBot.Provider value={bot}>
+    <Speaker bot={bot} mate={mate}>
       <div className={`qc qc-float${history ? " history-open" : ""}`} ref={root} tabIndex={-1}>
         <div className="qc-float-head">
           <AiSwitch ai={info} ais={ais} sub={current?.title ?? (info ? aiLine(info) : "New chat")} onSwitch={onSwitchAi} onChoose={onChoose} request={switchRequest} />
@@ -429,8 +432,13 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, ai, ais, f
         </div>
         {dialogs}
       </div>
-    </ChatBot.Provider>
+    </Speaker>
   );
+}
+
+/** Whose face and name the conversation shows. */
+function Speaker({ bot, mate, children }: { bot: NamedBot; mate: { handle: string; name: string } | null; children: ReactNode }) {
+  return <ChatBot.Provider value={bot}><ChatTeammate.Provider value={mate}>{children}</ChatTeammate.Provider></ChatBot.Provider>;
 }
 
 /** Make ticket when the board has open features: add the new ticket to one of them, or keep it on its own. */
@@ -481,8 +489,9 @@ function ChatRows({ name, chats, currentId, onPick, hints, onOlder, loadingOlder
           <span className="qc-row-title">{c.running && <ClaudeFace mood="working" size={24} />}<span className="qc-row-name">{c.title}</span></span>
           <span className="qc-row-meta">
             <time dateTime={c.updatedAt} title={fullTime(c.updatedAt)}>{timeAgo(c.updatedAt)}</time>
+            {c.goneTeammate && <span className="qc-tag quiet">with {c.goneTeammate}</span>}
             {c.ticketId && <span className="qc-tag">made ticket</span>}
-            {c.error && !c.running && <span className="qc-tag err">failed</span>}
+            {c.error && !c.running && <span className={`qc-tag ${c.accountBlock ? "quiet" : "err"}`}>{c.accountBlock ? "waiting" : "failed"}</span>}
           </span>
         </button>
       ))}
@@ -542,7 +551,7 @@ function group(entries: SessionEntry[], showBox: (e: SessionEntry) => boolean): 
   return out;
 }
 
-/** A 409 that says the chat's Claude account can't reply now (AccountBlock), else null. */
+/** A 409 that says whoever the chat is with can't answer now (AccountBlock), else null. */
 function accountBlock(e: unknown): AccountBlock | null {
   const x = e as { status?: number; body?: unknown };
   const b = x?.body as Partial<AccountBlock> | undefined;
@@ -552,19 +561,19 @@ function accountBlock(e: unknown): AccountBlock | null {
 const delivered = (entries: SessionEntry[], text: string) => entries.some((e) => e.role === "user" && norm(e.text) === norm(text));
 
 /** One chat's conversation and message box (chat null: a new chat, made by its first message). */
-function ChatThread({ slug, ai, name, chat, phone, makeBar, onCreated, onMoved, onForked, onOpenTicket, onNew }: {
+function ChatThread({ slug, ai, claudeAi, name, chat, phone, makeBar, onCreated, onForked, onOpenTicket, onNew }: {
   slug: string;
-  /** The AI a new chat starts on. */
+  /** Who a new chat is with (a face id). */
   ai: string;
-  /** Its name ("Claude B", "Codex"). */
+  /** It runs on Claude (which has the Context chip). */
+  claudeAi: boolean;
+  /** Its plain name ("Claude", "QA lead"). */
   name: string;
   chat: QuickChat | null;
   phone: boolean;
   /** The Make ticket bar, shown right above the message box. */
   makeBar: ReactNode;
   onCreated: (c: QuickChat) => void;
-  /** "Continue on A" moved the chat (or made the new one) on that AI: open its chat there. */
-  onMoved: (ai: string, chatId: string) => void;
   /** Fork from here made this chat: open it. */
   onForked: (c: QuickChat) => void;
   onOpenTicket: (id: string) => void;
@@ -572,12 +581,12 @@ function ChatThread({ slug, ai, name, chat, phone, makeBar, onCreated, onMoved, 
 }) {
   const id = chat?.id ?? null;
   const claude = name;
-  // The chat's Claude account is out of usage, signed out or gone: the board's words and the account it offers.
+  // It rests (every account it may use is out of usage) or is signed out: the board's words, with until when.
   const [sendBlock, setBlock] = useState<{ text: string; info: AccountBlock } | null>(null);
-  // The same refusal saved on the chat (a box answer's reply, a queued message): shown until the next message.
+  // The same saved on the chat (a limit in the middle of a reply, a box answer's reply, a queued message): shown until
+  // the next message, with what would go on.
   const keptBlock = chat?.accountBlock && !chat.running ? { text: chat.accountBlock.unsent, info: chat.accountBlock } : null;
   const block = sendBlock ?? keptBlock;
-  const [moving, setMoving] = useState(false);
   const [page, setPage] = useState<{ entries: SessionEntry[]; start: number } | null>(id ? null : { entries: [], start: 0 });
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [pending, setPending] = useState<{ text: string; steer: boolean }[]>([]);
@@ -600,7 +609,7 @@ function ChatThread({ slug, ai, name, chat, phone, makeBar, onCreated, onMoved, 
   const endedAt = useRef<number | null>(running ? null : Date.now());
   const tailSeq = useRef(0);
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const simpler = useChatSimpler(slug, id);
+  const simpler = useChatSimpler(slug, id, name);
   // When the current reply started: a message added while Claude works doesn't restart the working row's clock.
   const [replyStartedAt, setReplyStartedAt] = useState<string | null>(running ? chat?.updatedAt ?? null : null);
   useEffect(() => setReplyStartedAt(running ? (s) => s ?? new Date().toISOString() : null), [running]);
@@ -732,7 +741,8 @@ function ChatThread({ slug, ai, name, chat, phone, makeBar, onCreated, onMoved, 
     if (!text || sending || images.uploading) return;
     images.clearError();
     stickToBottom.current = true;
-    setPending((ps) => [...ps, { text, steer: running }]);
+    // The board's own "carry on" message (a kept block's) never shows as the user's.
+    if (!text.includes('hidden="resume"')) setPending((ps) => [...ps, { text, steer: running }]);
     if (given === undefined) setDraft("");
     setUndo(null);
     setUndone(null);
@@ -745,30 +755,13 @@ function ChatThread({ slug, ai, name, chat, phone, makeBar, onCreated, onMoved, 
       setPending((ps) => ps.filter((p) => p.text !== text));
       if (given === undefined) setDraft(text);
       const b = accountBlock(e);
-      if (b) setBlock({ text, info: b });
+      // Try again on a kept block: it is still there, with the same words.
+      if (b && given !== undefined && keptBlock) toast(b.error, { tone: "error" });
+      else if (b) setBlock({ text, info: b });
       else toast(e.message, { tone: "error" });
     } finally {
       setSending(false);
       composer.current?.focus();
-    }
-  };
-
-  // "Continue on A": the chat moves to the offered account (a new one starts there) and the message goes again.
-  const carryOn = async () => {
-    const to = block?.info.offer?.ai;
-    if (!block || !to || moving) return;
-    setMoving(true);
-    try {
-      const c = id ? (await api.chatSetAi(slug, id, to), await api.chatSend(slug, id, block.text)) : await api.newChat(slug, block.text, to);
-      if (block === sendBlock && draftRef.current.trim() === block.text) setDraft("");
-      setBlock(null);
-      onMoved(to, c.id);
-    } catch (e: any) {
-      const b = accountBlock(e);
-      if (b) setBlock({ text: block.text, info: b });
-      else toast(e.message, { tone: "error" });
-    } finally {
-      setMoving(false);
     }
   };
 
@@ -1008,6 +1001,7 @@ function ChatThread({ slug, ai, name, chat, phone, makeBar, onCreated, onMoved, 
         {!!chat?.waiting && !running && (
           <div className="chat-note">{chat.waiting === 1 ? "Your message goes" : `${chat.waiting} messages go`} to {claude} once the board has restarted.</div>
         )}
+        {chat?.goneTeammate && !closed && <div className="chat-note">{chat.goneTeammate} isn't on this board anymore. {claude} answers here now.</div>}
         {chat?.error && !chat.accountBlock && !running && !closed && <ErrorTurn error={chat.error} onRetry={() => send(RETRY)} retryDisabled={sending} />}
         {closed && (
           <div className="banner info inline qc-closed" role="status">
@@ -1032,10 +1026,8 @@ function ChatThread({ slug, ai, name, chat, phone, makeBar, onCreated, onMoved, 
       {!closed && block && (
         <div className="banner inline qc-block" role="alert">
           <span>{block.info.error}</span>
-          {block.info.offer && (
-            <button className="btn small primary" onClick={carryOn} disabled={moving} title={`Move this chat to ${block.info.offer.name} and send the message there`}>
-              {moving ? "Moving…" : `Continue on ${block.info.offer.letter}`}
-            </button>
+          {block === keptBlock && (
+            <button className="btn small" onClick={() => send(block.text)} disabled={sending} title="Goes on where the chat stopped">{sending ? "Trying…" : "Try again"}</button>
           )}
           {block === sendBlock && <button className="icon-btn" onClick={() => setBlock(null)} aria-label="Dismiss"><CloseIcon size={14} /></button>}
         </div>
@@ -1062,7 +1054,7 @@ function ChatThread({ slug, ai, name, chat, phone, makeBar, onCreated, onMoved, 
             // text, the memory ring from 80% and the round Send/Stop on its right.
             <div className="composer-foot one-row">
               <ImagePickButton images={images} target={composer} merged />
-              {chat && ai.startsWith("claude:") && <ContextChip slug={slug} kind="chat" id={chat.id} quietBelow={80} />}
+              {chat && claudeAi && <ContextChip slug={slug} kind="chat" id={chat.id} ai={claude} quietBelow={80} />}
               <span className="composer-actions">
                 <SendOrStop running={running} hasDraft={!!draft.trim()} stopping={stopping} onStop={stop} onSend={() => send()}
                   sendOff={sending} uploading={images.uploading} />
@@ -1073,7 +1065,7 @@ function ChatThread({ slug, ai, name, chat, phone, makeBar, onCreated, onMoved, 
             <div className="composer-foot one-row">
               <ImagePickButton images={images} target={composer} />
               <span className="composer-meta">
-                {chat && ai.startsWith("claude:") && <ContextChip slug={slug} kind="chat" id={chat.id} />}
+                {chat && claudeAi && <ContextChip slug={slug} kind="chat" id={chat.id} ai={claude} />}
                 <span className="muted small composer-hint">
                   <span className="composer-keys">Enter to send · Shift+Enter for a new line</span>
                 </span>

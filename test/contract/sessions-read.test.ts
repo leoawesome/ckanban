@@ -80,7 +80,7 @@ describe("a ticket's conversation from its transcripts", () => {
     const texts = all.entries.map((e: any) => `${e.role}:${e.kind}:${e.text}`);
     expect(texts).toEqual([
       "user:text:the zebra crossing is broken", "assistant:tool:Bash: ls old", "assistant:text:Looked at the old files.",
-      "assistant:board:Fresh chat from here: Claude no longer reads the messages above, but can look them up.",
+      "assistant:board:Fresh chat from here: your teammate no longer reads the messages above, but can look them up.",
       "user:text:fix the login", "assistant:tool:Bash: ls src", "assistant:agent:Agent: Look around", "assistant:workflow:review",
       "assistant:text:Done with the login.",
     ]);
@@ -111,7 +111,7 @@ describe("a ticket's conversation from its transcripts", () => {
     expect((await d.api("GET", tp(TICKET, "/agent/ag1"))).data).toMatchObject({ toolUseId: "ag1", description: "Look around", status: "done" });
     expect(await d.api("GET", tp(TICKET, "/agent/nope"))).toMatchObject({ status: 404, data: { error: "no such subagent in this ticket's conversation" } });
     expect((await d.api("GET", tp(TICKET, "/workflow/wf1/script"))).data).toEqual({ script: SCRIPT });
-    expect(await d.api("GET", tp(TICKET, "/workflow/wf1/agent/ag9"))).toMatchObject({ status: 404, data: { error: "no such helper agent in this workflow" } });
+    expect(await d.api("GET", tp(TICKET, "/workflow/wf1/agent/ag9"))).toMatchObject({ status: 404, data: { error: "no such extra agent in this workflow" } });
     expect(await d.api("GET", tp(TICKET, "/workflow/nope/script"))).toMatchObject({ status: 404, data: { error: "no such workflow in this ticket's conversation" } });
     expect(await d.api("GET", tp("t_20261101_none", "/conversation"))).toMatchObject({ status: 404, data: { error: "ticket t_20261101_none not found" } });
     expect(await d.api("GET", "/api/profiles/nope/tickets/x/conversation")).toMatchObject({ status: 404, data: { error: "board nope not found" } });

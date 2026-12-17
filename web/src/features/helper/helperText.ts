@@ -1,5 +1,5 @@
 // Words and routes for the helper screens (no browser APIs here, so tests can load it).
-import type { AlertCard, AlertHow, SignInInfo } from "../../lib/api/types/helper";
+import type { AlertCard, AlertHow, ByTeammate, SignInInfo } from "../../lib/api/types/helper";
 import { aboutPct } from "../../lib/plan";
 import { machine } from "../../lib/host";
 
@@ -60,6 +60,8 @@ export interface Message {
   items: MessageItem[];
   sends: MessageSend[];
   readAt: string | null;
+  /** The teammate that sent it (left out on messages from before teammates). */
+  by?: ByTeammate;
   /** A sign-in alert: the task waits for the user to sign in to this site in this board browser (items holds the task). */
   signIn?: SignInInfo | null;
   /** Stop reminders ("got-it") or Not urgent was tapped on this alert. */
@@ -170,10 +172,10 @@ export function levelLabel(level: MessageLevel, held?: boolean, practice?: boole
     case "summary": return "Summary";
     case "digest": return "Summary";
     case "fallback": return "Missed";
-    case "pause": return "Helper paused";
+    case "pause": return "Alerts not watched";
     case "hello": return "Hello";
     case "test": return "Test";
-    case "message": return "From Claude";
+    case "message": return "Message";
     default: return "Update";
   }
 }

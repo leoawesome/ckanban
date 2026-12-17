@@ -303,11 +303,11 @@ pub fn bug_report_text(r: &Value) -> String {
 /// `messageResultText` in shared.ts (notify_user's answer).
 pub fn message_result_text(r: &Value) -> String {
     if t(r, "helper") {
-        return "Passed to the helper: it tells the user (at once when it is urgent, else in its next summary). It is logged on the ticket.".into();
+        return "Passed on: the teammate that watches the alerts tells the user (at once when it is urgent, else in its next summary). It is logged on the ticket.".into();
     }
     let reason = s(r, "reason");
     if reason == Some("off") {
-        return "Not sent: the user turned off \"Messages from Claude\" in the board's notification settings.".into();
+        return "Not sent: the user turned off \"Messages from a teammate\" in the board's notification settings.".into();
     }
     if t(r, "urgent") {
         return urgent_result_text(r);

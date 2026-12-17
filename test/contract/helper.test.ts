@@ -225,7 +225,7 @@ describe("the helper", () => {
     const r = await d.api("GET", "/api/helper");
     expect(r.status).toBe(200);
     // Switched off above: one notification per wait.
-    expect(r.data).toMatchObject({ on: false, line: "Helper off: you get one notification per wait", waiting: 0, failures: 0, paused: false, notice: true });
+    expect(r.data).toMatchObject({ on: false, line: "Nobody watches your alerts: you get one notification per wait", waiting: 0, failures: 0, paused: false, notice: true });
     for (const k of ["model", "night", "nightOptIn", "lastCheckAt", "nextWakeAt", "lines", "runs", "today"]) expect(k in r.data).toBe(true);
   });
 
@@ -264,7 +264,7 @@ describe("the helper", () => {
     // A practice alert needs the helper on (HelperError 409).
     const practice = await phone(d, "POST", "/api/helper/practice", {});
     expect(practice.status).toBe(409);
-    expect(practice.data.error).toBe("Turn the helper on first");
+    expect(practice.data.error).toBe("Turn on Watch my alerts first");
 
     const missing = await phone(d, "POST", "/api/helper/should-have-pinged", { profile: SLUG });
     expect(missing.status).toBe(400);

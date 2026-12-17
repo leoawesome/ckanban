@@ -57,5 +57,5 @@ export function usageChipTitle(u: TicketUsage, ai: ProviderId = "claude"): strin
     return `This ticket used about ${planPct(five)} of your Codex 5-hour window and ${planPct(week)} of its weekly window, from Codex's own plan reports. Open the Usage tab for each run.`;
   }
   if (five === null && week === null) return missingPctReason(u);
-  return `This ticket used ${planPct(five)} of your 5-hour plan window and ${planPct(week)} of your weekly plan, huddle helpers included. Estimated from this ${machine()}'s Claude activity. Open the Usage tab for each run.`;
+  return `This ticket used ${planPct(five)} of your 5-hour plan window and ${planPct(week)} of your weekly plan, huddles included. Estimated from this ${machine()}'s Claude Code activity. Open the Usage tab for each run.`;
 }

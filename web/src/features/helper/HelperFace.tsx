@@ -22,7 +22,7 @@ export function FaceStack({ people, max = 4, size = 20, closed = false }: { peop
   if (!people.length) return null;
   const rest = people.length - max;
   return (
-    <span className="face-stack" title={people.map((p) => `@${p.handle}`).join(", ")} aria-label={`${people.length} ${people.length === 1 ? "helper" : "helpers"}`}>
+    <span className="face-stack" title={people.map((p) => `@${p.handle}`).join(", ")} aria-label={`${people.length} ${people.length === 1 ? "teammate" : "teammates"}`}>
       {people.slice(0, max).map((p) => <HelperFace key={p.handle} p={p} size={size} mood={closed ? "idle" : participantMood(p)} />)}
       {rest > 0 && <span className="face-more">+{rest}</span>}
     </span>

@@ -12,7 +12,7 @@ use regex::Regex;
 /// Sent to the session once the limit has reset.
 pub const CONTINUE_TEXT: &str = "continue";
 /// How long after the reset time the automatic continue goes out.
-pub const CONTINUE_DELAY_MS: f64 = 60_000.0;
+pub const CONTINUE_DELAY_MS: f64 = crate::index::desk::AFTER_RESET_MS;
 /// Automatic continues per ticket per (local) day.
 pub const AUTO_CONTINUE_PER_DAY: u32 = 3;
 

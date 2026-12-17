@@ -1,38 +1,61 @@
-// The floating AI chats' plain rules: which AI a chat is on, the names and lines the faces show, which faces fit, the
+// The floating chats' plain rules: who a chat is with, the names, lines and states the faces show, which faces fit, the
 // chooser's order and the "new reply" dots. No React here (useFloatingAis.ts holds the state).
 import { DEFAULT_CHAT_AI, type FloatingAi } from "../../lib/api/types/floatingAis";
 import { botName, type NamedBot, type SavedAvatars } from "../avatar/avatarLook";
+import { deskMate, type DeskMate, type DeskState } from "../desk/desk";
+import { clockTime } from "../usage/limitText";
 
 /** What these rules read of a quick chat (its full type pulls in code only a browser has). */
-export interface ChatLike { id: string; ai?: string | null; running: boolean }
+export interface ChatLike { id: string; face: string; running: boolean }
 
-/** The AI a chat runs on: its `ai`, or Claude A for every chat made before chats had one. */
-export const chatAiId = (c: Pick<ChatLike, "ai">): string => c.ai || DEFAULT_CHAT_AI;
+/** A face id kept in this browser before every Claude account shared one face (`claude:b`) as it is now. */
+export const faceId = (id: string): string => (id.startsWith("claude:") ? DEFAULT_CHAT_AI : id);
 
-/** The bot whose face and name an AI wears ("claude" for every Claude account). */
-export const aiBot = (ai: Pick<FloatingAi, "kind">): NamedBot => ai.kind;
+/** The AI a face id runs on, as far as the id says (a teammate's AI comes with the list). */
+export const kindOfId = (id: string): NamedBot => (id === "codex" || id === "gemini" || id === "grok" ? id : "claude");
 
-/** The bot of an AI id when the list hasn't loaded (claude:b gives claude). */
-export const botOfId = (id: string): NamedBot =>
-  id.startsWith("claude:") ? "claude" : id === "codex" || id === "gemini" || id === "grok" ? id : "claude";
+/** The plain name of a face: the teammate's, else the user's name for that AI. */
+export const aiName = (ai: Pick<FloatingAi, "kind" | "teammate" | "name">, saved?: SavedAvatars | null): string =>
+  ai.teammate ? ai.name : botName(saved, ai.kind);
 
-/** "Claude B" (the user's name for Claude, then the account letter), "Codex"... */
-export function aiName(ai: Pick<FloatingAi, "kind" | "letter" | "name">, saved?: SavedAvatars | null): string {
-  if (ai.kind !== "claude") return botName(saved, ai.kind);
-  return ai.letter ? `${botName(saved, "claude")} ${ai.letter}` : botName(saved, "claude");
+/** An AI's own face (Claude, Codex...), also when its teammate has another name; not one of the other teammates. */
+const ownAi = (ai: Pick<FloatingAi, "id">): boolean => !ai.id.startsWith("teammate:");
+
+/** The teammate to draw: its saved face, else (an AI's own) that AI's, with the AI it runs on as the badge. */
+export function faceMate(ai: Pick<FloatingAi, "id" | "kind" | "teammate" | "name">, saved?: SavedAvatars | null): DeskMate {
+  const own = ownAi(ai) && !(ai.teammate && saved && Object.prototype.hasOwnProperty.call(saved, ai.teammate));
+  const mate = deskMate(own ? ai.kind : ai.teammate ?? ai.kind, { ai: ai.kind, name: ai.name, saved });
+  return ai.teammate ? { ...mate, handle: ai.teammate } : mate;
 }
 
-/** The line under an AI's name: what it is and, when known, that it is signed out. */
-export function aiLine(ai: Pick<FloatingAi, "kind" | "letter" | "signedIn">): string {
-  const what = ai.kind === "claude" ? (ai.letter ? `Claude · account ${ai.letter}` : "Claude") : ai.kind === "codex" ? "Codex · OpenAI" : ai.kind === "gemini" ? "Gemini · Google" : "Grok · xAI";
-  return ai.signedIn === false ? `${what} · signed out` : what;
+/** Resting: out of usage (an AI that is signed out or missing can't come back by itself). */
+export const rests = (ai: Pick<FloatingAi, "canWork" | "restsTill" | "why">): boolean =>
+  !ai.canWork && (!!ai.restsTill || /out of usage/.test(ai.why ?? ""));
+
+export const faceState = (ai: Pick<FloatingAi, "canWork" | "restsTill" | "why">): DeskState => (rests(ai) ? "resting" : "plain");
+
+/** "resting until 17:00", "signed out"...; null when it can answer. */
+export function cantLine(ai: Pick<FloatingAi, "canWork" | "restsTill" | "why" | "signedIn">, now = Date.now()): string | null {
+  if (ai.signedIn === false) return "signed out";
+  if (ai.canWork) return null;
+  if (rests(ai)) return ai.restsTill ? `resting until ${clockTime(ai.restsTill, now)}` : "resting";
+  return ai.why;
 }
 
-/** The AIs that float, in the chosen order. */
+const MAKERS: Record<FloatingAi["kind"], string> = { claude: "Claude · Anthropic", codex: "Codex · OpenAI", gemini: "Gemini · Google", grok: "Grok · xAI" };
+
+/** The line under a name: that it can't answer now, else what it does (an AI's own: which AI it is). */
+export function aiLine(ai: FloatingAi, now = Date.now()): string {
+  const cant = cantLine(ai, now);
+  if (cant) return cant[0].toUpperCase() + cant.slice(1);
+  return (ownAi(ai) ? null : ai.does) || MAKERS[ai.kind];
+}
+
+/** The ones that float, in the chosen order. */
 export const floatingOnly = (ais: FloatingAi[]): FloatingAi[] => ais.filter((a) => a.floating);
 
 /**
- * The AI a chat opens on when none is named: the first one that floats, else the first on this Mac (a chat can be
+ * The one a chat opens on when none is named: the first one that floats, else the first of the list (a chat can be
  * opened from ⋯ or C with every face switched off). Null while the list hasn't loaded.
  */
 export function firstAi(ais: FloatingAi[] | null): FloatingAi | null {
@@ -40,13 +63,15 @@ export function firstAi(ais: FloatingAi[] | null): FloatingAi | null {
   return ais.find((a) => a.floating) ?? ais[0];
 }
 
-/** What the chooser saves: the switched-off ids and the whole order (the server keeps the ids of AIs not here now). */
-export const choiceOf = (ais: FloatingAi[]): { off: string[]; order: string[] } => ({
-  off: ais.filter((a) => !a.floating).map((a) => a.id),
+/** What the chooser saves: the AIs switched off, the other teammates switched on, and the whole order (the server keeps
+ * the ids that aren't here now). */
+export const choiceOf = (ais: FloatingAi[]): { off: string[]; on: string[]; order: string[] } => ({
+  off: ais.filter((a) => ownAi(a) && !a.floating).map((a) => a.id),
+  on: ais.filter((a) => !ownAi(a) && a.floating).map((a) => a.id),
   order: ais.map((a) => a.id),
 });
 
-/** The list with one AI switched on or off. */
+/** The list with one face switched on or off. */
 export const withFloating = (ais: FloatingAi[], id: string, on: boolean): FloatingAi[] =>
   ais.map((a) => (a.id === id ? { ...a, floating: on } : a));
 
@@ -75,15 +100,14 @@ export function foldFaces<T>(list: T[], fit: number): { shown: T[]; folded: T[] 
 }
 
 /**
- * The "new reply" dots: a chat that was replying and stopped while its AI's chat isn't the one open gives its AI a dot.
- * `running` keeps what each chat was last seen doing (chat id to running); returns the AI to mark, or null.
+ * The "new reply" dots: a chat that was replying and stopped while its face's chat isn't the one open gives that face
+ * a dot. `running` keeps what each chat was last seen doing (chat id to running); returns the face to mark, or null.
  */
 export function replyLanded(running: Map<string, boolean>, chat: ChatLike, openAi: string | null): string | null {
   const was = running.get(chat.id) ?? false;
   running.set(chat.id, chat.running);
   if (!was || chat.running) return null;
-  const ai = chatAiId(chat);
-  return ai === openAi ? null : ai;
+  return chat.face === openAi ? null : chat.face;
 }
 
 /** The gap round the faces and the window (--sp-5), a face (--ai-face), the window's widths (--ai-chat-w, --ai-chat-big-w). */

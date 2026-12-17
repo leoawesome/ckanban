@@ -150,7 +150,7 @@ test("note: Switch by itself names the next account in list order with room, as 
 
 test("runs line names what is above 0", () => {
   expect(runsLine({ runs: 6, slots: 5, queued: 0, agents: 0, awake: true })).toBe("5 tickets working · 6 runs · Mac kept awake");
-  expect(runsLine({ runs: 1, slots: 1, queued: 2, agents: 1, awake: false })).toBe("1 ticket working · 1 run · 2 waiting for the folder · 1 huddle agent");
+  expect(runsLine({ runs: 1, slots: 1, queued: 2, agents: 1, awake: false })).toBe("1 ticket working · 1 run · 2 waiting for the folder · 1 huddle teammate");
   expect(runsLine({ runs: 0, slots: 0, queued: 0, agents: 0, awake: false })).toBe("Nothing running");
 });
 

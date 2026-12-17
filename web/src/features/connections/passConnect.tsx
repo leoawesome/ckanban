@@ -79,7 +79,7 @@ export function KeyForm({ name, claudeName, url, envName, help, board, onSaved, 
   };
   return (
     <form className="mcp-manual auto-pass" onSubmit={save}>
-      <span className="muted small">{help ?? `Paste a key for ${name}.`} {board ? `It is saved on this ${machine()} for this board: its automations and Claude's runs here get it, without seeing it.` : "It stays on this computer and only the automations that use it get it."}</span>
+      <span className="muted small">{help ?? `Paste a key for ${name}.`} {board ? `It is saved on this ${machine()} for this board: its automations and teammates here get it, without seeing it.` : "It stays on this computer and only the automations that use it get it."}</span>
       <SecretInput value={secret} onChange={(e) => setSecret(e.target.value)} placeholder={`${name} key`} aria-label={`${name} key`} />
       <button className="btn small primary" disabled={busy || !secret.trim()}>{busy ? "Saving…" : "Save key"}</button>
       {onCancel && <button type="button" className="btn small ghost" onClick={onCancel}>Cancel</button>}

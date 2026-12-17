@@ -28,6 +28,9 @@ use crate::provider::{CLAUDE, provider_name};
 
 /// How often a waiting seat checks whether the huddle would stall without it.
 const STALL_CHECK: Duration = Duration::from_secs(30);
+/// Longest single sleep of a paused seat's timer: the runtime's clock stands still while the Mac sleeps, so a long
+/// pause looks at the real time in between.
+const LONG_SLEEP: Duration = Duration::from_secs(60);
 
 fn now_ms() -> f64 {
     ckanban_core::time::now_ms()
@@ -42,7 +45,12 @@ impl Agents {
     /// Claude off once the huddle's Claude budget is spent.
     pub(super) async fn ais_now(&self, h: &Obj) -> Vec<AiInfo> {
         let board = self.board.clone();
-        let mut ais = tokio::task::spawn_blocking(move || board.ai_infos()).await.unwrap_or_default();
+        let ais = tokio::task::spawn_blocking(move || board.ai_infos()).await.unwrap_or_default();
+        self.with_hits(ais, b(h, "claudeCapped"))
+    }
+
+    /// The board's AI states plus what helpers' runs hit since; `capped`: the huddle's Claude budget is spent.
+    fn with_hits(&self, mut ais: Vec<AiInfo>, capped: bool) -> Vec<AiInfo> {
         let now = now_ms();
         let limits = {
             let mut l = self.limits.lock();
@@ -60,7 +68,7 @@ impl Agents {
                 a.at_limit = true;
                 a.reset_at = Some(ckanban_core::time::iso(r.max(known)));
             }
-            if a.id == CLAUDE && b(h, "claudeCapped") {
+            if a.id == CLAUDE && capped {
                 a.at_limit = true;
                 a.reset_at = None;
                 a.why = Some("This huddle's budget for Claude is spent".into());
@@ -102,7 +110,12 @@ impl Agents {
     /// limit a helper's run hit) and signed in (its own login; a helper's run that ended signed out). Blocking parts
     /// (the small accounts file, a Keychain question per account) run on the blocking pool; only asked for a seat
     /// whose teammate picked an account.
-    async fn accounts_now(&self) -> Vec<seat_account::Acct> {
+    pub(super) async fn accounts_now(&self) -> Vec<seat_account::Acct> {
+        let me = self.arc();
+        tokio::task::spawn_blocking(move || me.accounts_blocking()).await.unwrap_or_default()
+    }
+
+    fn accounts_blocking(&self) -> Vec<seat_account::Acct> {
         let now = now_ms();
         let limits = {
             let mut l = self.acct_limits.lock();
@@ -111,22 +124,12 @@ impl Agents {
         };
         let changes = self.login_changes();
         let off: Vec<String> = self.acct_signed_out.lock().iter().filter(|(_, s)| s.holds(changes, now)).map(|(k, _)| k.clone()).collect();
-        let root = self.board.root.clone();
-        tokio::task::spawn_blocking(move || {
-            use ckanban_core::claude_accounts as ca;
-            let a = ca::Accounts::load(&root);
-            a.list
-                .iter()
-                .map(|x| {
-                    let marked = a.out.get(&x.id).copied().filter(|r| *r > now);
-                    let out = [marked, ca::full_until(&root, &x.id, now), limits.get(&x.id).map(|(r, _)| *r)].into_iter().flatten().reduce(f64::max);
-                    let signed_in = !off.contains(&x.id) && ca::signed_in(&root, &x.id);
-                    seat_account::Acct { id: x.id.clone(), name: x.name.clone(), out_until: out, signed_in }
-                })
-                .collect()
-        })
-        .await
-        .unwrap_or_default()
+        super::meeting::accounts_of(&self.board.root, &limits, &off, now)
+    }
+
+    /// The AIs and accounts for a meeting that isn't there yet (`GET /tickets/:id/meeting/options`). Blocking.
+    pub(super) fn people_now_blocking(&self) -> super::meeting::Now {
+        super::meeting::Now { ais: self.with_hits(self.board.ai_infos(), false), accts: self.accounts_blocking() }
     }
 
     /// Decides the seat's AI now and, on Claude, its account (`seat_account`), and writes what changed; Some(what to
@@ -134,6 +137,13 @@ impl Agents {
     /// use). A seat that waits or pauses gets its timer.
     pub(super) async fn settle_ai(&self, slug: &str, hid: &str, handle: &str) -> Result<Option<(seat_ai::RunOn, Option<String>)>, String> {
         let (h, p) = self.op_read(slug, hid, handle).await.ok_or_else(|| format!("huddle {hid} not found"))?;
+        // A meeting that waits until everyone can come: it looks again later, or starts now (which starts every seat).
+        if super::meeting::waiting(&h) {
+            if let Some(until) = self.meeting_wait(slug, hid, &h).await {
+                self.arm(slug, hid, handle, until, false);
+            }
+            return Ok(None);
+        }
         let profile = self.board.profile(slug);
         let ais = self.ais_now(&h).await;
         let stalled = {
@@ -208,7 +218,7 @@ impl Agents {
         loop {
             let left = (due - now_ms()).max(0.0);
             let sleep = Duration::from_millis(left as u64);
-            tokio::time::sleep(if waiting { sleep.min(STALL_CHECK) } else { sleep }).await;
+            tokio::time::sleep(sleep.min(if waiting { STALL_CHECK } else { LONG_SLEEP })).await;
             let (sl, hi, ha) = (slug.clone(), hid.clone(), handle.clone());
             let seen = self
                 .op(move |h| {

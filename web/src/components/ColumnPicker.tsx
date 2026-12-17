@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Status, Ticket } from "../lib/api";
-import { boardColumnOf, menuPick, STATUS_MENU } from "../features/board/columns";
+import { boardColumnOf, columnHint, menuPick, STATUS_MENU } from "../features/board/columns";
 import { CheckIcon } from "./icons";
 import { listKey, stepIndex } from "../app/keynav";
 import { Modal } from "./Modal";
@@ -36,7 +36,7 @@ export function ColumnPicker({ ticket, onPick, onClose }: { ticket: Ticket; onPi
               onMouseEnter={() => setActive(i)} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(i)}>
               <span className="profile-body">
                 <span className="profile-name">{c.label}</span>
-                {c.hint && <span className="profile-path">{c.hint}</span>}
+                {c.hint && <span className="profile-path">{columnHint(c.hint, "A teammate")}</span>}
               </span>
               {c.id === here && <span className="profile-check" aria-label="Current column"><CheckIcon size={14} /></span>}
               <kbd aria-label={`Key ${i + 1}`}>{i + 1}</kbd>

@@ -1,3 +1,4 @@
+import { useDeskName } from "../ticket/DeskName";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { api, type DiffFile, type DiffLine, type SentComment, type Ticket, type TicketDiff } from "../../lib/api";
 import { anchorLine, baseName, buildTree, commentId, isOpen, isReviewComments, reviewKey, reviewMessage, shownState, treeOrder, withSent, type ReviewComment, type ShownState, type TreeDir } from "../ticket/review";
@@ -62,6 +63,7 @@ export function Changes({ slug, ticket, state, onSent, onError, compact = false 
   onSent: () => void;
   onError: (msg: string) => void;
 }) {
+  const { who, Who } = useDeskName();
   const { diff, error, loading, ignoreWs, setIgnoreWs, reload } = state;
   const [comments, setComments] = usePersistentState<ReviewComment[]>(reviewKey(slug, ticket.id), () => [], (v) => !v.length, isReviewComments);
   const [picked, setPicked] = useState<string | null>(null);
@@ -184,7 +186,7 @@ export function Changes({ slug, ticket, state, onSent, onError, compact = false 
   ];
 
   if (!hasChanges(ticket)) {
-    return <div className="panel-scroll muted small changes-none">No version history for this folder, so changes can't be shown. Claude's summary lists the files it changed.</div>;
+    return <div className="panel-scroll muted small changes-none">No version history for this folder, so changes can't be shown. {Who}'s summary lists the files it changed.</div>;
   }
   if (!diff) {
     return <div className="panel-scroll muted small">{error ? <div className="banner error inline">{error}</div> : "Loading changes…"}</div>;
@@ -258,7 +260,7 @@ export function Changes({ slug, ticket, state, onSent, onError, compact = false 
           <span className="spacer" />
           <button className="btn" disabled={sending} onClick={() => setComments([])}>Discard all</button>
           <button className="btn primary" disabled={sending} onClick={send}>
-            {sending ? "Sending…" : `Send ${comments.length} comment${comments.length === 1 ? "" : "s"} to Claude`}
+            {sending ? "Sending…" : `Send ${comments.length} comment${comments.length === 1 ? "" : "s"} to ${who}`}
           </button>
         </div>
       )}
@@ -268,11 +270,11 @@ export function Changes({ slug, ticket, state, onSent, onError, compact = false 
 
 /** "3 sent comments: 2 fixed, 1 open" (only the counts that aren't zero). */
 export function sentSummary(total: number, fixed: number, open: number, waiting: number): string {
-  const parts = [waiting && `${waiting} waiting for Claude`, fixed && `${fixed} fixed`, open && `${open} open`].filter(Boolean);
+  const parts = [waiting && `${waiting} waiting for an answer`, fixed && `${fixed} fixed`, open && `${open} open`].filter(Boolean);
   return `${total} sent comment${total === 1 ? "" : "s"}${parts.length ? `: ${parts.join(", ")}` : ""}`;
 }
 
-const STATE_LABEL: Record<ShownState, string> = { waiting: "Waiting for Claude", fixed: "Fixed", open: "Open", unanswered: "No answer" };
+const STATE_LABEL: Record<ShownState, string> = { waiting: "Waiting for an answer", fixed: "Fixed", open: "Open", unanswered: "No answer" };
 const STATE_BADGE: Record<ShownState, string> = { waiting: "running", fixed: "ok", open: "blocked", unanswered: "blocked" };
 
 type Editing = { line: number; code: string; id: string | null; text: string };
@@ -300,6 +302,7 @@ function FileDiff({ file, narrow = false, comments, setComments, sent, running, 
   onMark: (id: string, fixed: boolean) => void;
   onRemoveSent: (id: string) => void;
 }) {
+  const { who, Who } = useDeskName();
   const [editing, setEditing] = useState<Editing | null>(null);
   // Touch screens: the whole line is the tap target (a 40px "+" would widen the diff); the "+" stays for mouse and keys.
   const coarse = useMedia("(pointer: coarse)");
@@ -326,7 +329,7 @@ function FileDiff({ file, narrow = false, comments, setComments, sent, running, 
 
   const editor = (
     <div className="cbox editing">
-      <textarea autoFocus value={editing?.text ?? ""} placeholder={`What should Claude change on line ${editing?.line}?`} aria-label={`Comment on line ${editing?.line}`}
+      <textarea autoFocus value={editing?.text ?? ""} placeholder={`What should ${who} change on line ${editing?.line}?`} aria-label={`Comment on line ${editing?.line}`}
         onChange={(e) => setEditing((ed) => ed && { ...ed, text: e.target.value })}
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); backToLine(editing?.line); }
@@ -354,9 +357,9 @@ function FileDiff({ file, narrow = false, comments, setComments, sent, running, 
     const at = anchors.get(c.id);
     return (
       <div key={c.id} className={`cbox sent st-${st}`}>
-        <div className="cbox-who"><span className={`badge ${STATE_BADGE[st]}`}>{STATE_LABEL[st]}</span> Sent to Claude · line {at ?? c.line}</div>
+        <div className="cbox-who"><span className={`badge ${STATE_BADGE[st]}`}>{STATE_LABEL[st]}</span> Sent to {who} · line {at ?? c.line}</div>
         <div className="cbox-text"><TicketText text={c.text} /></div>
-        {c.note && <div className="cbox-note"><span className="cbox-note-who">Claude:</span> {c.note}</div>}
+        {c.note && <div className="cbox-note"><span className="cbox-note-who">{Who}:</span> {c.note}</div>}
         <div className="cbox-acts">
           {st !== "waiting" && (
             <button className="btn small ghost" onClick={() => onMark(c.id, st !== "fixed")}>{st === "fixed" ? "Reopen" : "Mark fixed"}</button>

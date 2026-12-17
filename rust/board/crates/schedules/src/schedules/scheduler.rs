@@ -125,6 +125,10 @@ impl Schedules {
                 }
             }
         }
+        // Whose job it is, also when it only names an AI or nobody (`runs_on::worker`).
+        if let Some(w) = self.team.get().and_then(|t| runs_on::worker(s, &t.who(slug))) {
+            v.insert("runsAs".into(), w.name.into());
+        }
         if !js::truthy(s.get("enabled"))
             && let Some((at, by)) = h.last_pause
         {
@@ -258,6 +262,9 @@ impl Schedules {
     }
 
     pub fn create_schedule(&self, slug: &str, input: &Obj, by: &Value) -> Result<Obj, Fail> {
+        // A teammate it names isn't deleted between the check and the save.
+        let team = self.team.get().cloned();
+        let _n = team.as_ref().map(|t| t.naming());
         // Edits wait for a tick or run now in progress, which re-reads each schedule before it moves it on.
         let _g = self.fire_lock.lock();
         let fields = self.validate_schedule(slug, input, None)?;
@@ -282,6 +289,8 @@ impl Schedules {
     }
 
     pub fn update_schedule(&self, slug: &str, id: &str, input: &Obj, by: &Value) -> Result<Obj, Fail> {
+        let team = self.team.get().cloned();
+        let _n = team.as_ref().map(|t| t.naming());
         let _g = self.fire_lock.lock();
         let current = self.get_schedule(slug, id)?;
         let fields = self.validate_schedule(slug, input, Some(&current))?;
@@ -369,6 +378,38 @@ impl Schedules {
             }
         }
         changed
+    }
+
+    /// A schedule gets another teammate (`runs_on::WORKER_FIELDS`): `to` where it still reads `from`, with an "updated"
+    /// History entry by the user. False: somebody changed it meanwhile, or it is gone.
+    pub fn hand_schedule(&self, slug: &str, id: &str, from: &Value, to: &Value) -> Result<bool, Fail> {
+        let _g = self.fire_lock.lock();
+        self.hand_schedule_held(slug, id, from, to)
+    }
+
+    /// No schedule fires, and none is created or edited, while the guard lives. Take `Team::naming` first, if at all.
+    pub fn fires_held(&self) -> parking_lot::MutexGuard<'_, ()> {
+        self.fire_lock.lock()
+    }
+
+    /// `hand_schedule` under `fires_held`.
+    pub fn hand_schedule_held(&self, slug: &str, id: &str, from: &Value, to: &Value) -> Result<bool, Fail> {
+        let Some(mut s) = self.files.get_schedule(slug, id) else { return Ok(false) };
+        let was = runs_on::worker_fields(&s);
+        if was != *from {
+            return Ok(false);
+        }
+        for k in runs_on::WORKER_FIELDS {
+            s.insert(k.into(), to.get(k).cloned().unwrap_or(Value::Null));
+        }
+        runs_on::strip_unset(&mut s);
+        s.insert("updatedAt".into(), now_iso().into());
+        self.files.save_schedule(slug, &s).map_err(|e| fail(500, e))?;
+        let changed: Vec<String> = runs_on::WORKER_FIELDS.iter().filter(|k| was.get(*k) != Some(to.get(*k).unwrap_or(&Value::Null))).map(|k| k.to_string()).collect();
+        let previous = obj(Value::Object(changed.iter().map(|k| (k.clone(), was[k.as_str()].clone())).collect()));
+        self.log_edit(slug, id, "updated", changed, &Value::from("user"), Some(previous));
+        self.emit_schedule(slug, id, Some(&s));
+        Ok(true)
     }
 
     /// `remove`: the schedule and its history go (the server's log is the only trace).
@@ -496,7 +537,7 @@ impl Schedules {
                 let p = runs_on::find(&team, tm).ok_or_else(|| format!("Didn't run: @{tm} no longer exists"))?;
                 let (provider, model, effort) = runs_on::teammate_ai(p);
                 extra.insert("teammate".into(), tm.into());
-                extra.insert("teammatePrompt".into(), p.get("prompt").cloned().unwrap_or(Value::Null));
+                extra.insert("teammatePrompt".into(), crate::team::presets::own_prompt(p).map(Value::from).unwrap_or(Value::Null));
                 // The schedule's own account ("Only A"), else the teammate's; only while the teammate is on Claude.
                 let own = s.get("account").and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_string);
                 // A teammate's account removed since: any account (the teammate's own runs do the same).

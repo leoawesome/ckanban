@@ -1,0 +1,373 @@
+//! Deleting a teammate as one step, and taking that back.
+//!
+//! The whole plan is written to `teammates-deleted/<id>.json` before anything changes, with every value before and after.
+//! Then: its desks are handed over (`runloop/leaving.rs`), what it holds is asked once more, its schedules, the default,
+//! its jobs, the squads and what it learned follow, and its row goes last. Anything that can't be done takes the rest
+//! back. A stop in between is put right at the next start (`finish`): a deletion that was under way is finished, one
+//! that was being taken back is taken back.
+//!
+//! The work at its desks goes on `START_AFTER` later, when the Undo the screen offers is gone; a desk somebody worked at
+//! since stays with them on Undo. Records and what it learned are kept for 30 days (`clean_up`).
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use ckanban_core::datafile::{formats, parse_json, write_json};
+use serde_json::{Value, json};
+
+use super::handover::Leaving;
+use super::jobs::as_teammate;
+use super::{Refused, Teammates, refused};
+use crate::runloop::leaving::TakenBack;
+use crate::schedules::runs_on;
+use crate::team::jobs::{ALERTS, SMALL};
+use crate::team::layers::Level;
+use crate::team::memory::{ASIDE_DAYS, new_aside};
+use crate::team::removal::Takers;
+
+pub const FOLDER: &str = "teammates-deleted";
+/// The desks' work goes on this long after the deletion: the screens' Undo is there for 8 seconds.
+const START_AFTER: Duration = Duration::from_secs(10);
+
+/// How far a deletion is (`state` in its file). One taken back leaves no file.
+const DOING: &str = "doing";
+/// Tests only: names a teammate whose deletion fails at its very last write.
+const FAIL_DONE_ENV: &str = "CKANBAN_TEST_FAIL_DELETED_MARK";
+const DONE: &str = "done";
+const UNDOING: &str = "undoing";
+
+fn text<'a>(v: &'a Value, k: &str) -> &'a str {
+    v.get(k).and_then(Value::as_str).unwrap_or("")
+}
+
+fn each<'a>(v: &'a Value, k: &str) -> impl Iterator<Item = &'a Value> {
+    v.get(k).and_then(Value::as_array).into_iter().flatten()
+}
+
+fn level(r: &Value) -> Level {
+    if text(r, "level") == "global" { Level::Global } else { Level::Board }
+}
+
+impl Teammates {
+    fn record_file(&self, id: &str) -> PathBuf {
+        self.core.root.join(FOLDER).join(format!("{id}.json"))
+    }
+
+    fn write_record(&self, r: &Value) -> Result<(), Refused> {
+        // Tests only: the write that marks the deletion of this teammate done fails.
+        if text(r, "state") == DONE && std::env::var(FAIL_DONE_ENV).is_ok_and(|n| n == text(r, "name")) {
+            return Err(refused(500, format!("couldn't write down that @{} is deleted ({FAIL_DONE_ENV})", text(r, "name"))));
+        }
+        write_json(&self.record_file(text(r, "id")), r, formats::PROFILE).map_err(|e| refused(500, format!("couldn't write down what deleting @{} changes: {e}", text(r, "name"))))
+    }
+
+    /// Every deletion kept, oldest first.
+    fn records(&self) -> Vec<Value> {
+        let files = std::fs::read_dir(self.core.root.join(FOLDER)).map(|d| d.flatten().map(|e| e.path()).collect::<Vec<_>>()).unwrap_or_default();
+        let mut out: Vec<Value> = files
+            .iter()
+            .filter(|f| f.extension().is_some_and(|x| x == "json"))
+            .filter_map(|f| parse_json(&std::fs::read_to_string(f).ok()?).filter(|v| f.file_stem().and_then(|s| s.to_str()) == Some(text(v, "id"))))
+            .collect();
+        out.sort_by(|a, b| text(a, "at").cmp(text(b, "at")));
+        out
+    }
+
+    /// `POST teammates/:name/delete` `{ takers: { "<key>": "<teammate>" }, default, scope }`.
+    pub(super) fn delete(self: &Arc<Self>, slug: &str, name: &str, body: &Value) -> Result<Value, Refused> {
+        let deleted = self.delete_with(slug, name, body.get("scope").and_then(Value::as_str), false, body)?;
+        let mut v = self.list(slug)?;
+        v["deleted"] = deleted;
+        Ok(v)
+    }
+
+    /// `DELETE huddle-presets/:name`: the same rules, with nobody named to take over; `{ reset, presets }` as before.
+    pub(super) fn old_delete(self: &Arc<Self>, slug: &str, name: &str, scope: Option<&str>) -> Result<Value, Refused> {
+        // Not one of the user's own teammates, or a board that waits to be set up: as before, with its own words.
+        let target = self.team.delete_target(slug, name, scope, true);
+        if target.is_err() || self.team.waits(slug).is_some() {
+            return Ok(self.team.delete_preset(slug, name, scope)?);
+        }
+        let reset = target?.reset;
+        self.delete_with(slug, name, scope, true, &json!({}))?;
+        Ok(json!({ "reset": reset, "presets": self.team.teammates(slug) }))
+    }
+
+    /// Who takes over, from the request: each key that needs somebody has one who may do it, else what is still open.
+    fn takers_from(&self, l: &Leaving, body: &Value) -> Result<(Takers, Vec<Option<String>>), Refused> {
+        let name = &l.target.name;
+        let clean = |v: Option<&Value>| v.and_then(Value::as_str).map(|n| crate::team::presets::preset_name(n.trim().trim_start_matches('@'))).filter(|n| !n.is_empty());
+        let open = |status: u16, error: String, missing: Vec<&str>| Refused { status, body: json!({ "error": error, "missing": missing, "handover": self.handover_view(l) }) };
+        if let Some(why) = &l.why {
+            return Err(open(409, why.clone(), vec![]));
+        }
+        let default = clean(body.get("default"));
+        if l.is_default() {
+            match &default {
+                None => return Err(open(409, format!("@{name} is the default teammate: pick another default first, or say who it is from now on."), vec!["default"])),
+                Some(d) if !l.defaults.contains(d) => {
+                    let all = if l.holds.default_everywhere || l.holds.default_on.len() > 1 { " on every board that needs it" } else { " on this board" };
+                    return Err(open(409, format!("@{d} can't be the new default: there is no such teammate{all}."), vec!["default"]));
+                }
+                _ => {}
+            }
+        }
+        let empty = json!({});
+        let given = body.get("takers").filter(|t| t.is_object()).unwrap_or(&empty);
+        let mut picks = Vec::new();
+        let mut missing = Vec::new();
+        for i in &l.items {
+            let to = clean(given.get(&i.key));
+            if let Some(n) = to.as_ref().filter(|n| !i.takers.contains(n)) {
+                let title = i.view.get("title").and_then(Value::as_str).unwrap_or(&i.key);
+                let at = i.board.as_deref().unwrap_or(&l.target.board);
+                let why = match self.team.who(at).get(n) {
+                    Some(_) if n == name => "it is the one being deleted".to_string(),
+                    Some(_) if i.outside => self.team.may_do(at, n, &i.id, if i.board.is_some() { Level::Board } else { Level::Global }).err().map(|f| f.message).unwrap_or_default(),
+                    Some(_) => "it isn't there any more".into(),
+                    None => format!("there is no such teammate on {}", self.runs.profile(at).and_then(|p| p.get("name").and_then(Value::as_str).map(str::to_string)).unwrap_or_else(|| at.to_string())),
+                };
+                return Err(open(409, format!("@{n} can't take over \"{title}\": {why}"), vec![&i.key]));
+            }
+            if to.is_none() && i.needs_someone() {
+                missing.push(i.key.as_str());
+            }
+            picks.push(to);
+        }
+        if !missing.is_empty() {
+            let n = missing.len();
+            return Err(open(409, format!("{n} {} somebody to take over: say who does each before @{name} is deleted.", if n == 1 { "job or desk needs" } else { "jobs or desks need" }), missing));
+        }
+        let of = |key: &str| l.items.iter().position(|i| i.key == key).and_then(|i| picks[i].clone());
+        let small_on = l.holds.small_on.iter().filter_map(|b| Some((b.clone(), of(&format!("{SMALL}:{b}"))?))).collect();
+        Ok((Takers { default: default.filter(|_| l.is_default()), alerts: of(ALERTS), small: of(SMALL), small_on }, picks))
+    }
+
+    /// The deletion itself; answers what the screens need for Undo: `{id, name, label, scope, at, moved}`.
+    fn delete_with(self: &Arc<Self>, slug: &str, name: &str, scope: Option<&str>, exact: bool, body: &Value) -> Result<Value, Refused> {
+        let _g = self.busy.lock();
+        let l = self.leaving(self.team.delete_target(slug, name, scope, exact)?);
+        let (takers, picks) = self.takers_from(&l, body)?;
+        let t = &l.target;
+        let plan = self.team.plan_removal(t, &takers)?;
+        let (mut desks, mut schedules) = (Vec::new(), Vec::new());
+        // Desks handed to this one by a deletion of a moment ago, whose work hasn't gone on yet: it does for the next one
+        // too, and for this one after an Undo.
+        let soon: Vec<(String, String)> = self
+            .records()
+            .iter()
+            .filter(|r| text(r, "state") == DONE && r["started"] != true)
+            .flat_map(|r| each(r, "desks").filter(|d| d["start"] == true && text(d, "to") == t.name).map(|d| (text(d, "board").to_string(), text(d, "id").to_string())).collect::<Vec<_>>())
+            .collect();
+        for (i, to) in l.items.iter().zip(&picks) {
+            let (Some(b), Some(to)) = (&i.board, to) else { continue };
+            if i.desk {
+                let Some(k) = self.core.tickets.get(b, &i.id) else { continue };
+                let goes_on = soon.iter().any(|(x, id)| x == b && *id == i.id) && self.runs.not_begun(b, &i.id);
+                desks.push(json!({ "board": b, "id": i.id, "to": to, "running": goes_on || self.runs.is_running(b, &i.id), "start": goes_on || self.runs.works_on(b, &k) }));
+            } else if i.view.get("kind").and_then(Value::as_str) == Some("schedule")
+                && let Ok(s) = self.schedules.get_schedule(b, &i.id)
+            {
+                schedules.push(json!({ "board": b, "id": i.id, "was": runs_on::worker_fields(&s), "now": as_teammate(to) }));
+            }
+        }
+        let id = new_aside();
+        let at = ckanban_core::time::iso(ckanban_core::time::now_ms());
+        let mut r = json!({
+            "id": id, "at": at, "state": DOING, "name": t.name, "label": crate::team::people::label(&t.row), "level": if t.level == Level::Global { "global" } else { "board" }, "board": t.board,
+            "desks": desks, "schedules": schedules, "plan": plan, "started": false,
+        });
+        self.write_record(&r)?;
+        let done = self.carry_out(&r, &|| self.still(&l, &takers, &r)).and_then(|()| {
+            r["state"] = DONE.into();
+            self.write_record(&r)
+        });
+        if let Err(e) = done {
+            r["state"] = DOING.into();
+            return Err(match self.take_back(&mut r) {
+                Ok(_) => e,
+                Err(b) => refused(500, format!("{} Putting back what had changed already failed too ({}); the board tries again at its next start.", text(&e.body, "error"), text(&b.body, "error"))),
+            });
+        }
+        self.look_at_alerts();
+        if each(&r, "desks").any(|d| d["start"] == true) {
+            self.start_later(&id);
+        }
+        Ok(json!({ "id": id, "name": r["name"], "label": r["label"], "scope": r["level"], "at": at, "moved": { "desks": each(&r, "desks").count(), "jobs": picks.iter().flatten().count() - each(&r, "desks").count() } }))
+    }
+
+    /// Asked again once the desks are handed over: nothing new names it, and the files read as they did.
+    fn still(&self, l: &Leaving, takers: &Takers, r: &Value) -> Result<(), Refused> {
+        let changed = || refused(409, format!("Something changed on the board while @{} was being deleted. Nothing was deleted: look again at what it does.", l.target.name));
+        let t = self.team.delete_target(&l.target.board, &l.target.name, Some(text(r, "level")), !l.target.with_own).map_err(|_| changed())?;
+        let now = self.leaving(t);
+        let new: Vec<&str> = now.items.iter().filter(|i| i.desk || !l.items.iter().any(|x| x.key == i.key)).map(|i| i.key.as_str()).collect();
+        if !new.is_empty() {
+            let mut e = changed();
+            e.body["missing"] = json!(new);
+            return Err(e);
+        }
+        let plan = self.team.plan_removal(&now.target, takers)?;
+        if ["picks", "squads", "rows"].iter().any(|k| plan[*k] != r["plan"][*k]) || now.target.boards != l.target.boards {
+            return Err(changed());
+        }
+        Ok(())
+    }
+
+    /// Everything a record says, in order; what is done already stays. `check`: asked after the desks, before the rest.
+    fn carry_out(&self, r: &Value, check: &dyn Fn() -> Result<(), Refused>) -> Result<(), Refused> {
+        let name = text(r, "name");
+        let all: Vec<(String, String)> = each(r, "desks").map(|d| (text(d, "board").to_string(), text(d, "id").to_string())).collect();
+        self.runs.stop_desks(&all);
+        for d in each(r, "desks") {
+            self.runs.give_desk(text(d, "board"), text(d, "id"), name, text(d, "to")).map_err(|e| refused(e.status, format!("@{name} isn't deleted: {}", e.message)))?;
+        }
+        // From the last check until the name is gone nothing may name it: no schedule saved or fired, no ticket made for
+        // it, no carry on. Order everywhere: `busy`, `Team::naming`, then the schedules' own lock.
+        let _n = self.team.naming_closed();
+        let _f = self.schedules.fires_held();
+        check()?;
+        for s in each(r, "schedules") {
+            self.schedules.hand_schedule_held(text(s, "board"), text(s, "id"), &s["was"], &s["now"]).map_err(|e| refused(e.0, e.1))?;
+        }
+        self.team.apply_removal(text(r, "board"), name, level(r), &r["plan"])?;
+        Ok(())
+    }
+
+    /// Takes a record back, as far as it came, and removes it. Answers the desks that stay with who has them now.
+    fn take_back(&self, r: &mut Value) -> Result<Vec<Value>, Refused> {
+        r["state"] = UNDOING.into();
+        self.write_record(r)?;
+        let name = text(r, "name").to_string();
+        self.team.undo_removal(text(r, "board"), level(r), &r["plan"])?;
+        for s in each(r, "schedules") {
+            self.schedules.hand_schedule(text(s, "board"), text(s, "id"), &s["now"], &s["was"]).map_err(|e| refused(e.0, e.1))?;
+        }
+        let mut kept = Vec::new();
+        let mut failed = None;
+        for d in each(r, "desks") {
+            let (b, id, running) = (text(d, "board"), text(d, "id"), d["running"] == true);
+            match self.runs.take_back_desk(b, id, &name, text(d, "to"), text(r, "at"), running) {
+                Ok(TakenBack::Worked) => kept.push(json!({ "board": b, "ticketId": id, "who": d["to"], "title": self.core.tickets.get(b, id).map(|t| t.title.clone()) })),
+                // Stopped for a hand-over that didn't come.
+                Ok(TakenBack::Nothing) if running => {
+                    if let Err(e) = self.runs.resume_desk(b, id) {
+                        eprintln!("[teammates] {b}/{id} doesn't go on by itself: {}", e.message);
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => failed = Some(refused(e.status, e.message)),
+            }
+        }
+        if let Some(e) = failed {
+            return Err(e);
+        }
+        std::fs::remove_file(self.record_file(text(r, "id"))).map_err(|e| refused(500, e.to_string()))?;
+        Ok(kept)
+    }
+
+    /// `POST teammates/undo-delete` `{ id }` (or `{ name }`: its newest deletion): everything back as it was, except what
+    /// somebody changed or worked on since.
+    pub(super) fn undo_delete(&self, slug: &str, body: &Value) -> Result<Value, Refused> {
+        let _g = self.busy.lock();
+        let (id, name) = (text(body, "id"), text(body, "name").trim().trim_start_matches('@'));
+        if id.is_empty() && name.is_empty() {
+            return Err(refused(400, "id is required: the deletion to undo"));
+        }
+        let mine = |r: &Value| (if id.is_empty() { text(r, "name") == name } else { text(r, "id") == id }) && text(r, "state") == DONE && (text(r, "level") == "global" || text(r, "board") == slug);
+        let Some(mut r) = self.records().into_iter().rev().find(mine) else { return Err(refused(404, "There is nothing to undo any more.")) };
+        if self.team.name_taken(&r["plan"]) {
+            return Err(refused(409, format!("There is a new @{} now. Rename or delete that one first.", text(&r, "name"))));
+        }
+        let kept = self.take_back(&mut r)?;
+        self.look_at_alerts();
+        let mut v = self.list(slug)?;
+        v["restored"] = json!({ "id": r["id"], "name": r["name"], "label": r["label"], "desksKept": kept });
+        Ok(v)
+    }
+
+    fn start_later(self: &Arc<Self>, id: &str) {
+        let (me, id) = (Arc::downgrade(self), id.to_string());
+        let Ok(rt) = tokio::runtime::Handle::try_current() else { return self.start_desks(&id) };
+        rt.spawn(async move {
+            tokio::time::sleep(START_AFTER).await;
+            let _ = tokio::task::spawn_blocking(move || {
+                if let Some(me) = me.upgrade() {
+                    me.start_desks(&id);
+                }
+            })
+            .await;
+        });
+    }
+
+    /// The work at the desks of a finished deletion goes on with who has them now, once.
+    fn start_desks(&self, id: &str) {
+        let _g = self.busy.lock();
+        let Some(mut r) = self.records().into_iter().find(|r| text(r, "id") == id && text(r, "state") == DONE && r["started"] != true) else { return };
+        for d in each(&r, "desks").filter(|d| d["start"] == true) {
+            if let Err(e) = self.runs.start_given(text(d, "board"), text(d, "id"), text(&r, "name"), text(d, "to"), text(&r, "at")) {
+                eprintln!("[teammates] {}/{} doesn't go on by itself: {}", text(d, "board"), text(d, "id"), e.message);
+            }
+        }
+        r["started"] = true.into();
+        if let Err(e) = self.write_record(&r) {
+            eprintln!("[teammates] {}", text(&e.body, "error"));
+        }
+    }
+
+    /// At start: what a stop cut off is finished or taken back, and desks that still wait to go on do.
+    pub fn finish(&self) {
+        let _g = self.busy.lock();
+        for mut r in self.records() {
+            let name = text(&r, "name").to_string();
+            match text(&r, "state") {
+                DOING => match self.carry_out(&r, &|| Ok(())) {
+                    Ok(()) => {
+                        r["state"] = DONE.into();
+                        if let Err(e) = self.write_record(&r) {
+                            eprintln!("[teammates] {}", text(&e.body, "error"));
+                        }
+                        eprintln!("[teammates] @{name} is deleted: the board had stopped halfway");
+                    }
+                    Err(e) => {
+                        eprintln!("[teammates] deleting @{name} can't be finished, so it is taken back: {}", text(&e.body, "error"));
+                        if let Err(e) = self.take_back(&mut r) {
+                            eprintln!("[teammates] that failed too, tried again at the next start: {}", text(&e.body, "error"));
+                        }
+                    }
+                },
+                UNDOING => match self.take_back(&mut r) {
+                    Ok(_) => eprintln!("[teammates] @{name} is back: the board had stopped halfway"),
+                    Err(e) => eprintln!("[teammates] @{name} isn't back yet, tried again at the next start: {}", text(&e.body, "error")),
+                },
+                _ => {}
+            }
+            if text(&r, "state") == DONE && r["started"] != true {
+                self.start_desks(text(&r, "id"));
+            }
+        }
+        self.look_at_alerts();
+        // A carry on the stop cut off before the new one started.
+        self.runs.start_held();
+    }
+
+    /// Daily: removes deletions of more than 30 days ago for good (`delete` false: only says so). What they learned goes
+    /// the same way (`memory::drop_old_asides`).
+    pub fn clean_up(&self, now_ms: f64, delete: bool) -> usize {
+        let _g = self.busy.lock();
+        let old = |r: &Value| ckanban_core::time::parse_date(text(r, "at")).is_some_and(|at| now_ms - at > ASIDE_DAYS * 86_400_000.0);
+        let mut n = 0;
+        for r in self.records().iter().filter(|r| text(r, "state") == DONE && old(r)) {
+            let file = self.record_file(text(r, "id"));
+            if !delete {
+                eprintln!("[teammates] would remove {}", file.display());
+            } else if let Err(e) = std::fs::remove_file(&file) {
+                eprintln!("[teammates] couldn't remove {}: {e}", file.display());
+                continue;
+            }
+            n += 1;
+        }
+        n
+    }
+}

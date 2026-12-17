@@ -1814,6 +1814,18 @@
       },
       {
         "cmd": "x claude",
+        "expect": "false"
+      },
+      {
+        "cmd": "bun /private/tmp/claude-501/p/s9/scratchpad/trial.ts claude",
+        "expect": "false"
+      },
+      {
+        "cmd": "node --no-warnings /opt/homebrew/bin/claude -r s9",
+        "expect": "true"
+      },
+      {
+        "cmd": "/bin/sh /tmp/bin/claude --resume s9",
         "expect": "true"
       }
     ],
@@ -1849,6 +1861,22 @@
         "id": "s3",
         "title": "",
         "expect": "false"
+      },
+      {
+        "commands": [
+          "bun /private/tmp/claude-501/p/s4/scratchpad/trial.ts claude"
+        ],
+        "id": "s4",
+        "title": null,
+        "expect": "false"
+      },
+      {
+        "commands": [
+          "node /x/claude-code/cli.js --resume s4"
+        ],
+        "id": "s4",
+        "title": null,
+        "expect": "true"
       },
       {
         "commands": [],

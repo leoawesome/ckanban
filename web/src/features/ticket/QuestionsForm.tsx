@@ -1,3 +1,4 @@
+import { useDeskName } from "./DeskName";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Question } from "../../lib/api";
 import { autoGrow } from "../../lib/autoGrow";
@@ -8,7 +9,6 @@ import { pickAnswer } from "./formPreview";
 import { usePersistentState } from "../../hooks/usePersistentState";
 import { enterSends } from "../../lib/enterSends";
 import { QuestionText } from "./QuestionText";
-import { useClaudeName } from "../avatar/AvatarFace";
 import { plainMarkdown } from "./miniMarkdown";
 import { usePhone } from "../../hooks/usePhone";
 import { reducedMotion } from "../../lib/motion";
@@ -79,7 +79,7 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
   /** Where to keep unsent progress so it survives leaving the ticket; omit to not save. */
   storageKey?: string;
 }) {
-  const claude = useClaudeName();
+  const { who, Who } = useDeskName();
   const sig = signature(questions);
   const key = answered || replaced || closed || replied ? null : storageKey ?? null;
   // Progress saved for this form, or for the earlier form it asks again (same key), carried over question by question.
@@ -234,7 +234,7 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
   return (
     <div className={`qcard${steps ? " stepped" : ""}`} ref={root} tabIndex={-1} onKeyDown={onKey}>
       <div className="qcard-head">
-        <span className="qcard-title">{claude} has {total} question{total > 1 ? "s" : ""}</span>
+        <span className="qcard-title">{Who} has {total} question{total > 1 ? "s" : ""}</span>
         {steps && <span className="muted small qprog-text">{progressText(step, total)}</span>}
         {total > 1 && !steps && <span className="qsteps" aria-label={`Step ${Math.min(step + 1, total)} of ${total}`}>
           {questions.map((_, i) => (
@@ -344,7 +344,7 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
             ))}
           </ul>
           <AnswerBox value={note} onChange={setNote} onEnter={send} disabled={disabled}
-            placeholder="Anything else Claude should know? (optional)" label={`Anything else ${claude} should know (optional)`} />
+            placeholder={`Anything else ${who} should know? (optional)`} label={`Anything else ${who} should know (optional)`} />
         </div>
       ) : (
         <div className="qbody">
@@ -357,7 +357,7 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
             ))}
           </ol>
           <AnswerBox value={note} onChange={setNote} onEnter={send} disabled={disabled}
-            placeholder="Anything else Claude should know? (optional)" label={`Anything else ${claude} should know (optional)`} />
+            placeholder={`Anything else ${who} should know? (optional)`} label={`Anything else ${who} should know (optional)`} />
         </div>
       )}
 
@@ -365,7 +365,7 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
         <button className="btn ghost small qback" disabled={step === 0} onClick={() => setStep(backStep(step))}>Back</button>
         {onClose && (
           <button className="btn ghost small qclose" disabled={disabled} onClick={close}
-            title={`Skip without answering: ${claude} stops waiting on you, and is told you skipped it the next time it works`}>Skip</button>
+            title={`Skip without answering: ${who} stops waiting on you, and is told you skipped it the next time it works`}>Skip</button>
         )}
         <span className="muted small qhint">{summary ? "Enter to send" : sendsOnPick(total, q.multiSelect, a.other) ? "1-9 to pick and send" : "1-9 to pick · Enter for next"}</span>
         {summary || total === 1 ? (

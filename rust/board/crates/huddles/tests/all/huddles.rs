@@ -516,7 +516,7 @@ fn the_needs_you_alert_waits_out_the_timed_close_and_says_what_holds_it() {
     set(Box::new(move |x| {
         x["closeRequest"]["closeAt"] = json!(past);
     }));
-    assert_eq!(waits_for(&b, &hid), "a helper is still working");
+    assert_eq!(waits_for(&b, &hid), "a teammate is still working");
     assert_eq!(state()["closeAsk"], Value::Null);
     // Kept open by the user: no alert either.
     b.hs.op(|hs| hs.update_p("b", &hid, "reviewer", ckanban_board_huddles::huddles::service::obj([("cursor", json!(999))]))).unwrap();
@@ -580,6 +580,9 @@ fn the_ticket_is_woken_only_when_idle_in_planning_or_review() {
         assert_eq!(asks.len(), usize::from(woken), "{status}: {asks:?}");
         if woken {
             assert!(asks[0].contains(&format!("huddles/{hid}/summary.md")), "{asks:?}");
+            // The board's own message: never shown as the user's words, so the meeting's answer still waits for them.
+            let shown = ckanban_board_huddles::sessions::markers::user_text(&Value::from(asks[0].split_once(": ").unwrap().1)).unwrap();
+            assert_eq!((shown.kind, shown.wake.as_deref()), ("board", Some("the meeting is over")), "{asks:?}");
         }
     }
 }

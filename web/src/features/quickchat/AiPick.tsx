@@ -1,20 +1,15 @@
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { FloatingAi } from "../../lib/api";
 import { useLayer } from "../../lib/layers";
 import { Modal } from "../../components/Modal";
 import { CheckIcon, ChevronDownIcon, GripIcon } from "../../components/icons";
-import { AvatarFace, useAvatar, useSavedAvatars } from "../avatar/AvatarFace";
-import { aiBot, aiLine, aiName, moveItem, withFloating } from "./floatingAis";
+import { useSavedAvatars } from "../avatar/AvatarFace";
+import { DeskFace } from "../desk/DeskFace";
+import { aiLine, aiName, cantLine, faceMate, faceState, moveItem, withFloating } from "./floatingAis";
 
-/** One AI's face: its bot's look (Claude's fox for every Claude account, with the account letter in a corner). */
-export function AiFace({ ai, size, letter = true }: { ai: Pick<FloatingAi, "kind" | "letter">; size: number; letter?: boolean }) {
-  const look = useAvatar(aiBot(ai));
-  return (
-    <span className="ai-face-img" style={{ "--av": `${size}px` } as CSSProperties} aria-hidden>
-      <AvatarFace look={look} size={size} flat={size < 40} />
-      {letter && ai.letter && <span className="ai-letter">{ai.letter}</span>}
-    </span>
-  );
+/** A teammate's face as at its desk: the same animal and AI badge, and the clock while it rests. */
+export function ChatFace({ ai, size }: { ai: FloatingAi; size: number }) {
+  return <DeskFace mate={faceMate(ai, useSavedAvatars())} state={faceState(ai)} size={size} />;
 }
 
 /** Closes a popover on Esc (one layer at a time) and on a press outside `root`. */
@@ -32,13 +27,13 @@ function usePopover(open: boolean, close: () => void, root: React.RefObject<HTML
 }
 
 /**
- * The chat window's header button: the AI's face, name and a line under it; a click lists every AI on this Mac
- * (floating or not) to talk to instead, and "Choose which AIs float…".
+ * The chat window's header button: the teammate's face, name and a line under it; a click lists everyone to talk to
+ * instead (floating or not), and "Choose who floats…".
  */
 export function AiSwitch({ ai, ais, sub, onSwitch, onChoose, request }: {
   ai: FloatingAi | null;
   ais: FloatingAi[] | null;
-  /** The line under the name (the open chat's title, else what the AI is). */
+  /** The line under the name (the open chat's title, else what it does). */
   sub: string;
   onSwitch: (id: string) => void;
   onChoose: () => void;
@@ -68,8 +63,8 @@ export function AiSwitch({ ai, ais, sub, onSwitch, onChoose, request }: {
   return (
     <div className="ai-switch" ref={root}>
       <button ref={button} className="ai-who" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}
-        title="Chat with another AI">
-        {ai && <AiFace ai={ai} size={30} />}
+        title="Chat with another teammate">
+        {ai && <ChatFace ai={ai} size={30} />}
         <span className="ai-who-text">
           <b>{name}</b>
           <small>{sub}</small>
@@ -83,13 +78,13 @@ export function AiSwitch({ ai, ais, sub, onSwitch, onChoose, request }: {
             <button key={a.id} role="menuitemradio" aria-checked={a.id === ai?.id} className="menu-item ai-menu-row"
               onClick={() => { setOpen(false); if (a.id !== ai?.id) onSwitch(a.id); }}>
               <span className="ai-menu-check" aria-hidden>{a.id === ai?.id && <CheckIcon size={14} />}</span>
-              <AiFace ai={a} size={28} />
-              <span className="ai-row-text"><b>{aiName(a, saved)}</b><small>{a.floating ? "floating" : "not floating"}</small></span>
+              <ChatFace ai={a} size={28} />
+              <span className="ai-row-text"><b>{aiName(a, saved)}</b><small>{cantLine(a) ?? (a.floating ? "floating" : "not floating")}</small></span>
             </button>
           ))}
           <div className="menu-sep" role="separator" />
           <button role="menuitem" className="menu-item" onClick={() => { setOpen(false); onChoose(); }}>
-            <span className="menu-label">Choose which AIs float…</span>
+            <span className="menu-label">Choose who floats…</span>
           </button>
         </div>
       )}
@@ -97,7 +92,7 @@ export function AiSwitch({ ai, ais, sub, onSwitch, onChoose, request }: {
   );
 }
 
-/** Phone's Ask tab: a chip for each floating AI (a dot for a new reply) and Edit, which opens the chooser. */
+/** Phone's Ask tab: a chip for each floating teammate (a dot for a new reply) and Edit, which opens the chooser. */
 export function AiChips({ ais, current, fresh, onPick, onEdit }: {
   ais: FloatingAi[];
   current: string;
@@ -116,23 +111,24 @@ export function AiChips({ ais, current, fresh, onPick, onEdit }: {
       {ais.map((a) => {
         const name = aiName(a, saved);
         const dot = fresh.has(a.id);
+        const said = [name, cantLine(a), dot ? "new reply" : null].filter(Boolean).join(", ");
         return (
           <button key={a.id} className={`ai-chip${a.id === current ? " on" : ""}`} aria-pressed={a.id === current}
-            aria-label={dot ? `${name}, new reply` : name} onClick={() => onPick(a.id)}>
-            <AiFace ai={a} size={32} letter={false} />
+            aria-label={said} onClick={() => onPick(a.id)}>
+            <ChatFace ai={a} size={32} />
             <span className="ai-chip-name">{name}</span>
             {dot && <span className="ai-dot" aria-hidden />}
           </button>
         );
       })}
-      <button className="ai-chip edit" onClick={onEdit} aria-haspopup="dialog" title="Choose which AIs float">Edit</button>
+      <button className="ai-chip edit" onClick={onEdit} aria-haspopup="dialog" title="Choose who floats">Edit</button>
     </div>
   );
 }
 
 /**
- * Which AIs float: every AI on this Mac with an on/off switch, dragged by its handle (or moved with ↑ ↓ on it) to
- * change the order. App wide; only the switched-off ids are kept off, so a new AI floats with no step.
+ * Who floats: the AIs on this Mac and the board's other teammates with an on/off switch, dragged by its handle (or
+ * moved with ↑ ↓ on it) to change the order. App wide; a new AI floats with no step, another teammate is off at first.
  * Computer: a box above the faces; phone: a sheet (Modal).
  */
 export function FloatChooser({ ais, phone, onSave, onClose }: {
@@ -202,7 +198,7 @@ export function FloatChooser({ ais, phone, onSave, onClose }: {
               onKeyDown={(e) => keyMove(e, i)}>
               <GripIcon size={16} />
             </button>
-            <AiFace ai={a} size={32} />
+            <ChatFace ai={a} size={32} />
             <span className="ai-row-text"><b>{name}</b><small>{aiLine(a)}</small></span>
             <input type="checkbox" role="switch" className="switch" checked={a.floating} aria-label={`Float ${name}`}
               onChange={(e) => onSave(withFloating(ais, a.id, e.target.checked))} />
@@ -212,12 +208,12 @@ export function FloatChooser({ ais, phone, onSave, onClose }: {
     </ul>
   );
   const foot = <p className="ai-choose-foot">{phone
-    ? "Same on every board and on your computer. With none on, the Ask tab opens the first one."
-    : "Same on every board and on your phone. With none on, open a chat from ⋯ or press C."}</p>;
+    ? "Same on your computer and on every board with that teammate. With none on, the Ask tab opens the first one."
+    : "Same on your phone and on every board with that teammate. With none on, press C to chat."}</p>;
   if (phone) {
     return (
-      <Modal title="Floating AIs" onClose={onClose} className="ai-choose-sheet">
-        <p className="muted small ai-choose-lead">Pick who shows in the Ask tab. Drag to change the order.</p>
+      <Modal title="Floating chats" onClose={onClose} className="ai-choose-sheet">
+        <p className="muted small ai-choose-lead">Pick which teammates show in the Ask tab. Drag to change the order.</p>
         {rows}
         {foot}
       </Modal>
@@ -234,9 +230,9 @@ function ChooserBox({ onClose, children }: { onClose: () => void; children: Reac
     root.current?.querySelector<HTMLElement>("input, button")?.focus({ preventScroll: true });
   }, []);
   return (
-    <div className="ai-choose" role="dialog" aria-label="Floating AIs" ref={root}>
-      <h3 className="ai-choose-title">Floating AIs</h3>
-      <p className="muted small ai-choose-lead">Pick who sits at the bottom right. Drag to change the order.</p>
+    <div className="ai-choose" role="dialog" aria-label="Floating chats" ref={root}>
+      <h3 className="ai-choose-title">Floating chats</h3>
+      <p className="muted small ai-choose-lead">Pick which teammates sit at the bottom right. Drag to change the order.</p>
       {children}
     </div>
   );

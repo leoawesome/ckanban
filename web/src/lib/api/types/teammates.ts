@@ -1,0 +1,40 @@
+import type { ProviderId } from "../../models";
+
+/** One row of `GET /api/profiles/:slug/teammates` (contracts/api.md "One list of teammates"), the parts the page uses. */
+export interface BoardTeammate {
+  /** Without the @. */
+  name: string;
+  /** Its plain name ("Claude", "QA lead"). */
+  label: string;
+  does: string | null;
+  runsOn: { ai: ProviderId; aiName: string; model: string | null; effort: string | null; modelLabel: string | null };
+  /** The AI whose own teammate it is; null: one the user made. */
+  aiOf: ProviderId | null;
+  isDefault: boolean;
+  /** It can work now; if not, till when it rests (when known) and why. */
+  canWork: boolean;
+  restsTill: string | null;
+  why: string | null;
+}
+
+/** `default`: who new tickets start with; null before the board has teammates. */
+export interface BoardTeammates {
+  default: string | null;
+  teammates: BoardTeammate[];
+  /** The board's jobs, alerts and small first. */
+  jobs?: TeammateJob[];
+}
+
+/** A background job: `alerts`, `small`, or `schedule:<id>`. `off`: why nobody does it (null: somebody does). */
+export interface TeammateJob {
+  id: string;
+  kind: "alerts" | "small" | "schedule";
+  title: string;
+  note?: string;
+  scope: string;
+  off: string | null;
+  /** In the board's list: who does it. */
+  who?: string | null;
+  enabled?: boolean;
+  named?: boolean;
+}

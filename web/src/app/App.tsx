@@ -43,7 +43,7 @@ import { QuickChatPane } from "../features/quickchat/QuickChat";
 import { FloatingChats } from "../features/quickchat/FloatingChats";
 import { FloatChooser } from "../features/quickchat/AiPick";
 import { useFloatingAis, useReplyDots } from "../features/quickchat/useFloatingAis";
-import { aiName, firstAi } from "../features/quickchat/floatingAis";
+import { aiName, cantLine, faceId, firstAi } from "../features/quickchat/floatingAis";
 import { useSavedAvatars } from "../features/avatar/AvatarFace";
 import { usePhone } from "../hooks/usePhone";
 import { StatusPill, UsageBox, type UsageRequest } from "../features/usage/UsagePill";
@@ -87,7 +87,10 @@ import { usePanels, useWindowWidth } from "../hooks/usePanels";
 import { PanelButtons } from "./PanelButtons";
 import { toast, Toaster } from "../components/toast";
 import { clearArrival, noteServerMove } from "../features/board/arrivals";
-import { SampleOffer } from "../features/board/SampleOffer";
+import { AddTeammate } from "../features/joining/AddTeammate";
+import { FirstTeammate } from "../features/joining/FirstTeammate";
+import { ticketProvider } from "../hooks/useProviders";
+import { useTeammates } from "../hooks/useTeammates";
 import { SetupChecklist } from "../features/board/SetupChecklist";
 import { boardIsNew } from "../features/board/setupSteps";
 
@@ -101,7 +104,7 @@ import { hashMoved, helperApi, messagesRoute, MESSAGES_HASH, setHelperStatus, ta
 import { backFromMessage, backToBoard, settleMessagesEntry } from "../features/chat/msgNav";
 import { HelperNotice, MessagePage } from "../features/chat/Messages";
 import { AlertsPage } from "../features/chat/Alerts";
-import { ASK_AI_KEY, LAST_PROFILE, SAMPLE_OFFER, NO_VIA, sameMap, FILTERS, type FilterId, DISMISSED, readDismissed, tildePath, quiet, readLast, checkinOffer } from "./appState";
+import { ASK_AI_KEY, LAST_PROFILE, setupSkipped, skipSetup, NO_VIA, sameMap, FILTERS, type FilterId, DISMISSED, readDismissed, tildePath, quiet, readLast, checkinOffer } from "./appState";
 import { parseHash, hashFor, refocusCard } from "./hash";
 import { useInboxActions } from "./useInboxActions";
 import { useCardMoves } from "./useCardMoves";
@@ -171,11 +174,18 @@ export function App() {
   const inboxTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [profileDialog, setProfileDialog] = useState<"new" | "edit" | null>(null);
   const [newTicket, setNewTicket] = useState(false);
-  const [sampleFor, setSampleForState] = useState(() => { try { return localStorage.getItem(SAMPLE_OFFER); } catch { return null; } });
-  const setSampleFor = (v: string | null) => {
-    setSampleForState(v);
-    try { if (v) localStorage.setItem(SAMPLE_OFFER, v); else localStorage.removeItem(SAMPLE_OFFER); } catch {}
-  };
+  // Setup's first teammate: open by itself on a board that has nobody yet, once per page and board; the Get started card
+  // and New ticket open it again. It stays open over its own first ticket, so it is kept apart from `needsFirst`.
+  const { mates, reload: reloadMates } = useTeammates(slug);
+  const [setup, setSetup] = useState<{ slug: string; step: boolean } | null>(null);
+  const setupShown = useRef(new Set<string>());
+  useEffect(() => {
+    if (!slug || !mates?.needsFirst || setupShown.current.has(slug) || setupSkipped(slug)) return;
+    setupShown.current.add(slug);
+    setSetup({ slug, step: true });
+  }, [slug, mates?.needsFirst]);
+  const [addMate, setAddMate] = useState(false);
+  const openSetup = () => slug && setSetup({ slug, step: false });
   const setError = (msg: string) => toast(msg, { tone: "error" });
   // The board (daemon) not answering: a strip under the header over the faded board, in place of the update banner.
   const downState = useBoardDown();
@@ -223,22 +233,29 @@ export function App() {
     if (panels.state.open === id) return panels.close();
     openPanel(id, id === "team" && learnedNew ? { action: "learned" } : undefined);
   };
-  // The AIs that float as chats (app wide), the chat window open on a computer, the AI the phone's Ask tab talks to.
-  const floatingAis = useFloatingAis();
+  // Who floats as a chat (app wide), the chat window open on a computer, who the phone's Ask tab talks to.
+  const floatingAis = useFloatingAis(slug);
   const [aiOpen, setAiOpen] = useState<string | null>(null);
   const [aiChooser, setAiChooser] = useState(false);
-  // ⋯ "Chat with…": opens the window with its AI switch open.
+  useEffect(() => {
+    if (aiOpen || aiChooser) floatingAis.refresh();
+  }, [aiOpen, aiChooser]);
+  // The window of a teammate this board doesn't have (another board opened, or it was deleted or renamed) closes.
+  useEffect(() => {
+    if (aiOpen?.startsWith("teammate:") && floatingAis.ais && !floatingAis.ais.some((a) => a.id === aiOpen)) setAiOpen(null);
+  }, [floatingAis.ais]);
+  // ⋯ "Chat with…": opens the window with its teammate switch open.
   const [aiSwitchRequest, setAiSwitchRequest] = useState(0);
   const [askAi, setAskAi] = useState<string | null>(() => {
-    try { return localStorage.getItem(ASK_AI_KEY); } catch { return null; }
+    try { return faceId(localStorage.getItem(ASK_AI_KEY) ?? "") || null; } catch { return null; }
   });
   const pickAskAi = (id: string) => {
     setAskAi(id);
     try { localStorage.setItem(ASK_AI_KEY, id); } catch {}
   };
   /**
-   * Quick chats with an AI (`aiId` like "claude:default" or "codex"; none: the first floating one, else the first on
-   * this Mac): the Ask tab on phones, its chat window on computers. `pick`: with the AI switch open.
+   * Quick chats with a teammate (`aiId`: "claude", "codex", "teammate:qa"; none: the first floating one, else the first
+   * of the list): the Ask tab on phones, its chat window on computers. `pick`: with the teammate switch open.
    */
   const openAiChat = (aiId?: string, pick?: boolean) => {
     const id = aiId ?? firstAi(floatingAis.ais)?.id ?? DEFAULT_CHAT_AI;
@@ -683,7 +700,7 @@ export function App() {
   );
 
   const profile = useMemo(() => profiles?.find((p) => p.slug === slug) ?? null, [profiles, slug]);
-  // The phone's Ask tab talks to the AI last picked there while it floats, else the first floating one.
+  // The phone's Ask tab talks to the one last picked there while it floats, else the first floating one.
   const phoneAi = (floatingAis.ais ? floatingAis.ais.find((a) => a.id === askAi && a.floating)?.id ?? firstAi(floatingAis.ais)?.id : askAi) ?? DEFAULT_CHAT_AI;
   const replyDots = useReplyDots(slug, phone ? (phoneTab === "ask" ? phoneAi : null) : aiOpen);
   const savedAvatars = useSavedAvatars();
@@ -891,8 +908,8 @@ export function App() {
     { label: "Files", icon: <FolderIcon size={14} />, separator: true, onSelect: () => openPanel("files") },
   ] : [];
   const aiItems: MenuItem[] = profile ? [
-    { label: "Chat with…", icon: <ChatIcon size={14} />, hint: phone ? undefined : "C", title: "Chat with any AI on this Mac in this board's folder", onSelect: () => openAiChat(undefined, true) },
-    { label: "Choose floating AIs…", icon: <ChatIcon size={14} />, separator: true, title: "Which AIs float as chats, and their order", onSelect: () => setAiChooser(true) },
+    { label: "Chat with…", icon: <ChatIcon size={14} />, hint: phone ? undefined : "C", title: "Chat with any teammate in this board's folder", onSelect: () => openAiChat(undefined, true) },
+    { label: "Choose floating chats…", icon: <ChatIcon size={14} />, separator: true, title: "Which teammates float as chats, and their order", onSelect: () => setAiChooser(true) },
   ] : [];
   const menuItems: MenuItem[] = [
     ...toolItems,
@@ -905,7 +922,7 @@ export function App() {
               : schedules && schedules.length > 0 ? <span className="muted small">{schedules.filter((s) => s.enabled).length} active</span> : null,
           }, {
             label: "Automations", icon: <LoopIcon />, onSelect: () => setAutomationsOpen(true),
-            title: "Check a service on a timer, without Claude, and turn new items into tickets on this board",
+            title: "Check a service on a timer, without using AI, and turn new items into tickets on this board",
           }, {
             label: "Snippets", icon: <AtIcon />, onSelect: () => setSnippetsOpen(true),
             title: "Reusable prompt text: type @name in a ticket or the chat to insert it",
@@ -913,7 +930,7 @@ export function App() {
           { label: "Devices", icon: <DevicesIcon />, onSelect: () => setDevicesOpen(true), title: "Shared devices (a phone, a WhatsApp Web tab): who uses each one and who waits" },
           {
             label: "Connections", icon: <PlugIcon />, onSelect: () => setConnections(true), separator: true,
-            title: mcpAttention ? `${mcpAttention} MCP server${mcpAttention === 1 ? "" : "s"} failed or need you to log in again` : "Claude Code MCP servers",
+            title: mcpAttention ? `${mcpAttention} connection${mcpAttention === 1 ? "" : "s"} failed or need you to sign in again` : "Services your teammates can use, like Notion or Linear",
             badge: mcpAttention > 0 ? <span className="need-chip">{mcpAttention} to fix</span> : null,
           },
           ...(profile ? [{ label: "Board settings", icon: <SlidersIcon />, onSelect: () => setProfileDialog("edit") }] : []),
@@ -923,7 +940,7 @@ export function App() {
             title: "Urgent things that wait on you",
             badge: alerts > 0 ? <span className="need-chip">{alerts} waiting</span> : null,
           },
-          { label: "Notifications", icon: <BellIcon />, onSelect: () => setNotifications(true), title: `The helper and where it reaches you: this ${machine()}, your phone, ntfy` },
+          { label: "Notifications", icon: <BellIcon />, onSelect: () => setNotifications(true), title: `Who tells you what needs you, and where: this ${machine()}, your phone, ntfy` },
           { label: "Keyboard shortcuts", hint: "?", icon: <KeyboardIcon />, onSelect: () => setShortcuts(true) },
           { label: "Report a bug", icon: <BugIcon />, onSelect: () => setBugReport(true) },
   ];
@@ -1007,12 +1024,12 @@ export function App() {
       { id: "new", label: "New ticket", keys: ["N"], icon: <PlusIcon size={14} />, run: () => setNewTicket(true) },
       { id: "dock", label: "Open terminal", keys: ["Ctrl", "`"], icon: <TerminalIcon size={14} />, hint: open?.worktree ? "in this ticket's copy" : "in the board folder", run: () => openPanel("terminal") },
       { id: "files", label: "Open files", keys: ["F"], icon: <FolderIcon size={14} />, hint: open?.worktree ? "this ticket's copy" : "browse this folder", run: () => openPanel("files") },
-      // A chat with any AI on this Mac, floating or not, and the chooser.
+      // A chat with any teammate, floating or not, and the chooser.
       ...(floatingAis.ais ?? []).map((a) => ({
-        id: `chat-${a.id}`, label: `Chat with ${aiName(a, savedAvatars)}`, icon: <ChatIcon size={14} />, hint: phone ? "the Ask tab" : a.floating ? "floating" : "not floating",
+        id: `chat-${a.id}`, label: `Chat with ${aiName(a, savedAvatars)}`, icon: <ChatIcon size={14} />, hint: cantLine(a) ?? (phone ? "the Ask tab" : a.floating ? "floating" : "not floating"),
         ...(firstAi(floatingAis.ais)?.id === a.id && !phone ? { keys: ["C"] } : {}), run: () => openAiChat(a.id),
       })),
-      { id: "ai-chooser", label: "Choose floating AIs…", icon: <ChatIcon size={14} />, hint: "which AIs float, their order", run: () => setAiChooser(true) },
+      { id: "ai-chooser", label: "Choose floating chats…", icon: <ChatIcon size={14} />, hint: "which teammates float, their order", run: () => setAiChooser(true) },
     ] : []),
     ...(profile ? [
       { id: "team", label: "Open Team", keys: ["T"], icon: <TeamIcon size={14} />, hint: "teammates, squads, huddles", run: () => openPanel("team") },
@@ -1067,7 +1084,7 @@ export function App() {
           <KeyHint keys="⌘K" />
           <Logo />
           <span className="brand-name">ckanban</span>
-          {!profiles?.length && <span className="brand-tagline">Kanban for Claude Code</span>}
+          {!profiles?.length && <span className="brand-tagline">Kanban for your AI teammates</span>}
         </div>
         {profiles && profiles.length > 0 && (
           <Select
@@ -1156,7 +1173,7 @@ export function App() {
       <div className="app-col">
 
       <BoardDownStrip state={downState} />
-      <ClaudeSignInStrip />
+      <ClaudeSignInStrip used={!!mates && (mates.teammates.some((m) => m.runsOn.ai === "claude") || (!mates.default && !mates.needsFirst && (profile?.provider ?? "claude") === "claude"))} />
       <LowDiskBanner />
       <PushPrompt profile={slug} />
       <UpdateBanner version={version} restart={restart} newHidden={dismissed.has(updateKey)} onHideNew={() => dismiss(updateKey)} hidden={boardDown} />
@@ -1184,7 +1201,7 @@ export function App() {
       {profile && checkinOffer(profile, mcp, schedules) && (
         <div className="banner info" role="status">
           <span>
-            Want Claude to check {checkinOffer(profile, mcp, schedules)} every work hour and tell you what needs you? Hours with nothing new leave no ticket.
+            Want a teammate to check {checkinOffer(profile, mcp, schedules)} every work hour and tell you what needs you? Hours with nothing new leave no ticket.
           </span>
           <button className="btn small primary" onClick={async () => {
             try {
@@ -1291,20 +1308,12 @@ export function App() {
               </span>
             )}
           </div>
-          {sampleFor === profile.slug && (
-            <SampleOffer slug={profile.slug} onDismiss={() => setSampleFor(null)}
-              onStarted={(t) => {
-                setSampleFor(null);
-                setTickets((ts) => (ts.some((x) => x.id === t.id) ? ts : [...ts, t]));
-                openTicket(t.id);
-              }} />
-          )}
-          <Board tickets={boardTickets} ai={profile.provider ?? undefined} loading={!ticketsLoaded} done={{ more: filtering ? 0 : doneUnseen + (doneWaiting?.size ?? 0), loading: doneLoading, loadMore: loadMoreDone }} filtered={filtering} onOpen={openCard} onMove={move} onPin={pin} onAdd={() => setNewTicket(true)} restartPending={restart.pending}
+          <Board tickets={boardTickets} ai={ticketProvider(null, profile)} loading={!ticketsLoaded} done={{ more: filtering ? 0 : doneUnseen + (doneWaiting?.size ?? 0), loading: doneLoading, loadMore: loadMoreDone }} filtered={filtering} onOpen={openCard} onMove={move} onPin={pin} onAdd={() => setNewTicket(true)} restartPending={restart.pending}
             collapsed={collapsed} onCollapse={setColumnCollapsed}
             slug={slug ?? undefined} jobs={jobs ?? undefined} onOpenJobs={openSchedules} via={searchVia}
             filter={filtering ? { all: visibleTickets, doneMore: doneUnseen, clear: () => { clearSearch(); setFilters(new Set()); } } : undefined}
             backlogTop={!filtering && boardIsNew(profile.createdAt) ? (
-              <SetupChecklist key={profile.slug} slug={profile.slug} ranTicket={doneUnseen > 0 || tickets.some((t) => t.status === "review" || t.status === "done")}
+              <SetupChecklist key={profile.slug} slug={profile.slug} teammate={mates ? !mates.needsFirst : null} onTeammate={openSetup} ranTicket={doneUnseen > 0 || tickets.some((t) => t.status === "review" || t.status === "done")}
                 onNewTicket={() => setNewTicket(true)} onAlerts={() => setNotifications("push")} onPhone={() => setPhoneAccess(true)} />
             ) : undefined} />
             </>} />
@@ -1335,7 +1344,8 @@ export function App() {
             openTicket(id, board);
           }} />
       )}
-      {notifications && <NotificationsDialog profile={profile?.slug ?? null} start={notifications === "push" ? "push" : undefined} onClose={() => setNotifications(false)} />}
+      {notifications && <NotificationsDialog profile={profile?.slug ?? null} start={notifications === "push" ? "push" : undefined} onClose={() => setNotifications(false)}
+        onOpenTeam={profile ? (name) => { setNotifications(false); openPanel("team", { action: "open", name }); } : undefined} />}
       {recap && <RecapDialog shown={recap} onClose={closeRecap} onOpen={(r) => { closeRecap(); openFrom(r.profile, r.id); }} />}
 
       {phone && profile && phonePanel && (
@@ -1450,8 +1460,7 @@ export function App() {
         <ProfileDialog
           onClose={() => setProfileDialog(null)}
           onSaved={(p) => {
-            // The first board gets the sample ticket offer.
-            if (profiles?.length === 0) { setSampleFor(p.slug); setPhoneTab("board"); }
+            if (profiles?.length === 0) setPhoneTab("board");
             setProfileDialog(null);
             loadProfiles().then(() => setSlug(p.slug));
           }}
@@ -1470,8 +1479,8 @@ export function App() {
             if (phone) { setMoreAccounts(true); setMoreOpen(true); }
             else setUsageRequest({ at: Date.now(), view: "accounts" });
           }}
+          onOpenTeam={(name) => { setProfileDialog(null); openPanel("team", { action: "open", name }); }}
           onDeleted={() => {
-            if (sampleFor === profile?.slug) setSampleFor(null);
             setProfileDialog(null);
             setSlug(null);
             loadProfiles();
@@ -1483,8 +1492,11 @@ export function App() {
           slug={profile.slug}
           folder={profile.path}
           profile={profile}
+          mates={mates}
           knownTags={knownTags}
           tickets={tickets}
+          onAddMate={() => setAddMate(true)}
+          onSetup={openSetup}
           onClose={() => setNewTicket(false)}
           onCreate={async (input) => {
             const t = await api.createTicket(profile.slug, input);
@@ -1495,6 +1507,12 @@ export function App() {
           }}
         />
       )}
+      {setup && setup.slug === slug && (
+        <FirstTeammate slug={setup.slug} step={setup.step} onMade={() => void reloadMates()}
+          onStarted={(t) => setTickets((ts) => (ts.some((x) => x.id === t.id) ? ts : [...ts, t]))}
+          onClose={() => { if (mates?.needsFirst) skipSetup(setup.slug); setSetup(null); }} />
+      )}
+      {addMate && slug && <AddTeammate slug={slug} onClose={() => setAddMate(false)} onJoined={() => void reloadMates()} />}
       <ParallelConfirm />
       <AvatarEditorHost slug={slug} />
       <Toaster />

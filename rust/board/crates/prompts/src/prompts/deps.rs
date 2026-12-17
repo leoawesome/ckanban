@@ -1,6 +1,6 @@
 //! Helpers from other areas of Bun that the prompts call: the helper command (`artifact.ts`), shell quoting
 //! (`core/util.ts`), the review huddle section and digest lines (`huddle/huddle-roster.ts`), a ticket's huddle topic
-//! (`huddle/squad.ts`), the check-in setup chat (`schedules/checkin-guides.ts`), the Task models line
+//! (`huddle/squad.ts`), the check-in setup chat (`schedules/checkin-guides.ts`), the "Who does tasks" line
 //! (`web/src/lib/models.ts`) and an automation's message label (`runs/session-markers.ts`). Ported here because R4 is
 //! the first to need them; later tasks call these.
 
@@ -206,17 +206,22 @@ const KIND_DEFAULTS: [(&str, &str, &str); 8] = [
     ("round", "sonnet", "low"),
 ];
 
-/// The kinds' models in one line for prompts (`taskModelsText`). The AI is named only for a row that picks one
-/// ("review: Codex gpt-6.2-sol at high"), so the line reads as before when no row does.
+/// What each kind of task runs on, in one line for prompts: the model and effort of a copy of whoever is at the desk
+/// (Claude's names), or who the board's "Who does tasks" setting picked ("review: @hoot", "test: Codex gpt-6.2-sol at high").
+/// `OWN_MODEL_KINDS` (`tickets/task_who.rs`) without a saved model run on the teammate's own.
 pub fn task_models_text(overrides: Option<&Value>) -> String {
     let mut groups: Vec<(String, Vec<&str>)> = Vec::new();
     for (kind, model, effort) in KIND_DEFAULTS {
         let o = overrides.and_then(|v| v.as_object()).and_then(|m| m.get(kind));
         let text = |k: &str| o.and_then(|o| o.get(k)).and_then(Value::as_str).filter(|s| !s.is_empty());
-        let key = match (text("provider"), text("model"), text("effort")) {
-            (Some(ai), m, e) => format!("{} {} at {}", crate::provider::provider_name(ai), m.unwrap_or("its default model"), e.unwrap_or("its default effort")),
-            (None, Some(m), Some(e)) => format!("{m} at {e}"),
-            _ => format!("{model} at {effort}"),
+        let own = matches!(kind, "build" | "fix" | "test");
+        let (model, effort) = if own { ("its own model", "its own effort") } else { (model, effort) };
+        let key = match (text("teammate"), text("provider"), text("model"), text("effort")) {
+            (Some(n), _, None, None) => format!("@{n}"),
+            (Some(n), _, m, e) => format!("@{n} on {} at {}", m.unwrap_or("its usual model"), e.unwrap_or("its usual effort")),
+            (None, Some(ai), m, e) => format!("{} {} at {}", crate::provider::provider_name(ai), m.unwrap_or("its default model"), e.unwrap_or("its default effort")),
+            (None, None, None, None) if own => "its own model and effort".into(),
+            (None, None, m, e) => format!("{} at {}", m.unwrap_or(model), e.unwrap_or(effort)),
         };
         match groups.iter_mut().find(|(k, _)| *k == key) {
             Some((_, kinds)) => kinds.push(kind),
@@ -290,7 +295,7 @@ This ticket exists to set up proactive check-ins for this board with the user, n
         CHECKIN_HOURS,
         r#"), and for Message catch-up which sources (multiSelect, recommended: "#,
         CHECKIN_SOURCES,
-        r#"), what counts as urgent, and whether Claude may follow up on the tickets it raised (close handled ones, comment on new activity, remind once; recommended: yes). For "Your own", ask what to watch and when it should raise something, or which of their skills to run.
+        r#"), what counts as urgent, and whether the teammate may follow up on the tickets it raised (close handled ones, comment on new activity, remind once; recommended: yes). For "Your own", ask what to watch and when it should raise something, or which of their skills to run.
 2. Check what this computer can reach for the picked sources, without changing anything: the tools you have in this session (Slack, Linear, Gmail, Google or Notion Calendar connectors and MCP servers), and `gh auth status` for GitHub. Tell the user in plain words what is missing and how to connect it: a claude.ai connector is switched on and authorised in claude.ai → Settings → Connectors; another service in ⋯ → Connections. A source you can't reach stays out of the prompt until it is connected: say so, don't stop.
 3. Call `list_schedules`: if a check-in schedule (tag ""#,
         CHECKIN_TAG,
@@ -304,7 +309,7 @@ This ticket exists to set up proactive check-ins for this board with the user, n
         r#""]. The body is the prompt each run gets: a one-line goal ("Check what needs <the user> now and raise only that"), then each picked guide below with its {placeholders} filled in from the answers (for follow-up off, write "Don't follow up: leave them for the user."; for it on, use the follow-up list in the guide), the sources you could reach, and a closing line: "When the user gives feedback in a ticket this check-in raised (for example: ignore a channel, stop reminders, also check Gmail), change this schedule's prompt with update_schedule and say so in that ticket." Write it in plain words, self-contained: the runs don't see this chat.
 5. Tell the user in 3-4 short lines what it will do, when it runs next, what it costs roughly (one "#,
         CHECKIN_MODEL,
-        r#" run per hour; checks that find nothing leave no ticket), and that they change it by telling Claude here or in any ticket it raises. Offer "Run now" in Schedules to try it.
+        r#" run per hour; checks that find nothing leave no ticket), and that they change it by telling you here or in any ticket it raises. Offer "Run now" in Schedules to try it.
 Don't use propose_ticket in this chat, and don't create other tickets.
 
 "#,
@@ -319,14 +324,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn task_models_line_names_the_ai_only_for_a_row_that_picks_one() {
-        let plain = "explore, with_you: sonnet at medium; build, fix, test: opus at medium; review: fable at high; group, round: sonnet at low";
+    fn who_does_tasks_names_only_who_the_board_picked() {
+        let plain = "explore, with_you: sonnet at medium; build, fix, test: its own model and effort; review: fable at high; group, round: sonnet at low";
         assert_eq!(task_models_text(None), plain);
         assert_eq!(task_models_text(Some(&serde_json::json!({ "review": { "provider": "", "model": "fable", "effort": "high" } }))), plain);
         let codex = serde_json::json!({ "review": { "provider": "codex", "model": "gpt-6.2-sol", "effort": "high" }, "test": { "provider": "codex", "model": "", "effort": "" } });
         assert_eq!(
             task_models_text(Some(&codex)),
-            "explore, with_you: sonnet at medium; build, fix: opus at medium; test: Codex its default model at its default effort; review: Codex gpt-6.2-sol at high; group, round: sonnet at low"
+            "explore, with_you: sonnet at medium; build, fix: its own model and effort; test: Codex its default model at its default effort; review: Codex gpt-6.2-sol at high; group, round: sonnet at low"
+        );
+        let named = serde_json::json!({ "review": { "provider": "codex", "teammate": "hoot", "model": "", "effort": "" }, "fix": { "provider": "claude", "teammate": "qa", "model": "", "effort": "high" }, "build": { "model": "opus", "effort": "medium" } });
+        assert_eq!(
+            task_models_text(Some(&named)),
+            "explore, with_you: sonnet at medium; build: opus at medium; fix: @qa on its usual model at high; test: its own model and effort; review: @hoot; group, round: sonnet at low"
         );
     }
 

@@ -7,8 +7,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BOARD_COLUMNS, type Job, type Status, type Ticket } from "../../lib/api";
 import { Card } from "./Card";
-import { boardColumnOf, columnHint, dropOrder, groupByColumn, regroupByColumn } from "./columns";
-import { useBotName } from "../avatar/AvatarFace";
+import { boardColumnOf, dropOrder, groupByColumn, regroupByColumn } from "./columns";
 import type { ProviderId } from "../../lib/models";
 import { playMove } from "./arrivals";
 import { reducedMotion } from "../../lib/motion";
@@ -169,9 +168,9 @@ function useSameArray<T>(next: T[]): T[] {
 
 const EMPTY_HINT: Record<Status, string> = {
   backlog: "No parked ideas. Press N or + to add one.",
-  planning: "Drop a card here and Claude starts interviewing you",
-  ready: "Drop a card here and Claude starts working on it",
-  in_progress: "Drop a card here and Claude starts working on it (queued if all slots are busy)",
+  planning: "Drop a card here and a teammate asks its questions first",
+  ready: "Drop a card here and a teammate starts working on it",
+  in_progress: "Drop a card here and a teammate starts working on it (queued if all slots are busy)",
   review: "Finished work lands here for you to check",
   done: "Nothing finished yet",
 };
@@ -179,9 +178,9 @@ const EMPTY_HINT: Record<Status, string> = {
 /** A phone's empty columns: what the column is for, in phone words (desktop keeps EMPTY_HINT). */
 const PHONE_EMPTY: Record<Status, { title: string; text?: string }> = {
   backlog: { title: "No parked ideas", text: "Save ideas here for later. Nothing runs until you start one." },
-  planning: { title: "Nothing in planning", text: "Claude asks you its questions about a ticket here before it starts." },
-  ready: { title: "Nothing running", text: "Started tickets run here while Claude works on them." },
-  in_progress: { title: "Nothing running", text: "Started tickets run here while Claude works on them." },
+  planning: { title: "Nothing in planning", text: "A teammate asks you its questions about a ticket here before it starts." },
+  ready: { title: "Nothing running", text: "Started tickets run here while a teammate works on them." },
+  in_progress: { title: "Nothing running", text: "Started tickets run here while a teammate works on them." },
   review: { title: "Nothing to check", text: "Finished work lands here for you to check." },
   done: { title: "Nothing finished yet" },
 };
@@ -192,7 +191,7 @@ const PHONE_EMPTY_ICON: Record<Status, ReactNode> = {
 
 /** Placeholder cards per column while the board loads (Backlog, Planning, In Progress, Review, Done). */
 const PLACEHOLDERS: Record<Status, number> = { backlog: 3, planning: 2, ready: 0, in_progress: 2, review: 2, done: 3 };
-const CLAUDE_TAG = "Claude starts automatically when a card is here";
+const CLAUDE_TAG = "A teammate starts by itself when a card is here";
 
 /**
  * The end of Done's loaded cards: once it scrolls into view (the column open, on a phone its tab shown), the next page
@@ -393,9 +392,6 @@ export function Board({ tickets, ai = "claude", loading = false, onOpen, onMove,
     onPin: canPin ? (id: string, on: boolean) => pinRef.current?.(id, on) : undefined,
   }), [slug, jobs, onOpenJobs, via, canPin]);
   const phone = usePhone();
-  // The columns with their hints naming the board's AI (the same words as before for Claude).
-  const aiName = useBotName(ai);
-  const columns = useMemo(() => BOARD_COLUMNS.map((c) => ({ ...c, hint: columnHint(c.hint, aiName) })), [aiName]);
   // Options kept the same object between draws: new ones would give dnd-kit new sensors, and every card would redraw.
   const sensors = useSensors(
     // Phones: long-press picks a card up, so a swipe still scrolls the board.
@@ -502,13 +498,13 @@ export function Board({ tickets, ai = "claude", loading = false, onOpen, onMove,
       {phone && (
         // Five equal tabs that all fit: the count on top (✦ where Claude starts work, an amber dot when one needs you), the name under it.
         <nav className="col-jump" aria-label="Columns">
-          {columns.map((c, i) => {
+          {BOARD_COLUMNS.map((c, i) => {
             const list = [...(byColumn.get(c.id) ?? []), ...(c.id === "in_progress" ? byColumn.get("ready") ?? [] : [])];
             const n = list.length + (c.id === "done" ? done?.more ?? 0 : 0);
             const needYou = list.some((t) => t.attention);
             return (
               <button key={c.id} data-col={c.id} className={`col-tab${i === shownCol ? " on" : ""}`} aria-current={i === shownCol || undefined} title={c.hint}
-                aria-label={`${c.label}${loading ? "" : `, ${n}`}${needYou ? ", needs you" : ""}${c.claude ? `, ${aiName} starts work here` : ""}`}
+                aria-label={`${c.label}${loading ? "" : `, ${n}`}${needYou ? ", needs you" : ""}${c.claude ? `, work starts here` : ""}`}
                 aria-expanded={i === shownCol ? hintOpen : undefined} onClick={() => (i === shownCol ? setHintOpen((v) => !v) : jumpTo(i))}>
                 <span className="col-tab-count" aria-hidden>
                   {loading ? "·" : n}
@@ -521,9 +517,9 @@ export function Board({ tickets, ai = "claude", loading = false, onOpen, onMove,
           })}
         </nav>
       )}
-      {phone && hintOpen && <p className="col-jump-hint" role="status">{columns[shownCol]?.hint}</p>}
+      {phone && hintOpen && <p className="col-jump-hint" role="status">{BOARD_COLUMNS[shownCol]?.hint}</p>}
       <main className={`board${fadeIn ? " fade-in" : ""}`} ref={boardRef} onScroll={phone ? onBoardScroll : undefined}>
-        {columns.map((c) => (
+        {BOARD_COLUMNS.map((c) => (
           <Column key={c.id} {...c} tickets={byColumn.get(c.id) ?? []} queue={c.id === "in_progress" ? byColumn.get("ready") : undefined} held={restartPending} onOpen={onOpen} onAdd={onAdd} filtered={filtered} loading={loading} ctx={ctx} phone={phone}
             done={c.id === "done" ? done : undefined} dragId={dragId} top={c.id === "backlog" ? backlogTop : undefined}
             match={phone && filter && totals ? { total: totals(c.id), clear: filter.clear } : undefined}

@@ -28,7 +28,7 @@ export function DeleteTicketDialog({ slug, ticket, onCancel, onDeleted }: {
       }}>
       {tools > 0
         ? <p>Work that isn't merged is lost. Their copies of the folder go too; tickets you added to the feature stay, unlinked.</p>
-        : <p>Removes the ticket and its board history.{working ? " Claude will be stopped." : ""}</p>}
+        : <p>Removes the ticket and its board history.{working ? " Your teammate will be stopped." : ""}</p>}
       {ticket.worktree && <p className="muted">Its copy of the folder is removed if it has no unsaved changes. Its saved versions and any pull request stay.</p>}
       <WaitingJobs state={waiting} many={tools > 0} cancel={cancel} onCancel={setCancel} />
     </ConfirmDialog>

@@ -40,8 +40,9 @@ export const RUST_AREAS: [area: string, tests: string[]][] = [
   ["rust/board/crates/runloop/src/quickchat/", ["quickchat"]],
   ["rust/board/crates/huddles/src/huddles/", ["huddle"]],
   ["rust/board/crates/git/src/huddles/", ["huddle"]],
-  ["rust/board/crates/prompts/src/team/", ["huddle", "board-extras"]],
+  ["rust/board/crates/prompts/src/team/", ["huddle", "board-extras", "memory", "teammates"]],
   ["rust/board/crates/base/src/team/", ["huddle", "board-extras"]],
+  ["rust/board/src/teammates/", ["teammates", "huddle", "schedule-runs-on"]],
   ["rust/board/crates/schedules/src/schedules/", ["schedule", "jobs", "automations"]],
   ["rust/board/crates/browsers/src/browsers/", ["browsers", "cli-remote-browser", "runs-control", "mcp"]],
   ["rust/board/crates/helper/src/helper/", ["helper", "phone-caller"]],
@@ -52,6 +53,7 @@ export const RUST_AREAS: [area: string, tests: string[]][] = [
   ["rust/board/crates/base/src/chat/", ["chat"]],
   ["rust/board/crates/data/src/index/lookup.rs", ["tickets-lookup"]],
   ["rust/board/crates/data/src/families/run_plan.rs", ["run-plan"]],
+  ["rust/board/crates/data/src/tickets/task_who.rs", ["who-does-tasks"]],
   // Codex, Gemini, Grok and ACP: the contract tests that run them on their fakes (test/fixtures/fake-codex.ts, fake-agy.ts).
   ["rust/board/crates/ais/src/provider/", ["acp-", "chat-rewind-ais", "providers", "ask-ticket", "avatars", "handoff", "lost-session"]],
   ["rust/src/outside/cloudflare/", ["cloudflare", "remote"]],

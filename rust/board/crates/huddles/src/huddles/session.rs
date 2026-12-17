@@ -80,7 +80,7 @@ pub fn participant_session(a: &Agents, hs: &Huddles, slug: &str, hid: &str, hand
     // A helper on another AI than Claude: its steps aren't read yet (their history readers give no helper steps).
     // The model is the one its latest run used (`runsOn`), else the board's for that AI.
     let ai = opt_s(&p, "provider").filter(|x| crate::provider::known_provider(x) && *x != crate::provider::CLAUDE);
-    let steps_note = ai.filter(|_| agent).map(|x| format!("Steps of a helper on {} aren't shown here yet. Its messages are in the huddle.", crate::provider::provider_name(x)));
+    let steps_note = ai.filter(|_| agent).map(|x| format!("Steps of a teammate on {} aren't shown here yet. Its messages are in the huddle.", crate::provider::provider_name(x)));
     let ran = p.get("runsOn").filter(|r| agent && r.get("provider").and_then(Value::as_str) == opt_s(&p, "provider")).and_then(|r| r.get("model")).filter(|m| m.is_string()).cloned();
     let model = if let Some(m) = ran {
         m

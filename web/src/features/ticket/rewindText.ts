@@ -28,7 +28,7 @@ export function noFilesLine(reason: "no-history" | "no-snapshot" | "quick-chat" 
 
 /** Why the Rewind button is off, or null when it can be used. */
 export function rewindOff(running: boolean, queued: number): string | null {
-  if (running) return "Claude is working. Stop it or wait until it has replied.";
+  if (running) return "Your teammate is working. Stop it or wait until it has replied.";
   if (queued > 0) return "A message is still waiting to be sent. Send or discard it first.";
   return null;
 }

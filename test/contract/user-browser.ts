@@ -15,11 +15,10 @@ export interface UserAnswer<T = any> {
 }
 
 /**
- * Time limit for a test that sends many requests through `asUser`. Each one makes the daemon look up its caller with
- * lsof and ps (rust/src/guard.rs): a first try limited to 3 s per tool, then once more with 10 s. In a full parallel
- * test run (about 800 processes, many daemons doing the same check) lsof alone takes about 2.5 s, so a request often
- * takes 3.5-9 s, and a test with 10-16 of them goes past bun's 60 s; bun then kills the daemon and every later test in
- * the file fails too. Measured on 2026-12-13 (t_20261213_fxd8).
+ * Time limit for a test that sends many requests through `asUser`. Each one is a new connection, so the daemon looks up
+ * its caller each time (rust/src/guard.rs). With lsof and ps that took 3.5-9 s in a full parallel test run (measured on
+ * 2026-12-13, t_20261213_fxd8), so a test with 10-16 of them went past bun's 60 s. Since t_20261216_9f7b the daemon asks
+ * the system directly (about 15 ms, 250 ms at a load of 60), but the limit stays for very busy Macs.
  */
 export const MANY_USER_REQUESTS_MS = 180_000;
 
@@ -61,9 +60,50 @@ export async function asUser<T = any>(
   return { ...r, data };
 }
 
+/** One request of `asUserSession`: `origin` false sends none (a same-origin GET). */
+export interface SessionStep {
+  method: string;
+  path: string;
+  body?: unknown;
+  origin?: boolean;
+}
+
+/** Several requests from "the user's browser" one after another over one kept-open connection, as the board's page
+ * sends them, with the headers a real browser adds to each (`Sec-Fetch-Mode`, a Mozilla user agent). Each answer has
+ * `ms`, the time it took. */
+export async function asUserSession(base: string, steps: SessionStep[]): Promise<(UserAnswer & { ms: number })[]> {
+  const reqs = steps.map((s) => ({
+    url: base + s.path,
+    method: s.method,
+    headers: {
+      "sec-fetch-mode": "cors",
+      "user-agent": "Mozilla/5.0 (Macintosh) contract-test",
+      ...(s.origin === false ? {} : { origin: base }),
+      ...(s.body === undefined ? {} : { "content-type": "application/json" }),
+    },
+    body: s.body === undefined ? undefined : JSON.stringify(s.body),
+  }));
+  const p = Bun.spawn([chromeLink(), import.meta.path, JSON.stringify(reqs)], { stdout: "pipe", stderr: "pipe" });
+  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  if (code !== 0) throw new Error(`user browser requests failed (${code}): ${err}`);
+  return (JSON.parse(out) as { status: number; text: string; headers: Record<string, string>; ms: number }[]).map((r) => {
+    let data: any = null;
+    try {
+      data = r.text ? JSON.parse(r.text) : null;
+    } catch {}
+    return { ...r, data };
+  });
+}
+
 if (import.meta.main) {
-  const req = JSON.parse(process.argv[2]!);
-  const res = await fetch(req.url, { method: req.method, headers: req.headers, body: req.body });
-  const text = res.headers.get("content-type")?.includes("image/") ? `<${(await res.arrayBuffer()).byteLength} bytes>` : await res.text();
-  process.stdout.write(JSON.stringify({ status: res.status, text, headers: Object.fromEntries(res.headers) }));
+  const arg = JSON.parse(process.argv[2]!);
+  const answers = [];
+  // An array is a session: Bun's fetch keeps the connection open between them.
+  for (const req of Array.isArray(arg) ? arg : [arg]) {
+    const t = performance.now();
+    const res = await fetch(req.url, { method: req.method, headers: req.headers, body: req.body, keepalive: true });
+    const text = res.headers.get("content-type")?.includes("image/") ? `<${(await res.arrayBuffer()).byteLength} bytes>` : await res.text();
+    answers.push({ status: res.status, text, headers: Object.fromEntries(res.headers), ms: Math.round(performance.now() - t) });
+  }
+  process.stdout.write(JSON.stringify(Array.isArray(arg) ? answers : answers[0]));
 }

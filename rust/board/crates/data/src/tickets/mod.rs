@@ -8,6 +8,7 @@
 //! - `rights`: who may change which ticket (`runRights`).
 //! - `routes`: the HTTP routes; `profiles`: the board routes; `files`: attachments, avatars, snippets; `norm`: tags,
 //!   titles, slugs, models; `shared_files`: deleting a ticket keeps the pasted files another ticket still refers to.
+//! - `task_who`: who does a new task ("Who does tasks") and on which model.
 //! - `review`: the Changes tab's sent line comments (`review`) and the answers that mark them fixed or open.
 
 pub mod files;
@@ -20,5 +21,6 @@ pub mod review;
 pub mod rights;
 pub mod routes;
 pub mod shared_files;
+pub mod task_who;
 pub mod upper_routes;
 pub mod writer;

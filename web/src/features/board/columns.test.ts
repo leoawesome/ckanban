@@ -23,7 +23,7 @@ test("boardColumnOf puts queued tickets under In Progress", () => {
 
 test("the status menu has no Queued entry; picking In Progress queues a ticket that isn't there yet", () => {
   expect(STATUS_MENU.map((c) => c.label)).toEqual(["Backlog", "Planning", "In Progress", "Review", "Done"]);
-  expect(STATUS_MENU.find((c) => c.id === "in_progress")!.hint).toBe("Claude starts the work now, or as soon as a slot is free");
+  expect(STATUS_MENU.find((c) => c.id === "in_progress")!.hint).toBe("Your teammate starts the work now, or as soon as a slot is free");
   expect(menuPick(tk("b", "backlog", 0), "in_progress")).toBe("ready");
   expect(menuPick(tk("q", "ready", 0), "in_progress")).toBe("ready");
   expect(menuPick(tk("r", "in_progress", 0), "in_progress")).toBe("in_progress");
@@ -132,9 +132,9 @@ test("next after Done uses the column the ticket is in now, in the board's curre
   expect(nextInColumn(tickets, "gone")).toBeNull();
 });
 
-test("column hints name the AI; Claude's words stay as they are", () => {
+test("column hints say your teammate, or whoever sits at the ticket", () => {
   const planning = STATUS_MENU.find((c) => c.id === "planning")!.hint;
-  expect(columnHint(planning, "Claude")).toBe(planning);
-  expect(columnHint(planning, "Codex")).toBe("Codex interviews you and shapes the ticket");
-  expect(columnHint("Talk it through with Claude first", "Hoot")).toBe("Talk it through with Hoot first");
+  expect(planning).toStartWith("Your teammate interviews you");
+  expect(columnHint(planning, "@rex")).toBe(planning.replace("Your teammate", "@rex"));
+  expect(columnHint("Talk it through with your teammate first", "@hoot")).toBe("Talk it through with @hoot first");
 });

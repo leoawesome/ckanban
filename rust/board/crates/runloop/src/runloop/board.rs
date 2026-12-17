@@ -304,6 +304,8 @@ pub struct RunLoop {
     pub(super) catalog: std::sync::OnceLock<Arc<crate::provider::catalog::Catalog>>,
     /// The board's teammates, for chat guests (`@reviewer`); set by board mode.
     pub(super) team: std::sync::OnceLock<Arc<crate::team::Team>>,
+    /// Who can work now, as last worked out (`teammate.rs`).
+    pub(super) work_now: Mutex<Option<(super::teammate::WorkKey, Arc<super::teammate::WorkNow>)>>,
     /// Chat guests working or waiting, by `<board>/<ticket>/<guest>` (`guest.rs`).
     pub(super) guest_jobs: Mutex<HashMap<String, super::guest::Slot>>,
 }
@@ -312,8 +314,9 @@ pub struct RunLoop {
 pub type MacOnly = Arc<dyn Fn(&str, &str, &str, &str) + Send + Sync>;
 
 /// R12's recall: the block a run's first prompt gets for a ticket of a board ("" for none). The flag is false for a run
-/// nobody talks to (an unattended tool ticket), which gets less of it. Blocking.
-pub type Recall = Arc<dyn Fn(&str, &Map<String, Value>, bool) -> String + Send + Sync>;
+/// nobody talks to (an unattended tool ticket), which gets less of it; the last is the teammate that works it
+/// (`RunLoop::at_desk`), whose memory goes in. Blocking.
+pub type Recall = Arc<dyn Fn(&str, &Map<String, Value>, bool, &str) -> String + Send + Sync>;
 
 /// What runs need from the scheduler (R10). Blocking.
 pub trait ScheduleHooks: Send + Sync {
@@ -406,6 +409,7 @@ impl RunLoop {
             catalog: std::sync::OnceLock::new(),
             team: std::sync::OnceLock::new(),
             guest_jobs: Mutex::new(HashMap::new()),
+            work_now: Mutex::new(None),
         })
     }
 
@@ -425,7 +429,9 @@ impl RunLoop {
         let mut m = Map::new();
         if t.s("conversationProvider").is_none_or(str::is_empty) {
             let profile = self.profile(slug);
-            m.insert("conversationProvider".into(), Value::String(self.tickets.provider_of(slug, t, profile.as_ref())));
+            let ai = self.tickets.provider_of(slug, t, profile.as_ref());
+            m.extend(self.desk_mark(slug, t, &ai));
+            m.insert("conversationProvider".into(), Value::String(ai));
         }
         m
     }
@@ -547,15 +553,20 @@ impl RunLoop {
         if crate::runs::js::trim(text).starts_with('/') && !opts.peer && opts.slash.is_none() {
             let _ = self.commands(slug, id);
         }
-        // Rewind needs the folder as it is right before this message: saved quietly, the user's own history untouched.
-        // Only when Claude is idle: a message sent while it works steers the run and can't be rewound to anyway.
-        if !opts.peer && !opts.host_wake && !opts.follow_up && !crate::runs::js::trim(text).is_empty() && self.run_of(slug, id).is_none()
-            && let Some(dir) = self.rewind_dir(slug, id)
-        {
-            let _ = crate::tickets::writer::block(crate::chat::rewind::take_snapshot(&dir, id, text, crate::chat::rewind::now_ms(), crate::chat::rewind::snapshot_limit_ms()));
+        // Only when Claude is idle: a message sent while it works steers the run and can't be rewound to anyway. One that
+        // waits for a resting teammate gets its copy when it is read (`snap_for_go_on`).
+        if !opts.peer && !opts.host_wake && !opts.follow_up && !crate::runs::js::trim(text).is_empty() && self.run_of(slug, id).is_none() && !self.get(slug, id).is_some_and(|t| self.holds(slug, &t, &opts)) {
+            self.snapshot_before(slug, id, text);
         }
         let _g = self.decide.lock();
         self.chat_now(slug, id, text, opts)
+    }
+
+    /// Rewind needs the folder as it is right before a message: saved quietly, the user's own history untouched.
+    pub(super) fn snapshot_before(&self, slug: &str, id: &str, text: &str) {
+        if let Some(dir) = self.rewind_dir(slug, id) {
+            let _ = crate::tickets::writer::block(crate::chat::rewind::take_snapshot(&dir, id, text, crate::chat::rewind::now_ms(), crate::chat::rewind::snapshot_limit_ms()));
+        }
     }
 
     fn queued_msg(&self, text: &str, opts: &ChatOptions) -> Map<String, Value> {
@@ -566,7 +577,8 @@ impl RunLoop {
     }
 
     /// Adds a message to the ticket's queue, read and written under the board's write lock (a message delivered
-    /// meanwhile can't come back), with `extra` fields in the same write.
+    /// meanwhile can't come back), with `extra` fields in the same write. One that waited for a resting teammate is in
+    /// the queue already: it keeps its place and time.
     fn append_queued(&self, slug: &str, id: &str, msg: Map<String, Value>, mut extra: Map<String, Value>) -> Result<Arc<Tk>, RunError> {
         if extra.contains_key("lastActivity") && !extra.contains_key("lastActivityAt") {
             let at = if crate::runs::js::truthy(extra.get("lastActivity")) { Value::from(now_iso()) } else { Value::Null };
@@ -574,14 +586,23 @@ impl RunLoop {
         }
         Ok(self.tickets.update_with(slug, id, move |meta| {
             let mut q = meta.get("queued").and_then(Value::as_array).cloned().unwrap_or_default();
-            q.push(Value::Object(msg));
+            match q.iter_mut().find(|m| m.get("id").and_then(Value::as_str) == Some(msg_id(&msg))) {
+                Some(Value::Object(old)) => {
+                    let at = old.get("at").cloned();
+                    *old = msg;
+                    if let Some(at) = at {
+                        old.insert("at".into(), at);
+                    }
+                }
+                _ => q.push(Value::Object(msg)),
+            }
             let mut p = obj(json!({ "queued": q }));
             p.extend(extra);
             Ok(p)
         })?)
     }
 
-    fn chat_now(&self, slug: &str, id: &str, text_in: &str, opts: ChatOptions) -> Result<Arc<Tk>, RunError> {
+    pub(super) fn chat_now(&self, slug: &str, id: &str, text_in: &str, opts: ChatOptions) -> Result<Arc<Tk>, RunError> {
         if self.state.lock().rewinding.contains(&Self::key(slug, id)) {
             return Err(RunError::conflict(rules::REWINDING));
         }
@@ -601,7 +622,7 @@ impl RunLoop {
         let active = self.run_of(slug, id);
         if opts.fresh {
             if active.is_some() {
-                return Err(RunError::conflict("Claude is working on this ticket; send it once Claude is done"));
+                return Err(RunError::conflict("A teammate is working on this ticket; send it once they are done"));
             }
             t = self.start_fresh_chat(slug, id, false)?;
         }
@@ -620,10 +641,32 @@ impl RunLoop {
                 opts.slash = Some(if command.local { "local" } else { "prompt" }.to_string());
             }
         }
-        if self.repeated_answer(slug, id, &t, &text, &opts) {
+        if !opts.wake && self.repeated_answer(slug, id, &t, &text, &opts) {
             return Ok(t);
         }
         let local = opts.slash.as_deref() == Some("local");
+        // The user's next message: who carries on is settled, so Undo is no longer offered.
+        if opts.from_user() && !opts.wake && t.is(crate::index::desk::UNDO) {
+            t = self.patch(slug, id, obj(json!({ "deskUndo": null })))?;
+        }
+        // A message to a resting teammate waits: nothing starts, and what it would change (a parked main ticket, a
+        // Backlog card) changes when it is read.
+        if opts.from_user() && !opts.wake && !local && crate::index::desk::rest(&t).is_some() {
+            if self.holds(slug, &t, &opts) {
+                let mut msg = self.queued_msg(&text, &opts);
+                if opts.keep {
+                    msg.insert("keep".into(), Value::Bool(true));
+                }
+                return self.hold(slug, id, msg);
+            }
+            if crate::index::desk::held(&t.json) > 0 {
+                // The limit has reset and older messages wait: this one goes right after them.
+                let msg = self.queued_msg(&text, &opts);
+                self.hold(slug, id, msg)?;
+                return self.go_on(slug, id, None);
+            }
+            opts.after_limit = true;
+        }
         let user = !opts.peer && !opts.from_planner && !opts.host_wake;
         // A main ticket parked in Done (or Backlog after its family started): the user wants more from it.
         // The user took a main ticket woken from Done in hand: it stays where it is after this.
@@ -652,8 +695,9 @@ impl RunLoop {
             p.extend(self.conversation_mark(slug, &t));
             t = self.patch(slug, id, p)?;
         }
-        // The user (or the board's automatic continue) picks it up again: the limit wait is over.
-        if t.is("limit") && !opts.peer && !opts.host_wake && !opts.follow_up {
+        // The user (or the board's automatic continue) picks it up again: the limit wait is over. A local command
+        // (/compact) does no work: the wait stays.
+        if t.is("limit") && !local && !opts.peer && !opts.host_wake && !opts.follow_up {
             t = self.patch(slug, id, obj(json!({ "limit": null })))?;
         }
         if t.main && t.plan_state() == Some("stuck") && user && !opts.follow_up {
@@ -669,7 +713,7 @@ impl RunLoop {
         if let Some(active) = active {
             let stopping = active.st.lock().stop_requested;
             if stopping || self.shutting_down() {
-                return Err(RunError::conflict("Claude is stopping; send your message once it has stopped"));
+                return Err(RunError::conflict("Your teammate is stopping; send your message once it has stopped"));
             }
             // Saved on the ticket until Claude reads it, so closing the chat, Stop or a restart can't lose it.
             let msg = self.queued_msg(&text, &opts);
@@ -736,7 +780,7 @@ impl RunLoop {
         // Bun's callers check first in one go; here two threads may both decide to start (a plan wake and a chat
         // message): the second one is refused, so one session never has two claude processes.
         if self.is_running(slug, id) {
-            return Some("Claude is already working on this ticket".into());
+            return Some("A teammate is already working on this ticket".into());
         }
         let no_edit = self.get(slug, id).is_some_and(|t| t.main);
         // Version history is being turned on for the folder this run would edit in place: not now (dispatch and
@@ -1062,6 +1106,11 @@ impl RunLoop {
             && let Some(t) = &t
         {
             p.extend(self.conversation_mark(slug, t));
+        }
+        // Whatever starts the ticket's work again takes the messages that waited for the teammate along.
+        let takes_held = chat.as_ref().is_none_or(|c| !c.quiet) && t.as_ref().is_some_and(|t| crate::index::desk::held(&t.json) > 0);
+        if takes_held {
+            self.requeue_held(slug, id, crate::index::desk::HELD, "queued");
         }
         self.patch(slug, id, p)?;
         Ok(())

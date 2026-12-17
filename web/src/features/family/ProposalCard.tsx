@@ -1,3 +1,4 @@
+import { useDeskName } from "../ticket/DeskName";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { Proposal } from "../../lib/api";
 import { KeyHint } from "../../components/KeyHint";
@@ -122,7 +123,7 @@ function followUpWords(f: FollowUp): { tag: string; note: string; start: string;
   if (p.as === "main") {
     return {
       tag: "Proposed follow-up step", start: "Start follow-up", done: "Follow-up started",
-      note: `${was} You keep talking here: the work runs as its first step, and from then on steps do the work while Claude talks with you here.`,
+      note: `${was} You keep talking here: the work runs as its first step, and from then on steps do the work while your teammate talks with you here.`,
     };
   }
   return { tag: "Proposed follow-up ticket", start: "Start follow-up", done: "Follow-up started", note: `${was} A new ticket next to this one keeps this one's title and description as they are.` };
@@ -133,6 +134,7 @@ function FollowUpCard({ proposal, followUp, busy, run, onApply, keyHint, hint }:
   busy: Busy; run: (kind: NonNullable<Busy>, fn: () => Promise<void>) => () => Promise<void>;
   onApply: () => Promise<void>; keyHint?: boolean; hint: string | null;
 }) {
+  const { who, Who } = useDeskName();
   const { created } = followUp;
   const w = followUpWords(followUp);
   const step = followUp.place.as !== "ticket";
@@ -150,10 +152,10 @@ function FollowUpCard({ proposal, followUp, busy, run, onApply, keyHint, hint }:
         </div>
       ) : (
         <>
-          <div className="proposal-note">{w.note}</div>
+          <div className="proposal-note">{w.note}{step && proposal.teammate && ` @${proposal.teammate} does it.`}</div>
           <div className="proposal-actions">
             <button className="btn primary small" disabled={!!busy}
-              title={`${step ? "Claude works on it on its own" : "Creates a new ticket next to this one and moves it to In Progress; Claude works on its own"}${hint ? ` (${hint})` : ""}`}
+              title={`${step ? `${Who} works on it on its own` : `Creates a new ticket next to this one and moves it to In Progress; ${who} works on its own`}${hint ? ` (${hint})` : ""}`}
               onClick={run("start", () => followUp.onCreate(true))}>
               {busy === "start" ? "Starting…" : w.start}{keyHint && <KeyHint keys="⌘⇧↵" />}
             </button>

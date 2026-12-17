@@ -19,7 +19,7 @@ export function ToolsSection({ f }: { f: BoardForm }) {
   return (
     <Group title="claude.ai">
       <SwitchRow label="Artifacts" checked={f.artifacts} onChange={f.setArtifacts}
-        help="Claude can publish, read and update claude.ai artifacts. Messages with an artifact link always can." />
+        help="Teammates can publish, read and update claude.ai artifacts. Messages with an artifact link always can." />
       <Row stack label="Connectors" help="Fewer connectors make every run cheaper.">
         {(ids) => <>
           <div className="segmented bset-seg" role="group" aria-labelledby={ids.label}>

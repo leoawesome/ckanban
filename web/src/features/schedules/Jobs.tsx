@@ -163,7 +163,7 @@ export function UpcomingJobs({ slug, jobs, tickets, filter, onFilter, onOpenTick
       {open.length > 0 && <div className="mcp-section">{open.map(row)}</div>}
       {!open.length && (
         <div className="muted small">
-          Nothing scheduled{filter ? " by this ticket" : ""}. Ask Claude in a ticket to do something once at a set time, e.g. "post this on Tuesday at 22:00".
+          Nothing scheduled{filter ? " by this ticket" : ""}. Ask your teammate in a ticket to do something once at a set time, e.g. "post this on Tuesday at 22:00".
         </div>
       )}
       {over.length > 0 && (

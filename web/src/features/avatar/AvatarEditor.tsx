@@ -1,7 +1,7 @@
 // The avatar editor: a list of bots (Claude, You, every teammate) and the chosen bot's detail: a big live preview with
 // the moods to try, Claude's name, the animal and the tile colour. Each pick saves at once for every board (no Save
 // button); a failed save says so and puts the saved choice back. Desktop: the list on the left, the detail on the
-// right. Phone: the list, then the detail with "‹ All bots".
+// right. Phone: the list, then the detail with "‹ All faces".
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Modal } from "../../components/Modal";
@@ -69,7 +69,7 @@ export function AvatarEditor({ slug, initial, extra, onClose }: { slug: string |
   }, [slug]);
   const people = editorPeople(savedName, teammates, extra, bots);
   const [cur, setCur] = useState(() => avatarKey(initial) || "claude");
-  // On a phone the editor opens on the bot that was tapped; "‹ All bots" goes to the list.
+  // On a phone the editor opens on the bot that was tapped; "‹ All faces" goes to the list.
   const [view, setView] = useState<"list" | "detail">("detail");
   const [mood, setMood] = useState<FaceMood>("working");
   const person = people.find((p) => p.who === cur) ?? { who: cur, label: cur };
@@ -163,7 +163,7 @@ export function AvatarEditor({ slug, initial, extra, onClose }: { slug: string |
       <p className="ave-sub">Shared by every board.</p>
       <div className="ave-body">
         {showList && (
-          <nav className="ave-bots" aria-label="Bots" ref={list}>
+          <nav className="ave-bots" aria-label="Faces" ref={list}>
             {people.map((p) => {
               const l = avatarFor(p.who, saved);
               return (
@@ -180,7 +180,7 @@ export function AvatarEditor({ slug, initial, extra, onClose }: { slug: string |
         )}
         {showDetail && (
           <div className="ave-detail">
-            {phone && <button type="button" className="btn ave-back" onClick={() => { flushName(); setView("list"); }}>‹ All bots</button>}
+            {phone && <button type="button" className="btn ave-back" onClick={() => { flushName(); setView("list"); }}>‹ All faces</button>}
             <div className="ave-pv">
               <AvatarFace look={look} mood={mood} size={120} live className="ave-live" />
               <div className="ave-pv-side">

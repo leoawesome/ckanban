@@ -187,7 +187,7 @@ describe("AIs at their usage limits", () => {
     expect(paused.statusReason).toStartWith("Claude hit its usage limit; paused until ");
     expect(await until(() => notes(d, h.id, "@pauser: Claude hit its usage limit, and no other AI can run. Paused until ")[0], 10_000, "the pause note")).toBeTruthy();
     // The host is away: @main runs the huddle meanwhile.
-    const moved = await until(() => notes(d, h.id, "@pauser (the host) is paused")[0], 10_000, "the host note");
+    const moved = await until(() => notes(d, h.id, "@pauser (who ran the huddle) is paused")[0], 10_000, "the host note");
     expect(moved.mentions).toEqual(["main"]);
     // A message for it waits, and the huddle says when it reads it.
     expect((await d.api("POST", `${base}/huddles/${h.id}/messages`, { text: "@pauser please also check the docs" })).status).toBe(201);

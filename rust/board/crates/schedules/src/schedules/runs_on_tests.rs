@@ -133,7 +133,7 @@ async fn only_b_at_its_limit_makes_the_ticket_wait_then_starts_it_once_b_frees_u
     assert_eq!((sc["account"].as_str(), sc.get("provider")), (Some("b"), None));
     let (e, t) = fire(&b, sc["id"].as_str().unwrap()).await;
     let note = e["note"].as_str().unwrap();
-    assert!(note.starts_with("Claude B is at its limit until ") && note.ends_with(", the run waits for it."), "{note}");
+    assert!(note.starts_with("Claude account B is at its limit until ") && note.ends_with(", the run waits for it."), "{note}");
     let t = t.unwrap();
     assert_eq!((t.s("provider"), t.s("model"), t.s("effort"), t.s("accountPin")), (Some("claude"), Some("opus"), Some("high"), Some("b")));
     assert_eq!(t.status, "ready");
@@ -157,7 +157,7 @@ async fn only_b_at_its_limit_makes_the_ticket_wait_then_starts_it_once_b_frees_u
     assert!(t.get("waitsForAi").is_none_or(Value::is_null), "the wait is over");
     assert_ne!(t.status, "ready", "the board started its run");
     let comments = b.core.tickets.comments("b", &id);
-    assert!(comments.iter().any(|c| c.get("text").and_then(Value::as_str).unwrap_or("").contains("Claude B can run now: the run starts.")));
+    assert!(comments.iter().any(|c| c.get("text").and_then(Value::as_str).unwrap_or("").contains("Claude account B can run now: the run starts.")));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -251,4 +251,26 @@ async fn an_old_schedule_file_keeps_its_bytes_through_an_edit_and_a_fire() {
     let keys: Vec<&String> = after.as_object().unwrap().keys().collect();
     let want: Vec<&String> = old.as_object().unwrap().keys().collect();
     assert_eq!(keys, want, "a fire only sets lastFiredAt, no new keys");
+}
+
+/// A deletion's last check and the name's removal hold `Team::naming_closed`: a schedule saved meanwhile waits, then
+/// finds the teammate gone, so no schedule is left naming a deleted teammate.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_schedule_saved_while_its_teammate_is_deleted_waits_and_is_refused() {
+    let b = board();
+    b.team.save_preset("b", Some(&json!({ "name": "goner", "prompt": "Help.", "provider": "claude" })), Some(&json!("board"))).unwrap();
+    let (team, file, (tx, rx)) = (b.team.clone(), b.d.path().join("profiles/b/huddle-presets.json"), std::sync::mpsc::channel());
+    let gate = std::thread::spawn(move || {
+        let _closed = team.naming_closed();
+        tx.send(()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        // As the deletion's last step does.
+        std::fs::write(&file, "[]").unwrap();
+    });
+    rx.recv().unwrap();
+    let t0 = std::time::Instant::now();
+    let e = create(&b, json!({ "teammate": "@goner" })).await.unwrap_err();
+    assert!(t0.elapsed() >= std::time::Duration::from_millis(250), "it waited for the deletion");
+    assert_eq!(e.0, 400, "{}", e.1);
+    gate.join().unwrap();
 }

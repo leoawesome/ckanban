@@ -43,7 +43,7 @@ pub async fn verdict(dir: &Path) -> Verdict {
         let kind = if git { "git" } else { "folder" };
         match tokio::task::spawn_blocking(move || ws::unhanded(&d, kind)).await {
             Ok(Ok(false)) => {}
-            Ok(Ok(true)) => return Verdict::Keep("it has changes the helper never handed in".into()),
+            Ok(Ok(true)) => return Verdict::Keep("it has changes the teammate never handed in".into()),
             Ok(Err(e)) => return Verdict::Keep(format!("couldn't check it: {e}")),
             Err(e) => return Verdict::Keep(format!("couldn't check it: {e}")),
         }

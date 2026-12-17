@@ -39,6 +39,14 @@ fn left_queue(meta: &Map<String, Value>, gone: &[Value]) -> Option<Value> {
     Some(Value::Array(list))
 }
 
+/// What the user changes in a waiting message they also change in the ones Undo would put back (`deskUndo.queued`), so an
+/// undone carry on never brings back a message they took back, or its old words. None: nothing to undo here.
+fn in_undo(meta: &Map<String, Value>, change: impl Fn(&mut Vec<Value>)) -> Option<(String, Value)> {
+    let mut undo = meta.get(crate::index::desk::UNDO)?.as_object()?.clone();
+    change(undo.get_mut("queued")?.as_array_mut()?);
+    Some((crate::index::desk::UNDO.to_string(), Value::Object(undo)))
+}
+
 impl RunLoop {
     /// `waiting`: messages Claude has not read yet.
     pub fn waiting(&self, slug: &str, id: &str) -> Vec<Map<String, Value>> {
@@ -47,6 +55,11 @@ impl RunLoop {
 
     /// `dropQueued`.
     pub fn drop_queued(&self, slug: &str, id: &str, ids: &[String]) -> Option<Arc<Tk>> {
+        self.drop_queued_with(slug, id, ids, |_| None)
+    }
+
+    /// `drop_queued`, with more fields for the same write.
+    fn drop_queued_with(&self, slug: &str, id: &str, ids: &[String], more: impl Fn(&Map<String, Value>) -> Option<(String, Value)> + Send + Sync + 'static) -> Option<Arc<Tk>> {
         let ids: Vec<String> = ids.to_vec();
         self.tickets
             .update_with(slug, id, move |meta| {
@@ -56,6 +69,7 @@ impl RunLoop {
                 if let Some(marks) = left_queue(meta, &gone) {
                     p.insert("outsideIn".into(), marks);
                 }
+                p.extend(more(meta));
                 Ok(p)
             })
             .ok()
@@ -139,11 +153,12 @@ impl RunLoop {
     pub fn held(&self, slug: &str, id: &str, msg: &str) -> Result<Map<String, Value>, RunError> {
         let t = self.get(slug, id).ok_or_else(|| RunError::other("message not found"))?;
         let m = queued_of(&t).into_iter().find(|m| msg_id(m) == msg).ok_or_else(|| RunError::other("message not found"))?;
-        if msg_state(&m) == "unsent" {
+        // Left for the user, or waiting for a resting teammate who hasn't read it.
+        if matches!(msg_state(&m), "unsent" | "held") {
             return Ok(m);
         }
         if js::truthy(m.get("peer")) || self.is_running(slug, id) {
-            return Err(RunError::conflict("message is already on its way to Claude"));
+            return Err(RunError::conflict("message is already on its way"));
         }
         Ok(m)
     }
@@ -151,6 +166,8 @@ impl RunLoop {
     /// `sendQueued`: a message left unsent by Stop, sent as if the user typed it now. A message waiting for the end
     /// of the turn of an AI that can't steer (Gemini, Grok): Send now ends that turn early, so it goes next.
     pub fn send_queued(&self, slug: &str, id: &str, msg: &str) -> Result<Arc<Tk>, RunError> {
+        // Found and dropped in one step: a second click finds it gone, so it goes out once.
+        let g = self.decide.lock();
         let t = self.get(slug, id).ok_or_else(|| RunError::other("message not found"))?;
         let m = queued_of(&t).into_iter().find(|m| msg_id(m) == msg).ok_or_else(|| RunError::other("message not found"))?;
         if msg_state(&m) == "queued" && let Some(run) = self.run_of(slug, id) {
@@ -162,10 +179,16 @@ impl RunLoop {
                 return self.get(slug, id).ok_or_else(|| RunError::other(format!("ticket {id} not found")));
             }
         }
-        if msg_state(&m) != "unsent" {
-            return Err(RunError::conflict("message is already on its way to Claude"));
+        // Waiting for a resting teammate: send it now anyway, as try now does, with this one first.
+        if msg_state(&m) == "held" {
+            drop(g);
+            return self.send_held(slug, id, msg);
         }
-        self.drop_queued(slug, id, &[msg.to_string()]);
+        if msg_state(&m) != "unsent" {
+            return Err(RunError::conflict("message is already on its way"));
+        }
+        self.drop_queued(slug, id, &[msg.to_string()]).ok_or_else(|| RunError::other("message not found"))?;
+        drop(g);
         let text = m.get("text").and_then(Value::as_str).unwrap_or("").to_string();
         let mut opts = ChatOptions::of_message(&m);
         if m.contains_key("outside") {
@@ -188,13 +211,27 @@ impl RunLoop {
                 Ok(obj(json!({ "outsideIn": list })))
             });
         }
-        self.chat(slug, id, &text, opts)
+        let sent = self.chat(slug, id, &text, opts);
+        if sent.is_err() {
+            // It didn't go out (a rewind, a run that is stopping): it stays the user's to send.
+            let _ = self.tickets.update_with(slug, id, move |meta| {
+                let mut q = meta.get("queued").and_then(Value::as_array).cloned().unwrap_or_default();
+                if !q.iter().any(|x| x.get("id") == m.get("id")) {
+                    q.push(Value::Object(m));
+                }
+                Ok(obj(json!({ "queued": q })))
+            });
+        }
+        sent
     }
 
-    /// `discardQueued`.
+    /// `discardQueued`. Under the board's choice: the rest may end at this moment, and a message is either taken back or
+    /// on its way, never both.
     pub fn discard_queued(&self, slug: &str, id: &str, msg: &str) -> Result<Arc<Tk>, RunError> {
+        let _g = self.decide.lock();
         let held = self.held(slug, id, msg)?;
-        let mut t = self.drop_queued(slug, id, &[msg.to_string()]).ok_or_else(|| RunError::other("message not found"))?;
+        let m = msg.to_string();
+        let mut t = self.drop_queued_with(slug, id, &[msg.to_string()], move |meta| in_undo(meta, |q| q.retain(|x| x.get("id").and_then(Value::as_str) != Some(&m)))).ok_or_else(|| RunError::other("message not found"))?;
         // A discarded message from outside the board never reaches the chat: its mark goes too, so it can't label a
         // later message of the user's with the same text.
         if held.contains_key("outside") {
@@ -207,34 +244,37 @@ impl RunLoop {
                 t = n;
             }
         }
+        // The user's last message that waited for a resting teammate is gone: the wait's own rule applies again.
+        if !queued_of(&t).iter().any(|m| msg_state(m) == "held" && crate::index::desk::of_user(m))
+            && let Some(l) = t.get("limit").and_then(Value::as_object).and_then(crate::index::desk::unhold_limit)
+        {
+            t = self.patch(slug, id, obj(json!({ "limit": l })))?;
+        }
         if t.is("slotWait") && self.waiting(slug, id).is_empty() {
             return Ok(self.tickets.cancel_slot_wait(slug, id)?);
         }
         Ok(t)
     }
 
-    /// `editQueued`: fix a message Claude hasn't received yet; it keeps its place.
+    /// `editQueued`: fix a message Claude hasn't received yet; it keeps its place. Under the board's choice, as above.
     pub fn edit_queued(&self, slug: &str, id: &str, msg: &str, text: &str) -> Result<Arc<Tk>, RunError> {
         if js::trim(text).is_empty() {
             return Err(RunError::other("message is empty"));
         }
+        let _g = self.decide.lock();
         self.held(slug, id, msg)?;
         let (m, text) = (msg.to_string(), text.to_string());
         Ok(self.tickets.update_with(slug, id, move |meta| {
-            let q: Vec<Value> = meta
-                .get("queued")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default()
-                .into_iter()
-                .map(|mut x| {
-                    if x.get("id").and_then(Value::as_str) == Some(&m) {
-                        x["text"] = Value::String(text.clone());
-                    }
-                    x
-                })
-                .collect();
-            Ok(obj(json!({ "queued": q })))
+            let fix = |q: &mut Vec<Value>| {
+                for x in q.iter_mut().filter(|x| x.get("id").and_then(Value::as_str) == Some(&m)) {
+                    x["text"] = Value::String(text.clone());
+                }
+            };
+            let mut q = meta.get("queued").and_then(Value::as_array).cloned().unwrap_or_default();
+            fix(&mut q);
+            let mut p = obj(json!({ "queued": q }));
+            p.extend(in_undo(meta, fix));
+            Ok(p)
         })?)
     }
 
@@ -249,7 +289,7 @@ impl RunLoop {
         let mut st = self.state.lock();
         st.recent_answers.retain(|_, (_, at)| now - *at < rules::ANSWER_REPEAT_MS);
         let recent = st.recent_answers.get(&key).is_some_and(|(t, _)| *t == norm);
-        if recent || queued_of(t).iter().any(|m| msg_state(m) == "queued" && m.get("text").and_then(Value::as_str).map(js::trim) == Some(norm.as_str())) {
+        if recent || queued_of(t).iter().any(|m| matches!(msg_state(m), "queued" | "held") && m.get("text").and_then(Value::as_str).map(js::trim) == Some(norm.as_str())) {
             eprintln!("board: {slug}/{id}: the same form answer came again within {}s; sent once", rules::ANSWER_REPEAT_MS / 1000.0);
             return true;
         }
@@ -275,5 +315,28 @@ impl RunLoop {
         }
         let chat = super::types::Chat { text: String::new(), mode: "refine".into(), ..Default::default() };
         self.start(slug, id, Some(chat), None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    /// Take back and Edit while the board decides: the rest ends at this very moment and takes the message along.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_message_is_changed_or_taken_back_only_before_it_is_on_its_way() {
+        let b = super::super::accounts::tests::board();
+        for edit in [false, true] {
+            let q = json!([{ "id": "q1", "text": "old words", "at": "2026-12-17T00:00:00.000Z", "state": "held" }]);
+            let id = super::super::accounts::tests::ticket(&b, "Rests", json!({ "queued": q }));
+            let going = b.runs.decide.lock();
+            let (runs, i) = (b.runs.clone(), id.clone());
+            let click = std::thread::spawn(move || if edit { runs.edit_queued("b", &i, "q1", "new words") } else { runs.discard_queued("b", &i, "q1") }.map(|_| ()).map_err(|e| e.message));
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            // `go_on` has read the message and hands it to the run now.
+            b.runs.drop_queued("b", &id, &["q1".to_string()]);
+            drop(going);
+            assert_eq!(click.join().unwrap(), Err("message not found".to_string()), "edit: {edit}");
+        }
     }
 }

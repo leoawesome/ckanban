@@ -1,11 +1,19 @@
 # team
 
-Teammates and squads: the Team tab (`Team.tsx`) and the teammate and squad cards in the chat.
+Teammates, squads and memory: the Team screen (`Team.tsx`) and the teammate and squad cards in the chat.
 
-- `TeammateEditor.tsx`: the teammate editor (big face, one name, Runs on, "Who it is and what it does", plain rows, Save in the dock). Renaming uses the rename route and moves the saved look (`moveLook`).
-- `RunsOnSheet.tsx`: `RunsOnCard` (the one row that says what it runs on, amber when its AI can't run or its model is gone), `RunsOnPicker` (every AI with its state and its models under it, then efforts in that AI's names; `columns` for the desktop in-place view) and `RunsOnSheet` (the picker in a Modal; `note`, `doneLabel`, `secondary`, `busy` for the start-huddle screen). Rules mirrored from the server in `runsOn.ts`.
-- A twin (`twinOf`, made by "Also ask <AI>" in a huddle) has a "twin of @x" chip in the list and a line over its editor.
-- `LearnedSheet.tsx`: the editor's last plain row, "Learned · N things", and the list it opens (Modal: sheet on a phone): every line the teammate is told, under All boards and This board only, with where it came from, remove and add. `learnedText.ts` counts as the server sends (first 30 lines per file, both scopes, `_all` not counted); the gallery's "Learned N" tag uses the same count.
-- `TeamGallery.tsx`: "Add a teammate", the gallery of built-ins (`galleryText.ts` has its groups and words). "+" adds with the defaults and an Undo toast; a row opens the editor filled in.
+The Team screen has three tabs (saved in `ckanban.team.view`):
+- **Teammates**: one list (`TeammateList.tsx`: default first, then A to Z; All, Busy and Resting; Find from 13 teammates) and a teammate's page (`TeammatePage.tsx`: close-up desk, Right now, Jobs, Runs on, What it does, Memory, Meetings, Make default, Delete). Side by side on a wide panel, list then page on a phone or a panel under 760px. When no AI is signed in it shows "Nobody can work yet" with a Sign in row per AI.
+- **Squads**: `../huddle/HuddleTemplates.tsx` (each squad's purpose and faces, a sheet with who is in it, Start a meeting, Edit or Copy to change, Reset or Delete), then past meetings (`../huddle/HuddleList`), which used to be the Huddles segment.
+- **Memory**: `MemoryTab.tsx` (what every teammate knows, what only one knows, where each line came from, "Only when you're there", add, edit, forget with Undo, then Recent changes from `../settings/Learned.tsx`).
+
+Sheets (all `Modal.tsx`) live in `TeamSheets.tsx`: `EditSheet` (face, name with the handle shown while typing, what it does, its instructions, and under More: files, meetings, lead, which boards), `JobSheet` (give a job to someone else), `DeleteSheet` (who takes each job and desk, prefilled; what it leaves; Undo afterwards), `NewDefaultSheet` (pick a new default before deleting the default). What it runs on uses `RunsOnSheet.tsx`.
+
+- `teamPageText.ts`: the screen's pure rules and words (order, filters, "where" line, a place's words, the hand-over's prefill, memory sources), tested in `teamPageText.test.ts`.
+- `TeammateEditor.tsx`: the full editor, now only for a teammate an AI proposes in a chat (`propose_teammate`).
+- `RunsOnSheet.tsx`: `RunsOnCard`, `RunsOnPicker` (every AI with its state and models, then efforts) and `RunsOnSheet` (the picker in a Modal). Rules mirrored from the server in `runsOn.ts`.
+- "Add a teammate" opens "Who joins next?" (`../joining/AddTeammate.tsx`); `galleryText.ts` has the gallery's groups, titles and free names.
+
+Words on screen: teammate, desk, visiting, resting, carry on, meeting, huddle, squad. Never bot, helper, host, owner or twin.
 
 Components are PascalCase `.tsx`, the rest camelCase. Unit tests sit next to their source (`*.test.ts`).

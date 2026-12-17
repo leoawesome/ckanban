@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ckanban.dev/contracts/schemas/teammates-kept.schema.json",
+  "title": "What older versions drop from a teammate",
+  "description": "teammates-kept.json in the data folder root: per teammates file (its path from the data folder) and handle, the fields an older version of the board leaves out when it saves that file. Put back at the next start of this version. Pretty JSON, final newline, atomic.",
+  "type": "object",
+  "additionalProperties": {
+    "type": "object",
+    "additionalProperties": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "provider"
+      ],
+      "properties": {
+        "aiOf": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "does": {
+          "type": "string"
+        },
+        "renamedFrom": {
+          "type": "array"
+        },
+        "provider": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The AI it ran on: aiOf comes back only while that is the same."
+        }
+      }
+    }
+  }
+}

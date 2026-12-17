@@ -44,7 +44,7 @@ test("Save says why it is greyed out: a name, a script, and the start-by-itself 
   expect(saveBlocker(ok)).toBeNull();
   expect(saveBlocker({ ...ok, name: "  " })).toContain("name");
   expect(saveBlocker({ ...ok, script: "" })).toContain("check script");
-  expect(saveBlocker({ ...ok, column: "ready" })).toContain("Let Claude start by itself");
+  expect(saveBlocker({ ...ok, column: "ready" })).toContain("Let the work start by itself");
   expect(saveBlocker({ ...ok, column: "planning", autoStart: true })).toBeNull();
 });
 

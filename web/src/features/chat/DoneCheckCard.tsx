@@ -1,3 +1,4 @@
+import { useDeskName } from "../ticket/DeskName";
 import { useState } from "react";
 import { api, type DoneCheck } from "../../lib/api";
 import { CheckIcon, ClockIcon, CloseIcon } from "../../components/icons";
@@ -17,6 +18,7 @@ export function DoneCheckCard({ slug, ticketId, check, last, running, onError }:
   running: boolean;
   onError: (msg: string) => void;
 }) {
+  const { Who } = useDeskName();
   const [busy, setBusy] = useState<"retry" | "override" | null>(null);
   const live = check.state === "running" && last && running;
   const tone = checkTone(check, live);
@@ -41,11 +43,11 @@ export function DoneCheckCard({ slug, ticketId, check, last, running, onError }:
       </div>
       {live && (
         <div className="done-check-sub">
-          Started <span title={fullTime(check.startedAt ?? check.at)}>{timeAgo(check.startedAt ?? check.at)}</span>. Claude said it's done; the
+          Started <span title={fullTime(check.startedAt ?? check.at)}>{timeAgo(check.startedAt ?? check.at)}</span>. {Who} said it's done; the
           ticket moves on once this passes.
         </div>
       )}
-      {check.state === "gaveUp" && check.note && <div className="done-check-sub">Claude's note: “{check.note}”</div>}
+      {check.state === "gaveUp" && check.note && <div className="done-check-sub">{Who}'s note: “{check.note}”</div>}
       {(check.state === "failed" || check.state === "gaveUp") && (
         <details className="done-check-out">
           <summary>Show the last lines of the output</summary>

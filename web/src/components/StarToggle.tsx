@@ -4,8 +4,8 @@ import { MOD } from "../app/Shortcuts";
 /** Star "Important" toggle (new-ticket dialog, drawer header): unattended runs review an important ticket in an auto huddle before landing. */
 export function StarToggle({ on, onChange, disabled, keyHint }: { on: boolean; onChange: (on: boolean) => void; disabled?: boolean; keyHint?: string }) {
   const what = on
-    ? "Important: Claude reviews the work in an auto huddle before landing it. Click to unmark."
-    : "Mark as important: Claude reviews the work in an auto huddle before landing it";
+    ? "Important: an auto huddle reviews the work before it lands. Click to unmark."
+    : "Mark as important: an auto huddle reviews the work before it lands";
   const title = keyHint ? `${what} (${keyHint.replace(/⌘/g, MOD)})` : what;
   return (
     <button type="button" className={`star-toggle ${on ? "on" : ""}`} aria-pressed={on} aria-label="Important" title={title}

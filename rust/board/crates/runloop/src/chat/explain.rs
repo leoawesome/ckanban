@@ -33,9 +33,9 @@ const CARDS_MAX: usize = 50;
 fn status_label(s: &str) -> &'static str {
     match s {
         "backlog" => "Backlog (parked)",
-        "planning" => "Planning (being shaped with Claude)",
+        "planning" => "Planning (being shaped in the chat)",
         "ready" => "Queued (waiting to start)",
-        "in_progress" => "In Progress (Claude is working)",
+        "in_progress" => "In Progress (a teammate is working)",
         "review" => "Review (waiting for the user to check the result)",
         "done" => "Done",
         _ => "undefined",
@@ -100,28 +100,28 @@ fn line(e: &Value) -> String {
     }
     match s(e, "kind") {
         "board" => return format!("Board (automatic message): {text}"),
-        "agent" => return format!("Claude started a helper: {text}"),
-        "workflow" => return format!("Claude started a workflow of helper agents: {text}"),
+        "agent" => return format!("Started an extra agent: {text}"),
+        "workflow" => return format!("Started several extra agents: {text}"),
         _ => {}
     }
     if s(e, "role") == "user" {
         return format!("User: {text}");
     }
-    let mut parts = vec![format!("Claude: {text}")];
+    let mut parts = vec![format!("Teammate: {text}")];
     if let Some(q) = e.get("questions").and_then(Value::as_array).filter(|q| !q.is_empty()) {
-        parts.push(format!("Claude asked the user: {}", q.iter().map(|x| tpl(x.get("question"))).collect::<Vec<_>>().join(" / ")));
+        parts.push(format!("The teammate asked the user: {}", q.iter().map(|x| tpl(x.get("question"))).collect::<Vec<_>>().join(" / ")));
     }
     if let Some(p) = e.get("proposal").filter(|p| js::truthy(Some(p))) {
-        parts.push(format!("Claude proposed a new title and description: \"{}\"", tpl(p.get("title"))));
+        parts.push(format!("The teammate proposed a new title and description: \"{}\"", tpl(p.get("title"))));
     }
     if let Some(p) = e.get("branch").filter(|p| js::truthy(Some(p))) {
-        parts.push(format!("Claude offered to branch the ticket: {}", tpl(p.get("reason"))));
+        parts.push(format!("The teammate offered to branch the ticket: {}", tpl(p.get("reason"))));
     }
     if let Some(p) = e.get("huddle").filter(|p| js::truthy(Some(p))) {
-        parts.push(format!("Claude proposed a review huddle: {}", tpl(p.get("reason"))));
+        parts.push(format!("The teammate proposed a review huddle: {}", tpl(p.get("reason"))));
     }
     if let Some(p) = e.get("deletion").filter(|p| js::truthy(Some(p))) {
-        parts.push(format!("Claude asked to delete tickets: {}", tpl(p.get("reason"))));
+        parts.push(format!("The teammate asked to delete tickets: {}", tpl(p.get("reason"))));
     }
     parts.join("\n")
 }
@@ -132,7 +132,7 @@ pub fn transcript(entries: &[Value]) -> String {
     let mut tools = 0usize;
     let flush = |out: &mut Vec<String>, tools: &mut usize| {
         if *tools > 0 {
-            out.push(format!("(Claude used {tools} tool{}: reading, searching, running commands or editing files)", if *tools > 1 { "s" } else { "" }));
+            out.push(format!("(The teammate used {tools} tool{}: reading, searching, running commands or editing files)", if *tools > 1 { "s" } else { "" }));
         }
         *tools = 0;
     };
@@ -152,21 +152,21 @@ pub fn transcript(entries: &[Value]) -> String {
     if js::len16(&all) > TRANSCRIPT_MAX { format!("(earlier part left out)\n{}", js::tail16(&all, TRANSCRIPT_MAX)) } else { all }
 }
 
-const PLAIN: &str = "Write for a person who is not technical, like one human talking to another. Plain everyday words; when a technical idea matters, say what it means (\"a saved copy of the project\" rather than \"a commit\", \"the copy of the folder Claude works in\" rather than \"a worktree\", \"version history\" rather than \"git\"). No file paths, code, commands, hashes or version numbers unless the reader must type, open or act on one themselves. Never invent a number: only give numbers that appear in what you were given or in files you read. Full sentences, no filler, no hype, no em dashes, no arrows standing in for words, no made-up abbreviations. Write in the language the user writes in. Answer with the text only: no introduction and no note about how you wrote it.";
+const PLAIN: &str = "Write for a person who is not technical, like one human talking to another. Plain everyday words; when a technical idea matters, say what it means (\"a saved copy of the project\" rather than \"a commit\", \"the copy of the folder the teammate works in\" rather than \"a worktree\", \"version history\" rather than \"git\"). No file paths, code, commands, hashes or version numbers unless the reader must type, open or act on one themselves. Never invent a number: only give numbers that appear in what you were given or in files you read. Full sentences, no filler, no hype, no em dashes, no arrows standing in for words, no made-up abbreviations. Write in the language the user writes in. Answer with the text only: no introduction and no note about how you wrote it.";
 
 pub fn recap_system() -> String {
-    format!("You catch a person up on a task an AI coding assistant (Claude) worked on while they were away. You get what happened since their last message.
+    format!("You catch a person up on a task an AI teammate worked on while they were away. You get what happened since their last message.
 
 Write, in this order:
 1. One sentence, in bold, naming what waits on them right now, or saying that nothing does.
 2. The story of what happened, under 100 words. Only what changed something for them: results, decisions, problems. Skip work that changed nothing for them (reading, retries, checks that passed, housekeeping).
-3. If anything is left that only they can decide (approve, pick between options, an irreversible step, access or a login Claude needs), a short list: one item per decision, about 30 words each. Each says the call to make, what Claude would pick, what it changes for the people who use the result, the evidence, the risk, and what happens if they don't answer. Leave this part out when there is nothing to decide.
+3. If anything is left that only they can decide (approve, pick between options, an irreversible step, access or a login the teammate needs), a short list: one item per decision, about 30 words each. Each says the call to make, what the teammate would pick, what it changes for the people who use the result, the evidence, the risk, and what happens if they don't answer. Leave this part out when there is nothing to decide.
 
 You may read files in the current folder to check a fact, but the conversation is usually enough. {PLAIN}")
 }
 
 pub fn changes_system() -> String {
-    format!("You explain to a person what an AI coding assistant (Claude) changed in their project, and why. You get the task and the changes; the current folder holds the changed project, and you may read its files to understand them.
+    format!("You explain to a person what an AI teammate changed in their project, and why. You get the task and the changes; the current folder holds the changed project, and you may read its files to understand them.
 
 Write, in this order, under about 200 words in all:
 1. Before and after: what it was like before, and what is different now, for the people who use it. Then, in a sentence or two, how it works and why it was done this way.
@@ -211,7 +211,7 @@ pub fn recap_prompt(t: &Map<String, Value>, entries: &[Value], findings: &[Value
     let tr = transcript(after);
     let parts = [
         format!("Task: \"{}\"", tpl(tv.get("title"))),
-        format!("Where it is now: {}{}.{outcome}", status_label(s(&tv, "status")), if running { ", Claude is working on it right now" } else { "" }),
+        format!("Where it is now: {}{}.{outcome}", status_label(s(&tv, "status")), if running { ", a teammate is working on it right now" } else { "" }),
         pr,
         error,
         last_text,
@@ -294,7 +294,7 @@ pub fn changes_prompt(t: &Map<String, Value>, entries: &[Value], diff: &TicketDi
     let parts = [
         format!("Task: \"{}\"", tpl(t.get("title"))),
         if body.is_empty() { String::new() } else { format!("What was asked:\n<description>\n{}\n</description>", clip(body, BODY_MAX)) },
-        summary.map(|x| format!("Claude's own summary of its last run: {x}")).unwrap_or_default(),
+        summary.map(|x| format!("The teammate's own summary of its last run: {x}")).unwrap_or_default(),
         format!("The changes:\n{}", diff_text(diff)),
     ];
     parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n")
@@ -374,18 +374,20 @@ impl Helper {
                             timeout_ms: Some(240_000),
                             tools: if folder.is_some() { READ_TOOLS.iter().map(|s| s.to_string()).collect() } else { Vec::new() },
                             cwd: folder,
-                            json_schema: None,
                             board: Some(board),
-                            effort: None,
+                            ..Default::default()
                         };
                         let out = match (me.side)(input).await {
                             SideCallResult::Err { error, .. } => Err((502, error)),
-                            SideCallResult::Ok { text, cost_usd, model } => tokio::task::spawn_blocking(move || {
+                            SideCallResult::Ok { text, cost_usd, model, by } => tokio::task::spawn_blocking(move || {
                                 let _ = add_side_spend(&spend, &format!("help-{kind}"), cost_usd, None);
-                                let card = json!({
+                                let mut card = json!({
                                     "id": new_id(), "kind": kind, "at": ckanban_core::time::iso(ckanban_core::time::now_ms()),
                                     "text": text, "costUsd": num(cost_usd), "model": model,
                                 });
+                                if let Some(by) = by {
+                                    card["by"] = by;
+                                }
                                 // Read again: another answer may have been saved meanwhile.
                                 let mut cards = read_cards(&file);
                                 cards.push(card.clone());
@@ -422,7 +424,7 @@ mod tests {
         ];
         assert!(recap_available(&entries));
         assert!(!recap_available(&entries[..1]));
-        assert_eq!(transcript(&entries[1..]), "(Claude used 1 tool: reading, searching, running commands or editing files)\n\n[2026-01-01T00:00:02.000Z] Claude: Done.");
+        assert_eq!(transcript(&entries[1..]), "(The teammate used 1 tool: reading, searching, running commands or editing files)\n\n[2026-01-01T00:00:02.000Z] Teammate: Done.");
         let t = json!({ "title": "T", "status": "review", "body": "" });
         let p = recap_prompt(t.as_object().unwrap(), &entries, &[], false);
         assert!(p.starts_with("Task: \"T\"\n\nWhere it is now: Review (waiting for the user to check the result).\n\nThe user's last message (2026-01-01T00:00:00.000Z):\n<message>\nhi\n</message>"));

@@ -127,7 +127,7 @@ impl Reads {
                 let list = self.index.list(slug);
                 let Some(t) = self.index.ticket(slug, id) else { return Some(error(404, format!("ticket {id} not found"))) };
                 let list = if list.get(id).is_some_and(|x| !Arc::ptr_eq(x, &t)) { self.index.list(slug) } else { list };
-                Some((200, Value::Object(self.viewer.view(slug, &p, &list, &t, &*self.live))))
+                Some((200, Value::Object(self.viewer.view(slug, &p, &list, &self.index.people(slug), &t, &*self.live))))
             }
         }
     }
@@ -149,16 +149,22 @@ impl Reads {
     }
 
     /// One row of a list answer: the view, with `feature: true` for an open feature's top ticket.
-    fn row(&self, slug: &str, p: &Map<String, Value>, list: &BoardList, t: &Tk) -> Value {
-        let mut v = self.viewer.view(slug, p, list, t, &*self.live);
+    fn row(&self, slug: &str, p: &Map<String, Value>, list: &BoardList, people: &super::desk::People, t: &Tk) -> Value {
+        let mut v = self.viewer.view(slug, p, list, people, t, &*self.live);
         if list.features().contains(&t.id) {
             v.insert("feature".into(), true.into());
+        }
+        // A card shows who sits there and who visits; their words, files and history come with the open ticket.
+        super::desk::trim_turns(&mut v);
+        if let Some(Value::Object(d)) = v.get_mut("desk") {
+            d.shift_remove("been");
         }
         Value::Object(v)
     }
 
     fn rows(&self, slug: &str, p: &Map<String, Value>, list: &BoardList, idx: &[usize]) -> Value {
-        Value::Array(idx.iter().map(|&i| self.row(slug, p, list, list.at(i))).collect())
+        let people = self.index.people(slug);
+        Value::Array(idx.iter().map(|&i| self.row(slug, p, list, &people, list.at(i))).collect())
     }
 
     /// `GET /api/profiles/:p/tickets`.
@@ -313,7 +319,7 @@ impl Reads {
             stuck: bool,
         }
         let mut rows: Vec<Row> = Vec::new();
-        for w in act::now() {
+        for w in act::now().into_iter().filter(|w| w.kind.on_menu_bar()) {
             if let Some(t) = &w.ticket
                 && needs.contains(&(w.slug.clone(), t.clone()))
             {

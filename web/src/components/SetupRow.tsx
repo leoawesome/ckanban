@@ -1,3 +1,4 @@
+import { useDeskName } from "../features/ticket/DeskName";
 import type { SetupResult } from "../lib/api";
 
 function secs(ms: number): string {
@@ -6,6 +7,7 @@ function secs(ms: number): string {
 
 /** "Installed project dependencies · 14.2s": the board's setup command (and files copied, older runs), output on click. */
 export function SetupRow({ setup, old }: { setup: SetupResult; old?: boolean }) {
+  const { Who } = useDeskName();
   const failed = setup.ok === false;
   return (
     <details className={`setup-row${failed ? " failed" : ""}${old ? " inherited" : ""}`}>
@@ -23,7 +25,7 @@ export function SetupRow({ setup, old }: { setup: SetupResult; old?: boolean }) 
           </div>
         )}
         {setup.output && <pre className="setup-output">{setup.output}</pre>}
-        {failed && <div className="muted small">Claude was shown this output.</div>}
+        {failed && <div className="muted small">{Who} was shown this output.</div>}
       </div>
     </details>
   );

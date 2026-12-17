@@ -318,7 +318,7 @@ export function runsLine(b: { runs: number; slots: number; queued: number; agent
   const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
   const parts = b.runs === 0 && b.slots === 0 ? ["Nothing running"] : [n(b.slots, "ticket working", "tickets working"), n(b.runs, "run", "runs")];
   if (b.queued > 0) parts.push(`${b.queued} waiting for the folder`);
-  if (b.agents > 0) parts.push(n(b.agents, "huddle agent", "huddle agents"));
+  if (b.agents > 0) parts.push(n(b.agents, "huddle teammate", "huddle teammates"));
   if (b.awake) parts.push(`${machine} kept awake`);
   return parts.join(" · ");
 }

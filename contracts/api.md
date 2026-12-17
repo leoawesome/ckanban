@@ -107,8 +107,9 @@ the port directly, the tailnet name, or a raw forward that stays in place; other
 actions take the same check on the remote listener. The Mac App Store Tailscale runs as the user, so with it the phone can
 read but not do user-only actions. `CKANBAN_PHONE_FORWARDER_UID` (contract tests only) names the one user id that counts
 as the forwarder, and skips the Tailscale settings check. On the
-local listener the peer TCP port must belong to a web browser the daemon did not start (process lookup in
-`integrations/guard.ts`); otherwise 403. The 403 text explains it is for the user only. A GET marked "user only
+local listener the peer TCP port must belong to a web browser the daemon did not start, nor in the process group or
+session of a live run or job (process lookup in `rust/src/guard.rs`, kept per connection: see [Who may change
+it](#from-the-user)); otherwise 403. The 403 text explains it is for the user only. A GET marked "user only
 (read)" needs no `Origin` (a browser sends none on a same-origin GET); the other checks are the same.
 
 **The server (since the Rust port's P4).** `ckanban-rs dev` (launchd's `ckanban` daemon) is the whole server: it owns
@@ -271,7 +272,7 @@ agents and its side calls. Where it is served:
 The history is `plan-windows.json` in the data folder (see data-files.md); limits that stop work stay in dollars.
 
 **Today's spend (`GET /api/spend`).** `{ day: "YYYY-MM-DD" (local), costUsd, boards: { slug, name, costUsd }[] }`,
-one entry per board in board order, then `{ slug: "~helper", name: "Helper", costUsd }` when the helper spent
+one entry per board in board order, then `{ slug: "~helper", name: "Alerts", costUsd }` when the alerts job spent
 anything today. A board's cost is today's share of: its tickets' `activity.jsonl` result lines (each line carries the
 session's running `total_cost_usd`; the growth counts, on the line's local day), its tickets' `side-spend.jsonl`, its
 quick chats' `chats/<id>.activity.jsonl` and `.side-spend.jsonl`, and its entry in `spend-days.json`. Files untouched
@@ -744,18 +745,18 @@ ignored, and an old `telegram` part in `notify.json` is kept in the file as it w
 | GET | `/api/messages` | query `tab` (`needs`\|`all`\|`summaries`\|`quiet`, default all), `limit` (1..100, default 30), `beforeAt`+`beforeId` or `afterAt`+`afterId` | 200 `{rows, hasMore, needs, unread}`; `needs` is a number; `unread` is the open-alert count (in every `/api/messages` answer); rows are `{id, at, level, oneLine, readAt, needsYou?, held?, practice?}` (no ticket id) | |
 | GET | `/api/messages/alerts` | query `count=1`: only the number | 200 `{open, waiting: [card], handled: [row]}`, see below; with `count=1` 200 `{open}` (no rows, no board names: the bell's first number) | |
 | POST | `/api/messages/read-all` | body ignored | 200 `{marked, unread}` | |
-| GET | `/api/messages/:id` | | 200 message with its states | 404 |
+| GET | `/api/messages/:id` | | 200 message with its states, and `by`: the teammate that told you (see "Jobs") | 404 |
 | GET | `/api/messages/:id/near` | query `tab`, `keep` | 200 `nearOf()` result (newer and older message); the page no longer uses it, kept for old pages | 404 |
 | POST | `/api/messages/:id/read` | body ignored | 200 `{message, unread}` | 404 |
 | POST | `/api/messages/:id/got-it` | `{key?}`; user only | 200 helper result plus `message`, `unread`; clears the alert with the helper on or off | 404, 403, `HelperError` status, else 400 |
 | POST | `/api/messages/:id/not-urgent` | same | same | same |
-| GET | `/api/helper` | | 200 `HelperRunner.status()` (the daemon always has a helper, switched on or off) | 503 helper not running (only without one) |
+| GET | `/api/helper` | | 200 `HelperRunner.status()` (the daemon always has a helper, switched on or off); `by` (`{name, label, face}`, the teammate that watches, or null) and `ai` (what it runs on, or null); `jobOff`: why nobody can do the alerts job now, else null (see "Jobs") | 503 helper not running (only without one) |
 | POST | `/api/helper/settings` | settings patch; user only | 200 status | 403, 503, 400 |
 | GET | `/api/helper/feedback` | | 200 `{lines}` | 503 |
 | POST | `/api/helper/feedback` | `{text}`; user only | 200 `{line, lines}` | 403, 503, 400 |
 | DELETE | `/api/helper/feedback/:lineId` | user only | 200 `{lines}` | 403, 503, 404 |
 | POST | `/api/helper/should-have-pinged` | `{profile, ticketId}`; user only | 200 helper result plus `lines` | 400 missing fields, 403, 503 |
-| POST | `/api/helper/practice` | user only | 200 practice result | 403, 503, 409 `Turn the helper on first` while it is off, helper error status |
+| POST | `/api/helper/practice` | user only | 200 practice result | 403, 503, 409 `Turn on Watch my alerts first` while it is off, helper error status |
 | POST | `/api/helper/notice-seen` | user only | 200 status | 403, 503 |
 | GET | `/api/push` | | 200 `{publicKey, devices, dropped}` | |
 | POST | `/api/push/subscribe` | `{subscription, label?, replaces?}` | 200 `{id, label, createdAt}` | 400 invalid, 403 not the user |
@@ -799,40 +800,51 @@ alerts still have `items: []` and no `signIn`, and stay alerts about no ticket.
 | GET | `/api/avatars` | | 200 the saved avatar set: name -> `{animal?, tile?, name?}` | |
 | PUT | `/api/avatars/:name` | `{animal?, tile?}` | 200 the new set | 403 run/huddle header, 400 invalid JSON, 400 bad name, 400 `nothing to save: pick a known animal or tile`, 400 over 500 avatars |
 | DELETE | `/api/avatars/:name` | | 200 the new set | 403, 400 bad name |
-| PUT | `/api/avatars/claude/name`, `/api/avatars/codex/name`, `/api/avatars/gemini/name`, `/api/avatars/grok/name` | `{name: string \| null}` ("" or the bot's own name, "Claude", "Codex", "Gemini" or "Grok", resets) | 200 the new set | 400 body not `{name}`, 403, 400 over 500 avatars |
+| PUT | `/api/avatars/claude/name`, `/api/avatars/codex/name`, `/api/avatars/gemini/name`, `/api/avatars/grok/name` | `{name: string \| null}` ("" or the AI's own name, "Claude", "Codex", "Gemini" or "Grok", resets) | 200 the new set | 400 body not `{name}`, 403 (not the user, for a changed name), 400 over 500 avatars |
 
 Each bot (`claude`, `you` or a teammate in handle form: lowercase letters, digits and dashes, at most 64 characters) has one look: `animal` is one of `penguin, lion, tiger, fox, panda, owl, cat, bear, rabbit, koala, frog, dog` and `tile` one of `black, white, cream, sky, navy, teal, forest, mint, sand, coral, violet` (both lists in the picker's order). Values must match exactly: lowercase, no trimming, strings only. A PUT replaces that bot's look with the valid fields it sends and drops everything else (unknown fields, the old cartoon fields `face, color, hair, hairColor, hat, accessory, eyes, detail, background`, unknown animals or tiles); it answers 400 when nothing valid is left. Both fields are optional: a missing one means that bot's default, which the browser fills in. `name` is only kept on `claude`, `codex`, `gemini` and `grok` and only set through `/api/avatars/<claude|codex|gemini|grok>/name`; a PUT or DELETE of that bot keeps it. Reads clean the file the same way, so an old cartoon entry reads as nothing (and Claude's as only its name) until the next save writes the clean set. Rule: `rust/board/crates/data/src/tickets/files.rs`; schema `schemas/avatars.schema.json`.
 
-## Floating AIs
+## Floating chats
 
-The AIs that float as chats in the corner of every board (the same on every board, browser and phone), from
+Who floats as a chat in the corner of a board: the AIs on this Mac, each as its own teammate (one Claude for every
+Claude account), then the board's other teammates. The user's choice is app wide (every board, browser and phone), from
 `rust/src/floating_ais.rs` and `ckanban_core::floating_ais`. Nothing is probed on a request: installed and signed in
 come from `/api/providers`' kept probe (only a request before the board's first probe waits for it), each Claude
-account's sign-in from the board's background check, the accounts from `claude-accounts.json`.
+account's sign-in from the board's background check, who can work from the board's kept answer, the accounts and the
+teammates from small files.
 
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
-| GET | `/api/floating-ais` | | 200 `{ais: FloatingAi[]}` | 403 run, huddle or remote agent header |
-| PUT | `/api/floating-ais` | `{off?: string[], order?: string[]}`; user only (`userOnly`: the user's own browser on this Mac or their phone) | 200 `{ais}` as GET; event `floating-ais.updated` `{ais}` | 403 run, huddle or remote agent header, or not the user; 400 invalid JSON, a body that isn't an object, a list that isn't a list of AI ids (each `claude:<account id>`, `codex`, `gemini` or `grok`), over 64 ids; 415 not JSON |
+| GET | `/api/floating-ais` | query `profile?`: the board whose teammates are listed too (missing or unknown: the AIs alone) | 200 `{ais: FloatingAi[]}` | 403 run, huddle or remote agent header |
+| PUT | `/api/floating-ais` | query `profile?` as GET; `{off?: string[], on?: string[], order?: string[]}`; user only (`userOnly`: the user's own browser on this Mac or their phone) | 200 `{ais}` as GET; event `floating-ais.updated` (no list: each page asks for its own board's) | 403 run, huddle or remote agent header, or not the user; 400 invalid JSON, a body that isn't an object, a list that isn't a list of ids, over 200 ids; 415 not JSON |
 
-`FloatingAi`: `{id, kind, name, account, letter, installed, signedIn, floating}`. `id` is the AI id: `claude:<account
-id>` (one per Claude account, `claude:default` is A), `codex`, `gemini`, `grok`; `kind` `claude`, `codex`, `gemini` or
-`grok`; `name` "Claude A", "Claude B"... for Claude accounts (the account letter; the user's Claude bot name is the
-page's to add), else "Codex", "Gemini", "Grok"; `account` and `letter` the Claude account's id and letter (null for the
-others); `installed` always true (only installed AIs are listed: with Claude not installed no Claude account is);
-`signedIn` true, false or null (not known yet); `floating` false only when the id is in the saved `off`. Order: the
-saved `order` first, then the rest in the default order (Claude accounts in their list order, then codex, gemini,
-grok). A new AI or account floats with no step.
+`FloatingAi`: `{id, kind, teammate, name, does, account, letter, installed, signedIn, canWork, restsTill, why, floating}`.
+- `id`: `claude`, `codex`, `gemini`, `grok`, or `teammate:<handle>`. `kind`: the AI it runs on.
+- `teammate`: its handle, `name` its plain name, `does` its line. An AI the board has no teammate for yet has
+  `teammate` and `does` null and the AI's name.
+- `account`, `letter`: the one Claude account it is pinned to and that account's letter; null when it may use any.
+- `installed`: that AI is on this Mac (an AI that isn't is left out; a teammate on it is listed). `signedIn`: true,
+  false or null (not known yet); on Claude true when any account it may use is.
+- `canWork`, `restsTill`, `why`: as in the teammates list: whether it can answer now, else when its usage is back (ISO,
+  null when not known) and one plain line.
+- `floating`: an AI floats unless the user switched it off (a new one floats with no step); another teammate only when
+  the user switched it on.
 
-A PUT changes only the lists it sends (a list left out or null stays). Ids of AIs not on this Mac now keep their saved
-choice: a sent `off` keeps the saved off ids that aren't listed now, a sent `order` is followed by the saved ids it left
-out. Ids repeated in a list count once. Example answer:
+Order: the saved `order` first, then the rest in the default order (claude, codex, gemini, grok, then teammates by
+handle). Claude sits where the first of `claude` and any `claude:<account id>` is.
+
+A PUT changes only the lists it sends (a list left out or null stays). Ids not listed now (another board's teammates, an
+AI not on this Mac, ids of a newer version) keep their saved choice and place. Ids repeated in a list count once. The
+`claude:<account id>` ids of pages from before one Claude face are taken as that account's old face: a sent `off` switches
+Claude off only when it names every account. A teammate renamed since it was saved is found under its new handle.
+Example answer:
 
 ```json
 {"ais": [
-  {"id": "claude:b", "kind": "claude", "name": "Claude B", "account": "b", "letter": "B", "installed": true, "signedIn": true, "floating": true},
-  {"id": "claude:default", "kind": "claude", "name": "Claude A", "account": "default", "letter": "A", "installed": true, "signedIn": true, "floating": true},
-  {"id": "codex", "kind": "codex", "name": "Codex", "account": null, "letter": null, "installed": true, "signedIn": true, "floating": false}
+  {"id": "claude", "kind": "claude", "teammate": "claude", "name": "Claude", "does": "Works your tickets and answers in their chats.", "account": null, "letter": null, "installed": true, "signedIn": true, "canWork": true, "restsTill": null, "why": null, "floating": true},
+  {"id": "teammate:rex", "kind": "claude", "teammate": "rex", "name": "Rex", "does": "Reviews code", "account": "b", "letter": "B", "installed": true, "signedIn": true, "canWork": false, "restsTill": "2026-12-17T17:00:00.000Z", "why": "Claude B is out of usage.", "floating": true},
+  {"id": "codex", "kind": "codex", "teammate": null, "name": "Codex", "does": null, "account": null, "letter": null, "installed": true, "signedIn": true, "canWork": true, "restsTill": null, "why": null, "floating": false},
+  {"id": "teammate:qa-lead", "kind": "codex", "teammate": "qa-lead", "name": "QA lead", "does": "Tries to break every change", "account": null, "letter": null, "installed": true, "signedIn": true, "canWork": true, "restsTill": null, "why": null, "floating": false}
 ]}
 ```
 
@@ -1013,7 +1025,7 @@ for an unknown board.
 | GET | `/api/profiles` | | 200 `(Profile & {pathExists, running})[]` | |
 | POST | `/api/profiles` | `{name, path, baseBranch?, model?, effort?, ultracode?, provider?, codexModel?, codexEffort?, geminiModel?, geminiEffort?, grokModel?, grokEffort?, folderTurns?, workspace?: "worktree"\|"folder"}`; `~` expands | 201 `Profile` | 400 name, 400 not a directory, 400 effort, 400 provider/codexModel/codexEffort, 400 folder used by another board, 400 workspace |
 | GET | `/api/profiles/:slug` | | 200 `Profile` | 404 |
-| PATCH | `/api/profiles/:slug` | any of `name, path, baseBranch, model, mainModel, taskModels, provider, huddleProvider, helperProvider, codexModel, codexEffort, geminiModel, geminiEffort, grokModel, grokEffort, freshChatTokens, chrome, browsers, checkinOfferDismissed, effort, ultracode, copyFiles, setupCommand, cleanupCommand, doneCheck, autoHuddles, twinReviewers, keepAwake, folderTurns, lessUsed, runCapUsd, artifacts, workspace, claudeAiConnectors, stallMinutes, setupDetected` | 200 `Profile` | 400 validation; 403 `chrome`/`browsers` from a run or huddle, `browsers` user only; 403 `runCapUsd` or `doneCheck` from a run; a changed `frontDeskProvider` user only (403); 400 `frontDeskProvider` or `helperProvider` `"codex"`/`"grok"` |
+| PATCH | `/api/profiles/:slug` | any of `name, path, baseBranch, model, mainModel, taskModels, provider, huddleProvider, helperProvider, codexModel, codexEffort, geminiModel, geminiEffort, grokModel, grokEffort, freshChatTokens, chrome, browsers, checkinOfferDismissed, effort, ultracode, copyFiles, setupCommand, cleanupCommand, doneCheck, autoHuddles, keepAwake, folderTurns, lessUsed, runCapUsd, artifacts, workspace, claudeAiConnectors, stallMinutes, setupDetected` | 200 `Profile` | 400 validation; 403 `chrome`/`browsers` from a run or huddle, `browsers` user only; 403 `runCapUsd` or `doneCheck` from a run; a changed `frontDeskProvider` user only (403); a changed model or effort of an AI (`model`, `effort`, `codexModel`...: what its own teammate works with) user only (403; sending what is saved passes); 400 `frontDeskProvider` or `helperProvider` `"codex"`/`"grok"` |
 | DELETE | `/api/profiles/:slug` | | 204 | 409 board has running tickets |
 | POST | `/api/profiles/:slug/detect-setup` | body ignored | 200 `SetupDetection` | |
 | POST | `/api/profiles/:slug/detect-check` | body ignored | 200 `{command, from}`: the done check the board suggests for the folder (`npm test`/`bun run test`/`pnpm test`/`yarn test` for a `test` script in package.json, `cargo test`, `go test ./...`, `pytest` or `uv run pytest`/`poetry run pytest`), `{command: "", from: null}` when none | |
@@ -1023,7 +1035,7 @@ for an unknown board.
 | GET | `/api/profiles/:slug/file` | query `path`, `ticket?` | 200 `readFileForView()` | same |
 | POST | `/api/profiles/:slug/open-file` | `{path, ticket?}` | 200 `{ok: true}` | same |
 | GET | `/api/profiles/:slug/shell` | WebSocket (above) | 101 | 501, 403, 400, 404 |
-| POST | `/api/profiles/:slug/find-links` | user only | 200 `Linker.find()` suggestions | 403, 502 |
+| POST | `/api/profiles/:slug/find-links` | user only | 200 `Linker.find()` suggestions `{links, checked, by?}` | 403, 502 |
 | POST | `/api/profiles/:slug/automation-setup` | user only | 201 `TicketView` (new Planning ticket, `automationSetup: true`) | 403 |
 | POST | `/api/profiles/:slug/checkin-setup` | user only | 201 `TicketView` (`checkinSetup: true`) | 403 |
 | GET | `/api/chat-search` | query `q` (every word must start a word of the message, any order), `limit?` (default 8, at most 50); the page only | 200 `{hits: [{board, ticketId, title, status, uuid, at, who: "you"\|"claude", snippet}], total, indexing}`: user and Claude messages of every board's tickets, newest first, at most 2 a ticket | 403 from a run or huddle helper |
@@ -1043,8 +1055,8 @@ a browser: ...`.
 
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
-| GET | `/chats` | query `limit?`, `before?`, `ai?` (only the chats on that AI) | no `limit`: 200 `QuickChatView[]`; with `limit`: 200 `{chats, next}` | |
-| POST | `/chats` | `{text, ai?}`; user only | 201 `QuickChats.send()` result (new chat, with `ai` when sent) | 403, 400 empty message, 400 `ai` not a string or not an AI on this Mac (`unknown AI: ...`), 409 `AccountBlock` (no chat is made), 413 message too long |
+| GET | `/chats` | query `limit?`, `before?`, `ai?` (only the chats with that face) | no `limit`: 200 `QuickChatView[]`; with `limit`: 200 `{chats, next}` | |
+| POST | `/chats` | `{text, ai?}`; user only | 201 `QuickChats.send()` result (new chat, with `ai`: a face id; none: `claude`) | 403, 400 empty message, 400 `ai` not a string or not an AI or a teammate of the board (`unknown AI: ...`), 409 `AccountBlock` (no chat is made), 413 message too long |
 | GET | `/chats/:cid` | | 200 `QuickChatView` | 404 |
 | PATCH | `/chats/:cid` | `{title}` and/or `{ai}`; user only | 200 the chat (`QuickChatView`) | 403, 400 `ai` unknown or not a string |
 | DELETE | `/chats/:cid` | user only | 204 | 403 |
@@ -1054,8 +1066,8 @@ a browser: ...`.
 | POST | `/chats/:cid/stop` | user only | 200 `QuickChatView` | 403 |
 | POST | `/chats/:cid/ticket` | `{partOf?}`; user only | 201 `{ticket: TicketView, chat}` | 403, 400 bad or unknown `partOf`, 409 already a ticket, Claude still replying, no message yet, or a chat saved by the old Telegram front desk |
 | GET | `/chats/:cid/conversation` | query `limit` (1..500, default 100), `before` (index) | 200 `{entries: SessionEntry[], start, total}` | |
-| GET | `/chats/:cid/simplified` | | 200 saved plain-words versions | |
-| POST | `/chats/:cid/simplify` | `{uuid}`; user only | 200 simplified text | 403, 404 message, `SimplifyError` |
+| GET | `/chats/:cid/simplified` | query `by=1` | 200 saved plain-words versions `{uuid: text}`; with `by=1` `{uuid: {text, by}}` (who wrote it, see "Jobs"; null on older ones) | |
+| POST | `/chats/:cid/simplify` | `{uuid}`; user only | 200 `{text, cached, by?}` | 403, 404 message, `SimplifyError` |
 | GET | `/chats/:cid/rewind` | query `uuid` | 200 `{blocked, files: null, filesReason: "quick-chat"}` | 404 not rewindable |
 | POST | `/chats/:cid/rewind` | `{uuid}`; user only | 200 `QuickChats.rewind()` result | 403, 404 not a message it can rewind to (or the conversation file is missing), 409 blocked (also a chat saved by the old Telegram front desk), 400 the cut failed |
 | GET | `/chats/:cid/rewind-undo` | | 200 `{available, blocked, messages, files: 0, filesSaved: false}` | |
@@ -1065,40 +1077,49 @@ a browser: ...`.
 | POST | `/chats/:cid/key-cards/:uuid` | `{keys: {NAME: value}}` or `{self: true}`; user only | 202 `QuickChatView` with `keyCards[uuid] = {saved, self?, at}`; only names the box asked for are saved, for the chat's board (the same store as a ticket's key box); the chat carries on in a new run with a message naming the keys (never a value) | 403 user only or a chat saved by the old Telegram front desk, 400 no key or no box id, 404 box gone, 409 in flight, already answered, the chat became a ticket, or saved but not delivered |
 | POST | `/chats/:cid/connect-cards/:uuid` | `{state: "connected"\|"skipped"}`; user only | 202 `QuickChatView` with `connectCards[uuid] = {state, service, at}`; the chat carries on in a new run saying the service is connected or skipped (a hidden board message, see below) | 403 user only or a chat saved by the old Telegram front desk, 400 bad state or no box id, 404 box gone, 409 in flight, already answered (`...: you carried on in the chat` when the box was closed by a message) or the chat became a ticket |
 
-Each chat runs on one AI, its `ai`: `claude:<account id>` (a Claude account, ids from `claude-accounts.json`;
-`claude:default` is A), `codex`, `gemini` or `grok`. A chat with no `ai` (every chat made before it) counts as
-`claude:default`, for `?ai=` and for running. `?ai=` filters the kept chat list in memory (an exact match on that id;
-the pages and `next` work as without it). A Claude chat runs on its own account, never the one new runs use (Claude in
-Chrome is off on an account that isn't Chrome's). Codex, Gemini and Grok chats get the same access as a Claude chat
-(read and change files and run commands in the board's folder, the board's connections and keys) on the board's model
-for that AI (`codexModel`/`codexEffort`, ...).
+Each chat is with one face (`ai` in requests, `face` in the view): `claude`, `codex`, `gemini`, `grok` or
+`teammate:<handle>` (see "Floating chats"). `claude:<account id>` (older pages) means `claude`. Every Claude chat is
+under `claude`, whichever account it was made on, also the ones with no `ai` and the ones whose saved `ai` names an
+account; their files are not rewritten. `?ai=` filters the kept chat list in memory (the pages and `next` work as without
+it). `QuickChatView` adds:
+- `face`: who the chat is with now. A renamed teammate's chats follow it.
+- `goneTeammate`: the plain name of the deleted teammate it was with; it is listed with, and goes on with, the AI that
+  teammate ran on.
+- `claudeAccount` `{id, name}`: the Claude account its last reply ran on (only with several accounts).
 
-PATCH `{ai}` changes the AI of the chat's next replies (also while one is under way: that reply keeps its AI). Another
-Claude account carries on in the same conversation (Claude's history is shared between accounts). Another kind of AI
-starts a fresh conversation at the next reply: the old one is listed in `earlierSessions` (`{sessionId, endedAt}`), so
-the conversation still shows it, followed by a "Fresh chat from here." note. `{title}` renames as before; a body with
-neither `ai` nor `title` clears the title (as before).
+A chat with a teammate runs with its instructions, model, effort, Claude account and memory. Codex, Gemini and Grok
+chats get the same access as a Claude chat (read and change files and run commands in the board's folder, the board's
+connections and keys).
 
-`AccountBlock` (409): a new chat or a message (when no reply is under way) on a Claude
-account that is out of usage (a run hit its limit and it hasn't reset, or its saved usage says a window is full), signed
-out (as the board's background check last saw it; not checked yet: asked now) or no longer on the list:
+**Claude's account** is picked when each reply starts: the teammate's own when it is pinned to one, else the one new runs
+use, else (with "Switch by itself" on) the next in list order with usage left and signed in. The conversation is the
+same on every account. Claude in Chrome is off on an account that isn't Chrome's. When the account runs out in the middle
+of a reply it is marked out, as by a ticket's run (event `claude-accounts.switched` when new runs move too), and the
+reply goes on at once on the next account. Each change of account is a board line in the conversation (`kind: "board"`,
+uuid `account-<time>`): "Claude A is out of usage until 17:00. The chat goes on with Claude B."
+
+PATCH `{ai}` changes who answers next (also while a reply is under way: that one finishes as it was). Another AI or
+teammate starts a fresh conversation at the next reply: the old one is listed in `earlierSessions` (`{sessionId,
+endedAt}`), so the conversation still shows it, followed by a "Fresh chat from here." note. `{title}` renames as before;
+a body with neither `ai` nor `title` clears the title (as before).
+
+`AccountBlock` (409): a new chat or a message (when no reply is under way) while every account the chat may use is out
+of usage (a run hit its limit and it hasn't reset, or its saved usage says a window is full) or signed out (as the
+board's background check last saw it; not checked yet: asked now), or its other AI is:
 
 ```json
-{"error": "Claude B is out of usage until 17:00.", "code": "account-out", "ai": "claude:b",
- "until": "2026-12-16T17:00:00.000Z",
- "offer": {"ai": "claude:default", "account": "default", "letter": "A", "name": "Claude A"}}
+{"error": "Claude is resting: every Claude account is out of usage until 17:00.", "code": "account-out", "ai": "claude",
+ "until": "2026-12-16T17:00:00.000Z", "offer": null}
 ```
 
-`code` is `account-out`, `account-signed-out` ("Claude B is signed out.") or `account-gone` ("Claude C isn't on this
-Mac anymore."); `until` only for `account-out` (null when not known); `offer` the account new runs use when it has usage
-left and is signed in, else the first such account in list order, else null. "Continue on A": PATCH `{ai: offer.ai}`,
-then send the message again (for a new chat: POST it again with `ai: offer.ai`).
+`code` is `account-out` or `account-signed-out`; `until` when the first account it may use is back (null when not
+known); `error` the words to show ("Rex is resting: Claude C is out of usage until 17:00. Rex works on that account
+only."); `offer` always null (older pages read it).
 
 A reply that starts without that route check (a key box or Connect box answer's reply, a message queued during a reply,
-one held over a restart, or the account changed after the check) is checked again when it starts: no run starts, never
-on another account, and the chat keeps the refusal: `error` is the same words and `accountBlock` the same `AccountBlock`
-body plus `unsent` (the message the reply would have sent). Both are cleared by the next message. "Continue on A": PATCH
-`{ai: accountBlock.offer.ai}`, then send `accountBlock.unsent` again (a box answer's resume message carries its own
+one held over a restart) is checked when it starts, and one that hits a limit with no account left stops: the chat keeps
+`error`, the same words, and `accountBlock`, the same body plus `unsent` (the message that would go on). Both are
+cleared by the next message; sending `unsent` again goes on where it stopped (the board's own messages carry their
 `hidden="resume"` marker).
 
 A key box or Connect box in a quick chat is a conversation entry with `keys` (`{keys: [{envName, label, help?,
@@ -1283,10 +1304,18 @@ Prefix `/api/profiles/:slug`. Writes here refuse `x-ckanban-run` and `x-ckanban-
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
 | GET | `/huddle-presets` | | 200 the Team list: `@main` and the user's teammates (global and board), each with its AI settled (see "Teammates: AI, model and effort") and `about`; built-ins the user never changed are not in it (they are the gallery) | |
-| POST | `/huddle-presets` | preset fields plus `scope?` | 201 saved teammate (as the list shows it) | 403, 400 bad field or a model or effort its AI would refuse |
+| POST | `/huddle-presets` | preset fields plus `scope?` | 201 saved teammate (as the list shows it) | 403, 400 bad field or a model or effort its AI would refuse, 409 the name is an AI's own teammate (edit that one with PUT) |
 | PUT | `/huddle-presets/:name` | preset fields plus `scope?` (name from the path) | 200 saved teammate | 403, 400 as POST |
 | POST | `/huddle-presets/:name/rename` | `{name, scope?}` (the new name) | 200 `{teammate, squads, schedules}`: renamed at its level (the one asked, else the one in effect); every squad seat naming it (`preset` or `teammate`) follows: a board teammate's squads on this board, an all-boards teammate's squads for all boards and on every board without its own teammate of that name. `squads` lists `<scope>:<squad>` changed; schedules on those boards that run as it follow too, `schedules` lists `<board>:<id>` changed. Its notes files move with it, every line kept (onto a file under the new name, the lines it lacks are added; the all-boards file is copied, not moved, while a board keeps its own teammate of the old name); `notesNotMoved` (only when some file couldn't be written) lists the files left whole under the old name | 403 run/huddle header, 400 no name or `main`, 404 no such teammate, 409 the new name is taken (any teammate here or for all boards, `main`, a reserved handle) |
-| DELETE | `/huddle-presets/:name` | query `scope?` | 200 `{reset, presets}` (`presets`: the Team list; `reset: true` when the user's own one for all boards shows again) | 403, 404 not at this level, 409 a built-in |
+| DELETE | `/huddle-presets/:name` | query `scope?` | 200 `{reset, presets}` (`presets`: the Team list; `reset: true` when the user's own one for all boards shows again). The same deletion as `POST /teammates/:name/delete` with nobody named, so it only goes through for a teammate with no job, no desk and not the default | 403, 404 not at this level, 409 a built-in, 409 `{error, missing, handover}` something needs somebody first (see "Deleting a teammate") |
+| GET | `/teammates` | | 200 `{default, needsFirst, teammates, jobs}`: the one list of teammates (see "One list of teammates") | 404 board |
+| POST | `/teammates/default` | `{name, scope?}` (`name` with or without `@`) | 200 the new `GET /teammates` answer | 403, 400 no name, or `scope: "global"` for a teammate only this board has, 404 no such teammate or board, 409 the board isn't moved to the one list yet (a file of it can't be read) |
+| POST | `/teammates/first` | `{ai, name?, also?}` (setup): `ai` the AI its first teammate runs on, `name` what the nameplate says (at most 24 characters; empty: the AI's name), `also` other AIs that join | 201 the new `GET /teammates` answer. The teammate is that AI's own (`aiOf`), for all boards, the default everywhere and with the jobs (`alerts`, `small`); its handle is made from the name. A board that picked another AI gets that AI's teammate as its default | 403 run/huddle header, 400 unknown AI, a reserved or too long name, 404 board, 409 the board has a first teammate already (a second tap), the name is taken or another AI's, or the board isn't moved yet |
+| PUT | `/jobs` | `{jobs: {"<job id>": "<teammate>"}, scope?}` (ids `alerts`, `small`, `schedule:<id>`; `scope` is for `small`: this board's own, or `global`) | 200 the new `GET /teammates` answer. All are checked before any is changed | 403, 400 no jobs or not a job, 400 `alerts` or `scope: "global"` for a teammate only this board has, 404 no such teammate or schedule, 409 it can't do the job (text from outside) or the board isn't moved yet |
+| GET | `/teammates/:name/now` | | 200 where it is right now on this board (see "Right now") | 404 |
+| GET | `/teammates/:name/handover` | query `scope?` | 200 what deleting it needs (see "Deleting a teammate") | 404 |
+| POST | `/teammates/:name/delete` | `{takers: {"<key>": "<teammate>"}, default?, scope?}` | 200 the new `GET /teammates` answer plus `deleted: {id, name, label, scope, at, moved: {desks, jobs}}` | 403, 404, 409 `{error, missing, handover}` |
+| POST | `/teammates/undo-delete` | `{id}` (from `deleted`), or `{name}`: its newest deletion | 200 the new `GET /teammates` answer plus `restored: {id, name, label, desksKept: [{board, ticketId, title, who}]}` | 403, 400 neither, 404 nothing to undo, 409 the name is taken again |
 | GET | `/teammate-gallery` | | 200 `{default, ais, entries}` (below) | 404 board |
 | POST | `/teammate-gallery/:name` | `{scope?}` or no body | 201 `{teammate, scope, where}`: the teammate made from entry `:name` | 403 run/huddle header, 404 no such entry (`main` included), 400 bad scope |
 | GET | `/huddle-templates` | | 200 the squads; each roster seat has a computed `fill` (see "Squads: seats name teammates") | |
@@ -1302,7 +1331,203 @@ Prefix `/api/profiles/:slug`. Writes here refuse `x-ckanban-run` and `x-ckanban-
 | POST | `/learned/lessons/:id/drop` | | 200 result | 403, `LearnError` |
 | POST | `/learned/lessons/:id/keep` | | 200 result | 403, `LearnError` |
 | GET | `/huddle-notes` | | 200 `{notes, cap}` | |
+| GET | `/memory` | | 200 `{lines, teammates, cap, maxLength}`: what every teammate knows (see "Memory" below) | 404 board |
+| GET | `/memory/:name` | | 200 `{name, lines, cap, maxLength}`: what only that teammate learned | 400 not a name, 404 board |
+| POST | `/memory/:name` | `{text, scope?, withUser?}`; or a line as DELETE gave it back (`source` and `date` with it), to put it back | 201 the line | 403 run/huddle header, 400 empty, over `maxLength` (never cut) or bad scope, 409 already there |
+| PUT | `/memory/:name/:id` | `{text?, withUser?}` | 200 the line (a new `id` when its text changed) | same, 404 gone or changed meanwhile |
+| DELETE | `/memory/:name/:id` | | 200 the line that is gone | 403, 404 |
 | PUT | `/huddle-notes/:role/:scope` | `{notes: [{text, by?, date?, huddle?}]}`; `scope` `general` (root `huddle-notes/<role>.md`) or `repo` (`profiles/<slug>/huddle-notes/<role>.md`) | 200 the saved list `{text, by, date, huddle}` (`by` defaults to `you`; a bad date or huddle id becomes null) | 403, 400 bad role, scope, empty note or notes not a list |
+
+`/huddle-notes/_all/repo` is the board's own file (`learned-rules.md`) since Dec 2026, so its answer also has a line's
+`replies` and `ticket` when it has them; a PUT keeps those of lines it doesn't name them for. A text over 600 characters
+is a 400.
+
+### One list of teammates
+
+Every AI in use is an ordinary teammate (`aiOf`: its AI id), next to the user's own. `GET /teammates`: the default first,
+then by name.
+
+```json
+{
+  "default": "claude",
+  "needsFirst": false,
+  "teammates": [{
+    "name": "claude", "label": "Momo", "does": "Works your tickets and chats",
+    "face": { "animal": "cat", "tile": null },
+    "runsOn": { "ai": "claude", "aiName": "Claude", "model": "opus", "effort": "high", "modelLabel": "Claude Opus 5.5" },
+    "account": null, "accountName": null, "aiOf": "claude", "scope": "global", "gallery": null, "isDefault": true,
+    "canWork": false, "restsTill": "2026-12-17T14:00:00.000Z", "why": "Claude is out of usage.",
+    "learned": 2, "jobs": [{ "id": "alerts", "kind": "alerts", "title": "Tells you what needs you", "scope": "global", "off": null }],
+    "outsideJobs": { "can": true, "why": null },
+    "counts": { "desks": 1, "visiting": 0, "meetings": 0, "tasks": 2, "chats": 0, "needsYou": 1 }
+  }],
+  "jobs": [
+    { "id": "alerts", "kind": "alerts", "title": "Tells you what needs you", "note": "Alerts, the Inbox and summaries, for all boards", "scope": "global", "off": null, "who": "claude" },
+    { "id": "small", "kind": "small", "title": "Small jobs", "note": "Lessons from your corrections, simpler words, explanations, related tickets", "scope": "board", "off": null, "who": "gemini" },
+    { "id": "schedule:k3x9a2", "kind": "schedule", "title": "Weekly look", "note": "Every Monday at 09:00", "scope": "board", "off": null, "who": "claude", "enabled": true, "named": false }
+  ]
+}
+```
+
+- `default` is null and `teammates` empty before the first teammate exists (a new data folder): the board then works on
+  its AI settings alone. So does a board that isn't moved yet or whose teammates file can't be read: `default` is null
+  and only the user's own teammates are listed. `face` null: the page's default look for it. Jobs: see "Jobs"; `counts`: see "Right now".
+- Each row also has what the Team page's editor needs, for an AI's own teammate too (`GET /huddle-presets` leaves those
+  out): `prompt`, `mode`, `lead`, `canEdit`, `workspace`.
+- `needsFirst`: setup still has to make the first teammate (`POST /teammates/first`): the board has no default one, and
+  whoever is there is an AI's own or was added by the board itself (`addedBy`). False on a board that isn't moved yet.
+- **Who sits at a ticket's desk** (`Tickets::at_desk`): its own `teammate`, else the teammate of the AI its conversation
+  is on or it picked (also through its kind's row in `taskModels` or its main ticket), else the board's default. Worked out when
+  read; old tickets are never rewritten. A ticket that followed a default which is not an AI's own teammate keeps it
+  (`teammate`, `teammatePrompt`, `teammateAt`) once its first conversation starts. A ticket finds its teammate also
+  after a rename (`renamedFrom`): one that got it before (`teammateAt`, else when it was made) keeps the renamed one,
+  even when somebody new has the old name.
+- **A run** takes model and effort from the ticket, else that teammate, else the board's settings. A teammate pinned to
+  a Claude account runs on that one and waits for its reset; the ticket's `accountPin`, "Run on B" and a pick of the
+  user's own Chrome win over it.
+- **Can work now** (`canWork`, `restsTill`, `why`): one answer for all boards, kept in memory and worked out every 30 s
+  with the limit pass, and at once after an AI was probed again or a sign-in changed. A pinned teammate rests when its
+  account is out; another only when every account is (with "Switch by itself" off: when the one in use is). `restsTill`
+  is null when the reset isn't known or it isn't a limit ("Codex isn't signed in.").
+- **Fields on a save** (`POST`/`PUT /huddle-presets`): `label` (at most 40 characters) and `does` (at most 140); null or
+  "" clears one. `aiOf` can't be set: the board makes an AI's own teammate, in its one-time move or at the first mention
+  of an AI that is set up and has none. The four AI names are ordinary handles, but a new teammate (`POST`) can't take
+  the name of an AI's own: 409, also when the AI it runs on has none yet (the board makes that one), and for a rename.
+  `PUT /huddle-presets/:name` edits that one.
+- **Renaming** an AI's own teammate keeps it the default, its jobs and its AI. `PUT /api/avatars/codex/name` and the
+  teammate's `label` are the same name.
+- `GET /huddle-presets` (and `list_huddle_presets`) leaves the AIs' own teammates out: the screens that read it list
+  the AIs by themselves.
+
+### Jobs
+
+Every background job belongs to a teammate: `alerts` (tells the user what needs them, one for all boards), `small`
+(lessons from corrections, simpler words, explanations, related tickets, "Ask Claude first" on a schedule; for all boards
+or a board's own pick) and every schedule. `GET /teammates` gives the board's jobs in `jobs`, `alerts` and `small`
+first, and each teammate's own in its `jobs`. `who` null: nobody does it, and `off` says why in one line.
+
+- **Who does it**: the one picked, else the default teammate, else the first other one that is set up. A schedule: its
+  own teammate, else the teammate of the AI it names, else the default (`named: false`). `GET /schedules` gives the same
+  name as `runsAs`.
+- **Text from outside**: `alerts` and `small` read emails, issues and chat replies, so a teammate on Codex or Grok can't
+  do them: it is never offered (`outsideJobs: {can: false, why}`), `PUT /jobs` refuses it with 409, and one whose AI
+  was switched since is passed over. With nobody left who may, the job is off and no AI is asked.
+- **On what**: the teammate's AI and its Claude account. A call on Claude keeps its own model (Haiku, Sonnet for the few
+  that had it before); on another AI it gets that AI's light model, never more than the board's own setting for it. Its
+  teammate out of usage: the call fails as it does at any limit. Its AI not signed in: the job is off with the reason.
+- **`alerts` off**: the user gets one notification per wait, as with the helper off (`GET /api/helper`: `on` the
+  setting, `jobOff` the reason).
+- A schedule given with `PUT /jobs` runs as that teammate, with its model and effort; its own account pick stays.
+- **Who wrote it**: `by: {name, label, face}`, the teammate as it was then, is on messages and the `/api/messages/alerts`
+  cards, simplified replies, "Help me understand" cards, lessons and their changes, a suggested main ticket and the
+  `find-links` answer. Missing on older ones and when the board's older AI setting wrote it.
+- A board without a default teammate works by its older `helperProvider` for a job nobody was picked for (`who` and `off`
+  null).
+
+### Right now
+
+`GET /teammates/:name/now`, from what the board keeps in memory (never by reading tickets, chats or logs), this board only:
+
+```json
+{
+  "name": "nova", "canWork": false, "restsTill": "2026-12-17T14:00:00.000Z", "why": "Claude B is out of usage.",
+  "places": [{ "kind": "desk", "ticketId": "t_20261217_ab12", "huddleId": null, "chatId": null, "title": "Blue footer",
+    "state": "rest", "note": null, "step": 2, "steps": 5, "restsTill": "2026-12-17T14:00:00.000Z", "since": "2026-12-17T09:12:00.000Z" }],
+  "counts": { "desks": 1, "visiting": 0, "meetings": 0, "tasks": 0, "chats": 0, "needsYou": 0 }
+}
+```
+
+- `kind`: `desk` (a ticket where it sits and work goes on, rests, waits or is ready for the user), `task` (a step of a main
+  ticket, shown by itself), `visit` (answering in somebody else's ticket), `meeting` (a seat in a meeting under way) or
+  `chat` (a floating chat). Desks nobody has started on are not listed.
+- `state` is the desk's own (`working`, `need`, `pick`, `back`, `rest`, `idle`, `done`); a visit is `working` or `rest`, a
+  meeting seat `working`, `idle`, `rest`, `need` or `done` (`step` of `steps`: how far the meeting is). `note`: what it does or waits for. Work
+  going on comes first. `counts` counts the places by kind; `needsYou` the desks in `need`, `pick` or `back`. The list's
+  `counts` are the same numbers.
+
+### Deleting a teammate
+
+Its jobs and desks get somebody else first, in one step with the deletion. `GET /teammates/:name/handover`:
+
+```json
+{
+  "name": "nova", "label": "Nova", "scope": "global", "reset": false, "canDelete": true, "why": null,
+  "default": { "everywhere": true, "boards": [{ "board": "kanban", "boardName": "Kanban" }], "suggested": "claude", "takers": ["claude", "gemini"] },
+  "jobs": [{ "key": "small:kanban", "kind": "small", "title": "Small jobs", "note": "Lessons from your corrections, ...", "board": "kanban", "boardName": "Kanban", "suggested": "claude", "takers": ["claude", "gemini"] }],
+  "desks": [{ "key": "desk:kanban/t_20261217_ab12", "kind": "desk", "ticketId": "t_20261217_ab12", "title": "Blue footer", "status": "in_progress", "state": "working", "restsTill": null, "step": 2, "steps": 5, "running": true, "board": "kanban", "boardName": "Kanban", "suggested": "claude", "takers": ["claude", "codex", "gemini"] }],
+  "leaves": { "meetings": [{ "board": "kanban", "boardName": "Kanban", "ticketId": "t_20261217_cd34", "huddleId": "h_1", "title": "Check the plan" }], "visits": [] },
+  "squads": [{ "name": "auditors", "label": "Auditors", "board": null, "goes": false }],
+  "people": [{ "name": "claude", "label": "Momo", "face": { "animal": "cat" }, "ai": "claude", "canWork": true, "restsTill": null, "why": null, "outsideJobs": null }]
+}
+```
+
+- **Scope**: none asked: the board's own teammate, or for one all boards share the shared one together with this board's
+  version of it. A board with its own version of a shared teammate keeps it. `scope: "board"` on a version only takes
+  that back (`reset: true`, nothing to hand over).
+- **Keys**: `alerts`, `small` (for all boards), `small:<board>`, `schedule:<board>/<id>`, `desk:<board>/<ticket>`, over
+  every board that loses it. `default` is null unless it is the default somewhere; then the call needs `default`.
+- **Desks**: where work goes on, rests or waits, and tickets not started yet that name it or its AI. What only follows
+  the default goes with the new one; Done tickets keep the name.
+- **`suggested`**: the default teammate, for `alerts` and `small` when it may do them, else the first who can. `takers`:
+  everybody who may take it. A resting one may take a desk; the work goes on after its reset. A job that nobody else may
+  do has no takers, isn't asked about, and goes off.
+- **Refused** with 409 `{error, missing, handover}`, nothing changed: the default without a new one (`missing:
+  ["default"]`), the only teammate of a board (`canDelete: false`, `why`), and any key nobody (or somebody who can't) took
+  over. All of it is worked out again at the moment of deleting, so something new since the question is in `missing`.
+- **What it does**: stops the work at its desks and gives each to its taker (the desk's own hand-over), then the
+  schedules, jobs and default, takes its seat out of the squads (a squad with nobody left goes; the squads the board comes
+  with stay as they are), sets aside what it learned, and takes it out of the list. Meetings and visits under way go on to
+  their end. The work at the desks goes on with the new teammate about 10 seconds later.
+- **All or nothing**: the whole plan is written to `teammates-deleted/<id>.json` first. Anything that fails takes the rest
+  back; a board stopped halfway finishes the deletion (or the Undo) at its next start.
+- **Undo** (`POST /teammates/undo-delete`) puts everything back, also what it learned and work that was going on. A desk
+  somebody worked at since stays with them (`desksKept`), and so does a pick, schedule or squad changed since. Possible
+  for 30 days, while nobody new has the name. A message a deleted teammate hadn't read goes to whoever takes the desk
+  (or to it again after Undo). One that waits for a visitor who was deleted stays held with a line that says so (its stub
+  has `gone: true`, Send now is 409) and waits as before after Undo. Somebody new under the name starts with nothing learned.
+- User only, like every write here; nothing the board started may, with or without its run header.
+
+### Memory
+
+What the teammates remember is one memory in two parts: what every teammate knows (`:name` is `_all`: the board's lines,
+then the ones for all boards) and what only one teammate learned. A line:
+
+```json
+{"id": "3f9a1c20b7de", "text": "Run the tests before saying done.", "scope": "board",
+ "source": {"kind": "ticket", "by": "board", "ticket": "t_20261217_ab12", "huddle": null}, "date": "2026-12-17", "withUser": false}
+```
+
+- `scope`: `board` (this board) or `all` (every board). `POST` defaults to `board`.
+- `source.kind`: `user` (the user wrote it), `teammate` (`by` is who), `meeting` (`huddle`), `ticket` (`ticket`), or
+  `older` for a line from before sources were kept.
+- `withUser`: only for runs the user talks to. Other runs don't get the line.
+- `teammates`: `[{name, learned}]`, only those who learned something. `cap`: how many lines of one file reach a run
+  (30). `maxLength`: the longest line (600 characters); a longer one is refused, never cut.
+
+<a id="from-the-user"></a>Who may change it (here and with `PUT /huddle-notes`): the user's browser or phone, or a program on this Mac the board
+didn't start (the user's own terminal). Anything the board started (a run, a job's command, a check script, a floating
+chat, the board's Terminal panel) gets a 403, with or without its run header. The same check guards every change of the teammates and squads
+(`/huddle-presets`, `/huddle-templates`, `/squads`, `/teammates/default`, `/teammate-gallery/:name`, a huddle's `learnings/:id`, `/learned/changes|lessons/...`) and, on a ticket,
+`POST desk/...`, `POST limit`, `POST handoff` and `POST`/`PATCH`/`DELETE queued/:id`; and a `PATCH` that changes the board's AI
+(`PATCH /api/profiles/:p` with a `provider` other than the one it has: 403 "only the user can change the board's AI (who works
+its new tickets)", also with a run's or huddle helper's header) or sends a ticket's `provider` (403 "only the user can change
+which AI works a ticket", as with a run's header). A program in the process group or session of a live run or job counts as the
+board's too, also after it detached itself (its parent gone); one that started a session of its own, or outlives every
+process of the run's group and session, isn't found. The board's own group and session count when the daemon leads them
+(under launchd); started from a terminal, they are the terminal's and stay the user's.
+
+How long it takes: the daemon asks the system which program holds the caller's end of the connection (on a Mac directly,
+no `lsof` or `ps` started: milliseconds, a few hundred on a very busy Mac). The answer is kept while that connection is
+open, and a browser's first request on a connection (any request with `Origin`, `Sec-Fetch-Mode` or a `Mozilla/` user
+agent) starts the look at once, so later clicks on it don't wait. A look that finds nobody, or is too slow (3 s, then once
+more 30 s), isn't kept; too slow twice refuses. `CKANBAN_CALLER_LOOKUP_DELAY_MS` (contract tests only) makes every look
+wait that long first.
+
+Which run gets it: every run gets the first part and its own teammate's second part, once, at the start of its
+conversation. A ticket's teammate is who sits at its desk (see "One list of teammates"; on a board without teammates the
+AI that works it: `claude`, `codex`...). Tickets,
+tasks, planning chats, schedules, visitors in a ticket chat, meeting seats and floating chats all get it. Meeting seats
+and unattended tasks go without the `withUser` lines; a schedule's ticket gets them, as it reports to the user. Small background calls (titles, notes, learning) get none.
 
 ### Teammates: AI, model and effort, and the gallery
 
@@ -1437,14 +1662,13 @@ are `HuddleView` (huddle.ts); participant objects never include their `token`.
 |---|---|---|---|---|
 | POST | `/huddles/auto` | `{reason?, trigger?, squad?\|template?, roster?, maxCostUsd?, topic?}`; only a run of the host ticket (no huddle header) | 202 `{waiting, template, huddle}` when waiting, else 201 | 403, `HuddleError` |
 | GET | `/huddles` | query `ticket?`, `open=1` | 200 huddle list (`listSliced`) | |
-| POST | `/huddles` | `{ticketId, roster?, squad?\|template?, maxParticipants?, maxCostUsd?, topic?, confirmParallel?}`; user only | 201 `HuddleView` | 403, 400 no ticketId, 409 with `confirm: "run-active"` (UI source only), `HuddleError` |
-| GET | `/huddles/:hid` | query `before?`, `since?`, `limit?` | 200 `{huddle, you, ...messages page}` | `HuddleError` |
+| POST | `/huddles` | `{ticketId, roster?, squad?\|template?, maxParticipants?, maxCostUsd?, topic?\|question?, only?, waitUntil?, confirmParallel?}`; user only; see "Huddles: a meeting called from a desk" | 201 `HuddleView` | 403, 400 no ticketId, 409 with `confirm: "run-active"` (UI source only), `HuddleError` |
+| GET | `/huddles/:hid` | query `before?`, `since?`, `limit?` | 200 `{huddle, you, result?, ...messages page}` (`result`: the merged list, on the newest page only) | `HuddleError` |
 | POST | `/huddles/:hid/messages` | `{text, kind?: "finding", status?, reason?, lessons?}` | 201 posted message | `HuddleError` |
 | PUT | `/huddles/:hid/brief` | `{text}` | 200 `HuddleView` | `HuddleError` |
 | POST | `/huddles/:hid/status` | `{status, reason?, lessons?}` | 200 the caller's participant | `HuddleError` |
 | POST | `/huddles/:hid/close-request` | `{reason?}` | 200 `HuddleView` | `HuddleError` |
 | POST | `/huddles/:hid/participants` | participants to add | 201 `{added, huddle}` | `HuddleError` |
-| POST | `/huddles/:hid/twins` | `{handle, provider?}` (the seat to copy; the AI, default the first other AI that can run and has no twin of this seat here yet, so two calls without it add two twins: send `provider` to make a repeated tap safe, as the page does) | 201 `{twin, created, added, huddle}` | 400 no handle, bad provider, @main, a ticket session, a twin, a one-off seat or the seat's own AI; 403 not the user, @main or a lead; 404 no such seat; 409 the AI can't run, no other AI can run, Claude's budget spent, that twin already sits here, full (helpers only); see "Huddles: twin reviewers" |
 | PATCH | `/huddles/:hid/participants/:handle` | `{mode}` | 200 `HuddleView` | `HuddleError` |
 | POST | `/huddles/:hid/participants/:handle/stop` | user only | 200 `HuddleView` | 403 |
 | POST | `/huddles/:hid/participants/:handle/restart` | user only | 200 `HuddleView` | 403 |
@@ -1482,10 +1706,12 @@ Details the contract tests check (`test/contract/huddle.test.ts`, `huddle-team.t
   or from a non-helper; 409 the participant was stopped.
 - `POST .../close-request`: only @main or a lead (403); 409 until `outputs/huddles/<hid>/summary.md` exists in the host
   ticket's folder; sets `closeRequest {by, at, reason}` (a trailing full stop dropped) and tags @you; an auto
-  huddle's @main closes it at once. A user huddle's request also gets `closeAt` (10 minutes later): the board closes
+  huddle's @main closes it at once. When an auto huddle closes and no run is left to move its ticket out of In
+  progress, the board does: after @main's close it wakes the ticket once to finish, after the user's close or stop
+  it goes to Review (`outcome: "stopped"`). A user huddle's request also gets `closeAt` (10 minutes later): the board closes
   it then, or later once nothing waits for the user. While `closeAt` is set the view has `closeWaitsFor`: null, or
   what keeps it open ("a hand-in waits for your decision", "a finding is still open", "a learning waits for your
-  review", "a message for you is unread", "a helper is still working", "the huddle is paused").
+  review", "a message for you is unread", "a teammate is still working", "the huddle is paused").
 - `keep-open`: drops `closeAt` and sets `closeRequest.keptOpenAt`; the huddle then waits for the user's Close.
 - New work after the ask calls it off: a message posted by the user, or one that tags a helper (not @main) awake,
   drops `closeRequest` (with its `closeAt`) and adds the system line "The ask to close is called off: …". @main or a
@@ -1607,12 +1833,12 @@ A running huddle with one fallen-back, one waiting and one paused seat (other fi
       "ai": { "saved": { "provider": "codex", "model": null, "effort": "xhigh", "picked": true, "from": "teammate" },
               "now": { "provider": "codex", "model": null, "effort": "xhigh" },
               "state": "waiting", "until": "2026-12-16T06:20:00.000Z", "reason": "Codex hit its usage limit",
-              "line": "Codex hit its usage limit. Waiting for it until 14:20.", "onPlan": true, "newFromGallery": false } },
+              "line": "Codex hit its usage limit. Waiting for it until 14:20.", "onPlan": true, "newFromGallery": false, "meeting": false } },
     { "handle": "qa-lead", "kind": "agent", "status": "paused", "statusReason": "Claude hit its usage limit; paused until 14:45",
       "ai": { "saved": { "provider": "claude", "model": null, "effort": "high", "picked": false, "from": "gallery" },
               "now": { "provider": "claude", "model": null, "effort": "high" },
               "state": "paused", "until": "2026-12-16T06:45:00.000Z", "reason": "Claude hit its usage limit",
-              "line": "Claude hit its usage limit. Paused until 14:45.", "onPlan": false, "newFromGallery": false } }
+              "line": "Claude hit its usage limit. Paused until 14:45.", "onPlan": false, "newFromGallery": false, "meeting": false } }
   ]
 }
 ```
@@ -1621,103 +1847,100 @@ Checked by `test/contract/huddle-seat-ai.test.ts` (a Codex helper on its GPT mod
 effort, the Claude-only cap, a gallery default and a hand-picked seat falling back, a paused host with @main, the
 wake after the reset) and the unit tests in `seat_ai.rs` (waits, the stall rule, pauses, model notes).
 
-### Huddles: twin reviewers ("Second opinion")
+### Huddles: a meeting called from a desk
 
-A **twin** is the same teammate on another AI, for a second opinion in a review. One tap on a helper's seat in a
-running huddle adds its twin as a new seat (`POST /huddles/:hid/twins`); the summary then marks what both found.
-Code: `huddles/twins.rs` (seat, refusals, the automatic one), `Team::twin` in `team/store.rs` (save and reuse).
+A meeting is a huddle the user starts from a ticket's desk. Code: `huddles/meeting.rs`. The board's automatic reviews
+(`POST /huddles/auto`) never take the start options below; `only` and `waitUntil` are read from the user's own
+`POST /huddles` only.
 
-- **Saved once, reused after:** the twin is a saved teammate with `twinOf` = the copied teammate's name. The first tap
-  makes it: name `<name>-<ai>` (`reviewer-codex`; a number added when another teammate has that name:
-  `reviewer-codex-2`), the same prompt, mode, workspace, lead and canEdit, the same level (this board or all boards),
-  `provider` = that AI with `model: null` (its default) and the effort closest to the copied one's, `providerPicked:
-  true`, and **no `gallery` link** (a squad seat naming a gallery entry is filled by the teammate made from it edited
-  last, so a twin must never take @reviewer's seat). A later tap, in any huddle, reuses the teammate with that `twinOf`
-  on that AI. Two taps at once still make one (under the team's write lock). The twin's prompt is a copy: later edits
-  of the copied teammate's prompt don't reach it.
-- **Same face:** a new twin gets the copied teammate's saved look (`avatars.json`, as `PUT /api/avatars/:name`) when it
-  has one. A teammate with no saved look shows the screen's default; then the screen saves the look it shows for the
-  twin (`PUT /api/avatars/<twin>`), as the gallery add does.
-- **Rename:** renaming a teammate (`POST /huddle-presets/:name/rename`) moves `twinOf` in its twins at the same levels
-  as the squads; the twin keeps its own name.
-- **The seat:** the twin joins as a helper like any added seat (its teammate's AI, model and effort; the copied seat's
-  `focus`), with `twinOf` = **the copied seat's handle**, and one line in the huddle: "Added @reviewer-codex, a twin of
-  @reviewer on Codex." It starts at once in a live huddle. A full huddle grows by one for the user and for an
-  automatic review; a helper (lead or @main) is told to ask the user. Its task (`prompt`) is the copied seat's own
-  (the teammate's prompt plus what this huddle asked of that seat, such as whom to report to). When that task has an
-  automatic review's "You are the only reviewer" line, the twin's says it is the twin of that seat and the seat's own
-  task names its twin instead (both still report to @main). A twin the Second
-  opinion switch added has `addedBy: "second-opinion"` (the seat sheet's Chosen row says "added by Second opinion"); one
-  added by a tap has none ("picked by you").
-- **On its own first:** a seat and its twins don't get each other's posts until each has posted its own report (its
-  first message or finding): their deliveries and `GET /huddles/:hid` as that seat (`huddle_read`) leave them out, and
-  the posts held back come once with its next delivery after its first post (`heldSeen` on the participant). Until
-  then the pinned findings are held back from it too: the "@main pinned finding f1: ..." and "resolved finding" lines,
-  `huddle.findings` in `GET /huddles/:hid` (empty list) and `POST /huddles/:hid/findings {action: "list"}` (`[]`).
-  This holds for a twin added at the start, by a tap later or by the switch. Every other seat, and the user, sees
-  everything as before. @main's prompt asks it not to pin, brief or quote one side's findings before both reported.
-- **Reports to:** in a huddle with twins and no host or helper lead, every helper is told to post its findings to
-  @main and tag @you only to answer what the user asked it, so @main's summary counts them. Other huddles keep their
-  line ("leads collect findings and send @main one consolidated list").
-- **Refused** (plain `error`): the seat is @main, another ticket's session or a person; it is a twin itself; it is a
-  one-off seat (no saved teammate); the asked AI is the seat's own, can't run ("Codex can't run now: Codex isn't
-  signed in."), or is Claude after the huddle's Claude budget is spent; no other AI can run ("No other AI can run now,
-  so @reviewer can't have a twin. Codex: ..."); that twin already sits in this huddle.
-- **Spend:** a twin on Claude counts in the huddle's Claude-only cap like any Claude helper (`costUsd` per participant;
-  a seat added midway is counted from its first run). A twin on another AI runs on the user's plan.
-
-**Which AIs to offer (the web):** each helper in `HuddleView.participants` has `twin: {of, can, why, seated}`: `of` =
-the seat it is a twin of (null for others), `can` / `why` = whether this seat can have a twin at all and why not (in
-plain words), `seated` = the AIs its twins in this huddle already run on. The AIs and whether each can run come from
-`GET /teammate-gallery` `ais` (`canRun`, `why`, `atLimit`, `resetAt`). Offer first the first AI in that list's order
-that `canRun`, isn't the seat's `ai.saved.provider` and isn't in `seated` (the route's default when `provider` is left
-out); list the rest greyed with their `why`. Find the twin's own seat by `twinOf`.
+**Who can come: `GET /api/profiles/:slug/tickets/:id/meeting/options`** (same gates as the other huddle reads; starts
+nothing and adds nobody). 404 for an unknown ticket.
 
 ```json
-POST /api/profiles/b/huddles/h_x/twins  {"handle": "reviewer"}
-201 {
-  "created": true,
-  "twin": { "name": "reviewer-codex", "twinOf": "reviewer", "provider": "codex", "model": null, "effort": "xhigh",
-            "providerPicked": true, "gallery": null, "prompt": "...", "mode": "tagged", "workspace": "shared",
-            "lead": false, "canEdit": false, "source": "board", "builtin": false, "about": "..." },
-  "added": { "handle": "reviewer-codex", "preset": "reviewer-codex", "twinOf": "reviewer", "kind": "agent",
-             "savedAi": { "provider": "codex", "model": null, "effort": "xhigh", "picked": true, "from": "teammate" } },
-  "huddle": { "participants": [
-    { "handle": "reviewer", "kind": "agent", "twin": { "of": null, "can": true, "why": null, "seated": ["codex"] } },
-    { "handle": "reviewer-codex", "kind": "agent", "twinOf": "reviewer",
-      "twin": { "of": "reviewer", "can": false, "why": "@reviewer-codex is a twin of @reviewer; a twin has no twin of its own", "seated": [] } }
-  ] }
+GET /api/profiles/b/tickets/t_1/meeting/options
+200 {
+  "ticketId": "t_1",
+  "open": null,
+  "squads": [
+    { "name": "plan-review", "label": "Plan review", "purpose": "Checks the plan before any work starts",
+      "of": 3, "canCome": 2, "allAt": "2026-12-17T08:00:00.000Z",
+      "credit": { "fiveHourPct": 9, "estimate": true }, "creditNow": { "fiveHourPct": 6, "estimate": true },
+      "people": [
+        { "handle": "qa-lead", "name": "qa-lead", "ai": "claude", "lead": true, "canCome": true, "restsTill": null,
+          "why": null, "credit": { "fiveHourPct": 4, "estimate": true } },
+        { "handle": "qa", "name": "qa", "ai": "codex", "lead": false, "canCome": false,
+          "restsTill": "2026-12-17T08:00:00.000Z", "why": "Codex hit its usage limit", "credit": null }
+      ] }
+  ],
+  "teammates": [ { "handle": "reader", "name": "reader", "ai": "claude", "lead": false, "canCome": true,
+                   "restsTill": null, "why": null, "credit": null } ]
 }
 ```
 
-**"Both found" in the summary:** whoever writes the summary is told, while a seat and its twin are both in the huddle,
-to compare their findings and give each pair a part with exactly these headings, in this order (a finding keeps its
-`[MUST|SHOULD|COULD]` tag; "None." under an empty heading):
+- `squads`: every squad, with who fills its seats today (`people`), `purpose` (one plain line: built-in squads have
+  their own, others the first sentence of their description) and how many of them can come now (`canCome` of `of`).
+  `teammates`: the user's own, to pick by hand. `open`: the ticket's open meeting `{id, waitUntil}` (one at a time).
+- `canCome`: the teammate's own AI (and the Claude account picked for it) can run now. At run time a seat may still
+  move to another AI as before ("Huddles: a helper's AI"). `restsTill`: when it can come again; null when it can, or
+  when nobody knows (`why` says it: "Codex isn't signed in"). `allAt`: when all of them can come; null when they all can
+  now or one of them has no known time.
+- `credit`: about how much of Claude's 5-hour credit it would use, an estimate from what these teammates cost in their
+  last 10 meetings on this board. null: no history yet, or its AI isn't Claude. `creditNow`: only those who can come.
 
-```markdown
-### Both found: @reviewer and @reviewer-codex
-- [MUST] src/a.ts:12 - ...
-### Only @reviewer
-- [SHOULD] ...
-### Only @reviewer-codex
-None.
+**Starting:** `POST /huddles` with `question` (the same as `topic`) and at most one of:
+- `only: ["reader", "qa"]`: these go in now (a seat's handle or its teammate's name, `@` allowed). The others of the
+  roster or squad stay out: `leftOut: [{handle, name, restsTill, why}]` on the huddle, one line in it ("Went ahead
+  without @qa, who rests till 16:00."), and the helpers are told not to wait for them. 400: empty, or a name that isn't
+  in the meeting.
+- `waitUntil: "2026-12-17T08:00:00Z"` (use `allAt`): the huddle is made at once with `waitUntil` set and every helper
+  paused (`ai.meeting: true`, no runs), and starts by itself at that time. When someone's credit is known to come back
+  later than that it waits on and `waitUntil` moves; someone with no known time holds nothing back. A time already
+  past starts at once. 400: not a time, or more than 8 days ahead. It survives a board restart. **Calling it off** is
+  `POST /huddles/:hid/close`: `cancelledAt` is set, no summary is written, nobody ran. It counts as the ticket's open
+  huddle, and doesn't hold up the ticket's own start. It doesn't stand in for the board's automatic review: that one
+  starts beside it, and a meeting whose time comes meanwhile starts within a minute after the review is closed.
+- Both at once: 400.
+
+```json
+POST /api/profiles/b/huddles  {"ticketId": "t_1", "template": "plan-review", "question": "Is step 2 safe?", "only": ["qa-lead"]}
+201 { "id": "h_x", "status": "live", "topic": "Is step 2 safe?",
+      "leftOut": [{ "handle": "qa", "name": "qa", "restsTill": "2026-12-17T08:00:00.000Z", "why": "Codex hit its usage limit" }],
+      "progress": { "done": 0, "total": 1, "line": "0 of 1 done" }, "participants": [ ... ] }
+
+POST /api/profiles/b/huddles  {"ticketId": "t_1", "template": "plan-review", "waitUntil": "2026-12-17T08:00:00Z"}
+201 { "id": "h_y", "status": "live", "waitUntil": "2026-12-17T08:00:00.000Z",
+      "progress": { "done": 0, "total": 3, "line": "Starts at 16:00, when everyone can come" }, "participants": [ ... ] }
 ```
 
-The screen finds the parts by these headings (`### Both found: @a and @b`, `### Only @a`) and draws both faces on
-"Both found". Who writes it: the host (its "You host this huddle" steps), else @main: a one-reviewer review
-(`Reviewer: x`) has no host or lead, so the ticket's own run, woken with the findings (the auto-huddle prompt), writes
-the summary and compares. Rule text: `prompts/huddle.rs` `both_found_rule`; the roster line says "twin of @reviewer".
-The board's own fallback summary (a huddle closed with none) doesn't compare.
+**While it runs:** every `HuddleView` has `progress {done, total, line}` ("4 of 6 done"; helpers only, one the user
+stopped isn't counted), and each helper has `doing`, a few words ("Reading a.rs", "Found 3 things", "Rests till
+16:00", "Waits for the others"; null once the huddle is closed) and `gone`: its teammate was deleted. A meeting goes on
+when that happens: the seat keeps its name, its prompt and what it found, and shows as gone. A renamed teammate isn't
+gone.
 
-**Automations: "Second opinion: add a twin of each reviewer on another AI"** is the board setting `twinReviewers`
-(`profile.json`, `PATCH /api/profiles/:slug {twinReviewers: true|false}`, missing = off), next to `autoHuddles`. When
-on, each automatic review (`POST /huddles/auto`, the one-seat `Reviewer: x` path included; not a huddle the user asked
-for in the chat) gives each reviewer seat (a teammate's seat that isn't a lead or the host) a twin on the first other
-AI that can run, reusing a saved twin. With no other AI that can run there is no twin and one note: "Second opinion is
-on, but no other AI can run now, so @security has no twin in this review. Codex: ...".
+**At the end:** `GET /huddles/:hid` has `result`, one numbered list without repeats, each line with who found it:
 
-Checked by `test/contract/huddle-twins.test.ts`, `team_store.rs` (twins: reuse, two taps, no gallery link, taken name,
-rename) and `prompts/huddle.rs` unit tests (the summary rule for @main and the host).
+```json
+"result": { "summary": "huddles/h_x/summary.md", "items": [
+  { "n": 1, "level": "must", "text": "src/a.ts:3 - going back skips page 2 - reset it", "by": ["reviewer", "qa"] },
+  { "n": 2, "level": null, "text": "Keep the old name", "by": ["reviewer"] } ] }
+```
+
+- null until the huddle ended, every helper is done or a summary exists, and for one called off. `level`: `must`,
+  `should`, `could`, or null (an answer to a question has no tag). Only the newest page has `result` (not `before`).
+- It is read from the summary's `## Findings` part. Whoever writes the summary (the host, else @main) is asked for
+  exactly that: one list, the most important first, each thing once, ending in `(found by @a and @b)`, "None." when
+  there is nothing (`prompts/huddle.rs` `MERGED_LIST_RULE`; change it and the reader together). Without one, the
+  pinned findings, then the helpers' own lines that start with a MUST, SHOULD or COULD tag; the same place and mostly
+  the same words make one line with both names. Two reviewers on different AIs are just two names.
+
+**Twins are gone.** Earlier versions could add a "twin" of a reviewer on another AI. The route is gone (404), a board's
+saved `twinReviewers` is ignored, and `twinOf` on a saved teammate is kept in its file but not read: that teammate is
+an ordinary one. Old huddles with a twin open as before, its seat is a helper like any other (the view leaves out
+`twinOf`), and the old summary headings (`### Both found: @a and @b`, `### Only @a`) are read into `result` as one list.
+
+Checked by `test/contract/huddle-meeting.test.ts` (all of the above, a board restart while one waits, an old meeting with
+a twin, and an automatic review and a plan review from start to finish) and the unit tests in `meeting.rs`.
 
 ## Tickets: list, create, read, change, delete
 
@@ -1772,11 +1995,10 @@ else is 400: planned tickets are retired. From a run, an unsuitable
 **Which AI.** `provider` is `"claude"`, `"codex"`, `"gemini"`, `"grok"`, or null/`""`/missing (inherit); anything else 400 `"x" is not an AI.
 Use "claude", "codex", "gemini" or "grok".`. A ticket's AI resolves as: the AI of the conversation it already has
 (`conversationProvider`, else claude when a conversation started before the field existed), else its own `provider`,
-else (tool tickets) its kind's Task models row `provider`, else its main ticket's, else the board's `provider`, else
-claude (`Tickets::provider_of`). A tool ticket created by a main ticket's run gets the resolved one written as
-`provider`, with its model and effort from that AI (Claude: the kind's Task models row or default; Codex: a row that
-picks Codex, else the board's `codexModel`/`codexEffort`, else none; Gemini and Grok the same with `geminiModel`/
-`geminiEffort`, `grokModel`/`grokEffort`). `model` and `effort` are checked against the
+else (tool tickets) its kind's `taskModels` row `provider`, else its main ticket's, else the board's `provider`, else
+claude (`Tickets::provider_of`). On a board with neither a `provider` nor a default teammate, where Claude isn't set up
+and another AI is, a ticket nobody picked an AI for gets that AI instead (`ai_before_setup`). A new tool ticket gets the AI of whoever does it written as `provider`, with a model
+and effort (see "Who does tasks"). `model` and `effort` are checked against the
 ticket's AI (a Codex ticket takes Codex model ids and the efforts none to ultra, a Gemini or Grok ticket its AI's ids and low to xhigh; a
 Claude ticket refuses them). A run
 saves `conversationProvider` when it starts the ticket's first conversation (a Planning chat counts) and, for an AI
@@ -1809,6 +2031,96 @@ for an AI other than Claude; a note `Handed off from Claude to Codex (Claude's u
 - `usedConnections: true` is written the first time a run calls a claude.ai connector tool (`mcp__claude_ai_*`).
 - The old chat in the conversation view: see `GET /conversation` (one `handoff` entry, `?earlier=<n>`). Chat
   search, tool and subagent details still read it.
+
+**The desk.** Every ticket view (lists, events and the full view) carries `desk`, built from memory only (rust
+`index/desk.rs`; no file is read): `{who, state, for?, restsTill?, byItself?, step?, steps?, doing?, since?, visiting?,
+meeting?, held?, heldForVisitors?, undo?}`. `who` is the handle of the teammate at the desk: the ticket's own (`teammate`, by its
+name now after a rename), else its AI's own teammate, else the board's default; the AI's id on a board without
+teammates. `state`, first match wins: `working` (its run is on; `step`/`steps`/`doing` from the run's plan, the step marked
+doing, else the first not done), `empty` (no AI is signed in: `waitsForAi.nobody`; `who` is null and `for` says who sits there once one is), `meeting` (it
+hosts a huddle still going: `meeting: {id, done, total}` helpers), `back` (rest over, the start is due), `pick`
+(resting and nobody starts it by itself: automatic continue off or used up), `rest` (at its usage limit or waiting to
+start: `restsTill`, `byItself: true`), `done`, `need` (it waits for the user: questions, blocked, failed, Review),
+`idle`. A Done ticket carries only `who` and `state`. `visiting`: visitors (chat guests) answering now; `held`: the
+user's messages kept for it (`queued[].state: "held"`); `heldForVisitors`: messages kept for a visitor at its limit;
+`undo: {who, at}` while Undo of the last carry on is offered. The full view (`GET /tickets/:id`) adds `been: [{who,
+kind: "desk"|"visit", from, to, restsTill?}]`, oldest first (`to` null: still here). In lists (`GET /tickets`) each
+`guestTurns` stub is short: `{id, key, kind, ai, teammate?, avatar?, status, at, startedAt?, endedAt?, notePending?,
+hasAnswer?, restsTill?, cut: true}` (the text and answer come from `GET .../guests`). At start the board marks `cut`
+any visitor turn an earlier daemon left `working` or `queued` (one that was killed), so no card shows a visitor nobody
+runs.
+
+**A message to a resting teammate waits.** While a ticket rests (`outcome: "limit"` with a limit that hasn't reset a
+minute ago, or `waitsForAi` in Ready) a message the user sends (typed, a form's answer, an outside chat) is kept in
+`queued` with `state: "held"` (202, nothing starts) and survives a restart. It is read once, when the rest ends:
+the reset (the automatic continue, which then sends the first held message as its prompt with a hidden note to carry
+the cut-off work on, the rest in the same run, and no "continue"), `POST desk/try-now` (also `POST queued/:id`, the
+banner's Continue now), another Claude account with usage left, or someone who carries on (the new one gets them
+after the summary). A held message turns the automatic continue on (`limit.autoFor`: put back when the last one is
+taken back); so does a message of the user's that the cut-off run never read. It is edited (`PATCH queued/:id`) and taken back (`DELETE queued/:id`) like a queued one; a move of the
+card by hand (not to Ready) makes it `unsent`. Any other run that takes the ticket over takes the held messages along;
+a run the limit cuts off puts the ones it never read back to `held`. Other senders keep their rules at a resting
+desk: another ticket's message and a planner's start a reply at once as before (it hits the limit again if the AI is
+still out); a follow-up isn't due while the limit waits; a huddle's wake starts the run, which takes the held messages
+along; an automation's item waits in `queued` as before.
+
+**A message to a visitor who rests.** A chat guest whose AI is signed in but at its usage limit doesn't fail: its turn
+is kept with `status: "held"`, `restsTill` (when known) and its words (`fullText` too when longer than 4,000
+characters), survives a restart and the 30-turn cut, and runs once that AI can run again (the limit watcher, every
+30 s). A turn the limit cuts off before it answered or changed a file is held again (`cutOff: true`): it waits for
+the reset its AI named (30 minutes when it named none), whatever the meters say. A guest pinned to a Claude account at
+its limit waits too. At most 3 held per guest (429 past that). `PATCH`/`DELETE`/`POST queued/:turnId` edit, take back and send it now; one that was sent meanwhile is a
+409 (`this message was already sent to @codex`), and one changed before it goes out is sent with its new words. After a
+restart it waits for its `restsTill` until the AI's meter is known again. An AI that isn't installed or signed in still
+fails at once.
+
+**Carry on and undo.** Every change of who sits at the desk is one hand-off (`runloop/handoff.rs`): a new
+conversation that starts with the summary, the old chat kept in `earlierSessions` (`handoff.fromTeammate`,
+`handoff.toTeammate` when a teammate sat there), also between two teammates on the same AI. The summary names the
+plan's steps and the one it stopped at (`## <who>'s plan`, `[stopped here]`). `teammate`, `teammateAt`
+(now), `teammatePrompt`, `provider`, `model`, `effort` and `accountPin` come from the new one, in the same write; an AI's
+own teammate leaves only `provider` (the ticket finds it by its AI, also after a rename). `POST /handoff` and a PATCH
+of `provider` hand the ticket to the AI by its own name (its teammate fields cleared; a model or effort the new AI
+takes stays). The old values are kept in `deskUndo` (hidden from views; `desk.undo` shows it) until the user's next
+message, a move by hand or another carry on. A waiting message the user changes or takes back is changed or gone there too. Undo stops the new one's run first if it works (waits up to a minute),
+then puts back who sat there, their conversation, the wait they were in and their plan; the messages that waited (and
+any the new one already read) wait for them again, or, when nobody rested, the user's own become `unsent` and those
+from other tickets and the board go out to the one who is back; the new one's chat stays as an earlier session
+`{sessionId, endedAt, provider, undone: true, who}`. Files changed meanwhile stay; the answer names them.
+
+**A ticket's teammate.** `POST /tickets` takes `teammate` (a teammate's name or an AI): its AI, model, effort,
+instructions and Claude account come with it, with `teammateAt` now (a model or effort the body names wins; another `provider` in the body loses to
+the teammate's AI, with any model or effort that AI doesn't know); 404 `There is no teammate
+@x on this board.`. A ticket about to start from Ready while its teammate rests (its AI, or its pinned Claude
+account, at its usage limit) or while no AI is signed in gets `waitsForAi {..., desk: true, nobody?}` and starts by
+itself once it can (Claude on any of its accounts has no meter of its own: its run finds the limit and rests as
+before). A resting teammate the user gives another AI carries on at each desk where it rests, on that AI.
+
+**Who does tasks.** When a tool ticket is made (`POST /tickets` from a main ticket's run, `follow-up-work`, a feature's
+schedule or automation with nobody picked) a teammate is copied onto it: `teammate`, `teammateAt`, `teammatePrompt`, `provider`,
+`model`, `effort` and, when it is pinned to a Claude account, `accountPin`. A later change at the desk or of the
+teammate leaves tasks that exist. Who, first match wins:
+
+1. the `teammate` of the call (a name or an AI's id): 404 `There is no teammate @x on this board.`, 400 with a `provider`
+   it doesn't run on. A `provider` alone: the board's row or whoever is at the desk when on that AI, else its own teammate;
+2. the board's `taskModels[kind]`: its `teammate` (one that is gone: its AI's own), or the own teammate of its `provider`;
+3. `kind: "review"`: another teammate than who built the work (the `build` and `fix` tasks it waits for, also through
+   other tasks; none: whoever is at the desk) that can work now, a reviewer (made from the gallery's, or named
+   `reviewer`, `reviewer-*`) first, then whoever is at the desk, the AIs' own, the others; with a saved model or effort for reviews
+   only those on the desk's AI. Nobody else can: step 4, `sameReviewer: true`, a note on the ticket, and its report
+   starts its checks with "Reviewed by the same teammate that built it: no other teammate could work.";
+4. whoever is at the main ticket's desk now.
+
+Model and effort, each: the call's; else the row's, on the AI it was saved for; else for `build`, `fix` and `test` the
+teammate's own (Claude's own teammate: only where lighter than the usual); else the usual: Claude `explore` and `with_you`
+sonnet medium, `build`, `fix` and `test` opus medium, `review` fable high, `group` and `round` sonnet low; another AI
+the board's setting for it (`codexModel`, `codexEffort`...), else none. A task whose teammate rests waits as a desk does (`waitsForAi.desk`). Setting
+`provider` to another AI on a task without a conversation takes the teammate off it.
+
+`PATCH /api/profiles/:slug` `taskModels`: kind → `{model, effort, provider?, teammate?}`, null clears. `teammate` must
+exist (400) and is saved with its AI as `provider`, so an older version reads the row; `model` and `effort` are checked
+against that AI. `""` for one: the usual; a row with nothing in it, or (except `build`, `fix`, `test`) with today's usual
+values, isn't kept. A row equal to the saved one always is. Renaming a teammate renames it here.
 
 **The board's helpers.** The board settings `huddleProvider` and `helperProvider` pick the AI
 of its huddle helpers and its short helper answers (side calls); each is an AI id or
@@ -1914,14 +2226,14 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
 | POST | `/chat` | `{text, fresh?, keep?}` | 202 `TicketView` (the user's message naming a guest, `@codex` or a teammate, goes to that guest only and adds `guestTurn: <id>`: see "Chat guests" below; a fourth message waiting for one busy guest is 429; the user's own message, not a run's, huddle's or outside session's, closes the chat's newest open Connect box as `connectCards[uuid] = {state: "carried", service, at}`, as in a quick chat; while a run works, the message is in `queued` and steers it; `/model` and `/effort` only set the ticket and its `notice`; from outside the board (see `x-ckanban-source`) also an `outsideIn` mark, newest 30) | 400 no text, 403 run rights, 409 loop or conflict, 500 other refusals (see Quirks) |
-| POST | `/queued/:msgId` | body ignored | 202 `TicketView` (sends a message left unsent by Stop now; a message waiting for the turn of an AI without `steer` (Gemini, Grok): Send now, the turn ends early (ACP `session/cancel`) and the message starts the next one) | 404, 409 |
-| PATCH | `/queued/:msgId` | `{text}` | 200 `TicketView` | 400, 404, 409 |
-| DELETE | `/queued/:msgId` | | 200 `TicketView` | 404, 409 |
+| POST | `/queued/:msgId` (all three: not a run, a huddle helper or a remote agent, 403) | body ignored | 202 `TicketView` (sends a message left unsent by Stop now; a message waiting for the turn of an AI without `steer` (Gemini, Grok): Send now, the turn ends early (ACP `session/cancel`) and the message starts the next one) | 403, 404, 409 |
+| PATCH | `/queued/:msgId` | `{text}` | 200 `TicketView` | 400, 403, 404, 409 |
+| DELETE | `/queued/:msgId` | | 200 `TicketView` | 403, 404, 409 |
 | POST | `/stop` | body ignored | 200 `{stopped}`; the user's Stop on a main ticket gives `{stopped, tools}` | 403 run rights |
 | GET | `/context` | | 200 cached context usage. Claude: its `/context` report with categories. Codex, Gemini, Grok (`contextTotal`): the run log's last `system`/`context_usage` event as `{report: {model, used, window, percent, categories: [], mcpServers: [], builtinTools: [], memoryFiles: [], skills: [], provider}, checkedAt}` | 409 an AI with neither `contextPanel` nor `contextTotal` |
 | POST | `/context` | user only | 200 fresh context usage (another AI: its last reported numbers again, nothing started; none yet: `error` says so) | 403, 409 |
 | GET | `/activity` | query `before` (byte offset) | 200 `{entries: ActivityEntry[], before}` | 400 bad offset |
-| GET | `/conversation` | query `limit` (1..500, default 100), `before`, `earlier` | 200 `{entries: SessionEntry[], start, total, title}`. Earlier sessions come first, each followed by a board note; a chat left behind by a hand-off is not listed message by message: one entry `{uuid: "handoff-<sessionId>", at, role: "assistant", kind: "board", text: "Handed off from Claude to Codex: ...", handoff: {from, to, at, reason, summaryFile, summary, earlier, messages}}` stands for it (`summary`: the text sent; `earlier`: its index in `earlierSessions`; `messages`: its entry count, null when it can't be read). `?earlier=<n>`: only earlier session `n`'s entries (no `rewind`), paged the same way. A user message sent while the run worked (a steer: Claude's queued message, a Codex message inside a running turn) has `steer: true`; it closes the questions form above it only when it is the form's answers ("My answers:"), so that form stays open, in the page and in the session's `openForm`. A questions form entry's questions may carry `images: string[]`, each `/api/attachments/<name>` of an image (markdown and full board URLs reduced to that path, local paths swapped for the copy the tool's `Photo saved:` lines name, anything else left out; no key when none is left) | 404 no earlier session `n` |
+| GET | `/conversation` | query `limit` (1..500, default 100), `before`, `earlier` | 200 `{entries: SessionEntry[], start, total, title}`. Earlier sessions come first, each followed by a board note; a chat left behind by a hand-off is not listed message by message: one entry `{uuid: "handoff-<sessionId>", at, role: "assistant", kind: "board", text: "Handed off from Claude to Codex: ...", handoff: {from, to, at, reason, summaryFile, summary, earlier, messages}}` stands for it (`summary`: the text sent; `earlier`: its index in `earlierSessions`; `messages`: its entry count, null when it can't be read). A turn the user undid (`POST /desk/undo`) is one entry `{uuid: "undone-<sessionId>", kind: "board", text, undone: {who, provider, earlier}}` at the time of the undo, between the messages of the chat that went on. `?earlier=<n>`: only earlier session `n`'s entries (no `rewind`), paged the same way. A user message sent while the run worked (a steer: Claude's queued message, a Codex message inside a running turn) has `steer: true`; it closes the questions form above it only when it is the form's answers ("My answers:"), so that form stays open, in the page and in the session's `openForm`. A questions form entry's questions may carry `images: string[]`, each `/api/attachments/<name>` of an image (markdown and full board URLs reduced to that path, local paths swapped for the copy the tool's `Photo saved:` lines name, anything else left out; no key when none is left) | 404 no earlier session `n` |
 | GET | `/tool/:toolUseId` | | 200 tool call detail (current and earlier sessions) | 404 |
 | GET | `/agent/:toolUseId` | | 200 subagent detail | 404 |
 | GET | `/workflow/:toolUseId/script` | | 200 `{script}` | 404 |
@@ -1949,8 +2261,8 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | GET | `/setup` | | 200 `{running, runningMs, needed}`: a setup runs for this ticket now (for `runningMs`), and whether a POST would start one; no command runs | |
 | POST | `/setup` | | 200 `Board.runSetup()` result | 403 run of another ticket |
 | POST | `/planning-command` | | 200 `{command}` | 400 |
-| GET | `/simplified` | | 200 saved simplified replies | |
-| POST | `/simplify` | `{uuid}` | 200 simplified reply | 403 run header, 404, `SimplifyError` |
+| GET | `/simplified` | query `by=1` | 200 saved simplified replies `{uuid: text}`; with `by=1` `{uuid: {text, by}}` (who wrote it, see "Jobs"; null on older ones) | |
+| POST | `/simplify` | `{uuid}` | 200 `{text, cached, by?}` | 403 run header, 404, `SimplifyError` |
 | GET | `/help` | | 200 `{cards, busy, recap}` | |
 | POST | `/help` | `{kind}` (one of `HELP_KINDS`) | 200 `Helper.ask()` result | 403 run header, 400 kind or nothing to explain, `HelpError` |
 | POST | `/done-check` | `{action: "retry"\|"override"}`; user only | `retry`: 202 `TicketView` (resumes the session for another round of up to 2 checks); `override`: 200 `TicketView` (Mark done anyway: outcome `done`, a task also moves to `done`) | 403 run or huddle, 400 action, 409 running or the check isn't waiting on the user |
@@ -1971,9 +2283,10 @@ Run facts the contract tests pin down (`test/contract/runs-*.test.ts`):
   `@gemini`, `@grok`, `@claude` or a teammate by name goes to that guest only: 202 with the ticket view plus
   `guestTurn: <turn id>`; nothing is queued, steered or started on the ticket and its AI, conversation and model stay.
   Mentions in code spans or fences, emails (`a@b.com`), `@scope/pkg`, `@main` and unknown names don't count (an
-  unknown name is a normal message). One guest per message: the first that names an AI or a teammate (an AI's name
-  always means the AI); the turn's `notice` says "Only @codex was asked; mention @gemini in its own message." when it
-  named more. A teammate can't be saved or renamed to `codex`, `gemini`, `grok` or `claude` (400). The guest's turn
+  unknown name is a normal message). One guest per message: the first that names a teammate (by handle) or an AI
+  (an AI's name nobody else has means that AI's own teammate, also after a rename; an AI that is set up and has none
+  gets one now); an AI's own teammate keeps the AI's id as `key` (`kind: "ai"`); the turn's `notice` says "Only @codex was asked; mention @gemini in its own message." when it
+  named more. The guest's turn
   stub is in the ticket's `guestTurns` (newest 30) before it runs: `{id, key, kind: "ai"|"teammate", ai, model,
   effort, modelLabel, teammate, avatar, askedBy: "user", at, text, status: "queued"|"working"|"done"|"failed"|"cut",
   statusLine, activity?, notice, startedAt, endedAt, readOnly, readOnlyWhy, plan (not Claude: on the user's plan),
@@ -1998,8 +2311,8 @@ Run facts the contract tests pin down (`test/contract/runs-*.test.ts`):
   lastTurnEndMs, lastChatAt, lastTitle, lastStatus, headAtEnd, turns}`), resumed on its next mention when its AI is the
   same and still has it, else started fresh (one status line says so); a resume the AI no longer has is retried once
   fresh. A second mention of a working guest waits (`queued`) and runs next; a fourth waiting one is refused (429).
-  The guest runs on its AI's own provider (board model and effort for a plain AI; a teammate's AI, model, effort and
-  prompt), with an Ask pass on this ticket (`CKANBAN_ASK`), for at most 30 minutes. The ticket's AI gets each new answer
+  The guest runs on its AI's own provider (its teammate's model, effort, prompt and Claude
+  account: a guest pinned to an account that is out fails at once with "Claude B is at its limit till 14:00, so ..."), with an Ask pass on this ticket (`CKANBAN_ASK`), for at most 30 minutes. The ticket's AI gets each new answer
   (up to 1500 characters) and the guest's changed files once, as a `<ckanban-context note="Guests">` block with the
   user's next message (a steer, a new run's prompt, or the prompt of a work run), never with a message the board or
   another ticket sends (a huddle's wake, a follow-up). `notePending` turns false when the ticket's AI has read that
@@ -2122,7 +2435,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | POST | `/run-plan` | `{items: [{text, state}]}`: the whole list each call (replaces the saved one); at most 20 steps, each text one line (spaces squeezed) of 1 to 120 characters, `state` one of `todo`, `doing`, `done`, `dropped` (`todo` when left out); only the ticket's own run or chat, not a huddle helper | 200 `{runPlan}`; sets `runPlan` `{items: [{text, state, added?: true}], at, runStartedAt}` (`added` on steps whose text wasn't in this run's first list; `runStartedAt` is the ticket's when written, null when none). Step times, by the server's clock: `startedAt` when a step first turns `doing` (a step ticked `done` without being `doing` starts at the plan's `mark.at`, where the last ended step ended, else at `runStartedAt`), `endedAt` when it turns `done` or `dropped` (a step dropped before it started gets none; back to `todo` clears them; back to `doing` keeps its start). When the ticket's `runTools` belongs to this run, `toolsAt` copies `runTools.ms` at the step's start and `tools` holds what its tools took by kind once it ends. When the saved list's `runStartedAt` differs from the ticket's now (a new run), the saved list first moves to the front of `runPlanHistory` (at most 10, newest first). A list is never cleared when its run ends | 403, 400 not a list, empty, too many, empty or too long text, unknown state (each with a short example) |
 | POST | `/branch` | | 201 `{ticket: TicketView, warning}`; the copy keeps the source's AI (`provider`, `conversationProvider`); for Gemini and Grok its `earlierSessions` holds `{sessionId, endedAt, copied: true, carried, upTo}` so the chat shows the source's messages above its own | 403 run header, 400 (also: the AI has no `branch` capability, or no conversation yet), 409 |
 | POST | `/move` | `{board}` | 201 `TicketView` on the target board | 403 run header, 404 board, 400 |
-| POST | `/follow-up-work` | `{title, body, start?, important?}` | 201 `TicketView` of the new work | 403 run header, 400 (also on a main ticket: its own plan adds steps) |
+| POST | `/follow-up-work` | `{title, body, start?, important?, teammate?}` | 201 `TicketView` of the new work, done by `teammate` (see "Who does tasks") | 403 run header, 404 unknown teammate, 400 (also on a main ticket: its own plan adds steps) |
 | POST | `/send-file` | `{path}`: an absolute path inside the ticket's outputs folder or its working folder (`workdir`, else `worktree`, else the board's folder) after links are resolved, not hidden (no part starting with `.`), an attachment kind, at most 25 MB; only the ticket's own run or chat (not the user, a huddle helper, a remote agent or another ticket's run) | 201 `{name, url, bytes, image}`: the file copied into the attachments (`url` is `/api/attachments/<file>`) | 403 not the ticket's own run, or outside its folders or hidden; 404 no such file; 400 empty or relative path, a folder; 415 a kind the chat can't show; 413 over 25 MB. Each refusal names where the file is and what to do instead |
 | POST | `/follow-up` | `{after?, at?, note?, cancelOnReply?}` | 201 `TicketView` | 403 run of another ticket, 400 |
 | POST | `/follow-up/now` | body ignored; user only (no run header) | 202 `TicketView` | 403, 400 |
@@ -2136,6 +2449,11 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | POST | `/cap-continue` | `{addUsd}` | 202 `TicketView` | 403 run header, 400, 409 |
 | POST | `/stall` | `{action: "stop"\|"wait"\|"restart"}` | 200 `TicketView` | 403 run header, 400, 409 |
 | POST | `/limit` | `{action: "continue"}`, `{action: "run-without-chrome"}` (Claude accounts: run on B, lasting), `{action: "use-chrome-account"}` (Use A again: ends it) or `{auto: boolean}` | 202 `TicketView` for continue, 202 `{account, ticket}` for run-without-chrome, 200 `TicketView` for use-chrome-account and auto | 403 run header, 400, 409 |
+| GET | `/desk/options` | | 200 `{who, running, options: [{who, kind: "teammate"\|"ai", ai, aiName, modelLabel, canWork, why, restsTill, knows: "started"\|"worked"\|"visited"\|null, lastHere, visiting, desks, free, sameAi, loses: ["chrome"\|"connections"]}], resting: [{credit, name, restsTill, who: []}], likely, uses: {chrome, connections}}`: who can carry on here and why (knows this desk, at `desks` other open desks, `free`), what each would do without, who rests till when grouped by shared credit (an AI, or one Claude account when several), and the likely one (one who knows the desk, else the board's default teammate, else the first who can; another AI first). Options that can work and know the desk come first | 404 |
+| POST | `/desk/carry` | `{who}` (a teammate's name or an AI); user only | 202 `{ticket, handoff}`; the new one starts at once when the ticket rested or has a chat, a ticket that never ran just gets it | 403 not the user, 400 no `who`, 404 unknown name, 409 working (`@x is working at this desk right now: stop it first, then @y can carry on.`), already there (`@x already sits at this desk.`), can't work now (`@x can't carry on now: Codex is at its limit until 16:00.`), another took over meanwhile (two at once: one wins) |
+| POST | `/desk/undo` | user only | 200 `{ticket, undone: {who, from, stopped, files: [{path, how}], moreFiles, message}}` | 403, 409 nothing to undo (`There is nothing to undo at this desk any more.`), or the one before was deleted (`@x was deleted, so it can't come back to this desk.`; `desk.undo` is left out then) |
+| POST | `/desk/wait` | `{at?}` (ISO, still to come); user only | 200 `TicketView`: it starts again by itself at `at` (none: at its known reset), also after the day's automatic continues are used up or were turned off (`limit.userSet` / `waitsForAi.userSet`; due exactly at `at`) | 403, 400 bad or past `at`, or no `at` with an unknown reset, 409 nobody rests here |
+| POST | `/desk/try-now` | user only | 202 `TicketView`: the rest ends now with the first held message (today's Continue now) | 403, 409 |
 | GET | `/handoff` | | 200 `{provider, chat, running, paused, uses: {chrome, connections}, ais: [{id, name, ready, why, atLimit, resetAt, current}]}`: `provider` the ticket's AI, `chat` its chat's AI (null: no chat yet), `paused` waiting at its usage limit, `uses.chrome` why it needs Claude in Chrome (`used`, `browser`, `needs`, `tag`) or null, `uses.connections` it called a claude.ai connector; `ais` Codex first, then Claude, Gemini, Grok: `ready` installed and signed in (the kept `/api/providers` probe; true before the first probe), `why` plain words when not, `atLimit` and `resetAt` (ISO or null) from Codex's, Gemini's and Grok's plan meters, for Claude when every Claude account is out of usage (reset: the first one back), and for the AI whose limit pauses this ticket (`limit.resetAt`) | 404 |
 | POST | `/handoff` | `{provider}`; user only | 202 `{ticket: TicketView, handoff: {from, to, at, reason, summaryFile, summary, earlier}}`: the hand-off (see "Hand-off to another AI"), then the new AI starts at once with the chat message `Continue the work on this ticket. You take over from Claude: the hand-off summary below says where it stands.` (the usual chat path; the summary goes at the end of its prompt) | 403 run or huddle header; 400 no provider, an unknown AI, the same AI as the chat's, no chat yet (`This ticket has no chat yet: pick Codex in its settings instead.`); 409 running (`Claude is working on this ticket right now: stop it first, then hand it to Codex.`), the AI isn't set up (`Codex isn't installed on this Mac. Set it up in Settings, then hand the ticket over.` / `... isn't signed in. ...`), at its limit (`Codex is at its usage limit until 18:30: pick another AI.`) |
 | POST | `/check-pr` | | 200 `{state, ticket}` | |

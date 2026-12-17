@@ -174,7 +174,7 @@ pub struct MainRole {
     pub sub_feature_of: Option<IdTitle>,
     /// No tickets in its family yet and not a sub-feature: it may decide the job is small and run as one session.
     pub small_job: bool,
-    /// The board's Task models setting as stored (each kind's `{model, effort}`); checked like Bun's `validPick`.
+    /// The board's "Who does tasks" setting as stored (each kind's `{model, effort, provider?, teammate?}`).
     pub task_models: Option<Value>,
 }
 
@@ -205,6 +205,8 @@ pub struct ToolRole {
     pub folder_copy: bool,
     /// Its description has a `## Land on main` section: a fix after the feature went live, landing its own commits.
     pub land_on_main: bool,
+    /// A review by the teammate that built the work (`sameReviewer`): its report says so.
+    pub same_reviewer: bool,
 }
 
 impl ToolRole {
@@ -341,6 +343,14 @@ pub struct Huddle {
     pub topic: Option<String>,
     pub host_rules: Option<String>,
     pub auto: Option<AutoReason>,
+    /// People of the squad who didn't come: the user started the meeting without them.
+    pub left_out: Option<Vec<LeftOut>>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct LeftOut {
+    pub handle: String,
 }
 
 impl Huddle {
@@ -378,8 +388,6 @@ pub struct HuddleParticipant {
     pub copy: Option<HelperCopy>,
     pub status: String,
     pub kind: String,
-    /// A twin's seat: the handle of the seat it copies (the same teammate on another AI).
-    pub twin_of: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

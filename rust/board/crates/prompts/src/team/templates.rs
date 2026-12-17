@@ -142,7 +142,7 @@ pub fn template_brief(t: &Obj, budget: f64, topic: Option<&str>) -> String {
     }
     let rules = js::trim(s(t, "hostRules"));
     if !rules.is_empty() {
-        lines.push(format!("Host rules (how this huddle runs):\n{rules}"));
+        lines.push(format!("How this huddle runs:\n{rules}"));
     }
     if jsv::truthy(t.get("rounds")) {
         lines.push(format!(
@@ -181,7 +181,7 @@ pub fn custom_review_brief(budget: f64) -> String {
         "Custom review (roster built by the ticket's run for this change).".to_string(),
         format!("Budget: ${}.", js::num(budget)),
         format!(
-            "Report format: {} With a lead, helpers report to the lead, who sends @main one list; without one, they report to @main.",
+            "Report format: {} With a lead, teammates report to the lead, who sends @main one list; without one, they report to @main.",
             texts.auto_review_findings
         ),
         format!("Reviewers: {}", texts.auto_review_read_only),
@@ -210,7 +210,7 @@ pub fn template_line(t: &Obj) -> String {
         rules.push(format!("${} budget", jsv::js_string(t.get("maxCostUsd"))));
     }
     if !js::trim(s(t, "hostRules")).is_empty() {
-        rules.push("host rules".into());
+        rules.push("rules".into());
     }
     let rules = rules.join(", ");
     let desc = s(t, "description");

@@ -58,6 +58,28 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
             Ok(Reply::Json(if action == "retry" { 202 } else { 200 }, w.view_pub(slug, &t)))
         }
         ["queued", msg] => {
+            // The user's own words: no run or huddle helper changes them, takes them back or ends a rest by sending one.
+            if req.not_user() || req.huddle {
+                return Err(user_only_refusal("Changing, taking back or sending a waiting message"));
+            }
+            // A message held for a visitor at its limit (`guest_held`): the same edit, take back and send now; one sent
+            // meanwhile says so (409).
+            if runs.has_guest_turn(slug, id, msg) {
+                let r = match m {
+                    "PATCH" => {
+                        let b = body_obj(req)?;
+                        let text = crate::runs::js::trim(&s(b.get("text"))).to_string();
+                        if text.is_empty() {
+                            return Err(bad("text is required"));
+                        }
+                        runs.edit_held_guest(slug, id, msg, &text)
+                    }
+                    "POST" => runs.send_held_guest(slug, id, msg),
+                    _ => runs.discard_held_guest(slug, id, msg),
+                };
+                r.map_err(or(404))?;
+                return Ok(Reply::Json(if m == "POST" { 202 } else { 200 }, view(id)));
+            }
             let t = match m {
                 "PATCH" => {
                     let b = body_obj(req)?;
@@ -85,8 +107,8 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
             }
             let b = body_obj(req)?;
             let t = runs
-                .follow_up_work(slug, id, &s(b.get("title")), &s(b.get("body")), crate::runs::js::truthy(b.get("start")), b.get("important") == Some(&Value::Bool(true)))
-                .map_err(|e| (400, e.message))?;
+                .follow_up_work(slug, id, &s(b.get("title")), &s(b.get("body")), crate::runs::js::truthy(b.get("start")), b.get("important") == Some(&Value::Bool(true)), b.get("teammate").and_then(Value::as_str))
+                .map_err(|e| (if e.status == 404 { 404 } else { 400 }, e.message))?;
             Ok(Reply::Json(201, w.view_pub(slug, &t)))
         }
         ["branch"] => {
@@ -209,7 +231,7 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
             Ok(Reply::Json(200, view(id)))
         }
         ["limit"] => {
-            if req.not_user() {
+            if req.not_user() || req.huddle {
                 return Err((403, "only the user can continue a ticket after the usage limit or change its auto-continue".into()));
             }
             let b = body_obj(req)?;
@@ -258,6 +280,7 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
             let (t, handoff) = runs.hand_off(slug, id, to, true).map_err(err)?;
             Ok(Reply::Json(202, json!({ "ticket": w.view_pub(slug, &t), "handoff": handoff })))
         }
+        ["desk", what] => super::desk::answer(runs, w, req, slug, id, what),
         ["fresh-chat"] => {
             if req.not_user() {
                 return Err((403, "a fresh chat is the user's call, not a run's".into()));

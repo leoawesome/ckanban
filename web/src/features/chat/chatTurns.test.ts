@@ -184,6 +184,7 @@ test("wakeLabel: tool ticket updates say 'task'; other board wakes keep 'Board u
   expect(wakeLabel("2 updates from tickets in this group")).toBe("Updates from 2 tasks");
   expect(wakeLabel("every tool ticket finished")).toBe("Every task finished");
   expect(wakeLabel("1 update from a child ticket")).toBe("Board update: 1 update from a child ticket");
+  expect(wakeLabel("the meeting is over")).toBe("The meeting is over");
   expect(wakeLabel("status refresh")).toBe("Board update: status refresh");
 });
 

@@ -9,13 +9,14 @@ use serde_json::Value;
 pub use crate::tickets::huddle_gate::{CLOSE_REQUESTED, LiveHuddle, QUIET, WHY_ACTIVE, WHY_FINDING, WHY_TAG, WORKING};
 
 impl Huddles {
-    /// The live huddles the user started on `ticket` (auto huddles run after the work and never hold a start).
+    /// The live huddles the user started on `ticket` (auto huddles run after the work and never hold a start;
+    /// nor does one that waits for everyone's credit: nothing works in it yet).
     /// Only this ticket's open huddles are looked at, so it stays small on a big board.
     pub fn live_for_start(&self, slug: &str, ticket: &str) -> Vec<LiveHuddle> {
         self.files
             .open(slug)
             .iter()
-            .filter(|h| s(h, "hostTicket") == ticket && s(h, "status") == "live" && !is_auto(h))
+            .filter(|h| s(h, "hostTicket") == ticket && s(h, "status") == "live" && !is_auto(h) && !super::meeting::waiting(h))
             .map(|h| {
                 let (state, why) = self.start_state(slug, h);
                 LiveHuddle { id: s(h, "id").to_string(), state, hand_in_waiting: hand_in_waiting(h), why }

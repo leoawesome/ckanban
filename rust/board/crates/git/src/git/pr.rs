@@ -687,7 +687,7 @@ async fn send_failing(ops: &dyn BoardOps, gh: &dyn Gh, slug: &str, id: &str, pr:
 pub async fn resolve_conflicts(ops: &dyn BoardOps, gh: &dyn Gh, slug: &str, id: &str) -> Result<Value, PrError> {
     let (_, url) = review_pr(ops, slug, id)?;
     if ops.is_running(slug, id) {
-        return Err(pr_err(409, "Claude is already working on this ticket."));
+        return Err(pr_err(409, "A teammate is already working on this ticket."));
     }
     let pr = read_pr(gh, &url).await?;
     let _ = ops.patch(slug, id, super::ops::patch1("pr", pr.clone()));
@@ -914,7 +914,7 @@ mod tests {
         assert!(chats[0].2.starts_with("CI failed on PR #1 (u1): t."));
         assert!(chats[1].2.contains("has conflicts with main"));
         b.running.lock().push("t1".into());
-        assert_eq!(resolve_conflicts(&b, &gh, "p", "t1").await.unwrap_err().message, "Claude is already working on this ticket.");
+        assert_eq!(resolve_conflicts(&b, &gh, "p", "t1").await.unwrap_err().message, "A teammate is already working on this ticket.");
     }
 
     fn failing_at(url: &str, head: &str) -> Value {

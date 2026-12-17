@@ -82,9 +82,9 @@ export function RunSettings({ profile, ticket, onError, startOpen = false, rows 
         options={aiModelOptions(ai, info, model).map((o) => o.value)} />}
       {showEffort && <RunChip rows={rows} label="Effort" value={effort} board={aiBoardEffort} onChange={(v) => save({ effort: v || null })}
         options={aiEfforts(ai, info, model || boardModel)} />}
-      {showUltra && <RunChip rows={rows} label="Ultracode" short="Helper agents for big tasks" value={ultraValue} board={boardUltra ? "on" : "off"}
+      {showUltra && <RunChip rows={rows} label="Ultracode" short="Extra agents for big tasks" value={ultraValue} board={boardUltra ? "on" : "off"}
         onChange={(v) => save({ ultracode: v === "" ? null : v === "on" })} options={["on", "off"]}
-        hint="Claude runs a workflow of helper agents for every big task. More thorough, uses much more of your plan." />}
+        hint="Claude runs several extra agents for every big task. More thorough, uses much more of your plan." />}
       {(open || !!ownPicks(ticket)) && <BrowsersChip rows={rows} profile={profile} ticket={ticket} />}
       {!rows && !(showModel && showEffort) && (
         <button className="mini-link run-settings-more" onClick={() => setOpen(true)}
@@ -115,7 +115,7 @@ function RunRowOrChip({ rows, label, short, title, children }: { rows?: boolean;
 function AiChip({ rows, profile, ticket, ai, onChange }: { rows?: boolean; profile: Profile; ticket: Ticket; ai: ProviderId; onChange: (v: ProviderId | "") => void }) {
   const providers = useProviders();
   const name = useBotName(ai);
-  const boardAi: ProviderId = profile.provider || "claude";
+  const boardAi: ProviderId = ticketProvider(null, profile);
   const boardName = useBotName(boardAi);
   // The AI picked, and what the ticket used that it can't (Chrome, Connections), once GET /handoff answered.
   const [ask, setAsk] = useState<{ to: ProviderId; lost: string | null } | null>(null);

@@ -46,6 +46,7 @@ and `rust/board/crates/helper/tests/all/launch_args.rs`).
 6. **Side calls**: `side_call(SideCallInput)`: one short answer outside any conversation. Claude's is `claude -p`
    (`claude/side_call.rs`); Codex, Gemini and Grok make one short read-only run with no tools in a new conversation
    (`side_run.rs`: a `json_schema` call is asked for the JSON in words and the answer cut down to it; nothing priced).
+   A new one names its `job` ("alerts" or "small"): the teammate that has it makes the call (`team/jobs.rs`).
 7. **Text cleaning** (`clean.rs`): `text_rules()` (`TextRules`: a list of `Rule`s) takes the AI's own commands out of
    its words, such as Codex's `::browser-complete{title="X"}` (its browser plugin's command for the Codex desktop app),
    which becomes the note "Browser step ended: X"; another `::name{...}` line of Codex's is hidden. Every AI declares
@@ -126,9 +127,9 @@ the shared sign-in; `Dialect::guest_env`), so the user's Grok settings don't app
 
 Data: the ticket's `provider` ("claude" | "codex", missing = inherit) and `conversationProvider` (written by the run
 that starts its first conversation, a Planning chat included); the board's `provider`, `codexModel`, `codexEffort`;
-Task models rows' optional `provider`. `Tickets::provider_of` (`tickets/writer.rs`) resolves: the conversation's AI
+`taskModels` rows' optional `provider` (who does a new task: `tickets/task_who.rs`). `Tickets::provider_of` (`tickets/writer.rs`) resolves: the conversation's AI
 (`conversation_provider`: the field, else Claude when a conversation started before it existed), else the ticket's
-own, else `inherited_provider`: the kind's Task models row (tool tickets), the main ticket's, the board's, Claude
+own, else `inherited_provider`: the kind's `taskModels` row (tool tickets), the main ticket's, the board's, Claude
 (`resolve_provider`). A tool ticket gets its resolved id written at creation (`tickets/routes.rs`, with its model and
 effort from `norm::kind_pick`). A change once a conversation exists hands the ticket off (`runloop/handoff.rs`: a new chat whose first prompt
 carries a summary built from the ticket, the old chat kept in `earlierSessions`; `POST .../handoff` and PATCH).

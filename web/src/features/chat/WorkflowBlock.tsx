@@ -55,7 +55,7 @@ function WorkflowBlock({ slug, ticketId, w }: { slug: string; ticketId: string; 
   const stop = () => {
     setStopping(true);
     api.stopWorkflow(slug, ticketId, w.toolUseId)
-      .then((r) => toast(r.stopped === "workflow" ? "Workflow stopped. The run goes on." : `Claude Code couldn't stop just the workflow${r.error ? ` (${r.error})` : ""}, so the whole run stopped.`))
+      .then((r) => toast(r.stopped === "workflow" ? "Workflow stopped. The run goes on." : `The board couldn't stop just the workflow${r.error ? ` (${r.error})` : ""}, so the whole run stopped.`))
       .catch((e) => toast(`Couldn't stop the workflow: ${(e as Error).message}`, { tone: "error" }))
       .finally(() => setStopping(false));
   };
@@ -67,11 +67,11 @@ function WorkflowBlock({ slug, ticketId, w }: { slug: string; ticketId: string; 
         <span className="wf-name">{w.name}</span>
         <span className={`agent-pill ${w.status}`}>{w.status === "running" ? "running" : w.status}</span>
         <span className="wf-meta" title={`Started ${fullTime(w.startedAt)}`}>
-          {total ? `${done} of ${total} helper agents done` : running ? "Starting…" : "No helper agents"} · {time}{used && ` · ${used}${running ? " so far" : ""}`}
+          {total ? `${done} of ${total} extra agents done` : running ? "Starting…" : "No extra agents"} · {time}{used && ` · ${used}${running ? " so far" : ""}`}
         </span>
       </div>
       {w.description && <div className="wf-desc">{w.description}</div>}
-      <div className="wf-bar" aria-label={`${pct}% of helper agents finished`}><i style={{ width: `${pct}%` }} /></div>
+      <div className="wf-bar" aria-label={`${pct}% of extra agents finished`}><i style={{ width: `${pct}%` }} /></div>
       {w.error && <div className="agent-result error wf-error">{w.error}</div>}
       <div className="wf-phases">
         {w.phases.map((p) => <Phase key={p || "-"} slug={slug} ticketId={ticketId} w={w} title={p} agents={w.agents.filter((a) => a.phase === p)} now={now} />)}
@@ -80,7 +80,7 @@ function WorkflowBlock({ slug, ticketId, w }: { slug: string; ticketId: string; 
       <div className="wf-foot">
         <button className="btn small" onClick={toggleScript}>{showScript ? "Hide script" : "Show script"}</button>
         {running && w.taskId && <button className="btn small" onClick={stop} disabled={stopping}>{stopping ? "Stopping…" : "Stop workflow"}</button>}
-        {total > 0 && <span className="wf-hint">Click a helper agent to see what it did</span>}
+        {total > 0 && <span className="wf-hint">Click an extra agent to see what it did</span>}
       </div>
     </div>
   );
@@ -97,7 +97,7 @@ function Phase({ slug, ticketId, w, title, agents, now }: { slug: string; ticket
     <div className="wf-phase">
       <div className="wf-ph">
         <span className={`wf-ph-icon${allDone ? " done" : active ? " running" : ""}`} aria-hidden>{allDone ? "✓" : active ? "●" : "○"}</span>
-        {title || "Helper agents"}
+        {title || "Extra agents"}
         <span className="wf-ph-count">{agents.length ? `${done} of ${agents.length} done` : "not started"}</span>
       </div>
       {shown.map((a, i) => <AgentLine key={a.agentId ?? `${title}:${i}`} slug={slug} ticketId={ticketId} w={w} a={a} now={now} />)}

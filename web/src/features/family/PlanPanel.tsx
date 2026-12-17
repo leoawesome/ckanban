@@ -27,7 +27,7 @@ export function PlanFinished({ ticket, total, onMarkDone, onAddMore }: {
     <div className="plan-finished" role="status">
       <span className="plan-finished-line">Plan finished · {total} of {total}</span>
       {onMarkDone && ticket.status === "review" && <button className="btn primary small" onClick={onMarkDone}>Mark done</button>}
-      <button className="link-btn plan-add-more" onClick={onAddMore} title="Ask Claude in the chat for more tasks">Add more tasks</button>
+      <button className="link-btn plan-add-more" onClick={onAddMore} title="Ask your teammate in the chat for more tasks">Add more tasks</button>
     </div>
   );
 }
@@ -86,7 +86,7 @@ export function PlanControls({ slug, ticket, tasks, onOpenTicket, onError, onMar
         <div className="plan-actions">
           {!plan || plan.state === "done" ? (
             <button className="btn primary small" disabled={busy}
-              title="Its tasks run in order on their own; Claude is woken only when one needs a decision"
+              title="Its tasks run in order on their own; your teammate is woken only when one needs a decision"
               onClick={() => act("start")}>Start plan</button>
           ) : plan.state === "paused" || plan.state === "stuck" ? (
             <button className="btn primary small" disabled={busy} onClick={() => act("resume")}>Resume plan</button>
@@ -94,10 +94,10 @@ export function PlanControls({ slug, ticket, tasks, onOpenTicket, onError, onMar
             <button className="btn small" disabled={busy} onClick={() => act("pause")}>Pause</button>
           )}
           {(plan?.state === "stuck" || plan?.state === "paused") && (
-            <button className="btn small" disabled={busy} title="Close the plan as it is, without waking Claude"
+            <button className="btn small" disabled={busy} title="Close the plan as it is, without waking your teammate"
               onClick={() => act("done")}>Mark plan done</button>
           )}
-          {plan && <span className="muted small" title="Times the plan asked Claude to decide something">{checkInsText(plan.wakeups)}</span>}
+          {plan && <span className="muted small" title="Times the plan asked your teammate to decide something">{checkInsText(plan.wakeups)}</span>}
         </div>
       )}
     </section>

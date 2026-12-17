@@ -113,7 +113,7 @@ pub fn user_message(h: &LiveHuddle) -> String {
         QUIET => "This ticket's huddle has gone quiet but is still open.".into(),
         _ => match h.why {
             WHY_FINDING => "This ticket's huddle has an open finding.".into(),
-            WHY_TAG => "This ticket's huddle is waiting for a helper's answer.".into(),
+            WHY_TAG => "This ticket's huddle is waiting for a teammate's answer.".into(),
             _ => "A huddle is already working on this ticket.".into(),
         },
     }
@@ -200,6 +200,6 @@ mod tests {
         let finding = LiveHuddle { why: WHY_FINDING, ..h("h6", WORKING, false) };
         assert_eq!(body(&finding, "e")["huddleWhy"], "finding");
         assert_eq!(user_message(&finding), "This ticket's huddle has an open finding.");
-        assert_eq!(user_message(&LiveHuddle { why: WHY_TAG, ..h("h7", WORKING, false) }), "This ticket's huddle is waiting for a helper's answer.");
+        assert_eq!(user_message(&LiveHuddle { why: WHY_TAG, ..h("h7", WORKING, false) }), "This ticket's huddle is waiting for a teammate's answer.");
     }
 }

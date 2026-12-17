@@ -67,7 +67,7 @@ fn limit_text(name: &str, reset: Option<f64>, now: f64) -> Blocked {
 /// Claude account `id` as `Accounts` and the Keychain see it: None when it can run. `signed_in`: asks whether it is
 /// signed in (the Keychain), only when it isn't out of usage.
 pub fn account_blocked(a: &Accounts, id: &str, now: f64, out_until: Option<f64>, signed_in: impl FnOnce() -> bool) -> Option<Blocked> {
-    let name = format!("Claude {}", a.get(id).map(|x| x.name.as_str()).unwrap_or(id));
+    let name = format!("Claude account {}", a.get(id).map(|x| x.name.as_str()).unwrap_or(id));
     let marked = a.out.get(id).copied().filter(|r| *r > now);
     let until = marked.into_iter().chain(out_until).reduce(f64::max);
     if until.is_some() {
@@ -122,6 +122,46 @@ impl RunLoop {
                 let w = t.get("waitsForAi").cloned().unwrap_or(Value::Null);
                 let provider = w.get("provider").and_then(Value::as_str).unwrap_or(CLAUDE).to_string();
                 let account = w.get("account").and_then(Value::as_str).map(str::to_string);
+                // A time the user picked (`POST desk/wait`): it waits till then and then starts, whatever the meters say.
+                let picked = w.get("userSet").and_then(Value::as_bool).unwrap_or(false).then(|| w.get("resetAt").and_then(Value::as_str).map(super::followup::iso_ms)).flatten();
+                if picked.is_some_and(|r| r > now) {
+                    continue;
+                }
+                // The time the user picked came: it starts now, whatever the meters say (`dispatch` would wait again).
+                if picked.is_some() {
+                    if self.folder_busy(&slug, &t) || self.restart_pending() || self.shutting_down() {
+                        continue;
+                    }
+                    self.patch_quiet(&slug, &t.id, obj(json!({ "waitsForAi": null, "lastActivity": null })));
+                    self.note(&slug, &t.id, "The time you picked came: the run starts.");
+                    self.start(&slug, &t.id, None, None);
+                    continue;
+                }
+                // A desk that waited to start (`start_wait`): the same check says when it can.
+                if w.get("desk") == Some(&Value::Bool(true)) {
+                    match self.start_wait(&slug, &t) {
+                        Some(n) => {
+                            if n.get("why") != w.get("why") {
+                                let why = n.get("why").cloned().unwrap_or(Value::Null);
+                                self.patch_quiet(&slug, &t.id, obj(json!({ "waitsForAi": n, "lastActivity": why })));
+                            }
+                        }
+                        None => {
+                            let mut free = obj(json!({ "waitsForAi": null, "lastActivity": null }));
+                            // Made while no AI was signed in, on a board without a teammate: the AI that is there now.
+                            let profile = self.profile(&slug);
+                            if self.tickets.picked_provider(&slug, &t, profile.as_ref()).is_none()
+                                && let Some(ai) = self.tickets.ai_before_setup(&slug, profile.as_ref())
+                            {
+                                free.insert("provider".into(), Value::from(ai));
+                            }
+                            self.patch_quiet(&slug, &t.id, free);
+                            self.note(&slug, &t.id, "Its teammate can work now: the run starts.");
+                            freed = true;
+                        }
+                    }
+                    continue;
+                }
                 let still = self.ai_blocked(&provider, account.as_deref(), &mut infos).filter(|b| {
                     // An AI whose plan meter still says "at its limit" after the reset it named: the reset wins.
                     !(b.limit && account.is_none() && w.get("resetAt").and_then(Value::as_str).map(super::followup::iso_ms).is_some_and(|r| r <= now))
@@ -135,7 +175,7 @@ impl RunLoop {
                     None => {
                         self.patch_quiet(&slug, &t.id, obj(json!({ "waitsForAi": null, "lastActivity": null })));
                         let who = match account.as_deref() {
-                            Some(id) => format!("Claude {}", Accounts::load(&self.root).get(id).map(|a| a.name.clone()).unwrap_or_else(|| id.to_string())),
+                            Some(id) => format!("Claude account {}", Accounts::load(&self.root).get(id).map(|a| a.name.clone()).unwrap_or_else(|| id.to_string())),
                             None => provider_name(&provider).to_string(),
                         };
                         self.note(&slug, &t.id, &format!("{who} can run now: the run starts."));
@@ -147,6 +187,33 @@ impl RunLoop {
                 self.dispatch(&slug);
             }
         }
+    }
+}
+
+impl RunLoop {
+    /// The `waitsForAi` a ticket about to start from Ready gets instead: its teammate rests (its AI, or the Claude
+    /// account it is pinned to, is at its usage limit) or no AI is signed in at all (`nobody`). None: it starts as today
+    /// (an AI that isn't signed in while another is still starts, and its run says what to do; Claude on any of its
+    /// accounts has no meter of its own, so its run finds the limit and waits as today).
+    ///
+    /// Uses only what the board already knows (the kept probe, the accounts' small files; never the Keychain or an AI):
+    /// `dispatch` asks inside the board's choice.
+    pub(super) fn start_wait(&self, slug: &str, t: &Tk) -> Option<Value> {
+        let ais = self.ai_infos_kept()?;
+        let seat = self.seat_of(slug, t);
+        let now = self.now();
+        let (b, nobody) = if !ais.iter().any(|i| i.ready) {
+            (Blocked { why: "No AI is signed in on this Mac: the ticket starts once one is".into(), reset: None, limit: false }, true)
+        } else {
+            let b = self.cant_work(&seat, &ais, now).filter(|b| b.limit)?;
+            (Blocked { why: format!("{}, the run waits for it", b.why), ..b }, false)
+        };
+        let mut w = wait_json(seat.ai, seat.account.as_deref(), &b, now);
+        w["desk"] = Value::Bool(true);
+        if nobody {
+            w["nobody"] = Value::Bool(true);
+        }
+        Some(w)
     }
 }
 
@@ -194,10 +261,10 @@ mod tests {
         let a = Accounts::from_json(&json!({ "accounts": [{ "id": "default", "name": "A" }, { "id": "b", "name": "B" }], "out": { "b": 5.0e15 } }));
         let now = ckanban_core::time::now_ms();
         let b = account_blocked(&a, "b", now, None, || true).unwrap();
-        assert!(b.why.starts_with("Claude B is at its limit until "), "{}", b.why);
+        assert!(b.why.starts_with("Claude account B is at its limit until "), "{}", b.why);
         assert!(b.limit);
         assert_eq!(account_blocked(&a, "default", now, None, || true), None);
-        assert_eq!(account_blocked(&a, "default", now, None, || false).unwrap().why, "Claude A isn't signed in, the run waits");
+        assert_eq!(account_blocked(&a, "default", now, None, || false).unwrap().why, "Claude account A isn't signed in, the run waits");
         // Saved usage numbers that say it is full count too.
         assert!(account_blocked(&a, "default", now, Some(now + 3_600_000.0), || true).unwrap().limit);
     }

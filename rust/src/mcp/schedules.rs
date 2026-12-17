@@ -312,7 +312,7 @@ async fn run_schedule(a: &Value, cx: &Ctx) -> R<String> {
     let r = cx.client.run_schedule(&slug, req_str(a, "id")?, &cx.caller()).await?;
     let entry = get(&r, "entry").cloned().unwrap_or(Value::Null);
     match s(&entry, "kind") {
-        Some("fired") => Ok(format!("Started: created ticket {}, Claude is working on it.", sh(&entry, "ticketId"))),
+        Some("fired") => Ok(format!("Started: created ticket {}, your teammate is working on it.", sh(&entry, "ticketId"))),
         Some("skipped") => Ok(format!(
             "Skipped: the previous ticket {} from this schedule is still queued or running.",
             js::sh_or_empty(&entry, "ticketId")
@@ -547,7 +547,7 @@ async fn run_job_now(a: &Value, cx: &Ctx) -> R<String> {
         return err(format!("job {} failed: {msg}", sh(&j, "id")));
     }
     if let Some(tid) = get(&j, "result").filter(|r| t(r, "ticketId")) {
-        return Ok(format!("Started: created ticket {}, Claude is working on it.", sh(tid, "ticketId")));
+        return Ok(format!("Started: created ticket {}, your teammate is working on it.", sh(tid, "ticketId")));
     }
     Ok(format!("Started: {}. Check list_jobs for its exit code and output.", job_line(&j)))
 }

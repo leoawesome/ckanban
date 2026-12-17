@@ -143,6 +143,27 @@ describe("the conversation", () => {
     const after = (await d.api("GET", tp(t.id, "/help"))).data;
     expect(after.cards).toEqual([expect.objectContaining({ kind: "recap", text: "In plain words: it is done." })]);
   });
+
+  test("what a small job writes names the teammate that has it, then and after a reload", async () => {
+    // Written before anybody had the job: nobody's name.
+    const url = `${tp(t.id, "/simplified")}?by=1`;
+    const reply = Object.keys((await d.api("GET", url)).data)[0];
+    expect((await d.api("GET", url)).data).toEqual({ [reply]: { text: "In plain words: it is done.", by: null } });
+    expect((await d.api("POST", `/api/profiles/${SLUG}/huddle-presets`, { name: "plainly", label: "Plainly", prompt: "Help.", provider: "claude" })).status).toBe(201);
+    expect((await d.api("PUT", `/api/profiles/${SLUG}/jobs`, { jobs: { small: "plainly" } })).status).toBe(200);
+    const by = { name: "plainly", label: "Plainly" };
+    const card = await d.api("POST", tp(t.id, "/help"), { kind: "recap" });
+    expect(card.status).toBe(200);
+    expect(card.data.by).toMatchObject(by);
+    expect((await d.api("GET", tp(t.id, "/help"))).data.cards.at(-1).by).toMatchObject(by);
+    await chat(t.id, "LONG again");
+    await idle(t.id);
+    const next = (await conversation(t.id)).entries.filter((e: any) => e.role === "assistant" && e.text.includes("lot of words")).at(-1).uuid;
+    expect(next).not.toBe(reply);
+    expect((await d.api("POST", tp(t.id, "/simplify"), { uuid: next })).data).toMatchObject({ cached: false, by });
+    expect((await d.api("POST", tp(t.id, "/simplify"), { uuid: next })).data).toMatchObject({ cached: true, by });
+    expect((await d.api("GET", url)).data[next].by).toMatchObject(by);
+  });
 });
 
 test("an Agent call shows as an agent row; a Workflow call as a workflow row with its script", async () => {

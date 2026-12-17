@@ -1,3 +1,4 @@
+import { SheetsInPage } from "../../components/Modal";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Huddle, Profile, Ticket } from "../../lib/api";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -193,7 +194,7 @@ function usePanelActions(id: PanelId, props: PanelsProps) {
   const menu: MenuItem[] = id === "terminal" && props.pty ? [{ label: "Restart the shell…", onSelect: () => setConfirmRestart(true) }]
     : id === "files" ? [{ label: "Refresh", onSelect: () => setRefresh((n) => n + 1) }]
     : id === "team" ? [
-      { label: "Huddles", onSelect: () => setTeam({ team: { action: "huddles" }, n: Date.now() }) },
+      { label: "Past meetings", onSelect: () => setTeam({ team: { action: "huddles" }, n: Date.now() }) },
       { label: "New teammate…", onSelect: () => setTeam({ team: { action: "new" }, n: Date.now() }) },
     ] : [];
   const folder = props.ticket?.worktree ? "this ticket's copy of the folder" : "the board folder";
@@ -275,9 +276,9 @@ function PanelBody({ id, props, visible, extra }: {
   if (id === "files") return <FilesView key={`${slug}:${folder ?? ""}`} slug={slug} ticket={folder} refreshSignal={extra.refresh} narrow />;
   const request = extra.team && (!props.teamRequest || extra.team.n > props.teamRequest.n) ? extra.team : props.teamRequest;
   return (
-    <TeamTab key={slug} slug={slug} boardName={profile.name} active={visible} openTicket={ticket ? { id: ticket.id, title: ticket.title } : null}
+    <SheetsInPage.Provider value><TeamTab key={slug} slug={slug} boardName={profile.name} active={visible} openTicket={ticket ? { id: ticket.id, title: ticket.title } : null}
       onOpenHuddle={props.onOpenHuddle} onOpenTicket={props.onOpenTicket} request={request ? { ...request.team, n: request.n } : null}
-      onStartHuddle={props.onStartHuddle} huddles={props.huddles} />
+      onStartHuddle={props.onStartHuddle} huddles={props.huddles} /></SheetsInPage.Provider>
   );
 }
 

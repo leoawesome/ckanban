@@ -22,22 +22,15 @@ pub const AUTO_MAX_COST_USD: f64 = 100.0;
 /// start_huddle's triggers (`AUTO_HUDDLE_TRIGGERS`).
 pub const AUTO_HUDDLE_TRIGGERS: [&str; 5] = ["security", "data", "payments", "important", "asked"];
 
-fn fail<T>(status: u16, msg: impl Into<String>) -> R<T> {
-    Err(Fail::new(status, msg))
+/// How an auto huddle closed while its host was in In progress (`Agents::go_on`).
+pub(super) struct Closed {
+    hid: String,
+    by_user: bool,
+    why: String,
 }
 
-/// The one reviewer's line in its task (`one_reviewer`); a twin (`twins.rs`) swaps it for `with_twin`'s.
-pub const ONLY_REVIEWER: &str = "You are the only reviewer: report to @main directly.";
-
-/// Task `prompt` with the only-reviewer line swapped for one naming the twin: `twin` is the new twin seat when this is
-/// the copied seat's own task, `of` the copied seat when it is the twin's.
-pub fn with_twin(prompt: &str, of: &str, twin: &str, for_twin: bool) -> String {
-    let line = if for_twin {
-        format!("You are the twin of @{of}: it does the same review on another AI. Report to @main directly.")
-    } else {
-        format!("@{twin} is your twin: it does the same review on another AI. Report to @main directly.")
-    };
-    prompt.replacen(ONLY_REVIEWER, &line, 1)
+fn fail<T>(status: u16, msg: impl Into<String>) -> R<T> {
+    Err(Fail::new(status, msg))
 }
 
 /// The one-person roster a `Reviewer: <teammate>` line asks for: that teammate, reporting to @main (no lead). A
@@ -47,7 +40,7 @@ pub fn one_reviewer(preset: &str, known: bool) -> Value {
     let who = if known { "preset" } else { "role" };
     json!({
         who: preset,
-        "prompt": format!("{} {ONLY_REVIEWER} Review the change (the diff and the files it touches) for what this ticket's \"{}\" section asks; one finding per line: [MUST|SHOULD|COULD] file:line - problem - concrete fix.", crate::prompts::deps::AUTO_REVIEW_READ_ONLY, &REVIEW_HUDDLE_HEADING[3..]),
+        "prompt": format!("{} You are the only reviewer: report to @main directly. Review the change (the diff and the files it touches) for what this ticket's \"{}\" section asks; one finding per line: [MUST|SHOULD|COULD] file:line - problem - concrete fix.", crate::prompts::deps::AUTO_REVIEW_READ_ONLY, &REVIEW_HUDDLE_HEADING[3..]),
     })
 }
 
@@ -133,7 +126,9 @@ impl Agents {
         if !self.unattended_run(slug, host_id) {
             return fail(403, format!("start_huddle only works in an unattended run of the ticket (Ready / In Progress work, a plan child, a schedule run), not in a chat{propose}"));
         }
-        if let Some(open) = h.files.open(slug).iter().find(|x| s(x, "hostTicket") == host_id) {
+        // A meeting the user set to start later doesn't stand in for the review: it waits until the review is over
+        // (`Agents::meeting_wait`).
+        if let Some(open) = h.files.open(slug).iter().find(|x| s(x, "hostTicket") == host_id && !super::meeting::waiting(x)) {
             return fail(409, format!("ticket {host_id} already has an open huddle ({}){propose}, or post in that one", s(open, "id")));
         }
         // The trigger names the rule that called for the review, so the user can check it on the ticket.
@@ -207,7 +202,7 @@ impl Agents {
         if !self.claim_auto_huddle(slug, host_id) {
             return fail(409, "this run already started an auto huddle (one per run); finish with the findings you have");
         }
-        let origin = Origin { auto: Some(AutoStart { reason: reason.clone(), asked, trigger: Some(trigger.clone()) }), by_user: None };
+        let origin = Origin { auto: Some(AutoStart { reason: reason.clone(), asked, trigger: Some(trigger.clone()) }), by_user: None, how: Default::default() };
         let topic_v = topic.clone().map(Value::from);
         let tpl = (!template.is_empty()).then_some(template.as_str());
         let huddle = match h.create_by(slug, host_id, roster.unwrap_or_default(), None, max_cost, tpl, topic_v.as_ref(), &origin, &input.ais) {
@@ -226,9 +221,6 @@ impl Agents {
                 w.remove(slug);
             }
         }
-        // Second opinion on: each reviewer seat gets a twin on another AI (the board setting `twinReviewers`).
-        h.add_auto_twins(slug, s(&huddle, "id"));
-        let huddle = h.get(slug, s(&huddle, "id")).unwrap_or(huddle);
         let a = json!({ "state": "live", "reason": reason, "trigger": trigger, "template": label, "at": s(&huddle, "createdAt"), "huddleId": s(&huddle, "id") });
         self.set_auto_huddle(h, slug, host_id, a, Obj::new());
         let what = if template.is_empty() { "custom roster".to_string() } else { template.clone() };
@@ -252,7 +244,7 @@ impl Agents {
             return fail(400, "pass a template or a roster: the roles the user asked for, each prompt saying what to do, plus a lead (e.g. qa-lead) when there are 2 or more");
         }
         let max_cost = input.max_cost_usd.map(|m| m.min(AUTO_MAX_COST_USD));
-        let origin = Origin { auto: None, by_user: Some(UserStart { reason: reason.to_string(), asked: input.max_cost_usd }) };
+        let origin = Origin { auto: None, by_user: Some(UserStart { reason: reason.to_string(), asked: input.max_cost_usd }), how: Default::default() };
         let topic = input.topic.as_ref().map(|t| Value::from(t.clone()));
         let huddle = h.create_by(slug, host_id, roster, None, max_cost, template.as_deref(), topic.as_ref(), &origin, &input.ais)?;
         let what = template.unwrap_or_else(|| "custom roster".into());
@@ -267,20 +259,20 @@ impl Agents {
 
     /// `autoEnded`: closed by @main or because the host is done or deleted; halt: a brake stopped it (the host is
     /// woken to decide whether it may land); user: the user stopped or closed it (a host that only waited for it goes
-    /// to Review). Then the next ticket waiting for the slot gets it.
+    /// to Review, see `go_on`). Then the next ticket waiting for the slot gets it.
     pub(super) fn auto_ended_now(&self, h: &Huddles, slug: &str, hid: &str, how: &str, why: &str) {
         let x = h.load(slug, hid);
         let t = x.as_ref().and_then(|x| h.ticket(slug, s(x, "hostTicket")));
         if let (Some(x), Some(t)) = (&x, &t)
             && t.json.get("autoHuddle").and_then(|a| a.get("huddleId")).and_then(Value::as_str) == Some(hid)
         {
-            let idle = t.status == "in_progress" && !self.board.is_running(slug, &t.id);
-            if how == "user" && idle {
-                self.board.note(slug, &t.id, &format!("Auto huddle ended: {why}. The work was not landed."));
-                self.set_auto_huddle(h, slug, &t.id, Value::Null, obj_of([("status", "review".into()), ("outcome", "stopped".into()), ("lastActivity", Value::Null)]));
-            } else {
-                self.set_auto_huddle(h, slug, &t.id, Value::Null, Obj::new());
+            // A halt wakes the host below; after a close, a host left in In progress with no run is moved on. Kept
+            // before `go_on` looks for a run: one ending right now then sees it at its end (`on_ticket`).
+            if how != "halt" && t.status == "in_progress" {
+                self.go_on.lock().insert(format!("{slug}/{}", t.id), Closed { hid: hid.to_string(), by_user: how == "user", why: why.to_string() });
             }
+            self.set_auto_huddle(h, slug, &t.id, Value::Null, Obj::new());
+            self.go_on(h, slug, &t.id);
             if how == "halt" && t.status != "done" {
                 let open = list(x, "findings").iter().filter(|f| s(f, "status") == "open").count();
                 let text = hp::auto_huddle_stopped_prompt(&typed_huddle(x), why, open);
@@ -297,6 +289,33 @@ impl Agents {
             let m = me.clone();
             me.op(move |h| m.free_slot(h, &s2)).await;
         });
+    }
+
+    /// Moves on a host whose auto huddle closed, once nothing runs on it. A run that goes on after the close normally
+    /// ends the ticket itself (Review or Done) and nothing is left to do. But @main's turn may have ended before the
+    /// close, or a run that keeps the card where it is may have been going (a reply to another huddle, a main ticket's
+    /// chat): then the ticket would stay in In progress with nothing to wait for. The user's close sends it to Review;
+    /// after @main's own close it is woken once more to finish its work.
+    fn go_on(&self, h: &Huddles, slug: &str, id: &str) {
+        if self.board.is_running(slug, id) {
+            return; // Looked at again when the run ends (`on_ticket`).
+        }
+        let Some(c) = self.go_on.lock().remove(&format!("{slug}/{id}")) else { return };
+        let Some(t) = h.ticket(slug, id) else { return };
+        // Waiting for something else (a newer review, its usage limit, the folder): that carries it on.
+        if t.status != "in_progress" || ["autoHuddle", "limit", "slotWait"].iter().any(|k| crate::team::jsv::truthy(t.json.get(*k))) {
+            return;
+        }
+        if c.by_user {
+            self.board.note(slug, id, &format!("Auto huddle ended: {}. The work was not landed.", c.why));
+            self.set_auto_huddle(h, slug, id, Value::Null, obj_of([("status", "review".into()), ("outcome", "stopped".into()), ("lastActivity", Value::Null)]));
+            return;
+        }
+        let text = hp::auto_huddle_closed_prompt(&c.hid, &c.why);
+        if let Err(e) = self.board.chat(slug, id, &text, ChatOptions { host_wake: true, ..Default::default() }) {
+            self.board.note(slug, id, &format!("Auto huddle ended ({}) and the ticket couldn't be woken: {}", c.why, e.message));
+            self.set_auto_huddle(h, slug, id, Value::Null, obj_of([("status", "review".into()), ("outcome", "stopped".into()), ("lastActivity", Value::Null)]));
+        }
     }
 
     /// `freeSlot`: no auto huddle is live on the board: wake the ticket that has waited longest (one at a time).
@@ -362,7 +381,8 @@ impl Agents {
     }
 
     /// `ticket.updated` (see `wants_ticket`): a host moved to Done has its earlier huddles' outputs cleaned once per
-    /// move; a ticket woken for a free slot whose run ended without taking it passes the slot on.
+    /// move; a ticket woken for a free slot whose run ended without taking it passes the slot on; a host whose auto
+    /// huddle closed during a run moves on.
     pub(super) fn on_ticket(&self, h: &Huddles, slug: &str, t: &Obj) {
         let id = s(t, "id").to_string();
         if s(t, "status") == "done"
@@ -395,6 +415,7 @@ impl Agents {
         if self.slot_woken.lock().get(slug).is_some_and(|w| *w == id) && !self.board.is_running(slug, &id) {
             self.free_slot(h, slug);
         }
+        self.go_on(h, slug, &id);
     }
 }
 

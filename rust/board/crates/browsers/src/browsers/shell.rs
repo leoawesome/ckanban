@@ -203,12 +203,8 @@ pub struct ProcRow {
 }
 
 static ROW_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(\d+)\s+(\d+)\s+(.*)$").unwrap());
-static CLAUDE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|[\s/])claude(\s|$)|claude(-code)?/cli\.js").unwrap());
-
-/// `isClaudeCommand` (`src/runs/claude.ts`).
-pub fn is_claude_command(cmd: &str) -> bool {
-    CLAUDE_RE.is_match(cmd)
-}
+/// `isClaudeCommand`: one matcher for the whole board (`provider::claude::install`).
+pub use crate::provider::claude::install::is_claude_command;
 
 // Claude-only: finds `claude` processes with a session open (`Capabilities::terminal`).
 /// `liveSessionMatch`: a claude command line with the session's id (or its title) in it.

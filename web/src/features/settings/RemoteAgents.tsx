@@ -97,7 +97,7 @@ export function RemoteAgents({ cfOn, onOpenTicket }: { cfOn: boolean; onOpenTick
           <p className="muted small">Let AI agents on other computers (like Grok) use your board through {host ?? "your web address"}.</p>
           {addressText(state) && <p className="form-error" role="status">{addressText(state)}</p>}
           <div className="ra-warn">
-            An agent with a key can start tickets that run Claude on this {machine()} with full permissions. Revoke a key if you stop using it.
+            An agent with a key can start tickets that your teammates work on, on this {machine()} with full permissions. Revoke a key if you stop using it.
           </div>
 
           {added && (

@@ -176,7 +176,8 @@ impl Sessions {
 
     /// `chat_entries`; with `fold` (the ticket's folder) a chat left behind by a hand-off to another AI isn't listed
     /// message by message: one entry stands for it (`handoff`: from, to, at, reason, the summary sent, its index in
-    /// `earlierSessions` as `earlier`, how many entries it has as `messages`), and `?earlier=<index>` opens it.
+    /// `earlierSessions` as `earlier`, how many entries it has as `messages`), and `?earlier=<index>` opens it. A turn
+    /// the user undid is one entry too (`undone`: who, provider, earlier), at the time of the undo.
     fn chat_entries_in(&self, t: &Obj, fold: Option<&std::path::Path>, log: &LazyLog) -> (Vec<Value>, usize) {
         let current = session_id(t).and_then(|s| self.parse(log, &s)).map(|p| (*p.entries).clone()).unwrap_or_default();
         let earlier = earlier_sessions(t);
@@ -204,6 +205,7 @@ impl Sessions {
         // entries says whether it is one (`copied`), as the times can't tell: Grok's have whole minutes, so a message
         // sent in the minute of the branch would look older than it.
         let mut carried_upto = None;
+        let mut undone: Vec<Value> = Vec::new();
         for (i, (sid, ended)) in earlier.iter().cloned().enumerate() {
             let copied = raw.get(i).and_then(|s| crate::sessions::ticket_files::copied_part(s, next_len(i)));
             if copied == Some(Some(0)) {
@@ -222,6 +224,16 @@ impl Sessions {
                 all.push(json!({ "uuid": format!("handoff-{sid}"), "at": at, "role": "assistant", "kind": "board", "text": text, "handoff": h }));
                 continue;
             }
+            // A turn at this desk the user undid: one line too, where it was undone (below).
+            if fold.is_some()
+                && let Some(s) = raw.get(i).filter(|s| s.get("undone").and_then(Value::as_bool) == Some(true))
+            {
+                let who = s.get("who").cloned().unwrap_or(Value::Null);
+                let text = crate::sessions::carry::lost_divider(Some(s)).unwrap_or_default();
+                undone.push(json!({ "uuid": format!("undone-{sid}"), "at": ended, "role": "assistant", "kind": "board", "text": text,
+                    "undone": { "who": who, "provider": s.get("provider"), "earlier": i } }));
+                continue;
+            }
             if let Some(p) = self.parse(log, &sid) {
                 let upto = copied.flatten().unwrap_or(usize::MAX);
                 for e in p.entries.iter().take(upto) {
@@ -235,11 +247,11 @@ impl Sessions {
             let text = if copied.is_some() {
                 crate::sessions::ticket_files::copied_note(t, i == last)
             } else {
-                crate::sessions::carry::lost_divider(raw.get(i)).unwrap_or_else(|| "Fresh chat from here: Claude no longer reads the messages above, but can look them up.".to_string())
+                crate::sessions::carry::lost_divider(raw.get(i)).unwrap_or_else(|| "Fresh chat from here: your teammate no longer reads the messages above, but can look them up.".to_string())
             };
             all.push(json!({ "uuid": format!("fresh-chat-{sid}"), "at": ended, "role": "assistant", "kind": "board", "text": text }));
         }
-        let n = current.len();
+        let mut n = current.len();
         match carried_upto {
             Some(upto) => all.extend(current.into_iter().enumerate().map(|(j, mut e)| {
                 if let Some(o) = e.as_object_mut() {
@@ -248,6 +260,14 @@ impl Sessions {
                 e
             })),
             None => all.extend(current),
+        }
+        // Into the chat that went on after the undo, by time: before the first message newer than it.
+        for u in undone {
+            let start = all.len() - n;
+            let at = u["at"].as_str().unwrap_or("");
+            let i = all[start..].iter().position(|e| e["at"].as_str().is_some_and(|t| t > at)).map_or(all.len(), |i| start + i);
+            all.insert(i, u);
+            n += 1;
         }
         (all, n)
     }
@@ -382,7 +402,7 @@ impl Sessions {
                 let view = self.workflow_view(&w, self.runs().is_running(slug, id));
                 match self.cache.workflow_agent(&sid, &view, agent_id) {
                     Some(d) => ok(d),
-                    None => err(404, "no such helper agent in this workflow"),
+                    None => err(404, "no such extra agent in this workflow"),
                 }
             }
             _ => None,
@@ -404,7 +424,7 @@ impl Sessions {
             });
         }
         if req.huddle {
-            return Some(Err(Reply { status: 403, body: json!({ "error": "search_chat and read_chat work in a ticket's own runs, not for huddle helpers" }) }));
+            return Some(Err(Reply { status: 403, body: json!({ "error": "search_chat and read_chat work in a ticket's own runs, not for teammates in a huddle" }) }));
         }
         let Some(run) = &req.run else { return Some(Ok(())) };
         let (run_slug, run_id) = split_run(run);
@@ -563,17 +583,7 @@ impl Sessions {
 }
 
 // Claude-only: the terminal sessions list (`Capabilities::terminal`) finds `claude` processes resuming a session.
-/// `isClaudeCommand`: /(^|[\s/])claude(\s|$)|claude(-code)?\/cli\.js/.
-fn is_claude_command(cmd: &str) -> bool {
-    if cmd.contains("claude/cli.js") || cmd.contains("claude-code/cli.js") {
-        return true;
-    }
-    cmd.match_indices("claude").any(|(i, _)| {
-        let before = cmd[..i].chars().next_back();
-        let after = cmd[i + 6..].chars().next();
-        before.is_none_or(|c| c == '/' || js::is_space(c)) && after.is_none_or(js::is_space)
-    })
-}
+use crate::provider::claude::install::is_claude_command;
 
 /// `liveSessionMatch`: a `claude` process resuming this session (by id or title).
 pub fn live_session_match(commands: &[String], id: &str, title: Option<&str>) -> bool {

@@ -1,0 +1,391 @@
+// Outside-in contract: a teammate's jobs, where it is right now, and deleting it with a hand-over (contracts/api.md
+// "One list of teammates"; contracts/data-files.md teammates-deleted/). Two boards that share a teammate, one with its
+// own; refused while anything needs somebody; stopped halfway; undone; the older route and the MCP tool.
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type Daemon, startDaemon, until } from "./daemon";
+import { Scripts, scriptDir, settled, view } from "./runs";
+import { startMcp } from "./mcp";
+import { schemaProblems } from "./schema";
+
+const s = new Scripts(scriptDir(mkdtempSync(join(tmpdir(), "ck-contract-mates-"))));
+const P = (slug: string) => `/api/profiles/${slug}`;
+const read = (f: string) => JSON.parse(readFileSync(f, "utf8"));
+const write = (f: string, v: unknown) => writeFileSync(f, `${JSON.stringify(v, null, 2)}\n`);
+const CRON = "0 9 * * 1";
+
+/** A board as an older version left it. */
+function oldBoard(home: string, project: string, slug: string, more: object = {}) {
+  for (const p of [join(home, "profiles", slug, "tickets"), join(project, slug)]) mkdirSync(p, { recursive: true });
+  write(join(home, "profiles", slug, "profile.json"), { name: slug, slug, path: join(project, slug), baseBranch: "", createdAt: "2026-11-01T00:00:00.000Z", ...more });
+}
+
+let d: Daemon;
+beforeAll(async () => {
+  d = await startDaemon({
+    env: { FAKE_SCRIPT_DIR: s.dir, FAKE_TRANSCRIPT: "1", CKANBAN_TICK_MS: "300", CKANBAN_TEST_FAIL_DELETED_MARK: "lastwrite" },
+    // One older board, so every AI has its teammate and @claude is the default.
+    before: ({ home, project }) => oldBoard(home, project, "old"),
+  });
+  await until(() => existsSync(join(d.home, "teammates-moved.json")), 45_000, "the move");
+  for (const slug of ["one", "two", "three"]) {
+    const path = join(d.project, slug);
+    mkdirSync(path, { recursive: true });
+    expect((await d.api("POST", "/api/profiles", { name: slug[0].toUpperCase() + slug.slice(1), path })).status).toBe(201);
+  }
+}, 90_000);
+afterAll(async () => { await d?.stop(); }, 30_000);
+
+const ok = async (m: string, path: string, body?: unknown, status = 200) => {
+  const r = await d.api(m, path, body);
+  if (r.status !== status) throw new Error(`${m} ${path}: ${r.status} ${r.text}`);
+  return r.data;
+};
+const team = (slug: string) => ok("GET", `${P(slug)}/teammates`);
+const mate = (v: any, name: string) => v.teammates.find((t: any) => t.name === name);
+const add = (slug: string, name: string, more: object = {}) => ok("POST", `${P(slug)}/huddle-presets`, { name, prompt: `You are ${name}.`, provider: "claude", scope: "global", ...more }, 201);
+const handover = (slug: string, name: string) => ok("GET", `${P(slug)}/teammates/${name}/handover`);
+const del = (slug: string, name: string, body: object = {}) => d.api("POST", `${P(slug)}/teammates/${name}/delete`, body);
+const undo = (slug: string, id: string) => d.api("POST", `${P(slug)}/teammates/undo-delete`, { id });
+const schedule = (slug: string, more: object) => ok("POST", `${P(slug)}/schedules`, { name: "Weekly look", title: "Look", body: "x", cron: CRON, ...more }, 201);
+const ticket = (slug: string, more: object) => ok("POST", `${P(slug)}/tickets`, { title: "A desk", body: "x", mode: "auto", status: "backlog", ...more }, 201);
+const keys = (h: any) => [...h.jobs, ...h.desks].map((i: any) => i.key).sort();
+/** Everybody takes what is suggested. */
+const suggested = (h: any) => Object.fromEntries([...h.jobs, ...h.desks].map((i: any) => [i.key, i.suggested]));
+const records = () => (existsSync(join(d.home, "teammates-deleted")) ? readdirSync(join(d.home, "teammates-deleted")) : []);
+/** A ticket at work until `gate` is released; its later runs end at once. */
+async function working(slug: string, name: string, title: string) {
+  const g = s.gate(`${title}-gate`);
+  const tag = s.set(title, [{ waitFile: g.file, summary: "First." }, { summary: "Carried on." }, { summary: "Again." }]);
+  const t = await ticket(slug, { title, body: `x ${tag}`, status: "ready", teammate: name });
+  await until(async () => (await view(d, slug, t.id)).running && s.runs(title).length === 1, 20_000, `${title} to run`);
+  return { id: t.id as string, gate: g };
+}
+
+describe("jobs", () => {
+  test("the list says who does what, and why a teammate on Codex can't do the ones that read text from outside", async () => {
+    await add("one", "coder", { provider: "codex" });
+    const v = await team("one");
+    const who = v.default;
+    expect(v.jobs.slice(0, 2)).toEqual([
+      { id: "alerts", kind: "alerts", title: "Tells you what needs you", note: expect.any(String), scope: "global", off: null, who },
+      { id: "small", kind: "small", title: "Small jobs", note: expect.any(String), scope: "global", off: null, who },
+    ]);
+    expect(mate(v, who).jobs.map((j: any) => j.id)).toEqual(["alerts", "small"]);
+    expect(mate(v, "coder")).toMatchObject({ jobs: [], outsideJobs: { can: false, why: expect.stringContaining("Codex") }, counts: { desks: 0, visiting: 0, meetings: 0, tasks: 0, chats: 0, needsYou: 0 } });
+    const no = await d.api("PUT", `${P("one")}/jobs`, { jobs: { small: "coder" } });
+    expect(no.status).toBe(409);
+    expect(no.data.error).toContain("Codex");
+    for (const [jobs, status] of [[{}, 400], [{ washing: "claude" }, 400], [{ small: "nobody" }, 404], [{ "schedule:nope": "claude" }, 404]] as const) {
+      expect((await d.api("PUT", `${P("one")}/jobs`, { jobs })).status).toBe(status);
+    }
+  }, 60_000);
+
+  test("PUT jobs gives them away: this board's small jobs, everybody's alerts, a schedule that only named an AI", async () => {
+    await add("one", "helper");
+    const sc = await schedule("one", { provider: "claude", model: "sonnet", account: "default" });
+    expect(sc.teammate ?? null).toBeNull();
+    const before = await team("one");
+    expect(before.jobs.find((j: any) => j.id === `schedule:${sc.id}`)).toMatchObject({ who: before.default, title: "Weekly look", named: true, enabled: true, off: null });
+    expect((await ok("GET", `${P("one")}/schedules`)).find((x: any) => x.id === sc.id).runsAs).toBe(before.default);
+    const v = await ok("PUT", `${P("one")}/jobs`, { jobs: { small: "helper", alerts: "@helper", [`schedule:${sc.id}`]: "helper" } });
+    expect(mate(v, "helper").jobs.map((j: any) => [j.id, j.scope])).toEqual([["alerts", "global"], ["small", "board"], [`schedule:${sc.id}`, "board"]]);
+    // Its own account still wins; the model is the teammate's now.
+    const now = (await ok("GET", `${P("one")}/schedules`)).find((x: any) => x.id === sc.id);
+    expect(now).toMatchObject({ teammate: "helper", account: "default", runsAs: "helper" });
+    expect([now.provider ?? null, now.model ?? null]).toEqual([null, null]);
+    const two = await team("two");
+    expect(two.jobs.map((j: any) => [j.id, j.who])).toEqual([["alerts", "helper"], ["small", two.default]]);
+    expect(read(join(d.home, "teammates.json")).jobs.alerts).toBe("helper");
+  }, 60_000);
+
+  test("a run or a meeting can't change jobs or delete", async () => {
+    for (const h of [{ "x-ckanban-run": "t_1" }, { "x-ckanban-huddle-agent": "h/x/t" }] as Record<string, string>[]) {
+      expect((await d.api("PUT", `${P("one")}/jobs`, { jobs: { small: "claude" } }, h)).status).toBe(403);
+      expect((await d.api("POST", `${P("one")}/teammates/helper/delete`, {}, h)).status).toBe(403);
+      expect((await d.api("POST", `${P("one")}/teammates/undo-delete`, { id: "x" }, h)).status).toBe(403);
+    }
+  }, 30_000);
+});
+
+describe("right now", () => {
+  test("a desk at work, one that waits and the counts", async () => {
+    await add("three", "walker");
+    const w = await working("three", "walker", "walks");
+    const t = await ticket("three", { title: "Not started", teammate: "walker" });
+    let v = await ok("GET", `${P("three")}/teammates/walker/now`);
+    expect(v).toMatchObject({ name: "walker", canWork: true, restsTill: null });
+    expect(v.places).toEqual([{ kind: "desk", ticketId: w.id, huddleId: null, chatId: null, title: "walks", state: "working", note: expect.anything(), step: null, steps: null, restsTill: null, since: expect.any(String) }]);
+    expect(mate(await team("three"), "walker").counts).toEqual({ desks: 1, visiting: 0, meetings: 0, tasks: 0, chats: 0, needsYou: 0 });
+    w.gate.release();
+    await settled(d, "three", w.id);
+    v = await ok("GET", `${P("three")}/teammates/walker/now`);
+    expect(v.places.map((p: any) => [p.ticketId, p.state])).toEqual([[w.id, "done"]]);
+    expect(v.places.some((p: any) => p.ticketId === t.id)).toBe(false);
+    expect((await d.api("GET", `${P("three")}/teammates/nobody/now`)).status).toBe(404);
+  }, 60_000);
+});
+
+describe("deleting", () => {
+  test("says what it leaves, refuses while anything has nobody, then hands all of it over at once", async () => {
+    await add("one", "parter", { label: "Parter" });
+    await ok("PUT", `${P("two")}/jobs`, { jobs: { small: "parter" } });
+    const sc = await schedule("two", { teammate: "parter" });
+    const own = await ticket("one", { title: "Waits in Backlog", teammate: "parter" });
+    const w = await working("two", "parter", "parts");
+    await ok("POST", `${P("one")}/huddle-templates`, { name: "pair", roster: [{ preset: "parter" }, { preset: "helper", lead: true }], scope: "global" }, 201);
+    await ok("POST", `${P("one")}/huddle-templates`, { name: "alone", roster: [{ preset: "parter" }], scope: "board" }, 201);
+    await ok("POST", `${P("one")}/memory/parter`, { text: "Parter knows the footer is blue." }, 201);
+    const h = await handover("one", "parter");
+    expect(h).toMatchObject({ name: "parter", label: "Parter", scope: "global", canDelete: true, why: null, default: null, leaves: { meetings: [], visits: [] } });
+    expect(keys(h)).toEqual([`desk:one/${own.id}`, `desk:two/${w.id}`, `schedule:two/${sc.id}`, "small:two"]);
+    expect(h.desks.find((x: any) => x.ticketId === w.id)).toMatchObject({ board: "two", boardName: "Two", title: "parts", state: "working", running: true, suggested: (await team("two")).default });
+    // Codex may take desks, never a job that reads text from outside.
+    expect(h.jobs.find((j: any) => j.key === "small:two").takers).not.toContain("coder");
+    expect(h.desks[0].takers).toContain("coder");
+    expect(h.squads.map((q: any) => [q.name, q.goes])).toEqual([["pair", false], ["alone", true]]);
+    expect(h.people.find((p: any) => p.name === "coder").outsideJobs).toContain("Codex");
+
+    const files = () => ["huddle-presets.json", "teammates.json", "huddle-templates.json"].map((f) => readFileSync(join(d.home, f), "utf8"));
+    const before = files();
+    const none = await del("one", "parter");
+    expect(none.status).toBe(409);
+    expect([...none.data.missing].sort()).toEqual(keys(h));
+    expect(keys(none.data.handover)).toEqual(keys(h));
+    const codex = await del("one", "parter", { takers: { ...suggested(h), "small:two": "coder" } });
+    expect(codex.status).toBe(409);
+    expect(codex.data.error).toContain("text from outside");
+    // Something new between the question and the answer is asked about too.
+    const late = await schedule("one", { name: "Late", teammate: "parter" });
+    const r = await del("one", "parter", { takers: suggested(h) });
+    expect(r.status).toBe(409);
+    expect(r.data.missing).toEqual([`schedule:one/${late.id}`]);
+    expect(files()).toEqual(before);
+    expect((await view(d, "two", w.id)).running).toBe(true);
+    expect(records()).toEqual([]);
+
+    const done = await del("one", "parter", { takers: { ...suggested(r.data.handover), [`desk:one/${own.id}`]: "helper" } });
+    expect(done.status).toBe(200);
+    expect(done.data.deleted).toMatchObject({ name: "parter", label: "Parter", scope: "global", moved: { desks: 2, jobs: 3 } });
+    expect(mate(done.data, "parter")).toBeUndefined();
+    expect((await view(d, "one", own.id)).desk).toMatchObject({ who: "helper", state: "idle" });
+    expect((await view(d, "two", w.id))).toMatchObject({ running: false, desk: { who: (await team("two")).default } });
+    const rec = read(join(d.home, "teammates-deleted", records()[0]));
+    expect(schemaProblems("teammate-deleted.schema.json", rec, "teammates-deleted")).toEqual([]);
+    expect(rec.state).toBe("done");
+    expect((await ok("GET", `${P("two")}/schedules`)).find((x: any) => x.id === sc.id).teammate).toBe((await team("two")).default);
+    expect(read(join(d.home, "huddle-templates.json")).find((q: any) => q.name === "pair").roster.map((p: any) => p.preset)).toEqual(["helper"]);
+    expect((await ok("GET", `${P("one")}/huddle-templates`)).some((q: any) => q.name === "alone")).toBe(false);
+    // A new one under the name starts with nothing.
+    await add("two", "parter", { scope: "board" });
+    expect((await ok("GET", `${P("two")}/memory/parter`)).lines ?? []).toEqual([]);
+    expect((await undo("one", done.data.deleted.id)).status).toBe(200);
+  }, 120_000);
+
+  test("Undo puts everything back, and the work that was going on goes on with the same chat", async () => {
+    await add("three", "comer");
+    const w = await working("three", "comer", "comes");
+    const session = (await view(d, "three", w.id)).sessionId;
+    const sc = await schedule("three", { provider: "claude", model: "haiku" });
+    await ok("PUT", `${P("three")}/jobs`, { jobs: { alerts: "comer", small: "comer" }, scope: "global" });
+    await ok("POST", `${P("three")}/memory/comer`, { text: "Comer knows the header is green." }, 201);
+    await ok("POST", `${P("three")}/teammates/default`, { name: "comer", scope: "global" });
+    const was = ["teammates.json", join("profiles", "three", "profile.json")].map((f) => read(join(d.home, f)));
+    const list = await team("three");
+
+    const h = await handover("three", "comer");
+    expect(h.default).toMatchObject({ everywhere: true, takers: expect.arrayContaining(["claude"]) });
+    expect(keys(h)).toEqual(["alerts", `desk:three/${w.id}`, "small"]);
+    const no = await del("three", "comer", { takers: suggested(h) });
+    expect([no.status, no.data.missing]).toEqual([409, ["default"]]);
+    expect((await d.api("DELETE", `${P("three")}/huddle-presets/comer`)).status).toBe(409);
+    const gone = await del("three", "comer", { takers: suggested(h), default: "claude" });
+    expect(gone.status).toBe(200);
+    expect(gone.data.default).toBe("claude");
+    expect(gone.data.jobs.filter((j: any) => j.kind !== "schedule").map((j: any) => j.who)).not.toContain("comer");
+
+    const back = await undo("three", gone.data.deleted.id);
+    expect(back.status).toBe(200);
+    expect(back.data.restored).toMatchObject({ name: "comer", desksKept: [] });
+    expect(["teammates.json", join("profiles", "three", "profile.json")].map((f) => read(join(d.home, f)))).toEqual(was);
+    expect(back.data.jobs).toEqual(list.jobs);
+    expect(JSON.stringify(await ok("GET", `${P("three")}/memory/comer`))).toContain("header is green");
+    expect(records()).toEqual([]);
+    const v = await settled(d, "three", w.id, (x) => x.outcome === "done");
+    expect([v.sessionId, v.desk.who]).toEqual([session, "comer"]);
+    expect((await undo("three", gone.data.deleted.id)).status).toBe(404);
+    await ok("DELETE", `${P("three")}/schedules/${sc.id}`).catch(() => {});
+    await ok("POST", `${P("three")}/teammates/default`, { name: "claude", scope: "global" });
+  }, 120_000);
+
+  test("without an Undo the work goes on with who took over, and then stays with them", async () => {
+    await add("three", "leaver");
+    const w = await working("three", "leaver", "leaves");
+    const h = await handover("three", "leaver");
+    const r = await del("three", "leaver", { takers: { ...suggested(h), [`desk:three/${w.id}`]: "walker" } });
+    expect(r.status).toBe(200);
+    const v = await settled(d, "three", w.id, (x) => x.outcome === "done" && s.runs("leaves").length === 2, 40_000);
+    expect(v.desk.who).toBe("walker");
+    expect(s.runs("leaves")[1].prompt).toContain("Hand-off from @leaver");
+    const back = await undo("three", r.data.deleted.id);
+    expect(back.status).toBe(200);
+    expect(back.data.restored.desksKept).toEqual([{ board: "three", ticketId: w.id, who: "walker", title: "leaves" }]);
+    expect((await view(d, "three", w.id)).desk.who).toBe("walker");
+    expect(mate(back.data, "leaver")).toBeDefined();
+  }, 120_000);
+
+  test("stopped halfway it is finished at the next start, and one being taken back is taken back", async () => {
+    await add("three", "halfway");
+    const t = await ticket("three", { title: "Half", teammate: "halfway" });
+    await ok("PUT", `${P("three")}/jobs`, { jobs: { small: "halfway" } });
+    const presets = read(join(d.home, "huddle-presets.json"));
+    const r = await del("three", "halfway", { takers: suggested(await handover("three", "halfway")) });
+    expect(r.status).toBe(200);
+    const file = join(d.home, "teammates-deleted", `${r.data.deleted.id}.json`);
+    d.kill();
+    await d.exited();
+    // As if the board had stopped after the desks, before the jobs and the row.
+    write(file, { ...read(file), state: "doing" });
+    write(join(d.home, "huddle-presets.json"), presets);
+    const profile = join(d.home, "profiles", "three", "profile.json");
+    write(profile, { ...read(profile), teammateJobs: { small: "halfway" } });
+    await d.respawn();
+    await until(() => read(file).state === "done", 45_000, "the rest of the deletion");
+    expect(mate(await team("three"), "halfway")).toBeUndefined();
+    expect(read(profile).teammateJobs.small).not.toBe("halfway");
+    d.kill();
+    await d.exited();
+    // One of more than 30 days ago goes for good at the next start.
+    const old = join(d.home, "teammates-deleted", "2026-01-02-old.json");
+    write(old, { ...read(file), id: "2026-01-02-old", at: "2026-01-02T00:00:00.000Z" });
+    write(file, { ...read(file), state: "undoing" });
+    await d.respawn();
+    await until(() => !existsSync(file), 45_000, "the Undo");
+    const v = await team("three");
+    expect(mate(v, "halfway").jobs.map((j: any) => j.id)).toEqual(["small"]);
+    await until(() => !existsSync(old), 20_000, "the daily clean-up");
+    expect((await view(d, "three", t.id)).desk.who).toBe("halfway");
+  }, 150_000);
+
+  test("when a file can't be written nothing is deleted: the desk comes back and its work goes on", async () => {
+    await add("three", "stuck");
+    const w = await working("three", "stuck", "sticks");
+    const session = (await view(d, "three", w.id)).sessionId;
+    const h = await handover("three", "stuck");
+    const kept = records();
+    // The teammates' file is in this folder: it can't be replaced.
+    chmodSync(d.home, 0o555);
+    const r = await del("three", "stuck", { takers: suggested(h) }).finally(() => chmodSync(d.home, 0o755));
+    expect(r.status).toBe(500);
+    expect(mate(await team("three"), "stuck")).toBeDefined();
+    expect(records()).toEqual(kept);
+    const v = await settled(d, "three", w.id, (x) => x.outcome === "done");
+    expect([v.sessionId, v.desk.who]).toEqual([session, "stuck"]);
+  }, 90_000);
+
+  test("when the very last write fails everything is put back, and the work goes on", async () => {
+    await add("three", "lastwrite");
+    const w = await working("three", "lastwrite", "lasts");
+    const session = (await view(d, "three", w.id)).sessionId;
+    await ok("PUT", `${P("three")}/jobs`, { jobs: { small: "lastwrite" } });
+    const kept = records();
+    const r = await del("three", "lastwrite", { takers: suggested(await handover("three", "lastwrite")) });
+    expect([r.status, r.data.error]).toEqual([500, expect.stringContaining("couldn't write down")]);
+    const v = await team("three");
+    expect(mate(v, "lastwrite").jobs.map((j: any) => j.id)).toEqual(["small"]);
+    expect(records()).toEqual(kept);
+    const after = await settled(d, "three", w.id, (x) => x.outcome === "done");
+    expect([after.sessionId, after.desk.who]).toEqual([session, "lastwrite"]);
+    await ok("PUT", `${P("three")}/jobs`, { jobs: { small: "claude" } });
+  }, 90_000);
+
+  test("a board's own teammate, its own version of a shared one, and the only one left", async () => {
+    await add("one", "twice");
+    await ok("PUT", `${P("two")}/huddle-presets/twice`, { model: "opus", scope: "board" });
+    const t2 = await ticket("two", { title: "On two", teammate: "twice" });
+    // Deleted for all boards from board one: board two keeps its own.
+    const r = await del("one", "twice");
+    expect(r.status).toBe(200);
+    expect(mate(await team("two"), "twice")).toMatchObject({ scope: "board" });
+    expect((await view(d, "two", t2.id)).desk.who).toBe("twice");
+    expect((await undo("one", r.data.deleted.id)).status).toBe(200);
+    // Only this board's version goes: the shared one works here again, nothing to hand over.
+    const h = await ok("GET", `${P("two")}/teammates/twice/handover?scope=board`);
+    expect([h.reset, h.desks, h.jobs]).toEqual([true, [], []]);
+    expect((await d.api("DELETE", `${P("two")}/huddle-presets/twice?scope=board`)).data.reset).toBe(true);
+    expect(mate(await team("two"), "twice").scope).toBe("global");
+    expect((await del("two", "nobody")).status).toBe(404);
+  }, 60_000);
+
+  test("the MCP tool lists what needs somebody, then deletes; a run's can't", async () => {
+    await add("two", "toolie", { scope: "board" });
+    const t = await ticket("two", { title: "Left here", teammate: "toolie" });
+    const run = await startMcp(d, { env: { CKANBAN_TICKET: `two/${t.id}` } });
+    const user = await startMcp(d);
+    try {
+      const no = await run.call("delete_huddle_preset", { profile: "two", name: "toolie" });
+      expect([no.isError, no.text.includes("ask the user")]).toEqual([true, true]);
+      const first = await user.call("delete_huddle_preset", { profile: "two", name: "toolie" });
+      expect(first.isError).toBe(true);
+      expect(first.text).toContain(`- desk:two/${t.id}: "Left here" on Two (suggested claude; can be claude, `);
+      const done = await user.call("delete_huddle_preset", { profile: "two", name: "toolie", takers: { [`desk:two/${t.id}`]: "gemini" } });
+      expect(done).toMatchObject({ isError: false, text: "Deleted @toolie: 1 desk and 0 jobs went to the ones you named. What it learned is kept for 30 days." });
+      expect((await view(d, "two", t.id)).desk.who).toBe("gemini");
+    } finally {
+      await run.close();
+      await user.close();
+    }
+  }, 60_000);
+
+  test("the older route asks the same, and frees one that does nothing at once", async () => {
+    await add("two", "plain", { scope: "board" });
+    expect((await ok("DELETE", `${P("two")}/huddle-presets/plain`)).reset).toBe(false);
+    await add("two", "busy", { scope: "board" });
+    const t = await ticket("two", { teammate: "busy" });
+    const r = await d.api("DELETE", `${P("two")}/huddle-presets/busy`);
+    expect([r.status, r.data.missing]).toEqual([409, [`desk:two/${t.id}`]]);
+  }, 60_000);
+});
+
+test("a data folder with no default yet: a teammate picked for small jobs does them, and the only one can go", async () => {
+  const fresh = await startDaemon({ env: { CKANBAN_TICK_MS: "300" } });
+  try {
+    await until(() => existsSync(join(fresh.home, "teammates-moved.json")), 45_000, "the move");
+    const path = join(fresh.project, "new");
+    mkdirSync(path, { recursive: true });
+    expect((await fresh.api("POST", "/api/profiles", { name: "New", path })).status).toBe(201);
+    expect((await fresh.api("POST", "/api/profiles/new/huddle-presets", { name: "first", prompt: "You are first.", provider: "claude", scope: "global" })).status).toBe(201);
+    const v = await fresh.api("PUT", "/api/profiles/new/jobs", { jobs: { small: "first" } });
+    expect([v.data.default, v.data.jobs.map((j: any) => [j.id, j.who])]).toEqual([null, [["alerts", null], ["small", "first"]]]);
+    // Nobody else could take the small jobs: they go back to the board's older setting.
+    const r = await fresh.api("POST", "/api/profiles/new/teammates/first/delete", {});
+    expect([r.status, r.data.teammates, r.data.jobs.map((j: any) => j.who)]).toEqual([200, [], [null, null]]);
+  } finally {
+    await fresh.stop();
+  }
+}, 90_000);
+
+test("the only teammate can't be deleted", async () => {
+  const only = await startDaemon({
+    before: ({ home, project }) => {
+      oldBoard(home, project, "solo", { defaultTeammate: "lone" });
+      write(join(home, "teammates-moved.json"), { version: 1, at: "2026-11-01T00:00:00.000Z", boards: ["solo"], left: [] });
+      write(join(home, "teammates.json"), { default: "lone", jobs: { alerts: "lone", small: "lone" } });
+      write(join(home, "huddle-presets.json"), [{ name: "lone", prompt: "Alone.", provider: "codex", model: null, effort: null, providerPicked: true, gallery: null, mode: "tagged", workspace: "shared", lead: false, canEdit: false, addedBy: null, addedAt: null }]);
+    },
+  });
+  try {
+    const v = await only.api("GET", "/api/profiles/solo/teammates");
+    // Only Codex: the jobs that read text from outside are quietly off, and the list says why.
+    expect(v.data.jobs).toMatchObject([{ id: "alerts", who: null, off: expect.stringContaining("outside") }, { id: "small", who: null, off: expect.stringContaining("outside") }]);
+    const h = (await only.api("GET", "/api/profiles/solo/teammates/lone/handover")).data;
+    expect([h.canDelete, h.why]).toEqual([false, "@lone is the only teammate on this board. Add another one first."]);
+    for (const r of [await only.api("POST", "/api/profiles/solo/teammates/lone/delete", { default: "lone" }), await only.api("DELETE", "/api/profiles/solo/huddle-presets/lone")]) {
+      expect([r.status, r.data.error]).toEqual([409, "@lone is the only teammate on this board. Add another one first."]);
+    }
+  } finally {
+    await only.stop();
+  }
+}, 90_000);

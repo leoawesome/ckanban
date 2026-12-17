@@ -1,3 +1,4 @@
+import { useDeskName } from "./DeskName";
 import { useState } from "react";
 import { api, type Ticket } from "../../lib/api";
 import { toast } from "../../components/toast";
@@ -11,13 +12,14 @@ import { checksQuietLine, checksStateOf, failingChipText, failingLine, triedOutN
 export function FixItButton({ slug, ticketId, onError, small, stop, label = "Fix it" }: {
   slug: string; ticketId: string; onError: (msg: string) => void; small?: boolean; stop?: boolean; label?: string;
 }) {
+  const { who } = useDeskName();
   const [sending, setSending] = useState(false);
   const send = async (e: React.MouseEvent) => {
     if (stop) e.stopPropagation();
     setSending(true);
     try {
       await api.prSendFailures(slug, ticketId);
-      toast("Sent the failed checks to Claude.");
+      toast(`Sent the failed checks to ${who}.`);
     } catch (err: any) {
       onError(err.message);
     } finally {
@@ -27,7 +29,7 @@ export function FixItButton({ slug, ticketId, onError, small, stop, label = "Fix
   return (
     <button type="button" className={`btn primary${small ? " small" : ""} fix-it`} onClick={send} disabled={sending}
       onPointerDown={stop ? (e) => e.stopPropagation() : undefined} onKeyDown={stop ? (e) => e.stopPropagation() : undefined}
-      title="Send the failed checks and their logs to Claude to fix">
+      title={`Send the failed checks and their logs to ${who} to fix`}>
       {sending ? "Sending…" : label}
     </button>
   );

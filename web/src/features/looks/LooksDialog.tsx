@@ -44,7 +44,7 @@ function LookRow({ row, inUse, onUse, onChange, onCopy, onDelete, onOpenTicket }
   onOpenTicket: (t: NonNullable<Row["ticket"]>) => void;
 }) {
   const canChange = row.source === "user" && !!row.id && !row.problem;
-  const busyWords = (row.making ? "Claude is making it" : row.ticket?.kind === "update" ? "Claude is adding what's new" : "Claude is changing it")
+  const busyWords = (row.making ? "Your teammate is making it" : row.ticket?.kind === "update" ? "Your teammate is adding what's new" : "Your teammate is changing it")
     + (row.ticket?.boardName ? ` on the board ${row.ticket.boardName}` : "");
   return (
     <li className={`look-row${row.making ? " making" : ""}`}>
@@ -58,7 +58,7 @@ function LookRow({ row, inUse, onUse, onChange, onCopy, onDelete, onOpenTicket }
           </small>
         ) : canChange || row.deletable ? (
           <span className="look-row-acts">
-            {canChange && <button type="button" className="link-btn small look-row-act" onClick={() => onChange(row)}>Ask Claude to change it</button>}
+            {canChange && <button type="button" className="link-btn small look-row-act" onClick={() => onChange(row)}>Ask your teammate to change it</button>}
             {row.deletable && (
               <button type="button" className="link-btn small look-row-act danger" onClick={() => onDelete(row)} aria-label={`Delete ${row.name}`}>
                 <TrashIcon size={12} /> Delete
@@ -299,7 +299,7 @@ export function LooksDialog({ current, onClose, board, boardName, tickets, onOpe
             )}
             <p className="looks-hint muted small">
               {yours.length + making.length ? "Your looks are folders in " : "No looks of yours yet. A look is a folder in "}
-              <code>{mine.folder}</code>. The guide there shows how to make one{board ? ", or press New look and Claude makes it" : ", or ask Claude to read it and make one"}.
+              <code>{mine.folder}</code>. The guide there shows how to make one{board ? ", or press New look and your teammate makes it" : ", or ask your teammate to read it and make one"}.
               {" "}<button className="link-btn small" onClick={copyGuide}><CopyIcon size={12} /> Copy the guide's path</button>
             </p>
           </>
@@ -308,7 +308,7 @@ export function LooksDialog({ current, onClose, board, boardName, tickets, onOpe
       <p className="looks-foot muted small">
         A look only draws the board. Tickets, chats, the Inbox and settings stay the board's own windows, so every new
         feature reaches every look. A look can read the board and open things; it can't change anything on the board.
-        In Chrome it can still send what it shows to the internet, so only use looks you or your Claude made, or that
+        In Chrome it can still send what it shows to the internet, so only use looks you or a teammate made, or that
         you have read.
       </p>
       </div>

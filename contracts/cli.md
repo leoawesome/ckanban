@@ -74,7 +74,7 @@ There is no auth token for local requests. The client adds these headers when th
 The first line contains an em dash in the source. `${TICKET_USAGE}` is the block in section 3.
 
 ```
-ckanban — kanban board for Claude Code
+ckanban — kanban board for your AI teammates
 
 Usage:
   ckanban dev          Run the server in the foreground
@@ -794,7 +794,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `propose_branch` | none | card: start a branch ticket from this chat |
 | `propose_delete` | GET `{t}?scope=ids&ids=...`, GET `{p}/jobs?scheduledBy=...` | card: ask the user to delete tickets; the answer lists their waiting jobs |
 | `propose_automation` | none | card: an automation (check script) to save |
-| `propose_teammate` | GET `{p}/teammate-gallery` (checks a given AI, model and effort), POST `{h}/teammates` (hid `current`) | propose a teammate; a model or effort its AI doesn't have is refused with that AI's list, and a Claude account only with Claude and when it exists; waits under the huddle's Learnings |
+| `propose_teammate` | GET `{p}/teammate-gallery` (checks a given AI, model and effort), POST `{h}/teammates` (hid `current`) | propose a teammate; a model or effort its AI doesn't have is refused with that AI's list, and a Claude account only with Claude and when it exists; waits under the huddle's Learnings; in a floating chat (no card shows there) answers "Nothing was saved: ..." pointing the user to the Team tab |
 | `propose_squad` | GET `{p}/huddle-presets`, POST `{h}/squads` | propose a huddle squad; waits under Learnings |
 | `propose_huddle` | GET `{t}/{own}`, GET `{p}/huddle-presets`, GET `{p}/huddle-templates` (validation only) | card: propose a huddle to the user |
 | `backup_file` | none (GET `/api/profiles` only outside a run or quick chat) | copy a file into the board's private folder before changing it (a quick chat's: its own board) |
@@ -814,8 +814,8 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `huddle_review_changes` | POST `{h}/hand-ins/{id}/accept` or `/reject` | accept or reject a hand-in |
 | `huddle_allow_changes` | POST `{h}/participants/{handle}/allow-changes` | let a helper change files |
 | `list_huddle_presets` | GET `{p}/huddle-presets`, GET `{p}/huddle-templates`, GET `{p}/teammate-gallery` | list the teammates (with AI, model, effort, Claude account and gallery link), the gallery (the AI new ones get and why, who fills each entry), every AI with its models and efforts, and the squads |
-| `save_huddle_preset` | POST `{p}/huddle-presets` | save a role preset |
-| `delete_huddle_preset` | DELETE `{p}/huddle-presets/{name}[?scope=board\|global]` | delete or reset a preset |
+| `save_huddle_preset` | POST `{p}/huddle-presets` | save a role preset; in a run or huddle it saves nothing and says to use propose_teammate; in a floating chat nothing is sent and it answers "Nothing was saved: ..." pointing the user to the Team tab |
+| `delete_huddle_preset` | GET `{p}/teammates/{name}/handover`, POST `{p}/teammates/{name}/delete` | delete a teammate; while a job or desk of it has nobody, or it is the default, it changes nothing and lists each with who can take it, to answer in `takers` (and `default`); in a floating chat nothing is sent and it answers "Nothing was deleted: ..." pointing the user to the Team tab |
 | `read_artifact` | none (local Claude Code helper session) | read a claude.ai artifact's HTML |
 | `publish_artifact` | none (writes the page under `CKANBAN_OUTPUT_DIR`, local helper session) | publish an HTML page as a claude.ai artifact |
 | `install_look` | none (local files: `<root>/looks/`, checked as `ckanban look install`) | install a look; in a board run only from its own `<root>/profiles/<board>/tickets/<id>/outputs/look/` (`from` refused) and only the run's own look ticket's look (`look` tag, its "Look folder" id, `replace` only for a change or update ticket); in the user's own session (`outside_source`) from `from` (a full path); refused for huddle helpers, quick chats, ask_ticket answers and remote agents |
@@ -834,7 +834,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `get_family` | `profile` string, `id`* string | yes |
 | `search_chat` | `profile` string, `query`* string, `ticket` string, `includeTools` boolean | yes |
 | `read_chat` | `profile` string, `ref`* string, `before` number, `after` number | yes |
-| `create_ticket` | `profile` string, `title`* string, `body` string, `status` string (backlog\|planning\|ready\|in_progress\|review\|done), `mode` string (interview\|auto), `key` string, `dependsOn` string[], `needs` string[], `tags` string[], `kind` string (explore\|build\|test\|review\|fix\|group\|round\|with_you), `partOf` string, `model` string, `effort` string (low\|medium\|high\|xhigh\|max\|none\|minimal\|ultra), `provider` string (claude\|codex\|gemini\|grok), `partOfThisTicket` boolean, `main` boolean, `gather` object[], `newGroup` string |  |
+| `create_ticket` | `profile` string, `title`* string, `body` string, `status` string (backlog\|planning\|ready\|in_progress\|review\|done), `mode` string (interview\|auto), `key` string, `dependsOn` string[], `needs` string[], `tags` string[], `kind` string (explore\|build\|test\|review\|fix\|group\|round\|with_you), `partOf` string, `model` string, `effort` string (low\|medium\|high\|xhigh\|max\|none\|minimal\|ultra), `provider` string (claude\|codex\|gemini\|grok), `teammate` string, `partOfThisTicket` boolean, `main` boolean, `gather` object[], `newGroup` string |  |
 | `update_ticket` | `profile` string, `id`* string, `title` string, `body` string, `status` string (backlog\|planning\|ready\|in_progress\|review\|done), `mode` string (interview\|auto), `dependsOn` string[], `needs` string[], `tags` string[], `important` boolean, `release` boolean, `showOnBoard` boolean, `oneSession` boolean |  |
 | `suggest_tags` | `tags`* string[], `profile` string, `id` string |  |
 | `answer_review` | `answers`* object[], `profile` string, `id` string |  |
@@ -862,7 +862,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `ask_keys` | `keys`* object[], `reason`* string, `replace` boolean | yes |
 | `ask_connection` | `service`* string, `reason`* string | yes |
 | `backup_file` | `path`* string, `profile` string |  |
-| `propose_ticket` | `title`* string, `description`* string, `important` boolean, `partOf` string, `oneSession` boolean | yes |
+| `propose_ticket` | `title`* string, `description`* string, `important` boolean, `partOf` string, `oneSession` boolean, `teammate` string | yes |
 | `propose_branch` | `reason` string | yes |
 | `propose_delete` | `ids`* string[], `reason`* string, `cancelJobs` boolean\|array | yes |
 | `propose_teammate` | `name`* string, `prompt`* string, `provider` string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `account` string, `mode` string (tagged\|monitor), `lead` boolean, `canEdit` boolean, `workspace` string (shared\|own), `why`* string | yes |
@@ -886,7 +886,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `start_huddle` | `trigger`* string (security\|data\|payments\|important\|asked\|user), `reason`* string, `squad` string, `template` string, `topic` string, `roster` object[], `maxCostUsd` number, `profile` string |  |
 | `list_huddle_presets` | `profile` string | yes |
 | `save_huddle_preset` | `name`* string, `prompt`* string, `provider` string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `account` string, `mode` string (tagged\|monitor), `lead` boolean, `canEdit` boolean, `workspace` string (shared\|own), `scope` string (board\|global), `profile` string |  |
-| `delete_huddle_preset` | `name`* string, `scope` string (board\|global), `profile` string |  |
+| `delete_huddle_preset` | `name`* string, `scope` string (board\|global), `takers` object, `default` string, `profile` string |  |
 | `read_artifact` | `url`* string | yes |
 | `publish_artifact` | `html`* string, `url` string, `title` string | yes |
 | `list_schedules` | `profile` string | yes |

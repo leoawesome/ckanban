@@ -437,7 +437,7 @@ export function ConnectionsDialog({ state, refreshKey = 0, onClose, onRunInTermi
         </div>
       </div>
       <span className="muted small">
-        {p.usedByNames?.length ? `Used by ${p.usedByNames.length === 1 ? "the automation" : "the automations"} ${p.usedByNames.join(", ")}, and by Claude's runs on this board.` : "Claude's runs on this board get it under this name."}
+        {p.usedByNames?.length ? `Used by ${p.usedByNames.length === 1 ? "the automation" : "the automations"} ${p.usedByNames.join(", ")}, and by this board's runs.` : "This board's runs get it under this name."}
       </span>
     </div>
   );
@@ -545,10 +545,10 @@ export function ConnectionsDialog({ state, refreshKey = 0, onClose, onRunInTermi
         {tab === "keys" && (
           <>
             <span className="muted small">
-              Keys you saved when Claude asked for them. They are saved on this {machine()} only, for one board: Claude's runs on that board get each one under its name, without seeing it. Delete one and new runs no longer get it.
+              Keys you saved when a teammate asked for them. They are saved on this {machine()} only, for one board: the runs on that board get each one under its name, without seeing it. Delete one and new runs no longer get it.
             </span>
             {!board && <LoadState onRetry={() => void loadBoard()} className="conn-loading" />}
-            {board && !boardKeys.length && <div className="muted">No keys saved yet. When Claude needs one, it asks in the ticket's chat with a key box.</div>}
+            {board && !boardKeys.length && <div className="muted">No keys saved yet. When a teammate needs one, it asks in the ticket's chat with a key box.</div>}
             {keyBoards.map((slug) => (
               <div key={slug} className="conn-section">
                 <div className="inbox-board">{slug === thisBoard?.slug ? "This board" : boardKeys.find((p) => p.board === slug)?.boardName ?? slug}</div>
@@ -567,7 +567,7 @@ export function ConnectionsDialog({ state, refreshKey = 0, onClose, onRunInTermi
             setRemovePass(null);
             await loadBoard();
           }}>
-          <p>The board forgets this key. New Claude runs no longer get ${removePass.envName}; a run already going keeps it until it ends. Anywhere Claude already put it (a settings file, a GitHub secret) stays as it is.{removePass.usedBy ? ` ${removePass.usedBy} automation${removePass.usedBy === 1 ? "" : "s"} using it will wait until you add it again.` : ""}</p>
+          <p>The board forgets this key. New runs no longer get ${removePass.envName}; a run already going keeps it until it ends. Anywhere a teammate already put it (a settings file, a GitHub secret) stays as it is.{removePass.usedBy ? ` ${removePass.usedBy} automation${removePass.usedBy === 1 ? "" : "s"} using it will wait until you add it again.` : ""}</p>
         </ConfirmDialog>
       )}
       {confirm && (

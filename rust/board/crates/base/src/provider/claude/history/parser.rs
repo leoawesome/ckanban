@@ -622,7 +622,7 @@ pub fn last_message(entries: &[Value]) -> Value {
     } else if truthy(last.get("scheduleDeletion")) {
         "Asked to delete a schedule".into()
     } else if truthy(last.get("helperRule")) {
-        "Suggested a line for the helper".into()
+        "Suggested a line for your alerts".into()
     } else if truthy(last.get("teammate")) {
         format!("Proposed teammate @{}", js::string_or_empty(last["teammate"].get("name")))
     } else if truthy(last.get("squad")) {

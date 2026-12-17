@@ -271,6 +271,14 @@ impl RunLoop {
             if super::ai_wait::waits_for_ai(&t) {
                 continue;
             }
+            // Its teammate rests, or nobody is signed in: it waits and starts by itself (`ai_waits_tick`).
+            if let Some(w) = self.start_wait(slug, &t) {
+                let why = w.get("why").and_then(Value::as_str).unwrap_or("").to_string();
+                if self.patch(slug, &t.id, obj(json!({ "waitsForAi": w, "lastActivity": why }))).is_ok() {
+                    self.note(slug, &t.id, &format!("{why}."));
+                }
+                continue;
+            }
             self.start(slug, &t.id, None, None);
         }
     }

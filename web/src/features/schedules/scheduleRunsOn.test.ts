@@ -36,7 +36,7 @@ test("the list line names who runs it", () => {
 
 test("hints and warnings say what happens in plain words", () => {
   expect(whoHint(whoOf({}), accounts)).toContain("whichever Claude account");
-  expect(whoHint(whoOf({ account: "b" }), accounts)).toBe("Always uses Claude B. When B is at its limit, the run waits for it.");
+  expect(whoHint(whoOf({ account: "b" }), accounts)).toBe("Always uses Claude account B. When B is at its limit, the run waits for it.");
   expect(whoWarning(whoOf({ teammate: "x" }), ais, accounts, { teammateGone: true, clock })).toContain("@x no longer exists");
   expect(whoWarning(whoOf({ teammate: "x" }), ais, accounts, { clock })).toBeNull();
   expect(whoWarning(whoOf({ provider: "codex" }), ais, accounts, { clock })).toBe("Codex isn't signed in. Runs wait until it can.");

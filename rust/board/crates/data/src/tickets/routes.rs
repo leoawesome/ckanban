@@ -16,7 +16,7 @@ use serde_json::{Map, Value, json};
 use super::files::{self, js_string};
 use super::hooks::{BoardHooks, SelfMove};
 use super::huddle_gate;
-use super::norm::{SELF_MOVES, STATUSES, TICKET_KINDS, effort_help_for, kind_pick, kind_provider, model_help_for, strings, valid_effort_for, valid_model_for};
+use super::norm::{SELF_MOVES, STATUSES, TICKET_KINDS, effort_help_for, model_help_for, strings, valid_effort_for, valid_model_for};
 use crate::provider::{conversation_provider, known_provider, provider_help, provider_name, resolve_provider};
 use super::rights::{Rights, Who, is_manager, split_run};
 use super::writer::{Refusal, Tickets, bad, block, now};
@@ -61,6 +61,10 @@ pub struct Req {
     pub body: Vec<u8>,
     /// `userOnly`'s check of the caller (blocking): the user's own browser, not a run or another program.
     pub user: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// The user from any place of theirs (blocking): their browser or phone, or a program on this Mac the board didn't
+    /// start (their terminal); never a run, a job or anything they started, whatever its headers say
+    /// (`guard::from_user`). For what a terminal may change too, such as which AI works a ticket.
+    pub from_user: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
 impl Req {
@@ -255,7 +259,7 @@ impl Writes {
     pub fn view(&self, slug: &str, t: &Tk) -> Value {
         let p = self.profile(slug).unwrap_or_default();
         let list = self.tickets.list(slug);
-        Value::Object(self.reads.viewer.view(slug, &p, &list, t, &*self.reads.live))
+        Value::Object(self.reads.viewer.view(slug, &p, &list, &self.reads.index.people(slug), t, &*self.reads.live))
     }
 
     fn view_now(&self, slug: &str, id: &str) -> Value {
@@ -353,7 +357,7 @@ impl Writes {
 
     /// `POST /api/profiles/:p/tickets`.
     fn create(&self, req: &Req, slug: &str) -> Result<Reply, Refusal> {
-        let b = body_obj(req)?;
+        let mut b = body_obj(req)?;
         let title = js_trim(&js_string(b.get("title"), "")).to_string();
         if title.is_empty() {
             return Err(bad("title is required"));
@@ -381,7 +385,7 @@ impl Writes {
             {
                 return Err((
                     403,
-                    "main: true needs a message the user typed in this chat: work runs, follow-ups, plan wake-ups, replies to other tickets and huddle helpers can't create main tickets".into(),
+                    "main: true needs a message the user typed in this chat: work runs, follow-ups, plan wake-ups, replies to other tickets and teammates in a huddle can't create main tickets".into(),
                 ));
             }
         } else if !matches!(b.get("gather"), None | Some(Value::Null)) {
@@ -528,24 +532,51 @@ impl Writes {
             Some(Value::String(k)) if TICKET_KINDS.contains(&k.as_str()) => Some(k.clone()),
             Some(_) => return Err(bad(format!("kind must be one of {}", TICKET_KINDS.join(", ")))),
         };
-        // The AI: missing means inherit. A tool ticket gets its resolved one written on it (as its model and effort):
-        // its own, else its kind's Task models row, else its main ticket's, else the board's, else Claude.
-        let asked = provider_param(&b)?;
-        let profile = self.profile(slug);
-        let board_ai = profile.as_ref().and_then(|p| p.get("provider")).and_then(Value::as_str);
-        let provider = if tool {
-            let row = kind_provider(kind.as_deref(), profile.as_ref().and_then(|p| p.get("taskModels")));
-            let top = planner.as_ref().map(|pl| self.tickets.main_of(slug, pl).unwrap_or_else(|| pl.clone()));
-            let main_ai = top.as_ref().map(|m| self.tickets.provider_of(slug, m, profile.as_ref()));
-            Some(resolve_provider(asked.as_deref(), row, main_ai.as_deref(), board_ai).to_string())
-        } else {
-            asked
+        // `teammate`: who sits at the new ticket's desk. Its AI, model, effort and Claude account come with it; a model or
+        // effort the body names still wins, unless it came with another `provider` and the teammate's AI doesn't know it
+        // (a named teammate's AI wins over `provider`). A task (tool ticket) always gets somebody, worked out now
+        // (`task_who`): the teammate or AI the body names, else the board's "Who does tasks" row, else a copy of whoever
+        // is at the desk.
+        // A teammate it names isn't deleted between the check and the save (`Team::naming`). Schedules make their tickets
+        // through the writer, under their own lock, so this never waits inside one.
+        let team = b.get("teammate").and_then(Value::as_str).filter(|n| !n.trim().is_empty()).and_then(|_| self.tickets.team().cloned());
+        let _naming = team.as_ref().map(|t| t.naming());
+        let named = match b.get("teammate") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(n)) if n.trim().is_empty() => None,
+            Some(Value::String(n)) => Some(n.as_str()),
+            Some(_) => return Err(bad("teammate must be a teammate's name")),
         };
+        let own_ai = provider_param(&b)?;
+        let profile = self.profile(slug);
+        let seat = match (&planner, named) {
+            (Some(pl), _) => {
+                let ask = super::task_who::TaskAsk { kind: kind.as_deref(), teammate: named, provider: own_ai.as_deref(), depends_on: depends_on.as_deref().unwrap_or_default() };
+                Some(self.tickets.task_seat(slug, pl, profile.as_ref(), ask)?)
+            }
+            (None, Some(n)) => Some(self.hooks().seat_fields(slug, n)?),
+            (None, None) => None,
+        };
+        let from_seat = |k: &str| seat.as_ref().and_then(|s| s.get(k)).and_then(Value::as_str).map(str::to_string);
+        let provider = match from_seat("provider").filter(|_| named.is_some()) {
+            Some(p) => {
+                if own_ai.as_deref().is_some_and(|a| a != p) {
+                    let knows = |k: &str, ok: fn(&str, &str) -> bool| b.get(k).and_then(Value::as_str).is_some_and(|v| ok(&p, v));
+                    let (model, effort) = (knows("model", valid_model_for), knows("effort", valid_effort_for));
+                    b.retain(|k, _| !(k == "model" && !model || k == "effort" && !effort));
+                }
+                Some(p)
+            }
+            // Before setup (no teammate, no AI picked anywhere) a ticket means Claude only where Claude can run.
+            None => own_ai.or_else(|| from_seat("provider")).or_else(|| {
+                if planner.is_some() || truthy(b.get("sessionId")) { None } else { self.tickets.ai_before_setup(slug, profile.as_ref()) }
+            }),
+        };
+        let board_ai = profile.as_ref().and_then(|p| p.get("provider")).and_then(Value::as_str);
         let ai = provider.clone().unwrap_or_else(|| resolve_provider(None, None, None, board_ai).to_string());
         check_model_effort(&b, &ai)?;
-        let defaults = if tool { kind_pick(&ai, kind.as_deref(), profile.as_ref()) } else { (None, None) };
-        let model = b.get("model").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string).or(defaults.0);
-        let effort = b.get("effort").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string).or(defaults.1);
+        let model = b.get("model").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string).or(from_seat("model"));
+        let effort = b.get("effort").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string).or(from_seat("effort"));
         let run_ticket = match &from_run {
             Some((rs, rid)) if rs == slug && !rid.is_empty() && !req.huddle => self.tickets.get(slug, rid),
             _ => None,
@@ -599,6 +630,11 @@ impl Writes {
         put_opt(&mut input, "provider", provider);
         put_opt(&mut input, "model", model);
         put_opt(&mut input, "effort", effort);
+        // Written as they are (`NewTicket::extra`): checked by `seat_fields` and `task_seat`.
+        let seated: Map<String, Value> = super::task_who::EXTRA.iter().filter_map(|k| seat.as_ref()?.get(*k).filter(|v| !v.is_null()).map(|v| (k.to_string(), v.clone()))).collect();
+        if !seated.is_empty() {
+            input.insert(super::writer::EXTRA_FIELDS.into(), Value::Object(seated));
+        }
         if main {
             input.insert("main".into(), true.into());
         }
@@ -630,6 +666,9 @@ impl Writes {
         let tid = t.id.clone();
         if let Some(pl) = &planner {
             self.tickets.note(slug, &tid, &format!("Tool ticket of {} (\"{}\").", pl.id, pl.title));
+            if t.is(super::task_who::SAME_REVIEWER) {
+                self.tickets.note(slug, &tid, super::task_who::SAME_REVIEWER_NOTE);
+            }
         }
         let mut plan_paused = false;
         if let Some(pl) = &planner {
@@ -907,7 +946,9 @@ impl Writes {
         let mut ai = None;
         let mut hand_to: Option<String> = None;
         if b.contains_key("provider") {
-            if req.not_user() || req.huddle {
+            // A run's header, or a program a run or job started without it (`from_user`): it would hand the ticket to
+            // another teammate.
+            if req.not_user() || req.huddle || !(req.from_user)() {
                 return Err((403, "only the user can change which AI works a ticket".into()));
             }
             let asked = provider_param(&b)?;
@@ -923,6 +964,10 @@ impl Writes {
             }
             // A hand-off writes `provider` itself (with the new chat); writing it again after could undo a newer one.
             if hand_to.is_none() {
+                // Somebody on another AI does it now: the teammate it had goes, with its instructions and account.
+                if target.s("teammate").is_some() && self.tickets.provider_of(slug, &target, profile.as_ref()) != next {
+                    patch.extend(super::task_who::EXTRA.iter().filter(|k| target.json.contains_key(**k)).map(|k| (k.to_string(), Value::Null)));
+                }
                 patch.insert("provider".into(), asked.map(Value::String).unwrap_or(Value::Null));
             }
             ai = Some(next);
@@ -1048,7 +1093,7 @@ impl Writes {
         }
         let important = |x: &Tk| truthy(x.get("important"));
         if own && only_own && important(&target) != important(&t) {
-            self.tickets.note(slug, id, if important(&t) { "Claude marked this ticket ⭐ Important." } else { "Claude cleared ⭐ Important." });
+            self.tickets.note(slug, id, if important(&t) { "Your teammate marked this ticket ⭐ Important." } else { "Your teammate cleared ⭐ Important." });
         }
         let changer = rights.any();
         if changer {
@@ -1305,9 +1350,7 @@ impl Writes {
         let host = live.host(slug, id);
         let list = self.tickets.list(slug);
         let root = self.root();
-        let a = ticket_attention(&list, &t, session.as_ref(), live.running(slug, id), host.as_ref(), &|x| live.running(slug, x), &|| schedule_ids(&root, slug), &|ai| {
-            files::bot_name(&root, ai)
-        });
+        let a = ticket_attention(&list, &t, session.as_ref(), live.running(slug, id), host.as_ref(), &|x| live.running(slug, x), &|| schedule_ids(&root, slug));
         let Some(a) = a else { return Err((409, "this ticket doesn't need you, nothing to snooze".into())) };
         let until = if forever {
             SNOOZE_FOREVER.to_string()
@@ -1437,7 +1480,7 @@ impl Writes {
                 put(current()?.as_ref(), "scheduleDeleteCards", Value::Object(c))
             }
             "helper-rule-cards" => {
-                self.user_only(req, "Adding to what the helper knows about you")?;
+                self.user_only(req, "Adding to what a teammate knows about you")?;
                 if uuid.is_empty() || uuid.encode_utf16().count() > 200 {
                     return Err(bad("the card's id is missing"));
                 }
@@ -1496,7 +1539,7 @@ impl Writes {
                         let mut map = meta.get("ideaCards").and_then(Value::as_object).cloned().unwrap_or_default();
                         let was = map.get(uuid).filter(|v| truthy(Some(v))).map(|d| d.get("state").and_then(Value::as_str).unwrap_or(""));
                         match (doing, was) {
-                            (true, Some("doing")) => return Err((409, "Claude is already checking this idea.".into())),
+                            (true, Some("doing")) => return Err((409, "A teammate is already checking this idea.".into())),
                             (true, Some("ticket")) => return Err((409, "A ticket was already made from this idea.".into())),
                             (true, Some(_)) => return Err((409, "This idea was already dismissed.".into())),
                             (false, Some(w)) if w != "doing" => return Err((409, "This idea was already answered.".into())),
@@ -1516,7 +1559,7 @@ impl Writes {
                 if done.is_some() {
                     let msg = match done.and_then(|d| d.get("state")).and_then(Value::as_str) {
                         Some("ticket") => "A ticket was already made from this idea.",
-                        Some("doing") => "Claude is already checking this idea.",
+                        Some("doing") => "A teammate is already checking this idea.",
                         _ => "This idea was already dismissed.",
                     };
                     return Err((409, msg.into()));
@@ -1650,7 +1693,7 @@ impl Writes {
             }
             mark()?;
             let what = if saved.len() == 1 { "key is" } else { "keys are" };
-            return Err((409, format!("The {what} saved, but Claude couldn't be told right now ({e}). Send it a message to carry on.")));
+            return Err((409, format!("The {what} saved, but your teammate couldn't be told right now ({e}). Send it a message to carry on.")));
         }
         mark()?;
         Ok(Reply::Json(202, self.view_now(slug, id)))
@@ -1771,6 +1814,10 @@ impl Writes {
         if req.not_user() || req.huddle {
             return err((403, "a board or huddle run can't change avatars; ask the user".into()));
         }
+        // An AI's name is its teammate's: the user's own change, as on the Team screen.
+        if p.len() == 3 && !(req.from_user)() {
+            return err((403, "only the user can name a teammate".into()));
+        }
         let r = (|| {
             let sent = if req.method == "PUT" { Some(body(req)?) } else { None };
             let map = files::list_avatars(&root);
@@ -1786,6 +1833,13 @@ impl Writes {
                 files::without_avatar(&map, p[1])
             };
             files::save_avatars(&root, &next)?;
+            // An AI's new name is its teammate's plain name too.
+            if p.len() == 3
+                && let Some(team) = self.tickets.team()
+                && let Err(e) = team.ai_renamed(p[1])
+            {
+                eprintln!("[team] {}: its teammate keeps the old name: {}", p[1], e.message);
+            }
             Ok(files::list_avatars(&root))
         })();
         match r {
@@ -2016,6 +2070,7 @@ mod connect_card_tests {
             file_name: None,
             body: body.to_string().into_bytes(),
             user: Arc::new(|| true),
+            from_user: Arc::new(|| true),
         };
         match w.answer(&req) {
             Some(Reply::Json(st, v)) => (st, v),
@@ -2156,6 +2211,7 @@ mod huddle_gate_route_tests {
             file_name: None,
             body: body.to_string().into_bytes(),
             user: Arc::new(|| true),
+            from_user: Arc::new(|| true),
         };
         match b.writes.answer(&req) {
             Some(Reply::Json(st, v)) => (st, v),
@@ -2241,5 +2297,69 @@ mod huddle_gate_route_tests {
         assert_eq!(patch(&b, &id, json!({ "status": "ready", "closeHuddle": true }), Some(&run), None).0, 403);
         assert_eq!(status(&b, &id), "backlog");
         assert!(b.hooks.closed.lock().is_empty());
+    }
+}
+
+/// A deletion's last check and the name's removal hold `Team::naming_closed`; a new ticket for that teammate waits, then
+/// finds it gone, so no open desk is left naming a deleted teammate.
+#[cfg(test)]
+mod naming_tests {
+    use super::*;
+    use crate::api::StandIn;
+    use crate::core::{Core, Services};
+    use serde_json::json;
+
+    /// `seat_fields` as the run loop answers it: the teammate as the board has it now, else 404.
+    struct Seats(Arc<crate::team::Team>);
+    impl BoardHooks for Seats {
+        fn seat_fields(&self, slug: &str, name: &str) -> Result<Map<String, Value>, (u16, String)> {
+            let who = self.0.who(slug);
+            let row = who.get(name.trim_start_matches('@')).ok_or_else(|| (404, format!("There is no teammate @{name} on this board.")))?;
+            Ok(Map::from_iter([("teammate".to_string(), row.get("name").cloned().unwrap_or(Value::Null))]))
+        }
+    }
+
+    #[test]
+    fn a_ticket_made_for_a_teammate_being_deleted_waits_and_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        let project = d.path().join("project");
+        std::fs::create_dir_all(d.path().join("profiles/b/tickets")).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(d.path().join("profiles/b/profile.json"), json!({ "name": "B", "slug": "b", "path": project, "workspace": "folder", "createdAt": "2026-11-01T00:00:00.000Z" }).to_string()).unwrap();
+        let presets = d.path().join("profiles/b/huddle-presets.json");
+        std::fs::write(&presets, json!([{ "name": "goner", "prompt": "Help.", "provider": "claude" }]).to_string()).unwrap();
+        let core = Core::new(d.path(), Services::stand_ins());
+        let team = Arc::new(crate::team::Team::new(d.path()));
+        core.tickets.set_team(team.clone());
+        core.tickets.set_hooks(Arc::new(Seats(team.clone())));
+        let writes = Writes::new(core.tickets.clone(), core.reads.clone(), Arc::new(StandIn), Arc::new(|_: &str, _: &[(String, Option<Value>, Value)]| Ok(vec![])));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let gate = std::thread::spawn(move || {
+            let _closed = team.naming_closed();
+            tx.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            // As the deletion's last step does.
+            std::fs::write(&presets, "[]").unwrap();
+        });
+        rx.recv().unwrap();
+        let t0 = std::time::Instant::now();
+        let req = Req {
+            method: "POST".into(),
+            path: "/api/profiles/b/tickets".into(),
+            query: String::new(),
+            run: None,
+            huddle: false,
+            source: Some("ui".into()),
+            agent: None,
+            content_type: "application/json".into(),
+            file_name: None,
+            body: json!({ "title": "For goner", "body": "", "status": "backlog", "teammate": "goner" }).to_string().into_bytes(),
+            user: Arc::new(|| true),
+            from_user: Arc::new(|| true),
+        };
+        let Some(Reply::Json(st, v)) = writes.answer(&req) else { panic!("no JSON answer") };
+        assert!(t0.elapsed() >= std::time::Duration::from_millis(250), "it waited for the deletion");
+        assert_eq!(st, 404, "{v}");
+        gate.join().unwrap();
     }
 }

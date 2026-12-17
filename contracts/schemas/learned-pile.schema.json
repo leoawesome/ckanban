@@ -50,7 +50,8 @@
         "replies": { "type": "boolean", "description": "Board lessons: true when it is only for runs the user talks to (how Claude replies, asks and reports, or putting the work live), false when every run needs it. Missing: not sorted yet. Saved into the rules file as its tag." },
         "repeats": { "type": "string", "description": "Board lessons: why it was dropped instead of saved (it only repeats the board's instructions, the project's CLAUDE.md or the user's own CLAUDE.md)." },
         "sharpenedAt": { "type": "string", "format": "date-time", "description": "Board lessons: when a repeat correction from a later ticket last made its rule sharper (the text follows the rule)." },
-        "changeId": { "type": "string", "description": "The learned/changes.json entry that saved it." }
+        "changeId": { "type": "string", "description": "The learned/changes.json entry that saved it." },
+        "by": { "type": "object", "description": "The teammate that wrote it, as it was then: { name, label, face }. Missing on older ones.", "additionalProperties": true, "required": ["name"], "properties": { "name": { "type": "string" }, "label": { "type": "string" } } }
       }
     },
     "Dest": {

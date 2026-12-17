@@ -195,7 +195,7 @@ describe("read routes on a board written as files", () => {
     const kinds = Object.fromEntries(inbox.data.map((r: any) => [r.id, r.attention.label]));
     expect(kinds).toMatchObject({
       t_20261101_main: "Phone check needs you", t_20261101_revw: "Ready for review", t_20261101_fald: "Run failed", t_20261101_capd: "Stopped at $2.50 cap",
-      t_20261101_limt: "Limit hit", t_20261101_ask1: "Answer Claude", t_20261101_stuk: "Plan stuck", t_20261101_miss: "Missed follow-up",
+      t_20261101_limt: "Limit hit", t_20261101_ask1: "Needs your answer", t_20261101_stuk: "Plan stuck", t_20261101_miss: "Missed follow-up",
     });
     expect(inbox.data.find((r: any) => r.id === "t_20261101_snoz")).toMatchObject({ snoozedUntil: "9999-12-31T23:59:59.000Z" });
     expect(kinds.t_20261101_askc).toBe("Ready for review");

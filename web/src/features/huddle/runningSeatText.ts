@@ -20,6 +20,8 @@ export interface SeatAiLike {
   line: string | null;
   onPlan: boolean;
   newFromGallery: boolean;
+  /** Paused only because the whole meeting waits for everyone to have credit. */
+  meeting?: boolean;
 }
 export interface SeatPerson {
   handle: string; kind: string; status: string; mode: string; preset?: string | null;
@@ -27,8 +29,6 @@ export interface SeatPerson {
   ai?: SeatAiLike | null; provider?: ProviderId | null;
   /** The Claude account its current or last run used. */
   account?: string | null;
-  /** "second-opinion": a twin the Second opinion switch added to an automatic review. */
-  addedBy?: string | null;
 }
 type P = SeatPerson;
 type HuddleMessage = { seq: number; from: string; kind: string; text: string; provider?: string; model?: string | null };
@@ -110,6 +110,10 @@ export function seatView(p: P, o: { closed: boolean; waitingOnYou: boolean; cloc
   const ai = p.ai ?? null;
   const base = { handle: p.handle, tag: null } as const;
   if (o.closed) return { ...base, flag: null, status: p.status === "done" ? "done" : "left", tone: "muted", short: "left" };
+  if (ai?.meeting) {
+    const at = ai.until ? `starts ${clock(ai.until)}` : "not started yet";
+    return { ...base, flag: null, status: at, tone: "muted", short: at };
+  }
   if (ai && (ai.state === "waiting" || ai.state === "paused")) {
     const till = ai.until ? clock(ai.until) : null;
     const waitsFor = (accountWait(ai) && accountWord(ai.saved.account, o.accounts)) || aiName(ai.saved.provider);
@@ -172,12 +176,13 @@ export function sheetText(p: P, providers: ProviderInfo[] | null, clock: (iso: s
   const nowAcct = accountWord(nowChoice(p)?.account, accounts);
   if (accountMoved(ai) && savedAcct && nowAcct) {
     return { rows: [["Saved", saved], ["Now", now]], tone: "warn", plan,
-      why: `${ai.reason ?? `Claude ${savedAcct} can't run now`}, so ${who} is on ${nowAcct} for the rest of this huddle. Its next huddle starts on ${savedAcct} again.` };
+      why: `${ai.reason ?? `Claude's ${savedAcct} can't run now`}, so ${who} is on ${nowAcct} for the rest of this huddle. Its next huddle starts on ${savedAcct} again.` };
   }
   if (accountWait(ai) && savedAcct) {
     return { rows: [["Saved", saved], ["Waits", till ? `till ${till}` : "until it can run"]], tone: "warn", plan: null,
       why: `${reason}. You picked ${savedAcct} for ${who}, so it waits${till ? ` till ${till}` : ""}. If nothing else is going on meanwhile, it carries on with another account.` };
   }
+  if (ai.meeting) return { rows: [["Runs on", saved]], why: ai.line, tone: "info", plan: null };
   if (ai.state === "fallback") {
     return { rows: [["Saved", saved], ["Now", now]], tone: "warn", plan,
       why: `${reason}, so ${who} is on ${aiName(ai.now.provider)} for the rest of this huddle. Its next huddle starts on ${savedAi} again.` };
@@ -190,7 +195,7 @@ export function sheetText(p: P, providers: ProviderInfo[] | null, clock: (iso: s
     return { rows: [["Saved", saved], ["Waits", till ? `till ${till}` : "until an AI can run"]], tone: "warn", plan: null,
       why: `${reason}, and no other AI can run, so ${who} waits${till ? ` till ${till}` : ""} and then picks up by itself. Messages to it wait for it.` };
   }
-  const from = p.addedBy === "second-opinion" ? "added by Second opinion" : ai.saved.from === "gallery" ? "the gallery's pick" : ai.saved.picked ? "picked by you" : "its teammate's default";
+  const from = ai.saved.from === "gallery" ? "the gallery's pick" : ai.saved.picked ? "picked by you" : "its teammate's default";
   // A teammate on "any account" runs on whichever: the account it got isn't a change from what was saved.
   const anyAccount = !ai.saved.account && choiceText(ai.saved, providers) === choiceText({ ...ai.now, account: null }, providers);
   const rows: [string, string][] = saved === now || anyAccount ? [["Runs on", now], ["Chosen", from]] : [["Saved", saved], ["Now", now]];

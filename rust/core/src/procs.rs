@@ -50,6 +50,17 @@ pub fn stat_ppid(stat: &str) -> Option<u32> {
     after.split_whitespace().nth(1)?.parse().ok()
 }
 
+/// The parent pid, process group and session in `/proc/<pid>/stat` text (`pid (comm) state ppid pgrp session ...`).
+pub fn stat_fields(stat: &str) -> Option<(u32, u32, u32)> {
+    let mut w = stat[stat.rfind(')')? + 1..].split_whitespace().skip(1);
+    Some((w.next()?.parse().ok()?, w.next()?.parse().ok()?, w.next()?.parse().ok()?))
+}
+
+/// pid -> (parent pid, process group, session) for every process.
+pub fn stat_map() -> HashMap<u32, (u32, u32, u32)> {
+    pids().into_iter().filter_map(|p| Some((p, stat_fields(&std::fs::read_to_string(format!("/proc/{p}/stat")).ok()?)?))).collect()
+}
+
 /// Every pid in /proc.
 fn pids() -> Vec<u32> {
     std::fs::read_dir("/proc").map(|d| d.flatten().filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok()).collect()).unwrap_or_default()
@@ -192,6 +203,8 @@ mod tests {
         assert_eq!(stat_ppid("123 (my (odd) prog) S 45 123 123 0 -1"), Some(45));
         assert_eq!(stat_ppid("1 (init) S 0 1 1"), Some(0));
         assert_eq!(stat_ppid("garbage"), None);
+        assert_eq!(stat_fields("123 (my (odd) prog) S 45 120 110 0 -1"), Some((45, 120, 110)));
+        assert_eq!(stat_fields("garbage"), None);
     }
 
     #[test]

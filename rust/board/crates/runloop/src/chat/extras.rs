@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 
 use super::context::{CONTEXT_TIMEOUT_MS, ContextOptions, ContextSpec, ContextUsage};
 use super::explain::{self, HELP_KINDS, Helper};
-use super::simplify::Simplifier;
+use super::simplify::{Simplifier, wants_by};
 use crate::bus::Bus;
 use crate::extras::SideFn;
 use crate::api::HuddleInfo;
@@ -131,7 +131,7 @@ impl ChatExtras {
             let text = if copied.is_some() {
                 crate::sessions::ticket_files::copied_note(t, i + 1 == earlier.len())
             } else {
-                crate::sessions::carry::lost_divider(Some(s)).unwrap_or_else(|| "Fresh chat from here: Claude no longer reads the messages above, but can look them up.".to_string())
+                crate::sessions::carry::lost_divider(Some(s)).unwrap_or_else(|| "Fresh chat from here: your teammate no longer reads the messages above, but can look them up.".to_string())
             };
             all.push(json!({ "uuid": format!("fresh-chat-{sid}"), "at": s.get("endedAt").cloned().unwrap_or(Value::Null), "role": "assistant", "kind": "board", "text": text }));
         }
@@ -192,7 +192,7 @@ impl ChatExtras {
                 )?;
                 Ok(Reply::Json(200, v))
             }
-            ["simplified"] => Ok(Reply::Json(200, self.simplifier.saved_in(&self.ticket_file(slug, id, "simplified.json"), &self.chat_entries(t)))),
+            ["simplified"] => Ok(Reply::Json(200, self.simplifier.saved_in(&self.ticket_file(slug, id, "simplified.json"), &self.chat_entries(t), wants_by(&req.query)))),
             ["simplify"] => {
                 if req.not_user() {
                     return Err((403, "Say it simpler is the user's click, not a board run's".into()));

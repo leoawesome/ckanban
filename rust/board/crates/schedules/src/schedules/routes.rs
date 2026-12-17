@@ -175,13 +175,13 @@ fn route(s: &Arc<Schedules>, r: &Req) -> Result<Answer, Fail> {
             let (title, text, flag) = if automation {
                 (
                     "Set up an automation",
-                    "Set up an automation for this board with Claude: say what to watch (for example \"new Linear issues assigned to me\") and how often to check.",
+                    "Set up an automation for this board: say what to watch (for example \"new Linear issues assigned to me\") and how often to check.",
                     "automationSetup",
                 )
             } else {
                 (
                     "Set up proactive check-ins",
-                    "Set up proactive check-ins with Claude: every work hour, Claude checks what needs you (messages, reviews, meetings coming up) and raises only that in Review. Pick what to check, your hours and what counts as urgent.",
+                    "Set up proactive check-ins: every work hour, your teammate checks what needs you (messages, reviews, meetings coming up) and raises only that in Review. Pick what to check, your hours and what counts as urgent.",
                     "checkinSetup",
                 )
             };

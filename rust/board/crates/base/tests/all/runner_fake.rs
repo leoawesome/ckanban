@@ -432,7 +432,7 @@ async fn a_side_call_reads_the_clis_json_answer() {
     let Some(e) = env(&[("FAKE_SIDE_JSON", "1"), ("FAKE_SIDE_TEXT", "It is done.")]) else { return };
     let caller = side_call::SideCaller { bin: Some(fake()), cwd: Some(e.cwd.clone()), env: Some(e.env.clone()) };
     let r = caller.call(side_call::SideCallInput { prompt: "explain".into(), system: "Be brief.".into(), ..Default::default() }).await;
-    assert_eq!(r, side_call::SideCallResult::Ok { text: "It is done.".into(), cost_usd: 0.002, model: "haiku".into() });
+    assert_eq!(r, side_call::SideCallResult::Ok { text: "It is done.".into(), cost_usd: 0.002, model: "haiku".into(), by: None });
     // Without FAKE_SIDE_JSON the fake prints stream lines: not an answer.
     let Some(e) = env(&[]) else { return };
     let caller = side_call::SideCaller { bin: Some(fake()), cwd: Some(e.cwd.clone()), env: Some(e.env.clone()) };

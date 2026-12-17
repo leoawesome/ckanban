@@ -4,7 +4,7 @@
 /** seen: a queued message Claude has taken, kept until the session file shows it ("Seen by Claude" under it). */
 export interface Pending { text: string; steer: boolean; seen?: boolean }
 /** The fields used here of api.ts's QueuedMessage. */
-interface Queued { text: string; state: "queued" | "unsent"; peer?: boolean; from?: unknown; automation?: unknown; outside?: unknown; boardResume?: boolean }
+interface Queued { text: string; state: "queued" | "unsent" | "held"; peer?: boolean; from?: unknown; automation?: unknown; outside?: unknown; boardResume?: boolean }
 /** The fields used here of api.ts's SessionEntry. */
 interface Entry { role: "user" | "assistant"; text: string; at: string }
 

@@ -391,6 +391,15 @@ impl Client {
         self.req("DELETE", &format!("{}{q}", Self::hp(slug, Some(name))), None, Self::as_caller(c)).await
     }
 
+    /// What deleting a teammate would leave, and who could take each job and desk.
+    pub async fn teammate_handover(&self, slug: &str, name: &str, scope: Option<&str>, c: &Caller) -> R<Value> {
+        let q = scope.map(|s| format!("?scope={s}")).unwrap_or_default();
+        self.req("GET", &format!("{}/teammates/{}/handover{q}", Self::p(slug), enc(name)), None, Self::as_caller(c)).await
+    }
+    pub async fn delete_teammate(&self, slug: &str, name: &str, body: &Value, c: &Caller) -> R<Value> {
+        self.req("POST", &format!("{}/teammates/{}/delete", Self::p(slug), enc(name)), Some(body), Self::as_caller(c)).await
+    }
+
     // Huddles: the daemon decides who calls from the headers, never from the body.
     pub async fn huddle_read(&self, slug: &str, hid: &str, since: Option<i64>, limit: Option<i64>, c: &Caller) -> R<Value> {
         let mut p: Vec<(&str, String)> = vec![];

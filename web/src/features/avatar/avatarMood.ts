@@ -31,19 +31,6 @@ export function runMood(activity: string | null | undefined): AvatarMood {
   return activity && !isQuietLine(activity) ? "working" : "thinking";
 }
 
-/** The word a running card shows next to the face ("Thinking 12s", "Working 48s"), so the two moods read apart. */
-export function runWord(mood: AvatarMood): string {
-  return mood === "working" ? "Working" : "Thinking";
-}
-
-/** Kinds of "your turn" where Claude waits on the user's answer (not a failure, a limit or work to check). */
-const WAITS_ON_YOU = new Set(["questions", "proposal", "reply", "huddle", "blocked"]);
-
-/** A card waiting on the user: Claude's waiting face stays next to the "your turn" words; null for the other kinds. */
-export function attentionMood(kind: string): AvatarMood | null {
-  return WAITS_ON_YOU.has(kind) ? "waiting" : null;
-}
-
 /** The mark a run leaves for a moment when it ends (Card.tsx useFinishMark): done, failed, or waiting when it stopped for the user. */
 export function finishMood(m: Pick<FinishMark, "tone">): AvatarMood {
   return m.tone === "ok" ? "done" : m.tone === "failed" ? "failed" : "waiting";

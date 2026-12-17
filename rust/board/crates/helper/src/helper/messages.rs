@@ -94,11 +94,13 @@ pub struct MessageStore {
     list: Option<Vec<Msg>>,
     now: Arc<dyn Fn() -> f64 + Send + Sync>,
     on_change: Option<Changed>,
+    /// The teammate that tells the user now (`{ name, label, face }`), kept on each new message.
+    pub by: Option<Value>,
 }
 
 impl MessageStore {
     pub fn new(root: &Path, now: Arc<dyn Fn() -> f64 + Send + Sync>, on_change: Option<Changed>) -> Self {
-        MessageStore { file: root.join("messages.json"), list: None, now, on_change }
+        MessageStore { file: root.join("messages.json"), list: None, now, on_change, by: None }
     }
 
     fn changed(&mut self) {
@@ -163,6 +165,9 @@ impl MessageStore {
         }
         if let Some(s) = m.sign_in {
             msg.insert("signIn".into(), s);
+        }
+        if let Some(by) = &self.by {
+            msg.insert("by".into(), by.clone());
         }
         let list = std::mem::take(self.items());
         let mut list = list;
@@ -293,7 +298,7 @@ pub fn row_lines(m: &Msg) -> (String, String) {
     let level = rs(m, "level");
     let items = items(m);
     if level == "pause" && !truthy(m, "held") {
-        return ("Helper paused".into(), "It can't run right now, so you get each wait directly".into());
+        return ("Alerts not watched".into(), format!("{} can't run right now, so you get each wait directly", super::core::handle(m.get("by")).unwrap_or_else(|| "Your teammate".into())));
     }
     if items.len() == 1 {
         let t = item_name(&items[0]);

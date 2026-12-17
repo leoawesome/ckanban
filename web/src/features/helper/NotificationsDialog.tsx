@@ -2,6 +2,7 @@ import { LoadState, SavedNote, useSavedFlash } from "../../components/formParts"
 import { useEffect, useState, type ReactNode } from "react";
 import { api, type ChannelState, type NotifyKind, type NotifyPatch, type NotifyState } from "../../lib/api";
 import { helperApi, setHelperStatus, spendLine, useHelper, type FeedbackLine } from "./helper";
+import { useAlertsMate, AlertsMateFace } from "./AlertsMate";
 import { HelperStatusLine, PracticeAlert } from "../chat/Messages";
 import { PhoneBar } from "../schedules/AutomationsDialog";
 import { ChevronRightIcon } from "../../components/icons";
@@ -26,8 +27,8 @@ const KINDS: { kind: NotifyKind; label: string }[] = [
   { kind: "limit", label: "Usage limit hit" },
   { kind: "blocked", label: "Blocked / plan stuck" },
   { kind: "huddle", label: "Huddle asks you" },
-  { kind: "reply", label: "Claude replied in Planning" },
-  { kind: "message", label: "Messages from Claude" },
+  { kind: "reply", label: "A teammate replied in Planning" },
+  { kind: "message", label: "Messages from a teammate" },
 ];
 
 /** A fresh, hard-to-guess ntfy topic address. */
@@ -63,13 +64,15 @@ function ChannelRow({ ch, title, detail, onToggle, children }: {
 }
 
 /**
- * Header menu → Notifications: a list on the left (desktop) or its own screen (phone) of the helper, the channels it
+ * Header menu → Notifications: a list on the left (desktop) or its own screen (phone) of who watches the alerts, the channels it
  * reaches you on (This Mac, phone push, ntfy; a JSON web address under More), my night with Focus mode, what
- * the helper knows about you, and More (its model, message format, kinds). Picking one shows its settings on the right
+ * that teammate knows about you, and More (the model, message format, kinds). Picking one shows its settings on the right
  * (desktop) or on a screen with a back arrow (phone), like the Automations window. Every switch saves at once.
  */
-export function NotificationsDialog({ profile, onClose, start }: {
+export function NotificationsDialog({ profile, onClose, onOpenTeam, start }: {
   profile: string | null; onClose: () => void;
+  /** Close and open this teammate in the Team screen, where who watches is picked. */
+  onOpenTeam?: (name: string) => void;
   /** Open on this setting (on a phone, straight on its own screen), e.g. "push" from the Get started checklist. */
   start?: Pane;
 }) {
@@ -78,6 +81,7 @@ export function NotificationsDialog({ profile, onClose, start }: {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<"save" | "test" | null>(null);
   const { status } = useHelper();
+  const { name, who, Who } = useAlertsMate();
   const phone = usePhone();
   /** The setting shown on the right (desktop) or on its own screen (phone, while phoneOpen). */
   const [pane, setPane] = useState<Pane>(start ?? "helper");
@@ -145,15 +149,15 @@ export function NotificationsDialog({ profile, onClose, start }: {
     return { id, title, sub: c.on ? c.detail : "Off", tone: c.on && c.ready ? "ok" : c.on ? "blocked" : "" };
   };
   const items: PaneItem[] = state ? [
-    { id: "helper", title: "Helper", sub: state.helper ? "On: groups routine waits, interrupts only when urgent" : "Off", tone: state.helper ? "ok" : "" },
+    { id: "helper", title: "Who watches", sub: state.helper ? `${Who}: groups routine waits, interrupts only when urgent` : "Nobody: you get every wait by itself", tone: state.helper ? "ok" : "" },
     chItem("mac", `This ${machine()}`),
     chItem("push", "Phone push"),
     chItem("webhook", json ? "Web address" : "ntfy", "ntfy"),
     { id: "night", title: "My night", sub: status ? `Quiet ${status.night.start} to ${status.night.end} · Focus mode` : "Quiet hours and Focus mode", tone: "none" },
     { id: "recap", title: "When I come back", sub: recapSub(recapIsOn), tone: recapIsOn ? "ok" : "" },
     { id: "sounds", title: "Sounds on this device", sub: soundsSummary(), tone: soundsOn() ? "ok" : "" },
-    { id: "knows", title: "What the helper knows", sub: "Lasting preferences it always follows", tone: "none" },
-    { id: "more", title: "More", sub: "Model, message format, what to notify about", tone: "none" },
+    { id: "knows", title: `What ${who} knows about you`, sub: "Lasting preferences it always follows", tone: "none" },
+    { id: "more", title: "More", sub: status?.ai && status.ai !== "claude" ? "Message format, what to notify about" : "Model, message format, what to notify about", tone: "none" },
   ].filter((x): x is PaneItem => !!x) : [];
   const cur = items.find((i) => i.id === pane) ?? items[0];
   const open = (id: Pane) => { setPane(id); setPhoneOpen(true); };
@@ -165,13 +169,15 @@ export function NotificationsDialog({ profile, onClose, start }: {
         return (
           <section className="hs-card">
             <div className="ch-head">
+              <AlertsMateFace name={name} size={40} />
               <div className="grow">
-                <div className="ch-ttl big">Helper</div>
+                <div className="ch-ttl big">{Who} watches your alerts</div>
                 <div className="muted small">Groups routine waits into summaries. Interrupts you and keeps reminding only when something is urgent.</div>
               </div>
-              <Switch on={state.helper} label="Helper" onChange={(on) => void save({ helper: on })} />
+              <Switch on={state.helper} label="Watch my alerts" onChange={(on) => void save({ helper: on })} />
             </div>
             <HelperStatusLine status={status} reach={false} />
+            {name && onOpenTeam && <div><button type="button" className="link-btn small" onClick={() => onOpenTeam(name)}>Change who watches in Team</button></div>}
             <div className="hs-warn small">Alerts need this {machine()} on and awake. A closed lid means no alerts.</div>
             {status?.on && (
               <div className="ch-head hs-sep hs-stack">
@@ -253,7 +259,7 @@ export function NotificationsDialog({ profile, onClose, start }: {
                   { value: "json", label: "JSON" },
                 ]} />
             </div>
-            <div className="form-section"><span>{state.helper ? "Things the helper may tell you about" : "Notify me about"}</span></div>
+            <div className="form-section"><span>{state.helper ? `Things ${who} may tell you about` : "Notify me about"}</span></div>
             <div className="notify-kinds">
               {KINDS.map(({ kind, label }) => (
                 <label key={kind} className="board-switch">
@@ -332,7 +338,7 @@ export type Pane = "helper" | "mac" | "push" | "ntfy" | "night" | "recap" | "sou
 /** One row in the Notifications list: tone "none" = no dot (a settings page, not a channel). */
 type PaneItem = { id: Pane; title: string; sub: string; tone: "ok" | "blocked" | "" | "none" };
 
-/** My night: quiet hours (the Mac's time zone) and whether the helper may wake you when harm grows while you sleep. */
+/** My night: quiet hours (the Mac's time zone) and whether you may be woken when harm grows while you sleep. */
 function NightSection() {
   const { status } = useHelper();
   const [start, setStart] = useState(status?.night.start ?? "22:00");
@@ -386,12 +392,13 @@ function NightSection() {
   );
 }
 
-/** "What the helper knows about you": the lines the helper reads (yours only), each with Remove, plus Add. */
+/** "What @scout knows about you": the lines whoever watches the alerts reads (yours only), each with Remove, plus Add. */
 function KnowsSection() {
   const [lines, setLines] = useState<FeedbackLine[] | null>(null);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const { status } = useHelper();
+  const { who } = useAlertsMate();
   useEffect(() => {
     helperApi.feedback().then((r) => setLines(r.lines), (e) => setError(e.message));
   }, [status]);
@@ -416,7 +423,7 @@ function KnowsSection() {
   };
   return (
     <section className="hs-card ch-list">
-      {lines?.length === 0 && <div className="ch-row muted small">Nothing yet. Add lasting preferences the helper should always follow, like "Pricing questions are always urgent." Not for one-off requests.</div>}
+      {lines?.length === 0 && <div className="ch-row muted small">Nothing yet. Add lasting preferences {who} should always follow, like "Pricing questions are always urgent." Not for one-off requests.</div>}
       {lines?.map((l) => (
         <div key={l.id} className="ch-row ch-head">
           <span className="grow small">{l.text}</span>
@@ -425,7 +432,7 @@ function KnowsSection() {
       ))}
       <div className="ch-row ch-head">
         <input className="grow" value={text} onChange={(e) => setText(e.target.value)} placeholder="A lasting preference, like: never wake me for docs" maxLength={300}
-          aria-label="Add something the helper should know" onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void add(); } }} />
+          aria-label={`Add something ${who} should know`} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void add(); } }} />
         <button type="button" className="btn small primary" disabled={!text.trim()} onClick={() => void add()}>Add</button>
       </div>
       {error && <div className="form-error small" role="alert">{error}</div>}
@@ -433,18 +440,19 @@ function KnowsSection() {
   );
 }
 
-/** More → the helper's model: Sonnet (careful) or Haiku (cheaper). */
+/** More → the model for watching the alerts: Sonnet (careful) or Haiku (cheaper). Only counts while that teammate runs on
+ *  Claude; on another AI it gets that AI's light model. */
 function ModelRow() {
   const { status } = useHelper();
   const rate = usePlanRate();
-  if (!status) return null;
+  if (!status || (status.ai && status.ai !== "claude")) return null;
   return (
     <div className="ch-head hs-more-row hs-stack">
       <div className="grow">
-        <div className="ch-ttl">Helper's model</div>
+        <div className="ch-ttl">Model for alerts</div>
         {spendLine(status.today, rate) && <div className="muted small">{spendLine(status.today, rate)}</div>}
       </div>
-      <Select ariaLabel="Helper's model" value={status.model}
+      <Select ariaLabel="Model for alerts" value={status.model}
         onChange={(model) => void helperApi.settings({ model }).then(setHelperStatus, (e) => toast((e as Error).message, { tone: "error" }))}
         options={[
           { value: "sonnet", label: "Sonnet (careful, recommended)" },

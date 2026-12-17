@@ -467,102 +467,29 @@ impl ckanban_board_prompts::team::ai::AiSource for TwoAis {
 }
 
 #[test]
-fn a_twin_is_made_once_reused_after_and_carries_no_gallery_link() {
+fn a_teammate_that_was_a_twin_is_an_ordinary_one_and_keeps_its_old_marker() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     board(root, "b");
-    let team = Arc::new(Team::new(root));
+    let team = Team::new(root);
     team.set_ais(Arc::new(TwoAis));
-    // @reviewer from the gallery (linked to its entry), on Claude at max effort.
-    let (s, v) = call(&team, "POST", "profiles/b/teammate-gallery/reviewer", json!({}), false);
-    assert_eq!(s, 201, "{v}");
-    assert_eq!(call(&team, "POST", "profiles/b/huddle-presets", json!({ "name": "reviewer", "provider": "claude", "effort": "max", "lead": false }), false).0, 201);
-
-    // Two taps at the same moment make one twin.
-    let a = { let t = team.clone(); std::thread::spawn(move || t.twin("b", "reviewer", "codex")) };
-    let b2 = { let t = team.clone(); std::thread::spawn(move || t.twin("b", "reviewer", "codex")) };
-    let (ra, rb) = (a.join().unwrap().unwrap(), b2.join().unwrap().unwrap());
-    assert_eq!([ra.1, rb.1].iter().filter(|x| **x).count(), 1, "exactly one tap made it");
-    let twin = ra.0;
-    assert_eq!(twin["name"], "reviewer-codex");
-    assert_eq!(twin["twinOf"], "reviewer");
-    assert_eq!((twin["provider"].clone(), twin["model"].clone(), twin["effort"].clone()), (json!("codex"), Value::Null, json!("xhigh")));
-    assert_eq!(twin["gallery"], Value::Null, "no gallery link: a squad's @reviewer seat must not take the twin");
-    assert_eq!(twin["prompt"], read(&root.join("profiles/b/huddle-presets.json"))[0]["prompt"]);
-    let file = read(&root.join("profiles/b/huddle-presets.json"));
-    assert_eq!(file.as_array().unwrap().iter().filter(|p| p["twinOf"] == "reviewer").count(), 1);
-    assert!(file[0].get("twinOf").is_none(), "other teammates get no twinOf field");
-
-    // A later tap reuses it.
-    let (again, made) = team.twin("b", "reviewer", "codex").unwrap();
-    assert!(!made);
-    assert_eq!(again["name"], "reviewer-codex");
-    // A squad seat naming the gallery entry is still filled by @reviewer, even though the twin was saved last.
-    let own = team.own_teammates("b");
-    assert_eq!(ckanban_board_prompts::team::seats::fill(&own, "reviewer", None), ckanban_board_prompts::team::seats::Fill::Teammate("reviewer".into()));
-
-    // Refusals: same AI, @main, a twin of a twin, an unknown teammate.
-    assert!(team.twin("b", "reviewer", "claude").unwrap_err().message.contains("already runs on Claude"));
-    assert_eq!(team.twin("b", "main", "codex").unwrap_err().status, 400);
-    assert!(team.twin("b", "reviewer-codex", "claude").unwrap_err().message.contains("a twin has no twin"));
-    assert_eq!(team.twin("b", "nobody", "codex").unwrap_err().status, 404);
-}
-
-#[test]
-fn a_twin_renamed_to_a_gallery_name_is_not_that_gallery_teammate() {
+    let old = json!([
+        { "name": "reviewer", "prompt": "Review.", "provider": "claude", "providerPicked": true },
+        { "name": "reviewer-codex", "prompt": "Review.", "provider": "codex", "providerPicked": true, "twinOf": "reviewer" },
+    ]);
+    fs::write(root.join("profiles/b/huddle-presets.json"), old.to_string()).unwrap();
+    // It sits in a meeting under its own name, and the copied teammate still fills its own seat.
     use ckanban_board_prompts::team::seats::{Fill, fill};
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path();
-    board(root, "b");
-    let team = Team::new(root);
-    team.set_ais(Arc::new(TwoAis));
-    assert_eq!(call(&team, "POST", "profiles/b/huddle-presets", json!({ "name": "checker", "prompt": "Check.", "provider": "claude" }), false).0, 201);
-    assert_eq!(team.twin("b", "checker", "codex").unwrap().0["name"], "checker-codex");
-    let (s, v) = call(&team, "POST", "profiles/b/huddle-presets/checker-codex/rename", json!({ "name": "security" }), false);
-    assert_eq!(s, 200, "{v}");
-    assert_eq!((v["teammate"]["twinOf"].clone(), v["teammate"]["gallery"].clone()), (json!("checker"), Value::Null));
-    // Nor does the gallery say the user has it, or a squad's @security seat take the twin.
-    let (_, g) = call(&team, "GET", "profiles/b/teammate-gallery", json!({}), false);
-    let e = g["entries"].as_array().unwrap().iter().find(|e| e["name"] == "security").unwrap();
-    assert_eq!(e["have"], Value::Null, "{e}");
-    assert_eq!(fill(&team.own_teammates("b"), "security", None), Fill::Gallery("security".into()));
-    // Renamed away again it still has no link.
-    assert_eq!(call(&team, "POST", "profiles/b/huddle-presets/security/rename", json!({ "name": "checker-two" }), false).0, 200);
+    let own = team.own_teammates("b");
+    assert_eq!(fill(&own, "reviewer-codex", None), Fill::Teammate("reviewer-codex".into()));
+    assert_eq!(fill(&own, "reviewer", None), Fill::Teammate("reviewer".into()));
+    // Saving or renaming anyone leaves the stored marker alone (the data move drops it).
+    assert_eq!(call(&team, "POST", "profiles/b/huddle-presets", json!({ "name": "reviewer-codex", "prompt": "Look again." }), false).0, 201);
+    assert_eq!(call(&team, "POST", "profiles/b/huddle-presets/reviewer/rename", json!({ "name": "checker" }), false).0, 200);
     let file = read(&root.join("profiles/b/huddle-presets.json"));
-    let t = file.as_array().unwrap().iter().find(|p| p["name"] == "checker-two").unwrap();
-    assert_eq!((t["twinOf"].clone(), t["gallery"].clone()), (json!("checker"), Value::Null));
+    let t = file.as_array().unwrap().iter().find(|p| p["name"] == "reviewer-codex").unwrap();
+    assert_eq!((t["twinOf"].clone(), t["prompt"].clone()), (json!("reviewer"), json!("Look again.")));
 }
-
-#[test]
-fn a_taken_twin_name_gets_a_number_and_a_rename_moves_the_twin_link() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path();
-    board(root, "b");
-    let team = Team::new(root);
-    team.set_ais(Arc::new(TwoAis));
-    for n in ["designer", "designer-codex"] {
-        assert_eq!(call(&team, "POST", "profiles/b/huddle-presets", json!({ "name": n, "prompt": "Design.", "provider": "claude" }), false).0, 201);
-    }
-    let (twin, made) = team.twin("b", "designer", "codex").unwrap();
-    assert!(made);
-    assert_eq!(twin["name"], "designer-codex-2");
-    assert_eq!(team.twin("b", "designer", "codex").unwrap().0["name"], "designer-codex-2");
-
-    let (s, v) = call(&team, "POST", "profiles/b/huddle-presets/designer/rename", json!({ "name": "pixel" }), false);
-    assert_eq!(s, 200, "{v}");
-    let file = read(&root.join("profiles/b/huddle-presets.json"));
-    let t = file.as_array().unwrap().iter().find(|p| p["name"] == "designer-codex-2").unwrap();
-    assert_eq!(t["twinOf"], "pixel", "the twin keeps its name and follows the rename");
-    let (again, made) = team.twin("b", "pixel", "codex").unwrap();
-    assert!(!made);
-    assert_eq!(again["name"], "designer-codex-2");
-
-    // An all-boards teammate gets an all-boards twin.
-    assert_eq!(call(&team, "POST", "profiles/b/huddle-presets", json!({ "name": "wide", "prompt": "Wide.", "provider": "claude", "scope": "global" }), false).0, 201);
-    let (w, _) = team.twin("b", "wide", "codex").unwrap();
-    assert_eq!(w["source"], "global");
-}
-
 
 /// The lines of a notes file (each note with its source comment), or none when there is no file.
 fn note_lines(p: &Path) -> Vec<String> {
@@ -589,7 +516,7 @@ fn renaming_a_teammate_moves_its_notes_in_both_scopes_and_merges_onto_existing_o
     let all_before = {
         notes("b", "_all", "general", &["For everyone."]);
         notes("b", "_all", "repo", &["For everyone here."]);
-        (fs::read_to_string(g("_all")).unwrap(), fs::read_to_string(at("b", "_all")).unwrap())
+        (fs::read_to_string(g("_all")).unwrap(), fs::read_to_string(root.join("profiles/b/learned-rules.md")).unwrap())
     };
 
     // An all-boards teammate: its all-boards notes and every board's move, except a board with its own teammate of
@@ -640,7 +567,7 @@ fn renaming_a_teammate_moves_its_notes_in_both_scopes_and_merges_onto_existing_o
     assert_eq!(note_lines(&at("b", "solo")), ["- The board twin's. <!-- by you -->"]);
 
     // Every teammate's notes are never moved; removing a teammate keeps its notes.
-    assert_eq!((fs::read_to_string(g("_all")).unwrap(), fs::read_to_string(at("b", "_all")).unwrap()), all_before);
+    assert_eq!((fs::read_to_string(g("_all")).unwrap(), fs::read_to_string(root.join("profiles/b/learned-rules.md")).unwrap()), all_before);
     assert_eq!(call(&team, "DELETE", "profiles/b/huddle-presets/brush", Value::Null, false).0, 200);
     assert_eq!(note_lines(&at("b", "brush")), ["- Pixel here. <!-- by you -->"]);
 }

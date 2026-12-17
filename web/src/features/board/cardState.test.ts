@@ -92,18 +92,18 @@ test("Backlog and Done cards skip the Claude preview; Planning and Review keep i
   expect(previewShown("in_progress")).toBe(true);
 });
 
-test("huddle line: helpers working and open findings, in plain words", () => {
-  expect(huddleLineText({ working: 6, helpers: 6, findings: 4 })).toBe("Huddle: 6 helpers working, 4 findings so far");
-  expect(huddleLineText({ working: 2, helpers: 6, findings: 1 })).toBe("Huddle: 2 of 6 helpers working, 1 finding so far");
-  expect(huddleLineText({ working: 1, helpers: 1, findings: 0 })).toBe("Huddle: 1 helper working");
+test("huddle line: teammates working and open findings, in plain words", () => {
+  expect(huddleLineText({ working: 6, helpers: 6, findings: 4 })).toBe("Huddle: 6 teammates working, 4 findings so far");
+  expect(huddleLineText({ working: 2, helpers: 6, findings: 1 })).toBe("Huddle: 2 of 6 teammates working, 1 finding so far");
+  expect(huddleLineText({ working: 1, helpers: 1, findings: 0 })).toBe("Huddle: 1 teammate working");
   // A wake on its way, nobody mid-reply yet: the helpers in the huddle.
-  expect(huddleLineText({ working: 0, helpers: 3, findings: 0 })).toBe("Huddle: 3 helpers working");
-  expect(huddleLineText({ working: 0, helpers: 0, findings: 0 })).toBe("Huddle: 1 helper working");
+  expect(huddleLineText({ working: 0, helpers: 3, findings: 0 })).toBe("Huddle: 3 teammates working");
+  expect(huddleLineText({ working: 0, helpers: 0, findings: 0 })).toBe("Huddle: 1 teammate working");
 });
 
 test("huddle line on the card: only while the huddle works, its own run doesn't and nothing needs the user", () => {
   const line = { working: 6, helpers: 6, findings: 4 };
-  expect(cardHuddleLine({ huddleBusy: true, huddleLine: line }, { working: false, needsYou: false })).toBe("Huddle: 6 helpers working, 4 findings so far");
+  expect(cardHuddleLine({ huddleBusy: true, huddleLine: line }, { working: false, needsYou: false })).toBe("Huddle: 6 teammates working, 4 findings so far");
   // Asks the user something: "Needs you" wins.
   expect(cardHuddleLine({ huddleBusy: true, huddleLine: line }, { working: false, needsYou: true })).toBeNull();
   // Its own run (or its feature) working: that line wins.
@@ -112,7 +112,7 @@ test("huddle line on the card: only while the huddle works, its own run doesn't 
   expect(cardHuddleLine({ huddleBusy: false, huddleLine: null }, { working: false, needsYou: false })).toBeNull();
   expect(cardHuddleLine({}, { working: false, needsYou: false })).toBeNull();
   // An older server without the counts still shows a line.
-  expect(cardHuddleLine({ huddleBusy: true }, { working: false, needsYou: false })).toBe("Huddle: 1 helper working");
+  expect(cardHuddleLine({ huddleBusy: true }, { working: false, needsYou: false })).toBe("Huddle: 1 teammate working");
 });
 
 test("shared folder pill: singular and plural", () => {

@@ -42,7 +42,6 @@ import { savedText } from "../team/teammateText";
 import { FaceStack, HelperFace } from "../helper/HelperFace";
 import { participantMood } from "../avatar/avatarMood";
 import { enterSends } from "../../lib/enterSends";
-import { SummaryMarkdown } from "./BothFound";
 import { FaceStrip, HuddleTable, NeedsLook, SeatFace, SeatSheet, TABLE_MIN_W, useSeatAccounts, useSeats, useWidth } from "./HuddleTable";
 import { aiBylines, aiName, aiNote, aiSplit, seatChoiceText } from "./runningSeatText";
 import { useProviders } from "../../hooks/useProviders";
@@ -54,7 +53,7 @@ const clock = (iso: string) => {
 };
 const TABLE_KEY = "ckanban.huddleTable";
 const STATE_LABEL = { live: "● Live", stopped: "■ Stopped", closed: "Closed" } as const;
-const STOP_AGENTS_TIP = "Stops huddle agents only. The ticket's own run keeps going.";
+const STOP_AGENTS_TIP = "Stops the teammates in this huddle only. Work at the ticket's desk keeps going.";
 /** The budget step a single Resume button adds (the dock's unfolded part offers every step). */
 const BUDGET_STEP = 10;
 
@@ -151,7 +150,7 @@ export function HuddlePanel({ slug, ticket, tickets, state, onError, onOpenChat,
   onSelect: (id: string | null) => void;
   /** Show a file of the ticket's outputs (a huddle's summary). */
   onOpenOutput: (name: string) => void;
-  /** The Team tab's Start huddle: a roster to fill in (a new huddle, or + Add agent on an open one); `n` changes per request. */
+  /** The Team tab's Start huddle: a roster to fill in (a new huddle, or + Add teammate on an open one); `n` changes per request. */
   seed?: { seed: HuddleSeed; n: number } | null;
   onError: (m: string) => void;
   /** The session viewer's link for @main (the ticket's own chat) and for invited tickets. */
@@ -308,16 +307,16 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
   const barTip = [
     `${closed && h.closedAt ? `Closed ${clock(h.closedAt)} · read-only` : `Started ${clock(h.createdAt)}`} · ${h.seq} message${h.seq === 1 ? "" : "s"}`,
     quiet && h.idleSince ? `All quiet: nobody is working, no tag is unanswered and no finding is open, idle ${idleFor(h.idleSince, now)}.` : null,
-    `${budgetSentence(plan.used, plan.budget, max)} The budget counts its agents' work and @main's huddle replies. The agents' part also shows on the ticket card and its Usage tab.`,
-    split ? `It counts Claude only: helpers on ${split.others.map(([a]) => aiName(a)).join(" or ")} run on your plan and add nothing to it.` : null,
-    h.claudeCapped ? "Claude reached the budget: the Claude helpers stopped, the others carry on. Resume with more budget to bring them back." : null,
+    `${budgetSentence(plan.used, plan.budget, max)} The budget counts the work of everyone in it, and what the one at the desk answers here. It also shows on the ticket card and its Usage tab.`,
+    split ? `It counts teammates on Claude only: those on ${split.others.map(([a]) => aiName(a)).join(" or ")} run on your plan and add nothing to it.` : null,
+    h.claudeCapped ? "The budget is used up: the teammates on Claude stopped, the others carry on. Resume with more budget to bring them back." : null,
   ].filter(Boolean).join("\n");
   const budget = (
     <TapTip className={`hd-budget${overBudget ? " hd-over" : ""}`} tip={barTip} label={`${budgetShortText}; more about this huddle`}>
       {budgetShortText}
     </TapTip>
   );
-  // The bar's head: the helpers' faces, then "● Live · 3 helpers · 3% of a 9% budget".
+  // The bar's head: the helpers' faces, then "● Live · 3 teammates · 3% of a 9% budget".
   const head = (
     <>
       <FaceStack people={members(h)} size={phone ? 26 : 24} closed={closed} />
@@ -328,7 +327,7 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
             {split.claude} on Claude<span aria-hidden> · </span>{budget}
             <span className="hd-onplan">{split.others.map(([a, n]) => <span key={a}><span aria-hidden> · </span>{onPlanText(n, aiName(a))}</span>)}</span>
           </>
-        ) : <>{count} {count === 1 ? "helper" : "helpers"}<span aria-hidden> · </span>{budget}</>}
+        ) : <>{count} {count === 1 ? "teammate" : "teammates"}<span aria-hidden> · </span>{budget}</>}
       </span>
     </>
   );
@@ -336,7 +335,7 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
   const actions: MenuItem[] = [];
   if (!closed) {
     if (count < h.maxParticipants) {
-      actions.push({ label: "+ Add agent", onSelect: () => { setAdding(true); setPane("chat"); } });
+      actions.push({ label: "+ Add teammate", onSelect: () => { setAdding(true); setPane("chat"); } });
       if (invitable.length) actions.push({ label: "+ Invite ticket", onSelect: () => setSheet("invite") });
     }
   }
@@ -357,7 +356,7 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
           actions.push({ label: `▶ Resume: ${stepLabel(n, plan.rate).replace(/^A/, "a")}`, title: `Raise the budget to ${raisedTo(max, add, plan.rate)}`, onSelect: () => resume(add) });
         }
       }
-    } else actions.push({ label: "■ Stop agents", danger: true, title: STOP_AGENTS_TIP, onSelect: () => setConfirm("stop") });
+    } else actions.push({ label: "■ Stop everyone", danger: true, title: STOP_AGENTS_TIP, onSelect: () => setConfirm("stop") });
     actions.push({ label: "Close huddle", onSelect: askClose });
   }
   const current = state.list[0];
@@ -401,7 +400,7 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
         {squadable && <button className="btn small ghost" onClick={() => setSavingSquad(true)} title={SAVE_SQUAD_TIP}>Save as squad…</button>}
         {learnings.length > 0 && (
           <button className={`btn small hd-learn-btn${pending.length ? " pending" : ""}`} aria-expanded={showLearnings} onClick={() => setLearningsOpen(!showLearnings)}
-            title={pending.length ? `${pending.length} proposal${pending.length === 1 ? "" : "s"} from agents to review (lessons, teammates)` : "Everything is reviewed"}>
+            title={pending.length ? `${pending.length} proposal${pending.length === 1 ? "" : "s"} from teammates to review (lessons, teammates)` : "Everything is reviewed"}>
             <CapIcon /> Learnings
             {pending.length ? <span className="for-you-pill">{pending.length}</span> : <span className="hd-learn-done">✓ all reviewed</span>}
           </button>
@@ -414,7 +413,7 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
         ) : (
           <>
             <button className="btn small" onClick={() => setAdding((a) => !a)} disabled={count >= h.maxParticipants}
-              title={count >= h.maxParticipants ? `The huddle is full (${h.maxParticipants})` : undefined}>+ Add agent</button>
+              title={count >= h.maxParticipants ? `The huddle is full (${h.maxParticipants})` : undefined}>+ Add teammate</button>
             {invitable.length > 0 && count < h.maxParticipants && (
               <Select ariaLabel="Invite a ticket" className="roster-add bar" value={"" as string} renderValue={() => "+ Invite ticket"} menuMaxHeight={260}
                 options={invitable.map((t) => ({ value: t.id, label: t.title, hint: t.id }))}
@@ -430,7 +429,7 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
                 </>
               )
             ) : (
-              <button className="btn small ghost danger" onClick={() => setConfirm("stop")} title={STOP_AGENTS_TIP}>■ Stop agents</button>
+              <button className="btn small ghost danger" onClick={() => setConfirm("stop")} title={STOP_AGENTS_TIP}>■ Stop everyone</button>
             )}
             <button className={`btn small${h.closeRequest || quiet ? " primary" : ""}`} onClick={askClose}
               title={h.closeRequest ? `@${h.closeRequest.by} asks to close: ${h.closeRequest.reason}` : undefined}>Close huddle</button>
@@ -447,7 +446,7 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
       {quiet && !h.closeRequest && (
         // One line and the next step; the tooltip says why it shows.
         <div className={`hd-banner quiet${idle ? " idle" : ""}`}
-          title={idle ? `Every helper has been idle for ${idleFor(h.idleSince!, now)}, so it no longer counts as live. Check the result, then close it, or keep it open.`
+          title={idle ? `Everyone has been idle for ${idleFor(h.idleSince!, now)}, so it no longer counts as live. Check the result, then close it, or keep it open.`
             : "Nobody working, no open tags, no open findings. Check the result, then close."}>
           <span className="hd-banner-text">{idle ? <><b>Finished?</b> Idle for {idleFor(h.idleSince!, now)}</> : <><b>All quiet</b> · nothing open</>}</span>
           <button className="btn small primary" onClick={askClose}>Close</button>
@@ -530,26 +529,26 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
         {showLearnings && <Learnings slug={slug} huddle={h} onClose={() => setLearningsOpen(false)} onError={onError} onOpenTeam={onOpenTeam} />}
       </div>
       {seatP && (
-        <SeatSheet slug={slug} h={h} p={seatP} onClose={() => setSeatOpen(null)}
+        <SeatSheet h={h} p={seatP} onClose={() => setSeatOpen(null)}
           onMessage={(handle) => { setPrefill((x) => ({ handle, n: (x?.n ?? 0) + 1 })); if (phone) setPane("chat"); }}
           onOpenTeammate={onOpenTeam ? (name) => onOpenTeam({ action: "open", name }) : undefined}
           onWork={(handle) => setViewing(handle)} onOpenChat={onOpenChat} />
       )}
       {savingSquad && <SaveAsSquad slug={slug} huddle={h} onClose={() => setSavingSquad(false)} onOpenTeam={onOpenTeam} />}
       {confirm === "stop" && (
-        <ConfirmDialog title="Stop agents?" confirmLabel="Stop agents" busyLabel="Stopping…" onCancel={() => setConfirm(null)}
+        <ConfirmDialog title="Stop everyone?" confirmLabel="Stop everyone" busyLabel="Stopping…" onCancel={() => setConfirm(null)}
           onConfirm={async () => { await api.huddleAction(slug, h.id, "stop"); setConfirm(null); }}>
-          <p>{STOP_AGENTS_TIP} The huddle agents' runs and @main's huddle replies stop now; nobody is woken until you resume the huddle.</p>
+          <p>{STOP_AGENTS_TIP} Everyone in the huddle stops now; nobody is woken until you resume it.</p>
         </ConfirmDialog>
       )}
       {confirm === "close" && (
         <ConfirmDialog title="Close the huddle?" confirmLabel="Close huddle" busyLabel="Closing…" onCancel={() => setConfirm(null)}
           onConfirm={async () => { await api.huddleAction(slug, h.id, "close"); setConfirm(null); }}>
-          <p>The huddle's runs stop and it becomes read-only; its history stays here. The ticket's own run keeps going. Helpers' copies of the folder are removed when all their changes were handed in.</p>
+          <p>The huddle's runs stop and it becomes read-only; its history stays here. The ticket's own run keeps going. Their copies of the folder are removed when all their changes were handed in.</p>
           {pending.length > 0 && (
             <div className="hd-close-learnings">
               <p>
-                <b>{pending.length} learning{pending.length === 1 ? "" : "s"} still to review.</b> They stay here after closing, but agents of these roles
+                <b>{pending.length} learning{pending.length === 1 ? "" : "s"} still to review.</b> They stay here after closing, but teammates with these roles
                 won't get them until you save them:
               </p>
               <ul>{pending.map((l) => <li key={l.id}><span className="muted">@{l.from}:</span> {l.text}</li>)}</ul>
@@ -587,7 +586,7 @@ function Learnings({ slug, huddle: h, onClose, onError, onOpenTeam }: {
         <button className="icon-btn" onClick={onClose} aria-label="Close learnings" title="Close (Esc)"><CloseIcon size={12} /><KeyHint keys="Esc" /></button>
       </div>
       <div className="hd-learnings-sub muted small">
-        {!pending.length ? "Every teammate and squad proposed in this huddle is saved or discarded." : "Proposed by agents · nothing is saved until you choose."}
+        {!pending.length ? "Every teammate and squad proposed in this huddle is saved or discarded." : "Proposed by teammates · nothing is saved until you choose."}
       </div>
       <div className="hd-learnings-list">
         {shown.map((l) => l.squad ? (
@@ -630,7 +629,7 @@ function SquadLearning({ slug, huddle: h, l, squad, presets, onError, onOpenTeam
   );
 }
 
-const SAVE_SQUAD_TIP = "The AI writes this huddle up as a squad (its people, their focus, how the host ran it, the budget) that you can start on any ticket. Nothing is saved until you choose.";
+const SAVE_SQUAD_TIP = "The board writes this huddle up as a squad (its people, their focus, how it was run, the budget) that you can start on any ticket. Nothing is saved until you choose.";
 
 /** The huddle's setup as it is, for the editor when Claude couldn't write the squad and the daemon sent none. */
 function setupOf(h: Huddle): SquadDraft {
@@ -665,7 +664,7 @@ function SaveAsSquad({ slug, huddle: h, onClose, onOpenTeam }: { slug: string; h
     setErr(null);
     setStep({ kind: "writing" });
     api.genericSquad(slug, h.id).then(
-      (r) => live.current && setStep(r.proposal ? { kind: "card", proposal: r.proposal } : { kind: "failed", error: r.error ?? "The AI didn't write a squad.", setup: r.setup }),
+      (r) => live.current && setStep(r.proposal ? { kind: "card", proposal: r.proposal } : { kind: "failed", error: r.error ?? "No squad came out of it.", setup: r.setup }),
       (e) => live.current && setStep({ kind: "failed", error: (e as Error).message, setup: setupOf(h) }),
     );
   };
@@ -684,7 +683,7 @@ function SaveAsSquad({ slug, huddle: h, onClose, onOpenTeam }: { slug: string; h
         {step.kind === "writing" && (
           <div className="save-squad-writing">
             <div><span className="spinner" /> <b>Writing the squad…</b></div>
-            <p className="muted small">The AI turns this huddle into a squad you can start on any ticket: its people and their focus, how the host ran it, and the budget, without this ticket's details. It takes up to a few minutes. Nothing is saved until you choose.</p>
+            <p className="muted small">The board turns this huddle into a squad you can start on any ticket: its people and their focus, how it was run, and the budget, without this ticket's details. It takes up to a few minutes. Nothing is saved until you choose.</p>
           </div>
         )}
         {step.kind === "failed" && (
@@ -864,7 +863,7 @@ function Message({ m, p, handles, forYou, byline, byHandle, closed }: {
         </div>
         <div className="hd-bubble">
           {m.kind === "finding" && <span className="hd-finding-tag"><WarnIcon size={12} /> Finding</span>}
-          <SummaryMarkdown text={m.text} handles={handles} people={byHandle ? [...byHandle.values()] : null} />
+          <Markdown text={m.text} handles={handles} />
         </div>
       </div>
     </div>
@@ -909,7 +908,7 @@ function HandInCard({ slug, huddle: h, m, p, handles, onError }: {
       )}
       {open && rejecting && (
         <div className="hd-handin-actions hd-handin-reject">
-          <input className="hd-handin-reason" autoFocus value={reason} placeholder="Why? The helper is told." aria-label="Why you reject it"
+          <input className="hd-handin-reason" autoFocus value={reason} placeholder="Why? They are told." aria-label="Why you reject it"
             onChange={(e) => setReason(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && reason.trim()) decide(false); if (e.key === "Escape") setRejecting(false); }} />
           <button className="btn small" disabled={busy || !reason.trim()} onClick={() => decide(false)}>Reject</button>
           <button className="btn small ghost" disabled={busy} onClick={() => setRejecting(false)}>Cancel</button>
@@ -984,7 +983,7 @@ function BrakeDock({ slug, ticket, huddle: h, reason, spent, max, plan, done, sp
           <div className="hd-dock-body">
             {h.closeRequest ? <p><b className="hd-dock-who">@{h.closeRequest.by}</b> asks to close it: {clause(h.closeRequest.reason)}.</p>
               : done ? <p>Nobody was working and nothing was open.</p>
-              : <p>No agent will wake until you act.</p>}
+              : <p>Nobody wakes until you act.</p>}
             <span className={`hd-meter wide${spentOut ? " over" : ""}`} aria-hidden><i style={{ width: `${Math.min(100, (spent / max) * 100)}%` }} /></span>
             <p className="hd-dock-spend">
               {budgetSentence(plan.used, plan.budget, max)}
@@ -1159,7 +1158,7 @@ function Composer({ slug, ticket, huddle: h, onError, prefill, onPrefilled, onOp
         <span className="small composer-hint hd-untagged" role="status">{hint}</span>
       ) : !phone && (
         <span className="muted small composer-hint">
-          You post as <b>@you</b>. Tagged participants wake; monitors read everything.
+          You post as <b>@you</b>. Whoever you tag wakes; those who listen in read everything.
           <span className="composer-keys"> Enter to send · Shift+Enter for a new line</span>
         </span>
       )}
@@ -1209,7 +1208,7 @@ function Brief({ slug, huddle: h, handles, onError }: { slug: string; huddle: Hu
       {edit !== null ? (
         <>
           <textarea rows={6} value={edit} maxLength={BRIEF_MAX} disabled={busy} autoFocus aria-label="Pinned brief"
-            placeholder="Goal, decisions so far, constraints. Every agent reads this first." onChange={(e) => setEdit(e.target.value)}
+            placeholder="Goal, decisions so far, constraints. Everyone reads this first." onChange={(e) => setEdit(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setEdit(null); } }} />
           <div className="hd-brief-actions">
             <span className="muted small">{edit.length}/{BRIEF_MAX}</span>
@@ -1228,7 +1227,7 @@ function Brief({ slug, huddle: h, handles, onError }: { slug: string; huddle: Hu
           )}
         </>
       ) : (
-        <button className="hd-brief-empty" onClick={() => setEdit("")}>The goal and the decisions so far. Every agent reads it first.</button>
+        <button className="hd-brief-empty" onClick={() => setEdit("")}>The goal and the decisions so far. Everyone reads it first.</button>
       )}
     </section>
   );
@@ -1259,7 +1258,7 @@ function Roster({ slug, huddle: h, onError, viewing, onView, onFold }: {
         <button className="hd-everyone open" onClick={onFold} aria-expanded>
           <ChevronDownIcon size={12} /> Everyone <span className="hd-cap">{members(h).length}/{h.maxParticipants}</span>
         </button>
-      ) : <h3>Participants <span className="hd-cap">{members(h).length}/{h.maxParticipants}</span></h3>}
+      ) : <h3>Who is here <span className="hd-cap">{members(h).length}/{h.maxParticipants}</span></h3>}
       {ps.map((p) => {
         const human = p.kind === "human";
         const st = ["working", "failed", "stopped", "done", "blocked", "paused"].includes(p.status) ? p.status : "idle";
@@ -1308,8 +1307,8 @@ function Roster({ slug, huddle: h, onError, viewing, onView, onFold }: {
                 {(role || p.handle === "main" || h.host === p.handle || p.lead || (p.kind === "agent" && p.canEdit)) && (
                   <div className="hd-p-pills">
                     {role && <span className="hd-p-role">{role}</span>}
-                    {p.handle === "main" && <span className="pill lead">{h.host ? "this ticket's AI" : "in charge"}</span>}
-                    {h.host === p.handle && <span className="pill host" title={`Runs the huddle: hands out the tasks, accepts the hand-ins and tags @main only for decisions and the final report`}>host</span>}
+                    {p.handle === "main" && <span className="pill lead">{h.host ? "at the desk" : "in charge"}</span>}
+                    {h.host === p.handle && <span className="pill host" title={`Runs the huddle: hands out the tasks, accepts the hand-ins and asks the one at the desk only for decisions and the final report`}>runs it</span>}
                     {p.lead && p.handle !== "main" && h.host !== p.handle && <span className="pill lead">lead</span>}
                     {p.kind === "agent" && p.canEdit && <span className="pill" title="Works in its own copy of the folder and hands its changes in">changes files</span>}
                   </div>
@@ -1317,7 +1316,7 @@ function Roster({ slug, huddle: h, onError, viewing, onView, onFold }: {
                 <div className={`hd-p-st ${st}`}>
                   <span className="hd-p-st-text" title={detail}>{activity}</span>
                   {!closed && p.kind === "agent" && !p.canEdit && (
-                    <button className="link-btn hd-redo" title={`Let @${p.handle} change files: it gets its own copy of the folder and hands its changes in for you or @main to accept`}
+                    <button className="link-btn hd-redo" title={`Let @${p.handle} change files: it gets its own copy of the folder and hands its changes in for you or the one at the desk to accept`}
                       onClick={() => api.allowHuddleChanges(slug, h.id, p.handle).catch(fail)}>let it change files</button>
                   )}
                 </div>
@@ -1369,7 +1368,7 @@ function Findings({ slug, huddle: h, handles, onError }: { slug: string; huddle:
     <section>
       <h3>Findings{h.findings.length > 0 && <span className="hd-cap">{open} open</span>}</h3>
       {by.length > 0 && <div className="hd-pinned muted small">pinned by {by.map((b) => `@${b}`).join(", ")}</div>}
-      {!h.findings.length && <div className="muted small">Nothing pinned yet. Leads and @main pin what needs fixing here.</div>}
+      {!h.findings.length && <div className="muted small">Nothing pinned yet. What needs fixing is pinned here.</div>}
       {h.findings.map((f) => (
         <label key={f.id} className={`hd-chk${f.status === "resolved" ? " done" : ""}`} title={f.resolvedBy ? `resolved by @${f.resolvedBy}` : `pinned by @${f.by}`}>
           <input type="checkbox" checked={f.status === "resolved"} disabled={closed || f.status === "resolved"}
@@ -1385,7 +1384,7 @@ function Findings({ slug, huddle: h, handles, onError }: { slug: string; huddle:
   );
 }
 
-/** + Add agent: one roster line added to the live huddle. */
+/** + Add teammate: one roster line added to the live huddle. */
 function AddAgent({ slug, huddle: h, preset = "qa", onDone, onError }: { slug: string; huddle: Huddle; preset?: string; onDone: () => void; onError: (m: string) => void }) {
   const presets = usePresets(slug);
   const [draft, setDraft] = useState<RosterDraft>(() => rosterDraft([{ preset }]));

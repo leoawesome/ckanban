@@ -12,7 +12,6 @@ use std::sync::Arc;
 use ckanban_core::DataDir;
 use ckanban_core::claude_accounts::Accounts;
 use ckanban_core::datafile::{Replace, formats, parse_json, write_json, write_text};
-use ckanban_core::layout::Level as FileLevel;
 use parking_lot::{Mutex, RwLock};
 use serde_json::{Value, json};
 
@@ -20,6 +19,7 @@ use super::ai::{self, AiSource};
 use super::gallery;
 use super::jsv::{self, Obj};
 use super::layers::{self, Level};
+use super::memory;
 use super::notes::{self, Note, RoleNotes, Scope};
 use super::presets::{self, preset_name};
 use super::seats;
@@ -38,6 +38,11 @@ impl Fail {
     pub fn new(status: u16, message: impl Into<String>) -> Self {
         Fail { status, message: message.into() }
     }
+}
+
+/// A name that is an AI's own teammate's.
+fn own_name(name: &str, ai: &str) -> Fail {
+    Fail::new(409, format!("@{name} is {}'s own teammate; pick another name", crate::provider::provider_name(ai)))
 }
 
 /// Squad cards on tickets (a squad proposed in a ticket's chat): R2a's ticket writes fill this in.
@@ -60,14 +65,20 @@ pub trait LearningCards: Send + Sync {
 const NOT_YET: &str = "not in the Rust board yet";
 
 /// One change at a time to the team's files, across every `Team` of this process.
-static WRITES: Mutex<()> = Mutex::new(());
+pub(super) static WRITES: Mutex<()> = Mutex::new(());
 
 /// Called after a teammate is renamed: (old name, new name, the boards whose schedules may name it). Answers what it
 /// changed ("<board>:<schedule id>"). The schedules crate sits above this one, so it hooks in here.
 pub type RenameHook = Arc<dyn Fn(&str, &str, &[String]) -> Vec<String> + Send + Sync>;
 
 pub struct Team {
-    dir: DataDir,
+    pub(super) dir: DataDir,
+    /// Each board's teammates as last read (`Team::who`).
+    pub(super) kept_who: super::ai_rows::KeptWho,
+    /// Held to read while something is saved that names a teammate (a schedule, a new ticket, carry on), and to write
+    /// while a deletion checks one last time and takes the name away (`naming`).
+    naming: RwLock<()>,
+    pub(super) ai_hooks: RwLock<super::ai_rows::Hooks>,
     rename_hook: RwLock<Option<RenameHook>>,
     tickets: RwLock<Option<Arc<dyn TicketCards>>>,
     learnings: RwLock<Option<Arc<dyn LearningCards>>>,
@@ -86,7 +97,18 @@ fn safe_part(s: &str) -> bool {
 
 impl Team {
     pub fn new(root: &Path) -> Self {
-        Team { dir: DataDir::new(root.to_path_buf()), rename_hook: RwLock::new(None), tickets: RwLock::new(None), learnings: RwLock::new(None), ais: RwLock::new(None) }
+        Team { naming: RwLock::new(()), dir: DataDir::new(root.to_path_buf()), kept_who: Default::default(), ai_hooks: Default::default(), rename_hook: RwLock::new(None), tickets: RwLock::new(None), learnings: RwLock::new(None), ais: RwLock::new(None) }
+    }
+
+    /// Held while something that names a teammate is checked and saved, so a deletion can't take the name away in
+    /// between. Never take it twice on one thread.
+    pub fn naming(&self) -> parking_lot::RwLockReadGuard<'_, ()> {
+        self.naming.read()
+    }
+
+    /// Held by a deletion from its last check until the name is gone.
+    pub fn naming_closed(&self) -> parking_lot::RwLockWriteGuard<'_, ()> {
+        self.naming.write()
     }
 
     pub fn set_ticket_cards(&self, t: Arc<dyn TicketCards>) {
@@ -113,8 +135,17 @@ impl Team {
         src.map(|s| s.ais()).unwrap_or_else(choice::offline_ais)
     }
 
+    /// Whether a teammate on `ai` (and Claude account `account`) can work now (`AiSource::work`).
+    pub fn work(&self, ai: &str, account: Option<&str>) -> ai::Work {
+        let src = self.ais.read().clone();
+        match src {
+            Some(s) => s.work(ai, account),
+            None => ai::Work::of(choice::offline_ais().iter().find(|a| a.id == ai), ai),
+        }
+    }
+
     /// The board's settings (`profile.json`), for `huddleProvider`.
-    fn profile_map(&self, slug: &str) -> Option<serde_json::Map<String, Value>> {
+    pub(super) fn profile_map(&self, slug: &str) -> Option<serde_json::Map<String, Value>> {
         self.dir.profile(slug).map(|p| p.record.0)
     }
 
@@ -127,7 +158,7 @@ impl Team {
         if self.has_board(slug) { Ok(()) } else { Err(Fail::new(404, format!("board {slug} not found"))) }
     }
 
-    fn level_file(&self, slug: Option<&str>, name: &str) -> PathBuf {
+    pub(super) fn level_file(&self, slug: Option<&str>, name: &str) -> PathBuf {
         match slug {
             None => self.dir.root.join(name),
             Some(s) => self.dir.profile_dir(s).join(name),
@@ -140,9 +171,13 @@ impl Team {
         clean(parse_json(&text).as_ref())
     }
 
-    fn write_list(&self, file: &Path, list: &[Obj]) -> Result<(), Fail> {
+    pub(super) fn write_list(&self, file: &Path, list: &[Obj]) -> Result<(), Fail> {
         let v = Value::Array(list.iter().cloned().map(Value::Object).collect());
-        write_json(file, &v, formats::HUDDLE_PRESETS).map_err(|e| Fail::new(500, e.to_string()))
+        write_json(file, &v, formats::HUDDLE_PRESETS).map_err(|e| Fail::new(500, e.to_string()))?;
+        if file.file_name().is_some_and(|n| n == "huddle-presets.json") {
+            self.keep_rows(file, v.as_array().map(Vec::as_slice).unwrap_or_default());
+        }
+        Ok(())
     }
 
     // ---- teammates ----
@@ -211,21 +246,71 @@ impl Team {
     /// version of it. The one shared save of the HTTP routes and the MCP tools: the teammate's AI, model and effort
     /// are settled and checked here (`ai::settle`).
     pub fn save_preset(&self, slug: &str, input: Option<&Value>, level: Option<&Value>) -> Result<Obj, Fail> {
+        self.save_preset_as(slug, input, level, false)
+    }
+
+    /// `save_preset` for a new teammate (the Team screen's form, a proposed one): it never takes the place of an AI's
+    /// own, nor becomes one by its name, as the lists those work from leave them out. Saving over any other teammate of
+    /// that name is as before.
+    pub fn save_new_preset(&self, slug: &str, input: Option<&Value>, level: Option<&Value>) -> Result<Obj, Fail> {
+        self.save_preset_as(slug, input, level, true)
+    }
+
+    fn save_preset_as(&self, slug: &str, input: Option<&Value>, level: Option<&Value>, new: bool) -> Result<Obj, Fail> {
         // The AIs first: the first read waits for their probe, which must not hold up every other team write.
         let ais = self.ais();
-        let _w = WRITES.lock();
-        self.save_preset_locked(slug, input, level, &ais)
+        let name = presets::input_name(input);
+        let was = presets::ai_label(&self.who(slug).rows, &name);
+        let saved = {
+            let _w = WRITES.lock();
+            if new {
+                self.not_an_ai_s_own(slug, &name)?;
+            }
+            self.save_checked(slug, input, level, &ais, new)?
+        };
+        // Cleared: the older screens' name goes too ("").
+        let cleared = || was.as_ref().filter(|(ai, _)| presets::ai_of(&saved) == Some(*ai)).map(|(ai, _)| (*ai, String::new()));
+        let label = presets::ai_label(std::slice::from_ref(&saved), &name).or_else(cleared).filter(|l| Some(l) != was.as_ref());
+        self.teammate_changed(slug, Level::of(level).unwrap_or(Level::Board), label);
+        Ok(saved)
+    }
+
+    fn not_an_ai_s_own(&self, slug: &str, name: &str) -> Result<(), Fail> {
+        let rows = self.level_presets(None).into_iter().chain(self.level_presets(Some(slug)));
+        match rows.filter(|r| r.get("name").and_then(Value::as_str) == Some(name)).find_map(|r| presets::ai_of(&r)) {
+            Some(ai) => Err(own_name(name, ai)),
+            None => Ok(()),
+        }
     }
 
     fn save_preset_locked(&self, slug: &str, input: Option<&Value>, level: Option<&Value>, ais: &[AiInfo]) -> Result<Obj, Fail> {
+        self.save_checked(slug, input, level, ais, false)
+    }
+
+    /// `new`: refused when the teammate would become an AI's own by its name.
+    fn save_checked(&self, slug: &str, input: Option<&Value>, level: Option<&Value>, ais: &[AiInfo], new: bool) -> Result<Obj, Fail> {
         self.need_board(slug)?;
         let level = Level::of(level).ok_or_else(|| Fail::new(400, "scope must be board or global"))?;
         let global = self.level_presets(None);
         let board = self.level_presets(Some(slug));
         let lower = layers::lower_levels(presets::builtins(), &global, level);
+        // For all boards from now on: it stays as this board has it (its AI, model, account...), and keeps every old name.
+        let start = match layers::find(&board, &presets::input_name(input)).filter(|_| level == Level::Global) {
+            Some(own) => {
+                let mut own = own.clone();
+                if let Some(g) = layers::find(&global, &presets::input_name(input)) {
+                    presets::add_renamed(&mut own, g);
+                }
+                layers::with_item(&global, own)
+            }
+            None => global,
+        };
         let (mut list, preset) =
-            presets::save_preset(if level == Level::Global { &global } else { &board }, input, &lower, ais, &Accounts::load(&self.dir.root)).map_err(|e| Fail::new(400, e))?;
+            presets::save_preset(if level == Level::Global { &start } else { &board }, input, &lower, ais, &Accounts::load(&self.dir.root)).map_err(|e| Fail::new(400, e))?;
         let name = preset["name"].as_str().unwrap_or("").to_string();
+        if let Some(ai) = presets::would_become(&preset, None).filter(|_| new) {
+            return Err(own_name(&name, ai));
+        }
         // When it was saved: a squad seat naming a gallery entry is filled by the teammate made from it edited last.
         let now = ckanban_core::time::iso(ckanban_core::time::now_ms());
         if let Some(p) = list.iter_mut().find(|p| p["name"] == name.as_str()) {
@@ -282,90 +367,6 @@ impl Team {
         let saved = self.save_preset_locked(slug, Some(&input), Some(&Value::from(level.name())), ais)?;
         let place = if level == Level::Global { "all boards" } else { "this board" };
         Ok(json!({ "teammate": saved, "scope": level.name(), "where": place }))
-    }
-
-    // ---- twins ----
-
-    /// The twin of teammate `of` on AI `ai` (the same teammate on another AI, for a second opinion in a review): the
-    /// saved one when there is one (a teammate with `twinOf` = `of` on that AI), else a new one made now: name
-    /// `<of>-<ai>` (a number added when another teammate has that name), the same prompt, mode, workspace, lead,
-    /// canEdit and level (board or all boards), that AI with its default model and the effort closest to `of`'s, no
-    /// gallery link (a squad seat naming a gallery entry must never be filled by a twin). Answers the twin as lists show
-    /// it and whether it was made now. Under the team's write lock, so two taps at once make one twin.
-    pub fn twin(&self, slug: &str, of: &str, ai: &str) -> Result<(Obj, bool), Fail> {
-        let ais = self.ais();
-        let _w = WRITES.lock();
-        self.twin_locked(slug, of, ai, &ais)
-    }
-
-    fn twin_locked(&self, slug: &str, of: &str, ai: &str, ais: &[AiInfo]) -> Result<(Obj, bool), Fail> {
-        self.need_board(slug)?;
-        let Some(ai) = choice::ai_id(ai) else {
-            return Err(Fail::new(400, format!("provider must be one of {}", crate::provider::PROVIDER_IDS.join(", "))));
-        };
-        let of = preset_name(of);
-        if of == presets::MAIN_PRESET {
-            return Err(Fail::new(400, "@main is the host ticket's own session; it has no twin"));
-        }
-        let own = self.own_teammates(slug);
-        let Some(orig) = own.iter().find(|p| p["name"] == of.as_str()) else {
-            return Err(Fail::new(404, format!("no teammate \"{of}\": only a saved teammate can have a twin")));
-        };
-        if let Some(t) = orig.get("twinOf").and_then(Value::as_str) {
-            return Err(Fail::new(400, format!("@{of} is a twin of @{t}; a twin has no twin of its own")));
-        }
-        let mut shown_orig = orig.clone();
-        ai::resolve(&mut shown_orig, ais);
-        if shown_orig.get("provider").and_then(Value::as_str) == Some(ai) {
-            return Err(Fail::new(400, format!("@{of} already runs on {}; pick another AI for its twin", crate::provider::provider_name(ai))));
-        }
-        if let Some(t) = twin_in(&own, &of, ai) {
-            return Ok((Self::shown(t.clone(), ais), false));
-        }
-        let mut taken: Vec<String> = layers::names(&self.teammates(slug));
-        taken.extend(["you", "all", "system", "current"].iter().map(|s| s.to_string()));
-        let name = gallery::free_name(&preset_name(&format!("{of}-{ai}")), &taken);
-        let level = if orig.get("source").and_then(Value::as_str) == Some("global") { Level::Global } else { Level::Board };
-        let offered = ais.iter().find(|a| a.id == ai).map(|i| i.efforts(None)).unwrap_or_default();
-        let effort = choice::closest_effort(orig.get("effort").and_then(Value::as_str), &offered);
-        let input = json!({
-            "name": name,
-            "prompt": orig.get("prompt").cloned().unwrap_or(Value::Null),
-            "provider": ai,
-            "model": null,
-            "effort": effort,
-            "providerPicked": true,
-            "gallery": null,
-            "mode": orig.get("mode").cloned().unwrap_or(Value::Null),
-            "workspace": orig.get("workspace").cloned().unwrap_or(Value::Null),
-            "lead": orig.get("lead").cloned().unwrap_or(Value::Bool(false)),
-            "canEdit": orig.get("canEdit").cloned().unwrap_or(Value::Bool(false)),
-            "twinOf": of,
-        });
-        let saved = self.save_preset_locked(slug, Some(&input), Some(&Value::from(level.name())), ais)?;
-        Ok((saved, true))
-    }
-
-    /// The rename step for twins: every twin of `old` (`twinOf`) at the levels a rename reaches now names `new`; the
-    /// twin keeps its own name. `levels`: (board slug or None for all boards) as the squads step walks them.
-    fn rename_twin_links(&self, levels: &[Option<String>], old: &str, new: &str) -> Result<(), Fail> {
-        for board in levels {
-            let list = self.level_presets(board.as_deref());
-            if !list.iter().any(|p| p.get("twinOf").and_then(Value::as_str) == Some(old)) {
-                continue;
-            }
-            let next: Vec<Obj> = list
-                .into_iter()
-                .map(|mut p| {
-                    if p.get("twinOf").and_then(Value::as_str) == Some(old) {
-                        p.insert("twinOf".into(), Value::from(new));
-                    }
-                    p
-                })
-                .collect();
-            self.write_list(&self.level_file(board.as_deref(), "huddle-presets.json"), &next)?;
-        }
-        Ok(())
     }
 
     // ---- squad seats ----
@@ -445,10 +446,7 @@ impl Team {
             return Err(Fail::new(400, "name is required: the new name (letters, digits and dashes)"));
         }
         if old == presets::MAIN_PRESET {
-            return Err(Fail::new(400, "@main is the host ticket's own session; it can't be renamed"));
-        }
-        if let Some(e) = presets::ai_name_taken(&new) {
-            return Err(Fail::new(400, e));
+            return Err(Fail::new(400, "@main is the ticket's own session; it can't be renamed"));
         }
         let source = self.own_teammates(slug).into_iter().find(|p| p["name"] == old.as_str()).and_then(|p| p.get("source").and_then(Value::as_str).map(String::from));
         let Some(source) = source else { return Err(Fail::new(404, format!("no teammate \"{old}\""))) };
@@ -465,9 +463,19 @@ impl Team {
         // Taken: the user's own teammates at any level (a gallery entry's name is free, as for a new teammate).
         let mut taken = layers::names(&self.own_teammates(slug));
         taken.extend(layers::names(&self.level_presets(None)));
+        // This board's own version of an AI's teammate takes the name of the one for all boards (again): it is hidden here
+        // by it anyway (`merge_presets`).
+        let back = lvl == Level::Board && layers::find(&self.level_presets(None), &new).and_then(presets::ai_of).is_some_and(|a| layers::find(&list, &old).and_then(presets::ai_of) == Some(a));
         taken.extend(["you", "all", "system", "current", presets::MAIN_PRESET].iter().map(|s| s.to_string()));
-        if taken.contains(&new) {
+        if taken.contains(&new) && !back {
             return Err(Fail::new(409, format!("a teammate named \"{new}\" already exists; pick another name")));
+        }
+        if let Some(row) = layers::find(&list, &old) {
+            let mut next = Self::shown(row.clone(), &self.ais());
+            next.insert("name".into(), Value::from(new.clone()));
+            if let Some(ai) = presets::would_become(&next, Some(row)) {
+                return Err(own_name(&new, ai));
+            }
         }
         let now = ckanban_core::time::iso(ckanban_core::time::now_ms());
         let renamed: Vec<Obj> = list
@@ -475,12 +483,13 @@ impl Team {
             .map(|mut p| {
                 if p["name"] == old.as_str() {
                     // An old changed built-in is linked to its gallery entry by its name only: keep the link.
-                    // A twin has no such link (`gallery::made_from`).
-                    if jsv::nullish(p.get("gallery")) && jsv::nullish(p.get("twinOf")) && gallery::entry(&old).is_some() {
+                    if jsv::nullish(p.get("gallery")) && presets::ai_of(&p).is_none() && gallery::entry(&old).is_some() {
                         p.insert("gallery".into(), Value::from(old.clone()));
                     }
                     p.insert("name".into(), Value::from(new.clone()));
                     p.insert("updatedAt".into(), Value::from(now.clone()));
+                    // Its tickets keep the old name and find it by this (`Who::at_desk`): there may be thousands.
+                    presets::note_rename(&mut p, &old, &new, &now);
                 }
                 p
             })
@@ -495,14 +504,6 @@ impl Team {
         } else {
             levels.push((slug.to_string(), Some(slug.to_string())));
         }
-        // Twins follow the teammate they copy (`twinOf`), at the same levels; a board with its own teammate of the
-        // old name keeps its twins pointing at that one.
-        let twin_levels: Vec<Option<String>> = levels
-            .iter()
-            .filter(|(_, b)| lvl != Level::Global || b.as_deref().is_none_or(|b| layers::find(&self.level_presets(Some(b)), &old).is_none()))
-            .map(|(_, b)| b.clone())
-            .collect();
-        self.rename_twin_links(&twin_levels, &old, &new)?;
         let mut squads: Vec<Value> = Vec::new();
         // The boards whose schedules see it: the same boards as the squads (not one with its own teammate of the name).
         let mut boards: Vec<String> = Vec::new();
@@ -536,7 +537,8 @@ impl Team {
                 self.write_list(&file, &next)?;
             }
         }
-        let not_moved = self.move_role_notes(slug, lvl, &old, &new);
+        self.rename_picks(slug, lvl, &old, &new)?;
+        let not_moved = self.rename_memory(slug, lvl, &old, &new);
         let hook = self.rename_hook.read().clone();
         let schedules: Vec<String> = hook.map(|h| h(&old, &new, &boards)).unwrap_or_default();
         let t = self.presets(slug).into_iter().find(|p| p["name"] == new.as_str()).ok_or_else(|| Fail::new(500, "the renamed teammate is missing"))?;
@@ -551,86 +553,27 @@ impl Team {
         Ok(out)
     }
 
-    /// A renamed teammate's notes go with it (helpers are told the notes of their teammate's name, `lessons_for`).
-    /// An all-boards teammate: its all-boards notes and every board's, except a board with its own teammate of the old
-    /// name (those are that teammate's, as its squads stay); while such a board teammate is left, the all-boards notes
-    /// are copied, not moved, as it is still told them. A board teammate: this board's notes, and the all-boards ones
-    /// under the old name only when no teammate of that name is left (none for all boards, none on another board): they
-    /// were told to this teammate alone. Called after the teammate files are written, under `WRITES`. Goes on file by
-    /// file; returns the files it couldn't move (each still whole under the old name).
-    fn move_role_notes(&self, slug: &str, lvl: Level, old: &str, new: &str) -> Vec<String> {
+    /// A teammate's own memory files (runs are told the notes of their teammate's name, `memory::for_run`), for a rename
+    /// or a delete at `lvl`. An all-boards teammate: its all-boards file and every board's, except a board with its own
+    /// teammate of the name (those are that teammate's, as its squads stay); while such a board teammate is left, the
+    /// all-boards file is shared with it. A board teammate: this board's file, and the all-boards one under its name
+    /// only when no teammate of that name is left (none for all boards, none on another board): they were told to this
+    /// teammate alone. The answer is the same before and after the teammate's own record is changed.
+    pub(super) fn own_files(&self, slug: &str, lvl: Level, name: &str) -> memory::OwnFiles {
         let boards = self.dir.list_profiles().map(|ps| ps.iter().filter_map(|p| p.slug().map(str::to_string)).collect::<Vec<_>>()).unwrap_or_default();
-        let has_own = |b: &str| layers::find(&self.level_presets(Some(b)), old).is_some();
-        // (move the all-boards file, keep a copy under the old name, boards whose file moves)
-        let (general, keep_general, repo_boards): (bool, bool, Vec<String>) = if lvl == Level::Global {
+        let has_own = |b: &str| layers::find(&self.level_presets(Some(b)), name).is_some();
+        if lvl == Level::Global {
             let (own, rest): (Vec<String>, Vec<String>) = boards.into_iter().partition(|b| has_own(b));
-            (true, !own.is_empty(), rest)
+            memory::OwnFiles { general: true, general_shared: !own.is_empty(), boards: rest }
         } else {
-            let left = layers::find(&self.level_presets(None), old).is_some() || boards.iter().any(|b| b != slug && has_own(b));
-            (!left, false, vec![slug.to_string()])
-        };
-        let mut not_moved = Vec::new();
-        if general && let Err(e) = self.move_notes_file(slug, Scope::General, old, new, keep_general) {
-            not_moved.push(format!("all boards' notes of {old}: {e}"));
+            let left = layers::find(&self.level_presets(None), name).is_some() || boards.iter().any(|b| b != slug && has_own(b));
+            memory::OwnFiles { general: !left, general_shared: false, boards: vec![slug.to_string()] }
         }
-        for b in repo_boards {
-            if let Err(e) = self.move_notes_file(&b, Scope::Repo, old, new, false) {
-                not_moved.push(format!("board {b}'s notes of {old}: {e}"));
-            }
-        }
-        not_moved
     }
 
-    /// One scope's notes file from `old` to `new`, every line kept. No file under `new`: the file goes as it is (its
-    /// header names the new teammate). A file there: its text stays and each line of the moved file it doesn't have
-    /// yet is added after it (a note line is a duplicate when its note text matches; a line that isn't a note when it
-    /// is the same line). The old file is removed only after the new one is written, and kept when `keep_old`. Never
-    /// `_all` (not a teammate's name).
-    fn move_notes_file(&self, slug: &str, scope: Scope, old: &str, new: &str, keep_old: bool) -> Result<(), String> {
-        if old == notes::ALL_ROLES || new == notes::ALL_ROLES {
-            return Ok(());
-        }
-        let from = self.notes_file(slug, old, scope);
-        let text = match std::fs::read_to_string(&from) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(e.to_string()),
-        };
-        let to = self.notes_file(slug, new, scope);
-        let old_head = notes::serialize_notes(old, scope, &[]);
-        let old_head: Vec<&str> = old_head.lines().filter(|l| !l.is_empty()).collect();
-        let out = match std::fs::read_to_string(&to) {
-            Ok(mut target) => {
-                let have: std::collections::HashSet<String> = target.lines().map(line_key).collect();
-                for l in text.lines() {
-                    if l.trim().is_empty() || old_head.contains(&l) {
-                        continue;
-                    }
-                    if !have.contains(&line_key(l)) {
-                        if !target.is_empty() && !target.ends_with('\n') {
-                            target.push('\n');
-                        }
-                        target.push_str(l);
-                        target.push('\n');
-                    }
-                }
-                target
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let new_head = notes::serialize_notes(new, scope, &[]);
-                match (text.split_once('\n'), new_head.lines().next()) {
-                    (Some((first, rest)), Some(h)) if Some(&first) == old_head.first() => format!("{h}\n{rest}"),
-                    _ => text,
-                }
-            }
-            Err(e) => return Err(e.to_string()),
-        };
-        write_text(&to, out.as_bytes(), Replace::Atomic, false).map_err(|e| e.to_string())?;
-        if keep_old {
-            return Ok(());
-        }
-        // The lines are under the new name now: a failed remove leaves them in both, never in neither.
-        std::fs::remove_file(&from).map_err(|e| format!("written under {new}, old file left: {e}"))
+    /// The data folder.
+    pub fn data_dir(&self) -> &DataDir {
+        &self.dir
     }
 
     /// `levelOf`: the level a delete goes to: the one asked for, else the one in effect.
@@ -648,6 +591,12 @@ impl Team {
 
     /// `Huddles.deletePreset`: `{ reset, presets }`.
     pub fn delete_preset(&self, slug: &str, name: &str, level: Option<&str>) -> Result<Value, Fail> {
+        let (lvl, out) = self.delete_preset_locked(slug, name, level)?;
+        self.teammate_changed(slug, lvl, None);
+        Ok(out)
+    }
+
+    fn delete_preset_locked(&self, slug: &str, name: &str, level: Option<&str>) -> Result<(Level, Value), Fail> {
         let _w = WRITES.lock();
         let n = preset_name(name);
         let source = self.presets(slug).into_iter().find(|p| p["name"] == n.as_str()).and_then(|p| p.get("source").and_then(Value::as_str).map(String::from));
@@ -658,7 +607,7 @@ impl Team {
         // shows again.
         let (list, reset) = presets::delete_preset(&self.level_presets(at), name, &layers::lower_levels(&[], &global, lvl)).map_err(Self::delete_fail)?;
         self.write_list(&self.level_file(at, "huddle-presets.json"), &list)?;
-        Ok(json!({ "reset": reset, "presets": self.teammates(slug) }))
+        Ok((lvl, json!({ "reset": reset, "presets": self.teammates(slug) })))
     }
 
     // ---- squads (templates) ----
@@ -799,11 +748,10 @@ impl Team {
     }
 
     fn notes_file(&self, slug: &str, role: &str, scope: Scope) -> PathBuf {
-        let level = if scope == Scope::General { FileLevel::Global } else { FileLevel::Board(slug) };
-        self.dir.huddle_notes(level, role)
+        memory::file(&self.dir, slug, role, scope)
     }
 
-    /// `Store.readHuddleNotes`: a role's notes, newest first.
+    /// `Store.readHuddleNotes`: a role's notes, newest first (`_all` on one board: the board's own file, `memory.rs`).
     pub fn read_notes(&self, slug: &str, role: &str, scope: Scope) -> Vec<Note> {
         std::fs::read_to_string(self.notes_file(slug, role, scope)).map(|t| notes::parse_notes(&t)).unwrap_or_default()
     }
@@ -825,6 +773,9 @@ impl Team {
         self.need_board(slug)?;
         let mut roles = self.note_file_roles(slug, Scope::General);
         roles.extend(self.note_file_roles(slug, Scope::Repo));
+        if self.notes_file(slug, notes::ALL_ROLES, Scope::Repo).exists() {
+            roles.push(notes::ALL_ROLES.into());
+        }
         roles.sort();
         roles.dedup();
         let mut out = Obj::new();
@@ -844,22 +795,25 @@ impl Team {
         self.need_board(slug)?;
         let r = notes::note_role(Some(&Value::from(role))).ok_or_else(|| Fail::new(400, format!("\"{role}\" is not a role name")))?;
         let scope = Scope::of(scope).ok_or_else(|| Fail::new(400, "scope must be general or repo"))?;
-        let ns = notes::clean_notes(notes_in).map_err(|e| Fail::new(400, e))?;
-        let text = notes::serialize_notes(&r, scope, &ns);
+        let mut ns = notes::clean_notes(notes_in).map_err(|e| Fail::new(400, e))?;
+        let _l = memory::lock();
+        // What the sender doesn't know about a line it kept (its ticket, its mark, that it is an older one) stays.
+        let have = self.read_notes(slug, &r, scope);
+        for n in &mut ns {
+            let k = notes::note_key(&n.text);
+            match have.iter().find(|h| notes::note_key(&h.text) == k) {
+                Some(h) => {
+                    n.ticket = n.ticket.take().or_else(|| h.ticket.clone());
+                    n.replies = n.replies.or(h.replies);
+                    n.older = h.older && n.by == "you";
+                }
+                // A line written for every teammate needs no sorting.
+                None if memory::in_board_file(&r, scope) => n.replies = n.replies.or(Some(false)),
+                None => {}
+            }
+        }
+        let text = memory::to_text(&r, scope, &ns);
         write_text(&self.notes_file(slug, &r, scope), text.as_bytes(), Replace::Atomic, false).map_err(|e| Fail::new(500, e.to_string()))?;
         Ok(self.read_notes(slug, &r, scope))
-    }
-}
-
-/// The twin of `of` on `ai` among `teammates`: the one with `twinOf` = `of` whose saved AI is `ai`.
-pub fn twin_in<'a>(teammates: &'a [Obj], of: &str, ai: &str) -> Option<&'a Obj> {
-    teammates.iter().find(|t| t.get("twinOf").and_then(Value::as_str) == Some(of) && t.get("provider").and_then(Value::as_str) == Some(ai))
-}
-
-/// What makes a notes file's line a duplicate: a note's text as `note_text` writes it, else the line itself.
-fn line_key(line: &str) -> String {
-    match notes::parse_notes(line).into_iter().next() {
-        Some(n) => format!("note:{}", notes::note_text(&n.text)),
-        None => format!("line:{}", line.trim()),
     }
 }

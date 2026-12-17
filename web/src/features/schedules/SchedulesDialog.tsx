@@ -189,10 +189,10 @@ export function SchedulesDialog({ profile, schedules, jobs, jobFilter, onJobFilt
       <>
         Paused {timeAgo(s.pausedAt)}
         {by === "user" && " by you"}
-        {by && by !== "user" && by.board && <> by Claude in {by.title ?? by.ticketId} on board {by.board}</>}
+        {by && by !== "user" && by.board && <> by a teammate in {by.title ?? by.ticketId} on board {by.board}</>}
         {by && by !== "user" && !by.board && (by.title
-          ? <> by Claude in <button type="button" className="link-btn sched-by" onClick={() => onOpenTicket(by.ticketId)}>{by.title}</button></>
-          : " by Claude in a ticket that was deleted")}
+          ? <> by a teammate in <button type="button" className="link-btn sched-by" onClick={() => onOpenTicket(by.ticketId)}>{by.title}</button></>
+          : " by a teammate in a ticket that was deleted")}
       </>
     );
   };
@@ -322,12 +322,12 @@ export function SchedulesDialog({ profile, schedules, jobs, jobFilter, onJobFilt
         <div className="mcp-toolbar">
           <details className="muted small sched-intro">
             <summary>Each time one fires, a new ticket starts on this board.</summary>
-            Claude starts it right away. Times are this computer's local time; runs happen only while ckanban is running (one missed
+            Your teammate starts it right away. Times are this computer's local time; runs happen only while ckanban is running (one missed
             run is caught up on start).
           </details>
           <div className="spacer" />
           <button className="btn small icon-label" disabled={busy === "checkin"} onClick={setUpCheckins}
-            title="Claude checks every work hour what needs you and tells you only then. Set it up in a short chat.">
+            title="Your teammate checks every work hour what needs you and tells you only then. Set it up in a short chat.">
             <SparkIcon size={14} aria-hidden /> {busy === "checkin" ? "Opening…" : "Proactive check-ins"}
           </button>
           {!phone && schedules && schedules.length > 0 && newButton}
@@ -474,10 +474,10 @@ function History({ slug, schedule, tickets, onOpenTicket }: {
                 {e.by === "user"
                   ? <span className="muted small">you</span>
                   : e.by.board
-                  ? <span className="muted small">Claude in {t?.title ?? e.by.ticketId} on board {e.by.board}</span>
+                  ? <span className="muted small">A teammate in {t?.title ?? e.by.ticketId} on board {e.by.board}</span>
                   : t
-                  ? <button className="link-btn sched-ticket" onClick={() => onOpenTicket(t.id)} title={`Claude in ${t.title}`}>Claude in {t.title}</button>
-                  : <span className="muted small">Claude in {e.by.ticketId} (deleted)</span>}
+                  ? <button className="link-btn sched-ticket" onClick={() => onOpenTicket(t.id)} title={`A teammate in ${t.title}`}>A teammate in {t.title}</button>
+                  : <span className="muted small">A teammate in {e.by.ticketId} (deleted)</span>}
                 {e.previous && Object.keys(e.previous).length > 0 && (
                   <details className="sched-prev">
                     <summary className="link-btn small">Previous</summary>
@@ -598,7 +598,7 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
       <label>
         Prompt
         <DescriptionEditor slug={slug} value={body} setValue={setBody} inputRef={bodyRef} rows={5}
-          placeholder="What Claude should do each time: context, steps, what done looks like." />
+          placeholder="What your teammate should do each time: context, steps, what done looks like." />
       </label>
       <div className="field">
         <div className="field-label">When</div>
@@ -623,8 +623,8 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
         <ModeToggle value={mode} onChange={setMode} />
         <span className="muted small">
           {mode === "auto"
-            ? "Claude works on its own and reports back when done."
-            : "Claude asks clarifying questions first; the ticket waits for your answers in the Inbox."}
+            ? "Your teammate works on its own and reports back when done."
+            : "Your teammate asks clarifying questions first; the ticket waits for your answers in the Inbox."}
         </span>
       </div>
       <div className="field">

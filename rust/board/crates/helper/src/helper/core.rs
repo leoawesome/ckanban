@@ -88,6 +88,10 @@ pub struct HelperCore {
     /// The open-alert count last told (`messages.updated`), and who to tell.
     alerts_last: Mutex<Option<usize>>,
     on_alerts: Option<messages::Unread>,
+    /// Why nobody can do the alerts job now (`set_alerts_job`); None: somebody does it.
+    job_off: RwLock<Option<String>>,
+    /// The AI the alerts job runs on now ("claude"), for the settings that only count on one.
+    job_ai: RwLock<Option<String>>,
 }
 
 /// `tapTicket`: the one ticket an urgent alert or reminder is about.
@@ -134,6 +138,17 @@ pub fn tap_page(m: &Msg) -> Option<String> {
     })
 }
 
+/// "@scout" of a message's or job's `by`.
+pub fn handle(by: Option<&Value>) -> Option<String> {
+    by?.get("name")?.as_str().filter(|n| !n.is_empty()).map(|n| format!("@{n}"))
+}
+
+/// The same words at the start of a sentence.
+pub fn first_up(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
 impl HelperCore {
     /// `on_alerts`: the open-alert count changed (see `recount_alerts`).
     pub fn new(root: &Path, board: Arc<dyn HelperBoard>, sender: Arc<dyn Sender>, now: Arc<dyn Fn() -> f64 + Send + Sync>, on_alerts: Option<messages::Unread>, on_closed: Option<waits::Closed>) -> Arc<Self> {
@@ -155,6 +170,8 @@ impl HelperCore {
             alerts_dirty: dirty,
             alerts_last: Mutex::new(None),
             on_alerts,
+            job_off: RwLock::new(None),
+            job_ai: RwLock::new(None),
         })
     }
 
@@ -218,9 +235,37 @@ impl HelperCore {
         read_notify(&self.root)
     }
 
-    /// The helper setting is on and a runner is plugged in.
+    /// The helper setting is on, a runner is plugged in, and a teammate can do the job. Without one nothing is asked of an
+    /// AI: each wait reaches the user by itself, as with the setting off.
     pub fn plugged(&self, settings: &Value) -> bool {
-        helper_on(settings) && self.sink().is_some()
+        helper_on(settings) && self.sink().is_some() && self.job_off.read().is_none()
+    }
+
+    /// Who does the alerts job now: `by` goes on every message (`{ name, label, face }`; an `ai` on it is kept apart),
+    /// `off` is why nobody can. The board looks again every few seconds and after each change of the jobs.
+    pub fn set_alerts_job(&self, mut by: Option<Value>, off: Option<String>) {
+        *self.job_off.write() = off;
+        let ai = by.as_mut().and_then(Value::as_object_mut).and_then(|b| b.shift_remove("ai"));
+        *self.job_ai.write() = ai.as_ref().and_then(Value::as_str).map(str::to_string);
+        self.lock().messages.by = by;
+    }
+
+    pub fn job_off(&self) -> Option<String> {
+        self.job_off.read().clone()
+    }
+
+    pub fn job_ai(&self) -> Option<String> {
+        self.job_ai.read().clone()
+    }
+
+    /// The teammate that tells the user now (`{ name, label, face }`).
+    pub fn job_by(&self) -> Option<Value> {
+        self.lock().messages.by.clone()
+    }
+
+    /// Its name in a sentence: "@scout", or "your teammate" before the board knows who does it.
+    pub fn who(&self) -> String {
+        handle(self.job_by().as_ref()).unwrap_or_else(|| "your teammate".into())
     }
 
     /// Waits go to the helper now (on, plugged in, healthy).
@@ -750,7 +795,7 @@ impl HelperCore {
             .collect();
         let fallback = if due.is_empty() { due } else { self.hold_for_morning(due) };
         if !fallback.is_empty() {
-            eprintln!("helper: no helper run in 5 minutes, sending {} directly", fallback.len());
+            eprintln!("helper: no run in 5 minutes, sending {} directly", fallback.len());
             let keys: Vec<String> = fallback.iter().map(|r| rs(r, "key").to_string()).collect();
             self.send_direct(&keys, "fallback").await;
         }
@@ -763,8 +808,8 @@ impl HelperCore {
             .collect();
         let digest = if due.is_empty() { due } else { self.hold_for_morning(due) };
         if !digest.is_empty() {
-            eprintln!("helper: helper missed {} waits for 4 hours, sending a digest", digest.len());
-            self.digest(digest, "fallback", "The helper didn't tell you about these in time, so the board sends them itself.").await;
+            eprintln!("helper: missed {} waits for 4 hours, sending a digest", digest.len());
+            self.digest(digest, "fallback", &format!("{} didn't tell you about these in time, so the board sends them itself.", first_up(&self.who()))).await;
         }
     }
 
@@ -842,7 +887,7 @@ impl HelperCore {
         }
         let held: Vec<Rec> = open.into_iter().filter(|r| ro(r, "toldAt").is_none()).collect();
         if !held.is_empty() {
-            self.digest(held, "digest", "The helper was turned off; these were waiting for its next message.").await;
+            self.digest(held, "digest", &format!("{} stopped watching your alerts; these were waiting for the next message.", first_up(&self.who()))).await;
         }
     }
 }

@@ -5,14 +5,15 @@ import type { ClaudeAccountsState } from "../../lib/api/types/claudeAccounts";
 import type { UsageResult } from "../usage/usage";
 import { usageWindows } from "../usage/usage";
 import { clockTime } from "../usage/limitText";
-import { PROVIDERS, TASK_ROWS, type ModelPick, type ProviderId } from "../../lib/models";
+import { PROVIDERS, TASK_ROWS, type ProviderId, type TaskModels } from "../../lib/models";
+import { rowKey } from "./taskWho";
 
 export type SectionId = "general" | "ai" | "work" | "checks" | "tools";
 
 /** The sections in the side list's order. */
 export const SECTIONS: { id: SectionId; name: string; intro: string }[] = [
   { id: "general", name: "General", intro: "The board's name and folder." },
-  { id: "ai", name: "AI and models", intro: "Which AI new tickets start on, and the model each AI uses on this board. Each ticket can still pick its own." },
+  { id: "ai", name: "AI and models", intro: "Who new tickets start with, and the model each AI uses on this board. Each ticket can still pick its own." },
   { id: "work", name: "Where tickets work", intro: "In your folder, or each in its own copy of it, and how a copy gets ready." },
   { id: "checks", name: "Checks and limits", intro: "What the board checks before work is done, and when it warns or pauses." },
   { id: "tools", name: "claude.ai tools", intro: "What this board's runs can use from your claude.ai account." },
@@ -35,9 +36,6 @@ export function changes(opened: FieldMap, now: FieldMap): { count: number; secti
   return { count, sections: SECTIONS.map((s) => s.id).filter((id) => sections.has(id)) };
 }
 
-/** A task row's pick as the unsaved count compares it: the same keys in the same order, "" for no AI. */
-export const pickKey = (p: ModelPick) => ({ provider: p.provider ?? "", model: p.model, effort: p.effort });
-
 /** A list whose order doesn't matter (files to copy, picked connectors), for the unsaved count only: unticking and
  *  ticking one again is no change. What is sent keeps the user's order. */
 export const unordered = (xs: string[]) => [...xs].sort();
@@ -45,10 +43,10 @@ export const unordered = (xs: string[]) => [...xs].sort();
 /** The form's values, as the unsaved count compares them (boardFields). */
 export interface BoardValues {
   name: string; path: string; keepAwake: boolean;
-  boardAi: ProviderId; model: string; effort: string; ultracode: boolean; mainModel: string; aiDefaults: Record<string, { model: string; effort: string }>; taskPicks: ModelPick[];
-  /** Which AI runs the board's helpers (huddleProvider, helperProvider). */ helperAis: Record<string, ProviderId>;
+  boardAi: ProviderId; model: string; effort: string; ultracode: boolean; mainModel: string; aiDefaults: Record<string, { model: string; effort: string }>; tasks: TaskModels;
+  /** The AIs for meetings and small jobs (huddleProvider, helperProvider). */ helperAis: Record<string, ProviderId>;
   workspace: string; folderTurns: boolean; copyFiles: string[]; setupCommand: string; cleanupCommand: string; /** Detect again's result (SetupDetection), compared as a whole. */ detected: unknown;
-  doneCheck: string; autoHuddles: boolean; /** Second opinion (twin reviewers). */ twinReviewers: boolean; reviewText: string; capText: string; stallText: string; freshText: string;
+  doneCheck: string; autoHuddles: boolean; reviewText: string; capText: string; stallText: string; freshText: string;
   artifacts: boolean; connectorMode: "all" | "none" | "some"; keepConnectors: string[];
 }
 
@@ -61,14 +59,13 @@ export function boardFields(v: BoardValues): FieldMap {
     provider: at("ai", v.boardAi), model: at("ai", v.model), effort: at("ai", v.effort), ultracode: at("ai", v.ultracode), mainModel: at("ai", v.mainModel),
     ...Object.fromEntries(PROVIDERS.filter((id) => id !== "claude").flatMap((id) => [[`${id}Model`, at("ai", v.aiDefaults[id].model)], [`${id}Effort`, at("ai", v.aiDefaults[id].effort)]])),
     ...Object.fromEntries(Object.entries(v.helperAis).map(([k, p]) => [k, at("ai", p)])),
-    // One shape per row (a row reset to its default has no provider; a row as opened has provider ""): a row is only
-    // counted when its AI, model or effort really differ.
-    ...Object.fromEntries(TASK_ROWS.map((r, i) => [`task:${r.kinds[0]}`, at("ai", pickKey(v.taskPicks[i]))])),
+    // One change per kind of task, however many of its teammate, model and effort differ.
+    ...Object.fromEntries(TASK_ROWS.map(({ kind }) => [`task:${kind}`, at("ai", rowKey(v.tasks[kind]))])),
     workspace: at("work", v.workspace), folderTurns: at("work", v.folderTurns), copyFiles: at("work", unordered(v.copyFiles)),
     setupCommand: at("work", v.setupCommand), cleanupCommand: at("work", v.cleanupCommand),
     // Detect again's result is saved even when it finds the same files and command (it records where and when).
     setupDetected: at("work", v.detected),
-    doneCheck: at("checks", v.doneCheck), autoHuddles: at("checks", v.autoHuddles), twinReviewers: at("checks", v.twinReviewers), reviewLimit: at("checks", v.reviewText),
+    doneCheck: at("checks", v.doneCheck), autoHuddles: at("checks", v.autoHuddles), reviewLimit: at("checks", v.reviewText),
     runCapUsd: at("checks", v.capText), stallMinutes: at("checks", v.stallText), freshChatTokens: at("checks", v.freshText),
     artifacts: at("tools", v.artifacts), claudeAiConnectors: at("tools", v.connectorMode === "some" ? unordered(v.keepConnectors) : v.connectorMode),
   };
@@ -94,8 +91,9 @@ export function generalSummary(name: string, keepAwake: boolean, machine: string
   return `${name.trim() || "No name"} · ${machine} ${keepAwake ? "stays awake" : "can sleep"}`;
 }
 
-export function aiSummary(defaultAi: string, ais: number): string {
-  return `New tickets on ${defaultAi} · ${ais} AI${ais === 1 ? "" : "s"}`;
+/** `who`: the board's default teammate ("@scout"), or the AI of a board without one. */
+export function aiSummary(who: string, ais: number): string {
+  return `New tickets: ${who} · ${ais} AI${ais === 1 ? "" : "s"}`;
 }
 
 export function workSummary(inFolder: boolean, oneAtATime: boolean, setupCommand: string): string {

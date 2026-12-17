@@ -30,7 +30,7 @@ export function groupEntries<E extends { name: string }>(entries: E[]): { title:
 }
 
 /** Names a new teammate can't take besides the user's teammates (the server's list in `add_from_gallery`). */
-const RESERVED = ["main", "you", "all", "system", "current"];
+export const RESERVED = ["main", "you", "all", "system", "current"];
 
 /** `base`, or `base-2`, `base-3`...: the first name not taken (the server's `free_name`, cut to 24 characters). */
 export function freeName(base: string, taken: string[]): string {
@@ -45,15 +45,6 @@ export function freeName(base: string, taken: string[]): string {
 
 /** "Claude Opus 5.5" or "Codex": the AI and, when it names one, its model. */
 export const aiAndModel = (provider: ProviderId, modelLabel: string | null): string => [AI_NAMES[provider], modelLabel].filter(Boolean).join(" ");
-
-/** The toast after an add: "Added @security on Codex GPT-6.1 Sol to this board". */
-export const addedText = (name: string, on: string, where: string): string => `Added @${name} on ${on} to ${where}`;
-
-/** A row's line when the entry's AI can't run: "uses Codex in huddles"; null when it can or nothing stands in. */
-export function standInLine(canRun: boolean, standIn: ProviderId | null): string | null {
-  if (canRun) return null;
-  return standIn ? `uses ${AI_NAMES[standIn]} in huddles` : "no AI here can run it yet";
-}
 
 /** Who added a teammate by itself, for its row: "Added by a review", "Added by a squad". */
 export const addedByText = (by: "review" | "squad" | null | undefined): string | null =>

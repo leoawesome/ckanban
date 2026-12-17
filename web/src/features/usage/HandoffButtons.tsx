@@ -1,5 +1,5 @@
 // "Continue on Codex" buttons: hand a ticket paused at its usage limit to another AI, in a new chat that starts with a
-// summary (POST /handoff). Used by the drawer's limit banner and the feature's Paused row. A ticket that used Claude in
+// summary (POST /handoff). Used by the feature's Paused row (a ticket's own desk has "Who carries on?"). A ticket that used Claude in
 // Chrome or Connections first gets a confirm saying the new AI can't use them.
 import { useEffect, useState } from "react";
 import { api, NotStarted, type HandoffInfo } from "../../lib/api";
@@ -32,11 +32,10 @@ export async function handOff(slug: string, ticketId: string, to: ProviderId, na
 }
 
 /**
- * The buttons, one per AI that is set up (handoffChoices). primary: the first one that can be tapped is the filled
- * button (the banner); off in the Paused row. small: .btn.small.
+ * The buttons, one per AI that is set up (handoffChoices). small: .btn.small.
  */
-export function HandoffButtons({ slug, ticketId, info, short = false, primary = false, small = false, onError, onDone }: {
-  slug: string; ticketId: string; info: HandoffInfo | null; short?: boolean; primary?: boolean; small?: boolean;
+export function HandoffButtons({ slug, ticketId, info, short = false, small = false, onError, onDone }: {
+  slug: string; ticketId: string; info: HandoffInfo | null; short?: boolean; small?: boolean;
   onError: (msg: string) => void;
   /** After a hand-off started (the Paused row reloads the feature status). */
   onDone?: () => void;
@@ -45,7 +44,6 @@ export function HandoffButtons({ slug, ticketId, info, short = false, primary = 
   const [ask, setAsk] = useState<HandoffChoice | null>(null);
   const choices = handoffChoices(info, Date.now(), short);
   if (!choices.length) return null;
-  const firstOn = primary ? choices.find((c) => !c.disabled)?.id : undefined;
   const go = async (c: HandoffChoice) => {
     setBusy(true);
     try {
@@ -62,7 +60,7 @@ export function HandoffButtons({ slug, ticketId, info, short = false, primary = 
   return (
     <>
       {choices.map((c) => (
-        <button key={c.id} type="button" className={`btn${c.id === firstOn ? " primary" : ""}${small ? " small" : ""} handoff-btn`}
+        <button key={c.id} type="button" className={`btn${small ? " small" : ""} handoff-btn`}
           disabled={busy || c.disabled} aria-disabled={c.disabled || undefined} title={c.title}
           onClick={(e) => {
             e.stopPropagation();

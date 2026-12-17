@@ -97,7 +97,7 @@ export function StartHuddle({ slug, ticket, tickets, onError, onBack, onStarted,
   const addOptions: SelectOption<string>[] = [
     ...teammates.filter((p) => !seated.has(p.name)).map((p) => ({ value: `p:${p.name}`, label: `@${p.name}`, hint: p.about || undefined })),
     ...entries.filter((e) => !e.have && !seated.has(e.name)).map((e, i) => ({ value: `p:${e.name}`, label: `@${e.name}`, hint: `from the gallery · ${e.about}`, dividerBefore: i === 0 })),
-    ...tickets.filter((t) => t.id !== ticket.id && !draft.invites.includes(t.id)).map((t, i) => ({ value: `t:${t.id}`, label: t.title, hint: "invite this ticket's own AI", dividerBefore: i === 0 })),
+    ...tickets.filter((t) => t.id !== ticket.id && !draft.invites.includes(t.id)).map((t, i) => ({ value: `t:${t.id}`, label: t.title, hint: "invite whoever sits at this ticket", dividerBefore: i === 0 })),
   ];
   const add = (v: string) => {
     if (v.startsWith("t:")) setDraft((d) => ({ ...d, invites: [...d.invites, v.slice(2)] }));
@@ -121,7 +121,7 @@ export function StartHuddle({ slug, ticket, tickets, onError, onBack, onStarted,
   return (
     <div className="panel-scroll panel-huddle-start hs">
       <div className="hs-body">
-        <p className="huddle-intro"><HuddleIcon /> A few helpers look at this together and agree on a list.</p>
+        <p className="huddle-intro"><HuddleIcon /> A few teammates look at this together and agree on a list.</p>
         <label className="hs-field">
           <span className="hs-label">What should the team work on?</span>
           <textarea className="hs-topic" rows={3} value={topic} maxLength={TOPIC_MAX} disabled={busy} onChange={(e) => setTopic(e.target.value)} />

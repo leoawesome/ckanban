@@ -1,5 +1,6 @@
 import type { AutomationProposal } from "../../../features/schedules/automationTypes";
 import type { ChatCacheInfo } from "../../../features/chat/cacheNote";
+import type { ProviderId } from "../../models";
 import type { SetupResult } from "./board";
 import type { ConnectAsk, KeysAsk } from "./connections";
 import type { AccountBlock } from "./floatingAis";
@@ -40,9 +41,13 @@ export interface QuickChat {
   activity: string | null;
   /** Messages waiting for a board restart to finish. */
   waiting: number;
-  /** The AI the chat runs on (`claude:<account id>`, `codex`, `gemini`, `grok`); none: `claude:default`. */
-  ai?: string;
-  /** A reply that couldn't start because its Claude account is out, signed out or gone; `unsent` the message it would have sent. Cleared by the next message. */
+  /** Who it is with: a `FloatingAi` id. */
+  face: string;
+  /** The plain name of the deleted teammate it was with (it is with that teammate's AI now). */
+  goneTeammate?: string;
+  /** The Claude account its last reply ran on (only with several accounts). */
+  claudeAccount?: { id: string; name: string };
+  /** A reply that couldn't start or stopped because it rests or is signed out; `unsent` the message that would go on. Cleared by the next message. */
   accountBlock?: (AccountBlock & { unsent: string }) | null;
   /** Key boxes (ask_keys) answered, by entry uuid: the names saved, or self for "I'll do it myself". */
   keyCards?: Record<string, { saved: string[]; self?: boolean; at: string }>;
@@ -57,7 +62,8 @@ export interface QueuedMessage {
   id: string;
   text: string;
   at: string;
-  state: "queued" | "unsent";
+  /** "held": the user's message to a resting teammate, read once it is back (or someone carries on). */
+  state: "queued" | "unsent" | "held";
   /** From another session (a huddle's messages): text is the full prompt. */
   peer?: boolean;
   /** Sent by another ticket's Claude: which one (shown with that ticket's name, not as yours). */
@@ -162,6 +168,8 @@ export interface SessionEntry {
   commandOutput?: boolean;
   /** A chat left behind by a hand-off to another AI (kind "board"): one entry stands for the whole old chat. */
   handoff?: Handoff;
+  /** A teammate's turn the user undid (kind "board"): one entry stands for its chat. earlier: its index in earlierSessions. */
+  undone?: { who: string | null; provider?: ProviderId | null; earlier: number };
   /** A message the board sent by itself (status refresh, tool ticket updates; kind "board"): its one-line summary. text is the full message. */
   wake?: string;
 }

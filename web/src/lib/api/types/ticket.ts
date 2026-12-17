@@ -6,6 +6,7 @@ import type { BigChange } from "../../../features/board/bigChange";
 import type { RunStepsSummary } from "../../../features/board/runSteps";
 import type { TicketKind } from "../../../features/family/family";
 import type { PrAutoFix, PrStatus, TicketPr } from "../../../features/ticket/prText";
+import type { Desk } from "./desk";
 import type { BrowserPick, TicketDevices } from "./browsers";
 import type { PlanUsed } from "./usage";
 import type { GuestDesk, GuestTurn } from "./guests";
@@ -174,10 +175,13 @@ export interface Ticket {
   prAutoFix?: PrAutoFix | null;
   outcome: Outcome;
   lastActivity: string | null;
-  /** A schedule that runs as a teammate made it: the teammate's name (no @); the card and header show its face. */
+  /** Who sits at the ticket's desk: a teammate's name (no @); the card and header show its face. Missing: its AI. */
   teammate?: string | null;
-  /** Made by a schedule while its AI or pinned Claude account couldn't run: it waits in Ready; `why` in plain words. */
-  waitsForAi?: { provider: string; account?: string | null; why: string; resetAt?: string | null; since?: string } | null;
+  /** It waits in Ready for its AI or pinned Claude account (a schedule's pick, or its teammate rests; `nobody`: no AI
+   * is signed in); `why` in plain words; `userSet`: the user picked `resetAt`. */
+  waitsForAi?: { provider: string; account?: string | null; why: string; resetAt?: string | null; since?: string; desk?: boolean; nobody?: boolean; userSet?: boolean } | null;
+  /** Who works at this desk and in what state (contracts/api.md "The desk"). */
+  desk?: Desk;
   /** When lastActivity last changed (the run's latest step). */
   lastActivityAt?: string | null;
   /** Claude's own short note for the card ("did X, next is Y"), written with the `set_note` tool; kept after the run. */
@@ -207,7 +211,7 @@ export interface Ticket {
   modelGone?: string | null;
   /** Reasoning effort set for this ticket (overrides the board's). */
   effort?: string | null;
-  /** Which AI works the ticket; missing or null: inherited (its kind's Task models row for a task, else its main ticket's, else the board's, else Claude). */
+  /** Which AI works the ticket; missing or null: inherited (its kind's "Who does tasks" row for a task, else its main ticket's, else the board's, else Claude). */
   provider?: ProviderId | null;
   /** The AI of the ticket's conversation, saved when its first conversation started; the ticket's AI can't change after that. */
   conversationProvider?: ProviderId | null;
@@ -589,6 +593,8 @@ export interface Proposal {
   partOf?: string | null;
   /** A small job: starting the work makes this main ticket do it itself as one session. */
   oneSession?: true;
+  /** Who does the work when it becomes a step: a teammate's name or an AI's id. */
+  teammate?: string;
 }
 
 /** A line comment sent from the Changes tab (`Ticket.review`). */

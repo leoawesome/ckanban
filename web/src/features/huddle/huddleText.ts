@@ -12,8 +12,8 @@ interface ParticipantLike {
   statusReason?: string | null;
   lastActivity?: string | null;
   error?: string | null;
-  /** A twin seat: the seat it copies. */
-  twinOf?: string | null;
+  /** Its teammate was deleted while the huddle went on. */
+  gone?: boolean;
   costUsd?: number;
 }
 interface EntryLike { preset?: string; role?: string; count?: number; handle?: string }
@@ -98,9 +98,9 @@ export function handleInitials(handle: string): string {
 }
 
 /** The role shown after a roster handle ("Researcher"); null when it only repeats the handle. Humans read "human". */
-export function participantRole(p: Pick<ParticipantLike, "handle" | "role" | "kind" | "twinOf">): string | null {
+export function participantRole(p: Pick<ParticipantLike, "handle" | "role" | "kind" | "gone">): string | null {
   if (p.kind === "human") return "human";
-  if (p.twinOf) return `twin of @${p.twinOf}`;
+  if (p.gone) return "deleted from your team";
   const role = p.role?.trim();
   return role && handleBase(role) !== handleBase(p.handle) ? role : null;
 }
@@ -129,7 +129,7 @@ export function mentionCandidates(h: { participants: ParticipantLike[] }): { han
   const ps = h.participants.filter((p) => p.kind !== "human");
   const main = ps.find((p) => p.handle === "main");
   return [
-    ...(main ? [{ handle: "main", label: `coordinator · ${participantActivity(main)}` }] : []),
+    ...(main ? [{ handle: "main", label: `at the desk · ${participantActivity(main)}` }] : []),
     { handle: "all", label: "everyone" },
     ...ps.filter((p) => p.handle !== "main").map((p) => ({ handle: p.handle, label: `${p.role} · ${participantActivity(p)}` })),
   ];
@@ -218,7 +218,7 @@ export const rowHandle = (r: EntryLike) => handleBase(r.handle?.trim() || r.pres
 export function draftError(d: Draft<any, any>, max = DEFAULT_MAX): string | null {
   if (!d.rows.length) return "Add at least one role.";
   if (d.rows.some((r) => !r.preset && !r.role?.trim())) return "Name each custom role.";
-  if (draftSize(d) > max) return `That's ${draftSize(d)} participants with @main, over the limit of ${max}.`;
+  if (draftSize(d) > max) return `That's ${draftSize(d)} people with the one at the desk, over the limit of ${max}.`;
   if (!(d.maxCostUsd > 0)) return "Set a budget above $0.";
   return null;
 }
@@ -443,11 +443,11 @@ export function handInGroups(files: HandInLike["files"]): [string, string[]][] {
 
 /** Where a hand-in stands, in plain words for its card. */
 export function handInStatus(x: HandInLike): string {
-  if (x.status === "waiting") return "Waiting for @main, a lead or you to accept or reject it";
+  if (x.status === "waiting") return "Waiting for the one at the desk, a lead or you to accept or reject it";
   if (x.status === "accepted") return `Accepted by @${x.by}: the changes are in the ticket's folder`;
   if (x.status === "rejected") return `Rejected by @${x.by}${x.reason ? `: ${x.reason}` : ""}`;
   const n = x.conflicts?.length ?? 0;
-  return `Not brought in: the ticket's folder also changed ${n === 1 ? "this file" : `these ${n} files`} (${(x.conflicts ?? []).join(", ")}). Nothing was changed; the helper redoes it on a fresh copy.`;
+  return `Not brought in: the ticket's folder also changed ${n === 1 ? "this file" : `these ${n} files`} (${(x.conflicts ?? []).join(", ")}). Nothing was changed; they redo it on a fresh copy.`;
 }
 
 /** How long a quiet huddle (nobody working, no open tag or finding) sits before the board asks "Finished?". */

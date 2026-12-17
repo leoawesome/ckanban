@@ -27,9 +27,8 @@ pub fn start_jobs(core: &Arc<Core>) {
             |p| {
                 let Some(map) = p.as_object().cloned() else { return };
                 let slug = map.get("slug").and_then(Value::as_str).unwrap_or("").to_string();
-                let profile = ckanban_core::home::Profile { record: ckanban_core::record::JsonRecord(map) };
-                match profile.save(&data) {
-                    Ok(()) => bus.emit(BusEvent::new(json!({ "type": "profile.updated", "slug": slug, "profile": p }))),
+                match crate::team::ai_rows::save_profile_keeping_team(&data.root, &slug, map) {
+                    Ok(p) => bus.emit(BusEvent::new(json!({ "type": "profile.updated", "slug": slug, "profile": p }))),
                     Err(e) => eprintln!("profile {slug}: worktree setup detection failed: {e}"),
                 }
             },

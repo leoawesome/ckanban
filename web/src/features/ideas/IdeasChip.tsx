@@ -1,3 +1,4 @@
+import { useDeskName } from "../ticket/DeskName";
 import { useState } from "react";
 import type { Ticket } from "../../lib/api";
 import { BulbIcon } from "../../components/icons";
@@ -17,11 +18,12 @@ export function IdeasChip({ slug, ticket, disabled, onOpenTicket, onError }: {
   onOpenTicket?: (id: string) => void;
   onError?: (msg: string) => void;
 }) {
+  const { who } = useDeskName();
   const [allBusy, setAllBusy] = useState(false);
   const open = openIdeas(ticket);
   if (!slug || open.length === 0) return null;
   return (
-    <ChipPopover chipClass="same-files ideas" chipTitle="Changes Claude left alone because this ticket didn't ask for them. Click to see them."
+    <ChipPopover chipClass="same-files ideas" chipTitle={`Changes ${who} left alone because this ticket didn't ask for them. Click to see them.`}
       chip={<><BulbIcon size={12} />{ideasChipText(open.length)}</>}
       label={IDEAS_TITLE} disabled={disabled} focus=".idea .btn.primary">
       {(close) => (

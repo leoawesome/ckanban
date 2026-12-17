@@ -1,6 +1,6 @@
-// Words and order for chat guests (@codex, @teammate): the @ picker's rows, a guest turn's lines and the desk faces.
+// Words and order for visitors (@codex, @teammate: "guests" in the code and the API): the @ picker's rows, a visitor's lines, and who the message box talks to.
 // Pure, so the rules are tested (guestText.test.ts); GuestTurn.tsx and useGuests.tsx draw them.
-import type { GuestDesk, GuestFile, GuestOptions, GuestTurn } from "../../lib/api/types/guests";
+import type { GuestFile, GuestOptions, GuestTurn } from "../../lib/api/types/guests";
 import { firstSentence } from "../team/teammateText";
 
 /** The AIs the picker lists first, in this order. */
@@ -32,7 +32,7 @@ export function shortWhy(why: string | null | undefined, ai: string): string {
   const w = (why ?? "").trim().replace(/\.$/, "");
   if (!w) return "can't run now";
   const n = aiName(ai);
-  // The same words as a huddle seat's sheet (twinText.ts cantRunWhy).
+  // In a few words: at its limit (till when), not signed in, else what the server says.
   if (w === `${n} isn't signed in`) return "not signed in";
   if (w === `${n} isn't installed`) return "not installed";
   return w.startsWith(`${n} is `) ? w.slice(n.length + 4) : w.startsWith(`${n} `) ? w.slice(n.length + 1) : w;
@@ -56,7 +56,7 @@ export function guestRows(o: GuestOptions | null, query: string): { ais: GuestRo
   const ais = [...o.ais].sort((a, b) => order(a.id) - order(b.id)).map((a): GuestRow => {
     const model = modelOnly(a.modelLabel, a.id);
     const sub = a.canRun
-      ? a.id === "claude" ? "A fresh Claude, outside this chat" : [a.name, model, "ready"].filter(Boolean).join(" · ")
+      ? a.id === "claude" ? "A fresh start, outside this chat" : [a.name, model, "ready"].filter(Boolean).join(" · ")
       : `${a.name} · ${shortWhy(a.why, a.id)}`;
     return { handle: a.handle, kind: "ai", ai: a.id, sub, off: a.canRun ? null : shortWhy(a.why, a.id), joined: joined.has(a.handle) };
   });
@@ -72,19 +72,19 @@ export function guestRows(o: GuestOptions | null, query: string): { ais: GuestRo
 }
 
 /**
- * The one line saying guests only read on this ticket, in plain words (never "main ticket"):
- * "Guests only read here, since this ticket is in Planning." Null when they may change files.
+ * The one line saying visitors only read on this ticket, in plain words (never "main ticket"):
+ * "Visitors only read here, since this ticket is in Planning." Null when they may change files.
  */
 export function readOnlyLine(readOnly: boolean | undefined, why: string | null | undefined): string | null {
   if (!readOnly) return null;
   const w = (why ?? "").trim();
   const col = /^read only in (.+)$/i.exec(w);
-  if (col) return `Guests only read here, since this ticket is in ${col[1]}.`;
+  if (col) return `Visitors only read here, since this ticket is in ${col[1]}.`;
   const here = /^read only here: (.+)$/i.exec(w);
-  if (here) return `Guests only read here: ${here[1]}.`;
+  if (here) return `Visitors only read here: ${here[1]}.`;
   // An older server's words for a ticket that plans its tasks.
-  if (/main ticket/i.test(w) || !w) return "Guests only read here: this ticket plans the work, and its tasks change the files.";
-  return `Guests only read here: ${w}.`;
+  if (/main ticket/i.test(w) || !w) return "Visitors only read here: this ticket plans the work, and its tasks change the files.";
+  return `Visitors only read here: ${w}.`;
 }
 
 /** A key that changes only when a turn is added or its state moves: the guest turns are fetched again then. */
@@ -100,6 +100,7 @@ export function guestName(t: Pick<GuestTurn, "kind" | "ai" | "teammate" | "key">
 /** The short line while it waits or works: the server's own words, else a plain default. */
 export function workingWords(t: GuestTurn): string {
   if (t.statusLine) return t.statusLine;
+  if (t.status === "held") return `${guestName(t)} is at its usage limit: the message waits until it is back.`;
   return t.status === "queued" ? `Waits for ${guestName(t)} to finish its answer, then goes next.` : `${guestName(t)} is answering.`;
 }
 
@@ -146,7 +147,7 @@ export function turnNotes(t: GuestTurn, ticketAi = "The ticket's AI"): string[] 
     else out.push(t.status === "cut" ? "The board restarted before this answer came. Ask again if you still need it." : `${guestName(t)} didn't answer.`);
   }
   const ro = readOnlyLine(t.readOnly, t.readOnlyWhy);
-  if (ro && t.status !== "queued" && t.status !== "working") out.push(ro.replace(/^Guests only read here/, `${guestName(t)} only read here`));
+  if (ro && t.status !== "queued" && t.status !== "working") out.push(ro.replace(/^Visitors only read here/, `${guestName(t)} only read here`));
   const said = out.join(" ");
   const both = bothNote(t, ticketAi);
   if (both && !said.includes("check that no change was lost")) out.push(both);
@@ -184,18 +185,16 @@ export function noteLine(t: GuestTurn, ticketAi: string): string | null {
   return null;
 }
 
-/** The desk: guests that joined this ticket, first to join first (a fixed small set: at most one per AI or teammate). */
-export function deskFaces(guests: Record<string, GuestDesk> | GuestDesk[] | null | undefined): { key: string; kind: "ai" | "teammate"; ai: string; name: string }[] {
-  const list = Array.isArray(guests) ? guests : Object.values(guests ?? {});
-  return [...list]
-    .filter((g) => g && g.key)
-    .sort((a, b) => (a.firstAt ?? "").localeCompare(b.firstAt ?? "") || a.key.localeCompare(b.key))
-    .map((g) => ({ key: g.key, kind: g.kind, ai: g.ai, name: g.kind === "teammate" ? g.teammate || g.key : aiName(g.ai) }));
+/** Who the message box talks to: the handle it starts with, when it is one of `known`; null: whoever sits at the desk. */
+export function aimedAt(draft: string, known: readonly string[]): string | null {
+  const m = /^\s*@([\w.-]+)/.exec(draft);
+  if (!m) return null;
+  return known.find((h) => h.toLowerCase() === m[1].toLowerCase()) ?? null;
 }
 
-/** The message box with `@handle ` put in front (once), for a tap on a desk face. */
-export function withMention(draft: string, handle: string): string {
-  const tag = `@${handle}`;
-  const rest = draft.replace(new RegExp(`^@${handle.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&")}\\b\\s*`), "");
-  return `${tag} ${rest}`;
+/** The message box turned to someone else: `@handle ` in front in place of the one it started with. Null: to whoever
+ *  sits at the desk, so no @ at all (a leading @ always calls a visitor). */
+export function aim(draft: string, handle: string | null, known: readonly string[]): string {
+  const rest = aimedAt(draft, known) ? draft.replace(/^\s*@[\w.-]+\s*/, "") : draft;
+  return handle ? `@${handle} ${rest}` : rest;
 }

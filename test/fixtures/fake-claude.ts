@@ -167,7 +167,7 @@ if (process.env.FAKE_ARGS_FILE) {
 }
 type Step = { mode?: string; status?: string; summary?: string; tryIt?: string; ideas?: unknown[]; shape?: object; prUrl?: string; noiseKb?: number; files?: Record<string, string>; writes?: Record<string, string>; sh?: string[]; outputs?: Record<string, string>;
   tools?: { name: string; input: Record<string, unknown>; error?: string }[];
-  calls?: { method: string; path: string; body?: unknown }[]; waitFile?: string };
+  calls?: { method: string; path: string; body?: unknown }[]; waitFile?: string; limitResetInS?: number };
 let scriptName: string | null = null;
 let step: Step | null = null;
 // Side calls (`--output-format json`, e.g. the context check) never take a step.
@@ -224,7 +224,9 @@ const limitAgent = (() => {
 })();
 // FAKE_SIGNED_OUT_AGENT=<handle>: that huddle helper's runs end as a signed-out Claude's do, whatever `auth status` says.
 const signedOutAgent = !!process.env.FAKE_SIGNED_OUT_AGENT && process.env.CKANBAN_HUDDLE_AGENT?.split("/")[1] === process.env.FAKE_SIGNED_OUT_AGENT;
-const mode = signedOutAgent ? "signedout" : limitAgent ? "limit" : step?.mode ?? (process.env.FAKE_BLOCK_MATCH && first?.includes(process.env.FAKE_BLOCK_MATCH) ? "blocked"
+// `[limit:<n>]` in the first prompt: a run without a script (a chat guest has none) hits the limit, reset in n seconds.
+const limitToken = /\[limit:(-?\d+)\]/.exec(first ?? "")?.[1];
+const mode = signedOutAgent ? "signedout" : limitAgent ? "limit" : step?.mode ?? (limitToken ? "limit" : process.env.FAKE_BLOCK_MATCH && first?.includes(process.env.FAKE_BLOCK_MATCH) ? "blocked"
   : process.env.FAKE_CALL_MATCH ? (first?.includes(process.env.FAKE_CALL_MATCH) ? "call" : "ok")
   : process.env.FAKE_MODE ?? "ok");
 const idx = Math.max(args.indexOf("--session-id"), args.indexOf("--resume"));
@@ -338,9 +340,9 @@ if (step) {
 
 // The real CLI when the account's spend limit is hit: a synthetic API-error message, an is_error result, exit 1.
 if (mode === "limit") {
-  // FAKE_LIMIT_RESET_IN_S=<n>: the limit resets n seconds from now ("resets |<epoch seconds>").
-  const resetIn = process.env.FAKE_LIMIT_RESET_IN_S;
-  const text = resetIn ? `You've hit your session limit · resets |${Math.floor(Date.now() / 1000) + Number(resetIn)}` : process.env.FAKE_LIMIT_TEXT ?? "You've hit your individual spend limit · run /usage-credits to raise it, or visit claude.ai/admin-settings/usage · your session limit resets 4am (Asia/Kuala_Lumpur)";
+  // FAKE_LIMIT_RESET_IN_S=<n> (or a step's limitResetInS): the limit resets n seconds from now ("resets |<epoch seconds>").
+  const resetIn = step?.limitResetInS ?? limitToken ?? process.env.FAKE_LIMIT_RESET_IN_S;
+  const text = resetIn !== undefined && resetIn !== "" ? `You've hit your session limit · resets |${Math.floor(Date.now() / 1000) + Number(resetIn)}` : process.env.FAKE_LIMIT_TEXT ?? "You've hit your individual spend limit · run /usage-credits to raise it, or visit claude.ai/admin-settings/usage · your session limit resets 4am (Asia/Kuala_Lumpur)";
   emit({ type: "assistant", message: { model: "<synthetic>", role: "assistant", content: [{ type: "text", text }] }, error: "rate_limit", is_api_error_message: true });
   emit({ type: "result", subtype: "success", is_error: true, api_error_status: 429, result: text, session_id: sessionId });
   process.exit(1);
@@ -422,11 +424,12 @@ if (process.env.FAKE_ASK_CONNECTION) {
 planTools();
 
 // Calls the board's API the way a run's shell could: no run header, at CKANBAN_PORT as the run got it. FAKE_CALLS_FILE
-// holds [{method, path, headers?, body?}] (a header value "$CKANBAN_ASK" is this run's ask_ticket pass); each answer {method, path, status, text} is appended to FAKE_CALL_OUT (JSON lines).
+// holds [{method, path, headers?, body?, waitFile?}] (waitFile: the call waits until that file exists; a header value "$CKANBAN_ASK" is this run's ask_ticket pass); each answer {method, path, status, text} is appended to FAKE_CALL_OUT (JSON lines).
 if (mode === "call" && process.env.FAKE_CALLS_FILE && process.env.FAKE_CALL_OUT) {
   const { readFileSync } = await import("node:fs");
-  const calls: { method: string; path: string; headers?: Record<string, string>; body?: unknown }[] = JSON.parse(readFileSync(process.env.FAKE_CALLS_FILE, "utf8"));
+  const calls: { method: string; path: string; headers?: Record<string, string>; body?: unknown; waitFile?: string }[] = JSON.parse(readFileSync(process.env.FAKE_CALLS_FILE, "utf8"));
   for (const c of calls) {
+    if (c.waitFile) while (!existsSync(c.waitFile)) await Bun.sleep(25);
     const res = await fetch(`http://127.0.0.1:${process.env.CKANBAN_PORT}${c.path}`, {
       method: c.method,
       // A header value "$CKANBAN_ASK" stands for this run's ask_ticket pass.

@@ -2,6 +2,9 @@
 //! turn and scheduled command registers here while it runs and notes when it last printed something. Kept in
 //! memory only, so the route never reads a ticket, chat or log file to tell working from stuck.
 //!
+//! Each piece of work also names its teammate (`Work::who`), for "Right now" on the teammates' pages
+//! (`rust/board/src/teammates/now.rs`): visitors and floating chats are here for that alone and stay off the menu bar.
+//!
 //! A run that is "working" with no output for `STUCK_MS` (or `TOOL_STUCK_MS` while a command or background task it
 //! started is still going) "looks stuck". `CKANBAN_STUCK_MS` shortens both, for tests.
 
@@ -27,6 +30,10 @@ pub enum Kind {
     Huddle,
     /// A scheduled command (no Claude, so it never looks stuck).
     Job,
+    /// A visitor answering in a ticket's chat.
+    Visit,
+    /// A reply in a floating chat (no ticket).
+    Floating,
 }
 
 impl Kind {
@@ -36,7 +43,14 @@ impl Kind {
             Kind::Chat => "chat",
             Kind::Huddle => "huddle",
             Kind::Job => "job",
+            Kind::Visit => "visit",
+            Kind::Floating => "floating",
         }
+    }
+
+    /// Whether the menu bar lists it.
+    pub fn on_menu_bar(self) -> bool {
+        !matches!(self, Kind::Visit | Kind::Floating)
     }
 }
 
@@ -47,6 +61,10 @@ pub struct Work {
     pub ticket: Option<String>,
     /// A label when there is no ticket to take the title from (a job's name).
     pub label: Option<String>,
+    /// The teammate that does it, by its handle when it started.
+    pub who: Option<String>,
+    /// Where it happens besides the ticket: the meeting's or the floating chat's id.
+    pub place: Option<String>,
     pub started_ms: u64,
     last_ms: AtomicU64,
     tool: AtomicBool,
@@ -146,14 +164,21 @@ impl Drop for Guard {
     }
 }
 
-/// Lists new work, started now.
+/// Lists new work, started now, with nobody named.
 pub fn start(kind: Kind, slug: &str, ticket: Option<&str>, label: Option<&str>) -> Guard {
+    start_by(kind, slug, ticket, label, None, None)
+}
+
+/// Lists new work, started now. `who`: the teammate that does it. `place`: the meeting's or floating chat's id.
+pub fn start_by(kind: Kind, slug: &str, ticket: Option<&str>, label: Option<&str>, who: Option<&str>, place: Option<&str>) -> Guard {
     let now = now_ms();
     let work = Arc::new(Work {
         kind,
         slug: slug.to_string(),
         ticket: ticket.filter(|t| !t.is_empty()).map(str::to_string),
         label: label.map(str::to_string),
+        who: who.filter(|w| !w.is_empty()).map(str::to_string),
+        place: place.map(str::to_string),
         started_ms: now,
         last_ms: AtomicU64::new(now),
         tool: AtomicBool::new(false),

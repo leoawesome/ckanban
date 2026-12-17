@@ -221,7 +221,7 @@ fn truthy_str(v: Option<&Value>) -> Option<&str> {
     v.and_then(Value::as_str).filter(|s| !s.is_empty())
 }
 
-/// "Last week: 2 urgent alerts, 31 held into summaries, helper $6.10", or None.
+/// "Last week: 2 urgent alerts, 31 held into summaries, watching cost $6.10", or None.
 pub fn week_recap_line(records: &[Value], helper_days: &HashMap<String, f64>, now: f64) -> Option<String> {
     let end = week_start(now);
     let ws = local::parts(end);
@@ -261,7 +261,7 @@ pub fn week_recap_line(records: &[Value], helper_days: &HashMap<String, f64>, no
     }
     let mut parts = vec![format!("{urgent} urgent alert{}", if urgent == 1 { "" } else { "s" }), format!("{held} held into summaries")];
     if paid {
-        parts.push(format!("helper ${}", fixed2(spend)));
+        parts.push(format!("watching cost ${}", fixed2(spend)));
     }
     Some(format!("Last week: {}", parts.join(", ")))
 }

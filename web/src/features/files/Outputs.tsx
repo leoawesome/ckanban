@@ -1,3 +1,4 @@
+import { useDeskName } from "../ticket/DeskName";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, copy, isArtifactLink, safeHref, subscribe, type OutputFile, type Ticket, type TicketLink } from "../../lib/api";
@@ -13,7 +14,7 @@ import { PdfView } from "./PdfView";
 import { browserStore } from "../../lib/drafts";
 import { type FormPreview, isPicked, pickFromPreview, previewOptions, flipTo } from "../ticket/formPreview";
 import { findOutput } from "./outputFind";
-import { OutputMarkdown } from "../huddle/BothFound";
+import { Markdown } from "../chat/Transcript";
 
 function kb(n: number): string {
   return n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`;
@@ -195,6 +196,7 @@ export function Outputs({ slug, ticket, onCount, focus, onOpenFile, from = null,
   /** Back to the Chat tab (closing a reader opened from a form). */
   onBackToChat?: () => void;
 }) {
+  const { Who } = useDeskName();
   const ticketId = ticket.id;
   const [files, setFiles] = useState<OutputFile[] | null>(null);
   const [open, setOpen] = useState<string | null>(focus ?? null);
@@ -394,7 +396,7 @@ export function Outputs({ slug, ticket, onCount, focus, onOpenFile, from = null,
         <div className="output-missing" role="status">
           <b>This file isn't in the Outputs folder</b>
           <span className="output-missing-name">{open}</span>
-          <span className="muted small">Claude may not have saved it, or saved it under another name.</span>
+          <span className="muted small">{Who} may not have saved it, or saved it under another name.</span>
         </div>
       ) : kind === "html" ? (
         text === null ? <div className="muted output-html-note">Loading…</div>
@@ -406,7 +408,7 @@ export function Outputs({ slug, ticket, onCount, focus, onOpenFile, from = null,
       ) : kind === "binary" ? binaryNote
         : text === null ? <div className="muted">Loading…</div>
         : text.slice(0, 8000).includes("\0") ? binaryNote
-        : open && MARKDOWN.test(open) ? <OutputMarkdown slug={slug} name={open} text={text} />
+        : open && MARKDOWN.test(open) ? <Markdown text={text} />
         : <pre>{text.length > 200_000 ? text.slice(0, 200_000) + "\n…(truncated)" : text}</pre>}
       </div>
       {formAt >= 0 && from && (() => {

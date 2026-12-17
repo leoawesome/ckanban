@@ -1,5 +1,5 @@
 // Outside-in contract: which AI works a ticket (contracts/api.md "Which AI", GET /api/providers). The ticket and board
-// fields (`provider`, `codexModel`, `codexEffort`, Task models rows with `provider`), model names checked per AI, the
+// fields (`provider`, `codexModel`, `codexEffort`, `taskModels` rows with `provider`), model names checked per AI, the
 // AI a main ticket's tool tickets get written on them, `conversationProvider` saved by the first run, a change of AI
 // once a conversation exists (a hand-off), and a Codex ticket's run on the fake `codex app-server`
 // (test/fixtures/fake-codex.ts): its thread saved as the conversation, its steps in the run log, the board's tools
@@ -132,7 +132,7 @@ describe("the board's AI settings", () => {
   test("the helpers' AI picks are checked and saved; Claude saves as null; an old frontDeskProvider is ignored", async () => {
     const user = (body: unknown) => asUser(d.url, "PATCH", P, body);
     expect((await d.api("PATCH", P, { huddleProvider: "gpt" })).data.error).toContain("huddleProvider: \"gpt\" is not an AI");
-    expect((await user({ helperProvider: "codex" })).data.error).toContain("Codex can't run short helper answers");
+    expect((await user({ helperProvider: "codex" })).data.error).toContain("Codex can't run small jobs");
     const ok = await user({ huddleProvider: "grok", helperProvider: "gemini" });
     expect(ok.status).toBe(200);
     expect(ok.data).toMatchObject({ huddleProvider: "grok", helperProvider: "gemini" });
@@ -145,7 +145,7 @@ describe("the board's AI settings", () => {
     expect(back.data).toMatchObject({ huddleProvider: null, helperProvider: null });
   });
 
-  test("a Task models row may pick an AI, with that AI's names", async () => {
+  test("a 'Who does tasks' row may pick an AI, with that AI's names", async () => {
     const bad = await d.api("PATCH", P, { taskModels: { review: { provider: "codex", model: "fable", effort: "high" } } });
     expect(bad.status).toBe(400);
     expect(bad.data.error).toContain("is not a Codex model");
@@ -542,7 +542,7 @@ describe("a Codex ticket's Planning chat runs on Codex", () => {
 });
 
 describe("a main ticket's tool tickets get their AI written on them", () => {
-  test("from the kind's Task models row, else the main ticket's, else the board's", async () => {
+  test("from the kind's 'Who does tasks' row, else the main ticket's, else the board's", async () => {
     const main = (await create({ title: "The feature", body: "Plan it." })).data;
     const run = { "x-ckanban-run": `${SLUG}/${main.id}` };
     writeFileSync(calls, JSON.stringify([

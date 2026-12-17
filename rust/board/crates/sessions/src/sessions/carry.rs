@@ -82,8 +82,11 @@ pub const LOST_DIVIDER: &str = "New session from here: the earlier one was gone,
 /// The same before anything was carried (no message sent yet, or the board's log had no messages of it).
 pub const LOST_DIVIDER_PLAIN: &str = "New session from here: the earlier one was gone.";
 
-/// The divider text after this `earlierSessions` entry when it was lost.
+/// The divider text after this `earlierSessions` entry when it was lost, or when the user undid that teammate's turn.
 pub fn lost_divider(entry: Option<&Value>) -> Option<String> {
+    if let Some(e) = entry.filter(|e| e.get("undone").and_then(Value::as_bool) == Some(true)) {
+        return Some(format!("@{}'s turn was undone.", e.get("who").and_then(Value::as_str).unwrap_or("someone else")));
+    }
     let e = entry.filter(|e| e.get("lost").and_then(Value::as_bool) == Some(true))?;
     Some(if e.get("carried").and_then(Value::as_bool) == Some(true) { LOST_DIVIDER } else { LOST_DIVIDER_PLAIN }.to_string())
 }

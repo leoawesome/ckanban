@@ -209,6 +209,7 @@ dependencies = [
  "ckanban-board-sessions",
  "ckanban-core",
  "futures-util",
+ "parking_lot",
  "regex",
  "serde_json",
  "tempfile",

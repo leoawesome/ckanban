@@ -114,7 +114,7 @@ beforeAll(async () => {
   // Board knowledge, connections and settings.
   ok(await d.api("POST", "/api/snippets", { name: "greet", text: "hello", scope: "global" }), 201, "snippet");
   ok(await d.api("PUT", "/api/avatars/qa", { animal: "panda", tile: "sky" }), 200, "avatar");
-  ok(await asUser("PUT", "/api/floating-ais", { off: ["codex"], order: ["grok"] }), 200, "floating AIs");
+  ok(await asUser("PUT", "/api/floating-ais", { off: ["codex", "claude"], on: ["teammate:qa"], order: ["grok", "teammate:qa", "claude"] }), 200, "floating AIs");
   for (const scope of ["board", "global"]) {
     ok(await d.api("POST", p("/huddle-presets"), { name: `checker-${scope}`, role: "checker", prompt: "check it", scope }), 201, `${scope} preset`);
     ok(await d.api("POST", p("/huddle-templates"), { name: `pair-${scope}`, label: "Pair", roster: [{ role: "reviewer" }], scope }), 201, `${scope} template`);
@@ -275,10 +275,10 @@ test("files without a JSON schema: attachment, automation script, huddle notes",
   const scripts = readdirSync(join(d.home, "profiles", SLUG, "loops")).filter((f) => f.endsWith(".sh"));
   expect(scripts.length).toBe(1);
   expect(readFileSync(join(d.home, "profiles", SLUG, "loops", scripts[0]), "utf8")).toBe(SCRIPT);
-  // huddle-notes/<role>.md, general and this repo.
+  // huddle-notes/<role>.md, and the board's file, which holds what every teammate on this board knows.
   const notes = (file: string) => readFileSync(join(d.home, file), "utf8");
   expect(notes("huddle-notes/_all.md")).toMatch(/^# Huddle notes: all roles, all repos\n<!-- [^\n]* -->\n\n- Keep it short <!-- by you -->\n$/);
-  expect(notes(`profiles/${SLUG}/huddle-notes/_all.md`)).toMatch(/^# Huddle notes: all roles, this repo\n<!-- [^\n]* -->\n\n- Keep it short <!-- by you -->\n$/);
+  expect(notes(`profiles/${SLUG}/learned-rules.md`)).toMatch(/^# Lessons learned on this board\n<!-- [^\n]* -->\n\n- Keep it short <!-- by you, for all runs -->\n$/);
 });
 
 test("the schedule's run log has the lines its run and pause made", () => {

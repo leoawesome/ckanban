@@ -23,7 +23,7 @@ export function bigChangeFacts(b: BigChange): string {
   return `${n(b.lines)} lines changed in ${files}, past this board's limit of ${n(b.limit)}. Lock files and generated files aren't counted.`;
 }
 
-export const BIG_CHANGE_WHY = "Smaller changes are quicker to review and easier to trust. Claude can keep what's done and suggest the rest as separate tasks.";
+export const BIG_CHANGE_WHY = "Smaller changes are quicker to review and easier to trust. Your teammate can keep what's done and suggest the rest as separate tasks.";
 
 /** What the Split button sends to the ticket's Claude. */
 export function splitMessage(b: BigChange): string {

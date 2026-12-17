@@ -264,7 +264,7 @@ export function CommandBar({ profiles, current, tickets, needYou, actions, onOpe
                       <span className="cmdbar-title">
                         {item.hit.title}
                         <span className="cmdbar-snippet cmdbar-chat-text">
-                          <span className="cmdbar-snippet-label">{item.hit.who === "you" ? "You" : "Claude"}</span> <Marked text={item.hit.snippet} at={item.at} />
+                          <span className="cmdbar-snippet-label">{item.hit.who === "you" ? "You" : "Teammate"}</span> <Marked text={item.hit.snippet} at={item.at} />
                         </span>
                       </span>
                       {/* On a phone the open board's name is left out: the ticket's title gets the room. */}
@@ -297,7 +297,7 @@ export function CommandBar({ profiles, current, tickets, needYou, actions, onOpe
           <span><kbd>↑</kbd> <kbd>↓</kbd> move</span>
           <span><kbd>↵</kbd> open</span>
           <span><kbd>esc</kbd> close</span>
-          <span className="cmdbar-foot-note">Searches tickets (title, description, last result, review link) and what you and Claude said in their chats, on every board</span>
+          <span className="cmdbar-foot-note">Searches tickets (title, description, last result, review link) and what you and your teammate said in their chats, on every board</span>
         </div>
       </div>
     </div>

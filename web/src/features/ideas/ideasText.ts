@@ -23,8 +23,8 @@ export function ideaGroups<I extends Idea>(ideas: I[]): { at: string; ideas: I[]
   return out;
 }
 
-export const IDEAS_TITLE = "Ideas Claude didn't act on";
-export const IDEAS_WHY = "Claude kept to what this ticket asked. Have Claude check one and do it here, make it a Backlog ticket, or dismiss it.";
+export const IDEAS_TITLE = "Ideas your teammate didn't act on";
+export const IDEAS_WHY = "Your teammate kept to what this ticket asked. Have your teammate check one and do it here, make it a Backlog ticket, or dismiss it.";
 
 /** The "Check all N and do the good ones" button, shown when 2 or more ideas in a box are still open. */
 export function checkAllText(n: number): string {

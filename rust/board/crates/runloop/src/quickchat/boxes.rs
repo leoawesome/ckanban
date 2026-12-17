@@ -109,7 +109,7 @@ impl QuickChats {
             }
             self.mark_box(slug, id, "keyCards", uuid, Value::Object(answer))?;
             let what = if saved.len() == 1 { "key is" } else { "keys are" };
-            return fail(409, format!("The {what} saved, but Claude couldn't be told right now ({}). Send it a message to carry on.", e.message));
+            return fail(409, format!("The {what} saved, but your teammate couldn't be told right now ({}). Send it a message to carry on.", e.message));
         }
         self.mark_box(slug, id, "keyCards", uuid, Value::Object(answer))?;
         let c = self.get_or_404(slug, id)?;

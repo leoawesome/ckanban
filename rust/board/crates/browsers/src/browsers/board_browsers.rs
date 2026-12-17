@@ -763,7 +763,7 @@ pub type BoardCheck = Arc<dyn Fn(&str, &str) -> Result<(), String> + Send + Sync
 /// Refused claim on a one-at-a-time browser the run hasn't taken.
 pub fn not_your_turn(name: &str, id: &str, huddle: bool) -> String {
     if huddle {
-        return format!("\"{name}\" is a browser for one task at a time, and another task has it now. A huddle helper can't wait in line for it: try again later, or work on without it and say so.");
+        return format!("\"{name}\" is a browser for one task at a time, and another task has it now. A teammate in a huddle can't wait in line for it: try again later, or work on without it and say so.");
     }
     format!(
         "\"{name}\" is a browser for one task at a time, and this task doesn't have it now. Take it first with the ckanban take_devices tool ([\"{id}\"]); if another task has it, the call waits and you keep your place in line. Then try again, and let go with release_devices when you are done."
@@ -2453,7 +2453,7 @@ impl BoardBrowsers {
             let f = self.on_logged_out.lock().clone();
             match f {
                 Some(f) => f(&bid, &name, Some(&site)),
-                None => (self.d.log)(&format!("[browsers] {name} ({bid}): logged-out alert not sent (the helper isn't connected to the Rust board yet)")),
+                None => (self.d.log)(&format!("[browsers] {name} ({bid}): logged-out alert not sent (the teammate isn't connected to the Rust board yet)")),
             }
         }
         changed
@@ -3065,7 +3065,7 @@ pub(crate) mod tests {
         assert_eq!(bb.claim(&t2, id).await.unwrap(), 53111);
         // A huddle helper of a task uses that task's turn (taking it when free is `Browsers`' check, tested there).
         let h = bb.grant("huddle:b/h1/qa", &[id.to_string()], Holder { kind: "huddle", slug: "b".into(), id: "t1".into() });
-        assert!(bb.claim(&h, id).await.unwrap_err().message.contains("huddle helper can't wait in line"));
+        assert!(bb.claim(&h, id).await.unwrap_err().message.contains("teammate in a huddle can't wait in line"));
         let h2 = bb.grant("huddle:b/h2/qa", &[id.to_string()], Holder { kind: "huddle", slug: "b".into(), id: "t2".into() });
         assert_eq!(bb.claim(&h2, id).await.unwrap(), 53111);
         // A shared browser needs no turn.

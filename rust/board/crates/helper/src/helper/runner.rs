@@ -18,7 +18,7 @@ use ckanban_core::time::{day_key, iso, parse_date};
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
-use super::core::{HelperCore, HelperSink, OutBody, Reason};
+use super::core::{HelperCore, HelperSink, OutBody, Reason, first_up, handle};
 use super::decide::{self, CheckContext, CheckedDecision, CheckedSend, ItemState, REMIND_MAX_MIN, REMIND_MAX_STEPS, summary_allowed_at, urgent_refusal, you_said};
 use super::local;
 use super::messages::{self, Msg, NewMessage};
@@ -596,11 +596,12 @@ impl HelperRunner {
         self.save();
         let input = self.input(&g, s).await;
         let call = SideCallInput {
-            system: decide::HELPER_SYSTEM.to_string(),
+            system: decide::system(handle(self.core.job_by().as_ref()).as_deref()),
             prompt: crate::runs::js::stringify(&input),
             model: Some(s.model.clone()),
             json_schema: Some(decide::DECISION_SCHEMA.clone()),
             timeout_ms: Some(RUN_TIMEOUT_MS),
+            job: Some("alerts"),
             ..Default::default()
         };
         let res = (self.side)(call).await;
@@ -614,7 +615,7 @@ impl HelperRunner {
                 }
                 return self.failed(entry, &error).await;
             }
-            SideCallResult::Ok { text, cost_usd, model } => {
+            SideCallResult::Ok { text, cost_usd, model, .. } => {
                 let _ = add_side_spend(&spend, "helper", cost_usd, Some(self.now()));
                 (text, put(put(entry, "costUsd", num(cost_usd)), "model", model))
             }
@@ -624,7 +625,7 @@ impl HelperRunner {
             Err(e) => return self.failed(entry, &e).await,
         };
         if !self.active() {
-            return put(put(put(entry, "ok", true), "sends", 0), "log", "The helper was turned off during this run: nothing sent.");
+            return put(put(put(entry, "ok", true), "sends", 0), "log", "Alert watching was turned off during this run: nothing sent.");
         }
         let now = self.now();
         let fresh = self.gather(now, s);
@@ -669,18 +670,19 @@ impl HelperRunner {
             let open: Vec<Rec> = self.core.lock().waits.open().into_iter().filter(|r| ro(r, "toldAt").is_none() && self.snoozed(rs(r, "board"), rs(r, "ticketId")).is_none()).collect();
             let held = self.core.hold_for_morning(open);
             if !held.is_empty() {
-                self.core.digest(held, "fallback", "The helper couldn't run, so the board sends these itself.").await;
+                self.core.digest(held, "fallback", &format!("{} couldn't look at these, so the board sends them itself.", first_up(&self.core.who()))).await;
             }
             let next = decide::js_round(backoff_ms(failures) / 60_000.0);
+            let who = first_up(&self.core.who());
             let text = [
-                "The helper can't run right now, so you get each wait directly, one notification per ticket, as before.".to_string(),
+                format!("{who} can't watch your alerts right now, so you get each wait directly, one notification per ticket."),
                 format!("What went wrong: {}", cut(error, 200)),
                 format!("It keeps trying by itself (next try in about {} minute{}) and takes over again once it works.", ckanban_core::jsnum::js_string(next), if next == 1.0 { "" } else { "s" }),
             ]
             .join("\n\n");
-            let mut m = NewMessage::new("pause", "The helper can't run right now: you get each wait directly", text);
+            let mut m = NewMessage::new("pause", format!("{who} can't watch right now: you get each wait directly"), text);
             m.why = Some(error.to_string());
-            self.send_or_hold(m, held_send("ckanban helper paused", "You get each wait directly until it works again", "helper-pause", Some("pause"), false)).await;
+            self.send_or_hold(m, held_send("ckanban: alerts not watched", "You get each wait directly until it works again", "helper-pause", Some("pause"), false)).await;
         }
         put(put(entry, "ok", false), "error", error.to_string())
     }
@@ -1209,7 +1211,7 @@ impl HelperRunner {
         };
         let mut notes: Vec<String> = Vec::new();
         if first {
-            notes.push("This is your first summary from the helper. Routine things come grouped like this; only urgent ones interrupt you.".into());
+            notes.push(format!("This is your first summary from {}. Routine things come grouped like this; only urgent ones interrupt you.", self.core.who()));
         }
         notes.extend(offer);
         notes.extend(send.followed.iter().map(|f| you_said(f)));
@@ -1289,11 +1291,12 @@ impl HelperRunner {
         if self.st_str("helloSentAt").is_some() {
             return;
         }
+        let me = handle(self.core.job_by().as_ref()).map(|h| format!("I'm {h}")).unwrap_or_else(|| "it's your teammate".into());
         let at = iso(self.now());
         self.st_set("helloSentAt", at.clone());
         self.save();
         let mut parts = vec![
-            "Hi, I'm the helper. I now sit in front of your ckanban notifications: routine things come grouped in a summary, and only urgent ones interrupt you, repeating until you act.".to_string(),
+            format!("Hi, {me}. I now look at your ckanban notifications first: routine things come grouped in a summary, and only urgent ones interrupt you, repeating until you act."),
             "Tap any message to read it in full. If you got this, this channel works.".into(),
             format!("My night is {} to {}; change it in Settings. Alerts need this Mac on and awake; a closed lid means no alerts.", s.night.start, s.night.end),
             "ntfy can get through Focus if you allow the ntfy app in that Focus.".into(),
@@ -1306,9 +1309,9 @@ impl HelperRunner {
             self.st_set("nightNoticeAt", at);
         }
         self.save();
-        let mut m = NewMessage::new("hello", "Hi, I'm the helper: routine things come grouped, urgent ones interrupt", parts.join("\n\n"));
+        let mut m = NewMessage::new("hello", format!("Hi, {me}: routine things come grouped, urgent ones interrupt"), parts.join("\n\n"));
         m.night_ask = s.night_opt_in.is_none();
-        self.send_or_hold(m, held_send("ckanban helper", "Routine things come grouped now; only urgent ones interrupt you", "helper-hello", None, false)).await;
+        self.send_or_hold(m, held_send("ckanban", "Routine things come grouped now; only urgent ones interrupt you", "helper-hello", None, false)).await;
     }
 
     // ---------- held for the morning ----------
@@ -1372,7 +1375,7 @@ impl HelperRunner {
         let mut m = NewMessage::new("hello", "Should urgent alerts wake you at night?", text);
         m.night_ask = true;
         let message = self.core.add_message(m);
-        self.core.deliver(&message, &held_out(&message, &held_send("ckanban helper", "Should urgent alerts wake you at night?", "helper-night", None, true)), None, None).await;
+        self.core.deliver(&message, &held_out(&message, &held_send("ckanban", "Should urgent alerts wake you at night?", "helper-night", None, true)), None, None).await;
         self.changed();
     }
 
@@ -1392,12 +1395,12 @@ impl HelperRunner {
         }
         let text = [
             format!("Last night at {} I woke you for: {what}", clock_time(&at)),
-            "Was that worth waking you for? If it could have waited, open that alert and tap Not urgent, or tell me under What the helper knows about you. I'll go by it next time.".to_string(),
+            format!("Was that worth waking you for? If it could have waited, open that alert and tap Not urgent, or tell me under What {} knows about you. I'll go by it next time.", self.core.who()),
         ]
         .join("\n\n");
         let message = self.core.add_message(NewMessage::new("direct", cut1(&format!("Was it right to wake you at {}?", clock_time(&at))), text));
         let body = cut1(&format!("Was it right to wake you at {}? {what}", clock_time(&at)));
-        self.core.deliver(&message, &held_out(&message, &held_send("ckanban helper", &body, "helper-night-ask", None, false)), None, None).await;
+        self.core.deliver(&message, &held_out(&message, &held_send("ckanban", &body, "helper-night-ask", None, false)), None, None).await;
         self.changed();
     }
 
@@ -1426,7 +1429,7 @@ impl HelperRunner {
     /// A pretend urgent alert the user asked for; never a wait.
     pub async fn practice(&self) -> Result<Value, HelperError> {
         if !self.active() {
-            return Err((409, "Turn the helper on first".into()));
+            return Err((409, "Turn on Watch my alerts first".into()));
         }
         let now = self.now();
         let due = iso(now + PRACTICE_REMIND_MS);
@@ -1697,7 +1700,7 @@ impl HelperRunner {
     /// The helper line for one record, or None.
     fn line_for(&self, r: &Rec) -> Option<String> {
         if self.snoozed(rs(r, "board"), rs(r, "ticketId")).is_some() {
-            return Some("Snoozed: the helper leaves it out until the snooze ends".into());
+            return Some("Snoozed: left out until the snooze ends".into());
         }
         let list = reminders(r);
         if !list.is_empty() {
@@ -1728,7 +1731,7 @@ impl HelperRunner {
         if let Some(h) = ro(r, "heldUntil") {
             return Some(format!("In the {} summary: {}", clock_time(h), direct_label(rs(r, "kind"), rs(r, "question"), rs(r, "label"))));
         }
-        Some("With the helper: it looks within a minute or two".into())
+        Some(format!("With {}: looks within a minute or two", self.core.who()))
     }
 
     /// The status the screens show (GET /api/helper).
@@ -1773,15 +1776,19 @@ impl HelperRunner {
             Some(c) => format!("checked {}", clock_time(&c)),
             None => "not checked yet".into(),
         };
-        let line = if !on {
-            "Helper off: you get one notification per wait".to_string()
+        let off = self.core.job_off();
+        let who = first_up(&self.core.who());
+        let line = if let Some(why) = off.as_deref().filter(|_| !on) {
+            format!("You get one notification per wait. {}", cut(why, 160))
+        } else if !on {
+            "Nobody watches your alerts: you get one notification per wait".to_string()
         } else if paused {
-            format!("Helper paused: {}. You get each wait directly.", cut(reason.as_deref().unwrap_or("its runs fail"), 80))
+            format!("{who} can't watch now: {}. You get each wait directly.", cut(reason.as_deref().unwrap_or("its runs fail"), 80))
         } else if failures > 0.0 {
-            format!("Helper on, last try failed: {}", cut(reason.as_deref().unwrap_or(""), 80))
+            format!("{who} is watching, last try failed: {}", cut(reason.as_deref().unwrap_or(""), 80))
         } else {
             let w = if waiting > 0 { format!("{waiting} wait{} on you", if waiting == 1 { "s" } else { "" }) } else { "nothing waits on you".into() };
-            format!("Helper on, {checked}, {w}")
+            format!("{who} is watching, {checked}, {w}")
         };
         let st = self.state.lock().clone();
         let runs = st.get("runs").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -1792,7 +1799,7 @@ impl HelperRunner {
         let cost = spend.days.iter().find(|(d, _)| *d == day).map(|(_, c)| *c).unwrap_or(0.0);
         let g = |k: &str| st.get(k).cloned().unwrap_or(Value::Null);
         json!({
-            "on": on, "model": s.model, "night": s.night.to_json(), "nightOptIn": s.night_opt_in, "lastCheckAt": g("lastCheckAt"), "lastOkAt": g("lastOkAt"),
+            "on": super::notify_settings::helper_on(&ns), "jobOff": off, "by": self.core.job_by(), "ai": self.core.job_ai(), "model": s.model, "night": s.night.to_json(), "nightOptIn": s.night_opt_in, "lastCheckAt": g("lastCheckAt"), "lastOkAt": g("lastOkAt"),
             "nextWakeAt": if on { self.due_at().map(|d| Value::String(iso(d))).unwrap_or(Value::Null) } else { Value::Null },
             "failures": num(failures), "failReason": g("failReason"), "paused": paused, "onlyMac": only_mac, "notice": st.get("noticeSeenAt").and_then(Value::as_str).is_none_or(str::is_empty), "line": line,
             "problem": on && failures > 0.0, "waiting": waiting, "lines": lines, "lineMsg": line_msg, "today": { "checks": checks, "costUsd": num(cost) }, "runs": runs,

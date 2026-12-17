@@ -64,7 +64,7 @@ export function WaitingJobs({ state, many, cancel, onCancel, suggested }: {
         {rest > 0 && <li className="muted small">and {rest} more</li>}
       </ul>
       <div className="small">{cancel ? `${jobs.length === 1 ? "It is" : "These are"} cancelled when ${gone} deleted.` : `${jobs.length === 1 ? "It will" : "These will"} still run after ${gone} deleted.`}</div>
-      {suggested && !cancel && <div className="muted small">Claude suggested cancelling some of them.</div>}
+      {suggested && !cancel && <div className="muted small">Your teammate suggested cancelling some of them.</div>}
       <label className="waiting-jobs-cancel">
         <input type="checkbox" checked={cancel} onChange={(e) => onCancel(e.target.checked)} />
         <span>{jobs.length === 1 ? "Also cancel this job" : "Also cancel these jobs"}</span>

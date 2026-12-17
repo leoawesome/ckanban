@@ -149,7 +149,7 @@ impl Rig {
     }
 
     fn reply(&self, decision: Value) {
-        self.replies.lock().push(SideCallResult::Ok { text: js::stringify(&decision), cost_usd: 0.01, model: "claude-sonnet".into() });
+        self.replies.lock().push(SideCallResult::Ok { text: js::stringify(&decision), cost_usd: 0.01, model: "claude-sonnet".into(), by: None });
     }
 
     fn messages(&self) -> Vec<Msg> {

@@ -109,6 +109,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -162,6 +166,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need",
+       "since": "2026-11-01T08:31:00.000Z"
+      },
       "attention": {
        "kind": "questions",
        "label": "Phone check needs you",
@@ -268,6 +277,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -325,6 +338,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -382,6 +399,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -439,6 +460,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -496,6 +521,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": "has questions for you",
+      "desk": {
+       "who": "claude",
+       "state": "need"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -547,6 +576,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -624,6 +657,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -686,6 +723,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done",
+       "since": "2026-11-01T08:10:00.000Z"
+      },
       "attention": {
        "kind": "review",
        "label": "Ready for review",
@@ -735,6 +777,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need",
+       "since": "2026-11-01T08:11:00.000Z"
+      },
       "attention": {
        "kind": "failed",
        "label": "Run failed",
@@ -790,6 +837,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need",
+       "since": "2026-11-01T08:12:00.000Z"
+      },
       "attention": {
        "kind": "blocked",
        "label": "Stopped at $2.50 cap",
@@ -843,6 +895,12 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "pick",
+       "restsTill": "2026-11-01T13:00:00.000Z",
+       "byItself": false
+      },
       "attention": {
        "kind": "limit",
        "label": "Limit hit",
@@ -893,9 +951,14 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need",
+       "since": "2026-11-01T08:14:00.000Z"
+      },
       "attention": {
        "kind": "questions",
-       "label": "Answer Claude",
+       "label": "Needs your answer",
        "since": "2026-11-01T08:14:00.000Z"
       },
       "snoozed": null,
@@ -950,6 +1013,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done",
+       "since": "2026-11-01T08:15:00.000Z"
+      },
       "attention": {
        "kind": "review",
        "label": "Ready for review",
@@ -1003,6 +1071,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need",
+       "since": "2026-11-01T08:16:00.000Z"
+      },
       "attention": {
        "kind": "blocked",
        "label": "Plan stuck",
@@ -1056,6 +1129,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": {
        "attention": {
@@ -1112,6 +1189,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done",
+       "since": "2026-11-01T08:18:00.000Z"
+      },
       "attention": {
        "kind": "review",
        "label": "Ready for review",
@@ -1162,6 +1244,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -1210,6 +1296,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -1262,6 +1352,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -1314,6 +1408,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -1373,6 +1471,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done",
+       "since": "2026-11-01T08:24:00.000Z"
+      },
       "attention": {
        "kind": "review",
        "label": "Ready for review",
@@ -1428,6 +1531,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -1479,6 +1586,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -1535,6 +1646,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -1588,6 +1703,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need",
+       "since": "2026-11-01T08:31:00.000Z"
+      },
       "attention": {
        "kind": "questions",
        "label": "Phone check needs you",
@@ -1694,6 +1814,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -1751,6 +1875,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -1808,6 +1936,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -1865,6 +1997,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -1922,6 +2058,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": "has questions for you",
+      "desk": {
+       "who": "claude",
+       "state": "need"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -1973,6 +2113,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -2050,6 +2194,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -2112,6 +2260,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done",
+       "since": "2026-11-01T08:10:00.000Z"
+      },
       "attention": {
        "kind": "review",
        "label": "Ready for review",
@@ -2161,6 +2314,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need",
+       "since": "2026-11-01T08:11:00.000Z"
+      },
       "attention": {
        "kind": "failed",
        "label": "Run failed",
@@ -2216,6 +2374,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need",
+       "since": "2026-11-01T08:12:00.000Z"
+      },
       "attention": {
        "kind": "blocked",
        "label": "Stopped at $2.50 cap",
@@ -2269,6 +2432,12 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "pick",
+       "restsTill": "2026-11-01T13:00:00.000Z",
+       "byItself": false
+      },
       "attention": {
        "kind": "limit",
        "label": "Limit hit",
@@ -2319,9 +2488,14 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need",
+       "since": "2026-11-01T08:14:00.000Z"
+      },
       "attention": {
        "kind": "questions",
-       "label": "Answer Claude",
+       "label": "Needs your answer",
        "since": "2026-11-01T08:14:00.000Z"
       },
       "snoozed": null,
@@ -2376,6 +2550,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done",
+       "since": "2026-11-01T08:15:00.000Z"
+      },
       "attention": {
        "kind": "review",
        "label": "Ready for review",
@@ -2429,6 +2608,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need",
+       "since": "2026-11-01T08:16:00.000Z"
+      },
       "attention": {
        "kind": "blocked",
        "label": "Plan stuck",
@@ -2482,6 +2666,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": {
        "attention": {
@@ -2538,6 +2726,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done",
+       "since": "2026-11-01T08:18:00.000Z"
+      },
       "attention": {
        "kind": "review",
        "label": "Ready for review",
@@ -2593,6 +2786,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": {
        "kind": "blocked",
        "label": "Missed follow-up",
@@ -2643,6 +2840,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -2691,6 +2892,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -2743,6 +2948,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -2795,6 +3004,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -2854,6 +3067,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done",
+       "since": "2026-11-01T08:24:00.000Z"
+      },
       "attention": {
        "kind": "review",
        "label": "Ready for review",
@@ -2907,6 +3125,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -2954,6 +3176,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -3001,6 +3227,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -3050,6 +3280,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -3096,6 +3330,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -3147,6 +3385,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -3198,6 +3440,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -3254,6 +3500,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -3307,6 +3557,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need",
+       "since": "2026-11-01T08:31:00.000Z"
+      },
       "attention": {
        "kind": "questions",
        "label": "Phone check needs you",
@@ -3413,6 +3668,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -3470,6 +3729,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -3527,6 +3790,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -3584,6 +3851,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -3641,6 +3912,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": "has questions for you",
+      "desk": {
+       "who": "claude",
+       "state": "need"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -3692,6 +3967,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -3769,6 +4048,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -3831,6 +4114,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done",
+       "since": "2026-11-01T08:10:00.000Z"
+      },
       "attention": {
        "kind": "review",
        "label": "Ready for review",
@@ -3880,6 +4168,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need",
+       "since": "2026-11-01T08:11:00.000Z"
+      },
       "attention": {
        "kind": "failed",
        "label": "Run failed",
@@ -3935,6 +4228,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need",
+       "since": "2026-11-01T08:12:00.000Z"
+      },
       "attention": {
        "kind": "blocked",
        "label": "Stopped at $2.50 cap",
@@ -3988,6 +4286,12 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "pick",
+       "restsTill": "2026-11-01T13:00:00.000Z",
+       "byItself": false
+      },
       "attention": {
        "kind": "limit",
        "label": "Limit hit",
@@ -4038,9 +4342,14 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need",
+       "since": "2026-11-01T08:14:00.000Z"
+      },
       "attention": {
        "kind": "questions",
-       "label": "Answer Claude",
+       "label": "Needs your answer",
        "since": "2026-11-01T08:14:00.000Z"
       },
       "snoozed": null,
@@ -4095,6 +4404,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done",
+       "since": "2026-11-01T08:15:00.000Z"
+      },
       "attention": {
        "kind": "review",
        "label": "Ready for review",
@@ -4148,6 +4462,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need",
+       "since": "2026-11-01T08:16:00.000Z"
+      },
       "attention": {
        "kind": "blocked",
        "label": "Plan stuck",
@@ -4201,6 +4520,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": {
        "attention": {
@@ -4257,6 +4580,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done",
+       "since": "2026-11-01T08:18:00.000Z"
+      },
       "attention": {
        "kind": "review",
        "label": "Ready for review",
@@ -4312,6 +4640,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": {
        "kind": "blocked",
        "label": "Missed follow-up",
@@ -4362,6 +4694,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -4410,6 +4746,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -4462,6 +4802,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -4514,6 +4858,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -4573,6 +4921,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done",
+       "since": "2026-11-01T08:24:00.000Z"
+      },
       "attention": {
        "kind": "review",
        "label": "Ready for review",
@@ -4626,6 +4979,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -4673,6 +5030,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -4720,6 +5081,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -4767,6 +5132,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -4814,6 +5183,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -4863,6 +5236,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -4910,6 +5287,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -4957,6 +5338,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -5004,6 +5389,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -5051,6 +5440,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -5100,6 +5493,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -5147,6 +5544,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -5194,6 +5595,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -5241,6 +5646,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -5288,6 +5697,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -5337,6 +5750,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -5384,6 +5801,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -5431,6 +5852,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -5477,6 +5902,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -5528,6 +5957,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -5579,6 +6012,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -5636,6 +6073,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -5689,6 +6130,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need",
+       "since": "2026-11-01T08:31:00.000Z"
+      },
       "attention": {
        "kind": "questions",
        "label": "Phone check needs you",
@@ -5795,6 +6241,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -5852,6 +6302,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -5909,6 +6363,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -5966,6 +6424,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -6023,6 +6485,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": "has questions for you",
+      "desk": {
+       "who": "claude",
+       "state": "need"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -6074,6 +6540,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -6151,6 +6621,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -6213,6 +6687,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done",
+       "since": "2026-11-01T08:10:00.000Z"
+      },
       "attention": {
        "kind": "review",
        "label": "Ready for review",
@@ -6262,6 +6741,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need",
+       "since": "2026-11-01T08:11:00.000Z"
+      },
       "attention": {
        "kind": "failed",
        "label": "Run failed",
@@ -6317,6 +6801,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need",
+       "since": "2026-11-01T08:12:00.000Z"
+      },
       "attention": {
        "kind": "blocked",
        "label": "Stopped at $2.50 cap",
@@ -6370,6 +6859,12 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "pick",
+       "restsTill": "2026-11-01T13:00:00.000Z",
+       "byItself": false
+      },
       "attention": {
        "kind": "limit",
        "label": "Limit hit",
@@ -6420,9 +6915,14 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need",
+       "since": "2026-11-01T08:14:00.000Z"
+      },
       "attention": {
        "kind": "questions",
-       "label": "Answer Claude",
+       "label": "Needs your answer",
        "since": "2026-11-01T08:14:00.000Z"
       },
       "snoozed": null,
@@ -6477,6 +6977,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done",
+       "since": "2026-11-01T08:15:00.000Z"
+      },
       "attention": {
        "kind": "review",
        "label": "Ready for review",
@@ -6530,6 +7035,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need",
+       "since": "2026-11-01T08:16:00.000Z"
+      },
       "attention": {
        "kind": "blocked",
        "label": "Plan stuck",
@@ -6583,6 +7093,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": {
        "attention": {
@@ -6639,6 +7153,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done",
+       "since": "2026-11-01T08:18:00.000Z"
+      },
       "attention": {
        "kind": "review",
        "label": "Ready for review",
@@ -6689,6 +7208,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -6737,6 +7260,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -6789,6 +7316,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -6841,6 +7372,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -6900,6 +7435,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done",
+       "since": "2026-11-01T08:24:00.000Z"
+      },
       "attention": {
        "kind": "review",
        "label": "Ready for review",
@@ -6955,6 +7495,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -7006,6 +7550,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -7065,6 +7613,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -7116,6 +7668,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": {
        "kind": "blocked",
        "label": "Missed follow-up",
@@ -7169,6 +7725,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -7216,6 +7776,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -7263,6 +7827,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -7310,6 +7878,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -7357,6 +7929,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -7406,6 +7982,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -7453,6 +8033,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -7500,6 +8084,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -7547,6 +8135,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -7594,6 +8186,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -7643,6 +8239,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -7690,6 +8290,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -7737,6 +8341,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -7784,6 +8392,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -7831,6 +8443,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -7880,6 +8496,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -7927,6 +8547,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -7974,6 +8598,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -8035,6 +8663,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -8082,6 +8714,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -8129,6 +8765,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -8176,6 +8816,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -8223,6 +8867,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -8272,6 +8920,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -8319,6 +8971,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -8366,6 +9022,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -8413,6 +9073,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -8460,6 +9124,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -8509,6 +9177,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -8556,6 +9228,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -8603,6 +9279,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -8650,6 +9330,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -8697,6 +9381,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -8746,6 +9434,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -8793,6 +9485,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -8840,6 +9536,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -8887,6 +9587,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -8934,6 +9638,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -8993,6 +9701,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -9040,6 +9752,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -9089,6 +9805,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -9136,6 +9856,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -9183,6 +9907,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -9230,6 +9958,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -9277,6 +10009,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -9335,6 +10071,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -9386,6 +10126,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": {
        "kind": "blocked",
        "label": "Missed follow-up",
@@ -9439,6 +10183,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -9486,6 +10234,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -9533,6 +10285,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -9580,6 +10336,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -9627,6 +10387,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -9676,6 +10440,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -9723,6 +10491,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -9770,6 +10542,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -9817,6 +10593,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -9864,6 +10644,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -9913,6 +10697,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -9960,6 +10748,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -10007,6 +10799,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -10054,6 +10850,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -10101,6 +10901,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -10150,6 +10954,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -10197,6 +11005,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -10244,6 +11056,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -10291,6 +11107,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -10338,6 +11158,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -10387,6 +11211,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -10434,6 +11262,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -10481,6 +11313,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -10528,6 +11364,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -10575,6 +11415,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -10624,6 +11468,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -10671,6 +11519,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -10718,6 +11570,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -10765,6 +11621,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -10812,6 +11672,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -10861,6 +11725,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -10908,6 +11776,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -10955,6 +11827,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -11002,6 +11878,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -11049,6 +11929,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -11098,6 +11982,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -11145,6 +12033,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -11192,6 +12084,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -11239,6 +12135,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -11286,6 +12186,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -11335,6 +12239,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -11382,6 +12290,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -11429,6 +12341,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -11476,6 +12392,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -11523,6 +12443,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -11588,6 +12512,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need",
+       "since": "2026-11-01T08:31:00.000Z"
+      },
       "attention": {
        "kind": "questions",
        "label": "Phone check needs you",
@@ -11694,6 +12623,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -11751,6 +12684,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -11808,6 +12745,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -11865,6 +12806,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -11922,6 +12867,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": "has questions for you",
+      "desk": {
+       "who": "claude",
+       "state": "need"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -11973,6 +12922,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -12050,6 +13003,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -12102,6 +13059,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -12149,6 +13110,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -12195,6 +13160,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -12246,6 +13215,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -12311,6 +13284,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -12360,6 +13337,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -12409,6 +13390,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -12458,6 +13443,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -12507,6 +13496,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -12556,6 +13549,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -12605,6 +13602,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -12654,6 +13655,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -12703,6 +13708,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -12779,6 +13788,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need",
+       "since": "2026-11-01T08:31:00.000Z"
+      },
       "attention": {
        "kind": "questions",
        "label": "Phone check needs you",
@@ -12885,6 +13899,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -12942,6 +13960,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -12999,6 +14021,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -13056,6 +14082,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -13113,6 +14143,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": "has questions for you",
+      "desk": {
+       "who": "claude",
+       "state": "need"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -13164,6 +14198,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -13241,6 +14279,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -13293,6 +14335,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -13344,6 +14390,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -13404,6 +14454,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -13451,6 +14505,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -13528,6 +14586,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -13577,6 +14639,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need",
+       "since": "2026-11-01T08:16:00.000Z"
+      },
       "attention": {
        "kind": "blocked",
        "label": "Plan stuck",
@@ -13630,6 +14697,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": {
        "attention": {
@@ -13686,6 +14757,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done",
+       "since": "2026-11-01T08:18:00.000Z"
+      },
       "attention": {
        "kind": "review",
        "label": "Ready for review",
@@ -13749,6 +14825,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done",
+       "since": "2026-11-01T08:24:00.000Z"
+      },
       "attention": {
        "kind": "review",
        "label": "Ready for review",
@@ -13815,6 +14896,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done",
+       "since": "2026-11-01T08:10:00.000Z"
+      },
       "attention": {
        "kind": "review",
        "label": "Ready for review",
@@ -13867,6 +14953,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -13913,6 +15003,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -13966,6 +15060,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need",
+       "since": "2026-11-01T08:31:00.000Z"
+      },
       "attention": {
        "kind": "questions",
        "label": "Phone check needs you",
@@ -14069,6 +15168,12 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "pick",
+       "restsTill": "2026-11-01T13:00:00.000Z",
+       "byItself": false
+      },
       "attention": {
        "kind": "limit",
        "label": "Limit hit",
@@ -14125,6 +15230,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -14177,6 +15286,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -14222,6 +15335,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need",
+       "since": "2026-11-01T08:11:00.000Z"
+      },
       "attention": {
        "kind": "failed",
        "label": "Run failed",
@@ -14277,6 +15395,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need",
+       "since": "2026-11-01T08:12:00.000Z"
+      },
       "attention": {
        "kind": "blocked",
        "label": "Stopped at $2.50 cap",
@@ -14334,6 +15457,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done",
+       "since": "2026-11-01T08:15:00.000Z"
+      },
       "attention": {
        "kind": "review",
        "label": "Ready for review",
@@ -14384,9 +15512,14 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need",
+       "since": "2026-11-01T08:14:00.000Z"
+      },
       "attention": {
        "kind": "questions",
-       "label": "Answer Claude",
+       "label": "Needs your answer",
        "since": "2026-11-01T08:14:00.000Z"
       },
       "snoozed": null,
@@ -14449,6 +15582,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -14496,6 +15633,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -14543,6 +15684,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -14590,6 +15735,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -14637,6 +15786,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -14684,6 +15837,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -14733,6 +15890,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -14780,6 +15941,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -14827,6 +15992,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -14874,6 +16043,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -14936,6 +16109,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -14985,6 +16162,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -15032,6 +16213,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -15079,6 +16264,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -15126,6 +16315,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -15173,6 +16366,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -15222,6 +16419,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -15269,6 +16470,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -15316,6 +16521,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -15363,6 +16572,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -15422,6 +16635,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -15475,6 +16692,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": "has questions for you",
+      "desk": {
+       "who": "claude",
+       "state": "need"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -15532,6 +16753,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -15583,6 +16808,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -15660,6 +16889,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -15709,6 +16942,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need",
+       "since": "2026-11-01T08:16:00.000Z"
+      },
       "attention": {
        "kind": "blocked",
        "label": "Plan stuck",
@@ -15762,6 +17000,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": {
        "attention": {
@@ -15818,6 +17060,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done",
+       "since": "2026-11-01T08:18:00.000Z"
+      },
       "attention": {
        "kind": "review",
        "label": "Ready for review",
@@ -15881,6 +17128,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done",
+       "since": "2026-11-01T08:24:00.000Z"
+      },
       "attention": {
        "kind": "review",
        "label": "Ready for review",
@@ -15947,6 +17199,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done",
+       "since": "2026-11-01T08:10:00.000Z"
+      },
       "attention": {
        "kind": "review",
        "label": "Ready for review",
@@ -15999,6 +17256,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -16045,6 +17306,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -16098,6 +17363,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need",
+       "since": "2026-11-01T08:31:00.000Z"
+      },
       "attention": {
        "kind": "questions",
        "label": "Phone check needs you",
@@ -16201,6 +17471,12 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "pick",
+       "restsTill": "2026-11-01T13:00:00.000Z",
+       "byItself": false
+      },
       "attention": {
        "kind": "limit",
        "label": "Limit hit",
@@ -16257,6 +17533,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -16309,6 +17589,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -16361,6 +17645,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -16410,6 +17698,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need",
+       "since": "2026-11-01T08:11:00.000Z"
+      },
       "attention": {
        "kind": "failed",
        "label": "Run failed",
@@ -16467,6 +17760,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -16522,6 +17819,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need",
+       "since": "2026-11-01T08:12:00.000Z"
+      },
       "attention": {
        "kind": "blocked",
        "label": "Stopped at $2.50 cap",
@@ -16579,6 +17881,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done",
+       "since": "2026-11-01T08:15:00.000Z"
+      },
       "attention": {
        "kind": "review",
        "label": "Ready for review",
@@ -16629,9 +17936,14 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "need",
+       "since": "2026-11-01T08:14:00.000Z"
+      },
       "attention": {
        "kind": "questions",
-       "label": "Answer Claude",
+       "label": "Needs your answer",
        "since": "2026-11-01T08:14:00.000Z"
       },
       "snoozed": null,
@@ -16694,6 +18006,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -16741,6 +18057,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -16803,6 +18123,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done",
+       "since": "2026-11-01T08:10:00.000Z"
+      },
       "attention": {
        "kind": "review",
        "label": "Ready for review",
@@ -16871,6 +18196,10 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "idle"
+      },
       "attention": null,
       "snoozed": null,
       "huddleBusy": false,
@@ -16933,6 +18262,11 @@
       "sameFiles": null,
       "bigChange": null,
       "userWait": null,
+      "desk": {
+       "who": "claude",
+       "state": "done",
+       "since": "2026-11-01T08:10:00.000Z"
+      },
       "attention": {
        "kind": "review",
        "label": "Ready for review",
@@ -17027,6 +18361,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "idle"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -17080,6 +18418,11 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "need",
+      "since": "2026-11-01T08:31:00.000Z"
+     },
      "attention": {
       "kind": "questions",
       "label": "Phone check needs you",
@@ -17186,6 +18529,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "idle"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -17243,6 +18590,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -17300,6 +18651,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "idle"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -17357,6 +18712,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "need"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -17414,6 +18773,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": "has questions for you",
+     "desk": {
+      "who": "claude",
+      "state": "need"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -17465,6 +18828,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "idle"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -17542,6 +18909,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "idle"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -17604,6 +18975,11 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done",
+      "since": "2026-11-01T08:10:00.000Z"
+     },
      "attention": {
       "kind": "review",
       "label": "Ready for review",
@@ -17653,6 +19029,11 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "need",
+      "since": "2026-11-01T08:11:00.000Z"
+     },
      "attention": {
       "kind": "failed",
       "label": "Run failed",
@@ -17708,6 +19089,11 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "need",
+      "since": "2026-11-01T08:12:00.000Z"
+     },
      "attention": {
       "kind": "blocked",
       "label": "Stopped at $2.50 cap",
@@ -17761,6 +19147,12 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "pick",
+      "restsTill": "2026-11-01T13:00:00.000Z",
+      "byItself": false
+     },
      "attention": {
       "kind": "limit",
       "label": "Limit hit",
@@ -17811,9 +19203,14 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "need",
+      "since": "2026-11-01T08:14:00.000Z"
+     },
      "attention": {
       "kind": "questions",
-      "label": "Answer Claude",
+      "label": "Needs your answer",
       "since": "2026-11-01T08:14:00.000Z"
      },
      "snoozed": null,
@@ -17868,6 +19265,11 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done",
+      "since": "2026-11-01T08:15:00.000Z"
+     },
      "attention": {
       "kind": "review",
       "label": "Ready for review",
@@ -17921,6 +19323,11 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "need",
+      "since": "2026-11-01T08:16:00.000Z"
+     },
      "attention": {
       "kind": "blocked",
       "label": "Plan stuck",
@@ -17974,6 +19381,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "idle"
+     },
      "attention": null,
      "snoozed": {
       "attention": {
@@ -18030,6 +19441,11 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done",
+      "since": "2026-11-01T08:18:00.000Z"
+     },
      "attention": {
       "kind": "review",
       "label": "Ready for review",
@@ -18085,6 +19501,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": {
       "kind": "blocked",
       "label": "Missed follow-up",
@@ -18135,6 +19555,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "idle"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -18183,6 +19607,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "idle"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -18235,6 +19663,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "idle"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -18287,6 +19719,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "idle"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -18346,6 +19782,11 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done",
+      "since": "2026-11-01T08:24:00.000Z"
+     },
      "attention": {
       "kind": "review",
       "label": "Ready for review",
@@ -18399,6 +19840,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -18446,6 +19891,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -18493,6 +19942,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -18540,6 +19993,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -18587,6 +20044,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -18636,6 +20097,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -18683,6 +20148,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -18730,6 +20199,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -18777,6 +20250,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -18824,6 +20301,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -18873,6 +20354,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -18920,6 +20405,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -18967,6 +20456,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -19014,6 +20507,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -19061,6 +20558,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -19110,6 +20611,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -19157,6 +20662,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -19204,6 +20713,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -19251,6 +20764,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -19298,6 +20815,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -19347,6 +20868,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -19394,6 +20919,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -19441,6 +20970,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -19488,6 +21021,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -19535,6 +21072,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -19584,6 +21125,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -19631,6 +21176,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -19678,6 +21227,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -19725,6 +21278,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -19772,6 +21329,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -19821,6 +21382,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -19868,6 +21433,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -19915,6 +21484,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -19962,6 +21535,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -20009,6 +21586,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -20058,6 +21639,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -20105,6 +21690,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -20152,6 +21741,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -20199,6 +21792,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -20246,6 +21843,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -20295,6 +21896,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -20342,6 +21947,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -20389,6 +21998,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -20436,6 +22049,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -20483,6 +22100,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -20529,6 +22150,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -20580,6 +22205,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -20631,6 +22260,10 @@
      "sameFiles": null,
      "bigChange": null,
      "userWait": null,
+     "desk": {
+      "who": "claude",
+      "state": "done"
+     },
      "attention": null,
      "snoozed": null,
      "huddleBusy": false,
@@ -20692,6 +22325,11 @@
     "sameFiles": null,
     "bigChange": null,
     "userWait": null,
+    "desk": {
+     "who": "claude",
+     "state": "need",
+     "since": "2026-11-01T08:31:00.000Z"
+    },
     "attention": {
      "kind": "questions",
      "label": "Phone check needs you",
@@ -20797,6 +22435,11 @@
     "sameFiles": null,
     "bigChange": null,
     "userWait": null,
+    "desk": {
+     "who": "claude",
+     "state": "need",
+     "since": "2026-11-01T08:11:00.000Z"
+    },
     "attention": {
      "kind": "failed",
      "label": "Run failed",
@@ -20861,6 +22504,10 @@
     "sameFiles": null,
     "bigChange": null,
     "userWait": null,
+    "desk": {
+     "who": "claude",
+     "state": "idle"
+    },
     "attention": null,
     "snoozed": null,
     "huddleBusy": false,
@@ -20919,6 +22566,10 @@
     "sameFiles": null,
     "bigChange": null,
     "userWait": null,
+    "desk": {
+     "who": "claude",
+     "state": "idle"
+    },
     "attention": null,
     "snoozed": null,
     "huddleBusy": false,
@@ -21006,6 +22657,10 @@
     "sameFiles": null,
     "bigChange": null,
     "userWait": null,
+    "desk": {
+     "who": "claude",
+     "state": "idle"
+    },
     "attention": null,
     "snoozed": null,
     "huddleBusy": false,
@@ -22441,7 +24096,7 @@
      "title": "Ticket t_20261101_ask1",
      "attention": {
       "kind": "questions",
-      "label": "Answer Claude",
+      "label": "Needs your answer",
       "since": "2026-11-01T08:14:00.000Z"
      }
     },

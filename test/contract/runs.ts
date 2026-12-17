@@ -27,6 +27,8 @@ export interface Step {
   outputs?: Record<string, string>;
   calls?: { method: string; path: string; body?: unknown }[];
   waitFile?: string;
+  /** With mode "limit": the limit resets this many seconds from now (negative: it already has). */
+  limitResetInS?: number;
 }
 
 /** The folder for per-ticket scripts; pass `env: { FAKE_SCRIPT_DIR: dir }` to startDaemon. */

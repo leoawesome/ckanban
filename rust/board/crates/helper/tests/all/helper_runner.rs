@@ -220,6 +220,7 @@ async fn run(sc: &Value, n: usize) -> Vec<String> {
                             text: r["text"].as_str().map(str::to_string).unwrap_or_else(|| js::stringify(&r["decision"])),
                             cost_usd: r["costUsd"].as_f64().unwrap_or(0.01),
                             model: "claude-sonnet".into(),
+                            by: None,
                         },
                     });
                 }
@@ -254,7 +255,12 @@ async fn run(sc: &Value, n: usize) -> Vec<String> {
                 line
             }
             "pinged" => h.unwrap().runner.should_have_pinged(&s(&st["board"]), &s(&st["ticketId"])).unwrap(),
-            "status" => h.unwrap().runner.status().await,
+            "status" => {
+                let mut v = h.unwrap().runner.status().await;
+                // Newer than Bun's answers: why nobody can do the job. Here somebody always can.
+                assert_eq!(v.as_object_mut().unwrap().shift_remove("jobOff"), Some(Value::Null));
+                v
+            }
             "awake" => h.unwrap().runner.wants_awake().into(),
             "dueAt" => h.unwrap().runner.due_at().map(ckanban_core::jsnum::num).unwrap_or(Value::Null),
             other => panic!("unknown op {other}"),

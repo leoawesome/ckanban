@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ckanban.dev/contracts/schemas/teammates-moved.schema.json",
+  "title": "The one-time move to one list of teammates",
+  "description": "teammates-moved.json in the data folder root: written last by the move that gave every AI in use its own teammate, so it never runs again. Boards named in left couldn't be read and are tried again at each start. A new data folder gets it at its first start.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["movedAt", "teammates", "boards", "left"],
+  "properties": {
+    "movedAt": { "type": "string" },
+    "teammates": { "type": "integer", "description": "Teammates it added, boards' own versions included." },
+    "boards": { "type": "integer" },
+    "left": { "type": "array", "items": { "type": "string" }, "description": "Boards (slugs) still to move." }
+  }
+}

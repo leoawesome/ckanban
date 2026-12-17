@@ -55,7 +55,7 @@ pub fn builtins() -> Vec<SlashCommand> {
         builtin("compact", "claude", true, "Summarise the conversation to free up context"),
         builtin("context", "claude", true, "Show how much context the conversation uses"),
         builtin("model", "board", false, "Switch the model for this ticket's next runs (e.g. /model sonnet)"),
-        builtin("effort", "board", false, "Set how hard Claude thinks on this ticket's next runs (e.g. /effort high)"),
+        builtin("effort", "board", false, "Set how hard your teammate thinks on this ticket's next runs (e.g. /effort high)"),
     ]
 }
 

@@ -111,7 +111,7 @@ impl RunLoop {
         let Some(f) = t.get("followUp").filter(|f| js::truthy(Some(f))).cloned() else { return Err(fu("this ticket has no follow-up")) };
         if self.is_running(slug, id) || t.is("slotWait") {
             if manual {
-                return Err(RunError::conflict("Claude is working on this ticket; follow up once it has finished"));
+                return Err(RunError::conflict("A teammate is working on this ticket; follow up once it has finished"));
             }
             return Ok(t);
         }
@@ -122,7 +122,7 @@ impl RunLoop {
             if js::truthy(f.get("missedAt")) {
                 return Ok(t);
             }
-            self.note(slug, id, &format!("Missed follow-up: it was due {}, while the computer was asleep or the board was off. Press Follow up now to let Claude check, or stop it.", format_at(&due)));
+            self.note(slug, id, &format!("Missed follow-up: it was due {}, while the computer was asleep or the board was off. Press Follow up now to let your teammate check, or stop it.", format_at(&due)));
             let mut missed = f.clone();
             missed["missedAt"] = Value::String(iso(now));
             let log = log_follow_up(&Self::log_of(&t), json!({ "at": iso(now), "kind": "missed", "dueAt": due }));

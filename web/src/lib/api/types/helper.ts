@@ -8,6 +8,12 @@ export interface Attention {
   step?: "questions" | "failed" | "blocked" | "limit";
 }
 
+/** The teammate that did something for the user: its name without the @ and its plain name. */
+export interface ByTeammate {
+  name: string;
+  label: string;
+}
+
 /** What the user did with a suggested helper line: added (already: it was in the list) or Not now. */
 export interface HelperRuleCardState {
   state: "added" | "dismissed";
@@ -110,6 +116,8 @@ export interface AlertCard {
   /** How many tickets it is about (0 for a practice alert or one about no ticket, like "Browser logged out"). */
   tickets: number;
   practice?: boolean;
+  /** Who sent it (left out on messages from before teammates). */
+  by?: ByTeammate;
   /** A task waits for the user to sign in to a site in a board browser (newer servers; else read the message). */
   signIn?: SignInInfo | null;
 }

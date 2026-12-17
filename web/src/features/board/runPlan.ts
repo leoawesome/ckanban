@@ -85,7 +85,7 @@ export function planRows(plan: PlanLike, live: boolean): { text: string; kind: P
 /** What each kind of tool time is called on screen. */
 export const TOOL_WORDS: Record<string, string> = {
   thinking: "Thinking", build: "Builds", tests: "Tests", shell: "Commands", browser: "Browser",
-  device: "Waiting for a device", helpers: "Helpers", other: "Other tools",
+  device: "Waiting for a device", helpers: "Extra agents", other: "Other tools",
 };
 
 /** One part of a step's time: the model ("thinking") or one kind of tool. */

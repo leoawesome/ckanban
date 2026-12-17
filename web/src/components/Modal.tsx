@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { KeyHint } from "./KeyHint";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { CloseIcon } from "./icons";
@@ -6,6 +7,9 @@ import { useFocusTrap, useLayer } from "../lib/layers";
 import { useBackdropClose, useCalmTouchFocus, useKeyboardFit, useSwipeClose } from "../lib/sheet";
 import { useBackEntry } from "../app/backEntry";
 import { usePhone } from "../hooks/usePhone";
+
+/** Dialogs opened from inside render into the page itself. For a side panel (Team), whose own layer is under the floating chats. */
+export const SheetsInPage = createContext(false);
 
 /** Inside a Modal: close it the same way × and Esc do (asks first when the dialog has a `guard`). For Cancel buttons. */
 const CloseCtx = createContext<() => void>(() => {});
@@ -57,6 +61,7 @@ export function Modal({ title, subtitle, onClose, children, wide, guard, guardKi
   onKeys?: (e: KeyboardEvent<HTMLDivElement>) => void;
 }) {
   const id = useId();
+  const inPage = useContext(SheetsInPage);
   const box = useRef<HTMLDivElement>(null);
   const overlay = useRef<HTMLDivElement>(null);
   const [asking, setAsking] = useState(false);
@@ -78,7 +83,7 @@ export function Modal({ title, subtitle, onClose, children, wide, guard, guardKi
   useKeyboardFit(overlay, box);
   const backdrop = useBackdropClose(tryClose);
   const swipe = useSwipeClose(box, tryClose);
-  return (
+  const sheet = (
     <div ref={overlay} className="overlay modal-overlay" {...backdrop}>
       <div ref={box} className={`modal ${wide ? "wide" : ""} ${className ?? ""}`} role="dialog" aria-modal="true"
         aria-labelledby={bare ? undefined : id} aria-label={bare ? title : undefined} tabIndex={-1}
@@ -99,4 +104,5 @@ export function Modal({ title, subtitle, onClose, children, wide, guard, guardKi
       )}
     </div>
   );
+  return inPage ? createPortal(sheet, document.body) : sheet;
 }

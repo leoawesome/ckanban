@@ -274,7 +274,7 @@ describe("workflow group", () => {
 
     const note = await run.call("notify_user", { message: "Pick A or B so I can go on." });
     // Default notification settings: a run's message goes to the helper.
-    expect(note.text).toBe("Passed to the helper: it tells the user (at once when it is urgent, else in its next summary). It is logged on the ticket.");
+    expect(note.text).toBe("Passed on: the teammate that watches the alerts tells the user (at once when it is urgent, else in its next summary). It is logged on the ticket.");
 
     const took = await run.call("take_devices", { names: ["contract-dev"] });
     expect(took.text).toStartWith("You have contract-dev now.");
@@ -579,7 +579,7 @@ describe("huddles group", () => {
 
     expect((await user.call("huddle_status", { huddle, status: "done" })).text).toBe("the user has no huddle status");
     expect((await user.call("huddle_mode", { huddle, mode: "tagged" })).text).toBe("outside a board run you are the user; change a participant's mode on the board");
-    expect((await user.call("huddle_hand_in", { huddle, summary: "x" })).text).toBe("only helpers hand in changes; yours are in the ticket's folder already");
+    expect((await user.call("huddle_hand_in", { huddle, summary: "x" })).text).toBe("only teammates hand in changes; yours are in the ticket's folder already");
     expect((await user.call("huddle_review_changes", { huddle, id: "reviewer", accept: true })).text).toBe(`no hand-in reviewer in huddle ${huddle}`);
 
     const added = await user.call("huddle_add_participant", { huddle, preset: "reviewer", focus: "a second look" });

@@ -1,0 +1,184 @@
+// The three screens where a teammate comes in, in a browser-like page (happy-dom): setup with only one AI signed in and
+// with two, "Who joins next?" from the gallery and for someone new, and "Who starts at the desk".
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { afterAll, afterEach, expect, test } from "bun:test";
+import type { Teammate, Teammates } from "../../lib/api/types/huddle";
+
+GlobalRegistrator.register({ url: "http://localhost:4000/" });
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+afterAll(() => GlobalRegistrator.unregister());
+(globalThis as { EventSource?: unknown }).EventSource ??= class { onmessage = null; onerror = null; onopen = null; addEventListener() {} close() {} };
+// Reduced motion: faces are flat and swap at once.
+window.matchMedia = ((q: string) => ({ matches: q.includes("reduced-motion"), media: q, addEventListener() {}, removeEventListener() {} })) as never;
+
+const answers: Record<string, unknown> = {};
+let sent: { method: string; path: string; body: any }[] = [];
+globalThis.fetch = (async (url: string, init?: RequestInit) => {
+  const path = String(url).replace(/^https?:\/\/[^/]+/, ""), method = init?.method ?? "GET";
+  if (method !== "GET") sent.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : null });
+  return new Response(JSON.stringify(answers[`${method} ${path}`] ?? {}), { headers: { "content-type": "application/json" } });
+}) as never;
+
+const { act, createElement } = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { FirstTeammate } = await import("./FirstTeammate");
+const { AddTeammate } = await import("./AddTeammate");
+const { WhoStarts } = await import("../board/WhoStarts");
+const { setProviders } = await import("../../hooks/useProviders");
+
+let unmount: (() => void) | null = null;
+afterEach(() => { unmount?.(); unmount = null; document.body.innerHTML = ""; sent = []; for (const k of Object.keys(answers)) delete answers[k]; });
+const settle = async () => { for (let i = 0; i < 6; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); };
+async function render(el: ReturnType<typeof createElement>) {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  await act(async () => { root.render(el); });
+  await settle();
+  unmount = () => act(() => root.unmount());
+}
+const button = (text: string | RegExp) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => {
+  const says = b.getAttribute("aria-label") ?? b.textContent ?? "";
+  return typeof text === "string" ? says === text : text.test(says);
+})!;
+const click = async (el: HTMLElement) => { await act(async () => { el.click(); }); await settle(); };
+const type = async (el: HTMLInputElement | HTMLTextAreaElement, v: string) => {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")!.set!.call(el, v);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+};
+/** Everything a person can see or hear on the page. */
+const words = () => document.body.textContent + [...document.querySelectorAll("*")].map((e) => ["aria-label", "title", "placeholder", "value"].map((a) => e.getAttribute(a) ?? "").join(" ")).join(" ");
+
+const NAMES = { claude: "Claude", codex: "Codex", gemini: "Gemini", grok: "Grok" };
+const ais = (...ready: string[]) => Object.entries(NAMES).map(([id, name]) => ({ id, name, ready: ready.includes(id), canRun: ready.includes(id), why: ready.includes(id) ? null : "Not installed", atLimit: false, resetAt: null, models: [{ id: `${id}-1`, label: `${name} One`, default: true }], efforts: [] }));
+const entry = (name: string, o = {}) => ({ name, prompt: `The ${name} prompt`, about: `Does ${name}`, avatar: null, mode: "tagged", workspace: "shared", lead: false, canEdit: name === "engineer", provider: "claude", model: null, effort: null, standIn: null, have: null, ...o });
+const gallery = (provider: string, ready: string[], entries: unknown[] = []) => ({ default: { provider, model: null, effort: null, reason: "" }, ais: ais(...ready), entries });
+const mate = (name: string, ai: string, o: Partial<Teammate> = {}) => ({ name, label: name[0].toUpperCase() + name.slice(1), does: "", face: null, runsOn: { ai, aiName: ai, model: null, effort: null, modelLabel: ai }, aiOf: ai, isDefault: false, canWork: true, restsTill: null, why: null, learned: 0, ...o }) as unknown as Teammate;
+const providers = (...ready: string[]) => setProviders(Object.entries(NAMES).map(([id, name]) => ({ id, name, installed: ready.includes(id), signedIn: ready.includes(id), models: [], capabilities: {} })) as never);
+
+test("setup with only Codex: filled in, one tap makes it, then a first ticket; Claude is named nowhere", async () => {
+  providers("codex");
+  answers["GET /api/profiles/b/teammate-gallery"] = gallery("codex", ["codex"]);
+  answers["POST /api/profiles/b/teammates/first"] = { default: "codex", needsFirst: false, teammates: [mate("codex", "codex", { isDefault: true })] };
+  answers["POST /api/profiles/b/tickets"] = { id: "t_1", title: "Find one small thing to fix, and fix it" };
+  let started = 0, done = 0;
+  await render(createElement(FirstTeammate, { slug: "b", step: true, onMade: () => {}, onStarted: () => { started++; }, onClose: () => { done++; } }));
+  expect(words()).not.toMatch(/claude/i);
+  // Codex can't have the jobs that read text from outside, so nobody promises them.
+  expect(document.body.textContent).toContain("Starts at every new ticket");
+  expect(document.body.textContent).not.toMatch(/Tells you when something needs you|Writes ticket titles/);
+  await click(button("Welcome Codex"));
+  expect(sent[0]).toEqual({ method: "POST", path: "/api/profiles/b/teammates/first", body: { ai: "codex", name: "Codex", also: [] } });
+  expect(document.body.textContent).toContain("Give Codex a first ticket");
+  await click(button("Find one small thing to fix, and fix it"));
+  await click(button("Start"));
+  expect(sent.at(-1)).toMatchObject({ path: "/api/profiles/b/tickets", body: { status: "ready", teammate: "codex", title: "Find one small thing to fix, and fix it" } });
+  expect(started).toBe(1);
+  expect(words()).not.toMatch(/claude/i);
+  await click(button("Go to the board"));
+  expect(done).toBe(1);
+});
+
+test("setup with two AIs: the second one joins only when tapped; a name that can't be used says so", async () => {
+  providers("claude", "codex");
+  answers["GET /api/profiles/b/teammate-gallery"] = gallery("claude", ["claude", "codex"]);
+  answers["POST /api/profiles/b/teammates/first"] = { default: "rusty", needsFirst: false, teammates: [mate("rusty", "claude", { isDefault: true }), mate("codex", "codex")] };
+  await render(createElement(FirstTeammate, { slug: "b", onMade: () => {}, onStarted: () => {}, onClose: () => {} }));
+  expect(button("Welcome Claude")).toBeTruthy();
+  expect(document.body.textContent).toContain("Tells you when something needs you");
+  const name = document.querySelector<HTMLInputElement>("input.jn-name")!;
+  await type(name, "Gemini");
+  expect(document.body.textContent).toContain("@gemini is kept for Gemini");
+  expect(button("Welcome Gemini").disabled).toBe(true);
+  await type(name, "Rusty");
+  await click(button(/^Codex is signed in too/));
+  await click(button("Welcome Rusty and Codex"));
+  expect(sent[0].body).toEqual({ ai: "claude", name: "Rusty", also: ["codex"] });
+});
+
+test("setup with nobody signed in: the free desk, the ways to sign in, and a look around first", async () => {
+  providers();
+  answers["GET /api/profiles/b/teammate-gallery"] = gallery("claude", []);
+  let done = 0;
+  await render(createElement(FirstTeammate, { slug: "b", onMade: () => {}, onStarted: () => {}, onClose: () => { done++; } }));
+  expect(document.body.textContent).toContain("Who should sit here?");
+  expect(button(/^Welcome/)).toBeUndefined();
+  await click(button("Install Codex"));
+  expect(button("Check again")).toBeTruthy();
+  // Signed in meanwhile: they sit down.
+  answers["GET /api/profiles/b/teammate-gallery"] = gallery("codex", ["codex"]);
+  await click(button("Check again"));
+  expect(button("Welcome Codex")).toBeTruthy();
+  unmount?.(); unmount = null;
+  answers["GET /api/profiles/b/teammate-gallery"] = gallery("claude", []);
+  await render(createElement(FirstTeammate, { slug: "b", onMade: () => {}, onStarted: () => {}, onClose: () => { done++; } }));
+  await click(button("Look around the board first"));
+  expect(done).toBe(1);
+});
+
+test("Who joins next? saves the gallery's instructions and jobs, on another AI than the first teammate's", async () => {
+  providers("claude", "codex");
+  answers["GET /api/profiles/b/teammate-gallery"] = gallery("claude", ["claude", "codex"], [entry("engineer"), entry("qa"), entry("designer", { have: { name: "designer", scope: "global" } })]);
+  answers["GET /api/profiles/b/teammates"] = { default: "claude", needsFirst: false, teammates: [mate("claude", "claude", { isDefault: true }), mate("designer", "claude")] } satisfies Teammates;
+  const joined: (string | null)[] = [];
+  await render(createElement(AddTeammate, { slug: "b", onClose: () => {}, onJoined: (n) => joined.push(n) }));
+  expect(document.body.textContent).toContain("so they can carry on when @claude rests");
+  await click(button(/^Engineer/));
+  await click(button("Welcome Engineer"));
+  expect(sent[0]).toMatchObject({ path: "/api/profiles/b/huddle-presets", body: { name: "engineer", label: "Engineer", provider: "codex", prompt: "The engineer prompt", gallery: "engineer", canEdit: true, mode: "tagged", scope: "global" } });
+  expect(joined).toEqual(["engineer"]);
+});
+
+test("the first one to join gets no Undo (nobody could take over), a later one does", async () => {
+  const toasts = await import("../../components/toast");
+  for (const first of [true, false]) {
+    providers("claude");
+    answers["GET /api/profiles/b/teammate-gallery"] = gallery("claude", ["claude"], [entry("qa")]);
+    answers["GET /api/profiles/b/teammates"] = first ? { default: null, needsFirst: true, teammates: [] } : { default: "claude", needsFirst: false, teammates: [mate("claude", "claude", { isDefault: true })] };
+    await render(createElement("div", null, createElement(AddTeammate, { slug: "b", onClose: () => {} }), createElement(toasts.Toaster)));
+    await click(button(/^QA/i));
+    await click(button(/^Welcome/));
+    const newest = [...document.querySelectorAll(".toast")].at(-1)!;
+    expect(newest.textContent).toContain("@qa joined. Call them over");
+    expect(!!newest.querySelector(".toast-action")).toBe(!first);
+    unmount?.(); unmount = null;
+  }
+});
+
+test("Someone new needs a line about what they do", async () => {
+  providers("codex");
+  answers["GET /api/profiles/b/teammate-gallery"] = gallery("codex", ["codex"], [entry("qa")]);
+  answers["GET /api/profiles/b/teammates"] = { default: "codex", needsFirst: false, teammates: [mate("codex", "codex", { isDefault: true })] };
+  await render(createElement(AddTeammate, { slug: "b", onClose: () => {} }));
+  await click(button(/^Someone new/));
+  await click(button("Welcome Lily"));
+  expect(sent).toEqual([]);
+  expect(document.body.textContent).toContain("Say what they do first.");
+  await type(document.querySelector("textarea")!, "Writes our release notes.");
+  await click(button("Welcome Lily"));
+  expect(sent[0].body).toMatchObject({ name: "lily", label: "Lily", does: "Writes our release notes.", provider: "codex" });
+  expect(sent[0].body.prompt).toContain("Writes our release notes");
+  expect(words()).not.toMatch(/claude/i);
+});
+
+test("Who starts: an empty seat opens setup, one teammate offers Add, many offer All with a search", async () => {
+  const went: string[] = [];
+  const on = { asks: false, onPick: (m: Teammate) => went.push(m.name), onAdd: () => went.push("+add"), onSetup: () => went.push("+setup") };
+  await render(createElement(WhoStarts, { mates: { default: null, needsFirst: true, teammates: [] }, picked: null, ...on }));
+  await click(button(/Nobody here yet/));
+  unmount?.(); unmount = null;
+  const a = mate("claude", "claude", { isDefault: true });
+  await render(createElement(WhoStarts, { mates: { default: "claude", needsFirst: false, teammates: [a] }, picked: a, ...on }));
+  await click(button(/Add$/));
+  unmount?.(); unmount = null;
+  const many = [a, ...Array.from({ length: 21 }, (_, i) => mate(`m${i}`, "codex"))];
+  await render(createElement(WhoStarts, { mates: { default: "claude", needsFirst: false, teammates: many }, picked: a, ...on }));
+  expect(document.querySelectorAll("[role=radio]")).toHaveLength(6);
+  await click(button(/All$/));
+  await type(document.querySelector<HTMLInputElement>("input[type=search]")!, "m20");
+  expect(document.querySelectorAll(".who-list button")).toHaveLength(1);
+  await click(document.querySelector<HTMLButtonElement>(".who-list button")!);
+  expect(went).toEqual(["+setup", "+add", "m20"]);
+});

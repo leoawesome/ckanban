@@ -171,9 +171,9 @@ export function SessionPanel({ slug, huddle: h, participant: p, onClose, onStep,
         <div className="hd-session-steps">
           <div className="hd-session-note">
             {view.ticketId === h.hostTicket ? (
-              <>@{handle} is this ticket's own AI: its steps are in the Chat tab. <button className="link-btn" onClick={onOpenChat}>Open Chat</button></>
+              <>@{handle} sits at this ticket's desk: the steps are in the Chat tab. <button className="link-btn" onClick={onOpenChat}>Open Chat</button></>
             ) : view.ticketId ? (
-              <>@{handle} is ticket {view.ticketId}'s own AI: its steps are in that ticket's chat. <button className="link-btn" onClick={() => onOpenTicket(view.ticketId!)}>Open the ticket</button></>
+              <>@{handle} sits at ticket {view.ticketId}: the steps are in that ticket's chat. <button className="link-btn" onClick={() => onOpenTicket(view.ticketId!)}>Open the ticket</button></>
             ) : null}
           </div>
         </div>
@@ -184,7 +184,7 @@ export function SessionPanel({ slug, huddle: h, participant: p, onClose, onStep,
         }}>
           {hasMore && <button className="btn ghost small load-earlier" onClick={earlier} disabled={loadingEarlier}>{loadingEarlier ? "Loading…" : "Load earlier steps"}</button>}
           {!s && !error && <div className="hd-session-note"><span className="spinner" /> Loading the steps…</div>}
-          {s && !steps.length && <div className="hd-session-note">{s?.stepsNote || (view.sessionId ? "No steps recorded yet." : "No steps yet: they start when the helper first runs.")}</div>}
+          {s && !steps.length && <div className="hd-session-note">{s?.stepsNote || (view.sessionId ? "No steps recorded yet." : "No steps yet: they start when this teammate first works.")}</div>}
           {steps.map((x) => <Step key={x.i} step={x} current={live && x.i === view.current}
             tool={(item) => <ToolRow slug={slug} ticketId={toolKey} live={live} load={loadTool} item={item} />} />)}
           {live && view.current === null && (
@@ -197,7 +197,7 @@ export function SessionPanel({ slug, huddle: h, participant: p, onClose, onStep,
       <footer className="hd-session-foot">
         <span className={live ? "hd-live" : undefined}>{live && <span className="spinner" />} {sessionState(view, closed)}</span>
         <span className="spacer" />
-        <span className="hd-session-keys" aria-hidden><kbd>J</kbd><kbd>K</kbd> participant · <kbd>Esc</kbd> close</span>
+        <span className="hd-session-keys" aria-hidden><kbd>J</kbd><kbd>K</kbd> in this huddle · <kbd>Esc</kbd> close</span>
         {view.file && (
           <>
             <button className="link-btn" onClick={reveal} title={view.file}>Open transcript file</button>

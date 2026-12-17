@@ -146,7 +146,7 @@ async fn open_alerts(core: &Arc<super::core::HelperCore>) -> Result<usize, (u16,
 
 async fn helper(h: &Helper, r: &Req) -> Answer {
     if r.run.is_some() {
-        return Err((403, "board runs can't use the helper's settings".into()));
+        return Err((403, "board runs can't change the alerts' settings".into()));
     }
     let runner = &h.runner;
     let (p, m) = (&r.parts, r.method.as_str());
@@ -154,7 +154,7 @@ async fn helper(h: &Helper, r: &Req) -> Answer {
         return Ok(runner.status().await);
     }
     if m != "GET" {
-        (r.user)("Changing the helper".into()).await?;
+        (r.user)("Changing the alerts".into()).await?;
     }
     let lines = || json!(runner.settings.get().feedback);
     match (p.get(1).map(String::as_str), p.len(), m) {
@@ -303,7 +303,7 @@ async fn notify(h: &Helper, r: &Req) -> Answer {
         return Err((404, format!("ticket {id} not found")));
     }
     if r.run.as_deref() != Some(format!("{slug}/{id}").as_str()) || r.huddle {
-        return Err((403, "only the ticket's own Claude sends it a notification, from its run or chat".into()));
+        return Err((403, "only the ticket's own teammate sends it a notification, from its run or chat".into()));
     }
     if let Some(t) = h.core.board.ticket(&slug, &id)
         && t.hidden_tool()

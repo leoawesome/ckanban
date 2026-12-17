@@ -424,6 +424,7 @@ impl RunLoop {
         for slug in self.boards() {
             let list = self.tickets.list(&slug);
             for t in list.tickets.iter() {
+                self.cut_ghosts(&slug, t);
                 // A run asked to do the job as one session and the daemon stopped before that run's end switched it:
                 // switch it now and continue the same session as a work run (instead of waking it as a main ticket).
                 if t.is("oneSessionAsked") && !self.is_running(&slug, &t.id) {
@@ -505,21 +506,31 @@ impl RunLoop {
             // Messages a restarted chat run never got to: answer them now.
             let list = self.tickets.list(&slug);
             for t in list.tickets.iter() {
-                let Some(next) = self.waiting(&slug, &t.id).into_iter().next() else { continue };
-                if self.is_running(&slug, &t.id) || t.status == "ready" || t.is("slotWait") || corrupt(t) {
-                    continue;
+                // A resting teammate reads the user's messages when it is back, not because the board restarted.
+                if crate::index::desk::rest(t).is_some() {
+                    self.keep_held(&slug, &t.id);
                 }
-                let t = self.get(&slug, &t.id).unwrap_or_else(|| t.clone());
-                let chat = rules::chat_for(&t.json, &next);
-                if rules::takes_slot(Some(&chat), t.main) && chat.act() && self.folder_busy(&slug, &t) {
-                    let _ = self.wait_for_slot(&slug, &t.id);
-                } else {
-                    self.start(&slug, &t.id, Some(chat), Some(super::board::msg_id(&next).to_string()));
-                }
+                self.answer_waiting(&slug, &t.id);
             }
         }
         // Requests to turn version history on saved before the restart, once their folder is free.
         self.check_version_history_requests();
+    }
+
+    /// Starts a reply to the first message that waits in an idle ticket's queue (the rest follow in its run). A ticket in
+    /// Ready or waiting for the folder takes them when it starts.
+    pub(super) fn answer_waiting(&self, slug: &str, id: &str) {
+        let Some(next) = self.waiting(slug, id).into_iter().next() else { return };
+        let Some(t) = self.get(slug, id) else { return };
+        if self.is_running(slug, id) || t.status == "ready" || t.is("slotWait") || corrupt(&t) {
+            return;
+        }
+        let chat = rules::chat_for(&t.json, &next);
+        if rules::takes_slot(Some(&chat), t.main) && chat.act() && self.folder_busy(slug, &t) {
+            let _ = self.wait_for_slot(slug, id);
+        } else {
+            self.start(slug, id, Some(chat), Some(super::board::msg_id(&next).to_string()));
+        }
     }
 
     // ---- One-click recovery from a lost or busy session ----
@@ -538,7 +549,7 @@ impl RunLoop {
             return Err(RunError::other("ticket file is corrupt"));
         }
         if self.is_running(slug, id) {
-            return Err(RunError::conflict("Claude is already working on this ticket"));
+            return Err(RunError::conflict("A teammate is already working on this ticket"));
         }
         Ok(t)
     }
@@ -547,7 +558,7 @@ impl RunLoop {
     pub fn start_fresh(&self, slug: &str, id: &str) -> Result<Arc<Tk>, RunError> {
         self.recoverable(slug, id)?;
         self.patch(slug, id, obj(json!({ "sessionId": uuid(), "sessionStarted": false, "freshSession": true, "carryChat": null })))?;
-        self.note(slug, id, "Started a fresh session: the previous conversation is gone, so Claude continues from the ticket, its last result and the branch as it is now.");
+        self.note(slug, id, "Started a fresh session: the previous conversation is gone, so your teammate continues from the ticket, its last result and the branch as it is now.");
         self.requeue(slug, id)
     }
 
@@ -558,7 +569,7 @@ impl RunLoop {
             return Err(RunError::other("ticket file is corrupt"));
         }
         if self.is_running(slug, id) {
-            return Err(RunError::conflict("Claude is working on this ticket; start a fresh chat once Claude is done"));
+            return Err(RunError::conflict("A teammate is working on this ticket; start a fresh chat once they are done"));
         }
         if t.is("freshSession") {
             return Ok(t);

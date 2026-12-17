@@ -105,7 +105,7 @@ A huddle is a shared room where several headless Claude sessions work on one tic
 
 - **Teammates**: built-in ones (main, reviewer, qa, qa-lead, engineer, designer, security, researcher, ux-critic, facilitator, blast-radius, breaker) plus yours. *blast-radius* checks what else a small change to shared code or a data format can break; *breaker* tries to break risky logic. Each has a role, prompt, default model, mode, lead and edit rights, with usage stats from every board's huddles, its notes and recent huddles. *Copy to customise* overrides a built-in; save for all boards or just this one (deleting falls back to the level below). *Start huddle with @name* uses the open ticket, or creates a new Planning ticket.
 - **Squads**: whole huddles (roster, rounds, budget, report format), such as the built-in *Design review*, *Plan review* and the *Plan critique* debate (*Auto review* and *Auto review (important)* are what auto huddles use). Save a huddle that worked as a squad and run it again on any ticket. A huddle started from a squad gets its rules as the pinned brief.
-- **Notes for all**: notes every teammate gets, next to the per-role notes.
+- **Notes for all**: notes every teammate gets, next to the per-role notes. For one board they are kept in the board's own list of lessons, so every run on that board gets them, and every run also gets what its own teammate learned.
 - **Learned**: rules and notes the board saved on its own from repeated corrections and huddle lessons, what its weekly tidy merged, rewrote or removed, and lessons seen only once. Each has *Undo*; nothing asks first.
 - **Claude proposes teammates**: in a ticket chat, Claude can suggest a new teammate (or a change to one) as a card with its prompt and reason. *Save teammate* saves it to all boards or this board, *Edit first* opens it in the Team tab. Runs can never save a teammate themselves.
 
@@ -183,7 +183,7 @@ On by default (a board that never saved the setting counts as on): with **claude
   mcp-seen.json                  MCP servers seen connected (so "needs auth" there counts as expired)
   snippets.json                  prompt snippets (⋯ → Snippets; scope "global" or a board slug), inserted with @name
   huddle-presets.json            teammates saved for all boards (huddle-templates.json: templates)
-  huddle-notes/<role>.md         notes every new teammate of that role gets
+  huddle-notes/<role>.md         what that teammate learned (_all.md: what every teammate knows)
   devices.json                   shared devices (⋯ → Devices), for every board
   attachments/                   pasted images
   daemon.log                     background service log
@@ -198,7 +198,7 @@ On by default (a board that never saved the setting counts as on): with **claude
   profiles/<slug>/huddles/<id>.json              huddle (participants, findings) + <id>.messages.jsonl
   profiles/<slug>/huddle-presets.json            this board's teammates (also huddle-templates.json, huddle-notes/)
   profiles/<slug>/loops/<id>.json               automation (+ <id>.sh check script, <id>.state.json)
-  profiles/<slug>/learned-rules.md              rules learned from your corrections
+  profiles/<slug>/learned-rules.md              what every teammate on this board knows
 ```
 
 Env overrides: `CKANBAN_HOME`, `CKANBAN_PORT`, `CKANBAN_REMOTE_PORT`, `CKANBAN_CLAUDE_BIN`, `CKANBAN_ARTIFACT_MODEL` (model of the artifact helper, default `haiku`).

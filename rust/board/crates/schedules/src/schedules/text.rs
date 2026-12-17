@@ -163,7 +163,7 @@ pub fn outside_block(service: &str, item: &Item, summary: Option<&str>) -> Strin
     }
     if let Some(s) = summary.map(js::trim).filter(|s| !s.is_empty()) {
         lines.push(String::new());
-        lines.push(format!("Summary by Claude: {s}"));
+        lines.push(format!("Summary: {s}"));
     }
     if let Some(t) = item.text.as_deref().map(js::trim).filter(|t| !t.is_empty()) {
         lines.push(String::new());

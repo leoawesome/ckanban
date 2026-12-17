@@ -1,12 +1,12 @@
-// Board settings → AI and models: which AI new tickets start on, one card per AI (sign-in, plan usage, the model and
+// Board settings → AI and models: who new tickets start with (an AI, while the board has no default teammate), one card per AI (sign-in, plan usage, the model and
 // effort its tickets use when they don't pick their own; Claude's card also lists the Claude accounts, read only, and
-// Ultracode), then the main ticket and task models table. Every list here comes from PROVIDERS and the server's entries
+// Ultracode), then who does tasks (TasksGroup.tsx). Every list here comes from PROVIDERS and the server's entries
 // (GET /api/providers): a later AI needs no change.
 import { useId, useState } from "react";
 import { api } from "../../lib/api";
 import type { ProviderInfo } from "../../lib/api/types/providers";
-import { EFFORTS, MODELS, modelOptions, PROVIDERS, TASK_ROWS, type ProviderId } from "../../lib/models";
-import { AI_NAMES, aiEfforts, aiModelLabel, aiModelOptions, defaultAiModel } from "../../lib/aiModels";
+import { EFFORTS, MODELS, modelOptions, PROVIDERS, type ProviderId } from "../../lib/models";
+import { AI_NAMES, aiEfforts, aiModelOptions, defaultAiModel } from "../../lib/aiModels";
 import { providerInfo, setProviders, useProviders, useWantUsage } from "../../hooks/useProviders";
 import { useNow } from "../../hooks/useNow";
 import { Select } from "../../components/Select";
@@ -18,6 +18,8 @@ import { topPercent, usageLine as accountUsageLine, usageOf } from "../claudeAcc
 import { usageTone, type UsageResult } from "../usage/usage";
 import { accountsNote, accountWarning, accountWindowsLine } from "./boardSettingsText";
 import { Group, HeadAction, Row, SwitchRow } from "./settingsParts";
+import { TasksGroup, type useBoardTeammates } from "./TasksGroup";
+import { MateRow, SmallJobsRow, smallJob, type OpenTeam } from "./WhoRows";
 import type { BoardForm } from "./useBoardForm";
 
 /** Every AI but Claude, in the server's order: the ones with their own board model and effort. */
@@ -29,12 +31,12 @@ export type AiDefaults = Record<OtherAi, { model: string; effort: string }>;
 /** Which AI runs the board's own helpers (each null on the server for Claude). */
 export type HelperAis = { huddleProvider: ProviderId; helperProvider: ProviderId };
 export type HelperKey = keyof HelperAis;
-/** The picks in the order Settings shows them, with their labels. */
-export const HELPER_PICKS: { key: HelperKey; label: string }[] = [
-  { key: "huddleProvider", label: "Huddle helpers use" },
-  { key: "helperProvider", label: "Short answers use" },
-];
-/** AIs short answers can't run on (the server refuses them): they read outside text, and Codex
+/** The board's other AI picks: for teammates in a meeting that have no AI of their own, and for the small jobs while
+ *  no teammate does them (a board without a default teammate). */
+export const HELPER_PICKS: HelperKey[] = ["huddleProvider", "helperProvider"];
+const MEETING_LABEL = "In meetings, teammates without their own AI use";
+const SMALL_LABEL = "Small jobs use";
+/** AIs small jobs can't run on (the server refuses them): they read outside text, and Codex
  *  runs shell commands with the network on even when read only, Grok without asking. */
 export const NO_OUTSIDE_TEXT: ProviderId[] = ["codex", "grok"];
 const READS_OUTSIDE_TEXT: HelperKey[] = ["helperProvider"];
@@ -45,15 +47,15 @@ export const orList = (names: string[]): string => names.length > 1 ? `${names.s
 /** Whether tickets can run on this AI now (Claude always: it can't tell before a run). */
 export const aiUsable = (id: ProviderId, info: ProviderInfo | null): boolean => id === "claude" || (!!info?.installed && info.signedIn !== false);
 
-/** The other AIs the board shows in the task table and the cap's note: each once it is on this computer, or when the
+/** The other AIs the board shows in "Who does tasks" and the cap's note: each once it is on this computer, or when the
  *  board already uses it (new tickets or a task row). */
-export function aisInUse(list: ProviderInfo[] | null, f: Pick<BoardForm, "boardAi" | "taskPicks">): OtherAi[] {
-  return OTHER_AIS.filter((id) => !!providerInfo(list, id)?.installed || f.boardAi === id || f.taskPicks.some((p) => p.provider === id));
+export function aisInUse(list: ProviderInfo[] | null, f: Pick<BoardForm, "boardAi" | "tasks">): OtherAi[] {
+  return OTHER_AIS.filter((id) => !!providerInfo(list, id)?.installed || f.boardAi === id || Object.values(f.tasks).some((p) => p?.provider === id));
 }
 
-/** The other AIs with a card in "Your AIs": each in use, picked for one of the board's helpers, or with its own model
+/** The other AIs with a card in "Your AIs": each in use, picked for meetings or small jobs, or with its own model
  *  or effort on this board. */
-export function aiCards(list: ProviderInfo[] | null, f: Pick<BoardForm, "boardAi" | "taskPicks" | "aiDefaults" | "helperAis">): OtherAi[] {
+export function aiCards(list: ProviderInfo[] | null, f: Pick<BoardForm, "boardAi" | "tasks" | "aiDefaults" | "helperAis">): OtherAi[] {
   const inUse = aisInUse(list, f);
   const helpers: ProviderId[] = Object.values(f.helperAis);
   return OTHER_AIS.filter((id) => inUse.includes(id) || helpers.includes(id) || !!f.aiDefaults[id].model || !!f.aiDefaults[id].effort);
@@ -135,7 +137,13 @@ function ClaudeAccounts({ aUsage, onManage }: { aUsage: UsageResult | null; onMa
   );
 }
 
-export function AiSection({ f, onManageAccounts }: { f: BoardForm; onManageAccounts: () => void }) {
+export function AiSection({ f, team, onManageAccounts, onOpenTeam }: {
+  f: BoardForm; team: ReturnType<typeof useBoardTeammates>; onManageAccounts: () => void;
+  /** Close the window and open this teammate in Team. */
+  onOpenTeam?: OpenTeam;
+}) {
+  const starter = team.list?.teammates.find((m) => m.name === team.list?.default) ?? null;
+  const small = smallJob(team.list);
   const list = useProviders();
   useWantUsage();
   const accounts = useClaudeAccounts();
@@ -174,28 +182,34 @@ export function AiSection({ f, onManageAccounts }: { f: BoardForm; onManageAccou
 
   return (
     <>
-      <Group title="New tickets use">
-        <div className="bset-row stack">
-          <div className="segmented bset-seg wide" role="radiogroup" aria-label="New tickets use" aria-describedby={`${ids}-ai-help`}>
-            {choices.map((p) => {
-              const info = providerInfo(list, p);
-              const off = p !== boardAi && !aiUsable(p, info);
-              return (
-                <button key={p} type="button" role="radio" aria-checked={boardAi === p} className={boardAi === p ? "on" : ""} disabled={off}
-                  title={off ? aiState(info, AI_NAMES[p], mac).label : undefined} onClick={() => f.setBoardAi(p)}>
-                  {info?.name ?? AI_NAMES[p]}
-                </button>
-              );
-            })}
+      {starter ? (
+        <Group title="New tickets start with" foot="A ticket keeps its teammate until you change it there.">
+          <MateRow mate={starter} onOpenTeam={onOpenTeam} />
+        </Group>
+      ) : (team.list || team.failed) && (
+        <Group title="New tickets use">
+          <div className="bset-row stack">
+            <div className="segmented bset-seg wide" role="radiogroup" aria-label="New tickets use" aria-describedby={`${ids}-ai-help`}>
+              {choices.map((p) => {
+                const info = providerInfo(list, p);
+                const off = p !== boardAi && !aiUsable(p, info);
+                return (
+                  <button key={p} type="button" role="radio" aria-checked={boardAi === p} className={boardAi === p ? "on" : ""} disabled={off}
+                    title={off ? aiState(info, AI_NAMES[p], mac).label : undefined} onClick={() => f.setBoardAi(p)}>
+                    {info?.name ?? AI_NAMES[p]}
+                  </button>
+                );
+              })}
+            </div>
+            <span id={`${ids}-ai-help`} className="bset-row-help">
+              A ticket keeps its AI once its chat starts.
+              {blocked.map((p) => <span key={p} className="bset-why">{AI_NAMES[p]} can't be picked now: {aiState(providerInfo(list, p), AI_NAMES[p], mac).label.toLowerCase()}.</span>)}
+            </span>
           </div>
-          <span id={`${ids}-ai-help`} className="bset-row-help">
-            A ticket keeps its AI once its chat starts.
-            {blocked.map((p) => <span key={p} className="bset-why">{AI_NAMES[p]} can't be picked now: {aiState(providerInfo(list, p), AI_NAMES[p], mac).label.toLowerCase()}.</span>)}
-          </span>
-        </div>
-      </Group>
+        </Group>
+      )}
 
-      <Group title="Your AIs" plain foot="Used by tickets on that AI that don't pick their own. Changes apply from the next run."
+      <Group title="Your AIs" plain foot="Used by teammates on that AI that have no model of their own. Changes apply from the next run."
         action={<HeadAction onClick={check} disabled={checking} icon={<RefreshIcon size={12} aria-hidden />}>{checking ? "Checking…" : "Check again"}</HeadAction>}>
         {checkErr && <span className="field-error bset-check-err">{checkErr}</span>}
         <div className={`bset-ai-card${boardAi === "claude" ? " def" : ""}`}>
@@ -213,7 +227,7 @@ export function AiSection({ f, onManageAccounts }: { f: BoardForm; onManageAccou
             </div>
           </Row>
           <SwitchRow label={<>Ultracode <span className="badge stopped">Claude only</span></>} checked={f.ultracode} onChange={f.setUltracode}
-            help="Helper agents on every big task: more thorough, uses much more of your plan." />
+            help="Extra agents on every big task: more thorough, uses much more of your plan." />
         </div>
         {cards.map((id) => {
           const info = providerInfo(list, id);
@@ -237,92 +251,21 @@ export function AiSection({ f, onManageAccounts }: { f: BoardForm; onManageAccou
         })}
       </Group>
 
-      <TaskTable f={f} list={list} inUse={inUse} />
+      <TasksGroup f={f} team={team} list={list} inUse={inUse} />
 
-      <Group title="The board's helpers" foot={<>
-        Short answers are names for tickets, Say it simpler, Help me understand and the board's other quick checks. Another
-        AI than Claude uses its model above. Short answers read text from outside, so they run only on
-        Claude or Gemini, and on Gemini they can only read (no secret files, no web) and use the board's tools. A huddle
-        helper that already started keeps its AI. Changes apply from the next run.
+      <Group title="Meetings and small jobs" foot={<>
+        A teammate with an AI of its own keeps it. One that already started keeps the AI it has. Changes apply from the next run.
+        {!small && ` Small jobs read text from outside, so they run only on Claude or Gemini, and on Gemini they can only read (no secret files, no web) and use the board's tools.`}
       </>}>
-        {HELPER_PICKS.map(({ key, label }) => (
-          <Row key={key} label={label}>
-            <Select ariaLabel={label} value={f.helperAis[key]} onChange={(p) => f.setHelperAis({ ...f.helperAis, [key]: p })} options={helperOptions(key)} />
+        <Row label={MEETING_LABEL} help="If that AI can't work, the first one that can takes its place.">
+          <Select ariaLabel={MEETING_LABEL} value={f.helperAis.huddleProvider} onChange={(p) => f.setHelperAis({ ...f.helperAis, huddleProvider: p })} options={helperOptions("huddleProvider")} />
+        </Row>
+        {small ? <SmallJobsRow job={small} onOpenTeam={onOpenTeam} fallback={team.list?.default ?? null} /> : (team.list || team.failed) && (
+          <Row label={SMALL_LABEL}>
+            <Select ariaLabel={SMALL_LABEL} value={f.helperAis.helperProvider} onChange={(p) => f.setHelperAis({ ...f.helperAis, helperProvider: p })} options={helperOptions("helperProvider")} />
           </Row>
-        ))}
+        )}
       </Group>
     </>
-  );
-}
-
-/** Main ticket and tasks: which AI, model and effort each kind of task uses on this board. The AI column shows once
- *  another AI than Claude is in use. On a phone each row is a block (styles.css). */
-function TaskTable({ f, list, inUse }: { f: BoardForm; list: ProviderInfo[] | null; inUse: OtherAi[] }) {
-  const withAi = inUse.length > 0;
-  const otherNames = orList(inUse.map((id) => AI_NAMES[id]));
-  // The AI column's choices: the ticket's, Claude, then every other AI in use, in the server's order.
-  const aiColumn: { value: ProviderId | ""; label: string }[] = [
-    { value: "", label: "Same as ticket" },
-    ...PROVIDERS.filter((id) => id === "claude" || inUse.includes(id as OtherAi)).map((id) => ({ value: id, label: AI_NAMES[id] })),
-  ];
-  // What a task row on another AI left on "Board's" really uses: that AI's model and effort above, else its own
-  // defaults. Named in the row (closed picker), so the row says what runs.
-  const rowBoardModel = (id: OtherAi) => f.aiDefaults[id].model || defaultAiModel(providerInfo(list, id));
-  const rowBoardEffort = (id: OtherAi, rowModel: string): string | null => f.aiDefaults[id].effort
-    || providerInfo(list, id)?.models.find((m) => m.id === (rowModel || rowBoardModel(id)))?.defaultEffort || null;
-  return (
-    <Group title="Main ticket and tasks"
-      action={<HeadAction onClick={f.resetTaskPicks} disabled={f.taskPicksDefault}>Reset to defaults</HeadAction>}
-      foot={<>
-        A model the main ticket picks for one task still wins. Applies to new tasks.
-        {withAi && ` Same as ticket: the main ticket's AI, with these Claude models when that is Claude. The dollar cap doesn't apply to ${otherNames} tasks.`}
-      </>}>
-      <table className={`bset-tasks${withAi ? " with-ai" : ""}`}>
-        <thead><tr><th>Who</th>{withAi && <th>AI</th>}<th>Model</th><th>Effort</th></tr></thead>
-        <tbody>
-          <tr className="main-row">
-            <td className="bset-task-name"><b>Main ticket</b><small>The ticket you talk to</small></td>
-            {withAi && <td className="note-only" data-l="AI"><span className="bset-cell-note">Ticket's AI</span></td>}
-            <td className="bset-task-model" data-l="Model">
-              <Select ariaLabel="Main ticket model" className="roster-select" value={f.mainModel} onChange={f.setMainModel}
-                options={[{ value: "", label: "Same as the board's" }, ...modelOptions(f.mainModel)]} />
-            </td>
-            <td className="note-only" data-l="Effort"><span className="bset-cell-note">Board's</span></td>
-          </tr>
-          {TASK_ROWS.map((r, i) => {
-            const pick = f.taskPicks[i];
-            // A row on another AI than Claude: that AI's models and efforts, "Board's" naming what it uses.
-            const rowAi = pick.provider && pick.provider !== "claude" ? pick.provider : null;
-            const rowInfo = rowAi ? providerInfo(list, rowAi) : null;
-            return (
-              <tr key={r.label}>
-                <td className="bset-task-name"><b>{r.label}</b><small>{r.what}</small></td>
-                {withAi && (
-                  <td className="bset-task-ai" data-l="AI">
-                    <Select ariaLabel={`${r.label} AI`} className="roster-select" value={pick.provider ?? ""}
-                      onChange={(v) => f.setTaskAi(i, v)}
-                      options={aiColumn.map((o) => ({ ...o, disabled: o.value !== "" && o.value !== pick.provider && !aiUsable(o.value, providerInfo(list, o.value)) }))} />
-                  </td>
-                )}
-                <td className="bset-task-model" data-l="Model">
-                  <Select ariaLabel={`${r.label} model`} className="roster-select" value={pick.model}
-                    onChange={(v) => f.setTaskPick(i, { model: v })}
-                    options={rowAi ? [{ value: "", label: "Board's model", hint: rowBoardModel(rowAi) ? aiModelLabel(rowAi, rowBoardModel(rowAi)!, rowInfo) : undefined }, ...aiModelOptions(rowAi, rowInfo, pick.model || null)] : modelOptions(pick.model)}
-                    renderValue={rowAi ? (o) => (o?.value === "" && rowBoardModel(rowAi) ? aiModelLabel(rowAi, rowBoardModel(rowAi)!, rowInfo) : o?.label) : undefined} />
-                </td>
-                <td className="bset-task-effort" data-l="Effort">
-                  <Select ariaLabel={`${r.label} effort`} className="roster-select" value={pick.effort}
-                    onChange={(v) => f.setTaskPick(i, { effort: v })}
-                    options={rowAi
-                      ? [{ value: "", label: "Board's", hint: rowBoardEffort(rowAi, pick.model) ?? undefined }, ...aiEfforts(rowAi, rowInfo, pick.model || rowBoardModel(rowAi)).map((e) => ({ value: e, label: e }))]
-                      : EFFORTS.map((e) => ({ value: e, label: e }))}
-                    renderValue={rowAi ? (o) => (o?.value === "" ? rowBoardEffort(rowAi, pick.model) ?? o.label : o?.label) : undefined} />
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </Group>
   );
 }

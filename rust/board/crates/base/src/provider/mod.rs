@@ -76,7 +76,7 @@ pub fn not_available(id: &str) -> String {
 }
 
 /// Which provider works a ticket, by its layers (each `None` or empty when unset): the ticket's own `provider`, else
-/// (tool tickets) its kind's Task models row, else the main ticket's, else the board's, else Claude. Pure: the callers
+/// (tool tickets) its kind's "Who does tasks" row, else the main ticket's, else the board's, else Claude. Pure: the callers
 /// look the layers up (`RunLoop::provider_id_of`, the create route for a new tool ticket).
 pub fn resolve_provider<'a>(own: Option<&'a str>, kind_row: Option<&'a str>, main: Option<&'a str>, board: Option<&'a str>) -> &'a str {
     [own, kind_row, main, board].into_iter().flatten().find(|p| known_provider(p)).unwrap_or(CLAUDE)
@@ -111,7 +111,7 @@ pub fn pick_refusal(key: &str, id: &str) -> Option<String> {
         return None;
     }
     let what = match key {
-        HELPER_AI => "short helper answers",
+        HELPER_AI => "small jobs",
         _ => return None,
     };
     let why = if id == GROK { "it runs commands without asking" } else { "it runs shell commands with the network on even when read only" };

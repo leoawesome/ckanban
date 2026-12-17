@@ -15,16 +15,15 @@ export const familyBusy = (t: Placed): boolean => !!t.main && (
 /** claude: dropping a card here makes Claude start (or it is running). */
 export const COLUMNS: { id: Status; label: string; hint: string; claude: boolean }[] = [
   { id: "backlog", label: "Backlog", hint: "Park ideas. Nothing runs.", claude: false },
-  { id: "planning", label: "Planning", hint: "Claude interviews you and shapes the ticket", claude: true },
-  { id: "ready", label: "Queued", hint: "Claude starts the work on its own right away", claude: true },
-  { id: "in_progress", label: "In Progress", hint: "Claude is working, or queued until the folder is free", claude: true },
+  { id: "planning", label: "Planning", hint: "Your teammate interviews you and shapes the ticket", claude: true },
+  { id: "ready", label: "Queued", hint: "Your teammate starts the work on its own right away", claude: true },
+  { id: "in_progress", label: "In Progress", hint: "Your teammate is working, or queued until the folder is free", claude: true },
   { id: "review", label: "Review", hint: "Your turn: check the result", claude: false },
   { id: "done", label: "Done", hint: "Finished", claude: false },
 ];
 
-/** A column's hint naming AI `ai` where it names Claude ("Codex interviews you and shapes the ticket"); with "Claude" the
- *  words stay as they are. */
-export const columnHint = (hint: string, ai: string): string => hint.replace(/\bClaude\b/g, ai);
+/** A column's hint naming who starts ("@rex interviews you and shapes the ticket") where it says "your teammate". */
+export const columnHint = (hint: string, ai: string): string => hint.replace(/^Your teammate\b/, ai).replace(/\byour teammate\b/g, ai);
 
 /** Columns the board shows: queued (`ready`) tickets sit in In Progress, under the running ones. */
 export const BOARD_COLUMNS = COLUMNS.filter((c) => c.id !== "ready");
@@ -130,12 +129,12 @@ export function nextInColumn(tickets: Placed[], id: string): string | null {
 }
 
 /** The status menu: no Queued entry; In Progress starts the work now, or queues it until a slot is free. */
-export const STATUS_MENU = BOARD_COLUMNS.map((c) => (c.id === "in_progress" ? { ...c, hint: "Claude starts the work now, or as soon as a slot is free" } : c));
+export const STATUS_MENU = BOARD_COLUMNS.map((c) => (c.id === "in_progress" ? { ...c, hint: "Your teammate starts the work now, or as soon as a slot is free" } : c));
 
 /** Phone Move to list: one-line hints that fit at 390px. Only the columns that make Claude act get one; the desktop dropdown keeps STATUS_MENU's longer wording. */
 export const PHONE_MOVE_HINT: Partial<Record<Status, string>> = {
-  planning: "Talk it through with Claude first",
-  in_progress: "Claude starts now, or when a slot is free",
+  planning: "Talk it through with your teammate first",
+  in_progress: "Your teammate starts now, or when a slot is free",
 };
 
 /** The status a menu pick saves: In Progress on a ticket that isn't there yet queues it, since only Claude puts a ticket in progress. */

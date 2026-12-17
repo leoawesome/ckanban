@@ -269,7 +269,10 @@ pub fn view(p: &Obj, ais: Option<&[AiInfo]>, clock: &dyn Fn(f64) -> String) -> V
     let until = st.and_then(|s| text(s, "until")).map(str::to_string);
     let reason = st.or(acct_moved).and_then(|s| text(s, "reason")).map(str::to_string);
     let at = until.as_deref().and_then(ckanban_core::time::parse_date).map(clock);
+    // A meeting that hasn't started (`meeting.rs`): the seat's own AI may be fine.
+    let meeting = st.is_some_and(|s| b(s, "meeting"));
     let line = match (kind, reason.as_deref()) {
+        ("paused", Some(_)) if meeting => Some(format!("The meeting starts at {}, when everyone can come.", at.clone().unwrap_or_default())),
         ("fallback", Some(r)) if let Some(f) = acct_moved => Some(format!("{r}. On account {} for the rest of this huddle.", text(f, "toName").or_else(|| text(f, "to")).unwrap_or("?"))),
         ("fallback", Some(r)) => Some(format!("{r}. On {} for the rest of this huddle.", provider_name(&now_ai))),
         ("waiting", Some(r)) => Some(format!("{r}. Waiting for it until {}.", at.clone().unwrap_or_default())),
@@ -290,6 +293,7 @@ pub fn view(p: &Obj, ais: Option<&[AiInfo]>, clock: &dyn Fn(f64) -> String) -> V
         "line": line,
         "onPlan": now_ai != CLAUDE,
         "newFromGallery": b(p, "galleryNew"),
+        "meeting": meeting,
     })
 }
 

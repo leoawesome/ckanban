@@ -44,13 +44,13 @@ impl BoardHooks for Wired {
             if let Some(bad) = crate::sessions::cards::suggested_line_error(&text) {
                 return Err((400, format!("This suggestion can't be added: {bad}.")));
             }
-            let Some(h) = self.helper.get() else { return Err((503, "the helper isn't running".to_string())) };
+            let Some(h) = self.helper.get() else { return Err((503, "nothing watches the alerts right now".to_string())) };
             let key = |x: &str| crate::runs::js::trim(&crate::runs::js::squash_ws(x)).to_lowercase();
             let lines = h.settings.get().feedback;
             let already = lines.iter().any(|f| key(f.get("text").and_then(Value::as_str).unwrap_or("")) == key(&text));
             let max = crate::helper::settings::FEEDBACK_LINES_MAX;
             if !already && lines.len() >= max {
-                return Err((409, format!("What the helper knows about you is full ({max} lines). Remove a line in Notifications, then tap Add again.")));
+                return Err((409, format!("What your teammate knows about you is full ({max} lines). Remove a line in Notifications, then tap Add again.")));
             }
             if !already {
                 h.settings.add_feedback(Some(&Value::String(text)), "suggested").map_err(|e| (400, e))?;
@@ -136,6 +136,15 @@ impl BoardHooks for Wired {
         let Some(r) = &self.runs else { return Err((409, format!("handing a ticket to another AI is {}", super::hooks::NOT_YET))) };
         let paused = r.runs.tickets.get(slug, id).is_some_and(|t| t.s("outcome") == Some("limit"));
         r.runs.hand_off(slug, id, to, paused).map(|_| ()).map_err(|e| (e.status, e.message))
+    }
+
+    fn seat_fields(&self, slug: &str, name: &str) -> Result<Map<String, Value>, (u16, String)> {
+        let Some(r) = &self.runs else { return Err((409, format!("teammates on tickets are {}", super::hooks::NOT_YET))) };
+        r.runs.seat(slug, name).map(|s| s.fields()).map_err(|e| (e.status, e.message))
+    }
+
+    fn can_work(&self, ai: &str, account: Option<&str>) -> bool {
+        self.runs.as_ref().is_none_or(|r| r.runs.can_take(ai, account))
     }
 
     fn suggest_parent(&self, slug: &str, id: &str) {
@@ -354,11 +363,10 @@ impl crate::git::ops::BoardOps for TicketOps {
         ckanban_core::DataDir::new(self.tickets.root().to_path_buf()).list_profiles().unwrap_or_default().into_iter().map(|p| Value::Object(p.record.0)).collect()
     }
     fn save_profile(&self, profile: Value) {
-        let Value::Object(map) = profile.clone() else { return };
+        let Value::Object(map) = profile else { return };
         let slug = map.get("slug").and_then(Value::as_str).unwrap_or("").to_string();
-        let data = ckanban_core::DataDir::new(self.tickets.root().to_path_buf());
-        match (ckanban_core::home::Profile { record: ckanban_core::record::JsonRecord(map) }).save(&data) {
-            Ok(()) => self.tickets.bus.emit_json(json!({ "type": "profile.updated", "slug": slug, "profile": profile })),
+        match crate::team::ai_rows::save_profile_keeping_team(self.tickets.root(), &slug, map) {
+            Ok(profile) => self.tickets.bus.emit_json(json!({ "type": "profile.updated", "slug": slug, "profile": profile })),
             Err(e) => eprintln!("[board] profile {slug}: {e}"),
         }
     }

@@ -1,3 +1,4 @@
+import { useDeskName } from "../ticket/DeskName";
 import { useRef, useState } from "react";
 import { api, type Idea, type IdeaCard } from "../../lib/api";
 import { CheckIcon } from "../../components/icons";
@@ -18,6 +19,7 @@ export function IdeaRow({ slug, ticketId, idea, card, boxBusy, onOpenTicket, onE
   onOpenTicket?: (id: string) => void;
   onError?: (msg: string) => void;
 }) {
+  const { Who } = useDeskName();
   const [busy, setBusy] = useState<"doing" | "ticket" | "dismissed" | null>(null);
   // Set before the first await, so a double tap within one render sends once.
   const going = useRef(false);
@@ -48,7 +50,7 @@ export function IdeaRow({ slug, ticketId, idea, card, boxBusy, onOpenTicket, onE
           )}
         </div>
       ) : card?.state === "doing" ? (
-        <div className="idea-done checking">Claude is checking this on this ticket</div>
+        <div className="idea-done checking">{Who} is checking this on this ticket</div>
       ) : card?.state === "dismissed" ? (
         <div className="idea-done">Dismissed</div>
       ) : (

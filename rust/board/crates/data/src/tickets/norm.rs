@@ -61,7 +61,7 @@ pub fn valid_effort(name: &str) -> bool {
     EFFORTS.contains(&name)
 }
 
-/// `kindDefaults(kind, profile)`: a tool ticket's model and effort from its kind (the board's Task models override,
+/// `kindDefaults(kind, profile)`: a tool ticket's model and effort from its kind (the board's `taskModels` override,
 /// else the default). None for no kind or an unknown one. Claude's names: a row that picks another AI is left out
 /// here (see `kind_row`).
 pub fn kind_defaults(kind: Option<&str>, task_models: Option<&Value>) -> Option<(String, String)> {
@@ -69,18 +69,15 @@ pub fn kind_defaults(kind: Option<&str>, task_models: Option<&Value>) -> Option<
     let (_, model, effort) = KIND_DEFAULTS.iter().find(|(k, _, _)| *k == kind)?;
     let o = task_models.and_then(|v| v.get(kind)).filter(|o| row_provider(o).is_none_or(|p| p == crate::provider::CLAUDE));
     let text = |k: &str| o.and_then(|o| o.get(k)).and_then(Value::as_str).filter(|s| !s.is_empty());
-    Some(match (text("model"), text("effort")) {
-        (Some(m), Some(e)) => (m.to_string(), e.to_string()),
-        _ => (model.to_string(), effort.to_string()),
-    })
+    Some((text("model").unwrap_or(model).to_string(), text("effort").unwrap_or(effort).to_string()))
 }
 
-/// A Task models row's AI (`provider`), None when it is empty ("same as the ticket").
+/// A `taskModels` row's AI (`provider`), None when it is empty ("same as the ticket").
 fn row_provider(row: &Value) -> Option<&str> {
     row.get("provider").and_then(Value::as_str).filter(|p| !p.is_empty())
 }
 
-/// The AI a kind's Task models row picks, if it picks one.
+/// The AI a kind's `taskModels` row picks, if it picks one.
 pub fn kind_provider<'a>(kind: Option<&str>, task_models: Option<&'a Value>) -> Option<&'a str> {
     let kind = kind.filter(|k| !k.is_empty())?;
     task_models.and_then(|v| v.get(kind)).and_then(row_provider)

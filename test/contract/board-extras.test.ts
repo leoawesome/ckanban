@@ -5,8 +5,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Daemon, startDaemon } from "./daemon";
-import { asUser } from "./user-browser";
+import { type Daemon, startDaemon, until } from "./daemon";
+import { MANY_USER_REQUESTS_MS, asUser } from "./user-browser";
 
 const SLUG = "extras";
 const A = "t_20261101_aaaa";
@@ -114,7 +114,7 @@ describe("learned", () => {
     expect((await d.api("POST", `${base}/learned/lessons/c_raw/keep`, {})).data.state).toBe("watching");
     expect((await d.api("GET", `${base}/learned/lessons/c_raw/keep`)).status).toBe(404);
     expect((await d.api("POST", `${base}/learned/lessons/c_raw/whatever`, {})).status).toBe(404);
-  });
+  }, MANY_USER_REQUESTS_MS);
 
   test("undo and redo a saved lesson: the file goes back, the lesson is marked undone", async () => {
     const was = rules();
@@ -129,15 +129,17 @@ describe("learned", () => {
     expect(redone.data.undoneAt).toBeNull();
     expect(rules()).toBe(was);
     expect((await d.api("POST", `${base}/learned/changes/nope/undo`, {})).status).toBe(404);
-  });
+  }, MANY_USER_REQUESTS_MS);
 });
 
 describe("find links", () => {
   test("Claude's links that can be made, tool tickets left out; a board run is refused", async () => {
     expect((await d.api("POST", `${base}/find-links`, {}, { origin: d.url, [RUN]: `${SLUG}/${A}` })).status).toBe(403);
+    // The answer names who looked: Claude's own teammate, once the one-time move at the first start made it.
+    await until(async () => (await d.api("GET", `${base}/teammates`)).data.default === "claude", 45_000, "the default teammate");
     const r = await asUser(d.url, "POST", `${base}/find-links`, {});
     expect(r.status).toBe(200);
-    expect(r.data).toEqual({ links: [{ id: B, parent: A, reason: "Same piece of work" }], checked: 2 });
+    expect(r.data).toEqual({ links: [{ id: B, parent: A, reason: "Same piece of work" }], checked: 2, by: { name: "claude", label: "Claude", face: null } });
   });
 });
 

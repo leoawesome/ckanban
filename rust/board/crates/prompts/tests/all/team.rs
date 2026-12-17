@@ -37,6 +37,7 @@ fn role_notes(v: &Value) -> RoleNotes {
                         date: n["date"].as_str().map(String::from),
                         huddle: n["huddle"].as_str().map(String::from),
                         replies: n["replies"].as_bool(),
+                        ..Default::default()
                     })
                     .collect()
             })
@@ -93,10 +94,6 @@ fn run(f: &str, a: &[Value]) -> Result<Value, String> {
             Ok(Value::from(notes::serialize_notes(a[0].as_str().unwrap(), Scope::of(a[1].as_str().unwrap()).unwrap(), &ns)))
         }
         "cleanNotes" => notes::clean_notes(a0).map(|n| serde_json::to_value(n).unwrap()),
-        "lessonsSection" => {
-            let role = arg(a, 1).map(role_notes);
-            Ok(Value::from(notes::lessons_section(&role_notes(&a[0]), role.as_ref(), arg(a, 2).and_then(Value::as_str))))
-        }
         "cleanLessons" => notes::clean_lessons(a0).map(|l| serde_json::to_value(l).unwrap()),
         "teammateProposal" => proposal::teammate_proposal(a0).map(Value::Object),
         "parseTeammateProposal" => Ok(proposal::parse_teammate_proposal(a0).map(Value::Object).unwrap_or(Value::Null)),

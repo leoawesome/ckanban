@@ -60,6 +60,8 @@ pub struct Origin {
     pub auto: Option<AutoStart>,
     /// The host's run because the user asked in its chat (trigger "user").
     pub by_user: Option<UserStart>,
+    /// The user's own start: who goes in now, or when it starts (`meeting.rs`). Ignored for the two above.
+    pub how: super::meeting::MeetingStart,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -123,7 +125,7 @@ pub trait HuddleRunner: Send + Sync {
     fn after_close(&self, _h: &Huddles, _slug: &str, _hid: &str) {}
     /// After a hand-in hit a conflict: a fresh copy for the helper now (`copyFor`). Err: its next run makes one.
     fn fresh_copy(&self, _h: &Huddles, _slug: &str, _hid: &str, _handle: &str, _host_dir: &Path) -> Result<(), String> {
-        Err("no helper runs in this board yet".into())
+        Err("no teammate runs in this board yet".into())
     }
     /// Helpers run on this board (the stand-in runs none, and leaves their state for a board that can).
     fn runs_agents(&self) -> bool {
@@ -142,6 +144,10 @@ pub trait HuddleRunner: Send + Sync {
     /// it waits for the board's auto-huddle slot), whether it waits, and the template.
     fn start_auto(&self, _h: &Huddles, _slug: &str, _host: &str, _input: &AutoInput) -> R<(Option<Obj>, bool, String)> {
         fail(503, "auto huddles are not in the Rust board yet")
+    }
+    /// The AIs and Claude accounts as helper runs see them now (blocking); None: the board's own states.
+    fn people_now(&self) -> Option<super::meeting::Now> {
+        None
     }
     /// After a resume: held seats look at their AIs again now (the budget may let Claude run again).
     fn recheck_held(&self, _h: &Huddles, _slug: &str, _hid: &str) {}
@@ -425,7 +431,7 @@ impl Huddles {
                 }
             }
         }
-        for k in ["status", "stopReason", "learnings", "handIns", "host", "hostRules", "topic"] {
+        for k in ["status", "stopReason", "learnings", "handIns", "host", "hostRules", "topic", "waitUntil", "waitedUntil", "leftOut", "cancelledAt"] {
             match was.get(k) {
                 Some(v) => {
                     h.insert(k.into(), v.clone());
@@ -451,7 +457,7 @@ impl Huddles {
         let (slug2, id2) = (slug.to_string(), id.clone());
         self.after(move |me| {
             if me.files.get(&slug2, &id2).is_some() {
-                let _ = me.system(&slug2, &id2, "Huddle file edited outside the board. Changes there to lead, canEdit, the host, the limits, the status, the costs, the participants, the learnings, the hand-ins or the copies of the folder were ignored; only the board changes them.", &[]);
+                let _ = me.system(&slug2, &id2, "Huddle file edited outside the board. Changes there to lead, canEdit, who runs it, the limits, the status, the costs, the participants, the learnings, the hand-ins or the copies of the folder were ignored; only the board changes them.", &[]);
             }
         });
         h
@@ -473,16 +479,6 @@ impl Huddles {
         self.is_running(slug, h, p)
     }
 
-    /// `view` as seat `handle` may read it (`GET /huddles/:hid` from a helper): without the pinned findings until it
-    /// has posted its own report, when it has a twin group (`twins::findings_held`).
-    pub fn huddle_seen_by(&self, slug: &str, h: &Obj, handle: &str) -> Value {
-        let mut v = self.view(slug, h);
-        if !super::twins::kept_apart(h, handle).is_empty() && super::twins::findings_held(h, &self.files.messages(slug, s(h, "id")), handle) {
-            v["findings"] = json!([]);
-        }
-        v
-    }
-
     /// `view`: the huddle as the API sends it.
     pub fn view(&self, slug: &str, h: &Obj) -> Value {
         let msgs = if s(h, "status") == "closed" { Arc::default() } else { self.files.messages(slug, s(h, "id")) };
@@ -498,12 +494,18 @@ impl Huddles {
             let t = self.ticket(slug, s(h, "hostTicket"));
             t.and_then(|t| t.get("claudeAccount").and_then(|a| a.get("id")).filter(|v| v.is_string()).cloned()).unwrap_or(Value::Null)
         };
+        let gone = self.gone_names(slug, h);
         let mut ps: Vec<Value> = participants(h)
             .into_iter()
             .map(|p| {
                 let running = self.is_running(slug, h, p);
                 let mut v = p.clone();
                 v.shift_remove("token");
+                // Left by the twin reviewers of older huddles; nothing reads them any more.
+                v.shift_remove("twinOf");
+                if s(p, "addedBy") == "second-opinion" {
+                    v.shift_remove("addedBy");
+                }
                 // The Claude account this seat's current or last run used (null: not on Claude, or not run yet).
                 let account = if s(p, "kind") == "ticket-main" { host_account() } else { p.get("account").filter(|v| v.is_string()).cloned().unwrap_or(Value::Null) };
                 v.insert("account".into(), account);
@@ -513,7 +515,10 @@ impl Huddles {
                 v.insert("running".into(), running.into());
                 if s(p, "kind") == "agent" {
                     v.insert("ai".into(), super::seat_ai::view(p, None, &clock));
-                    v.insert("twin".into(), super::twins::twin_view(h, p));
+                    let is_gone = gone.as_ref().map_or(b(p, "gone"), |g| opt_s(p, "preset").is_some_and(|n| g.iter().any(|x| x == n)));
+                    v.insert("gone".into(), is_gone.into());
+                    let doing = if s(h, "status") == "closed" { Value::Null } else { super::meeting::doing(p, &msgs, self.working(slug, h, p), now_ms) };
+                    v.insert("doing".into(), doing);
                 }
                 let live = if running { runner.turn_cost(slug, s(h, "id"), s(p, "handle")) } else { 0.0 };
                 if live > 0.0 {
@@ -542,6 +547,7 @@ impl Huddles {
             out.insert("planBudget".into(), budget);
         }
         out.insert("participants".into(), Value::Array(ps));
+        out.insert("progress".into(), super::meeting::progress_view(h, now_ms));
         let (quiet, idle_since) = self.quiet(slug, h, &msgs);
         out.insert("quiet".into(), quiet.into());
         out.insert("idleSince".into(), idle_since.map(Value::from).unwrap_or(Value::Null));
@@ -626,13 +632,23 @@ impl Huddles {
             let close_ask = close_ask(self, slug, h, &msgs, t);
             let working = if live { agents.iter().filter(|p| self.working(slug, h, p)).count() } else { 0 };
             let helpers_working = if live { helpers.iter().filter(|p| self.working(slug, h, p)).count() } else { 0 };
+            // Helpers that had their turn and neither work nor wait for one now.
+            let done = helpers
+                .iter()
+                .filter(|p| {
+                    let wait = runner.agent(slug, hid, s(p, "handle")).is_some_and(|r| !r.stop_requested);
+                    opt_s(p, "idleAt").is_some_and(|i| !i.is_empty()) && !wait && !self.working(slug, h, p)
+                })
+                .count();
             out.insert(
                 s(h, "hostTicket").to_string(),
                 json!({
+                    "id": hid, "done": done, "startedAt": h.get("createdAt").cloned().unwrap_or(Value::Null),
                     "working": working, "queued": queued, "helpers": helpers.len(), "helpersWorking": helpers_working,
                     "findings": list(h, "findings").iter().filter(|x| s(x, "status") == "open").count(),
                     "tagged": tagged.len(), "learnings": learnings.len(), "closeRequest": h.get("closeRequest").is_some_and(|v| !v.is_null()),
                     "closeAsk": close_ask,
+                    "done": super::meeting::progress(h).0, "total": super::meeting::progress(h).1, "waitUntil": h.get("waitUntil"),
                     "since": times.iter().min(), "latest": times.iter().max(),
                 }),
             );
@@ -708,36 +724,6 @@ impl Huddles {
         let more = all.len() > limit;
         let page: Vec<&Value> = all[all.len().saturating_sub(limit)..].to_vec();
         Ok(json!({ "messages": page, "hasMore": more }))
-    }
-
-    /// `messages` as seat `handle` may read them (`huddle_read`).
-    /// `messages` as seat `handle` may read them (`huddle_read`): without its twin group's posts until it has posted
-    /// its own report (`twins`).
-    pub fn messages_seen_by(&self, slug: &str, hid: &str, handle: &str, before: Option<f64>, since: Option<f64>, limit: Option<f64>) -> R<Value> {
-        let h = self.get(slug, hid)?;
-        let apart = super::twins::kept_apart(&h, handle);
-        if apart.is_empty() {
-            return self.messages(slug, hid, before, since, limit);
-        }
-        let all = self.files.messages(slug, hid);
-        let first = super::twins::first_post(&all, handle);
-        if first.is_some() {
-            return self.messages(slug, hid, before, since, limit);
-        }
-        let limit = limit.unwrap_or(100.0).clamp(1.0, 500.0) as usize;
-        let seq = |m: &Value| m.get("seq").and_then(Value::as_f64).unwrap_or(0.0);
-        let seen: Vec<&Value> = all.iter().filter(|m| !super::twins::hidden(m, &apart, first)).collect();
-        if let Some(sn) = since {
-            let after: Vec<&Value> = seen.into_iter().filter(|m| seq(m) > sn).collect();
-            let more = after.len() > limit;
-            return Ok(json!({ "messages": after.into_iter().take(limit).collect::<Vec<_>>(), "hasMore": more }));
-        }
-        let seen: Vec<&Value> = match before {
-            Some(bf) => seen.into_iter().filter(|m| seq(m) < bf).collect(),
-            None => seen,
-        };
-        let more = seen.len() > limit;
-        Ok(json!({ "messages": seen[seen.len().saturating_sub(limit)..].to_vec(), "hasMore": more }))
     }
 
     /// `identify`: the participant a request comes from.
@@ -830,7 +816,7 @@ impl Huddles {
         }
         let why = opt_s(&p, "statusReason").filter(|x| !x.is_empty()).or_else(|| (s(&p, "status") == "failed").then(|| s(&p, "error")).filter(|x| !x.is_empty()));
         let text = format!(
-            "@{handle} (the host) is {}{}. @main runs the huddle again: the idle watchdog, the notes, the budget warnings and the hand-ins go to @main until @{handle} is back.",
+            "@{handle} (who ran the huddle) is {}{}. @main runs the huddle again: the idle watchdog, the notes, the budget warnings and the hand-ins go to @main until @{handle} is back.",
             s(&p, "status"),
             why.map(|w| format!(": {w}")).unwrap_or_default()
         );
@@ -1107,6 +1093,16 @@ impl Huddles {
         {
             return fail(400, "maxCostUsd must be a positive amount");
         }
+        // The user's own start: only these people now, or everyone at a time.
+        let own_start = origin.auto.is_none() && origin.by_user.is_none();
+        let how = if own_start { origin.how.clone() } else { Default::default() };
+        let mut left: Vec<Obj> = Vec::new();
+        if how.only.is_some() && how.wait_until.is_some() {
+            return fail(400, "pass only (start now with these people) or waitUntil (start when everyone can come), not both");
+        }
+        if let Some(only) = &how.only {
+            (roster_in, left) = self.split_roster(slug, roster_in, only, ais)?;
+        }
         let tpl_cost = tpl.as_ref().and_then(|t| opt_f(t, "maxCostUsd"));
         let max_cost_usd = max_cost.or(tpl_cost).unwrap_or(DEFAULT_MAX_COST_USD);
         let asked = origin.auto.as_ref().and_then(|a| a.asked).or(origin.by_user.as_ref().and_then(|u| u.asked));
@@ -1121,7 +1117,8 @@ impl Huddles {
         } else {
             String::new()
         };
-        if let Some(open) = self.files.open(slug).iter().find(|h| s(h, "hostTicket") == host_id) {
+        let beside = |h: &Obj| origin.auto.is_some() && super::meeting::waiting(h);
+        if let Some(open) = self.files.open(slug).iter().find(|h| s(h, "hostTicket") == host_id && !beside(h)) {
             return fail(409, format!("ticket {host_id} already has an open huddle ({}); close it first", s(open, "id")));
         }
         let names: Vec<String> = self.preset_map(slug).iter().map(|p| s(p, "name").to_string()).collect();
@@ -1232,6 +1229,17 @@ impl Huddles {
         if opt_s(&h, "host").is_none() && (tpl.is_some() || origin.auto.is_some() || origin.by_user.is_some()) {
             h.insert("host".into(), agents.iter().find(|p| b(p, "lead")).map(|p| p["handle"].clone()).unwrap_or(Value::Null));
         }
+        let left_line = if left.is_empty() {
+            None
+        } else {
+            let (list, line) = Self::left_out(&left, &super::meeting::Now { ais: ais.to_vec(), accts: how.accts.clone() });
+            h.insert("leftOut".into(), list);
+            Some(line)
+        };
+        let now_ms = ckanban_core::time::now_ms();
+        if let Some(until) = how.wait_until {
+            super::meeting::hold(&mut h, until.max(now_ms), now_ms);
+        }
         self.save(slug, &h)?;
         if planning {
             self.write_proposal(slug, &id, &host);
@@ -1239,7 +1247,7 @@ impl Huddles {
         self.emit(json!({ "type": "huddle.updated", "profile": slug, "huddle": self.view(slug, &h) }));
         let who = agents.iter().map(|p| format!("@{} ({})", s(p, "handle"), s(p, "role"))).collect::<Vec<_>>().join(", ");
         let hosts = match opt_s(&h, "host") {
-            Some(x) => format!("@{x} hosts: it hands out the tasks, accepts the hand-ins and sends @main the final report."),
+            Some(x) => format!("@{x} runs it: it hands out the tasks, accepts the hand-ins and sends @main the final report."),
             None => "@main coordinates.".into(),
         };
         let from = tpl.as_ref().map(|t| format!(" from squad {}", jsv::js_string(t.get("label")))).unwrap_or_default();
@@ -1260,7 +1268,16 @@ impl Huddles {
             &[],
         )?;
         self.note_added(slug, &id, host_id, &added);
+        if let Some(line) = left_line {
+            self.system(slug, &id, &line, &[])?;
+        }
         let runner = self.runner();
+        if let Some(until) = how.wait_until {
+            self.system(slug, &id, &format!("The meeting waits until everyone can come and starts at {}. Close it to call it off.", crate::runloop::limit::clock_time(until.max(now_ms), now_ms)), &[])?;
+            // Its seats are paused: their timers start it (a time that is already over: at once).
+            runner.recheck_held(self, slug, &id);
+            return self.get(slug, &id);
+        }
         for p in &agents {
             runner.kickoff(self, slug, &id, s(p, "handle"));
         }
@@ -1481,7 +1498,7 @@ impl Huddles {
         self.system(
             slug,
             hid,
-            &format!("@{} asks to close the huddle: {why}. The summary is in the host ticket's outputs ({}). {next}", s(by, "handle"), summary_file(hid)),
+            &format!("@{} asks to close the huddle: {why}. The summary is in the ticket's outputs ({}). {next}", s(by, "handle"), summary_file(hid)),
             &[USER_HANDLE],
         )?;
         self.get(slug, hid)
@@ -1590,7 +1607,7 @@ impl Huddles {
             })?;
             let stopped = claude.iter().map(|p| format!("@{}", s(p, "handle"))).collect::<Vec<_>>().join(", ");
             let text = format!(
-                "■ Claude reached the {} budget ({} spent){}. {} run on your plan and carry on. @you: resume it with more budget to bring the Claude helpers back.",
+                "■ Claude reached the {} budget ({} spent){}. {} run on your plan and carry on. @you: resume it with more budget to bring the teammates on Claude back.",
                 money(max),
                 money(spent),
                 if stopped.is_empty() { String::new() } else { format!("; stopped {stopped}") },
@@ -1769,35 +1786,13 @@ impl Huddles {
         let Some(p) = participant(&h, handle) else { return Ok(None) };
         let cursor = f(p, "cursor");
         let all = self.files.messages(slug, hid);
-        // A seat and its twins don't get each other's posts until each has posted its own report (`twins`); the ones
-        // held back meanwhile come once with the first delivery after that (`heldSeen` = the cursor they came at).
-        let apart = super::twins::kept_apart(&h, handle);
-        let first = if apart.is_empty() { None } else { super::twins::first_post(&all, handle) };
-        let held_due = first.is_some() && p.get("heldSeen").is_none_or(Value::is_null);
-        let mut gave_held = false;
         let unread: Vec<Value> = all
             .iter()
-            .filter(|m| {
-                let seq = m.get("seq").and_then(Value::as_f64).unwrap_or(0.0);
-                if m.get("from").and_then(Value::as_str) == Some(handle) || super::twins::hidden(m, &apart, first) {
-                    return false;
-                }
-                if seq > cursor {
-                    return true;
-                }
-                // Held back before its first post: every post from its twin group older than that post.
-                let held = held_due && first.is_some_and(|fp| seq < fp) && super::twins::hidden(m, &apart, None);
-                gave_held |= held;
-                held
-            })
+            .filter(|m| m.get("seq").and_then(Value::as_f64).unwrap_or(0.0) > cursor && m.get("from").and_then(Value::as_str) != Some(handle))
             .cloned()
             .collect();
-        if cursor != f(&h, "seq") || gave_held {
-            let mut patch = obj([("cursor", num(f(&h, "seq")))]);
-            if gave_held {
-                patch.insert("heldSeen".into(), num(cursor));
-            }
-            self.update_p(slug, hid, handle, patch)?;
+        if cursor != f(&h, "seq") {
+            self.update_p(slug, hid, handle, obj([("cursor", num(f(&h, "seq")))]))?;
         }
         let tags = |m: &Obj| mentions_has(m, handle) || mentions_has(m, "all");
         let ms: Vec<&Obj> = unread.iter().filter_map(Value::as_object).collect();
@@ -1810,12 +1805,7 @@ impl Huddles {
 
     /// Puts a participant's cursor back (the digest never arrived).
     pub fn undo_unread(&self, slug: &str, hid: &str, handle: &str, prev: f64) {
-        let mut patch = obj([("cursor", num(prev))]);
-        // The posts held back from its twin group came with this delivery: they come again with the next one.
-        if self.load(slug, hid).as_ref().and_then(|h| participant(h, handle)).and_then(|p| p.get("heldSeen")).and_then(Value::as_f64) == Some(prev) {
-            patch.insert("heldSeen".into(), Value::Null);
-        }
-        let _ = self.update_p(slug, hid, handle, patch);
+        let _ = self.update_p(slug, hid, handle, obj([("cursor", num(prev))]));
     }
 
     /// `wakeIfOwed`: deliver a wake that was owed but never happened.
@@ -1989,7 +1979,14 @@ impl Huddles {
         let planning = self.ticket(slug, s(&h, "hostTicket")).is_some_and(|t| t.status == "planning");
         let added = self.expand(&entry, &Self::handles(&h), &presets, s(by, "kind") == "human", planning, ais);
         let add = added.clone();
-        self.update(slug, hid, |x| list_mut(x, "participants").extend(add.into_iter().map(Value::Object)))?;
+        // A meeting that waits: the new seat waits with the others.
+        let wait = opt_s(&h, "waitUntil").filter(|_| super::meeting::waiting(&h)).and_then(ckanban_core::time::parse_date);
+        self.update(slug, hid, |x| {
+            list_mut(x, "participants").extend(add.into_iter().map(Value::Object));
+            if let Some(until) = wait {
+                super::meeting::hold(x, until, ckanban_core::time::now_ms());
+            }
+        })?;
         let who = added
             .iter()
             .map(|p| format!("@{} ({}{})", s(p, "handle"), s(p, "role"), opt_s(p, "focus").map(|fc| format!(": {fc}")).unwrap_or_default()))
@@ -1997,7 +1994,9 @@ impl Huddles {
             .join(", ");
         self.system(slug, hid, &format!("@{} added {who}.", s(by, "handle")), &[])?;
         self.note_added(slug, hid, s(&h, "hostTicket"), &new);
-        if s(&h, "status") == "live" {
+        if wait.is_some() {
+            self.runner().recheck_held(self, slug, hid);
+        } else if s(&h, "status") == "live" {
             let runner = self.runner();
             for p in &added {
                 runner.kickoff(self, slug, hid, s(p, "handle"));
@@ -2089,11 +2088,6 @@ impl Huddles {
     pub fn findings(&self, slug: &str, hid: &str, by: &Obj, action: &str, text: Option<&str>, id: Option<&str>) -> R<Value> {
         let h = self.get(slug, hid)?;
         if action == "list" {
-            // A seat of a twin group sees the list only after its own report (`twins::findings_held`).
-            let me = s(by, "handle");
-            if !super::twins::kept_apart(&h, me).is_empty() && super::twins::findings_held(&h, &self.files.messages(slug, hid), me) {
-                return Ok(json!([]));
-            }
             return Ok(h.get("findings").cloned().unwrap_or(json!([])));
         }
         Self::assert_open(&h)?;
@@ -2134,11 +2128,11 @@ impl Huddles {
         let h = self.get(slug, hid)?;
         Self::assert_open(&h)?;
         if !can_manage(&h, by) {
-            return fail(403, "only a lead, @main or the user can let a helper change files; ask them in the huddle");
+            return fail(403, "only a lead, @main or the user can let a teammate change files; ask them in the huddle");
         }
         let want = js::trim(handle.strip_prefix('@').unwrap_or(handle));
         let Some(p) = participant(&h, want).filter(|p| s(p, "kind") == "agent").cloned() else {
-            return fail(404, format!("no helper @{handle} (only helpers the huddle runs get a copy of the folder)"));
+            return fail(404, format!("no teammate @{handle} (only teammates the huddle runs get a copy of the folder)"));
         };
         if self.ticket(slug, s(&h, "hostTicket")).is_some_and(|t| t.status == "planning") {
             return fail(409, "the ticket is in Planning, which never changes files; nobody in this huddle changes them");
@@ -2179,7 +2173,7 @@ impl Huddles {
         let h = self.get(slug, hid)?;
         Self::assert_open(&h)?;
         if s(by, "kind") != "agent" {
-            return fail(400, "only helpers hand in changes; yours are in the ticket's folder already");
+            return fail(400, "only teammates hand in changes; yours are in the ticket's folder already");
         }
         let p = participant(&h, s(by, "handle")).cloned().unwrap_or_default();
         if !b(&p, "canEdit") {
@@ -2400,7 +2394,7 @@ impl Huddles {
             return Ok(Value::Object(Self::learning(&self.get(slug, hid)?, id, true)?.clone()));
         }
         if let Some(tm) = l.get("teammate").and_then(Value::as_object).filter(|v| !v.is_empty()) {
-            let p = self.team.save_preset(slug, Some(&Value::Object(proposal::proposal_preset(tm))), Some(&Value::from(level)))?;
+            let p = self.team.save_new_preset(slug, Some(&Value::Object(proposal::proposal_preset(tm))), Some(&Value::from(level)))?;
             let mut saved = l.clone();
             saved.insert("status".into(), "saved".into());
             saved.insert("target".into(), p.get("name").cloned().unwrap_or(Value::Null));
@@ -2422,6 +2416,7 @@ impl Huddles {
         }
         let scope = notes::Scope::of(s(&l, "scope")).unwrap_or(notes::Scope::General);
         let note = json!({ "text": s(&l, "text"), "by": s(&l, "from"), "date": js::slice16(&now(), 10), "huddle": s(&h, "id") });
+        let _l = crate::team::memory::lock();
         let mut all = vec![note];
         all.extend(self.team.read_notes(slug, &role, scope).iter().map(|n| serde_json::to_value(n).unwrap_or(Value::Null)));
         self.team.set_notes(slug, &role, s(&l, "scope"), Some(&Value::Array(all)))?;
@@ -2657,15 +2652,26 @@ impl Huddles {
         for p in participants(&h).into_iter().filter(|p| s(p, "kind") != "human") {
             runner.stop_run(slug, hid, p);
         }
+        // Called off before it started: nothing to sum up.
+        let never_started = super::meeting::waiting(&h);
+        let gone = self.gone_names(slug, &h).unwrap_or_default();
         let text = match why {
             Some(w) => format!("Huddle closed: {w}. The history stays, read-only."),
+            None if never_started => "Meeting called off by @you before it started.".into(),
             None => "Huddle closed by @you. The history stays, read-only.".into(),
         };
         self.system(slug, hid, &text, &[])?;
         let out = self.update(slug, hid, |x| {
             x.insert("status".into(), "closed".into());
             x.insert("closedAt".into(), now().into());
+            if never_started {
+                super::meeting::release(x, ckanban_core::time::now_ms());
+                x.insert("cancelledAt".into(), now().into());
+            }
             for p in list_mut(x, "participants").iter_mut().filter_map(Value::as_object_mut) {
+                if opt_s(p, "preset").is_some_and(|n| gone.iter().any(|g| g == n)) {
+                    p.insert("gone".into(), true.into());
+                }
                 if s(p, "kind") == "agent" && s(p, "status") == "working" {
                     p.insert("status".into(), "stopped".into());
                 }
@@ -2675,7 +2681,7 @@ impl Huddles {
         if is_auto(&h) {
             runner.auto_ended(self, slug, hid, if why.is_some() { "closed" } else { "user" }, why.unwrap_or("the user closed it"));
         }
-        if summarize {
+        if summarize && !never_started {
             self.ensure_summary(slug, hid);
         }
         Ok(out)
@@ -2788,7 +2794,7 @@ impl Huddles {
                     && host.status == "done"
                     && ended_by_done(&h, host.json.get("doneAt").and_then(Value::as_str))
                 {
-                    let _ = self.close(&slug, &hid, Some("the host ticket moved to Done"), true);
+                    let _ = self.close(&slug, &hid, Some("the ticket moved to Done"), true);
                     continue;
                 }
                 for p in participants(&h).into_iter().filter(|p| s(p, "kind") == "agent") {
@@ -2865,7 +2871,7 @@ impl Huddles {
                     me.runner().ticket_updated(me, &slug, &ticket);
                 }
                 if done && me.files.open(&slug).iter().any(|h| s(h, "hostTicket") == id && ended_by_done(h, done_at.as_deref())) {
-                    me.close_for_ticket(&slug, &id, "the host ticket moved to Done");
+                    me.close_for_ticket(&slug, &id, "the ticket moved to Done");
                 }
                 if !me.is_ticket_running(&slug, &id) {
                     let owed: Vec<String> = me.summary_owed.lock().iter().filter(|k| k.starts_with(&format!("{slug}/"))).cloned().collect();
@@ -2894,6 +2900,10 @@ impl Huddles {
                 }
             });
         });
+    }
+
+    pub(super) fn weak(&self) -> std::sync::Weak<Huddles> {
+        self.me.clone()
     }
 
     fn self_ref(&self) -> Option<std::sync::Weak<Huddles>> {
@@ -2959,7 +2969,7 @@ pub(super) fn spawn(f: impl std::future::Future<Output = ()> + Send + 'static) {
     }
 }
 
-fn spawn_blocking(f: impl FnOnce() + Send + 'static) {
+pub(super) fn spawn_blocking(f: impl FnOnce() + Send + 'static) {
     match tokio::runtime::Handle::try_current() {
         Ok(h) => {
             h.spawn_blocking(f);
@@ -2974,11 +2984,14 @@ impl crate::api::HuddleInfo for Huddles {
     fn list(&self, slug: &str, ticket: Option<&str>, open: bool) -> Vec<Value> {
         Huddles::list(self, slug, ticket, open)
     }
+    fn seats(&self, slug: &str) -> Vec<Value> {
+        Huddles::seats(self, slug)
+    }
     fn host_states(&self, slug: &str) -> BTreeMap<String, Value> {
         (*Huddles::host_states(self, slug)).clone()
     }
     fn restart_busy(&self) -> Vec<String> {
-        self.runner().busy_boards().into_iter().map(|b| format!("a huddle helper on board {b}")).collect()
+        self.runner().busy_boards().into_iter().map(|b| format!("a teammate in a huddle on board {b}")).collect()
     }
     fn ticket_spend(&self, slug: &str, id: &str) -> f64 {
         Huddles::ticket_spend(self, slug, id)

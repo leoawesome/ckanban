@@ -8,9 +8,8 @@ import { jobChip } from "../schedules/jobText";
 import { KeyHint } from "../../components/KeyHint";
 import { CapActions } from "../../components/CapActions";
 import { capWait } from "../usage/capText";
-import { LimitActions } from "../../components/LimitActions";
 import { StallActions, stallWait } from "../../components/StallActions";
-import { clockTime, limitLabel, limitWait } from "../usage/limitText";
+import { limitLabel } from "../usage/limitText";
 import { accountSwapText, cardAccountLine, chromeLimitLabel, chromeWaitText } from "../claudeAccounts/accountsText";
 import { DeviceChips } from "../helper/Needs";
 import { SignInPauseChip } from "../browsers/SignInPause";
@@ -28,20 +27,19 @@ import { bigChangeOf } from "./bigChange";
 import { sameFilesOthers } from "./sameFiles";
 import { IdeasChip } from "../ideas/IdeasChip";
 import { openIdeas } from "../ideas/ideasText";
-import { aiWaitLine, attentionLabel, cardFamily, cardNote, folderShareText, folderWaitPill, familyLineText, partChip, cardHuddleLine, HUDDLE_WORKING, huddleLineText, familyWorkingNames, finishMark, foldChips, openedAt, overCap, previewShown, shouldPulse, tryLine, signInError, stepAge, stepsShown, stepsText, type FinishMark } from "./cardState";
+import { aiWaitLine, cardFamily, cardNote, folderShareText, folderWaitPill, familyLineText, partChip, cardHuddleLine, HUDDLE_WORKING, huddleLineText, familyWorkingNames, finishMark, foldChips, overCap, previewShown, taskCount, tryLine, signInError, stepAge, stepsShown, stepsText, type FinishMark } from "./cardState";
 import { boardColumnOf } from "./columns";
-import { PlanLine } from "./PlanLine";
-import { planLive, progressLine } from "./runPlan";
 import { shapeChip } from "../chat/shapeText";
 import { usePhone } from "../../hooks/usePhone";
 import { ChatBot, ClaudeFace } from "../chat/ConvTurn";
 import type { AvatarMood } from "../avatar/avatarLook";
-import { attentionMood, finishMood, isThinkingLine, runMood, runWord } from "../avatar/avatarMood";
-import { useBotName } from "../avatar/AvatarFace";
+import { finishMood, isThinkingLine, runMood } from "../avatar/avatarMood";
 import { ticketProvider } from "../../hooks/useProviders";
 import { machine } from "../../lib/host";
 import { ModelWarningChip, ticketModelWarning } from "../ticket/ModelWarning";
-import { TeammateChip } from "../team/TeammateChip";
+import { CarrySheet } from "../ticket/CarrySheet";
+import { CardDeskLine } from "./CardDeskLine";
+import { cardDesk, deskWho } from "../ticket/deskView";
 
 /**
  * The card's 📌 button: Pin to top, or Unpin on a pinned card. Desktop shows it on hover and focus (always on a pinned
@@ -153,7 +151,7 @@ export function autoHuddleChip(a: NonNullable<Ticket["autoHuddle"]>) {
     return <span className="badge queued" title={`Another ticket has this board's auto huddle; this one resumes when it ends. Reason: ${a.reason}`}>{twoLabels("Waiting for huddle slot", "Waiting")}</span>;
   }
   return (
-    <span className="badge auto-huddle" title={`Claude started a review huddle (${a.template}) before landing: ${a.reason}`}>
+    <span className="badge auto-huddle" title={`A review huddle started (${a.template}) before landing: ${a.reason}`}>
       <span className="live-dot" /> Auto huddle<span className="ah-reason"> · {a.reason}</span>
     </span>
   );
@@ -205,18 +203,6 @@ function lastWho(m: SessionMessage, claude: string): string {
  * limit: the board's slug and error toast, for the usage-limit buttons ("Continue now", auto-continue) and a stalled
  * run's Stop / Keep waiting / Restart.
  */
-/** The main card's working line (familyCard.line): the current step, Paused / Stuck / a step that needs you in amber, a failed step in red. */
-function FamilyLineView({ line, fc, id }: { line: NonNullable<NonNullable<Ticket["familyCard"]>["line"]>; fc: NonNullable<Ticket["familyCard"]>; id?: string }) {
-  const base = familyLineText(line, fc);
-  const text = line.until ? `${base}, resumes at ${clockTime(line.until)}` : base;
-  return (
-    <div id={id} className={`card-family-line ${line.tone}`} title={text}>
-      {line.tone === "work" && <ClaudeFace mood="working" size={20} />}
-      <span className="activity-text">{text}</span>
-    </div>
-  );
-}
-
 /** One board card. Memoised: a live update redraws only the cards whose ticket (or props) changed. */
 export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queued, held, limit, jobs, onOpenJobs, via, onPin, onOpenTicket }: {
   /** Board cards: id prefix of the title (`-title`) and status lines (`-turn`, `-line`, `-meta`) the card is labelled by. */
@@ -248,14 +234,12 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
     : queued && !working ? (held
       ? <span className="badge queued" title="A daemon restart is pending; queued tickets start right after it">Waits for restart</span>
       : <span className="badge queued" title="Starts as soon as nothing else holds it back (another ticket editing the folder, or a restart)">Queued · #{queued}</span>)
-    : ownWorking ? null : outcomeBadge(ticket);
+    // "Resting till 16:00" and "Who carries on?" say a limit already; a wait for Chrome's account says more.
+    : ownWorking || (ticket.outcome === "limit" && ticket.desk && !chromeWaitText(ticket)) ? null : outcomeBadge(ticket);
   const showActivity = ownWorking && ticket.lastActivity && !quietActivity(ticket.lastActivity);
   // Claude's own "did X, next is Y" line, above the live line; muted once its run is over.
   const note = cardNote(ticket, ownWorking);
-  // The run's live plan under the note: bar, "3 of 6" and the step on now; greyed with "N left open" after the run.
-  const plan = ticket.status === "done" ? null : ticket.runPlan ?? null;
-  const planLine = plan ? progressLine(plan, planLive(ticket, plan, ownWorking)) : null;
-  // Its own huddle working while its own run isn't: a blue working line in place of the last message ("Needs you" wins).
+  // Its own huddle working while its own run isn't: the blue edge of a working card ("Needs you" wins).
   const huddleLine = cardHuddleLine(ticket, { working, needsYou: !!att });
   // How long since the run's last step; amber and a slower spinner once it has been quiet for 3 minutes.
   const step = useStepAge(ownWorking ? ticket.lastActivityAt : null);
@@ -264,7 +248,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   // The ticket's AI (its chat's once there is one): its name labels the last message and the note, its face is drawn
   // (ChatBot below). A ticket that hasn't picked one yet shows Claude, as before.
   const ai = ticketProvider(ticket);
-  const claudeName = useBotName(ai);
+  const sits = `@${deskWho(ticket, ai)}`;
   const done = ticket.status === "done";
   // Made by a schedule while its AI or "only A/B" account couldn't run: it waits in Ready, and its card says why.
   const aiWait = aiWaitLine(ticket, ownWorking);
@@ -282,21 +266,18 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   // Older ones read "3d ago" and change at most once a day: the shared hourly ticker keeps them moving.
   const showsAgo = !!lastAt && !working && !(ownWorking && ticket.runStartedAt);
   const now = useNow(att || (showsAgo && Date.now() - Date.parse(lastAt!) < 86_400_000) ? true : showsAgo ? "hourly" : false);
-  const pulse = shouldPulse(att, now, openedAt(ticket.id));
+  // The desk: who sits here, one word, the thin edge of its steps (a main ticket's tasks while it has none of its own).
+  const desk = cardDesk(ticket, ai, { now, works: !ownWorking && familyWorks && !att ? (fc?.line ? familyLineText(fc.line, fc) : "its tasks work") : null, tasks: fc ? taskCount(fc) : null });
+  const [picking, setPicking] = useState(false);
   // What the last run says now behaves differently (or a warning that it named nothing), under its last message.
   // Changes the runs left alone because the ticket didn't ask for them: "N ideas", each one tap from a Backlog ticket.
   const ideas = !!limit && openIdeas(ticket).length > 0;
   const tryIt = tryLine(ticket, ownWorking || !!huddleLine, boardColumnOf(ticket));
   // A rough version waits for the user's look (the shape check).
   const shape = shapeChip(ticket, ownWorking || !!huddleLine);
-  // Waiting on the user's answer: Claude's waiting face stays in place of the dot (the end-of-run mark leaves after a moment).
-  const waitFace = att ? attentionMood(att.kind) : null;
   const artifact = newestArtifact(ticket);
   const artifactHref = safeHref(artifact?.url);
   const hasJobs = !!jobs && !!jobChip(jobs, ticket.id);
-  // A main ticket whose "with you" steps wait for the user's answers (in its chat): "Needs you · n".
-  const stepsWaiting = ticket.main ? ticket.familyCard?.needsYou ?? [] : [];
-  const fromSteps = !!att && stepsWaiting.length > 0 && (stepsWaiting.some((w) => w.label === att.label) || / (?:steps|tasks) need you$/.test(att.label));
   // Chips that need no action: at most two, the rest fold into "+N".
   const extras: { key: string; node: ReactNode; label: string }[] = [];
   if (ticket.source?.url) extras.push({ key: "source", label: `From ${ticket.source.provider}`, node: (
@@ -335,13 +316,11 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
     <span className={`card-plan${capped ? " over" : five >= 10 ? " hi" : ""}`}
       title={codexPlan
         ? `This ticket used about ${planPct(five)} of your Codex 5-hour window${week !== null ? ` and ${planPct(week)} of its weekly window` : ""}, from Codex's own plan reports.`
-        : `${fc ? "This feature" : "This ticket"} used ${planPct(five)} of your 5-hour plan window${week !== null ? ` and ${planPct(week)} of this week` : ""}${fc ? ", its tasks and huddle helpers included" : ", huddle helpers included"}. Estimated from this ${machine()}'s Claude activity.${capped ? " Its last run stopped at its spending cap." : ""}`}>
+        : `${fc ? "This feature" : "This ticket"} used ${planPct(five)} of your 5-hour plan window${week !== null ? ` and ${planPct(week)} of this week` : ""}${fc ? ", its tasks and huddles included" : ", huddles included"}. Estimated from this ${machine()}'s your teammate activity.${capped ? " Its last run stopped at its spending cap." : ""}`}>
       {planPct(five)} of 5h
     </span>
   ) });
-  if (ownWorking && ticket.runStartedAt) facts.push({ key: "time", node: (
-    <span className="card-run-time"><ClaudeFace mood={runMood(ticket.lastActivity)} size={20} /><span className="card-run-word">{runWord(runMood(ticket.lastActivity))}</span><Elapsed since={ticket.runStartedAt} sep={false} /></span>
-  ) });
+  if (ownWorking && ticket.runStartedAt) facts.push({ key: "time", node: <Elapsed since={ticket.runStartedAt} sep={false} /> });
   else if (lastAt && !working) facts.push({ key: "time", node: <time dateTime={lastAt} title={fullTime(lastAt)}>{timeAgo(lastAt)}</time> });
   // A main ticket's plan runs in the background: its card shows In progress instead, unless it stopped.
   const planPill = ticket.plan && ticket.plan.state !== "done" && !(ticket.main && (ticket.plan.state === "running" || ticket.plan.state === "finishing")) && (
@@ -368,10 +347,14 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   // Something on this card moves (a face, spinner, pulse, the running edge, the arrival ring): watched so its motion
   // pauses while it is off screen or under the open ticket (cardMotion.ts). Generous on purpose: a card left out
   // only keeps moving where nobody sees it, as before.
-  const moving = arrival.ring || !!finish || (!done && (!!waitFace || pulse || working || ownWorking || !!huddleLine
+  const moving = arrival.ring || !!finish || (!done && (working || ownWorking || !!huddleLine
     || !!ticket.huddleBusy || familyBusy || !!ticket.autoHuddle || !!ticket.terminalOpen || fc?.line?.tone === "work"));
   const ref = useRef<HTMLElement>(null);
   useEffect(() => (moving && ref.current ? watchMotion(ref.current) : undefined), [moving]);
+  // Parked and finished cards stay quiet: no line on a plain idea nobody was picked for, nor on Done.
+  const deskShown = !done && (ticket.status !== "backlog" || !!ticket.teammate || !!att || desk.state !== "plain");
+  // What it waits for in full, over the word. A main ticket's "with you" steps count as tasks of its own.
+  const attWhy = att?.kind === "limit" ? chromeWaitText(ticket) ?? limitLabel(ticket) : att?.label;
   const runEdge = (working || !!huddleLine) && !att && !pinned;
   return (
     <ChatBot.Provider value={ai}>
@@ -382,14 +365,6 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
       {runEdge && <span className="run-edge" aria-hidden />}
       {pinBtn && <PinButton pinned={pinned} onPin={onPin} />}
       {pinned && <div className="card-pinned-label" aria-hidden><PinIcon size={12} /> Pinned</div>}
-      {att && (
-        <div className={`your-turn att-${att.kind}`} id={a11yId && `${a11yId}-turn`}>
-          {waitFace ? <span className={`yt-face${pulse ? " pulse" : ""}`} aria-hidden><ClaudeFace mood={waitFace} size={20} /></span>
-            : <span className={`yt-dot ${pulse ? "pulse" : ""}`} aria-hidden />}
-          <span className="yt-label">{attentionLabel(att, fromSteps ? stepsWaiting.length : 0, familyWorks)}</span>
-          <span className="yt-why" title={ticket.error ?? undefined}>{att.kind === "limit" ? (chromeWaitText(ticket) ?? limitLabel(ticket)) : att.label}</span>
-        </div>
-      )}
       {part && (
         <div className="card-part">
           <span className={`part-chip ${part.kind}`} title={part.kind === "sub"
@@ -399,23 +374,17 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
       )}
       <KeyHint inset className="card-keys" keys={doneHint ? "↵ open · S star · P pin · M move · D done · Space drag" : `↵ open · S star${done ? "" : " · P pin"} · M move · Space drag`} />
       <div className="card-title" title={ticket.title} id={a11yId && `${a11yId}-title`}>
-        {arrival.isNew && <span className="arrived-dot" role="img" aria-label="New here" title="Claude moved this card here" />}
+        {arrival.isNew && <span className="arrived-dot" role="img" aria-label="New here" title="A teammate moved this card here" />}
         {ticket.important && <ImportantStar />}{ticket.title}
       </div>
       {part?.note && <div className="card-shown-note" title={part.note}>{part.note}</div>}
       {via && <div className="card-via" title={`Found in the step “${via}”`}>via {via}</div>}
       {note && (
-        <div key={note.text} className={`card-note${note.fresh ? " fresh" : ""}`} title={`${claudeName}'s note: ${note.text}`}>{note.text}</div>
+        <div key={note.text} className={`card-note${note.fresh ? " fresh" : ""}`} title={`${sits}'s note: ${note.text}`}>{note.text}</div>
       )}
-      {planLine && <PlanLine line={planLine} className="card-plan" />}
-      {!showActivity && fc?.line && !att ? (
-        <FamilyLineView line={fc.line} fc={fc} id={a11yId && `${a11yId}-line`} />
-      ) : huddleLine ? (
-        <div id={a11yId && `${a11yId}-line`} className="card-family-line card-huddle-line" title={huddleLine}>
-          <span className="spinner" aria-hidden />
-          <span className="activity-text">{huddleLine}</span>
-        </div>
-      ) : showActivity ? (
+      {deskShown && <CardDeskLine desk={desk} ai={ai} id={a11yId && `${a11yId}-turn`} title={att ? attWhy : undefined} onPick={limit && !dragging && desk.pick ? () => setPicking(true) : undefined} />}
+      {picking && limit && <CarrySheet slug={limit.slug} ticket={ticket} onClose={() => setPicking(false)} />}
+      {showActivity ? (
         // Keyed on the text, so each new step fades in instead of swapping.
         <div key={ticket.lastActivity!} id={a11yId && `${a11yId}-line`} className="card-activity" title={step ? `${ticket.lastActivity!}\n${step.quiet ? "No new step" : "Last step"} ${step.text} ago` : ticket.lastActivity!}>
           <span className="activity-text">{ticket.lastActivity}</span>
@@ -423,7 +392,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
         </div>
       ) : last && !signIn && previewShown(boardColumnOf(ticket)) && (
         <div className="card-last" title={last.text}>
-          <span className={`who ${last.role}`}>{lastWho(last, claudeName)}:</span>{" "}
+          <span className={`who ${last.role}`}>{lastWho(last, sits)}:</span>{" "}
           {plainPreview(last.from === "huddle" ? digestPreview(last.text) : last.text)}
         </div>
       )}
@@ -440,10 +409,9 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
           {tryIt.warn ? tryIt.text : <><span className="card-try-label">Try this:</span> {tryIt.text}</>}
         </div>
       )}
-      {(pill || facts.length > 0 || modelWarn || ticket.scheduleId || ticket.teammate || ticket.needs?.length || ticket.devices || ticket.signInPause || ticket.followUp || shape || sameFiles || bigChange || ideas || hasJobs || ticket.terminalOpen || extras.length > 0) && (
+      {(pill || facts.length > 0 || modelWarn || ticket.scheduleId || ticket.needs?.length || ticket.devices || ticket.signInPause || ticket.followUp || shape || sameFiles || bigChange || ideas || hasJobs || ticket.terminalOpen || extras.length > 0) && (
         <div className="card-meta" id={a11yId && `${a11yId}-meta`}>
           {pill}
-          {ticket.teammate && <TeammateChip name={ticket.teammate} ai={ai} />}
           {ticket.scheduleId && (
             <span className="badge sched" title="Created by a schedule" aria-label="Scheduled">
               <ClockIcon size={12} strokeWidth={1.8} />
@@ -473,7 +441,6 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
       )}
       <FixChecksRow slug={limit?.slug} ticket={ticket} onError={limit?.onError} disabled={dragging} />
       {(share?.offer || share?.pending) && share.path && !dragging && <FolderShareNote path={share.path} offer={share.offer} pending={!!share.pending} />}
-      {limit && !dragging && limitWait(ticket) && <LimitActions slug={limit.slug} ticket={ticket} onError={limit.onError} small secondary={false} />}
       {limit && !dragging && capWait(ticket) && <CapActions slug={limit.slug} ticket={ticket} onError={limit.onError} small />}
       {limit && !dragging && stallWait(ticket) && <StallActions slug={limit.slug} ticket={ticket} onError={limit.onError} small secondary={false} />}
     </article>

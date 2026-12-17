@@ -4,6 +4,7 @@ import type { ClaudeSignInState } from "../../lib/api/types/claudeSignin";
 import { ClaudeMissingSheet } from "./ClaudeMissingSheet";
 import { ClaudeSignInSheet } from "./ClaudeSignInSheet";
 import { stripOf } from "./signinText";
+import { otherAiReady, useProviders } from "../../hooks/useProviders";
 import { reloadAccounts, requestSignIn, useSignInRequest } from "../claudeAccounts/useClaudeAccounts";
 
 /**
@@ -13,7 +14,11 @@ import { reloadAccounts, requestSignIn, useSignInRequest } from "../claudeAccoun
  * as `claude-signin.updated` events (the server checks it every 10 minutes, after a sign-in and after a run's sign-in
  * error); after a sign-in the strip goes away by itself.
  */
-export function ClaudeSignInStrip() {
+export function ClaudeSignInStrip({ used = true }: {
+  /** This board works on Claude (App: a teammate runs on it, or it has no default one and follows its settings). When none does and another AI is signed in, nothing here needs Claude. */
+  used?: boolean;
+}) {
+  const providers = useProviders();
   const [state, setState] = useState<ClaudeSignInState | null>(null);
   const [open, setOpen] = useState(false);
 
@@ -30,7 +35,7 @@ export function ClaudeSignInStrip() {
 
   // "+ Add account" or Sign in on an added Claude account (AccountList) opens its sheet here.
   const account = useSignInRequest();
-  const strip = stripOf(state?.status);
+  const strip = used || (providers && !otherAiReady(providers)) ? stripOf(state?.status) : null;
   return (
     <>
       {strip && (

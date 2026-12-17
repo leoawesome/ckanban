@@ -1,0 +1,122 @@
+//! `GET /api/profiles/:slug/teammates`: the one list of teammates, with the default one, what each runs on and whether
+//! it can work now; and `POST .../teammates/default`. `jobs` and `counts` are empty here (filled by the part that
+//! knows the jobs and the running work).
+
+use ckanban_core::claude_accounts::Accounts;
+use serde_json::{Map, Value, json};
+
+use super::ai::{self, Work};
+use super::ai_rows::runs_on;
+use super::first::needs_first;
+use super::gallery;
+use super::jsv::Obj;
+use super::notes::Scope;
+use super::presets;
+use super::store::{Fail, Team};
+use crate::provider::choice::{self, AiInfo};
+use crate::provider::{CLAUDE, provider_name};
+
+fn text<'a>(p: &'a Obj, k: &str) -> Option<&'a str> {
+    p.get(k).and_then(Value::as_str).filter(|s| !s.is_empty())
+}
+
+/// What a teammate says it does in lists: its own line, else its gallery entry's, else its prompt's first sentence.
+pub fn does(p: &Obj) -> String {
+    if let Some(d) = text(p, "does") {
+        return d.to_string();
+    }
+    let prompt = text(p, "prompt").unwrap_or("");
+    let entry = gallery::made_from(p).and_then(gallery::entry).filter(|e| text(e, "prompt") == Some(prompt));
+    entry.map(gallery::line).unwrap_or_else(|| presets::first_sentence(prompt))
+}
+
+/// The plain name on the nameplate: the saved one, else the handle as words ("QA lead").
+pub fn label(p: &Obj) -> String {
+    text(p, "label").map(str::to_string).unwrap_or_else(|| presets::label_of(text(p, "name").unwrap_or("")))
+}
+
+/// A teammate's saved face (`avatars.json`, by handle; an AI's own also under the AI's id): `{ animal, tile }`, null
+/// when the user picked none (the page shows its default look).
+fn face(p: &Obj, faces: &Map<String, Value>) -> Value {
+    let of = |k: &str| faces.get(k).and_then(Value::as_object).filter(|l| l.contains_key("animal") || l.contains_key("tile"));
+    let own = text(p, "name").and_then(of).or_else(|| presets::ai_of(p).and_then(of));
+    own.map(|l| json!({ "animal": l.get("animal"), "tile": l.get("tile") })).unwrap_or(Value::Null)
+}
+
+/// A teammate on what it did (an alert, a lesson): `{ name, label, face }`.
+pub fn card(p: &Obj, faces: &Map<String, Value>) -> Value {
+    json!({ "name": text(p, "name"), "label": label(p), "face": face(p, faces) })
+}
+
+/// Every saved face (`avatars.json`).
+pub fn faces(root: &std::path::Path) -> Map<String, Value> {
+    let v = std::fs::read_to_string(root.join("avatars.json")).ok().and_then(|t| ckanban_core::datafile::parse_json(&t));
+    v.and_then(|v| v.as_object().cloned()).unwrap_or_default()
+}
+
+fn one(p: &Obj, ais: &[AiInfo], accounts: &Accounts, faces: &Map<String, Value>, work: &Work, default: Option<&str>, learned: usize) -> Value {
+    let name = text(p, "name").unwrap_or("");
+    let ai = text(p, "provider").and_then(choice::ai_id).unwrap_or(CLAUDE);
+    let model = text(p, "model");
+    let account = text(p, "account").filter(|_| ai == CLAUDE);
+    json!({
+        "name": name,
+        "label": label(p),
+        "does": does(p),
+        "face": face(p, faces),
+        "runsOn": { "ai": ai, "aiName": provider_name(ai), "model": model, "effort": text(p, "effort"), "modelLabel": ai::ai_label(ais, ai, model) },
+        "account": account,
+        "accountName": account.and_then(|a| accounts.get(a)).map(|a| format!("Claude account {}", a.name)),
+        "aiOf": presets::ai_of(p),
+        "scope": text(p, "source"),
+        "gallery": text(p, "gallery"),
+        "isDefault": default == Some(name),
+        "canWork": work.can,
+        "restsTill": work.rests_till,
+        "why": work.why,
+        "learned": learned,
+        // What the Team page's editor needs for any teammate, an AI's own too (GET /huddle-presets leaves those out).
+        "prompt": text(p, "prompt").unwrap_or(""),
+        "mode": text(p, "mode").unwrap_or("tagged"),
+        "lead": p.get("lead").and_then(Value::as_bool).unwrap_or(false),
+        "canEdit": p.get("canEdit").and_then(Value::as_bool).unwrap_or(false),
+        "workspace": text(p, "workspace").unwrap_or("shared"),
+        "jobs": [],
+        "counts": { "desks": 0, "visiting": 0, "meetings": 0, "tasks": 0, "needsYou": 0 },
+    })
+}
+
+impl Team {
+    /// The list: the default teammate first, then by name. Empty (`default` null) before the first teammate exists.
+    /// Blocking: a few small files.
+    pub fn people(&self, slug: &str) -> Result<Value, Fail> {
+        if !self.has_board(slug) {
+            return Err(Fail::new(404, format!("board {slug} not found")));
+        }
+        let who = self.who(slug);
+        let default = who.default().and_then(|p| text(p, "name")).map(str::to_string);
+        if who.rows.is_empty() {
+            return Ok(json!({ "default": null, "needsFirst": needs_first(&who), "teammates": [] }));
+        }
+        let ais = self.ais();
+        let accounts = Accounts::load(&self.dir.root);
+        let faces = faces(&self.dir.root);
+        let mut rows: Vec<Obj> = who.rows.iter().map(|p| runs_on(p, &ais)).collect();
+        rows.sort_by_key(|p| (text(p, "name") != default.as_deref(), text(p, "name").unwrap_or("").to_string()));
+        let list: Vec<Value> = rows
+            .iter()
+            .map(|p| {
+                let name = text(p, "name").unwrap_or("");
+                let learned = self.read_notes(slug, name, Scope::General).len() + self.read_notes(slug, name, Scope::Repo).len();
+                one(p, &ais, &accounts, &faces, &self.work_of(p), default.as_deref(), learned)
+            })
+            .collect();
+        Ok(json!({ "default": default, "needsFirst": needs_first(&who), "teammates": list }))
+    }
+
+    /// Whether this teammate can work now, from the board's kept answer (`AiSource::work`).
+    pub fn work_of(&self, p: &Obj) -> Work {
+        let ai = text(p, "provider").and_then(choice::ai_id).unwrap_or(CLAUDE);
+        self.work(ai, text(p, "account").filter(|_| ai == CLAUDE))
+    }
+}

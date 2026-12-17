@@ -205,7 +205,7 @@ impl Schedules {
         if column != "backlog" && !auto_start {
             return Err(fail(
                 400,
-                format!("{} starts Claude on text from {service}: switch on \"Start Claude by itself\" first", if column == "ready" { "Ready" } else { "Planning" }),
+                format!("{} starts a teammate on text from {service}: switch on \"Let the work start by itself\" first", if column == "ready" { "Ready" } else { "Planning" }),
             ));
         }
         let raw_ask = match input.get("askClaude") {
@@ -686,13 +686,13 @@ impl Schedules {
                 });
                 let d = match r {
                     SideCallResult::Err { error, .. } => {
-                        fail_with(&format!("Claude couldn't look at the item: {error}"), 0.0);
+                        fail_with(&format!("The look at the item failed: {error}"), 0.0);
                         return Ok(());
                     }
                     SideCallResult::Ok { text, .. } => match parse_decision(&text) {
                         Some(d) => d,
                         None => {
-                            fail_with("Claude's answer about the item couldn't be read", 0.0);
+                            fail_with("The answer about the item couldn't be read", 0.0);
                             return Ok(());
                         }
                     },

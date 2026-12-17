@@ -65,7 +65,7 @@ export function AutomationCard({ slug, ticketId, uuid, proposal, saved, onOpenAu
         <div className="proposal-title">{proposal.name}</div>
         <div className="muted small">
           Checks every {everyLabel(proposal.everyMinutes)}.
-          {starts === true ? ` New ${what} start Claude by themselves.` : starts === false ? ` New ${what} wait for you to start them.` : ""}
+          {starts === true ? ` New ${what} start by themselves.` : starts === false ? ` New ${what} wait for you to start them.` : ""}
         </div>
         {onOpenAutomations && <button className="btn ghost auto-card-open" onClick={() => onOpenAutomations(done.loopId)}>Open in Automations</button>}
       </div>
@@ -134,11 +134,11 @@ export function AutomationCard({ slug, ticketId, uuid, proposal, saved, onOpenAu
       <div className="muted small">{proposal.summary}</div>
       <div className="auto-box">
         <div className="small">
-          Checks {proposal.service} every {everyLabel(proposal.everyMinutes)}, without Claude.
+          Checks {proposal.service} every {everyLabel(proposal.everyMinutes)}, without using AI.
           {proposal.partOf
-            ? ` New items become tasks of "${featureTitle ?? proposal.partOf}" that ${autoStart ? "start Claude right away" : "wait until you or its main ticket start them"}.`
-            : autoStart ? " New items become tickets in Ready that start Claude right away." : " New items become tickets in Backlog."}
-          {proposal.askClaude?.on ? " Claude looks at each new item first (a little cost per new item)." : ""}
+            ? ` New items become tasks of "${featureTitle ?? proposal.partOf}" that ${autoStart ? "start right away" : "wait until you or its main ticket start them"}.`
+            : autoStart ? " New items become tickets in Ready that start right away." : " New items become tickets in Backlog."}
+          {proposal.askClaude?.on ? " Your teammate looks at each new item first (a little cost per new item)." : ""}
         </div>
         {resolved.length > 0 && (
           <div className="auto-passes">
@@ -167,7 +167,7 @@ export function AutomationCard({ slug, ticketId, uuid, proposal, saved, onOpenAu
       <label className="auto-card-start">
         <input type="checkbox" checked={autoStart} disabled={!!busy} onChange={(e) => setAutoStart(e.target.checked)} />
         <span>
-          <b>Start Claude by itself</b>
+          <b>Start work by itself</b>
           <span className="muted small">Each new {proposal.partOf ? "task" : "ticket"} starts right away (each run costs a little). Untick to start them yourself.</span>
         </span>
       </label>

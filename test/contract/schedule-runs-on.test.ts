@@ -80,7 +80,11 @@ test("a teammate schedule nulls the AI fields but keeps its own account, shows t
   expect(renamed.data.schedules).toEqual([`${SLUG}:${s.data.id}`]);
   expect(JSON.parse(readFileSync(join(dir(), `${s.data.id}.json`), "utf8")).teammate).toBe("auditor");
 
-  expect((await d.api("DELETE", p("/huddle-presets/auditor?scope=board"))).status).toBe(200);
+  // Its schedule needs somebody else first; one removed by hand from the file leaves the schedule with nobody.
+  const del = await d.api("DELETE", p("/huddle-presets/auditor?scope=board"));
+  expect([del.status, del.data.missing]).toEqual([409, [`schedule:${SLUG}/${s.data.id}`]]);
+  const presets = join(d.home, "profiles", SLUG, "huddle-presets.json");
+  writeFileSync(presets, JSON.stringify(JSON.parse(readFileSync(presets, "utf8")).filter((x: any) => x.name !== "auditor")));
   row = (await d.api("GET", base)).data.find((x: any) => x.id === s.data.id);
   expect(row.teammateGone).toBe(true);
   const run = await d.api("POST", `${base}/${s.data.id}/run`, {});

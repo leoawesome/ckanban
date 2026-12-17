@@ -21,9 +21,6 @@ export function limitAi(t: Ticket): ProviderId {
   return isProviderId(id) ? id : "claude";
 }
 
-/** The ticket is waiting after hitting the usage limit (and its AI isn't working on it again yet). */
-export const limitWait = (t: Ticket): boolean => t.outcome === "limit" && t.status !== "in_progress" && !t.running && t.status !== "done";
-
 /** "Limit hit · continues at 4:00" (auto on), "Limit hit · resets 4:00" (off), or "Limit hit" once a continue is on its
  *  way. Another AI's limit names it: "Codex limit hit · continues at 4:00". */
 export function limitLabel(t: Ticket, now = Date.now()): string {
@@ -40,15 +37,4 @@ export function pausedLine(p: { resumeAt: string | null; auto: boolean }, now = 
   const hit = ai === "claude" ? "Hit the usage limit" : `Hit ${AI_NAMES[ai]}'s usage limit`;
   if (!p.resumeAt) return hit;
   return `${hit}, ${p.auto ? "resumes" : "resets"} at ${clockTime(p.resumeAt, now)}`;
-}
-
-/** One line on what happens next, for the drawer banner; it names the AI the continue goes to. */
-export function limitHint(t: Ticket, now = Date.now()): string {
-  const ai = AI_NAMES[limitAi(t)];
-  const l = t.limit;
-  if (!l) return `A “continue” is on its way to ${ai}.`;
-  const at = clockTime(l.resetAt, now);
-  if (l.auto) return `After ${at} it sends “continue” to ${ai} once in the same session. It doesn't count as needing you while it waits.`;
-  if (l.capped) return `It already continued on its own 3 times today. ${ai}'s limit resets at ${at}; continue it when you're ready.`;
-  return `Auto-continue is off for this ticket. ${ai}'s limit resets at ${at}.`;
 }

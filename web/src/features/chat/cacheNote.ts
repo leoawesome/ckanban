@@ -68,7 +68,7 @@ export function oldChat(i: { cache: ChatCacheInfo | null | undefined; running: b
     tokens: cold,
     line: `Old chat · next message re-reads about ${size} input tokens`,
     phoneLine: `Old chat · ~${size} tokens to re-read`,
-    ask: `Old chat: sending makes Claude re-read about ${size} input tokens.`,
+    ask: `Old chat: sending re-reads about ${size} input tokens.`,
     title: `Claude keeps a chat ready for ${keep} after its last reply; after that, the next message re-reads ${hour ? "the newer part of the chat" : "the whole chat"} (chat size ${tokensText(c.tokens)}).${shared} It counts against your Claude plan's 5-hour and weekly windows.`,
   };
 }
