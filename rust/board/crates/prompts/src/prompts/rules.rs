@@ -800,7 +800,7 @@ Reply with the page's URL.";
 pub fn mockups_rule(output_dir: &str) -> String {
     let dir = js::path_join(output_dir, MOCKUPS_DIR);
     cat!(
-        "# Mockups for UI work\nIf this ticket changes a user interface, show the user what you mean before the ticket is final:\n- Make self-contained HTML mockups: one complete HTML document each, inline CSS and JS, no external network needed, realistic content, matching the project's existing look if there is one (read its styles first).\n- You can't write files while planning. Put each mockup in your reply as a block like this; the board saves it to ",
+        "# Mockups for UI work\nIf this ticket changes a user interface, show the user what you mean before the ticket is final:\n- For interactive mockups, prevent the blue tap flash on controls with `-webkit-tap-highlight-color: transparent`, give them visible pressed feedback and keep a clear keyboard focus ring.\n- Make self-contained HTML mockups: one complete HTML document each, inline CSS and JS, no external network needed, realistic content, matching the project's existing look if there is one (read its styles first).\n- You can't write files while planning. Put each mockup in your reply as a block like this; the board saves it to ",
         dir,
         r#"/<name> and hides it from the chat:
 <ckanban-mockup name="a-compact.html">

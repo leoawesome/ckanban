@@ -1853,21 +1853,32 @@ button.pg-head:hover, .pg-kid-btn:hover { background: var(--surface-2); }
 .helper-icon.urgent { color: var(--err); }
 .run-popover { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2h) var(--sp-3h); padding: var(--sp-2h) 0 var(--sp-2); }
 .menu-label .menu-sub { display: block; color: var(--muted); font-size: var(--fs-2xs); font-weight: 400; }
-.head-row2 { min-height: 0; min-width: 0; display: flex; align-items: center; }
-/* Pill tabs: compact, the open one filled with the soft accent; counts are plain numbers after the name. The strip
-   scrolls sideways on its own when the tabs don't fit (the page never does). */
-.head-row2 .tabs {
-  flex: 1 1 auto; min-width: 0; gap: var(--sp-2); padding: var(--sp-2h) 0 var(--sp-3); margin-left: calc(-1 * var(--sp-2)); box-shadow: none;
+.head-row2 { min-height: 0; min-width: 0; display: flex; align-items: center; gap: var(--sp-3); padding-top: var(--sp-2h); }
+.ticket-strip { position: relative; min-width: 0; background: var(--surface-2); border-radius: var(--r-md); overflow: hidden; }
+.ticket-strip button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+.ticket-strip .tabs {
+  position: relative; gap: var(--sp-1); padding: 0 var(--sp-2); box-shadow: none; overscroll-behavior-x: contain;
 }
-.head-row2 .tabs button {
-  position: relative; display: inline-flex; align-items: center; gap: var(--sp-2h); min-height: var(--sp-7); padding: 0 var(--sp-3h);
-  border: 0; border-radius: var(--r-pill); color: var(--muted); font-size: var(--fs-md); font-weight: 600;
-  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+.ticket-strip .tabs button {
+  position: relative; isolation: isolate; display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2h);
+  min-height: var(--tap); padding: 0 var(--sp-4); border: 0; border-radius: var(--r-md); color: var(--muted); font-size: var(--fs-md);
 }
-.head-row2 .tabs button:hover { background: var(--surface-2); color: var(--text); }
-.head-row2 .tabs button.active, .head-row2 .tabs button.active:hover { background: var(--accent-soft); color: var(--accent-text); }
-.head-row2 .tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.head-row2 .tabs .tab-count { margin-left: 0; padding: 0; background: none; color: inherit; font-size: var(--fs-sm); font-weight: 500; font-variant-numeric: tabular-nums; }
+.ticket-strip .tabs button::before { content: ""; position: absolute; inset: var(--sp-2) 0; z-index: -1; border-radius: var(--r-sm); }
+.ticket-strip .tabs button.active { color: var(--accent-text); }
+.ticket-strip .tabs button.active::before { background: var(--surface); box-shadow: var(--shadow-sm); }
+.ticket-strip .tab-edge {
+  position: absolute; top: 0; z-index: var(--z-raised); width: var(--tap); height: 100%; border: 0; color: var(--muted); cursor: pointer;
+  background: var(--surface-2); box-shadow: var(--shadow-sm);
+}
+.ticket-strip .tab-edge:first-child { left: 0; }
+.ticket-strip .tab-edge:last-child { right: 0; }
+@media (hover: hover) {
+  .ticket-strip .tabs button:not(.active):hover::before, .ticket-strip .tab-edge:hover { background: var(--border); }
+}
+.ticket-strip .tabs button:active::before, .ticket-strip .tab-edge:active { background: var(--accent-soft); }
+.ticket-strip button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.head-row2 .tabs .tab-count { margin-left: 0; padding: 0 var(--sp-2); background: var(--border); color: inherit; font-size: var(--fs-xs); font-weight: 600; font-variant-numeric: tabular-nums; }
+.head-row2 .tabs .active .tab-count { background: var(--accent-soft); }
 .head-row2 .tabs .tab-count.ok { color: var(--ok); }
 .head-row2 .tabs .tab-count.warn { color: var(--warn); }
 .head-row2 .tabs .for-you-pill { margin-left: 0; }
@@ -5199,7 +5210,9 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .panel { border-left: 0; animation: none; }
   .panel-head { padding: calc(var(--sp-3h) + env(safe-area-inset-top)) max(var(--sp-2), env(safe-area-inset-right)) var(--sp-3h) max(var(--sp-2), env(safe-area-inset-left)); }
   .head-row1 { gap: var(--sp-1); min-height: 0; align-items: center; }
-  .head-row2 .tabs button { min-height: var(--tap); }
+  .head-row2 { padding-inline: var(--sp-2h); }
+  .ticket-strip { flex: 1; }
+  .ticket-strip .tabs button { flex: 1 0 auto; padding-inline: var(--sp-3); }
   .panel-head .ticket-nav, .panel-head .save-state { display: none; }
   .panel-head .job-chip .job-chip-word { display: none; }
   .panel-head .phone-back, .panel-head .more-btn { width: var(--tap); height: var(--tap); }

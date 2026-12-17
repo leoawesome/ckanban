@@ -998,8 +998,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
           )}
           <div className="head-row2">
             <TicketViews key={ticket.id} tab={tab} tabs={tabs} labels={tabLabel} onPick={openTab} />
-            {(pause || resume) && <button className={resume ? "btn primary" : "btn"} disabled={pending || stopping}
-              title={resume ? `Resume (${MOD}⇧Enter)` : undefined} onClick={changeRun}>{resume ? "Resume" : stopping ? "Stopping…" : pending ? "Pausing…" : "Pause"}</button>}
+            {resume && <button className="btn primary" disabled={pending || stopping}
+              title={`Resume (${MOD}⇧Enter)`} onClick={changeRun}>Resume</button>}
           </div>
           {runOpen && !locked && <RunSheet key={ticket.id} settings={settings} profile={profile} ticket={ticket} onClose={() => setRunOpen(false)} />}
           {stepsOpen && <RunStepsDialog slug={slug} ticketId={ticket.id} onClose={() => setStepsOpen(false)} />}
