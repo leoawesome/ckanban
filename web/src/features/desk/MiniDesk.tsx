@@ -115,14 +115,14 @@ export const MiniDesk = memo(function MiniDesk({ ticketId, mate, state, small = 
   const ref = useVisibility(small);
   const nap = state === "resting" || state === "choose";
   const detail = small || nap ? undefined : scene;
-  const kind = nap ? "nap" : detail?.kind ?? (state === "working" || state === "meeting" ? "work" : "quiet");
+  const kind = nap ? "nap" : detail?.kind ?? (state === "working" ? "work" : "quiet");
   const live = !small && eventId != null;
   const animal = mate.look.animal, fur = FUR[animal], shade = `url(#${id}shade)`;
   const badge = !small && badgeLook(mate);
   const cx = small ? 97 : 93;
   const paw = animal === "fox" ? "#69402c" : fur;
   return <span aria-hidden="true" ref={ref} style={phase(ticketId)}
-    className={`md-frame md-${kind}${small ? " md-small" : ""}${live ? " md-live" : ""}${still ? " md-still" : ""}`}>
+    className={`md-frame md-${kind}${small ? " md-small" : ""}${state === "working" ? " md-typing" : ""}${live ? " md-live" : ""}${still ? " md-still" : ""}`}>
     <svg key={JSON.stringify([ticketId, kind, live ? eventId : null])} viewBox="0 0 240 144" preserveAspectRatio="none" focusable="false">
       <Paints id={id} small={small} cool={["mint","sky","teal","forest","navy"].includes(mate.look.tile)}/>
       <Room id={id} small={small} visitor={detail?.kind === "visit"}/>
@@ -135,10 +135,10 @@ export const MiniDesk = memo(function MiniDesk({ ticketId, mate, state, small = 
       </g>
       {detail?.kind === "visit" && <Visitor visitor={detail.visitor} id={id}/>}
       <g transform={`translate(${cx} ${small ? 62 : 65})`}>
-        <g className="md-lead"><Head mate={mate} width={small ? 158 : 122} small={small} sleep={nap || live} right smile={live && ["work","visit","note"].includes(kind)}/></g>
+        <g className="md-breath"><g className="md-lead"><Head mate={mate} width={small ? 158 : 122} small={small} sleep={nap || live} right smile={live && ["work","visit","note"].includes(kind)}/></g></g>
       </g>
       <rect className="md-night" width="240" height="121" fill="#32375b24"/>
-      <path className="md-night" transform={small ? "translate(145 52) scale(1.5)" : "translate(133 60) rotate(-11)"} d="M0 0h7l-7 7h7M12 -12h7l-7 7h7" stroke="#fff8d7" strokeWidth="2.3" fill="none"/>
+      <g className="md-drift"><path className="md-night" transform={small ? "translate(145 52) scale(1.5)" : "translate(133 60) rotate(-11)"} d="M0 0h7l-7 7h7M12 -12h7l-7 7h7" stroke="#fff8d7" strokeWidth="2.3" fill="none"/></g>
       {detail?.kind === "review" && <Review specialists={detail.specialists}/>}
       <Desktop id={id} small={small}/>
       {[-24, 6].map(dx => <g key={dx} transform={`translate(${cx+dx} 111) rotate(${dx < 0 ? -11 : 11})`}>

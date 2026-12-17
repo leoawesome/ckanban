@@ -66,6 +66,7 @@ import { NeedsField } from "../helper/Needs";
 import { TagEditor } from "../board/Tags";
 import { runSettingsText } from "./RunSettings";
 import { boardTags } from "../board/tagText";
+import { useMeetingResult } from "../huddle/meetingPeople";
 import { useHuddle, members } from "../huddle/huddle";
 import { HuddlePanel } from "../huddle/HuddlePanel";
 import type { HuddleSeed, TeamRequest } from "../team/Team";
@@ -216,7 +217,9 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const ownTasks = useMemo(() => (runsTasks(ticket) ? tasksUnder(featRows, ticket.id) : []), [featRows, ticket]);
   const plan = useMemo(() => planDone(ownTasks), [ownTasks]);
   const tally = useMemo(() => (runsTasks(ticket) ? plan : taskTally(featRows)), [ticket, plan, featRows]);
-  const huddle = huddleState.latest;
+  const latest = huddleState.latest;
+  const huddle = latest?.hostTicket === ticket.id ? latest : null;
+  const meetingResult = useMeetingResult(slug, huddle);
   // What the open chat waits for, as it tells the desk's bar; and the desk's own "ask someone" for the message box.
   const [need, setNeed] = useState<ChatNeed | null>(null);
   const [askRequest, setAskRequest] = useState<{ handle: string; n: number } | null>(null);
@@ -1011,7 +1014,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
           </div>
         </header>
 
-        <TicketDesk slug={slug} profile={profile} ticket={ticket} huddle={huddle} need={need} goalLabel={goal?.button === REPLY ? "Answer" : goal?.button ?? null} onGoal={goTo}
+        <TicketDesk key={`${slug}/${ticket.id}`} slug={slug} profile={profile} ticket={ticket} huddle={huddle} result={meetingResult} need={need} goalLabel={goal?.button === REPLY ? "Answer" : goal?.button ?? null} onGoal={goTo}
           model={aiModel ? aiModelLabel(ai.id, aiModel, ai.info) : deskModel} onStarted={() => void huddleState.reload()} onError={onError}
           onOpenMeeting={openMeeting} onAsk={(handle) => { openTab("chat"); setAskRequest({ handle, n: Date.now() }); }}
           onAddMate={onOpenTeam && (() => onOpenTeam({ action: "new" }))} />
@@ -1068,7 +1071,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
               <LiveTabCard key={`live-${ticket.id}`} slug={slug} ticketId={ticket.id} running={!!ticket.running} />
               <Chat slug={slug} ticket={ticket} tickets={tickets} contextRequest={contextRequest} boardAi={profile.provider} onOpenTicket={onOpenTicket} onError={onError} onPendingProposal={onPendingProposal} onFilesChanged={diffState.reload}
                 onOpenTasks={tabs.includes("family") ? () => openTab("family") : undefined}
-                huddle={huddle} onOpenHuddle={() => setTab("huddle")} onOpenTeam={onOpenTeam} help={help}
+                huddle={huddle} meetingResult={meetingResult} onOpenHuddle={() => setTab("huddle")} onOpenTeam={onOpenTeam} help={help}
                 onOpenOutput={openOutput} formRequest={formRequest} onNeed={setNeed} askRequest={askRequest} turnBar={turnBar} onTurnBarShown={setTurnBarShown} />
               </>
             )}

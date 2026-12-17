@@ -43,3 +43,13 @@ test("open scenes retain the lead, separate review from visiting and animate onl
   expect(draw({ state: "resting", scene })).not.toContain("md-guest");
   expect(poseAt("idle", 27 / 8).blink).toBeGreaterThan(.85);
 });
+
+test("waiting never types, and sleep has separate breathing and drift layers at both sizes", () => {
+  for (const small of [true, false]) {
+    expect(draw({ small, state: "meeting" })).not.toMatch(/md-work|md-typing/);
+    expect(draw({ small, state: "working" })).toContain("md-typing");
+    for (const state of ["resting", "choose"] as const) {
+      expect(draw({ small, state, still: true })).toMatch(/md-nap.*md-still.*md-breath.*md-drift/);
+    }
+  }
+});

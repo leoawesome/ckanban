@@ -347,7 +347,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   // Something on this card moves (a face, spinner, pulse, the running edge, the arrival ring): watched so its motion
   // pauses while it is off screen or under the open ticket (cardMotion.ts). Generous on purpose: a card left out
   // only keeps moving where nobody sees it, as before.
-  const moving = arrival.ring || !!finish || (!done && (desk.state === "working" || desk.state === "meeting" || working || ownWorking || !!huddleLine
+  const moving = arrival.ring || !!finish || (!done && (desk.state === "working" || desk.state === "resting" || desk.state === "choose" || working || ownWorking || !!huddleLine
     || !!ticket.huddleBusy || familyBusy || !!ticket.autoHuddle || !!ticket.terminalOpen || fc?.line?.tone === "work"));
   const ref = useRef<HTMLElement>(null);
   useEffect(() => (moving && ref.current ? watchMotion(ref.current) : undefined), [moving]);

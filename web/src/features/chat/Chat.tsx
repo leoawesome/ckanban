@@ -6,11 +6,10 @@ import { useDeskOptions } from "../ticket/useDeskOptions";
 import { FaceRow } from "../desk/rows";
 import { deskMate } from "../desk/desk";
 import { MeetingResultCard } from "../huddle/MeetingResult";
-import { useMeetingResult } from "../huddle/meetingPeople";
 import { taskStart, TASK_START_HINT } from "../ticket/taskStart";
 import { finishJump, useChatJump } from "../chatsearch/chatJump";
 import {
-  api, NotStarted, onReconnect, subscribe, type Huddle, type OutputFile, type QueuedMessage, type SessionEntry, type Ticket,
+  api, NotStarted, onReconnect, subscribe, type Huddle, type MeetingResult, type OutputFile, type QueuedMessage, type SessionEntry, type Ticket,
 } from "../../lib/api";
 import { HuddleCard } from "../huddle/HuddleCard";
 import { HuddleDigest } from "../huddle/HuddleDigest";
@@ -124,7 +123,7 @@ const OutsideAvatar = () => <span className="turn-av outside-av" aria-hidden><Te
 /** How long the typing bubble stays out of view before the docked fox row stands in for it. */
 const DOCK_AFTER_MS = 250;
 
-export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenOutput, onError, onPendingProposal, huddle = null, onOpenHuddle, onOpenTeam, help, onFilesChanged, contextRequest = 0, formRequest = 0, turnBar, onTurnBarShown, boardAi = null, onNeed, askRequest }: {
+export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenOutput, onError, onPendingProposal, huddle = null, meetingResult = null, onOpenHuddle, onOpenTeam, help, onFilesChanged, contextRequest = 0, formRequest = 0, turnBar, onTurnBarShown, boardAi = null, onNeed, askRequest }: {
   /** The board's AI, for a ticket that inherits it (its chat's AI wins once there is one). */
   boardAi?: ProviderId | null;
   /** A Date.now() stamp: a new one opens the Context panel (the ticket ⋯ menu's Context item). */
@@ -146,6 +145,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   onPendingProposal?: (card: CardActions | null) => void;
   /** The ticket's huddle, to tell whether a proposed one was started. */
   huddle?: Huddle | null;
+  meetingResult?: MeetingResult | null;
   onOpenHuddle?: () => void;
   /** Open the Team side panel: a proposed teammate's editor (Edit first) or a saved one (Open in Team). */
   onOpenTeam?: (r: TeamRequest) => void;
@@ -418,7 +418,6 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     const i = entries.findLastIndex((e) => e.role === "user" && e.kind === "text" && !e.peer);
     return i < 0 ? undefined : entries.slice(i).find((e) => e.at)?.at;
   }, [entries]);
-  const meetingResult = useMeetingResult(slug, huddle);
   // Its things to fix wait for the user until they write something after it (a meeting the board called itself is its AI's to answer).
   const found = meetingResult?.items.length && huddle?.closedAt && !huddle.auto && ticket.status !== "done" && !running
     && !(lastMineAt && lastMineAt > huddle.closedAt) && !pending.length && !queued.some((q) => !q.peer) ? meetingResult.items.length : null;
