@@ -433,7 +433,7 @@ fn chat(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str) -> Res
         None => (match &req.agent {
             Some(name) => format!("Message from the remote agent \"{name}\" (not the user): {text}"),
             None => text.clone(),
-        }, ChatOptions { fresh, keep, outside: outside.as_ref().map(|h| json!({ "host": h })), msg_id: qid.clone(), ..Default::default() }),
+        }, ChatOptions { team_chat: users_own && (req.from_user)(), fresh, keep, outside: outside.as_ref().map(|h| json!({ "host": h })), msg_id: qid.clone(), ..Default::default() }),
     };
     // Before the message is written, so the message in the conversation is never older than its mark.
     let at = super::board::now_iso();

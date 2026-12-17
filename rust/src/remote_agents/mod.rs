@@ -149,6 +149,7 @@ pub fn agent_route(method: &str, path: &str) -> bool {
         return false;
     }
     match (method, p.as_slice()) {
+        ("POST", ["profiles", _, "teammates", "create" | "manage"]) => true,
         ("GET", ["profiles"]) => true,
         ("GET", ["profiles", _, "tickets"]) | ("GET", ["profiles", _, "tickets", _]) => true,
         ("GET", ["profiles", _, "tickets", _, "family" | "comments"]) => true,

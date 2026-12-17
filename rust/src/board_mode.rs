@@ -200,6 +200,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     let r = root.to_path_buf();
     team.set_label_saved(Arc::new(move |ai: &str, name: &str| {
         use ckanban_board::tickets::files;
+        let _guard = files::AVATAR_WRITES.lock().unwrap_or_else(|e| e.into_inner());
         let saved = files::with_bot_name(&files::list_avatars(&r), ai, Some(&Value::from(name))).and_then(|m| files::save_avatars(&r, &m));
         if let Err((_, e)) = saved {
             eprintln!("[team] {ai}: its name isn't saved for the older screens: {e}");
@@ -1131,9 +1132,20 @@ impl BoardMode {
         }
         let has = |n: &str| request::has(h, n);
         let from_run = has(RUN_HEADER) || has(HUDDLE_HEADER);
+        let team_tool = method == "POST" && parts.len() == 4 && parts[2] == "teammates" && matches!(parts[3].as_str(), "create" | "manage");
+        // Keyed clients have already passed remote_agents::board_gate.
+        let agent_team = team_tool && has(write_routes::AGENT_HEADER);
+        let chat_create = team_tool && (from_run || has(QUICK_CHAT_HEADER) || has("x-ckanban-team-pass"));
+        if chat_create && (via != Listener::Local || has(HUDDLE_HEADER) || has(ASK_HEADER) || has(write_routes::AGENT_HEADER)
+            || !ckanban_board::runloop::team_pass::matches(
+                &request::header_text(h, "x-ckanban-team-pass").unwrap_or_default(), &parts[1],
+                request::header_text(h, RUN_HEADER).as_deref(), request::header_text(h, QUICK_CHAT_HEADER).as_deref()))
+        {
+            return Ok(self.json(403, &serde_json::json!({"error": "Only a current user chat can create teammates here."}), false));
+        }
         // The teammates and what they remember go into every later run, and who works at all is the user's to say, so a run
         // can't change them by leaving its header out (`from_user`).
-        if mutation && !from_run && !self.from_user(h, peer, via).await {
+        if mutation && !from_run && !chat_create && !agent_team && !self.from_user(h, peer, via).await {
             let what = if teammates::only_user(&method, &parts) {
                 "Deleting teammates or changing who does what"
             } else if parts.get(2).is_some_and(|p| p == "memory" || p == "huddle-notes") {
@@ -1143,6 +1155,7 @@ impl BoardMode {
             };
             return Ok(self.json(403, &serde_json::json!({ "error": crate::guard::refusal(what) }), false));
         }
+        let agent = agent_team.then(|| percent_encoding::percent_decode_str(&request::header_text(h, write_routes::AGENT_HEADER).unwrap_or_default()).decode_utf8_lossy().into_owned());
         let scope = query_param(req.uri().query().unwrap_or(""), "scope");
         let body: Bytes = if wants_body {
             match Limited::new(req.into_body(), MAX_BODY).collect().await {
@@ -1157,8 +1170,8 @@ impl BoardMode {
         };
         let (t, mates) = (self.team.clone(), self.mates.clone());
         let answer = tokio::task::spawn_blocking(move || {
-            let call = team::routes::Call { method: &method, parts: &parts, scope, from_run, body: &body };
-            if of_mates { mates.answer(&call) } else { team::routes::answer(&t, &call) }
+            let call = team::routes::Call { method: &method, parts: &parts, scope, from_run: from_run && !chat_create, body: &body };
+            if of_mates { mates.answer(&call, agent.as_deref()) } else { team::routes::answer(&t, &call) }
         })
         .await;
         Ok(match answer {

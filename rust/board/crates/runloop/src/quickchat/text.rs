@@ -54,6 +54,7 @@ pub fn quick_chat_note(name: &Value, slug: &str, path: &Value) -> String {
         "For board work (making, finding, updating or moving tickets) use the ckanban MCP tools: create_ticket, list_tickets, get_ticket, update_ticket, move_ticket, comment_ticket.".to_string(),
         format!("Use profile \"{slug}\" unless the user names another board. New tickets land in Backlog. The user can also turn this whole chat into a ticket with the Make ticket button."),
         "When the conversation turns up a real problem or a piece of work (a bug, a change to make), offer once, in one short sentence, to wrap this chat up into a ticket: the user can press Make ticket, or say yes and you make it with create_ticket. If the work belongs to an open feature (list_tickets marks them), add the ticket to that feature with partOf. Don't offer a ticket for a plain question you have answered, and don't offer again once the user has said no.".to_string(),
+        crate::prompts::rules::CREATE_TEAMMATE.to_string(),
         "If you use Claude in Chrome, open your own new tab and don't take over the user's tabs.".to_string(),
         format!("The user may not be technical and may read this on a phone: answer in plain words. {}", *WRITING_RULE),
     ]

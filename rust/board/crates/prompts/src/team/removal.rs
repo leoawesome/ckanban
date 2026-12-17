@@ -287,9 +287,18 @@ impl Team {
     /// of every deletion kept, oldest first; `plans[at]` is the one to take back. What the others say about its squads
     /// and picks changes along (the caller saves them).
     pub fn undo_removal(&self, slug: &str, level: Level, plans: &mut [Value], at: usize) -> Result<(), Fail> {
+        self.restore_removal(slug, level, plans, at, false)
+    }
+
+    /// A fresh undo must not consume the record if another save claimed the
+    /// name. Recovery and rollback may already have restored some rows.
+    pub fn restore_removal(&self, slug: &str, level: Level, plans: &mut [Value], at: usize, fresh: bool) -> Result<(), Fail> {
         let p = &plans[at].clone();
         {
             let _w = WRITES.lock();
+            if fresh && self.name_taken(p) {
+                return Err(Fail::new(409, "A new teammate has that name. Rename it before undoing."));
+            }
             for r in p["rows"].as_array().into_iter().flatten().rev() {
                 let (board, row) = (r["board"].as_str(), r["row"].as_object().cloned().unwrap_or_default());
                 if layers::find(&self.level_presets(board), name_of(&row)).is_none() {

@@ -70,6 +70,7 @@ fn fresh_context_for(raw: bool, seeds_from_status: bool, carry: bool) -> bool {
 
 /// The run's state while its process runs (Bun's closure variables).
 struct Live {
+    team_pass: Option<super::team_pass::TeamPass>,
     last_write: f64,
     pending_activity: Option<String>,
     /// A write of `pending_activity` is set for the end of the throttle window (non-Claude runs).
@@ -871,6 +872,7 @@ impl RunLoop {
         }
         let new_conversation = (!session.existed).then(|| session.session_id.clone());
         let live = Arc::new(Mutex::new(Live {
+            team_pass: None,
             last_write: 0.0,
             pending_activity: None,
             activity_timer: false,
@@ -892,7 +894,13 @@ impl RunLoop {
         }
         // A "Run on B" choice whose account ran out meanwhile is dropped first: the run follows today's rules.
         let t = self.drop_spent_choice(&slug, &t).unwrap_or(t);
+        if chat.as_ref().is_some_and(|c| c.team_chat) {
+            add(&mut prep.system_prompt, crate::prompts::rules::CREATE_TEAMMATE.into());
+        }
         let mut setup = self.run_setup(&slug, &t, &prep.profile, prep.refine, &session.session_id, session.existed, prep.system_prompt.clone(), cap, browsers.as_ref(), &prep.output_dir.to_string_lossy());
+        if chat.as_ref().is_some_and(|c| c.team_chat) {
+            live.lock().team_pass = super::team_pass::TeamPass::issue(&mut setup.identity);
+        }
         // Which Claude account the card names ("Runs on B"); null with one account. Only written when it changed.
         // `chromeWhy`: why it runs on Chrome's account (`claude_accounts::chrome_why`), copied into a limit wait.
         let pick = match &setup.account {

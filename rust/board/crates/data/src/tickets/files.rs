@@ -253,6 +253,9 @@ pub fn clean_avatars(v: &Value) -> Map<String, Value> {
     out
 }
 
+/// Serialize the read, modification and replacement of the shared avatar file.
+pub static AVATAR_WRITES: Mutex<()> = Mutex::new(());
+
 fn avatars_file(root: &Path) -> PathBuf {
     root.join("avatars.json")
 }

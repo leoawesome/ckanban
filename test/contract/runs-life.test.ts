@@ -20,7 +20,7 @@ const SLUG = "runs";
 beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), "ck-contract-runs-"));
   s = new Scripts(scriptDir(root));
-  d = await startDaemon({ env: { FAKE_SCRIPT_DIR: s.dir } });
+  d = await startDaemon({ env: { FAKE_SCRIPT_DIR: s.dir, FAKE_ENV_PREFIXES: "CKANBAN_TEAM_TOKEN,CKANBAN_TICKET" } });
   expect((await d.api("POST", "/api/profiles", { name: "Runs", path: d.project })).status).toBe(201);
   ev = await events(d);
 }, 60_000);
@@ -249,12 +249,31 @@ describe("resume, stop and messages", () => {
     const tag = s.set("steer", [{ waitFile: gate.file }]);
     const t = await create("Steer me", `x ${tag}`, "ready");
     await running(d, SLUG, t.id);
-    expect((await d.api("POST", `${T}/${t.id}/chat`, { text: "also do the footer" })).status).toBe(202);
+    const corrections = ["also do the footer", "Stop, don’t touch the login page", "don't delete the old table", "only change the header", "ok but use port 4000", "the save button should stay blue", "Escribe en español 👍", "use a@example.org", "add @media print", "change @types/node", "make the teammate card blue", "Leave the teammates list alone, remove nothing"];
+    for (const text of corrections) expect((await d.api("POST", `${T}/${t.id}/chat`, { text })).status).toBe(202);
     await Bun.sleep(300);
     gate.release();
     await settled(d, SLUG, t.id, (x) => x.status === "review");
     const texts = activity(t.id).filter((l) => l.event.type === "result").map((l) => l.event.result).join("\n");
-    expect(texts).toContain("also do the footer");
+    for (const text of corrections) expect(texts).toContain(text);
+  }, 60_000);
+
+  test.each(["Create a teammate to check the footer", "yes please", "only the first one", "yes, both", "sí", "just create the reviewer", "hire a security reviewer", "create a new agent for QA"])("a user message during unattended work gets a separate reply with teammate tools: %s", async (text) => {
+    const key = "team" + Bun.hash(text);
+    const gate = s.gate(key);
+    const tag = s.set(key, [{ waitFile: gate.file }, { summary: "Answered." }]);
+    const t = await create("Steer me", `x ${tag}`, "ready");
+    await running(d, SLUG, t.id);
+    expect((await d.api("POST", `${T}/${t.id}/chat`, { text })).status).toBe(202);
+    gate.release();
+    const calls = await until(() => {
+      const list = claudeCalls().filter((c: any) => c.env?.CKANBAN_TICKET === `${SLUG}/${t.id}` && !c.args.includes("/context"));
+      return list.length >= 2 ? list : null;
+    }, 30000, "a separate chat reply");
+    expect(calls[0].env.CKANBAN_TEAM_TOKEN).toBeUndefined();
+    expect(calls[1].env.CKANBAN_TEAM_TOKEN).toBeTruthy();
+    expect(calls[1].prompt).toContain(text);
+    await settled(d, SLUG, t.id, (x) => x.status === "review");
   }, 60_000);
 });
 

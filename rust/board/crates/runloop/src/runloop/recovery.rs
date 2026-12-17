@@ -166,6 +166,7 @@ impl RunLoop {
         if chat.quiet {
             i.insert("quiet".into(), Value::Bool(true));
         }
+        if chat.team_chat { i.insert("teamChat".into(), true.into()); }
         if chat.user {
             i.insert("user".into(), Value::Bool(true));
         }
@@ -496,10 +497,10 @@ impl RunLoop {
                 let b = |k: &str| crate::runs::js::truthy(i.get(k));
                 let mode = i.get("mode").and_then(Value::as_str).unwrap_or("act").to_string();
                 if let Some(p) = i.get("prompt").filter(|v| crate::runs::js::truthy(Some(v))) {
-                    let chat = Chat { text: p.get("text").and_then(Value::as_str).unwrap_or("").into(), mode, raw: crate::runs::js::truthy(p.get("raw")), quiet: b("quiet"), user: b("user"), ..Default::default() };
+                    let chat = Chat { team_chat: b("teamChat"), text: p.get("text").and_then(Value::as_str).unwrap_or("").into(), mode, raw: crate::runs::js::truthy(p.get("raw")), quiet: b("quiet"), user: b("user"), ..Default::default() };
                     self.start(&slug, &t.id, Some(chat), None);
                 } else if self.waiting(&slug, &t.id).is_empty() {
-                    let chat = Chat { text: crate::prompts::chat::interrupted_prompt(), mode, raw: true, quiet: b("quiet"), user: b("user"), ..Default::default() };
+                    let chat = Chat { team_chat: b("teamChat"), text: crate::prompts::chat::interrupted_prompt(), mode, raw: true, quiet: b("quiet"), user: b("user"), ..Default::default() };
                     self.start(&slug, &t.id, Some(chat), None);
                 }
             }

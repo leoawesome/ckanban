@@ -11,6 +11,7 @@
 pub mod delete;
 pub mod handover;
 pub mod jobs;
+mod manage;
 pub mod now;
 
 use std::sync::{Arc, OnceLock};
@@ -66,6 +67,7 @@ enum Ask<'a> {
     Now(&'a str),
     Handover(&'a str),
     Delete(&'a str),
+    Manage,
     UndoDelete,
     Jobs,
     /// `DELETE huddle-presets/:name`.
@@ -78,6 +80,7 @@ fn ask<'a>(method: &str, parts: &'a [String]) -> Option<Ask<'a>> {
     }
     let p: Vec<&str> = parts[2..].iter().map(String::as_str).collect();
     Some(match (method, p.as_slice()) {
+        ("POST", ["teammates", "manage"]) => Ask::Manage,
         ("GET", ["teammates"]) => Ask::List,
         ("POST", ["teammates", "default"]) => Ask::Default,
         ("POST", ["teammates", "undo-delete"]) => Ask::UndoDelete,
@@ -132,7 +135,7 @@ impl Teammates {
     }
 
     /// Answers a request `claims` took. Blocking: run it off the async runtime.
-    pub fn answer(self: &Arc<Self>, call: &Call) -> Answer {
+    pub fn answer(self: &Arc<Self>, call: &Call, agent: Option<&str>) -> Answer {
         let slug = call.parts[1].as_str();
         if !self.team.has_board(slug) {
             return Answer { status: 404, value: json!({ "error": format!("board {slug} not found") }), success: false };
@@ -141,15 +144,16 @@ impl Teammates {
             return Answer { status: 404, value: json!({ "error": "not found" }), success: false };
         };
         let changes = !matches!(ask, Ask::List | Ask::Now(_) | Ask::Handover(_) | Ask::Default);
-        let r = if changes && call.from_run { Err(refused(403, CHANGES)) } else { self.run(slug, &ask, call) };
+        let r = if changes && call.from_run { Err(refused(403, CHANGES)) } else { self.run(slug, &ask, call, agent) };
         match r {
             Ok(value) => Answer { status: 200, value, success: true },
             Err(r) => Answer { status: r.status, value: r.body, success: false },
         }
     }
 
-    fn run(self: &Arc<Self>, slug: &str, ask: &Ask, call: &Call) -> Result<Value, Refused> {
+    fn run(self: &Arc<Self>, slug: &str, ask: &Ask, call: &Call, agent: Option<&str>) -> Result<Value, Refused> {
         match ask {
+            Ask::Manage => self.manage(slug, &body(call)?, agent),
             Ask::List => self.list(slug),
             Ask::Default => {
                 let a = routes::answer(&self.team, call);
