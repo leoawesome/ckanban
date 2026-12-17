@@ -92,7 +92,7 @@ export function AiSwitch({ ai, ais, sub, onSwitch, onChoose, request }: {
   );
 }
 
-/** Phone's Ask tab: a chip for each floating teammate (a dot for a new reply) and Edit, which opens the chooser. */
+/** Phone's Ask screen: a tab for each floating teammate (a dot for a new reply) and Edit, which opens the chooser. */
 export function AiChips({ ais, current, fresh, onPick, onEdit }: {
   ais: FloatingAi[];
   current: string;
@@ -102,7 +102,7 @@ export function AiChips({ ais, current, fresh, onPick, onEdit }: {
 }) {
   const saved = useSavedAvatars();
   const row = useRef<HTMLDivElement>(null);
-  // The picked chip stays in view when the row scrolls sideways.
+  // Keep the selected tab in view when the row scrolls sideways.
   useEffect(() => {
     row.current?.querySelector<HTMLElement>(".ai-chip.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [current]);
@@ -115,7 +115,7 @@ export function AiChips({ ais, current, fresh, onPick, onEdit }: {
         return (
           <button key={a.id} className={`ai-chip${a.id === current ? " on" : ""}`} aria-pressed={a.id === current}
             aria-label={said} onClick={() => onPick(a.id)}>
-            <ChatFace ai={a} size={32} unread={dot} />
+            <ChatFace ai={a} size={26} unread={dot} />
             <span className="ai-chip-name">{name}</span>
             {dot && <span className="ai-dot" aria-hidden />}
           </button>

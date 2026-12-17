@@ -13,7 +13,7 @@ const FILE_TYPES = "PDF, Word, Excel, PowerPoint, text or code";
  * "Attach" button next to a markdown box: opens the system picker and adds the chosen images and files like a paste.
  * The way in where paste and drop don't work. Phones get two buttons instead: Photo (images only, so the phone opens
  * its gallery straight away) and a paperclip for files; a mixed picker there only offers Camera / Files. With `merged`
- * (the chat's message box) a phone gets one "+" instead, whose sheet offers Photo and File.
+ * a phone gets a paperclip for Photo and File in Quick Chat, or a "+" when the sheet also offers other actions.
  */
 export function ImagePickButton({ images, target, disabled, className = "", merged, extra }: {
   images: ReturnType<typeof useImagePaste>;
@@ -38,12 +38,12 @@ export function ImagePickButton({ images, target, disabled, className = "", merg
       }} />
   );
   if (phone && merged) {
+    const label = extra?.length ? "Add a photo, file, snippet or skill" : "Add a photo or file";
     return (
       <span className="image-pick-group">
         <button type="button" className={`btn small image-pick add-pick ${className}`} disabled={disabled}
-          aria-label={extra?.length ? "Add a photo, file, snippet or skill" : "Add a photo or file"} aria-haspopup="menu"
-          title={extra?.length ? "Add a photo, file, snippet or skill" : "Add a photo or file"} onClick={() => setSheet(true)}>
-          <PlusIcon size={16} />
+          aria-label={label} aria-haspopup="menu" title={label} onClick={() => setSheet(true)}>
+          {extra?.length ? <PlusIcon size={16} /> : <PaperclipIcon size={20} />}
         </button>
         {sheet && (
           <MoreSheet label="Add" onClose={() => setSheet(false)} items={[

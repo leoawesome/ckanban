@@ -11,7 +11,7 @@ import { browserStore, draftKey, save } from "../../lib/drafts";
 import { FeatureChoice, useFeatureChoice } from "../board/FeatureChoice";
 import { Modal } from "../../components/Modal";
 import { enterSends } from "../../lib/enterSends";
-import { ArrowDownIcon, ChevronDownIcon, ChevronLeftIcon, ClockIcon, CloseIcon, FolderIcon, MaximizeIcon, MinusIcon, MoreIcon, PlusIcon, RestoreIcon, TicketIcon, TrashIcon } from "../../components/icons";
+import { ArrowDownIcon, ChevronDownIcon, ChevronLeftIcon, ClockIcon, CloseIcon, MaximizeIcon, MinusIcon, MoreIcon, PlusIcon, RestoreIcon, TicketIcon, TrashIcon } from "../../components/icons";
 import { HeaderMenu } from "../../app/HeaderMenu";
 import { afterBackSteps } from "../../app/backEntry";
 import { ImagePickButton } from "../../components/ImagePickButton";
@@ -93,7 +93,7 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, ai, ais, f
   ai: string;
   /** Everyone who can float on this board (null while loading). */
   ais: FloatingAi[] | null;
-  /** Faces with a new reply (the phone chips' dots). */
+  /** Faces with a new reply (the dots on the phone tabs). */
   fresh?: Set<string>;
   onSwitchAi: (id: string) => void;
   /** Opens the chooser of who floats. */
@@ -351,9 +351,6 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, ai, ais, f
       )}
     </>
   );
-  const where = (
-    <div className="qc-where" title={profile.path}><FolderIcon size={14} aria-hidden /><span>Works in the board folder · {profile.name}{current?.claudeAccount ? ` · answered on Claude account ${current.claudeAccount.name}` : ""}</span></div>
-  );
 
   if (phone) {
     // New chat is the round + in the top bar and Make ticket the bar above the message box, so ⋯ keeps the rest.
@@ -369,7 +366,7 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, ai, ais, f
       <Speaker bot={bot} mate={mate}>
         <div className="qc qc-phone">
           {/* Full screen like the ticket chat (no app header or tab bar): ‹ to the board, the title opens the chat list,
-              the round + starts a new chat, ⋯ holds Rename and Delete. Under it, a chip per floating teammate and Edit. */}
+              the round + starts a new chat, ⋯ holds Rename and Delete. Under it, a tab per floating teammate and Edit. */}
           <div className="qc-head">
             <button className="icon-btn pp-btn" onClick={onBack} aria-label="Back to the board" title="Back to the board"><ChevronLeftIcon size={20} /></button>
             <button className="qc-title-btn" onClick={() => setSheet("list")} aria-haspopup="dialog" aria-label={`${current?.title ?? "New chat"}. Show all chats with ${name}`}>
@@ -379,7 +376,6 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, ai, ais, f
             {items.length > 0 && <button className="icon-btn pp-btn" onClick={() => setSheet("menu")} aria-label="Chat actions"><MoreIcon size={20} /></button>}
           </div>
           {ais && <AiChips ais={chips} current={ai} fresh={fresh ?? new Set()} onPick={(id) => id !== ai && onSwitchAi(id)} onEdit={onChoose} />}
-          {where}
           {thread}
           {sheet === "list" && (
             <ChatListSheet name={name} chats={chats} currentId={currentId} onPick={pick} onClose={() => setSheet(null)} onOlder={next ? loadOlder : undefined} loadingOlder={loadingOlder} />
@@ -417,7 +413,6 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, ai, ais, f
             <MinusIcon size={16} />
           </button>
         </div>
-        {where}
         <div className="qc-float-body">
           {thread}
           {history && (
