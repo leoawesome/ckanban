@@ -41,3 +41,52 @@ test("ticket step history starts closed, reports failures and preserves the quic
   act(() => root.render(createElement(StepsLine, props)));
   expect(document.querySelector(".steps-text")!.textContent).toBe("Did 2 steps");
 });
+
+Object.assign(globalThis, { EventSource: class extends EventTarget { close() {} } });
+const { Chat } = await import("./Chat");
+const { draftKey, save } = await import("../../lib/drafts");
+
+for (const multiSelect of [false, true]) {
+  test(`${multiSelect ? "Send answer" : "Auto-send"} leaves a separate draft intact through failure and retry`, async () => {
+    const id = multiSelect ? "manual" : "auto";
+    const ticket = { id, title: "Test", status: "review", sessionId: id } as import("../../lib/api").Ticket;
+    const draft = "Later\n[check.txt](/api/attachments/check.txt)";
+    save(localStorage, draftKey("board", id), draft);
+    const sent: string[] = [];
+    const errors: string[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (url, init) => {
+      if (String(url).endsWith("/chat")) {
+        sent.push(JSON.parse(String(init?.body)).text);
+        if (sent.length === 1) return Response.json({ error: "offline" }, { status: 500 });
+      }
+      if (String(url).includes("/files") || String(url).includes("/outputs")) return Response.json([]);
+      return Response.json({ runs: [], files: [], options: [], start: 0, entries: [{
+        role: "assistant", kind: "text", uuid: id, text: "Pick", at: new Date().toISOString(),
+        questions: [{ question: "Size?", options: [{ label: "Small" }, { label: "Large" }], multiSelect }],
+      }] });
+    }) as typeof fetch;
+    try {
+      const show = () => root.render(createElement(Chat, { slug: "board", ticket, tickets: [ticket],
+        onOpenTicket: () => {}, onError: (message) => errors.push(message) }));
+      const click = (selector: string) => act(async () => document.querySelector<HTMLButtonElement>(selector)!.click());
+      const box = () => document.querySelector<HTMLTextAreaElement>(".composer textarea")!.value;
+      await act(async () => show());
+      await click(".qopt");
+      if (multiSelect) await click(".qmain");
+      expect(errors).toContain("offline");
+      expect(box()).toBe(draft);
+      await click(".qmain");
+      expect(sent).toEqual(["My answers:\n- Size? → Small", "My answers:\n- Size? → Small"]);
+      expect(box()).toBe(draft);
+      act(() => root.render(null));
+      await act(async () => show());
+      expect(box()).toBe(draft);
+      await click('.composer [aria-label="Send"]');
+      expect(sent.at(-1)).toBe(draft);
+      expect(box()).toBe("");
+    } finally {
+      globalThis.fetch = original;
+    }
+  }, 30000);
+}

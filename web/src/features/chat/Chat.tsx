@@ -773,6 +773,9 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
               </div>
             );
           }
+          const form = e.questions && formState(b.index);
+          // A pending bubble can still fail. Keep the saved picks until the reply reaches the conversation.
+          const pendingReply = (form?.state === "answered" || form?.state === "replied") && form.by === undefined;
           const shown = () => simpler.textFor(e.uuid) ?? replyText(e.text);
           // Only the result line (as after a question form): no empty bubble and lone face.
           if (blankReply(e, !!cards.get(e.uuid)?.length)) return null;
@@ -784,12 +787,12 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
               {!!shown() && <div className="reply-text"><Markdown text={shown()} drafts /></div>}
               {simpler.active(e.uuid) && rewrite}
               {e.questions && (
-                <QuestionsForm questions={e.questions} answered={formState(b.index).state === "answered"} answer={answerOf(b.index)}
-                  replaced={replacedBy(b.index)} closed={formState(b.index).state === "closed"} replied={formState(b.index).state === "replied"} onClose={() => closeForm(e.uuid)}
-                  disabled={running} onSubmit={send}
+                <QuestionsForm questions={e.questions} answered={form?.state === "answered"} answer={answerOf(b.index)}
+                  replaced={replacedBy(b.index)} closed={form?.state === "closed"} replied={form?.state === "replied"} onClose={() => closeForm(e.uuid)}
+                  disabled={running} onSubmit={(text) => send(text, { draft: false })}
                   onPreview={onOpenOutput && ((m, step) => onOpenOutput(mockupPath(m), { key: formKey(slug, ticket.id, openKey(b.index) ?? e.uuid), questions: e.questions!, step }))}
                   loadMockup={loadMockup}
-                  storageKey={formKey(slug, ticket.id, openKey(b.index) ?? e.uuid)} />
+                  storageKey={pendingReply ? undefined : formKey(slug, ticket.id, openKey(b.index) ?? e.uuid)} />
               )}
               {e.proposal && (
                 <ProposalCard proposal={e.proposal} state={stateOf(e.uuid, e.proposal)}

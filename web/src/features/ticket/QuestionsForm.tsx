@@ -100,10 +100,12 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
   const setNote = (v: string) => setProgress((p) => ({ ...p, note: v }));
   const setAnswers = (fn: (arr: Answer[]) => Answer[]) => setProgress((p) => ({ ...p, answers: fn(p.answers) }));
 
-  // Answered (here or elsewhere): saved progress is no longer needed.
+  // Repeated questions share the first form’s key. Keep it through the pending reply.
+  const progressKey = useRef(key);
   useEffect(() => {
-    if ((answered || closed || replied) && storageKey) forget(browserStore(), storageKey);
-  }, [answered, closed, replied, storageKey]);
+    if (key) progressKey.current = key;
+    if ((answered || closed || replied) && storageKey) forget(browserStore(), progressKey.current ?? storageKey);
+  }, [answered, closed, replied, storageKey, key]);
   const root = useRef<HTMLDivElement>(null);
   const total = questions.length;
   // Phone, two or more questions: one question per step with a progress bar, then "Check your answers".
@@ -185,7 +187,6 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
     if (sendingRef.current || disabled) return;
     sendingRef.current = true;
     setSending(true);
-    if (storageKey) forget(browserStore(), storageKey);
     void Promise.resolve().then(() => onSubmit(answersMessage(questions, with_, note))).catch(() => {}).finally(() => {
       sendingRef.current = false;
       setSending(false);
