@@ -9,11 +9,12 @@ export const ROW_DESKTOP = 6, ROW_PHONE = 4;
 export const startsFirst = (mates: Teammate[], boardAi?: ProviderId | null): Teammate | null =>
   mates.find((m) => m.isDefault) ?? mates.find((m) => m.aiOf === boardAi) ?? mates[0] ?? null;
 
-/** The faces shown: all of them when they fit, else the first ones, with the picked one in front when it isn't among them. */
-export function faceRow(mates: Teammate[], picked: Teammate | null, max: number): { shown: Teammate[]; all: boolean } {
-  if (mates.length <= max) return { shown: mates, all: false };
-  const first = mates.slice(0, max);
-  return { shown: !picked || first.includes(picked) ? first : [picked, ...first.slice(0, max - 1)], all: true };
+/** Keep the starting default fixed. A choice from All is named below the row without moving any face. */
+export function faceRow(mates: Teammate[], first: Teammate | null, max: number): { shown: Teammate[]; all: boolean } {
+  const rest = mates.filter((m) => m !== first);
+  const builtIns = rest.filter((m) => m.aiOf).sort((a, b) => a.aiOf!.localeCompare(b.aiOf!));
+  const ordered = [...(first ? [first] : []), ...builtIns, ...rest.filter((m) => !m.aiOf)];
+  return { shown: ordered.slice(0, max), all: mates.length > max };
 }
 
 /** A sentence in pieces, so the one who starts can be bold. */
