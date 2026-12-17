@@ -860,11 +860,11 @@ export function App() {
   }), [profiles, slug]);
 
   const {
-    markDone, move, parkAsk, pin, setParkAsk, togglePin, toggleStar,
+    markDone, move, parkAsk, pin, setParkAsk, togglePin,
   } = useCardMoves({
     live, loadTickets, setError, setTickets, slug, slugRef, tickets,
   });
-  live.current = { openChat: () => openAiChat(), profiles, tickets, markDone, toggleStar, togglePin, inboxCount: inbox.length + snoozed.length };
+  live.current = { openChat: () => openAiChat(), profiles, tickets, markDone, togglePin, inboxCount: inbox.length + snoozed.length };
 
   const mcpAttention = mcp?.servers.filter((s) => s.attention).length ?? 0;
   const scheduleFails = schedules?.filter((s) => s.lastError).length ?? 0;
@@ -1010,7 +1010,6 @@ export function App() {
   // (ticketActions.ts); with a card focused on the board, that card's.
   const cardTicket = !openId && cmdCard ? tickets.find((t) => t.id === cmdCard) ?? null : null;
   const cardActions: CommandAction[] = cardTicket ? [
-    { id: "card-star", label: cardTicket.important ? "Remove the star" : "Star as important", hint: cardTicket.title, keys: ["S"], run: () => toggleStar(cardTicket.id) },
     ...(cardTicket.status !== "done" || cardTicket.pinnedAt ? [{ id: "card-pin", label: cardTicket.pinnedAt ? "Unpin" : "Pin to top", hint: cardTicket.title, keys: ["P"], run: () => togglePin(cardTicket.id) }] : []),
     { id: "card-move", label: "Move to a column…", hint: cardTicket.title, keys: ["M"], run: afterBar(() => setMoveAsk(cardTicket.id)) },
     ...(cardTicket.status === "review" ? [{ id: "card-done", label: "Mark done", hint: cardTicket.title, keys: ["D"], run: afterBar(() => markDone(cardTicket.id)) }] : []),

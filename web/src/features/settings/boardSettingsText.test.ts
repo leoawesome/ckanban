@@ -90,7 +90,7 @@ const opened: BoardValues = {
   tasks: { review: { model: "opus", effort: "high" } },
   workspace: "worktree", folderTurns: false, copyFiles: [".env", ".env.local"], setupCommand: "npm ci", cleanupCommand: "",
   detected: { at: "2026-12-10T10:00:00Z", copyFiles: [".env"], setupCommand: "npm ci", setupFrom: ["package-lock.json"] },
-  doneCheck: "", autoHuddles: true, reviewText: "400", capText: "", stallText: "20", freshText: "",
+  doneCheck: "", reviewText: "400", capText: "", stallText: "20", freshText: "",
   artifacts: true, connectorMode: "some", keepConnectors: ["Gmail", "Slack"],
 };
 const count = (now: Partial<BoardValues>) => changes(boardFields(opened), boardFields({ ...opened, ...now }));

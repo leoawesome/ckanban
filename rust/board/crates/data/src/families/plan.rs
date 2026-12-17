@@ -64,13 +64,12 @@ pub fn plan_problem(children: &[Arc<Tk>]) -> Option<String> {
     crate::tickets::writer::find_cycle(children).map(|c| format!("dependency cycle: {}", c.join(" → ")))
 }
 
-/// A fix task that applies a review task's findings, so its run skips the board's review huddle (the review already
-/// happened): a tool ticket of kind `fix`, not marked ⭐ Important, whose `dependsOn` names a sibling of kind `review`,
+/// A fix task that applies a review task's findings: a tool ticket of kind `fix` whose `dependsOn` names a sibling of kind `review`,
 /// or whose description names one by id (a fix the main ticket made after the review finished has no `dependsOn`
 /// and points at the review's report instead).
 pub fn follows_review(t: &Tk, list: &BoardList) -> bool {
     let Some(parent) = t.parent_id.as_deref() else { return false };
-    if !t.tool || t.kind.as_deref() != Some("fix") || ckanban_core::jsnum::truthy(t.get("important")) {
+    if !t.tool || t.kind.as_deref() != Some("fix") {
         return false;
     }
     let siblings = crate::tickets::writer::children_of(list, parent);
@@ -435,9 +434,9 @@ mod tests {
         // Made after the review finished: no dependsOn, the description points at the review's report.
         let fix = kid("t_f", json!({ "kind": "fix", "body": "Fix the findings in tickets/t_r/outputs/report.md" }));
         assert!(follows_review(&fix, &board(fix.clone(), vec![])));
-        // ⭐ Important keeps its review.
+        // Legacy flags do not change dependencies.
         let fix = kid("t_f", json!({ "kind": "fix", "dependsOn": ["review"], "important": true }));
-        assert!(!follows_review(&fix, &board(fix.clone(), vec![])));
+        assert!(follows_review(&fix, &board(fix.clone(), vec![])));
         // A fix that follows a build, not a review.
         let build = kid("t_b", json!({ "kind": "build", "planKey": "build" }));
         let fix = kid("t_f", json!({ "kind": "fix", "dependsOn": ["build"], "body": "Fix t_b" }));

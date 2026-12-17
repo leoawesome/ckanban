@@ -47,9 +47,8 @@ pub fn ticket_line(tk: &Value) -> String {
     if len(tk, "tags") > 0 {
         extra.push(hash_tags(arr(tk, "tags")));
     }
-    let star = if t(tk, "important") { "⭐ " } else { "" };
     let more = if extra.is_empty() { String::new() } else { format!("  ({})", extra.join("; ")) };
-    format!("{}  [{}]  {star}{}{more}", sh(tk, "id"), state(tk), sh(tk, "title"))
+    format!("{}  [{}]  {}{more}", sh(tk, "id"), state(tk), sh(tk, "title"))
 }
 
 /// `ticketText`: one ticket with its comments.
@@ -392,7 +391,7 @@ mod tests {
     #[test]
     fn ticket_lines() {
         let tk = json!({"id": "t_1", "title": "Do it", "status": "backlog", "outcome": "done", "important": true, "kind": "build", "needs": ["a", "b"], "tags": ["post"]});
-        assert_eq!(ticket_line(&tk), "t_1  [backlog, done]  ⭐ Do it  (build; needs a, b; #post)");
+        assert_eq!(ticket_line(&tk), "t_1  [backlog, done]  Do it  (build; needs a, b; #post)");
         let running = json!({"id": "t_2", "title": "X", "status": "in_progress", "running": true, "attention": {"kind": "questions"}});
         assert_eq!(ticket_line(&running), "t_2  [in_progress, running]  X");
     }

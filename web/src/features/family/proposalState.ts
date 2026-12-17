@@ -6,7 +6,7 @@
 
 /** The parts of `Ticket.cardWrite` this needs (structural, so the test doesn't load the API client). */
 export interface CardWrite {
-  uuid?: string; before?: unknown; original?: { title?: string; body?: string; important?: boolean }; keptTitle?: boolean; undone?: string; restored?: boolean;
+  uuid?: string; before?: unknown; original?: { title?: string; body?: string }; keptTitle?: boolean; undone?: string; restored?: boolean;
   skipped?: { uuid: string; why: string }; same?: string;
 }
 
@@ -63,14 +63,14 @@ function shapingState(c: { uuid: string; applied: boolean; appliedText?: boolean
  * Restore original (the text from before the first card) shows on the newest written card when its Undo wouldn't bring
  * that back (an older card wrote over it), and on the card the user just undid when the ticket doesn't say it now.
  */
-export function offersRestore(uuid: string, w: CardWrite | null | undefined, now: { title: string; body: string; important?: boolean }): boolean {
+export function offersRestore(uuid: string, w: CardWrite | null | undefined, now: { title: string; body: string }): boolean {
   if (!w || !isText(w.original)) return false;
-  const differs = (a: { title?: string; body?: string; important?: boolean }) =>
-    a.title !== w.original!.title || a.body !== w.original!.body || !!a.important !== !!w.original!.important;
+  const differs = (a: { title?: string; body?: string }) =>
+    a.title !== w.original!.title || a.body !== w.original!.body;
   if (w.uuid === uuid && isText(w.before)) return differs(w.before);
   return w.undone === uuid && !w.restored && differs(now);
 }
-function isText(v: unknown): v is { title?: string; body?: string; important?: boolean } {
+function isText(v: unknown): v is { title?: string; body?: string } {
   return !!v && typeof v === "object";
 }
 

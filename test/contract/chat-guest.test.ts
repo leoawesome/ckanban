@@ -420,11 +420,10 @@ describe("the note waits for the user's message", () => {
   test("a huddle's wake doesn't take it", async () => {
     expect((await d.api("POST", `${P}/teammate-gallery/reviewer`, {})).status).toBe(201);
     const f = await create({ title: "Host feature" });
-    const t = await create({ title: "Host", status: "backlog", partOf: f.id, body: "Fix.\n\n## Review huddle\nReviewer: reviewer\nCheck." });
+    const t = await create({ title: "Host", status: "review", partOf: f.id });
     rmSync(out, { force: true });
-    writeFileSync(calls, JSON.stringify([{ method: "POST", path: `${P}/huddles/auto`, headers: { "x-ckanban-run": `${SLUG}/${t.id}` }, body: { reason: "x", trigger: "asked" } }]));
-    // Start the huddle as the ticket's run does (the fake only calls for a prompt with the match word).
-    expect((await d.api("PATCH", T(t.id), { body: "GUESTCALLS fix.\n\n## Review huddle\nReviewer: reviewer\nCheck.", status: "ready" })).status).toBe(200);
+    writeFileSync(calls, JSON.stringify([{ method: "POST", path: `${P}/huddles/auto`, headers: { "x-ckanban-run": `${SLUG}/${t.id}` }, body: { reason: "x", trigger: "user", roster: [{ preset: "reviewer" }] } }]));
+    await say(t.id, "GUESTCALLS start a huddle now");
     const o = await until(() => (existsSync(out) ? (readJsonl(out)[0] as any) : null), 30_000, "the huddle's start");
     writeFileSync(calls, "[]");
     expect(o.status).toBe(201);

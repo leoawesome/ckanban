@@ -59,7 +59,7 @@ After bringing in new main commits, repeat related checks even when conflicts ne
   (`status.json` against its schema, `status.md`, who may update it, notes, errors); partOf, sub-features, groups,
   gather and deleting a feature's top ticket.
 - `board-items.test.ts`: tags (normalized, limits), attachments (upload, serve, info, refusals, size limit, removed
-  with the ticket), ticket links from `ai` comments, card order, pin, important and Done, the list scopes,
+  with the ticket), ticket links from `ai` comments, card order, pin and Done, the list scopes,
   `/api/tickets`, `/api/inbox` with snooze, and the event stream's `ticket.updated` / `ticket.deleted`.
 - `board-cards.test.ts`: card routes (user-only refusals, squad and teammate answers saved), `seen`, follow-up set
   and stop, `own-work` refusals, Done paging (offset, cursor, `doneHead`, `scope=list` with `next`) on a board with 45
@@ -160,7 +160,7 @@ After bringing in new main commits, repeat related checks even when conflicts ne
   local https fake push service, and an old Telegram part in `notify.json` (loaded, never shown or used, kept in the
   file; the Telegram routes are gone). Nothing reaches a real service.
 - `huddle-team.test.ts`: brief, status, adding participants, mode, stop and restart one, invite, seen, close request,
-  learnings, an auto huddle started from a work run (fake Claude in `call` mode), `learned`, role notes and
+  learnings, user-requested huddles (fake Claude in `call` mode), `learned`, role notes and
   `/api/team-usage`.
 - `memory.test.ts`: the move of a board's Notes for all at start, the `/memory` routes, and which lines reach a ticket's
   run, a visitor, a meeting seat and a floating chat.

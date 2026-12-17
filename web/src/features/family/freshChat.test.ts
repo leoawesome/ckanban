@@ -26,3 +26,8 @@ describe("Start work in a fresh chat (no box: the planning chat's size decides)"
     expect(proposalPatch({ ...p, oneSession: true })).toEqual({ title: "T", body: "D" });
   });
 });
+
+test("old proposals only send current fields", () => {
+  const old = { title: "Important", description: "Keep ⭐", important: true };
+  expect(proposalPatch(old)).toEqual({ title: old.title, body: old.description });
+});

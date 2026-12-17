@@ -16,7 +16,6 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ChevronDownIcon, ChevronRightIcon } from "../../components/icons";
 import { copyText } from "../../lib/share";
 import { PlanControls } from "./PlanPanel";
-import { ImportantStar } from "../../components/StarToggle";
 import { StatusBlock, useFeatureStatus } from "../ticket/StatusBlock";
 import { timeAgo } from "../../lib/time";
 import { toast } from "../../components/toast";
@@ -227,7 +226,7 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
         {/* The title and its line open a short summary of the task (keyboard: Tab, then Enter). */}
         <div className="ft-body">
         <button type="button" className="ft-open" onClick={() => setPeek(peek === t.id ? null : t.id)} aria-expanded={peek === t.id} title={t.title}>
-          <span className="ft-title">{subRow(r) && <span className="part-chip ft-sub">Sub-feature</span>}{t.important && <ImportantStar />}{t.title}</span>
+          <span className="ft-title">{subRow(r) && <span className="part-chip ft-sub">Sub-feature</span>}{t.title}</span>
           <span className="ft-meta">
             {subRow(r)
               ? <span className="ft-sum">{plural(featureTasks(featureRows(tickets, t.id)).length, "task")}</span>

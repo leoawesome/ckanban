@@ -5,8 +5,8 @@ use super::js::{self, plural, some_text};
 use super::planning::open_questions_rule;
 use super::rules::{
     CHAT_PLAIN_WORDS, JOB_RULE, MAIN_QUESTIONS_RULE, REPLY_RULE, RESULT_RULE, SCHEDULES_RULE,
-    SELF_MOVE_RULE, artifact_rule_for, auto_section, browser_rule, bug_report_rule, can_commit, context, notes_section, recall_section,
-    remote_agent_note, review_file_rule, wake_summary, where_rule, REVIEW_SIZE_RULE, TEST_ONCE,
+    SELF_MOVE_RULE, artifact_rule_for, browser_rule, bug_report_rule, can_commit, context, notes_section, recall_section,
+    remote_agent_note, review_file_rule, wake_summary, where_rule, REVIEW_RULE, TEST_ONCE,
 };
 use super::types::{Comment, MainRole, Question, Ticket, ToolRole};
 use crate::cat;
@@ -56,9 +56,9 @@ pub fn main_ticket_rules(r: &MainRole) -> String {
         "; those are Claude's model names, always the newest version; a teammate on another AI uses the board's model for that AI, and Claude's own teammate builds, fixes and tests on opus at medium or lighter). Use with_you only for a step that needs the user live (a phone test, an approval, a login): it talks to the user itself. Its messages and question forms show in this chat as its own labelled blocks (\"<step> asks:\"), the user answers them right there, and the answers go straight to the step, not to you; it may notify the user, and its result still comes to you. Never answer a with_you step's questions for the user (no `chat_ticket` with an answer the user didn't give you), and don't repeat its questions to the user: they already see them here. Use `dependsOn` for order. The board starts each one itself as soon as its dependsOn are done, all at once if none wait (no limit per family; `needs` never holds one back) and wakes you with each result, in any column; don't move them to ready yourself except to retry one.\n- Write each tool ticket's description with exactly these headings: ## Objective (what to do and why), ## Hand back (what its report must answer), ## Tools and files (where to look, which checks to run before it merges), ## Limits (what not to touch, how far to go). Its teammate sees only that description, the feature's goal and status, and the reports of the tickets it depends on.\n- ",
         MAIN_NOTES_RULE,
         if r.small_job { format!("\n- {MAIN_ONE_SESSION_RULE}") } else { String::new() },
-        "\n- Decide for each tool ticket whether its work is risky (security, stored data, payments). If it is, mark it ⭐ important (`update_ticket` important: true) or add a \"## Review huddle\" section to its description: the board's auto-huddle rules then review it before it merges. ",
-        REVIEW_SIZE_RULE,
-        " In the section, write `Reviewer: security` (one teammate, matched to the risk) for a small change and `Squad: auto-review-important` for a feature-sized or risky one; a ⭐ task sizes its own review the same way.\n- Test once, at the right level: the task that writes the code runs the tests related to its change; use related tests for the server and UI by default, including when the feature lands. Follow explicit project or user instructions for broader checks. A later step on the same code (a land task, a re-check) reuses that pass and doesn't run the tests again unless newer changes came in from the main branch. Write land and test tasks' descriptions that way.",
+        "\n- ",
+        REVIEW_RULE,
+        "\n- Test once, at the right level: the task that writes the code runs the tests related to its change; use related tests for the server and UI by default, including when the feature lands. Follow explicit project or user instructions for broader checks. A later step on the same code (a land task, a re-check) reuses that pass and doesn't run the tests again unless newer changes came in from the main branch. Write land and test tasks' descriptions that way.",
         self_land_rule(r),
         "\n- Results come back as events: read a tool ticket's report (its path is in the event) before you decide or ask it anything. To ask a tool ticket about its work, use `ask_ticket` (the answer comes back as an event, in at most 5 sentences). To answer a tool ticket's question, use `chat_ticket`: that resumes it.\n- Build and fix tickets merge into this ticket's copy themselves",
         some_text(&r.branch).map(|b| format!(" (branch `{b}`)")).unwrap_or_default(),
@@ -66,7 +66,7 @@ pub fn main_ticket_rules(r: &MainRole) -> String {
         RELEASE_RULE,
         " ",
         milestone_rule(r),
-        " If the tool refuses because the work can't be landed cleanly, start a fix tool ticket. You may run one review huddle on a milestone before landing it.\n- After each result or decision, keep the status current with `update_status`.\n- When you answer the user, say in plain words what the tool tickets found or did; don't paste their reports.\n- A main ticket can be part of another main ticket's feature: a sub-feature. It keeps its own card, chat, tasks and status, and its tasks report to it, never to the feature above it. ",
+        " If the tool refuses because the work can't be landed cleanly, start a fix tool ticket.\n- After each result or decision, keep the status current with `update_status`.\n- When you answer the user, say in plain words what the tool tickets found or did; don't paste their reports.\n- A main ticket can be part of another main ticket's feature: a sub-feature. It keeps its own card, chat, tasks and status, and its tasks report to it, never to the feature above it. ",
         sub,
         "\n- ",
         MAIN_GO_AHEAD,
@@ -161,7 +161,7 @@ pub fn tool_header(r: &ToolRole) -> String {
 /// Rules every run of a tool ticket gets (`toolRules`).
 pub fn tool_rules(r: &ToolRole) -> String {
     format!(
-        "- {}\n- {}\n- {}\n- {TOOL_DONE}",
+        "- {}\n- {}\n- {}\n- {REVIEW_RULE}\n- {TOOL_DONE}",
         tool_land_rule(r),
         report_rule(&r.output_dir, r.same_reviewer),
         if r.with_you() { WITH_YOU_QUESTIONS } else { TOOL_QUESTIONS }
@@ -211,7 +211,6 @@ pub fn tool_first_prompt(t: &Ticket, r: &ToolRole, ctx: &ToolContext) -> String 
             " ",
             SCHEDULES_RULE,
             "\n- `propose_helper_rule` shows nothing in a tool ticket: if your main ticket's brief asks for an alert rule, put the exact line in your result for your main ticket, which shows the user a card.",
-            auto_section(t, ctx.auto_huddles.unwrap_or(false), &r.repo),
             "\n\n",
             browser_rule(t),
             "\n\n",
@@ -453,18 +452,18 @@ mod tests {
         assert!(wake.contains("its ## Checks"), "{wake}");
     }
     #[test]
-    fn main_ticket_rules_size_review_test_once_and_let_live_fixes_land_themselves() {
+    fn main_ticket_rules_limit_review_test_once_and_let_live_fixes_land_themselves() {
         let r = MainRole { repo: "remote".into(), branch: Some("ck/t_main".into()), ..Default::default() };
         let rules = main_ticket_rules(&r);
-        assert!(rules.contains(REVIEW_SIZE_RULE), "{rules}");
-        assert!(rules.contains("`Reviewer: security` (one teammate, matched to the risk) for a small change and `Squad: auto-review-important` for a feature-sized or risky one"));
+        assert!(rules.contains(REVIEW_RULE), "{rules}");
+        assert!(!rules.contains("## Review huddle") && !rules.contains("auto-review"));
         assert!(rules.contains("use related tests for the server and UI by default") && rules.contains("reuses that pass"));
         assert!(rules.contains("a follow-up fix task lands itself: add a \"## Land on main\" section"), "{rules}");
         assert!(rules.contains("Before the feature's first landing, don't add that section"));
         // The project folder itself (no copies): no self-landing fixes.
         for r in [MainRole { repo: "plain".into(), ..Default::default() }, MainRole { repo: "remote".into(), in_place: true, ..Default::default() }] {
             let rules = main_ticket_rules(&r);
-            assert!(!rules.contains("Land on main") && rules.contains(REVIEW_SIZE_RULE), "{rules}");
+            assert!(!rules.contains("Land on main") && rules.contains(REVIEW_RULE), "{rules}");
         }
     }
 

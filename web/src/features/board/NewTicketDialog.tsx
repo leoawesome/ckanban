@@ -20,7 +20,6 @@ import { newTicketKey } from "../../app/keynav";
 import { Modal } from "../../components/Modal";
 import { SessionPicker, sessionLabel } from "../../components/SessionPicker";
 import { MOD } from "../../app/Shortcuts";
-import { StarToggle } from "../../components/StarToggle";
 import { TagEditor } from "./Tags";
 import { usePhone } from "../../hooks/usePhone";
 import { FormError } from "../../components/formParts";
@@ -42,13 +41,12 @@ export function NewTicketDialog({ slug, folder, profile, mates, knownTags = [], 
   /** Nobody has been picked yet: setup's first teammate, over this form. */
   onSetup: () => void;
   onClose: () => void;
-  onCreate: (input: { title: string; body: string; status: Status; sessionId?: string; mode?: TicketMode; important?: boolean; tags?: string[]; partOf?: string; model?: string; effort?: string; teammate?: string }) => Promise<void>;
+  onCreate: (input: { title: string; body: string; status: Status; sessionId?: string; mode?: TicketMode; tags?: string[]; partOf?: string; model?: string; effort?: string; teammate?: string }) => Promise<void>;
 }) {
   const [mode, setMode] = useState<TicketMode>("interview");
   const [session, setSession] = useState<ClaudeSession | null>(null);
   const [picking, setPicking] = useState(false);
   const [title, setTitle] = useState("");
-  const [important, setImportant] = useState(false);
   const [tags, setTags] = useState<string[]>([]);
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
@@ -113,7 +111,7 @@ export function NewTicketDialog({ slug, folder, profile, mates, knownTags = [], 
     if (busy || !title.trim() || images.uploading) return;
     setBusy(true);
     try {
-      await onCreate({ title: title.trim(), body, status, sessionId: session?.id, mode, ...(important ? { important } : {}), ...(tags.length ? { tags } : {}), ...(partOf ? { partOf } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(picked && picked !== startsFirst(mates!.teammates, profile?.provider) ? { teammate: picked.name } : {}) });
+      await onCreate({ title: title.trim(), body, status, sessionId: session?.id, mode, ...(tags.length ? { tags } : {}), ...(partOf ? { partOf } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(picked && picked !== startsFirst(mates!.teammates, profile?.provider) ? { teammate: picked.name } : {}) });
     } catch (e: any) {
       setErr(e.message);
       setBusy(false);
@@ -122,8 +120,7 @@ export function NewTicketDialog({ slug, folder, profile, mates, knownTags = [], 
 
   return (
     // Plain Enter in the title does nothing: starting a run should be deliberate (button or ⌘Enter).
-    // ⌘S creates in Backlog, ⌘I switches between questions first and just do it, ⌘D stars, anywhere in the dialog (also on its frame or ×);
-    // each also keeps the browser's own ⌘S / ⌘D dialogs shut.
+    // ⌘S creates in Backlog, ⌘I switches between questions first and just do it, anywhere in the dialog (also on its frame or ×).
     <Modal title="New ticket" className="new-ticket-modal" onClose={onClose} guard={!busy && (!!title.trim() || !!body.trim())}
       onKeys={(e) => {
         const k = newTicketKey(e.nativeEvent);
@@ -132,15 +129,11 @@ export function NewTicketDialog({ slug, folder, profile, mates, knownTags = [], 
         if (k === "start") submit(startStatus);
         else if (k === "create") submit("backlog");
         else if (k === "mode") setMode((m) => (m === "interview" ? "auto" : "interview"));
-        else setImportant((v) => !v);
       }}>
       <form className="form" onSubmit={(e) => e.preventDefault()}>
         {/* Small labels above the fields stay once you type (the placeholders are only examples). */}
         <label className="field-label" htmlFor="new-ticket-title">Title<span className="req" aria-hidden>*</span></label>
-        <div className="title-row">
-          <input id="new-ticket-title" aria-label="Title" aria-required="true" autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="What should be done?" />
-          <StarToggle on={important} onChange={setImportant} keyHint="⌘D" />
-        </div>
+        <input id="new-ticket-title" aria-label="Title" aria-required="true" autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="What should be done?" />
         <div className="field-label" aria-hidden>Details <span className="muted">(optional)</span></div>
         <DescriptionEditor slug={slug} value={body} setValue={setBody} images={images} inputRef={bodyRef} rows={phone ? 4 : 6}
           ariaLabel="Description" placeholder="Context, what done looks like, links… (optional)"

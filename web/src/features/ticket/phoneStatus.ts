@@ -1,5 +1,5 @@
 import { COLUMNS, familyBusy, waitsForSlot, type Status } from "../board/columns";
-import { HUDDLE_WORKING, type FinishMark } from "../board/cardState";
+import { HUDDLE_WAIT, waitsForHuddle, HUDDLE_WORKING, type FinishMark } from "../board/cardState";
 
 /** The colour of the phone header's status button. */
 export type StatusTone = "ok" | "warn" | "err" | "info" | "neutral";
@@ -22,8 +22,8 @@ interface StatusTicket {
   running?: boolean;
   error?: string | null;
   slotWait?: { at: string } | null;
+  autoHuddle?: { state: string } | null;
   huddleBusy?: boolean;
-  autoHuddle?: { state?: string } | null;
   lastActivity?: string | null;
   main?: boolean;
   familyWorking?: number;
@@ -52,10 +52,10 @@ export function phoneStatus(t: StatusTicket, finish: FinishMark | null, att: { k
   if (att) return { label: att.kind === "limit" ? limitWord(t) : att.label, tone: attTone(att.kind) };
   const column = { label: columnLabel(t.status), tone: "neutral" as const };
   if (t.huddleBusy) return { label: HUDDLE_WORKING, tone: "info", busy: true };
-  if (t.autoHuddle && !t.running) return t.autoHuddle.state === "waiting" ? { label: "Waiting for huddle", tone: "warn" } : { label: "Auto huddle", tone: "info", busy: true };
   if (waitsForSlot({ id: "", order: 0, ...t })) return { label: "Queued", tone: "warn" };
   // Queued (waiting for a slot): the same word as its card ("Queued · #N") and the In Progress column's queue.
   if (t.status === "ready" && !t.running) return { label: "Queued", tone: "warn" };
+  if (waitsForHuddle(t)) return { label: HUDDLE_WAIT, tone: "warn" };
   if (t.status === "in_progress") return { label: "Running", tone: "info", busy: true, own: true };
   if (t.running) return { label: "Replying", tone: "info", busy: true, own: true };
   if (t.error?.startsWith("corrupt")) return { label: "Corrupt file", tone: "err" };

@@ -141,6 +141,13 @@ export function previewShown(column: string): boolean {
 /** A ticket's own huddle at work (http.ts huddleLine): helpers working now and in the huddle, and its open findings. */
 export interface HuddleLine { working: number; helpers: number; findings: number }
 
+export const HUDDLE_WAIT = "Waiting for huddle";
+
+/** A saved room can keep the ticket in progress between the host's turns. */
+export function waitsForHuddle(t: { status: string; running?: boolean; autoHuddle?: { state: string } | null }) {
+  return t.status === "in_progress" && !t.running && t.autoHuddle?.state === "live";
+}
+
 /** The short label a working huddle gets where there is room for one word or two: the phone status and the panel header. */
 export const HUDDLE_WORKING = "Huddle working";
 

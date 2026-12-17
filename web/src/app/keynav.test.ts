@@ -119,14 +119,14 @@ test("canStartFromProposal only from Backlog or Planning while Claude is idle", 
   for (const status of ["ready", "in_progress", "review", "done"]) expect(canStartFromProposal({ status, working: false })).toBe(false);
 });
 
-test("newTicketKey: ⌘/Ctrl + Enter, S, I, D; nothing without the modifier or with Shift/Alt", () => {
+test("newTicketKey: ⌘/Ctrl + Enter, S, I; nothing without the modifier or with Shift/Alt", () => {
   const k = (key: string, mods: Partial<{ metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; isComposing: boolean }> = { metaKey: true }) =>
     newTicketKey({ key, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...mods });
   expect(k("Enter")).toBe("start");
   expect(k("s")).toBe("create");
   expect(k("S", { ctrlKey: true })).toBe("create");
   expect(k("i")).toBe("mode");
-  expect(k("d")).toBe("star");
+  expect(k("d")).toBeNull();
   expect(k("x")).toBeNull();
   expect(k("s", {})).toBeNull();
   expect(k("s", { metaKey: true, shiftKey: true })).toBeNull();
@@ -206,8 +206,9 @@ test("panelBoardKey: plain N, ?, B, F, T for the panels and C for the AI chat", 
   expect(panelBoardKey(key("1"))).toBeNull();
 });
 
-test("cardKey: S star, M move, D done; not with modifiers or Shift", () => {
-  expect(cardKey(key("s"))).toBe("star");
+test("cardKey: P pin, M move, D done; not with modifiers or Shift", () => {
+  expect(cardKey(key("s"))).toBeNull();
+  expect(cardKey(key("p"))).toBe("pin");
   expect(cardKey(key("M"))).toBe("move");
   expect(cardKey(key("d"))).toBe("done");
   expect(cardKey(key("s", { metaKey: true }))).toBeNull(); // ⌘S belongs to the browser / dialogs

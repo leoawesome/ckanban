@@ -65,8 +65,6 @@ export interface Profile {
   cleanupCommand?: string;
   /** What auto-detection last found (values equal to it show an "Auto-detected" badge). */
   setupDetected?: SetupDetection | null;
-  /** Unattended runs start a review huddle themselves before landing important or risky work. Missing: on. */
-  autoHuddles?: boolean;
   /** While this board has work going, the daemon keeps the Mac from idle sleep. Missing: on. */
   keepAwake?: boolean;
   /** Tickets that change the board's folder in place take turns (one at a time). Missing: off, they run at the same time. */

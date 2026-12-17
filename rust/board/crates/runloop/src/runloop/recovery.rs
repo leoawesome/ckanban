@@ -426,6 +426,16 @@ impl RunLoop {
             let list = self.tickets.list(&slug);
             for t in list.tickets.iter() {
                 self.cut_ghosts(&slug, t);
+                // Older daemons parked work for a review slot. Resume it through normal
+                // restart handling below. A live room still owns its host until it closes.
+                let recovered;
+                let t = if t.get("autoHuddle").and_then(|a| a.get("state")).and_then(Value::as_str) == Some("waiting") {
+                    let Some(updated) = self.patch_quiet(&slug, &t.id, obj(json!({ "autoHuddle": null, "lastActivity": null }))) else { continue };
+                    recovered = updated;
+                    &recovered
+                } else {
+                    t
+                };
                 // A run asked to do the job as one session and the daemon stopped before that run's end switched it:
                 // switch it now and continue the same session as a work run (instead of waking it as a main ticket).
                 if t.is("oneSessionAsked") && !self.is_running(&slug, &t.id) {

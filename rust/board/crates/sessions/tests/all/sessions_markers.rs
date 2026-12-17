@@ -37,10 +37,6 @@ fn run(f: &str, input: Option<&Value>) -> Option<Value> {
         "withoutAttachmentNote" => text::without_attachment_note(s(i)).into(),
         "parseSetupBlock" => opt(text::parse_setup_block(s(i))),
         "parseResult" => opt(text::parse_result(s(i))),
-        "starredTitle" => {
-            let (title, important) = text::starred_title(s(i));
-            json!({ "title": title, "important": important })
-        }
         "mockupName" => opt(text::mockup_name(s(i))),
         "stripMockups" => {
             let (t, names) = text::strip_mockups(s(i));

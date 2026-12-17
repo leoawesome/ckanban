@@ -1036,7 +1036,7 @@ for an unknown board.
 | GET | `/api/profiles` | | 200 `(Profile & {pathExists, running})[]` | |
 | POST | `/api/profiles` | `{name, path, baseBranch?, model?, effort?, ultracode?, provider?, codexModel?, codexEffort?, geminiModel?, geminiEffort?, grokModel?, grokEffort?, folderTurns?, workspace?: "worktree"\|"folder"}`; `~` expands | 201 `Profile` | 400 name, 400 not a directory, 400 effort, 400 provider/codexModel/codexEffort, 400 folder used by another board, 400 workspace |
 | GET | `/api/profiles/:slug` | | 200 `Profile` | 404 |
-| PATCH | `/api/profiles/:slug` | any of `name, path, baseBranch, model, mainModel, taskModels, provider, huddleProvider, helperProvider, codexModel, codexEffort, geminiModel, geminiEffort, grokModel, grokEffort, freshChatTokens, chrome, browsers, checkinOfferDismissed, effort, ultracode, copyFiles, setupCommand, cleanupCommand, doneCheck, autoHuddles, keepAwake, folderTurns, lessUsed, runCapUsd, artifacts, workspace, claudeAiConnectors, stallMinutes, setupDetected` | 200 `Profile` | 400 validation; 403 `chrome`/`browsers` from a run or huddle, `browsers` user only; 403 `runCapUsd` or `doneCheck` from a run; a changed `frontDeskProvider` user only (403); a changed model or effort of an AI (`model`, `effort`, `codexModel`...: what its own teammate works with) user only (403; sending what is saved passes); 400 `frontDeskProvider` or `helperProvider` `"codex"`/`"grok"` |
+| PATCH | `/api/profiles/:slug` | any of `name, path, baseBranch, model, mainModel, taskModels, provider, huddleProvider, helperProvider, codexModel, codexEffort, geminiModel, geminiEffort, grokModel, grokEffort, freshChatTokens, chrome, browsers, checkinOfferDismissed, effort, ultracode, copyFiles, setupCommand, cleanupCommand, doneCheck, keepAwake, folderTurns, lessUsed, runCapUsd, artifacts, workspace, claudeAiConnectors, stallMinutes, setupDetected` | 200 `Profile` | 400 validation; 403 `chrome`/`browsers` from a run or huddle, `browsers` user only; 403 `runCapUsd` or `doneCheck` from a run; a changed `frontDeskProvider` user only (403); a changed model or effort of an AI (`model`, `effort`, `codexModel`...: what its own teammate works with) user only (403; sending what is saved passes); 400 `frontDeskProvider` or `helperProvider` `"codex"`/`"grok"` |
 | DELETE | `/api/profiles/:slug` | | 204 | 409 board has running tickets |
 | POST | `/api/profiles/:slug/detect-setup` | body ignored | 200 `SetupDetection` | |
 | POST | `/api/profiles/:slug/detect-check` | body ignored | 200 `{command, from}`: the done check the board suggests for the folder (`npm test`/`bun run test`/`pnpm test`/`yarn test` for a `test` script in package.json, `cargo test`, `go test ./...`, `pytest` or `uv run pytest`/`poetry run pytest`), `{command: "", from: null}` when none | |
@@ -1553,7 +1553,7 @@ and unattended tasks go without the `withUser` lines; a schedule's ticket gets t
 Each teammate has its own AI (`provider`: `claude`, `codex`, `gemini` or `grok`), `model` and `effort` (null: that AI's
 default), `providerPicked` (the user picked the AI by hand; false when it came from the gallery default), `gallery`
 (the gallery entry it was made from, e.g. `designer`; null for one made from scratch), `addedBy` (`review` or `squad`
-when an automatic review or squad added it, with `addedAt`; null when the user did). There is no separate label: the
+when a legacy review or squad added it, with `addedAt`; null when the user did). There is no separate label: the
 @handle (`name`) is the only name, and lists show `about`, the first sentence of the prompt (at most 140 characters,
 computed on read, never stored). `role` in a request is ignored and an old file's `role` is dropped. File fields:
 `schemas/huddle-presets.schema.json`.
@@ -1647,8 +1647,7 @@ Who fills a seat (`Team::fill_roster`, `team/seats.rs`), when a huddle starts or
 3. any other name: the user's teammate of that name.
 A gallery entry the board has no teammate for is **added from the gallery** first: saved to this board with the
 gallery's AI rule (Claude when it can run, else the first AI that can) and that AI's default model and effort,
-`gallery: <entry>`, `addedBy: "review"` for an auto huddle (start_huddle, a `## Review huddle` section, its single
-`Reviewer:` seat) and `"squad"` otherwise. The huddle gets one system line per AI, e.g. `Added @reviewer, @qa and
+`gallery: <entry>`, `addedBy: "squad"`. The huddle gets one system line per AI, e.g. `Added @reviewer, @qa and
 @qa-lead from the gallery, on Codex.`, and the host ticket one note with the same words plus where it went. The
 participant's `preset` is the teammate that fills the seat and its handle comes from that name unless the seat gives
 a `handle`. A seat with a role and a prompt and no teammate is a one-off seat (it runs on the gallery's AI); a
@@ -1679,7 +1678,7 @@ are `HuddleView` (huddle.ts); participant objects never include their `token`.
 
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
-| POST | `/huddles/auto` | `{reason?, trigger?, squad?\|template?, roster?, maxCostUsd?, topic?}`; only a run of the host ticket (no huddle header) | 202 `{waiting, template, huddle}` when waiting, else 201 | 403, `HuddleError` |
+| POST | `/huddles/auto` | `{reason, trigger: "user", squad?\|template?, roster?, maxCostUsd?, topic?}` from a reply to the user in the host ticket's chat | 201 `{waiting, template, huddle}` | 403, `HuddleError` |
 | GET | `/huddles` | query `ticket?`, `open=1` | 200 huddle list (`listSliced`) | |
 | POST | `/huddles` | `{ticketId, roster?, squad?\|template?, maxParticipants?, maxCostUsd?, topic?\|question?, only?, waitUntil?, confirmParallel?}`; user only; see "Huddles: a meeting called from a desk" | 201 `HuddleView` | 403, 400 no ticketId, 409 with `confirm: "run-active"` (UI source only), `HuddleError` |
 | GET | `/huddles/:hid` | query `before?`, `since?`, `limit?` | 200 `{huddle, you, result?, ...messages page}` (`result`: the merged list, on the newest page only) | `HuddleError` |
@@ -1717,17 +1716,11 @@ Details the contract tests check (`test/contract/huddle.test.ts`, `huddle-team.t
   gets 400 `pass a huddle id`. A wrong helper token, or a helper header naming another huddle, is 403.
 - `POST /huddles`: 400 no ticketId, bad roster or bad `maxCostUsd`; 404 unknown ticket or squad; 409 the ticket already
   has an open huddle.
-- `POST /huddles/auto`: 403 also for a run that isn't the host ticket's unattended work run, and when auto huddles are
-  off without a `## Review huddle` section; 400 no reason, bad trigger, no roster (except `asked` with a squad); 404
-  unknown squad; 409 an open huddle or a second start in one run; `maxCostUsd` is capped at $100. Success sets the
-  ticket's `autoHuddle {state: "live", reason, trigger, template, at, huddleId}` and adds an `ai` comment.
+- `POST /huddles/auto` keeps its historical path. Only a direct user request in chat outside Planning and Backlog can start a huddle. Supply a reason and a squad or roster. The budget is capped at $100.
 - `POST .../status`: 400 for the user, a bad status, blocked without a reason, lessons with a status other than done
   or from a non-helper; 409 the participant was stopped.
 - `POST .../close-request`: only @main or a lead (403); 409 until `outputs/huddles/<hid>/summary.md` exists in the host
-  ticket's folder; sets `closeRequest {by, at, reason}` (a trailing full stop dropped) and tags @you; an auto
-  huddle's @main closes it at once. When an auto huddle closes and no run is left to move its ticket out of In
-  progress, the board does: after @main's close it wakes the ticket once to finish, after the user's close or stop
-  it goes to Review (`outcome: "stopped"`). A user huddle's request also gets `closeAt` (10 minutes later): the board closes
+  ticket's folder. Sets `closeRequest {by, at, reason}` (a trailing full stop dropped) and tags @you. The request also gets `closeAt` (10 minutes later). The board closes
   it then, or later once nothing waits for the user. While `closeAt` is set the view has `closeWaitsFor`: null, or
   what keeps it open ("a hand-in waits for your decision", "a finding is still open", "a learning waits for your
   review", "a message for you is unread", "a teammate is still working", "the huddle is paused").
@@ -1738,7 +1731,7 @@ Details the contract tests check (`test/contract/huddle.test.ts`, `huddle-team.t
 - `closeRequest.seq` is the close ask's own message (left out of the host ticket's "Huddle: N for you"). The first
   sweep after `closeAt` that finds the close held sets `closeRequest.heldAt` once. The host ticket's `attention`
   (kind `huddle`) is then "Huddle stays open: <closeWaitsFor>", except when only a helper is still working; nothing
-  is raised while the timer counts down or after Keep open. An ask with no timer (an auto huddle's lead) still raises
+  is raised while the timer counts down or after Keep open. An ask with no timer still raises
   "Huddle asks to close".
 - A close by the user (`close`), by the timer, or by a start that closes it adds `{at, ticketId, text, huddleId, file}`
   to the host ticket's `boardNotes` (`file`: the summary, relative to its outputs). The user's and the timer's close
@@ -1868,7 +1861,7 @@ wake after the reset) and the unit tests in `seat_ai.rs` (waits, the stall rule,
 
 ### Huddles: a meeting called from a desk
 
-A meeting is a huddle the user starts from a ticket's desk. Code: `huddles/meeting.rs`. The board's automatic reviews
+A meeting is a huddle the user starts from a ticket's desk. Code: `huddles/meeting.rs`. Chat requests
 (`POST /huddles/auto`) never take the start options below; `only` and `waitUntil` are read from the user's own
 `POST /huddles` only.
 
@@ -1916,8 +1909,7 @@ GET /api/profiles/b/tickets/t_1/meeting/options
   later than that it waits on and `waitUntil` moves; someone with no known time holds nothing back. A time already
   past starts at once. 400: not a time, or more than 8 days ahead. It survives a board restart. **Calling it off** is
   `POST /huddles/:hid/close`: `cancelledAt` is set, no summary is written, nobody ran. It counts as the ticket's open
-  huddle, and doesn't hold up the ticket's own start. It doesn't stand in for the board's automatic review: that one
-  starts beside it, and a meeting whose time comes meanwhile starts within a minute after the review is closed.
+  huddle, and doesn't hold up the ticket's own start.
 - Both at once: 400.
 
 ```json
@@ -1959,7 +1951,7 @@ an ordinary one. Old huddles with a twin open as before, its seat is a helper li
 `twinOf`), and the old summary headings (`### Both found: @a and @b`, `### Only @a`) are read into `result` as one list.
 
 Checked by `test/contract/huddle-meeting.test.ts` (all of the above, a board restart while one waits, an old meeting with
-a twin, and an automatic review and a plan review from start to finish) and the unit tests in `meeting.rs`.
+a twin and a plan review from start to finish) and the unit tests in `meeting.rs`.
 
 ## Tickets: list, create, read, change, delete
 
@@ -2001,7 +1993,7 @@ up the waiting jobs itself and only the user's click cancels anything.
 
 **POST body.** `title` (required), `body`, `status` (one of `STATUSES`, default `backlog`), `mode` (`auto` or
 `interview`, default interview), `parentId`, `planKey`, `dependsOn: string[]`, `needs: string[]`, `tags: string[]`,
-`partOf`, `important`, `kind` (`TICKET_KINDS`), `provider` (see "Which AI" below), `model`, `effort`, `main: boolean` (the user's own new ticket, with no run header, `parentId`, `partOf` or `sessionId`, is a main ticket even with `main: false`), `gather: {id, group}[]` (only with
+`partOf`, `kind` (`TICKET_KINDS`), `provider` (see "Which AI" below), `model`, `effort`, `main: boolean` (the user's own new ticket, with no run header, `parentId`, `partOf` or `sessionId`, is a main ticket even with `main: false`), `gather: {id, group}[]` (only with
 `main: true`), `newGroup`, `sessionId` (link an existing Claude session). Rules: `main: true` from a run
 needs a run answering the user's typed message (else 403) and refuses `parentId` and `sessionId` (400). A main
 ticket's (or tool group's) run adds tool tickets to its own family (400 unknown dependency). A plain ticket's own
@@ -2156,7 +2148,7 @@ shows `stepsNote` in its session view instead of steps, and the model it runs on
 
 **PATCH body.** Any of: `status`, `title`, `body`, `expectedBody`, `mode`, `order`, `notice: null`, `dependsOn`,
 `needs`, `tags`, `suggestedTags`, `parentId: null` (only clearing; lets a task go from its plan: also clears `planKey` and `dependsOn`; unless it still has a `partOf`, it becomes its own work as an unlink does: `tool` and `showOnBoard` null, and `main: true` when it has tasks of its own), `partOf` (id or null), `parentSuggestion: null`,
-`showOnBoard`, `important`, `pinned`, `skipDoneCheck` (user only), `runCapUsd` (user only), `provider` (user only, see "Which AI"), `model`, `effort`, `ultracode` (user only), `chrome`,
+`showOnBoard`, `pinned`, `skipDoneCheck` (user only), `runCapUsd` (user only), `provider` (user only, see "Which AI"), `model`, `effort`, `ultracode` (user only), `chrome`,
 `browsers` (user only), `confirmParallel`, `closeHuddle` (user only; true or false, else 400), `freshChat` (true or false, else 400), `oneSession` (only `true`, else 400).
 Notes:
 - `review` and `reviewAnswers` each go alone in the body (else 400). `review` (user only, else 403) is the Changes
@@ -2188,7 +2180,7 @@ Notes:
   listed sessions can be read and its current session isn't a fresh, unstarted one (after a rewind to the first
   message or a fresh chat it stays empty). Quick chats do the same with their own `earlierSessions` and `carryChat` (no ticket note;
   the conversation shows the earlier conversations first, each followed by that board note).
-- The ticket's own run (header equals `<slug>/<id>`, no huddle header) may set only `important` and `suggestedTags`,
+- The ticket's own run (header equals `<slug>/<id>`, no huddle header) may set only `suggestedTags`,
   and may send `{status}` with `done`, `backlog` or `ready` when the user asked in the chat; that answers
   `TicketView` plus `selfMove` and the move happens after the reply. Without the user's message, a work run that
   isn't a chat reply (a Ready or scheduled run; not a tool or main ticket) may send `{status: "done"}`: the answer
@@ -2214,7 +2206,7 @@ Notes:
   for where it works and how it lands; the mark is cleared when that run starts (set again if the session never
   started).
 - A run moving another ticket to `done` gets 409 while it runs or has unsaved changes.
-- Moving to `ready`/`in_progress` from another status while a live huddle the user started (not an auto huddle) is
+- Moving to `ready`/`in_progress` from another status while a live huddle the user started is
   hosted by the ticket, from any path (this PATCH from the UI, another run's `move_ticket`, the ticket's own move):
   - Each live huddle has a state: `working` (a helper mid-turn, a ticket run, an unanswered tag or an open finding),
     `closeRequested` (@main or a lead asked to close, the user didn't press Keep open, and nothing but a waiting
@@ -2444,7 +2436,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | PUT | `/schedule-delete-cards/:uuid` | `{state: "deleted"\|"kept", scheduleId?}`; user only | 200 `TicketView` | 403, 400, 409 already answered, 404 schedule gone |
 | PUT | `/helper-rule-cards/:uuid` | `{state: "added"\|"dismissed", text?}`; user only | 200 `TicketView` | 403, 400, 404, 409 text changed or already answered or list full, 503 helper |
 | PUT | `/idea-cards/:ideaId` | `{state: "ticket"\|"dismissed"\|"doing"\|"open"}`; user only. ticket makes a Backlog ticket from the idea (title, why and where it came from; madeFrom this ticket, in its feature if any). doing: "Check and do it here", checked and written under the board's lock so two taps mark it once; the page then sends its chat message (`POST .../chat`). open: removes a doing answer (that message couldn't be sent) | 200 `TicketView` (`ideaCards[ideaId]`) | 403, 400, 404 no such idea, 409 already answered (open: answered other than doing) |
-| PUT | `/proposal-cards/:uuid` | `{action: "write", proposal: {title, description, important?}}` (the card's "Update ticket"), `{action: "auto", proposal}` (Start work on a card that hadn't written: the same write the card makes by itself), `{action: "undo"}`, `{action: "restore"}` (Restore original, on the newest written card or the card just undone) or `{action: "unwrite"}` (Not now after Start work: takes back an `auto` write exactly, putting back the `cardWrite` it kept in `prev`); user only. A successful `propose_ticket` in a run of a Backlog or Planning ticket writes the same way by itself (as does `auto`), unless the ticket already ran as a plain ticket, the proposal moves it in its family, or the description changed since the last card write (then `cardWrite.skipped = {uuid, why: "edited"}`); a title renamed by hand since the last card stays (`cardWrite.keptTitle`, kept for later cards); a card that finds the ticket already saying it sets `cardWrite.same = uuid` (starting a `cardWrite` when there is none) | 200 `TicketView`; a write sets title, body, the star and `cardWrite = {uuid, at, text, title, important, before: {title, body, important}, original, keptTitle?}`, where `original` is the text from before the first card, kept across cards, Undo and Restore (nothing to change: 200, unchanged); an Undo puts `before` back exactly (a title or star changed after the card stays) and sets `cardWrite = {at, text, title, important, undone, original}`; a Restore puts `original` back the same way and adds `restored: true` | 403, 400 bad id or action, 404 unknown ticket, 409 undo or restore: not Backlog or Planning, another card or an Undo changed it since (restore: not the newest written card, or no original kept), or the description changed after this card wrote it |
+| PUT | `/proposal-cards/:uuid` | `{action: "write", proposal: {title, description}}` (the card's "Update ticket"), `{action: "auto", proposal}` (Start work on a card that hadn't written: the same write the card makes by itself), `{action: "undo"}`, `{action: "restore"}` (Restore original, on the newest written card or the card just undone) or `{action: "unwrite"}` (Not now after Start work: takes back an `auto` write exactly, putting back the `cardWrite` it kept in `prev`); user only. A successful `propose_ticket` in a run of a Backlog or Planning ticket writes the same way by itself (as does `auto`), unless the ticket already ran as a plain ticket, the proposal moves it in its family, or the description changed since the last card write (then `cardWrite.skipped = {uuid, why: "edited"}`); a title renamed by hand since the last card stays (`cardWrite.keptTitle`, kept for later cards); a card that finds the ticket already saying it sets `cardWrite.same = uuid` (starting a `cardWrite` when there is none) | 200 `TicketView`; a write sets title, body and `cardWrite = {uuid, at, text, title, important, before: {title, body, important}, original, keptTitle?}`, where `original` is the text from before the first card, kept across cards, Undo and Restore (nothing to change: 200, unchanged); an Undo puts `before` back exactly (a title changed after the card stays) and sets `cardWrite = {at, text, title, important, undone, original}`; a Restore puts `original` back the same way and adds `restored: true` | 403, 400 bad id or action, 404 unknown ticket, 409 undo or restore: not Backlog or Planning, another card or an Undo changed it since (restore: not the newest written card, or no original kept), or the description changed after this card wrote it |
 | GET | `/family` | | 200 rows `{id, title, status, depth, how, parent, subFeature?/task?/showOnBoard?, sessionId, resumeCommand, prUrl, updatedAt, runPlan, runTools?, result}`; `runPlan` is the ticket's live checklist (`POST /run-plan`), null when none | |
 | GET | `/family-view` | | 200 rows `{id, depth, parent, subFeature?, tasks?, model, effort, costUsd, needsYou, summary, finishedAt, report}` | |
 | GET | `/status` | | 200 `{topId, title, feature, saved, facts, sections, path}` | |
@@ -2460,7 +2452,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | POST | `/run-plan` | `{items: [{text, state}]}`: the whole list each call (replaces the saved one); at most 20 steps, each text one line (spaces squeezed) of 1 to 120 characters, `state` one of `todo`, `doing`, `done`, `dropped` (`todo` when left out); only the ticket's own run or chat, not a huddle helper | 200 `{runPlan}`; sets `runPlan` `{items: [{text, state, added?: true}], at, runStartedAt}` (`added` on steps whose text wasn't in this run's first list; `runStartedAt` is the ticket's when written, null when none). Step times, by the server's clock: `startedAt` when a step first turns `doing` (a step ticked `done` without being `doing` starts at the plan's `mark.at`, where the last ended step ended, else at `runStartedAt`), `endedAt` when it turns `done` or `dropped` (a step dropped before it started gets none; back to `todo` clears them; back to `doing` keeps its start). When the ticket's `runTools` belongs to this run, `toolsAt` copies `runTools.ms` at the step's start and `tools` holds what its tools took by kind once it ends. When the saved list's `runStartedAt` differs from the ticket's now (a new run), the saved list first moves to the front of `runPlanHistory` (at most 10, newest first). A list is never cleared when its run ends | 403, 400 not a list, empty, too many, empty or too long text, unknown state (each with a short example) |
 | POST | `/branch` | | 201 `{ticket: TicketView, warning}`; the copy keeps the source's AI (`provider`, `conversationProvider`); for Gemini and Grok its `earlierSessions` holds `{sessionId, endedAt, copied: true, carried, upTo}` so the chat shows the source's messages above its own | 403 run header, 400 (also: the AI has no `branch` capability, or no conversation yet), 409 |
 | POST | `/move` | `{board}` | 201 `TicketView` on the target board | 403 run header, 404 board, 400 |
-| POST | `/follow-up-work` | `{title, body, start?, important?, teammate?}` | 201 `TicketView` of the new work, done by `teammate` (see "Who does tasks") | 403 run header, 404 unknown teammate, 400 (also on a main ticket: its own plan adds steps) |
+| POST | `/follow-up-work` | `{title, body, start?, teammate?}` | 201 `TicketView` of the new work, done by `teammate` (see "Who does tasks") | 403 run header, 404 unknown teammate, 400 (also on a main ticket: its own plan adds steps) |
 | POST | `/send-file` | `{path}`: an absolute path inside the ticket's outputs folder or its working folder (`workdir`, else `worktree`, else the board's folder) after links are resolved, not hidden (no part starting with `.`), an attachment kind, at most 25 MB; only the ticket's own run or chat (not the user, a huddle helper, a remote agent or another ticket's run) | 201 `{name, url, bytes, image}`: the file copied into the attachments (`url` is `/api/attachments/<file>`) | 403 not the ticket's own run, or outside its folders or hidden; 404 no such file; 400 empty or relative path, a folder; 415 a kind the chat can't show; 413 over 25 MB. Each refusal names where the file is and what to do instead |
 | POST | `/follow-up` | `{after?, at?, note?, cancelOnReply?}` | 201 `TicketView` | 403 run of another ticket, 400 |
 | POST | `/follow-up/now` | body ignored; user only (no run header) | 202 `TicketView` | 403, 400 |

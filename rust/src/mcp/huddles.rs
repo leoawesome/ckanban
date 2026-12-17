@@ -237,7 +237,7 @@ async fn huddle_close(a: &Value, cx: &Ctx) -> R<String> {
     let hid = huddle_id(a, cx)?;
     let h = cx.client.huddle_close_request(&slug, &hid, req_str(a, "reason")?, &cx.caller()).await?;
     if s(&h, "status") == Some("closed") {
-        return Ok("Closed the auto huddle. Finish the run as usual (land the work if you haven't, then the result line).".into());
+        return Ok("Closed the huddle.".into());
     }
     if h.get("closeRequest").and_then(|c| c.get("closeAt")).is_some_and(|v| !v.is_null()) {
         return Ok("Asked to close the huddle. It closes by itself in a few minutes once nothing waits for the user (a hand-in, an open finding, a learning to review, an unread message for them), unless the user keeps it open; they can also close it now.".into());
@@ -441,9 +441,7 @@ const PLAN_REVIEW: &str = "plan-review";
 /// BACKLOG_HUDDLE in src/mcp/shared.ts.
 fn backlog_huddle() -> String {
     format!(
-        "this ticket is in Backlog, so no huddle starts before its work: put it in the proposed ticket's description as a \"## Review huddle\" section \
-(Template: auto-review or another template, or a short roster; what it should check; Budget: ~$N). The ticket's run does the work first, then starts that huddle itself. \
-Only in Planning, and only when the user asks for one, can the chat propose a {PLAN_REVIEW} huddle that reviews the plan."
+        "This ticket is in Backlog. The user can request a {PLAN_REVIEW} huddle in Planning or ask for a huddle after starting work."
     )
 }
 
@@ -592,7 +590,10 @@ async fn propose_huddle(a: &Value, cx: &Ctx) -> R<String> {
 
 async fn start_huddle(a: &Value, cx: &Ctx) -> R<String> {
     if cx.env.get(RUN_ENV).is_none() {
-        return err("start_huddle only works inside an unattended board run; propose a huddle with propose_huddle instead (with the same maxCostUsd)");
+        return err("start_huddle requires a user request in this ticket's chat");
+    }
+    if s(a, "trigger") != Some(USER_HUDDLE_TRIGGER) {
+        return err("start_huddle requires trigger user and a direct request in this ticket's chat");
     }
     let reason = req_str(a, "reason")?;
     let (_, template) = squad_arg(a);
@@ -606,13 +607,11 @@ async fn start_huddle(a: &Value, cx: &Ctx) -> R<String> {
         Err(e) => return err(format!("{e}. Fix it and call start_huddle again.")),
     };
     let slug = cx.slug(a).await?;
-    let trigger = s(a, "trigger");
+
     // JSON.stringify leaves out the undefined ones.
     let mut body = Map::new();
     body.insert("reason".into(), json!(reason));
-    if let Some(t) = trigger {
-        body.insert("trigger".into(), json!(t));
-    }
+    body.insert("trigger".into(), json!(USER_HUDDLE_TRIGGER));
     if let Some(t) = &template {
         body.insert("template".into(), json!(t));
     }
@@ -629,11 +628,6 @@ async fn start_huddle(a: &Value, cx: &Ctx) -> R<String> {
         body.insert("topic".into(), json!(t));
     }
     let r = cx.client.start_auto_huddle(&slug, &Value::Object(body), &cx.caller()).await?;
-    if t(&r, "waiting") {
-        return Ok("Another auto huddle is running on this board, so this ticket waits for the huddle slot. End your turn now with a short note (no landing); \
-the board keeps the ticket In Progress and wakes you when the slot frees."
-            .into());
-    }
     let h = get(&r, "huddle").cloned().unwrap_or(Value::Null);
     let budget = match js::num(&h, "maxCostUsd") {
         Some(b) => format!(", budget ${}", js::to_fixed(b, 2)),
@@ -647,16 +641,9 @@ the board keeps the ticket In Progress and wakes you when the slot frees."
         String::new()
     };
     let template = sh(&r, "template");
-    if trigger == Some(USER_HUDDLE_TRIGGER) {
-        return Ok(format!(
-            "Huddle {} started as the user asked ({template}{budget}) with {who}; you are @main. {host}\
-Tell the user in one or two sentences that it started, who is in it and its budget; they follow it in the ticket's Huddle tab. The board wakes you in this chat with huddle messages.",
-            sh(&h, "id")
-        ));
-    }
     Ok(format!(
-        "Auto huddle {} started ({template}{budget}) with {who}; you are @main. {host}\
-Don't land yet: end your turn now with a short note. The board keeps the ticket In Progress and wakes you with the consolidated findings.",
+        "Huddle {} started as the user asked ({template}{budget}) with {who}; you are @main. {host}\
+Tell the user in one or two sentences that it started, who is in it and its budget; they follow it in the ticket's Huddle tab. The board wakes you in this chat with huddle messages.",
         sh(&h, "id")
     ))
 }

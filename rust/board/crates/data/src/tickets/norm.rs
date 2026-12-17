@@ -1,5 +1,5 @@
 //! Small rules the ticket writes share, the same as Bun's: tags (`src/board/tags.ts`), resource names
-//! (`normalizeNeeds` in `src/board/plan.ts`), a ⭐ at the start of a title (`starredTitle`) and slugs (`slugify` in
+//! (`normalizeNeeds` in `src/board/plan.ts`), and slugs (`slugify` in
 //! `src/core/util.ts`), task kinds and their default models (`web/src/lib/models.ts`), model and effort names
 //! (`src/chat/commands.ts`).
 
@@ -216,18 +216,6 @@ pub fn strings(v: Option<&Value>) -> Option<Vec<String>> {
     Some(a.iter().filter_map(Value::as_str).filter(|s| !js_trim(s).is_empty()).map(|s| js_trim(s).to_string()).collect())
 }
 
-/// `starredTitle`: a ⭐ typed at the start of a title marks the ticket Important; the title keeps the rest.
-pub fn starred_title(title: &str) -> (String, bool) {
-    let mut rest = title.trim_start_matches(is_space);
-    if !rest.starts_with('⭐') {
-        return (title.to_string(), false);
-    }
-    while let Some(r) = rest.strip_prefix('⭐') {
-        rest = r.strip_prefix('\u{FE0F}').unwrap_or(r).trim_start_matches(is_space);
-    }
-    (rest.to_string(), true)
-}
-
 /// `slugify(s, max)`: lowercase letters and digits joined by dashes, at most `max` characters, "task" when empty.
 /// Accented Latin letters lose their accent as with `normalize("NFKD")` (the accent becomes a dash); other
 /// characters NFKD would change (ligatures, full-width forms outside ASCII letters) are not decomposed here.
@@ -327,9 +315,7 @@ mod tests {
     }
 
     #[test]
-    fn stars_and_slugs() {
-        assert_eq!(starred_title("⭐️ ⭐ Ship it"), ("Ship it".to_string(), true));
-        assert_eq!(starred_title("Ship ⭐"), ("Ship ⭐".to_string(), false));
+    fn slugs() {
         assert_eq!(slugify("Other board", 40), "other-board");
         assert_eq!(slugify("Café Résumé", 40), "cafe-re-sume");
         assert_eq!(slugify("!!!", 40), "task");

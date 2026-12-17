@@ -1,6 +1,6 @@
 //! Small text readers the transcript parser needs, ported from Bun: slash command tags and local command output
 //! (`src/chat/commands.ts`), the attachment note (`src/board/attachments.ts`), the setup block
-//! (`src/runs/worktree-setup.ts`), the run's result line (`src/runs/result.ts`), ⭐ titles (`src/core/util.ts`) and
+//! (`src/runs/worktree-setup.ts`), the run's result line (`src/runs/result.ts`), and
 //! mockup blocks (`src/board/mockups.ts`).
 
 use std::sync::LazyLock;
@@ -133,16 +133,6 @@ pub fn parse_result(text: &str) -> Option<Value> {
     Some(Value::Object(out))
 }
 
-static STAR: LazyLock<Regex> = LazyLock::new(|| js_re("^\\s*(?:\u{2B50}\u{FE0F}?\\s*)+"));
-
-/// A ⭐ typed at the start of a title marks the ticket ⭐ Important; the title keeps the rest. `(title, important)`.
-pub fn starred_title(title: &str) -> (&str, bool) {
-    match STAR.find(title) {
-        Some(m) => (&title[m.end()..], true),
-        None => (title, false),
-    }
-}
-
 static MOCKUP_NAME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_][A-Za-z0-9_.\-]{0,80}\.[hH][tT][mM][lL]?$").expect("valid regex"));
 
@@ -246,7 +236,6 @@ mod tests {
         assert_eq!(command_text("<command-message>x</command-message><command-name>/x</command-name><command-args> a b </command-args>").as_deref(), Some("/x a b"));
         assert_eq!(local_command_output(" <local-command-stdout>\x1b[1mhi\x1b[0m</local-command-stdout>\n").as_deref(), Some("hi"));
         assert_eq!(local_command_output("<local-command-stdout>x</local-command-stderr>"), None);
-        assert_eq!(starred_title("⭐️ ⭐ Fix"), ("Fix", true));
         assert_eq!(mockup_name(" a.HTM "), Some("a.HTM"));
     }
 

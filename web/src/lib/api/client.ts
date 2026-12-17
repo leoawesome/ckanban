@@ -409,7 +409,7 @@ export const api = {
   chatSimplified: (slug: string, id: string) => req<Record<string, string>>("GET", `${chatsUrl(slug, id)}/simplified`),
   chatSimplify: (slug: string, id: string, uuid: string) => req<{ text: string; cached: boolean }>("POST", `${chatsUrl(slug, id)}/simplify`, { uuid }),
   sessions: (slug: string) => req<ClaudeSession[]>("GET", `/api/profiles/${encodeURIComponent(slug)}/sessions`),
-  followUpWork: (slug: string, id: string, input: { title: string; body: string; start?: boolean; important?: boolean; teammate?: string }) =>
+  followUpWork: (slug: string, id: string, input: { title: string; body: string; start?: boolean; teammate?: string }) =>
     req<Ticket>("POST", `${t(slug, id)}/follow-up-work`, input),
   branchTicket: (slug: string, id: string) => req<{ ticket: Ticket; warning: string | null }>("POST", `${t(slug, id)}/branch`),
   /** external: the session is open in a terminal the board can't close (nothing changed). */
@@ -442,7 +442,7 @@ export const api = {
     `${t(slug, id)}/file?raw=1${download ? "&download=1" : ""}&path=${encodeURIComponent(path)}`,
   createTicket: (slug: string, input: {
     title: string; body: string; status: Status; sessionId?: string; mode?: TicketMode; parentId?: string; planKey?: string; dependsOn?: string[];
-    needs?: string[]; tags?: string[]; important?: boolean; proposedAs?: string; partOf?: string; kind?: TicketKind;
+    needs?: string[]; tags?: string[]; proposedAs?: string; partOf?: string; kind?: TicketKind;
     /** This ticket's model and effort (left out = board default). */
     model?: string; effort?: string;
     /** Which AI works it (left out = inherited: the board's for a ticket of its own). */
@@ -462,7 +462,7 @@ export const api = {
       "POST", `${t(slug, id)}/gather`, { tickets, newGroup }),
   plan: (slug: string, id: string, action: "start" | "pause" | "resume" | "done") =>
     req<Ticket>("POST", `${t(slug, id)}/plan`, { action }),
-  updateTicket: (slug: string, id: string, patch: Partial<Pick<Ticket, "title" | "body" | "status" | "order" | "mode" | "notice" | "needs" | "tags" | "suggestedTags" | "important" | "runCapUsd" | "model" | "effort" | "provider" | "ultracode" | "chrome" | "browsers">> & { expectedBody?: string; pinned?: boolean; skipDoneCheck?: boolean; shapeCheck?: boolean; freshChat?: boolean; oneSession?: true }) =>
+  updateTicket: (slug: string, id: string, patch: Partial<Pick<Ticket, "title" | "body" | "status" | "order" | "mode" | "notice" | "needs" | "tags" | "suggestedTags" | "runCapUsd" | "model" | "effort" | "provider" | "ultracode" | "chrome" | "browsers">> & { expectedBody?: string; pinned?: boolean; skipDoneCheck?: boolean; shapeCheck?: boolean; freshChat?: boolean; oneSession?: true }) =>
     req<Ticket>("PATCH", t(slug, id), patch),
   /** cancelJobs: ids of the waiting jobs the user chose to cancel with it (left out: every job stays scheduled). */
   deleteTicket: (slug: string, id: string, cancelJobs?: string[]) =>
@@ -506,7 +506,7 @@ export const api = {
   /** The proposal card's "Update ticket" (write) and Undo. */
   /** write: Update ticket. auto: Start work's write, never over a hand edit; unwrite takes it back exactly (Not now).
    *  undo / restore: Undo, Restore original. */
-  proposalCard: (slug: string, id: string, uuid: string, body: { action: "undo" | "restore" | "unwrite" } | { action: "write" | "auto"; proposal: Pick<Proposal, "title" | "description" | "important"> }) =>
+  proposalCard: (slug: string, id: string, uuid: string, body: { action: "undo" | "restore" | "unwrite" } | { action: "write" | "auto"; proposal: Pick<Proposal, "title" | "description"> }) =>
     req<Ticket>("PUT", `${t(slug, id)}/proposal-cards/${encodeURIComponent(uuid)}`, body),
   /** An idea a run left alone: ticket makes it a new Backlog ticket, dismissed hides it. */
   /** doing: "Check and do it here" (the page then sends the chat message); open: undo doing when that send failed. */

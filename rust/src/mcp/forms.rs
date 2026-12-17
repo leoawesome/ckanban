@@ -286,9 +286,6 @@ async fn ask_questions(a: &Value, cx: &Ctx) -> R<String> {
 
 /// proposalError.
 fn proposal_error(a: &Value) -> Option<String> {
-    if get(a, "important").is_some_and(|v| !v.is_boolean()) {
-        return Some("important must be true or false".into());
-    }
     if get(a, "oneSession").is_some_and(|v| !v.is_boolean()) {
         return Some("oneSession must be true or false".into());
     }

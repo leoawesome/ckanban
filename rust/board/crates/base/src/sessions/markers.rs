@@ -239,10 +239,9 @@ pub fn sent_file_text(name: &str, input: &Value, result: &str) -> Option<String>
     Some(if caption.is_empty() { link } else { format!("{caption}\n\n{link}") })
 }
 
-/// A ticket proposal (title, description, ⭐ important, partOf), or None when it has neither title nor description.
+/// A ticket proposal (title, description, partOf), or None when it has neither title nor description.
 pub fn parse_proposal(v: &Value) -> Option<Value> {
-    let (star_title, starred) = text::starred_title(str_trim(get(v, "title")));
-    let title = js::trim(star_title);
+    let title = str_trim(get(v, "title"));
     let description = str_trim(get(v, "description"));
     let part_of = match get(v, "partOf") {
         Some(Value::String(s)) if !js::trim(s).is_empty() => {
@@ -258,9 +257,6 @@ pub fn parse_proposal(v: &Value) -> Option<Value> {
     let mut out = Obj::new();
     out.insert("title".into(), title.into());
     out.insert("description".into(), description.into());
-    if starred || get(v, "important") == Some(&Value::Bool(true)) {
-        out.insert("important".into(), true.into());
-    }
     if let Some(p) = part_of {
         out.insert("partOf".into(), p);
     }

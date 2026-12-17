@@ -6,7 +6,7 @@
 
 /** The parts of a ticket and a proposal this needs (structural, so the test doesn't load the API client). */
 interface WithCache { session?: { cache?: { tokens: number; coldTokens?: number } | null } | null }
-interface ProposalFields { title?: string; description?: string; important?: boolean; oneSession?: boolean }
+interface ProposalFields { title?: string; description?: string; oneSession?: boolean }
 
 export const PLANNING_FRESH_TOKENS = 50_000;
 
@@ -34,7 +34,6 @@ export function proposalPatch(p: ProposalFields, start?: { fresh: boolean }) {
   return {
     ...(p.title ? { title: p.title } : {}),
     ...(p.description ? { body: p.description } : {}),
-    ...(p.important ? { important: true } : {}),
     ...(start ? { status: "ready" as const, freshChat: start.fresh } : {}),
     ...(start && p.oneSession ? { oneSession: true as const } : {}),
   };

@@ -46,7 +46,7 @@ export interface BoardValues {
   boardAi: ProviderId; model: string; effort: string; ultracode: boolean; mainModel: string; aiDefaults: Record<string, { model: string; effort: string }>; tasks: TaskModels;
   /** The AIs for meetings and small jobs (huddleProvider, helperProvider). */ helperAis: Record<string, ProviderId>;
   workspace: string; folderTurns: boolean; copyFiles: string[]; setupCommand: string; cleanupCommand: string; /** Detect again's result (SetupDetection), compared as a whole. */ detected: unknown;
-  doneCheck: string; autoHuddles: boolean; reviewText: string; capText: string; stallText: string; freshText: string;
+  doneCheck: string; reviewText: string; capText: string; stallText: string; freshText: string;
   artifacts: boolean; connectorMode: "all" | "none" | "some"; keepConnectors: string[];
 }
 
@@ -65,7 +65,7 @@ export function boardFields(v: BoardValues): FieldMap {
     setupCommand: at("work", v.setupCommand), cleanupCommand: at("work", v.cleanupCommand),
     // Detect again's result is saved even when it finds the same files and command (it records where and when).
     setupDetected: at("work", v.detected),
-    doneCheck: at("checks", v.doneCheck), autoHuddles: at("checks", v.autoHuddles), reviewLimit: at("checks", v.reviewText),
+    doneCheck: at("checks", v.doneCheck), reviewLimit: at("checks", v.reviewText),
     runCapUsd: at("checks", v.capText), stallMinutes: at("checks", v.stallText), freshChatTokens: at("checks", v.freshText),
     artifacts: at("tools", v.artifacts), claudeAiConnectors: at("tools", v.connectorMode === "some" ? unordered(v.keepConnectors) : v.connectorMode),
   };

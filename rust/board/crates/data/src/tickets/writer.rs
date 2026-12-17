@@ -24,7 +24,7 @@ use serde_json::{Map, Value, json};
 pub const EXTRA_FIELDS: &str = "_extraFields";
 
 use super::hooks::{BoardHooks, NoHooks};
-use super::norm::{normalize_needs, normalize_tags, starred_title};
+use super::norm::{normalize_needs, normalize_tags};
 use crate::api::RunControl;
 use crate::bus::Bus;
 use crate::index::family::{feature_rows, main_of};
@@ -445,15 +445,13 @@ impl Tickets {
         self.hooks().place_in_feature(slug, &mut input).map_err(bad)?;
         let s = |k: &str| input.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
         let title = input.get("title").and_then(Value::as_str).unwrap_or("").to_string();
-        let (star_title, starred) = starred_title(&title);
-        let star = starred && !crate::index::text::js_trim(&star_title).is_empty();
         let list = |k: &str| match input.get(k) {
             Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
             _ => Vec::new(),
         };
         let status = s("status").unwrap_or_else(|| "backlog".into());
         let nt = NewTicket {
-            title: if star { star_title } else { title },
+            title,
             body: input.get("body").and_then(Value::as_str).unwrap_or("").to_string(),
             status: status.clone(),
             mode: s("mode"),
@@ -467,7 +465,6 @@ impl Tickets {
             depends_on: list("dependsOn"),
             needs: normalize_needs(input.get("needs")),
             tags: normalize_tags(input.get("tags")),
-            important: star || truthy(input.get("important")),
             part_of: s("partOf"),
             part_of_via: s("partOfVia"),
             model: s("model"),
@@ -518,7 +515,7 @@ impl Tickets {
     }
 
     /// `Board.updateTicket`: the user's or a run's change to a ticket. `patch` holds Bun's patch fields (`title`,
-    /// `body`, `status`, `order`, `mode`, `notice`, `dependsOn`, `needs`, `tags`, `suggestedTags`, `important`,
+    /// `body`, `status`, `order`, `mode`, `notice`, `dependsOn`, `needs`, `tags`, `suggestedTags`,
     /// `runCapUsd`, `model`, `effort`, `provider`, `ultracode`, `chrome`, `browsers`, `expectedBody`, `parentId: null`, `pinned`).
     /// A Conflict is 409, other refusals 400.
     pub fn update(&self, slug: &str, id: &str, patch: &Map<String, Value>, by_user: bool) -> Result<Arc<Tk>, Refusal> {
@@ -531,12 +528,7 @@ impl Tickets {
         }
         let mut clean = Map::new();
         if let Some(Value::String(title)) = patch.get("title") {
-            let (st, starred) = starred_title(title);
-            let t = if starred && !crate::index::text::js_trim(&st).is_empty() { st } else { title.clone() };
-            if t != *title {
-                clean.insert("important".into(), Value::Bool(true));
-            }
-            clean.insert("title".into(), t.into());
+            clean.insert("title".into(), title.clone().into());
         }
         for k in ["body", "order", "mode", "notice", "runCapUsd", "model", "effort", "provider", "ultracode", "chrome", "browsers"] {
             if let Some(v) = patch.get(k) {
@@ -567,9 +559,6 @@ impl Tickets {
             let from = patch.get("suggestedTags").or_else(|| current.get("suggestedTags"));
             let kept: Vec<String> = normalize_tags(from).into_iter().filter(|s| !tags.contains(s)).collect();
             clean.insert("suggestedTags".into(), json!(kept));
-        }
-        if let Some(v) = patch.get("important") {
-            clean.insert("important".into(), Value::Bool(truthy(Some(v))));
         }
         if let Some(v) = patch.get("skipDoneCheck") {
             clean.insert("skipDoneCheck".into(), if truthy(Some(v)) { Value::Bool(true) } else { Value::Null });
@@ -897,9 +886,6 @@ impl Tickets {
         if let Some(tags) = t.get("tags") {
             input.insert("tags".into(), tags.clone());
         }
-        if let Some(i) = t.get("important") {
-            input.insert("important".into(), i.clone());
-        }
         // Create first, delete second: a failure in between leaves the original in place.
         let copy = self.create(target, input)?;
         let gone = {
@@ -1082,7 +1068,7 @@ mod tests {
         let b = t.create("b", input("B", "backlog")).unwrap();
         let r1 = t.create("b", input("R1", "ready")).unwrap();
         let r2 = t.create("b", input("R2", "in_progress")).unwrap();
-        assert_eq!((a.title.as_str(), a.get("important")), ("A", Some(&Value::Bool(true))));
+        assert_eq!((a.title.as_str(), a.get("important")), ("⭐ A", None));
         // Backlog: each new card on top; Ready: a queue (In progress queues there too).
         assert!(b.order < a.order);
         assert_eq!((r2.status.as_str(), r2.order), ("ready", r1.order + 1.0));

@@ -388,17 +388,17 @@ const extra = [
   t.parentId ? `in plan ${t.parentId}` : null, t.needs?.length ? `needs ${t.needs.join(", ")}` : null,
   t.tags?.length ? t.tags.map((g) => `#${g}`).join(" ") : null,
 ].filter(Boolean);
-return `${t.id}  [${state(t)}]  ${t.important ? "⭐ " : ""}${t.title}${extra.length ? `  (${extra.join("; ")})` : ""}`;
+return `${t.id}  [${state(t)}]  ${t.title}${extra.length ? `  (${extra.join("; ")})` : ""}`;
 ```
 
-  Separators are two spaces. `⭐ ` (star plus one space) prefixes important tickets.
+  Separators are two spaces.
 
 Example (`ckanban ticket list --limit 3` on a board with more open work):
 
 ```
 Board kanban, open work (not Done), newest first: 3 of 41.
 t_20261115_cot1  [in_progress, running]  Write the API and data contract  (open feature; build; #rust)
-t_20261114_k2m9  [review, needs_input]  ⭐ Phone Move to opens the next card  (needs emulator; #ui)
+t_20261114_k2m9  [review, needs_input]  Phone Move to opens the next card  (needs emulator; #ui)
 t_20261114_a7qz  [backlog]  Explore a Rust port of the daemon
 More: ckanban ticket list --limit 3 --after t_20261114_a7qz.
 1204 Done tickets not listed: use --status done, or --query.
@@ -758,7 +758,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `search_chat` | GET `{p}/chat/search?q=&ticket=&tools=1` | search earlier chat messages of a ticket |
 | `read_chat` | GET `{p}/chat/read?ref=&before=&after=` | messages around a `search_chat` hit |
 | `create_ticket` | POST `{t}` | create a ticket (optionally a main ticket that gathers others) |
-| `update_ticket` | PATCH `{t}/{id}` | change title, body, status, mode, deps, needs, tags, important, pinned, plan link, showOnBoard; `oneSession` from a main ticket's own run asks to run as one session |
+| `update_ticket` | PATCH `{t}/{id}` | change title, body, status, mode, deps, needs, tags, pinned, plan link, showOnBoard; `oneSession` from a main ticket's own run asks to run as one session |
 | `move_ticket` | PATCH `{t}/{id}` body `{status}` | move a ticket to a column |
 | `suggest_tags` | GET `{t}/{id}`, PATCH `{t}/{id}` body `{suggestedTags}` | suggest tags the user keeps or drops |
 | `answer_review` | PATCH `{t}/{id}` body `{reviewAnswers}` | mark the user's sent line comments fixed or open |
@@ -807,7 +807,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `list_connections` | GET `/api/passes`, GET `/api/mcp`, GET `/api/profiles` | list services connected for automations and Claude Code's MCP servers |
 | `connection_tools` | GET `/api/passes`, GET `/api/passes/{id}/tools` | list one connection's tools |
 | `test_automation_script` | POST `{p}/loops/test` (long) | trial run of an unsaved check script |
-| `start_huddle` | POST `{p}/huddles/auto` | the host ticket's run starts its auto huddle (or waits for a slot) |
+| `start_huddle` | POST `{p}/huddles/auto` | starts a huddle at the user's request in the host ticket's chat |
 | `huddle_read` | GET `{h}?since=&limit=60` | read huddle messages |
 | `huddle_post` | POST `{h}/messages` | post a message or finding (optionally with a status change) |
 | `huddle_status` | POST `{h}/status` | mark yourself done, blocked or active (with lessons) |
@@ -843,7 +843,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `search_chat` | `profile` string, `query`* string, `ticket` string, `includeTools` boolean | yes |
 | `read_chat` | `profile` string, `ref`* string, `before` number, `after` number | yes |
 | `create_ticket` | `profile` string, `title`* string, `body` string, `status` string (backlog\|planning\|ready\|in_progress\|review\|done), `mode` string (interview\|auto), `key` string, `dependsOn` string[], `needs` string[], `tags` string[], `kind` string (explore\|build\|test\|review\|fix\|group\|round\|with_you), `partOf` string, `model` string, `effort` string (low\|medium\|high\|xhigh\|max\|none\|minimal\|ultra), `provider` string (claude\|codex\|gemini\|grok), `teammate` string, `partOfThisTicket` boolean, `main` boolean, `gather` object[], `newGroup` string |  |
-| `update_ticket` | `profile` string, `id`* string, `title` string, `body` string, `status` string (backlog\|planning\|ready\|in_progress\|review\|done), `mode` string (interview\|auto), `dependsOn` string[], `needs` string[], `tags` string[], `important` boolean, `release` boolean, `showOnBoard` boolean, `oneSession` boolean |  |
+| `update_ticket` | `profile` string, `id`* string, `title` string, `body` string, `status` string (backlog\|planning\|ready\|in_progress\|review\|done), `mode` string (interview\|auto), `dependsOn` string[], `needs` string[], `tags` string[], `release` boolean, `showOnBoard` boolean, `oneSession` boolean |  |
 | `suggest_tags` | `tags`* string[], `profile` string, `id` string |  |
 | `answer_review` | `answers`* object[], `profile` string, `id` string |  |
 | `follow_up` | `after` string, `at` string, `note`* string, `cancelOnReply` boolean, `profile` string |  |
@@ -870,7 +870,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `ask_keys` | `keys`* object[], `reason`* string, `replace` boolean | yes |
 | `ask_connection` | `service`* string, `reason`* string | yes |
 | `backup_file` | `path`* string, `profile` string |  |
-| `propose_ticket` | `title`* string, `description`* string, `important` boolean, `partOf` string, `oneSession` boolean, `teammate` string | yes |
+| `propose_ticket` | `title`* string, `description`* string, `partOf` string, `oneSession` boolean, `teammate` string | yes |
 | `propose_branch` | `reason` string | yes |
 | `propose_delete` | `ids`* string[], `reason`* string, `cancelJobs` boolean\|array | yes |
 | `propose_teammate` | `name`* string, `prompt`* string, `provider` string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `account` string, `mode` string (tagged\|monitor), `lead` boolean, `canEdit` boolean, `workspace` string (shared\|own), `why`* string | yes |
@@ -891,7 +891,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `huddle_review_changes` | `id`* string, `accept`* boolean, `reason` string, `huddle` string, `profile` string |  |
 | `huddle_allow_changes` | `handle`* string, `huddle` string, `profile` string |  |
 | `propose_huddle` | `roster` object[], `squad` string, `template` string, `topic` string, `reason` string, `maxCostUsd` number | yes |
-| `start_huddle` | `trigger`* string (security\|data\|payments\|important\|asked\|user), `reason`* string, `squad` string, `template` string, `topic` string, `roster` object[], `maxCostUsd` number, `profile` string |  |
+| `start_huddle` | `trigger`* string (user), `reason`* string, `squad` string, `template` string, `topic` string, `roster` object[], `maxCostUsd` number, `profile` string |  |
 | `list_huddle_presets` | `profile` string | yes |
 | `create_teammate` | `name`* string, `prompt`* string, `provider` string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `account` string, `mode` string (tagged\|monitor), `lead` boolean, `canEdit` boolean, `workspace` string (shared\|own), `profile` string, `does` string, `label` string, `scope` string (board\|global), `gallery` string |  |
 | `manage_teammate` | `action`* string (list\|settings\|gallery\|add_gallery\|first\|edit\|rename\|default\|jobs\|now\|handover\|delete\|undo_delete\|memory\|remember\|edit_memory\|forget\|avatar), `name` string, `profile` string, `scope` string (board\|global), `settings` object, `newName` string, `jobs` object, `takers` object, `default` string, `id` string, `line` object, `ai` string, `also` string[], `animal` string, `tile` string |  |

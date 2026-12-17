@@ -1,17 +1,18 @@
 // Outside-in contract, the rest of the huddle room and the team: brief, a participant's status (and lessons), adding
 // participants, mode, stop and restart one, close-request, seen, learnings (a helper's proposed teammate: edit, save,
-// discard), inviting another ticket, an auto huddle started by the host ticket's own work run, what the board learned
+// discard), inviting another ticket, starts requested in chat, what the board learned
 // (`/learned`), role notes (`/huddle-notes`) and `/api/team-usage`. huddle.test.ts covers presets, squads, start,
 // posts, findings, hand-ins, close and the budget stop. See contracts/api.md ("Team", "Huddles", "System and misc").
 //
-// The auto huddle needs a real work run of its host, so it gets its own daemon whose fake Claude runs in `call` mode:
+// The start tool needs a real host run, so it gets its own daemon whose fake Claude runs in `call` mode:
 // the run calls POST /huddles/auto with its own run header (FAKE_CALLS_FILE) and the answer lands in FAKE_CALL_OUT.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
-import { readJsonl } from "./files";
+import YAML from "yaml";
+import { parseTicketFile, readJsonl } from "./files";
 
 let d: Daemon;
 const SLUG = "team";
@@ -298,19 +299,16 @@ describe("team", () => {
   }, 60_000);
 });
 
-describe("auto huddle", () => {
+describe("huddle start tool", () => {
   let a: Daemon;
   let dir: string;
   const A = "auto";
   beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), "ck-contract-auto-"));
     writeFileSync(join(dir, "calls.json"), "[]");
-    // Only the work run replays the calls: its prompt is the only one with the auto (or asked-for) huddle rule. Without the match every
-    // fake Claude of this daemon did, and the board's own background ones (the connector check `claude -p ok` at start,
-    // `/context` after a run) read calls.json late under load and slipped their answers in between the work run's.
     a = await startDaemon({
       fakeMode: "call",
-      env: { FAKE_CALLS_FILE: join(dir, "calls.json"), FAKE_CALL_OUT: join(dir, "out.jsonl"), FAKE_CALL_MATCH: "- When: after the work is done" },
+      env: { FAKE_CALLS_FILE: join(dir, "calls.json"), FAKE_CALL_OUT: join(dir, "out.jsonl"), FAKE_CALL_MATCH: "HUDDLECALL" },
     });
     expect((await a.api("POST", "/api/profiles", { name: "Auto", path: a.project })).status).toBe(201);
   }, 60_000);
@@ -319,106 +317,66 @@ describe("auto huddle", () => {
     rmSync(dir, { recursive: true, force: true });
   }, 30_000);
 
-  test("the host ticket's work run starts it with POST /huddles/auto; anyone else is refused", async () => {
-    const t = (await a.api("POST", `/api/profiles/${A}/tickets`, { title: "Add login", body: "Build it." })).data;
-    const roster = [{ role: "Checker", prompt: "Check the login form." }];
-    // Not from the user, a helper, another board, or the ticket's chat.
-    expect((await a.api("POST", `/api/profiles/${A}/huddles/auto`, { reason: "r", trigger: "security", roster })).status).toBe(403);
-    expect((await a.api("POST", `/api/profiles/${A}/huddles/auto`, { reason: "r", trigger: "security", roster }, { [RUN]: `other/${t.id}` })).status).toBe(403);
-    expect((await a.api("POST", `/api/profiles/${A}/huddles/auto`, { reason: "r", trigger: "security", roster }, { [RUN]: `${A}/${t.id}`, [AGENT]: "h_x/qa/tok" })).status).toBe(403);
-    const idle = await a.api("POST", `/api/profiles/${A}/huddles/auto`, { reason: "r", trigger: "security", roster }, { [RUN]: `${A}/${t.id}` });
-    expect(idle.status).toBe(403);
-    expect(idle.data.error).toStartWith("start_huddle only works in an unattended run of the ticket");
-
-    const run = { [RUN]: `${A}/${t.id}` };
-    const path = `/api/profiles/${A}/huddles/auto`;
-    writeFileSync(join(dir, "calls.json"), JSON.stringify([
-      { method: "POST", path, headers: run, body: { reason: "", trigger: "security", roster } },
-      { method: "POST", path, headers: run, body: { reason: "New login form", trigger: "nope", roster } },
-      { method: "POST", path, headers: run, body: { reason: "New login form", trigger: "security" } },
-      { method: "POST", path, headers: run, body: { reason: "New login form", trigger: "security", roster, maxCostUsd: 500 } },
-      { method: "POST", path, headers: run, body: { reason: "Again", trigger: "security", roster } },
-    ]));
-    expect((await a.api("PATCH", `/api/profiles/${A}/tickets/${t.id}`, { status: "ready" })).status).toBe(200);
+  const root = `/api/profiles/${A}`;
+  const path = `${root}/huddles/auto`;
+  const roster = [{ role: "Checker", prompt: "Check the login form." }];
+  const request = { reason: "New login form", trigger: "user", roster, maxCostUsd: 500 };
+  async function capture(id: string, bodies: object[], start: () => Promise<unknown>) {
+    const file = join(dir, "out.jsonl");
+    const before = readJsonl(file).length;
+    writeFileSync(join(dir, "calls.json"), JSON.stringify(bodies.map(body => ({
+      method: "POST", path, headers: { [RUN]: `${A}/${id}` }, body,
+    }))));
+    await start();
     const out = await until(() => {
-      try {
-        const lines = readJsonl(join(dir, "out.jsonl"));
-        return lines.length >= 5 ? lines.slice(0, 5) : null;
-      } catch {
-        return null;
-      }
+      const lines = readJsonl(file).slice(before);
+      return lines.length >= bodies.length ? lines : null;
     }, 30_000, "the run's calls");
     writeFileSync(join(dir, "calls.json"), "[]");
-    expect(out.map((o: any) => o.status)).toEqual([400, 400, 400, 201, 409]);
-    expect(JSON.parse(out[0].text).error).toStartWith("reason is required");
-    expect(JSON.parse(out[1].text).error).toStartWith("trigger is required: one of security, data, payments, important, asked");
-    expect(JSON.parse(out[2].text).error).toStartWith("pass a roster built for this change (trigger security)");
-    expect(JSON.parse(out[4].text).error).toStartWith(`ticket ${t.id} already has an open huddle`);
-    const started = JSON.parse(out[3].text);
-    expect(started).toMatchObject({ waiting: false, template: "custom" });
-    const h = started.huddle;
-    // An auto huddle's budget is capped at $100; it runs with a host (its first lead, none here: @main).
-    expect(h).toMatchObject({ hostTicket: t.id, status: "live", maxCostUsd: 100, auto: { reason: "New login form" } });
-    expect(h.participants.map((p: any) => p.handle)).toEqual(["you", "main", "checker"]);
-    expect(h.brief.by).toBe("you");
-    expect(JSON.stringify(started)).not.toContain("token");
-    const first = readJsonl(join(a.home, "profiles", A, "huddles", `${h.id}.messages.jsonl`))[0];
-    expect(first.text).toStartWith(`Auto huddle started on ticket ${t.id} "Add login" by its own run (security: New login form) with @checker (Checker).`);
-    expect(first.text).toContain("Budget $100.00 (asked $500.00, capped at $100.00).");
+    return out;
+  }
 
-    // The ticket says so: autoHuddle and a comment.
-    const ticket = (await a.api("GET", `/api/profiles/${A}/tickets/${t.id}`)).data;
-    expect(ticket.autoHuddle).toMatchObject({ state: "live", reason: "New login form", trigger: "security", template: "custom", huddleId: h.id });
-    const comments = (await a.api("GET", `/api/profiles/${A}/tickets/${t.id}/comments`)).data;
-    expect(comments.some((c: any) => c.author === "ai" && c.text === "Auto huddle started (custom roster, security): New login form")).toBe(true);
-    expect((await a.api("POST", `/api/profiles/${A}/huddles/${h.id}/close`, {})).data.status).toBe("closed");
+  test("old settings, stars and review sections cannot start or queue a room", async () => {
+    const t = (await a.api("POST", `${root}/tickets`, { title: "Login", body: "HUDDLECALL\n\n## Review huddle\nReviewer: security\nCheck login." })).data;
+    a.kill();
+    await a.exited();
+    const folder = join(a.home, "profiles", A);
+    const profile = join(folder, "profile.json");
+    writeFileSync(profile, JSON.stringify({ ...readJson(profile), autoHuddles: true }));
+    const file = join(folder, "tickets", t.id, "ticket.md");
+    const { meta, body } = parseTicketFile(readFileSync(file, "utf8"));
+    writeFileSync(file, `---\n${YAML.stringify({ ...meta, important: true })}---\n${body}`);
+    await a.respawn();
+    const triggers = ["asked", "important", "security", "data", "payments", "user", "nope"];
+    const out = await capture(t.id, triggers.map(trigger => ({ ...request, trigger })), () =>
+      a.api("PATCH", `${root}/tickets/${t.id}`, { status: "ready" }));
+    expect(out.map(o => o.status)).toEqual(triggers.map(() => 403));
+    expect((await a.api("GET", `${root}/tickets/${t.id}`)).data.autoHuddle).toBeFalsy();
+    expect((await a.api("GET", `${root}/huddles?ticket=${t.id}`)).data).toEqual([]);
   }, 90_000);
 
-  // Review sized to the change: a small change's section names one reviewer (no lead); a ⭐ feature may name the
-  // important squad in place of a roster.
-  test("a Reviewer line starts that one teammate with no lead; a ⭐ ticket may pass the important squad", async () => {
-    const path = `/api/profiles/${A}/huddles/auto`;
-    const calls = async (id: string, body: object) => {
-      const before = (() => { try { return readJsonl(join(dir, "out.jsonl")).length; } catch { return 0; } })();
-      writeFileSync(join(dir, "calls.json"), JSON.stringify([{ method: "POST", path, headers: { [RUN]: `${A}/${id}` }, body }]));
-      expect((await a.api("PATCH", `/api/profiles/${A}/tickets/${id}`, { status: "ready" })).status).toBe(200);
-      const out = await until(() => {
-        try {
-          const lines = readJsonl(join(dir, "out.jsonl"));
-          return lines.length > before ? lines[before] : null;
-        } catch {
-          return null;
-        }
-      }, 30_000, "the run's call");
-      writeFileSync(join(dir, "calls.json"), "[]");
-      return out;
-    };
-    const small = (await a.api("POST", `/api/profiles/${A}/tickets`, { title: "Fix origin guard", body: "Fix it.\n\n## Review huddle\nReviewer: security\nCheck the origin guard." })).data;
-    const one = await calls(small.id, { reason: "Origin guard changed", trigger: "asked" });
-    expect(one.status).toBe(201);
-    const h1 = JSON.parse(one.text).huddle;
-    expect(h1.participants.map((p: any) => p.handle)).toEqual(["you", "main", "security"]);
-    // No lead among the helpers: the one reviewer reports to @main, which hosts.
-    expect(h1.participants.filter((p: any) => p.lead && p.handle !== "main" && p.handle !== "you")).toEqual([]);
-    // The board had no @security: it came from the gallery, with one huddle line and one ticket note.
-    const added1 = /^Added @security from the gallery, on (Claude|Codex)\.$/;
-    const msgs1 = readJsonl(join(a.home, "profiles", A, "huddles", `${h1.id}.messages.jsonl`)).map((m: any) => m.text);
-    expect(msgs1.filter((t: string) => added1.test(t)).length).toBe(1);
-    const notes1 = (await a.api("GET", `/api/profiles/${A}/tickets/${small.id}/comments`)).data.map((c: any) => c.text);
-    expect(notes1.filter((t: string) => /^Added @security from the gallery, on (Claude|Codex)\. /.test(t)).length).toBe(1);
-    expect(readJson(join(a.home, "profiles", A, "huddle-presets.json")).find((p: any) => p.name === "security")).toMatchObject({ gallery: "security", addedBy: "review" });
-    expect((await a.api("POST", `/api/profiles/${A}/huddles/${h1.id}/close`, {})).data.status).toBe("closed");
-
-    const star = (await a.api("POST", `/api/profiles/${A}/tickets`, { title: "Billing", body: "Build it." })).data;
-    expect((await a.api("PATCH", `/api/profiles/${A}/tickets/${star.id}`, { important: true })).status).toBe(200);
-    const big = await calls(star.id, { reason: "Billing feature", trigger: "important", squad: "auto-review-important" });
-    expect(big.status).toBe(201);
-    const h2 = JSON.parse(big.text).huddle;
-    expect(h2.template).toBe("auto-review-important");
-    expect(h2.participants.map((p: any) => p.handle)).toContain("blast-radius");
-    // @security is the board's now; the others come from the gallery the same way.
-    const msgs2 = readJsonl(join(a.home, "profiles", A, "huddles", `${h2.id}.messages.jsonl`)).map((m: any) => m.text);
-    expect(msgs2.filter((t: string) => /^Added @reviewer, @blast-radius, @qa and @qa-lead from the gallery, on (Claude|Codex)\.$/.test(t)).length).toBe(1);
-    expect((await a.api("POST", `/api/profiles/${A}/huddles/${h2.id}/close`, {})).data.status).toBe("closed");
+  test("only a user chat can ask for a start, once with the usual budget cap", async () => {
+    const t = (await a.api("POST", `${root}/tickets`, { title: "Add login", body: "Build it." })).data;
+    const run = { [RUN]: `${A}/${t.id}` };
+    for (const headers of [{}, { [RUN]: `other/${t.id}` }, { ...run, [AGENT]: "h_x/qa/tok" }, run]) {
+      expect((await a.api("POST", path, request, headers)).status).toBe(403);
+    }
+    const chat = () => a.api("POST", `${root}/tickets/${t.id}/chat`, { text: "HUDDLECALL Start a huddle" });
+    expect((await capture(t.id, [request], chat))[0].status).toBe(403);
+    await until(async () => !(await a.api("GET", `${root}/tickets/${t.id}`)).data.running, 30_000, "chat end");
+    expect((await a.api("PATCH", `${root}/tickets/${t.id}`, { status: "review" })).status).toBe(200);
+    const out = await capture(t.id, [{ ...request, reason: "" }, { ...request, maxCostUsd: -1 }, request, request], chat);
+    expect(out.map(o => o.status)).toEqual([400, 400, 201, 409]);
+    const started = JSON.parse(out[2].text);
+    expect(started).toMatchObject({ waiting: false, template: "custom" });
+    const h = started.huddle;
+    expect(h).toMatchObject({ hostTicket: t.id, status: "live", maxCostUsd: 100 });
+    expect(h.auto).toBeFalsy();
+    expect(h.participants.map((p: any) => p.handle)).toEqual(["you", "main", "checker"]);
+    expect(JSON.stringify(started)).not.toContain("token");
+    const first = readJsonl(join(a.home, "profiles", A, "huddles", `${h.id}.messages.jsonl`))[0];
+    expect(first.text).toContain("because the user asked in the chat (New login form)");
+    expect(first.text).toContain("Budget $100.00 (asked $500.00, capped at $100.00).");
+    expect((await a.api("POST", `${root}/huddles/${h.id}/close`, {})).data.status).toBe("closed");
   }, 90_000);
 });

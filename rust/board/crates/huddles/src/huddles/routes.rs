@@ -164,7 +164,7 @@ fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo], accts: 
         let mut it = run.split('/');
         let (run_slug, ticket) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
         if who.run.is_none() || who.agent.is_some() || run_slug != slug || ticket.is_empty() {
-            return Err(Fail::new(403, "only a board run of the huddle's ticket can start an auto huddle; propose a roster with propose_huddle instead"));
+            return Err(Fail::new(403, "only a board run of the huddle's ticket can start a huddle from chat; propose a roster with propose_huddle instead"));
         }
         let b = body(r)?;
         let str_of = |k: &str| get(&b, k).and_then(Value::as_str).map(str::to_string);
@@ -181,9 +181,8 @@ fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo], accts: 
             topic: str_of("topic"),
             ais: ais.to_vec(),
         };
-        let (h, waiting, template) = hs.runner.read().clone().start_auto(hs, slug, ticket, &input)?;
-        let huddle = h.map(|h| hs.view(slug, &h)).unwrap_or(Value::Null);
-        return Ok((if waiting { 202 } else { 201 }, json!({ "waiting": waiting, "template": template, "huddle": huddle })));
+        let (h, template) = hs.runner.read().clone().start_auto(hs, slug, ticket, &input)?;
+        return Ok((201, json!({ "waiting": false, "template": template, "huddle": hs.view(slug, &h) })));
     }
     if rest.is_empty() {
         if m == "GET" {

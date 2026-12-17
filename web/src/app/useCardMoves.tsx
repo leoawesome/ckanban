@@ -57,18 +57,6 @@ export function useCardMoves({ live, loadTickets, setError, setTickets, slug, sl
     void move(id, "done");
     setTimeout(() => focusCard(pos));
   };
-  // S on a focused card: star / unstar (shows at once, the server confirms).
-  const toggleStar = (id: string) => {
-    const t = tickets.find((x) => x.id === id);
-    const board = slug;
-    if (!t || !board) return;
-    const important = !t.important;
-    setTickets((ts) => ts.map((x) => (x.id === id ? { ...x, important } : x)));
-    api.updateTicket(board, id, { important }).catch((e) => {
-      setError(`Couldn't ${important ? "star" : "unstar"} the ticket: ${e.message}`);
-      loadTickets(board, [id]).catch(() => {});
-    });
-  };
   // 📌 Pin to the top of its column, or unpin (card button, P, ticket panel, ⌘K): shows at once, with Undo; Done cards can't be pinned.
   const pin = (id: string, on: boolean, undo = true) => {
     const t = live.current.tickets.find((x) => x.id === id);
@@ -88,5 +76,5 @@ export function useCardMoves({ live, loadTickets, setError, setTickets, slug, sl
     const t = tickets.find((x) => x.id === id);
     if (t) pin(id, !t.pinnedAt);
   };
-  return { markDone, move, parkAsk, pin, setParkAsk, togglePin, toggleStar };
+  return { markDone, move, parkAsk, pin, setParkAsk, togglePin };
 }

@@ -63,10 +63,9 @@ pub fn ticket_line(t: &Value) -> String {
         extra.push(arr(t, "tags").iter().map(|g| format!("#{}", js_str(Some(g)))).collect::<Vec<_>>().join(" "));
     }
     format!(
-        "{}  [{}]  {}{}{}",
+        "{}  [{}]  {}{}",
         field(t, "id"),
         state(t),
-        if truthy(t.get("important")) { "⭐ " } else { "" },
         field(t, "title"),
         if extra.is_empty() { String::new() } else { format!("  ({})", extra.join("; ")) }
     )
@@ -274,7 +273,7 @@ mod tests {
     #[test]
     fn ticket_line_with_extras() {
         let t = json!({ "id": "t1", "status": "review", "outcome": "needs_input", "important": true, "title": "Phone", "needs": ["emulator"], "tags": ["ui"], "kind": "build", "feature": true });
-        assert_eq!(ticket_line(&t), "t1  [review, needs_input]  ⭐ Phone  (open feature; build; needs emulator; #ui)");
+        assert_eq!(ticket_line(&t), "t1  [review, needs_input]  Phone  (open feature; build; needs emulator; #ui)");
     }
 
     #[test]

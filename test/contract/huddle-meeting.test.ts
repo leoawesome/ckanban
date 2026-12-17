@@ -2,13 +2,14 @@
 // (GET /tickets/:id/meeting/options), starting with some (`only`) or waiting for all (`waitUntil`: shown, cancelled,
 // kept over a board restart), how far it is, the one merged list with who found what, and a teammate deleted while
 // the meeting goes on. The old "twin" reviewers are gone: old meetings with one still open and read as one list, the
-// saved switch and the old route do nothing. Last, the board's automatic review runs from start to finish as before.
+// saved switch and the old route do nothing. Last, legacy reviews can finish after restart.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
-import { readJsonl } from "./files";
+import YAML from "yaml";
+import { parseTicketFile, readJsonl } from "./files";
 
 const SLUG = "meet";
 const base = `/api/profiles/${SLUG}`;
@@ -254,9 +255,9 @@ describe("old meetings with a twin", () => {
   }, 120_000);
 });
 
-describe("the board's own reviews, start to finish", () => {
-  /** A fake run whose prompt has these words (every work run's has) makes the calls in calls.json. */
-  const CALLS = "- When: after the work is done";
+describe("legacy reviews after restart and manual plan reviews", () => {
+  /** Only messages tagged by the test replay calls.json. */
+  const CALLS = "LEGACYCALL";
   let d: Daemon;
   let dir: string;
   beforeAll(async () => {
@@ -275,20 +276,47 @@ describe("the board's own reviews, start to finish", () => {
   const calls = (list: object[]) => writeFileSync(join(dir, "calls.json"), JSON.stringify(list));
   const answers = () => (existsSync(join(dir, "out.jsonl")) ? (readJsonl(join(dir, "out.jsonl")) as any[]) : []);
   const ticketNow = async (id: string) => (await d.api("GET", `${base}/tickets/${id}`)).data;
-  /** A ticket whose work run started its review and ended: it waits in In progress, with nothing running on it. */
+  function seedReview(id: string, huddleId: string | null) {
+    const file = join(d.home, "profiles", SLUG, "tickets", id, "ticket.md");
+    const { meta, body } = parseTicketFile(readFileSync(file, "utf8"));
+    meta.status = "in_progress";
+    meta.autoHuddle = { state: huddleId ? "live" : "waiting", huddleId, trigger: "asked", template: "custom", reason: "Guard changed", at: inMs(-1000) };
+    meta.lastActivity = huddleId ? "Auto huddle: waiting for the review" : "Waiting for huddle slot";
+    writeFileSync(file, `---\n${YAML.stringify(meta)}---\n${body}`);
+  }
+
+  test("an old wait resumes ordinary work without asking for another review", async () => {
+    const t = await ticket(d, "Old waiting ticket", "Finish it.\n\n## Review huddle\nReviewer: security");
+    d.kill();
+    await d.exited();
+    seedReview(t.id, null);
+    await d.respawn();
+    // Main tickets briefly return to Review before the restart event wakes them.
+    await until(async () => (await ticketNow(t.id)).runCount > 0, 30_000, "the resumed run");
+    expect(await goesOn(t.id)).toMatchObject({ autoHuddle: null, outcome: "done" });
+    expect(heard().some(x => x.text.includes("Auto huddle slot free"))).toBe(false);
+    expect((await d.api("GET", `${base}/huddles?ticket=${t.id}`)).data).toEqual([]);
+  }, 90_000);
+
+  /** Seed a room as saved by an older daemon, including the case of a scheduled meeting on the same host. */
   async function waitingForReview(title: string, first?: (t: any) => Promise<unknown>) {
-    const t = await ticket(d, title, "Fix it.\n\n## Review huddle\nReviewer: security\nCheck the guard.");
+    const t = await ticket(d, title, "Fix it.");
     await first?.(t);
-    const before = answers().length;
-    calls([{ method: "POST", path: `${base}/huddles/auto`, headers: { [RUN]: `${SLUG}/${t.id}` }, body: { reason: "Guard changed", trigger: "asked", only: ["nobody"], waitUntil: inMs(3_600_000) } }]);
-    expect((await d.api("PATCH", `${base}/tickets/${t.id}`, { status: "ready" })).status).toBe(200);
-    const out = await until(() => answers()[before] ?? null, 30_000, "the run's call");
-    calls([]);
-    expect(out.status).toBe(201);
-    const h = JSON.parse(out.text).huddle;
+    const host = first ? await ticket(d, "Temporary host") : t;
+    const r = await d.api("POST", `${base}/huddles`, { ticketId: host.id, roster: [{ role: "Security", prompt: "Check the guard." }] });
+    expect(r.status).toBe(201);
+    const h = r.data;
     await until(() => heard().find((x) => (x.env ?? "").startsWith(`${h.id}/security/`)) ?? null, 30_000, "the reviewer's run");
+    d.kill();
+    await d.exited();
+    const file = huddleFile(d, h.id);
+    const room = readJson(file);
+    seat(room, "main").ticketId = t.id;
+    writeFileSync(file, JSON.stringify({ ...room, hostTicket: t.id, auto: { reason: "Guard changed" } }));
+    seedReview(t.id, h.id);
+    await d.respawn();
     await idle(t.id);
-    return { t, h };
+    return { t, h: (await get(d, h.id)).huddle };
   }
   /** The ticket's run is over and it waits for its review. */
   const idle = (id: string) =>
@@ -311,7 +339,7 @@ describe("the board's own reviews, start to finish", () => {
 
   test("a Review huddle ticket: one reviewer, no twin, its report wakes @main, the close ends it and the ticket goes on", async () => {
     const { t, h } = await waitingForReview("Fix the guard");
-    // It starts at once with its reviewer: the user's start options mean nothing here.
+    expect(h.auto.reason).toBe("Guard changed");
     expect(h.participants.map((p: any) => p.handle)).toEqual(["you", "main", "security"]);
     expect(h.waitUntil ?? null).toBeNull();
     expect(h.leftOut ?? null).toBeNull();

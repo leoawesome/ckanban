@@ -234,10 +234,10 @@ describe("MCP answers as Bun's", () => {
     await same("user", "propose_huddle", {});
     await same("run", "propose_huddle", { roster: [{ preset: "reviewer" }] });
     await same("user", "start_huddle", { trigger: "security", reason: "r" });
-    await same("run", "start_huddle", { trigger: "security" });
-    await same("run", "start_huddle", { trigger: "security", reason: "r", roster: null });
-    await same("run", "start_huddle", { trigger: "security", reason: "r", roster: [{ preset: "reviewer" }], topic: 3 });
-    await same("run", "start_huddle", { trigger: "security", reason: "r", roster: [{ preset: "reviewer" }], maxCostUsd: "12" }, true);
+    await same("run", "start_huddle", { trigger: "user" });
+    await same("run", "start_huddle", { trigger: "user", reason: "r", roster: null });
+    await same("run", "start_huddle", { trigger: "user", reason: "r", roster: [{ preset: "reviewer" }], topic: 3 });
+    await same("run", "start_huddle", { trigger: "user", reason: "r", roster: [{ preset: "reviewer" }], maxCostUsd: "12" }, true);
     await same("user", "huddle_add_participant", { preset: "reviewer" });
     await same("user", "huddle_add_participant", { focus: "f", preset: "reviewer" });
     await same("user", "huddle_add_participant", { focus: "f", preset: "reviewer", huddle: "h_none" });

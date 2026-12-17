@@ -224,16 +224,17 @@ describe("proposals", () => {
     const t = await newTicket("Header colour");
     await chat(t.id, "PROPOSE something");
     const p = await entry(t.id, (e) => e.proposal, "the proposal");
-    // A ⭐ before the title is the important flag, left out of the title.
-    expect(p.proposal).toEqual({ title: "Blue header", description: "## Goal\nMake the header blue.", important: true });
+    // A leading star is literal title text.
+    expect(p.proposal).toEqual({ title: "⭐ Blue header", description: "## Goal\nMake the header blue." });
     await idle(t.id);
 
     // Apply (the web card): one PATCH; "Apply & start work" adds status ready.
-    const applied = await d.api("PATCH", tp(t.id), { title: p.proposal.title, body: p.proposal.description, important: true });
+    const applied = await d.api("PATCH", tp(t.id), { title: p.proposal.title, body: p.proposal.description });
     expect(applied.status).toBe(200);
-    expect(applied.data).toMatchObject({ title: "Blue header", body: "## Goal\nMake the header blue.", important: true });
+    expect(applied.data).toMatchObject({ title: "⭐ Blue header", body: "## Goal\nMake the header blue." });
     const file = ticketFile(t.id);
-    expect(file.meta).toMatchObject({ title: "Blue header", important: true });
+    expect(file.meta).toMatchObject({ title: "⭐ Blue header" });
+    expect(file.meta.important).toBeUndefined();
     expect(file.body.trim()).toBe("## Goal\nMake the header blue.");
   }, 30_000);
 
@@ -378,9 +379,11 @@ describe("proposals", () => {
     await idle(t.id);
     const refused = await d.api("POST", tp(t.id, "/follow-up-work"), { title: "Next bit", body: "More." }, { "x-ckanban-run": `${SLUG}/${t.id}` });
     expect(refused.status).toBe(403);
-    const made = await d.api("POST", tp(t.id, "/follow-up-work"), { title: "Next bit", body: "More.", start: false });
+    const made = await d.api("POST", tp(t.id, "/follow-up-work"), { title: "⭐ Next bit", body: "More.", start: false, important: true });
     expect(made.status).toBe(201);
-    expect(made.data).toMatchObject({ title: "Next bit", body: "More." });
+    expect(made.data).toMatchObject({ title: "⭐ Next bit", body: "More." });
+    expect(made.data.important).toBeUndefined();
+    expect(made.data.pinnedAt).toBeFalsy();
     expect(made.data.mainTicket ?? made.data.partOf).toBeTruthy();
     expect(made.data.id).not.toBe(t.id);
     expect(existsSync(join(ticketDir(made.data.id), "ticket.md"))).toBe(true);

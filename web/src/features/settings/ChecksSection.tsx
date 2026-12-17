@@ -1,11 +1,10 @@
-// Board settings → Checks and limits: the done check (with the one the board found in the folder), auto huddles, the
+// Board settings → Checks and limits: the done check (with the one the board found in the folder), the
 // big-change warning, and per run: the spending cap, the stalled-run flag and when a long chat starts fresh.
 import { useEffect, useId, useState } from "react";
 import { api } from "../../lib/api";
-import { aboutPct, limitDollars, pctAndDollars } from "../../lib/plan";
-import { DEFAULT_BUDGET } from "../huddle/huddleText";
+import { aboutPct, limitDollars } from "../../lib/plan";
 import { usePlanRate } from "../../hooks/usePlanTotals";
-import { Group, Row, SwitchRow, UnitInput } from "./settingsParts";
+import { Group, Row, UnitInput } from "./settingsParts";
 import type { BoardForm } from "./useBoardForm";
 
 export function ChecksSection({ f, slug, shown, otherNames }: {
@@ -38,8 +37,6 @@ export function ChecksSection({ f, slug, shown, otherNames }: {
             </div>
           )}
         </Row>
-        <SwitchRow label="Auto huddles" checked={f.autoHuddles} onChange={f.setAutoHuddles}
-          help={`While you're away, ⭐ important or risky work gets a review huddle before it lands (budget ${pctAndDollars(DEFAULT_BUDGET, planRate)}).`} />
         <Row label="Warn about big changes" error={f.reviewError}
           help="The card shows how many lines you'd have to review, with a button to split the rest into tasks. Lock files and generated files aren't counted. 0: off.">
           {(ids) => <UnitInput ids={ids} value={f.reviewText} onChange={f.setReviewText} after="lines" invalid={!!f.reviewError} />}

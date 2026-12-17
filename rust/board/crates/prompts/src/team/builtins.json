@@ -256,8 +256,8 @@
     },
     {
       "name": "auto-review",
-      "label": "Auto review",
-      "description": "The board's own review squad before landing risky work while the user is away: a reviewer and a QA tester, with a QA lead who sends @main one list.",
+      "label": "Code review",
+      "description": "A reviewer and a QA tester, with a QA lead who sends @main one list.",
       "rounds": null,
       "maxCostUsd": 20,
       "report": "One finding per line: [MUST|SHOULD|COULD] file:line - problem - concrete fix. MUST = a bug, data loss, security hole or broken user path; evidence required. SHOULD/COULD are listed in the ticket's result, not fixed now. Workers report to @qa-lead, who sends @main one list.",
@@ -280,8 +280,8 @@
     },
     {
       "name": "auto-review-important",
-      "label": "Auto review (important)",
-      "description": "The bigger squad for ⭐ important tickets and security, data, payments or migration changes: two reviewers (correctness and security), a blast-radius check, two QA testers and a QA lead.",
+      "label": "Extended review",
+      "description": "A larger squad for security, data, payments or migration changes: two reviewers (correctness and security), a blast-radius check, two QA testers and a QA lead.",
       "rounds": null,
       "maxCostUsd": 20,
       "report": "One finding per line: [MUST|SHOULD|COULD] file:line - problem - concrete fix. MUST = a bug, data loss, security hole or broken user path; evidence required. SHOULD/COULD are listed in the ticket's result, not fixed now. Workers report to @qa-lead, who sends @main one list.",

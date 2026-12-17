@@ -58,7 +58,7 @@
         "setupFrom": { "type": "array", "items": { "type": "string" } }
       }
     },
-    "autoHuddles": { "type": "boolean", "description": "Missing: on." },
+    "autoHuddles": { "type": "boolean", "description": "Legacy field, ignored." },
     "twinReviewers": { "description": "Old switch of an earlier version: ignored, never written." },
     "keepAwake": { "type": "boolean", "description": "Missing: on." },
     "folderTurns": { "type": "boolean", "description": "Tickets that edit the board's folder in place take turns (one at a time). Missing: off (they run at the same time)." },

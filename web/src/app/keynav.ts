@@ -112,15 +112,14 @@ export function isBoardPickerKey(e: Keys): boolean {
 
 type Keys = { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; isComposing?: boolean };
 
-/** ⌘ (Ctrl off Mac) + one key in the New ticket dialog: ↵ start, S create in Backlog, I switch how Claude works, D star. */
-export type NewTicketKey = "start" | "create" | "mode" | "star";
+/** ⌘ (Ctrl off Mac) + one key in the New ticket dialog: ↵ start, S create in Backlog, I switch how Claude works. */
+export type NewTicketKey = "start" | "create" | "mode";
 export function newTicketKey(e: Keys): NewTicketKey | null {
   if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.isComposing) return null;
   switch (e.key) {
     case "Enter": return "start";
     case "s": case "S": return "create";
     case "i": case "I": return "mode";
-    case "d": case "D": return "star";
     default: return null;
   }
 }
@@ -183,12 +182,11 @@ export function panelBoardKey(e: PlainKeys): PanelBoardKey | null {
   }
 }
 
-/** Single keys on a focused board card: S star, M move to a column, D mark done (Review cards), P pin / unpin. */
-export type CardKey = "star" | "move" | "done" | "pin";
+/** Single keys on a focused board card: M move to a column, D mark done (Review cards), P pin / unpin. */
+export type CardKey = "move" | "done" | "pin";
 export function cardKey(e: PlainKeys & { shiftKey: boolean }): CardKey | null {
   if (!plain(e) || e.shiftKey) return null;
   switch (e.key) {
-    case "s": case "S": return "star";
     case "m": case "M": return "move";
     case "d": case "D": return "done";
     case "p": case "P": return "pin";

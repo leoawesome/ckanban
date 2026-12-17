@@ -295,66 +295,6 @@
       }
     },
     {
-      "fn": "starredTitle",
-      "input": "⭐ Fix login",
-      "expect": {
-        "value": {
-          "title": "Fix login",
-          "important": true
-        }
-      }
-    },
-    {
-      "fn": "starredTitle",
-      "input": "⭐️⭐  ⭐️Big one",
-      "expect": {
-        "value": {
-          "title": "Big one",
-          "important": true
-        }
-      }
-    },
-    {
-      "fn": "starredTitle",
-      "input": "  ⭐",
-      "expect": {
-        "value": {
-          "title": "",
-          "important": true
-        }
-      }
-    },
-    {
-      "fn": "starredTitle",
-      "input": "No star ⭐",
-      "expect": {
-        "value": {
-          "title": "No star ⭐",
-          "important": false
-        }
-      }
-    },
-    {
-      "fn": "starredTitle",
-      "input": "",
-      "expect": {
-        "value": {
-          "title": "",
-          "important": false
-        }
-      }
-    },
-    {
-      "fn": "starredTitle",
-      "input": "﻿⭐x",
-      "expect": {
-        "value": {
-          "title": "x",
-          "important": true
-        }
-      }
-    },
-    {
       "fn": "mockupName",
       "input": "a-compact.html",
       "expect": {
@@ -2189,9 +2129,8 @@
       },
       "expect": {
         "value": {
-          "title": "Fix it",
+          "title": "⭐ Fix it",
           "description": "body",
-          "important": true,
           "partOf": null
         }
       }
@@ -2246,8 +2185,7 @@
       "expect": {
         "value": {
           "title": "x",
-          "description": "",
-          "important": true
+          "description": ""
         }
       }
     },
@@ -2258,7 +2196,10 @@
         "description": ""
       },
       "expect": {
-        "value": null
+        "value": {
+          "title": "⭐",
+          "description": ""
+        }
       }
     },
     {
@@ -2416,9 +2357,8 @@
         "value": {
           "text": "Mock  and",
           "proposal": {
-            "title": "Star",
+            "title": "⭐ Star",
             "description": "",
-            "important": true,
             "partOf": null
           },
           "mockups": [
@@ -3436,9 +3376,8 @@
       "expect": {
         "value": {
           "proposal": {
-            "title": "New",
+            "title": "⭐️ New",
             "description": "d",
-            "important": true,
             "partOf": null
           }
         }

@@ -11,7 +11,7 @@ use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
 use super::board::{ActiveRun, RunLoop, RunSpend, now_iso, obj, ts};
-use super::prompt::{RunBrowsers, auto_huddles_on, comment, follow_up_place, prompt_ticket, run_cap_for};
+use super::prompt::{RunBrowsers, comment, follow_up_place, prompt_ticket, run_cap_for};
 use super::rules;
 use super::done_check;
 use crate::git::landing::Session;
@@ -682,7 +682,7 @@ impl RunLoop {
                     crate::prompts::main_role::tool_first_prompt(
                         &pticket,
                         r,
-                        &crate::prompts::main_role::ToolContext { comments: Some(comments.clone()), auto_huddles: Some(auto_huddles_on(Some(&profile))), artifacts: Some(artifacts), recall: Some(recall.clone()) },
+                        &crate::prompts::main_role::ToolContext { comments: Some(comments.clone()), auto_huddles: Some(false), artifacts: Some(artifacts), recall: Some(recall.clone()) },
                     )
                 } else if run_count == 0.0 || !session.existed || one_session_start {
                     let linked = t.is("workdir");
@@ -699,14 +699,14 @@ impl RunLoop {
                         comments: Some(cs),
                         output_dir: out_s.clone(),
                         schedule: if t.is("scheduleId") { self.schedule_context(slug, &t) } else { None },
-                        auto_huddles: Some(auto_huddles_on(Some(&profile))),
+                        auto_huddles: Some(false),
                         artifacts: Some(artifacts),
                         recall: Some(recall.clone()),
                         main,
                     };
                     crate::prompts::chat::first_run_prompt(&pticket, &ctx)
                 } else {
-                    crate::prompts::chat::resume_prompt(&pticket, &comments, &out_s, auto_huddles_on(Some(&profile)), artifacts, repo, session.in_place, Some(&home), role.as_ref())
+                    crate::prompts::chat::resume_prompt(&pticket, &comments, &out_s, false, artifacts, repo, session.in_place, Some(&home), role.as_ref())
                 };
                 let body = if one_session_start {
                     format!("{body}\n\n{}", super::rules::ONE_SESSION_LINE)

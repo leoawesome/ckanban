@@ -1,5 +1,5 @@
 //! Helpers from other areas of Bun that the prompts call: the helper command (`artifact.ts`), shell quoting
-//! (`core/util.ts`), the review huddle section and digest lines (`huddle/huddle-roster.ts`), a ticket's huddle topic
+//! (`core/util.ts`), digest lines (`huddle/huddle-roster.ts`), a ticket's huddle topic
 //! (`huddle/squad.ts`), the check-in setup chat (`schedules/checkin-guides.ts`), the "Who does tasks" line
 //! (`web/src/lib/models.ts`) and an automation's message label (`runs/session-markers.ts`). Ported here because R4 is
 //! the first to need them; later tasks call these.
@@ -15,16 +15,12 @@ use crate::cat;
 
 /// The trailer every commit of a feature's runs carries (`board/feature.ts`).
 pub const FEATURE_TRAILER: &str = "Ckanban-Feature";
-/// Built-in reviewer prompts start with this (`huddle/huddle-templates.ts`).
-pub const AUTO_REVIEW_READ_ONLY: &str = "Read the code without changing the checkout; never edit, checkout or reset.";
 /// The plan review squad (`huddle/huddle-templates.ts`).
 pub const PLAN_REVIEW: &str = "plan-review";
 /// Planning mockups' folder in a ticket's outputs (`board/mockups.ts`).
 pub const MOCKUPS_DIR: &str = "mockups";
 /// start_huddle's trigger for a huddle the user asked for (`core/types.ts`).
 pub const USER_HUDDLE_TRIGGER: &str = "user";
-/// Heading of the ticket section asking for a review huddle.
-pub const REVIEW_HUDDLE_HEADING: &str = "## Review huddle";
 /// Heading of a fix task's section asking it to land its own commits on the project's main branch (the feature is
 /// already live there).
 pub const LAND_ON_MAIN_HEADING: &str = "## Land on main";
@@ -67,48 +63,12 @@ pub fn active_host(h: &Huddle) -> String {
         .unwrap_or_else(|| MAIN_HANDLE.into())
 }
 
-/// A ticket's `## Review huddle` section (`reviewHuddleRequest`).
-#[derive(Debug, Clone, PartialEq)]
-pub struct ReviewHuddleRequest {
-    pub text: String,
-    pub template: Option<String>,
-    /// A `Reviewer: <teammate>` line: a small change's one-person review (that teammate, no lead).
-    pub reviewer: Option<String>,
-    pub max_cost_usd: Option<f64>,
-}
-
-static HEADING: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(&format!(r"^#{{1,6}}[{JS_SPACE_CLASS}]+(?i-u:review huddle)[{JS_SPACE_CLASS}]*$")).unwrap());
 static ANY_HEADING: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"^#{{1,6}}[{JS_SPACE_CLASS}]")).unwrap());
-static TEMPLATE: LazyLock<Regex> = LazyLock::new(|| {
-    let s = JS_SPACE_CLASS;
-    Regex::new(&format!(r"^[{s}>*-]*\**(?i-u:template|squad)\**[{s}]*:\**[{s}]*`?([a-zA-Z0-9][A-Za-z0-9_-]*)`?")).unwrap()
-});
-static REVIEWER: LazyLock<Regex> = LazyLock::new(|| {
-    let s = JS_SPACE_CLASS;
-    Regex::new(&format!(r"^[{s}>*-]*\**(?i-u:reviewer)\**[{s}]*:\**[{s}]*`?([a-zA-Z0-9][A-Za-z0-9_-]*)`?")).unwrap()
-});
 static LAND_HEADING: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(&format!(r"^#{{1,6}}[{JS_SPACE_CLASS}]+(?i-u:land on main)[{JS_SPACE_CLASS}]*$")).unwrap());
-static BUDGET: LazyLock<Regex> = LazyLock::new(|| {
-    let s = JS_SPACE_CLASS;
-    Regex::new(&format!(r"^[{s}>*-]*\**(?i-u:budget)(?-u:\b)[^:\n]*:\**[^$\n]*\$[{s}]*([0-9][0-9,]*(?:\.[0-9]+)?)")).unwrap()
-});
 
 fn hashes(l: &str) -> usize {
     l.bytes().take_while(|b| *b == b'#').count()
-}
-
-/// The first match of `re` (anchored with `^`) at a line start of `text`, as a JS `/^…/m` regex finds it: line starts
-/// are the text's start and after `\n`, `\r`, U+2028 and U+2029.
-fn first_at_line_start<'t>(re: &Regex, text: &'t str) -> Option<regex::Captures<'t>> {
-    let mut starts = vec![0];
-    for (i, c) in text.char_indices() {
-        if matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}') {
-            starts.push(i + c.len_utf8());
-        }
-    }
-    starts.into_iter().find_map(|p| re.captures(&text[p..]))
 }
 
 /// The section under the first heading matching `heading`, up to the next heading of the same or a higher level.
@@ -122,14 +82,6 @@ fn section_text(body: &str, heading: &Regex) -> Option<String> {
         .position(|(i, l)| i > start && ANY_HEADING.is_match(js::trim(l)) && hashes(js::trim(l)) <= level);
     let section = &lines[start + 1..end.unwrap_or(lines.len())];
     Some(js::trim(&section.join("\n")).to_string())
-}
-
-pub fn review_huddle_request(body: &str) -> Option<ReviewHuddleRequest> {
-    let text = section_text(body, &HEADING)?;
-    let template = first_at_line_start(&TEMPLATE, &text).map(|c| c[1].to_string());
-    let budget = first_at_line_start(&BUDGET, &text).and_then(|c| c[1].replace(',', "").parse::<f64>().ok());
-    let reviewer = first_at_line_start(&REVIEWER, &text).map(|c| c[1].to_string());
-    Some(ReviewHuddleRequest { text, template, reviewer, max_cost_usd: budget.filter(|b| *b > 0.0) })
 }
 
 /// A fix task whose description has a `## Land on main` section lands its own commits on the project's main branch
@@ -341,20 +293,12 @@ mod tests {
     }
 
     #[test]
-    fn review_section() {
-        let r = review_huddle_request("x\n## Review huddle\n- **Squad:** `auto-review`\nBudget: ~$1,200.50\n## Next\nSquad: other").unwrap();
-        assert_eq!(r.template.as_deref(), Some("auto-review"));
-        assert_eq!(r.max_cost_usd, Some(1200.5));
-        assert!(review_huddle_request("no section").is_none());
-        assert_eq!(r.reviewer, None);
-    }
-
-    #[test]
-    fn review_section_one_reviewer() {
-        let r = review_huddle_request("x\n## Review huddle\n- **Reviewer:** `security`\nCheck the origin guard.\nBudget: ~$5").unwrap();
-        assert_eq!(r.reviewer.as_deref(), Some("security"));
-        assert_eq!(r.template, None);
-        assert_eq!(r.max_cost_usd, Some(5.0));
+    fn old_review_requests_are_plain_ticket_text() {
+        let body = "Keep this text.\n## Review huddle\nReviewer: security\nBudget: ~$5";
+        let ticket = super::super::types::Ticket { body: body.into(), important: Some(true), ..Default::default() };
+        let prompt = super::super::chat::first_run_prompt(&ticket, &Default::default());
+        assert!(prompt.contains(body));
+        assert!(!prompt.contains("start_huddle") && !prompt.contains("auto-review"));
     }
 
     #[test]

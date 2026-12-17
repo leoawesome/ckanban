@@ -50,8 +50,8 @@ Real boards have thousands of tickets (most of them Done) and long chats, and th
 
 ## Development flow
 
-The board's prompts tell every AI the same three rules; people follow them too.
-1. **Review sized to the change and its risk.** A small change (a few lines in one area) gets one reviewer matched to its risk and no lead: `security` for a guard, sign-in or permission change, `reviewer` or `qa` for behaviour (a `Reviewer: security` line in the task's "## Review huddle" section). A feature-sized or risky change (stored data, payments, many areas) gets the `auto-review-important` squad. ⭐ tasks size their review the same way. Changes with no security, data or payments risk get no review huddle.
+Follow these project rules.
+1. **Review once before release.** If the combined changes affect security, stored data or payments, ask one independent reviewer directly to check those risks before release. Do not assemble a group or repeat the review per task. Other changes need no independent review.
 2. **Test once.** Run only related server and UI tests by default, including standalone tickets and first feature landings. Reuse a pass on unchanged code. Never ask whether to run everything. Only run a full suite when explicitly requested.
    - **Bugs start with a failing test.** Never fix a bug without a failing test first: write a test that reproduces it, check it fails for the same reason the bug happens (not a typo or a missing import), then fix the code and show the same test passing.
    - **Whoever breaks a test fixes it.** A change that makes a test fail fixes the cause before it lands (or updates the test, if the behaviour was meant to change; never loosen a check just to pass). If a failing test looks unrelated, run its file alone once and check whether it also fails on `main`. If it isn't yours, look for an open ticket about it (`list_tickets` with `query`), else create one in Backlog naming the test and the ticket or commit that added it; then say so in your result and carry on. Don't re-run a whole suite to see if it goes away.
@@ -59,7 +59,7 @@ The board's prompts tell every AI the same three rules; people follow them too.
 
 ## Temporary workflow: push straight to main (no PR)
 
-Push straight to `main` without a pull request, user review or routine confirmation. This overrides board instructions to open a PR. Keep the automated reviews, checks and feature landing rules above.
+Push straight to `main` without a pull request, user review or routine confirmation. This overrides board instructions to open a PR. Keep the review, checks and feature landing rules above.
 
 Keep working while any step you can take remains, including on main tickets. Use Review only for a specific decision or action Leo must take. Say exactly what you need from him.
 

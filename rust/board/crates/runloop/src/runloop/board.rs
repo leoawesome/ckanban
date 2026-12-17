@@ -93,7 +93,6 @@ pub struct RunSt {
     pub spend: Option<Arc<Mutex<RunSpend>>>,
     pub restart_requested: bool,
     pub workflow_cap_hit: Option<f64>,
-    pub auto_huddle_started: bool,
     pub user_steered: bool,
     /// Queued messages written to this claude process (id, the text it was given), in order.
     pub in_flight: Vec<(String, String)>,

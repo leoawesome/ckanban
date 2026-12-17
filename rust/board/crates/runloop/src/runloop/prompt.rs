@@ -223,10 +223,6 @@ pub fn shared_folder_note(prompt: String) -> String {
     }
 }
 
-/// `autoHuddlesOn`.
-pub fn auto_huddles_on(p: Option<&Map<String, Value>>) -> bool {
-    p.and_then(|p| p.get("autoHuddles")) != Some(&Value::Bool(false))
-}
 
 /// `workspaceOf(p) === "folder"`.
 pub fn folder_workspace(p: Option<&Map<String, Value>>) -> bool {
@@ -422,7 +418,7 @@ impl RunLoop {
             last_result: last,
             comments: recent,
             output_dir: output_dir.into(),
-            auto_huddles: Some(auto_huddles_on(p)),
+            auto_huddles: Some(false),
             artifacts: Some(artifacts),
             recall: Some(recall.into()),
         };

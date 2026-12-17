@@ -19,10 +19,10 @@ export function useHelperLine(slug: string, ticketId: string): { line: string; m
 /**
  * Phones: the ticket's details sheet, opened by tapping the title in the header: the whole title, Move to first (every
  * column, as the old status picker), then what the old Ticket tab showed (`details`: status, actions, links and the
- * description), then cost, chat memory, pin, star, alerts, rename and help.
+ * description), then cost, chat memory, pin, alerts, rename and help.
  * `focusMove`: opened by M / "Move to a column…": the keyboard lands on the current column.
  */
-export function TicketSheet({ slug, ticketId, title, desk, details, columns, current, onMove, goal, cost, onCost, onContext, pin, star,
+export function TicketSheet({ slug, ticketId, title, desk, details, columns, current, onMove, goal, cost, onCost, onContext, pin,
   help, onHelp, onRename, focusMove, guard, onClose }: {
   slug: string;
   ticketId: string;
@@ -41,7 +41,6 @@ export function TicketSheet({ slug, ticketId, title, desk, details, columns, cur
   /** Missing: the ticket's AI has no Context panel (the row is left out). */
   onContext?: () => void;
   pin?: { on: boolean; toggle: () => void } | null;
-  star: { on: boolean; toggle: () => void };
   help: HelpState;
   onHelp: (kind: HelpKind) => void;
   onRename: (title: string) => Promise<void>;
@@ -115,7 +114,6 @@ export function TicketSheet({ slug, ticketId, title, desk, details, columns, cur
           {cost && <Row label="Plan used" value={cost} onClick={go(onCost)} />}
           {onContext && <Row label="Chat memory used" value={memory ?? "Check"} onClick={go(onContext)} />}
           {pin && <Row label="Pin to top" value={pin.on ? "On" : "Off"} pressed={pin.on} onClick={pin.toggle} />}
-          <Row label="Star as important" value={star.on ? "On" : "Off"} pressed={star.on} onClick={star.toggle} />
           {alert && (alert.msg
             ? <a className="ts-row" href={messageHash(alert.msg)} onClick={onClose}><span className="ts-row-label">Alerts for this ticket<small>{alert.line}</small></span><span className="ts-row-value">Open <ChevronRightIcon size={12} /></span></a>
             : <div className="ts-row static"><span className="ts-row-label">Alerts for this ticket<small>{alert.line}</small></span></div>)}

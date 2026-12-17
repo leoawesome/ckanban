@@ -158,7 +158,6 @@ pub struct NewTicket {
     pub depends_on: Vec<String>,
     pub needs: Vec<String>,
     pub tags: Vec<String>,
-    pub important: bool,
     pub part_of: Option<String>,
     pub part_of_via: Option<String>,
     pub model: Option<String>,
@@ -214,7 +213,6 @@ pub fn new_ticket(input: NewTicket, id: &str, order: f64, at: &str) -> Ticket {
         ("dependsOn", list(&input.depends_on)),
         ("needs", list(&input.needs)),
         ("tags", list(&input.tags)),
-        ("important", input.important.then_some(Value::Bool(true))),
     ];
     for (k, v) in fields {
         if let Some(v) = v {

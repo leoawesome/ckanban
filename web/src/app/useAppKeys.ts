@@ -37,13 +37,13 @@ export function useAppKeys({
   tickets: Ticket[];
 }) {
   // Latest values for the window key handler below, which is bound once per dialog state.
-  const live = useRef({ openChat, profiles, tickets, markDone: (_id: string) => {}, toggleStar: (_id: string) => {}, togglePin: (_id: string) => {}, inboxCount: 0 });
+  const live = useRef({ openChat, profiles, tickets, markDone: (_id: string) => {}, togglePin: (_id: string) => {}, inboxCount: 0 });
 
   // Shortcuts: N new ticket, / search, ? cheatsheet, Ctrl+` Terminal, F Files, T Team (each opens or focuses its panel over the board),
   // C the first floating AI's chat window,
   // ⌘K command bar (tickets on every board, actions, boards), I the Inbox, U the newest toast's Undo,
   // B or ⌘B board picker, [ ] previous / next board, 1…9 board N, J/K/H/L or arrows select a card;
-  // on a focused card S stars, P pins or unpins, M moves to a column, D marks a Review card done.
+  // on a focused card P pins or unpins, M moves to a column, D marks a Review card done.
   // With a ticket panel open (and it has the keyboard) only N, ?, B, F, T, C, U, ⌘K and ⌘B; single keys stay quiet while
   // typing and inside the panel. Esc is handled by the panel and dialogs (one layer at a time, see layers.ts).
   useEffect(() => {
@@ -119,8 +119,7 @@ export function useAppKeys({
       const cardId = card && focusedCardId();
       if (card && cardId) {
         e.preventDefault();
-        if (card === "star") live.current.toggleStar(cardId);
-        else if (card === "pin") live.current.togglePin(cardId);
+        if (card === "pin") live.current.togglePin(cardId);
         else if (card === "move") setMoveAsk(cardId);
         else live.current.markDone(cardId);
         return;

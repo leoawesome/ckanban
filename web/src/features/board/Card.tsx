@@ -13,7 +13,6 @@ import { limitLabel } from "../usage/limitText";
 import { accountSwapText, cardAccountLine, chromeLimitLabel, chromeWaitText } from "../claudeAccounts/accountsText";
 import { DeviceChips } from "../helper/Needs";
 import { SignInPauseChip } from "../browsers/SignInPause";
-import { ImportantStar } from "../../components/StarToggle";
 import { elapsed, fullTime, plainPreview, timeAgo } from "../../lib/time";
 import { planOf, planPct } from "../../lib/plan";
 import { useNow } from "../../hooks/useNow";
@@ -28,7 +27,7 @@ import { bigChangeOf } from "./bigChange";
 import { sameFilesOthers } from "./sameFiles";
 import { IdeasChip } from "../ideas/IdeasChip";
 import { openIdeas } from "../ideas/ideasText";
-import { aiWaitLine, cardFamily, cardNote, folderShareText, folderWaitPill, familyLineText, partChip, cardHuddleLine, HUDDLE_WORKING, huddleLineText, familyWorkingNames, finishMark, foldChips, overCap, previewShown, taskCount, tryLine, signInError, stepAge, stepsShown, stepsText, type FinishMark } from "./cardState";
+import { aiWaitLine, cardFamily, cardNote, folderShareText, folderWaitPill, familyLineText, partChip, cardHuddleLine, HUDDLE_WAIT, waitsForHuddle, HUDDLE_WORKING, huddleLineText, familyWorkingNames, finishMark, foldChips, overCap, previewShown, taskCount, tryLine, signInError, stepAge, stepsShown, stepsText, type FinishMark } from "./cardState";
 import { boardColumnOf } from "./columns";
 import { shapeChip } from "../chat/shapeText";
 import { usePhone } from "../../hooks/usePhone";
@@ -146,30 +145,15 @@ function twoLabels(long: string, short: string) {
 // Shown by the badge already, so the activity line would only repeat it.
 const quietActivity = (a: string) => a === "Starting…" || isThinkingLine(a);
 
-/** The ticket's auto huddle: reviewing its work ("Auto huddle · reason"), or waiting for the board's one slot. */
-export function autoHuddleChip(a: NonNullable<Ticket["autoHuddle"]>) {
-  if (a.state === "waiting") {
-    return <span className="badge queued" title={`Another ticket has this board's auto huddle; this one resumes when it ends. Reason: ${a.reason}`}>{twoLabels("Waiting for huddle slot", "Waiting")}</span>;
-  }
-  return (
-    <span className="badge auto-huddle" title={`A review huddle started (${a.template}) before landing: ${a.reason}`}>
-      <span className="live-dot" /> Auto huddle<span className="ah-reason"> · {a.reason}</span>
-    </span>
-  );
-}
-
 /** The panel header's pill while the ticket's own huddle works: "Huddle working", its counts in the tooltip. */
 export function huddleBadge(t: Ticket) {
   return workingBadge(HUDDLE_WORKING, null, huddleLineText(t.huddleLine ?? { working: 0, helpers: 0, findings: 0 }));
 }
 
-/** In Progress only because it waits for its auto huddle (no run right now). */
-export const autoHuddleIdle = (t: Ticket) => !!t.autoHuddle && !t.running;
-
 /** face false: the open ticket's header, where "Replying · 54s" shows no face (the chat's avatar ring is Claude working). */
 export function outcomeBadge(t: Ticket, face = true) {
-  if (autoHuddleIdle(t)) return autoHuddleChip(t.autoHuddle!);
   if (waitsForSlot(t)) return <span className="badge queued" title="Your reply starts when the other ticket is done with the folder">Queued</span>;
+  if (waitsForHuddle(t)) return <span className="badge wait">{HUDDLE_WAIT}</span>;
   if (t.status === "in_progress") return workingBadge("Running", t.runStartedAt, undefined, face ? runMood(t.lastActivity) : "plain");
   if (t.running) return workingBadge("Replying", t.runStartedAt, undefined, face ? runMood(t.lastActivity) : "plain");
   if (t.error?.startsWith("corrupt")) return <span className="badge failed">Corrupt file</span>;
@@ -198,6 +182,10 @@ function lastWho(m: SessionMessage, claude: string): string {
   return m.role === "user" ? "You" : claude;
 }
 
+export function cardOwnWorking(ticket: Ticket) {
+  return (ticket.status === "in_progress" && !waitsForSlot(ticket) && !waitsForHuddle(ticket)) || !!ticket.running;
+}
+
 /**
  * queued: 1-based place in the queue (status `ready`, or a reply waiting for the folder). held: a pending daemon restart holds it.
  * PR, huddle, linked tickets and tags show only in the ticket panel, not on the card.
@@ -221,7 +209,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   onPin?: (on: boolean) => void;
 }) {
   const phone = usePhone();
-  const ownWorking = (ticket.status === "in_progress" && !waitsForSlot(ticket) && !autoHuddleIdle(ticket)) || !!ticket.running;
+  const ownWorking = cardOwnWorking(ticket);
   // A main ticket with a step, or a ticket of its feature working: one card for the feature (working line, "7 of 16
   // steps", family cost). Its feature working shows the blue stripe too (cardFamily).
   const { fc, busy: familyBusy, familyWorks, working, att, doneHint } = cardFamily(ticket, ownWorking);
@@ -259,7 +247,8 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   const pinBtn = onPin && !dragging && !done && (!phone || pinned);
   // Claude Code's own "Not logged in" isn't Claude's last word: a red chip says what to do instead (nothing on Done).
   const signIn = !!last && last.role !== "user" && signInError(last.text);
-  const finish = useFinishMark(ownWorking, ticket);
+  // The host has paused between turns. Save the finish mark for when the room closes.
+  const finish = useFinishMark(ownWorking || waitsForHuddle(ticket), ticket);
   // Claude just moved it here: a fading ring, then a "new" dot until hovered or opened.
   const arrival = useArrival(ticket.id);
   const lastAt = ticket.session ? ticket.session.lastMessage?.at || ticket.session.updatedAt : null;
@@ -329,7 +318,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
       Plan {ticket.plan.state === "finishing" ? "final check" : ticket.plan.state}
     </span>
   );
-  // At most one pill: Sign-in needed, then the end-of-run mark, then what needs the user, then its auto huddle or a stopped plan.
+  // At most one pill: Sign-in needed, then the end-of-run mark, then what needs the user, then a stopped plan.
   // A sub-feature's "Part of …" or a shown task's "Task of …" chip on top.
   const part = partChip(ticket);
   // Its work (its own run or its tasks') runs in the board's folder together with other tickets' (board setting "One
@@ -348,12 +337,12 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   const followUp = limit && ticket.followUp && (
     <FollowUpChip slug={limit.slug} ticket={ticket} onError={limit.onError} disabled={dragging} />
   );
-  const pill = signInChip || (finish ? finishBadge(finish) : badge) || (ticket.autoHuddle && ownWorking && autoHuddleChip(ticket.autoHuddle)) || shareChip || planPill || null;
+  const pill = signInChip || (finish ? finishBadge(finish) : badge) || shareChip || planPill || null;
   // Something on this card moves (a face, spinner, pulse, the running edge, the arrival ring): watched so its motion
   // pauses while it is off screen or under the open ticket (cardMotion.ts). Generous on purpose: a card left out
   // only keeps moving where nobody sees it, as before.
   const moving = arrival.ring || !!finish || (!done && (desk.state === "working" || desk.state === "resting" || desk.state === "choose" || working || ownWorking || !!huddleLine
-    || !!ticket.huddleBusy || familyBusy || !!ticket.autoHuddle || !!ticket.terminalOpen || fc?.line?.tone === "work"));
+    || !!ticket.huddleBusy || familyBusy || !!ticket.terminalOpen || fc?.line?.tone === "work"));
   const ref = useRef<HTMLElement>(null);
   const onDelivered = useCardResult(ticket, dragging ? undefined : limit?.slug, ref);
   useEffect(() => (moving && ref.current ? watchMotion(ref.current) : undefined), [moving]);
@@ -387,10 +376,10 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
             : `A task of ${part.parent.title}, shown on the board`}>{part.text}</span>
         </div>
       )}
-      <KeyHint inset className="card-keys" keys={doneHint ? "↵ open · S star · P pin · M move · D done · Space drag" : `↵ open · S star${done ? "" : " · P pin"} · M move · Space drag`} />
+      <KeyHint inset className="card-keys" keys={doneHint ? "↵ open · P pin · M move · D done · Space drag" : `↵ open${done ? "" : " · P pin"} · M move · Space drag`} />
       <div className="card-title" title={ticket.title} id={a11yId && `${a11yId}-title`}>
         {arrival.isNew && <span className="arrived-dot" role="img" aria-label="New here" title="A teammate moved this card here" />}
-        {ticket.important && <ImportantStar />}{ticket.title}
+        {ticket.title}
       </div>
       {done && followUp}
       {part?.note && <div className="card-shown-note" title={part.note}>{part.note}</div>}

@@ -66,7 +66,7 @@ export function useChatForms({
   const openKey = (index: number) => { const f = formState(index); return f.state === "open" ? f.key : undefined; };
   /** The ticket says what the card says (the title aside: appliedText). */
   const isAppliedText = (p: Proposal) =>
-    (!p.description || p.description.trim() === ticket.body.trim()) && (!p.important || !!ticket.important) &&
+    (!p.description || p.description.trim() === ticket.body.trim()) &&
     (p.partOf === undefined || (parentLink(ticket)?.id ?? null) === p.partOf);
   const isApplied = (p: Proposal) => (!p.title || p.title === ticket.title) && isAppliedText(p);
   /** What Update ticket does to the ticket's family, for the card; undefined when the proposal leaves it as it is. */
@@ -101,7 +101,7 @@ export function useChatForms({
       const moved = familyNote(p) ? { move: () => api.setPartOf(slug, ticket.id, p.partOf!), moveBack: () => api.setPartOf(slug, ticket.id, familyBack(ticket)) } : {};
       const st = stateOf(opts.uuid, p);
       const keepText = startKeepsText(st);
-      const proposal = { title: p.title, description: p.description, ...(p.important ? { important: true as const } : {}) };
+      const proposal = { title: p.title, description: p.description };
       const done = await applySteps({
         ...(opts.start && keepText ? {} : moved),
         ...(opts.start && !keepText ? {
@@ -158,7 +158,7 @@ export function useChatForms({
   const place = onState === undefined ? null : followUpPlace(tickets, ticket.id);
   const startFollowUp = async (p: Proposal, start: boolean) => {
     try {
-      const f = await api.followUpWork(slug, ticket.id, { title: p.title, body: p.description, start, ...(p.important ? { important: true } : {}), ...(p.teammate ? { teammate: p.teammate } : {}) });
+      const f = await api.followUpWork(slug, ticket.id, { title: p.title, body: p.description, start, ...(p.teammate ? { teammate: p.teammate } : {}) });
       const runner = place?.as === "step" ? tickets.find((t) => t.id === place.manager) : place?.as === "main" ? ticket : undefined;
       const where = runner?.plan?.state === "paused" ? "Step added; it waits until you press Resume on the Tasks tab"
         : place?.as === "step" ? "Step started; follow it on the feature's card"

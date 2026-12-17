@@ -100,7 +100,17 @@ fn call(f: &str, a: &[Value]) -> Out {
         }
         "landRule" => p::land_rule(&s(a, 0), b(a, 1), b(a, 2), opt::<Home>(a, 3).as_ref()),
         "whereRule" => p::where_rule(&ticket(0), &s(a, 1), b(a, 2), b(a, 3)),
-        "autoHuddleRule" => p::auto_huddle_rule(&ticket(0), &opt::<String>(a, 1).unwrap_or_else(|| "remote".into())),
+        "autoHuddleRule" => {
+            // Replay the retired risk, heading and star cases as real runs, including old settings.
+            let mut t = ticket(0);
+            let mut ctx = PromptContext { repo: opt(a, 1).unwrap_or_else(|| "remote".into()), auto_huddles: Some(true), ..Default::default() };
+            let prompt = p::first_run_prompt(&t, &ctx);
+            t.important = None;
+            ctx.auto_huddles = None;
+            assert_eq!(prompt, p::first_run_prompt(&t, &ctx));
+            assert!(prompt.contains(p::REVIEW_RULE) && !prompt.contains("start_huddle"));
+            prompt
+        }
         "wakeSummary" => p::wake_summary(&s(a, 0), arg(a, 1), b(a, 2)),
         "mentionsArtifact" => {
             let texts: Vec<Option<String>> = a.iter().map(|v| v.as_str().map(str::to_string)).collect();

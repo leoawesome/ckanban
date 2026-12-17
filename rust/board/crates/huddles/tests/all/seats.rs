@@ -8,7 +8,6 @@ use std::sync::Arc;
 use ckanban_board_huddles::api::StandIn;
 use ckanban_board_huddles::bus::Bus;
 use ckanban_board_huddles::huddles::Huddles;
-use ckanban_board_huddles::huddles::auto::one_reviewer;
 use ckanban_board_huddles::huddles::service::{AutoStart, Origin};
 use ckanban_board_huddles::index::Index;
 use ckanban_board_huddles::provider::ModelChoice;
@@ -146,11 +145,10 @@ fn the_important_squad_starts_on_a_codex_only_board_and_adds_its_teammates_from_
 }
 
 #[test]
-fn a_reviewer_security_line_adds_security_from_the_gallery_on_codex() {
+fn a_single_security_seat_adds_security_from_the_gallery_on_codex() {
     let b = board();
     let t = ticket(&b, "Origin guard");
-    // What auto.rs builds for a "Reviewer: security" section: that teammate alone, no lead.
-    let h = b.hs.create_by("b", &t, vec![one_reviewer("security", true)], None, None, None, None, &auto(), &CodexOnly.ais()).unwrap();
+    let h = b.hs.create_by("b", &t, vec![json!({"preset": "security", "prompt": "Check access."})], None, None, None, None, &auto(), &CodexOnly.ais()).unwrap();
     let hid = h["id"].as_str().unwrap();
     let saved = saved_teammates(&b);
     assert_eq!(saved.len(), 1);
@@ -164,7 +162,7 @@ fn a_reviewer_security_line_adds_security_from_the_gallery_on_codex() {
 
     // A name that is neither a teammate nor a gallery entry runs as a one-off seat of that role (nothing is saved).
     let t2 = ticket(&b, "Other");
-    let h2 = b.hs.create_by("b", &t2, vec![one_reviewer("perf-checker", false)], None, None, None, None, &auto(), &CodexOnly.ais()).unwrap();
+    let h2 = b.hs.create_by("b", &t2, vec![json!({"role": "perf-checker", "prompt": "Check performance."})], None, None, None, None, &auto(), &CodexOnly.ais()).unwrap();
     let p = h2["participants"].as_array().unwrap().iter().find(|p| p["kind"] == "agent").unwrap().clone();
     assert_eq!((p["handle"].as_str(), p["preset"].clone()), (Some("perf-checker"), Value::Null));
     assert_eq!(saved_teammates(&b).len(), 1);

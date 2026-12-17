@@ -8,8 +8,8 @@
 //! - `text`: `text_key` of the description it wrote. A description that no longer matches was changed by someone
 //!   else (the user, or Claude's update_ticket) since: the next card doesn't write, it records
 //!   `skipped: { uuid, why: "edited" }` and shows "Update ticket".
-//! - `title`, `important`: what the card left; Undo leaves a title or star changed after it alone.
-//! - `before`: the title, description and star from just before this card, exactly as stored; Undo puts them back.
+//! - `title`, `important`: what the card left; Undo leaves a title changed after it alone.
+//! - `before`: the title and description from just before this card, exactly as stored; Undo puts them back.
 //! - `original`: the same snapshot from before the first card, kept across later cards, Undo and Restore: the newest
 //!   written card's "Restore original" puts it back while the ticket is in Backlog or Planning. The first card always
 //!   writes (that is how an interview's rough text becomes the plan): the board can't tell reliably whether the user
@@ -74,8 +74,7 @@ fn follow_up(m: &Map<String, Value>) -> bool {
     matches!(was, Some("done" | "review")) || m.get("runCount").and_then(Value::as_f64).is_some_and(|n| n > 0.0)
 }
 
-/// The fields a proposal sets (`proposalPatch` without the start): title when given, description when given, the
-/// star only when it is set. keep_title: the user renamed the ticket since the last card, so its title stays.
+/// Apply proposed text, keeping a title the user renamed. Old star fields are only snapshot metadata.
 fn text_patch(t: &Ticket, p: &Value, keep_title: bool) -> Map<String, Value> {
     let mut out = Map::new();
     let title = p.get("title").and_then(Value::as_str).filter(|x| !x.is_empty());
@@ -86,13 +85,10 @@ fn text_patch(t: &Ticket, p: &Value, keep_title: bool) -> Map<String, Value> {
     if let Some(x) = desc.filter(|x| js_trim(x) != js_trim(&t.body)) {
         out.insert("body".into(), x.into());
     }
-    if p.get("important") == Some(&Value::Bool(true)) && !truthy(t.meta.get("important")) {
-        out.insert("important".into(), true.into());
-    }
     out
 }
 
-/// The title, description and star as stored now, exactly.
+/// The title and description as stored now, exactly.
 fn snapshot(t: &Ticket) -> Value {
     json!({
         "title": t.meta.get("title").cloned().unwrap_or(Value::String(String::new())),
@@ -134,7 +130,7 @@ fn written(t: &Ticket, p: &Value, uuid: &str, at: &str, keep_title: bool) -> Map
     }
     let body = out.get("body").and_then(Value::as_str).unwrap_or(&t.body).to_string();
     let title = out.get("title").or_else(|| t.meta.get("title")).cloned().unwrap_or(Value::String(String::new()));
-    let important = out.get("important").is_some_and(|v| truthy(Some(v))) || truthy(t.meta.get("important"));
+    let important = truthy(t.meta.get("important"));
     let mut c = record(t, json!({ "uuid": uuid, "at": at, "text": text_key(&body), "title": title, "important": important, "before": snapshot(t) }));
     if keep_title {
         c["keptTitle"] = true.into();
@@ -235,24 +231,21 @@ pub fn unwrite(t: &Ticket, uuid: &str) -> Result<Map<String, Value>, String> {
     Ok(out)
 }
 
-/// The title, description and star of `snap`, exactly; a title (or star) changed after the record `c` left it stays,
+/// The title and description of `snap`, exactly; a title changed after the record `c` left it stays,
 /// and so does a title the user renamed earlier (keep_title).
 fn put_back(t: &Ticket, c: &Value, snap: &Map<String, Value>, keep_title: bool) -> Map<String, Value> {
     let mut out = Map::new();
-    // Records written before `title`/`important` were kept: restore them as before.
+    // Records written before `title` was kept: restore it as before.
     if !keep_title && c.get("title").is_none_or(|w| t.meta.get("title") == Some(w)) {
         out.insert("title".into(), snap.get("title").cloned().unwrap_or(Value::String(String::new())));
     }
     out.insert("body".into(), snap.get("body").and_then(Value::as_str).unwrap_or("").into());
-    if c.get("important").is_none_or(|w| truthy(Some(w)) == truthy(t.meta.get("important"))) {
-        out.insert("important".into(), Value::Bool(truthy(snap.get("important"))));
-    }
     out
 }
 
-/// Undo on the card `uuid`: the title, description and star from before it, exactly. Refused outside Backlog and
+/// Undo on the card `uuid`: the title and description from before it, exactly. Refused outside Backlog and
 /// Planning (the work may have started from this text), when another card wrote since, or when the description
-/// changed after this card wrote it (Undo would lose that change). A title or star changed after the card stays.
+/// changed after this card wrote it (Undo would lose that change). A title changed after the card stays.
 pub fn undo(t: &Ticket, uuid: &str, at: &str) -> Result<Map<String, Value>, String> {
     if !matches!(s(&t.meta, "status"), Some("backlog" | "planning")) {
         return Err("Undo works only while the ticket is in Backlog or Planning; the work may already use this text. Edit it in the details instead.".into());
@@ -266,10 +259,10 @@ pub fn undo(t: &Ticket, uuid: &str, at: &str) -> Result<Map<String, Value>, Stri
     }
     let mut out = put_back(t, c, before, false);
     let body = out.get("body").and_then(Value::as_str).unwrap_or("").to_string();
-    // The restored text is the new starting point: the next card may write again. The title and star left are kept to
+    // The restored text is the new starting point: the next card may write again. The remaining title is kept to
     // tell a later rename.
     let title = out.get("title").or_else(|| t.meta.get("title")).cloned().unwrap_or(Value::String(String::new()));
-    let important = out.get("important").map_or_else(|| truthy(t.meta.get("important")), |v| truthy(Some(v)));
+    let important = truthy(t.meta.get("important"));
     let mut rec = record(t, json!({ "at": at, "text": text_key(&body), "title": title, "important": important, "undone": uuid }));
     if truthy(c.get("keptTitle")) {
         rec["keptTitle"] = true.into();
@@ -283,12 +276,12 @@ pub fn undo(t: &Ticket, uuid: &str, at: &str) -> Result<Map<String, Value>, Stri
 #[cfg(test)]
 pub fn restorable(c: &Value) -> bool {
     let (Some(o), Some(b)) = (c.get("original"), c.get("before")) else { return false };
-    o.get("title") != b.get("title") || o.get("body") != b.get("body") || o.get("important") != b.get("important")
+    o.get("title") != b.get("title") || o.get("body") != b.get("body")
 }
 
 /// "Restore original" on the newest written card `uuid`, or the card the user just undid (its Undo brought back an
-/// older card's text): the title, description and star from before the first card, exactly, with the same rules as
-/// Undo (only in Backlog or Planning, only while that text is still there; a title or star changed by hand stays).
+/// older card's text): the title and description from before the first card, exactly, with the same rules as
+/// Undo (only in Backlog or Planning, only while that text is still there; a title changed by hand stays).
 pub fn restore(t: &Ticket, uuid: &str, at: &str) -> Result<Map<String, Value>, String> {
     if !matches!(s(&t.meta, "status"), Some("backlog" | "planning")) {
         return Err("Restore works only while the ticket is in Backlog or Planning; the work may already use this text. Edit it in the details instead.".into());
@@ -305,7 +298,7 @@ pub fn restore(t: &Ticket, uuid: &str, at: &str) -> Result<Map<String, Value>, S
     let mut out = put_back(t, c, o, keep_title);
     let body = out.get("body").and_then(Value::as_str).unwrap_or("").to_string();
     let title = out.get("title").or_else(|| t.meta.get("title")).cloned().unwrap_or(Value::String(String::new()));
-    let important = out.get("important").map_or_else(|| truthy(t.meta.get("important")), |v| truthy(Some(v)));
+    let important = truthy(t.meta.get("important"));
     let mut rec = json!({ "at": at, "text": text_key(&body), "title": title, "important": important, "undone": uuid, "restored": true, "original": o });
     // The original title is back: later cards may name the ticket again, unless the user's own title stayed.
     if !out.contains_key("title") {
@@ -350,7 +343,7 @@ mod tests {
             let back = apply(&after, &u);
             assert_eq!(back.body, t.body, "exact earlier text");
             assert_eq!(back.meta["title"], "Old");
-            assert_eq!(back.meta["important"], false);
+            assert!(back.meta.get("important").is_none());
             // After Undo the next card writes again.
             assert!(auto_write(&back, &prop("Again", "Again body"), "u2", "x").is_ok());
             // The same card can't undo twice.
@@ -428,7 +421,7 @@ mod tests {
         let back = apply(&renamed, &undo(&renamed, "u1", "y").unwrap());
         assert_eq!((back.meta["title"].as_str(), back.body.as_str(), back.meta["important"].as_bool()), (Some("My own title"), "Old", Some(false)));
         let back = apply(&after, &undo(&after, "u1", "y").unwrap());
-        assert_eq!((back.meta["title"].as_str(), back.meta["important"].as_bool()), (Some("Old"), Some(false)));
+        assert_eq!((back.meta["title"].as_str(), back.meta.get("important")), (Some("Old"), None));
     }
 
     #[test]

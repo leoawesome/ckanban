@@ -114,3 +114,8 @@ describe("Start work and ⌘⇧Enter", () => {
     expect(cardOffersStart({ kind: "pending", why: null }, true, true)).toBe(false);
   });
 });
+
+test("a legacy star alone never offers Restore original", () => {
+  const old = { title: "Mine", body: "Original", important: true };
+  expect(offersRestore("u", { undone: "u", original: old }, { title: old.title, body: old.body })).toBe(false);
+});

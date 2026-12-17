@@ -596,7 +596,6 @@ describe("huddles group", () => {
     mkdirSync(dirname(summary), { recursive: true });
     writeFileSync(summary, "# Summary\n\nAll checked.\n");
     const closed = await user.call("huddle_close", { huddle, reason: "done" });
-    // Only an auto huddle's host run closes it at once; a user huddle closes by itself after its grace.
     expect(closed.text).toBe("Asked to close the huddle. It closes by itself in a few minutes once nothing waits for the user (a hand-in, an open finding, a learning to review, an unread message for them), unless the user keeps it open; they can also close it now.");
     expect((await d.api("GET", `${P}/huddles/${huddle}?limit=1`)).data.huddle.status).toBe("live");
   });
@@ -605,7 +604,10 @@ describe("huddles group", () => {
     expect((await user.call("huddle_read")).text).toBe("huddle is required outside a board run");
     expect((await run.call("huddle_read")).text).toBe(`ticket ${host} is in no open huddle`);
     const start = await user.call("start_huddle", { trigger: "security", reason: "r" });
-    expect(start.text).toStartWith("start_huddle only works inside an unattended board run");
+    expect(start.text).toStartWith("start_huddle requires a user request");
+    for (const trigger of ["asked", "important", "security", "data", "payments"]) {
+      expect((await run.call("start_huddle", { trigger, reason: "r" })).text).toContain("requires trigger user");
+    }
     expect((await user.call("propose_huddle", { template: "auto-review" })).text).toBe("Shown to the user as a card. End your turn and wait for their reply.");
     expect((await user.call("propose_squad", { name: "pair", roster: [{ preset: "reviewer" }], why: "w" })).text).toBe("Shown to the user as a card. End your turn and wait for their reply.");
   });

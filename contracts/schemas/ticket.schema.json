@@ -141,7 +141,7 @@
     "interrupted": { "$ref": "#/$defs/nullableObj" },
     "slotWait": { "$ref": "#/$defs/nullableObj" },
     "snooze": { "$ref": "#/$defs/nullableObj" },
-    "important": { "type": "boolean" },
+    "important": { "type": "boolean", "description": "Legacy field, ignored." },
     "skipDoneCheck": { "type": ["boolean", "null"], "description": "The user's per-ticket skip of the board's done check (true; null or missing: the check applies)." },
     "runSteps": {
       "type": ["object", "null"],

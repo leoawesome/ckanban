@@ -80,13 +80,11 @@ pub fn used_variables(text: &str) -> Vec<String> {
     out
 }
 
-static STAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"^(?:⭐\u{{fe0f}}?{}*)+", js::WS)).unwrap());
-
-/// `ticketTitle`: one line, at most TITLE_MAX characters, without a leading ⭐.
+/// `ticketTitle`: one line, at most TITLE_MAX characters.
 pub fn ticket_title(title: &str) -> String {
     let one: String = title.chars().map(|c| if matches!(c, '\r' | '\n' | '\t') { ' ' } else { c }).collect();
     let squashed = js::squash_ws(&one);
-    let line = STAR.replace(js::trim(&squashed), "").into_owned();
+    let line = js::trim(&squashed).to_owned();
     if js::len16(&line) > TITLE_MAX {
         format!("{}…", js::head16(&line, TITLE_MAX - 1))
     } else if line.is_empty() {
@@ -387,7 +385,7 @@ mod tests {
 
     #[test]
     fn titles_are_one_line_without_a_star() {
-        assert_eq!(ticket_title("⭐️ Fix\nit   now"), "Fix it now");
+        assert_eq!(ticket_title("⭐️ Fix\nit   now"), "⭐️ Fix it now");
         assert_eq!(ticket_title("  "), "(no title)");
         let long = "a".repeat(200);
         assert_eq!(js::len16(&ticket_title(&long)), TITLE_MAX);

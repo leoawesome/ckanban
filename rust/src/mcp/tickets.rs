@@ -252,9 +252,6 @@ async fn update_ticket(a: &Value, cx: &Ctx) -> R<String> {
     if js::is_true(a, "release") {
         patch.insert("parentId".into(), Value::Null);
     }
-    if let Some(b) = js::bool_of(a, "important") {
-        patch.insert("important".into(), json!(b));
-    }
     if let Some(b) = js::bool_of(a, "showOnBoard") {
         patch.insert("showOnBoard".into(), json!(b));
     }
@@ -262,7 +259,7 @@ async fn update_ticket(a: &Value, cx: &Ctx) -> R<String> {
         patch.insert("oneSession".into(), json!(true));
     }
     if patch.is_empty() {
-        return err("nothing to change: pass title, body, status, mode, dependsOn, needs, tags, important, release or showOnBoard");
+        return err("nothing to change: pass title, body, status, mode, dependsOn, needs, tags, release or showOnBoard");
     }
     let tk = cx.client.update_ticket(&slug, req_str(a, "id")?, &Value::Object(patch), cx.run_env()).await?;
     if sh(&tk, "oneSession") == "requested" {

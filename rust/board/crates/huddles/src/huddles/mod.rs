@@ -6,7 +6,7 @@
 //! - `copies`: hand-ins from a helper's own copy of the folder (saving them aside, bringing them in).
 //! - `service`: `Huddles`, the room; what runs (helpers, ticket replies) goes through `HuddleRunner`.
 //! - R11c: `agents` (`Agents`, the board's `HuddleRunner`: helpers' runs, ticket sessions' replies, costs, close
-//!   cleanup, shutdown and recovery), `auto` (auto huddles and the board's slot), `session` (a participant's session
+//!   cleanup, shutdown and recovery), `auto` (chat starts and legacy reviews), `session` (a participant's session
 //!   viewer, `huddle.session` events), `workspace` (helpers' copies and snapshots), `output_copies` (project copies
 //!   left in outputs; report-only with `CKANBAN_RUST_DELETE=0`).
 //! - `closing`: a finished huddle closes itself after its grace (`closeAt`), Keep open, the close line in the ticket's

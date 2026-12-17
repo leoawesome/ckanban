@@ -140,10 +140,9 @@ pub trait HuddleRunner: Send + Sync {
     fn host_dir(&self, h: &Huddles, slug: &str, ticket: &str) -> Result<PathBuf, String> {
         h.host_dir(slug, ticket)
     }
-    /// `startAuto`: the host ticket's own run starts its review huddle (`POST /huddles/auto`): the huddle (None while
-    /// it waits for the board's auto-huddle slot), whether it waits, and the template.
-    fn start_auto(&self, _h: &Huddles, _slug: &str, _host: &str, _input: &AutoInput) -> R<(Option<Obj>, bool, String)> {
-        fail(503, "auto huddles are not in the Rust board yet")
+    /// Start a huddle at the user’s request in ticket chat.
+    fn start_auto(&self, _h: &Huddles, _slug: &str, _host: &str, _input: &AutoInput) -> R<(Obj, String)> {
+        fail(503, "The huddle runner is unavailable")
     }
     /// The AIs and Claude accounts as helper runs see them now (blocking); None: the board's own states.
     fn people_now(&self) -> Option<super::meeting::Now> {
@@ -153,13 +152,13 @@ pub trait HuddleRunner: Send + Sync {
     fn recheck_held(&self, _h: &Huddles, _slug: &str, _hid: &str) {}
     /// `autoEnded`: an auto huddle ended (how: "closed", "halt" or "user").
     fn auto_ended(&self, _h: &Huddles, _slug: &str, _hid: &str, _how: &str, _why: &str) {}
-    /// After `recover`: tickets waiting on an auto huddle that is gone, and the board's auto-huddle slot.
+    /// After `recover`: tickets waiting on an auto huddle that is gone.
     fn after_recover(&self, _h: &Huddles, _slug: &str) {}
     /// Whether `ticket_updated` has work for this event (checked on the bus thread: cheap, no file reads).
     fn wants_ticket(&self, _slug: &str, _t: &Obj) -> bool {
         false
     }
-    /// A ticket changed (`ticket.updated`): a Done host's earlier huddles' outputs, the auto-huddle slot.
+    /// A ticket changed (`ticket.updated`): a Done host's earlier huddles' outputs and legacy room closures.
     fn ticket_updated(&self, _h: &Huddles, _slug: &str, _t: &Obj) {}
     /// A ticket run's activity event: a huddle reply's cost and the ticket session's conversation size.
     fn ticket_activity(&self, _h: &Huddles, _slug: &str, _id: &str, _ev: &Value) {}

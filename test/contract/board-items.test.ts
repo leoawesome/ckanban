@@ -17,6 +17,12 @@ beforeAll(async () => {
   expect((await d.api("POST", "/api/profiles", { name: "Items", path: d.project })).status).toBe(201);
 }, 60_000);
 
+test("retired review settings do not change board settings", async () => {
+  const result = await d.api("PATCH", P, { autoHuddles: true });
+  expect(result.status).toBe(200);
+  expect(result.data.autoHuddles).toBeUndefined();
+});
+
 afterAll(async () => {
   await d?.stop();
 }, 30_000);
@@ -205,7 +211,7 @@ describe("ticket links", () => {
 });
 
 describe("cards and board ordering", () => {
-  test("new Backlog cards go on top; Ready appends; order, pinned and important are saved", async () => {
+  test("new Backlog cards go on top; Ready appends; pinning works and old star inputs are ignored", async () => {
     const o1 = await newTicket("Order one");
     const o2 = await newTicket("Order two");
     expect(o2.order).toBeLessThan(o1.order);
@@ -220,11 +226,11 @@ describe("cards and board ordering", () => {
 
     const pinned = await d.api("PATCH", `${P}/tickets/${o2.id}`, { pinned: true, important: true });
     expect(pinned.status).toBe(200);
-    expect(pinned.data.important).toBe(true);
+    expect(pinned.data.important).toBeUndefined();
     expect(typeof pinned.data.pinnedAt).toBe("string");
-    expect(meta(o2.id)).toMatchObject({ important: true, pinnedAt: pinned.data.pinnedAt });
+    expect(meta(o2.id)).toMatchObject({ pinnedAt: pinned.data.pinnedAt });
     expect(await d.api("PATCH", `${P}/tickets/${o2.id}`, { pinned: "yes" })).toMatchObject({ status: 400, data: { error: "pinned must be true or false" } });
-    expect(await d.api("PATCH", `${P}/tickets/${o2.id}`, { important: 1 })).toMatchObject({ status: 400, data: { error: "important must be true or false" } });
+    expect(meta(o2.id).important).toBeUndefined();
     expect(await d.api("PATCH", `${P}/tickets/${o2.id}`, { status: "sideways" })).toMatchObject({ status: 400, data: { error: "invalid status sideways" } });
 
     // Done: doneAt set, the pin cleared.

@@ -3,7 +3,6 @@ import { useLayoutEffect, useRef, useState } from "react";
 import type { Proposal } from "../../lib/api";
 import { KeyHint } from "../../components/KeyHint";
 import { MOD } from "../../app/Shortcuts";
-import { ImportantStar } from "../../components/StarToggle";
 import { Markdown } from "../chat/Transcript";
 import type { FollowUpPlace } from "../ticket/followUp";
 import { proposalNote, startedTag, type ProposalState } from "./proposalState";
@@ -79,7 +78,7 @@ export function ProposalCard({ proposal, state, onUpdate, onStart, onUndo, onRes
       <div className="proposal-head">
         <span className={done ? "badge ok" : "proposal-tag"}>{tag}</span>
       </div>
-      {proposal.title && <div className="proposal-title">{proposal.important && <ImportantStar />}{proposal.title}</div>}
+      {proposal.title && <div className="proposal-title">{proposal.title}</div>}
       {proposal.description && <ProposalBody text={proposal.description} />}
       {pending && family && <div className="proposal-family muted small">{family}</div>}
       <div className="proposal-actions">
@@ -143,7 +142,7 @@ function FollowUpCard({ proposal, followUp, busy, run, onApply, keyHint, hint }:
       <div className="proposal-head">
         <span className="proposal-tag">{w.tag}</span>
       </div>
-      {proposal.title && <div className="proposal-title">{proposal.important && <ImportantStar />}{proposal.title}</div>}
+      {proposal.title && <div className="proposal-title">{proposal.title}</div>}
       {proposal.description && <ProposalBody text={proposal.description} />}
       {created ? (
         <div className="proposal-actions">

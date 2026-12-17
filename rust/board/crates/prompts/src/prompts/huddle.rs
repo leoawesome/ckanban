@@ -298,9 +298,6 @@ pub fn huddle_agent_prompt(kind: &str, p: &HuddleParticipant, digest: &str, tagg
 /// Huddle messages for a ticket's own session (`huddleMainPrompt`).
 pub fn huddle_main_prompt(h: &Huddle, p: &HuddleParticipant, digest: &str, committed: bool, planning: bool) -> String {
     let coordinator = p.handle == "main";
-    if coordinator && h.auto.is_some() {
-        return auto_huddle_main_prompt(h, digest, committed);
-    }
     if coordinator && planning {
         return plan_review_main_prompt(h, p, digest);
     }
@@ -406,81 +403,9 @@ fn plan_review_main_prompt(h: &Huddle, p: &HuddleParticipant, digest: &str) -> S
     )
 }
 
-fn auto_huddle_main_prompt(h: &Huddle, digest: &str, committed: bool) -> String {
-    let summary = summary_file(&h.id);
-    let reason = h.auto.as_ref().map(|a| a.reason.as_str()).unwrap_or("");
-    let recheck = match h.host() {
-        Some(hh) => format!("@{hh} for ONE short re-check by the same reviewer (tag @{hh}"),
-        None => "the same reviewer for ONE short re-check (tag them".into(),
-    };
-    cat!(
-        digest,
-        "\n\n",
-        context(
-            "Huddle messages",
-            &cat!(
-                "(Messages from your auto huddle ",
-                h.id,
-                " (",
-                h.template.as_deref().unwrap_or("custom roster"),
-                "; reason: ",
-                reason,
-                "), where you are @main, ",
-                if h.host().is_some() { "the ticket's own session" } else { "the coordinator" },
-                ". Participants:\n",
-                roster_lines(h),
-                "\n",
-                hosted_main(h),
-                "Answer in the huddle with the ckanban `huddle_post` tool, tagging who should act; your chat reply is not posted there. ",
-                if committed {
-                    "Reviewers and QA see only committed code, so commit before you tag them."
-                } else {
-                    "This folder has no commits, so reviewers read its files directly: say which files you changed when you tag them."
-                },
-                "\nWhat to do:\n- Findings not in yet: end your turn with a short note; the board wakes you again.\n- Fix every MUST finding",
-                if committed { " and commit" } else { "" },
-                ", then ask ",
-                recheck,
-                if committed { " with the commit sha" } else { ", naming the files you changed" },
-                ") and end your turn.\n- Re-check passed (or no MUST findings): ",
-                if committed { "land the work as the ticket's instructions say" } else { "finish as the ticket's instructions say" },
-                ", write the huddle summary to outputs/",
-                summary,
-                " in your outputs folder",
-                h.host().map(|hh| format!(" (or complete the one @{hh} wrote)")).unwrap_or_default(),
-                ", close the huddle with `huddle_close` (an auto huddle closes at once), and end with the result line. List the SHOULD and COULD findings in the summary.\n- The huddle stopped at its budget with MUST findings open: do NOT land; end with status \"blocked\" and say how many MUST findings are open.\n",
-                DIGEST_RULE,
-                " Don't post only to acknowledge.)\n",
-                MERGED_LIST_RULE,
-                "\n",
-                huddle_tools(h),
-                "\n\n",
-                RESULT_RULE,
-            ),
-            &[("huddle", h.id.clone())],
-        ),
-    )
-}
-
-/// The board wakes a ticket that waited for the auto-huddle slot (`autoHuddleSlotPrompt`).
-pub fn auto_huddle_slot_prompt(a: &AutoHuddle) -> String {
-    let mut args = vec![format!("trigger {}", a.trigger.as_deref().unwrap_or("(the rule that calls for it)"))];
-    args.push(if a.template == "custom" { "the same roster you built before".into() } else { format!("squad {}", a.template) });
-    if let Some(m) = a.max_cost_usd {
-        args.push(format!("maxCostUsd {}", js::num(m)));
-    }
-    if let Some(t) = some_text(&a.topic) {
-        args.push(format!("topic {}", js::json_str(t)));
-    }
-    args.push(format!("reason: {}", a.reason));
-    context(
-        "Auto huddle slot free",
-        &format!(
-            "The other auto huddle on this board has ended, so the slot is free. If the work still needs its review, call the ckanban `start_huddle` tool now ({}) and end your turn; otherwise land it as usual.\n\n{RESULT_RULE}",
-            args.join(", ")
-        ),
-        &[],
-    )
+/// Compatibility for a wake queued by an older board.
+pub fn auto_huddle_slot_prompt(_: &AutoHuddle) -> String {
+    context("Resume work", &format!("Continue the ticket. {}\n\n{RESULT_RULE}", super::rules::REVIEW_RULE), &[])
 }
 
 /// The auto huddle stopped (budget, the user): the run decides whether it can land (`autoHuddleStoppedPrompt`).

@@ -232,7 +232,7 @@ in Rust (the same known gap as R3 and R5).
 
 `src/prompts/`: the run prompts of `src/runs/prompts-*.ts` (`rules`, `chat`, `planning`, `huddle`, `main_role`) and
 `web/src/features/ticket/questionForms.ts` (`question_forms`), the same bytes as Bun's. `deps` holds the helpers
-they need from other areas (helper command, review huddle section, digest lines, huddle topic, check-in setup chat,
+they need from other areas (helper command, digest lines, huddle topic, check-in setup chat,
 "Who does tasks" line, automation label), `js` the JavaScript string behaviours (`trim`, UTF-16 lengths, `toFixed`,
 `path.join`), `types` the fields of Bun's types they read (same JSON names). The helper command a prompt names is this
 program unless `deps::set_helper_command` sets it.
@@ -323,12 +323,11 @@ In `src/huddles/` too (they need the room's internals). `Agents` (`agents.rs`) i
   boundary, or with a new run; held back while a restart is pending. A run's events write the huddle in order on
   one task per run, off the runtime.
 - Ticket sessions (@main, invited tickets) get their unread messages as a peer chat message of their ticket (R7a's
-  `chat`; a host's own auto huddle wakes it as unattended work). Their reply runs' cost counts toward the huddle
+  `chat`). Their reply runs' cost counts toward the huddle
   (`mainResult`), their conversation size shows on the roster.
 - Costs: the roster's live turn cost, the session total on each result line, the board's day ledger
   (`ckanban_core::spend::add_huddle_spend`, `spend-days.json`), then the budget brake.
-- Auto huddles (`auto.rs`): `POST /huddles/auto` (start_huddle) with Bun's checks; one live per board, others wait
-  for the slot and are woken in turn; an ended one wakes its host (a brake) or sends it to Review (the user).
+- `POST /huddles/auto` keeps its historical path for direct user requests in ticket chat (`start_huddle`).
 - The session viewer (`session.rs`): `GET .../participants/:handle/session`, `.../tool/:id`, `POST .../reveal`, and
   `huddle.session` events every 2 s (`rust/src/board_mode.rs`).
 - After a close: helpers' copies, snapshots (`removeWorktrees`) and project copies left in their outputs
@@ -338,7 +337,7 @@ In `src/huddles/` too (they need the room's internals). `Agents` (`agents.rs`) i
   (unsent changes saved first), as in Bun.
 - Shutdown marks helpers mid-turn `interrupted`; `recover()` carries them on.
 - `test/contract/huddle-agents.test.ts` checks the session viewer against Bun and the Rust board; huddle.test.ts and
-  huddle-team.test.ts (helpers' copies, hand-ins, the budget stop, the auto huddle) pass whole in board mode.
+  huddle-team.test.ts (helpers' copies, hand-ins, the budget stop) pass whole in board mode.
 
 ## Browsers, devices and the terminal (R9)
 
@@ -400,7 +399,7 @@ The only code that writes `ticket.md` in board mode (plan 2.2). Ported from `src
   deleted ticket (both report-only with `CKANBAN_RUST_DELETE=0`), R9's browser picks and terminal shells.
   `wiring::TicketOps` is R6's `BoardOps` over these writes. A step that lands adds its piece to `Wired`.
 - `rights`: `runRights`, `runStart`, `inFamily`. `routes::Writes`: the routes (`wanted` lists them); `profiles`:
-  boards; `files`: attachments, avatars, snippets; `norm`: tags, needs, ⭐ titles, slugs (accents as NFKD for Latin
+  boards; `files`: attachments, avatars, snippets; `norm`: tags, needs, slugs (accents as NFKD for Latin
   letters only), models and kinds.
 - Checked against Bun by `test/contract/board-writes.test.ts`: one script of writes on both, the same answers (by
   value) and the same bytes in the data folder.

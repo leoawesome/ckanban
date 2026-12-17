@@ -65,7 +65,7 @@ async function script(d: Daemon, check: boolean): Promise<Step[]> {
   // Tickets.
   const a = await call("create A", "POST", `${P}/tickets`, { title: "⭐ First ticket", body: `Uses ${SECRET} somewhere`, tags: ["UI", "#ui", "Big Thing"], needs: [" Phone ", "phone"] });
   expectStatus(a, 201, "create A");
-  if (check) expect(a.data).toMatchObject({ title: "First ticket", important: true, tags: ["ui", "big-thing"], needs: ["phone"], status: "backlog", mode: "interview", main: true, body: "Uses ${SENTRY_TOKEN} somewhere" });
+  if (check) expect(a.data).toMatchObject({ title: "⭐ First ticket", tags: ["ui", "big-thing"], needs: ["phone"], status: "backlog", mode: "interview", main: true, body: "Uses ${SENTRY_TOKEN} somewhere" });
   const A = `${P}/tickets/${a.data.id}`;
   const b = await call("create B", "POST", `${P}/tickets`, { title: "Second", status: "review", mode: "auto", important: true });
   const B = `${P}/tickets/${b.data.id}`;
@@ -92,7 +92,7 @@ async function script(d: Daemon, check: boolean): Promise<Step[]> {
   expectStatus(await call("model from a run", "PATCH", A, { model: "opus" }, { "x-ckanban-run": `${SLUG}/${b.data.id}` }), 403, "model from run");
   expectStatus(await call("change from an idle run", "PATCH", A, { title: "x" }, { "x-ckanban-run": `${SLUG}/${b.data.id}` }), 403, "idle run");
   expectStatus(await call("own ticket from its run", "PATCH", B, { title: "x" }, { "x-ckanban-run": `${SLUG}/${b.data.id}` }), 403, "own run");
-  expectStatus(await call("star from its own run", "PATCH", B, { important: false }, { "x-ckanban-run": `${SLUG}/${b.data.id}` }), 200, "own star");
+  expectStatus(await call("star from its own run", "PATCH", B, { important: false }, { "x-ckanban-run": `${SLUG}/${b.data.id}` }), 403, "own star");
   expectStatus(await call("unknown ticket", "PATCH", `${P}/tickets/t_20000101_none`, { title: "x" }), 404, "unknown ticket");
 
   // Comments: masked as they are saved.

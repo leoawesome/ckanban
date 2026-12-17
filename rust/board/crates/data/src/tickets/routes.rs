@@ -616,7 +616,6 @@ impl Writes {
                 input.insert(k.into(), json!(v));
             }
         }
-        input.insert("important".into(), Value::Bool(b.get("important") == Some(&Value::Bool(true))));
         if let Some(po) = part_of.clone().filter(|_| !tool) {
             input.insert("partOf".into(), po.into());
             if let Some(via) = part_of_via {
@@ -793,7 +792,7 @@ impl Writes {
         if b.contains_key("review") || b.contains_key("reviewAnswers") {
             return self.patch_review(req, slug, id, own, &b);
         }
-        let only_own = !b.is_empty() && b.keys().all(|k| k == "important" || k == "suggestedTags");
+        let only_own = !b.is_empty() && b.keys().all(|k| k == "suggestedTags");
         let status_in = b.get("status").and_then(Value::as_str);
         // One session: the ticket's own run asks for it alone (applied when the run ends); the user sends it with the
         // move from Planning to Ready (a proposal card's start), applied before the status is written.
@@ -897,13 +896,11 @@ impl Writes {
         if b.get("notice") == Some(&Value::Null) {
             patch.insert("notice".into(), Value::Null);
         }
-        for k in ["important", "pinned"] {
-            if let Some(v) = b.get(k) {
-                if !v.is_boolean() {
-                    return Err(bad(format!("{k} must be true or false")));
-                }
-                patch.insert(k.into(), v.clone());
+        if let Some(v) = b.get("pinned") {
+            if !v.is_boolean() {
+                return Err(bad("pinned must be true or false"));
             }
+            patch.insert("pinned".into(), v.clone());
         }
         if one_session {
             patch.insert("oneSession".into(), true.into());
@@ -1091,10 +1088,6 @@ impl Writes {
             p.insert("remoteAgentEdit".into(), name.clone().into());
             t = self.tickets.patch(slug, id, p)?;
         }
-        let important = |x: &Tk| truthy(x.get("important"));
-        if own && only_own && important(&target) != important(&t) {
-            self.tickets.note(slug, id, if important(&t) { "Your teammate marked this ticket ⭐ Important." } else { "Your teammate cleared ⭐ Important." });
-        }
         let changer = rights.any();
         if changer {
             let what: Vec<String> = patch
@@ -1103,7 +1096,6 @@ impl Writes {
                 .map(|(k, v)| match k.as_str() {
                     "status" => format!("moved it to {}", js_string(Some(v), "")),
                     "parentId" => format!("released it from plan {}", js_string(target.get("parentId"), "undefined")),
-                    "important" => if truthy(Some(v)) { "marked it ⭐ Important".into() } else { "cleared ⭐ Important".into() },
                     "pinned" => if truthy(Some(v)) { "pinned it".into() } else { "unpinned it".into() },
                     _ => format!("changed {k}"),
                 })
@@ -2268,9 +2260,9 @@ mod huddle_gate_route_tests {
     #[test]
     fn a_refused_move_closes_no_huddle() {
         let (b, id) = board(CLOSE_REQUESTED, false);
-        assert_eq!(patch(&b, &id, json!({ "status": "ready", "important": "yes" }), None, Some("ui")).0, 400);
+        assert_eq!(patch(&b, &id, json!({ "status": "ready", "pinned": "yes" }), None, Some("ui")).0, 400);
         assert_eq!(patch(&b, &id, json!({ "status": "ready", "freshChat": 1 }), None, Some("ui")).0, 400);
-        assert_eq!(patch(&b, &id, json!({ "status": "ready", "closeHuddle": true, "important": "yes" }), None, Some("ui")).0, 400);
+        assert_eq!(patch(&b, &id, json!({ "status": "ready", "closeHuddle": true, "pinned": "yes" }), None, Some("ui")).0, 400);
         assert_eq!(status(&b, &id), "backlog");
         assert!(b.hooks.closed.lock().is_empty());
     }

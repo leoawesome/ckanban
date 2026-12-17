@@ -398,12 +398,8 @@ export interface Ticket {
   runCap?: number | null;
   /** Its run is a working run (not a Planning chat or a reply). */
   holdsSlot?: boolean;
-  /** ⭐ Important: unattended runs review it in an auto huddle before landing. */
-  important?: boolean;
   /** 📌 Pinned to the top of its column since then (newest first); the server clears it at Done. */
   pinnedAt?: string | null;
-  /** The auto huddle its run started (live) or waits for (waiting, another one has the board's slot). */
-  autoHuddle?: { state: "waiting" | "live"; reason: string; template: string; at: string; huddleId?: string | null } | null;
   createdAt: string;
   updatedAt: string;
   body: string;
@@ -418,6 +414,8 @@ export interface Ticket {
   attention?: Attention | null;
   /** Snoozed from the Inbox: what it waits for and until when (attention is null meanwhile). */
   snoozed?: { attention: Attention; until: string } | null;
+  /** Older tickets can still host a room opened before restart. */
+  autoHuddle?: { state: string } | null;
   /** Its own huddle is working (its own run isn't, and it asks nothing of the user): the card shows its huddle line. */
   huddleBusy?: boolean;
   /** While huddleBusy: helpers working now and in the huddle, and its open findings (cardState.ts huddleLineText). */
@@ -445,9 +443,9 @@ export interface Ticket {
   /** The last proposal card write (rust/board/crates/data/src/tickets/proposal_write.rs): uuid is the card that wrote it (Undo puts
    *  `before` back), skipped the newest card that didn't write because the description was edited since. */
   cardWrite?: {
-    uuid?: string; at: string; text: string; title?: string; important?: boolean; before?: { title: string; body: string; important: boolean };
+    uuid?: string; at: string; text: string; title?: string; before?: { title: string; body: string };
     /** The text from before the first card, kept across cards: the newest written card's Restore original. */
-    original?: { title: string; body: string; important: boolean };
+    original?: { title: string; body: string };
     /** The user renamed the ticket: cards keep their title. */
     keptTitle?: boolean;
     undone?: string; restored?: boolean; skipped?: { uuid: string; why: "edited" }; same?: string;
@@ -589,7 +587,6 @@ export interface FamilyCardInfo {
 export interface Proposal {
   title: string;
   description: string;
-  important?: true;
   partOf?: string | null;
   /** A small job: starting the work makes this main ticket do it itself as one session. */
   oneSession?: true;

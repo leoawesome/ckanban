@@ -13,7 +13,7 @@ import { boardColumnOf, columnHint, menuPick, STATUS_MENU } from "../board/colum
 import { StatusPill } from "../../components/StatusPill";
 import { PANEL_LEAVE_MS, reducedMotion } from "../../lib/motion";
 import { Elapsed, finishBadge, huddleBadge, outcomeBadge, useFinishMark } from "../board/Card";
-import { cardNote, featureBusy } from "../board/cardState";
+import { cardNote, featureBusy, waitsForHuddle } from "../board/cardState";
 import { JobChip } from "../schedules/Jobs";
 import { CapActions } from "../../components/CapActions";
 import { capLabel, capWait } from "../usage/capText";
@@ -70,7 +70,6 @@ import { useMeetingResult } from "../huddle/meetingPeople";
 import { useHuddle, members } from "../huddle/huddle";
 import { HuddlePanel } from "../huddle/HuddlePanel";
 import type { HuddleSeed, TeamRequest } from "../team/Team";
-import { StarToggle } from "../../components/StarToggle";
 import { usePhone } from "../../hooks/usePhone";
 import { TicketViews } from "./TicketViews";
 import { toast } from "../../components/toast";
@@ -356,7 +355,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   // A main ticket whose tool tickets work: Stop stops them (and it) after a confirm.
   const activeTasks = runningTools(ticket);
   const familyBusy = activeTasks > 0;
-  const att = working ? null : ticket.attention ?? null;
+  const att = working && !waitsForHuddle(ticket) ? null : ticket.attention ?? null;
   const finish = useFinishMark(working, ticket);
   // Where "Your turn" leads: the header's reason and the main button both open it (goTo).
   const goal = attentionGoal(att, ticket);
@@ -513,7 +512,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-  // E: edit the description; R: Refine with Claude (Backlog); S: star; P: pin / unpin; M: move to a column; [ ]: previous / next tab;
+  // E: edit the description; R: Refine with Claude (Backlog); P: pin / unpin; M: move to a column; [ ]: previous / next tab;
   // /: the message box.
   // Only when the panel has the keyboard.
   const letterRef = useRef<(k: string) => boolean>(() => false);
@@ -523,7 +522,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
       return startEdit(), true;
     }
     if (k === "r" && !working && !editing && !isTask && ticket.status === "backlog") return setStatus("planning"), true;
-    if (k === "s") return toggleStar(), true;
     if (k === "p" && canPin) return togglePin(), true;
     if (k === "m") return openStatusPicker(), true;
     if (k === "/") return focusComposer(), true;
@@ -554,9 +552,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-  const toggleStar = () => {
-    api.updateTicket(slug, ticket.id, { important: !ticket.important }).catch((e) => onError(`Important not saved: ${e.message}`));
-  };
   // 📌 Pin to the top of its column; a Done ticket can only be unpinned (the board unpins it at Done).
   const pinned = !!ticket.pinnedAt;
   const canPin = !!onPin && (pinned || ticket.status !== "done");
@@ -587,7 +582,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     if (ticket.status !== "done" && (finished || ticket.status === "review")) add("done", "Mark done", () => setStatus("done"), next === "done" ? [MOD, "Shift", "Enter"] : undefined);
     if (offersStart) add("start", isTask ? "Start this task" : "Start work", startWork, next === "start" ? [MOD, "Shift", "Enter"] : undefined);
     if (!working && !editing && !isTask && ticket.status === "backlog") add("refine", `Refine with ${aiName}`, () => setStatus("planning"), ["R"]);
-    add("star", ticket.important ? "Remove the star" : "Star as important", toggleStar, ["S"]);
     if (canPin) add("pin", pinned ? "Unpin" : "Pin to top", togglePin, ["P"]);
     add("move", "Move to a column…", openStatusPicker, ["M"]);
     if (!editing) add("edit", "Edit the description", () => letterRef.current("e"), ["E"]);
@@ -911,7 +905,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                 {detailsShown && <rect x="2.75" y="3.75" width="3.5" height="10.5" rx="1.5" fill="currentColor" opacity="0.35" />}
               </svg>
             </button>}
-            {!phone && <StarToggle on={!!ticket.important} onChange={toggleStar} keyHint="S" />}
             {!phone && canPin && (
               <button type="button" className={`icon-btn pin-toggle${pinned ? " on" : ""}`} aria-pressed={pinned} aria-label={pinned ? "Unpin" : "Pin to top"}
                 title={pinned ? "Pinned to the top of its column. Click to unpin (P)" : "Pin to the top of its column (P)"} onClick={togglePin}>
@@ -1019,7 +1012,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
               goal={att && goal && !working ? { label: goal.button, onGo: goTo } : null}
               cost={planChip} onCost={() => openTab("usage")}
               onContext={ai.capabilities.contextPanel || ai.capabilities.contextTotal ? () => { setTab("chat"); setContextRequest(Date.now()); } : undefined}
-              pin={canPin ? { on: pinned, toggle: togglePin } : null} star={{ on: !!ticket.important, toggle: toggleStar }}
+              pin={canPin ? { on: pinned, toggle: togglePin } : null}
               help={help} onHelp={(kind) => { setTab("chat"); void help.ask(kind); }} onRename={rename} />
           ) : undefined}
           onAddMate={onOpenTeam && (() => onOpenTeam({ action: "new" }))} />

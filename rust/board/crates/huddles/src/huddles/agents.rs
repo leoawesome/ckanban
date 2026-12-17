@@ -112,8 +112,6 @@ pub struct Agents {
     ticket_totals: Mutex<HashMap<String, f64>>,
     /// A ticket session's conversation size, by "<slug>/<ticket>": (tokens, saved at, saved) (`ticketCtx`).
     ticket_ctx: Mutex<HashMap<String, (f64, f64, f64)>>,
-    /// Per board: the ticket last woken because the auto-huddle slot freed (`slotWoken`).
-    pub(super) slot_woken: Mutex<HashMap<String, String>>,
     /// Hosts in In progress whose auto huddle closed, by "<slug>/<ticket>": moved on once nothing runs on them
     /// (`go_on`). In memory only: after a restart `recovery.rs` carries on a ticket left in In progress.
     pub(super) go_on: Mutex<HashMap<String, super::auto::Closed>>,
@@ -212,7 +210,6 @@ impl Agents {
             main_woken: Mutex::new(HashMap::new()),
             ticket_totals: Mutex::new(HashMap::new()),
             ticket_ctx: Mutex::new(HashMap::new()),
-            slot_woken: Mutex::new(HashMap::new()),
             go_on: Mutex::new(HashMap::new()),
             chores: Mutex::new(0),
             chores_done: tokio::sync::Notify::new(),
@@ -1499,7 +1496,7 @@ impl HuddleRunner for Agents {
         true
     }
 
-    fn start_auto(&self, h: &Huddles, slug: &str, host: &str, input: &AutoInput) -> R<(Option<Obj>, bool, String)> {
+    fn start_auto(&self, h: &Huddles, slug: &str, host: &str, input: &AutoInput) -> R<(Obj, String)> {
         self.start_auto_now(h, slug, host, input)
     }
 
@@ -1522,7 +1519,7 @@ impl HuddleRunner for Agents {
 
     fn wants_ticket(&self, slug: &str, t: &Obj) -> bool {
         let id = s(t, "id");
-        (s(t, "status") == "done" && opt_s(t, "doneAt").is_some()) || self.slot_woken.lock().get(slug).is_some_and(|w| w == id)
+        (s(t, "status") == "done" && opt_s(t, "doneAt").is_some())
             || self.go_on.lock().contains_key(&format!("{slug}/{id}"))
     }
 

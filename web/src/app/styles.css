@@ -826,20 +826,6 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
 .badge.artifact { background: var(--accent-soft); color: var(--accent-text); }
 .badge.artifact:hover { background: color-mix(in srgb, var(--accent) 22%, var(--accent-soft)); }
 .huddle-row .hb-failed { color: var(--err); }
-/* Auto huddle: Claude reviews its own work before landing (the reason is cut to fit the card). */
-.badge.auto-huddle { background: var(--info-soft); color: var(--info); max-width: 100%; min-width: 0; }
-.badge.auto-huddle .live-dot { color: var(--ok); }
-.badge.auto-huddle .ah-reason { overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 180px; }
-/* ⭐ Important: the star before a card's title, and the toggle in the new-ticket dialog and drawer header. */
-.important-star { margin-right: var(--sp-2); color: var(--star); }
-.important-star svg { vertical-align: -1px; }
-.star-toggle {
-  display: inline-flex; align-items: center; justify-content: center; flex: none; width: 30px; height: 30px; padding: 0;
-  border: 1px solid transparent; border-radius: var(--r-sm); background: transparent; color: var(--muted); cursor: pointer;
-}
-.star-toggle:hover { border-color: var(--border); color: var(--text); }
-.star-toggle.on { color: var(--star); }
-.star-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* 📌 Pinned card: first in its column. Light board: a dark card (the dark theme's tokens, so every chip keeps its 4.5:1)
    with a 5px orange edge, a "Pinned" label and a bigger title. Dark board: the inverse, a light raised card. */
 .card.is-pinned {
@@ -863,11 +849,9 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
 .card.is-pinned.has-pin:not(.pin-phone) > :is(.card-title, .card-part) { padding-right: 0; }
 .card.pin-phone > .card-pin { top: 0; right: 0; width: 40px; height: 40px; opacity: 1; }
 .card.pin-phone > :is(.card-title, .card-part, .card-pinned-label) { padding-right: var(--sp-7); }
-/* The open ticket's pin toggle, next to the star. */
+/* The open ticket's pin toggle. */
 .icon-btn.pin-toggle { width: 30px; height: 30px; }
 .icon-btn.pin-toggle.on { color: var(--accent-text); background: var(--accent-soft); }
-.title-row { display: flex; align-items: center; gap: var(--sp-2h); }
-.title-row input { flex: 1; min-width: 0; }
 .form label.board-switch { flex-direction: row; align-items: flex-start; gap: var(--sp-3); font-weight: 600; }
 .form label.board-switch input { width: auto; flex: none; margin: var(--sp-1) 0 0; }
 .form label.board-switch > span { display: flex; flex-direction: column; gap: var(--sp-1); }
@@ -5136,7 +5120,7 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   /* Command bar: a short placeholder, no repeated board name for this board's tickets, no key footer. */
   .cmdbar-foot, .cmdbar-board.here { display: none; }
 
-  /* New ticket: a bottom sheet like the other phone panels; the star inside the title field; clear buttons. */
+  /* New ticket: a bottom sheet like the other phone panels; clear buttons. */
   .overlay:has(> .new-ticket-modal) { padding: 0; }
   .modal.new-ticket-modal {
     max-width: none; max-height: 94dvh; border-radius: var(--r-md) var(--r-md) 0 0; border-bottom: 0;
@@ -5144,9 +5128,6 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   }
   .modal.new-ticket-modal::before { content: ""; display: block; width: 40px; height: 5px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--muted) 45%, transparent); margin: var(--sp-3) auto 0; }
   .new-ticket-modal .modal-head { padding-top: var(--sp-2h); }
-  .new-ticket-modal .title-row { position: relative; }
-  .new-ticket-modal .title-row input { padding-right: calc(var(--sp-7) + var(--sp-4)); }
-  .new-ticket-modal .title-row .star-toggle { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); border-color: transparent; }
   .new-ticket-modal .mode-hint-text .info-tip { min-height: var(--tap); min-width: var(--tap); margin: calc(-1 * var(--sp-4)) 0; vertical-align: middle; }
   /* Stacked on a phone, so "Board default (medium)" and the model name read in full. */
   .new-ticket-run-panel { gap: var(--sp-3); flex-direction: column; }
@@ -5206,7 +5187,7 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .panel-head { padding: calc(var(--sp-3h) + env(safe-area-inset-top)) max(var(--sp-2), env(safe-area-inset-right)) var(--sp-3h) max(var(--sp-2), env(safe-area-inset-left)); }
   .head-row1 { gap: var(--sp-1); min-height: 0; align-items: center; }
   .ticket-views { min-height: var(--tap); }
-  .panel-head .star-toggle, .panel-head .ticket-nav, .panel-head .save-state { display: none; }
+  .panel-head .ticket-nav, .panel-head .save-state { display: none; }
   .panel-head .job-chip .job-chip-word { display: none; }
   .panel-head .phone-back, .panel-head .more-btn { width: var(--tap); height: var(--tap); }
   .panel-head button.badge.job-chip { min-height: var(--tap); padding: 0 var(--sp-3h); border-radius: var(--r-pill); font-size: var(--fs-sm); margin: 0; }
@@ -6211,7 +6192,6 @@ label.bset-row.disabled { cursor: default; }
 @media (pointer: coarse) {
   .tag-add, .segmented button, .hd-seg button, .act-btn, .board-bar .tag-filter .chip { min-height: var(--tap); }
   .board-bar .search input, .file-filter input { min-height: var(--tap); }
-  .star-toggle { width: var(--tap); height: var(--tap); }
   .huddle-closed .link-btn, .link-btn.chat-more-files, .mini-link.run-settings-more,
   .link-btn.new-ticket-from-chat, .link-btn.more-options, .link-btn.proposal-more {
     display: inline-flex; align-items: center; min-height: var(--tap); padding: 0 var(--sp-2h); margin: calc(-1 * var(--sp-3h)) calc(-1 * var(--sp-2h));

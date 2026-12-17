@@ -15157,9 +15157,8 @@
        "kind": "text",
        "text": "",
        "proposal": {
-        "title": "Better title",
+        "title": "⭐ Better title",
         "description": "desc",
-        "important": true,
         "partOf": null
        }
       },
@@ -15224,9 +15223,8 @@
      },
      "openFormId": "c8",
      "pendingProposal": {
-      "title": "Better title",
+      "title": "⭐ Better title",
       "description": "desc",
-      "important": true,
       "partOf": null
      },
      "pendingProposalId": "c9",
@@ -15290,9 +15288,8 @@
      },
      "openFormId": "c8",
      "pendingProposal": {
-      "title": "Better title",
+      "title": "⭐ Better title",
       "description": "desc",
-      "important": true,
       "partOf": null
      },
      "pendingProposalId": "c9",
@@ -16052,9 +16049,8 @@
        "kind": "text",
        "text": "",
        "proposal": {
-        "title": "Better title",
+        "title": "⭐ Better title",
         "description": "desc",
-        "important": true,
         "partOf": null
        }
       },
@@ -16119,9 +16115,8 @@
      },
      "openFormId": "c8",
      "pendingProposal": {
-      "title": "Better title",
+      "title": "⭐ Better title",
       "description": "desc",
-      "important": true,
       "partOf": null
      },
      "pendingProposalId": "c9",
@@ -16185,9 +16180,8 @@
      },
      "openFormId": "c8",
      "pendingProposal": {
-      "title": "Better title",
+      "title": "⭐ Better title",
       "description": "desc",
-      "important": true,
       "partOf": null
      },
      "pendingProposalId": "c9",
