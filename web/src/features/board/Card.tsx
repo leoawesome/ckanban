@@ -18,6 +18,7 @@ import { elapsed, fullTime, plainPreview, timeAgo } from "../../lib/time";
 import { planOf, planPct } from "../../lib/plan";
 import { useNow } from "../../hooks/useNow";
 import { clearArrival, useArrival } from "./arrivals";
+import { useCardResult } from "./useCardResult";
 import { watchMotion } from "./cardMotion";
 import { FolderShareNote } from "./FolderShareNote";
 import { SameFilesChip } from "./SameFilesChip";
@@ -347,9 +348,10 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   // Something on this card moves (a face, spinner, pulse, the running edge, the arrival ring): watched so its motion
   // pauses while it is off screen or under the open ticket (cardMotion.ts). Generous on purpose: a card left out
   // only keeps moving where nobody sees it, as before.
-  const moving = arrival.ring || !!finish || (!done && (working || ownWorking || !!huddleLine
+  const moving = arrival.ring || !!finish || (!done && (desk.state === "working" || desk.state === "resting" || desk.state === "choose" || working || ownWorking || !!huddleLine
     || !!ticket.huddleBusy || familyBusy || !!ticket.autoHuddle || !!ticket.terminalOpen || fc?.line?.tone === "work"));
   const ref = useRef<HTMLElement>(null);
+  const onDelivered = useCardResult(ticket, dragging ? undefined : limit?.slug, ref);
   useEffect(() => (moving && ref.current ? watchMotion(ref.current) : undefined), [moving]);
   // Parked and finished cards stay quiet: no line on a plain idea nobody was picked for, nor on Done.
   const deskShown = !done && (ticket.status !== "backlog" || !!ticket.teammate || !!att || desk.state !== "plain");
@@ -382,7 +384,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
       {note && (
         <div key={note.text} className={`card-note${note.fresh ? " fresh" : ""}`} title={`${sits}'s note: ${note.text}`}>{note.text}</div>
       )}
-      {deskShown && <CardDeskLine desk={desk} ai={ai} id={a11yId && `${a11yId}-turn`} title={att ? attWhy : undefined} onPick={limit && !dragging && desk.pick ? () => setPicking(true) : undefined} />}
+      {deskShown && <CardDeskLine onDelivered={onDelivered} ticketId={ticket.id} desk={desk} ai={ai} id={a11yId && `${a11yId}-turn`} title={att ? attWhy : undefined} onPick={limit && !dragging && desk.pick ? () => setPicking(true) : undefined} />}
       {picking && limit && <CarrySheet slug={limit.slug} ticket={ticket} onClose={() => setPicking(false)} />}
       {showActivity ? (
         // Keyed on the text, so each new step fades in instead of swapping.

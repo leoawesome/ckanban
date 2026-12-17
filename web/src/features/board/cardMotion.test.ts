@@ -49,3 +49,9 @@ test("an open ticket narrows the root to the part it leaves showing; full width 
   expect(classes.has("ck-board-covered")).toBe(false);
   expect(live().opts.rootMargin).toBe("0px -0px 0px 0px");
 });
+
+test("only the fixed-size card scene uses browser-managed skipping, even while paused", async () => {
+  const css = await Bun.file(import.meta.dir + "/../../app/styles.css").text();
+  expect(css).toMatch(/\.md-frame\.md-small\s*\{[^}]*content-visibility: auto/);
+  expect(css).not.toMatch(/\.md-(?:frame|small)[^{]*\{[^}]*content-visibility: hidden/);
+});

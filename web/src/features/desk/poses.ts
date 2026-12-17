@@ -17,7 +17,7 @@ export function eyesClosed(animal: AvatarAnimal): string {
   return head(a.draw(`<path class="dk-shut" d="${arcs}" stroke="${a.ec}" stroke-width="${f(1.5 * a.s)}" fill="none" stroke-linecap="round"/>`));
 }
 
-const FUR: Record<AvatarAnimal, string> = {
+export const FUR: Record<AvatarAnimal, string> = {
   penguin: "#283042", lion: "#f2b04c", tiger: "#f08a24", fox: "#e8692a", panda: "#1d1f24", owl: "#a8743f",
   cat: "#4a4f5c", bear: "#8a5a36", rabbit: "#f4f1ea", koala: "#8e9aa6", frog: "#5bbf5a", dog: "#d9a066",
 };
