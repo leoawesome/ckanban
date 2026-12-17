@@ -20,6 +20,7 @@ use super::handover::Leaving;
 use super::jobs::as_teammate;
 use super::{Refused, Teammates, refused};
 use crate::runloop::leaving::TakenBack;
+use crate::tickets::files;
 use crate::schedules::runs_on;
 use crate::team::handed_on;
 use crate::team::jobs::{ALERTS, SMALL};
@@ -179,6 +180,10 @@ impl Teammates {
             "id": id, "at": at, "state": DOING, "name": t.name, "label": crate::team::people::label(&t.row), "level": if t.level == Level::Global { "global" } else { "board" }, "board": t.board,
             "desks": desks, "schedules": schedules, "plan": plan, "applied": false, "started": false,
         });
+        if let Some(look) = files::list_avatars(&self.core.root).get(&t.name)
+            && (look.get("animal").is_some() || look.get("tile").is_some()) {
+            r["avatar"] = look.clone();
+        }
         self.write_record(&r)?;
         let done = self.carry_out(&mut r, &|r| self.still(&l, &takers, r)).and_then(|()| {
             r["state"] = DONE.into();
@@ -290,6 +295,15 @@ impl Teammates {
         }
         if let Some(e) = failed {
             return Err(e);
+        }
+        // An explicit look chosen since deletion wins over the snapshot.
+        if let Some(look) = r.get("avatar") {
+            let _guard = files::AVATAR_WRITES.lock().unwrap_or_else(|e| e.into_inner());
+            let map = files::list_avatars(&self.core.root);
+            if !map.get(&name).is_some_and(|v| v.get("animal").is_some() || v.get("tile").is_some()) {
+                let next = files::with_avatar(&map, &name, look).map_err(|(s,e)| refused(s,e))?;
+                files::save_avatars(&self.core.root, &next).map_err(|(s,e)| refused(s,e))?;
+            }
         }
         std::fs::remove_file(self.record_file(text(r, "id"))).map_err(|e| refused(500, e.to_string()))?;
         Ok(kept)

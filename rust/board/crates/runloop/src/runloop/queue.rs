@@ -16,15 +16,36 @@ use crate::runs::js;
 /// Scheduling only. A possible Team request or approval needs a fresh user turn
 /// to discover the tools. Ordinary corrections can still interrupt ongoing work.
 /// No message text can grant a pass or elevate a running process.
-fn needs_team_turn(text: &str) -> bool {
-    let lower = text.to_lowercase();
-    let words = lower.split(|c: char| !c.is_alphanumeric()).filter(|s| !s.is_empty());
-    let team = words.clone().any(|word| matches!(word, "teammate" | "teammates"));
-    let handle = lower.split_whitespace().any(|s| s.starts_with('@') && s.len() > 1);
-    let change = words.clone().any(|word| matches!(word, "create" | "add" | "save" | "edit" | "rename" | "delete" | "remove" | "change" | "set" | "update" | "assign" | "give" | "make"));
-    let approval = lower.trim_matches(|c: char| !c.is_alphanumeric());
-    matches!(approval, "yes" | "approved" | "go ahead" | "do it" | "sure" | "go for it")
-        || ((team || handle) && change && !words.clone().any(|w| matches!(w, "stop" | "never" | "not" | "don" | "dont")))
+fn needs_team_turn(text: &str, draft: &str) -> bool {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    // Match a request and its object together. Code references such as @media,
+    // @types/node and changes to the Team UI are ordinary steering.
+    static REQUEST: LazyLock<Regex> = LazyLock::new(|| Regex::new(concat!(
+        r"(?ix)\b(?:hire\s+(?:a|an|the)\s+(?:[\w-]+\s+){0,4}reviewer\b|",
+        r"(?:create|add|save|hire|make|edit|rename|delete|remove|update|assign|give|change|set)\s+",
+        r"(?:(?:only|just|the|a|an|new|first|second|my|our|both|two|another)\s+)*",
+        r"(?:teammates?|agents?|reviewers?)\b|",
+        r"(?:rename|delete|remove|edit|update|assign|give)\s+@[\w-]+(?:\s|$))"
+    )).unwrap());
+    static APPROVAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(
+        r"(?ix)^(?:yes|sí|approved|go\ ahead|do\ it|sure|go\ for\ it|only|just)(?:[,\s]+(?:please|both|the|first|second|one|ones|all|of|them|two|only|just|create|save|it|do|reviewer|teammates?))*[.!]*$"
+    ).unwrap());
+    let message = text.trim();
+    let lower = message.to_lowercase();
+    if lower.split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w, "stop" | "never" | "not" | "don" | "dont" | "nothing")) {
+        return false;
+    }
+    if APPROVAL.is_match(message) { return true; }
+    if ["teammate card", "teammates list", "teammate button", "teammate page"].iter().any(|s| lower.contains(s)) {
+        return false;
+    }
+    if REQUEST.is_match(message) { return true; }
+    // A partial answer can name a proposed role without repeating "teammate".
+    let tail = &draft[draft.ceil_char_boundary(draft.len().saturating_sub(2048))..];
+    let tail = tail.to_lowercase();
+    (tail.contains("teammate") || tail.contains("hire "))
+        && ["only ", "just ", "yes, ", "save ", "go with "].iter().any(|p| lower.starts_with(p))
 }
 
 /// The ticket's outside-session marks (`outsideIn`).
@@ -104,7 +125,7 @@ impl RunLoop {
             // Keep messages from other callers out of a privileged reply.
             // The queue starts a fresh turn with its own identity in drain_queue.
             let privileged = st.chat.as_ref().is_some_and(|c| c.team_chat);
-            if privileged != b("teamChat") && (privileged || needs_team_turn(text_in)) {
+            if privileged != b("teamChat") && (privileged || needs_team_turn(text_in, &st.draft)) {
                 return false;
             }
             st.handle.clone()

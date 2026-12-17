@@ -8,14 +8,19 @@ use std::sync::Arc;
 impl Teammates {
     fn move_avatar(&self, old: &str, new: Option<&str>) -> Result<(), String> {
         if Some(old) == new { return Ok(()); }
+        if !files::list_avatars(&self.core.root).contains_key(old) { return Ok(()); }
+        let shared = self.team.still_uses_handle(old);
         let _guard = files::AVATAR_WRITES.lock().unwrap_or_else(|e| e.into_inner());
         let map = files::list_avatars(&self.core.root);
         let Some(look) = map.get(old) else { return Ok(()) };
         if look.get("animal").is_none() && look.get("tile").is_none() { return Ok(()); }
-        let mut next = files::without_avatar(&map, old);
+        let mut next = if shared { map.clone() } else { files::without_avatar(&map, old) };
         if let Some(new) = new {
-            next = files::with_avatar(&next, new, look).map_err(|(_, e)| e)?;
+            if !next.get(new).is_some_and(|v| v.get("animal").is_some() || v.get("tile").is_some()) {
+                next = files::with_avatar(&next, new, look).map_err(|(_, e)| e)?;
+            }
         }
+        if next == map { return Ok(()); }
         files::save_avatars(&self.core.root, &next).map_err(|(_, e)| e)
     }
 

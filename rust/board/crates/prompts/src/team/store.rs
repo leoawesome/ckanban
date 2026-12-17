@@ -187,6 +187,14 @@ impl Team {
         self.read_list(&self.level_file(slug, "huddle-presets.json"), presets::clean_presets)
     }
 
+    /// Looks are shared by handle. Preserve a look if any remaining board
+    /// uses the name, or if we cannot reliably check its settings.
+    pub fn still_uses_handle(&self, name: &str) -> bool {
+        let used = |scope: Option<&str>| super::ai_rows::read_list_strict(&self.level_file(scope, "huddle-presets.json"))
+            .map(|rows| rows.iter().any(|r| presets::input_name(Some(r)) == name)).unwrap_or(true);
+        used(None) || self.dir.list_profiles().map(|profiles| profiles.iter().any(|p| used(p.slug()))).unwrap_or(true)
+    }
+
     /// `Huddles.presets`: built-ins merged with the global ones and the board's, as saved. Huddles still find a
     /// built-in here by name; the Team list shows `teammates`.
     pub fn presets(&self, slug: &str) -> Vec<Obj> {

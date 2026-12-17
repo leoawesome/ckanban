@@ -112,6 +112,7 @@ test("long handles stay stable and management changes only existing teammates", 
     const removed = await act("delete", { ...who, takers: {} });
     expect((await looks()).contrast).toBeUndefined();
     await act("undo_delete", { id: removed.deleted.id });
+    expect((await looks()).contrast).toMatchObject({ animal: "fox", tile: "teal" });
     await act("default", { ...who, scope: "board" });
     expect((await m.call("manage_teammate", { action: "jobs", jobs: { small: "contrast" } })).isError).toBe(true);
     await act("edit", { ...who, settings: { provider: "claude" } });
@@ -176,3 +177,44 @@ test("standalone first setup and explicit handover of a default and job", async 
     await d.stop();
   }
 }, 60000);
+
+test("a shared face survives board rename and delete, and concurrent rename or delete has one winner", async () => {
+  const d = await startDaemon();
+  const a = await startMcp(d);
+  const b = await startMcp(d);
+  try {
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(d.project + "/two");
+    for (const profile of ["one", "two"]) {
+      const path = profile === "one" ? d.project : d.project + "/two";
+      expect((await d.api("POST", "/api/profiles", { name: profile, path })).status).toBe(201);
+      expect((await a.call("create_teammate", { profile, name: "painter", prompt: "Paint." })).isError).toBe(false);
+    }
+    const who = { profile: "one", name: "painter" };
+    const act = (action: string, extra = {}) => a.call("manage_teammate", { ...who, action, ...extra });
+    const looks = async () => (await d.api("GET", "/api/avatars")).data;
+    expect((await act("avatar", { animal: "owl" })).isError).toBe(false);
+    expect((await act("rename", { newName: "colorist" })).isError).toBe(false);
+    expect((await looks()).painter.animal).toBe("owl");
+    expect((await looks()).colorist.animal).toBe("owl");
+    expect((await act("rename", { name: "colorist", newName: "painter" })).isError).toBe(false);
+    expect((await act("delete", { takers: {} })).isError).toBe(false);
+    expect((await looks()).painter.animal).toBe("owl");
+    for (let i = 0; i < 5; i++) {
+      const name = "pair" + i;
+      const newName = "renamed" + i;
+      expect((await a.call("create_teammate", { profile: "one", name, prompt: "Test." })).isError).toBe(false);
+      const [rename, deletion] = await Promise.all([
+        act("rename", { name, newName }),
+        b.call("manage_teammate", { profile: "one", action: "delete", name, takers: {} }),
+      ]);
+      expect(rename.isError).not.toBe(deletion.isError);
+      const people = JSON.parse((await act("list")).text).teammates.map((r: any) => r.name);
+      expect(people).not.toContain(name);
+      expect(people.includes(newName)).toBe(!rename.isError);
+    }
+  } finally {
+    await Promise.all([a.close(), b.close()]);
+    await d.stop();
+  }
+}, 90000);
