@@ -1,6 +1,6 @@
 // What the desk parts share: who a teammate is (plain props, nothing is fetched here), the states a face can show and
 // their words, and the progress line's pieces. Pure: no DOM, no React.
-import { AI_LOOKS, avatarFor, isNamedBot, type AvatarAnimal, type AvatarLook, type AvatarWho, type SavedAvatars } from "../avatar/avatarLook";
+import { AI_LOOKS, avatarFor, isNamedBot, type AvatarAnimal, type AvatarLook, type AvatarWho, type FaceMood, type SavedAvatars } from "../avatar/avatarLook";
 
 /** A teammate as the desk parts draw it. `deskMate` makes one from a handle and the saved looks. */
 export interface DeskMate {
@@ -26,7 +26,12 @@ export const STATE_WORDS: Record<DeskState, string> = {
   plain: "", working: "working", resting: "resting", needs: "needs you", choose: "resting, needs you", meeting: "in a meeting", done: "done",
 };
 
-/** The smallest face that gets a pose (laptop, hand up, headphones); smaller ones show the animal and one corner mark. */
+/** The 3D animal's mood per state. Resting is the still, greyed idle face under the clock; a meeting has no mood. */
+export const FACE_MOODS: Record<DeskState, FaceMood> = {
+  plain: "idle", working: "working", resting: "paused", needs: "waiting", choose: "waiting", meeting: "idle", done: "done",
+};
+
+/** The smallest flat face that gets a pose (laptop, hand up, headphones); smaller ones show the animal and one corner mark. */
 export const POSE_FROM = 48;
 
 /** The teammate to draw for a handle: its saved or default face, and its AI's current one for the badge. */

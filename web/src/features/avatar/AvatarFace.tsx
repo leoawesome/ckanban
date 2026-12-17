@@ -98,7 +98,8 @@ function StripFace({ look, mood, paused, size, className, strip }: FaceProps & {
   );
 }
 
-function StripImg({ mood, strip }: { mood: AvatarMood; strip: string }) {
+/** The baked loop itself, for a clip (.av3-clip) that is already there: AvatarFace and the desk faces (DeskFace.tsx). */
+export function StripImg({ mood, strip }: { mood: AvatarMood; strip: string }) {
   // key: a new mood starts its clip from the first frame (done hops once on arrival).
   return <img key={`${mood}|${strip}`} className="av3-strip" src={strip} alt="" draggable={false} style={stripStyle(mood)} />;
 }

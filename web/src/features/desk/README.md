@@ -19,7 +19,7 @@ States (`DeskState`): `plain`, `working`, `resting` (carries on by itself), `nee
 
 | Part | File | Props (`?` optional) | Use it for |
 |---|---|---|---|
-| `DeskFace` | `DeskFace.tsx` | `mate`, `state?`, `size?` (40), `ai?` (false hides the badge), `still?` | Any teammate's face. Poses from 48px, one corner mark below. Decorative: put the state in words next to it |
+| `DeskFace` | `DeskFace.tsx` | `mate`, `state?`, `size?` (40), `ai?` (false hides the badge), `still?` | Any teammate's face: the baked 3D animal in the state's mood (`FACE_MOODS`) with one corner mark; `still` shows its still frame. Decorative: put the state in words next to it |
 | `EmptySeat` | `DeskFace.tsx` | `size?` (44) | Where nobody sits |
 | `FaceStack` | `DeskFace.tsx` | `mates` (each may have `state`), `size?` (24), `max?`, `still?`, `label?` | Several small faces: visitors, a meeting, who uses a thing. `label` when no words say who they are |
 | `DeskEdge` | `DeskEdge.tsx` | `steps?`, `done?`, `kind?` (`working`, `waiting`, `resting`, `needs`, `idle`), `size?` (`full`, `thin`, `mini`), `still?` | Progress. `thin` on a board card, `mini` (72px) in a row. No steps: plain wood |
@@ -35,6 +35,8 @@ Used by: the ticket's bar and sheets (`features/ticket`), the message box and th
 `features/huddle`), board cards (`features/board/CardDeskLine.tsx`).
 
 Rules worth knowing:
+- Small faces are 3D everywhere (Leo, 17 Dec 2026), from baked pictures only, never a live canvas per face. The flat
+  animal (posed from 48px) is the fallback until the picture is there and where 3D can't run. The AI badge stays flat.
 - Board cards: `DeskFace size={24} still`, words, and `DeskEdge size="thin" still`. Never visitors.
 - A face on a coloured surface needs `--av-ai-ring` set to that colour (the ring round the mark and the badge).
 - Buttons in `actions` and `more` are plain `.btn`; the strip makes them 44px on a phone. "Call a meeting" is icon only
