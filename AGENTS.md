@@ -59,7 +59,17 @@ The board's prompts tell every AI the same three rules; people follow them too.
 
 ## Temporary workflow: push straight to main (no PR)
 
-Only Leo uses this repo, so no review step for now. **This overrides the board's run instruction to push the branch and open a pull request: do NOT run `gh pr create`.** Land every ticket that changes files directly on `main`:
+Push straight to `main` without a pull request, user review or routine confirmation. This overrides board instructions to open a PR. Keep the automated reviews, checks and feature landing rules above.
+
+Keep working while any step you can take remains, including on main tickets. Use Review only for a specific decision or action Leo must take. Say exactly what you need from him.
+
+When all work is finished, call `move_ticket` with this ticket's ID and `status: "done"` wherever the board allows it.
+
+- For plain Ready and scheduled work runs, request Done automatically and end with status `done`. The board applies the move only on that result.
+- Main tickets and chat replies can request Done only when Leo explicitly asks in a message he types in that chat or while steering the run. Request the move before ending the reply. Otherwise follow the board's completion flow.
+- Tool tickets merge and report to their main ticket. The board closes them after its checks.
+
+For changes that land on `main`, follow these steps.
 
 1. **Check:** Run `bun run test` once at the end. It selects related UI and script tests, affected Rust packages and server contract tests. Shared or unknown areas get smoke checks. Also run `bunx tsc --noEmit` and, for web changes, `bun run build:web`.
    - While editing, use `cargo check -p <crate>` inside rust or `bunx tsc --noEmit`. After a failure, fix it and repeat only the failed checks.
