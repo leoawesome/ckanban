@@ -198,11 +198,21 @@ export function startTakers(items: { key: string; suggested: string | null; take
   return out;
 }
 
-/** "It leaves 1 meeting and 2 desks it visits. The others there carry on." */
-export function leavesText(meetings: number, visits: number): string | null {
-  if (!meetings && !visits) return null;
-  const parts = [meetings && plural(meetings, "meeting"), visits && `${plural(visits, "desk")} it visits`].filter(Boolean) as string[];
-  return `It leaves ${parts.join(" and ")}. The others there carry on.`;
+/** The new default a deletion goes out with: the one the user picked while it still can be, else the suggested one. */
+export const newDefault = (d: { suggested: string | null; takers: string[] } | null, picked: string | null): string | null =>
+  d ? (picked && d.takers.includes(picked) ? picked : d.suggested) : null;
+
+/** What goes on after the deletion: "It still takes part in 1 meeting and answers at 2 desks it visits, then it is gone."
+ *  And what doesn't: "1 message waits for it and gets no answer. Take it back, or ask someone else." */
+export function leavesText(meetings: number, visits: { answers: boolean; unanswered: number }[]): string | null {
+  const desks = visits.filter((v) => v.answers).length;
+  const left = visits.reduce((n, v) => n + v.unanswered, 0);
+  const goes = [meetings && `takes part in ${plural(meetings, "meeting")}`, desks && `answers at ${plural(desks, "desk")} it visits`].filter(Boolean);
+  const out = [
+    goes.length ? `It still ${goes.join(" and ")}, then it is gone.` : "",
+    left ? `${left === 1 ? "1 message waits for it and gets no answer. Take it" : `${left} messages wait for it and get no answer. Take them`} back, or ask someone else.` : "",
+  ].filter(Boolean);
+  return out.length ? out.join(" ") : null;
 }
 
 /** The hint under the Name field: how to call them, or what is wrong with the name. */

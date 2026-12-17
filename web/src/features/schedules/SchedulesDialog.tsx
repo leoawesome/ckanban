@@ -172,7 +172,7 @@ export function SchedulesDialog({ profile, schedules, jobs, jobFilter, onJobFilt
 
   const runNow = (s: Schedule) => act(`run:${s.id}`, async () => {
     const { entry } = await api.runSchedule(profile.slug, s.id);
-    if (entry.kind === "skipped") setNote(`${s.name}: skipped, the previous run is still going.`);
+    if (entry.kind === "skipped") setNote(`${s.name}: skipped, the previous one isn't finished.`);
     else if (entry.kind === "error") setErr(`${s.name}: ${entry.message}`);
     else setNote(`${s.name}: ticket created and started.`);
   });
@@ -489,7 +489,7 @@ function History({ slug, schedule, tickets, onOpenTicket }: {
               </span>
             )}
             {e.kind === "error" && <span className="mcp-msg">Could not create the ticket: {e.message}</span>}
-            {e.kind === "skipped" && <span className="badge stopped">Skipped (previous still running)</span>}
+            {e.kind === "skipped" && <span className="badge stopped">Skipped (previous not finished)</span>}
             {e.kind === "fired" && (t
               ? <>
                   <button className="link-btn sched-ticket" onClick={() => onOpenTicket(t.id)} title={t.title}>{t.title}</button>
@@ -683,7 +683,7 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
       })()}
       <label className="check-row">
         <input type="checkbox" checked={skipIfRunning} onChange={(e) => setSkipIfRunning(e.target.checked)} />
-        Skip a run while the previous one is still queued or running
+        Skip a run while the previous one is still queued or running, or rests at a usage limit
       </label>
       <FormError>{err}</FormError>
       <div className="form-actions">

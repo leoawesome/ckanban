@@ -564,7 +564,8 @@ export interface HandoverPerson {
   canWork: boolean;
   restsTill: string | null;
   why: string | null;
-  outsideJobs: { can: boolean; why: string | null } | null;
+  /** Why it can't do the jobs that read text from outside; null: it can. */
+  outsideJobs: string | null;
 }
 
 export interface HandoverItem {
@@ -597,7 +598,9 @@ export interface Handover {
   default: { everywhere: boolean; boards: { board: string; boardName: string }[]; suggested: string | null; takers: string[] } | null;
   jobs: HandoverItem[];
   desks: HandoverItem[];
-  leaves: { meetings: { board: string; boardName: string; ticketId: string; huddleId: string; title: string }[]; visits: { board: string; boardName: string; ticketId: string; title: string }[] };
+  leaves: { meetings: { board: string; boardName: string; ticketId: string; huddleId: string; title: string }[]; 
+    /** `answers`: an answer still comes; `unanswered`: messages kept for it while it rests, which nobody answers then. */
+    visits: { board: string; boardName: string; ticketId: string; title: string; answers: boolean; unanswered: number }[] };
   squads: { name: string; label: string; board: string | null; goes: boolean }[];
   people: HandoverPerson[];
 }

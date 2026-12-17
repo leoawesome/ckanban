@@ -2,7 +2,8 @@
 //! plan that is written down first, then done (`apply_removal`) or taken back (`undo_removal`).
 //!
 //! - Every change holds the value before and after. Doing it twice changes nothing more, and Undo puts a value back only
-//!   where the one the deletion wrote still stands, so a pick the user made since stays.
+//!   where the one the deletion wrote still stands, so a pick the user made since stays. Squad seats go back into the
+//!   squad as it is by then (`seats_back.rs`).
 //! - Desks and schedules live in crates above this one: `rust/board/src/teammates/delete.rs` does those, asks who takes
 //!   over, and keeps the plan file.
 
@@ -16,7 +17,7 @@ use super::jobs::{ALERTS, SMALL, outside_refusal};
 use super::jsv::Obj;
 use super::layers::{self, Level};
 use super::presets::{self, MAIN_PRESET};
-use super::seats;
+use super::{seats, seats_back};
 use super::store::{Fail, Team, WRITES};
 use super::who::{DEFAULT_KEY, JOBS_KEY, Who, read_global};
 use crate::provider::CLAUDE;
@@ -264,7 +265,7 @@ impl Team {
         self.put_picks(p, "was", "now")?;
         {
             let _w = WRITES.lock();
-            self.put_squads(p, "was", "now")?;
+            self.take_seats(p)?;
             let rows: Vec<&Value> = p["rows"].as_array().into_iter().flatten().collect();
             let (last, first) = rows.split_last().map(|(l, f)| (Some(*l), f)).unwrap_or((None, &[]));
             for r in first {
@@ -282,8 +283,11 @@ impl Team {
         Ok(())
     }
 
-    /// Takes `apply_removal` back, as far as it came: the row first, then what it learned, squads and picks.
-    pub fn undo_removal(&self, slug: &str, level: Level, p: &Value) -> Result<(), Fail> {
+    /// Takes `apply_removal` back, as far as it came: the row first, then what it learned, squads and picks. `plans`: those
+    /// of every deletion kept, oldest first; `plans[at]` is the one to take back. What the others say about its squads
+    /// changes along (the caller saves them).
+    pub fn undo_removal(&self, slug: &str, level: Level, plans: &mut [Value], at: usize) -> Result<(), Fail> {
+        let p = &plans[at].clone();
         {
             let _w = WRITES.lock();
             for r in p["rows"].as_array().into_iter().flatten().rev() {
@@ -298,7 +302,7 @@ impl Team {
                     _ => {}
                 }
             }
-            self.put_squads(p, "now", "was")?;
+            self.seats_back(plans, at)?;
         }
         self.put_picks(p, "now", "was")?;
         self.teammate_changed(slug, level, None);
@@ -340,29 +344,49 @@ impl Team {
         Ok(())
     }
 
-    /// Each squad that reads `from` becomes `to` (null: not there). Called under `WRITES`.
-    fn put_squads(&self, p: &Value, from: &str, to: &str) -> Result<(), Fail> {
+    /// Each squad that reads as it was becomes what is left of it. Called under `WRITES`.
+    fn take_seats(&self, p: &Value) -> Result<(), Fail> {
         for x in p["squads"].as_array().into_iter().flatten() {
-            let (board, name) = (x["board"].as_str(), x["name"].as_str().unwrap_or(""));
-            if board.is_some_and(|b| !self.has_board(b)) {
-                continue;
-            }
-            let mut list = self.level_templates(board);
-            let i = list.iter().position(|s| name_of(s) == name);
-            if i.map(|i| Value::Object(list[i].clone())).unwrap_or(Value::Null) != x[from] {
-                continue;
-            }
-            match (i, x[to].as_object()) {
-                (Some(i), Some(s)) => list[i] = s.clone(),
-                (Some(i), None) => {
-                    list.remove(i);
-                }
-                (None, Some(s)) => list.push(s.clone()),
-                (None, None) => continue,
-            }
-            self.write_list(&self.level_file(board, "huddle-templates.json"), &list)?;
+            self.put_squad(x, |cur| if *cur == x["was"] { x["now"].clone() } else { cur.clone() })?;
         }
         Ok(())
+    }
+
+    /// The seats `take_seats` took for `plans[at]`, back in each squad as it is now and in the other plans
+    /// (`seats_back.rs`). Called under `WRITES`.
+    fn seats_back(&self, plans: &mut [Value], at: usize) -> Result<(), Fail> {
+        for x in plans[at]["squads"].as_array().cloned().unwrap_or_default() {
+            let mut es: Vec<(usize, &mut Value)> =
+                plans.iter_mut().enumerate().filter_map(|(i, p)| Some((i, p["squads"].as_array_mut()?.iter_mut().find(|e| seats_back::same(e, &x))?))).collect();
+            let Some(mine) = es.iter().position(|(i, _)| *i == at) else { continue };
+            let mut es: Vec<&mut Value> = es.iter_mut().map(|(_, e)| &mut **e).collect();
+            self.put_squad(&x, |cur| seats_back::undo(cur, &mut es, mine))?;
+        }
+        Ok(())
+    }
+
+    /// Squad `x["name"]` on `x["board"]` becomes what `to` makes of it (null: not there).
+    fn put_squad(&self, x: &Value, to: impl FnOnce(&Value) -> Value) -> Result<(), Fail> {
+        let (board, name) = (x["board"].as_str(), x["name"].as_str().unwrap_or(""));
+        if board.is_some_and(|b| !self.has_board(b)) {
+            return Ok(());
+        }
+        let mut list = self.level_templates(board);
+        let i = list.iter().position(|s| name_of(s) == name);
+        let cur = seats_back::as_value(i.map(|i| &list[i]));
+        let next = to(&cur);
+        if next == cur {
+            return Ok(());
+        }
+        match (i, next) {
+            (Some(i), Value::Object(s)) => list[i] = s,
+            (None, Value::Object(s)) => list.push(s),
+            (Some(i), _) => {
+                list.remove(i);
+            }
+            (None, _) => return Ok(()),
+        }
+        self.write_list(&self.level_file(board, "huddle-templates.json"), &list)
     }
 
     /// Why nobody can be deleted here now: the board waits for its teammates to be set up.

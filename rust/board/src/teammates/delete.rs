@@ -176,10 +176,10 @@ impl Teammates {
         let at = ckanban_core::time::iso(ckanban_core::time::now_ms());
         let mut r = json!({
             "id": id, "at": at, "state": DOING, "name": t.name, "label": crate::team::people::label(&t.row), "level": if t.level == Level::Global { "global" } else { "board" }, "board": t.board,
-            "desks": desks, "schedules": schedules, "plan": plan, "started": false,
+            "desks": desks, "schedules": schedules, "plan": plan, "applied": false, "started": false,
         });
         self.write_record(&r)?;
-        let done = self.carry_out(&r, &|| self.still(&l, &takers, &r)).and_then(|()| {
+        let done = self.carry_out(&mut r, &|r| self.still(&l, &takers, r)).and_then(|()| {
             r["state"] = DONE.into();
             self.write_record(&r)
         });
@@ -216,8 +216,8 @@ impl Teammates {
     }
 
     /// Everything a record says, in order; what is done already stays. `check`: asked after the desks, before the rest.
-    fn carry_out(&self, r: &Value, check: &dyn Fn() -> Result<(), Refused>) -> Result<(), Refused> {
-        let name = text(r, "name");
+    fn carry_out(&self, r: &mut Value, check: &dyn Fn(&Value) -> Result<(), Refused>) -> Result<(), Refused> {
+        let name = &text(r, "name").to_string();
         let all: Vec<(String, String)> = each(r, "desks").map(|d| (text(d, "board").to_string(), text(d, "id").to_string())).collect();
         self.runs.stop_desks(&all);
         for d in each(r, "desks") {
@@ -227,10 +227,12 @@ impl Teammates {
         // it, no carry on. Order everywhere: `busy`, `Team::naming`, then the schedules' own lock.
         let _n = self.team.naming_closed();
         let _f = self.schedules.fires_held();
-        check()?;
+        check(r)?;
         for s in each(r, "schedules") {
             self.schedules.hand_schedule_held(text(s, "board"), text(s, "id"), &s["was"], &s["now"]).map_err(|e| refused(e.0, e.1))?;
         }
+        r["applied"] = true.into();
+        self.write_record(r)?;
         self.team.apply_removal(text(r, "board"), name, level(r), &r["plan"])?;
         Ok(())
     }
@@ -240,7 +242,20 @@ impl Teammates {
         r["state"] = UNDOING.into();
         self.write_record(r)?;
         let name = text(r, "name").to_string();
-        self.team.undo_removal(text(r, "board"), level(r), &r["plan"])?;
+        // Nothing of the plan was done yet when the deletion was refused: what the user changed meanwhile stays.
+        if r["applied"] != false {
+            // What the other deletions wrote down about its squads changes along, so each can still be undone.
+            let mut all = self.records();
+            let at = all.iter().position(|x| x["id"] == r["id"]).ok_or_else(|| refused(500, format!("the record of deleting @{name} is gone")))?;
+            let mut plans: Vec<Value> = all.iter().map(|x| x["plan"].clone()).collect();
+            self.team.undo_removal(text(r, "board"), level(r), &mut plans, at)?;
+            for (i, (x, plan)) in all.iter_mut().zip(plans).enumerate() {
+                if i != at && x["plan"] != plan {
+                    x["plan"] = plan;
+                    self.write_record(x)?;
+                }
+            }
+        }
         for s in each(r, "schedules") {
             self.schedules.hand_schedule(text(s, "board"), text(s, "id"), &s["now"], &s["was"]).map_err(|e| refused(e.0, e.1))?;
         }
@@ -322,7 +337,7 @@ impl Teammates {
         for mut r in self.records() {
             let name = text(&r, "name").to_string();
             match text(&r, "state") {
-                DOING => match self.carry_out(&r, &|| Ok(())) {
+                DOING => match self.carry_out(&mut r, &|_| Ok(())) {
                     Ok(()) => {
                         r["state"] = DONE.into();
                         if let Err(e) = self.write_record(&r) {

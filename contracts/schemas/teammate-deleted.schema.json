@@ -14,6 +14,7 @@
     "label": { "type": "string" },
     "level": { "enum": ["board", "global"] },
     "board": { "type": "string", "description": "The board it was deleted from." },
+    "applied": { "type": "boolean", "description": "The plan began to be carried out; false: only desks and schedules may have changed. Missing in older records, where it counts as true." },
     "started": { "type": "boolean", "description": "The work at its desks went on with who took over." },
     "desks": {
       "type": "array",
@@ -53,7 +54,7 @@
         "squads": {
           "type": "array",
           "description": "Each squad that had a seat for it, whole, before and after (now null: nobody was left, so it goes).",
-          "items": { "type": "object", "required": ["board", "name", "was", "now"], "properties": { "board": { "type": ["string", "null"] }, "name": { "type": "string" }, "was": { "type": "object" }, "now": { "type": ["object", "null"] } } }
+          "items": { "type": "object", "required": ["board", "name", "was", "now"], "properties": { "board": { "type": ["string", "null"] }, "name": { "type": "string" }, "was": { "type": "object" }, "now": { "type": ["object", "null"] }, "replaced": { "type": "boolean", "description": "The squad had gone and the user made a new one under the name: Undo puts nothing back." } } }
         },
         "rows": {
           "type": "array",

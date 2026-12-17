@@ -13,6 +13,8 @@ use super::cron;
 use super::files::Obj;
 use super::runs_on;
 use super::text::{fill_title, links_in, quiet_days, schedule_spend};
+use crate::index::desk;
+use crate::index::ticket::Tk;
 use super::{Fail, Schedules, fail, js_str, now_iso, obj, st};
 use crate::runs::js;
 
@@ -69,10 +71,20 @@ impl Schedules {
 
     /// `activeTicket`: the schedule's previous ticket while it is still queued or running.
     pub fn active_ticket(&self, slug: &str, id: &str) -> Option<String> {
+        self.ticket_where(slug, id, |_| false)
+    }
+
+    /// The schedule's ticket that isn't finished: `active_ticket`, or one that rests at a usage limit and goes on by
+    /// itself after it.
+    fn unfinished_ticket(&self, slug: &str, id: &str) -> Option<String> {
+        self.ticket_where(slug, id, |t| desk::rest(t).is_some_and(|(_, by_itself)| by_itself))
+    }
+
+    fn ticket_where(&self, slug: &str, id: &str, also: impl Fn(&Tk) -> bool) -> Option<String> {
         let list = self.d.tickets.list(slug);
         list.tickets
             .iter()
-            .find(|t| t.s("scheduleId") == Some(id) && (t.status == "ready" || t.status == "in_progress" || self.d.runs.is_running(slug, &t.id)))
+            .find(|t| t.s("scheduleId") == Some(id) && (t.status == "ready" || t.status == "in_progress" || self.d.runs.is_running(slug, &t.id) || also(t)))
             .map(|t| t.id.clone())
     }
 
@@ -481,7 +493,7 @@ impl Schedules {
         let now = self.now();
         let at = ckanban_core::time::iso(now);
         let sid = st(s, "id").to_string();
-        let prev = if s.get("skipIfRunning") == Some(&Value::Bool(true)) { self.active_ticket(slug, &sid) } else { None };
+        let prev = if s.get("skipIfRunning") == Some(&Value::Bool(true)) { self.unfinished_ticket(slug, &sid) } else { None };
         let mut last_error = s.get("lastError").cloned().unwrap_or(Value::Null);
         let mut fired = false;
         let mut entry = match prev {

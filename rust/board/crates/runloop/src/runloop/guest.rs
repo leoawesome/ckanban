@@ -798,6 +798,11 @@ impl RunLoop {
         by(name).or_else(|| by(self.who(slug)?.named(name, "")?.get("name")?.as_str()?))
     }
 
+    /// Who sits at `t`'s desk as a visitor's lines name it: "@handle", or the AI's name on a board without teammates.
+    fn desk_words(&self, slug: &str, t: &Tk, profile: Option<&Map<String, Value>>) -> String {
+        self.at_desk(slug, t).map_or_else(|| provider_name(&self.tickets.provider_of(slug, t, profile)).to_string(), |d| format!("@{}", d.name))
+    }
+
     /// The guest is a teammate the board doesn't have any more.
     pub(super) fn guest_gone(&self, slug: &str, pick: &Pick) -> bool {
         matches!(&pick.who, GuestWho::Teammate(n) if self.team.get().is_some() && self.teammate_of(slug, n).is_none())
@@ -1072,8 +1077,7 @@ impl RunLoop {
         }
         let dirp = PathBuf::from(&dir);
         let read_only = read_only_why(&t);
-        let ticket_ai_id = self.tickets.provider_of(slug, &t, profile.as_ref());
-        let ticket_ai = self.at_desk(slug, &t).map_or_else(|| provider_name(&ticket_ai_id).to_string(), |d| format!("@{}", d.name));
+        let ticket_ai = self.desk_words(slug, &t, profile.as_ref());
         // The ticket's AI mid-turn: what it changed in this turn so far.
         let mid = self.run_of(slug, id).map(|r| {
             let st = r.st.lock();
@@ -1265,7 +1269,7 @@ impl RunLoop {
         let (d, st2, me, own_ev, activity) = (dirp.clone(), start.clone(), self.clone(), out.clone(), self.tickets.ticket_dir(slug, id).join("activity.jsonl"));
         let (sl, i2, av) = (slug.to_string(), id.to_string(), avoided.clone().unwrap_or_default());
         let at_start = mid.is_some();
-        let (files, end, ticket_busy) = tokio::task::spawn_blocking(move || {
+        let (files, end, ticket_busy, at_desk) = tokio::task::spawn_blocking(move || {
             // A ticket run that began and ended inside the guest's turn shows only on the ticket.
             let now_t = me.get(&sl, &i2);
             let runs = now_t.as_ref().map(|t| [t.get("lastRunAt"), t.get("runStartedAt")]).unwrap_or([None, None]);
@@ -1280,13 +1284,17 @@ impl RunLoop {
                 Vec::new()
             };
             let ticket = ticket_changes(&d, st2.head.as_deref(), end.head.as_deref(), ticket_busy, edits);
-            (guest_own_files(folder, &own, &ticket, &av), end, ticket_busy)
+            // Somebody else may sit there by now: that one reads the answer.
+            let at_desk = now_t.map(|t| me.desk_words(&sl, &t, me.profile(&sl).as_ref()));
+            (guest_own_files(folder, &own, &ticket, &av), end, ticket_busy, at_desk)
         })
         .await
         .unwrap_or_default();
         let (files, both) = guest_files(files, avoided.as_deref().unwrap_or(&[]), read_only.is_some());
         let moved = start.git && (start.head != end.head || start.refs != end.refs) && read_only.is_none();
-        let saved_line = saved_words(moved, read_only.is_some(), ticket_busy, &who, &ticket_ai);
+        let reader = at_desk.unwrap_or_else(|| ticket_ai.clone());
+        let workers = if reader == ticket_ai { reader.clone() } else { format!("{ticket_ai} or {reader}") };
+        let saved_line = saved_words(moved, read_only.is_some(), ticket_busy, &who, &workers);
         let (state, mut line) = if timed_out {
             ("failed", format!("{who} didn't answer within {} minutes, so the board stopped it.", GUEST_TIMEOUT_MS / 60_000))
         } else if stopped {
@@ -1300,7 +1308,7 @@ impl RunLoop {
         } else if answer.is_empty() {
             ("failed", format!("{who} ended without an answer."))
         } else {
-            ("done", format!("{ticket_ai} gets {who}'s answer with your next message."))
+            ("done", format!("{reader} gets {who}'s answer with your next message."))
         };
         if let Some(s) = &saved_line {
             line.push(' ');
@@ -1308,6 +1316,7 @@ impl RunLoop {
         }
         if !both.is_empty() {
             line.push(' ');
+            // The one who was at work when the visit began.
             line.push_str(&both_line(&ticket_ai, &both));
         }
         // A Claude guest's dollars go to the ticket's side spend; other AIs run on the user's plan.

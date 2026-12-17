@@ -1212,7 +1212,8 @@ one, a program on this Mac the daemon did not start (the user's own terminal or 
 Firing by itself (see "Work the board starts by itself" for when the daemon looks): a due one first gets its next `nextRunAt` saved, then fires: a ticket in `in_progress` (title with `{date}`/`{time}` filled
 in, local time) and a `fired` history line with `trigger: "schedule"`, or `"missed"` when it was due over 90 s ago
 (only one catch-up however many slots were missed). Paused ones never fire. With `skipIfRunning`, a fire while the
-schedule's last ticket is `ready`, `in_progress` or running writes a `skipped` line instead. Fires and "run now" go one
+schedule's last ticket is `ready`, `in_progress` or running, or rests at a usage limit and goes on by itself after it,
+writes a `skipped` line instead (`active` says only whether it is queued or running). Fires and "run now" go one
 at a time, so two "run now" calls at once give `fired` then `skipped`.
 
 A schedule or automation with `partOf` makes each ticket a tool ticket (task) of that feature's main ticket. A main
@@ -1477,11 +1478,14 @@ Its jobs and desks get somebody else first, in one step with the deletion. `GET 
 - **What it does**: stops the work at its desks and gives each to its taker (the desk's own hand-over), then the
   schedules, jobs and default, takes its seat out of the squads (a squad with nobody left goes; the squads the board comes
   with stay as they are), sets aside what it learned, and takes it out of the list. Meetings and visits under way go on to
-  their end. The work at the desks goes on with the new teammate about 10 seconds later.
+  their end, and a meeting set for later still starts with it. A message kept for it while it rests gets no answer:
+  `leaves.visits[]` says whether an answer still comes (`answers`) and how many messages get none (`unanswered`). The work at the desks goes on with the new teammate about 10 seconds later.
 - **All or nothing**: the whole plan is written to `teammates-deleted/<id>.json` first. Anything that fails takes the rest
   back; a board stopped halfway finishes the deletion (or the Undo) at its next start.
 - **Undo** (`POST /teammates/undo-delete`) puts everything back, also what it learned and work that was going on. A desk
-  somebody worked at since stays with them (`desksKept`), and so does a pick, schedule or squad changed since. Possible
+  somebody worked at since stays with them (`desksKept`), and so does a pick or schedule changed since. Its
+  squad seats go back into the squad as it is by then, also when several deletions took seats from one squad and are undone
+  in any order; a squad deleted, made new or filled up since stays. Possible
   for 30 days, while nobody new has the name. A message a deleted teammate hadn't read goes to whoever takes the desk
   (or to it again after Undo). One that waits for a visitor who was deleted stays held with a line that says so (its stub
   has `gone: true`, Send now is 409) and waits as before after Undo. Somebody new under the name starts with nothing learned.

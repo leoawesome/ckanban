@@ -16,7 +16,7 @@ pub const MAX_TEXT: usize = 4000;
 pub const TOPIC_MAX: usize = 2000;
 const MAX_ROUNDS: f64 = 20.0;
 /// Most people a template's roster may have (with @main).
-const MAX_ROSTER: usize = 32;
+pub(super) const MAX_ROSTER: usize = 32;
 
 /// `BUILTIN_TEMPLATES`.
 pub fn builtins() -> &'static [Obj] {

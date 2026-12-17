@@ -433,7 +433,8 @@ impl Huddles {
         if s(h, "status") == "closed" {
             return None;
         }
-        let have: Vec<String> = self.preset_map(slug).iter().map(|p| s(p, "name").to_string()).collect();
+        // The user's own only: the gallery still has the one a deleted teammate was made from.
+        let have: Vec<String> = self.team.own_teammates(slug).iter().map(|p| s(p, "name").to_string()).collect();
         Some(participants(h).into_iter().filter(|p| s(p, "kind") == "agent").filter_map(|p| text(p, "preset")).filter(|n| !have.iter().any(|x| x == n)).map(str::to_string).collect())
     }
 

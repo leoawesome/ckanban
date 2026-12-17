@@ -127,6 +127,17 @@ describe("calling a meeting", () => {
     await teammate(d, "reader", "claude");
   }, 90_000);
 
+  test("a deleted teammate that came from the gallery is marked gone too, also after the end", async () => {
+    const t = await ticket(d, "From the gallery");
+    const h = (await d.api("POST", `${base}/huddles`, { ticketId: t.id, roster: [{ preset: "designer" }, { preset: "checker" }] })).data;
+    expect(seat((await get(d, h.id)).huddle, "designer").gone).toBe(false);
+    expect((await d.api("DELETE", `${base}/huddle-presets/designer?scope=board`)).status).toBe(200);
+    const at = (await get(d, h.id)).huddle;
+    expect([seat(at, "designer").gone, seat(at, "checker").gone]).toEqual([true, false]);
+    expect((await close(d, h.id)).status).toBe(200);
+    expect(seat((await get(d, h.id)).huddle, "designer").gone).toBe(true);
+  }, 60_000);
+
   test("waits for everyone: shown, cancelled before it starts, and started by itself after a board restart", async () => {
     const t = await ticket(d, "Wait for all");
     const roster = [{ preset: "reader" }, { preset: "checker" }];

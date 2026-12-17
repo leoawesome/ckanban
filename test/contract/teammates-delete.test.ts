@@ -236,6 +236,90 @@ describe("deleting", () => {
     expect(mate(back.data, "leaver")).toBeDefined();
   }, 120_000);
 
+  test("two of one squad deleted: undoing both, in either order, gives the squad it was; what the user changed stays", async () => {
+    for (const n of ["sqa", "sqb", "sqc", "sqd"]) await add("one", n);
+    const roster = [{ preset: "sqa", focus: "Names" }, { preset: "sqb" }, { preset: "sqc", lead: true }];
+    const squad = async () => read(join(d.home, "huddle-templates.json")).find((q: any) => q.name === "trio")?.roster;
+    const names = async () => (await squad())?.map((x: any) => x.preset);
+    const gone = async (name: string) => { const r = await del("one", name, { takers: suggested(await handover("one", name)) }); expect(r.status).toBe(200); return r.data.deleted.id as string; };
+    const back = async (id: string) => expect((await undo("one", id)).status).toBe(200);
+    await ok("POST", `${P("one")}/huddle-templates`, { name: "trio", roster, scope: "global" }, 201);
+    for (const [first, second] of [["sqa", "sqb"], ["sqb", "sqa"], ["sqc", "sqb"]]) {
+      for (const turned of [false, true]) {
+        const ids = [await gone(first), await gone(second)];
+        if (turned) ids.reverse();
+        await back(ids[0]);
+        expect(await names()).toContain(turned ? second : first);
+        await back(ids[1]);
+        expect([first, second, turned, await squad()]).toEqual([first, second, turned, roster]);
+      }
+    }
+    // Everybody but one, so the squad goes too.
+    const all = [await gone("sqa"), await gone("sqb"), await gone("sqc")];
+    expect(await names()).toBeUndefined();
+    await back(all[1]);
+    expect(await names()).toEqual(["sqb"]);
+    await back(all[2]);
+    await back(all[0]);
+    expect(await squad()).toEqual(roster);
+    // Changed by the user in between: the new seat and the words stay, the two come back around them.
+    const a = await gone("sqa"), b = await gone("sqb");
+    await ok("POST", `${P("one")}/huddle-templates`, { name: "trio", label: "My trio", roster: [{ preset: "sqc" }, { preset: "sqd" }], scope: "global" }, 201);
+    await back(a);
+    await back(b);
+    expect(await squad()).toEqual([roster[0], roster[1], { preset: "sqc" }, { preset: "sqd" }]);
+    expect(read(join(d.home, "huddle-templates.json")).find((q: any) => q.name === "trio").label).toBe("My trio");
+    // A new one under the name, made after the old one had gone: it stays, whoever comes back first.
+    for (const turned of [false, true]) {
+      await ok("POST", `${P("one")}/huddle-templates`, { name: "old", roster: [{ preset: "sqa" }, { preset: "sqb" }], scope: "global" }, 201);
+      const ids = [await gone("sqa"), await gone("sqb")];
+      await ok("POST", `${P("one")}/huddle-templates`, { name: "old", roster: [{ preset: "sqc" }, { preset: "sqd" }], scope: "global" }, 201);
+      for (const id of turned ? ids.reverse() : ids) await back(id);
+      expect(read(join(d.home, "huddle-templates.json")).find((q: any) => q.name === "old").roster).toEqual([{ preset: "sqc" }, { preset: "sqd" }]);
+      await ok("DELETE", `${P("one")}/huddle-templates/old?scope=global`);
+    }
+  }, 120_000);
+
+  test("a squad the user changes while a deletion stops a desk: the deletion is refused and the change stays", async () => {
+    for (const n of ["duoa", "duob"]) await add("three", n);
+    await ok("POST", `${P("three")}/huddle-templates`, { name: "duo", roster: [{ preset: "duoa" }, { preset: "duob" }], scope: "global" }, 201);
+    const w = await working("three", "duoa", "stopped-for-it");
+    const takers = suggested(await handover("three", "duoa"));
+    const going = del("three", "duoa", { takers });
+    await Bun.sleep(30);
+    await ok("POST", `${P("three")}/huddle-templates`, { name: "duo", roster: [{ preset: "duob" }], scope: "global" }, 201);
+    const r = await going;
+    // Saved too late or too early to be in between says nothing here: then the deletion goes through.
+    if (r.status === 409) expect(mate(await team("three"), "duoa")).toBeDefined();
+    expect(read(join(d.home, "huddle-templates.json")).find((q: any) => q.name === "duo").roster).toEqual([{ preset: "duob" }]);
+    w.gate.release();
+  }, 60_000);
+
+  test("what it still does: a running meeting, one set for later and its visits", async () => {
+    await add("three", "stays");
+    await add("three", "sleepy", { provider: "codex" });
+    const meet = async (title: string, more: object = {}) => (await ok("POST", `${P("three")}/huddles`, { ticketId: (await ticket("three", { title })).id, roster: [{ preset: "stays" }], ...more }, 201)).id;
+    const now = await meet("Meets now");
+    const later = await meet("Meets later", { waitUntil: new Date(Date.now() + 8000).toISOString() });
+    const visited = await ticket("three", { title: "Visited" });
+    const turns = async (id: string) => (await view(d, "three", id)).guestTurns;
+    await d.api("POST", `${P("three")}/tickets/${visited.id}/chat`, { text: "@sleepy SLOW one" });
+    await d.api("POST", `${P("three")}/tickets/${visited.id}/chat`, { text: "@sleepy two" });
+    expect((await turns(visited.id)).map((x: any) => x.status)).toEqual(["working", "queued"]);
+    expect((await handover("three", "stays")).leaves).toMatchObject({ meetings: [{ huddleId: now }, { huddleId: later }], visits: [] });
+    expect((await handover("three", "sleepy")).leaves.visits).toEqual([expect.objectContaining({ ticketId: visited.id, answers: true, unanswered: 0 })]);
+    for (const n of ["stays", "sleepy"]) expect((await del("three", n, { takers: suggested(await handover("three", n)) })).status).toBe(200);
+    const done = await until(async () => { const x = await turns(visited.id); return x.every((y: any) => y.status === "done") ? x : null; }, 30_000, "both answers");
+    expect(done.map((x: any) => x.hasAnswer)).toEqual([true, true]);
+    const meeting = async (id: string) => (await ok("GET", `${P("three")}/huddles/${id}`)).huddle;
+    const started = await until(async () => { const h = await meeting(later); return h.waitUntil ? null : h; }, 30_000, "the later meeting to start");
+    for (const h of [started, await meeting(now)]) {
+      expect(h.status).toBe("live");
+      expect(h.participants.find((p: any) => p.handle === "stays")).toMatchObject({ gone: true });
+    }
+    await until(async () => ((await meeting(later)).participants.find((p: any) => p.handle === "stays").costUsd > 0 ? true : null), 20_000, "its turn in the later meeting");
+  }, 90_000);
+
   test("stopped halfway it is finished at the next start, and one being taken back is taken back", async () => {
     await add("three", "halfway");
     const t = await ticket("three", { title: "Half", teammate: "halfway" });

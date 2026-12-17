@@ -37,6 +37,7 @@ pub mod proposal;
 pub mod roster;
 pub mod routes;
 pub mod seats;
+mod seats_back;
 pub mod squad;
 pub mod store;
 pub mod templates;

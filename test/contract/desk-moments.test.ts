@@ -149,6 +149,23 @@ test("Undo at a desk never puts a deleted teammate back there; undoing the delet
   expect((await view(d, "desk", id)).desk.who).toBe("gone");
 }, 60_000);
 
+// Before the next one, which leaves Codex at its limit.
+test("a visitor that finishes after the desk changed hands names the one who sits there now", async () => {
+  const g = s.gate("handed");
+  const tag = s.set("handed", [{ waitFile: g.file, mode: "limit", limitResetInS: 3600 }, { summary: "Claude again." }]);
+  const t = (await d.api("POST", `${P}/tickets`, { title: "handed", body: `x ${tag}`, mode: "auto", status: "ready" })).data;
+  await until(() => s.runs("handed").length || null, 20_000, "the desk's run");
+  expect((await write(t.id, "@codex SLOW-START what do you think?")).status).toBe(202);
+  const turn = async () => (await view(d, "desk", t.id)).guestTurns[0];
+  await until(async () => ((await turn())?.status === "working" ? true : null), 20_000, "the visitor");
+  g.release();
+  await settled(d, "desk", t.id, (x) => x.outcome === "limit");
+  expect((await d.api("POST", `${T(t.id)}/desk/carry`, { who: "grok" })).status).toBe(202);
+  expect((await turn()).status).toBe("working");
+  const done = await until(async () => { const x = await turn(); return x.status === "done" ? x : null; }, 30_000, "its answer");
+  expect(done.statusLine).toStartWith("Grok gets ");
+}, 60_000);
+
 test("a message that waits for a visitor who is deleted is answered by nobody, and waits again after Undo", async () => {
   await mate("gptone", "codex");
   const t = (await d.api("POST", `${P}/tickets`, { title: "Visited", body: "x" })).data;
@@ -156,6 +173,7 @@ test("a message that waits for a visitor who is deleted is answered by nobody, a
   const turn = async () => (await view(d, "desk", t.id)).guestTurns?.[0];
   await until(async () => ((await turn())?.status === "held" ? true : null), 20_000, "the held visit");
   const before = await turn();
+  expect((await d.api("GET", `${P}/teammates/gptone/handover`)).data.leaves.visits).toEqual([expect.objectContaining({ ticketId: t.id, answers: false, unanswered: 1 })]);
   const id = await remove("gptone", "taker");
   const said = await until(async () => { const x = await turn(); return /was deleted/.test(x.statusLine) ? x : null; }, 20_000, "the line");
   await Bun.sleep(2000);

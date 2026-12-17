@@ -9,12 +9,15 @@
 // at the next minute (up to 60 s); a follow-up can't be sooner than 1 minute, so it waits about that long too. Both
 // are set up first and checked last, so the waits overlap the other tests.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
 import { readJsonl } from "./files";
+import { Scripts, scriptDir, settled } from "./runs";
 
 let d: Daemon;
+const scripts = new Scripts(scriptDir(mkdtempSync(join(tmpdir(), "ck-contract-fire-"))));
 const SLUG = "fire";
 const P = `/api/profiles/${SLUG}`;
 const started = new Date();
@@ -33,7 +36,7 @@ function schedule(id: string, name: string, nextRunAt: string, extra: Record<str
 
 beforeAll(async () => {
   d = await startDaemon({
-    env: { CKANBAN_TICK_MS: "500" },
+    env: { CKANBAN_TICK_MS: "500", FAKE_SCRIPT_DIR: scripts.dir },
     before: ({ home, project }) => {
       const dir = join(home, "profiles", SLUG);
       mkdirSync(join(dir, "schedules"), { recursive: true });
@@ -146,6 +149,26 @@ describe("run now", () => {
     expect((await d.api("POST", `${P}/schedules/${s.id}/run`, {}, { "x-ckanban-huddle-agent": "1" })).status).toBe(403);
     expect((await d.api("POST", `${P}/schedules/${s.id}/run`, {}, { "x-ckanban-run": `${SLUG}/t_gone` })).status).toBe(404);
     expect((await d.api("POST", `${P}/schedules/nope/run`, {})).status).toBe(404);
+  }, 60_000);
+
+  test("its last ticket rests at a usage limit: skipped while that one goes on by itself, fired once it is finished or waits for the user", async () => {
+    const tag = scripts.set("rests", [{ mode: "limit", limitResetInS: 3600 }, { summary: "Carried on." }, { mode: "limit", limitResetInS: 3600 }]);
+    const s = (await d.api("POST", `${P}/schedules`, { name: "Rests", title: "Rests", body: `Go. ${tag}`, cron: "0 3 1 1 *" })).data;
+    const fire = async () => (await d.api("POST", `${P}/schedules/${s.id}/run`, {})).data;
+    const first = (await fire()).entry.ticketId;
+    expect((await settled(d, SLUG, first, (x) => x.outcome === "limit")).status).toBe("review");
+    const again = await fire();
+    expect(again.entry).toMatchObject({ kind: "skipped", ticketId: first });
+    expect(again.schedule.active).toBe(false);
+    // Carried on and done, in Review: the next one fires, and rests too.
+    expect((await d.api("POST", `${P}/tickets/${first}/limit`, { action: "continue" })).status).toBe(202);
+    await settled(d, SLUG, first, (x) => x.outcome === "done");
+    const second = (await fire()).entry;
+    expect(second.kind).toBe("fired");
+    await settled(d, SLUG, second.ticketId, (x) => x.outcome === "limit");
+    // It no longer goes on by itself: it waits for the user.
+    expect((await d.api("POST", `${P}/tickets/${second.ticketId}/limit`, { auto: false })).status).toBe(200);
+    expect((await fire()).entry.kind).toBe("fired");
   }, 60_000);
 });
 

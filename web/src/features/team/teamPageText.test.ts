@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { ClaudeAccount, ClaudeAccountsState } from "../../lib/api/types/claudeAccounts";
 import type { UsageResult } from "../usage/usage";
 import {
-  accountsLine, deskStepText, handoverNote, everyoneResting, filterMates, handleHint, jobOff, leavesText, nobodyCanWork, nowhereText, placeNote, placesNote, placeState,
+  accountsLine, deskStepText, handoverNote, everyoneResting, filterMates, handleHint, jobOff, leavesText, newDefault, nobodyCanWork, nowhereText, placeNote, placesNote, placeState,
   sourceText, startTakers, teamOrder, whereWords, type MateFacts, type PlaceFacts,
 } from "./teamPageText";
 
@@ -80,8 +80,12 @@ describe("the hand-over", () => {
     expect(deskStepText({ status: "backlog", running: false })).toBe("Not started yet");
   });
   test("what it leaves", () => {
-    expect(leavesText(0, 0)).toBeNull();
-    expect(leavesText(1, 2)).toBe("It leaves 1 meeting and 2 desks it visits. The others there carry on.");
+    const visit = (answers: boolean, unanswered = 0) => ({ answers, unanswered });
+    expect(leavesText(0, [])).toBeNull();
+    expect(leavesText(1, [visit(true), visit(true)])).toBe("It still takes part in 1 meeting and answers at 2 desks it visits, then it is gone.");
+    expect(leavesText(2, [])).toBe("It still takes part in 2 meetings, then it is gone.");
+    expect(leavesText(0, [visit(false, 1)])).toBe("1 message waits for it and gets no answer. Take it back, or ask someone else.");
+    expect(leavesText(0, [visit(true, 1), visit(false, 2)])).toBe("It still answers at 1 desk it visits, then it is gone. 3 messages wait for it and get no answer. Take them back, or ask someone else.");
   });
 });
 
@@ -139,4 +143,11 @@ describe("a row of Who takes over", () => {
     expect(handoverNote(morning, [alerts, morning], false)).toBe("Every day at 08:00 · Trial");
     expect(handoverNote(morning, [morning], false)).toBe("Every day at 08:00");
   });
+});
+
+test("the new default is the one picked while it can be, else the suggested one", () => {
+  const d = { suggested: "otter", takers: ["otter", "fox"] };
+  expect([newDefault(d, "fox"), newDefault(d, "gone"), newDefault(d, null), newDefault(null, "fox")]).toEqual(["fox", "otter", "otter", null]);
+  // What was to go to the one who is gone goes to the new one.
+  expect(startTakers([{ key: "small", suggested: "fox", takers: ["fox", "otter"] }], { small: "gone" }, newDefault(d, "gone"))).toEqual({ small: "otter" });
 });

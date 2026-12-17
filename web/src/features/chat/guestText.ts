@@ -116,10 +116,17 @@ export function pathParts(path: string): { dir: string; name: string } {
   return { dir: path.slice(0, i + 1), name: path.slice(i + 1) };
 }
 
+/** The sentence of the server's line that says `what`. A sentence ends at a "." before a space or the end, so a name with
+ *  a dot ("dr.who") stays whole. */
+const sentence = (t: GuestTurn, what: RegExp): string | undefined => (t.statusLine ?? "").split(/(?<=\.)\s+/).find((s) => what.test(s))?.trim();
+
 /** Files the ticket's AI had changed in its turn and that changed again during the guest's, at most three named. */
 function bothNote(t: GuestTurn, ticketAi: string): string | null {
   const both = (t.files ?? []).filter((f) => f.both).map((f) => f.path);
   if (!both.length) return null;
+  // The server names the one who worked then; somebody else may sit at the desk by now.
+  const said = sentence(t, /check that no change was lost/);
+  if (said) return said;
   const more = both.length > 3 ? ` and ${both.length - 3} more` : "";
   return `${ticketAi} had also changed ${both.slice(0, 3).join(", ")}${more} in its turn: check that no change was lost.`;
 }
@@ -160,9 +167,8 @@ export function turnNotes(t: GuestTurn, ticketAi = "The ticket's AI"): string[] 
  * guest alone, or "the guest or the ticket's AI" when both were working.
  */
 function savedNote(t: GuestTurn, ticketAi: string): string {
-  // Sentences end at a "." before a space or the end, so a name with a dot ("dr.who") stays whole.
-  const m = (t.statusLine ?? "").split(/(?<=\.)\s+/).find((s) => /version history/i.test(s));
-  if (m) return m.trim();
+  const m = sentence(t, /version history/i);
+  if (m) return m;
   const who = guestName(t);
   return t.bothWorked
     ? `Version history changed while ${who} worked (${who} or ${ticketAi} saved to it); the board did not undo it.`

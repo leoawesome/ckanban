@@ -201,7 +201,7 @@ fn deleting_changes_every_place_that_names_it_once_and_comes_back_whole() {
     // The user picked somebody else for the alerts since: that stays. The rest is as it was.
     w.team.set_job("a", "alerts", "claude", Level::Global).unwrap();
     for _ in 0..2 {
-        w.team.undo_removal("a", Level::Global, &plan).unwrap();
+        w.team.undo_removal("a", Level::Global, &mut [plan.clone()], 0).unwrap();
         assert_eq!(read(&w.at("teammates.json")), json!({ "default": "nova", "jobs": { "alerts": "claude", "small": "nova" } }));
         assert!(fs::read_to_string(w.at("profiles/a/huddle-notes/nova.md")).unwrap().contains("Knows the footer."));
         let row = read(&w.at("huddle-presets.json")).as_array().unwrap().iter().find(|r| r["name"] == "nova").cloned().unwrap();

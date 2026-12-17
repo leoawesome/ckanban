@@ -16,7 +16,7 @@ import { OptionRow, RadioGroup } from "../desk/rows";
 import { FaceGrid } from "../joining/JoinStage";
 import { handleOf, MAX_NAME, nameProblem } from "../joining/joinText";
 import { clockTime } from "../usage/limitText";
-import { handleHint, handoverNote, jobOff, leavesText, startTakers, tillText } from "./teamPageText";
+import { handleHint, handoverNote, jobOff, leavesText, newDefault, startTakers, tillText } from "./teamPageText";
 
 const clock = (iso: string) => clockTime(iso);
 /** The server's limits on a teammate's one line and instructions. */
@@ -44,7 +44,7 @@ export function NewDefaultSheet({ name, takers, mates, onPick, onClose }: { name
   );
 }
 
-/** Who takes each job and desk, already filled in; what it leaves; who rests; Hand over and delete. */
+/** Who takes each job and desk, already filled in; what it still does; who rests; Hand over and delete. */
 export function DeleteSheet({ slug, name, learned, firstDefault, onDone, onClose }: {
   slug: string;
   name: string;
@@ -59,16 +59,18 @@ export function DeleteSheet({ slug, name, learned, firstDefault, onDone, onClose
   const [pick, setPick] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const show = (x: Handover) => { setH(x); setPick((p) => startTakers([...x.jobs, ...x.desks], p, newDefault(x.default, firstDefault))); };
   useEffect(() => {
-    api.handover(slug, name).then((x) => { setH(x); setPick(startTakers([...x.jobs, ...x.desks], {}, x.default ? firstDefault : null)); }).catch((e) => setErr((e as Error).message));
+    api.handover(slug, name).then(show).catch((e) => setErr((e as Error).message));
   }, [slug, name]);
   const items = h ? [...h.jobs, ...h.desks] : [];
-  const def = h?.default ? firstDefault ?? h.default.suggested : null;
+  // The one picked before may be gone by now.
+  const def = h ? newDefault(h.default, firstDefault) : null;
   // Everything goes to the default unless the user picks someone else: the words name who most of it goes to.
   const main = def ?? h?.jobs[0]?.suggested ?? h?.desks[0]?.suggested ?? null;
   const person = (n: string) => h?.people.find((p) => p.name === n);
   const resting = [...new Set(Object.values(pick))].map(person).filter((p) => p && !p.canWork);
-  const leaves = h ? leavesText(h.leaves.meetings.length, h.leaves.visits.length) : null;
+  const leaves = h ? leavesText(h.leaves.meetings.length, h.leaves.visits) : null;
   const go = async () => {
     setBusy(true);
     setErr(null);
@@ -78,7 +80,7 @@ export function DeleteSheet({ slug, name, learned, firstDefault, onDone, onClose
     } catch (e) {
       // 409: something changed meanwhile; the answer has the fresh hand-over.
       const fresh = (e as { body?: { handover?: Handover } }).body?.handover;
-      if (fresh) { setH(fresh); setPick((p) => startTakers([...fresh.jobs, ...fresh.desks], p, fresh.default ? firstDefault : null)); }
+      if (fresh) show(fresh);
       setErr((e as Error).message);
     } finally {
       setBusy(false);
@@ -86,7 +88,7 @@ export function DeleteSheet({ slug, name, learned, firstDefault, onDone, onClose
   };
   const n = items.length;
   const title = !h ? `Delete @${name}?` : !h.canDelete ? `@${name} can't be deleted` : n ? `Who takes over from @${name}?` : `Delete @${name}?`;
-  const sub = !h ? null : !h.canDelete ? h.why : `${n ? `Everything goes to @${main} unless you pick someone else. ` : "It has no jobs or desks of its own. "}${learned ? "What it learned is kept for 30 days." : ""}`;
+  const sub = !h ? null : !h.canDelete ? h.why : `${def ? `@${def} is the new default. ` : ""}${n ? `Everything goes to @${main} unless you pick someone else. ` : "It has no jobs or desks of its own. "}${learned ? "What it learned is kept for 30 days." : ""}`;
   const row = (i: HandoverItem, desk: boolean) => (
     <div className="tp-give" key={i.key}>
       <span className="tp-ico" aria-hidden="true">{desk ? <BoardIcon size={16} /> : i.kind === "alerts" ? <BellIcon size={16} /> : i.kind === "small" ? <PenIcon size={16} /> : <ClockIcon size={16} />}</span>

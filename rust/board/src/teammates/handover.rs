@@ -203,12 +203,17 @@ impl Teammates {
         let (mut meetings, mut visits) = (Vec::new(), Vec::new());
         for b in t.boards.iter().filter(|_| !t.reset) {
             for (_, p) in self.places(b).into_iter().filter(|(w, _)| *w == t.name) {
-                let to = match p["kind"].as_str() {
-                    Some("meeting") => &mut meetings,
-                    Some("visit") => &mut visits,
-                    _ => continue,
-                };
-                to.push(json!({ "board": b, "boardName": names(b), "ticketId": p["ticketId"], "huddleId": p["huddleId"], "title": p["title"] }));
+                let mut v = json!({ "board": b, "boardName": names(b), "ticketId": p["ticketId"], "huddleId": p["huddleId"], "title": p["title"] });
+                match p["kind"].as_str() {
+                    Some("meeting") => meetings.push(v),
+                    Some("visit") => {
+                        let (answers, unanswered) = self.visit(b, p["ticketId"].as_str().unwrap_or(""), &t.name);
+                        v["answers"] = answers.into();
+                        v["unanswered"] = unanswered.into();
+                        visits.push(v);
+                    }
+                    _ => {}
+                }
             }
         }
         let of = |desk: bool| l.items.iter().filter(|i| i.desk == desk).map(|i| i.json(&names)).collect::<Vec<_>>();
@@ -223,6 +228,18 @@ impl Teammates {
             "canDelete": l.why.is_none(), "why": l.why, "default": default, "jobs": of(false), "desks": of(true),
             "leaves": { "meetings": meetings, "visits": visits }, "squads": self.team.squads_of(t), "people": self.takers_view(l),
         })
+    }
+
+    /// What becomes of `name`'s visit to ticket `id` once it is deleted: whether an answer still comes, and how many
+    /// messages get none (`guest_gone`: kept for it while it rests; an AI's own teammate leaves them to its AI).
+    fn visit(&self, slug: &str, id: &str, name: &str) -> (bool, usize) {
+        let Some(t) = self.core.tickets.get(slug, id) else { return (false, 0) };
+        let turns: Vec<bool> = desk::visits(&t, &self.core.index.people(slug))
+            .into_iter()
+            .filter(|(who, _)| who == name)
+            .map(|(_, x)| x["status"] == desk::HELD && x["kind"] == "teammate")
+            .collect();
+        (turns.contains(&false), turns.iter().filter(|left| **left).count())
     }
 
     /// Everybody named as a taker, once: whether they can work now and why they can't do a job that reads outside text.

@@ -316,7 +316,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
     <span className={`card-plan${capped ? " over" : five >= 10 ? " hi" : ""}`}
       title={codexPlan
         ? `This ticket used about ${planPct(five)} of your Codex 5-hour window${week !== null ? ` and ${planPct(week)} of its weekly window` : ""}, from Codex's own plan reports.`
-        : `${fc ? "This feature" : "This ticket"} used ${planPct(five)} of your 5-hour plan window${week !== null ? ` and ${planPct(week)} of this week` : ""}${fc ? ", its tasks and huddles included" : ", huddles included"}. Estimated from this ${machine()}'s your teammate activity.${capped ? " Its last run stopped at its spending cap." : ""}`}>
+        : `${fc ? "This feature" : "This ticket"} used ${planPct(five)} of your 5-hour plan window${week !== null ? ` and ${planPct(week)} of this week` : ""}${fc ? ", its tasks and huddles included" : ", huddles included"}. Estimated from your teammates' activity on this ${machine()}.${capped ? " Its last run stopped at its spending cap." : ""}`}>
       {planPct(five)} of 5h
     </span>
   ) });
