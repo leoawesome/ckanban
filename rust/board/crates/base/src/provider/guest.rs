@@ -40,8 +40,8 @@ pub const NO_PUSH_TRANSPORT: &str = "a-chat-guest-cant-push::";
 /// The `reference-transaction` hook: in state `prepared`, an update of a branch, the stash or HEAD makes git abort the
 /// whole change before anything is written. A repository with no branch at all (one `git clone` or `git init` is
 /// making) is new, not the ticket's history: everything goes there. Remote branches may change (a fetch; pushing is
-/// refused on its own), and a tag only when it names a commit some remote branch already has (`git fetch` brings in
-/// other people's tags after their branches). It reads nothing the git command was started with. `git` is the one git
+/// refused on its own), and a tag only when it names a commit a remote branch has or is receiving in this
+/// transaction. It reads nothing the git command was started with. `git` is the one git
 /// runs hooks with (git puts its own folder first on the hook's PATH).
 pub fn hook_script() -> String {
     format!(
@@ -49,15 +49,29 @@ pub fn hook_script() -> String {
 # ckanban: a chat guest may change files, fetch and clone, but never saves to version history.
 [ "$1" = prepared ] || exit 0
 [ -z "$(git for-each-ref --count=1 refs/heads)" ] && exit 0
+refuse() {{ echo "{NO_SAVING}" >&2; exit 1; }}
+# A batched fetch can deliver tags before their remote branches are visible to for-each-ref.
+# Check tags after reading the entire transaction, regardless of the order Git sends it in.
+tips=
+tags=
 while read -r old new ref; do
   case "$ref" in
-    refs/remotes/*) ;;
+    refs/remotes/*)
+      case "$new" in *[!0-9a-f]*) continue ;; esac
+      tips="$tips $new" ;;
     refs/tags/*)
-      c=$(git rev-parse -q --verify "$new^{{commit}}" 2>/dev/null)
-      [ -n "$c" ] && [ -n "$(git for-each-ref --count=1 --contains "$c" refs/remotes)" ] || {{ echo "{NO_SAVING}" >&2; exit 1; }}
-      ;;
-    refs/heads/*|refs/stash|HEAD) echo "{NO_SAVING}" >&2; exit 1 ;;
+      case "$new" in *[!0-9a-f]*) refuse ;; esac
+      tags="$tags $new" ;;
+    refs/heads/*|refs/stash|HEAD) refuse ;;
   esac
+done
+for tag in $tags; do
+  c=$(git rev-parse -q --verify "$tag^{{commit}}" 2>/dev/null) || refuse
+  [ -n "$(git for-each-ref --count=1 --contains "$c" refs/remotes)" ] && continue
+  for tip in $tips; do
+    git merge-base --is-ancestor "$c" "$tip" 2>/dev/null && continue 2
+  done
+  refuse
 done
 exit 0
 "#
@@ -478,11 +492,22 @@ mod tests {
         ok(git(&src, None, &["commit", "-q", "--allow-empty", "-m", "a"]));
         ok(git(&src, None, &["tag", "v1"]));
         ok(git(d.path(), None, &["clone", "-q", src.to_str().unwrap(), work.to_str().unwrap()]));
+        let atomic = d.path().join("atomic");
+        ok(git(d.path(), None, &["clone", "-q", src.to_str().unwrap(), atomic.to_str().unwrap()]));
         ok(git(&src, None, &["commit", "-q", "--allow-empty", "-m", "b"]));
         ok(git(&src, None, &["tag", "v2"]));
         // A clone of another repository and a fetch with its new tags.
         ok(git(d.path(), Some(&env), &["clone", "-q", src.to_str().unwrap(), d.path().join("other").to_str().unwrap()]));
         ok(git(&work, Some(&env), &["fetch", "-q", "--tags"]));
+        // Force a single transaction even on Git versions that fetch tags separately.
+        ok(git(&atomic, Some(&env), &["fetch", "-q", "--atomic", "--tags"]));
+        assert_eq!(git(&atomic, None, &["rev-parse", "v2"]).stdout, git(&src, None, &["rev-parse", "HEAD"]).stdout);
+        // A remote branch arriving alongside an unrelated tag must not make that tag acceptable.
+        ok(git(&src, None, &["commit", "-q", "--allow-empty", "-m", "next"]));
+        let unrelated = git(&src, None, &["commit-tree", "-m", "unrelated", "HEAD^{tree}"]);
+        ok(git(&src, None, &["tag", "unrelated", String::from_utf8_lossy(&unrelated.stdout).trim()]));
+        let denied = git(&atomic, Some(&env), &["fetch", "-q", "--atomic", "--tags"]);
+        assert!(!denied.status.success() && String::from_utf8_lossy(&denied.stderr).contains(NO_SAVING));
         // A fetch can't move a branch or HEAD.
         assert!(!git(&work, Some(&env), &["fetch", "-q", "origin", "main:refs/heads/x"]).status.success());
         let head = git(&work, None, &["rev-parse", "HEAD"]).stdout;
