@@ -5621,6 +5621,9 @@ a.tk-link:hover { text-decoration-style: solid; }
 @media (min-width: 721px) { .new-ticket-modal:has(.new-ticket-options) textarea { max-height: 104px; } } /* the buttons stay in sight */
 /* "Who starts at the desk" (WhoStarts.tsx): the faces on the desk's edge and what will happen under them. */
 .who-starts { display: flex; flex-direction: column; gap: var(--sp-2); margin: 0 calc(-1 * var(--sp-5)); padding: var(--sp-4) var(--sp-5) 0; border-top: 1px solid var(--border); }
+.who-starts .dk-faces-in { flex-shrink: 1; min-width: 0; }
+.who-starts .dk-pick { flex-shrink: 1; min-width: var(--tap); -webkit-tap-highlight-color: transparent; }
+.who-starts .dk-faces:not(:has([aria-checked="true"])) > .dk-pick .dk-seat { outline: 2px solid var(--accent); outline-offset: 3px; }
 .who-starts .dk-faces { padding-top: var(--sp-3); }
 .who-starts .dk-faces { background-position: 0 var(--sp-6); background-position-y: calc(var(--sp-3) + 18px); }
 .who-says { margin: var(--sp-2) 0 0; min-height: 2.8em; font-size: var(--fs-sm); line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
