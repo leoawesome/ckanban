@@ -247,6 +247,12 @@
   /* The desk (features/desk): its edge, which is the progress line, the face that sits at it and a visitor's. */
   --desk-edge: 4px;
   --seat: 44px;
+  --mini-card: 60px;
+  --mini-open: 132px;
+  --mini-phone: clamp(92px, 29vw, 134px);
+  --mini-narrow: 86px;
+  --mini-cycle: 4s;
+  --mini-action: 2s;
   --seat-visit: 28px;
   /* Motion: hover and exits, menus and chips, dialogs and sheets. Arrivals ease out, exits ease in. */
   --dur-fast: 120ms;
@@ -645,7 +651,11 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
   margin-right: var(--sp-2h); vertical-align: 1px;
 }
 .card-ghost { transition: none; }
-/* Done steps back: flat and muted, title, PR and age only; the full card comes back on hover or focus. */
+/* Done steps back: flat and muted, keep follow-ups visible; the full card comes back on hover or focus. */
+.card.is-done > .follow-up { display: flex; margin-top: var(--sp-2h); }
+@media (max-width: 720px) {
+  .card.is-done > .follow-up { min-height: var(--tap); }
+}
 .card.is-done { box-shadow: none; background: var(--surface-2); }
 .card.is-done .card-title { color: color-mix(in srgb, var(--text) 80%, var(--surface-2)); }
 .sortable-card:not(:focus-visible) > .card.is-done:not(:hover):not(:focus-within) :is(.card-last, .card-activity, .card-meta > :not(.card-facts)) { display: none; }
@@ -2245,6 +2255,9 @@ button.pg-head:hover, .pg-kid-btn:hover { background: var(--surface-2); }
 
 @media (max-width: 720px) {
   .reply-text { line-height: 1.55; }
+  /* When a short ticket fits, leave its spare room above the conversation
+     so wrapping desk labels don't move the replies away from the composer. */
+  .panel-main .chat-log[data-conversation] { justify-content: safe end; }
   .panel-main .chat-log { padding: var(--sp-5) var(--sp-4) var(--sp-3h); }
   .panel-main .composer { margin: 0 var(--sp-3) var(--sp-3); }
   .turn-name, .me-meta, .steps-line, .time-divider { font-size: var(--fs-sm); }
@@ -5109,11 +5122,13 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .col-tab.on .col-tab-count { color: var(--accent-text); }
   .col-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   /* No column head and no column box: the cards sit on the page (a dragged card still lights up the column). */
-  .board { gap: var(--sp-6); padding-top: 0; }
-  .board > .column { flex: 0 0 100%; }
+  /* Keep bottom space inside the scroller so cards reach the navigation bar. */
+  .board { gap: var(--sp-6); padding-block: 0; }
+  .board > .column { flex: 0 0 100%; border-bottom-width: 0; }
   .board > .column:not(.over) { background: transparent; box-shadow: none; }
   @media (max-width: 370px) { .col-tab-label { font-size: var(--fs-2xs); } }
-  .board > .column > .column-body { padding: var(--sp-4) 0 var(--sp-6); }
+  .board > .column > .column-body { padding: var(--sp-4) 0 var(--sp-6); scrollbar-width: none; }
+  .board > .column > .column-body::-webkit-scrollbar { display: none; }
   .col-filter-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); padding: 0 var(--sp-1); font-size: var(--fs-sm); color: var(--muted); }
   .col-filter-bar .link-btn { min-height: var(--tap); padding: 0 var(--sp-2); font-size: var(--fs-md); }
   .col-empty { display: flex; flex-direction: column; align-items: center; margin-top: calc(var(--sp-7) + var(--sp-6)); padding: 0 var(--sp-7); text-align: center; color: var(--muted); }
@@ -5612,6 +5627,9 @@ a.tk-link:hover { text-decoration-style: solid; }
 @media (min-width: 721px) { .new-ticket-modal:has(.new-ticket-options) textarea { max-height: 104px; } } /* the buttons stay in sight */
 /* "Who starts at the desk" (WhoStarts.tsx): the faces on the desk's edge and what will happen under them. */
 .who-starts { display: flex; flex-direction: column; gap: var(--sp-2); margin: 0 calc(-1 * var(--sp-5)); padding: var(--sp-4) var(--sp-5) 0; border-top: 1px solid var(--border); }
+.who-starts .dk-faces-in { flex-shrink: 1; min-width: 0; }
+.who-starts .dk-pick { flex-shrink: 1; min-width: var(--tap); -webkit-tap-highlight-color: transparent; }
+.who-starts .dk-faces:not(:has([aria-checked="true"])) > .dk-pick .dk-seat { outline: 2px solid var(--accent); outline-offset: 3px; }
 .who-starts .dk-faces { padding-top: var(--sp-3); }
 .who-starts .dk-faces { background-position: 0 var(--sp-6); background-position-y: calc(var(--sp-3) + 18px); }
 .who-says { margin: var(--sp-2) 0 0; min-height: 2.8em; font-size: var(--fs-sm); line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
@@ -8171,22 +8189,32 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 button.dk-who { cursor: pointer; touch-action: manipulation; transition: background var(--dur-fast); }
 button.dk-who:hover { background: color-mix(in srgb, var(--surface-2) 60%, transparent); }
 button.dk-who:active { background: var(--surface-2); }
-.dk-sit { display: block; flex: none; margin-bottom: var(--sp-1); animation: dk-sit var(--dur-slow) var(--ease-out); }
+.dk-sit { display: block; flex: none; margin-bottom: var(--sp-1); }
+.dk-sit.arrives { animation: dk-sit var(--dur-slow) var(--ease-out); }
 @keyframes dk-sit { from { transform: translateY(-8px); opacity: 0; } }
 .dk-strip-t { min-width: 0; align-self: center; padding: var(--sp-1) 0 var(--sp-2); }
 .dk-strip-t b { display: block; font-size: var(--fs-lg); font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
 .dk-strip-t b .icon { display: inline-block; vertical-align: -1px; margin-left: var(--sp-2); color: var(--muted); }
 .dk-strip-t small { display: block; font-size: var(--fs-sm); line-height: 1.4; color: var(--muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .dk-crowd { display: flex; align-items: center; gap: var(--sp-2h); flex: none; padding-bottom: var(--sp-1); font-size: var(--fs-sm); color: var(--muted); }
-.dk-count, .dk-crowd.many .dk-names { display: none; }
-.dk-crowd.many .dk-count { display: inline; }
+.dk-strip-t .dk-people { position: relative; }
+/* Fit the title, two lines of names and progress beside the phone desk.
+   Long handles and larger type can still grow the row. */
+@media (max-width: 720px) {
+  .dk-strip-in:has(.dk-people) { padding-top: var(--sp-2); }
+  .dk-strip-in:has(.dk-people) .dk-acts .btn:not(.ghost) { padding-inline: var(--sp-2); }
+  .dk-strip-t:has(.dk-people) { padding: 0 0 var(--sp-1); }
+  .dk-strip-t:has(.dk-people) small { line-height: 1.2; }
+}
 @container desk-strip (max-width: 800px) {
   .dk-strip-in { gap: var(--sp-4); }
-  .dk-names { display: none; }
-  .dk-count { display: inline; }
+  .dk-acts:has(.btn + .btn) { flex-direction: column; align-items: stretch; }
+  .dk-crowd { display: none; }
 }
-.dk-acts { display: flex; align-items: center; align-self: center; gap: var(--sp-2); flex: none; padding-bottom: var(--sp-1); }
-.dk-strip .btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2h); min-height: var(--sp-7); }
+.dk-acts .btn:first-child:not(:only-child) { flex: none; }
+.dk-acts .btn, .dk-two .btn { white-space: normal; overflow-wrap: anywhere; }
+.dk-acts { display: flex; align-items: center; align-self: center; gap: var(--sp-2); flex: none; max-width: 40%; padding-bottom: var(--sp-1); }
+.dk-strip .btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2h); min-height: var(--tap); }
 .dk-strip-more { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border-bottom: 1px solid var(--border); }
 .dk-two { display: flex; gap: var(--sp-3); }
 .dk-two .btn { flex: 1 1 auto; min-width: 0; white-space: normal; }
@@ -8275,13 +8303,12 @@ button.dk-bench-seat:focus-visible { outline-offset: -2px; }
 
 /* Phone and touch: 44px taps, bigger small text, where a teammate is goes under what it does. */
 @media (max-width: 720px) {
-  .dk-strip-in { gap: var(--sp-3); }
+  .dk-strip-in, .dk-who { gap: var(--sp-3); }
+  .dk-acts .btn { padding-inline: var(--sp-3); }
   .dk-strip-t small, .dk-warn { font-size: var(--fs-md); }
-  .dk-strip .btn { min-height: var(--tap); }
   .dk-acts .btn.ghost { min-width: var(--tap); }
   .dk-acts .btn.ghost:last-child { margin-right: calc(-1 * var(--sp-4)); }
-  .dk-crowd { flex-direction: column; gap: 0; font-size: var(--fs-xs); line-height: 1.35; }
-  .dk-crowd.meeting { display: none; }
+  .dk-crowd { display: none; }
   .dk-row { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 0 var(--sp-4); min-height: 68px; }
   .dk-row .dk-face { grid-row: 1 / span 2; align-self: center; }
   .dk-row-n { font-size: var(--fs-lg); }
@@ -8392,11 +8419,24 @@ button.dk-bench-seat:focus-visible { outline-offset: -2px; }
   .dk-result-acts .btn { flex: 1 1 0; min-height: var(--tap); }
   /* While typing, the keyboard leaves no room for the strip's big buttons: the sheet behind the strip has them too. */
   .drawer-wrap.kb-open .dk-strip-more { display: none; }
+
+  /* Task banners and recipients can outgrow the visible drawer even with a one-line
+     draft. Let the ticket scroll behind the input, keeping the conversation usable. */
+  .drawer-wrap.kb-open .panel:has(.panel-main > .chat) { overflow-y: auto; background: var(--chat-bg); }
+  /* Sticky must reach the panel top even when the banners alone fill a short screen. */
+  .drawer-wrap.kb-open .panel-body:has(.panel-main > .chat),
+  .drawer-wrap.kb-open .panel-main:has(> .chat),
+  .drawer-wrap.kb-open .panel-main > .chat { display: contents; }
+  .drawer-wrap.kb-open .panel-main > .chat > .chat-log { flex: 1 0 calc(2 * var(--tap)); }
+  .drawer-wrap.kb-open .panel-main > .chat > .composer {
+    position: sticky; bottom: 0; z-index: var(--z-badge); flex: none;
+    padding-bottom: var(--sp-3);
+  }
 }
 
 /* Reduced motion: faces are still (.av above), nobody slides or pops. */
 @media (prefers-reduced-motion: reduce) {
-  .dk-sit, .dk-ask, .dk-edge.working .now { animation: none; }
+  .dk-sit.arrives, .dk-ask, .dk-edge.working .now { animation: none; }
   .dk-head, .dk-paw, .dk-pick :is(.dk-face, .dk-seat) { transition: none; }
   .dk-pick:hover :is(.dk-face, .dk-seat) { transform: none; }
 }
@@ -8742,3 +8782,116 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
 /* A phone on its side: the desk leaves room for the page below it. */
 @media (max-height: 500px) { .tp-page > .dk-close { max-height: 112px; } }
 .tp-ln-n small.tp-clamp2, .tp-clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* The illustrated desk. Transform distances inside the SVG are in its 240 x 144 drawing units. */
+.md-frame { position: relative; display: block; flex: none; width: var(--mini-open); aspect-ratio: 132/80; pointer-events: none; line-height: 0; }
+/* Reserve the scene's box and let the browser paint ahead of scroll. The
+   observer can lag a frame or a drawer slide, so data-still only pauses motion. */
+.md-frame.md-small { width: var(--mini-card); aspect-ratio: 60/39; content-visibility: auto; }
+.md-card-letter { position: absolute; inset: 0; opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  /* A delivery expires even if the card scrolls away mid-flight. */
+  .card .md-frame .md-card-letter { animation: md-card-deliver var(--mini-action) ease-out; animation-play-state: running !important; }
+}
+@keyframes md-card-deliver {
+  0% { opacity: 0; transform: translate(8%, -18%); }
+  30%, 80% { opacity: 1; transform: none; }
+  100% { opacity: 0; }
+}
+.md-frame > svg { display: block; width: 100%; height: 100%; border-radius: var(--r-md); overflow: hidden; }
+.md-frame .av-ai { left: 0; bottom: 0; }
+.md-frame .av-ai *, .md-frame .dk-mark * { animation: none !important; }
+.md-frame .md-night, .md-frame .md-sleep, .md-frame .md-happy, .md-frame .md-glint, .md-frame .md-steam { opacity: 0; }
+.md-lid { transform: skewX(-7deg); }
+.md-nap .md-night, .md-nap .md-sleep { opacity: 1; }
+.md-nap .md-day, .md-nap .md-awake { opacity: 0; }
+.md-nap .md-lead { transform: translate(-4px, 12px) rotate(-13deg); }
+.md-nap .md-lid { transform: scaleY(.08); }
+.md-visit .md-lead { transform: translate(4px, 0) rotate(6deg); }
+.md-wave { transform: rotate(-110deg); }
+.md-review .md-lead { transform: rotate(4deg); }
+.md-hello { transform: rotate(-6deg); }
+.md-frame.md-still *, .md-frame.md-still { animation: none !important; }
+.md-hidden .md-frame *, .md-frame[data-still] * { animation-play-state: paused !important; }
+@media (max-width: 720px) {
+  .md-frame:not(.md-small) { width: var(--mini-phone); aspect-ratio: 5/3; }
+}
+@media (max-width: 380px) {
+  .md-frame:not(.md-small) { width: var(--mini-narrow); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .md-nap .md-breath { animation: md-breathe var(--mini-cycle) ease-in-out var(--md-phase) infinite; }
+  .md-nap .md-drift { animation: md-drift var(--mini-cycle) ease-in-out var(--md-phase) infinite; }
+  .md-typing .md-left, .md-typing .md-right, .md-work .md-tail, .md-work .md-awake image, .md-work .md-steam {
+    animation: md-tap var(--mini-cycle) ease-in-out var(--md-phase) infinite;
+  }
+  .md-typing .md-right { animation-delay: calc(var(--md-phase) - .16s); }
+  /* Cover the tap loop during the head turn, then reveal its current phase. */
+  .md-live.md-visit.md-typing :is(.md-left,.md-right) {
+    animation-name: md-tap, md-rest-paws;
+    animation-duration: var(--mini-cycle), calc(var(--mini-action) * .7);
+    animation-delay: var(--md-phase), calc(var(--mini-action) * .18);
+    animation-iteration-count: infinite, 1;
+  }
+  .md-live.md-visit.md-typing .md-right { animation-delay: calc(var(--md-phase) - .16s), calc(var(--mini-action) * .18); }
+  .md-work .md-tail { animation-name: md-flick; }
+  .md-work .md-awake image { transform-box: fill-box; animation-name: av3-run; animation-timing-function: steps(32); }
+  .md-work .md-steam { animation-name: md-steam; animation-duration: var(--mini-action); }
+  .md-talk, .md-listen { animation: md-listen var(--mini-action) ease-in-out infinite alternate; }
+  .md-talk { animation-direction: alternate-reverse; }
+  .md-live .md-guest { animation: md-peek var(--mini-action) ease-out; }
+  .md-live .md-wave { animation: md-wave var(--mini-action) ease-in-out; }
+  .md-live .md-hello { animation: md-salute var(--mini-action) ease-in-out; }
+  .md-live.md-visit .md-lead { animation: md-greet var(--mini-action) ease-in-out; }
+  .md-live .md-group { animation: md-group var(--dur-arrive) ease-out; }
+  .md-live .md-letter { animation: md-deliver var(--mini-action) ease-in-out; }
+  .md-live.md-note .md-lead { animation: md-read var(--mini-action) ease-in-out; }
+  .md-live .md-glint { animation: md-glint var(--mini-action) ease-out; }
+  .md-live .md-happy { animation: md-smile var(--mini-action) steps(1); }
+  .md-live:is(.md-note,.md-visit) .md-awake { animation: md-eyes var(--mini-action) steps(1); }
+  .md-live.md-nap .md-lead { animation: md-doze var(--mini-action) ease-in-out; }
+  .md-live.md-nap .md-lid { animation: md-close var(--mini-action) ease-in-out; }
+  .md-live.md-nap :is(.md-night,.md-sleep) { animation: md-dark var(--mini-action) ease-in-out; }
+  .md-live.md-nap :is(.md-day,.md-awake) { animation: md-light var(--mini-action) ease-in-out; }
+  .md-live.md-work .md-lead { animation: md-wake var(--mini-action) ease-in-out; }
+  .md-live.md-work .md-lid { animation: md-open var(--mini-action) ease-in-out; }
+  .md-live.md-work .md-night { animation: md-light var(--mini-action) ease-in-out; }
+  .md-live.md-work .md-day { animation: md-dark var(--mini-action) ease-in-out; }
+  .md-live.md-work .md-sleep { animation: md-asleep var(--mini-action) steps(1); }
+  .md-live.md-work .md-awake { animation: md-awaken var(--mini-action) steps(1); }
+  .md-live.md-work .md-happy { animation-name: md-welcome; }
+  .md-live.md-work :is(.md-left,.md-right,.md-steam) { animation-delay: calc(var(--mini-action) * .7); }
+  .md-live.md-work .md-right { animation-delay: calc(var(--mini-action) * .78); }
+}
+@keyframes md-breathe { 50% { transform: translateY(-3px); } }
+@keyframes md-drift { 50% { transform: translate(3px, -6px); } }
+@keyframes md-tap { 0%,8%,16%,24%,100% { transform: none; } 4%,12%,20% { transform: translateY(-5px); } }
+@keyframes md-flick { 50% { transform: rotate(5deg); } }
+@keyframes md-steam { 0% { opacity: .6; } to { transform: translate(3px,-12px); opacity: 0; } }
+@keyframes md-listen { to { transform: translateY(-3px) rotate(6deg); } }
+@keyframes md-peek { 0% { transform: translate(38px,79px); } 36% { transform: translateY(-10px); } 50%,70% { transform: none; } 58% { transform: translateY(-3px); } }
+@keyframes md-wave { 0%,35% { transform: rotate(-12deg); } 54%,75% { transform: rotate(-135deg); } 65% { transform: rotate(-90deg); } }
+@keyframes md-salute { 55% { transform: rotate(8deg); } }
+@keyframes md-rest-paws { from, to { transform: none; } }
+@keyframes md-greet { 0%,18% { transform: none; } 52% { transform: translate(5px,-3px) rotate(8deg); } 66% { transform: translate(4px,4px) rotate(4deg); } }
+@keyframes md-group { from { transform: scale(.1); opacity: 0; } }
+@keyframes md-deliver {
+  0% { opacity: 0; transform: translate(44px,-76px) rotate(20deg); }
+  15% { opacity: 1; }
+  30% { transform: translate(22px,-66px) rotate(9deg); }
+  62% { transform: none; }
+}
+.md-letter { transform-origin: 169px 111px; }
+@keyframes md-read { 38% { transform: rotate(7deg); } 62% { transform: translateY(5px) rotate(-5deg); } 82% { transform: none; } }
+@keyframes md-glint { 0%,46%,95% { opacity: 0; } 62% { opacity: 1; } }
+@keyframes md-smile { 0%,88% { opacity: 0; } 58% { opacity: 1; } }
+@keyframes md-eyes { 0%,88% { opacity: 1; } 58% { opacity: 0; } }
+@keyframes md-doze { 0% { transform: none; } 55% { transform: translate(-4px,12px) rotate(-13deg); } }
+@keyframes md-close { 0% { transform: skewX(-7deg); } 55% { transform: scaleY(.08); } }
+@keyframes md-dark { 0%,8% { opacity: 0; } 54%,100% { opacity: 1; } }
+@keyframes md-light { 0%,8% { opacity: 1; } 54%,100% { opacity: 0; } }
+@keyframes md-wake { 0%,6% { transform: translate(-4px,12px) rotate(-13deg); } 42% { transform: translateY(-8px); } 63% { transform: none; } }
+@keyframes md-welcome { 0%,66% { opacity: 0; } 33% { opacity: 1; } }
+@keyframes md-open { 0% { transform: scaleY(.08); } 55% { transform: skewX(-7deg); } }
+@keyframes md-asleep { 0% { opacity: 1; } 33% { opacity: 0; } }
+@keyframes md-awaken { 0% { opacity: 0; } 66% { opacity: 1; } }

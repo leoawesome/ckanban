@@ -1,4 +1,5 @@
 import { useEffect, useRef, type RefObject } from "react";
+import { scrollForDesk } from "./useShrinkHeader";
 import { gapOf, NEAR_BOTTOM, onContentChange, stickAfterScroll, USER_CHANGE_MS } from "../features/chat/chatFollow";
 
 /**
@@ -22,12 +23,27 @@ export function useChatFollow(scroller: RefObject<HTMLDivElement | null>, onNew:
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
+    // Only the open ticket has a desk immediately above its panel body. Wrapping
+    // its labels moves the top of the log, while the composer stays put.
+    const sibling = el.closest(".panel-body")?.previousElementSibling;
+    const desk = sibling instanceof HTMLElement && sibling.matches(".dk-strip") ? sibling : null;
+    let deskHeight = desk?.offsetHeight ?? 0;
     const check = () => {
+      const height = desk?.offsetHeight ?? 0;
+      const shift = height - deskHeight;
+      deskHeight = height;
+      if (shift && !stickToBottom.current) {
+        // Keep the same line on screen. During a gesture leave scrolling to the
+        // reader, but still discount the resize when detecting a new reply.
+        if (pressing.current || el.scrollTop === 0) lastGap.current += shift;
+        else scrollForDesk(el, el.scrollTop + shift);
+      }
       const after = gapOf(el);
       const userCaused = Date.now() - releasedAt.current < USER_CHANGE_MS;
       const what = onContentChange({ before: lastGap.current, after, stuck: stickToBottom.current, pressing: pressing.current, userCaused });
       if (userCaused && after > lastGap.current) stickToBottom.current = after < NEAR_BOTTOM;
-      if (what === "scroll") el.scrollTop = el.scrollHeight;
+      if (what === "scroll" && shift) scrollForDesk(el, el.scrollHeight);
+      else if (what === "scroll") el.scrollTop = el.scrollHeight;
       else if (what === "hold") held.current = true;
       else if (what === "button") onNewRef.current();
       lastGap.current = gapOf(el);

@@ -11,6 +11,7 @@ import { clockTime } from "../usage/limitText";
 export interface DeskTicket {
   status: string;
   desk?: Desk;
+  huddleLine?: { working: number } | null;
   running?: boolean;
   outcome?: string | null;
   error?: string | null;
@@ -25,8 +26,11 @@ export interface DeskTicket {
 }
 
 /** "16:00", with the date when it is a day or more away; "" when nobody knows. */
-export const at = (iso: string | null | undefined, now = Date.now()): string => (iso ? clockTime(iso, now) : "");
-const till = (iso: string | null | undefined, now: number) => (iso ? ` till ${at(iso, now)}` : "");
+export const at = (iso: string | null | undefined, now = Date.now()): string => (iso && Number.isFinite(Date.parse(iso)) ? clockTime(iso, now) : "");
+function till(iso: string | null | undefined, now: number) {
+  const time = at(iso, now);
+  return time ? ` till ${time}` : "";
+}
 
 /** "5 min", "1 h 5 min"; "" under a minute or for a bad time. */
 export function spent(from: string | null | undefined, to: number): string {
@@ -93,7 +97,7 @@ export const onlyOne = (o: DeskOptions | null | undefined): boolean => !!o && ot
 /** "@codex is back first, at 15:30.": the first back, when it isn't who sits here. */
 export function backFirst(o: DeskOptions | null | undefined, who: string, now: number): string | null {
   const first = o?.resting.find((r) => r.restsTill);
-  if (!first || first.who.includes(who)) return null;
+  if (!first || !at(first.restsTill, now) || first.who.includes(who)) return null;
   return `@${first.who[0]} is back first, at ${at(first.restsTill, now)}.`;
 }
 
@@ -136,18 +140,24 @@ export function deskView(t: DeskTicket, ai: string, seen: DeskSeen): DeskView {
     const sub = quiet || (step ? `${step}${time ? `${phone || !s.text ? "," : "."} ${time}` : ""}` : time ? `Working for ${time}` : "Reading the ticket");
     return view("working", `@${who} is working`, sub, "working", m ? "look" : "call");
   }
+  if (seen.need && d.state !== "rest" && d.state !== "pick") return view("needs", `@${who} needs your answer`, seen.need.detail, "needs", "answer");
   // A meeting the ticket waits for; the one who sits here may rest meanwhile.
   if (m && (d.state === "meeting" || d.state === "idle" || d.state === "done" || d.state === "rest")) {
-    const resting = d.state === "rest";
-    const far = m.waitUntil ? `starts at ${at(m.waitUntil, now)}` : `${m.done} of ${m.total} done`;
+    const resting = d.state === "rest" || d.byItself != null;
+    const far = m.waitUntil ? (at(m.waitUntil, now) ? `starts at ${at(m.waitUntil, now)}` : "waits for credit") : `${m.done} of ${m.total} done`;
     return view(resting ? "resting" : "meeting", resting ? `@${who} is resting` : phone ? `@${who} waits` : `@${who} waits for the meeting`,
-      resting ? `Meeting: ${far}` : m.waitUntil ? `The meeting ${far}` : far, resting ? "resting" : "waiting", "look");
+      resting ? `Meeting: ${far}${back ? ` · Credit at ${back}` : ""}` : m.waitUntil ? `The meeting ${far}` : far, resting ? "resting" : "waiting", "look");
+  }
+  if (d.state === "meeting" && !seen.found) {
+    const progress = d.meeting?.total ? `${d.meeting.done} of ${d.meeting.total} done` : null;
+    if (d.byItself != null) return view("resting", `@${who} is resting`, [back && `Credit at ${back}`, progress].filter(Boolean).join(" · "), "resting", null);
+    return view("meeting", `@${who} waits for the meeting`, progress, "waiting", null);
   }
   if (d.state === "rest" || d.state === "pick") {
     const picks = d.state === "pick";
     if (allRest(o)) {
       const first = backFirst(o, who, now);
-      const own = picks ? `@${who} rests${till(d.restsTill, now)}` : phone ? `@${who} carries on${back && ` at ${back}`}` : `@${who} carries on by itself${back && ` at ${back}`}`;
+      const own = !back ? `@${who} waits for credit` : picks ? `@${who} rests${till(d.restsTill, now)}` : phone ? `@${who} carries on${back && ` at ${back}`}` : `@${who} carries on by itself${back && ` at ${back}`}`;
       return { ...view(picks ? "choose" : "resting", "Everyone is resting", phone ? own : `${own}.${first ? ` ${first}` : ""}`, picks ? "needs" : "resting", null) };
     }
     if (!picks) {
@@ -158,8 +168,7 @@ export function deskView(t: DeskTicket, ai: string, seen: DeskSeen): DeskView {
     const likely = o?.options.find((x) => x.who === o.likely) ?? null;
     return { ...view("choose", onlyOne(o) ? `@${who} is resting` : "Who carries on?", `@${who} rests${till(d.restsTill, now)}${phone ? "" : why}`, "needs", onlyOne(o) ? "add" : "pick"), likely, warn: losesLine(likely) };
   }
-  if (seen.need) return { ...view("needs", `@${who} needs your answer`, seen.need.detail, "needs", "answer") };
-  if (seen.found) return view("needs", `@${who} needs your answer`, `The meeting found ${seen.found} ${seen.found === 1 ? "thing" : "things"}`, "needs", "answer");
+  if (seen.found && d.state !== "need") return view("needs", `@${who} needs your answer`, `The meeting found ${seen.found} ${seen.found === 1 ? "thing" : "things"}`, "needs", "answer");
   if (d.state === "back") return view("needs", `@${who} needs your answer`, "The meeting asks you something", "needs", "answer");
   if (d.state === "need") {
     const w = needWords(who, t, null);
@@ -203,10 +212,14 @@ export function cardDesk(t: DeskTicket, ai: string, o: { now: number; works?: st
     const quiet = t.stalled?.minutes ? `quiet for ${t.stalled.minutes} min` : "";
     return line("working", `@${who}`, quiet || (s.steps ? `${s.now} of ${s.steps}` : ""), "working");
   }
+  const back = at(d.restsTill, now);
   const far = d.meeting ? (d.meeting.total ? `${d.meeting.done} of ${d.meeting.total} done` : "") : "";
-  if (d.state === "meeting") return line("meeting", "In a meeting", far, "waiting");
-  if (d.state === "pick") return line("choose", "Who carries on?", "", "needs", { warn: true, pick: true });
-  if (d.state === "rest") return line("resting", "Resting", d.restsTill ? `till ${at(d.restsTill, now)}` : "", "resting");
+  const reviewers = t.huddleLine?.working;
+  if (d.state === "meeting") return d.byItself != null
+    ? line("resting", "Resting", [back && `till ${back}`, far].filter(Boolean).join(" · "), "resting")
+    : line("meeting", "Waiting for review", [reviewers && `${reviewers} reviewing`, far].filter(Boolean).join(" · "), "waiting");
+  if (d.state === "pick") return line("choose", "Who carries on?", back ? `Credit at ${back}` : "", "needs", { warn: true, pick: true });
+  if (d.state === "rest") return line("resting", "Resting", back && `till ${back}`, "resting");
   if (d.state === "back") return line("needs", "Needs your answer", "the meeting asks you", "needs", { warn: true });
   if (d.state === "need") {
     const a = t.attention;

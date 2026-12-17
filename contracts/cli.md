@@ -177,6 +177,8 @@ The plist (`plistXml` in `src/cli/launchd.ts`), exact. `{ARG}` stands for one li
   <true/>
   <key>KeepAlive</key>
   <true/>
+  <key>ProcessType</key>
+  <string>Interactive</string>
   <key>StandardOutPath</key>
   <string>{LOG}</string>
   <key>StandardErrorPath</key>

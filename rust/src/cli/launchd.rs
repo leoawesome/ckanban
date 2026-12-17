@@ -141,6 +141,7 @@ fn watchdog_test_env() -> Vec<(&'static str, String)> {
 }
 
 /// `plistXml`: `program_args` is [binary] for a built CLI; "start" is appended. `label` is LABEL but in tests.
+/// ProcessType Interactive: without it macOS throttles the daemon's CPU and disk, and with it every run, build and test.
 pub fn plist_xml(label: &str, program_args: &[String], path: &str, log_file: &str, home: &str) -> String {
     let args: Vec<String> = program_args.iter().map(|a| format!("    <string>{}</string>", esc(a))).collect();
     format!(
@@ -168,6 +169,8 @@ pub fn plist_xml(label: &str, program_args: &[String], path: &str, log_file: &st
   <true/>
   <key>KeepAlive</key>
   <true/>
+  <key>ProcessType</key>
+  <string>Interactive</string>
   <key>StandardOutPath</key>
   <string>{}</string>
   <key>StandardErrorPath</key>
@@ -660,6 +663,13 @@ mod tests {
         assert!(x.contains("<string>/x&lt;y&gt;</string>"));
         assert!(x.ends_with("</plist>\n"));
         assert!(x.contains("<string>io.ckanban.daemon</string>"));
+    }
+
+    /// Without a ProcessType macOS throttles the daemon's CPU and disk, and every run, build and test it starts.
+    #[test]
+    fn plist_asks_for_normal_priority() {
+        let x = plist_xml(LABEL, &["/ck".into()], "/p", "/l.log", "/h");
+        assert!(x.contains("  <key>ProcessType</key>\n  <string>Interactive</string>\n"));
     }
 
     #[test]

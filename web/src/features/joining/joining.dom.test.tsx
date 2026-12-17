@@ -182,3 +182,19 @@ test("Who starts: an empty seat opens setup, one teammate offers Add, many offer
   await click(document.querySelector<HTMLButtonElement>(".who-list button")!);
   expect(went).toEqual(["+setup", "+add", "m20"]);
 });
+
+test("New ticket keeps its slots on a pick outside the row and filters linked sessions before ordering", async () => {
+  const claude = mate("fox", "claude"), codex = mate("owl", "codex");
+  const others = Array.from({ length: 5 }, (_, i) => mate(`m${i}`, "claude", { aiOf: null }));
+  const mates = { default: null, needsFirst: false, teammates: [...others, codex, claude] };
+  const props = { mates, boardAi: "claude" as const, asks: false, onPick() {}, onAdd() {}, onSetup() {} };
+  const slots = () => Array.from(document.querySelectorAll(".dk-pick-n"), (el) => el.textContent);
+  for (const picked of [claude, codex, others[4]]) {
+    await render(createElement(WhoStarts, { ...props, picked }));
+    expect(slots()).toEqual(["@fox", "@owl", "@m0", "@m1", "@m2", "@m3", "All"]);
+    expect(document.querySelector(".who-says b")?.textContent).toBe("@" + picked.name);
+    unmount?.(); unmount = null;
+  }
+  await render(createElement(WhoStarts, { ...props, picked: claude, only: (m) => m.runsOn.ai === "claude" }));
+  expect(slots()).toEqual(["@fox", "@m0", "@m1", "@m2", "@m3", "@m4"]);
+});

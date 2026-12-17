@@ -6,11 +6,10 @@ import { useDeskOptions } from "../ticket/useDeskOptions";
 import { FaceRow } from "../desk/rows";
 import { deskMate } from "../desk/desk";
 import { MeetingResultCard } from "../huddle/MeetingResult";
-import { useMeetingResult } from "../huddle/meetingPeople";
 import { taskStart, TASK_START_HINT } from "../ticket/taskStart";
 import { finishJump, useChatJump } from "../chatsearch/chatJump";
 import {
-  api, NotStarted, onReconnect, subscribe, type Huddle, type OutputFile, type QueuedMessage, type SessionEntry, type Ticket,
+  api, NotStarted, onReconnect, subscribe, type Huddle, type MeetingResult, type OutputFile, type QueuedMessage, type SessionEntry, type Ticket,
 } from "../../lib/api";
 import { HuddleCard } from "../huddle/HuddleCard";
 import { HuddleDigest } from "../huddle/HuddleDigest";
@@ -124,7 +123,7 @@ const OutsideAvatar = () => <span className="turn-av outside-av" aria-hidden><Te
 /** How long the typing bubble stays out of view before the docked fox row stands in for it. */
 const DOCK_AFTER_MS = 250;
 
-export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenOutput, onError, onPendingProposal, huddle = null, onOpenHuddle, onOpenTeam, help, onFilesChanged, contextRequest = 0, formRequest = 0, turnBar, onTurnBarShown, boardAi = null, onNeed, askRequest }: {
+export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenOutput, onError, onPendingProposal, huddle = null, meetingResult = null, onOpenHuddle, onOpenTeam, help, onFilesChanged, contextRequest = 0, formRequest = 0, turnBar, onTurnBarShown, boardAi = null, onNeed, askRequest }: {
   /** The board's AI, for a ticket that inherits it (its chat's AI wins once there is one). */
   boardAi?: ProviderId | null;
   /** A Date.now() stamp: a new one opens the Context panel (the ticket ⋯ menu's Context item). */
@@ -146,6 +145,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   onPendingProposal?: (card: CardActions | null) => void;
   /** The ticket's huddle, to tell whether a proposed one was started. */
   huddle?: Huddle | null;
+  meetingResult?: MeetingResult | null;
   onOpenHuddle?: () => void;
   /** Open the Team side panel: a proposed teammate's editor (Edit first) or a saved one (Open in Team). */
   onOpenTeam?: (r: TeamRequest) => void;
@@ -326,7 +326,35 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     setHandoff([]);
     reload();
   }, [reload]);
-  useLayoutEffect(() => autoGrow(composer.current), [draft, phone]);
+  const growDraft = useCallback(() => {
+    const el = composer.current;
+    autoGrow(el, 8, phone ? window.visualViewport?.height : undefined);
+    if (phone && el && document.activeElement === el && el.selectionStart === el.value.length) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [phone]);
+  useLayoutEffect(growDraft, [draft, growDraft]);
+
+  // When the keyboard or draft changes height, bring the recipients back above the
+  // pinned composer. Leave manual scrolling alone between size changes.
+  useLayoutEffect(() => {
+    const panel = composer.current?.closest<HTMLElement>(".panel");
+    const box = composer.current?.closest(".composer");
+    if (!phone || !panel || !box || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (panel.parentElement?.classList.contains("kb-open") && document.activeElement === composer.current) {
+        panel.scrollTop = panel.scrollHeight;
+      }
+    });
+    observer.observe(panel);
+    observer.observe(box);
+    const viewport = window.visualViewport;
+    viewport?.addEventListener("resize", growDraft);
+    return () => {
+      viewport?.removeEventListener("resize", growDraft);
+      observer.disconnect();
+    };
+  }, [phone, growDraft]);
   // The live connection came back (board restart, laptop sleep, a long freeze): updates were missed, so reload.
   useEffect(() => onReconnect(() => void loadTail().catch(() => {})), [loadTail]);
   // While a sent message still says "sending", check the conversation now and then in case its update was missed.
@@ -418,7 +446,6 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     const i = entries.findLastIndex((e) => e.role === "user" && e.kind === "text" && !e.peer);
     return i < 0 ? undefined : entries.slice(i).find((e) => e.at)?.at;
   }, [entries]);
-  const meetingResult = useMeetingResult(slug, huddle);
   // Its things to fix wait for the user until they write something after it (a meeting the board called itself is its AI's to answer).
   const found = meetingResult?.items.length && huddle?.closedAt && !huddle.auto && ticket.status !== "done" && !running
     && !(lastMineAt && lastMineAt > huddle.closedAt) && !pending.length && !queued.some((q) => !q.peer) ? meetingResult.items.length : null;
@@ -468,9 +495,12 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
 
   // Opening a ticket whose questions form waits shows the top of that form, not the bottom of the chat (once per ticket).
   const landedOn = useRef<string | null>(null);
+  const previousTail = useRef<string>();
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
+    const newReply = previousTail.current !== newestUuid && entries.at(-1)?.role === "assistant";
+    previousTail.current = newestUuid;
     if (page && landedOn.current !== ticket.id) {
       landedOn.current = ticket.id;
       setJump(null);
@@ -489,6 +519,9 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       el.scrollTop = el.scrollHeight - keepOffset.current;
       keepOffset.current = null;
     } else if (stickToBottom.current && !pressing.current) el.scrollTop = el.scrollHeight;
+    // While reading history, let the observer compare the incoming reply with
+    // the old gap, even when the desk changes in the same render.
+    else if (newReply && !stickToBottom.current) return;
     lastGap.current = gapOf(el);
   }, [page, pending, running, live, waitingHandoff, help?.cards.length, help?.failed]);
   // Back from a form's preview: show that open form (once it is drawn), not the bottom of the chat.
@@ -1271,7 +1304,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       {/* Another AI than Claude: one line on what this ticket can't do; a tap opens the reason for each. */}
       {ai.id !== "claude" && <AiNote name={aiName} caps={caps} />}
       {/* A log for screen readers, but quiet: replies are announced once by ReplyAnnouncer, not chunk by chunk. */}
-      <div className="chat-log" ref={scroller} role="log" aria-live="off" aria-label="Conversation"
+      <div className="chat-log" data-conversation={entries.length ? "" : undefined} ref={scroller} role="log" aria-live="off" aria-label="Conversation"
         onScroll={(e) => {
           const { gap, movedUp } = noteScroll(e.currentTarget);
           setJump((j) => jumpAfterScroll(gap, j, movedUp));
