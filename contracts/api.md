@@ -674,6 +674,9 @@ a ticket's list, by `browsers` or by `chrome` (both 403 for a run, a huddle help
   The Chrome a Claude run may use is named in its prompt; Claude in Chrome itself can reach any connected Chrome. A run's
   "Shared devices" list leaves out board browsers off its list. A board's quick chats and `ask_ticket` forks get Claude
   in Chrome only when its list has one of the user's Chromes or `ask`.
+- Each quick chat reply on any AI uses the board's current browser picks, including on resume. Its browser tools
+  take a single browser only if free with nobody waiting. The turn and grant end with that reply, including stops
+  and errors. Chats have no ticket sign-in banner or page history. Ask the user in chat if sign-in is needed.
 - `grant` leaves out, and claim, ensure and `take_devices` refuse (403, same words; take checks each name as the device
   queue reads it: a list or `"a,b"`, trimmed, any case), a board browser off the list of
   the run's board, also when the user changed the list mid-run.

@@ -960,7 +960,7 @@ mod tests {
         }
         let board = [BoardBrowserChoice { id: "b".into(), name: "Work".into(), server: "browser_b".into(), available: true, ..Default::default() }];
         let note = crate::prompts::rules::other_ai_browsers_note(&board, false).unwrap();
-        assert!(note.contains("# Which browsers") && note.contains("mcp__browser_b__") && !note.contains("Claude in Chrome"));
+        assert!(note.contains("# Which browsers") && note.contains("MCP server `browser_b`") && !note.contains("Claude in Chrome"));
         assert!(crate::prompts::rules::other_ai_browsers_note(&[], false).is_none());
         let claude_note = crate::prompts::rules::chrome_choice_note(None, &board, false).unwrap();
         assert!(claude_note.contains("don't use Claude in Chrome"));

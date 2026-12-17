@@ -253,6 +253,7 @@ pub struct BrowserMcp {
     claim: Option<String>,
     /// One task at a time (`--single`, updated by each claim answer): any tab may be used, the turn checked on every call.
     single: std::sync::atomic::AtomicBool,
+    quick_chat: bool,
     /// The run's other browsers and the sites each is signed in to (`--signed-in`), for a hint when one opens.
     signed_in: Value,
     /// When this run last told the board it is using the browser.
@@ -520,7 +521,7 @@ impl BrowserMcp {
             return String::new();
         }
         let site = ckanban_board::browsers::sign_in::site_name(ckanban_board::browsers::sign_in::site_of(&url).as_deref());
-        if self.claim.is_some() {
+        if self.claim.is_some() && !self.quick_chat {
             format!("\n(This is a sign-in page for {site}. If the task can't go on without signing in, call browser_ask_sign_in and wait for the user; don't sign in yourself.)")
         } else {
             format!("\n(This is a sign-in page for {site}. Don't sign in yourself: if the task can't go on without it, say so in your reply.)")
@@ -897,7 +898,7 @@ impl BrowserMcp {
     }
 
     async fn call(&self, name: &str, args: Option<&Value>) -> Value {
-        if !tools().iter().any(|t| t.get("name").and_then(Value::as_str) == Some(name)) {
+        if (self.quick_chat && name == "browser_ask_sign_in") || !tools().iter().any(|t| t.get("name").and_then(Value::as_str) == Some(name)) {
             return json!({ "content": [{ "type": "text", "text": format!("unknown tool {name}") }], "isError": true });
         }
         let empty = json!({});
@@ -952,6 +953,7 @@ impl BrowserMcp {
             Some("tools/list") => {
                 let list: Vec<Value> = tools()
                     .iter()
+                    .filter(|t| !self.quick_chat || t["name"] != "browser_ask_sign_in")
                     .map(|t| {
                         json!({ "name": t["name"], "description": format!("{} (Board browser \"{}\".)", show(t.get("description")), self.name), "inputSchema": t["inputSchema"] })
                     })
@@ -1095,6 +1097,7 @@ pub fn run(argv: &[String]) -> u8 {
         out,
         port: super::board_port(),
         claim: arg(argv, "claim").filter(|t| !t.is_empty()).map(str::to_string),
+        quick_chat: argv.iter().any(|a| a == "--quick-chat"),
         single: std::sync::atomic::AtomicBool::new(argv.iter().any(|a| a == "--single")),
         signed_in: arg(argv, "signed-in").and_then(|t| serde_json::from_str(t).ok()).unwrap_or(Value::Null),
         claimed_at: Mutex::new(None),

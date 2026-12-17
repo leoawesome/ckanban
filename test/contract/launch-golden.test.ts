@@ -123,6 +123,7 @@ function normaliser() {
       .replace(/\b[tsj]_\d{8}_[a-z0-9]{4}\b/g, name("ticket"))
       .replace(/\b[a-z]_[0-9a-z]{6,}\b/g, name("id"))
       .replace(/(?<=\/)[0-9a-z]{12,}\b/g, name("key"))
+      .replace(/(?<=\/chats\/)[0-9a-z]{8}(?=\/outputs$)/, name("chat"))
       // A quick chat: <board>/<8 letters and digits>.
       .replace(/(?<=^[a-z]+\/)[0-9a-z]{8}$/, name("chat"));
   };
