@@ -22,6 +22,11 @@ const samePane = (a: Pane | null, b: Pane) => !!a && a.kind === b.kind && (a.kin
 function usersOf(b: BoardBrowserView): BrowserHolder[] {
   const holders = b.holders ?? [];
   const u = b.turn?.usedBy;
+  if (u?.kind === "chat") {
+    const id = u.id.slice("chat:".length);
+    if (holders.some((h) => h.kind === "chat" && h.slug === u.slug && h.id === id)) return holders;
+    return [...holders, { kind: "chat", slug: u.slug, id, title: null, board: u.board }];
+  }
   if (!u || holders.some((h) => h.kind !== "chat" && h.slug === u.slug && h.id === u.id)) return holders;
   return [...holders, { kind: "task", slug: u.slug, id: u.id, title: u.title, board: u.board }];
 }
@@ -42,7 +47,10 @@ function listLine(b: BoardBrowserView): string {
     if (waiting > 0) parts.push(`${waiting} waiting`);
     const user = usersOf(b).find((h) => h.kind !== "chat" && h.title);
     if (user) parts.push(`used by ${user.title}`);
+    else if (b.turn?.usedBy?.kind === "chat") parts.push("used by a quick chat");
     else if (b.inUse > 0 || b.turn?.usedBy) parts.push("in use");
+  } else if (b.holders?.some((h) => h.kind === "chat")) {
+    parts.push(b.inUse === 1 ? "used by a quick chat" : `${b.inUse} using it now`);
   } else if (b.inUse > 0) parts.push(`${b.inUse} task${b.inUse === 1 ? "" : "s"} now`);
   if (b.signIn === "Needs sign-in") parts.push("needs sign-in");
   else if (b.signIn === "Signed in" && !b.inUse && !b.turn?.usedBy && !waiting) parts.push("signed in");
@@ -617,9 +625,10 @@ function BrowserHolders({ holders, inUse, waiting, pending, windowOpen, onOpenTi
       : <span className="browser-use-task">{title}</span>;
   };
   // Hidden (no window): Open window waits for the task; meanwhile its live picture is on the task's card.
+  const live = holders.some((h) => h.kind === "chat") ? "" : " Meanwhile you can watch the task live on its card.";
   const after = windowOpen ? null : pending
-    ? `Its window opens on your ${machine()} once it is done with the browser. Meanwhile you can watch the task live on its card.`
-    : "Open window waits until it is done with the browser. Meanwhile you can watch the task live on its card.";
+    ? `Its window opens on your ${machine()} once it is done with the browser.${live}`
+    : `Open window waits until it is done with the browser.${live}`;
   return (
     <div className="browser-use">
       {holders.length === 0 && inUse && <span>A task is using it now.</span>}

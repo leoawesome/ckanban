@@ -253,6 +253,7 @@ pub struct BrowserMcp {
     claim: Option<String>,
     /// One task at a time (`--single`, updated by each claim answer): any tab may be used, the turn checked on every call.
     single: std::sync::atomic::AtomicBool,
+    quick_chat: bool,
     /// The run's other browsers and the sites each is signed in to (`--signed-in`), for a hint when one opens.
     signed_in: Value,
     /// When this run last told the board it is using the browser.
@@ -282,13 +283,14 @@ impl BrowserMcp {
 
     /// Tells the board this run is using the browser (`hold`): the first call holds it for this run (and starts it,
     /// waiting for that), later ones keep the hold from running out while the run works. Sent at most once a
-    /// `TOUCH_EVERY` unless `force`. A board that can't be reached doesn't stop the call; a refusal does.
+    /// `TOUCH_EVERY` unless `force`. Quick chats always require a fresh answer, even on shared browsers.
     async fn hold(&self, force: bool) -> R<()> {
-        let Some(token) = &self.claim else { return Ok(()) };
-        if !force && !self.is_single() && self.claimed_at.lock().expect("claimed").is_some_and(|t| t.elapsed() < TOUCH_EVERY) {
+        let unavailable = || if self.quick_chat { Err("The board could not confirm this chat's browser access.".into()) } else { Ok(()) };
+        let Some(token) = &self.claim else { return unavailable() };
+        if !force && !self.quick_chat && !self.is_single() && self.claimed_at.lock().expect("claimed").is_some_and(|t| t.elapsed() < TOUCH_EVERY) {
             return Ok(());
         }
-        let Ok(c) = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(90)).build() else { return Ok(()) };
+        let Ok(c) = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(90)).build() else { return unavailable() };
         let id = super::http::enc(&self.id);
         let r = c
             .post(format!("http://localhost:{}/api/board-browsers/{id}/claim", self.port))
@@ -296,7 +298,7 @@ impl BrowserMcp {
             .body(stringify(&json!({ "token": token })))
             .send()
             .await;
-        let Ok(r) = r else { return Ok(()) };
+        let Ok(r) = r else { return unavailable() };
         if r.status().is_success() {
             *self.claimed_at.lock().expect("claimed") = Some(Instant::now());
             if let Some(single) = r.text().await.ok().and_then(|t| bjs::parse(&t)).and_then(|v| v.get("single").and_then(Value::as_bool)) {
@@ -520,7 +522,7 @@ impl BrowserMcp {
             return String::new();
         }
         let site = ckanban_board::browsers::sign_in::site_name(ckanban_board::browsers::sign_in::site_of(&url).as_deref());
-        if self.claim.is_some() {
+        if self.claim.is_some() && !self.quick_chat {
             format!("\n(This is a sign-in page for {site}. If the task can't go on without signing in, call browser_ask_sign_in and wait for the user; don't sign in yourself.)")
         } else {
             format!("\n(This is a sign-in page for {site}. Don't sign in yourself: if the task can't go on without it, say so in your reply.)")
@@ -865,7 +867,9 @@ impl BrowserMcp {
                 }
                 let r = self.send("Page.captureScreenshot", Value::Object(opts), Some(&s.1)).await?;
                 let data = r.get("data").map(to_string).unwrap_or_default();
-                std::fs::create_dir_all(&self.out).map_err(|e| e.to_string())?;
+                if !self.quick_chat {
+                    std::fs::create_dir_all(&self.out).map_err(|e| e.to_string())?;
+                }
                 let name = if truthy(a.get("filename")) { shot_name(&to_string(&a["filename"])) } else { format!("{}-{}.png", self.id, now_iso().replace([':', '.'], "-")) };
                 let file = self.out.join(name);
                 use base64::Engine;
@@ -897,7 +901,7 @@ impl BrowserMcp {
     }
 
     async fn call(&self, name: &str, args: Option<&Value>) -> Value {
-        if !tools().iter().any(|t| t.get("name").and_then(Value::as_str) == Some(name)) {
+        if (self.quick_chat && name == "browser_ask_sign_in") || !tools().iter().any(|t| t.get("name").and_then(Value::as_str) == Some(name)) {
             return json!({ "content": [{ "type": "text", "text": format!("unknown tool {name}") }], "isError": true });
         }
         let empty = json!({});
@@ -952,6 +956,7 @@ impl BrowserMcp {
             Some("tools/list") => {
                 let list: Vec<Value> = tools()
                     .iter()
+                    .filter(|t| !self.quick_chat || t["name"] != "browser_ask_sign_in")
                     .map(|t| {
                         json!({ "name": t["name"], "description": format!("{} (Board browser \"{}\".)", show(t.get("description")), self.name), "inputSchema": t["inputSchema"] })
                     })
@@ -1095,6 +1100,7 @@ pub fn run(argv: &[String]) -> u8 {
         out,
         port: super::board_port(),
         claim: arg(argv, "claim").filter(|t| !t.is_empty()).map(str::to_string),
+        quick_chat: argv.iter().any(|a| a == "--quick-chat"),
         single: std::sync::atomic::AtomicBool::new(argv.iter().any(|a| a == "--single")),
         signed_in: arg(argv, "signed-in").and_then(|t| serde_json::from_str(t).ok()).unwrap_or(Value::Null),
         claimed_at: Mutex::new(None),

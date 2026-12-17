@@ -989,6 +989,23 @@
           {
             "json": {
               "mcpServers": {
+                "browser-everyday": {
+                  "command": "<server>",
+                  "args": [
+                    "browser-mcp",
+                    "--id",
+                    "everyday",
+                    "--name",
+                    "Everyday",
+                    "--dir",
+                    "<daemon>/data/browsers/everyday",
+                    "--out",
+                    "<daemon>/data/profiles/launch/chats/<chat 1>/outputs",
+                    "--claim",
+                    "<browser secret>",
+                    "--quick-chat"
+                  ]
+                },
                 "ckanban": {
                   "command": "<server>",
                   "args": [
@@ -1076,6 +1093,23 @@
           {
             "json": {
               "mcpServers": {
+                "browser-everyday": {
+                  "command": "<server>",
+                  "args": [
+                    "browser-mcp",
+                    "--id",
+                    "everyday",
+                    "--name",
+                    "Everyday",
+                    "--dir",
+                    "<daemon>/data/browsers/everyday",
+                    "--out",
+                    "<daemon>/data/profiles/launch/chats/<chat 1>/outputs",
+                    "--claim",
+                    "<browser secret>",
+                    "--quick-chat"
+                  ]
+                },
                 "ckanban": {
                   "command": "<server>",
                   "args": [

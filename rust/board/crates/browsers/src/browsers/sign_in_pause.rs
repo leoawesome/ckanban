@@ -170,6 +170,9 @@ impl BoardBrowsers {
             let Some((key, g)) = s.grants.iter().find(|(_, g)| !token.is_empty() && g.token == token).map(|(k, g)| (k.clone(), g.clone())) else {
                 return Err(err(403, "Only the browser tools of a task that picked this browser can ask for a sign-in."));
             };
+            if g.holder.kind == "chat" {
+                return Err(err(403, "Quick chats have no sign-in banner. Ask the user to sign in from Browsers, Open window."));
+            }
             if !g.ids.contains(id) {
                 return Err(err(403, "This task didn't pick this browser."));
             }

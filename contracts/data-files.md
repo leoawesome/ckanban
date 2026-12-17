@@ -91,6 +91,7 @@ it listed).
       simplified.json               CACHE
       context.json                  CACHE
       outputs/...                   CORE   (the run's deliverables; any files)
+    chats/<id>/outputs/             CORE   (browser screenshots, removed when the chat is deleted)
     chats/<id>.json                 CORE   (quick chats)
     chats/<id>.activity.jsonl       CORE
     chats/<id>.side-spend.jsonl     CORE
@@ -162,6 +163,7 @@ profiles/<slug>/tickets/<id>/run-steps.json
 profiles/<slug>/tickets/<id>/simplified.json
 profiles/<slug>/tickets/<id>/context.json
 profiles/<slug>/tickets/<id>/outputs/**
+profiles/<slug>/chats/<id>/outputs/**
 profiles/<slug>/chats/<id>.json
 profiles/<slug>/chats/<id>.activity.jsonl
 profiles/<slug>/chats/<id>.side-spend.jsonl

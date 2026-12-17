@@ -213,6 +213,19 @@ function browserMcp(args: string[]) {
 const text = (r: { content: any[] }) => r.content.map((c) => c.text ?? "").join("\n");
 
 describe("browser-mcp", () => {
+  test("quick chats expose browser actions without a ticket sign-in pause", async () => {
+    const m = browserMcp(["--id", "biz", "--name", "Biz", "--dir", sb.root, "--out", sb.root, "--quick-chat"]);
+    try {
+      const names = (await m.ask("tools/list")).result.tools.map((t: any) => t.name);
+      expect(names).toContain("browser_take_screenshot");
+      expect(names).not.toContain("browser_ask_sign_in");
+      expect((await m.call("browser_ask_sign_in", {})).isError).toBe(true);
+    } finally {
+      m.p.kill();
+    }
+  });
+
+
   test("a run's browser tools work in a tab of their own and never close someone else's tab", async () => {
     const f = fakeBrowser();
     const dir = join(sb.root, "chrome-biz");

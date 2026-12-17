@@ -581,10 +581,10 @@ pub struct BrowserChange<'a> {
 /// Who holds a browser, for the card's "Used now by": a task's run or a huddle helper working on a task.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Holder {
-    /// "task" or "huddle".
+    /// "task", "chat" or "huddle".
     pub kind: &'static str,
     pub slug: String,
-    /// The ticket (a huddle's host ticket).
+    /// Chat id or ticket id (the host ticket for a huddle).
     pub id: String,
 }
 
@@ -1482,6 +1482,10 @@ impl BoardBrowsers {
         g.token.clone()
     }
 
+    pub(super) fn has_grant(&self, key: &str) -> bool {
+        self.state.lock().grants.contains_key(key)
+    }
+
     /// Who a run's secret was granted this browser for (`grant`); None: no such secret, or not this browser.
     pub fn granted(&self, token: &str, id: &str) -> Option<Holder> {
         let s = self.state.lock();
@@ -1516,6 +1520,9 @@ impl BoardBrowsers {
         if let Some((key, holder, name)) = single {
             let check = self.turn.lock().clone();
             if check.is_some_and(|f| !f(&key, &holder, id)) {
+                if holder.kind == "chat" {
+                    return Err(err(409, format!("\"{name}\" is for one task at a time and is busy. Try again later or continue without it.")));
+                }
                 return Err(err(409, not_your_turn(&name, id, holder.kind == "huddle")));
             }
         }
@@ -1545,6 +1552,10 @@ impl BoardBrowsers {
             self.save();
         }
         match self.ensure(id).await {
+            // Chrome may have taken long enough to start that the chat stopped or lost its turn.
+            Ok(_) if holder.as_ref().is_some_and(|h| h.kind == "chat") && !self.chat_still_holds(token, id) => {
+                Err(err(403, "This quick chat no longer holds the browser."))
+            }
             Ok(port) => Ok(port),
             Err(e) => {
                 // It couldn't start: this run doesn't hold it (the card shouldn't name a task that can't use it).
@@ -1554,6 +1565,13 @@ impl BoardBrowsers {
                 Err(e)
             }
         }
+    }
+
+    fn chat_still_holds(&self, token: &str, id: &str) -> bool {
+        let s = self.state.lock();
+        s.leases.get(id).is_some_and(|leases| {
+            leases.keys().any(|key| s.grants.get(key).is_some_and(|g| g.token == token))
+        })
     }
 
     /// A run let go of a one-at-a-time browser in the device queue (`release_devices`, or the user's "Free it"): its
@@ -2662,7 +2680,7 @@ pub fn signed_in_elsewhere(url: &str, signed: &Value) -> Option<String> {
     }
     let other = signed["others"].as_array()?.iter().find(|o| has(&o["sites"]))?;
     let (name, server) = (other["name"].as_str()?, other["server"].as_str()?);
-    Some(format!("Note: this browser isn't signed in to {host}, and the board browser \"{name}\" is. Use that browser's tools (`mcp__{server}__*`) for this site, and close this tab if you opened it only for that."))
+    Some(format!("Note: this browser isn't signed in to {host}, and the board browser \"{name}\" is. Use the tools on MCP server `{server}` for this site, and close this tab if you opened it only for that."))
 }
 
 /// `signed_in_sites` on a browser and its copied sites (no file read).
@@ -3202,7 +3220,7 @@ pub(crate) mod tests {
     fn opening_a_site_only_another_browser_is_signed_in_to_names_that_browser() {
         let signed = json!({ "own": ["github.com"], "others": [{ "name": "Work", "server": "browser-work", "sites": ["notion.so", "github.com"] }] });
         let hint = signed_in_elsewhere("https://www.notion.so/team", &signed).expect("named");
-        assert!(hint.contains("isn't signed in to notion.so") && hint.contains("\"Work\" is") && hint.contains("`mcp__browser-work__*`"), "{hint}");
+        assert!(hint.contains("isn't signed in to notion.so") && hint.contains("\"Work\" is") && hint.contains("MCP server `browser-work`"), "{hint}");
         assert!(signed_in_elsewhere("https://app.notion.so/", &signed).is_some(), "a subdomain is the same site");
         assert_eq!(signed_in_elsewhere("https://github.com/x", &signed), None, "this browser is signed in there too");
         assert_eq!(signed_in_elsewhere("https://example.com/", &signed), None);

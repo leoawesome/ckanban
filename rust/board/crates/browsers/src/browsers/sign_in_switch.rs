@@ -300,7 +300,13 @@ impl BoardBrowsers {
             keys.into_iter().filter_map(|k| s.grants.get(k)).map(|g| g.holder.clone()).collect()
         };
         let title_of = self.title_of.lock().clone();
-        holders.iter().map(|h| title_of.as_ref().and_then(|f| f(&h.slug, &h.id)).unwrap_or_else(|| h.id.clone())).collect()
+        holders.iter().map(|h| {
+            if h.kind == "chat" {
+                "a quick chat".to_string()
+            } else {
+                title_of.as_ref().and_then(|f| f(&h.slug, &h.id)).unwrap_or_else(|| h.id.clone())
+            }
+        }).collect()
     }
 
     /// Whether the request's tab is a task's: known, or a new tab with no opener whose run says so within `NEW_TAB_WAIT`.

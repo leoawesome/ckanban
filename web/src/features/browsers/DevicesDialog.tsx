@@ -117,7 +117,7 @@ function DeviceRow({ device: d, board, onSave, onRemove, onFree, onOpenTicket }:
   };
   const who = (u: DeviceUser) => (
     <>
-      {onOpenTicket
+      {onOpenTicket && u.kind !== "chat"
         ? <button className="link-btn device-ticket" onClick={() => onOpenTicket(u.slug, u.id)}>{u.title ?? u.id}</button>
         : <span className="device-ticket">{u.title ?? u.id}</span>}
       {u.slug !== board && <span className="muted"> · {u.board}</span>}
@@ -164,7 +164,9 @@ function DeviceRow({ device: d, board, onSave, onRemove, onFree, onOpenTicket }:
             <span className="device-pill using">Using · {heldFor(u.since)}</span>
             {who(u)}
             {d.capacity > 1 && i === d.using.length - 1 && <span className="muted"> · {d.using.length} of {d.capacity} in use</span>}
-            <button className="link-btn device-free" title="Take it from this ticket. The ticket keeps running; its next request waits in line." onClick={() => void run(() => onFree(u))}>Free it</button>
+            <button className="link-btn device-free" title={u.kind === "chat"
+              ? "Free this browser. The chat can use it again when nobody is waiting."
+              : "Take it from this ticket. The ticket keeps running; its next request waits in line."} onClick={() => void run(() => onFree(u))}>Free it</button>
           </div>
         ))}
         {d.waiting.map((u) => (

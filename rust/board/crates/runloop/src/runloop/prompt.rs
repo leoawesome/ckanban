@@ -688,16 +688,16 @@ impl RunLoop {
     /// The browser plan of a ticket's runs (`browser_plan` on its picks and the board browsers as they are now).
     /// Blocking: reads the ticket, the tickets above it and the board (a few small files).
     pub fn run_browser_plan(&self, slug: &str, id: &str, claude: bool) -> Option<BrowserPlan> {
-        self.limited_browser_plan(slug, id, claude).map(|(plan, _, _)| plan)
+        self.limited_browser_plan(slug, Some(id), claude).map(|(plan, _, _)| plan)
     }
 
     /// The browser plan held to the board's list (`Browsers::run_picks`): the plan, the picks it came from, and the
     /// refusal when every pick fell outside the list (then the plan is empty). A board browser the plan would add
     /// in front (the default, for a pick of the user's own Chrome) stays out unless the board's list has it too.
     /// Blocking: reads the ticket, the tickets above it and the board (a few small files).
-    pub fn limited_browser_plan(&self, slug: &str, id: &str, claude: bool) -> Option<(BrowserPlan, Vec<crate::browsers::chromes::BrowserPick>, Option<String>)> {
+    pub fn limited_browser_plan(&self, slug: &str, id: Option<&str>, claude: bool) -> Option<(BrowserPlan, Vec<crate::browsers::chromes::BrowserPick>, Option<String>)> {
         let b = self.browsers.as_ref()?;
-        let rp = b.run_picks(slug, Some(id));
+        let rp = b.run_picks(slug, id);
         if rp.picks.is_empty() {
             return Some((BrowserPlan::default(), Vec::new(), rp.refused));
         }
@@ -794,14 +794,26 @@ impl RunLoop {
     /// user's own Chrome while the opt-in is on; another AI never gets it.
     /// `claude`: the run is Claude's; another AI hears the pick in its own words.
     pub async fn run_browsers(&self, slug: &str, id: &str, lease: &str, out_dir: &std::path::Path, claude: bool) -> RunBrowsers {
+        self.provider_browsers(slug, id, lease, out_dir, if claude { "claude" } else { "other" }).await
+    }
+
+    pub(crate) async fn provider_browsers(&self, slug: &str, id: &str, lease: &str, out_dir: &std::path::Path, ai: &str) -> RunBrowsers {
+        let claude = ai == crate::provider::CLAUDE;
+        let chat = lease.starts_with("chat:");
+        let ticket = !chat && !lease.starts_with("huddle:");
         let Some(b) = self.browsers.clone() else { return RunBrowsers::default() };
         b.board_browsers.wait_ready(super::once::BROWSERS_READY_WAIT).await;
         // The picks held to the board's list: a browser outside it never reaches the run (no tool server, no grant,
         // no Chrome device). Every pick outside it: the run has no browser, and it and the card say why.
         // A few small files (the ticket, the tickets above it, the board), read here as the picks were before.
-        let (plan, picks, refused) = self.limited_browser_plan(slug, id, claude).unwrap_or_default();
+        let (plan, picks, refused) = if chat {
+            let (runs, sl) = (self.arc(), slug.to_string());
+            tokio::task::spawn_blocking(move || runs.limited_browser_plan(&sl, None, claude)).await.ok().flatten()
+        } else {
+            self.limited_browser_plan(slug, Some(id), claude)
+        }.unwrap_or_default();
         if let Some(why) = &refused {
-            if !lease.starts_with("huddle:") {
+            if ticket {
                 let mut p = Map::new();
                 p.insert("notice".into(), json!(format!("{NO_BROWSER_NOTICE} {why}")));
                 let _ = self.tickets.patch(slug, id, p);
@@ -812,7 +824,7 @@ impl RunLoop {
         // list of removed browsers): no browser, and the run hears why.
         if plan.ids.is_empty() && !plan.keep_chrome {
             let why = b.nothing_usable(slug);
-            if !lease.starts_with("huddle:") {
+            if ticket {
                 let mut p = Map::new();
                 p.insert("notice".into(), json!(format!("{NO_BROWSER_NOTICE} {why}")));
                 let _ = self.tickets.patch(slug, id, p);
@@ -820,7 +832,7 @@ impl RunLoop {
             return RunBrowsers { servers: Map::new(), note: Some(crate::prompts::rules::no_browser_on_list_note(&why)), no_chrome: true };
         }
         // A later run that has its browsers again: the earlier run's "no browser" notice goes.
-        if !lease.starts_with("huddle:") && self.get(slug, id).is_some_and(|t| ts(&t, "notice").is_some_and(|n| n.starts_with(NO_BROWSER_NOTICE))) {
+        if ticket && self.get(slug, id).is_some_and(|t| ts(&t, "notice").is_some_and(|n| n.starts_with(NO_BROWSER_NOTICE))) {
             let mut p = Map::new();
             p.insert("notice".into(), Value::Null);
             let _ = self.tickets.patch(slug, id, p);
@@ -849,16 +861,23 @@ impl RunLoop {
         };
         // Last pages: a task's run saves where it was (its ticket, and its schedule) and hears where the last one was;
         // a huddle helper does neither.
-        let (pages_dirs, last) = if lease.starts_with("huddle:") || plan.ids.is_empty() || !installed { (Vec::new(), None) } else { self.last_pages_places(slug, id) };
+        let (pages_dirs, last) = if !ticket || plan.ids.is_empty() || !installed { (Vec::new(), None) } else { self.last_pages_places(slug, id) };
         let mut last_pages: Vec<crate::prompts::rules::LastPages> = Vec::new();
         // Whether any page offered is from this ticket's own last run (else all are from its schedule's last ticket).
         let mut own_pages = false;
         if !plan.ids.is_empty() {
-            let kind = if lease.starts_with("huddle:") { "huddle" } else { "task" };
+            let kind = if chat { "chat" } else if lease.starts_with("huddle:") { "huddle" } else { "task" };
             let holder = crate::browsers::board_browsers::Holder { kind, slug: slug.to_string(), id: id.to_string() };
             let token = b.board_browsers.grant(lease, &plan.ids, holder);
             if installed {
                 servers = self.browser_servers(&plan.ids, Some(out_dir), Some(&token), &pages_dirs);
+                if chat {
+                    for server in servers.values_mut() {
+                        if let Some(args) = server["args"].as_array_mut() {
+                            args.push(json!("--quick-chat"));
+                        }
+                    }
+                }
                 add_signed_in_args(&mut servers, &plan.ids, &signed, |i| b.board_browsers.get(i).map(|x| x.name));
             }
             for pid in &plan.ids {
@@ -892,11 +911,7 @@ impl RunLoop {
             }
         }
         let choice: Option<pt::ChromeChoice> = chrome.and_then(|c| serde_json::from_value(c.to_json()).ok());
-        let note = if claude {
-            crate::prompts::rules::chrome_choice_note(choice.as_ref(), &board, plan.any)
-        } else {
-            crate::prompts::rules::other_ai_chrome_choice_note(None, &board, plan.any)
-        };
+        let note = crate::prompts::rules::run_browser_note(choice.as_ref(), &board, plan.any, ai, chat);
         let from_schedule = !own_pages && last.as_ref().is_some_and(|(_, sched)| *sched);
         let note = match (note, crate::prompts::rules::last_pages_note(&last_pages, from_schedule)) {
             (Some(n), Some(p)) => Some(format!("{n}\n\n{p}")),

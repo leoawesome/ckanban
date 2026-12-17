@@ -493,19 +493,18 @@ impl Devices {
     }
 
     /// The user's "Free it": the ticket loses this device (it keeps running; its next take waits in line).
-    pub fn free(&self, name: &str, slug: &str, id: &str) -> Result<(), DeviceError> {
+    pub fn free(&self, name: &str, slug: &str, id: &str) -> Result<Vec<String>, DeviceError> {
         let owner = owner_key(slug, id);
-        let changed = {
+        let (changed, helpers) = {
             let mut s = self.state.lock();
-            let before = s.holds.len();
-            s.holds.retain(|h| !(h.owner == owner && h.name == name));
-            if s.holds.len() == before {
+            let Some(i) = s.holds.iter().position(|h| h.owner == owner && h.name == name) else {
                 return Err(err(404, format!("that ticket isn't using {name}")));
-            }
-            self.pump(&mut s, vec![owner])
+            };
+            let helpers = s.holds.remove(i).helpers;
+            (self.pump(&mut s, vec![owner]), helpers)
         };
         self.tell(changed);
-        Ok(())
+        Ok(helpers)
     }
 
     fn tell(&self, owners: Vec<String>) {

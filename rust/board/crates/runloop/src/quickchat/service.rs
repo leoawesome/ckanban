@@ -7,7 +7,7 @@
 //! one chat file's read and write (a few KB), so two changes of one chat never lose one, as in Bun's single thread.
 //! File work runs on blocking threads; a run's callbacks only queue events and append one log line.
 //!
-//! Not here yet, each marked `STAND-IN` below: board browsers for the runs (R9: none). A chat an older ckanban's
+//! A chat an older ckanban's
 //! Telegram front desk made (`frontDesk` in its file; Telegram was removed) refuses to run.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -109,6 +109,7 @@ struct RunState {
     later: Vec<String>,
     activity: Option<String>,
     stop_requested: bool,
+    browser_lease: Option<String>,
     draft: DraftTracker,
     /// Bumped to cancel a throttled draft event.
     draft_gen: u64,
@@ -160,7 +161,7 @@ pub struct QuickChats {
     /// board.
     connections: std::sync::OnceLock<Arc<crate::runs::connections::Connections>>,
     team: std::sync::OnceLock<Arc<crate::team::Team>>,
-    /// Whether a board's list has one of the user's own Chromes (board mode sets it): Claude in Chrome only then.
+    browser_runs: std::sync::OnceLock<Weak<crate::runloop::RunLoop>>,
     chrome_on: std::sync::OnceLock<Arc<dyn Fn(&str) -> bool + Send + Sync>>,
     /// Saves a key box's keys for a board (board mode sets it; the same store as a ticket's key box).
     pub(crate) save_keys: std::sync::OnceLock<crate::tickets::routes::SaveKeys>,
@@ -266,6 +267,7 @@ impl QuickChats {
                 key_env: std::sync::OnceLock::new(),
                 connections: std::sync::OnceLock::new(),
                 team: std::sync::OnceLock::new(),
+                browser_runs: std::sync::OnceLock::new(),
                 chrome_on: std::sync::OnceLock::new(),
                 save_keys: std::sync::OnceLock::new(),
                 mask_json: std::sync::OnceLock::new(),
@@ -293,6 +295,10 @@ impl QuickChats {
     pub fn set_keys(&self, env: crate::runloop::board::KeyEnv, save: crate::tickets::routes::SaveKeys) {
         let _ = self.key_env.set(env);
         let _ = self.save_keys.set(save);
+    }
+
+    pub fn set_browser_runs(&self, runs: &Arc<crate::runloop::RunLoop>) {
+        let _ = self.browser_runs.set(Arc::downgrade(runs));
     }
 
     /// Board mode plugs in the board's browser list: a chat gets Claude in Chrome only when the list has one of the
@@ -704,6 +710,7 @@ impl QuickChats {
                 later: Vec::new(),
                 activity: Some("Starting…".into()),
                 stop_requested: false,
+                browser_lease: None,
                 draft: DraftTracker::default(),
                 draft_gen: 0,
                 draft_timer: false,
@@ -719,7 +726,6 @@ impl QuickChats {
                 let (m, r) = (me.clone(), run.clone());
                 let _ = tokio::task::spawn_blocking(move || m.patch(&r.slug, &r.id, obj(json!({ "error": e })))).await;
             }
-            // STAND-IN (R9): board browsers would be let go here (`boardBrowsers.release`).
             let (m, r) = (me.clone(), run.clone());
             let _ = tokio::task::spawn_blocking(move || m.finished(&r)).await;
             let _ = run.done.send(true);
@@ -799,7 +805,6 @@ impl QuickChats {
             let started_flag = js::truthy(c.get("started"));
             let resume = started_flag
                 || tokio::task::spawn_blocking(move || if ai == crate::provider::CLAUDE { me.session_exists(&sid2) } else { crate::provider::transcript(ai, &sid2).is_some() }).await.unwrap_or(false);
-            // STAND-IN (R9): the board's browsers (`board.runBrowsers`); runs get none until R9.
             {
                 let st = run.state.lock();
                 if st.stop_requested || self.shutting_down.load(Ordering::SeqCst) {
@@ -881,16 +886,54 @@ impl QuickChats {
                 let name = tokio::task::spawn_blocking(move || team.map_or_else(|| ai.to_string(), |t| t.who(&sl).name_of_ai(ai))).await.ok();
                 crate::activity::start_by(crate::activity::Kind::Floating, &slug, None, s(&c, "title"), name.as_deref(), Some(&id))
             };
+            // Each attempt (including account retries) owns a fresh grant, never a ticket's.
+            let lease = format!("chat:{slug}/{id}/{}", text::random_uuid());
+            let runs = self.browser_runs.get().and_then(Weak::upgrade);
+            if let Some(board) = &runs {
+                let out = self.chats_dir(&slug).join(&id).join("outputs");
+                let browsers = board.provider_browsers(&slug, &id, &lease, &out, ai).await;
+                // Only the daemon creates chat output folders. A screenshot finishing after
+                // deletion must never recreate one. Serialize with deletion and check the chat still exists.
+                if !browsers.servers.is_empty() {
+                    let me = self.arc();
+                    let file = self.file(&slug, &id);
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let _w = me.writes.lock();
+                        if file.is_file() {
+                            let _ = std::fs::create_dir_all(out);
+                        }
+                    }).await;
+                }
+                setup.features.chrome &= !browsers.no_chrome;
+                if let Some(tools) = setup.tools.as_mut() {
+                    tools.servers.extend(browsers.servers);
+                }
+                if let Some(note) = browsers.note {
+                    setup.instructions = Some(format!("{}\n\n{note}", setup.instructions.unwrap_or_default()));
+                }
+            }
             let handle = {
                 let mut st = run.state.lock();
-                let h = provider.start(setup, RunWatch { on_event, on_waiting: None, stall_ms: 0, on_stall: None });
-                st.handle = Some(h.clone());
-                h
+                if st.stop_requested || self.shutting_down.load(Ordering::SeqCst) {
+                    None
+                } else {
+                    let h = provider.start(setup, RunWatch { on_event, on_waiting: None, stall_ms: 0, on_stall: None });
+                    st.browser_lease = Some(lease.clone());
+                    st.handle = Some(h.clone());
+                    Some(h)
+                }
             };
-            let out = handle.wait().await;
+            let result = match handle {
+                Some(h) => Some((h.wait().await, h)),
+                None => None,
+            };
+            if let Some(b) = runs.and_then(|r| r.browsers.clone()) {
+                let _ = tokio::task::spawn_blocking(move || b.release_lease(&lease)).await;
+            }
             if let Some(conns) = self.connections.get() {
                 conns.release(&conn_key);
             }
+            let Some((out, handle)) = result else { return Ok(()) };
             let draft = {
                 let mut st = run.state.lock();
                 st.draft_gen += 1;
@@ -1190,7 +1233,6 @@ impl QuickChats {
                 }
             }
         }
-        // STAND-IN (R9): board browsers' MCP servers (`browserServers`).
         let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "ckanban".into());
         BoardTools { servers, ckanban: vec![exe, "mcp".into()] }
     }
@@ -1242,7 +1284,14 @@ impl QuickChats {
         if let Some(h) = &st.handle {
             h.stop();
         }
+        let lease = st.browser_lease.take();
         drop(st);
+        if let Some(lease) = lease
+            && let Some(board) = self.browser_runs.get().and_then(Weak::upgrade)
+            && let Some(b) = &board.browsers
+        {
+            b.release_lease(&lease);
+        }
         self.emit_activity(slug, id, Some("Stopping…"));
     }
 
@@ -1270,15 +1319,27 @@ impl QuickChats {
         }
         let me = self.arc();
         let (s1, i1) = (slug.to_string(), id.to_string());
-        let _ = tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             let _w = me.writes.lock();
             let file = me.file(&s1, &i1);
+            let dir = me.chats_dir(&s1).join(&i1);
+            if dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+                let outputs = dir.join("outputs");
+                if let Err(e) = std::fs::remove_dir_all(outputs)
+                    && e.kind() != std::io::ErrorKind::NotFound
+                {
+                    return fail(500, "could not delete the chat screenshots");
+                }
+                // Preserve any unrelated files alongside outputs.
+                let _ = std::fs::remove_dir(dir);
+            }
             me.index.wrote(&s1, &i1, || std::fs::remove_file(&file), None).ok();
             for f in [me.activity_path(&s1, &i1), me.simplified_path(&s1, &i1), me.side_spend_path(&s1, &i1), me.context_path(&s1, &i1)] {
                 let _ = std::fs::remove_file(f);
             }
+            Ok(())
         })
-        .await;
+        .await.unwrap_or_else(|_| fail(500, "chat deletion failed"))?;
         self.bus.emit_json(json!({ "type": "chat.updated", "profile": slug, "id": id, "chat": null }));
         Ok(())
     }

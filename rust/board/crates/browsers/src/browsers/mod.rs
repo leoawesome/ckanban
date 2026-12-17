@@ -165,8 +165,24 @@ impl Browsers {
         // A huddle helper (it can't take_devices) uses its host ticket's turn, and takes it for the host when it is free
         // and nobody waits (never queues); that take ends with the helper's run (`release_lease`).
         let d = devices.clone();
+        let weak = Arc::downgrade(&board_browsers);
         board_browsers.set_turn_check(Arc::new(move |key: &str, h: &board_browsers::Holder, id: &str| {
-            if h.kind == "huddle" { d.try_take(&h.slug, &h.id, id, key) } else { d.holds(&h.slug, &h.id, id) }
+            if h.kind == "chat" {
+                // Chat ids are independent of ticket ids. Never borrow a ticket's turn.
+                if !d.try_take(&h.slug, &format!("chat:{}", h.id), id, key) {
+                    return false;
+                }
+                // A stop can revoke the grant between the claim check and taking the turn.
+                if !weak.upgrade().is_some_and(|bb| bb.has_grant(key)) {
+                    d.release_helper(key);
+                    return false;
+                }
+                true
+            } else if h.kind == "huddle" {
+                d.try_take(&h.slug, &h.id, id, key)
+            } else {
+                d.holds(&h.slug, &h.id, id)
+            }
         }));
         // A sign-in pause started or ended: the task's card and page show it (its view's `signInPause`).
         let (b, l) = (bus.clone(), lookup.clone());
@@ -318,7 +334,7 @@ impl Browsers {
             let Some(hs) = b.get_mut("holders").and_then(Value::as_array_mut) else { continue };
             for h in hs.iter_mut() {
                 let (Some(slug), Some(id)) = (h.get("slug").and_then(Value::as_str).map(str::to_string), h.get("id").and_then(Value::as_str).map(str::to_string)) else { continue };
-                let title = self.lookup.ticket(&slug, &id).and_then(|t| t.get("title").cloned()).unwrap_or(Value::Null);
+                let title = if h["kind"] == "chat" { Value::Null } else { self.lookup.ticket(&slug, &id).and_then(|t| t.get("title").cloned()).unwrap_or(Value::Null) };
                 let board = self.lookup.profile(&slug).and_then(|p| p.get("name").cloned()).unwrap_or_else(|| json!(slug));
                 if let Some(o) = h.as_object_mut() {
                     o.insert("title".into(), title);
@@ -343,8 +359,7 @@ impl Browsers {
             }
             let v = views.iter().find(|v| v.device.name == id);
             let used_by = v.and_then(|v| v.using.first()).map(|u| {
-                let mut m = u.to_json();
-                m.insert("title".into(), self.lookup.ticket(&u.slug, &u.id).and_then(|t| t.get("title").cloned()).unwrap_or(Value::Null));
+                let mut m = self.named_device_user(u);
                 m.insert("board".into(), self.lookup.profile(&u.slug).and_then(|p| p.get("name").cloned()).unwrap_or_else(|| json!(u.slug)));
                 Value::Object(m)
             });
@@ -380,12 +395,22 @@ impl Browsers {
         Value::Object(m)
     }
 
+    fn named_device_user(&self, u: &devices::DeviceUser) -> serde_json::Map<String, Value> {
+        let mut m = u.to_json();
+        let title = if u.id.starts_with("chat:") {
+            m.insert("kind".into(), json!("chat"));
+            json!("a quick chat")
+        } else {
+            self.lookup.ticket(&u.slug, &u.id).and_then(|t| t.get("title").cloned()).unwrap_or(Value::Null)
+        };
+        m.insert("title".into(), title);
+        m
+    }
+
     /// `deviceViews`: every device, who uses it and who waits, with each ticket's title and board name.
     pub fn device_views(&self) -> Value {
         let who = |u: &devices::DeviceUser| {
-            let mut m = u.to_json();
-            let title = self.lookup.ticket(&u.slug, &u.id).and_then(|t| t.get("title").cloned()).unwrap_or(Value::Null);
-            m.insert("title".into(), title);
+            let mut m = self.named_device_user(u);
             let board = self.lookup.profile(&u.slug).and_then(|p| p.get("name").cloned()).unwrap_or_else(|| json!(u.slug));
             m.insert("board".into(), board);
             Value::Object(m)
@@ -620,6 +645,32 @@ mod tests {
 
     /// A huddle helper (no take_devices) takes its host ticket's turn when the browser is free and nobody waits,
     /// is refused while another task has it, and frees the turn when its run ends.
+    #[tokio::test]
+    async fn chat_takes_only_a_free_turn_and_cannot_pause_a_ticket() {
+        let d = tempfile::tempdir().unwrap();
+        let deps = board_browsers::tests::running_deps(d.path(), Arc::new(Mutex::new(1_000_000.0)), Arc::new(Mutex::new(Vec::new())));
+        board_lists(d.path(), &[("b", r#"[{"kind":"board","id":"biz-whatsapp"}]"#)]);
+        let b = Browsers::with_deps(d.path(), Arc::new(FileLookup::new(d.path())), Arc::new(crate::api::StandIn), deps);
+        b.board_browsers.init().await;
+        let (id, bb) = ("biz-whatsapp", &b.board_browsers);
+        let lease = "chat:b/t1/reply";
+        let token = bb.grant(lease, &[id.to_string()], Holder { kind: "chat", slug: "b".into(), id: "t1".into() });
+        assert!(matches!(b.devices.take("b", "t1", &json!([id]), 0.0).await.unwrap(), TakeResult::Got { .. }));
+        let busy = bb.claim(&token, id).await.unwrap_err();
+        assert_eq!(busy.status, 409);
+        assert!(!busy.message.contains("take_devices"));
+        b.devices.release("b", "t1", None).unwrap();
+        bb.claim(&token, id).await.unwrap();
+        assert!(b.devices.holds("b", "chat:t1", id));
+        assert_eq!(bb.ask_sign_in(&token, id, None, None, 0.0).await.unwrap_err().status, 403);
+        assert!(!bb.sign_in_waits("b", "t1", None));
+        assert!(matches!(b.devices.take("b", "t2", &json!([id]), 0.0).await.unwrap(), TakeResult::Waiting { .. }));
+        b.release_lease(lease);
+        assert!(b.devices.holds("b", "t2", id));
+        assert_eq!(bb.in_use(id), 0);
+        assert_eq!(bb.claim(&token, id).await.unwrap_err().status, 403);
+    }
+
     #[tokio::test]
     async fn a_huddle_helper_takes_its_tasks_turn_when_free_and_frees_it_when_it_ends() {
         let d = tempfile::tempdir().unwrap();

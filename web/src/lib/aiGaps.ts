@@ -14,7 +14,7 @@ export function gapReason(gap: AiGap, name: string): string {
     case "rewind": return `${name} can't go back to an earlier message: its program has no way to cut a chat.`;
     case "slashCommands": return `The / menu's skills and commands don't work with ${name}.`;
     case "artifacts": return `${name} can't publish web pages.`;
-    case "browser": return `${name} can't drive a browser here; it can read pages and search the web.`;
+    case "browser": return `${name} can use a browser if the board provides one for this ticket. It has no browser of its own.`;
     case "branch": return `${name} can't copy its chat into a new ticket.`;
     case "terminal": return `${name}'s chat can't be opened in your terminal.`;
     case "contextPanel": return `${name} reports how full its memory is, not what fills it.`;
