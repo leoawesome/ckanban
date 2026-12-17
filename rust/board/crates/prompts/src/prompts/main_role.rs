@@ -11,14 +11,16 @@ use super::rules::{
 use super::types::{Comment, MainRole, Question, Ticket, ToolRole};
 use crate::cat;
 
+const RELEASE_RULE: &str = "Follow the project's release rules first. If unspecified, use your judgment. If the project requires pushing directly to main, have a release task (or the live feature's fix task) do it without a pull request. Skip `land_milestone` in that case. Otherwise it's optional when compatible. Report the outcome with `update_status`.";
+
 fn milestone_rule(r: &MainRole) -> &'static str {
     if r.in_place || !can_commit(&r.repo) {
-        return "call `land_milestone` with a one-line summary: the tool tickets already edited the project folder itself, so it only records the milestone in the status.";
+        return "The tool tickets already edited the project folder itself, so `land_milestone` only records your one-line summary in the status.";
     }
     if r.repo == "remote" {
-        "call `land_milestone` with a one-line summary: the board pushes your copy and opens one pull request for it (or updates the open one), and records it in the status."
+        "Given a one-line summary, `land_milestone` pushes your copy and opens one pull request for it (or updates the open one), and records it in the status."
     } else {
-        "call `land_milestone` with a one-line summary: the board merges your copy into the project folder (there is no remote, so no pull request) and records it in the status."
+        "Given a one-line summary, `land_milestone` merges your copy into the project folder (there is no remote, so no pull request) and records it in the status."
     }
 }
 
@@ -60,9 +62,11 @@ pub fn main_ticket_rules(r: &MainRole) -> String {
         self_land_rule(r),
         "\n- Results come back as events: read a tool ticket's report (its path is in the event) before you decide or ask it anything. To ask a tool ticket about its work, use `ask_ticket` (the answer comes back as an event, in at most 5 sentences). To answer a tool ticket's question, use `chat_ticket`: that resumes it.\n- Build and fix tickets merge into this ticket's copy themselves",
         some_text(&r.branch).map(|b| format!(" (branch `{b}`)")).unwrap_or_default(),
-        ". Land per milestone, not only at the end (for example before a test round that needs the work deployed): ",
+        ". Land per milestone, not only at the end (for example before a test round that needs the work deployed). ",
+        RELEASE_RULE,
+        " ",
         milestone_rule(r),
-        " If it refuses because the work can't be landed cleanly, start a fix tool ticket. You may run one review huddle on a milestone before landing it.\n- After each result or decision, keep the status current with `update_status`.\n- When you answer the user, say in plain words what the tool tickets found or did; don't paste their reports.\n- A main ticket can be part of another main ticket's feature: a sub-feature. It keeps its own card, chat, tasks and status, and its tasks report to it, never to the feature above it. ",
+        " If the tool refuses because the work can't be landed cleanly, start a fix tool ticket. You may run one review huddle on a milestone before landing it.\n- After each result or decision, keep the status current with `update_status`.\n- When you answer the user, say in plain words what the tool tickets found or did; don't paste their reports.\n- A main ticket can be part of another main ticket's feature: a sub-feature. It keeps its own card, chat, tasks and status, and its tasks report to it, never to the feature above it. ",
         sub,
         "\n- ",
         MAIN_GO_AHEAD,
@@ -73,11 +77,10 @@ pub fn main_ticket_rules(r: &MainRole) -> String {
 }
 
 /// The Rules line of a main ticket's work run (`mainWhere`).
-pub fn main_where(r: &MainRole) -> String {
+pub fn main_where(_r: &MainRole) -> String {
     cat!(
-        "You are the main ticket: you never edit the project's files (not even through the shell). Every change, even one line, goes to a tool ticket you create with `create_ticket`; landing goes through `land_milestone`",
-        if r.in_place || !can_commit(&r.repo) { "" } else { " once your copy has a milestone's work" },
-        ".",
+        "You are the main ticket: you never edit the project's files (not even through the shell). Every change, even one line, goes to a tool ticket you create with `create_ticket`. ",
+        RELEASE_RULE,
     )
 }
 
@@ -91,8 +94,8 @@ fn tool_land_rule(r: &ToolRole) -> String {
     }
     match some_text(&r.main_branch) {
         None => format!("If it changes files: edit them in place in the project folder (tool tickets edit it one at a time). Don't push or open a pull request; prUrl is null. {list}"),
-        Some(b) if r.land_on_main => format!("If it changes files: commit them on this branch. The feature is already live on the project's main branch, so this fix lands itself (its \"{}\" section). When your work is done and the checks your instructions name pass: (1) run `git merge {b}` in this worktree to bring in what other tool tickets merged meanwhile, sort out any clashes here and commit. (2) Land only your own commits on the main branch: list them with `git log --reverse --no-merges --format=%H {b}..HEAD` (the feature copy still holds commits from before the feature was squashed onto main, so never merge or rebase this whole branch onto main), cherry-pick them onto the up-to-date main branch in a separate temporary worktree (for example `git fetch origin`, then `git worktree add <scratchpad>/land origin/main`; the local main branch when there is no remote), and land them the way the project's instructions say (for example its AGENTS.md or CLAUDE.md: checks, one commit, push to main, restart); remove the temporary worktree after. If the project's instructions don't say how to land, don't land on main yourself: say so in your summary and the main ticket lands it. (3) Call the ckanban `merge_into_main` tool so the feature copy has the fix too; if it says the main copy moved, merge again and retry; after 3 failed tries end with status \"blocked\". {TEST_ONCE} prUrl is null unless the project's instructions made you open a pull request. Say in your summary which commit landed on main and whether a restart is pending, done or skipped. {list}", &LAND_ON_MAIN_HEADING[3..]),
-        Some(b) => format!("If it changes files: commit them on this branch. Don't push, open a pull request or merge into the project folder: the main ticket lands the work. When your work is done: run `git merge {b}` in this worktree to bring in what other tool tickets merged meanwhile, sort out any clashes here in your copy, re-run the checks your instructions name, commit, then call the ckanban `merge_into_main` tool. If it says the main copy moved, merge again and retry; after 3 failed tries end with status \"blocked\". {TEST_ONCE} prUrl is null. {list}"),
+        Some(b) if r.land_on_main => format!("If it changes files: commit them on this branch. The feature is already live on the project's main branch, so this fix lands itself (its \"{}\" section). When your work is done and the checks your instructions name pass: (1) run `git merge {b}` in this worktree to bring in what other tool tickets merged meanwhile, sort out any clashes here and commit. (2) Land only your own commits on the main branch: list them with `git log --reverse --no-merges --format=%H {b}..HEAD` (the feature copy still holds commits from before the feature was squashed onto main, so never merge or rebase this whole branch onto main), cherry-pick them onto the up-to-date main branch in a separate temporary worktree (for example `git fetch origin`, then `git worktree add <scratchpad>/land origin/main`; the local main branch when there is no remote), and land them the way the project's instructions say (for example its AGENTS.md or CLAUDE.md: checks, one commit, push to main, restart); remove the temporary worktree after. If directed to push directly to main, do so without a pull request. If the project's instructions don't say how to land, don't land on main yourself: report that so the main ticket can choose the release path. (3) Call the ckanban `merge_into_main` tool so the feature copy has the fix too; if it says the main copy moved, merge again and retry; after 3 failed tries end with status \"blocked\". {TEST_ONCE} prUrl is null unless the project's instructions made you open a pull request. Say in your summary which commit landed on main and whether a restart is pending, done or skipped. {list}", &LAND_ON_MAIN_HEADING[3..]),
+        Some(b) => format!("For an explicitly assigned release of the feature copy, follow the project's release rules after approval and required checks. If directed to push directly to main, do so without a pull request and report the result. {TEST_ONCE} {list} Otherwise, if it changes files: commit them on this branch. Don't push, open a pull request or merge into the project folder: the main ticket lands the work. When your work is done: run `git merge {b}` in this worktree to bring in what other tool tickets merged meanwhile, sort out any clashes here in your copy, re-run the checks your instructions name, commit, then call the ckanban `merge_into_main` tool. If it says the main copy moved, merge again and retry; after 3 failed tries end with status \"blocked\". {TEST_ONCE} prUrl is null. {list}"),
     }
 }
 
@@ -248,7 +251,9 @@ pub fn tool_chat_prompt(t: &Ticket, text: &str, r: &ToolRole) -> String {
 /// A main ticket's chat note in act mode (`mainChatRules`).
 pub fn main_chat_rules(t: &Ticket, r: &MainRole, output_dir: &str) -> String {
     cat!(
-        "Work through tool tickets: you never change this project's files yourself, not even one line and not through the shell. Answer questions from what you know, the status and the tool tickets' reports; changes, checks and longer research go to tool tickets, and when you start one, tell the user in a sentence or two what you started. Discussion is not a go-ahead: follow the go-ahead rule in your main ticket rules. Landing goes through `land_milestone`. Save research or writing you produce yourself in ",
+        "Work through tool tickets: you never change this project's files yourself, not even one line and not through the shell. Answer questions from what you know, the status and the tool tickets' reports; changes, checks and longer research go to tool tickets, and when you start one, tell the user in a sentence or two what you started. Discussion is not a go-ahead: follow the go-ahead rule in your main ticket rules. ",
+        RELEASE_RULE,
+        " Save research or writing you produce yourself in ",
         output_dir,
         "; what a tool ticket would otherwise look up again goes in your one short notes file, ",
         output_dir,
@@ -307,7 +312,9 @@ pub fn main_wake_prompt(t: &Ticket, o: &MainWake) -> String {
         )
     } else {
         cat!(
-            "Decide each update: read the report it names (its ## Checks: a check the task's description or the project requires that was skipped or failed means that task isn't finished; send it back with chat_ticket or start a fix ticket before you build on it), then answer a question (chat_ticket), retry or replace a failed ticket, start the next tool tickets (create_ticket), land a milestone (land_milestone) or tell the user what you need. Update the status. Then end the run; the board wakes you again with the next results. ",
+            "Decide each update: read the report it names (its ## Checks: a check the task's description or the project requires that was skipped or failed means that task isn't finished; send it back with chat_ticket or start a fix ticket before you build on it), then answer a question (chat_ticket), retry or replace a failed ticket, start the next tool tickets (create_ticket), land a milestone or tell the user what you need. ",
+            RELEASE_RULE,
+            " Then end the run; the board wakes you again with the next results. ",
             if fin { "Nothing is running now: if the goal isn't met yet, start the next step; if it is, land it and tell the user." } else { "" },
         )
     };
@@ -349,6 +356,27 @@ mod tests {
             main_branch: Some("ck/t_main".into()),
             output_dir: "/x/t_tool/outputs".into(),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn release_guidance_respects_project_rules() {
+        let r = MainRole { repo: "remote".into(), ..Default::default() };
+        let t = Ticket { id: "t_1".into(), title: "T".into(), ..Default::default() };
+        for prompt in [main_ticket_rules(&r), main_where(&r), main_chat_rules(&t, &r, "/out"), main_wake_prompt(&t, &MainWake::default())] {
+            assert!(prompt.contains("project's release rules"));
+            assert!(prompt.contains("directly to main"));
+            assert!(prompt.contains("without a pull request"));
+            assert!(prompt.contains("optional"));
+            assert!(!prompt.contains("call `land_milestone`"));
+        }
+        let rules = main_ticket_rules(&r);
+        assert!(rules.contains("opens one pull request"));
+        assert!(rules.contains("update_status"));
+        for existing in [true, false] {
+            let prompt = crate::prompts::rules::land_rule("remote", false, existing, None);
+            assert!(prompt.contains("directly to main"));
+            assert!(prompt.contains("use your judgment"));
         }
     }
 
@@ -444,6 +472,7 @@ mod tests {
     fn a_fix_marked_land_on_main_lands_only_its_own_commits() {
         let usual = tool_rules(&role(None));
         assert!(usual.contains("Don't push, open a pull request or merge into the project folder: the main ticket lands the work."));
+        assert!(usual.contains("explicitly assigned release") && usual.contains("without a pull request"));
         assert!(usual.contains(TEST_ONCE) && !usual.contains("cherry-pick"));
         let r = ToolRole { land_on_main: true, ..role(None) };
         let own = tool_rules(&r);

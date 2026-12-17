@@ -676,11 +676,12 @@ pub fn land_rule(repo: &str, in_place: bool, existing: bool, home: Option<&Home>
     if repo == "local" {
         return format!("{} {TEST_ONCE}", local_land(home));
     }
-    if existing {
-        format!("If it changes files: commit your changes, push the branch and open a pull request with `gh pr create` (if one already exists, push new commits to the same branch to update it), and include the PR URL in the result line. If `gh` isn't available, push the branch and say in your summary that the pull request still needs opening. {TEST_ONCE}")
+    let pr = if existing {
+        "update the open pull request by pushing to its branch, or open one with `gh pr create`"
     } else {
-        format!("If it changes files: commit your changes, push the branch, open a pull request with `gh pr create`, and include the PR URL in the result line. If `gh` isn't available, push the branch and say in your summary that the pull request still needs opening. {TEST_ONCE}")
-    }
+        "push the branch and open a pull request with `gh pr create`"
+    };
+    format!("If it changes files: commit your changes and follow the project's release rules first. If unspecified, use your judgment. If directed to push directly to main, do so without a pull request and set prUrl to null. Only for a pull request workflow, {pr} and include its URL in the result line. In that workflow, if `gh` isn't available, push the branch and report any pull request still needed. {TEST_ONCE}")
 }
 
 const AUTO_HUDDLE_WHEN: &str = r#"Most work lands without a review huddle. Start one only if the change does at least one of these (it is the `trigger` you name):
