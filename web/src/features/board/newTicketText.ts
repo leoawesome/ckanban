@@ -1,5 +1,9 @@
-// Plain helpers for the New ticket form, kept apart from the component so tests can import them.
-
-/** The quiet line in the New ticket form when the new ticket will be a main ticket (http.ts: top level, not added to a feature, not continuing a Claude Code chat). */
-export const MAIN_HINT = "You talk to this ticket. Bigger work is split into tasks that run on their own, and the Tasks tab shows the progress.";
-export const mainHint = (partOf: string | undefined, sessionId: string | undefined) => (partOf || sessionId ? null : MAIN_HINT);
+/** A newline typed by the user separates the title from the details. Soft wraps do not. */
+export function splitNote(note: string, attachments: string) {
+  const text = note.trimStart();
+  const end = text.indexOf("\n");
+  const title = (end < 0 ? text : text.slice(0, end)).trimEnd();
+  const details = end < 0 ? "" : text.slice(end + 1);
+  const separator = details && attachments && !details.endsWith("\n") ? "\n" : "";
+  return { title, body: details + separator + attachments };
+}

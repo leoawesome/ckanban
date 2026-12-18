@@ -48,8 +48,11 @@ export function startSentence(mates: Teammate[], m: Teammate, clock: (iso: strin
 export const everyoneRests = (mates: Teammate[]): boolean => mates.length > 1 && mates.every((m) => !m.canWork && !!m.restsTill);
 
 /** The main button: what it does. */
-export const startLabel = (m: Teammate | null, clock: (iso: string) => string): string =>
-  !m || m.canWork ? "Create and start" : m.restsTill ? `Create, starts at ${clock(m.restsTill)}` : "Create, starts by itself";
+export const startLabel = (m: Teammate | null, clock: (iso: string) => string, asks: boolean): string => {
+  if (!m) return "Create and start";
+  if (m.canWork) return asks ? `Ask @${m.name}` : `Start with @${m.name}`;
+  return m.restsTill ? `@${m.name} starts at ${clock(m.restsTill)}` : `Wait for @${m.name}`;
+};
 
 /** The search in "All": the name, the nameplate and what it does. */
 export function findMates(mates: Teammate[], q: string): Teammate[] {

@@ -1496,11 +1496,8 @@ export function App() {
       {newTicket && profile && (
         <NewTicketDialog
           slug={profile.slug}
-          folder={profile.path}
           profile={profile}
           mates={mates}
-          knownTags={knownTags}
-          tickets={tickets}
           onAddMate={() => setAddMate(true)}
           onSetup={openSetup}
           onClose={() => setNewTicket(false)}

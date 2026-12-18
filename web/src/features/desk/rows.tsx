@@ -1,7 +1,7 @@
 // Rows and small pieces built from a face: a teammate in a list, a choice in a picker, the row of faces above a message
 // box, and a seat on the bench. No fetching and no rules: the caller passes every word.
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
-import { ChevronRightIcon, PlusIcon } from "../../components/icons";
+import { ChevronRightIcon, MoreIcon, PlusIcon } from "../../components/icons";
 import { DeskFace, EmptySeat } from "./DeskFace";
 import { mateWords, type DeskMate, type DeskState } from "./desk";
 
@@ -100,6 +100,7 @@ export function RadioGroup({ label, className, children }: { label: string; clas
 }
 
 export interface FaceRowProps {
+  compact?: boolean;
   /** What the row asks, for screen readers: "Who do you ask?" */
   label: string;
   mates: (DeskMate & { state?: DeskState })[];
@@ -112,17 +113,20 @@ export interface FaceRowProps {
 
 /** Faces sitting on the desk's edge, one to pick: above the message box, and "Who starts at the desk". Scrolls sideways
  *  inside itself when there are more than fit. */
-export function FaceRow({ label, mates, picked, onPick, more }: FaceRowProps) {
+export function FaceRow({ label, mates, picked, onPick, more, compact }: FaceRowProps) {
   return (
     <div className="dk-faces">
       <RadioGroup label={label} className="dk-faces-in">
         {mates.map((m) => (
-          <button key={m.handle} type="button" role="radio" aria-checked={m.handle === picked} aria-label={mateWords(m, m.state)} className="dk-pick" onClick={() => onPick(m.handle)}>
-            <DeskFace mate={m} state={m.state} still={m.state !== "working"} /><span className="dk-pick-n" aria-hidden="true">@{m.handle}</span>
+          <button key={m.handle} type="button" role="radio" aria-checked={m.handle === picked} aria-label={mateWords(m, m.state)} title={compact ? `@${m.handle}` : undefined} className="dk-pick" onClick={() => onPick(m.handle)}>
+            <DeskFace mate={m} size={compact ? 44 : undefined} state={m.state} still={m.state !== "working"} /><span className="dk-pick-n" aria-hidden="true">@{m.handle}</span>
           </button>
         ))}
       </RadioGroup>
-      {more && <button type="button" className="dk-pick" onClick={more.onClick}><span className="dk-seat" aria-hidden="true"><PlusIcon size={16} /></span><span className="dk-pick-n">{more.label}</span></button>}
+      {more && <button type="button" className="dk-pick" onClick={more.onClick} title={more.label}>
+        <span className="dk-seat" aria-hidden="true">{compact && more.label === "All" ? <MoreIcon size={16} /> : <PlusIcon size={16} />}</span>
+        <span className={compact ? "sr-only" : "dk-pick-n"}>{more.label}</span>
+      </button>}
     </div>
   );
 }

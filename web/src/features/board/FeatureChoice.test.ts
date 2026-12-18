@@ -1,13 +1,5 @@
 import { expect, test } from "bun:test";
-import { MAIN_HINT, mainHint } from "./newTicketText";
 import { plural } from "../team/teamText";
-
-test("the New ticket form shows the main-ticket hint only for a top-level ticket", () => {
-  expect(mainHint(undefined, undefined)).toBe(MAIN_HINT);
-  expect(MAIN_HINT).toContain("Tasks tab");
-  expect(mainHint("t_feature", undefined)).toBeNull();
-  expect(mainHint(undefined, "session-1")).toBeNull();
-});
 
 test("feature suggestion counts tickets in plain words", () => {
   expect(plural(1, "ticket")).toBe("1 ticket");

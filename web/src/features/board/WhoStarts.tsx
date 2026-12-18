@@ -43,13 +43,14 @@ export function WhoStarts({ mates, boardAi, only, picked, asks, onPick, onAdd, o
   }
   const face = (m: Teammate) => ({ ...deskMate(m.name, { ai: m.runsOn.ai, name: m.label, saved }), state: m.canWork ? "plain" as const : "resting" as const });
   const row = faceRow(list, startsFirst(list, boardAi), phone ? ROW_PHONE : ROW_DESKTOP);
+  // Keep a teammate picked through search visible, even when their usual slot is off the row.
+  const visible = row.shown.includes(picked) ? row.shown : [...row.shown.slice(0, -1), picked];
   const says = startSentence(list, picked, clock, asks);
   return (
     <div className="who-starts">
-      <span className="field-label" aria-hidden>Who starts at the desk</span>
-      <FaceRow label="Who starts at the desk" mates={row.shown.map(face)} picked={picked.name} onPick={(h) => { const m = list.find((x) => x.name === h); if (m) onPick(m); }}
+      <FaceRow compact label="Who starts at the desk" mates={visible.map(face)} picked={picked.name} onPick={(h) => { const m = list.find((x) => x.name === h); if (m) onPick(m); }}
         more={row.all ? { label: "All", onClick: () => setAll(true) } : list.length === 1 && !only ? { label: "Add", onClick: onAdd } : undefined} />
-      <p className="who-says" role="status">{everyoneRests(list) && "Everyone is resting. "}<b>{says.who}</b>{says.rest}</p>
+      <p className={picked.canWork ? "sr-only" : "who-says"} role="status">{everyoneRests(list) && "Everyone is resting. "}<b>{says.who}</b>{says.rest}</p>
       {all && <EveryoneSheet list={list} picked={picked} face={face} onPick={(m) => { onPick(m); setAll(false); }} onClose={() => setAll(false)} />}
     </div>
   );

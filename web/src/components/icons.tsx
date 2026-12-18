@@ -53,6 +53,7 @@ export const ArrowUpIcon = (p: IconProps) => svg(<path d="M8 13V3M4 7l4-4 4 4" /
 export const MoreIcon = (p: IconProps) => svg(<><circle cx="3.5" cy="8" r=".9" fill="currentColor" /><circle cx="8" cy="8" r=".9" fill="currentColor" /><circle cx="12.5" cy="8" r=".9" fill="currentColor" /></>, p);
 export const SearchIcon = (p: IconProps) => svg(<><circle cx="7" cy="7" r="4.2" /><path d="M10.2 10.2L13.5 13.5" /></>, p);
 export const TerminalIcon = (p: IconProps) => svg(<><rect x="2" y="3" width="12" height="10" rx="1.8" /><path d="M5 6.5L7 8.3 5 10M8.5 10.5H11" /></>, p);
+export const BoltIcon = (p: IconProps) => svg(<path d="M9.5 1 2.5 9h5l-1 6 7-8h-5z" />, p);
 export const ChatIcon = (p: IconProps) => svg(<path d="M3.8 2.8h8.4c.7 0 1.3.6 1.3 1.3v5.6c0 .7-.6 1.3-1.3 1.3H7.5L4.5 13.5V11h-.7c-.7 0-1.3-.6-1.3-1.3V4.1c0-.7.6-1.3 1.3-1.3z" />, p);
 /** A line you can write on (a nameplate). */
 export const PenIcon = (p: IconProps) => svg(<path d="M10.8 2.8l2.4 2.4-7.6 7.6-3 .6.6-3z" />, p);

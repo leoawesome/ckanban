@@ -31,6 +31,7 @@ Many ckanban users don't know git. Their project may be a plain folder, a git re
 ## Every UI change works on desktop and phone
 
 The board is used on phones as much as on a Mac.
+- During design planning, show every option in both phone and desktop layouts. Include a visible size switch or separate previews so the user can compare them without resizing the window.
 - Every change in `web/` must work at phone width (about 390px, touch) and at a desktop width; the breakpoint is `PHONE_QUERY` (720px) in `web/src/hooks/usePhone.ts`.
 - Before it lands, check it at both: take screenshots at about 390x844 and at a desktop size (e.g. 1280x800) of every screen you changed, and look at them.
 - Phone basics: tap targets at least 40-44px, 16px text in fields (no iPhone zoom), no sideways scroll, nothing hidden behind the keyboard. Dialogs use `Modal.tsx`, which already gives the phone sheet, keyboard fit and swipe to close; long settings windows follow the Automations window (list then detail on phone).

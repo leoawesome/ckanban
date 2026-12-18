@@ -898,7 +898,7 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
 /* New ticket on desktop: in the middle of the screen, not near the top (the phone keeps its bottom sheet). */
 @media (min-width: 721px) {
   /* Auto margins centre it yet let a tall form scroll from its top instead of being cut off. */
-  .modal.new-ticket-modal { margin-block: auto; transform-origin: center; }
+  .modal.new-ticket-modal { max-width: 568px; margin-block: auto; transform-origin: center; }
 }
 .modal-head { display: flex; align-items: center; padding: var(--sp-5) var(--sp-5) var(--sp-2); }
 .modal-head h3 { margin: 0; flex: 1; font-size: var(--fs-lg); }
@@ -5213,16 +5213,9 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   }
   .modal.new-ticket-modal::before { content: ""; display: block; width: 40px; height: 5px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--muted) 45%, transparent); margin: var(--sp-3) auto 0; }
   .new-ticket-modal .modal-head { padding-top: var(--sp-2h); }
-  .new-ticket-modal .mode-hint-text .info-tip { min-height: var(--tap); min-width: var(--tap); margin: calc(-1 * var(--sp-4)) 0; vertical-align: middle; }
-  /* Stacked on a phone, so "Board default (medium)" and the model name read in full. */
-  .new-ticket-reset { min-height: var(--tap); }
-  .new-ticket-run-panel { gap: var(--sp-3); flex-direction: column; }
   .new-ticket-run-panel .select-trigger { font-size: var(--fs-lg); }
   .new-ticket-actions .btn.primary:disabled { opacity: 1; background: var(--surface-2); border-color: var(--border); color: var(--muted); }
   .new-ticket-actions .btn.ghost:disabled { opacity: 0.55; }
-  .new-ticket-modal .link-btn.new-ticket-from-chat { display: flex; align-items: center; justify-content: center; min-height: var(--tap); margin: calc(-1 * var(--sp-2)) 0 0; padding: 0 var(--sp-4); }
-  .new-ticket-modal .tag-add { min-height: var(--tap); padding: 0 var(--sp-4); font-size: var(--fs-md); }
-  .new-ticket-modal .tag-editor .tag-input { font-size: var(--fs-lg); min-height: var(--tap); }
 
   /* Team: Undo / Redo go under their lesson instead of squeezing it into a narrow column. */
   .phone-team .ln-row { flex-wrap: wrap; }
@@ -5659,33 +5652,54 @@ a.tk-link:hover { text-decoration-style: solid; }
   flex: none; padding: var(--sp-3) var(--sp-5) calc(var(--sp-3) + env(safe-area-inset-bottom)); border-top: 1px solid var(--border);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.new-ticket-modal .form { gap: var(--sp-3h); }
-.new-ticket-hint { display: flex; flex-direction: column; gap: var(--sp-2); margin-top: calc(-1 * var(--sp-2)); }
-/* The tag row inside the description box, above its toolbar (# Tag opens it). */
-.new-ticket-tags { padding: var(--sp-1) var(--sp-4) var(--sp-3); }
-.btn.small.desc-editor-pick.new-ticket-tag-btn { margin-left: 0; }
-/* Save for later and a wide Start on one row; "Continue a Claude Code chat" a quiet link under them. */
-.form-actions.new-ticket-actions { justify-content: stretch; }
-.new-ticket-actions .btn { justify-content: center; min-height: 40px; }
-.new-ticket-actions .btn.primary { flex: 1; }
+/* New ticket keeps the note and attachments together, above the avatar and mode choices. */
+.new-ticket-modal .form { gap: var(--sp-3h); padding-top: var(--sp-2); }
+.new-ticket-modal .form > label { font-weight: 400; }
+.new-ticket-modal .desc-editor textarea { font-size: var(--fs-lg); resize: none; }
+.desc-editor-foot.note-tools { gap: var(--sp-2); padding: var(--sp-1) var(--sp-2); border: 0; }
+.note-tools .image-pick-group .btn.image-pick {
+  border: 0; background: transparent; box-shadow: none; min-height: var(--tap); padding: 0 var(--sp-3);
+  font-size: var(--fs-md); color: var(--muted); font-weight: 500;
+}
+.note-tools .icon-btn { margin-left: auto; width: var(--tap); height: var(--tap); }
+.note-tools .icon-btn[aria-expanded="true"] { background: var(--accent-soft); color: var(--accent-text); }
+.note-tools .image-pick-group .btn.image-pick:is(:hover, :active) { background: var(--surface-2); }
+.new-ticket-modal .form .segmented { align-self: stretch; }
+.new-ticket-modal .segmented button {
+  flex: 1; min-height: var(--tap); display: flex; align-items: center; justify-content: center; gap: var(--sp-2);
+  font-size: var(--fs-md);
+}
+.new-ticket-modal .segmented button.on .icon { color: var(--accent-text); }
+.new-ticket-actions .btn { justify-content: center; min-height: var(--tap); }
+.new-ticket-actions .btn.primary { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .new-ticket-actions .btn.ghost { border-color: var(--border); background: var(--surface); color: var(--text); }
-.link-btn.new-ticket-from-chat { align-self: center; color: var(--muted); font-weight: 500; }
-.link-btn.new-ticket-from-chat:hover { color: var(--text); }
-/* Under "More options": questions first or just do it, model and effort, a Claude Code chat to go on with. */
-.link-btn.new-ticket-more { align-self: flex-start; display: inline-flex; align-items: center; gap: var(--sp-2); }
-.new-ticket-more .icon { transition: transform var(--dur-fast); }
-.new-ticket-more[aria-expanded="true"] .icon { transform: rotate(180deg); }
-.new-ticket-options { display: flex; flex-direction: column; gap: var(--sp-3h); padding-bottom: var(--sp-2); }
-.new-ticket-options .new-ticket-from-chat { align-self: flex-start; }
-@media (max-width: 720px) { .link-btn.new-ticket-more { min-height: var(--tap); } }
-@media (min-width: 721px) { .new-ticket-modal:has(.new-ticket-options) textarea { max-height: 104px; } } /* the buttons stay in sight */
-/* "Who starts at the desk" (WhoStarts.tsx): the faces on the desk's edge and what will happen under them. */
-.who-starts { display: flex; flex-direction: column; gap: var(--sp-2); margin: 0 calc(-1 * var(--sp-5)); padding: var(--sp-4) var(--sp-5) 0; border-top: 1px solid var(--border); }
-.who-starts .dk-faces-in { flex-shrink: 1; min-width: 0; }
-.who-starts .dk-pick { flex-shrink: 1; min-width: var(--tap); -webkit-tap-highlight-color: transparent; }
-.who-starts .dk-faces:not(:has([aria-checked="true"])) > .dk-pick .dk-seat { outline: 2px solid var(--accent); outline-offset: 3px; }
-.who-starts .dk-faces { padding-top: var(--sp-3); }
-.who-starts .dk-faces { background-position: 0 var(--sp-6); background-position-y: calc(var(--sp-3) + 18px); }
+@media (min-width: 721px) {
+  .form-actions.new-ticket-actions {
+    margin: var(--sp-2) calc(-1 * var(--sp-5)) calc(-1 * var(--sp-1));
+    padding: var(--sp-4) var(--sp-5) 0; border-top: 1px solid var(--border);
+  }
+}
+@media (max-width: 720px) {
+  .new-ticket-actions .btn { flex: 1 0 auto; padding-inline: var(--sp-3); }
+  .new-ticket-actions .btn.primary { flex: 2 1 auto; }
+}
+.who-starts { position: relative; }
+.who-starts .dk-faces { background: none; align-items: center; gap: var(--sp-3); padding: var(--sp-1) 0; }
+.who-starts .dk-faces-in { flex-shrink: 1; min-width: 0; gap: var(--sp-3); }
+.who-starts .dk-pick {
+  position: relative; flex-shrink: 1; min-width: var(--tap); width: 56px; min-height: 56px;
+  justify-content: center; -webkit-tap-highlight-color: transparent;
+}
+.who-starts .dk-pick-n { display: none; }
+.who-starts .dk-pick .dk-seat { border: none; background: var(--surface-2); width: var(--tap); height: var(--tap); }
+.who-starts .dk-pick[aria-checked="true"]::after {
+  content: "✓"; position: absolute; right: 0; bottom: 0; border: 2px solid var(--surface); border-radius: var(--r-pill);
+  background: var(--accent-strong); color: var(--on-accent); width: 18px; line-height: 18px; font-size: var(--fs-xs);
+}
+@media (max-width: 720px) {
+  .who-starts .dk-faces:has(> .dk-pick) { justify-content: space-between; }
+  .who-starts .dk-faces:has(> .dk-pick) .dk-faces-in { flex: 1; justify-content: space-around; }
+}
 .who-says { margin: var(--sp-2) 0 0; min-height: 2.8em; font-size: var(--fs-sm); line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
 .who-says b { color: var(--text); font-weight: 600; }
 .who-empty { display: flex; align-items: center; gap: var(--sp-4); min-height: 60px; padding: var(--sp-2) 0; border: 0; border-radius: var(--r-sm); background: none; color: inherit; text-align: left; cursor: pointer; touch-action: manipulation; }
@@ -5707,8 +5721,6 @@ details.ai-note > ul { margin: var(--sp-2) 0 var(--sp-1); padding-left: var(--sp
 @media (max-width: 720px) { details.ai-note > summary { padding-block: var(--sp-3); } }
 .run-ai-fixed { padding: var(--sp-1) var(--sp-3h); font-size: var(--fs-xs); border-radius: var(--r-pill); background: var(--surface-2); color: var(--muted); }
 .run-ai-value { font-size: var(--fs-md); color: var(--text); }
-.new-ticket-reset { align-self: flex-start; }
-.new-ticket-reset:disabled { color: var(--muted); cursor: default; text-decoration: none; }
 .new-ticket-run-panel { display: flex; gap: var(--sp-3h); width: 100%; }
 .new-ticket-run-panel > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
 .new-ticket-run-panel .select-trigger { min-height: var(--tap); }
@@ -6307,7 +6319,7 @@ label.bset-row.disabled { cursor: default; }
   .tag-add, .segmented button, .hd-seg button, .act-btn, .board-bar .tag-filter .chip { min-height: var(--tap); }
   .board-bar .search input, .file-filter input { min-height: var(--tap); }
   .huddle-closed .link-btn, .link-btn.chat-more-files, .mini-link.run-settings-more,
-  .link-btn.new-ticket-from-chat, .link-btn.more-options, .link-btn.proposal-more {
+  .link-btn.more-options, .link-btn.proposal-more {
     display: inline-flex; align-items: center; min-height: var(--tap); padding: 0 var(--sp-2h); margin: calc(-1 * var(--sp-3h)) calc(-1 * var(--sp-2h));
   }
   .huddle-closed .link-btn { vertical-align: middle; }
@@ -7525,11 +7537,6 @@ ul.family-tab-tree { list-style: none; margin: 0; }
   .device-cap input { min-height: var(--tap); width: 64px; }
   .find-links-item { min-height: var(--tap); padding-top: var(--sp-3); padding-bottom: var(--sp-3); align-items: center; }
 }
-/* New ticket: labels sit close to their field; the reason Start is off sits left of the buttons. */
-.new-ticket-modal .form > .field-label { margin-bottom: calc(-1 * var(--sp-3)); color: var(--text); }
-.new-ticket-modal .form > .field-label .muted { font-weight: 400; }
-.new-ticket-why { flex: 1; align-self: center; }
-@media (max-width: 720px) { .new-ticket-why { flex-basis: 100%; text-align: center; } }
 /* Snippets: the Automations frame (list, then the picked one). */
 .snippets-modal .snippet-new { align-self: flex-start; display: inline-flex; align-items: center; gap: var(--sp-2); }
 .snippets-modal .snippet-hint { padding: var(--sp-5) var(--sp-6) 0; }
@@ -7600,11 +7607,6 @@ ul.family-tab-tree { list-style: none; margin: 0; }
   :is(.link-btn, .mini-link, .ws-act, .wake-note > summary)::after { height: var(--tap); }
   .steps-line > summary, .tool-row > summary, .md .path-fold-btn, .turn-bar .btn.turn-bar-btn { min-height: var(--tap); }
   /* D5: each ticket tab stays at least 44px wide; when they don't fit a 390px phone the strip scrolls sideways. */
-  /* D6: New ticket's Start is full width at the bottom, its "Add a title" hint above it, Save for later under it. */
-  .form-actions.new-ticket-actions { flex-wrap: wrap; }
-  .new-ticket-actions .btn { flex: 1 1 100%; min-height: var(--tap); }
-  .new-ticket-actions .new-ticket-why { order: -2; }
-  .new-ticket-actions .btn.primary { order: -1; }
 }
 @media (pointer: coarse) {
   /* D2: the step links and Show on board keep the 44px they had before the 24px desktop floor above them. */
@@ -8680,10 +8682,8 @@ button.jn-door:is(:hover, :focus-visible) .jn-door-face { transform: translateX(
   .jn-role:not(.have) small { display: none; }
   .link-btn.jn-all { min-height: var(--tap); }
   .kb-open .jn-join .jn-stage { flex-basis: 170px; }
-  .who-starts { padding-top: var(--sp-3); }
   .who-all-in > input { min-height: var(--tap); }
   .modal-overlay > .modal.who-all { height: 100%; }
-  .kb-open .new-ticket-actions .btn.ghost { display: none; }
 }
 
 /* ---- Team screen (features/team: Team.tsx, TeammateList, TeammatePage, TeamSheets, MemoryTab; squads in huddle/HuddleTemplates.tsx).

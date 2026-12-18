@@ -63,9 +63,10 @@ test("everyone rests only when nobody can work and all come back by themselves",
 });
 
 test("the button and the list say when", () => {
-  expect(startLabel(m("a"), clock)).toBe("Create and start");
-  expect(startLabel(m("a", { restsTill: at("16:00") }), clock)).toBe("Create, starts at 16:00");
-  expect(startLabel(m("a", { why: "x" }), clock)).toBe("Create, starts by itself");
+  expect(startLabel(m("a"), clock, true)).toBe("Ask @a");
+  expect(startLabel(m("a"), clock, false)).toBe("Start with @a");
+  expect(startLabel(m("a", { restsTill: at("16:00") }), clock, false)).toBe("@a starts at 16:00");
+  expect(startLabel(m("a", { why: "x" }), clock, false)).toBe("Wait for @a");
   expect(restsText(m("a"), clock)).toBeUndefined();
   expect(restsText(m("a", { restsTill: at("16:00") }), clock)).toBe("Resting till 16:00");
   expect(restsText(m("a", { why: "Not signed in." }), clock)).toBe("Not signed in");

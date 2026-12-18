@@ -15,12 +15,14 @@ const FILE_TYPES = "PDF, Word, Excel, PowerPoint, text or code";
  * its gallery straight away) and a paperclip for files; a mixed picker there only offers Camera / Files. With `merged`
  * a phone gets a paperclip for Photo and File in Quick Chat, or a "+" when the sheet also offers other actions.
  */
-export function ImagePickButton({ images, target, disabled, className = "", merged, extra }: {
+export function ImagePickButton({ images, target, disabled, className = "", merged, extra, split }: {
   images: ReturnType<typeof useImagePaste>;
   target: RefObject<HTMLTextAreaElement>;
   disabled?: boolean;
   className?: string;
   merged?: boolean;
+  /** Separate, labelled photo and file buttons on both screen sizes. */
+  split?: boolean;
   /** With `merged` on a phone: more rows in the "+" sheet, after Photo and File (the chat's Snippet, Skill, old chat). */
   extra?: MenuItem[];
 }) {
@@ -57,7 +59,7 @@ export function ImagePickButton({ images, target, disabled, className = "", merg
       </span>
     );
   }
-  if (phone) {
+  if (phone || split) {
     return (
       <span className="image-pick-group">
         <button type="button" className={`btn small image-pick ${className}`} disabled={disabled}
@@ -66,10 +68,11 @@ export function ImagePickButton({ images, target, disabled, className = "", merg
         </button>
         <button type="button" className={`btn small image-pick file-pick ${className}`} disabled={disabled}
           aria-label="Add file" title={`Add a file: ${FILE_TYPES}`} onClick={() => file.current?.click()}>
-          <PaperclipIcon />
+          <PaperclipIcon />{split && <span className="image-pick-label">File</span>}
         </button>
         {input(photo, PHOTO_ACCEPT)}
         {input(file, ACCEPT)}
+        {!phone && <ScreenshotButton images={images} target={target} disabled={disabled} className={className} />}
       </span>
     );
   }

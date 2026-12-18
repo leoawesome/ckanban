@@ -193,20 +193,23 @@ for (const start of [false, true]) for (const override of [false, true]) {
     const mates = { default: "codex", needsFirst: false, teammates: [mate("claude", "claude"), mate("codex", "codex", { isDefault: true })] };
     const created: { teammate?: string; status: string }[] = [];
     await render(createElement(NewTicketDialog, {
-      slug: "demo", folder: "/", mates, onClose() {}, onAddMate() {}, onSetup() {},
+      slug: "demo", mates, onClose() {}, onAddMate() {}, onSetup() {},
       async onCreate(input) { created.push(input); },
     }));
-    await type(document.querySelector<HTMLInputElement>("#new-ticket-title")!, "Test");
-    expect(document.querySelectorAll(".who-starts")).toHaveLength(0);
-    if (override) {
-      await click(button("More options"));
-      await click(button(/@claude$/));
-      await click(button("Fewer options"));
-    }
-    await click(button(start ? /^Create and start/ : /^Save for later/));
+    const note = document.querySelector<HTMLTextAreaElement>("#new-ticket-note")!;
+    expect(note.value).toBe("");
+    expect(button(/^Save for later/).disabled).toBe(true);
+    expect(button(/^Ask @codex/).disabled).toBe(true);
+    expect(words()).not.toMatch(/Snippet|Skill|# Tag|Part of|Add to a feature|Use teammate defaults|Continue a Claude Code chat/);
+    await type(note, "  \nTest\nLine one\n\nLine two");
+    expect(document.querySelectorAll(".who-starts")).toHaveLength(1);
+    if (override) await click(button(/@claude$/));
+    if (start && override) await click(button("Just do it"));
+    await click(button(start ? (override ? /^Start with @claude/ : /^Ask @codex/) : /^Save for later/));
+    expect(created[0]).toMatchObject({ title: "Test", body: "Line one\n\nLine two", mode: start && override ? "auto" : "interview" });
     expect(created).toHaveLength(1);
     expect(created[0].teammate).toBe(override ? "claude" : undefined);
-    expect(created[0].status).toBe(start ? "planning" : "backlog");
+    expect(created[0].status).toBe(start ? (override ? "ready" : "planning") : "backlog");
   });
 }
 
@@ -234,21 +237,30 @@ test("Board settings saves the default for this board only, with Save", async ()
   expect(button("Save").disabled).toBe(true);
 });
 
-test("New ticket keeps its slots on a pick outside the row and filters linked sessions before ordering", async () => {
+test("New ticket keeps the chosen face visible when picked from All", async () => {
   const claude = mate("fox", "claude"), codex = mate("owl", "codex");
   const others = Array.from({ length: 5 }, (_, i) => mate(`m${i}`, "claude", { aiOf: null }));
   const mates = { default: null, needsFirst: false, teammates: [...others, codex, claude] };
   const props = { mates, boardAi: "claude" as const, asks: false, onPick() {}, onAdd() {}, onSetup() {} };
-  const slots = () => Array.from(document.querySelectorAll(".dk-pick-n"), (el) => el.textContent);
+  const slots = () => Array.from(document.querySelectorAll(".dk-pick-n, .dk-pick .sr-only"), (el) => el.textContent);
   for (const picked of [claude, codex, others[4]]) {
     await render(createElement(WhoStarts, { ...props, picked }));
-    expect(slots()).toEqual(["@fox", "@owl", "@m0", "@m1", "@m2", "@m3", "All"]);
-    expect(document.querySelector(".who-says b")?.textContent).toBe("@" + picked.name);
+    expect(slots()).toEqual(["@fox", "@owl", "@m0", "@m1", "@m2", picked === others[4] ? "@m4" : "@m3", "All"]);
+    expect(document.querySelector(".who-starts [role=status] b")?.textContent).toBe("@" + picked.name);
     unmount?.(); unmount = null;
   }
   await render(createElement(WhoStarts, { ...props, picked: claude, only: (m) => m.runsOn.ai === "claude" }));
   expect(slots()).toEqual(["@fox", "@m0", "@m1", "@m2", "@m3", "@m4"]);
 });
+
+async function chooseDefaults() {
+  for (const field of ["Model", "Effort"]) {
+    await click(button(field + " for this ticket"));
+    const first = document.querySelector<HTMLElement>('[role="option"]')!;
+    expect(first.textContent).toMatch(/default/i);
+    await click(first);
+  }
+}
 
 for (const explicit of [false, true]) {
   test(`New ticket shows full values and saves ${explicit ? "explicit picks" : "inherited defaults"}`, async () => {
@@ -263,11 +275,11 @@ for (const explicit of [false, true]) {
     const mates = { default: first.name, needsFirst: false, teammates: [first, mate("claude", "claude")] };
     const saved: { model?: string; effort?: string }[] = [];
     await render(createElement(NewTicketDialog, {
-      slug: "demo", folder: "/", mates, profile: { effort: "high" }, onClose() {}, onAddMate() {}, onSetup() {},
+      slug: "demo", mates, profile: { effort: "high" }, onClose() {}, onAddMate() {}, onSetup() {},
       async onCreate(input) { saved.push(input); },
     }));
-    await type(document.querySelector<HTMLInputElement>("#new-ticket-title")!, "Test");
-    await click(button("More options"));
+    await type(document.querySelector<HTMLTextAreaElement>("#new-ticket-note")!, "Test");
+    await click(button("Model and effort"));
     const values = () => [...document.querySelectorAll(".new-ticket-run-panel .select-value")].map(el => el.textContent);
     expect(values()).toEqual(["GPT-6.3 Astra", "Medium"]);
     const chooseSame = async () => {
@@ -282,10 +294,9 @@ for (const explicit of [false, true]) {
     await click(button(/@claude$/));
     expect(values()[1]).toBe("High");
     await click(button(/@longteammatename$/));
-    expect(button("Use teammate defaults").disabled).toBe(true);
+    expect(values()).toEqual(["GPT-6.3 Astra", "Medium"]);
     await chooseSame();
-    expect(button("Use teammate defaults").disabled).toBe(false);
-    if (!explicit) await click(button("Use teammate defaults"));
+    if (!explicit) await chooseDefaults();
     expect(values()).toEqual(["GPT-6.3 Astra", "Medium"]);
     await click(button(/^Save for later/));
     expect(saved[0].model).toBe(explicit ? model : undefined);
@@ -306,19 +317,19 @@ for (const scenario of ["untouched", "reset", "override", "main model", "default
     const mates = { default: teammates.find(m => m.isDefault)?.name ?? null, needsFirst: false, teammates };
     const saved: { teammate?: string; model?: string; effort?: string }[] = [];
     await render(createElement(NewTicketDialog, {
-      slug: "demo", folder: "/", mates, profile: scenario === "main model" || mates.default ? { mainModel: "haiku" } : {},
+      slug: "demo", mates, profile: scenario === "main model" || mates.default ? { mainModel: "haiku" } : {},
       onClose() {}, onAddMate() {}, onSetup() {}, async onCreate(input) { saved.push(input); },
     }));
-    await type(document.querySelector<HTMLInputElement>("#new-ticket-title")!, "Test");
-    await click(button("More options"));
-    expect(document.querySelector(".who-says b")?.textContent).toBe(own.isDefault ? "@fox" : "@ink");
+    await type(document.querySelector<HTMLTextAreaElement>("#new-ticket-note")!, "Test");
+    await click(button("Model and effort"));
+    expect(document.querySelector(".who-starts [role=status] b")?.textContent).toBe(own.isDefault ? "@fox" : "@ink");
     const values = () => [...document.querySelectorAll(".new-ticket-run-panel .select-value")].map(el => el.textContent);
     if (scenario === "reset" || scenario === "override") {
       for (const [field, label] of [["Model", "Sonnet"], ["Effort", "Low"]]) {
         await click(button(field + " for this ticket"));
         await click([...document.querySelectorAll<HTMLElement>('[role="option"]')].find(el => el.textContent?.startsWith(label))!);
       }
-      if (scenario === "reset") await click(button("Use teammate defaults"));
+      if (scenario === "reset") await chooseDefaults();
     }
     const explicit = scenario === "override";
     expect(values()[0]).toMatch(explicit ? /^Sonnet/ : own.isDefault ? /^Haiku/ : /^Opus/);

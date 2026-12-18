@@ -10,7 +10,7 @@ let seq = 0;
  * inserted at the cursor, on its own line, as `![image](/api/attachments/…)` or, for other files,
  * `[<file name>](/api/attachments/…)`. Text paste is left alone. Files that can't be attached are refused with an error.
  */
-export function useImagePaste(setValue: Dispatch<SetStateAction<string>>) {
+export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placement: "inline" | "separate" = "inline") {
   const [error, setError] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const uploads = useRef(0);
@@ -31,6 +31,8 @@ export function useImagePaste(setValue: Dispatch<SetStateAction<string>>) {
   // behind state by a not-yet-rendered update, so it is mapped onto the state first.
   const edit = (el: HTMLTextAreaElement, f: (v: string, start: number, end: number) => Edit, picked = false) =>
     setValue((v) => {
+      // New ticket keeps upload lines outside the note. Leave its selection alone even on completion.
+      if (placement === "separate") return f(v, v.length, v.length).value;
       const shown = el.value;
       const r = f(v, mapIndex(shown, v, el.selectionStart ?? shown.length), mapIndex(shown, v, el.selectionEnd ?? shown.length));
       caret.current = { el, ...r, picked };

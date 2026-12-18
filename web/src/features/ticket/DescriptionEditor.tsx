@@ -18,7 +18,7 @@ export function useDescriptionCommands(slug: string, ticketId?: string): SlashCo
  * The markdown description box of new tickets, the ticket panel and schedules: `@` inserts a snippet,
  * `/` picks a skill (just text: Claude reads it like the rest), images paste, drop or pick in. One look everywhere.
  */
-export function DescriptionEditor({ slug, ticketId, value, setValue, images, inputRef, rows = 8, placeholder, ariaLabel, autoFocus, fill, onKeyDown, above, tools }: {
+export function DescriptionEditor({ slug, ticketId, value, setValue, images, inputRef, rows = 8, placeholder, ariaLabel, autoFocus, fill, onKeyDown, note }: {
   slug: string;
   /** The ticket's own skills (its worktree); without one, the board folder's. */
   ticketId?: string;
@@ -33,10 +33,8 @@ export function DescriptionEditor({ slug, ticketId, value, setValue, images, inp
   /** Grow to fill the parent (ticket panel) instead of a fixed number of rows. */
   fill?: boolean;
   onKeyDown?: (e: KeyboardEvent<HTMLTextAreaElement>) => void;
-  /** Shown inside the box between the text and the toolbar (New ticket: the tag row). */
-  above?: ReactNode;
-  /** Extra buttons at the end of the toolbar (New ticket: # Tag). */
-  tools?: ReactNode;
+  /** New ticket keeps uploads out of the title and only shows file controls and settings. */
+  note?: { attachments: string; settings: ReactNode };
 }) {
   const snippets = useSnippetPicker({ slug, ref: inputRef, setValue });
   const commands = useDescriptionCommands(slug, ticketId);
@@ -53,7 +51,7 @@ export function DescriptionEditor({ slug, ticketId, value, setValue, images, inp
   return (
     <>
     <div className={`desc-editor${fill ? " fill" : ""}${images?.dragOver ? " drop-target" : ""}`}>
-      <textarea ref={inputRef} rows={rows} value={value} onChange={(e) => setValue(e.target.value)} autoFocus={autoFocus} aria-label={ariaLabel}
+      <textarea id={note ? "new-ticket-note" : undefined} aria-required={note ? true : undefined} ref={inputRef} rows={rows} value={value} onChange={(e) => setValue(e.target.value)} autoFocus={autoFocus} aria-label={ariaLabel}
         placeholder={placeholder ?? "Context, what done looks like, links…"} {...images?.handlers}
         {...(slash.aria ?? snippets.aria ?? {})}
         onSelect={() => { snippets.handlers.onSelect(); slash.handlers.onSelect(); }}
@@ -62,9 +60,13 @@ export function DescriptionEditor({ slug, ticketId, value, setValue, images, inp
           if (snippets.onKeyDown(e) || slash.onKeyDown(e)) return;
           onKeyDown?.(e);
         }} />
-      {images && <AttachmentChips text={value} images={images} />}
-      {above}
-      {phone ? (
+      {images && <AttachmentChips text={note?.attachments ?? value} images={images} />}
+      {note ? (
+        <div className="desc-editor-foot note-tools">
+          {images && <ImagePickButton split images={images} target={inputRef} />}
+          {note.settings}
+        </div>
+      ) : phone ? (
         // Phones: tap buttons instead of keyboard hints (paste and `@` / `/` are awkward on a phone keyboard).
         <div className="desc-editor-foot phone">
           {images && <ImagePickButton images={images} target={inputRef} className="desc-editor-tool" />}
@@ -72,7 +74,6 @@ export function DescriptionEditor({ slug, ticketId, value, setValue, images, inp
           {!!commands?.length && (
             <button type="button" className="desc-editor-tool" onMouseDown={keepFocus} onClick={() => typeTrigger("/")}><kbd>/</kbd> Skill</button>
           )}
-          {tools}
           {images?.uploading && <span className="desc-editor-status">Uploading…</span>}
         </div>
       ) : (
@@ -81,7 +82,6 @@ export function DescriptionEditor({ slug, ticketId, value, setValue, images, inp
           <span><kbd>/</kbd> skill</span>
           {images && <span className="desc-editor-hint">{images.uploading ? "Uploading…" : "Paste or drop files"}</span>}
           {images && <ImagePickButton images={images} target={inputRef} className="desc-editor-pick" />}
-          {tools}
         </div>
       )}
       {snippets.popup}
