@@ -64,11 +64,11 @@ export type Settings = ReturnType<typeof useTicketSettings>;
 type SwitchProps = {
   profile: Profile; ticket: Ticket; settings: Settings;
   locked: boolean; pausing: boolean; onPause?: () => Promise<string | undefined>;
-  onBack: () => void; onClose: () => void;
+  onClose: () => void;
 };
 
 export function RunSheet(props: SwitchProps) {
-  const { locked, pausing, settings, onBack, onClose, onPause } = props;
+  const { locked, pausing, settings, onClose, onPause } = props;
   const [error, setError] = useState("");
   if (!locked) return <Picker {...props} />;
   return createPortal(<Modal title="Switch teammate" focusDialog onClose={onClose} className="run-sheet">
@@ -82,7 +82,7 @@ export function RunSheet(props: SwitchProps) {
         : "Wait for this ticket to stop before changing the teammate, model or effort."}</p>
       {error && <p role="alert">{error}</p>}
       <div className="ticket-save">
-        <button className="btn" onClick={onBack}>Back</button>
+        <button className="btn" onClick={onClose}>Cancel</button>
         {onPause && <button className="btn primary" disabled={pausing} onClick={async () => setError(await onPause() || "")}>Pause and choose</button>}
       </div>
     </div>
@@ -98,7 +98,7 @@ function sameDesk(a: Ticket, b: Ticket, profile: Profile) {
     && a.model === b.model && a.effort === b.effort && a.ultracode === b.ultracode;
 }
 
-function Picker({ profile, ticket, settings, onBack, onClose }: SwitchProps) {
+function Picker({ profile, ticket, settings, onClose }: SwitchProps) {
   const { providers, saved, list } = settings;
   const { options, error } = useDeskOptions(profile.slug, ticket, true);
   // Live ticket updates must not advance the revision behind an open draft.
@@ -209,7 +209,7 @@ function Picker({ profile, ticket, settings, onBack, onClose }: SwitchProps) {
           {busy === "start" ? "Starting…" : changed ? `Switch and start with @${who}` : `Resume with @${who}`}
         </button>}
       </div>}
-      <button className="btn ghost" disabled={!!busy} onClick={onBack}>Back to desk</button>
+      <button className="btn ghost" disabled={!!busy} onClick={onClose}>Cancel</button>
     </div>
   </Modal>, document.body);
 }

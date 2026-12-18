@@ -91,6 +91,7 @@ export function waitingItems(input: {
   messages: (Msg & { stepId: string })[];
   needsYou: { id: string; title: string; why?: string | null }[];
   selfForm: { question: string } | null;
+  headerLinksForm?: boolean;
   statusWaiting?: string | null;
 }): WaitingItem[] {
   const out: WaitingItem[] = [];
@@ -104,6 +105,7 @@ export function waitingItems(input: {
   }
   if (input.selfForm) out.push({ kind: "form", id: "", title: "This chat", question: oneLine(plainMarkdown(input.selfForm.question)) });
   const w = input.statusWaiting?.replace(/\s+/g, " ").trim();
+  if (input.headerLinksForm && out.length === 1 && out[0].kind === "form") return [];
   if (!out.length && w) out.push({ kind: "status", id: "", title: "Status", question: oneLine(w) });
   return out;
 }

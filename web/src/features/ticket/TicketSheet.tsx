@@ -27,10 +27,9 @@ interface Extras {
 }
 
 export function TicketSheet({ title, desk, details, columns, current, onMove, onRename, focusMove, guard, onClose,
-  teammate, openDesk, editing, face, menu, footer, pin }: {
+  teammate, editing, face, menu, footer, pin }: {
   pin?: { on: boolean; toggle: () => void } | null;
   teammate: string;
-  openDesk: () => void;
   editing: boolean;
   face: ReactNode;
   menu: ReactNode;
@@ -105,7 +104,7 @@ export function TicketSheet({ title, desk, details, columns, current, onMove, on
         </>}
         {!editing && !renaming && <>
           <div className="ts-controls">
-            <button className="ts-row" type="button" aria-label={`At this desk, ${teammate}`} onClick={openDesk}>{face}<span>{teammate}</span></button>
+            <div className="ts-row static">{face}<span>{teammate}</span></div>
             <button aria-label={`Column: ${column}`} ref={moveButton} type="button" className="ts-row" aria-expanded={moving} onClick={() => setMoving(!moving)}>
               <span className="ts-row-value">{column} <ChevronRightIcon size={12} /></span>
             </button>

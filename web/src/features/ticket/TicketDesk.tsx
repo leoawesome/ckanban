@@ -14,7 +14,8 @@ import { MeetingSheet } from "../huddle/MeetingSheet";
 import { seatsIn } from "../huddle/meetingPeople";
 import { CarrySheet, carryOn } from "./CarrySheet";
 import { RunSheet, type Settings } from "./RunSettings";
-import { DeskSheet } from "./DeskSheet";
+import { PlanSteps } from "../board/PlanSteps";
+import type { PlanLike } from "../board/runPlan";
 import { SignInSheet } from "./SignInSheet";
 import { nextMotion, type Motion } from "./deskMotion";
 import { deskView, type DeskView } from "./deskView";
@@ -33,17 +34,18 @@ export interface ChatNeed {
   answer: () => void;
 }
 
-export type DeskPanel = null | "switch" | "desk" | "carry" | "meeting" | "look" | "signin";
+export type DeskPanel = null | "switch" | "carry" | "meeting" | "look" | "signin";
 
-export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket, huddle, result, need, goalLabel, onGoal, sheet, selectSheet, settings, locked, pausing, onPause, onOpenMeeting, onStarted, onAsk, onAddMate, onError }: {
+export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket, huddle, result, need, hideFormPrompt, goalLabel, onGoal, sheet, selectSheet, settings, locked, pausing, onPause, onOpenMeeting, onStarted, onAddMate, onError }: {
   closeDetails: () => void;
-  renderDetails?: (desk: React.ReactNode, openDesk: () => void) => React.ReactNode;
+  renderDetails?: (desk: React.ReactNode) => React.ReactNode;
   slug: string; profile: Profile; ticket: Ticket;
   /** The ticket's current meeting (open or just closed). */
   huddle: Huddle | null;
   result: MeetingResult | null;
   need: ChatNeed | null;
   /** What the ticket waits for when the chat can't say (another tab is open): the button and where it leads. */
+  hideFormPrompt: boolean;
   goalLabel: string | null;
   onGoal: () => void;
   sheet: DeskPanel;
@@ -55,8 +57,6 @@ export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket,
   /** The whole meeting; "say": with the cursor in its message box; "form": its start form. */
   onOpenMeeting: (how: "read" | "say" | "form", template?: string) => void;
   onStarted: () => void;
-  /** Put @handle in the message box ("" opens its list). */
-  onAsk: (handle: string) => void;
   onAddMate?: () => void;
   onError: (m: string) => void;
 }) {
@@ -72,8 +72,8 @@ export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket,
   useEffect(() => setSheet(null), [ticket.id]);
   const d = ticket.desk;
   const rests = d?.state === "rest" || d?.state === "pick";
-  // Who else could come matters while someone rests, and in the desk's sheet; nothing is asked for otherwise.
-  const { options } = useDeskOptions(slug, ticket, rests || sheet === "desk");
+  // Who else could come matters while someone rests, only; nothing is asked for otherwise.
+  const { options } = useDeskOptions(slug, ticket, rests);
   const round = huddle && !huddle.cancelledAt && (!d?.meeting || d.meeting.id === huddle.id) ? huddle : null;
   const open = round && round.status !== "closed" ? round : null;
   const inside = open ? seatsIn(open) : [];
@@ -162,28 +162,35 @@ export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket,
   const phoneReply = phone && d?.state === "need" && ticket.attention?.kind === "reply" && !need && ticket.outcome !== "failed";
   const urgent = rests || (v.state === "needs" && !phoneReply) || v.act === "signin" || !!huddle?.forYou;
   const mate = v.who ? deskMate(v.who, { ai, saved }) : null;
-  const openDesk = () => setSheet("desk");
-  const strip = (
+  const strip = hideFormPrompt && v.act === "answer" ? null : (
     <DeskStrip seated={motion.seated}
       mate={mate} state={v.state} edge={v.edge}
       title={acknowledge ? `@${v.who} has the review` : v.title}
       sub={acknowledge ? conclusion : v.sub}
       visitors={visits.map(x => x.mate)} meeting={meeting} reviewing={reviewing}
-      actions={actions} more={more} warn={v.warn} onOpen={openDesk} />
+      actions={actions} more={more} warn={v.warn} />
   );
   return (
     <>
-      {renderDetails ? renderDetails(strip, openDesk) : urgent && strip}
-      {sheet === "desk" && (
-        <DeskSheet ticket={ticket} view={v} options={options} boardAi={profile.provider} model={settings.effective.text} onSwitch={() => setSheet("switch")} onSignIn={() => setSheet("signin")} onAsk={onAsk} onCarry={() => setSheet("carry")}
-          onMeeting={() => setSheet("meeting")} onLook={look} onClose={() => setSheet(null)} />
-      )}
+      {renderDetails ? renderDetails(strip) : urgent && strip}
       {sheet === "switch" && <RunSheet profile={profile} ticket={ticket} settings={settings}
-        locked={locked} pausing={pausing} onPause={onPause} onBack={openDesk} onClose={() => setSheet(null)} />}
+        locked={locked} pausing={pausing} onPause={onPause} onClose={() => setSheet(null)} />}
       {sheet === "carry" && <CarrySheet slug={slug} ticket={ticket} boardAi={profile.provider} onClose={() => setSheet(null)} />}
       {sheet === "meeting" && <MeetingSheet slug={slug} ticketId={ticket.id} onStarted={onStarted} onLook={look} onMore={(template) => onOpenMeeting("form", template)} onClose={() => setSheet(null)} />}
       {sheet === "look" && open && <LookIn slug={slug} huddle={open} onRead={() => onOpenMeeting("read")} onSay={() => onOpenMeeting("say")} onError={onError} onClose={() => setSheet(null)} />}
       {sheet === "signin" && <SignInSheet onClose={() => setSheet(null)} />}
     </>
+  );
+}
+
+export function Steps({ plan, live, ticket }: { plan: PlanLike; live: boolean; ticket: Ticket }) {
+  const kept = plan.items.filter((i) => i.state !== "dropped");
+  if (!kept.length) return null;
+  const done = kept.filter((i) => i.state === "done").length;
+  return (
+    <details className="dk-steps">
+      <summary>Current steps <span className="muted">{done} of {kept.length} done</span></summary>
+      <PlanSteps plan={plan} live={live} tools={ticket.runTools} endedAt={live ? null : ticket.runEndedAt} />
+    </details>
   );
 }

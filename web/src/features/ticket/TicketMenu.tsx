@@ -12,7 +12,7 @@ import { usePlanRate } from "../../hooks/usePlanTotals";
  * Ticket actions start with the copy shortcuts.
  * ↑↓ move, Esc closes only the menu.
  */
-export function TicketMenu({ onPick, choices, runSettings, ticket, working, live, boardCap, onCap, onBranch, onMoveToBoard, onCheckPr, onReportBug, onDelete, onHuddle, onContext, onPin, doneCheck, otherAi, canBranch = true }: {
+export function TicketMenu({ onPick, choices, runSettings, ticket, working, live, boardCap, onCap, onBranch, onMoveToBoard, onCheckPr, onReportBug, onDelete, onHuddle, onCarry, onInvite, meetingOpen, onContext, onPin, doneCheck, otherAi, canBranch = true }: {
   onPick?: () => void;
   choices?: import("./RunSettings").RunChoice[];
   /** Opens the same staged settings as the avatar. */
@@ -33,7 +33,10 @@ export function TicketMenu({ onPick, choices, runSettings, ticket, working, live
   onMoveToBoard?: () => void;
   onCheckPr: () => void;
   onReportBug: () => void;
-  /** Open the Huddle tab (hidden until the ticket has a huddle) to start one. */
+  /** Start a meeting or look in on an active one. */
+  onCarry?: () => void;
+  onInvite?: () => void;
+  meetingOpen?: boolean;
   onHuddle?: () => void;
   onDelete: () => void;
   /** 📌 Pin to top / Unpin (missing on a Done ticket that isn't pinned). */
@@ -93,7 +96,7 @@ export function TicketMenu({ onPick, choices, runSettings, ticket, working, live
   const wait = `Wait until ${ai} is done`;
   const showTry = !!(canBranch && ticket.session);
   const howWorks = !!(runSettings || doneCheck || onContext);
-  const getHelp = !!(onHuddle || showTry);
+  const getHelp = !!(onHuddle || onCarry || onInvite || showTry);
 
   return (
     <div className="ticket-menu-wrap" ref={root}>
@@ -120,10 +123,10 @@ export function TicketMenu({ onPick, choices, runSettings, ticket, working, live
             )}
             {howWorks && <div className="menu-heading">How {ai} works</div>}
             {runSettings && (
-              <button role="menuitem" className="menu-item run-settings-item" disabled={runSettings.disabled} onClick={pick(runSettings.onOpen)}
+              <button role="menuitem" className="menu-item run-settings-item" onClick={pick(runSettings.onOpen)}
                 title="Change the model and effort for this ticket's next runs">
                 <span className="menu-icon" aria-hidden><SparkIcon size={14} /></span>
-                <span className="menu-label">Teammate, model and effort<small className="menu-sub">{runSettings.disabled ? "Pause to make changes" : runSettings.value}</small></span>
+                <span className="menu-label">Switch teammate or change model<small className="menu-sub">{runSettings.disabled ? "Pause to make changes" : runSettings.value}</small></span>
               </button>
             )}
             {choices?.map(choice => <button key={choice.label} role="menuitem" className="menu-item" onClick={() => { close(); choice.show(); }}>
@@ -150,9 +153,17 @@ export function TicketMenu({ onPick, choices, runSettings, ticket, working, live
             {onHuddle && (
               <button role="menuitem" className="menu-item" onClick={pick(onHuddle)}>
                 <span className="menu-icon" aria-hidden><HuddleIcon size={14} /></span>
-                <span className="menu-label">Start a huddle…<small className="menu-sub">Teammates review or work with {ai}</small></span>
+                <span className="menu-label">{meetingOpen ? "Look in on meeting" : "Call a meeting"}</span>
               </button>
             )}
+            {onCarry && <button role="menuitem" className="menu-item" disabled={runSettings?.disabled} onClick={pick(onCarry)}>
+              <span className="menu-icon" aria-hidden><MoveIcon size={14} /></span>
+              <span className="menu-label">Let someone else carry on</span>
+            </button>}
+            {onInvite && <button role="menuitem" className="menu-item" onClick={pick(onInvite)}>
+              <span className="menu-icon" aria-hidden>@</span>
+              <span className="menu-label">Invite a guest</span>
+            </button>}
             {showTry && (
               <button role="menuitem" className="menu-item" disabled={working}
                 title={working ? wait : "New ticket in Planning with a copy of this conversation and the work this one has saved"}

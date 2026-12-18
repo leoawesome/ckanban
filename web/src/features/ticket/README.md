@@ -6,9 +6,8 @@ The title opens the resizable desktop sidebar or the phone `TicketSheet`. Both o
 Details groups tags and links, chat memory, phone usage and work details. Browsers and Claude’s Ultracode save independently from the ⋯ menu. Explicit choices also appear above the actions. `phoneStatus.ts` supplies the task count for both headers from `runningTools`. Open questions take priority over the count.
 
 ## The desk
-The round face opens “At this desk” directly. The details sheet can open the same desk through the second argument of `renderDetails(strip, openDesk)`.
-`TicketDesk.tsx` is the one row under the title and tabs: who sits at this ticket, what is going on, who visits and the one thing to do now; its edge is the plan's progress. It took the place of the usage limit banner, the hand-over block in the chat and the guests' row. It draws `features/desk` parts and opens the sheets (all `Modal.tsx`, drawn over the page by `overPage` in `CarrySheet.tsx`):
-- `DeskSheet.tsx` "At this desk": Switch, Model and effort, expandable steps, the bench (who was here or visited, a tap asks again), and the ways on.
+The face is inactive. The ticket menu opens teammate settings, meetings, handoffs and the guest picker. Current steps are in ticket details. The header opens Chat at the current question via the same form request as returning from a preview. Only a lone form with that shortcut loses its waiting reminder.
+`TicketDesk.tsx` keeps urgent actions such as sign-in, rest and meeting requests.
 - `CarrySheet.tsx` "Who carries on?": everyone who could take over, the likely one first. One tap starts work when idle. Pause a running ticket first. Also opened by "Pick" on a board card. Below the list, while someone rests: try now, wait for the reset, another Claude account, don't start by itself.
 - `SignInSheet.tsx`: no AI is signed in.
 - `features/huddle`: `MeetingSheet.tsx` and `LookIn.tsx`.

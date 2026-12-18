@@ -53,13 +53,12 @@ function Editor({ ticket, stopping }: { ticket: Ticket; stopping: boolean }) {
   const onOpen = () => selectSheet("switch");
   return <>
     {h(StatusPill, { ticket, paused: resume, onPick: () => {} })}
-    <button className="ticket-face" onClick={() => selectSheet("desk")}>Desk</button>
-    {h(TicketMenu, { ticket, working: !!ticket.running, runSettings: { disabled: locked, onOpen, value: settings.effective.text } } as any)}
+    {h(TicketMenu, { ticket, working: !!ticket.running, onInvite: () => asks.push(""), runSettings: { disabled: locked, onOpen, value: settings.effective.text } } as any)}
     {(resume || pause) && <button onClick={changeRun}>{resume ? "Resume" : "Pause"}</button>}
     {h(TicketDesk, { ticket, profile, slug: profile.slug, sheet, selectSheet, settings, locked,
       pausing: pending || stopping, onPause: pause ? changeRun : undefined, closeDetails() {},
       huddle: null, result: null, need: null, goalLabel: null, onGoal() {}, onOpenMeeting() {},
-      onStarted() {}, onAsk: (name: string) => asks.push(name), onError() {} })}
+      onStarted() {}, hideFormPrompt: false, onError() {} })}
   </>;
 }
 let root: ReturnType<typeof createRoot>;
@@ -75,8 +74,8 @@ async function click(name: string) {
   await act(async () => button.click());
 }
 async function openSwitch() {
-  if (!el(".dk-model")) await click(".ticket-face");
-  await click("Switch");
+  if (!el(".run-settings-item")) await click(".more-btn");
+  await click(".run-settings-item");
 }
 afterEach(() => {
   act(() => root.unmount());
@@ -88,16 +87,13 @@ afterEach(() => {
   response = initial;
 });
 
-test("main Claude model follows the built-in teammate across the desk, menu and picker", async () => {
+test("main Claude model follows the built-in teammate across the menu and picker", async () => {
   await render(initial);
-  await click(".ticket-face");
-  expect(el(".dk-model").textContent).toContain("Sonnet · high");
-  await render({ ...initial, main: true, teammate: "ink" });
-  expect(el(".dk-model").textContent).toContain("Opus · low");
-  await render({ ...initial, main: true });
-  expect(el(".dk-model").textContent).toContain("Haiku · high");
-  await click('.dk-sheet [aria-label="Close"]');
   await click(".more-btn");
+  expect(el(".run-settings-item").textContent).toContain("Sonnet · high");
+  await render({ ...initial, main: true, teammate: "ink" });
+  expect(el(".run-settings-item").textContent).toContain("Opus · low");
+  await render({ ...initial, main: true });
   expect(el(".run-settings-item").textContent).toContain("Haiku · high");
   await click(".run-settings-item");
   expect(el(".run-sheet .select-trigger").textContent).toContain("Haiku");
@@ -114,8 +110,8 @@ test("main Claude model follows the built-in teammate across the desk, menu and 
 
 test("reset previews the main model and saves inheritance after a ticket override", async () => {
   await render({ ...initial, main: true, model: "opus", effort: "low" });
-  await click(".ticket-face");
-  expect(el(".dk-model").textContent).toContain("Opus · low");
+  await click(".more-btn");
+  expect(el(".run-settings-item").textContent).toContain("Opus · low");
   await openSwitch();
   await click("Use teammate defaults");
   expect(el(".run-sheet .select-trigger").textContent).toContain("Haiku");
@@ -131,8 +127,7 @@ test("cancel discards drafts, menu saves one named override and reopen shows ful
   expect(el(".run-sheet").textContent).toContain("GPT-6.3 Astra");
   expect(el(".run-sheet").textContent).toContain("earlier chat");
   expect(el(".run-sheet").textContent).toContain("Chrome");
-  await click("Back to desk");
-  await click('.dk-sheet [aria-label="Close"]');
+  await click("Cancel");
   expect(calls).toEqual([]);
   await click(".more-btn");
   await click(".run-settings-item");
@@ -150,8 +145,8 @@ test("cancel discards drafts, menu saves one named override and reopen shows ful
   await click("Save for later");
   expect(calls).toEqual([[prefix + "settings", { who: "sam", model: "gpt-6.3-astra", effort: "high", expected }]]);
   await render(response);
-  await click(".ticket-face");
-  expect(el(".dk-model").textContent).toContain("GPT-6.3 Astra · high");
+  await click(".more-btn");
+  expect(el(".run-settings-item").textContent).toContain("GPT-6.3 Astra · high");
   await openSwitch();
   await click("Use teammate defaults");
   await click("Save for later");
@@ -163,7 +158,7 @@ test("pause keeps all switches locked until idle, resume is separate for either 
   response = { ...working, ticketPaused: true };
   await render(working);
   await click(".more-btn");
-  expect(el(".run-settings-item").disabled).toBe(true);
+  expect(el(".run-settings-item").textContent).toContain("Pause to make changes");
   await click(".more-btn");
   await expect(carryOn(profile.slug, working, "sam")).rejects.toThrow("Pause");
   await openSwitch();
@@ -226,8 +221,8 @@ test("a restricted model previews the inherited fallback, saves, reloads and res
   expect(calls).toEqual([[prefix + "settings", { who: "sam", model: "other", effort: null,
     expected: { ...expected, who: "sam", ai: "codex" } }]]);
   await render({ ...sam, model: "other", effort: "low" });
-  await click(".ticket-face");
-  expect(el(".dk-model").textContent).toContain("Other · low");
+  await click(".more-btn");
+  expect(el(".run-settings-item").textContent).toContain("Other · low");
   await openSwitch();
   await click("Use teammate defaults");
   expect(el(".run-row + .run-row .select-trigger").textContent).toContain("medium");
@@ -236,16 +231,15 @@ test("a restricted model previews the inherited fallback, saves, reloads and res
 
 test("Invite opens the guest list without writing or changing the desk", async () => {
   await render();
-  await click(".ticket-face");
-  await click(".dk-bench button");
+  await click(".more-btn");
+  await click("@Invite a guest");
   expect(asks).toEqual([""]);
   expect(calls).toEqual([]);
 });
 
 test("a paused switch saves overrides before resuming and reports partial failure", async () => {
   await render({ ...initial, outcome: "stopped" });
-  await click(".ticket-face");
-  await click(".dk-model");
+  await openSwitch();
   await click("@sam");
   await click(".run-sheet .select-trigger");
   await click("Other");
@@ -286,8 +280,8 @@ test("a handoff checks for changes even before a live update arrives", async () 
 
 test("empty desks keep sign-in available", async () => {
   await render({ ...initial, desk: { who: null, state: "empty" } });
-  await click(".ticket-face");
+  await click("Sign in");
   expect(el(".dk-sheet").textContent).toContain("Sign in");
-  expect(el(".dk-model")).toBeNull();
+  expect(el(".run-sheet")).toBeNull();
   expect(calls).toEqual([]);
 });

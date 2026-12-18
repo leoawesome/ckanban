@@ -94,5 +94,9 @@ export function useDrawerTabs({
     sync();
     afterBackSteps(sync);
   }, [tab, fileForLink, ticket.id]);
-  return { backToChat, diffState, formRequest, hasUsage, help, openOutput, openTab, outputCount, outputFocus, outputFrom, setLinkFile, setOutputCount, setOutputFocus, tab, tabs, ticketUsage, usage, whereShown };
+  const openQuestions = () => {
+    setTab("chat");
+    setFormRequest(Date.now());
+  };
+  return { openQuestions, backToChat, diffState, formRequest, hasUsage, help, openOutput, openTab, outputCount, outputFocus, outputFrom, setLinkFile, setOutputCount, setOutputFocus, tab, tabs, ticketUsage, usage, whereShown };
 }

@@ -76,3 +76,15 @@ test("the sheet's task lives in the URL hash", () => {
   expect(sheetFromHash("#/rocketbots/t_1?sheet=t_2")).toBe("t_2");
   expect(sheetFromHash("#/rocketbots/t_1")).toBeNull();
 });
+
+test("only the same lone form with header navigation loses its reminder", () => {
+  const base = { steps: [], messages: [], needsYou: [], selfForm: null, headerLinksForm: true };
+  const selfForm = { question: "Which size?" };
+  const needsYou = [{ id: "a", title: "Phone" }];
+  expect(waitingItems({ ...base, selfForm })).toEqual([]);
+  expect(waitingItems({ ...base, selfForm, headerLinksForm: false }).map(i => i.kind)).toEqual(["form"]);
+  expect(waitingItems({ ...base, needsYou }).map(i => i.kind)).toEqual(["task"]);
+  expect(waitingItems({ ...base, needsYou, selfForm }).map(i => i.kind)).toEqual(["task", "form"]);
+  expect(waitingItems({ ...base, statusWaiting: "Approve" }).map(i => i.kind)).toEqual(["status"]);
+  expect(waitingItems(base)).toEqual([]);
+});

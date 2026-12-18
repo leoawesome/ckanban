@@ -3,13 +3,12 @@ import { copy } from "../../lib/api";
 import { DeskName } from "../ticket/DeskName";
 import { avatarColor, avatarLetter } from "../avatar/avatar";
 import { plainActivity, stepsSummary } from "./chatTurns";
-import { ArrowUpIcon, CheckIcon, ChevronRightIcon, CopyIcon, MoreIcon, StopSquareIcon } from "../../components/icons";
+import { ArrowUpIcon, CheckIcon, ChevronRightIcon, CopyIcon, StopSquareIcon } from "../../components/icons";
 import { AvatarFace, useAvatar, useBotName } from "../avatar/AvatarFace";
 import type { NamedBot } from "../avatar/avatarLook";
 import { openAvatarEditor } from "../avatar/AvatarEditor";
 import type { AvatarMood } from "../avatar/avatarLook";
 import { elapsed, fullTime, timeAgo } from "../../lib/time";
-import { Modal, ModalCancel } from "../../components/Modal";
 import { toast } from "../../components/toast";
 import { stillOffscreen } from "./stillOffscreen";
 
@@ -93,7 +92,7 @@ export function LetterAvatar({ seed, name }: { seed: string; name: string }) {
   return <span className="turn-av" style={{ background: avatarColor(seed) }} aria-hidden>{avatarLetter(name)}</span>;
 }
 
-export function Turn({ start, avatar = <ClaudeAvatar />, name: given, sub, actions, at, className, style, entry, children }: {
+export function Turn({ start, avatar = <ClaudeAvatar />, name: given, sub, at, className, style, entry, children }: {
   /** First row of the turn: shows the name line. */
   start: boolean;
   /** Drawn on every row; only the group's last row shows it (styles.css). null: none, for a row that isn't a message
@@ -103,7 +102,6 @@ export function Turn({ start, avatar = <ClaudeAvatar />, name: given, sub, actio
   name?: ReactNode;
   /** After the name, e.g. "from another ticket". */
   sub?: ReactNode;
-  actions?: ReactNode;
   at?: string;
   className?: string;
   /** E.g. a sender's colour (`--peer`) for its tinted bubble and name. */
@@ -122,7 +120,6 @@ export function Turn({ start, avatar = <ClaudeAvatar />, name: given, sub, actio
           <b>{name}</b>
           {sub && <span>{sub}</span>}
           {at && <time dateTime={at} title={fullTime(at)}>{timeAgo(at)}</time>}
-          {actions}
         </div>
       )}
       <div className="turn-body">
@@ -154,27 +151,6 @@ export function CopyButton({ text, label = "Copy this reply", icon = true, onCop
       }}>
       {icon ? <>{done ? <CheckIcon size={14} /> : <CopyIcon size={14} />} {done ? "Copied" : "Copy"}</> : done ? "✓ Copied" : "Copy"}
     </button>
-  );
-}
-
-/** Ticket replies keep the actions beside the sender. The active rewrite stays visible in the conversation. */
-export function TicketReplyMenu({ text, simpler }: { text: () => string; simpler?: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  const close = () => setOpen(false);
-  return (
-    <>
-      <button type="button" className="icon-btn reply-more" aria-label="Message actions" aria-haspopup="dialog"
-        aria-expanded={open} onClick={() => setOpen(true)}><MoreIcon aria-hidden /></button>
-      {open && (
-        <Modal title="Message actions" onClose={close}>
-          <div className="ticket-reply-menu">
-            <CopyButton text={text} icon={false} onCopied={() => { close(); toast("Copied"); }} />
-            {simpler && <div onClick={(e) => { if ((e.target as Element).closest("button")) close(); }}>{simpler}</div>}
-            <ModalCancel />
-          </div>
-        </Modal>
-      )}
-    </>
   );
 }
 
@@ -214,9 +190,8 @@ function useSecondTick(on: boolean) {
  * so far"). One line with a chevron at its end while closed; a tap opens the step list inside the same bubble, and the
  * action then shows in full. When the run ends the bubble turns into the pill in the same place.
  */
-export function StepsLine({ compact, items, live, activity, old, children }: {
+export function StepsLine({ items, live, activity, old, children }: {
   items: { text: string; error?: true; at?: string }[];
-  compact?: boolean;
   live: "step" | "wait" | false;
   /** The run's live line ("Running gh"); fills in when the step's own label says nothing plain. */
   activity?: string | null;
@@ -237,8 +212,8 @@ export function StepsLine({ compact, items, live, activity, old, children }: {
         </summary>
       ) : (
         <summary>
-          {!compact && <span className="steps-icon" aria-hidden><CheckIcon size={14} className="icon steps-ok" /></span>}
-          <span className="steps-text">{compact ? `${items.length} step${items.length === 1 ? "" : "s"}` : s.text}</span>
+          <span className="steps-icon" aria-hidden><CheckIcon size={14} className="icon steps-ok" /></span>
+          <span className="steps-text">{s.text}</span>
           {s.failed > 0 && <span className="steps-failed">· {s.failed} failed</span>}
         </summary>
       )}

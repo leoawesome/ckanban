@@ -8,7 +8,7 @@ mock.module("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({ default: "/pdf.w
 
 const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { TicketReplyMenu, StepsLine } = await import("./ConvTurn");
+const { ReplyActions } = await import("./ConvTurn");
 const root = createRoot(document.body.appendChild(document.createElement("div")));
 afterEach(() => act(() => root.render(null)));
 afterAll(() => {
@@ -16,35 +16,48 @@ afterAll(() => {
   return GlobalRegistrator.unregister();
 });
 
-test("message actions open a dialog and simplify only on request", async () => {
+test("inline reply actions simplify only on request", async () => {
   let called = 0;
   const simpler = createElement("button", { onClick: () => called++ }, "Say it simpler");
-  await act(async () => root.render(createElement(TicketReplyMenu, { text: () => "reply", simpler })));
-  const trigger = document.querySelector<HTMLButtonElement>('[aria-label="Message actions"]')!;
-  expect(trigger.getAttribute("aria-expanded")).toBe("false");
-  await act(async () => trigger.click());
-  const dialog = document.querySelector('[role="dialog"]')!;
-  expect(dialog.querySelector('[aria-label="Copy this reply"]')).toBeTruthy();
+  await act(async () => root.render(createElement(ReplyActions, { text: () => "reply", simpler })));
+  const actions = document.querySelector(".reply-actions")!;
+  expect(actions.querySelector('[aria-label="Copy this reply"]')).toBeTruthy();
   expect(called).toBe(0);
-  await act(async () => Array.from(dialog.querySelectorAll("button")).find(b => b.textContent === "Say it simpler")!.click());
+  await act(async () => Array.from(actions.querySelectorAll("button")).find(b => b.textContent === "Say it simpler")!.click());
   expect(called).toBe(1);
-  expect(document.querySelector('[role="dialog"]')).toBeNull();
-  expect(trigger.getAttribute("aria-expanded")).toBe("false");
-});
-
-test("ticket step history starts closed, reports failures and preserves the quick chat label", () => {
-  const props = { items: [{ text: "read" }, { text: "check", error: true as const }], live: false as const, children: "history" };
-  act(() => root.render(createElement(StepsLine, { ...props, compact: true })));
-  expect(document.querySelector("details")!.hasAttribute("open")).toBe(false);
-  expect(document.querySelector(".steps-text")!.textContent).toBe("2 steps");
-  expect(document.querySelector("summary")!.textContent).toContain("1 failed");
-  act(() => root.render(createElement(StepsLine, props)));
-  expect(document.querySelector(".steps-text")!.textContent).toBe("Did 2 steps");
 });
 
 Object.assign(globalThis, { EventSource: class extends EventTarget { close() {} } });
 const { Chat } = await import("./Chat");
 const { draftKey, save } = await import("../../lib/drafts");
+
+test("ticket replies share Ask AI actions and expandable step failures", async () => {
+  const ticket = { id: "steps", title: "Test", status: "review", sessionId: "steps" } as import("../../lib/api").Ticket;
+  const original = globalThis.fetch;
+  const at = new Date().toISOString();
+  globalThis.fetch = (async (url) => {
+    if (String(url).includes("/files") || String(url).includes("/outputs")) return Response.json([]);
+    return Response.json({ runs: [], files: [], options: [], start: 0, entries: [
+      { role: "assistant", kind: "text", uuid: "reply", text: "Here is the update. ".repeat(7), at },
+      { role: "assistant", kind: "tool", uuid: "read", text: "Read", at },
+      { role: "assistant", kind: "tool", uuid: "check", text: "Check", error: true, at },
+    ] });
+  }) as typeof fetch;
+  try {
+    await act(async () => root.render(createElement(Chat, { slug: "board", ticket, tickets: [ticket],
+      onOpenTicket: () => {}, onError: () => {} })));
+    const actions = document.querySelector(".reply-text + .reply-actions.newest.last-of-turn");
+    expect(actions?.textContent).toContain("Copy");
+    expect(actions?.textContent).toContain("Say it simpler");
+    const steps = document.querySelector<HTMLDetailsElement>("details.steps-line")!;
+    expect(steps.hasAttribute("open")).toBe(false);
+    expect(steps.querySelector(".steps-text")!.textContent).toBe("Did 2 steps");
+    expect(steps.querySelector("summary")!.textContent).toContain("1 failed");
+    expect(steps.querySelector(".tool-rows")).toBeTruthy();
+  } finally {
+    globalThis.fetch = original;
+  }
+});
 
 for (const multiSelect of [false, true]) {
   test(`${multiSelect ? "Send answer" : "Auto-send"} leaves a separate draft intact through failure and retry`, async () => {
@@ -67,16 +80,21 @@ for (const multiSelect of [false, true]) {
       }] });
     }) as typeof fetch;
     try {
+      const counts: (number | null)[] = [];
       const show = () => root.render(createElement(Chat, { slug: "board", ticket, tickets: [ticket],
+        onFormCount: count => counts.push(count),
         onOpenTicket: () => {}, onError: (message) => errors.push(message) }));
       const click = (selector: string) => act(async () => document.querySelector<HTMLButtonElement>(selector)!.click());
       const box = () => document.querySelector<HTMLTextAreaElement>(".composer textarea")!.value;
       await act(async () => show());
+      expect(counts.at(-1)).toBe(1);
       await click(".qopt");
       if (multiSelect) await click(".qmain");
       expect(errors).toContain("offline");
+      expect(counts.at(-1)).toBe(1);
       expect(box()).toBe(draft);
       await click(".qmain");
+      expect(counts.at(-1)).toBeNull();
       expect(sent).toEqual(["My answers:\n- Size? → Small", "My answers:\n- Size? → Small"]);
       expect(box()).toBe(draft);
       act(() => root.render(null));

@@ -1781,7 +1781,7 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
   .plan-step-split { font-size: var(--fs-sm); }
 }
 .head-status .head-cost { margin-left: calc(-1 * var(--sp-2)); }
-.head-title-line > .ticket-title {
+.head-title-line > .ticket-title, .phone-who > .ticket-title {
   flex: 0 1 auto; min-width: 0; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; text-align: left;
   font-size: var(--fs-lg); font-weight: 700; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
@@ -4821,7 +4821,6 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
 /* Messages keep a readable width on a wide screen. */
 .qc-thread { flex: 1; min-height: 0; gap: 0; }
 .qc-thread .chat-log { flex: 1; max-height: none; min-height: 0; gap: var(--sp-4); padding: var(--sp-5) max(var(--sp-5), calc((100% - var(--thread-max)) / 2)) var(--sp-3h); }
-.qc-thread .composer { flex: none; margin: 0 max(var(--sp-5), calc((100% - var(--thread-max)) / 2)) var(--sp-4); }
 .qc-empty { border: 1px dashed var(--border); border-radius: var(--r-md); padding: var(--sp-5) var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-2h); }
 .qc-empty p { margin: 0; font-size: var(--fs-md); }
 .qc-closed { display: flex; flex-wrap: wrap; gap: var(--sp-3); align-items: center; justify-content: space-between; }
@@ -4842,7 +4841,6 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
 .qc-sheet-body .qc-row-meta { flex-wrap: wrap; }
 .qc-target { overflow-wrap: anywhere; }
 .qc-phone .qc-thread .chat-log { padding: var(--sp-4) var(--sp-4) var(--sp-3); }
-.qc-phone .qc-thread .composer { margin: 0 var(--sp-3) var(--sp-3); }
 .qc-sheet-body { display: flex; flex-direction: column; padding: 0 var(--sp-3) max(var(--sp-4), env(safe-area-inset-bottom)); }
 .qc-sheet .qc-row { padding: var(--sp-3h) var(--sp-4); font-size: var(--fs-lg); min-height: 48px; justify-content: center; }
 .qc-sheet .qc-row-meta { font-size: var(--fs-sm); }
@@ -4917,7 +4915,6 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
 .ai-menu-check { width: 16px; flex: none; color: var(--accent-text); display: inline-grid; place-items: center; }
 .qc-float-body { flex: 1; min-height: 0; display: flex; position: relative; background: var(--chat-bg); }
 .qc-float .qc-thread .chat-log { padding: var(--sp-4) var(--sp-4) var(--sp-3h); }
-.qc-float .qc-thread .composer { margin: 0 var(--sp-3h) var(--sp-3h); }
 .qc-float .qc-thread .undo-bar, .qc-float .qc-block { margin: 0 var(--sp-3h) var(--sp-3); }
 .banner.inline.qc-block { display: flex; align-items: center; gap: var(--sp-3); margin: 0 max(var(--sp-5), calc((100% - var(--thread-max)) / 2)) var(--sp-3); background: var(--warn-soft); color: var(--text); }
 .qc-block > span:first-child { flex: 1; min-width: 0; }
@@ -7287,40 +7284,50 @@ button.composer-old:hover { color: var(--text); }
   .chat-log .turn-body { grid-column: 1 / -1; }
   .chat-log .steps-line ul { margin-left: var(--sp-3); }
 
-  /* The message box in one row (mockup B): the round + on the left, the text field (16px, grows to 40% of the screen),
-     the memory ring from 80% and the round Send/Stop on the right; the row sits on a full-width bar at the bottom.
-     Warnings and attached files take their own rows above it. The same box in ticket chats and the Ask tab (.qc-thread). */
-  .chat > .composer {
-    display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: end; gap: 0;
-    grid-template-areas: "top top top top" "files files files files" "err err err err" "plus text ctx go";
-    margin: 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; background: var(--surface); box-shadow: none;
-    padding: var(--sp-3) max(var(--sp-3), env(safe-area-inset-right)) calc(var(--sp-3) + env(safe-area-inset-bottom)) max(var(--sp-3), env(safe-area-inset-left));
-  }
-  .chat > .composer:focus-within, .chat > .composer:has(textarea.drop-target) { border-color: var(--border); box-shadow: none; }
-  .qc-phone .qc-thread.chat > .composer { margin: 0; }
-  .chat > .composer > * { grid-column: 1 / -1; min-width: 0; }
-  .chat > .composer > textarea {
-    grid-area: text; min-height: var(--tap); max-height: 40vh; padding: var(--sp-3h) var(--sp-4); line-height: 22px; font-size: var(--fs-lg);
-    border: 1px solid var(--border-strong); border-radius: var(--r-bubble); background: var(--chat-bg);
-    scrollbar-width: none; /* the text scrolls inside once it is past its limit; no track beside it */
-  }
-  .chat > .composer > textarea:focus, .chat > .composer > textarea.drop-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) !important; outline: none; }
-  .chat > .composer > textarea::-webkit-scrollbar { display: none; }
-  .chat > .composer > .composer-foot.one-row { display: contents; }
-  .chat > .composer .composer-meta { display: none; }
-  .chat > .composer .image-pick-group { grid-area: plus; margin-right: var(--sp-2); }
-  .chat > .composer .image-pick-group .btn.image-pick.add-pick { width: var(--tap); min-width: var(--tap); height: var(--tap); min-height: var(--tap); border: 0; border-radius: 50%; background: none; color: var(--muted); }
-  .chat > .composer .ctx { grid-area: ctx; align-self: center; margin-left: var(--sp-2); }
-  .chat > .composer .composer-actions { grid-area: go; margin: 0 0 0 var(--sp-3); }
-  .chat > .composer > .key-hint { display: none; }
-  .chat > .composer > .draft-files { grid-area: files; padding: 0 0 var(--sp-3); }
-  .chat > .composer > .form-error { grid-area: err; padding: 0 0 var(--sp-3); }
-  /* "Old chat": a strip at the top of the box, the sentence on its line, then its two buttons side by side. */
-  .chat > .composer > .old-chat-ask {
-    grid-area: top; display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3); margin: 0 0 var(--sp-3); padding: var(--sp-3); font-size: var(--fs-md);
-  }
-  .chat > .composer > .old-chat-ask > span { grid-column: 1 / -1; min-width: 0; }
-  .chat > .composer > .old-chat-ask > .btn { min-height: var(--tap); min-width: 0; padding: var(--sp-2) var(--sp-3); justify-content: center; text-align: center; white-space: normal; line-height: 1.2; }
+}
+
+/* Ask AI and ticket chats share one growing field and the same controls at both widths. */
+.chat > .chat-composer {
+  position: relative; flex: none;
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: end; gap: 0;
+  grid-template-areas: "top top top top" "files files files files" "err err err err" "plus text ctx go" "meta meta meta meta";
+  margin: 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; background: var(--surface); box-shadow: none;
+  padding: var(--sp-3) max(var(--sp-3), env(safe-area-inset-right)) calc(var(--sp-3) + env(safe-area-inset-bottom)) max(var(--sp-3), env(safe-area-inset-left));
+}
+.chat > .chat-composer:focus-within, .chat > .chat-composer:has(textarea.drop-target) { border-color: var(--border); box-shadow: none; }
+
+.chat > .chat-composer > * { grid-column: 1 / -1; min-width: 0; }
+.chat > .chat-composer > textarea {
+  grid-area: text; min-height: var(--tap); max-height: 40vh; padding: var(--sp-3h) var(--sp-4); line-height: 22px; font-size: var(--fs-lg);
+  border: 1px solid var(--border-strong); border-radius: var(--r-bubble); background: var(--chat-bg);
+  scrollbar-width: none; /* the text scrolls inside once it is past its limit; no track beside it */
+}
+.chat > .chat-composer > textarea:focus, .chat > .chat-composer > textarea.drop-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) !important; outline: none; }
+.chat > .chat-composer > textarea::-webkit-scrollbar { display: none; }
+.chat > .chat-composer > .composer-foot.one-row { display: contents; }
+
+.chat > .chat-composer .image-pick-group { grid-area: plus; margin-right: var(--sp-2); }
+.chat > .chat-composer .image-pick-group .btn.image-pick.add-pick { width: var(--tap); min-width: var(--tap); height: var(--tap); min-height: var(--tap); border: 0; border-radius: 50%; background: none; color: var(--muted); }
+.chat > .chat-composer .ctx { grid-area: ctx; align-self: center; margin-left: var(--sp-2); }
+.chat > .chat-composer .composer-actions { grid-area: go; margin: 0 0 0 var(--sp-3); }
+
+.chat > .chat-composer > .draft-files { grid-area: files; padding: 0 0 var(--sp-3); }
+.chat > .chat-composer > .form-error { grid-area: err; padding: 0 0 var(--sp-3); }
+/* "Old chat": a strip at the top of the box, the sentence on its line, then its two buttons side by side. */
+.chat > .chat-composer > .old-chat-ask {
+  grid-area: top; display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3); margin: 0 0 var(--sp-3); padding: var(--sp-3); font-size: var(--fs-md);
+}
+.chat > .chat-composer > .old-chat-ask > span { grid-column: 1 / -1; min-width: 0; }
+.chat > .chat-composer > .old-chat-ask > .btn { min-height: var(--tap); min-width: 0; padding: var(--sp-2) var(--sp-3); justify-content: center; text-align: center; white-space: normal; line-height: 1.2; }
+.chat > .chat-composer .composer-meta { grid-area: meta; justify-content: center; }
+.chat-composer .composer-foot.one-row .ctx-chip { justify-content: center; min-width: var(--tap); padding: 0; }
+@media (min-width: 721px) {
+  .chat > .chat-composer { padding: var(--sp-3) max(var(--sp-3), calc((100% - var(--read-max)) / 2)); }
+  .chat-composer .header-menu-list { left: 0; right: auto; top: auto; bottom: calc(100% + var(--sp-2)); max-height: 40vh; }
+  .chat-composer .more-btn { width: var(--tap); height: var(--tap); }
+  .chat-composer .ctx { position: static; }
+  .chat-composer .ctx-pop { left: auto; right: max(var(--sp-3), calc((100% - var(--read-max)) / 2)); max-width: 100%; }
+  .chat-composer > .key-hint { right: calc(var(--tap) + var(--sp-4)); }
 }
 
 @media (max-width: 720px) {
@@ -7582,7 +7589,7 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 .chat-log .turn > .turn-av { grid-column: 1; grid-row: 1 / 3; align-self: end; width: var(--turn-av); height: var(--turn-av); margin-bottom: var(--av-lift, 0); }
 /* The quick replies row (.no-av) can sit inside a group, between the reply and its "Did N steps" pill: the row before it
    still hands its face down to the group's last row. */
-.chat-log:not(.ticket-chat > .chat-log, .qc-thread > .chat-log) .turn:is(:has(+ .turn:not(.start):not(.no-av)), :has(+ .turn.no-av + .turn:not(.start):not(.no-av))) > .turn-av { display: none; }
+.chat-log .turn:is(:has(+ .turn:not(.start):not(.no-av)), :has(+ .turn.no-av + .turn:not(.start):not(.no-av))) > .turn-av { display: none; }
 /* Under the bubble, Copy · Say it simpler: the face stays level with the bubble, not the buttons. */
 .chat-log .turn:has(> .turn-body > .reply-actions:last-child) { --av-lift: calc(var(--sp-6) + var(--sp-2h)); }
 .chat-log .turn > .turn-name { grid-column: 2; grid-row: 1; min-height: 0; padding: 0 0 var(--sp-2) var(--sp-4); font-size: var(--fs-xs); }
@@ -7703,6 +7710,9 @@ ul.family-tab-tree { list-style: none; margin: 0; }
   .chat-log .turn > .turn-name { min-height: 0; }
   .chat-log .turn:has(> .turn-body > .reply-actions:last-child) { --av-lift: calc(var(--sp-7) + var(--sp-1)); }
   .chat-log .turn .reply-text { padding: var(--sp-3) var(--sp-4); }
+  .chat-log .reply-actions .act-btn { min-height: var(--tap); }
+  /* Leave room for the steps tap area above the pill after a row of reply buttons. */
+  .chat-log > .turn:has(> .turn-body > .reply-actions) + .turn:has(> .turn-body > .steps-line:not(.live)) { margin-top: var(--sp-2); }
   /* The pill stays 32px to look at; its tap area reaches 44px. */
   .chat-log .steps-line:not(.live) > summary { min-height: 32px; padding: 0 var(--sp-3h) 0 var(--sp-3); }
   .chat-log .steps-line:not(.live) > summary::before { content: ""; position: absolute; inset: calc(-1 * var(--sp-2h)) 0; }
@@ -7727,7 +7737,6 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 .go-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .go-btn .spinner { width: 14px; height: 14px; }
 /* Desktop: the box's corners follow the bubbles (the phone's full-width bar keeps its square edge). */
-@media (min-width: 721px) { .chat > .composer { border-radius: var(--r-bubble); } }
 
 /* The strip just above the message box: as wide as the box. */
 .dock-live { flex: none; margin: 0 max(var(--sp-6), calc((100% - var(--read-max)) / 2)) var(--sp-2h); animation: strip-in var(--dur-base) var(--ease-out); }
@@ -8364,14 +8373,12 @@ button.dk-bench-seat:focus-visible { outline-offset: -2px; }
 .dk-foot > p { flex: 1 1 100%; margin: 0; }
 .dk-sheet-body .dk-note, .dk-foot .dk-note { padding: var(--sp-3h) var(--sp-4); border-radius: var(--r-md); background: var(--surface-2); font-size: var(--fs-md); }
 
-/* At this desk: who sits here, then the steps. */
+/* Run settings and current steps. */
 .dk-here { display: flex; align-items: center; gap: var(--sp-4); min-height: 60px; }
 .dk-here b { display: block; font-size: var(--fs-lg); font-weight: 600; overflow-wrap: anywhere; }
 .dk-here span:not(.dk-face) { font-size: var(--fs-sm); }
 .dk-here > div { min-width: 0; }
 .dk-here > .btn { margin-left: auto; flex: none; min-height: var(--tap); }
-.dk-model.btn { width: 100%; min-height: var(--tap); margin-top: var(--sp-3); white-space: normal; text-align: left; }
-.dk-model span { min-width: 0; overflow-wrap: anywhere; margin-left: auto; text-align: right; }
 .dk-steps summary { min-height: var(--tap); padding: var(--sp-4) 0; cursor: pointer; font-weight: 600; }
 .dk-steps summary span { float: right; font-weight: 400; }
 
@@ -8797,63 +8804,12 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
 @media (max-height: 500px) { .tp-page > .dk-close { max-height: 112px; } }
 .tp-ln-n small.tp-clamp2, .tp-clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 
-/* Ticket conversation. Quick chats keep the grouped bubbles and bottom avatar. */
-.chat.ticket-chat {
-  background: var(--surface);
-  --me-bubble: var(--surface-2);
-  --on-me-bubble: var(--text);
-}
-/* At 45 degrees the spinning 42px ring extends 11.7px below the face.
-   Keep its corners inside the log so following the bottom never moves the messages. */
-@media (max-width: 720px) {
-  .ticket-chat > .chat-log { padding-bottom: var(--sp-4); }
-}
-.ticket-chat > .chat-log > .turn:not(.peer-turn, .guest-turn) {
-  --turn-av: calc(var(--tap) - var(--sp-3));
-  row-gap: var(--sp-2);
-}
-.ticket-chat > .chat-log > .turn.start:not(.peer-turn, .guest-turn) > .turn-av {
-  display: grid; grid-row: 1; align-self: center; margin: 0;
-}
-.ticket-chat > .chat-log > .turn.start:not(.peer-turn, .guest-turn) > .turn-name {
-  padding: 0; min-height: var(--turn-av); overflow-wrap: anywhere; font-size: var(--fs-sm);
-}
-.ticket-chat .turn-name .reply-more { margin-left: auto; width: var(--tap); height: var(--tap); flex: none; }
-.ticket-chat > .chat-log > .turn:not(.start, .peer-turn, .guest-turn) > .turn-av:not(.ringing) { display: none; }
-.ticket-chat > .chat-log > .turn:not(.peer-turn, .guest-turn) > .turn-body { grid-column: 1 / -1; }
-.ticket-chat > .chat-log > .turn:not(.start):has(> .ringing) > .turn-body { grid-column: 2; }
-.ticket-chat .chat-log .turn .reply-text { width: 100%; padding: 0; background: none; border: 0; }
-.ticket-chat .turn-body > .act-btn { align-self: flex-start; min-height: var(--tap); }
-.ticket-chat .chat-log .steps-line:not(.live) > summary { min-height: var(--tap); padding: 0; background: none; }
-.ticket-chat .chat-log .steps-line:not(.live) > summary::before { content: none; }
-.ticket-chat .steps-line:not(.live) > summary::after { order: -1; }
-.ticket-reply-menu { display: grid; gap: var(--sp-2); padding: var(--sp-4); }
-.ticket-reply-menu :is(.act-btn, .btn) {
-  width: 100%; min-height: var(--tap); justify-content: flex-start; color: var(--text); font-size: var(--fs-lg);
-}
-
-.chat.ticket-chat > .composer:is(:focus-within, :has(textarea.drop-target)) {
-  border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent);
-}
-@media (max-width: 720px) {
-  .chat.ticket-chat > .composer {
-    margin: var(--sp-3) max(var(--sp-4), env(safe-area-inset-right)) max(var(--sp-4), env(safe-area-inset-bottom)) max(var(--sp-4), env(safe-area-inset-left));
-    padding: var(--sp-2); border: 1px solid var(--border); border-radius: var(--r-bubble);
-  }
-  .chat.ticket-chat > .composer > textarea {
-    border: 0; padding-inline: var(--sp-2); background: transparent; box-shadow: none !important;
-  }
-}
 .card-face { display: inline-flex; flex: none; }
-.ticket-chat .composer-foot.one-row .composer-actions { margin-left: 0; }
-.ticket-chat .composer-foot.one-row .ctx-chip { justify-content: center; min-width: var(--tap); padding: 0; }
-.ticket-chat .go-btn.send.ready { background: var(--text); color: var(--surface); }
-@media (min-width: 721px) {
-  .ticket-chat .ctx-pop { left: auto; right: 0; }
-  .ticket-chat .image-pick-label { position: absolute; clip-path: inset(50%); }
-  .ticket-chat .btn.image-pick { border: 0; background: none; }
-}
-.head-row1 .ticket-face { flex: none; width: var(--tap); height: var(--tap); padding: 0; }
+.question-link { border: 0; background: none; padding: 0; color: var(--warn); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
+div.phone-who { cursor: default; }
+div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap); }
+.pw-status .question-link { flex: none; }
+.head-row1 .ticket-face { display: inline-flex; align-items: center; justify-content: center; flex: none; width: var(--tap); height: var(--tap); padding: 0; }
 .head-row1 .ticket-face svg.av { width: var(--av); height: var(--av); }
 
 /* The illustrated desk. Transform distances inside the SVG are in its 240 x 144 drawing units. */

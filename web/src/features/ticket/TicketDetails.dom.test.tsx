@@ -6,7 +6,8 @@ GlobalRegistrator.register({ url: "http://localhost:4000/" });
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, EventSource: class { close() {} addEventListener() {} } });
 afterAll(() => GlobalRegistrator.unregister());
 mock.module("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({ default: "/pdf.worker.js" }));
-mock.module("../chat/Chat", () => ({ Chat: () => null, AiNote: () => null }));
+mock.module("../chat/Chat", () => ({ Chat: ({ formRequest, onFormCount }: { formRequest: number; onFormCount: (count: number | null) => void }) =>
+  <button data-jump={formRequest} onClick={() => onFormCount(null)}>Submit</button>, AiNote: () => null }));
 const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { TicketDrawer } = await import("./TicketDrawer");
@@ -88,7 +89,7 @@ test("phone opens columns only on request, preserves edits on cancelled dismissa
   expect(document.activeElement === find(".phone-who")).toBe(true);
 });
 
-test("desktop rename saves on blur, M shows column hints, the avatar opens Switch", async () => {
+test("desktop rename saves on blur, M shows column hints, the avatar is inactive", async () => {
   await mount(1280);
   await click(".details-intro .btn");
   type(".title-input", "Desktop title");
@@ -97,20 +98,19 @@ test("desktop rename saves on blur, M shows column hints, the avatar opens Switc
   await act(async () => { find(".panel").dispatchEvent(new KeyboardEvent("keydown", { key: "m", bubbles: true })); });
   expect(find(".select-menu .sp-hint").textContent).toBeTruthy();
   await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
-  await click(".ticket-face");
-  expect(find(".dk-sheet").textContent).toContain("Switch");
+  expect(find(".ticket-face").closest("button")).toBeNull();
 });
 
-test("phone M focuses the current column and the teammate opens the desk", async () => {
+test("phone M focuses the current column and the teammate is inactive", async () => {
   await mount(390);
+  find(".phone-who").focus();
   await act(async () => { document.querySelector(".panel")!.dispatchEvent(new KeyboardEvent("keydown", { key: "m", bubbles: true })); });
   await new Promise(requestAnimationFrame);
   expect(find(".ts-col.current")).toBeTruthy();
   expect(document.activeElement === find(".ts-col.current")).toBe(true);
   await click(".ts-col.current");
-  await click(".ts-controls > button.ts-row:not([aria-expanded])");
-  expect(find(".dk-sheet").textContent).toContain("Switch");
-  await click('.dk-sheet [aria-label="Close"]');
+  expect(find(".ts-controls .ts-row.static").closest("button")).toBeNull();
+  await click('.ticket-sheet [aria-label="Close"]');
   expect(document.activeElement === find(".phone-who")).toBe(true);
 });
 
@@ -133,6 +133,16 @@ for (const width of [390, 1280]) test(`show one task count unless an answer is d
   await show({ ...main, attention: { kind: "questions", label: "Answer 2 questions" } as Ticket["attention"] });
   expect(header()).toContain("Answer 2 questions");
   expect(header()).not.toContain("task running");
+  await click("#ticket-tab-outputs");
+  expect(find("[data-jump]")).toBeNull();
+  expect(find(".goal-btn")).toBeNull();
+  await click(".question-link");
+  expect(Number(find("[data-jump]").dataset.jump)).toBeGreaterThan(0);
+  expect(find("#ticket-tab-chat").getAttribute("aria-selected")).toBe("true");
+  await click("[data-jump]");
+  expect(find(".question-link")).toBeNull();
+  expect(header()).not.toContain("Answer 2 questions");
+  expect(header()).toContain("1 task running");
 });
 
 test("phone rename guards a draft while the sheet fits the keyboard", async () => {
@@ -278,9 +288,10 @@ test("phone questions and Stop all confirmation stay reachable with Status close
   await act(async () => root.render(createElement(TicketDrawer, {
     profile, ticket: current, tickets: [current], onOpenTicket() {}, onClose() {},
   })));
-  await click(".phone-who");
+  expect(find(".question-link").textContent).toBe("Answer 1 question");
+  await click(".phone-who .ticket-title");
   expect(find(".status-fold").getAttribute("aria-expanded")).toBe("false");
-  expect(find(".ticket-footer .goal-btn").textContent).toContain("Answer");
+  expect(find(".ticket-footer .goal-btn")).toBeNull();
   await click(".ticket-footer .danger");
   expect(find(".confirm").textContent).toContain("Stop all");
   await click(".confirm .btn");

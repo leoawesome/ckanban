@@ -38,8 +38,7 @@ import { ArrowDownIcon, ArrowUpIcon, BranchIcon, ClockIcon, CloseIcon, FileCodeI
 import type { MenuItem } from "../../app/HeaderMenu";
 import { useTypeTrigger } from "../../lib/typeTrigger";
 import { useImagePaste } from "../../lib/imagePaste";
-import { AttachmentChips } from "../../components/AttachmentChips";
-import { ImagePickButton } from "../../components/ImagePickButton";
+import { ChatComposer } from "./ChatComposer";
 import { KeyHint } from "../../components/KeyHint";
 import { ProposalCard } from "../family/ProposalCard";
 import { QuestionsForm } from "../ticket/QuestionsForm";
@@ -61,7 +60,7 @@ import { TaskCard, TaskSheet, TaskTrail, useSheet, WaitingButton } from "../tick
 import { shortNote, waitingItems, type WaitingItem } from "../ticket/taskCards";
 import { useSimpler } from "../ticket/Simpler";
 import { blankReply, replyText, simplifiable } from "../ticket/simplifyText";
-import { ChatBot, ErrorTurn, LIVE_THINKING, LetterAvatar, TicketReplyMenu, ReplyAnnouncer, SendOrStop, StepsLine, TimeDivider, Turn, WorkingRow, useWorkingRing } from "./ConvTurn";
+import { ChatBot, ErrorTurn, LIVE_THINKING, LetterAvatar, ReplyActions, ReplyAnnouncer, StepsLine, TimeDivider, Turn, WorkingRow, useWorkingRing } from "./ConvTurn";
 import { DoneCheckCard } from "./DoneCheckCard";
 import { TryItCard } from "./TryItCard";
 import { IdeasCard } from "../ideas/IdeasCard";
@@ -123,13 +122,14 @@ const OutsideAvatar = () => <span className="turn-av outside-av" aria-hidden><Te
 /** How long the typing bubble stays out of view before the docked fox row stands in for it. */
 const DOCK_AFTER_MS = 250;
 
-export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenOutput, onError, onPendingProposal, huddle = null, meetingResult = null, onOpenHuddle, onOpenTeam, help, onFilesChanged, contextRequest = 0, formRequest = 0, inDrawer, turnBar, boardAi = null, onNeed, askRequest }: {
+export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenOutput, onError, onPendingProposal, huddle = null, meetingResult = null, onOpenHuddle, onOpenTeam, help, onFilesChanged, contextRequest = 0, formRequest = 0, onFormCount, inDrawer, turnBar, boardAi = null, onNeed, askRequest }: {
   /** The board's AI, for a ticket that inherits it (its chat's AI wins once there is one). */
   boardAi?: ProviderId | null;
   /** A Date.now() stamp: a new one opens the Context panel (the ticket ⋯ menu's Context item). */
   contextRequest?: number;
   /** A Date.now() stamp: a new one scrolls to the open questions form (back from a preview opened from it). */
   formRequest?: number;
+  onFormCount?: (count: number | null) => void;
   slug: string;
   ticket: Ticket;
   /** The board's tickets, to tell which proposed new tickets already exist. */
@@ -213,7 +213,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const boxOn = boxFocus || !!draft.trim();
   const { options: deskOptions } = useDeskOptions(slug, ticket, boxOn);
   const slash = useSlashPicker({ commands: caps.slashCommands ? commands : [], ref: composer, setValue: setDraft });
-  // The phone "+" sheet's Snippet and Skill type `@` / `/` at the caret and open their picker.
+  // The "+" menu's Snippet and Skill type `@` / `/` at the caret and open their picker.
   const typeTrigger = useTypeTrigger(composer, setDraft, () => {
     snippets.handlers.onSelect();
     slash.handlers.onSelect();
@@ -648,6 +648,18 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   let openAt = -1;
   for (const [i, f] of forms) if (f.state === "open" && entries[i]?.questions?.length) openAt = i;
   const openCount = openAt >= 0 ? entries[openAt].questions!.length : null;
+  useLayoutEffect(() => {
+    if (page && (forms.size || !page.start)) onFormCount?.(openCount);
+  }, [onFormCount, openCount, forms.size, page?.start]);
+  // A header jump from another tab can reopen a shorter tail than was previously loaded.
+  useEffect(() => {
+    if (!formRequest || formShown.current === formRequest || !page || openCount || loadingEarlier) return;
+    if (forms.size || !page.start) { formShown.current = formRequest; return; }
+    void loadEarlier().catch((error) => {
+      formShown.current = formRequest;
+      onError(error.message);
+    });
+  }, [formRequest, page, forms.size, openCount, loadingEarlier]);
   const [formOnScreen, setFormOnScreen] = useState(true);
   useEffect(() => {
     const root = scroller.current;
@@ -725,7 +737,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           if (b.kind === "tools") {
             return (
               <Turn key={b.items[0].uuid} start={l.start} at={b.items[0].at} className={inherited}>
-                <StepsLine compact items={b.items} live={!old && newest ? stepsLive : false} activity={activity}>
+                <StepsLine items={b.items} live={!old && newest ? stepsLive : false} activity={activity}>
                   <ToolRows slug={slug} ticketId={ticket.id} live={running && !old}
                     items={b.items.map((t) => ({ key: t.uuid, label: t.text, toolUseId: t.toolUseId, error: t.error }))} />
                 </StepsLine>
@@ -810,13 +822,13 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           const shown = () => simpler.textFor(e.uuid) ?? replyText(e.text);
           // Only the result line (as after a question form): no empty bubble and lone face.
           if (blankReply(e, !!cards.get(e.uuid)?.length)) return null;
-          const hasActions = !!e.text && !!replyText(e.text);
-          const rewrite = hasActions && simplifiable(e) ? simpler.link(e.uuid) : null;
           return (
-            <Turn key={e.uuid} entry={e.uuid} start={l.start || hasActions} at={e.at} className={inherited}
-              actions={hasActions && <TicketReplyMenu text={shown} simpler={simpler.active(e.uuid) ? null : rewrite} />}>
+            <Turn key={e.uuid} entry={e.uuid} start={l.start} at={e.at} className={inherited}>
               {!!shown() && <div className="reply-text"><Markdown text={shown()} drafts /></div>}
-              {simpler.active(e.uuid) && rewrite}
+              {replyText(e.text) && (
+                <ReplyActions text={shown} simpler={simplifiable(e) ? simpler.link(e.uuid) : undefined}
+                  newest={newest} lastOfTurn={l.lastReply} active={simpler.active(e.uuid)} />
+              )}
               {e.questions && (
                 <QuestionsForm questions={e.questions} answered={form?.state === "answered"} answer={answerOf(b.index)}
                   replaced={replacedBy(b.index)} closed={form?.state === "closed"} replied={form?.state === "replied"} onClose={() => closeForm(e.uuid)}
@@ -1023,17 +1035,14 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       : <TaskTrail key={`step-${x.msgs[0].uuid}`} step={x.step} msgs={x.msgs} newest={newest} onOpen={open} />;
   });
   // "N waiting on you" above the message box: waiting tasks, other tasks the status says need the user, this chat's form.
-  const selfForm = (() => {
-    for (const [i, f] of forms) if (f.state === "open" && entries[i]?.questions?.length) return { question: entries[i].questions![0].question };
-    return null;
-  })();
+  const selfForm = openAt < 0 ? null : { question: entries[openAt].questions![0].question };
   const waiting: WaitingItem[] = ticket.main || feature.status ? waitingItems({
     steps: stepTalk.steps, messages: stepTalk.messages,
     needsYou: (feature.status?.facts.needsYou ?? []).map((n) => {
       const t = tickets.find((x) => x.id === n.id);
       return { id: n.id, title: t?.title ?? n.title, why: t?.userWait };
     }),
-    selfForm, statusWaiting: feature.status?.saved?.waiting,
+    selfForm, headerLinksForm: !!onFormCount, statusWaiting: feature.status?.saved?.waiting,
   }) : [];
   const pickWaiting = (it: WaitingItem, opener: HTMLElement) => {
     if (it.kind === "task") return openSheet(it.id, opener);
@@ -1282,10 +1291,10 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const toolNoteMore = withYouTool(ticket)
     ? "This step talks to you in its feature's chat too; what you say here or there goes straight to it."
     : "What you say here is passed to it.";
-  // The phone "+" sheet: after Photo and File, @ Snippet and / Skill (typed at the caret, the picker opens), then the
+  // The "+" menu: after Photo and File, @ Snippet and / Skill (typed at the caret, the picker opens), then the
   // old-chat line when the next message re-reads a lot (it opens the Context panel).
   const plusExtras: MenuItem[] = [
-    { label: "Snippet", icon: <kbd className="sheet-kbd">@</kbd>, title: "Insert a saved snippet", onSelect: () => typeTrigger("@") },
+    { label: "Mention or snippet", icon: <kbd className="sheet-kbd">@</kbd>, title: "Mention a teammate or insert a saved snippet", onSelect: () => typeTrigger("@") },
     ...(caps.slashCommands && commands?.length ? [{ label: "Skill", icon: <kbd className="sheet-kbd">/</kbd>, title: "Pick a skill or command", onSelect: () => typeTrigger("/") }] : []),
     // Another AI has no / menu: the row stays, greyed, with the reason under it.
     ...(!caps.slashCommands ? [{ label: "Skill", icon: <kbd className="sheet-kbd">/</kbd>, off: gapReason("slashCommands", claude), onSelect: () => {} }] : []),
@@ -1515,7 +1524,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         )}
         {turnBarShown && turnBar?.inline && turnBar.render(null)}
         {/* Sticky inside the log, so it floats just above the composer. */}
-        {chip && !need && (
+        {chip && !onFormCount && !need && (
           <button className="form-chip" onClick={() => showOpenForm("start")} aria-label={`${chip}: scroll up to the questions form`}>
             <ArrowUpIcon size={14} /><span>{chip}</span>
           </button>
@@ -1562,17 +1571,19 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       {docked && dockLine && <DockedLive {...dockLine} onTap={toLive} />}
       <AccountLine slug={slug} ticket={ticket} onError={onError} />
       {waitsFor && <p className="dk-reads" role="status"><ClockIcon size={14} aria-hidden />{waitsFor}</p>}
-      <div className="composer">
-        <textarea ref={composer} rows={phone ? 1 : 2} value={draft} disabled={stopping} className={images.dragOver ? "drop-target" : undefined} {...images.handlers}
-          aria-label={running && caps.steer ? `Steer ${sitter}` : `Message ${sitter}`} aria-describedby={images.error ? "chat-attach-error" : undefined}
-          onFocus={() => setBoxFocus(true)}
-          placeholder={boxSays ? boxSays : formWaiting && !running ? (phone ? "Or reply here…" : `Or reply to ${sitter} here instead…`)
-            : running && caps.steer ? `Steer ${sitter}…` : refine && !running ? "Describe your idea…" : `Message ${sitter}`}
-          onChange={(e) => setDraft(e.target.value)}
-          {...(slash.aria ?? snippets.aria ?? {})}
-          onSelect={() => { snippets.handlers.onSelect(); slash.handlers.onSelect(); }}
-          onBlur={() => { setBoxFocus(false); snippets.handlers.onBlur(); slash.handlers.onBlur(); }}
-          onKeyDown={(e) => {
+      <ChatComposer phone={phone} target={composer} images={images} draft={draft} setDraft={setDraft}
+        running={running} stopping={stopping} onStop={stop} onSend={submit} sendOff={stopping}
+        extra={plusExtras} hint={<KeyHint keys="/" />} pickers={<>{snippets.popup}{slash.popup}</>}
+        field={{
+          disabled: stopping,
+          "aria-label": running && caps.steer ? `Steer ${sitter}` : `Message ${sitter}`,
+          onFocus: () => setBoxFocus(true),
+          placeholder: boxSays ? boxSays : formWaiting && !running ? (phone ? "Or reply here…" : `Or reply to ${sitter} here instead…`)
+            : running && caps.steer ? `Steer ${sitter}…` : refine && !running ? "Describe your idea…" : `Message ${sitter}`,
+          ...(slash.aria ?? snippets.aria ?? {}),
+          onSelect: () => { snippets.handlers.onSelect(); slash.handlers.onSelect(); },
+          onBlur: () => { setBoxFocus(false); snippets.handlers.onBlur(); slash.handlers.onBlur(); },
+          onKeyDown: (e) => {
             if (slash.onKeyDown(e)) return;
             if (snippets.onKeyDown(e)) return;
             // ↑ in an empty composer fixes the last message Claude hasn't received yet.
@@ -1586,38 +1597,22 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
               e.preventDefault();
               submit();
             }
-          }} />
-        {/* "/" in the ticket panel puts the cursor here (TicketDrawer.tsx); Esc leaves the box, the draft stays. */}
-        <KeyHint keys="/" />
-        {snippets.popup}
-        {slash.popup}
-        <AttachmentChips text={draft} images={images} />
-        {images.error && <div className="form-error" id="chat-attach-error" role="alert">{images.error}</div>}
-        {asking && old && (
+          },
+        }}
+        warning={asking && old && (
           <div className="old-chat-ask" role="alert" title={old.title}>
             <span>{old.ask}</span>
             <button className="btn primary small" onClick={submit}>Send anyway</button>
             <button className="btn small" onClick={sendFresh}>Send in a fresh chat</button>
           </div>
         )}
-        {/* The grid places these around the field, with desktop hints below. */}
-        <div className="composer-foot one-row">
-          <ImagePickButton images={images} target={composer} disabled={stopping} merged extra={phone ? plusExtras : undefined} />
-          <span className="composer-meta">
-            {!phone && caps.contextPanel && old && old.tokens > OLD_LINE_MIN_TOKENS && (
-              <button className="muted small composer-hint composer-old" title={`${old.title} Click to see what fills ${claude}'s memory.`}
-                onClick={() => setContextLocal(Date.now())}>{old.line}</button>
-            )}
-          </span>
-          {(caps.contextPanel || caps.contextTotal) && <ContextChip slug={slug} kind="ticket" id={ticket.id} ai={claude}
-            openRequest={Math.max(contextRequest, contextLocal)} quietBelow={phone ? 80 : undefined} />}
-          <span className="composer-actions">
-            {/* One round button: Stop while Claude works and the box is empty, Send once there is text. */}
-            <SendOrStop running={running} hasDraft={!!draft.trim()} stopping={stopping} onStop={stop} onSend={submit}
-              sendOff={stopping} uploading={images.uploading} keyHint={phone ? null : <KeyHint keys="↵" />} />
-          </span>
-        </div>
-      </div>
+        meta={caps.contextPanel && old && old.tokens > OLD_LINE_MIN_TOKENS && (
+          <button className="muted small composer-hint composer-old" title={`${old.title} Click to see what fills ${claude}'s memory.`}
+            onClick={() => setContextLocal(Date.now())}>{old.line}</button>
+        )}
+        context={(caps.contextPanel || caps.contextTotal) && <ContextChip slug={slug} kind="ticket" id={ticket.id} ai={claude}
+          openRequest={Math.max(contextRequest, contextLocal)} quietBelow={phone ? 80 : undefined} />}
+      />
       {sheetTask && (
         <TaskSheet title={sheetTask.title} onClose={sheet.close} onOpenFull={() => onOpenTicket(sheetTask.id)}>
           <Chat key={sheetTask.id} slug={slug} ticket={sheetTask} tickets={tickets} onOpenTicket={onOpenTicket} onError={onError} boardAi={boardAi} />

@@ -3,7 +3,7 @@ import { gapOf } from "../chat/chatFollow";
 import { useChatFollow } from "../../hooks/useChatFollow";
 import { ContextChip } from "../chat/ContextPanel";
 import { api, DEFAULT_CHAT_AI, onReconnect, subscribe, type AccountBlock, type ChatTicketDraft, type FloatingAi, type Profile, type QuickChat, type RewindResult, type SessionEntry, type Ticket } from "../../lib/api";
-import { AttachmentChips } from "../../components/AttachmentChips";
+import { ChatComposer } from "../chat/ChatComposer";
 import { autoGrow } from "../../lib/autoGrow";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { browserStore, draftKey, save } from "../../lib/drafts";
@@ -13,7 +13,6 @@ import { enterSends } from "../../lib/enterSends";
 import { ArrowDownIcon, PenIcon, ChevronLeftIcon, ClockIcon, CloseIcon, MaximizeIcon, MinusIcon, MoreIcon, PlusIcon, RestoreIcon, TicketIcon, TrashIcon } from "../../components/icons";
 import { HeaderMenu } from "../../app/HeaderMenu";
 import { afterBackSteps } from "../../app/backEntry";
-import { ImagePickButton } from "../../components/ImagePickButton";
 import { useImagePaste } from "../../lib/imagePaste";
 import { KeyHint } from "../../components/KeyHint";
 import { isNewChatKey, isTyping, quickChatKey, stepChat } from "../../app/keynav";
@@ -33,7 +32,7 @@ import { useSavedAvatars } from "../avatar/AvatarFace";
 import { botName, type NamedBot } from "../avatar/avatarLook";
 import { AiSwitch } from "./AiPick";
 import { aiLine, aiName, faceId, kindOfId } from "./floatingAis";
-import { ChatBot, ChatTeammate, ClaudeFace, ErrorTurn, ReplyActions, ReplyAnnouncer, SendOrStop, StepsLine, TimeDivider, Turn, WorkingRow, useWorkingRing } from "../chat/ConvTurn";
+import { ChatBot, ChatTeammate, ClaudeFace, ErrorTurn, ReplyActions, ReplyAnnouncer, StepsLine, TimeDivider, Turn, WorkingRow, useWorkingRing } from "../chat/ConvTurn";
 import { layoutTurns, mergeTurnSteps, type TurnLayout } from "../chat/chatTurns";
 import { keepSame, laterCounts, MemoBlock } from "../chat/chatMemo";
 import { useChatSimpler } from "../ticket/Simpler";
@@ -962,49 +961,22 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreated, onForked
         </div>
       )}
       {!closed && (
-        <div className="composer">
-          {!phone && <KeyHint keys="M" inset className="qc-compose-hint" />}
-          <textarea ref={composer} rows={phone ? 1 : 2} value={draft} className={images.dragOver ? "drop-target" : undefined} {...images.handlers}
-            placeholder={phone ? (running ? "Add to your question…" : `Message ${claude}`)
-              : running ? `Add to your question: ${claude} reads it at its next step…` : `Ask ${claude} about this folder… (Enter sends)`}
-            aria-label={`Message to ${claude}`} aria-describedby={images.error ? "qc-attach-error" : undefined}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
+        <ChatComposer phone={phone} target={composer} images={images} draft={draft} setDraft={setDraft}
+          running={running} stopping={stopping} onStop={stop} onSend={() => send()} sendOff={sending}
+          hint={<KeyHint keys="M" inset className="qc-compose-hint" />}
+          field={{
+            placeholder: running ? "Add to your question…" : `Message ${claude}`,
+            "aria-label": `Message to ${claude}`,
+            onKeyDown: (e) => {
               if (enterSends(e)) {
                 e.preventDefault();
                 send();
               }
-            }} />
-          <AttachmentChips text={draft} images={images} />
-          {images.error && <div className="form-error" id="qc-attach-error" role="alert">{images.error}</div>}
-          {phone ? (
-            // Phones: the ticket chat's one-row box (styles.css, ".chat > .composer"): the round + (Photo, File) left of the
-            // text, the memory ring from 80% and the round Send/Stop on its right.
-            <div className="composer-foot one-row">
-              <ImagePickButton images={images} target={composer} merged />
-              {chat && claudeAi && <ContextChip slug={slug} kind="chat" id={chat.id} ai={claude} quietBelow={80} />}
-              <span className="composer-actions">
-                <SendOrStop running={running} hasDraft={!!draft.trim()} stopping={stopping} onStop={stop} onSend={() => send()}
-                  sendOff={sending} uploading={images.uploading} />
-              </span>
-            </div>
-          ) : (
-            // Attach on the left, like the ticket's box.
-            <div className="composer-foot one-row">
-              <ImagePickButton images={images} target={composer} />
-              <span className="composer-meta">
-                {chat && claudeAi && <ContextChip slug={slug} kind="chat" id={chat.id} ai={claude} />}
-                <span className="muted small composer-hint">
-                  <span className="composer-keys">Enter to send · Shift+Enter for a new line</span>
-                </span>
-              </span>
-              <span className="composer-actions">
-                <SendOrStop running={running} hasDraft={!!draft.trim()} stopping={stopping} onStop={stop} onSend={() => send()}
-                  sendOff={sending} uploading={images.uploading} keyHint={<KeyHint keys="↵" />} />
-              </span>
-            </div>
-          )}
-        </div>
+            },
+          }}
+          context={chat && claudeAi && <ContextChip slug={slug} kind="chat" id={chat.id} ai={claude} quietBelow={phone ? 80 : undefined} />}
+          meta={<span className="muted small composer-hint composer-keys">Enter to send · Shift+Enter for a new line</span>}
+        />
       )}
     </div>
   );

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { ACCEPT, PHOTO_ACCEPT } from "../lib/attachText";
-import type { MenuItem } from "../app/HeaderMenu";
+import { HeaderMenu, type MenuItem } from "../app/HeaderMenu";
 import { CropIcon, ImageIcon, PaperclipIcon, PlusIcon } from "./icons";
 import { api } from "../lib/api";
 import type { useImagePaste } from "../lib/imagePaste";
@@ -13,7 +13,7 @@ const FILE_TYPES = "PDF, Word, Excel, PowerPoint, text or code";
  * "Attach" button next to a markdown box: opens the system picker and adds the chosen images and files like a paste.
  * The way in where paste and drop don't work. Phones get two buttons instead: Photo (images only, so the phone opens
  * its gallery straight away) and a paperclip for files; a mixed picker there only offers Camera / Files. With `merged`
- * a phone gets a paperclip for Photo and File in Quick Chat, or a "+" when the sheet also offers other actions.
+ * both chats get a single "+" menu for attachments and any extra tools.
  */
 export function ImagePickButton({ images, target, disabled, className = "", merged, extra, split }: {
   images: ReturnType<typeof useImagePaste>;
@@ -23,10 +23,11 @@ export function ImagePickButton({ images, target, disabled, className = "", merg
   merged?: boolean;
   /** Separate, labelled photo and file buttons on both screen sizes. */
   split?: boolean;
-  /** With `merged` on a phone: more rows in the "+" sheet, after Photo and File (the chat's Snippet, Skill, old chat). */
+  /** With `merged`: more rows in the "+" menu, after Photo and File (the chat's Snippet, Skill, old chat). */
   extra?: MenuItem[];
 }) {
   const phone = usePhone();
+  const canShoot = useScreenshotAvailable(!phone);
   const [sheet, setSheet] = useState(false);
   const photo = useRef<HTMLInputElement>(null);
   const file = useRef<HTMLInputElement>(null);
@@ -40,12 +41,12 @@ export function ImagePickButton({ images, target, disabled, className = "", merg
       }} />
   );
   if (phone && merged) {
-    const label = extra?.length ? "Add a photo, file, snippet or skill" : "Add a photo or file";
+    const label = extra?.length ? "Add a photo, file, mention, snippet or skill" : "Add a photo or file";
     return (
       <span className="image-pick-group">
         <button type="button" className={`btn small image-pick add-pick ${className}`} disabled={disabled}
           aria-label={label} aria-haspopup="menu" title={label} onClick={() => setSheet(true)}>
-          {extra?.length ? <PlusIcon size={16} /> : <PaperclipIcon size={20} />}
+          <PlusIcon size={20} />
         </button>
         {sheet && (
           <MoreSheet label="Add" onClose={() => setSheet(false)} items={[
@@ -59,6 +60,25 @@ export function ImagePickButton({ images, target, disabled, className = "", merg
       </span>
     );
   }
+  if (merged) {
+    return (
+      <div className="image-pick-group">
+        <HeaderMenu theme={false} label={extra?.length ? "Add files or tools" : "Add files"} disabled={disabled}
+          icon={<PlusIcon size={20} />} items={[
+            { label: "Attach images or files", icon: <PaperclipIcon />, title: FILE_TYPES, onSelect: () => file.current?.click() },
+            ...(canShoot ? [{ label: SHOT, icon: <CropIcon />, onSelect: () => target.current && images.shoot(target.current) }] : []),
+            ...(extra?.filter((item) => !item.off) ?? []),
+          ]} />
+        {input(file, ACCEPT)}
+      </div>
+    );
+  }
+  const screenshot = canShoot && (
+    <button type="button" className={`btn small image-pick shot-pick ${className}`} disabled={disabled}
+      aria-label={SHOT} title={SHOT} onClick={() => target.current && images.shoot(target.current)}>
+      <CropIcon />
+    </button>
+  );
   if (phone || split) {
     return (
       <span className="image-pick-group">
@@ -72,7 +92,7 @@ export function ImagePickButton({ images, target, disabled, className = "", merg
         </button>
         {input(photo, PHOTO_ACCEPT)}
         {input(file, ACCEPT)}
-        {!phone && <ScreenshotButton images={images} target={target} disabled={disabled} className={className} />}
+        {screenshot}
       </span>
     );
   }
@@ -84,34 +104,20 @@ export function ImagePickButton({ images, target, disabled, className = "", merg
         <PaperclipIcon /> <span className="image-pick-label">Attach</span>
       </button>
       {input(file, ACCEPT)}
-      <ScreenshotButton images={images} target={target} disabled={disabled} className={className} />
+      {screenshot}
     </>
   );
 }
 
 const SHOT = "Screenshot part of the screen";
 
-/**
- * Next to Attach on a desktop: the Mac's crosshair, and the dragged region lands in the box like a pasted image.
- * Shown only where the server can take one (the board opened on the Mac it runs on); phones never get it.
- */
-function ScreenshotButton({ images, target, disabled, className }: {
-  images: ReturnType<typeof useImagePaste>;
-  target: RefObject<HTMLTextAreaElement>;
-  disabled?: boolean;
-  className: string;
-}) {
+function useScreenshotAvailable(enabled: boolean) {
   const [available, setAvailable] = useState(false);
   useEffect(() => {
+    if (!enabled) return;
     let live = true;
     api.screenshotAvailable().then((a) => live && setAvailable(a));
     return () => { live = false; };
-  }, []);
-  if (!available) return null;
-  return (
-    <button type="button" className={`btn small image-pick shot-pick ${className}`} disabled={disabled}
-      aria-label={SHOT} title={SHOT} onClick={() => target.current && images.shoot(target.current)}>
-      <CropIcon />
-    </button>
-  );
+  }, [enabled]);
+  return enabled && available;
 }
