@@ -17,8 +17,8 @@ use super::jsv::Obj;
 use super::presets::MAIN_PRESET;
 
 /// Fields a seat may carry that are never saved: `fill` is computed on read, `model` is an old seat model (squads
-/// name teammates only; an old caller that still sends one is ignored).
-pub const NOT_SAVED: [&str; 2] = ["fill", "model"];
+/// name teammates only; an old caller that still sends one is ignored). Effort overrides last one huddle.
+pub const NOT_SAVED: [&str; 3] = ["fill", "model", "huddleEffort"];
 
 /// Who fills a seat.
 #[derive(Clone, Debug, PartialEq)]

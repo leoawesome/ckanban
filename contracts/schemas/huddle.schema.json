@@ -97,6 +97,7 @@
         "role": { "type": "string" },
         "preset": { "type": ["string", "null"] },
         "prompt": { "type": "string", "description": "Empty for @you and invited ticket mains." },
+        "huddleEffort": { "type": "string", "description": "Effort requested for this participant in this huddle only." },
         "focus": { "type": "string" },
         "twinOf": { "type": "string", "description": "Old huddles only: the seat this one copied when twins existed. Not read." },
         "model": { "type": ["string", "null"] },

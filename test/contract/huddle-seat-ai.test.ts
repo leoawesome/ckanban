@@ -58,6 +58,48 @@ describe("every AI working", () => {
     await d?.stop();
   }, 30_000);
 
+  test("owner can host a squad while a lead remains", async () => {
+    await teammate(d, { name: "organizer", provider: "codex", lead: true, mode: "tagged" });
+    const roster = [{ preset: "organizer" }];
+    const template = "organized";
+    expect((await d.api("POST", `${base}/huddle-templates`, { name: template, roster })).status).toBe(201);
+    for (const [row, ownerHosts, host, mode] of [
+      [{}, undefined, "organizer", "tagged"],
+      [{ host: true }, undefined, "organizer", "monitor"],
+      [{ host: true, mode: "tagged" }, undefined, "organizer", "tagged"],
+      [{}, true, null, "tagged"],
+    ] as const) {
+      const h = await huddle(d, "Squad host", [{ ...roster[0], ...row }], { template, ownerHosts, waitUntil: new Date(Date.now() + 3600000).toISOString() });
+      expect(h.host ?? null).toBe(host);
+      expect(await seat(d, h.id, "organizer")).toMatchObject({ lead: true, mode });
+      await d.api("POST", `${base}/huddles/${h.id}/close`, {});
+    }
+  }, 30_000);
+
+  test("concurrent model edit cannot change a validated participant or leave rejected gallery additions", async () => {
+    const edit = (model: string) => teammate(d, { name: "racer", provider: "codex", model });
+    await edit("gpt-fake-1");
+    const t = (await d.api("POST", `${base}/tickets`, { title: "Concurrent edit" })).data;
+    const roster = [{ preset: "designer" }, { preset: "racer", huddleEffort: "high" }];
+    const start = () => d.api("POST", `${base}/huddles`, { ticketId: t.id, roster, waitUntil: new Date(Date.now() + 3600000).toISOString() });
+    const [r] = await Promise.all([start(), edit("gpt-fake-mini")]);
+    if (r.status === 201) {
+      const file = join(d.home, "profiles", SLUG, "huddles", `${r.data.id}.json`);
+      const p = JSON.parse(readFileSync(file, "utf8")).participants.find((p: any) => p.handle === "racer");
+      expect(p.savedAi.model).toBe("gpt-fake-1");
+      await d.api("POST", `${base}/huddles/${r.data.id}/close`, {});
+    } else {
+      expect(r.status).toBe(400);
+      expect(JSON.stringify(r.data)).toContain("huddleEffort");
+      expect((await d.api("GET", `${base}/huddle-presets`)).data.some((p: any) => p.name === "designer")).toBe(false);
+    }
+    roster[0] = { preset: "researcher" };
+    expect((await start()).status).toBe(400);
+    roster.splice(0, roster.length, { preset: "researcher" }, { preset: "researcher", huddleEffort: "invalid" });
+    expect((await start()).status).toBe(400);
+    expect((await d.api("GET", `${base}/huddle-presets`)).data.some((p: any) => p.name === "researcher")).toBe(false);
+  }, 30_000);
+
   test("a Codex helper runs on its GPT model at its effort; a Claude helper gets its effort", async () => {
     await teammate(d, { name: "gptqa", provider: "codex", model: "gpt-fake-1", effort: "high" });
     await teammate(d, { name: "opusrev", provider: "claude", model: "opus", effort: "max" });
@@ -93,6 +135,53 @@ describe("every AI working", () => {
     expect(messages(d, h.id).find((m) => m.from === "gptqa" && m.text === "@main checked")).toMatchObject({ provider: "codex", model: "gpt-fake-1" });
     expect((await d.api("POST", `${base}/huddles/${h.id}/close`, {})).status).toBe(200);
   }, 90_000);
+
+  test("one row changes effort and instructions for both copies in this huddle only", async () => {
+    await teammate(d, { name: "auditor", provider: "claude", model: "opus", effort: "low" });
+    const file = join(d.home, "profiles", SLUG, "huddle-presets.json");
+    const before = readFileSync(file, "utf8");
+    const run = async (id: string, handle: string, effort: string) => {
+      const call = await until(() => (readJsonl(d.env.FAKE_ARGS_FILE) as any[]).find(l =>
+        l.env?.CKANBAN_HUDDLE_AGENT?.startsWith(`${id}/${handle}/`)) ?? null, 30_000, handle);
+      expect(call.args).toContain("--effort");
+      expect(call.args[call.args.indexOf("--effort") + 1]).toBe(effort);
+      return [call.prompt, ...call.args].join(" ");
+    };
+    const h = await huddle(d, "Temporary settings", [
+      { preset: "auditor", count: 2, role: "Phone reviewer", focus: "Inspect tap targets.", huddleEffort: "max" },
+      { preset: "auditor", handle: "other" },
+    ]);
+    for (const handle of ["auditor-1", "auditor-2"]) {
+      const prompt = await run(h.id, handle, "max");
+      expect(prompt).toContain(`You are @${handle} (Phone reviewer)`);
+      expect(prompt).toContain("Focus: Inspect tap targets.");
+      expect(prompt).toContain("Check the work.");
+      expect((await seat(d, h.id, handle)).ai).toMatchObject({ saved: { effort: "low" }, now: { effort: "max" } });
+    }
+    expect(await run(h.id, "other", "low")).toContain("You are @other (other)");
+    expect((await d.api("POST", `${base}/huddles/${h.id}/close`, {})).status).toBe(200);
+    const next = await huddle(d, "Ordinary settings", [{ preset: "auditor" }]);
+    const normal = await run(next.id, "auditor", "low");
+    expect(normal).not.toContain("Phone reviewer");
+    expect(normal).not.toContain("Inspect tap targets.");
+    expect(readFileSync(file, "utf8")).toBe(before);
+    expect((await d.api("POST", `${base}/huddles/${next.id}/close`, {})).status).toBe(200);
+  }, 90_000);
+
+  test("effort must fit the selected teammate and never becomes a squad default", async () => {
+    await teammate(d, { name: "validator", provider: "codex", model: "gpt-fake-mini" });
+    const t = (await d.api("POST", `${base}/tickets`, { title: "Invalid effort" })).data;
+    for (const huddleEffort of ["high", "", null, 1]) {
+      const roster = [{ preset: "reviewer", teammate: "validator", huddleEffort }];
+      const r = await d.api("POST", `${base}/huddles`, { ticketId: t.id, roster });
+      expect(r.status).toBe(400);
+      expect(JSON.stringify(r.data)).toContain("huddleEffort");
+    }
+    const roster = [{ preset: "validator", huddleEffort: "low" }];
+    const saved = await d.api("POST", `${base}/huddle-templates`, { name: "checking", roster });
+    expect(saved.status).toBe(201);
+    expect(saved.data.roster[0]).not.toHaveProperty("huddleEffort");
+  }, 30_000);
 
   test("the dollar cap stops the Claude helper only; the Codex one carries on on the user's plan", async () => {
     const h = await huddle(d, "Cap host", [{ preset: "gptqa" }, { preset: "reviewer" }], { maxCostUsd: 0.005 });

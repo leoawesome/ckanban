@@ -166,6 +166,8 @@ export type SquadCardRef = { ticketId: string; uuid: string } | { huddleId: stri
 
 /** One line of a huddle roster (src/huddle/huddle-roster.ts): `count` participants from a preset or a free-form role. */
 export interface RosterEntry {
+  /** Creation only. Omit to use the saved effort. */
+  huddleEffort?: string;
   preset?: string;
   role?: string;
   count?: number;

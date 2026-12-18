@@ -180,6 +180,7 @@ export interface Draft<E extends EntryLike = EntryLike, Mode extends string = st
   rows: (E & { key: string })[];
   invites: string[];
   mainMode: Mode | null;
+  ownerHosts?: boolean;
   /** Spending limit in USD; the huddle stops when it is spent. */
   maxCostUsd: number;
   /** Template the roster came from: Start sends it, so its rules become the huddle's brief. */
@@ -191,7 +192,7 @@ interface TemplateLike<E extends EntryLike> { name: string; roster: E[]; maxCost
 /** The draft after picking a template: its roster (unless `rows` is given) and budget. Null: no template, the rows stay. */
 export function applyTemplate<E extends EntryLike, Mode extends string>(d: Draft<E, Mode>, t: TemplateLike<E> | null, rows?: E[]): Draft<E, Mode> {
   if (!t) return { ...d, template: null };
-  return { ...d, rows: (rows ?? t.roster).map((e) => ({ ...e, key: rowKey() })), maxCostUsd: t.maxCostUsd ?? DEFAULT_BUDGET, template: t.name };
+  return { ...d, ownerHosts: undefined, rows: (rows ?? t.roster).map((e) => ({ ...e, key: rowKey() })), maxCostUsd: t.maxCostUsd ?? DEFAULT_BUDGET, template: t.name };
 }
 
 let nextKey = 0;

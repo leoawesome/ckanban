@@ -814,6 +814,7 @@ chat.
   `JsonDir` reader; open huddles (`status` not `closed`) are re-stat'ed on every list. Participant `token` values are
   secrets (never sent to clients). An agent given the right to change files after its session started gets a new
   session; the old ids are kept in `pastSessionIds` (string array, absent until then) so its plan % still counts.
+  Optional `huddleEffort` on each helper stores the effort requested for this huddle only.
   A helper's AI (`seat_ai.rs`): `savedAi {provider, model, effort, picked, from}` (what it joined with: the teammate's,
   or the gallery's AI for a one-off seat; older helpers lack it and read as their
   `provider`), `runsOn {provider, model, effort}` (its latest run), `provider` (its conversation's AI), `aiState` (null,

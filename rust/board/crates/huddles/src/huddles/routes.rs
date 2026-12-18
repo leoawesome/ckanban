@@ -136,7 +136,11 @@ fn meeting_start(b: &Value, accts: &[super::seat_account::Acct]) -> Result<super
             Some(at)
         }
     };
-    Ok(super::meeting::MeetingStart { only, wait_until, accts: accts.to_vec() })
+    let owner_hosts = match get(b, "ownerHosts") {
+        None | Some(Value::Null) => false,
+        Some(v) => v.as_bool().ok_or_else(|| Fail::new(400, "ownerHosts must be true or false"))?,
+    };
+    Ok(super::meeting::MeetingStart { owner_hosts, only, wait_until, accts: accts.to_vec() })
 }
 
 fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo], accts: &[super::seat_account::Acct]) -> Out {

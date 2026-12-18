@@ -471,8 +471,11 @@ impl Team {
 
     /// The user's own teammates (global and this board's), without built-ins and @main: who fills squad seats.
     pub fn own_teammates(&self, slug: &str) -> Vec<Obj> {
-        self.presets(slug)
-            .into_iter()
+        Self::own_from(self.presets(slug))
+    }
+
+    fn own_from(presets: Vec<Obj>) -> Vec<Obj> {
+        presets.into_iter()
             .filter(|p| p.get("source").and_then(Value::as_str) != Some("builtin") && p.get("name").and_then(Value::as_str) != Some(presets::MAIN_PRESET))
             .collect()
     }
@@ -492,11 +495,21 @@ impl Team {
     /// and the teammates added, as saved.
     /// `ais`: the board's AI states (`ais`), read by the caller before any lock it holds (the first read waits for each
     /// AI's probe); a gallery seat is added on them.
-    pub fn fill_roster(&self, slug: &str, roster: &[Value], added_by: &str, ais: &[AiInfo]) -> Result<(Vec<Value>, Vec<Obj>), Fail> {
+    /// Stage gallery changes in memory. Validate against the exact presets returned for expansion before
+    /// writing anything, so a concurrent edit cannot change the model between validation and joining.
+    pub fn fill_roster(
+        &self, slug: &str, roster: &[Value], added_by: &str, ais: &[AiInfo],
+        validate: impl FnOnce(&[Value], &[Obj]) -> Result<(), Fail>,
+    ) -> Result<(Vec<Value>, Vec<Obj>, Vec<Obj>), Fail> {
         let _w = WRITES.lock();
         self.need_board(slug)?;
-        let mut own = self.own_teammates(slug);
-        let mut added: Vec<Obj> = Vec::new();
+        if !presets::ADDED_BY.contains(&added_by) {
+            return Err(Fail::new(400, format!("addedBy must be one of {}", presets::ADDED_BY.join(", "))));
+        }
+        let global = self.level_presets(None);
+        let mut board = self.level_presets(Some(slug));
+        let mut own = Self::own_from(presets::merge_presets(&global, &board));
+        let mut added = Vec::new();
         let mut out = Vec::with_capacity(roster.len());
         for e in roster {
             let Some(o) = e.as_object() else {
@@ -512,12 +525,22 @@ impl Team {
             let name = match seats::fill(&own, &seat, pick.as_ref().and_then(Value::as_str).map(str::trim)) {
                 seats::Fill::Teammate(n) => Some(n),
                 seats::Fill::Gallery(g) => {
-                    let r = self.add_from_gallery_locked(slug, &g, Some(Level::Board), Some(added_by), ais)?;
-                    let t = r["teammate"].as_object().cloned().unwrap_or_default();
-                    let n = t.get("name").and_then(Value::as_str).unwrap_or(&g).to_string();
-                    added.push(t);
-                    own = self.own_teammates(slug);
-                    Some(n)
+                    let entry = gallery::entry(&g).ok_or_else(|| Fail::new(404, format!("the gallery has no teammate {g}")))?;
+                    let mut taken = layers::names(&own);
+                    taken.extend(["main", "you", "all", "system", "current"].map(String::from));
+                    let name = gallery::free_name(&g, &taken);
+                    let now = ckanban_core::time::iso(ckanban_core::time::now_ms());
+                    let input = gallery::teammate_input(entry, &name, ais, Some(added_by), &now);
+                    let lower = layers::lower_levels(presets::builtins(), &global, Level::Board);
+                    let (list, preset) = presets::save_preset(&board, Some(&input), &lower, ais, &Accounts::load(&self.dir.root))
+                        .map_err(|e| Fail::new(400, e))?;
+                    board = list;
+                    if let Some(p) = board.iter_mut().find(|p| p["name"] == name) {
+                        p.insert("updatedAt".into(), now.into());
+                    }
+                    own.push(preset.clone());
+                    added.push(Self::shown(preset, ais));
+                    Some(name)
                 }
                 seats::Fill::Unknown => None,
             };
@@ -526,7 +549,12 @@ impl Team {
             }
             out.push(Value::Object(o));
         }
-        Ok((out, added))
+        let snapshot = presets::merge_presets(&global, &board);
+        validate(&out, &snapshot)?;
+        if !added.is_empty() {
+            self.write_list(&self.level_file(Some(slug), "huddle-presets.json"), &board)?;
+        }
+        Ok((out, added, snapshot))
     }
 
     /// `POST /huddle-presets/:name/rename` `{ name, scope? }`: renames a teammate at its level (the one asked for,

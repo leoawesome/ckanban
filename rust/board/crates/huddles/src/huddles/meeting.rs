@@ -30,6 +30,8 @@ use crate::team::{Fail, seats as squad_seats, templates};
 /// How the user's own start goes in (`Origin::how`): with these people now, or at a time.
 #[derive(Clone, Debug, Default)]
 pub struct MeetingStart {
+    /// Keep @main in charge instead of automatically appointing the first squad lead.
+    pub owner_hosts: bool,
     /// The names (or seat handles) that go in now; the rest of the roster is left out.
     pub only: Option<Vec<String>>,
     /// Start at this time (ms), once everyone has credit.

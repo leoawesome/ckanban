@@ -4,8 +4,9 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { formKey } from "../../lib/drafts";
 import { budgetText, rosterNames } from "./huddleText";
 import { usePlanRate } from "../../hooks/usePlanTotals";
-import { applyProposedTemplate, draftError, RosterEditor, rosterDraft, SquadPicker, startFromDraft, TopicBox, usePresets, useTemplates, type RosterDraft } from "./HuddleRoster";
-import { ticketTopicText } from "../team/squadText";
+import { applyProposedTemplate, draftError, rosterDraft, SquadPicker, startFromDraft, usePresets, useTemplates, type RosterDraft } from "./HuddleRoster";
+import { ProposalTeam } from "./ProposalTeam";
+import { TOPIC_MAX, ticketTopicText } from "../team/squadText";
 import { usePersistentState } from "../../hooks/usePersistentState";
 import { CloseIcon, HuddleIcon } from "../../components/icons";
 import { TapTip } from "../../components/TapTip";
@@ -15,7 +16,8 @@ import { TapTip } from "../../components/TapTip";
  * The roster editor opens only after Edit…; nothing runs before Start. Once started it is one line again.
  * `huddle`: the ticket's current huddle, to tell whether this proposal was started.
  */
-export function HuddleCard({ slug, ticket, tickets, uuid, at, roster, reason, template, maxCostUsd, topic, huddle, old, onOpen, onError }: {
+export function HuddleCard({ owner, slug, ticket, tickets, uuid, at, roster, reason, template, maxCostUsd, topic, huddle, old, onOpen, onError }: {
+  owner: string;
   slug: string;
   ticket: Ticket;
   tickets: Ticket[];
@@ -46,7 +48,8 @@ export function HuddleCard({ slug, ticket, tickets, uuid, at, roster, reason, te
   const [busy, setBusy] = useState(false);
   // What this run works on: Claude's topic, else (a squad picked) the ticket's; editable under Edit….
   const [topicText, setTopicText] = useState(() => topic ?? ticketTopicText(ticket));
-  const withTopic = !!topic || !!draft.template;
+  const [reviewed, setReviewed] = useState(false);
+  const withTopic = !!topic || !!draft.template || reviewed;
   const sendTopic = withTopic ? topicText : undefined;
   const [editing, setEditing] = useState(false);
   const [confirmSwap, setConfirmSwap] = useState(false);
@@ -97,6 +100,35 @@ export function HuddleCard({ slug, ticket, tickets, uuid, at, roster, reason, te
   const words = <><b>{started ? "Review started" : "Proposed review"}:</b> a few teammates check the work together · {who}
     {started ? (budget != null ? ` · budget ${budgetText(budget, rate)}` : "") : ` · up to ${budgetText(old ? budget ?? draft.maxCostUsd : draft.maxCostUsd, rate)}`}</>;
   const note = started || old ? null : otherOpen ? "This ticket already has an open huddle. Only one runs at a time." : err;
+  const swap = (
+    <ConfirmDialog title="Close the current huddle and start this one?" confirmLabel="Close and start" busyLabel="Starting…" tone="primary"
+      onCancel={() => setConfirmSwap(false)} onConfirm={closeAndStart}>
+      <p>The current huddle's runs stop and it becomes read-only; its history stays in the Huddle tab. Then this proposed huddle starts.</p>
+    </ConfirmDialog>
+  );
+  if (editing && !started && !old) return (
+    <div className="huddle-card hp-form">
+      <div className="hp-bar">
+        <HuddleIcon />
+        <div className="hp-grow"><strong>Plan review</strong><small>{reason || "Findings go back to this chat"}</small></div>
+        <button className="btn ghost" disabled={busy} onClick={() => setEditing(false)}>Collapse</button>
+      </div>
+      <fieldset disabled={busy}>
+        <label className="hp-topic">What should the team review?
+          <textarea rows={2} maxLength={TOPIC_MAX} value={topicText} onChange={e => setTopicText(e.target.value)} />
+        </label>
+        <SquadPicker templates={templates} draft={draft} setDraft={setDraft} disabled={busy} />
+        <ProposalTeam {...{ slug, owner, tickets, draft, setDraft, start }} hostId={ticket.id} presets={presets ?? []}>
+          {note && <small>{note}</small>}
+          {otherOpen && <button className="btn" onClick={onOpen}>Open current</button>}
+          <button className="btn primary" onClick={otherOpen ? () => setConfirmSwap(true) : start} disabled={busy || !!err || presets === null}>
+            {busy ? "Starting…" : otherOpen ? "Close current and start" : "Start huddle"}
+          </button>
+        </ProposalTeam>
+      </fieldset>
+      {confirmSwap && swap}
+    </div>
+  );
   return (
     <div className={`huddle-card huddle-line${started ? " started" : ""}`}>
       <div className="huddle-line-row">
@@ -118,7 +150,7 @@ export function HuddleCard({ slug, ticket, tickets, uuid, at, roster, reason, te
               ) : (
                 <button className="btn primary small" onClick={start} disabled={busy || !!err || presets === null}>{busy ? "Starting…" : "Start"}</button>
               )}
-              <button className="btn small" aria-expanded={editing} onClick={() => setEditing((e) => !e)} disabled={busy}>{editing ? "Done" : "Edit…"}</button>
+              <button className="btn small" aria-expanded={editing} onClick={() => { setReviewed(true); setEditing(true); }} disabled={busy}>Edit…</button>
               <button className="icon-btn huddle-line-x" onClick={() => setDismissed(true)} disabled={busy} aria-label="Dismiss the proposal" title="Dismiss"><CloseIcon size={12} /></button>
             </>
           )}
@@ -127,19 +159,7 @@ export function HuddleCard({ slug, ticket, tickets, uuid, at, roster, reason, te
       {old && <div className="huddle-line-note muted small">From the conversation this ticket was copied from.</div>}
       {note && <div className="huddle-line-note muted small">{note}</div>}
       {withTopic && !editing && !started && topicText.trim() && <div className="huddle-line-topic" title={topicText}><b>Topic:</b> {topicText}</div>}
-      {editing && !started && !old && (
-        <div className="huddle-line-edit">
-          <SquadPicker templates={templates} draft={draft} setDraft={setDraft} disabled={busy} />
-          <RosterEditor presets={presets} draft={draft} setDraft={setDraft} tickets={tickets} hostId={ticket.id} onEnter={start} disabled={busy} />
-          {withTopic && <TopicBox value={topicText} onChange={setTopicText} filled={topic ? "claude" : "ticket"} disabled={busy} />}
-        </div>
-      )}
-      {confirmSwap && (
-        <ConfirmDialog title="Close the current huddle and start this one?" confirmLabel="Close and start" busyLabel="Starting…" tone="primary"
-          onCancel={() => setConfirmSwap(false)} onConfirm={closeAndStart}>
-          <p>The current huddle's runs stop and it becomes read-only; its history stays in the Huddle tab. Then this proposed huddle starts.</p>
-        </ConfirmDialog>
-      )}
+      {confirmSwap && swap}
     </div>
   );
 }

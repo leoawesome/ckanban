@@ -59,7 +59,7 @@ export function useTemplates(slug: string): HuddleTemplate[] | null {
 export async function startFromDraft(slug: string, ticketId: string, d: RosterDraft, topic?: string): Promise<Huddle> {
   // No per-seat model (each teammate runs on its own AI and model) and no `fill` (the server works it out again).
   const roster = d.rows.map(({ key: _k, model: _m, fill: _f, ...e }) => ({ ...e, ...(e.focus?.trim() ? { focus: e.focus.trim() } : { focus: undefined }) }));
-  let h = await api.startHuddle(slug, ticketId, roster, undefined, d.maxCostUsd, d.template ?? undefined, topic);
+  let h = await api.startHuddle(slug, ticketId, roster, undefined, d.maxCostUsd, d.template ?? undefined, topic, d.ownerHosts);
   for (const t of d.invites) await api.inviteToHuddle(slug, h.id, t);
   const main = h.participants.find((p) => p.handle === "main");
   if (d.mainMode && main && main.mode !== d.mainMode) h = await api.setHuddleMode(slug, h.id, "main", d.mainMode);

@@ -297,8 +297,8 @@ export const api = {
    * template: a squad's name (its roster when `roster` is empty, its budget unless given, its rules as the brief).
    * topic: what this run of the squad works on (default: the ticket's title and description).
    */
-  startHuddle: (slug: string, ticketId: string, roster: RosterEntry[], maxParticipants?: number, maxCostUsd?: number, template?: string, topic?: string) =>
-    req<Huddle>("POST", hud(slug), { ticketId, roster, maxParticipants, maxCostUsd, template, ...(topic?.trim() ? { topic: topic.trim() } : {}) }),
+  startHuddle: (slug: string, ticketId: string, roster: RosterEntry[], maxParticipants?: number, maxCostUsd?: number, template?: string, topic?: string, ownerHosts?: boolean) =>
+    req<Huddle>("POST", hud(slug), { ticketId, roster, ownerHosts, maxParticipants, maxCostUsd, template, ...(topic?.trim() ? { topic: topic.trim() } : {}) }),
   /**
    * A meeting at a ticket's desk: a squad (`template`) or teammates (`roster`), with one question. `only`: these go in
    * now, the rest stay out. `waitUntil`: it starts by itself then, once everyone can come. Not both.

@@ -127,6 +127,15 @@ fn state(kind: &str, since: &str, until: Option<f64>, reason: &str, from: &str, 
 pub fn decide(p: &Obj, c: &Ctx) -> Decision {
     let handle = opt_s(p, "handle").unwrap_or("");
     let saved = saved_of(p, c.ais);
+    let resolve = |ai| {
+        let (mut run, note) = run_on(ai, &saved, c.profile, c.ais, handle);
+        if let Some(effort) = text(p, "huddleEffort") {
+            // The model may have changed since creation, including on a fallback AI.
+            let offered = info(c.ais, ai).map(|i| i.efforts(run.model.as_deref())).unwrap_or_default();
+            run.effort = if offered.iter().any(|e| e == effort) { Some(effort.into()) } else { choice::closest_effort(Some(effort), &offered) };
+        }
+        (run, note)
+    };
     let st = state_of(p);
     let kind = st.and_then(|s| text(s, "state")).unwrap_or("");
     let since = st.and_then(|s| text(s, "since")).map(str::to_string).unwrap_or_else(|| ckanban_core::time::iso(c.now));
@@ -134,7 +143,7 @@ pub fn decide(p: &Obj, c: &Ctx) -> Decision {
     let cur: &'static str = fell_to.unwrap_or(saved.provider);
     let on_saved = fell_to.is_none();
     if choice::can_run(c.ais, cur) {
-        let (run, model_note) = run_on(cur, &saved, c.profile, c.ais, handle);
+        let (run, model_note) = resolve(cur);
         let back = match kind {
             "waiting" | "paused" => Some(format!("@{handle}: {} can run again. Back on {}.", provider_name(cur), ai_label(c.ais, cur, run.model.as_deref()))),
             _ => None,
@@ -162,7 +171,7 @@ pub fn decide(p: &Obj, c: &Ctx) -> Decision {
         return Decision { step: Step::Wait(until), state: Some(state("waiting", &since, Some(until), &reason, cur, None)), note, alert, model_note: None, back: None };
     }
     if let Some(next) = choice::stand_in(c.profile, c.ais, cur) {
-        let (run, model_note) = run_on(next, &saved, c.profile, c.ais, handle);
+        let (run, model_note) = resolve(next);
         let note = format!("@{handle}: {reason}. On {} for the rest of this huddle.", ai_label(c.ais, next, run.model.as_deref()));
         let since = ckanban_core::time::iso(c.now);
         return Decision { step: Step::Run(run), state: Some(state("fallback", &since, None, &reason, saved.provider, Some(next))), note: Some(note), alert, model_note, back: None };
@@ -260,7 +269,7 @@ pub fn view(p: &Obj, ais: Option<&[AiInfo]>, clock: &dyn Fn(f64) -> String) -> V
     // Moved to another Claude account for the rest of the huddle (`seat_account`): a fallback too, on the same AI.
     let acct_moved = p.get("acctFallback").and_then(Value::as_object).filter(|_| st.is_none());
     let kind = st.and_then(|s| text(s, "state")).unwrap_or(if acct_moved.is_some() { "fallback" } else { "saved" });
-    let mut now_v = p.get("runsOn").filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({ "provider": saved.provider, "model": saved.model, "effort": saved.effort }));
+    let mut now_v = p.get("runsOn").filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({ "provider": saved.provider, "model": saved.model, "effort": text(p, "huddleEffort").or(saved.effort.as_deref()) }));
     let now_ai = now_v.get("provider").and_then(Value::as_str).unwrap_or(saved.provider).to_string();
     // The Claude account: saved = the teammate's pick (null: any), now = the one its run uses (null off Claude).
     let saved_account = p.get("savedAi").and_then(|v| v.get("account")).filter(|v| v.is_string()).cloned().unwrap_or(Value::Null);
@@ -442,6 +451,16 @@ mod tests {
         let d = decide(&p, &ctx(&back, false));
         assert_eq!(d.step, Step::Run(RunOn { ai: CLAUDE, model: None, effort: Some("high".into()) }));
         assert_eq!((d.note, d.state.unwrap()["state"].clone()), (None, json!("fallback")));
+    }
+
+    #[test]
+    fn temporary_effort_fits_the_fallback_model_on_every_turn() {
+        let ais = [claude(false, None), codex(true, None)];
+        let mut p = seat(json!({ "provider": "claude", "model": "opus", "effort": "low" }), json!({ "huddleEffort": "max" }));
+        let d = decide(&p, &ctx(&ais, false));
+        assert_eq!(d.step, Step::Run(RunOn { ai: CODEX, model: None, effort: Some("xhigh".into()) }));
+        p.insert("aiState".into(), d.state.unwrap());
+        assert_eq!(decide(&p, &ctx(&ais, false)).step, d.step);
     }
 
     #[test]

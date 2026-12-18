@@ -1092,6 +1092,29 @@ impl Huddles {
         out
     }
 
+    fn check_efforts(&self, slug: &str, roster: &[Value], presets: &[Obj], ais: &[crate::provider::choice::AiInfo]) -> R<()> {
+        use crate::team::ai;
+        if !roster.iter().any(|r| r.get("huddleEffort").is_some()) {
+            return Ok(());
+        }
+        let profile = ckanban_core::DataDir::new(self.files.root().to_path_buf()).profile(slug);
+        for (index, row) in roster.iter().enumerate() {
+            let Some(effort) = row.get("huddleEffort") else { continue };
+            let name = row.get("preset").and_then(Value::as_str).unwrap_or("").trim();
+            let mut preset = presets.iter().find(|p| s(p, "name") == name).cloned();
+            if let Some(p) = &mut preset {
+                ai::resolve(p, ais);
+            }
+            let saved = ai::saved_for(preset.as_ref(), ais);
+            let (run, _) = ai::run_on(saved.provider, &saved, profile.as_ref().map(|p| &p.record.0), ais, name);
+            let offered = ais.iter().find(|i| i.id == run.ai).map(|i| i.efforts(run.model.as_deref())).unwrap_or_default();
+            if !offered.iter().any(|e| Some(e.as_str()) == effort.as_str()) {
+                return fail(400, format!("Roster row {}: huddleEffort must be an effort offered by {}.", index + 1, ai::ai_label(ais, run.ai, run.model.as_deref())));
+            }
+        }
+        Ok(())
+    }
+
     /// `create`: start a huddle on a ticket from a roster or a squad (`template`). Reads the AIs' states itself: never
     /// call it under the huddles lock (`op`); the routes read them first and call `create_by`.
     #[allow(clippy::too_many_arguments)]
@@ -1169,10 +1192,10 @@ impl Huddles {
             return fail(400, err);
         }
         let topic = templates::topic_input(topic).map_err(|e| Fail::new(400, e))?;
-        // Each seat runs as the user's teammate that fills it; a gallery entry the board has no teammate for is added
-        // from the gallery first (marked as added by a review or a squad).
-        let (roster_in, added) = self.team.fill_roster(slug, &roster_in, if origin.auto.is_some() { "review" } else { "squad" }, ais)?;
-        let presets = self.preset_map(slug);
+        let added_by = if origin.auto.is_some() { "review" } else { "squad" };
+        let (roster_in, added, presets) = self.team.fill_roster(slug, &roster_in, added_by, ais, |rows, snapshot| {
+            self.check_efforts(slug, rows, snapshot, ais)
+        })?;
         let at = now();
         let host_rules = tpl.as_ref().map(|t| js::trim(s(t, "hostRules")).to_string()).filter(|x| !x.is_empty());
         let brief_topic = topic.clone().or_else(|| host_rules.as_ref().map(|_| ticket_topic(&host.title, &host.body)));
@@ -1260,7 +1283,12 @@ impl Huddles {
         for e in &roster_in {
             let e = e.as_object().cloned().unwrap_or_default();
             let taken = Self::handles(&h);
-            let ps = self.expand(&e, &taken, &presets, true, planning, ais);
+            let mut ps = self.expand(&e, &taken, &presets, true, planning, ais);
+            if let Some(effort) = e.get("huddleEffort") {
+                for p in &mut ps {
+                    p.insert("huddleEffort".into(), effort.clone());
+                }
+            }
             if b(&e, "host")
                 && let Some(first) = ps.first()
             {
@@ -1269,7 +1297,7 @@ impl Huddles {
             list_mut(&mut h, "participants").extend(ps.iter().cloned().map(Value::Object));
             agents.extend(ps);
         }
-        if opt_s(&h, "host").is_none() && (tpl.is_some() || origin.auto.is_some() || origin.by_user.is_some()) {
+        if !how.owner_hosts && opt_s(&h, "host").is_none() && (tpl.is_some() || origin.auto.is_some() || origin.by_user.is_some()) {
             h.insert("host".into(), agents.iter().find(|p| b(p, "lead")).map(|p| p["handle"].clone()).unwrap_or(Value::Null));
         }
         let left_line = if left.is_empty() {
@@ -2015,9 +2043,8 @@ impl Huddles {
             );
         }
         // The seat runs as the user's teammate that fills it; one the board lacks is added from the gallery first.
-        let (filled, new) = self.team.fill_roster(slug, &[Value::Object(entry)], if is_auto(&h) { "review" } else { "squad" }, ais)?;
+        let (filled, new, presets) = self.team.fill_roster(slug, &[Value::Object(entry)], if is_auto(&h) { "review" } else { "squad" }, ais, |_, _| Ok(()))?;
         let mut entry = filled.into_iter().next().and_then(|v| v.as_object().cloned()).unwrap_or_default();
-        let presets = if new.is_empty() { presets } else { self.preset_map(slug) };
         entry.shift_remove("host");
         let planning = self.ticket(slug, s(&h, "hostTicket")).is_some_and(|t| t.status == "planning");
         let added = self.expand(&entry, &Self::handles(&h), &presets, s(by, "kind") == "human", planning, ais);

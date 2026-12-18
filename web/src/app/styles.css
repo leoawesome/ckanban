@@ -8928,3 +8928,59 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
   .head-row1 .ticket-face { width: auto; max-width: 20%; height: auto; min-height: var(--tap); gap: var(--sp-2); }
   .ticket-face .ticket-teammate { font-size: var(--fs-md); max-width: none; white-space: normal; overflow-wrap: anywhere; color: var(--text); font-weight: 600; }
 }
+
+/* Proposed huddles live in chat, which can be narrow even on desktop. */
+.huddle-card.hp-form { container-type: inline-size; padding: var(--sp-5); background: var(--surface); font-size: var(--fs-md); line-height: 1.45; }
+.hp-form fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.hp-form strong { font-size: var(--fs-lg); }
+.hp-form > .hp-bar strong { font-size: var(--fs-xl); }
+.hp-form > .hp-bar svg { color: var(--accent-text); }
+.hp-bar, .hp-owner, .hp-person, .hp-pick, .hp-effort { display: flex; align-items: center; gap: var(--sp-3h); }
+.hp-bar, .hp-owner, .hp-person { flex-wrap: wrap; }
+.hp-bar { justify-content: flex-end; }
+.hp-grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.hp-topic { display: block; font-weight: 600; margin: var(--sp-5) 0 var(--sp-3); }
+:is(.hp-form, .hp-dialog) :is(textarea, input:not([type=checkbox],[type=number])) { display: block; width: 100%; margin-top: var(--sp-2); font-weight: 400; }
+:is(.hp-form, .hp-dialog) small { display: block; color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.hp-owner, .hp-edit, .hp-pick { padding: var(--sp-3h); border-radius: var(--r-md); }
+.hp-owner { background: var(--ok-soft); margin: var(--sp-4) 0 var(--sp-5); }
+.hp-form .hp-add, .hp-pick:has(:checked), .hp-effort.changed .select-trigger { color: var(--accent-text); background: var(--accent-soft); border-color: var(--accent); }
+.hp-row { border-bottom: 1px solid var(--border); padding: var(--sp-4) 0; margin-bottom: var(--sp-2); }
+.hp-plain { border: 0; padding: 0; background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.hp-plain:hover, .hp-plain:active { color: var(--accent-text); }
+.hp-focus { display: block; padding-left: calc(var(--tap) + var(--sp-2h)); color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; width: 100%; white-space: pre-wrap; }
+.hp-level { max-width: 100%; }
+.hp-effort { flex-direction: column; align-items: start; gap: var(--sp-1); }
+.hp-edit { background: var(--bg); margin-top: var(--sp-3); }
+.hp-edit .hp-bar { justify-content: start; margin-top: var(--sp-3); }
+.hp-form input[type=number] { width: 5em; }
+.hp-budget { border-top: 1px solid var(--border); margin: var(--sp-4) calc(-1 * var(--sp-5)) calc(-1 * var(--sp-5)); padding: var(--sp-5); background: var(--bg); }
+.hp-dialog { display: flex; flex-direction: column; gap: var(--sp-4); padding: var(--sp-5); }
+.hp-dialog .hp-bar { padding-top: var(--sp-4); border-top: 1px solid var(--border); }
+.hp-dialog .hp-bar small { margin-right: auto; }
+.hp-results { overflow-y: auto; overscroll-behavior: contain; max-height: 45dvh; padding: var(--sp-2); }
+.hp-pick { cursor: pointer; }
+.hp-pick:hover, .hp-pick:active { background: var(--bg); }
+.hp-pick input { width: var(--fs-xl); height: var(--fs-xl); flex: none; accent-color: var(--accent-strong); }
+.hp-pick:has(:disabled) { opacity: .6; cursor: default; }
+@container (max-width: 560px) {
+  .hp-owner .select { margin-left: var(--sp-7); }
+  .hp-owner .hp-grow, .hp-person .hp-grow { flex-basis: 55%; }
+  .hp-level { order: 3; width: 100%; padding-left: var(--tap); }
+  .hp-effort { flex-direction: row; align-items: center; gap: var(--sp-3); }
+  .hp-focus { padding-left: var(--tap); }
+  .hp-person { gap: var(--sp-2); }
+  .hp-form fieldset > .hp-bar strong { flex-basis: 100%; }
+  .hp-form fieldset > .hp-bar > .btn { flex: auto; padding-inline: var(--sp-2h); }
+  .hp-budget small { order: 3; flex-basis: 100%; }
+}
+@media (max-width: 720px) {
+  :is(.hp-form, .hp-dialog) :is(.btn, .hp-plain, .icon-btn, .select-trigger, input:not([type=checkbox]), textarea) { min-height: var(--tap); }
+  :is(.hp-form, .hp-dialog) :is(.select-trigger, input:not([type=checkbox]), textarea) { font-size: var(--fs-lg); }
+  .hp-form .hp-toggle { width: var(--tap); }
+  .hp-dialog { padding: var(--sp-4); }
+  .hp-pick { gap: var(--sp-2h); padding-inline: var(--sp-2); }
+}
+.modal.hp-picker { display: flex; flex-direction: column; max-height: 90dvh; }
+.hp-picker .hp-dialog { min-height: 0; }
+.hp-picker .hp-dialog > :not(.hp-results) { flex: none; }

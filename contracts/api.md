@@ -1701,7 +1701,7 @@ are `HuddleView` (huddle.ts); participant objects never include their `token`.
 |---|---|---|---|---|
 | POST | `/huddles/auto` | `{reason, trigger: "user", squad?\|template?, roster?, maxCostUsd?, topic?}` from a reply to the user in the host ticket's chat | 201 `{waiting, template, huddle}` | 403, `HuddleError` |
 | GET | `/huddles` | query `ticket?`, `open=1` | 200 huddle list (`listSliced`) | |
-| POST | `/huddles` | `{ticketId, roster?, squad?\|template?, maxParticipants?, maxCostUsd?, topic?\|question?, only?, waitUntil?, confirmParallel?}`; user only; see "Huddles: a meeting called from a desk" | 201 `HuddleView` | 403, 400 no ticketId, 409 with `confirm: "run-active"` (UI source only), `HuddleError` |
+| POST | `/huddles` | `{ticketId, roster?, squad?\|template?, maxParticipants?, maxCostUsd?, topic?\|question?, ownerHosts?, only?, waitUntil?, confirmParallel?}`; user only; see "Huddles: a meeting called from a desk" | 201 `HuddleView` | 403, 400 no ticketId, 409 with `confirm: "run-active"` (UI source only), `HuddleError` |
 | GET | `/huddles/:hid` | query `before?`, `since?`, `limit?` | 200 `{huddle, you, result?, ...messages page}` (`result`: the merged list, on the newest page only) | `HuddleError` |
 | POST | `/huddles/:hid/messages` | `{text, kind?: "finding", status?, reason?, lessons?}` | 201 posted message | `HuddleError` |
 | PUT | `/huddles/:hid/brief` | `{text}` | 200 `HuddleView` | `HuddleError` |
@@ -1775,6 +1775,14 @@ Details the contract tests check (`test/contract/huddle.test.ts`, `huddle-team.t
 Each helper (kind `agent`) in a `HuddleView` has `ai`: what it was saved with, what it runs on now, and its state, so
 the running-huddle screen can show "Saved" against "Now" and a status line. The rules (`huddles/seat_ai.rs`, applied in
 `huddles/seats.rs` before every helper run):
+- On a user start, `ownerHosts: true` turns off automatic assignment of the first squad lead. An explicit row
+  `host: true` still wins. An explicit host or `lead: true` defaults to monitor unless the row specifies a mode.
+  A lead inherited from a teammate keeps its saved mode even when automatically appointed.
+- Each creation roster row can include `huddleEffort`, a string offered by the resolved teammate or one-off
+  model (400 for an invalid value). Omit it for normal effort. Every copy uses it for this huddle only, alongside
+  optional `role` and `focus` instructions. Squads discard it on save. On a model change or fallback the helper
+  uses the closest available effort, or the AI default if none fits. `ai.now` reflects the override and `ai.saved`
+  keeps the original settings.
 - **Saved** (`ai.saved`, the participant's `savedAi`, set when it joins): the teammate's `provider`, `model`, `effort`
   and `providerPicked` (`from: "teammate"`; seats name teammates only, so a roster entry's own model is ignored); a
   one-off seat gets the gallery's AI (Claude when it can run, else the first AI that can), its model and effort left
