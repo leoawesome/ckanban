@@ -1,10 +1,10 @@
 # quickchat
 
-Quick chats with any teammate outside a ticket use floating faces and one pop-up window on computers. On phones, Ask has teammate tabs and a paperclip for photos and files. Claude has one face across accounts. The board picks the account for each reply.
+Quick chats with any teammate outside a ticket use floating faces and one pop-up window on computers. On phones, the same faces open full-screen chats with Back and a paperclip for photos and files. Claude has one face across accounts. The board picks the account for each reply.
 
-- `QuickChat.tsx`: `QuickChatPane`, one teammate's chats (the conversation, Past chats, a new chat, the board's words when it rests). Used by the window and the Ask tab.
-- `FloatingChats.tsx`: the computer's faces at the bottom right (left of an open panel), the "+N" fold, the chat window and where it opens, the chooser.
-- `AiPick.tsx`: a face (`DeskFace`, with the clock while it rests), the window's teammate switch, the phone's tabs, and the chooser (on/off and order).
+- `QuickChat.tsx`: `QuickChatPane`, one teammate's chats (the conversation, Past chats, a new chat, the board's words when it rests). Used by the window and full-screen phone chat.
+- `FloatingChats.tsx`: the shared faces at the bottom right (left of an open panel), the "+N" fold, the chat window and where it opens, the chooser.
+- `AiPick.tsx`: a face (`DeskFace`, with the clock while it rests), the window's teammate switch, and the chooser (on/off and order).
 - `useFloatingAis.ts`: who can float on the open board (`/api/floating-ais?profile=`; the choice is the same for every board and device) and the new-reply dots.
 - `floatingAis.ts`: the rules without React (names, lines, resting, order, which faces fit). Face ids are `claude`, `codex`, `gemini`, `grok` or `teammate:<handle>`.
 

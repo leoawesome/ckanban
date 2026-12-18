@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode } from "react";
 import type { MenuItem } from "./HeaderMenu";
-import { BoardIcon, ChatIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, InboxIcon, MoreIcon } from "../components/icons";
+import { BoardIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, InboxIcon, MoreIcon } from "../components/icons";
 import { useBackEntry } from "./backEntry";
 import { useFocusTrap, useLayer } from "../lib/layers";
 import { useBackdropClose, useSwipeClose } from "../lib/sheet";
@@ -21,7 +21,7 @@ export function inboxTabSays(alerts: number, tickets: number): string | undefine
 }
 
 /**
- * Bottom tab bar on phones (≤720px): Board · Inbox · Ask · More. The board is home. Inbox holds urgent alerts and the
+ * Bottom tab bar on phones (≤720px): Board · Inbox · More. The board is home. Inbox holds urgent alerts and the
  * tickets that need you (InboxPage.tsx); its number is both together, red while an urgent alert waits. Team and the
  * rest are in More, whose dot lights for live huddles, new lessons or anything else there that needs attention.
  */
@@ -53,7 +53,6 @@ export function PhoneNav({ tab, onTab, alerts, inbox, onMore, moreAlert, moreSay
       {item("Inbox", <InboxIcon size={20} />, tab === "inbox", () => onTab("inbox"),
         total > 0 && <span className={`pn-badge${alerts > 0 ? " urgent" : ""}`}>{total > 99 ? "99+" : total}</span>,
         inboxTabSays(alerts, inbox))}
-      {item("Ask", <ChatIcon size={20} />, tab === "ask", () => onTab("ask"))}
       {/* Team opens from More, so More is the current tab while Team shows. */}
       {item("More", <MoreIcon size={20} />, tab === "team", onMore, moreAlert && <span className="pn-dot" />,
         moreAlert ? moreSays ?? "something needs attention" : undefined)}

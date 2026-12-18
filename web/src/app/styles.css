@@ -4964,26 +4964,22 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
 .qc-phone .qc-block { margin: 0 var(--sp-3) var(--sp-3); font-size: var(--fs-md); }
 .qc-phone .qc-block .btn { min-height: var(--tap); }
 
-/* Quick Chat on phones: one tab per floating teammate, then Edit. */
-.ai-chips {
-  display: flex; gap: var(--sp-3); padding: 0 var(--sp-4); overflow-x: auto; flex: none; border-bottom: 1px solid var(--border);
-  background: var(--surface); scrollbar-width: none; overscroll-behavior-x: contain; scroll-padding-inline: var(--sp-4);
+@media (max-width: 720px) {
+  .ai-stack {
+    right: max(var(--sp-3h), env(safe-area-inset-right));
+    bottom: calc(var(--ai-face) + var(--sp-5) + max(var(--sp-3), env(safe-area-inset-bottom)));
+    gap: var(--sp-3);
+  }
+  .ai-stack .ai-edit { opacity: 1; pointer-events: auto; min-height: var(--tap); min-width: var(--tap); }
+  .ai-stack .ai-tip { display: none; }
+  .ai-stack .ai-more-menu { max-height: 45dvh; overflow-y: auto; max-width: calc(100vw - var(--ai-face) - var(--sp-6) - var(--sp-5)); }
+  .app:has(.ai-stack) .push-prompt { right: calc(var(--ai-face) + var(--sp-6)); }
+  .app.ask-route .push-prompt { display: none; }
+  /* The last card can scroll past Edit and up to three faces. */
+  .app .board > .column > .column-body {
+    padding-bottom: min(40dvh, calc(3 * (var(--ai-face) + var(--sp-3)) + var(--tap) + var(--sp-5)));
+  }
 }
-.ai-chips::-webkit-scrollbar { display: none; }
-.ai-chip {
-  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2h); padding: 0 var(--sp-3);
-  min-height: var(--tap); min-width: var(--tap); border-radius: var(--r-sm); border: 0; background: none; color: var(--text); font-size: var(--fs-md); flex: none; cursor: pointer;
-}
-.ai-chip:is(:hover, :active) { background: var(--surface-2); }
-.ai-chip.on { color: var(--accent-text); font-weight: 600; }
-.ai-chip.on::after {
-  content: ""; position: absolute; inset: auto var(--sp-2) 0; height: 3px;
-  border-radius: var(--r-pill) var(--r-pill) 0 0; background: var(--accent);
-}
-.ai-chip.edit { margin-left: auto; color: var(--muted); }
-.ai-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.ai-chip .ai-dot { top: var(--sp-2); width: var(--sp-3); height: var(--sp-3); border-width: 0; }
-.ai-chip-name { white-space: nowrap; }
 
 /* The chooser: every teammate with a handle, its face, name and an on/off switch. Computer: a box above the faces. */
 .ai-choose {

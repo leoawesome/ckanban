@@ -92,40 +92,6 @@ export function AiSwitch({ ai, ais, sub, onSwitch, onChoose, request }: {
   );
 }
 
-/** Phone's Ask screen: a tab for each floating teammate (a dot for a new reply) and Edit, which opens the chooser. */
-export function AiChips({ ais, current, fresh, onPick, onEdit }: {
-  ais: FloatingAi[];
-  current: string;
-  fresh: Set<string>;
-  onPick: (id: string) => void;
-  onEdit: () => void;
-}) {
-  const saved = useSavedAvatars();
-  const row = useRef<HTMLDivElement>(null);
-  // Keep the selected tab in view when the row scrolls sideways.
-  useEffect(() => {
-    row.current?.querySelector<HTMLElement>(".ai-chip.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [current]);
-  return (
-    <div className="ai-chips" ref={row} role="group" aria-label="Chat with">
-      {ais.map((a) => {
-        const name = aiName(a, saved);
-        const dot = fresh.has(a.id);
-        const said = [name, cantLine(a), dot ? "new reply" : null].filter(Boolean).join(", ");
-        return (
-          <button key={a.id} className={`ai-chip${a.id === current ? " on" : ""}`} aria-pressed={a.id === current}
-            aria-label={said} onClick={() => onPick(a.id)}>
-            <ChatFace ai={a} size={26} unread={dot} />
-            <span className="ai-chip-name">{name}</span>
-            {dot && <span className="ai-dot" aria-hidden />}
-          </button>
-        );
-      })}
-      <button className="ai-chip edit" onClick={onEdit} aria-haspopup="dialog" title="Choose who floats">Edit</button>
-    </div>
-  );
-}
-
 /**
  * Who floats: the AIs on this Mac and the board's other teammates with an on/off switch, dragged by its handle (or
  * moved with ↑ ↓ on it) to change the order. App wide; a new AI floats with no step, another teammate is off at first.
@@ -208,12 +174,12 @@ export function FloatChooser({ ais, phone, onSave, onClose }: {
     </ul>
   );
   const foot = <p className="ai-choose-foot">{phone
-    ? "Same on your computer and on every board with that teammate. With none on, the Ask tab opens the first one."
+    ? "Same on your computer and on every board with that teammate. Tap Edit on the board to change these later."
     : "Same on your phone and on every board with that teammate. With none on, press C to chat."}</p>;
   if (phone) {
     return (
       <Modal title="Floating chats" onClose={onClose} className="ai-choose-sheet">
-        <p className="muted small ai-choose-lead">Pick which teammates show in the Ask tab. Drag to change the order.</p>
+        <p className="muted small ai-choose-lead">Pick which teammates float on the board. Drag to change the order.</p>
         {rows}
         {foot}
       </Modal>

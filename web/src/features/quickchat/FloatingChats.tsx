@@ -70,8 +70,9 @@ function useTicketBox(ticket: string | null, cover: number): { left: number; top
  * closes it, and the reply keeps going on the board. Hovering the faces shows Edit (the chooser); faces that don't fit
  * the window's height fold into "+N".
  */
-export function FloatingChats({ profile, ais, open, fresh, chooser, switchRequest, rightCover, ticketId, onOpen, onChooser, onSave, onOpenTicket }: {
+export function FloatingChats({ profile, phone, ais, open, fresh, chooser, switchRequest, rightCover, ticketId, onOpen, onChooser, onSave, onOpenTicket }: {
   profile: Profile;
+  phone: boolean;
   /** The px of the window's right edge the panel and ticket panel cover (App's --right-cover). */
   rightCover: number;
   /** The open ticket (null: none): the window stays clear of its message box. */
@@ -136,7 +137,9 @@ export function FloatingChats({ profile, ais, open, fresh, chooser, switchReques
 
   const box = useTicketBox(open ? ticketId : null, rightCover);
   const floating = floatingOnly(ais ?? []);
-  const { shown, folded } = foldFaces(floating, facesFit(height - FACES_KEEP, FACE_STEP));
+  // Leave the top of the phone board clear and room for the bottom bar and touch-sized Edit.
+  const fit = facesFit(height - FACES_KEEP, FACE_STEP);
+  const { shown, folded } = foldFaces(floating, phone ? Math.min(3, Math.max(2, fit - 2)) : fit);
   const toggle = (id: string) => {
     setMoreOpen(false);
     onOpen(open === id ? null : id);
@@ -199,7 +202,7 @@ export function FloatingChats({ profile, ais, open, fresh, chooser, switchReques
             switchRequest={switchRequest} />
         </div>
       )}
-      {chooser && ais && <FloatChooser ais={ais} phone={false} onSave={onSave} onClose={() => onChooser(false)} />}
+      {!phone && chooser && ais && <FloatChooser ais={ais} phone={false} onSave={onSave} onClose={() => onChooser(false)} />}
     </>
   );
 }

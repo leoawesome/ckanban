@@ -33,7 +33,7 @@ import { KeysBox } from "../connections/KeysBox";
 import { ConnectBox } from "../connections/ConnectBox";
 import { useSavedAvatars } from "../avatar/AvatarFace";
 import { botName, type NamedBot } from "../avatar/avatarLook";
-import { AiChips, AiSwitch } from "./AiPick";
+import { AiSwitch } from "./AiPick";
 import { aiLine, aiName, faceId, kindOfId } from "./floatingAis";
 import { ChatBot, ChatTeammate, ClaudeFace, ErrorTurn, ReplyActions, ReplyAnnouncer, SendOrStop, StepsLine, TimeDivider, Turn, WorkingRow, useWorkingRing } from "../chat/ConvTurn";
 import { layoutTurns, mergeTurnSteps, type TurnLayout } from "../chat/chatTurns";
@@ -77,13 +77,12 @@ const HANDOFF_RETRY_MS = 500;
 const RETRY = "That reply stopped with an error. Please try again.";
 
 /**
- * Quick chats with one teammate in the board's folder, no ticket: the phone's Ask tab (full screen, chips under the top
- * bar, Chats and ⋯ open bottom sheets) and the computer's floating chat window (FloatingChats.tsx; Past chats slides
+ * Quick chats with one teammate in the board's folder, no ticket: full screen on phones (Chats and ⋯ open bottom sheets) and the computer's floating chat window (FloatingChats.tsx; Past chats slides
  * over the conversation). Each teammate has its own chats (`?ai=`, Claude's on every account together); the same chats
  * show on both. Each runs on the daemon, so a reply keeps going when the window or page is closed. The caller remounts
  * it (key) when the teammate changes.
  */
-export function QuickChatPane({ profile, phone, onOpenTicket, onBack, ai, ais, fresh, onSwitchAi, onChoose, big, onBig, onMinimise, switchRequest }: {
+export function QuickChatPane({ profile, phone, onOpenTicket, onBack, ai, ais, onSwitchAi, onChoose, big, onBig, onMinimise, switchRequest }: {
   profile: Profile;
   phone: boolean;
   onOpenTicket: (id: string) => void;
@@ -93,8 +92,6 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, ai, ais, f
   ai: string;
   /** Everyone who can float on this board (null while loading). */
   ais: FloatingAi[] | null;
-  /** Faces with a new reply (the dots on the phone tabs). */
-  fresh?: Set<string>;
   onSwitchAi: (id: string) => void;
   /** Opens the chooser of who floats. */
   onChoose: () => void;
@@ -361,21 +358,19 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, ai, ais, f
         { label: "Delete chat", icon: <TrashIcon size={16} />, danger: true, onSelect: () => setDeleting(current) },
       ] : []),
     ];
-    const chips = (ais ?? []).filter((a) => a.floating || a.id === ai);
     return (
       <Speaker bot={bot} mate={mate}>
         <div className="qc qc-phone">
           {/* Full screen like the ticket chat (no app header or tab bar): ‹ to the board, the title opens the chat list,
-              the round + starts a new chat, ⋯ holds Rename and Delete. Under it, a tab per floating teammate and Edit. */}
+              the round + starts a new chat, ⋯ holds Rename and Delete. */}
           <div className="qc-head">
             <button className="icon-btn pp-btn" onClick={onBack} aria-label="Back to the board" title="Back to the board"><ChevronLeftIcon size={20} /></button>
             <button className="qc-title-btn" onClick={() => setSheet("list")} aria-haspopup="dialog" aria-label={`${current?.title ?? "New chat"}. Show all chats with ${name}`}>
-              <span className="qc-title">{current?.title ?? "New chat"}</span><ChevronDownIcon size={12} aria-hidden />
+              <span className="qc-title">{name} · {current?.title ?? "New chat"}</span><ChevronDownIcon size={12} aria-hidden />
             </button>
             <button className="qc-plus" onClick={() => pick(null)} aria-label="New chat" title="New chat"><PlusIcon size={20} /></button>
             {items.length > 0 && <button className="icon-btn pp-btn" onClick={() => setSheet("menu")} aria-label="Chat actions"><MoreIcon size={20} /></button>}
           </div>
-          {ais && <AiChips ais={chips} current={ai} fresh={fresh ?? new Set()} onPick={(id) => id !== ai && onSwitchAi(id)} onEdit={onChoose} />}
           {thread}
           {sheet === "list" && (
             <ChatListSheet name={name} chats={chats} currentId={currentId} onPick={pick} onClose={() => setSheet(null)} onOlder={next ? loadOlder : undefined} loadingOlder={loadingOlder} />

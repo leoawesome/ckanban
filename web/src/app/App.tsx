@@ -233,7 +233,7 @@ export function App() {
     if (panels.state.open === id) return panels.close();
     openPanel(id, id === "team" && learnedNew ? { action: "learned" } : undefined);
   };
-  // Who floats as a chat (app wide), the chat window open on a computer, who the phone's Ask tab talks to.
+  // Who floats as a chat (app wide), the chat window open on a computer, who the phone chat talks to.
   const floatingAis = useFloatingAis(slug);
   const [aiOpen, setAiOpen] = useState<string | null>(null);
   const [aiChooser, setAiChooser] = useState(false);
@@ -311,9 +311,9 @@ export function App() {
   const boardShowing = useBoardShowing();
   const phoneRef = useRef(phone);
   phoneRef.current = phone;
-  // Phone home is the board (bottom tab bar: Board, Inbox, Ask); More opens the header menu as a sheet, with Team first.
+  // Phone home is the board (bottom tab bar: Board, Inbox, More); More opens the header menu as a sheet, with Team first.
   const [phoneTab, setPhoneTab] = useState<PhoneTab>("board");
-  // The Ask tab's message box stays above the phone keyboard (the page takes the height the keyboard leaves).
+  // The phone chat's message box stays above the phone keyboard (the page takes the height the keyboard leaves).
   const appRef = useRef<HTMLDivElement>(null);
   useViewportFit(appRef, phone && phoneTab === "ask");
   // Phone Back (the gesture, browser Back, Ask's ‹) from any tab but Board goes to the Board tab, so the board is always
@@ -1029,7 +1029,7 @@ export function App() {
       { id: "files", label: "Open files", keys: ["F"], icon: <FolderIcon size={14} />, hint: open?.worktree ? "this ticket's copy" : "browse this folder", run: () => openPanel("files") },
       // A chat with any teammate, floating or not, and the chooser.
       ...(floatingAis.ais ?? []).map((a) => ({
-        id: `chat-${a.id}`, label: `Chat with ${aiName(a, savedAvatars)}`, icon: <ChatIcon size={14} />, hint: cantLine(a) ?? (phone ? "the Ask tab" : a.floating ? "floating" : "not floating"),
+        id: `chat-${a.id}`, label: `Chat with ${aiName(a, savedAvatars)}`, icon: <ChatIcon size={14} />, hint: cantLine(a) ?? (phone ? "full screen" : a.floating ? "floating" : "not floating"),
         ...(askAi === a.id && !phone ? { keys: ["C"] } : {}), run: () => openAiChat(a.id),
       })),
       { id: "ai-chooser", label: "Choose floating chats…", icon: <ChatIcon size={14} />, hint: "which teammates float, their order", run: () => setAiChooser(true) },
@@ -1242,7 +1242,7 @@ export function App() {
       ) : (
         phone && phoneTab === "ask" ? (
           <QuickChatPane key={`${profile.slug}:${phoneAi}`} profile={profile} phone onOpenTicket={(id) => openTicket(id)} onBack={() => setPhoneTab("board")}
-            ai={phoneAi} ais={floatingAis.ais} fresh={replyDots} onSwitchAi={pickAskAi} onChoose={() => setAiChooser(true)} />
+            ai={phoneAi} ais={floatingAis.ais} onSwitchAi={pickAskAi} onChoose={() => setAiChooser(true)} />
         ) : phone && phoneTab === "inbox" ? (
           <InboxPage {...inboxProps} onSetupPush={() => setNotifications(true)} />
         ) : phone && phoneTab === "team" ? (
@@ -1362,9 +1362,12 @@ export function App() {
           <SidePanels key={profile.slug} {...panelProps(profile)} windowWidth={windowWidth} ticketWidth={shownTicketWidth} top={topbarBottom} />
         </Suspense>
       )}
-      {profile && !phone && (
-        <FloatingChats profile={profile} ais={floatingAis.ais} open={aiOpen} fresh={replyDots} chooser={aiChooser} switchRequest={aiSwitchRequest} rightCover={rightCover}
-          ticketId={open?.id ?? null} onOpen={(id) => { if (id) pickAskAi(id); setAiOpen(id); }} onChooser={setAiChooser} onSave={floatingAis.save} onOpenTicket={(id) => openTicket(id)} />
+      {profile && (!phone || (phoneTab === "board" && !msgRoute && !openId && !newTicket && !phonePanel)) && (
+        <FloatingChats profile={profile} phone={phone} ais={floatingAis.ais} open={phone ? null : aiOpen} fresh={replyDots} chooser={aiChooser} switchRequest={aiSwitchRequest} rightCover={rightCover}
+          ticketId={open?.id ?? null} onOpen={(id) => {
+            if (id) openAiChat(id);
+            else setAiOpen(null);
+          }} onChooser={setAiChooser} onSave={floatingAis.save} onOpenTicket={(id) => openTicket(id)} />
       )}
       {phone && aiChooser && floatingAis.ais && (
         <FloatChooser ais={floatingAis.ais} phone onSave={floatingAis.save} onClose={() => setAiChooser(false)} />
