@@ -214,6 +214,8 @@ pub struct RolloutParser {
     depth: u8,
     /// The turn of the last user message that can be rewound to: a turn's later messages (sent while it ran) can't.
     rewind_turn: Option<String>,
+    /// A compacted marker already emitted the notice for the next ContextCompaction.
+    pending_compaction: bool,
 }
 
 fn base(uuid: &str, at: &str, role: &str, kind: &str, text: &str) -> Obj {
@@ -323,15 +325,23 @@ impl RolloutParser {
         match str_at(ev, "type") {
             Some("compacted") => {
                 self.snapshot = None;
+                self.pending_compaction = true;
                 let uuid = format!("compacted:{}", self.entries.len());
                 self.push(base(&uuid, &at, "user", "board", "Conversation compacted"));
             }
             Some("session_meta") => self.base(payload),
             Some("event_msg") => match str_at(payload, "type") {
                 Some("item_completed") => {
+                    let item = payload.get("item").unwrap_or(&Value::Null);
+                    // Metadata may separate the records, even across reads. Only the next completed
+                    // item in this turn can match. Keep the marker's original row and timestamp.
+                    if std::mem::take(&mut self.pending_compaction) && str_at(item, "type") == Some("ContextCompaction") {
+                        return;
+                    }
                     self.snapshot = None;
-                    self.item(payload.get("item").unwrap_or(&Value::Null), &at, str_at(payload, "turn_id"));
+                    self.item(item, &at, str_at(payload, "turn_id"));
                 }
+                Some("task_started" | "task_complete" | "turn_aborted" | "item_started") => self.pending_compaction = false,
                 Some("thread_name_updated") => {
                     if let Some(n) = str_at(payload, "thread_name").map(js::trim).filter(|n| !n.is_empty()) {
                         self.snapshot = None;

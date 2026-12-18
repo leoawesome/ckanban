@@ -200,6 +200,7 @@ pub fn prompt_ticket(t: &Tk) -> pt::Ticket {
 /// tools (Claude in Chrome, claude.ai artifacts). Claude: nothing changes.
 pub fn set_prompt_ai(pt: &mut pt::Ticket, root: &std::path::Path, provider: &dyn crate::provider::Provider) {
     if provider.id() != crate::provider::CLAUDE {
+        pt.ai_id = Some(provider.id());
         pt.ai_name = Some(crate::tickets::files::bot_name(root, provider.id()));
         pt.ai_browser = provider.capabilities().browser;
     }

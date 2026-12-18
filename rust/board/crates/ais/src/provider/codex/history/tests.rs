@@ -287,3 +287,34 @@ fn a_forms_local_photo_shows_as_the_copy_the_tool_saved() {
     // Without the tool's answer only the board link shows.
     assert_eq!(p.entries[1]["questions"][0]["images"], json!([board]));
 }
+
+#[test]
+fn paired_compaction_survives_metadata_and_incremental_reads() {
+    let marker = r#"{"timestamp":"2026-12-18T16:01:27.829Z","type":"compacted","payload":{}}
+"#;
+    let metadata = r#"{"type":"world_state","payload":{}}
+{"type":"turn_context","payload":{"turn_id":"turn"}}
+{"type":"event_msg","payload":{"type":"thread_settings_applied"}}
+{"type":"event_msg","payload":{"type":"token_count"}}
+"#;
+    let completion = r#"{"timestamp":"2026-12-18T16:01:27.833Z","type":"event_msg","payload":{"type":"item_completed","turn_id":"turn","item":{"type":"ContextCompaction","id":"first"}}}
+"#;
+    let mut reader = RolloutParser::new();
+    reader.feed(marker.as_bytes());
+    let first = reader.result();
+    assert_eq!(first.entries.len(), 1);
+    assert_eq!(first.entries[0]["text"], "Conversation compacted");
+    reader.feed(metadata.as_bytes());
+    reader.feed(completion.as_bytes());
+    assert_eq!(reader.result().entries, first.entries);
+    let pair = format!("{marker}{metadata}{completion}");
+    assert_eq!(parse_rollout(&pair).entries, first.entries);
+    assert_eq!(parse_rollout(completion).entries[0]["uuid"], "first");
+
+    let next = line(json!({"type":"ContextCompaction","id":"next"}));
+    assert_eq!(parse_rollout(&format!("{pair}{next}")).entries.len(), 2);
+    assert_eq!(parse_rollout(&format!("{pair}{marker}{next}")).entries.len(), 2);
+    for boundary in [line(json!({"type":"Reasoning"})), "{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}\n".into()] {
+        assert_eq!(parse_rollout(&format!("{marker}{boundary}{next}")).entries.len(), 2);
+    }
+}

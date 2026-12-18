@@ -33,6 +33,9 @@ pub struct Ticket {
     pub remote_agent: Option<String>,
     /// The remote agent that last changed the ticket's title or description (its name).
     pub remote_agent_edit: Option<String>,
+    /// Stable provider id for prompt rules, independent of the editable display name.
+    #[serde(skip)]
+    pub ai_id: Option<&'static str>,
     /// The name the board shows for the ticket's AI when it isn't Claude ("Codex", or the user's name for it); set by
     /// the run, not read from the ticket. None: Claude, whose words stay as they were.
     #[serde(skip)]
