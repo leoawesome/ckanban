@@ -35,10 +35,10 @@ function type(selector: string, value: string) {
     box.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
-async function mount(width: number, onClose = () => {}) {
+async function mount(width: number, onClose = () => {}, current = ticket) {
   window.happyDOM.setViewport({ width, height: 844 });
   root = createRoot(document.body.appendChild(document.createElement("div")));
-  await act(async () => root.render(createElement(TicketDrawer, { profile, ticket, tickets: [ticket], onOpenTicket() {}, onClose })));
+  await act(async () => root.render(createElement(TicketDrawer, { profile, ticket: current, tickets: [current], onOpenTicket() {}, onClose })));
 }
 afterEach(() => {
   act(() => root.unmount());
@@ -285,4 +285,25 @@ test("phone questions and Stop all confirmation stay reachable with Status close
   expect(find(".confirm").textContent).toContain("Stop all");
   await click(".confirm .btn");
   expect(writes).toEqual([]);
+});
+
+const reply: Ticket = { ...ticket, id: "reply", desk: { who: "claude", state: "need" },
+  attention: { kind: "reply", label: "New reply", since: ticket.createdAt } };
+
+test("phone keeps ordinary replies in the header and the desk in details", async () => {
+  await mount(390, undefined, reply);
+  expect(find(".phone-who").textContent).toContain("New reply");
+  expect(document.querySelectorAll(".dk-strip")).toHaveLength(0);
+  await click(".phone-who");
+  expect(find(".ticket-sheet .dk-strip").textContent).toContain("@claude answered");
+});
+
+test("desktop keeps the reply strip", async () => {
+  await mount(1280, undefined, reply);
+  expect(find(".dk-strip").textContent).toContain("@claude answered");
+});
+
+test("a failure still appears above phone chat even with reply attention", async () => {
+  await mount(390, undefined, { ...reply, outcome: "failed", error: "Stopped" });
+  expect(find(".dk-strip").textContent).toContain("Stopped");
 });

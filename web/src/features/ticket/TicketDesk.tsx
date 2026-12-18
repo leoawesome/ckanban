@@ -158,7 +158,9 @@ export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket,
   const acknowledge = note && (v.state === "plain" || v.state === "done" || v.state === "meeting");
   const count = result?.items.length ?? 0;
   const conclusion = count ? `${count} ${count === 1 ? "finding" : "findings"}` : "The summary is ready";
-  const urgent = rests || v.state === "needs" || v.act === "signin" || !!huddle?.forYou;
+  // The phone header already announces replies. Keep the full desk in ticket details.
+  const phoneReply = phone && d?.state === "need" && ticket.attention?.kind === "reply" && !need && ticket.outcome !== "failed";
+  const urgent = rests || (v.state === "needs" && !phoneReply) || v.act === "signin" || !!huddle?.forYou;
   const mate = v.who ? deskMate(v.who, { ai, saved }) : null;
   const openDesk = () => setSheet("desk");
   const strip = (
