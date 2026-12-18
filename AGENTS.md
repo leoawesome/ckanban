@@ -66,7 +66,6 @@ Keep working while any step you can take remains, including on main tickets. Use
 When all work is finished, call `move_ticket` with this ticket's ID and `status: "done"` wherever the board allows it.
 
 - For plain Ready and scheduled work runs, request Done automatically and end with status `done`. The board applies the move only on that result.
-- Main tickets and chat replies can request Done only when Leo explicitly asks in a message he types in that chat or while steering the run. Request the move before ending the reply. Otherwise follow the board's completion flow.
 - Tool tickets merge and report to their main ticket. The board closes them after its checks.
 
 For changes that land on `main`, follow these steps.
