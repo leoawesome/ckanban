@@ -27,9 +27,9 @@ import { useLayer } from "../../lib/layers";
 import { Select } from "../../components/Select";
 import { fullTime } from "../../lib/time";
 import { useNow } from "../../hooks/useNow";
-import { HuddleRounds, roundLabel } from "./HuddleRounds";
+import { roundLabel } from "./HuddleRounds";
 import { SessionPanel } from "./HuddleSession";
-import type { MenuItem } from "../../app/HeaderMenu";
+import { HeaderMenu, type MenuItem } from "../../app/HeaderMenu";
 import { MoreSheet } from "../../app/PhoneNav";
 import { usePhone } from "../../hooks/usePhone";
 import { Markdown } from "../chat/Transcript";
@@ -39,10 +39,10 @@ import type { HuddleSeed, TeamRequest } from "../team/Team";
 import { TeammateProposalView } from "../team/TeammateCard";
 import { useTeammateGallery } from "../team/useTeammateGallery";
 import { savedText } from "../team/teammateText";
-import { FaceStack, HelperFace } from "../helper/HelperFace";
+import { HelperFace } from "../helper/HelperFace";
 import { participantMood } from "../avatar/avatarMood";
 import { enterSends } from "../../lib/enterSends";
-import { FaceStrip, HuddleTable, NeedsLook, SeatFace, SeatSheet, TABLE_MIN_W, useSeatAccounts, useSeats, useWidth } from "./HuddleTable";
+import { FaceStrip, HuddleTable, NeedsLook, SeatFace, SeatSheet, TABLE_MIN_W, useSeatAccounts, useSeats, lastSaid } from "./HuddleTable";
 import { aiBylines, aiName, aiNote, aiSplit, seatChoiceText } from "./runningSeatText";
 import { useProviders } from "../../hooks/useProviders";
 
@@ -51,7 +51,7 @@ const clock = (iso: string) => {
   const sameDay = d.toDateString() === new Date().toDateString();
   return d.toLocaleString(undefined, sameDay ? { hour: "2-digit", minute: "2-digit" } : { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 };
-const TABLE_KEY = "ckanban.huddleTable";
+const TABLE_KEY = "ckanban.huddleView";
 const STATE_LABEL = { live: "● Live", stopped: "■ Stopped", closed: "Closed" } as const;
 const STOP_AGENTS_TIP = "Stops the teammates in this huddle only. Work at the ticket's desk keeps going.";
 /** The budget step a single Resume button adds (the dock's unfolded part offers every step). */
@@ -137,7 +137,7 @@ function useSideWidth(bodyRef: RefObject<HTMLDivElement | null>) {
   };
   // No text selection from the double-click that resets.
   const onMouseDown = (e: React.MouseEvent) => e.preventDefault();
-  return { width, dragging, handle: { onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp, onDoubleClick: reset, onKeyDown, onMouseDown } };
+  return { width, bodyWidth, dragging, handle: { onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp, onDoubleClick: reset, onKeyDown, onMouseDown } };
 }
 
 /** The Huddle tab: the ticket's huddle (feed, roster, findings, composer), or a roster editor to start one. */
@@ -213,11 +213,18 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
   useEffect(() => setSeatOpen(null), [h.id]);
   const seats = useSeats(h, state.messages);
   const seatP = seatOpen ? h.participants.find((p) => p.handle === seatOpen) ?? null : null;
-  // Desktop: the table above the chat when the feed is wide enough (else the face strip); it can fold to the strip.
-  const feedRef = useRef<HTMLDivElement>(null);
-  const feedW = useWidth(feedRef);
-  const [tableOn, setTableOn] = useState(() => { try { return localStorage.getItem(TABLE_KEY) !== "off"; } catch { return true; } });
-  const toggleTable = () => setTableOn((on) => { try { localStorage.setItem(TABLE_KEY, on ? "off" : "on"); } catch { /* private mode */ } return !on; });
+  const [tableOn, setTableOn] = useState(() => {
+    try { return localStorage.getItem(TABLE_KEY) === "table"; } catch { return false; }
+  });
+  const table = !phone && tableOn;
+  const chat = phone ? pane === "chat" : !table;
+  const chooseView = (showTable: boolean) => {
+    if (phone) return setPane("chat");
+    if (showTable) setViewing(null);
+    setTableOn(showTable);
+    try { localStorage.setItem(TABLE_KEY, showTable ? "table" : "chat"); } catch { /* private mode */ }
+  };
+  const target = useRef<number | null>(null);
   const [everyone, setEveryone] = useState(false);
   const viewable = members(h);
   const viewed = viewable.find((p) => p.handle === viewing) ?? null;
@@ -237,6 +244,13 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
   const log = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const side = useSideWidth(body);
+  // Measure against the normal split, so hiding the sidebar cannot flip the decision back.
+  const wideTable = table && side.bodyWidth - side.width < TABLE_MIN_W;
+  useLayoutEffect(() => {
+    if (!chat || target.current === null) return;
+    log.current?.querySelector<HTMLElement>(`[data-post="${target.current}"]`)?.scrollIntoView({ block: "center" });
+    target.current = null;
+  }, [chat]);
   // Only proposed teammates and squads wait here: lessons go to the board's pile and show in Team, Learned once they come back.
   const learnings = (h.learnings ?? []).filter((l) => l.status !== "discarded" && (!!l.teammate || !!l.squad));
   // "Save as squad…": Claude writes this huddle up as a generic squad, shown as a squad card in a dialog.
@@ -288,10 +302,8 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
     next?.scrollIntoView({ block: "center", behavior: reducedMotion() ? "auto" : "smooth" });
   };
 
-  // Two or more rounds: the bar's round picker (with + New huddle) replaces the New huddle button.
+  // Earlier rounds and New huddle share a picker.
   const rounds = state.list.length > 1;
-  const summary = h.summary ? <button className="link-btn" onClick={() => onOpenOutput(h.summary!)} title={`Open ${h.summary} in Outputs`}>summary</button> : null;
-
   const stateLabel = brake ? (
     <span className="huddle-state brake">■ Paused</span>
   ) : quiet ? (
@@ -316,10 +328,8 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
       {budgetShortText}
     </TapTip>
   );
-  // The bar's head: the helpers' faces, then "● Live · 3 teammates · 3% of a 9% budget".
   const head = (
     <>
-      <FaceStack people={members(h)} size={phone ? 26 : 24} closed={closed} />
       <span className="hd-head-meta">
         {stateLabel}<span aria-hidden> · </span>
         {split ? (
@@ -331,7 +341,7 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
       </span>
     </>
   );
-  // The phone's ⋯ sheet: every bar action that applies now (a brake's Resume buttons stay in its banner).
+  // Shared overflow actions: every bar action that applies now (a brake's Resume buttons stay in its banner).
   const actions: MenuItem[] = [];
   if (!closed) {
     if (count < h.maxParticipants) {
@@ -371,7 +381,7 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
   return (
     <div className="huddle">
       {phone ? (
-        // The head line (faces, status, helpers, spend, ⋯ sheet), then the Chat / People / Findings switch.
+        // Status and actions above the phone panes.
         <>
           <div className="huddle-bar hd-head">
             {head}
@@ -381,7 +391,7 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
             </button>
           </div>
           <div className="hd-seg" role="tablist" aria-label="Huddle view">
-            {([["chat", "Chat", forYou], ["people", "People", count], ["findings", "Findings", openFindings]] as const).map(([k, label, n]) => (
+            {([["chat", "Chat", forYou], ["people", "People", count], ["findings", "Finds", openFindings]] as const).map(([k, label, n]) => (
               // Chat again while it shows: jump to the next message that tags you.
               <button key={k} role="tab" aria-selected={pane === k} className={pane === k ? "on" : undefined}
                 onClick={() => (k === "chat" && pane === "chat" && forYou > 0 ? jump() : setPane(k))}
@@ -392,56 +402,54 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
           </div>
         </>
       ) : (
-      <div className="huddle-bar">
-        {rounds && <HuddleRounds list={state.list} shown={h} onPick={onSelect} onNew={onNew} onSummary={(x) => onOpenOutput(x.summary!)} />}
-        {head}
-        {forYou > 0 && <button className="link-btn hd-jump" onClick={jump} title={`${forYou} ${forYou === 1 ? "message tags" : "messages tag"} you`}>↓ next for you</button>}
-        <span className="spacer" />
-        {squadable && <button className="btn small ghost" onClick={() => setSavingSquad(true)} title={SAVE_SQUAD_TIP}>Save as squad…</button>}
-        {learnings.length > 0 && (
-          <button className={`btn small hd-learn-btn${pending.length ? " pending" : ""}`} aria-expanded={showLearnings} onClick={() => setLearningsOpen(!showLearnings)}
-            title={pending.length ? `${pending.length} proposal${pending.length === 1 ? "" : "s"} from teammates to review (lessons, teammates)` : "Everything is reviewed"}>
-            <CapIcon /> Learnings
-            {pending.length ? <span className="for-you-pill">{pending.length}</span> : <span className="hd-learn-done">✓ all reviewed</span>}
-          </button>
-        )}
-        {closed ? (
-          <>
-            {summary && <span>Read the {summary}</span>}
-            {!rounds && <button className="btn small" onClick={onNew}>New huddle</button>}
-          </>
-        ) : (
-          <>
-            <button className="btn small" onClick={() => setAdding((a) => !a)} disabled={count >= h.maxParticipants}
-              title={count >= h.maxParticipants ? `The huddle is full (${h.maxParticipants})` : undefined}>+ Add teammate</button>
-            {invitable.length > 0 && count < h.maxParticipants && (
-              <Select ariaLabel="Invite a ticket" className="roster-add bar" value={"" as string} renderValue={() => "+ Invite ticket"} menuMaxHeight={260}
-                options={invitable.map((t) => ({ value: t.id, label: t.title, hint: t.id }))}
-                onChange={(id) => run(api.inviteToHuddle(slug, h.id, id))} />
-            )}
-            {h.status === "stopped" ? (
-              // A brake's Resume buttons are in its dock.
-              !brake && (
-                <>
-                  {!overBudget && <button className="btn small" onClick={() => resume()}>▶ Resume</button>}
-                  <span className="hd-steps-label">{overBudget ? "▶ Resume" : "or"}</span>
-                  <BudgetSteps spent={spent} max={max} rate={plan.rate} onResume={resume} />
-                </>
-              )
-            ) : (
-              <button className="btn small ghost danger" onClick={() => setConfirm("stop")} title={STOP_AGENTS_TIP}>■ Stop everyone</button>
-            )}
-            <button className={`btn small${h.closeRequest || quiet ? " primary" : ""}`} onClick={askClose}
-              title={h.closeRequest ? `@${h.closeRequest.by} asks to close: ${h.closeRequest.reason}` : undefined}>Close huddle</button>
-          </>
-        )}
-      </div>
+        <div className="huddle-bar hd-desktop">
+          <div className="hd-views" role="tablist" aria-label="Huddle view">
+            {["Chat", "Table"].map((label, i) => (
+              <button key={label} role="tab" aria-selected={table === !!i} tabIndex={table === !!i ? 0 : -1}
+                onKeyDown={(e) => {
+                  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+                  e.preventDefault();
+                  (e.currentTarget.parentElement!.children[1 - i] as HTMLButtonElement).focus();
+                  chooseView(!i);
+                }}
+                onClick={() => !i && chat && forYou > 0 ? jump() : chooseView(!!i)}>
+                {label}{!i && forYou > 0 && <span className="for-you-pill">{forYou}</span>}
+              </button>
+            ))}
+          </div>
+          {head}
+          <span className="spacer" />
+          {squadable && <button className="btn small ghost hd-save" onClick={() => setSavingSquad(true)} title={SAVE_SQUAD_TIP}>Save as squad…</button>}
+          {!closed && count < h.maxParticipants && <button className="btn small hd-add" onClick={() => setAdding(!adding)}>+ Add teammate</button>}
+          <HeaderMenu label="Huddle actions" theme={false} alert={pending.length > 0} items={actions} />
+        </div>
       )}
-      {sheet === "actions" && <MoreSheet label="Huddle actions" items={actions} onClose={() => setSheet(null)}
+      {!phone && sheet && (
+        <Modal title={sheet === "invite" ? "Invite a ticket" : "Huddles of this ticket"} onClose={() => setSheet(null)}>
+          {sheet === "invite" ? (
+            <Select ariaLabel="Invite a ticket" value={"" as string} renderValue={() => "+ Invite ticket"}
+              options={invitable.map((t) => ({ value: t.id, label: t.title, hint: t.id }))}
+              onChange={(id) => { setSheet(null); run(api.inviteToHuddle(slug, h.id, id)); }} />
+          ) : (
+            <div className="hd-round-options">
+              {(sheet === "rounds" ? roundItems : actions).map((item, i) => {
+                const summary = sheet === "rounds" && state.list[i]?.summary;
+                return (
+                  <div className="hd-round" key={i}>
+                    <button className="btn" onClick={() => { setSheet(null); item.onSelect(); }}>{item.label} {item.badge}</button>
+                    {summary && <button className="link-btn" onClick={() => { setSheet(null); onOpenOutput(summary); }}>Summary</button>}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </Modal>
+      )}
+      {phone && sheet === "actions" && <MoreSheet label="Huddle actions" items={actions} onClose={() => setSheet(null)}
         footer={`${closed && h.closedAt ? `Closed ${clock(h.closedAt)} · read-only` : `Started ${clock(h.createdAt)}`} · ${h.seq} message${h.seq === 1 ? "" : "s"}`} />}
-      {sheet === "invite" && <MoreSheet label="Invite a ticket" onClose={() => setSheet(null)}
+      {phone && sheet === "invite" && <MoreSheet label="Invite a ticket" onClose={() => setSheet(null)}
         items={invitable.map((t) => ({ label: t.title, badge: <span className="muted small">{t.id}</span>, onSelect: () => run(api.inviteToHuddle(slug, h.id, t.id)) }))} />}
-      {sheet === "rounds" && <MoreSheet label="Huddles of this ticket" items={roundItems} onClose={() => setSheet(null)}
+      {phone && sheet === "rounds" && <MoreSheet label="Huddles of this ticket" items={roundItems} onClose={() => setSheet(null)}
         footer={current && current.status !== "closed" ? "Only one huddle runs at a time: close the current one to start a new round." : null} />}
       {quiet && !h.closeRequest && (
         // One line and the next step; the tooltip says why it shows.
@@ -470,19 +478,18 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
       )}
       {adding && !closed && <AddAgent key={seed?.n} slug={slug} huddle={h} preset={addSeed ?? undefined} onDone={() => setAdding(false)} onError={onError} />}
       <div className={`huddle-body${side.dragging ? " resizing" : ""}`} ref={body} style={{ "--hd-side-w": `${side.width}px` } as React.CSSProperties}>
-        {(!phone || pane === "chat") && <div className="huddle-feed" ref={feedRef}>
-          {!phone && tableOn && feedW >= TABLE_MIN_W ? (
-            <div className="hd-table-wrap">
-              <HuddleTable h={h} seats={seats} messages={state.messages} open={seatOpen} onOpen={setSeatOpen} onAll={() => setEveryone(true)} />
-              <button className="btn small ghost hd-table-fold" onClick={toggleTable} title="Show the people as one line of faces">Fold table</button>
-            </div>
-          ) : (
-            <div className="hd-strip-wrap">
-              <FaceStrip h={h} seats={seats} open={seatOpen} onOpen={setSeatOpen} />
-              {!phone && feedW >= TABLE_MIN_W && <button className="btn small ghost hd-table-fold" onClick={toggleTable} title="Show the people round the table">Table</button>}
-            </div>
-          )}
-          <Feed slug={slug} huddle={h} state={state} handles={handles} scroller={log} onSeen={(seq) => run(api.huddleSeen(slug, h.id, seq))} onError={onError} />
+        {table && (
+          <div className="hd-table-wrap">
+            <HuddleTable h={h} seats={seats} messages={state.messages} open={seatOpen} onOpen={setSeatOpen}
+              onPost={(seq) => { target.current = seq; chooseView(false); }}
+              onAll={() => { chooseView(false); setEveryone(true); }} />
+          </div>
+        )}
+        <div className="huddle-feed" hidden={!chat}>
+          <div className="hd-strip-wrap">
+            <FaceStrip h={h} seats={seats} open={seatOpen} onOpen={setSeatOpen} author={lastSaid(state.messages)?.from} />
+          </div>
+          <Feed visible={chat} slug={slug} huddle={h} state={state} handles={handles} scroller={log} onSeen={(seq) => run(api.huddleSeen(slug, h.id, seq))} onError={onError} />
           {brake && !closed ? (
             // A brake stopped it: the dock takes the message box's place (its unfolded part can still open the box).
             <BrakeDock slug={slug} ticket={ticket} huddle={h} reason={brake} spent={spent} max={max} plan={plan} done={doneStop} spenders={spenders} prefill={prefill}
@@ -493,27 +500,28 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
             <Composer slug={slug} ticket={ticket} huddle={h} onError={onError} prefill={prefill} onPrefilled={() => setPrefill(null)} onOpenOutput={onOpenOutput}
               stopped={h.status === "stopped" ? { spent, max, rate: plan.rate, overBudget, onResume: resume } : undefined} />
           )}
-        </div>}
+        </div>
         {viewed && (
           <SessionPanel slug={slug} huddle={h} participant={viewed} onClose={() => setViewing(null)} onStep={stepViewing}
             onMessage={(handle) => {
               setPrefill((x) => ({ handle, n: (x?.n ?? 0) + 1 }));
-              if (phone) { setViewing(null); setPane("chat"); }
+              if (phone) setViewing(null);
+              chooseView(false);
             }} onOpenChat={onOpenChat} onOpenTicket={onOpenTicket} />
         )}
-        {!phone && !viewed && (
+        {!phone && !viewed && !wideTable && (
           <div className="hd-side-resize" role="separator" aria-orientation="vertical" aria-label="Resize sidebar"
             aria-valuenow={side.width} tabIndex={0} title="Drag to resize · double-click to reset" {...side.handle} />
         )}
         {(!phone || pane !== "chat") && (
-          <aside className="huddle-side">
+          <aside className="huddle-side" hidden={wideTable}>
             {(!phone || pane === "people") && (
               <>
                 <NeedsLook h={h} seats={seats} open={seatOpen} onOpen={setSeatOpen} />
                 <Brief slug={slug} huddle={h} handles={handles} onError={onError} />
                 {/* The table shows everyone; on a desktop the full list (mode, stop, restart) folds under Everyone. */}
                 {phone || everyone ? (
-                  <Roster slug={slug} huddle={h} onError={onError} viewing={viewing} onView={(handle) => setViewing((v) => (v === handle ? null : handle))}
+                  <Roster slug={slug} huddle={h} onError={onError} viewing={viewing} onView={(handle) => { if (table) chooseView(false); setViewing((v) => (v === handle ? null : handle)); }}
                     onFold={phone ? undefined : () => setEveryone(false)} />
                 ) : (
                   <button className="hd-everyone" onClick={() => setEveryone(true)} aria-expanded={false}>
@@ -530,9 +538,9 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
       </div>
       {seatP && (
         <SeatSheet h={h} p={seatP} onClose={() => setSeatOpen(null)}
-          onMessage={(handle) => { setPrefill((x) => ({ handle, n: (x?.n ?? 0) + 1 })); if (phone) setPane("chat"); }}
+          onMessage={(handle) => { setPrefill((x) => ({ handle, n: (x?.n ?? 0) + 1 })); chooseView(false); }}
           onOpenTeammate={onOpenTeam ? (name) => onOpenTeam({ action: "open", name }) : undefined}
-          onWork={(handle) => setViewing(handle)} onOpenChat={onOpenChat} />
+          onWork={(handle) => { if (table) chooseView(false); setViewing(handle); }} onOpenChat={onOpenChat} />
       )}
       {savingSquad && <SaveAsSquad slug={slug} huddle={h} onClose={() => setSavingSquad(false)} onOpenTeam={onOpenTeam} />}
       {confirm === "stop" && (
@@ -762,8 +770,8 @@ function TeammateLearning({ slug, huddle: h, l, teammate, presets, onError, onOp
 }
 
 /** The message feed: system lines, messages with @mention chips, finding highlights. Sticks to the bottom while you're there. */
-function Feed({ slug, huddle: h, state, handles, scroller, onSeen, onError }: {
-  slug: string; huddle: Huddle; state: HuddleState; handles: string[]; scroller: RefObject<HTMLDivElement>; onSeen: (seq: number) => void; onError: (m: string) => void;
+function Feed({ visible, slug, huddle: h, state, handles, scroller, onSeen, onError }: {
+  visible: boolean; slug: string; huddle: Huddle; state: HuddleState; handles: string[]; scroller: RefObject<HTMLDivElement>; onSeen: (seq: number) => void; onError: (m: string) => void;
 }) {
   const stick = useRef(true);
   const keep = useRef<number | null>(null);
@@ -778,7 +786,7 @@ function Feed({ slug, huddle: h, state, handles, scroller, onSeen, onError }: {
   // Viewing the latest message (at the bottom, in a visible window) counts as seeing what tagged you: "for you" clears.
   const seen = () => {
     if (h.status === "closed" || !(h.forYou ?? 0) || !last || last <= (h.forYouSince ?? 0) || last <= sent.current) return;
-    if (!stick.current || document.visibilityState !== "visible") return;
+    if (!visible || !stick.current || document.visibilityState !== "visible") return;
     sent.current = last;
     onSeen(last);
   };
@@ -790,12 +798,12 @@ function Feed({ slug, huddle: h, state, handles, scroller, onSeen, onError }: {
 
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (!el) return;
+    if (!el || !visible) return;
     if (keep.current !== null) {
       el.scrollTop = el.scrollHeight - keep.current;
       keep.current = null;
     } else if (stick.current) el.scrollTop = el.scrollHeight;
-  }, [last, state.messages.length]);
+  }, [last, state.messages.length, visible]);
 
   const earlier = async () => {
     const el = scroller.current;
@@ -849,7 +857,7 @@ function Message({ m, p, handles, forYou, byline, byHandle, closed }: {
   }
   const mine = m.from === "you";
   return (
-    <div className={`hd-msg${mine ? " mine" : ""}${forYou ? " for-you" : ""}`}>
+    <div data-post={m.seq} className={`hd-msg${mine ? " mine" : ""}${forYou ? " for-you" : ""}`}>
       {!mine && <HelperFace p={p ?? { handle: m.from }} size={34} className="hd-face" />}
       <div className="hd-msg-body">
         <div className="hd-msg-head">
@@ -1035,14 +1043,21 @@ function Composer({ slug, ticket, huddle: h, onError, prefill, onPrefilled, onOp
   const tooLong = draft.trim().length > POST_MAX;
   const hint = tooLong ? `${draft.trim().length} / ${POST_MAX} characters: too long to post. Shorten it or split it.` : h.status === "live" ? untaggedHint(draft, h) : null;
   useEffect(() => setActive(0), [q?.query, q?.start]);
-  useLayoutEffect(() => autoGrow(ref.current), [draft, phone, writing]);
+  useLayoutEffect(() => {
+    if (ref.current?.clientWidth) autoGrow(ref.current);
+  }, [draft, phone, writing]);
   // The column narrows or widens after the first paint (side panels open, the window resizes): fit the box again, so an
   // empty box measured while narrow doesn't stay several lines tall.
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     let w = el.clientWidth;
-    const ro = new ResizeObserver(() => { if (el.clientWidth !== w) { w = el.clientWidth; autoGrow(el); } });
+    // Table keeps Chat mounted. Measuring a hidden textarea would collapse it to its borders.
+    const ro = new ResizeObserver(() => {
+      if (!el.clientWidth || el.clientWidth === w) return;
+      w = el.clientWidth;
+      autoGrow(el);
+    });
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
@@ -1366,7 +1381,7 @@ function Findings({ slug, huddle: h, handles, onError }: { slug: string; huddle:
   };
   return (
     <section>
-      <h3>Findings{h.findings.length > 0 && <span className="hd-cap">{open} open</span>}</h3>
+      <h3>Finds{h.findings.length > 0 && <span className="hd-cap">{open} open</span>}</h3>
       {by.length > 0 && <div className="hd-pinned muted small">pinned by {by.map((b) => `@${b}`).join(", ")}</div>}
       {!h.findings.length && <div className="muted small">Nothing pinned yet. What needs fixing is pinned here.</div>}
       {h.findings.map((f) => (

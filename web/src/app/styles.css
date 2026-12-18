@@ -230,7 +230,6 @@
   --ship-banner-w: 560px;
   /* The running huddle's table (HuddleTable.tsx): a seat's width, a phone strip seat's width, the felt's height. */
   --seat-w: 140px;
-  --strip-seat-w: 68px;
   --felt-h: 76px;
   /* The floating AI chats (FloatingChats.tsx): a face, the chat window and its bigger width, and the room kept above
      the window (the top bar and the gaps). */
@@ -4163,7 +4162,7 @@ button.pill.host-off { background: transparent; border: 1px dashed var(--border)
   .panel-huddle-start .huddle-card-actions .btn.small { min-height: var(--tap); }
 }
 
-div.huddle { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+div.huddle { container-type: inline-size; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .huddle-bar { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-6); border-bottom: 1px solid var(--border); font-size: var(--fs-xs); color: var(--muted); flex-wrap: wrap; }
 .huddle-state { font-weight: 700; }
 .huddle-state.live { color: var(--ok); }
@@ -4383,7 +4382,7 @@ button.hd-mode:disabled { cursor: default; }
 .hd-side-resize:hover::after, .hd-side-resize:focus-visible::after, .huddle-body.resizing .hd-side-resize::after { background: var(--accent); }
 .hd-side-resize:focus-visible { outline: none; }
 .huddle-body.resizing { cursor: col-resize; user-select: none; }
-@media (max-width: 900px) { .huddle-body { flex-direction: column; } .huddle-feed { min-height: 0; } .huddle-side { width: auto; border-left: 0; border-top: 1px solid var(--border); max-height: 40%; } .hd-side-resize { display: none; } }
+@container (width < 520px) { .huddle-body { flex-direction: column; } .huddle-feed { min-height: 0; } .huddle-side { width: auto; border-left: 0; border-top: 1px solid var(--border); max-height: 40%; } .hd-side-resize { display: none; } }
 
 /* Roster rows open the participant's session (HuddleSession.tsx); the row is one big button under its controls. */
 .hd-p.viewable { position: relative; border-radius: var(--r-sm); padding: var(--sp-2h); margin: 0 calc(-1 * var(--sp-2h)); }
@@ -4435,17 +4434,49 @@ button.hd-mode:disabled { cursor: default; }
 .hd-session-keys kbd { font-size: var(--fs-2xs); margin-right: var(--sp-1); }
 /* The feed stays readable beside the session: the side column narrows while one is open. */
 .huddle-body:has(.hd-session) .huddle-side { width: 250px; }
+@container (min-width: 520px) and (max-width: 900px) {
+  .huddle-body:has(.hd-session) .huddle-side { display: none; }
+}
 /* Mode and stop stay in the full roster; the open session's header shows the mode. */
 .huddle-body:has(.hd-session) :is(.hd-p-actions, .hd-p-stop) { display: none; }
 .huddle-body:has(.hd-session) .huddle-feed { min-width: 220px; }
 
-/* The running huddle's people (HuddleTable.tsx). Desktop: the oval table above the chat, seats round it, the latest
-   words on the felt. Phone or a narrow feed: one line of faces. */
-.hd-table-wrap, .hd-strip-wrap { position: relative; flex: none; border-bottom: 1px solid var(--border); background: var(--surface); }
-.hd-table-fold { position: absolute; top: var(--sp-2); right: var(--sp-3); color: var(--muted); }
-.hd-strip-wrap .hd-table-fold { top: 50%; transform: translateY(-50%); }
+/* Chat keeps a single row of faces. Table replaces the feed without unmounting it. */
+.huddle-feed[hidden], .huddle-side[hidden] { display: none; }
+.huddle-bar.hd-desktop { flex: none; height: var(--tap); flex-wrap: nowrap; white-space: nowrap; padding: 0 var(--sp-4); }
+.hd-desktop .header-menu, .hd-views { flex: none; }
+.hd-views { display: flex; }
+.hd-views button { cursor: pointer; background: none; border: 0; border-bottom: 3px solid transparent; height: var(--tap); padding: 0 var(--sp-4); font: inherit; font-size: var(--fs-sm); font-weight: 600; color: var(--muted); }
+.hd-views button[aria-selected=true] { color: var(--accent-text); border-bottom-color: var(--accent); }
+.hd-views button:hover, .hd-strip-seat:hover { background: var(--surface-2); }
+.hd-views button:active, .hd-talk:active { background: var(--accent-soft); }
+.hd-desktop .more-btn { width: var(--tap); height: var(--tap); }
+.hd-strip-wrap { flex: none; border-bottom: 1px solid var(--border); background: var(--surface); }
+.hd-table-wrap { min-width: 0; flex: 1; overflow: auto; background: var(--bg); display: flex; flex-direction: column; }
+@container (max-width: 760px) { .hd-desktop .hd-save { display: none; } }
+@container (max-width: 600px) { .hd-desktop .hd-add { display: none; } }
+@container (max-width: 520px) {
+  .hd-table-wrap .hd-table { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .hd-table .hd-table-row, .hd-table .hd-table-felt { grid-column: 1 / -1; }
+  .hd-table .hd-table-end { grid-row: 4; justify-self: center; }
+  .hd-table .hd-table-end.right { grid-column: 2; }
+  .hd-table .hd-table-end { min-width: 0; max-width: 100%; }
+}
+@media (max-width: 720px) {
+  .huddle .hd-seg button { min-height: var(--tap); }
+  .huddle .hd-last { display: none; }
+  .huddle .hd-strip { justify-content: safe center; }
+}
+.hd-table-wrap .hd-table { margin: auto; width: 100%; }
+.hd-table-wrap .hd-seat { min-width: 0; max-width: 100%; }
+.hd-round-options { display: flex; flex-direction: column; gap: var(--sp-3); }
+.hd-table-wrap .hd-table-felt { min-width: 0; grid-template-columns: minmax(0, 1fr); padding: var(--sp-5); }
+.hd-table-wrap .hd-talk { min-width: 0; cursor: pointer; color: var(--text); text-align: left; overflow-wrap: anywhere; }
+.hd-open-post { color: var(--accent-text); font-size: var(--fs-xs); margin-top: var(--sp-2); }
+.hd-last { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hd-strip-seat[aria-current=true] .hd-seat-face { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 50%; }
 .hd-table {
-  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: auto var(--felt-h) auto;
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: auto minmax(var(--felt-h), auto) auto;
   column-gap: var(--sp-2); row-gap: var(--sp-1); padding: var(--sp-3) var(--sp-6); max-width: var(--thread-max); margin: 0 auto;
 }
 .hd-table-row { grid-column: 2; display: flex; justify-content: space-around; align-items: flex-end; min-width: 0; }
@@ -4482,11 +4513,11 @@ button.hd-mode:disabled { cursor: default; }
 .hd-seat-sub { font-size: var(--fs-xs); color: var(--muted); max-width: 100%; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; text-wrap: balance; }
 .hd-seat-sub.warn { color: var(--warn); font-weight: 600; }
 .hd-seat-st { font-size: var(--fs-xs); font-weight: 600; line-height: 1.3; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-:is(.hd-seat-st, .hd-strip-seat small, .hd-look-row small).warn { color: var(--warn); }
-:is(.hd-seat-st, .hd-strip-seat small).ok { color: var(--ok); }
-:is(.hd-seat-st, .hd-strip-seat small, .hd-look-row small).q { color: var(--accent-text); }
-:is(.hd-seat-st, .hd-strip-seat small).muted { color: var(--muted); font-weight: 500; }
-:is(.hd-seat-st, .hd-strip-seat small).err { color: var(--err); }
+:is(.hd-seat-st, .hd-look-row small).warn { color: var(--warn); }
+:is(.hd-seat-st).ok { color: var(--ok); }
+:is(.hd-seat-st, .hd-look-row small).q { color: var(--accent-text); }
+:is(.hd-seat-st).muted { color: var(--muted); font-weight: 500; }
+:is(.hd-seat-st).err { color: var(--err); }
 .hd-seat-more { justify-content: center; }
 .hd-seat-more-n { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2); font-weight: 700; }
 /* The latest words on the table, with a tail toward who said them. */
@@ -4506,21 +4537,18 @@ button.hd-mode:disabled { cursor: default; }
 .hd-talk:not([class*="tail-"])::before { display: none; }
 .hd-talk-by { font-size: var(--fs-xs); color: var(--muted); }
 .hd-talk-by b { color: var(--text); font-weight: 600; }
-.hd-talk-text { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+.hd-talk-text { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 @keyframes hd-talk { from { opacity: 0; transform: translateY(4px) scale(0.96); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .hd-talk { animation: none; } }
 /* Phone: one line of faces. */
-.hd-strip { display: flex; gap: var(--sp-2); overflow-x: auto; padding: var(--sp-2) var(--sp-4); scrollbar-width: none; overscroll-behavior-x: contain; }
+.hd-strip { display: flex; align-items: center; gap: var(--sp-3); overflow-x: auto; padding: var(--sp-2) var(--sp-4); scrollbar-width: none; overscroll-behavior-x: contain; }
 .hd-strip::-webkit-scrollbar { display: none; }
-.hd-strip-wrap:has(.hd-table-fold) .hd-strip { padding-right: calc(var(--sp-7) * 2); }
 .hd-strip-seat {
-  flex: none; width: var(--strip-seat-w); min-height: var(--tap); display: flex; flex-direction: column; align-items: center; gap: var(--sp-1);
+  flex: none; justify-content: center; width: var(--tap); height: var(--tap); display: flex; flex-direction: column; align-items: center; gap: var(--sp-1);
   text-align: center; background: none; border: 0; font: inherit; color: var(--text); padding: var(--sp-1) 0; border-radius: var(--r-md); cursor: pointer;
   transition: background var(--dur-fast) var(--ease-out);
 }
 .hd-strip-seat:active, .hd-strip-seat.open { background: var(--accent-soft); }
-.hd-strip-seat b { font-size: var(--fs-xs); font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hd-strip-seat small { font-size: var(--fs-xs); color: var(--text); line-height: 1.2; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hd-strip-dot { position: absolute; top: 0; right: 0; width: 10px; height: 10px; border-radius: 50%; box-shadow: 0 0 0 2px var(--surface); }
 .hd-strip-dot.new { background: var(--info); }
 /* Beside the chat: only the seats that need a look. */
@@ -4572,7 +4600,7 @@ button.hd-mode:disabled { cursor: default; }
 .hd-fs-plan, .hd-fs-hint { margin: 0; }
 .hd-fs-actions { display: flex; gap: var(--sp-3); flex-wrap: wrap; }
 .hd-fs-actions .btn { flex: 1 1 auto; justify-content: center; min-height: var(--tap); }
-@media (max-width: 900px) { .hd-session { width: auto; border-left: 0; border-top: 1px solid var(--border); max-height: 55%; } }
+@container (width < 520px) { .hd-session { width: auto; border-left: 0; border-top: 1px solid var(--border); max-height: 55%; } }
 
 
 /* Usage limit hit: amber badge, and "Continue now" / auto-continue on the card and in the drawer banner. */

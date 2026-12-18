@@ -1,8 +1,8 @@
 // The running huddle's people: the table (desktop, up to 8 seats round an oval, the last speaker's words on it), the
-// face strip (phone, or a narrow feed), the "Needs a look" list beside the chat and the face sheet a seat opens.
+// face strip (Chat), the "Needs a look" list beside the chat and the face sheet a seat opens.
 // Each seat shows its face with the AI it runs on now, the model and one status line; seats whose AI fell back,
 // that wait or are paused, that came new from the gallery or that wait on you need a look. Words: runningSeatText.ts.
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useMemo, type CSSProperties } from "react";
 import { api, type Huddle, type HuddleMessage, type HuddleParticipant } from "../../lib/api";
 import { Modal } from "../../components/Modal";
 import { CheckIcon } from "../../components/icons";
@@ -17,7 +17,7 @@ import { useClaudeAccounts } from "../claudeAccounts/useClaudeAccounts";
 
 /** The table's seat cap: past it, the rest fold into a "+N" chair that opens the list. */
 export const TABLE_SEATS = 8;
-/** Below this feed width the table turns into the face strip. */
+/** Below this feed width the table borrows the sidebar space. */
 const TABLE_MIN_W = 600;
 
 export type Seat = { p: HuddleParticipant; v: SeatView };
@@ -40,20 +40,6 @@ export function useSeats(h: Huddle, messages: HuddleMessage[]): Seat[] {
     const ordered = [...ps.filter((p) => p.handle === head), ...ps.filter((p) => p.handle !== head)];
     return ordered.map((p) => ({ p, v: seatView(p, { closed, waitingOnYou: tagging.has(p.handle), accounts }) }));
   }, [h, messages, closed, since, accounts]);
-}
-
-/** The width of an element, followed as it resizes. */
-export function useWidth(ref: React.RefObject<HTMLElement | null>): number {
-  const [w, setW] = useState(0);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    setW(el.clientWidth);
-    const ro = new ResizeObserver(() => setW(el.clientWidth));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [ref]);
-  return w;
 }
 
 /** A seat's face: its look with the AI it runs on now (badge) and its mood (the grey paused face with a clock). */
@@ -93,7 +79,7 @@ function SeatButton({ s, closed, open, onOpen, lead }: { s: Seat; closed: boolea
 }
 
 /** The last thing someone at the table said (not @you, not a system line). */
-const lastSaid = (messages: HuddleMessage[]) => {
+export const lastSaid = (messages: HuddleMessage[]) => {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
     if ((m.kind === "message" || m.kind === "finding") && m.from !== "you") return m;
@@ -108,8 +94,8 @@ const plain = (s: string) => s.replace(/```[\s\S]*?```/g, " ").replace(/[*_`#>]+
  * Desktop: the oval table. The head of the table (the host, else @main) sits at its left end, the next seat at the right
  * end, the rest above and below; the latest words sit on the table with a tail toward who said them.
  */
-export function HuddleTable({ h, seats, messages, open, onOpen, onAll }: {
-  h: Huddle; seats: Seat[]; messages: HuddleMessage[]; open: string | null; onOpen: (handle: string) => void; onAll: () => void;
+export function HuddleTable({ h, seats, messages, open, onOpen, onAll, onPost }: {
+  h: Huddle; seats: Seat[]; messages: HuddleMessage[]; open: string | null; onOpen: (handle: string) => void; onAll: () => void; onPost: (seq: number) => void;
 }) {
   const closed = h.status === "closed";
   const over = seats.length > TABLE_SEATS;
@@ -149,10 +135,11 @@ export function HuddleTable({ h, seats, messages, open, onOpen, onAll }: {
       <div className="hd-table-row top">{top.map(seat)}</div>
       <div className="hd-table-felt">
         {said ? (
-          <div key={said.seq} className={`hd-talk${tail ? ` tail-${tail.side}` : ""}`} style={tail ? ({ "--tail-x": tail.x } as CSSProperties) : undefined}>
+          <button onClick={() => onPost(said.seq)} title="Open in Chat" key={said.seq} className={`hd-talk${tail ? ` tail-${tail.side}` : ""}`} style={tail ? ({ "--tail-x": tail.x } as CSSProperties) : undefined}>
             <span className="hd-talk-by"><b>@{said.from}</b> · {new Date(said.ts).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</span>
             <span className="hd-talk-text">{plain(said.text)}</span>
-          </div>
+            <span className="hd-open-post">Open in Chat ›</span>
+          </button>
         ) : (
           <span className="hd-talk-empty muted small">Nobody has spoken yet</span>
         )}
@@ -163,23 +150,22 @@ export function HuddleTable({ h, seats, messages, open, onOpen, onAll }: {
   );
 }
 
-/** Phone (or a narrow feed): one line of faces, seats that need a look first; scrolls sideways when they don't fit. */
-export function FaceStrip({ h, seats, open, onOpen }: { h: Huddle; seats: Seat[]; open: string | null; onOpen: (handle: string) => void }) {
+/** Keep faces in roster order so live activity never moves the tap target. */
+export function FaceStrip({ h, seats, open, onOpen, author }: { h: Huddle; seats: Seat[]; open: string | null; onOpen: (handle: string) => void; author?: string }) {
   const closed = h.status === "closed";
   const accounts = useSeatAccounts();
   return (
     <div className="hd-strip" role="group" aria-label="People at the table">
-      {lookFirst(seats.map((s) => ({ ...s, flag: s.v.flag }))).map((s) => (
-        <button key={s.p.handle} className={`hd-strip-seat${open === s.p.handle ? " open" : ""}`} onClick={() => onOpen(s.p.handle)} aria-haspopup="dialog"
+      {seats.map((s) => (
+        <button key={s.p.handle} aria-current={author === s.p.handle} className={`hd-strip-seat${open === s.p.handle ? " open" : ""}`} onClick={() => onOpen(s.p.handle)} aria-haspopup="dialog"
           aria-label={seatLabel(s, seatChoiceText(s.p, null, accounts))} title={participantActivity(s.p, closed)}>
           <span className="hd-seat-face" aria-hidden>
-            <SeatFace p={s.p} size={40} closed={closed} />
+            <SeatFace p={s.p} size={32} closed={closed} />
             {s.v.tag?.kind === "new" && <span className="hd-strip-dot new" />}
           </span>
-          <b>@{s.p.handle}</b>
-          <small className={s.v.tone}>{s.v.short}</small>
         </button>
       ))}
+      {author && <span className="hd-last muted small">Last post by <b>@{author}</b></span>}
     </div>
   );
 }
