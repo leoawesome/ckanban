@@ -228,9 +228,20 @@
   --ship-stamp-h: 24px;
   --ship-check: 40px;
   --ship-banner-w: 560px;
-  /* The running huddle's table (HuddleTable.tsx): a seat's width, a phone strip seat's width, the felt's height. */
+  /* The running huddle's table (HuddleTable.tsx): a seat's width and the felt's height. */
   --seat-w: 140px;
   --felt-h: 76px;
+  /* Its views (HuddleViews.tsx): the widest pill in the slim face row, a seat on the narrow Table tab, a status dot,
+     the name column of a Timeline lane, a Timeline dot for what someone wrote, the small one for a tag, the one for several close messages, and how
+     faint the person filter leaves the rest. */
+  --strip-pill-w: 220px;
+  --seat-w-sm: 96px;
+  --status-dot: 10px;
+  --lane-label-w: 150px;
+  --tl-dot: 18px;
+  --tl-dot-sm: 10px;
+  --tl-dot-many: 24px;
+  --dim-opacity: 0.35;
   /* The floating AI chats (FloatingChats.tsx): a face, the chat window and its bigger width, and the room kept above
      the window (the top bar and the gaps). */
   --ai-face: 52px;
@@ -4441,40 +4452,90 @@ button.hd-mode:disabled { cursor: default; }
 .huddle-body:has(.hd-session) :is(.hd-p-actions, .hd-p-stop) { display: none; }
 .huddle-body:has(.hd-session) .huddle-feed { min-width: 220px; }
 
-/* Chat keeps a single row of faces. Table replaces the feed without unmounting it. */
-.huddle-feed[hidden], .huddle-side[hidden] { display: none; }
+/* The running huddle's people (HuddleTable.tsx). Desktop: the oval table above the chat, seats round it, the latest
+   words on the felt. Phone or a narrow feed: one line of faces. */
+/* Desktop huddle bar: status, Save as squad, Add teammate and the ⋯ menu on one line. */
 .huddle-bar.hd-desktop { flex: none; height: var(--tap); flex-wrap: nowrap; white-space: nowrap; padding: 0 var(--sp-4); }
-.hd-desktop .header-menu, .hd-views { flex: none; }
-.hd-views { display: flex; }
-.hd-views button { cursor: pointer; background: none; border: 0; border-bottom: 3px solid transparent; height: var(--tap); padding: 0 var(--sp-4); font: inherit; font-size: var(--fs-sm); font-weight: 600; color: var(--muted); }
-.hd-views button[aria-selected=true] { color: var(--accent-text); border-bottom-color: var(--accent); }
-.hd-views button:hover, .hd-strip-seat:hover { background: var(--surface-2); }
-.hd-views button:active, .hd-talk:active { background: var(--accent-soft); }
+.hd-desktop .header-menu { flex: none; }
 .hd-desktop .more-btn { width: var(--tap); height: var(--tap); }
-.hd-strip-wrap { flex: none; border-bottom: 1px solid var(--border); background: var(--surface); }
-.hd-table-wrap { min-width: 0; flex: 1; overflow: auto; background: var(--bg); display: flex; flex-direction: column; }
 @container (max-width: 760px) { .hd-desktop .hd-save { display: none; } }
 @container (max-width: 600px) { .hd-desktop .hd-add { display: none; } }
-@container (max-width: 520px) {
-  .hd-table-wrap .hd-table { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .hd-table .hd-table-row, .hd-table .hd-table-felt { grid-column: 1 / -1; }
-  .hd-table .hd-table-end { grid-row: 4; justify-self: center; }
-  .hd-table .hd-table-end.right { grid-column: 2; }
-  .hd-table .hd-table-end { min-width: 0; max-width: 100%; }
-}
-@media (max-width: 720px) {
-  .huddle .hd-seg button { min-height: var(--tap); }
-  .huddle .hd-last { display: none; }
-  .huddle .hd-strip { justify-content: safe center; }
-}
-.hd-table-wrap .hd-table { margin: auto; width: 100%; }
-.hd-table-wrap .hd-seat { min-width: 0; max-width: 100%; }
+@media (max-width: 720px) { .huddle .hd-seg button { min-height: var(--tap); } }
 .hd-round-options { display: flex; flex-direction: column; gap: var(--sp-3); }
-.hd-table-wrap .hd-table-felt { min-width: 0; grid-template-columns: minmax(0, 1fr); padding: var(--sp-5); }
-.hd-table-wrap .hd-talk { min-width: 0; cursor: pointer; color: var(--text); text-align: left; overflow-wrap: anywhere; }
+/* The latest words on the table open that message in Chat. */
+.hd-talk { cursor: pointer; color: var(--text); text-align: left; overflow-wrap: anywhere; }
+.hd-talk:active { background: var(--accent-soft); }
 .hd-open-post { color: var(--accent-text); font-size: var(--fs-xs); margin-top: var(--sp-2); }
-.hd-last { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hd-strip-seat[aria-current=true] .hd-seat-face { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 50%; }
+/* The view bar: the tabs (Chat / Table / Threads / Timeline) at its right, the slim face row filling the rest. */
+.hd-viewbar { flex: none; display: flex; flex-direction: row-reverse; align-items: center; gap: var(--sp-3); padding-right: var(--sp-4); border-bottom: 1px solid var(--border); background: var(--surface); min-width: 0; }
+.hd-viewbar.tabs-only { padding: var(--sp-2) var(--sp-4); }
+.hd-viewbar > .hd-strip { flex: 1; min-width: 0; }
+.hd-tabs { flex: none; display: flex; gap: var(--sp-1); padding: var(--sp-1); background: var(--surface-2); border-radius: var(--r-md); }
+.hd-tab {
+  min-height: 36px; padding: 0 var(--sp-4); border: 0; background: none; border-radius: var(--r-sm); font: inherit; font-size: var(--fs-sm);
+  color: var(--muted); cursor: pointer; transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+@media (hover: hover) { .hd-tab:not(.on):hover { color: var(--text); } }
+.hd-tab.on { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: var(--shadow-sm); }
+.hd-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* The Table tab: the oval with the whole view to itself. */
+.hd-table-view { flex: 1; min-height: 0; overflow: auto; display: grid; place-items: center; padding: var(--sp-5) 0; }
+.hd-table-view .hd-table { width: 100%; }
+.hd-table-view.narrow { --seat-w: var(--seat-w-sm); }
+.hd-table-view.narrow .hd-table { padding: var(--sp-3) var(--sp-2); }
+.hd-table-view.narrow .hd-seat-sub { display: none; }
+.hd-table-view.narrow .hd-table-felt { grid-template-columns: minmax(0, 1fr); padding: 0 var(--sp-3); }
+.hd-table-view.narrow .hd-talk { min-width: 0; }
+/* A view other than Chat keeps the log mounted but hidden. */
+.huddle-log[hidden] { display: none; }
+/* Threads and Timeline: they scroll on their own, the composer stays below. */
+.hd-view-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+.hd-threads, .hd-lanes { max-width: var(--thread-max); margin: 0 auto; padding: var(--sp-5) var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-4); }
+.hd-view-empty { text-align: center; }
+.hd-thread { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); overflow: hidden; }
+.hd-thread h3 { margin: 0; padding: var(--sp-3) var(--sp-4); font-size: var(--fs-sm); font-weight: 600; background: var(--surface-2); display: flex; gap: var(--sp-3); align-items: baseline; }
+.hd-thread h3 .small { font-weight: 500; }
+.hd-thread ol { margin: 0; padding: var(--sp-2) var(--sp-3); list-style: none; display: flex; flex-direction: column; }
+.hd-thread-line {
+  width: 100%; min-height: var(--tap); text-align: left; border: 0; background: none; font: inherit; font-size: var(--fs-sm); color: var(--text);
+  padding: var(--sp-2) var(--sp-3); border-radius: var(--r-sm); cursor: pointer; overflow-wrap: anywhere; transition: background var(--dur-fast) var(--ease-out);
+}
+@media (hover: hover) { .hd-thread-line:hover { background: var(--surface-2); } }
+.hd-thread-line:active { background: var(--accent-soft); }
+.hd-thread-line:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.hd-thread-line b { font-weight: 600; }
+.hd-lanes { gap: 0; }
+.hd-lane { display: grid; grid-template-columns: var(--lane-label-w) minmax(0, 1fr); align-items: center; gap: var(--sp-3); min-height: var(--tap); border-bottom: 1px dashed var(--border); }
+.hd-lane-label { display: flex; align-items: center; gap: var(--sp-3); font-size: var(--fs-sm); font-weight: 600; min-width: 0; }
+.hd-lane-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hd-track { position: relative; height: var(--tap); margin: 0 calc(var(--tap) / 2); }
+/* A dot for what someone wrote: a 44px button with the visible dot inside; a tag's dot is smaller and not a button. */
+.hd-pt { position: absolute; top: 50%; display: grid; place-items: center; width: var(--tap); height: var(--tap); transform: translate(-50%, -50%); border: 0; padding: 0; background: none; cursor: pointer; border-radius: 50%; }
+.hd-pt::before, .hd-pt-key::before {
+  content: ""; position: absolute; left: 50%; top: 50%; width: var(--tl-dot); height: var(--tl-dot); transform: translate(-50%, -50%); border-radius: 50%;
+  background: var(--accent-strong); box-shadow: 0 0 0 2px var(--surface); transition: transform var(--dur-fast) var(--ease-out);
+}
+@media (hover: hover) { button.hd-pt:hover::before { transform: translate(-50%, -50%) scale(1.2); } }
+button.hd-pt:active::before { transform: translate(-50%, -50%) scale(0.9); }
+.hd-pt:focus-visible { outline: 2px solid var(--accent); outline-offset: -6px; }
+/* Several messages close in time: one bigger dot with their count. */
+.hd-pt.many::before { width: var(--tl-dot-many); height: var(--tl-dot-many); }
+.hd-pt-n { position: relative; font-size: var(--fs-2xs); font-weight: 700; color: var(--on-accent); line-height: 1; }
+.hd-pt.to { width: var(--tl-dot-sm); height: var(--tl-dot-sm); cursor: default; }
+.hd-pt.to::before, .hd-pt-key.to::before { width: var(--tl-dot-sm); height: var(--tl-dot-sm); background: var(--info); }
+.hd-axis { display: grid; grid-template-columns: var(--lane-label-w) minmax(0, 1fr); gap: var(--sp-3); font-size: var(--fs-xs); color: var(--muted); padding-top: var(--sp-2); }
+.hd-axis-times { display: flex; justify-content: space-between; gap: var(--sp-3); white-space: nowrap; }
+.hd-legend { margin: var(--sp-4) 0 0; display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2h); }
+.hd-pt-key { position: relative; display: inline-block; width: var(--tl-dot); height: var(--tl-dot); }
+.hd-pt-key.to { margin-left: var(--sp-4); }
+/* The person filter: a bar above the log, the rest of the chat faint. */
+.hd-filter { flex: none; display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-4); background: var(--accent-soft); font-size: var(--fs-sm); border-bottom: 1px solid var(--border); }
+.hd-filter > span { flex: 1; min-width: 0; }
+.hd-dim { opacity: var(--dim-opacity); transition: opacity var(--dur-base) var(--ease-out); }
+.hd-dim:hover, .hd-dim:focus-within { opacity: 1; }
+/* A message opened from Threads or Timeline flashes for a moment. */
+.huddle-log > [data-seq] { scroll-margin-top: var(--sp-4); }
+.hd-flash { outline: 2px solid var(--accent); outline-offset: var(--sp-2); border-radius: var(--r-md); transition: outline-color var(--dur-slow) var(--ease-out); }
 .hd-table {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: auto minmax(var(--felt-h), auto) auto;
   column-gap: var(--sp-2); row-gap: var(--sp-1); padding: var(--sp-3) var(--sp-6); max-width: var(--thread-max); margin: 0 auto;
@@ -4540,17 +4601,27 @@ button.hd-mode:disabled { cursor: default; }
 .hd-talk-text { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 @keyframes hd-talk { from { opacity: 0; transform: translateY(4px) scale(0.96); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .hd-talk { animation: none; } }
-/* Phone: one line of faces. */
-.hd-strip { display: flex; align-items: center; gap: var(--sp-3); overflow-x: auto; padding: var(--sp-2) var(--sp-4); scrollbar-width: none; overscroll-behavior-x: contain; }
+/* The slim face row: one pill per seat (face with a status dot, handle, one status line); scrolls sideways. */
+.hd-strip { display: flex; gap: var(--sp-2h); overflow-x: auto; padding: var(--sp-3) var(--sp-4); scrollbar-width: none; overscroll-behavior-x: contain; }
 .hd-strip::-webkit-scrollbar { display: none; }
 .hd-strip-seat {
-  flex: none; justify-content: center; width: var(--tap); height: var(--tap); display: flex; flex-direction: column; align-items: center; gap: var(--sp-1);
-  text-align: center; background: none; border: 0; font: inherit; color: var(--text); padding: var(--sp-1) 0; border-radius: var(--r-md); cursor: pointer;
-  transition: background var(--dur-fast) var(--ease-out);
+  flex: none; max-width: var(--strip-pill-w); min-height: var(--tap); display: flex; align-items: center; gap: var(--sp-3); text-align: left;
+  background: var(--surface); border: 1px solid var(--border); font: inherit; color: var(--text); padding: var(--sp-1) var(--sp-4) var(--sp-1) var(--sp-1);
+  border-radius: var(--r-pill); cursor: pointer; transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
 }
-.hd-strip-seat:active, .hd-strip-seat.open { background: var(--accent-soft); }
-.hd-strip-dot { position: absolute; top: 0; right: 0; width: 10px; height: 10px; border-radius: 50%; box-shadow: 0 0 0 2px var(--surface); }
-.hd-strip-dot.new { background: var(--info); }
+@media (hover: hover) { .hd-strip-seat:hover { background: var(--surface-2); } }
+.hd-strip-seat.talk { border-color: var(--accent); background: var(--accent-soft); }
+.hd-strip-seat.need { border-color: var(--warn); background: var(--warn-soft); }
+.hd-strip-seat:active, .hd-strip-seat.open { border-color: var(--accent); }
+.hd-strip-text { display: flex; flex-direction: column; min-width: 0; }
+.hd-strip-seat b { font-size: var(--fs-sm); font-weight: 600; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hd-strip-seat small { font-size: var(--fs-xs); color: var(--muted); line-height: 1.3; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hd-strip-dot { position: absolute; right: calc(-1 * var(--sp-1)); bottom: calc(-1 * var(--sp-1)); width: var(--status-dot); height: var(--status-dot); border-radius: 50%; box-shadow: 0 0 0 2px var(--surface); background: var(--muted); }
+.hd-strip-dot.run { background: var(--info); }
+.hd-strip-dot.ok { background: var(--ok); }
+.hd-strip-dot.err { background: var(--err); }
+.hd-strip-dot.q { background: var(--accent); }
+.hd-strip-dot.need { background: var(--need-fill); }
 /* Beside the chat: only the seats that need a look. */
 .hd-look { display: flex; flex-direction: column; gap: var(--sp-1); }
 .hd-look-row {
@@ -5313,6 +5384,18 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .hd-seg button { flex: 1; min-height: 36px; border: 0; background: none; border-radius: var(--r-sm); font: inherit; font-size: var(--fs-md); color: var(--muted); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2); }
   .hd-seg button.on { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: var(--shadow-sm); }
   .hd-seg-n { font-size: var(--fs-xs); color: var(--muted); font-weight: 500; }
+  /* The view tabs fill the width on their own line, the face row under them. */
+  .hd-viewbar { flex-direction: column; align-items: stretch; gap: 0; padding: 0; }
+  .hd-viewbar.tabs-only { padding: 0; }
+  .hd-viewbar .hd-tabs { margin: var(--sp-2) var(--sp-4) 0; }
+  .hd-viewbar.tabs-only .hd-tabs { margin-bottom: var(--sp-2); }
+  .hd-tab { flex: 1; min-height: var(--tap); padding: 0 var(--sp-2); font-size: var(--fs-md); }
+  .hd-strip { padding: var(--sp-2) var(--sp-4); }
+  .hd-threads, .hd-lanes { padding: var(--sp-4) var(--sp-3h); }
+  .hd-lane, .hd-axis { grid-template-columns: var(--tap) minmax(0, 1fr); }
+  .hd-lane-name { display: none; }
+  .hd-filter { padding: var(--sp-2) var(--sp-3h); }
+  .hd-filter .btn { min-height: var(--tap); }
 
   /* one pane fills the height and scrolls; the session and learnings cover the whole huddle */
   .huddle-body { flex-direction: column; position: static; }

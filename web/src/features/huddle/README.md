@@ -5,10 +5,11 @@ Huddles (a group of helpers reviewing one ticket): the Huddle tab (`HuddlePanel.
 Components are PascalCase `.tsx`, the rest camelCase. Unit tests sit next to their source (`*.test.ts`).
 
 ## The running huddle's people (`HuddleTable.tsx`, words in `runningSeatText.ts`)
-- Desktop opens in Chat. Table is a separate view remembered by ckanban.huddleView. It borrows the sidebar below 600px of feed width. The latest post on the table opens that message in Chat.
-- Chat keeps faces in roster order and marks the last author. Phones use Chat, People and Finds.
+- View tabs above the chat (`HuddleViews.tsx`, data in `huddleViewData.ts`), remembered per huddle for the browser session: Chat (the default), Table, Threads, Timeline. On a phone they fill the width under Chat / People / Findings.
+- Chat: one slim row of faces above the log (`FaceStrip`: face with a status dot, handle, one status line; needs a look or speaking tinted; scrolls sideways). Table: the oval (up to 8 seats, the head of the table at its left, the latest words on the felt with a tail toward the speaker) with the whole view to itself; narrower seats in a feed under 600px. Threads: the loaded messages by who tags whom (@all under "Kick-off"). Timeline: a lane per seat, a dot per message written, a small dot per tag. A line, a dot or the latest words on the table open that message in Chat (scrolled to, flashing). On a desktop the Chat tab shows the "for you" count; clicking it again jumps to the next one. Threads and Timeline use only the messages loaded in the log.
+- Person filter: the face sheet's "Show only their messages" dims what that seat neither wrote nor was tagged in, under a "Showing only @x" bar with Show all; it clears when the huddle changes.
 - Each seat: face with the AI it runs on now (badge), the model, one status line. Needs a look: fallen back, waiting or paused, new from the gallery, waiting on you. Only those show in the "Needs a look" list beside the chat; the full list (mode, stop, restart) folds under "Everyone" on a desktop and stays in People on a phone.
-- A tap opens the face sheet (`SeatSheet`, a Modal): Saved against Now, why, Open teammate, Its work, Message. No AI picker.
+- A tap opens the face sheet (`SeatSheet`, a Modal): Saved against Now, why, Open teammate, Its work, Show only their messages, Message. No AI picker.
 - AI notes in the chat (limit, pause, "It reads this at", back on, added from the gallery) are tinted pills with the seat's face; a byline names the AI only while a seat runs on another AI than its saved one. The bar counts helpers per AI when they differ: Claude against the budget, the others "on your plan".
 
 ## Meetings

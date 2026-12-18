@@ -1,8 +1,8 @@
-// The running huddle's people: the table (desktop, up to 8 seats round an oval, the last speaker's words on it), the
-// face strip (Chat), the "Needs a look" list beside the chat and the face sheet a seat opens.
+// The running huddle's people: the table (its own tab, up to 8 seats round an oval, the last speaker's words on it), the
+// slim face row above the chat, the "Needs a look" list beside the chat and the face sheet a seat opens.
 // Each seat shows its face with the AI it runs on now, the model and one status line; seats whose AI fell back,
 // that wait or are paused, that came new from the gallery or that wait on you need a look. Words: runningSeatText.ts.
-import { useMemo, type CSSProperties } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { api, type Huddle, type HuddleMessage, type HuddleParticipant } from "../../lib/api";
 import { Modal } from "../../components/Modal";
 import { CheckIcon } from "../../components/icons";
@@ -17,10 +17,24 @@ import { useClaudeAccounts } from "../claudeAccounts/useClaudeAccounts";
 
 /** The table's seat cap: past it, the rest fold into a "+N" chair that opens the list. */
 export const TABLE_SEATS = 8;
-/** Below this feed width the table borrows the sidebar space. */
+/** Below this feed width the Table tab draws narrower seats. */
 const TABLE_MIN_W = 600;
 
 export type Seat = { p: HuddleParticipant; v: SeatView };
+
+/** An element's width, kept current as it resizes. */
+export function useWidth(ref: React.RefObject<HTMLElement | null>): number {
+  const [w, setW] = useState(0);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    setW(el.clientWidth);
+    const ro = new ResizeObserver(() => setW(el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ref]);
+  return w;
+}
 
 /** The Claude accounts as the seats name them (account words show only with two or more). */
 export function useSeatAccounts(): AccountLike[] | null {
@@ -150,22 +164,42 @@ export function HuddleTable({ h, seats, messages, open, onOpen, onAll, onPost }:
   );
 }
 
-/** Keep faces in roster order so live activity never moves the tap target. */
-export function FaceStrip({ h, seats, open, onOpen, author }: { h: Huddle; seats: Seat[]; open: string | null; onOpen: (handle: string) => void; author?: string }) {
+/** The status dot on a face in the face row: needs a look, working, done, failed, waiting on you or asleep. */
+const dotOf = (s: Seat) => (s.v.flag ? "need" : s.v.tone || "run");
+
+/** The words a screen reader adds for the face row's highlight. */
+const stripLabel = (s: Seat, sub: string | null, speaking: boolean) =>
+  seatLabel(s, sub).replace(/\. Open details$/, `${s.v.flag ? ", needs a look" : speaking ? ", speaking" : ""}. Open details`);
+
+/**
+ * The slim face row above the chat (desktop and phone): one pill per seat with its face, a status dot, the handle
+ * and one status line; seats that need a look come first and are tinted, the one speaking now too. Scrolls sideways
+ * when they don't fit. A tap opens the face sheet.
+ */
+export function FaceStrip({ h, seats, open, onOpen, speaking = null }: {
+  h: Huddle; seats: Seat[]; open: string | null; onOpen: (handle: string) => void; speaking?: string | null;
+}) {
   const closed = h.status === "closed";
   const accounts = useSeatAccounts();
   return (
     <div className="hd-strip" role="group" aria-label="People at the table">
-      {seats.map((s) => (
-        <button key={s.p.handle} aria-current={author === s.p.handle} className={`hd-strip-seat${open === s.p.handle ? " open" : ""}`} onClick={() => onOpen(s.p.handle)} aria-haspopup="dialog"
-          aria-label={seatLabel(s, seatChoiceText(s.p, null, accounts))} title={participantActivity(s.p, closed)}>
-          <span className="hd-seat-face" aria-hidden>
-            <SeatFace p={s.p} size={32} closed={closed} />
-            {s.v.tag?.kind === "new" && <span className="hd-strip-dot new" />}
-          </span>
-        </button>
-      ))}
-      {author && <span className="hd-last muted small">Last post by <b>@{author}</b></span>}
+      {lookFirst(seats.map((s) => ({ ...s, flag: s.v.flag }))).map((s) => {
+        const talk = !s.v.flag && speaking === s.p.handle;
+        return (
+          <button key={s.p.handle} className={`hd-strip-seat${open === s.p.handle ? " open" : ""}${s.v.flag ? " need" : talk ? " talk" : ""}`}
+            onClick={() => onOpen(s.p.handle)} aria-haspopup="dialog"
+            aria-label={stripLabel(s, seatChoiceText(s.p, null, accounts), talk)} title={participantActivity(s.p, closed)}>
+            <span className="hd-seat-face" aria-hidden>
+              <SeatFace p={s.p} size={36} closed={closed} />
+              <span className={`hd-strip-dot ${dotOf(s)}`} />
+            </span>
+            <span className="hd-strip-text">
+              <b>@{s.p.handle}</b>
+              <small className={s.v.tone}>{talk ? "speaking · " : ""}{s.v.status}</small>
+            </span>
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -213,9 +247,11 @@ export function NeedsLook({ h, seats, open, onOpen }: { h: Huddle; seats: Seat[]
  * The face sheet: what the seat runs on (Saved against Now), why, and Open teammate, Message and Its work. No AI picker:
  * to change its AI, open the teammate (a running seat keeps the AI it started on).
  */
-export function SeatSheet({ h, p, onClose, onMessage, onOpenTeammate, onWork, onOpenChat }: {
+export function SeatSheet({ h, p, onClose, onMessage, onOpenTeammate, onWork, onOpenChat, filtered = false, onFilter }: {
   h: Huddle; p: HuddleParticipant; onClose: () => void; onMessage: (handle: string) => void;
   onOpenTeammate?: (name: string) => void; onWork: (handle: string) => void; onOpenChat?: () => void;
+  /** The chat shows only this seat's messages now; onFilter(handle) shows only theirs, onFilter(null) shows all again. */
+  filtered?: boolean; onFilter?: (handle: string | null) => void;
 }) {
   const providers = useProviders();
   const closed = h.status === "closed";
@@ -243,6 +279,11 @@ export function SeatSheet({ h, p, onClose, onMessage, onOpenTeammate, onWork, on
           {teammate && onOpenTeammate && <button className="btn" onClick={() => { onClose(); onOpenTeammate(teammate); }}>Open teammate</button>}
           {p.kind === "ticket-main" && onOpenChat && <button className="btn" onClick={() => { onClose(); onOpenChat(); }}>Open chat</button>}
           {p.kind !== "ticket-main" && <button className="btn" onClick={() => { onClose(); onWork(p.handle); }}>Its work</button>}
+          {onFilter && (
+            <button className="btn" onClick={() => { onClose(); onFilter(filtered ? null : p.handle); }}>
+              {filtered ? "Show all messages" : "Show only their messages"}
+            </button>
+          )}
           {!closed && <button className="btn primary" onClick={() => { onClose(); onMessage(p.handle); }}>Message @{p.handle}</button>}
         </div>
       </div>

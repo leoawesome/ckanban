@@ -42,7 +42,9 @@ import { savedText } from "../team/teammateText";
 import { HelperFace } from "../helper/HelperFace";
 import { participantMood } from "../avatar/avatarMood";
 import { enterSends } from "../../lib/enterSends";
-import { FaceStrip, HuddleTable, NeedsLook, SeatFace, SeatSheet, TABLE_MIN_W, useSeatAccounts, useSeats, lastSaid } from "./HuddleTable";
+import { FaceStrip, HuddleTable, lastSaid, NeedsLook, SeatFace, SeatSheet, TABLE_MIN_W, useSeatAccounts, useSeats, useWidth } from "./HuddleTable";
+import { FilterBar, ThreadsView, TimelineView, ViewTabs } from "./HuddleViews";
+import { readView, saveView, showsPerson, type HuddleView } from "./huddleViewData";
 import { aiBylines, aiName, aiNote, aiSplit, seatChoiceText } from "./runningSeatText";
 import { useProviders } from "../../hooks/useProviders";
 
@@ -51,7 +53,6 @@ const clock = (iso: string) => {
   const sameDay = d.toDateString() === new Date().toDateString();
   return d.toLocaleString(undefined, sameDay ? { hour: "2-digit", minute: "2-digit" } : { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 };
-const TABLE_KEY = "ckanban.huddleView";
 const STATE_LABEL = { live: "● Live", stopped: "■ Stopped", closed: "Closed" } as const;
 const STOP_AGENTS_TIP = "Stops the teammates in this huddle only. Work at the ticket's desk keeps going.";
 /** The budget step a single Resume button adds (the dock's unfolded part offers every step). */
@@ -213,18 +214,31 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
   useEffect(() => setSeatOpen(null), [h.id]);
   const seats = useSeats(h, state.messages);
   const seatP = seatOpen ? h.participants.find((p) => p.handle === seatOpen) ?? null : null;
-  const [tableOn, setTableOn] = useState(() => {
-    try { return localStorage.getItem(TABLE_KEY) === "table"; } catch { return false; }
-  });
-  const table = !phone && tableOn;
-  const chat = phone ? pane === "chat" : !table;
-  const chooseView = (showTable: boolean) => {
-    if (phone) return setPane("chat");
-    if (showTable) setViewing(null);
-    setTableOn(showTable);
-    try { localStorage.setItem(TABLE_KEY, showTable ? "table" : "chat"); } catch { /* private mode */ }
-  };
-  const target = useRef<number | null>(null);
+  // The view tabs (Chat, the default, Table, Threads, Timeline), remembered per huddle for the browser session.
+  const [view, setView] = useState<HuddleView>(() => readView(h.id));
+  useEffect(() => setView(readView(h.id)), [h.id]);
+  const pickView = (v: HuddleView) => { setView(v); saveView(h.id, v); };
+  // The person filter (the face sheet's "Show only their messages"): the chat dims the rest. A new huddle clears it.
+  const [only, setOnly] = useState<string | null>(null);
+  useEffect(() => setOnly(null), [h.id]);
+  // A line in Threads or a dot in Timeline: back to Chat, scrolled to that message, which flashes for a moment.
+  const [jumpTo, setJumpTo] = useState<{ seq: number; n: number } | null>(null);
+  const openInChat = (seq: number) => { pickView("chat"); setJumpTo((j) => ({ seq, n: (j?.n ?? 0) + 1 })); };
+  useEffect(() => {
+    if (!jumpTo) return;
+    const el = log.current?.querySelector<HTMLElement>(`[data-seq="${jumpTo.seq}"]`);
+    if (!el) return;
+    // Its start, so a long message shows its first lines.
+    el.scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" });
+    el.classList.add("hd-flash");
+    const t = setTimeout(() => el.classList.remove("hd-flash"), 1600);
+    return () => { clearTimeout(t); el.classList.remove("hd-flash"); };
+  }, [jumpTo]);
+  // Who spoke last, while the huddle is live and not all quiet: the face row marks them "speaking".
+  const speaking = h.status === "live" && !h.quiet ? lastSaid(state.messages)?.from ?? null : null;
+  // The Table tab draws narrower seats when the feed is narrow (a session open beside it, a phone).
+  const feedRef = useRef<HTMLDivElement>(null);
+  const feedW = useWidth(feedRef);
   const [everyone, setEveryone] = useState(false);
   const viewable = members(h);
   const viewed = viewable.find((p) => p.handle === viewing) ?? null;
@@ -244,13 +258,6 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
   const log = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const side = useSideWidth(body);
-  // Measure against the normal split, so hiding the sidebar cannot flip the decision back.
-  const wideTable = table && side.bodyWidth - side.width < TABLE_MIN_W;
-  useLayoutEffect(() => {
-    if (!chat || target.current === null) return;
-    log.current?.querySelector<HTMLElement>(`[data-post="${target.current}"]`)?.scrollIntoView({ block: "center" });
-    target.current = null;
-  }, [chat]);
   // Only proposed teammates and squads wait here: lessons go to the board's pile and show in Team, Learned once they come back.
   const learnings = (h.learnings ?? []).filter((l) => l.status !== "discarded" && (!!l.teammate || !!l.squad));
   // "Save as squad…": Claude writes this huddle up as a generic squad, shown as a squad card in a dialog.
@@ -294,6 +301,11 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
 
   // ↓ next for you: the next highlighted message below the top of the feed, else the first one.
   const jump = () => {
+    if (view !== "chat") {
+      pickView("chat");
+      requestAnimationFrame(jump);
+      return;
+    }
     const el = log.current;
     if (!el) return;
     const top = el.getBoundingClientRect().top + 8;
@@ -403,20 +415,6 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
         </>
       ) : (
         <div className="huddle-bar hd-desktop">
-          <div className="hd-views" role="tablist" aria-label="Huddle view">
-            {["Chat", "Table"].map((label, i) => (
-              <button key={label} role="tab" aria-selected={table === !!i} tabIndex={table === !!i ? 0 : -1}
-                onKeyDown={(e) => {
-                  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-                  e.preventDefault();
-                  (e.currentTarget.parentElement!.children[1 - i] as HTMLButtonElement).focus();
-                  chooseView(!i);
-                }}
-                onClick={() => !i && chat && forYou > 0 ? jump() : chooseView(!!i)}>
-                {label}{!i && forYou > 0 && <span className="for-you-pill">{forYou}</span>}
-              </button>
-            ))}
-          </div>
           {head}
           <span className="spacer" />
           {squadable && <button className="btn small ghost hd-save" onClick={() => setSavingSquad(true)} title={SAVE_SQUAD_TIP}>Save as squad…</button>}
@@ -478,18 +476,23 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
       )}
       {adding && !closed && <AddAgent key={seed?.n} slug={slug} huddle={h} preset={addSeed ?? undefined} onDone={() => setAdding(false)} onError={onError} />}
       <div className={`huddle-body${side.dragging ? " resizing" : ""}`} ref={body} style={{ "--hd-side-w": `${side.width}px` } as React.CSSProperties}>
-        {table && (
-          <div className="hd-table-wrap">
-            <HuddleTable h={h} seats={seats} messages={state.messages} open={seatOpen} onOpen={setSeatOpen}
-              onPost={(seq) => { target.current = seq; chooseView(false); }}
-              onAll={() => { chooseView(false); setEveryone(true); }} />
+        {(!phone || pane === "chat") && <div className="huddle-feed" ref={feedRef}>
+          {/* The view tabs and, except on the Table tab, the slim face row (one line, scrolls sideways). */}
+          <div className={`hd-viewbar${view === "table" ? " tabs-only" : ""}`}>
+            <ViewTabs view={view} onPick={pickView} forYou={phone ? 0 : forYou} onNextForYou={jump} />
+            {view !== "table" && <FaceStrip h={h} seats={seats} open={seatOpen} onOpen={setSeatOpen} speaking={speaking} />}
           </div>
-        )}
-        <div className="huddle-feed" hidden={!chat}>
-          <div className="hd-strip-wrap">
-            <FaceStrip h={h} seats={seats} open={seatOpen} onOpen={setSeatOpen} author={lastSaid(state.messages)?.from} />
-          </div>
-          <Feed visible={chat} slug={slug} huddle={h} state={state} handles={handles} scroller={log} onSeen={(seq) => run(api.huddleSeen(slug, h.id, seq))} onError={onError} />
+          {view === "table" && (
+            <div className={`hd-table-view${phone || feedW < TABLE_MIN_W ? " narrow" : ""}`}>
+              <HuddleTable h={h} seats={seats} messages={state.messages} open={seatOpen} onOpen={setSeatOpen}
+                onAll={() => (phone ? setPane("people") : setEveryone(true))} onPost={openInChat} />
+            </div>
+          )}
+          {view === "threads" && <ThreadsView messages={state.messages} hasMore={state.hasMore} onJump={openInChat} />}
+          {view === "timeline" && <TimelineView h={h} seats={seats} messages={state.messages} hasMore={state.hasMore} onJump={openInChat} />}
+          {view === "chat" && only && <FilterBar handle={only} onClear={() => setOnly(null)} />}
+          <Feed slug={slug} huddle={h} state={state} handles={handles} scroller={log} onSeen={(seq) => run(api.huddleSeen(slug, h.id, seq))} onError={onError}
+            hidden={view !== "chat"} only={only} />
           {brake && !closed ? (
             // A brake stopped it: the dock takes the message box's place (its unfolded part can still open the box).
             <BrakeDock slug={slug} ticket={ticket} huddle={h} reason={brake} spent={spent} max={max} plan={plan} done={doneStop} spenders={spenders} prefill={prefill}
@@ -500,28 +503,28 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
             <Composer slug={slug} ticket={ticket} huddle={h} onError={onError} prefill={prefill} onPrefilled={() => setPrefill(null)} onOpenOutput={onOpenOutput}
               stopped={h.status === "stopped" ? { spent, max, rate: plan.rate, overBudget, onResume: resume } : undefined} />
           )}
-        </div>
+        </div>}
         {viewed && (
           <SessionPanel slug={slug} huddle={h} participant={viewed} onClose={() => setViewing(null)} onStep={stepViewing}
             onMessage={(handle) => {
               setPrefill((x) => ({ handle, n: (x?.n ?? 0) + 1 }));
-              if (phone) setViewing(null);
-              chooseView(false);
+              if (phone) { setViewing(null); setPane("chat"); }
+              pickView("chat");
             }} onOpenChat={onOpenChat} onOpenTicket={onOpenTicket} />
         )}
-        {!phone && !viewed && !wideTable && (
+        {!phone && !viewed && (
           <div className="hd-side-resize" role="separator" aria-orientation="vertical" aria-label="Resize sidebar"
             aria-valuenow={side.width} tabIndex={0} title="Drag to resize · double-click to reset" {...side.handle} />
         )}
         {(!phone || pane !== "chat") && (
-          <aside className="huddle-side" hidden={wideTable}>
+          <aside className="huddle-side">
             {(!phone || pane === "people") && (
               <>
                 <NeedsLook h={h} seats={seats} open={seatOpen} onOpen={setSeatOpen} />
                 <Brief slug={slug} huddle={h} handles={handles} onError={onError} />
                 {/* The table shows everyone; on a desktop the full list (mode, stop, restart) folds under Everyone. */}
                 {phone || everyone ? (
-                  <Roster slug={slug} huddle={h} onError={onError} viewing={viewing} onView={(handle) => { if (table) chooseView(false); setViewing((v) => (v === handle ? null : handle)); }}
+                  <Roster slug={slug} huddle={h} onError={onError} viewing={viewing} onView={(handle) => setViewing((v) => (v === handle ? null : handle))}
                     onFold={phone ? undefined : () => setEveryone(false)} />
                 ) : (
                   <button className="hd-everyone" onClick={() => setEveryone(true)} aria-expanded={false}>
@@ -538,9 +541,10 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
       </div>
       {seatP && (
         <SeatSheet h={h} p={seatP} onClose={() => setSeatOpen(null)}
-          onMessage={(handle) => { setPrefill((x) => ({ handle, n: (x?.n ?? 0) + 1 })); chooseView(false); }}
+          onMessage={(handle) => { setPrefill((x) => ({ handle, n: (x?.n ?? 0) + 1 })); pickView("chat"); if (phone) setPane("chat"); }}
           onOpenTeammate={onOpenTeam ? (name) => onOpenTeam({ action: "open", name }) : undefined}
-          onWork={(handle) => { if (table) chooseView(false); setViewing(handle); }} onOpenChat={onOpenChat} />
+          onWork={(handle) => setViewing(handle)} onOpenChat={onOpenChat}
+          filtered={only === seatP.handle} onFilter={(handle) => { setOnly(handle); if (handle) { pickView("chat"); if (phone) setPane("chat"); } }} />
       )}
       {savingSquad && <SaveAsSquad slug={slug} huddle={h} onClose={() => setSavingSquad(false)} onOpenTeam={onOpenTeam} />}
       {confirm === "stop" && (
@@ -770,10 +774,16 @@ function TeammateLearning({ slug, huddle: h, l, teammate, presets, onError, onOp
 }
 
 /** The message feed: system lines, messages with @mention chips, finding highlights. Sticks to the bottom while you're there. */
-function Feed({ visible, slug, huddle: h, state, handles, scroller, onSeen, onError }: {
-  visible: boolean; slug: string; huddle: Huddle; state: HuddleState; handles: string[]; scroller: RefObject<HTMLDivElement>; onSeen: (seq: number) => void; onError: (m: string) => void;
+function Feed({ slug, huddle: h, state, handles, scroller, onSeen, onError, hidden = false, only = null }: {
+  slug: string; huddle: Huddle; state: HuddleState; handles: string[]; scroller: RefObject<HTMLDivElement>; onSeen: (seq: number) => void; onError: (m: string) => void;
+  /** Another view tab shows: the log stays mounted (its place kept) but hidden, and counts as not seen. */
+  hidden?: boolean;
+  /** The person filter: messages @only neither wrote nor was tagged in are dimmed. */
+  only?: string | null;
 }) {
   const stick = useRef(true);
+  // Where the log was scrolled, kept while another tab hides it (a hidden box loses its scroll place).
+  const pos = useRef(0);
   const keep = useRef<number | null>(null);
   const sent = useRef(0);
   const [loading, setLoading] = useState(false);
@@ -786,7 +796,7 @@ function Feed({ visible, slug, huddle: h, state, handles, scroller, onSeen, onEr
   // Viewing the latest message (at the bottom, in a visible window) counts as seeing what tagged you: "for you" clears.
   const seen = () => {
     if (h.status === "closed" || !(h.forYou ?? 0) || !last || last <= (h.forYouSince ?? 0) || last <= sent.current) return;
-    if (!visible || !stick.current || document.visibilityState !== "visible") return;
+    if (hidden || !stick.current || document.visibilityState !== "visible") return;
     sent.current = last;
     onSeen(last);
   };
@@ -798,12 +808,18 @@ function Feed({ visible, slug, huddle: h, state, handles, scroller, onSeen, onEr
 
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (!el || !visible) return;
+    if (!el || hidden) return;
     if (keep.current !== null) {
       el.scrollTop = el.scrollHeight - keep.current;
       keep.current = null;
     } else if (stick.current) el.scrollTop = el.scrollHeight;
-  }, [last, state.messages.length, visible]);
+  }, [last, state.messages.length]);
+  // Back on the Chat tab: the latest message if you were at the bottom, else where you were.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el || hidden) return;
+    el.scrollTop = stick.current ? el.scrollHeight : pos.current;
+  }, [hidden]);
 
   const earlier = async () => {
     const el = scroller.current;
@@ -817,19 +833,20 @@ function Feed({ visible, slug, huddle: h, state, handles, scroller, onSeen, onEr
   };
 
   return (
-    <div className="huddle-log" ref={scroller} aria-live="polite"
+    <div className="huddle-log" ref={scroller} aria-live="polite" hidden={hidden}
       onScroll={(e) => {
         const el = e.currentTarget;
+        pos.current = el.scrollTop;
         stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
         seen();
       }}>
       {state.hasMore && <button className="btn ghost small load-earlier" onClick={earlier} disabled={loading}>{loading ? "Loading…" : "Load earlier"}</button>}
       {state.messages.map((m) => (
         m.kind === "handin" ? (
-          <HandInCard key={m.seq} slug={slug} huddle={h} m={m} p={byHandle.get(m.from)} handles={handles} onError={onError} />
+          <HandInCard key={m.seq} slug={slug} huddle={h} m={m} p={byHandle.get(m.from)} handles={handles} onError={onError} dim={!!only && !showsPerson(m, only)} />
         ) : (
           <Message key={m.seq} m={m} p={byHandle.get(m.from)} handles={handles} forYou={h.status !== "closed" && isForYou(m, h.forYouSince ?? 0)}
-            byline={bylines.get(m.seq)} byHandle={byHandle} closed={h.status === "closed"} />
+            byline={bylines.get(m.seq)} byHandle={byHandle} closed={h.status === "closed"} dim={!!only && !showsPerson(m, only)} />
         )
       ))}
     </div>
@@ -837,15 +854,18 @@ function Feed({ visible, slug, huddle: h, state, handles, scroller, onSeen, onEr
 }
 
 /** forYou: it tags the user since their last post, action or view of the latest message (outlined, and a stop for "next for you"). */
-function Message({ m, p, handles, forYou, byline, byHandle, closed }: {
+function Message({ m, p, handles, forYou, byline, byHandle, closed, dim = false }: {
   m: HuddleMessage; p: HuddleParticipant | undefined; handles: string[]; forYou: boolean; byline?: string; byHandle: Map<string, HuddleParticipant>; closed: boolean;
+  /** The person filter hides it from view: dimmed, still in place. */
+  dim?: boolean;
 }) {
+  const dimmed = dim ? " hd-dim" : "";
   // A note about a seat's AI (limit, pause, back on, added from the gallery): a tinted pill with the faces it is about.
   const note = m.kind === "system" ? aiNote(m.text, handles) : null;
   if (note) {
     const faces = note.who.map((x) => byHandle.get(x)).filter((x): x is HuddleParticipant => !!x).slice(0, 4);
     return (
-      <div className={`hd-note ${note.tone}${forYou ? " for-you" : ""}`} title={fullTime(m.ts)}>
+      <div className={`hd-note ${note.tone}${forYou ? " for-you" : ""}${dimmed}`} title={fullTime(m.ts)} data-seq={m.seq}>
         {faces.length > 0 && <span className="hd-note-faces" aria-hidden>{faces.map((x) => <SeatFace key={x.handle} p={x} size={22} closed={closed} />)}</span>}
         <span><MentionText text={m.text} handles={handles} /></span>
       </div>
@@ -853,11 +873,11 @@ function Message({ m, p, handles, forYou, byline, byHandle, closed }: {
   }
   if (m.kind === "system") {
     // One line of small grey text; roster churn (joined, mode switched) hides on a phone unless it tags you.
-    return <div className={`hd-sys${forYou ? " for-you" : rosterNoise(m.text) ? " roster" : ""}`} title={fullTime(m.ts)}><MentionText text={m.text} handles={handles} /></div>;
+    return <div className={`hd-sys${forYou ? " for-you" : rosterNoise(m.text) ? " roster" : ""}${dimmed}`} title={fullTime(m.ts)} data-seq={m.seq}><MentionText text={m.text} handles={handles} /></div>;
   }
   const mine = m.from === "you";
   return (
-    <div data-post={m.seq} className={`hd-msg${mine ? " mine" : ""}${forYou ? " for-you" : ""}`}>
+    <div className={`hd-msg${mine ? " mine" : ""}${forYou ? " for-you" : ""}${dimmed}`} data-seq={m.seq}>
       {!mine && <HelperFace p={p ?? { handle: m.from }} size={34} className="hd-face" />}
       <div className="hd-msg-body">
         <div className="hd-msg-head">
@@ -879,8 +899,8 @@ function Message({ m, p, handles, forYou, byline, byHandle, closed }: {
 }
 
 /** Changes a helper handed in, on one line ("@qa changed 3 files", Accept / Reject); the summary and file list open with a tap. */
-function HandInCard({ slug, huddle: h, m, p, handles, onError }: {
-  slug: string; huddle: Huddle; m: HuddleMessage; p: HuddleParticipant | undefined; handles: string[]; onError: (m: string) => void;
+function HandInCard({ slug, huddle: h, m, p, handles, onError, dim = false }: {
+  slug: string; huddle: Huddle; m: HuddleMessage; p: HuddleParticipant | undefined; handles: string[]; onError: (m: string) => void; dim?: boolean;
 }) {
   const x: HandIn | undefined = h.handIns?.find((y) => y.id === m.handIn);
   const [busy, setBusy] = useState(false);
@@ -901,7 +921,7 @@ function HandInCard({ slug, huddle: h, m, p, handles, onError }: {
   const open = x?.status === "waiting" && h.status !== "closed";
   const line = x ? handInLine(x) : null;
   return (
-    <div className={`hd-handin ${x?.status ?? "waiting"}`}>
+    <div className={`hd-handin ${x?.status ?? "waiting"}${dim ? " hd-dim" : ""}`} data-seq={m.seq}>
       <HelperFace p={p ?? { handle: m.from }} size={24} />
       <button className="hd-handin-line" aria-expanded={more} onClick={() => setMore((o) => !o)} title={x ? handInStatus(x) : undefined}>
         <b>@{m.from}</b> {line?.what ?? "handed in changes"}
