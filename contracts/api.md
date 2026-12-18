@@ -1087,7 +1087,7 @@ a browser: ...`.
 
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
-| GET | `/chats` | query `limit?`, `before?`, `ai?` (only the chats with that face) | no `limit`: 200 `QuickChatView[]`; with `limit`: 200 `{chats, next}` | |
+| GET | `/chats` | query `limit?`, `before?`, `ai?` (face), `q?` (title) | no limit or search: 200 `QuickChatView[]`; with `limit`: 200 `{chats, next}` | |
 | POST | `/chats` | `{text, ai?}`; user only | 201 `QuickChats.send()` result (new chat, with `ai`: a face id; none: `claude`) | 403, 400 empty message, 400 `ai` not a string or not an AI or a teammate of the board (`unknown AI: ...`), 409 `AccountBlock` (no chat is made), 413 message too long |
 | GET | `/chats/:cid` | | 200 `QuickChatView` | 404 |
 | PATCH | `/chats/:cid` | `{title}` and/or `{ai}`; user only | 200 the chat (`QuickChatView`) | 403, 400 `ai` unknown or not a string |
@@ -1096,7 +1096,8 @@ a browser: ...`.
 | POST | `/chats/:cid/context` | user only | 200 fresh context usage | 403, 409 |
 | POST | `/chats/:cid/messages` | `{text}`; user only | 200 send result | 403, 400 empty, 413 too long, 409 the chat became a ticket, is being made into one or is being rewound, 409 `AccountBlock` (nothing is sent or saved) |
 | POST | `/chats/:cid/stop` | user only | 200 `QuickChatView` | 403 |
-| POST | `/chats/:cid/ticket` | `{partOf?}`; user only | 201 `{ticket: TicketView, chat}` | 403, 400 bad or unknown `partOf`, 409 already a ticket, Claude still replying, no message yet, or a chat saved by the old Telegram front desk |
+| POST | `/chats/:cid/ticket-draft` | `{}`, user only | 200 `{title, description, revision}` | 403, 409 busy, unavailable, already converted or empty, 502 failed or incomplete answer |
+| POST | `/chats/:cid/ticket` | `{title, description, revision, partOf?}` or legacy `{partOf?}`, user only | 201 `{ticket: TicketView, chat}` | 403, 400 incomplete fields or bad or unknown `partOf`, 409 stale revision, already a ticket, Claude still replying, no message yet, or a chat saved by the old Telegram front desk |
 | GET | `/chats/:cid/conversation` | query `limit` (1..500, default 100), `before` (index) | 200 `{entries: SessionEntry[], start, total}` | |
 | GET | `/chats/:cid/simplified` | query `by=1` | 200 saved plain-words versions `{uuid: text}`; with `by=1` `{uuid: {text, by}}` (who wrote it, see "Jobs"; null on older ones) | |
 | POST | `/chats/:cid/simplify` | `{uuid}`; user only | 200 `{text, cached, by?}` | 403, 404 message, `SimplifyError` |
@@ -1108,6 +1109,15 @@ a browser: ...`.
 | GET | `/chats/:cid/tool/:toolUseId` | | 200 tool call detail | 404 |
 | POST | `/chats/:cid/key-cards/:uuid` | `{keys: {NAME: value}}` or `{self: true}`; user only | 202 `QuickChatView` with `keyCards[uuid] = {saved, self?, at}`; only names the box asked for are saved, for the chat's board (the same store as a ticket's key box); the chat carries on in a new run with a message naming the keys (never a value) | 403 user only or a chat saved by the old Telegram front desk, 400 no key or no box id, 404 box gone, 409 in flight, already answered, the chat became a ticket, or saved but not delivered |
 | POST | `/chats/:cid/connect-cards/:uuid` | `{state: "connected"\|"skipped"}`; user only | 202 `QuickChatView` with `connectCards[uuid] = {state, service, at}`; the chat carries on in a new run saying the service is connected or skipped (a hidden board message, see below) | 403 user only or a chat saved by the old Telegram front desk, 400 bad state or no box id, 404 box gone, 409 in flight, already answered (`...: you carried on in the chat` when the box was closed by a message) or the chat became a ticket |
+
+A chat displays its saved manual title or the full first meaningful line of its first message with Markdown marks removed.
+A nonempty `q` searches that title by case-insensitive substring, including endings, and returns pages even without a limit.
+Each search examines up to 500 indexed chats after the cursor. Follow `next` even on empty pages, keeping the query and face.
+Reset the cursor when either changes.
+
+Drafting asks the current teammate in a separate call with the opening message and recent conversation.
+Discarding the answer changes nothing. Confirm by sending the edited single-line title, description and unchanged revision to
+`/ticket`. A stale revision requires a fresh draft. A successful confirmation creates a linked Backlog ticket.
 
 Each chat is with one face (`ai` in requests, `face` in the view): `claude`, `codex`, `gemini`, `grok` or
 `teammate:<handle>` (see "Floating chats"). `claude:<account id>` (older pages) means `claude`. Every Claude chat is

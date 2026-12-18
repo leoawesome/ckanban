@@ -270,6 +270,8 @@ describe("a quick chat", () => {
     expect(stopped.status).toBe(200);
     expect(stopped.data).toMatchObject({ id, running: false });
 
+    // The fake side answer is prose. An invalid draft leaves conversion available.
+    expect((await user("POST", `${base}/${id}/ticket-draft`, {})).status).toBe(502);
     const t = await user("POST", `${base}/${id}/ticket`, {});
     expect(t.status).toBe(201);
     expect(t.data.ticket).toMatchObject({ title: "Folder tour", status: "backlog", sessionId });

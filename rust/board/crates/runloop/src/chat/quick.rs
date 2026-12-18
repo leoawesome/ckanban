@@ -3,6 +3,8 @@
 //!
 //! Claude-only: Rewind and Fork from here cut and copy Claude Code's session file (`Capabilities::rewind`).
 
+mod history;
+use history::History;
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
@@ -14,12 +16,12 @@ use crate::quickchat::text::{TITLE_MAX, auto_title};
 use crate::runs::js;
 use crate::tickets::writer::block;
 
-/// Makes the ticket for Make ticket: (board, title, body, partOf, the chat's session, the chat's box answers) → the
+/// Makes the ticket for Make ticket: (board, reserved id, title, body, partOf, the chat's session, the chat's box answers) → the
 /// new ticket's view, or (status, message). With the box answers goes the teammate the chat is with (`teammate`,
 /// `teammateAt`, `teammatePrompt`). The box answers are the chat's `keyCards` / `connectCards` (only those
 /// present), copied onto the ticket so a box answered in the quick chat stays answered in the ticket's chat. Board
-/// mode builds it from the ticket writes and the run loop's link-session.
-pub type MakeTicket = Arc<dyn Fn(&str, &str, &str, Option<&str>, &str, &Map<String, Value>) -> Result<Value, (u16, String)> + Send + Sync>;
+/// mode builds it from the ticket writes and the chat's session fields.
+pub type MakeTicket = Arc<dyn Fn(&str, &str, &str, &str, Option<&str>, &History, &Map<String, Value>) -> Result<Value, (u16, String)> + Send + Sync>;
 
 const FRONT_DESK_REWIND: &str = "This chat came from Telegram, which ckanban no longer has, so it can't be rewound or forked. Start a new chat.";
 
@@ -121,6 +123,10 @@ impl QuickChats {
         undo.insert("messages".into(), json!(messages));
         undo.insert("newSessionId".into(), new_sid.clone().map(Value::String).unwrap_or(Value::Null));
         let mut p = Map::new();
+        if new_sid.is_some() && c.get("earlierSessions").and_then(Value::as_array).is_none_or(Vec::is_empty) {
+            undo.insert("firstMessage".into(), c.get("firstMessage").cloned().unwrap_or(Value::Null));
+            p.insert("firstMessage".into(), Value::Null);
+        }
         p.insert("rewindUndo".into(), Value::Object(undo));
         if let Some(n) = new_sid {
             p.insert("sessionId".into(), json!(n));
@@ -161,6 +167,9 @@ impl QuickChats {
         let mut r = block(rewind::apply_undo(&u, rewind::UndoChat::File(Some(&file)), &cid, false, &still)).map_err(|e| refused(e, 500))?;
         self.append_log(slug, id, &crate::sessions::log_chat::rewind_undo_event(&u_sid));
         let mut p = obj(json!({ "rewindUndo": null }));
+        if let Some(first) = u.get("firstMessage") {
+            p.insert("firstMessage".into(), first.clone());
+        }
         if u.get("newSessionId").and_then(Value::as_str).is_some_and(|x| !x.is_empty()) {
             p.insert("sessionId".into(), json!(u_sid));
             p.insert("started".into(), json!(true));
@@ -213,6 +222,10 @@ impl QuickChats {
 
     /// `makeTicket`: a Backlog ticket that continues this conversation; the chat takes no more messages.
     pub fn make_ticket(&self, slug: &str, id: &str, part_of: Option<&str>) -> Result<(Value, Value), ChatError> {
+        self.confirm_ticket(slug, id, part_of, None)
+    }
+
+    pub(crate) fn confirm_ticket(&self, slug: &str, id: &str, part_of: Option<&str>, edited: Option<(&str, &str, &str)>) -> Result<(Value, Value), ChatError> {
         let k = key(slug, id);
         {
             // Under the chats' write lock, like a rewind's start: a rewind or undo under way can't cut the transcript
@@ -232,12 +245,12 @@ impl QuickChats {
                 return fail(409, "A box in this chat is being answered. Try again in a moment.");
             }
         }
-        let out = self.make_ticket_now(slug, id, part_of);
+        let out = self.make_ticket_now(slug, id, part_of, edited);
         self.making.lock().remove(&k);
         out
     }
 
-    fn make_ticket_now(&self, slug: &str, id: &str, part_of: Option<&str>) -> Result<(Value, Value), ChatError> {
+    fn make_ticket_now(&self, slug: &str, id: &str, part_of: Option<&str>, edited: Option<(&str, &str, &str)>) -> Result<(Value, Value), ChatError> {
         let c = self.get_or_404(slug, id)?;
         if js::truthy(c.get("frontDesk")) {
             return fail(409, "This chat came from Telegram, which ckanban no longer has, so it can't become a ticket. Start a new chat.");
@@ -256,16 +269,24 @@ impl QuickChats {
         if !js::truthy(c.get("started")) && !self.session_exists(&sid) {
             return fail(409, "Send a message first.");
         }
-        let title = match c.get("title").and_then(Value::as_str) {
-            Some(t) => t.to_string(),
-            None => auto_title(s(&c, "firstMessage")),
-        };
-        let first = js::trim(s(&c, "firstMessage").unwrap_or("")).to_string();
-        let quoted = first.split('\n').map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n");
-        let body = if first.is_empty() {
-            "Started from a quick chat on the board.".to_string()
+        let (title, body) = if let Some((title, description, revision)) = edited {
+            if revision != Self::ticket_revision(&c) {
+                return fail(409, "The chat changed. Review a fresh draft before making a ticket.");
+            }
+            (title.to_owned(), description.to_owned())
         } else {
-            format!("Started from a quick chat on the board.\n\nFirst message:\n\n{quoted}")
+            let title = match c.get("title").and_then(Value::as_str) {
+                Some(t) => t.to_string(),
+                None => auto_title(s(&c, "firstMessage")),
+            };
+            let first = js::trim(s(&c, "firstMessage").unwrap_or("")).to_string();
+            let quoted = first.split('\n').map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n");
+            let body = if first.is_empty() {
+                "Started from a quick chat on the board.".to_string()
+            } else {
+                format!("Started from a quick chat on the board.\n\nFirst message:\n\n{quoted}")
+            };
+            (title, body)
         };
         // The teammate the chat is with sits at the new ticket's desk (an AI's own is found by the AI alone).
         let mut cards = Map::new();
@@ -280,18 +301,28 @@ impl QuickChats {
                 cards.insert(field.into(), Value::Object(m.clone()));
             }
         }
-        let ticket = maker(slug, &title, &body, part_of, &sid, &cards).map_err(|(status, message)| ChatError { status, message })?;
-        let tid = ticket.get("id").and_then(Value::as_str).unwrap_or("").to_string();
-        let chat = match self.patch(slug, id, obj(json!({ "ticketId": tid, "started": true }))) {
-            Some(c) => c,
-            None => {
-                // Deleted meanwhile: the ticket stays, the chat is gone.
-                let mut c2 = (*c).clone();
-                c2.insert("ticketId".into(), json!(tid));
-                c2.insert("started".into(), json!(true));
-                Arc::new(c2)
+        let history = History::prepare(&c, &sid, self.activity_path(slug, id), &mut cards)?;
+        // Record intent first. The making guard excludes chat edits while the
+        // ticket is prepared, without holding the chat lock during board work.
+        let tid = ckanban_core::layout::new_ticket_id(ckanban_core::time::now_ms());
+        let mut record = (*c).clone();
+        record.insert("pendingTicketId".into(), json!(tid));
+        self.write_chat(slug, &record, c.clone())?;
+        cards.insert("quickChatId".into(), json!(id));
+        let ticket = match maker(slug, &tid, &title, &body, part_of, &history, &cards) {
+            Ok(t) => t,
+            Err((status, message)) => {
+                self.write_chat(slug, &c, c.clone())?;
+                return Err(ChatError { status, message });
             }
         };
+        record.shift_remove("pendingTicketId");
+        record.insert("ticketId".into(), json!(tid));
+        record.insert("started".into(), true.into());
+        let chat = Arc::new(record);
+        let saved = self.write_chat(slug, &chat, chat.clone());
+        self.emit(slug, &chat);
+        saved?;
         Ok((ticket, self.view(slug, &chat)))
     }
 
@@ -312,26 +343,38 @@ fn obj(v: Value) -> Map<String, Value> {
     }
 }
 
-/// Board mode's Make ticket over the ticket writes and the run loop (`board.createTicket`, `linkSession`,
-/// `updateTicket`, `addComment`, the parent suggestion).
+/// Publish the fully linked Backlog ticket, then add the note and parent suggestion.
 pub fn make_ticket_hook(runs: Arc<crate::runloop::RunLoop>, writes: Arc<crate::tickets::routes::Writes>) -> MakeTicket {
-    Arc::new(move |slug: &str, title: &str, body: &str, part_of: Option<&str>, session: &str, cards: &Map<String, Value>| {
+    Arc::new(move |slug: &str, tid: &str, title: &str, body: &str, part_of: Option<&str>, history: &History, cards: &Map<String, Value>| {
         let tickets = runs.tickets.clone();
-        // This ticket continues the linked Claude session, even with another core agent.
-        let mut input = obj(json!({ "title": title, "body": body, "status": "backlog", "provider": "claude" }));
+        let mut input = obj(json!({ "title": title, "body": body, "status": "backlog", "provider": history.provider }));
         if let Some(p) = part_of {
             input.insert("partOf".into(), json!(p));
         }
-        let t = tickets.create(slug, input).map_err(|(_, m)| (400, m))?;
-        let linked = block(runs.link_session(slug, &t.id, Some(session))).map_err(|e| e.message);
-        // The chat's answered boxes, in the shape the ticket's own box routes write (`keyCards[uuid]`,
-        // `connectCards[uuid]`): the ticket's chat shows them answered and won't take a second answer.
-        let carried = linked.and_then(|_| if cards.is_empty() { Ok(()) } else { tickets.update_quiet(slug, &t.id, cards.clone()).map(|_| ()).map_err(|(_, m)| m) });
-        let moved = carried.and_then(|_| tickets.update(slug, &t.id, &obj(json!({ "status": "backlog" })), false).map_err(|(_, m)| m));
-        if let Err(m) = moved {
-            let _ = tickets.delete(slug, &t.id);
-            return Err((400, m));
+        // Link before publication. No provisional ticket is ever visible or
+        // passed to ordinary deletion, which would remove the chat's pasted files.
+        let session = history.session;
+        if session.len() != 36 || !session.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+            return Err((400, "invalid session id".into()));
         }
+        let profile = runs.profile(slug).ok_or_else(|| (400, "board not found".to_string()))?;
+        let mut fields = cards.clone();
+        fields.insert("sessionId".into(), json!(session));
+        fields.insert("workdir".into(), profile.get("path").cloned().unwrap_or(Value::Null));
+        fields.insert("lastRunAt".into(), json!(crate::tickets::writer::now()));
+        input.insert(crate::tickets::writer::EXTRA_FIELDS.into(), Value::Object(fields));
+        // Reserve an empty directory exclusively before streaming the log outside
+        // the board lock. Only ticket.md makes the directory a ticket.
+        let dir = tickets.ticket_dir(slug, tid);
+        std::fs::create_dir_all(dir.parent().unwrap()).map_err(|e| (500, e.to_string()))?;
+        std::fs::create_dir(&dir).map_err(|e| (500, e.to_string()))?;
+        let result = history.retain(&dir).map_err(|m| (500, m))
+            .and_then(|_| tickets.create_from_chat(slug, tid, input));
+        let t = result.inspect_err(|_| {
+            // Only our private copy and its empty directory. Never delete shared attachments.
+            let _ = std::fs::remove_file(dir.join("activity.jsonl"));
+            let _ = std::fs::remove_dir(&dir);
+        })?;
         tickets.note(slug, &t.id, "Made from a quick chat: its conversation continues in this ticket's chat.");
         if part_of.is_none() {
             crate::extras::suggest_parent(slug, &t.id);

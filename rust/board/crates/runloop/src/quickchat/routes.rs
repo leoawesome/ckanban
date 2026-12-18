@@ -137,7 +137,8 @@ impl QuickChats {
             // `?ai=`: only the chats with that AI or teammate (every Claude chat is under `claude`).
             let on = query_get(q, "ai").filter(|a| !a.is_empty());
             // No limit: every chat, for a page opened before the list came in pages.
-            let Some(limit) = query_get(q, "limit") else {
+            let search = query_get(q, "q").unwrap_or_default();
+            let Some(limit) = query_get(q, "limit").or_else(|| (!search.is_empty()).then(|| CHAT_PAGE.to_string())) else {
                 return blocking(move || {
                     let all = me.list_on(&slug, on.as_deref());
                     reply(200, Value::Array(me.views(&slug, &all)))
@@ -149,7 +150,7 @@ impl QuickChats {
             let n = if n == 0.0 || n.is_nan() { CHAT_PAGE } else { n };
             let before = query_get(q, "before");
             return blocking(move || {
-                let (chats, next) = me.page_on(&slug, n, before.as_deref(), on.as_deref());
+                let (chats, next) = me.search_page(&slug, n, before.as_deref(), on.as_deref(), &search);
                 reply(200, json!({ "chats": me.views(&slug, &chats), "next": next }))
             })
             .await
@@ -305,11 +306,24 @@ impl QuickChats {
                 .await;
                 v.map_or_else(|| err(500, "stop failed"), |v| reply(200, v))
             }
+            (5, Some("ticket-draft"), "POST") => {
+                if !user().await {
+                    return err(403, refusal(WHAT));
+                }
+                match self.draft_ticket(sessions.clone(), slug, cid).await {
+                    Ok(draft) => reply(200, draft),
+                    Err(e) => from(e),
+                }
+            }
             (5, Some("ticket"), "POST") => {
                 if !user().await {
                     return err(403, refusal(WHAT));
                 }
-                let b = req.body.clone().ok().flatten().unwrap_or(Value::Null);
+                let b = match body() {
+                    Ok(Some(b)) if b.is_object() => b,
+                    Ok(None) => json!({}),
+                    _ => return err(400, "Expected ticket details."),
+                };
                 let part_of = match b.get("partOf") {
                     None | Some(Value::Null) => None,
                     Some(Value::String(p)) if !p.is_empty() => Some(p.clone()),
@@ -322,7 +336,14 @@ impl QuickChats {
                     {
                         return err(400, format!("ticket {p} not found (partOf)"));
                     }
-                    match me.make_ticket(&slug, &cid, part_of.as_deref()) {
+                    let edited = match (b.get("title"), b.get("description"), b.get("revision")) {
+                        (None, None, None) => None,
+                        (Some(Value::String(t)), Some(Value::String(d)), Some(Value::String(r)))
+                            if !t.trim().is_empty() && !t.trim().contains(['\r','\n']) && !d.trim().is_empty() && !r.is_empty() =>
+                                Some((t.trim(), d.trim(), r.as_str())),
+                        _ => return err(400, "Include a title, description and draft revision."),
+                    };
+                    match me.confirm_ticket(&slug, &cid, part_of.as_deref(), edited) {
                         Ok((ticket, chat)) => reply(201, json!({ "ticket": ticket, "chat": chat })),
                         Err(e) => from(e),
                     }

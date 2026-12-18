@@ -35,6 +35,8 @@ use crate::provider::{BoardTools, Conversation, Features, Identity, OnEvent, Pro
 use crate::runs::js as rjs;
 use crate::sessions::js;
 
+mod ticket_draft;
+
 const DRAFT_THROTTLE_MS: u64 = 120;
 const ACTIVITY_THROTTLE_MS: f64 = 1000.0;
 /// `QUICK_CHAT_ENV` (`src/core/env.ts`): the ckanban tools know they run in a quick chat.
@@ -235,7 +237,27 @@ fn read_chat(file: &Path, id: &str) -> Option<Chat> {
         Value::Object(m) => m,
         _ => return None,
     };
-    (s(&m, "id") == Some(id)).then(|| Arc::new(ckanban_core::jsnum::normalize_map(m)))
+    if s(&m, "id") != Some(id) {
+        return None;
+    }
+    let mut m = ckanban_core::jsnum::normalize_map(m);
+    // ticket.md is the commit point. A crash before it leaves the original revision
+    // usable. A crash after it must resolve to the same ticket, even on the first GET.
+    if let Some(Value::String(tid)) = m.shift_remove("pendingTicketId")
+        && ckanban_core::layout::is_ticket_id(&tid)
+    {
+        let ticket = file.parent()?.parent()?.join("tickets").join(&tid).join("ticket.md");
+        match ckanban_core::ticket::read(&ticket) {
+            Ok(None) => {}
+            Ok(Some(Ok(t))) if s(&t.meta, "quickChatId") != Some(id) => {}
+            Ok(Some(Ok(_))) => {
+                m.insert("ticketId".into(), tid.into());
+                m.insert("started".into(), true.into());
+            }
+            _ => return None, // Cannot safely retry while the ticket is unreadable.
+        }
+    }
+    Some(Arc::new(m))
 }
 
 impl QuickChats {
@@ -388,6 +410,9 @@ impl QuickChats {
         }
         let next = {
             let _w = self.writes.lock();
+            if self.making.lock().contains(&key(slug, id)) {
+                return fail(409, "This chat is being made into a ticket.");
+            }
             let mut c = (*self.get_or_404(slug, id)?).clone();
             for k in ai::TALK_FIELDS {
                 c.shift_remove(k);
@@ -489,8 +514,22 @@ impl QuickChats {
 
     /// `page` of the chats with one AI or teammate (`list_on`).
     pub fn page_on(&self, slug: &str, limit: f64, before: Option<&str>, face: Option<&str>) -> (Vec<Chat>, Option<String>) {
-        let list = self.list_on(slug, face);
-        ChatIndex::page(&list, if limit.is_nan() { CHAT_PAGE } else { limit }, before)
+        self.search_page(slug, limit, before, face, "")
+    }
+
+    // Filter the in-memory index after seeking the cursor. Only clone one page.
+    pub(super) fn search_page(&self, slug: &str, limit: f64, before: Option<&str>, face: Option<&str>, query: &str) -> (Vec<Chat>, Option<String>) {
+        let list = self.index.all(slug);
+        let who = self.who(slug);
+        let want = face.map(|f| ai::face_now(f, who.as_deref()));
+        let q = query.trim().to_lowercase();
+        let scan = if q.is_empty() { usize::MAX } else { 500 };
+        ChatIndex::filtered_page(&list, if limit.is_nan() { CHAT_PAGE } else { limit }, before, scan, |c| {
+            if want.as_ref().is_some_and(|f| ai::face_of(c, who.as_deref()) != *f) {
+                return false;
+            }
+            q.is_empty() || s(c, "title").map_or_else(|| text::full_title(s(c, "firstMessage")), str::to_owned).to_lowercase().contains(&q)
+        })
     }
 
     /// `view` of each chat of a list: the board's teammates are asked for once.
@@ -516,7 +555,7 @@ impl QuickChats {
         let title = c.get("title").filter(|v| !v.is_null());
         out.insert("title".into(), match title {
             Some(t) => t.clone(),
-            None => Value::String(text::auto_title(s(c, "firstMessage"))),
+            None => Value::String(text::full_title(s(c, "firstMessage"))),
         });
         out.insert("renamed".into(), Value::Bool(js::truthy(title)));
         // Who it is with now: the list's filter and the floating faces go by it.
@@ -546,13 +585,19 @@ impl QuickChats {
 
     pub(crate) fn save(&self, slug: &str, c: Map<String, Value>) -> Chat {
         let c = Arc::new(c);
-        let file = self.file(slug, s(&c, "id").unwrap_or(""));
-        let text = serde_json::to_string_pretty(&*c).unwrap_or_else(|_| "{}".into()) + "\n";
-        let id = s(&c, "id").unwrap_or("").to_string();
-        if let Err(e) = self.index.wrote(slug, &id, || atomic_write(&file, text), Some(c.clone())) {
-            eprintln!("[board] quick chat {slug}/{id}: can't save: {e}");
+        if let Err(e) = self.write_chat(slug, &c, c.clone()) {
+            eprintln!("[board] quick chat {slug}: {}", e.message);
         }
         c
+    }
+
+    // During conversion the index shows the resolved chat, never the journal field.
+    pub(crate) fn write_chat(&self, slug: &str, record: &Map<String, Value>, visible: Chat) -> Result<(), ChatError> {
+        let id = s(record, "id").unwrap_or("");
+        let file = self.file(slug, id);
+        let text = serde_json::to_string_pretty(record).unwrap() + "\n";
+        self.index.wrote(slug, id, || atomic_write(&file, text), Some(visible))
+            .map_err(|e| ChatError { status: 500, message: format!("Could not save chat {id}: {e}") })
     }
 
     /// The chat's conversation can't be resumed: the next reply starts a new one that carries the old chat as text
@@ -788,7 +833,7 @@ impl QuickChats {
                 }
                 if js::truthy(c.get("started")) && let Some(old) = s(&c, "sessionId").filter(|x| !x.is_empty()) {
                     let mut earlier = c.get("earlierSessions").and_then(Value::as_array).cloned().unwrap_or_default();
-                    earlier.push(json!({ "sessionId": old, "endedAt": now() }));
+                    earlier.push(json!({ "sessionId": old, "endedAt": now(), "provider": s(&c, "provider").unwrap_or(crate::provider::CLAUDE) }));
                     fresh.insert("earlierSessions".into(), Value::Array(earlier));
                     fresh.insert("carryChat".into(), Value::Null);
                 }
@@ -1311,13 +1356,18 @@ impl QuickChats {
 
     /// `rename`. Blocking.
     pub fn rename(&self, slug: &str, id: &str, title: Option<&str>) -> Result<Value, ChatError> {
-        self.get_or_404(slug, id)?;
         let t = title.map(|t| js::slice16(js::trim(&js::squash_spaces(t)), 0, Some(TITLE_MAX)).to_string()).unwrap_or_default();
-        let next = self.patch(slug, id, obj(json!({ "title": if t.is_empty() { Value::Null } else { Value::String(t) } })));
-        match next {
-            Some(c) => Ok(self.view(slug, &c)),
-            None => fail(404, "chat not found"),
-        }
+        let next = {
+            let _w = self.writes.lock();
+            if self.making.lock().contains(&key(slug, id)) {
+                return fail(409, "This chat is being made into a ticket.");
+            }
+            let mut c = (*self.get_or_404(slug, id)?).clone();
+            c.insert("title".into(), if t.is_empty() { Value::Null } else { Value::String(t) });
+            self.save(slug, c)
+        };
+        self.emit(slug, &next);
+        Ok(self.view(slug, &next))
     }
 
     /// `remove`: the chat leaves the board's list (Claude Code keeps its own copy of the conversation).
@@ -1335,9 +1385,15 @@ impl QuickChats {
         let (s1, i1) = (slug.to_string(), id.to_string());
         tokio::task::spawn_blocking(move || {
             let _w = me.writes.lock();
+            if me.making.lock().contains(&key(&s1, &i1)) {
+                return fail(409, "This chat is being made into a ticket.");
+            }
             let file = me.file(&s1, &i1);
             let dir = me.chats_dir(&s1).join(&i1);
-            if dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            // Transcripts contain absolute screenshot paths. Keep those paths valid after conversion.
+            let chat = me.get_or_404(&s1, &i1)?;
+            let linked = s(&chat, "ticketId").is_some_and(|tid| me.ticket_on_board(&s1, tid));
+            if !linked && dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
                 let outputs = dir.join("outputs");
                 if let Err(e) = std::fs::remove_dir_all(outputs)
                     && e.kind() != std::io::ErrorKind::NotFound
@@ -1479,6 +1535,184 @@ mod tests {
             m.insert("frontDesk".into(), json!({ "chatId": 1 }));
         }
         c.save(SLUG, m);
+    }
+
+    fn conversion_board(root: &Path) -> (Arc<QuickChats>, Arc<crate::tickets::writer::Tickets>) {
+        use crate::{api::StandIn, core::{Core, Services}, families::Families, git::{landing::Git, ops::mem::MemBoard},
+            runloop::board::{RunLoop, RunLoopDeps, RunLoopOptions}, tickets::routes::Writes};
+        let c = chats(root);
+        let core = Core::new(root, Services::stand_ins());
+        let tickets = core.tickets.clone();
+        let runs = RunLoop::new(RunLoopDeps {
+            root: root.into(), tickets: tickets.clone(), bus: core.bus.clone(),
+            families: Families::new(tickets.clone(), core.reads.clone()),
+            git: Git::new(root, Arc::new(MemBoard::default())),
+            sessions: Arc::new(StandIn), huddles: Arc::new(StandIn), browsers: None,
+            devices: Arc::new(StandIn), satellite: Arc::new(StandIn), opts: RunLoopOptions::new("claude"),
+        });
+        let writes = Writes::new(tickets.clone(), core.reads.clone(), Arc::new(StandIn), Arc::new(|_, _| Ok(vec![])));
+        c.set_make_ticket(crate::chat::quick::make_ticket_hook(runs, Arc::new(writes)));
+        (c, tickets)
+    }
+
+    fn conversion_source(c: &QuickChats) -> String {
+        chat(c, "a1", false);
+        let m = c.patch(SLUG, "a1", obj(json!({"sessionId": text::random_uuid()}))).unwrap();
+        c.append_log(SLUG, "a1", &json!({
+            "type": "user", "session_id": m["sessionId"], "uuid": text::random_uuid(), "timestamp": now(),
+            "isReplay": true, "parent_tool_use_id": null,
+            "message": { "role": "user", "content": [{"type": "text", "text": "hi"}] }
+        }));
+        QuickChats::ticket_revision(&m)
+    }
+
+    #[test]
+    fn conversion_unwritable_chat_retries_once() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let _guard = rt.enter();
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let (c, tickets) = conversion_board(d.path());
+        let rev = conversion_source(&c);
+        let confirm = || c.confirm_ticket(SLUG, "a1", None, Some(("Edited", "Body", &rev)));
+        c.list(SLUG);
+        let dir = c.chats_dir(SLUG);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let result = confirm();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(result.err().map(|e| e.status), Some(500));
+        assert!(tickets.list(SLUG).tickets.is_empty());
+        assert!(c.list(SLUG)[0]["ticketId"].is_null());
+        let (ticket, linked) = confirm().unwrap();
+        assert_eq!(ticket["id"], linked["ticketId"]);
+        assert_eq!(confirm().unwrap_err().status, 409);
+        assert_eq!(tickets.list(SLUG).tickets.len(), 1);
+    }
+
+    #[test]
+    fn conversion_ticket_write_failure_restores_revision() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let _guard = rt.enter();
+        let d = tempfile::tempdir().unwrap();
+        let (c, tickets) = conversion_board(d.path());
+        let rev = conversion_source(&c);
+        let target = d.path().join("profiles/kb/tickets");
+        std::fs::write(&target, "not a directory").unwrap();
+        let edits = Some(("Edited", "Body", rev.as_str()));
+        assert_eq!(c.confirm_ticket(SLUG, "a1", None, edits).unwrap_err().status, 500);
+        std::fs::remove_file(target).unwrap();
+        assert_eq!(QuickChats::ticket_revision(&c.get(SLUG, "a1").unwrap()), rev);
+        c.confirm_ticket(SLUG, "a1", None, edits).unwrap();
+        assert_eq!(tickets.list(SLUG).tickets.len(), 1);
+    }
+
+    #[test]
+    fn conversion_refused_after_history_copy() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let _guard = rt.enter();
+        let d = tempfile::tempdir().unwrap();
+        let (c, tickets) = conversion_board(d.path());
+        let rev = conversion_source(&c);
+        let source = c.activity_path(SLUG, "a1");
+        let log = std::fs::read(&source).unwrap();
+        let dir = d.path().join("profiles/kb/tickets");
+        struct Refuse(std::path::PathBuf);
+        impl crate::tickets::hooks::BoardHooks for Refuse {
+            fn place_in_feature(&self, _: &str, _: &mut Map<String, Value>) -> Result<(), String> {
+                let staged = std::fs::read_dir(&self.0).unwrap().next().unwrap().unwrap().path();
+                assert!(staged.join("activity.jsonl").is_file());
+                assert!(!staged.join("ticket.md").exists());
+                Err("Feature removed".into())
+            }
+        }
+        tickets.set_hooks(Arc::new(Refuse(dir.clone())));
+        let edits = Some(("Edited", "Body", rev.as_str()));
+        let err = c.confirm_ticket(SLUG, "a1", Some("t_20260101_abcd"), edits).unwrap_err();
+        assert_eq!(err.message, "Feature removed");
+        assert!(std::fs::read_dir(dir).unwrap().next().is_none());
+        assert_eq!(std::fs::read(source).unwrap(), log);
+        assert_eq!(QuickChats::ticket_revision(&c.get(SLUG, "a1").unwrap()), rev);
+    }
+
+    #[test]
+    fn conversion_link_failure_keeps_paste() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let _guard = rt.enter();
+        let d = tempfile::tempdir().unwrap();
+        let (c, tickets) = conversion_board(d.path());
+        chat(&c, "a1", false); // invalid session
+        let name = format!("{}.png", "a".repeat(32));
+        let path = d.path().join("attachments").join(&name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"paste").unwrap();
+        let body = format!("/api/attachments/{name}");
+        let source = c.patch(SLUG, "a1", obj(json!({"firstMessage": body}))).unwrap();
+        c.append_log(SLUG, "a1", &json!({
+            "type": "user", "session_id": source["sessionId"], "uuid": text::random_uuid(), "timestamp": now(),
+            "isReplay": true, "parent_tool_use_id": null,
+            "message": { "role": "user", "content": [{"type": "text", "text": body}] }
+        }));
+        let rev = QuickChats::ticket_revision(&source);
+        assert_eq!(c.confirm_ticket(SLUG, "a1", None, Some(("Edited", &body, &rev))).unwrap_err().status, 400);
+        assert!(path.is_file());
+        assert!(tickets.list(SLUG).tickets.is_empty());
+        assert!(c.get(SLUG, "a1").unwrap()["ticketId"].is_null());
+    }
+
+    #[test]
+    fn conversion_restart_at_publication() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let _guard = rt.enter();
+        let d = tempfile::tempdir().unwrap();
+        let (c, tickets) = conversion_board(d.path());
+        let rev = conversion_source(&c);
+        use std::os::unix::fs::PermissionsExt;
+        let make = c.make_ticket.lock().clone().unwrap();
+        let dir = c.chats_dir(SLUG);
+        let path = dir.clone();
+        c.set_make_ticket(Arc::new(move |slug, tid, title, body, part, session, fields| {
+            let ticket = make(slug, tid, title, body, part, session, fields)?;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o500)).unwrap();
+            Ok(ticket)
+        }));
+        let edits = Some(("Edited", "Body", rev.as_str()));
+        let result = c.confirm_ticket(SLUG, "a1", None, edits);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(result.unwrap_err().status, 500);
+        let ticket = tickets.list(SLUG).tickets[0].clone();
+        assert_eq!(ticket.s("sessionId"), s(&c.get(SLUG, "a1").unwrap(), "sessionId"));
+        let (restarted, board) = conversion_board(d.path());
+        assert_eq!(restarted.get(SLUG, "a1").unwrap()["ticketId"], ticket.id);
+        assert_eq!(restarted.list(SLUG)[0]["ticketId"], ticket.id);
+        assert_eq!(restarted.confirm_ticket(SLUG, "a1", None, edits).unwrap_err().status, 409);
+        assert_eq!(restarted.make_ticket(SLUG, "a1", None).unwrap_err().status, 409);
+        assert_eq!(board.list(SLUG).tickets.len(), 1);
+    }
+
+    #[test]
+    fn conversion_restart_before_publication() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let _guard = rt.enter();
+        let d = tempfile::tempdir().unwrap();
+        let (c, _) = conversion_board(d.path());
+        let rev = conversion_source(&c);
+        // Simulate process exit after intent, before ticket.md.
+        c.patch(SLUG, "a1", obj(json!({"pendingTicketId": "t_20260101_abcd"}))).unwrap();
+        let (restarted, tickets) = conversion_board(d.path());
+        let edits = Some(("Edited", "Body", rev.as_str()));
+        assert_eq!(QuickChats::ticket_revision(&restarted.get(SLUG, "a1").unwrap()), rev);
+        let (ticket, linked) = restarted.confirm_ticket(SLUG, "a1", None, edits).unwrap();
+        assert_eq!(ticket["id"], linked["ticketId"]);
+        assert_eq!(tickets.list(SLUG).tickets.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn full_stored_title() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = chats(dir.path());
+        let line = format!("{} ending", "😀".repeat(85));
+        let old = obj(json!({"id":"c_old", "firstMessage":format!("## {line}\nbody"),"title":null}));
+        assert_eq!(c.view(SLUG, &old)["title"], line);
     }
 
     fn note_of(args: &[String]) -> String {

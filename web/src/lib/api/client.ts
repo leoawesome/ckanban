@@ -68,6 +68,8 @@ let shotAvailable: Promise<boolean> | undefined;
 /** One live picture of a run's browser tab (`api.liveTab`): `src` is an object URL, `at` when it came. */
 export interface LiveTabShot { src: string; browserId: string; browser: string; url: string; title: string; at: number }
 
+export type ChatTicketDraft = { title: string; description: string; revision: string };
+
 export const api = {
   claudeProjects: () => req<ClaudeProject[]>("GET", "/api/claude/projects"),
   /** Claude's own default model, and the version each alias means as learned from real runs ({ fable: "5.2" }). */
@@ -383,8 +385,18 @@ export const api = {
     req<FileContent>("GET", `/api/profiles/${encodeURIComponent(slug)}/file?path=${encodeURIComponent(path)}${inTicket(ticket)}`),
   ticket: (slug: string, id: string) => req<Ticket>("GET", t(slug, id)),
   /** A page of the board's chats, latest first; next: pass it as `before` for the older ones (null: none left). ai: only the chats with that face. */
-  chats: (slug: string, before?: string | null, ai?: string) =>
-    req<{ chats: QuickChat[]; next: string | null }>("GET", `${chatsUrl(slug)}?limit=50${before ? `&before=${encodeURIComponent(before)}` : ""}${ai ? `&ai=${encodeURIComponent(ai)}` : ""}`),
+  chats: async (slug: string, before?: string | null, ai?: string, q?: string, signal?: AbortSignal) => {
+    // Search scans bounded windows. An empty window can have matches further back.
+    for (;;) {
+      const params = new URLSearchParams({ limit: "50" });
+      if (before) params.set("before", before);
+      if (ai) params.set("ai", ai);
+      if (q) params.set("q", q);
+      const page = await req<{ chats: QuickChat[]; next: string | null }>("GET", `${chatsUrl(slug)}?${params}`, undefined, signal);
+      if (!q || page.chats.length || !page.next || page.next === before) return page;
+      before = page.next;
+    }
+  },
   chat1: (slug: string, id: string) => req<QuickChat>("GET", chatsUrl(slug, id)),
   /** A new chat starts with its first message. */
   newChat: (slug: string, text: string, ai?: string, { restartEligible = false }: { restartEligible?: boolean } = {}) => req<QuickChat>("POST", chatsUrl(slug), { text, ai, typed: restartEligible, restartEligible, requestId: crypto.randomUUID() }),
@@ -396,9 +408,11 @@ export const api = {
   chatStop: (slug: string, id: string) => req<QuickChat>("POST", `${chatsUrl(slug, id)}/stop`, {}),
   chatRename: (slug: string, id: string, title: string) => req<QuickChat>("PATCH", chatsUrl(slug, id), { title }),
   chatDelete: (slug: string, id: string) => req<void>("DELETE", chatsUrl(slug, id)),
-  /** partOf: the open feature (or one of its groups) the new ticket joins. */
-  chatTicket: (slug: string, id: string, partOf?: string) =>
-    req<{ ticket: Ticket; chat: QuickChat }>("POST", `${chatsUrl(slug, id)}/ticket`, partOf ? { partOf } : {}),
+  chatTicketDraft: (slug: string, id: string, signal?: AbortSignal) =>
+    req<ChatTicketDraft>("POST", `${chatsUrl(slug, id)}/ticket-draft`, {}, signal),
+  /** Pass the reviewed fields and original revision on confirmation. */
+  chatTicket: (slug: string, id: string, partOf?: string, draft?: ChatTicketDraft) =>
+    req<{ ticket: Ticket; chat: QuickChat }>("POST", `${chatsUrl(slug, id)}/ticket`, { partOf, ...draft }),
   /** Quick chat rewind: the chat only (files are never changed back in quick chats). */
   chatRewindPreview: (slug: string, id: string, uuid: string) =>
     req<{ blocked: string | null; files: null; filesReason: "quick-chat" }>("GET", `${chatsUrl(slug, id)}/rewind?uuid=${encodeURIComponent(uuid)}`),

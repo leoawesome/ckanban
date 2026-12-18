@@ -132,6 +132,10 @@ impl ChatIndex {
     /// A page of chats newest first: the first `limit`, or the `limit` after the chat `before` names (`cursor_of`).
     /// next: the cursor of the page's last chat, None when no older chat is left.
     pub fn page(sorted: &[Chat], limit: f64, before: Option<&str>) -> (Vec<Chat>, Option<String>) {
+        Self::filtered_page(sorted, limit, before, usize::MAX, |_| true)
+    }
+
+    pub(super) fn filtered_page(sorted: &[Chat], limit: f64, before: Option<&str>, scan: usize, matches: impl Fn(&Chat) -> bool) -> (Vec<Chat>, Option<String>) {
         let floor = limit.floor();
         let n = (if floor.is_nan() || floor == 0.0 { CHAT_PAGE } else { floor }).clamp(1.0, 200.0) as usize;
         let mut from = 0;
@@ -146,8 +150,17 @@ impl ChatIndex {
                 from = sorted.partition_point(|x| newer(place(x), (u, c, id)) != std::cmp::Ordering::Greater);
             }
         }
-        let chats: Vec<Chat> = sorted.iter().skip(from).take(n).cloned().collect();
-        let next = if from + n < sorted.len() && !chats.is_empty() { chats.last().map(|c| cursor_of(c)) } else { None };
+        let end = sorted.len().min(from.saturating_add(scan));
+        let mut hits = sorted[from..end].iter().filter(|c| matches(c));
+        let chats: Vec<Chat> = hits.by_ref().take(n).cloned().collect();
+        let next = if hits.next().is_some() {
+            chats.last().map(|c| cursor_of(c))
+        } else if end < sorted.len() {
+            // Sparse searches may return an empty page with a continuation.
+            Some(cursor_of(&sorted[end - 1]))
+        } else {
+            None
+        };
         (chats, next)
     }
 
@@ -231,6 +244,12 @@ mod tests {
         let (p2, next2) = ChatIndex::page(&all, 2.0, next.as_deref());
         assert_eq!(ids(&p2), ["c3"]);
         assert_eq!(next2, None);
+        let (empty, more) = ChatIndex::filtered_page(&all, 50.0, None, 2, |_| false);
+        assert!(empty.is_empty());
+        assert_eq!(more, next);
+        let (tail, end) = ChatIndex::filtered_page(&all, 50.0, more.as_deref(), 2, |_| true);
+        assert_eq!(ids(&tail), ["c3"]);
+        assert_eq!(end, None);
         assert_eq!(ChatIndex::page(&all, f64::NAN, None).0.len(), 3);
         assert!(idx.all("none").is_empty());
     }

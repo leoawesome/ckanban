@@ -99,7 +99,7 @@ if (process.env.FAKE_SIDE_JSON && args.includes("--output-format") && args[args.
   // FAKE_ARGS_SIDE=1: side calls are recorded in FAKE_ARGS_FILE too (with their stdin as the prompt).
   if (process.env.FAKE_ARGS_FILE && process.env.FAKE_ARGS_SIDE) {
     const env = recordedEnv();
-    appendFileSync(process.env.FAKE_ARGS_FILE, JSON.stringify({ args, cwd: process.cwd(), prompt: null, side: true, ...(env ? { env } : {}) }) + "\n");
+    appendFileSync(process.env.FAKE_ARGS_FILE, JSON.stringify({ args, cwd: process.cwd(), prompt: process.env.FAKE_SIDE_STDIN ? await Bun.stdin.text() : null, side: true, ...(env ? { env } : {}) }) + "\n");
   }
   process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: process.env.FAKE_SIDE_TEXT ?? "In plain words: it is done.", total_cost_usd: 0.002, session_id: "side" }) + "\n");
   process.exit(0);

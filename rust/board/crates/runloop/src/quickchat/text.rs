@@ -27,8 +27,8 @@ fn strip_marks(line: &str) -> &str {
     line.trim_start_matches(|c: char| matches!(c, '#' | '>' | '*' | '-' | '`') || js::is_space(c))
 }
 
-/// `autoTitle`: the first message's first line without images, links or markdown marks, cut to fit.
-pub fn auto_title(text: Option<&str>) -> String {
+/// The first meaningful line without images, link targets or markdown marks.
+pub fn full_title(text: Option<&str>) -> String {
     let t = text.unwrap_or("");
     let t = IMAGE_MD.replace_all(t, " ");
     let t = LINK_MD.replace_all(&t, "$1");
@@ -36,6 +36,13 @@ pub fn auto_title(text: Option<&str>) -> String {
     if plain.is_empty() {
         return "New chat".into();
     }
+    plain.to_string()
+}
+
+/// Keep the short default for legacy one-step ticket conversion.
+pub fn auto_title(text: Option<&str>) -> String {
+    let full = full_title(text);
+    let plain = full.as_str();
     if js::len16(plain) > TITLE_MAX {
         format!("{}…", js::trim_end(js::slice16(plain, 0, Some(TITLE_MAX - 1))))
     } else {

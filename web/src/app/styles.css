@@ -4811,22 +4811,19 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
 
 /* quick chats with Claude, no ticket (QuickChat.tsx): the computer's Claude panel and the phone's Ask tab */
 .qc { display: flex; flex: 1; min-width: 0; min-height: 0; }
-.qc-list { width: 240px; flex: none; border-right: 1px solid var(--border); overflow-y: auto; padding: var(--sp-2h); display: flex; flex-direction: column; gap: var(--sp-1); }
 .qc-row { display: flex; flex-direction: column; gap: var(--sp-1); width: 100%; text-align: left; border: 0; background: none; color: inherit; padding: var(--sp-3) var(--sp-3h); border-radius: var(--r-sm); cursor: pointer; font-size: var(--fs-sm); }
 .qc-row:hover { background: var(--surface-2); }
 .qc-row.cur { background: var(--accent-soft); }
-.qc-new { flex-direction: row; align-items: center; gap: var(--sp-2h); color: var(--accent-text); font-weight: 600; }
 .qc-row-title { display: flex; gap: var(--sp-2h); align-items: center; min-width: 0; min-height: 24px; font-weight: 600; }
 .qc-row-title .av { flex: none; }
-.qc-row-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qc-row-name { min-width: 0; overflow-wrap: anywhere; white-space: normal; }
 .qc-row-meta { display: flex; gap: var(--sp-2h); align-items: center; font-size: var(--fs-xs); color: var(--muted); }
 .qc-tag { font-size: var(--fs-2xs); font-weight: 600; color: var(--ok); background: var(--ok-soft); padding: 0 var(--sp-2h); border-radius: var(--r-pill); }
 .qc-tag.quiet { background: var(--surface-2); color: var(--muted); }
 .qc-tag.err { color: var(--err); background: var(--err-soft); }
-.qc-list-note { padding: var(--sp-3) var(--sp-3h); }
 .qc-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .qc-head { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2h) var(--sp-4); border-bottom: 1px solid var(--border); flex: none; min-width: 0; }
-.qc-title { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qc-title { font-weight: 600; font-size: var(--fs-lg); line-height: 1.4; white-space: normal; overflow-wrap: anywhere; }
 /* Messages keep a readable width on a wide screen. */
 .qc-thread { flex: 1; min-height: 0; gap: 0; }
 .qc-thread .chat-log { flex: 1; max-height: none; min-height: 0; gap: var(--sp-4); padding: var(--sp-5) max(var(--sp-5), calc((100% - var(--thread-max)) / 2)) var(--sp-3h); }
@@ -4836,38 +4833,25 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
 .qc-closed { display: flex; flex-wrap: wrap; gap: var(--sp-3); align-items: center; justify-content: space-between; }
 .qc-closed-actions { display: flex; gap: var(--sp-2h); }
 .qc-phone { flex-direction: column; }
-/* Phone Ask (full screen, like the ticket chat): ‹, the title (opens the chat list), the round + for a new chat, ⋯. */
 .qc-phone .qc-head { gap: var(--sp-1); padding: calc(var(--sp-2) + env(safe-area-inset-top)) var(--sp-2h) var(--sp-2); }
 .qc-title-btn {
-  flex: 1; min-width: 0; min-height: var(--tap); display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-2h);
-  border: 0; background: none; border-radius: var(--r-md); color: var(--text); font: inherit; text-align: left; cursor: pointer;
+  flex: none; width: 100%; min-height: var(--tap); max-height: 30%; overflow-y: auto;
+  border: 0; border-bottom: 1px solid var(--border); padding: var(--sp-3) var(--sp-5);
+  background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer;
 }
-.qc-title-btn:active { background: var(--surface-2); }
-.qc-title-btn > svg { flex: none; color: var(--muted); }
-/* Two lines before the cut, so a long title still reads. */
-.qc-phone .qc-title { font-size: var(--fs-md); line-height: 1.3; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
-.qc-plus {
-  flex: none; width: calc(var(--sp-7) + var(--sp-3)); height: calc(var(--sp-7) + var(--sp-3)); margin: 0 var(--sp-1); display: inline-grid; place-items: center; padding: 0; cursor: pointer;
-  border: 1px solid var(--border); border-radius: 50%; background: var(--surface); color: var(--text);
-}
-.qc-plus:active { background-color: var(--surface-2); }
-/* Make ticket: a slim bar right above the message box (phone and computer), away from New chat at the top. */
-.qc-make {
-  flex: none; display: flex; align-items: center; gap: var(--sp-3); margin: 0 max(var(--sp-5), calc((100% - var(--thread-max)) / 2)) var(--sp-3);
-  padding: var(--sp-2h) var(--sp-2h) var(--sp-2h) var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface);
-}
-.qc-make-text { flex: 1; min-width: 0; font-size: var(--fs-sm); color: var(--muted); }
-.btn.qc-make-btn { flex: none; display: inline-flex; align-items: center; gap: var(--sp-2h); white-space: nowrap; background: var(--accent-soft); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
-.btn.qc-make-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 22%, var(--accent-soft)); }
-.qc-phone .qc-make { margin: 0 var(--sp-3) var(--sp-3); }
-.qc-phone .qc-make-text { font-size: var(--fs-md); }
-.qc-phone .btn.qc-make-btn { min-height: calc(var(--sp-7) + var(--sp-3)); font-size: var(--fs-md); padding: 0 var(--sp-4); }
+.qc-nav { display: inline-flex; gap: var(--sp-2); align-items: center; justify-content: center; min-height: 34px; padding: 0 var(--sp-3); border: none; background: none; font: inherit; font-weight: 600; border-radius: var(--r-sm); color: var(--text); cursor: pointer; }
+.qc-phone .qc-nav { min-height: var(--tap); font-size: var(--fs-lg); }
+.qc-phone .qc-head { justify-content: space-between; }
+.qc-title-btn:hover, .qc-nav:hover { background: var(--surface-2); }
+.qc-sheet-body input { width: 100%; min-height: var(--tap); font-size: var(--fs-lg); margin-bottom: var(--sp-3); }
+.qc-sheet-body .qc-row { flex: none; }
+.qc-sheet-body .qc-row-meta { flex-wrap: wrap; }
+.qc-target { overflow-wrap: anywhere; }
 .qc-phone .qc-thread .chat-log { padding: var(--sp-4) var(--sp-4) var(--sp-3); }
 .qc-phone .qc-thread .composer { margin: 0 var(--sp-3) var(--sp-3); }
 .qc-sheet-body { display: flex; flex-direction: column; padding: 0 var(--sp-3) max(var(--sp-4), env(safe-area-inset-bottom)); }
 .qc-sheet .qc-row { padding: var(--sp-3h) var(--sp-4); font-size: var(--fs-lg); min-height: 48px; justify-content: center; }
 .qc-sheet .qc-row-meta { font-size: var(--fs-sm); }
-.qc-sheet-new { color: var(--accent-text); font-weight: 600; }
 /* ---- Floating AI chats (features/quickchat/FloatingChats.tsx, AiPick.tsx): a face per floating teammate at the bottom
    right, left of the open panel and ticket panel (--right-cover), and the chat window beside them. Layer --z-ai-float:
    above the board, the panel and the ticket panel, below dialogs, menus and toasts. ---- */
@@ -4940,9 +4924,7 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
 .qc-float-body { flex: 1; min-height: 0; display: flex; position: relative; background: var(--chat-bg); }
 .qc-float .qc-thread .chat-log { padding: var(--sp-4) var(--sp-4) var(--sp-3h); }
 .qc-float .qc-thread .composer { margin: 0 var(--sp-3h) var(--sp-3h); }
-.qc-float .qc-thread .undo-bar, .qc-float .qc-make, .qc-float .qc-block { margin: 0 var(--sp-3h) var(--sp-3); }
-.qc-hist { position: absolute; inset: 0; width: auto; border-right: 0; background: var(--surface); z-index: var(--z-raised); padding: var(--sp-3); }
-.qc-hist-head { padding: var(--sp-2) var(--sp-3h) var(--sp-2h); font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
+.qc-float .qc-thread .undo-bar, .qc-float .qc-block { margin: 0 var(--sp-3h) var(--sp-3); }
 .banner.inline.qc-block { display: flex; align-items: center; gap: var(--sp-3); margin: 0 max(var(--sp-5), calc((100% - var(--thread-max)) / 2)) var(--sp-3); background: var(--warn-soft); color: var(--text); }
 .qc-block > span:first-child { flex: 1; min-width: 0; }
 .qc-phone .qc-block { margin: 0 var(--sp-3) var(--sp-3); font-size: var(--fs-md); }
@@ -7606,7 +7588,7 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 .chat-log .turn > .turn-av { grid-column: 1; grid-row: 1 / 3; align-self: end; width: var(--turn-av); height: var(--turn-av); margin-bottom: var(--av-lift, 0); }
 /* The quick replies row (.no-av) can sit inside a group, between the reply and its "Did N steps" pill: the row before it
    still hands its face down to the group's last row. */
-.chat-log:not(.ticket-chat > .chat-log) .turn:is(:has(+ .turn:not(.start):not(.no-av)), :has(+ .turn.no-av + .turn:not(.start):not(.no-av))) > .turn-av { display: none; }
+.chat-log:not(.ticket-chat > .chat-log, .qc-thread > .chat-log) .turn:is(:has(+ .turn:not(.start):not(.no-av)), :has(+ .turn.no-av + .turn:not(.start):not(.no-av))) > .turn-av { display: none; }
 /* Under the bubble, Copy · Say it simpler: the face stays level with the bubble, not the buttons. */
 .chat-log .turn:has(> .turn-body > .reply-actions:last-child) { --av-lift: calc(var(--sp-6) + var(--sp-2h)); }
 .chat-log .turn > .turn-name { grid-column: 2; grid-row: 1; min-height: 0; padding: 0 0 var(--sp-2) var(--sp-4); font-size: var(--fs-xs); }

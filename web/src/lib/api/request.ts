@@ -10,19 +10,19 @@ let askConfirm: ((q: ServerConfirm) => Promise<ConfirmAnswer>) | null = null;
 /** ParallelConfirm registers the dialog that answers ServerConfirm questions (null: unregister). */
 export function setServerConfirm(fn: typeof askConfirm) { askConfirm = fn; }
 
-export async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
+export async function req<T>(method: string, url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const hasBody = method === "POST" || method === "PATCH" || method === "PUT";
   let r: Response;
   try {
     r = await fetch(url, {
-      method,
+      method, signal,
       // x-ckanban-source: the daemon records where huddle posts come from.
       headers: hasBody ? { "content-type": "application/json", "x-ckanban-source": "ui" } : undefined,
       body: hasBody ? JSON.stringify(body ?? {}) : undefined,
     });
   } catch (e) {
     // No answer at all: the board may be down (restarting). The page checks and shows its strip if it stays down.
-    if (!isNoAnswer(e)) throw e;
+    if (signal?.aborted || !isNoAnswer(e)) throw e;
     boardDown.suspect();
     throw new Error("The board isn't answering.");
   }

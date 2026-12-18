@@ -237,12 +237,17 @@ impl Tickets {
     }
 
     /// `Store.createTicket` (the board's lock held).
-    fn store_create(&self, slug: &str, mut input: NewTicket) -> Result<Arc<Tk>, Refusal> {
+    fn store_create(&self, slug: &str, mut input: NewTicket, reserved: Option<&str>) -> Result<Arc<Tk>, Refusal> {
         // A key pasted into a ticket is never written to ticket.md: runs get it from their environment.
         input.title = self.mask_ticket_text(slug, &input.title);
         input.body = self.mask_ticket_text(slug, &input.body);
         let at = iso(created_ms());
-        let id = new_ticket_id(now_ms());
+        let id = reserved.map(str::to_owned).unwrap_or_else(|| new_ticket_id(now_ms()));
+        // Other writers must not adopt a directory staging a chat log.
+        let occupied = if reserved.is_some() { self.ticket_file(slug, &id) } else { self.ticket_dir(slug, &id) };
+        if occupied.try_exists().map_err(|e| (500, e.to_string()))? {
+            return Err((409, "Ticket number already in use. Try again.".into()));
+        }
         if input.status == "ready" && !input.tool {
             super::start::design(&input.title, &input.body, &self.ticket_dir(slug, &id).join("outputs/mockups")).map_err(bad)?;
         }
@@ -493,7 +498,19 @@ impl Tickets {
     }
 
     /// The flag tells the route to skip creation side effects on a replay.
-    pub(super) fn create_with(&self, slug: &str, mut input: Map<String, Value>, after: bool) -> Result<(Arc<Tk>, bool), Refusal> {
+    pub(super) fn create_with(&self, slug: &str, input: Map<String, Value>, after: bool) -> Result<(Arc<Tk>, bool), Refusal> {
+        self.insert_ticket(slug, input, after, None)
+    }
+
+    /// The chat has already recorded this id for recovery. Its provider and seat are explicit.
+    pub fn create_from_chat(&self, slug: &str, id: &str, input: Map<String, Value>) -> Result<Arc<Tk>, Refusal> {
+        if !ckanban_core::layout::is_ticket_id(id) {
+            return Err(bad("Invalid ticket id"));
+        }
+        self.insert_ticket(slug, input, true, Some(id)).map(|(t, _)| t)
+    }
+
+    fn insert_ticket(&self, slug: &str, mut input: Map<String, Value>, after: bool, reserved: Option<&str>) -> Result<(Arc<Tk>, bool), Refusal> {
         if input.get("status").and_then(Value::as_str) == Some("in_progress") {
             input.insert("status".into(), "ready".into());
         }
@@ -548,6 +565,12 @@ impl Tickets {
         let t = {
             let lock = self.lock(slug);
             let _g = lock.lock();
+            // Deletion may have finished its unlink pass since place_in_feature.
+            if let Some(parent) = nt.part_of.as_deref()
+                && !self.ticket_file(slug, parent).is_file()
+            {
+                return Err((409, "The feature no longer exists. Choose another feature.".into()));
+            }
             if nt.tool || (nt.part_of.is_some() && (nt.kind.as_deref().is_some_and(|k| k != "group") || nt.status == "ready")) {
                 self.check_task(slug, nt.parent_id.as_deref().or(nt.part_of.as_deref()), nt.kind.as_deref()).map_err(bad)?;
             }
@@ -567,7 +590,7 @@ impl Tickets {
                     return Ok((t.clone(), true));
                 }
             }
-            let t = self.store_create(slug, nt)?;
+            let t = self.store_create(slug, nt, reserved)?;
             self.emit(slug, &t);
             t
         };
@@ -1208,6 +1231,27 @@ mod tests {
         m.insert("title".into(), title.into());
         m.insert("status".into(), status.into());
         m
+    }
+
+    #[test]
+    fn conversion_parent_deleted_after_validation() {
+        let (_d, tickets) = board();
+        let parent = tickets.create("b", input("Feature", "backlog")).unwrap();
+        struct DeleteAfterCheck(std::sync::Weak<Tickets>);
+        impl BoardHooks for DeleteAfterCheck {
+            fn place_in_feature(&self, slug: &str, input: &mut Map<String, Value>) -> Result<(), String> {
+                let tickets = self.0.upgrade().unwrap();
+                let id = input["partOf"].as_str().unwrap();
+                assert!(tickets.get(slug, id).is_some());
+                tickets.delete(slug, id).unwrap();
+                Ok(())
+            }
+        }
+        tickets.set_hooks(Arc::new(DeleteAfterCheck(Arc::downgrade(&tickets))));
+        let mut child = input("Chat", "backlog");
+        child.insert("partOf".into(), json!(parent.id));
+        assert!(tickets.create("b", child).is_err());
+        assert!(tickets.list("b").tickets.is_empty());
     }
 
     #[test]
