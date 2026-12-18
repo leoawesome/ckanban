@@ -65,7 +65,7 @@ import { limitText, planOf, planPct } from "../../lib/plan";
 import { Markdown } from "../chat/Transcript";
 import { NeedsField } from "../helper/Needs";
 import { TagEditor } from "../board/Tags";
-import { useTicketSettings, OtherRunSettings } from "./RunSettings";
+import { useTicketSettings, useRunChoices } from "./RunSettings";
 import { boardTags } from "../board/tagText";
 import { useMeetingResult } from "../huddle/meetingPeople";
 import { useHuddle, members } from "../huddle/huddle";
@@ -84,9 +84,9 @@ import { PartOfField } from "../family/FamilyPanel";
 import { taskStart, TASK_START_HINT } from "./taskStart";
 import { FileLinksProvider } from "../files/FileViewer";
 import { TicketWorkDetails } from "./TicketWorkDetails";
-import { TicketSheet, TicketExtras, DeskRow } from "./TicketSheet";
+import { TicketSheet, TicketExtras } from "./TicketSheet";
 import { WaitBanner, HelperIcon, useGoalOnScreen, WhereWeAre, OldChatNote } from "./DrawerParts";
-import { LINK_CHIPS, windowRoom, besideRoom, CHANGES_WIDTH, CHAT_ROOM, clampWidth, useSidebarWidth, useDetailsSplit, usePanelWidth } from "./drawerLayout";
+import { LINK_CHIPS, windowRoom, besideRoom, CHANGES_WIDTH, CHAT_ROOM, clampWidth, useSidebarWidth, usePanelWidth } from "./drawerLayout";
 import { useGoTo } from "./useGoTo";
 import { useDrawerSync } from "./useDrawerSync";
 import { usePanelKeys } from "./usePanelKeys";
@@ -368,15 +368,14 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const ps = phoneStatus(ticket, finish, headerRequest, activeTasks);
   const bodyRef = useRef<HTMLDivElement>(null);
   const side = useSidebarWidth(bodyRef);
-  const detailsRef = useRef<HTMLDivElement>(null);
-  const upperRef = useRef<HTMLDivElement>(null);
   const headerTitle = useRef<HTMLButtonElement>(null);
-  const [briefOpen, setBriefOpen] = useState(true);
+  const [showDetails, setShowDetails] = useState(false);
+  const [briefOpen, setBriefOpen] = useState(false);
+  useEffect(() => { setShowDetails(false); setBriefOpen(false); }, [ticket.id]);
   // Phones' title sheet: the "Status" fold (null: the default, open on a feature only).
   const [statusOpen, setStatusOpen] = useState<boolean | null>(null);
   const statusShown = statusOpen ?? whereShown;
   const briefFolded = whereShown && !briefOpen && !editing;
-  const split = useDetailsSplit(detailsRef, upperRef, !phone && !briefFolded);
   // The face, details and menu share the same desk and picker.
   const [deskPanel, setDeskPanel] = useState<DeskPanel>(null);
   // "What the last run did…" from the ⋯ menu (only once a run left a summary); the list is fetched when it opens.
@@ -445,6 +444,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
       setBody(fresh.body);
       setBaseBody(fresh.body);
     } catch {}
+    setShowDetails(false);
+    setBriefOpen(true);
     setEditing(true);
   };
   const saveBody = () => {
@@ -570,18 +571,12 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const pinned = !!ticket.pinnedAt;
   const canPin = !!onPin && (pinned || ticket.status !== "done");
   const togglePin = () => onPin?.(!pinned);
-  // M: open the Status picker (the header's status button on a phone with the details hidden), showing the details first if needed.
+  // M uses the same column picker as a click.
   const openStatusPicker = () => {
     if (phone) return setSheet("move");
-    const open = () => {
-      const trigger = panelRef.current?.querySelector<HTMLButtonElement>(".status-select .select-trigger");
-      trigger?.focus();
-      trigger?.click();
-    };
-    if (!detailsShown) {
-      setDetailsOpen(() => true);
-      requestAnimationFrame(open);
-    } else open();
+    const trigger = panelRef.current?.querySelector<HTMLButtonElement>(".status-pill .select-trigger");
+    trigger?.focus();
+    trigger?.click();
   };
   const cancelEdit = () => { setBody(baseBody); setEditing(false); images.clearError(); };
   const escapeEdit = () => {
@@ -644,13 +639,12 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     },
   };
   // Status, actions, links and the description: a sidebar on wider screens, the title sheet on phones.
-  const workDetails = <TicketWorkDetails key={ticket.id} id={ticket.id} branch={ticket.branch} />;
+  const workDetails = ticket.branch && <TicketWorkDetails key={ticket.id} branch={ticket.branch} />;
   const teammate = ticket.desk?.state === "empty" ? "Empty desk" : claude;
   const planChip = usage && hasUsage ? usageChipText(usage, ai.id) : null;
   const extras: React.ComponentProps<typeof TicketExtras> = {
-    slug, ticketId: ticket.id, cost: planChip, onCost: () => openTab("usage"),
+    slug, ticketId: ticket.id, cost: phone ? planChip : null, onCost: () => openTab("usage"),
     onContext: ai.capabilities.contextPanel || ai.capabilities.contextTotal ? () => { setTab("chat"); setContextRequest(Date.now()); } : undefined,
-    pin: canPin ? { on: pinned, toggle: togglePin } : null,
     help, onHelp: (kind) => { setTab("chat"); void help.ask(kind); },
   };
   const notices = <>
@@ -660,202 +654,228 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
       <button className="icon-btn" aria-label="Dismiss" onClick={() => api.updateTicket(slug, ticket.id, { notice: null }).catch((e) => onError(e.message))}><CloseIcon size={12} /></button>
     </div>}
   </>;
+  const { choices, dialog } = useRunChoices(profile, ticket, locked, onError);
+  const menu = <TicketMenu ticket={ticket} working={working} onPick={phone ? () => setSheet(null) : undefined} choices={locked ? undefined : choices} onPin={phone && canPin ? togglePin : undefined} live={!!(ticket.terminalOpen || linked?.live)}
+    runSettings={{ value: settings.effective.text, disabled: locked, pause: pause && !pending && !stopping ? changeRun : undefined, onOpen: () => setDeskPanel("switch") }}
+    linkedLabel={ticket.workdir && ticket.sessionId ? (linked ? sessionLabel(linked) : ticket.sessionId.slice(0, 8)) : null}
+    boardCap={profile.runCapUsd ?? null}
+    onCap={(usd) => api.updateTicket(slug, ticket.id, { runCapUsd: usd })}
+    doneCheck={profile.doneCheck?.trim() ? () => act(() => api.updateTicket(slug, ticket.id, { skipDoneCheck: !ticket.skipDoneCheck })) : undefined}
+    shapeCheck={shapeAllowed(ticket) && ticket.status !== "done" ? () => act(() => api.updateTicket(slug, ticket.id, { shapeCheck: !ticket.shapeCheck })) : undefined}
+    onBranch={() => setConfirmBranch(true)} otherAi={otherAi} canBranch={ai.capabilities.branch}
+    terminal={ai.capabilities.terminal} resumeNote={ai.id === "gemini" ? "The first time, agy may ask you to pick a colour scheme." : undefined}
+    onMoveToBoard={moveTo?.boards.length ? () => setMoveBoard(moveTo.boards[0].slug) : undefined}
+    onPickSession={() => setPicking(true)}
+    onUnlink={() => act(() => api.linkSession(slug, ticket.id, null))}
+    onCheckPr={() => act(() => api.checkPr(slug, ticket.id))}
+    onReportBug={() => setReportingBug(true)}
+    onRunSteps={ticket.runSteps ? () => setStepsOpen(true) : undefined}
+    onHuddle={tabs.includes("huddle") ? undefined : () => setTab("huddle")}
+    onContext={ai.capabilities.contextPanel || ai.capabilities.contextTotal ? () => { setTab("chat"); setContextRequest(Date.now()); } : undefined}
+    onDelete={() => setConfirmDelete(true)} />;
+  const footer = <>
+    <div className="ticket-overrides">
+      {choices.filter(c => c.explicit).map(c => <button type="button" className="ts-row" key={c.label} disabled={locked} onClick={c.show}>
+        <span>{c.label}</span><span className="ts-row-value">{c.value}</span>
+      </button>)}
+    </div>
+    <div className="action-stack">
+      {goal && !working && (phone ? att && !(need && !need.onScreen) : !goalOnScreen) && (
+        <button className="btn primary goal-btn" onClick={() => { if (phone) setSheet(null); goTo(); }} title={`${att!.label}: show me where`}>{goal.button}</button>
+      )}
+      {working && !familyBusy && <button className="btn danger outline" disabled={stopping} onClick={stop} title={`Stop ${claude} (${MOD}.)`}>{stopping ? "Stopping…" : `Stop ${claude}`}<KeyHint keys="⌘." /></button>}
+      {familyBusy && <button className="btn danger outline" disabled={stopping} onClick={() => setConfirmStop(true)} title={`Stop this ticket and its running tasks (${MOD}.)`}>{stopping ? "Stopping…" : "Stop"}<KeyHint keys="⌘." /></button>}
+      {finished && <PlanFinished ticket={ticket} total={plan.total} onAddMore={addMoreTickets} />}
+      {offersStart && (
+        <button className={`btn ${goal ? "" : "primary"}`}
+          onClick={startWork} title={`${isTask ? `${claude} works on it now, like its main ticket's other tasks` : startTarget === "planning" ? `${claude} interviews you first` : `${claude} works on its own`} (${proposalPending ? `${MOD}⇧Enter starts with the proposed ticket` : `${MOD}⇧Enter`})`}>
+          {isTask ? "Start this task" : "Start work"}{!proposalPending && <KeyHint keys="⌘⇧↵" />}
+        </button>
+      )}
+      {!working && !isTask && ticket.status === "backlog" && (
+        <button className="btn" onClick={() => setStatus("planning")} title={`Move to Planning: ${claude} interviews you (R)`}>
+          Refine with {aiName}<KeyHint keys={startTarget === "planning" && !proposalPending ? "⌘⇧↵ · R" : "R"} />
+        </button>
+      )}
+      {review && (
+        <button className={`btn ${ticket.prUrl || goal || familyBusy ? "" : "primary"}`} onClick={() => setStatus("done")} title={next === "done" ? `Mark done (${MOD}⇧Enter)` : "Mark done"}>Mark done{!working && <KeyHint keys={proposalPending ? "⌘⇧↵ after Update ticket" : "⌘⇧↵"} />}</button>
+      )}
+    </div>
+
+  </>;
   const details = (
-    <div ref={detailsRef} className={`panel-details ${split.height !== null ? "split-set" : ""} ${split.dragging ? "splitting" : ""}`}>
-      <div className="details-upper" ref={upperRef} style={split.height !== null ? { height: split.height } : undefined}>
-        {!phone && <div className="details-intro">
-          <div className="ts-title">
-            <h3 tabIndex={-1}>Ticket details</h3>
-            <button type="button" className="icon-btn" aria-label="Close details" onClick={() => {
-              setDetailsOpen(() => false);
-              headerTitle.current?.focus();
-            }}><CloseIcon /></button>
-          </div>
+    <div className="panel-details">
+      {!phone && <div className="fixed-id">
+        <TicketWorkDetails key={ticket.id} id={ticket.id} />
+        <button type="button" className="icon-btn" aria-label="Close details" onClick={() => {
+          setDetailsOpen(() => false);
+          headerTitle.current?.focus();
+        }}><CloseIcon /></button>
+      </div>}
+      <div className="details-upper">
+        {!phone && !editing && <div className="details-intro">
           <div className="ts-title">
             <textarea rows={1} ref={titleRef} className="title-input" {...titleProps} />
             <button type="button" className="btn ghost small" onClick={() => { titleRef.current?.focus(); titleRef.current?.select(); }}>Rename</button>
           </div>
-          <div className="ts-row static">
-            Column
-            <Select className="status-select" ariaLabel="Column" value={boardColumnOf(ticket)}
-              onChange={(s) => setStatus(menuPick(ticket, s as Status))} options={statusOptions} />
-          </div>
-          <DeskRow teammate={teammate} openDesk={() => setDeskPanel("desk")} />
         </div>}
-        <section className={`details-desc${briefFolded ? " brief-folded" : ""}`}>
-          <div className="section-head">
-            {whereShown ? (
-              <h3 className="sec-h"><button className="fold-head brief-toggle" aria-expanded={!briefFolded} onClick={() => setBriefOpen((v) => !v)} disabled={editing}>
-                <span className="fold-title">Original brief</span><span className="fold-chev side" aria-hidden>▸</span>
-              </button></h3>
-            ) : <h3 className="sec-h">Description</h3>}
-            {!editing && !briefFolded && <button className="btn ghost small" onClick={startEdit} title="Edit the description (E)">Edit<KeyHint keys="E" /></button>}
-          </div>
-          {briefFolded ? null : editing ? (
-            <div className="desc-edit">
-              <DescriptionEditor slug={slug} ticketId={ticket.id} value={body} setValue={setBody} images={images} inputRef={bodyInput} autoFocus fill
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.shiftKey) saveBody();
-                  else if (e.key === "Escape" && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    if (dirtyDescription) setDiscard("editor");
-                    else escapeEdit();
-                  }
-                }} />
-              <div className="form-actions">
-                <button className="btn ghost" onClick={cancelEdit} title="Cancel (Esc)">Cancel<KeyHint keys="Esc" /></button>
-                <button className="btn primary" disabled={images.uploading} onClick={saveBody} title={`Save (${MOD}Enter)`}>{images.uploading ? "Uploading…" : "Save"}<KeyHint keys="⌘↵" /></button>
+        <section className="details-desc">
+          {!editing && <div className="section-head brief-tabs">
+            <button className="view-brief" aria-pressed={!showDetails} onClick={() => setShowDetails(false)}>Brief</button>
+            <button className="view-details" aria-pressed={showDetails} onClick={() => setShowDetails(true)}>Details</button>
+            {!showDetails && <button className="btn ghost small" onClick={startEdit} title="Edit the description (E)">Edit<KeyHint keys="E" /></button>}
+          </div>}
+          {!showDetails && <>
+            {whereShown && !editing && <WhereWeAre slug={slug} ticket={ticket} tickets={tickets} onOpen={() => openTab("family")} onOpenTicket={onOpenTicket} />}
+            {whereShown && !editing && <button className="fold-head brief-toggle" aria-expanded={briefOpen} onClick={() => setBriefOpen(v => !v)}>
+              <span className="fold-title">Original brief</span><span className="fold-chev side" aria-hidden>▸</span>
+            </button>}
+            {briefFolded ? null : editing ? (
+              <div className="desc-edit">
+                <DescriptionEditor slug={slug} ticketId={ticket.id} value={body} setValue={setBody} images={images} inputRef={bodyInput} autoFocus fill
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.shiftKey) saveBody();
+                    else if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      if (dirtyDescription) setDiscard("editor");
+                      else escapeEdit();
+                    }
+                  }} />
+                <div className="form-actions">
+                  <button className="btn ghost" onClick={cancelEdit} title="Cancel (Esc)">Cancel<KeyHint keys="Esc" /></button>
+                  <button className="btn primary" disabled={images.uploading} onClick={saveBody} title={`Save (${MOD}Enter)`}>{images.uploading ? "Uploading…" : "Save"}<KeyHint keys="⌘↵" /></button>
+                </div>
               </div>
-            </div>
-          ) : (
-            <div className="desc-scroll">
-              {body.trim() ? (
-                <div className="body-view" onDoubleClick={startEdit}><Markdown text={body} commands={descCommands} /></div>
-              ) : (
-                <div className="muted small">No description yet. {ticket.status === "planning" ? `${claude} can propose one in the chat.` : ""}</div>
-              )}
-            </div>
-          )}
-        </section>
-      </div>
-      {!phone && !briefFolded && (
-        <div className="details-split" role="separator" aria-orientation="horizontal" aria-label="Resize the description"
-          aria-valuenow={split.height ?? undefined} tabIndex={0} title="Drag to resize · double-click to reset" {...split.handle} />
-      )}
-      <div className="details-pinned">
-        <div className="field-row details-tags">
-          <span className="field-key">Tags</span>
-          {tagEditor}
-        </div>
-        {workDetails}
-        {!phone && <>{noteLine}{notices}</>}
-        {phone && (
-          <h3 className="sec-h status-fold-h"><button className="fold-head status-fold" aria-expanded={statusShown} onClick={() => setStatusOpen(!statusShown)}>
-            <span className="fold-title">Status</span><span className="status-fold-sum">{shortStatus}</span><span className="fold-chev side" aria-hidden>▸</span>
-          </button></h3>
-        )}
-        {(!phone || statusShown) && <>
-        {whereShown && <WhereWeAre slug={slug} ticket={ticket} tickets={tickets} onOpen={() => openTab("family")} onOpenTicket={onOpenTicket} />}
-        {/* Phones: Claude's note ("did X, next is Y") sits here too; the header keeps the title and one status line. */}
-        {phone && note && (
-          <div className="field-row">
-            <span className="field-key">Note</span>
-            {noteLine}
-          </div>
-        )}
-        {/* Phones: the header has room for the title only, so "Done check on" sits here. */}
-        {phone && checkOn && (
-          <div className="field-row">
-            <span className="field-key">Done check</span>
-            <span className="head-check" title={`The board runs ${profile.doneCheck!.trim()} before this ticket can end as done`}>On · skip it in the ⋯ menu</span>
-          </div>
-        )}
-        {/* Not while the desk says otherwise: nobody sits here, or whoever does rests. */}
-        {colHelp && !restsHere && !inMeeting && ticket.desk?.state !== "empty" && (
-          <p className="field-help">
-            {taskWait ? TASK_START_HINT[taskWait] : att?.kind === "questions" ? `Your turn: ${turnReason(att)}`
-              : <>{col!.claude && <SparkIcon className="icon spark" />}{columnHint(col!.hint, claude)}</>}
-          </p>
-        )}
-
-        {!locked && <OtherRunSettings profile={profile} ticket={ticket} onError={onError} />}
-        <PrList ticket={ticket} review={review} />
-        {ticket.prUrl && review && <PrBox profile={profile} ticket={ticket as Ticket & { prUrl: string }} onError={onError} />}
-
-        <div className="action-stack">
-          {goal && !phone && !working && !goalOnScreen && (
-            <button className="btn primary goal-btn" onClick={goTo} title={`${att!.label}: show me where`}>{goal.button}</button>
-          )}
-          {working && !familyBusy && <button className="btn danger outline" disabled={stopping} onClick={stop} title={`Stop ${claude} (${MOD}.)`}>{stopping ? "Stopping…" : `Stop ${claude}`}<KeyHint keys="⌘." /></button>}
-          {familyBusy && <button className="btn danger outline" disabled={stopping} onClick={() => setConfirmStop(true)} title={`Stop this ticket and its running tasks (${MOD}.)`}>{stopping ? "Stopping…" : "Stop"}<KeyHint keys="⌘." /></button>}
-          {finished && <PlanFinished ticket={ticket} total={plan.total} onAddMore={addMoreTickets} />}
-          {offersStart && (
-            <button className={`btn ${goal ? "" : "primary"}`}
-              onClick={startWork} title={`${isTask ? `${claude} works on it now, like its main ticket's other tasks` : startTarget === "planning" ? `${claude} interviews you first` : `${claude} works on its own`} (${proposalPending ? `${MOD}⇧Enter starts with the proposed ticket` : `${MOD}⇧Enter`})`}>
-              {isTask ? "Start this task" : "Start work"}{!proposalPending && <KeyHint keys="⌘⇧↵" />}
-            </button>
-          )}
-          {!working && !isTask && ticket.status === "backlog" && (
-            <button className="btn" onClick={() => setStatus("planning")} title={`Move to Planning: ${claude} interviews you (R)`}>
-              Refine with {aiName}<KeyHint keys={startTarget === "planning" && !proposalPending ? "⌘⇧↵ · R" : "R"} />
-            </button>
-          )}
-          {review && (
-            <button className={`btn ${ticket.prUrl || goal || familyBusy ? "" : "primary"}`} onClick={() => setStatus("done")} title={next === "done" ? `Mark done (${MOD}⇧Enter)` : "Mark done"}>Mark done{!working && <KeyHint keys={proposalPending ? "⌘⇧↵ after Update ticket" : "⌘⇧↵"} />}</button>
-          )}
-          {ticket.source?.url && (
-            <a className="btn icon-label" href={safeHref(ticket.source.url)} target="_blank" rel="noreferrer" title={ticket.source.label}>
-              Open in {ticket.source.provider} <ExternalIcon size={12} />
-            </a>
-          )}
-        </div>
-
-        {ticket.branchedFrom && (
-          <div className="field-row">
-            <span className="field-key" title="This ticket started as a copy of that one's conversation and work">Copied from</span>
-            {branchedFrom ? (
-              <button className="link-btn ticket-link" onClick={() => onOpenTicket(branchedFrom.id)}>{branchedFrom.title}</button>
             ) : (
-              <span className="muted small">Source ticket was deleted</span>
+              <div className="desc-scroll">
+                {body.trim() ? (
+                  <div className="body-view" onDoubleClick={startEdit}><Markdown text={body} commands={descCommands} /></div>
+                ) : (
+                  <div className="muted small">No description yet. {ticket.status === "planning" ? `${claude} can propose one in the chat.` : ""}</div>
+                )}
+              </div>
             )}
-          </div>
-        )}
-        {branches.length > 0 && (
-          <div className="field-row">
-            <span className="field-key" title="Tickets copied from this one">Copies</span>
-            <span className="dep-list">
-              {branches.map((b) => <button key={b.id} className="link-btn ticket-link" onClick={() => onOpenTicket(b.id)}>{b.title}</button>)}
-            </span>
-          </div>
-        )}
-        {(ticket.followUp || ticket.followUpStopped) && (
-          <div className="field-row">
-            <span className="field-key" title={`${claude} comes back to this ticket by itself at that time`}>Follow-up</span>
-            <span><FollowUpChip slug={slug} ticket={ticket} onError={onError} /></span>
-          </div>
-        )}
-        {followUps.length > 0 && (
-          <div className="field-row">
-            <span className="field-key" title="Work asked for in this ticket's chat after it ran">Follow-up work</span>
-            <span className="dep-list">
-              {followUps.map((f) => <button key={f.id} className="link-btn ticket-link" onClick={() => onOpenTicket(f.id)}>{f.title}</button>)}
-            </span>
-          </div>
-        )}
-        <PartOfField slug={slug} ticket={ticket} tickets={tickets} onOpenTicket={onOpenTicket} onError={onError} />
-        {deps.length > 0 && (
-          <div className="field-row">
-            <span className="field-key" title="A running plan starts this ticket once these are done">Waits for</span>
-            <span className="dep-list">
-              {deps.map((d) => typeof d === "string"
-                ? <span key={d} className="muted small">{d} (missing)</span>
-                : <button key={d.id} className="link-btn ticket-link" onClick={() => onOpenTicket(d.id)}>{d.title}</button>)}
-            </span>
-          </div>
-        )}
-
-        {/* Rarely set by hand (plans and update_ticket set it), so only shown once the ticket has needs. */}
-        {!!ticket.needs?.length && <NeedsField slug={slug} ticket={ticket} onError={onError} />}
-
-        {!!links.length && (
-          <div className="result-chips" aria-label="Results">
-            {links.slice(0, LINK_CHIPS).map((l) => (
-              <a key={l.url} className="result-chip" href={safeHref(l.url)} target="_blank" rel="noreferrer"
-                title={l.source === "share" ? `Share link: ${l.url}` : l.url}>
-                {l.source === "share" ? <LinkIcon size={12} /> : <ExternalIcon size={12} />} {l.label}
+          </>}
+        </section>
+        {showDetails && <div className="details-pinned">
+          <h3 className="sec-h">Organization</h3>
+          <div className="details-group">
+            <div className="field-row details-tags">
+              <span className="field-key">Tags</span>
+              {tagEditor}
+            </div>
+            {ticket.source?.url && (
+              <a className="btn icon-label" href={safeHref(ticket.source.url)} target="_blank" rel="noreferrer" title={ticket.source.label}>
+                Open in {ticket.source.provider} <ExternalIcon size={12} />
               </a>
-            ))}
-            {links.length > LINK_CHIPS && (
-              <button className="result-chip" onClick={() => { setOutputFocus(null); setTab("outputs"); }} title="All links are in the Outputs tab">
-                +{links.length - LINK_CHIPS} more
-              </button>
             )}
+            <PrList ticket={ticket} review={review} />
+            {ticket.prUrl && review && <PrBox profile={profile} ticket={ticket as Ticket & { prUrl: string }} onError={onError} />}
+
+            {ticket.branchedFrom && (
+              <div className="field-row">
+                <span className="field-key" title="This ticket started as a copy of that one's conversation and work">Copied from</span>
+                {branchedFrom ? (
+                  <button className="link-btn ticket-link" onClick={() => onOpenTicket(branchedFrom.id)}>{branchedFrom.title}</button>
+                ) : (
+                  <span className="muted small">Source ticket was deleted</span>
+                )}
+              </div>
+            )}
+            {branches.length > 0 && (
+              <div className="field-row">
+                <span className="field-key" title="Tickets copied from this one">Copies</span>
+                <span className="dep-list">
+                  {branches.map((b) => <button key={b.id} className="link-btn ticket-link" onClick={() => onOpenTicket(b.id)}>{b.title}</button>)}
+                </span>
+              </div>
+            )}
+            {(ticket.followUp || ticket.followUpStopped) && (
+              <div className="field-row">
+                <span className="field-key" title={`${claude} comes back to this ticket by itself at that time`}>Follow-up</span>
+                <span><FollowUpChip slug={slug} ticket={ticket} onError={onError} /></span>
+              </div>
+            )}
+            {followUps.length > 0 && (
+              <div className="field-row">
+                <span className="field-key" title="Work asked for in this ticket's chat after it ran">Follow-up work</span>
+                <span className="dep-list">
+                  {followUps.map((f) => <button key={f.id} className="link-btn ticket-link" onClick={() => onOpenTicket(f.id)}>{f.title}</button>)}
+                </span>
+              </div>
+            )}
+            <PartOfField slug={slug} ticket={ticket} tickets={tickets} onOpenTicket={onOpenTicket} onError={onError} />
+            {deps.length > 0 && (
+              <div className="field-row">
+                <span className="field-key" title="A running plan starts this ticket once these are done">Waits for</span>
+                <span className="dep-list">
+                  {deps.map((d) => typeof d === "string"
+                    ? <span key={d} className="muted small">{d} (missing)</span>
+                    : <button key={d.id} className="link-btn ticket-link" onClick={() => onOpenTicket(d.id)}>{d.title}</button>)}
+                </span>
+              </div>
+            )}
+
+            {/* Rarely set by hand (plans and update_ticket set it), so only shown once the ticket has needs. */}
+            {!!ticket.needs?.length && <NeedsField slug={slug} ticket={ticket} onError={onError} />}
+
+            {!!links.length && (
+              <div className="result-chips" aria-label="Results">
+                {links.slice(0, LINK_CHIPS).map((l) => (
+                  <a key={l.url} className="result-chip" href={safeHref(l.url)} target="_blank" rel="noreferrer"
+                    title={l.source === "share" ? `Share link: ${l.url}` : l.url}>
+                    {l.source === "share" ? <LinkIcon size={12} /> : <ExternalIcon size={12} />} {l.label}
+                  </a>
+                ))}
+                {links.length > LINK_CHIPS && (
+                  <button className="result-chip" onClick={() => { setOutputFocus(null); setTab("outputs"); }} title="All links are in the Outputs tab">
+                    +{links.length - LINK_CHIPS} more
+                  </button>
+                )}
+              </div>
+            )}
+            <OldChatNote slug={slug} ticket={ticket} working={working} feature={whereShown} onError={onError} />
           </div>
-        )}
-        <OldChatNote slug={slug} ticket={ticket} working={working} feature={whereShown} onError={onError} />
-        </>}
-        {detailsShown && <TicketExtras {...extras} />}
+          <h3 className="sec-h">Chat and work</h3>
+          <div className="details-group">
+            {(detailsShown || phone) && <TicketExtras {...extras} onClose={phone ? () => setSheet(null) : undefined} />}
+            {workDetails}
+          </div>
+        </div>}
+        {!editing && <div className="ticket-status">
+          {!phone && <>{noteLine}{notices}</>}
+          {phone && (
+            <h3 className="sec-h status-fold-h"><button className="fold-head status-fold" aria-expanded={statusShown} onClick={() => setStatusOpen(!statusShown)}>
+              <span className="fold-title">Status</span><span className="status-fold-sum">{shortStatus}</span><span className="fold-chev side" aria-hidden>▸</span>
+            </button></h3>
+          )}
+          {(!phone || statusShown) && <>
+            {/* Phones: Claude's note ("did X, next is Y") sits here too; the header keeps the title and one status line. */}
+            {phone && note && (
+              <div className="field-row">
+                <span className="field-key">Note</span>
+                {noteLine}
+              </div>
+            )}
+            {/* Phones: the header has room for the title only, so "Done check on" sits here. */}
+            {phone && checkOn && (
+              <div className="field-row">
+                <span className="field-key">Done check</span>
+                <span className="head-check" title={`The board runs ${profile.doneCheck!.trim()} before this ticket can end as done`}>On · skip it in the ⋯ menu</span>
+              </div>
+            )}
+            {/* Not while the desk says otherwise: nobody sits here, or whoever does rests. */}
+            {colHelp && !restsHere && !inMeeting && ticket.desk?.state !== "empty" && (
+              <p className="field-help">
+                {taskWait ? TASK_START_HINT[taskWait] : att?.kind === "questions" ? `Your turn: ${turnReason(att)}`
+                  : <>{col!.claude && <SparkIcon className="icon spark" />}{columnHint(col!.hint, claude)}</>}
+              </p>
+            )}
+
+          </>}
+        </div>}
       </div>
+      {!phone && !editing && <div className="ticket-footer">{footer}</div>}
     </div>
   );
   const reason = turnReason(att, attLabel);
@@ -863,6 +883,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const colLabel = STATUS_MENU.find((c) => c.id === boardColumnOf(ticket))?.label ?? col?.label ?? ticket.status;
   const activity = ps.label;
   const titleLine = <span className="ticket-title-line"><b className="pw-title">{title || ticket.title}</b><ChevronDownIcon size={14} aria-hidden /></span>;
+  const face = ticket.desk?.state === "empty" ? <EmptySeat size={40} /> : <DeskFace mate={deskMate(sits, { ai: ai.id, saved: settings.saved })} size={40} ai={false}
+                state={deskView(ticket, ai.id, { phone, now: Date.now(), need: need?.found === null ? need : null, found: need?.found }).state} />;
   const who = <span className="ticket-teammate">{teammate}</span>;
   const phoneWho = (
     <button ref={headerTitle} type="button" className={`phone-who tone-${ps.tone}`} onClick={() => setSheet("open")} aria-haspopup="dialog"
@@ -963,8 +985,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
             )}
             <button type="button" className="icon-btn ticket-face" title="At this desk" aria-label={ticket.desk?.state === "empty" ? "At this desk, sign in" : `At this desk, change teammate (${claude})`}
               aria-haspopup="dialog" onClick={() => setDeskPanel("desk")}>
-              {ticket.desk?.state === "empty" ? <EmptySeat size={40} /> : <DeskFace mate={deskMate(sits, { ai: ai.id, saved: settings.saved })} size={40} ai={false}
-                state={deskView(ticket, ai.id, { phone, now: Date.now(), need: need?.found === null ? need : null, found: need?.found }).state} />}
+              {face}
+              {!phone && who}
             </button>
             {phone && phoneWho}
             {/* Keep one line for the title and leave the status controls reachable in narrow panels. */}
@@ -976,7 +998,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                       setDetailsOpen(() => true);
                       requestAnimationFrame(() => {
                         if (editing) bodyInput.current?.focus();
-                        else upperRef.current?.querySelector<HTMLElement>("h3")?.focus();
+                        else panelRef.current?.querySelector<HTMLElement>(".fixed-id button")?.focus();
                       });
                     }}>{titleLine}</button>
                   <HelperIcon slug={slug} ticketId={ticket.id} />
@@ -986,7 +1008,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                   </span>
                 </div>
                 <div className="head-status">
-                  {who}
                   {ps.count && <span className="ticket-activity" role="status">· {activity}</span>}
                   {!ps.count && headerRequest && headerRequest.kind !== "review" && !finish && !resume && <span title={attLabel}>{activity}</span>}
                   {pill}
@@ -1015,24 +1036,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                 <KeyHint keys="↑↓ J K" />
               </span>
             )}
-            <TicketMenu ticket={ticket} working={working} onPin={canPin ? togglePin : undefined} live={!!(ticket.terminalOpen || linked?.live)}
-              runSettings={{ value: settings.effective.text, disabled: locked, pause: pause && !pending && !stopping ? changeRun : undefined, onOpen: () => setDeskPanel("switch") }}
-              linkedLabel={ticket.workdir && ticket.sessionId ? (linked ? sessionLabel(linked) : ticket.sessionId.slice(0, 8)) : null}
-              boardCap={profile.runCapUsd ?? null}
-              onCap={(usd) => api.updateTicket(slug, ticket.id, { runCapUsd: usd })}
-              doneCheck={profile.doneCheck?.trim() ? () => act(() => api.updateTicket(slug, ticket.id, { skipDoneCheck: !ticket.skipDoneCheck })) : undefined}
-              shapeCheck={shapeAllowed(ticket) && ticket.status !== "done" ? () => act(() => api.updateTicket(slug, ticket.id, { shapeCheck: !ticket.shapeCheck })) : undefined}
-              onBranch={() => setConfirmBranch(true)} otherAi={otherAi} canBranch={ai.capabilities.branch}
-              terminal={ai.capabilities.terminal} resumeNote={ai.id === "gemini" ? "The first time, agy may ask you to pick a colour scheme." : undefined}
-              onMoveToBoard={moveTo?.boards.length ? () => setMoveBoard(moveTo.boards[0].slug) : undefined}
-              onPickSession={() => setPicking(true)}
-              onUnlink={() => act(() => api.linkSession(slug, ticket.id, null))}
-              onCheckPr={() => act(() => api.checkPr(slug, ticket.id))}
-              onReportBug={() => setReportingBug(true)}
-              onRunSteps={ticket.runSteps ? () => setStepsOpen(true) : undefined}
-              onHuddle={tabs.includes("huddle") ? undefined : () => setTab("huddle")}
-              onContext={ai.capabilities.contextPanel || ai.capabilities.contextTotal ? () => { setTab("chat"); setContextRequest(Date.now()); } : undefined}
-              onDelete={() => setConfirmDelete(true)} />
+            {menu}
+            {dialog}
             {!phone && <button className="icon-btn" onClick={onClose} aria-label="Close" title="Close (Esc)"><CloseIcon /><KeyHint keys="Esc" /></button>}
           </div>
           {/* Phones: the "Same files" warning gets its own slim line under the title (desktop: in the status line). */}
@@ -1061,7 +1066,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
             }
           }}
           renderDetails={phone && sheet ? (desk, openDesk) => (
-            <TicketSheet editing={editing} teammate={teammate} openDesk={openDesk} title={title || ticket.title} focusMove={sheet === "move"}
+            <TicketSheet face={face} menu={menu} footer={footer} editing={editing} teammate={teammate} openDesk={openDesk} title={title || ticket.title} focusMove={sheet === "move"}
               // An edited description asks before the sheet closes (Esc, ×, swipe, Back); closing drops the edit.
               guard={dirtyDescription} onClose={() => { if (phone && editing) cancelEdit(); setSheet(null); }}
               desk={<>
@@ -1070,8 +1075,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
               </>}
               details={<div className={`panel-ticket ${editing ? "editing" : ""}`}>{details}</div>}
               columns={statusOptions} current={boardColumnOf(ticket)} onMove={(s) => setStatus(menuPick(ticket, s as Status))}
-              goal={att && goal && !working && !(need && !need.onScreen) ? { label: goal.button, onGo: goTo } : null}
-              {...extras} onRename={rename} />
+              ticketId={ticket.id} pin={canPin ? { on: pinned, toggle: togglePin } : null} onRename={rename} />
           ) : undefined}
           onAddMate={onOpenTeam && (() => onOpenTeam({ action: "new" }))} />
 

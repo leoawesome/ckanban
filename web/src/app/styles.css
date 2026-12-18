@@ -1847,7 +1847,7 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .wwa-line { margin: var(--sp-2) 0 0; font-size: var(--fs-sm); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow: hidden; }
 .wwa-paused .ws-lines { margin-top: var(--sp-2); }
 .details-desc.brief-folded { flex: none; }
-.details-desc.brief-folded .section-head { padding-bottom: var(--sp-3h); }
+
 .brief-toggle h4 { margin: 0; }
 .brief-toggle:disabled { cursor: default; }
 .fold-chev.side { transition: transform var(--dur-base); font-size: var(--fs-xs); }
@@ -1861,38 +1861,37 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 }
 .panel-body.resizing { transition: none; user-select: none; }
 .panel-body.resizing * { cursor: col-resize !important; }
-/* Desktop sidebar: the title and description above the resizable divider, actions below. */
+/* Ticket details share one reading pane between the fixed ID and next action. */
 .panel-details { min-height: 0; overflow: hidden; border-right: 1px solid var(--border); display: flex; flex-direction: column; background: var(--bg); }
-.details-upper { flex: none; max-height: 65%; overflow-y: auto; }
+.details-upper { flex: 1; overflow-y: auto; min-height: 0; }
+.fixed-id, .ticket-sheet > .ticket-work-details { flex: none; display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2h) var(--sp-5); border-bottom: 1px solid var(--border); }
+.fixed-id .ticket-work-details, .ticket-sheet > .ticket-work-details .ticket-copy-row { flex: 1; min-width: 0; }
 .details-intro { padding: var(--sp-3) var(--sp-5) 0; }
 .details-intro .title-input { min-width: 0; width: 100%; field-sizing: content; resize: none; overflow-wrap: anywhere; }
-.details-intro .status-select { min-width: 0; }
-.details-intro .select-trigger { min-width: 0; max-width: 100%; }
-.details-upper:has(.desc-edit) { display: flex; flex-direction: column; height: 65%; }
-.details-upper:has(.desc-edit) .details-intro { flex: none; }
-@media (min-width: 721px) {
-  .details-upper .details-desc:has(.desc-edit), .details-upper .desc-edit, .details-upper .desc-editor.fill { min-height: min-content; }
-}
-.details-pinned { flex: 1; min-height: 0; overflow-y: auto; padding: var(--sp-5) var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-4); }
-.details-desc { flex: 1; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--border); }
-/* The drag bar below the description (useDetailsSplit): once dragged, the top part keeps that height. */
-.panel-details.split-set .details-upper { max-height: none; }
-/* The lower section scrolls so the PR list and other controls never get squeezed. */
+.details-upper:has(.desc-edit), .details-desc:has(.desc-edit) { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.details-pinned, .ticket-status { display: flex; flex-direction: column; padding: var(--sp-5); gap: var(--sp-3); }
+.ticket-status:empty, .ticket-footer:not(:has(.ts-row, .action-stack > *)) { display: none; }
+.details-group { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-3h); border: 1px solid var(--border); background: var(--surface); border-radius: var(--r-md); overflow-wrap: anywhere; }
+.details-group:empty { display: none; }
+.details-desc > .brief-tabs { justify-content: flex-start; gap: var(--sp-3); margin: 0 var(--sp-5) var(--sp-3); border-bottom: 1px solid var(--border); }
+.details-desc > .brief-tabs [aria-pressed] { font: inherit; font-weight: 600; color: var(--muted); cursor: pointer; background: transparent; border: 0; border-bottom: 2px solid transparent; min-height: var(--tap); padding: 0 var(--sp-2); }
+.details-desc > .brief-tabs [aria-pressed="true"] { border-color: var(--accent); color: var(--text); }
+.details-desc > .brief-tabs .btn { margin-left: auto; }
+.details-desc > :is(.brief-toggle, .where-we-are) { margin: var(--sp-3) var(--sp-5); width: auto; }
+.ticket-footer { flex: none; display: flex; flex-direction: column; padding: var(--sp-3) var(--sp-5); background: var(--surface); border-top: 1px solid var(--border); max-height: 45%; overflow-y: auto; }
+.ticket-footer .ts-row { border-top: 0; }
+.ticket-overrides { overflow-y: auto; }
+.ticket-footer .action-stack { flex: none; }
+.ticket-overrides:not(:empty) + .action-stack:not(:empty) { margin-top: var(--sp-2); }
 .ticket-copy-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
 .ticket-copy-row code { min-width: 0; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
-.ticket-copy-row .btn { flex: none; }
+.ticket-copy-row .btn { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2); width: 11ch; padding-inline: 0; }
+.fixed-id { padding-inline: var(--sp-2h); }
+.fixed-id .ticket-copy-row { gap: var(--sp-1); font-size: var(--fs-xs); }
 .ticket-work-details summary { cursor: pointer; color: var(--muted); padding-block: var(--sp-2); }
-.details-pinned > * { flex-shrink: 0; }
-.details-split { flex: none; height: 9px; margin-bottom: calc(-1 * var(--sp-3h)); position: relative; z-index: 2; cursor: row-resize; touch-action: none; }
-.details-split::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 1px; background: var(--border); }
-.details-split::after { content: ""; position: absolute; left: 50%; top: 3px; width: 36px; height: 3px; margin-left: calc(-1 * var(--sp-5)); border-radius: var(--r-sm); background: var(--border); transition: background var(--dur-fast); }
-.details-split:hover::after, .details-split:focus-visible::after, .panel-details.splitting .details-split::after { background: var(--accent); }
-.details-split:focus-visible { outline: none; }
-.panel-details.splitting, .panel-details.splitting * { cursor: row-resize !important; user-select: none; }
-.details-desc .section-head { flex: none; padding: var(--sp-3h) var(--sp-5) var(--sp-2h); position: relative; z-index: var(--z-raised); transition: box-shadow var(--dur-fast); }
 .details-desc h4 { margin: 0; }
-.desc-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 var(--sp-5) var(--sp-5); }
-.desc-scroll .body-view { font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.desc-scroll { padding: 0 var(--sp-5) var(--sp-5); }
+.desc-scroll .body-view { font-size: var(--fs-md); line-height: 1.55; overflow-wrap: anywhere; }
 .desc-scroll .body-view .md h1, .desc-scroll .body-view .md h2 { font-size: var(--fs-md); margin: var(--sp-3h) 0 var(--sp-2); }
 .desc-edit { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-1) var(--sp-5) var(--sp-5); }
 .desc-edit .form-actions { flex: none; }
@@ -5203,7 +5202,7 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   /* Tighter title sheet details: less padding, the column's help line first, actions side by side. */
   .panel-ticket .details-pinned { padding: var(--sp-3h) var(--sp-5); gap: var(--sp-3); }
   .panel-ticket .field-help { margin: 0; font-size: var(--fs-sm); }
-  .panel-ticket .details-desc .section-head { padding: var(--sp-2h) var(--sp-5) var(--sp-1); }
+
   .panel-ticket .desc-scroll { padding: 0 var(--sp-5) var(--sp-5); }
   .panel-ticket .action-stack { flex-direction: row; flex-wrap: wrap; }
   .panel-ticket .action-stack > .btn { flex: 1 1 auto; }
@@ -5246,10 +5245,23 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .desc-editor-status { font-size: var(--fs-sm); color: var(--muted); padding: 0 var(--sp-2h); }
   /* Title sheet: the editor takes the details' room, its text scrolling inside, with Save below */
   .panel-ticket .desc-edit .desc-editor.fill { flex: 1; min-height: 0; }
-  /* Inside the title sheet the details have no fixed height to fill (the sheet grows with them): give the editor 40% of
-     the screen and let the sheet scroll, so it doesn't shrink to a few lines. */
-  .ticket-sheet .panel-ticket.editing { overflow: visible; }
-  .ticket-sheet .panel-ticket .desc-edit .desc-editor.fill { flex: none; min-height: 40dvh; }
+  .modal-overlay > .modal.ticket-sheet { display: flex; flex-direction: column; height: 100%; overflow: hidden; }
+  .ticket-sheet .modal-head { flex: none; }
+  .ticket-sheet .modal-head .menu-item { min-height: var(--tap); }
+  .ticket-sheet .ts-body { flex: 1; min-height: 0; overflow-y: auto; padding-top: var(--sp-3); }
+  .ticket-sheet .ts-body > * { flex: none; }
+  .ticket-sheet .ts-body .ts-details:has(.editing) { display: flex; flex: 1; min-height: 0; margin-bottom: 0; }
+  .ts-controls { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-3); }
+  .ts-controls .ts-row { min-width: 0; width: auto; border: 0; padding: 0; gap: var(--sp-2); overflow-wrap: anywhere; }
+  .ts-controls .ts-row:first-child { margin-right: auto; }
+  .ts-controls .ts-row-value { max-width: none; }
+  .ticket-sheet .editing .details-desc { flex: 1; }
+  .ticket-sheet .editing .details-upper { flex: 1; overflow: hidden; }
+  .ticket-sheet .desc-editor.fill textarea { min-height: 0; font-size: var(--fs-lg); }
+  .ticket-sheet .ticket-footer { flex: none; }
+  .ticket-sheet .ts-title h3 { flex: 1; min-width: 0; }
+  .ticket-sheet .ts-title .pin-toggle[aria-pressed=true] { color: var(--accent-text); }
+  .ticket-sheet .section-head [aria-pressed] { min-width: var(--tap); }
 
   .new-ticket-actions .btn { min-height: 46px; }
   .new-ticket-actions kbd.kbd-on-primary { display: none; }
@@ -7160,7 +7172,6 @@ button.composer-old:hover { color: var(--text); }
 .ts-col.current { color: var(--accent-text); font-weight: 600; }
 .ts-col:active { background: var(--surface-2); }
 .ts-col:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.ts-goal { align-self: flex-start; min-height: var(--tap); margin-bottom: var(--sp-3); }
 .ts-rows { display: flex; flex-direction: column; }
 .ts-row {
   display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); width: 100%; min-height: 44px; padding: var(--sp-2h) 0; margin: 0;
@@ -8911,4 +8922,9 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
 .ticket-fields .select-trigger { min-height: var(--tap); }
 @media (max-width: 720px) {
   .ticket-fields { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (min-width: 721px) {
+  .head-row1 .ticket-face { width: auto; max-width: 20%; height: auto; min-height: var(--tap); gap: var(--sp-2); }
+  .ticket-face .ticket-teammate { font-size: var(--fs-md); max-width: none; white-space: normal; overflow-wrap: anywhere; color: var(--text); font-weight: 600; }
 }

@@ -20,3 +20,8 @@ test("phone details targets keep their tap size even with a fine pointer", () =>
 test("short landscape windows keep the sidebar beside the composer", () => {
   expect(stacked).toContain("(height > 500px)");
 });
+
+test("short viewports scroll long overrides before they push the next action out of view", () => {
+  expect(css).toMatch(/\.ticket-overrides\s*\{[^}]*overflow-y: auto/);
+  expect(css).toMatch(/\.ticket-footer \.action-stack\s*\{[^}]*flex: none/);
+});

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { api, showTicket, type Profile, type Ticket } from "../../lib/api";
 import { aiEfforts, aiFixed, aiModelLabel, aiModelOptions, boardAiEffort, boardAiModel, defaultAiModel } from "../../lib/aiModels";
@@ -254,44 +254,42 @@ function RunChip({ label, value, board, options, onChange, hint, short, rows, wo
   );
 }
 
-/**
- * "Browsers: Fatt Interior" for this ticket's runs: opens a window to follow the main ticket's (a tool step) or the
- * board's choice, or to pick only some of the browsers the board can use. Shown once there is a browser to pick, or
- * the ticket already has its own.
- */
-function BrowsersChip({ profile, ticket, rows }: { profile: Profile; ticket: Ticket; rows?: boolean }) {
+/** Independent next-run choices. Keep their dialogs mounted when the menu closes. */
+export function useRunChoices(profile: Profile, ticket: Ticket, locked: boolean, onError: (s: string) => void) {
   const state = useBrowsers();
-  const [open, setOpen] = useState(false);
-  if (!state) return null;
+  const [open, setOpen] = useState<"browser" | "ultra" | null>(null);
+  useEffect(() => setOpen(null), [ticket.id, locked]);
+  const choices: RunChoice[] = [];
+  const close = () => setOpen(null);
+  const ultra = ticket.ultracode ?? (ticket.effort === "ultracode" ? true : null);
+  const board = profile.ultracode || profile.effort === "ultracode" ? "on" : "off";
+  let dialog: ReactNode = null;
+  if (ticketProvider(ticket, profile) === "claude") {
+    choices.push({ label: "Ultracode", value: ultra == null ? `Board default (${board})` : ultra ? "On" : "Off",
+      explicit: ultra != null, show: () => setOpen("ultra") });
+    if (open === "ultra") dialog = <Modal title="Ultracode" onClose={close} className="run-sheet">
+      <div className="run-rows"><RunChip rows label="Ultracode" short="Extra agents for big tasks"
+        value={ultra === null ? "" : ultra ? "on" : "off"} board={board} options={["on", "off"]}
+        onChange={v => api.updateTicket(profile.slug, ticket.id, { ultracode: v === "" ? null : v === "on" }).then(close, e => onError(e.message))} /></div>
+    </Modal>;
+  }
   const own = realPicks(ownPicks(ticket)).length ? ownPicks(ticket) : null;
-  if (!state.boardBrowsers.length && !own) return null;
-  const above = realPicks(ticket.browsersAbove?.length ? ticket.browsersAbove : (ticket.chromeAbove ? ownPicks({ chrome: ticket.chromeAbove }) : null));
-  const aboveText = above.length ? picksText(above, state) : allowedText(state, ownPicks(profile));
-  const follow = `${above.length ? "Main ticket's choice" : "Board's choice"} (${aboveText})`;
-  const shown = own ? picksText(realPicks(own), state) : null;
-  const value = shown ?? aboveText;
-  return (
-    <RunRowOrChip rows={rows} label="Browsers" title={`${own ? "Browsers set for this ticket" : `Browsers: ${follow}`}, ${NEXT_RUN}`}>
-      <span className={`select${own ? " chip-set" : ""}`}>
-        <button type="button" className="select-trigger" aria-haspopup="dialog" aria-label={`Browsers for this ticket, ${NEXT_RUN}`} onClick={() => setOpen(true)}>
-          <span className="select-value">{rows ? value : <><span className="run-key">Browsers</span>{value}</>}</span>
-        </button>
-      </span>
-      {open && createPortal(<BrowserChoiceDialog title="Browsers for this ticket" intro="Only browsers this board can use are listed. From this ticket's next run."
-        state={state} value={own} follow={follow} allowed={boardAllowed(state, ownPicks(profile))} onClose={() => setOpen(false)}
-        onSave={(browsers) => api.updateTicket(profile.slug, ticket.id, { browsers }).then(() => setOpen(false))} />, document.body)}
-    </RunRowOrChip>
-  );
+  if (state && (state.boardBrowsers.length || own)) {
+    const above = realPicks(ticket.browsersAbove?.length ? ticket.browsersAbove : (ticket.chromeAbove ? ownPicks({ chrome: ticket.chromeAbove }) : null));
+    const aboveText = above.length ? picksText(above, state) : allowedText(state, ownPicks(profile));
+    const follow = `${above.length ? "Main ticket's choice" : "Board's choice"} (${aboveText})`;
+    const shown = own ? picksText(realPicks(own), state) : null;
+    choices.unshift({ label: "Browsers", value: shown ?? follow, explicit: !!own, show: () => setOpen("browser") });
+    if (open === "browser") dialog = <BrowserChoiceDialog title="Browsers for this ticket" intro="Only browsers this board can use are listed. From this ticket's next run."
+          state={state} value={own} follow={follow} allowed={boardAllowed(state, ownPicks(profile))} onClose={close}
+      onSave={(browsers) => api.updateTicket(profile.slug, ticket.id, { browsers }).then(close)} />;
+  }
+  return { choices, dialog: dialog && !locked ? createPortal(dialog, document.body) : null };
 }
 
-// Existing independent settings save immediately, outside the staged teammate dialog.
-export function OtherRunSettings({ profile, ticket, onError }: { profile: Profile; ticket: Ticket; onError: (s: string) => void }) {
-  if (deskLocked(ticket)) return null;
-  const ultra = ticket.ultracode ?? (ticket.effort === "ultracode" ? true : null);
-  return <>
-    {ticketProvider(ticket, profile) === "claude" && <RunChip rows label="Ultracode" short="Extra agents for big tasks"
-      value={ultra === null ? "" : ultra ? "on" : "off"} board={profile.ultracode || profile.effort === "ultracode" ? "on" : "off"}
-      options={["on", "off"]} onChange={v => api.updateTicket(profile.slug, ticket.id, { ultracode: v === "" ? null : v === "on" }).catch(e => onError(e.message))} />}
-    <BrowsersChip rows profile={profile} ticket={ticket} />
-  </>;
+export interface RunChoice {
+  label: string;
+  value: string;
+  explicit: boolean;
+  show: () => void;
 }

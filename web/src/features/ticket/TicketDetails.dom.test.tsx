@@ -53,7 +53,7 @@ test("desktop title opens the sidebar and close returns focus", async () => {
   await click(".ticket-title");
   expect(find(".ticket-title").getAttribute("aria-expanded")).toBe("true");
   expect(find(".ticket-sheet")).toBeNull();
-  expect(find(".details-intro").textContent).toContain("@claude");
+  expect(find(".ticket-face").textContent).toContain("@claude");
   await click('[aria-label="Close details"]');
   expect(document.activeElement === find(".ticket-title")).toBe(true);
 });
@@ -64,12 +64,15 @@ test("phone opens columns only on request, preserves edits on cancelled dismissa
   expect(find(".ts-title").textContent).toContain(ticket.title);
   expect(find(".ts-cols")).toBeNull();
   expect(find(".ticket-work-details").textContent).toContain("Copy ID");
+  expect(find(".ticket-sheet .ticket-footer").textContent).toContain("Start work");
+  await click(".view-details");
   expect(find(".ts-rows").textContent).toContain("Chat memory used");
+  await click(".view-brief");
   await click(".ts-row[aria-expanded]");
   expect(find(".ts-col.current").textContent).toContain("Planning");
   expect(find(".ts-col.current small").textContent).toBeTruthy();
   await click(".ts-col.current");
-  await click(".ts-title button");
+  await click(".ts-title .btn");
   type(".ts-rename textarea", "New title");
   await click(".ts-rename .primary");
   expect(writes).toContainEqual({ title: "New title" });
@@ -85,16 +88,16 @@ test("phone opens columns only on request, preserves edits on cancelled dismissa
   expect(document.activeElement === find(".phone-who")).toBe(true);
 });
 
-test("desktop rename saves on blur, M shows column hints, the desk row opens Switch", async () => {
+test("desktop rename saves on blur, M shows column hints, the avatar opens Switch", async () => {
   await mount(1280);
   await click(".details-intro .btn");
   type(".title-input", "Desktop title");
   await act(async () => find(".title-input").blur());
   expect(writes).toContainEqual({ title: "Desktop title" });
   await act(async () => { find(".panel").dispatchEvent(new KeyboardEvent("keydown", { key: "m", bubbles: true })); });
-  expect(find(".select-menu .select-hint").textContent).toBeTruthy();
+  expect(find(".select-menu .sp-hint").textContent).toBeTruthy();
   await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
-  await click(".details-intro button.ts-row");
+  await click(".ticket-face");
   expect(find(".dk-sheet").textContent).toContain("Switch");
 });
 
@@ -105,7 +108,7 @@ test("phone M focuses the current column and the teammate opens the desk", async
   expect(find(".ts-col.current")).toBeTruthy();
   expect(document.activeElement === find(".ts-col.current")).toBe(true);
   await click(".ts-col.current");
-  await click(".ts-body > button.ts-row:not([aria-expanded])");
+  await click(".ts-controls > button.ts-row:not([aria-expanded])");
   expect(find(".dk-sheet").textContent).toContain("Switch");
   await click('.dk-sheet [aria-label="Close"]');
   expect(document.activeElement === find(".phone-who")).toBe(true);
@@ -137,7 +140,7 @@ test("phone rename guards a draft while the sheet fits the keyboard", async () =
   Object.defineProperty(window, "visualViewport", { value: viewport, configurable: true });
   await mount(390);
   await click(".phone-who");
-  await click(".ts-title button");
+  await click(".ts-title .btn");
   type(".ts-rename textarea", "Unsaved");
   viewport.height = 420;
   viewport.dispatchEvent(new Event("resize"));
@@ -212,4 +215,74 @@ test("resize during dismissal keeps one phone guard and a saved draft closes nor
   expect(!!find(".confirm")).toBe(false);
   expect(find(".drawer-wrap.leaving")).toBeTruthy();
   expect(writes).toContainEqual({ body: "Changed", expectedBody: "Original" });
+});
+
+test("Details keeps the original brief separate from links and chat memory", async () => {
+  await mount(1280);
+  const feature = { ...ticket, statusAt: ticket.createdAt, branch: "ck/brief" };
+  await act(async () => root.render(createElement(TicketDrawer, {
+    profile, ticket: feature, tickets: [feature], onOpenTicket() {}, onClose() {},
+  })));
+  expect(find(".brief-toggle").textContent).toContain("Original brief");
+  await click(".brief-toggle");
+  expect(find(".body-view").textContent).toContain("Original");
+  await click(".view-details");
+  expect(find(".body-view")).toBeNull();
+  expect(find(".details-group").textContent).toContain("Tags");
+  expect(find(".ts-rows").textContent).toContain("Chat memory usedCheck");
+  expect(find(".details-group .ticket-copy-row").textContent).toContain("Copy name");
+  expect(find(".fixed-id").textContent).toContain("Copy ID");
+  expect(find(".panel-details .status-select")).toBeNull();
+  await click(".view-brief");
+  expect(find(".body-view").textContent).toContain("Original");
+});
+
+test("the menu limits Ultracode to Claude and keeps explicit off even when the board agrees", async () => {
+  await mount(1280);
+  const show = async (fields: Partial<Ticket>) => {
+    const current = { ...ticket, ultracode: false, ...fields };
+    await act(async () => root.render(createElement(TicketDrawer, {
+      profile, ticket: current, tickets: [current], onOpenTicket() {}, onClose() {},
+    })));
+  };
+  await show({});
+  expect(find(".ticket-footer").textContent).toContain("UltracodeOff");
+  await click(".more-btn");
+  expect(find(".ticket-menu").textContent).toContain("Ultracode");
+  await show({ status: "in_progress" });
+  expect(find(".ticket-menu").textContent).not.toContain("Ultracode");
+  expect(find(".ticket-footer .ts-row").disabled).toBe(true);
+  await show({ provider: "codex" });
+  expect(find(".ticket-menu").textContent).not.toContain("Ultracode");
+  expect(find(".ticket-footer").textContent).not.toContain("Ultracode");
+});
+
+for (const [status, action] of [["backlog", "Refine"], ["in_progress", "Stop"], ["review", "Mark done"]] as const) {
+  test(`phone keeps ${action} available when Status is closed`, async () => {
+    await mount(390);
+    const current = { ...ticket, status };
+    await act(async () => root.render(createElement(TicketDrawer, {
+      profile, ticket: current, tickets: [current], onOpenTicket() {}, onClose() {},
+    })));
+    await click(".phone-who");
+    expect(find(".status-fold").getAttribute("aria-expanded")).toBe("false");
+    expect(find(".ticket-footer").textContent).toContain(action);
+    expect(find(".ticket-footer").closest(".ts-body")).toBeNull();
+  });
+}
+
+test("phone questions and Stop all confirmation stay reachable with Status closed", async () => {
+  await mount(390);
+  const current = { ...ticket, main: true, familyCard: { running: ["task"], tools: 1 },
+    attention: { kind: "questions", label: "Answer 1 question" } } as Ticket;
+  await act(async () => root.render(createElement(TicketDrawer, {
+    profile, ticket: current, tickets: [current], onOpenTicket() {}, onClose() {},
+  })));
+  await click(".phone-who");
+  expect(find(".status-fold").getAttribute("aria-expanded")).toBe("false");
+  expect(find(".ticket-footer .goal-btn").textContent).toContain("Answer");
+  await click(".ticket-footer .danger");
+  expect(find(".confirm").textContent).toContain("Stop all");
+  await click(".confirm .btn");
+  expect(writes).toEqual([]);
 });

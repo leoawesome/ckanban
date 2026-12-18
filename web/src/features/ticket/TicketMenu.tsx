@@ -14,7 +14,9 @@ import { usePlanRate } from "../../hooks/usePlanTotals";
  * Code chat), then Report a bug and, alone at the end, Delete. Hints are a grey line under the label.
  * ↑↓ move, Esc closes only the menu.
  */
-export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, boardCap, onCap, onBranch, onMoveToBoard, onPickSession, onUnlink, onCheckPr, onReportBug, onRunSteps, onDelete, onHuddle, onContext, onPin, doneCheck, shapeCheck, otherAi, terminal = true, resumeNote, canBranch = true }: {
+export function TicketMenu({ onPick, choices, runSettings, ticket, working, live, linkedLabel, boardCap, onCap, onBranch, onMoveToBoard, onPickSession, onUnlink, onCheckPr, onReportBug, onRunSteps, onDelete, onHuddle, onContext, onPin, doneCheck, shapeCheck, otherAi, terminal = true, resumeNote, canBranch = true }: {
+  onPick?: () => void;
+  choices?: import("./RunSettings").RunChoice[];
   /** Opens the same staged settings as the avatar. */
   runSettings?: { pause?: () => void; disabled?: boolean; value: string; onOpen: () => void };
   /** Open the chat's Context panel (how much Claude is holding in mind). */
@@ -104,7 +106,7 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
     setCopied(key);
     closeTimer.current = setTimeout(() => close(), 700);
   };
-  const pick = (fn: () => void) => () => { close(false); fn(); };
+  const pick = (fn: () => void) => () => { close(false); onPick?.(); fn(); };
 
   const hasSession = !!(ticket.workdir && ticket.sessionId);
   const canLink = !hasSession && !working && ticket.status !== "done" && ticket.runCount === 0;
@@ -150,6 +152,10 @@ export function TicketMenu({ runSettings, ticket, working, live, linkedLabel, bo
                 <span className="menu-label">Teammate, model and effort<small className="menu-sub">{runSettings.disabled ? "Pause to make changes" : runSettings.value}</small></span>
               </button>
             )}
+            {choices?.map(choice => <button key={choice.label} role="menuitem" className="menu-item" onClick={() => { close(); choice.show(); }}>
+              <span className="menu-label">{choice.label}<small className="menu-sub">{choice.value} · Next run</small></span>
+              <ChevronRightIcon size={14} />
+            </button>)}
             {runSettings?.pause && <button role="menuitem" className="menu-item" onClick={pick(runSettings.pause)}>
               <span className="menu-label">Pause</span>
             </button>}

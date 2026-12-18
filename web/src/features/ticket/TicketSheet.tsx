@@ -3,7 +3,8 @@ import { api, type HelpKind } from "../../lib/api";
 import { chipText, type ContextView } from "../chat/contextText";
 import { HELP_ITEMS, type HelpState } from "../../app/HelpMenu";
 import { messageHash, useHelper } from "../helper/helper";
-import { CheckIcon, ChevronRightIcon } from "../../components/icons";
+import { TicketWorkDetails } from "./TicketWorkDetails";
+import { PinIcon, CheckIcon, ChevronRightIcon } from "../../components/icons";
 import { Modal } from "../../components/Modal";
 
 /** The helper's line about this ticket's open wait (the Inbox's "Urgent: Phone 14:02; …") and its message, while the helper is on. */
@@ -22,24 +23,26 @@ interface Extras {
   onCost: () => void;
   /** Missing: the ticket's AI has no Context panel (the row is left out). */
   onContext?: () => void;
-  pin?: { on: boolean; toggle: () => void } | null;
   help: HelpState;
   onHelp: (kind: HelpKind) => void;
 }
 
-export function TicketSheet({ title, desk, details, columns, current, onMove, goal, onRename, focusMove, guard, onClose,
-  teammate, openDesk, editing, ...extras }: Extras & {
+export function TicketSheet({ title, desk, details, columns, current, onMove, onRename, focusMove, guard, onClose,
+  teammate, openDesk, editing, face, menu, footer, ticketId, pin }: {
+  ticketId: string;
+  pin?: { on: boolean; toggle: () => void } | null;
   teammate: string;
   openDesk: () => void;
   editing: boolean;
+  face: ReactNode;
+  menu: ReactNode;
+  footer: ReactNode;
   title: string;
   desk?: ReactNode;
   details?: ReactNode;
   columns: { value: string; label: string; hint?: string }[];
   current: string;
   onMove: (column: string) => void;
-  /** "Show me where" for a ticket that waits on the user: its button words and action. */
-  goal?: { label: string; onGo: () => void } | null;
   onRename: (title: string) => Promise<void>;
   focusMove?: boolean;
   /** Typed work in `details` (an edited description): closing asks first. */
@@ -80,8 +83,9 @@ export function TicketSheet({ title, desk, details, columns, current, onMove, go
   };
   const column = columns.find(c => c.value === current)?.label ?? current;
   return (
-    <Modal title="Ticket details" onClose={onClose} className="ticket-sheet" focusDialog
+    <Modal title="Ticket details" onClose={onClose} className="ticket-sheet" focusDialog beforeClose={!editing && !renaming && menu}
       guard={guard || (renaming && name !== title)}>
+      <TicketWorkDetails id={ticketId} />
       <div ref={box} className="ts-body">
         {!editing && <>
           {renaming ? (
@@ -98,13 +102,17 @@ export function TicketSheet({ title, desk, details, columns, current, onMove, go
               </div>
             </div>
           ) : <div className="ts-title"><h3>{title}</h3>
+            {pin && <button type="button" className="icon-btn pin-toggle" aria-label={pin.on ? "Unpin" : "Pin to top"} aria-pressed={pin.on} onClick={pin.toggle}><PinIcon size={16} /></button>}
             <button ref={renameButton} type="button" className="btn ghost small" onClick={() => { setName(title); setRenameError(null); setRenaming(true); }}>Rename</button>
           </div>}
         </>}
         {!editing && !renaming && <>
-          <button ref={moveButton} type="button" className="ts-row" aria-expanded={moving} onClick={() => setMoving(!moving)}>
-            Column <span className="ts-row-value">{column} <ChevronRightIcon size={12} /></span>
-          </button>
+          <div className="ts-controls">
+            <button className="ts-row" type="button" aria-label={`At this desk, ${teammate}`} onClick={openDesk}>{face}<span>{teammate}</span></button>
+            <button aria-label={`Column: ${column}`} ref={moveButton} type="button" className="ts-row" aria-expanded={moving} onClick={() => setMoving(!moving)}>
+              <span className="ts-row-value">{column} <ChevronRightIcon size={12} /></span>
+            </button>
+          </div>
           {moving && (
             <div className="ts-cols" role="group" aria-label="Move to">
               {columns.map((c) => {
@@ -121,26 +129,23 @@ export function TicketSheet({ title, desk, details, columns, current, onMove, go
               })}
             </div>
           )}
-          <DeskRow teammate={teammate} openDesk={openDesk} />
         </>}
-        {!editing && !renaming && goal && (
-          <button type="button" className="btn primary ts-goal" onClick={() => { onClose(); goal.onGo(); }}>{goal.label} <ChevronRightIcon size={12} /></button>
-        )}
         {!renaming && details && <div className="ts-details">{details}</div>}
         {!editing && !renaming && <>
           {desk}
-          <TicketExtras {...extras} onClose={onClose} />
         </>}
       </div>
+      {!editing && !renaming && <div className="ticket-footer panel-ticket">
+        {footer}
+      </div>}
     </Modal>
   );
 }
 
-export function TicketExtras({ slug, ticketId, cost, onCost, onContext, pin, help, onHelp, onClose }: Extras & { onClose?: () => void }) {
+export function TicketExtras({ slug, ticketId, cost, onCost, onContext, help, onHelp, onClose }: Extras & { onClose?: () => void }) {
   const alert = useHelperLine(slug, ticketId);
   const [ctx, setCtx] = useState<ContextView | null>(null);
-  const [expanded, setExpanded] = useState(false);
-  const hasContext = expanded && !!onContext;
+  const hasContext = !!onContext;
   useEffect(() => {
     if (!hasContext) return;
     let live = true;
@@ -153,11 +158,8 @@ export function TicketExtras({ slug, ticketId, cost, onCost, onContext, pin, hel
   const memory = ctx?.result ? chipText(ctx) : null;
   return (
     <div className="ts-rows">
-      {(cost || onContext) && <details onToggle={e => setExpanded(e.currentTarget.open)}><summary>Usage and chat memory</summary>
-        {cost && <Row label="Plan used" value={cost} onClick={go(onCost)} />}
-        {onContext && <Row label="Chat memory used" value={memory ?? "Check"} onClick={go(onContext)} />}
-      </details>}
-      {pin && <Row label="Pin to top" value={pin.on ? "On" : "Off"} pressed={pin.on} onClick={pin.toggle} />}
+      {cost && <Row label="Plan used" value={cost} onClick={go(onCost)} />}
+      {onContext && <Row label="Chat memory used" value={memory ?? "Check"} onClick={go(onContext)} />}
       {(alert || helpItems.length > 0) && <details><summary>Help and alerts</summary>
         {alert && (alert.msg
           ? <a className="ts-row" href={messageHash(alert.msg)} onClick={onClose}><span className="ts-row-label">Alerts for this ticket<small>{alert.line}</small></span><span className="ts-row-value">Open <ChevronRightIcon size={12} /></span></a>
@@ -172,15 +174,11 @@ export function TicketExtras({ slug, ticketId, cost, onCost, onContext, pin, hel
   );
 }
 
-export function DeskRow({ teammate, openDesk }: { teammate: string; openDesk: () => void }) {
-  return <Row label="At this desk" value={teammate} onClick={openDesk} />;
-}
-
-function Row({ label, sub, value, onClick, pressed, disabled }: { label: string; sub?: string; value?: string; onClick: () => void; pressed?: boolean; disabled?: boolean }) {
+function Row({ label, sub, value, onClick, disabled }: { label: string; sub?: string; value?: string; onClick: () => void; disabled?: boolean }) {
   return (
-    <button type="button" className="ts-row" onClick={onClick} aria-pressed={pressed} disabled={disabled}>
+    <button type="button" className="ts-row" onClick={onClick} disabled={disabled}>
       <span className="ts-row-label">{label}{sub && <small>{sub}</small>}</span>
-      <span className="ts-row-value">{value}{pressed === undefined && <ChevronRightIcon size={12} />}</span>
+      <span className="ts-row-value">{value}<ChevronRightIcon size={12} /></span>
     </button>
   );
 }
