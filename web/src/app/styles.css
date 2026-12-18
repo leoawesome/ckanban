@@ -666,7 +666,7 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
 .sortable-card:not(:focus-visible) > .card.is-done:not(:hover):not(:focus-within) :is(.card-last, .card-activity, .card-meta > :not(.card-facts)) { display: none; }
 .badge.more-chips { background: var(--surface-2); color: var(--muted); }
 .card-title {
-  font-weight: 600; overflow-wrap: anywhere;
+  font-size: var(--fs-md); font-weight: 600; overflow-wrap: anywhere;
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
 }
 .card-activity {
@@ -680,21 +680,16 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
 .step-age { flex: none; white-space: pre; font-variant-numeric: tabular-nums; }
 .step-age.quiet { color: var(--warn); font-weight: 600; }
 .card.is-quiet .spinner { animation-duration: 2s; }
-/* CardDeskLine.tsx combines activity and progress while working. Other states keep the desk; amber only when the user
-   must act. The plan's thin edge sits under it. "Pick" keeps the line's height on a computer. */
-.card-desk { display: flex; align-items: center; gap: var(--sp-3); min-height: 24px; margin-top: var(--sp-3); font-size: var(--fs-xs); color: var(--muted); }
-.card-working { gap: var(--sp-2); white-space: nowrap; }
-.card-working .live-dot { flex: none; color: var(--info); }
-.card-working b, .card-progress { overflow: hidden; text-overflow: ellipsis; }
-.card-working b { max-width: 40%; color: var(--text); font-weight: 600; }
-.card.is-quiet .card-progress { color: var(--warn); font-weight: 600; }
-.card-working .card-activity { flex: 1; min-width: 0; margin: 0; font-size: inherit; }
+/* Board cards keep status, step count and time together below the update. */
+.card-desk { display: flex; align-items: center; gap: var(--sp-2); min-height: 24px; margin-top: var(--sp-3); font-size: var(--fs-xs); color: var(--muted); }
+.card-time { flex: none; margin-left: auto; font-variant-numeric: tabular-nums; }
+.card-working .card-desk-t, .card-working .card-desk-t b { color: var(--info); font-weight: 600; }
+.card.is-quiet .card-working .card-desk-t { color: var(--warn); }
 .card-desk-t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .card-desk-t b { font-weight: 600; color: var(--text); }
-.card-desk-t span { margin-left: var(--sp-2); }
 .card-desk.warn .card-desk-t b { color: var(--warn); }
 .card-desk .btn { flex: none; min-height: 28px; padding: 0 var(--sp-3h); font-size: var(--fs-xs); color: var(--text); }
-.card .dk-edge { margin-top: var(--sp-2h); }
+.card.is-done .card-desk-t b { color: var(--ok); }
 @media (max-width: 720px) {
   .card-desk { font-size: var(--fs-sm); }
   .card-desk .btn { min-height: var(--tap); padding: 0 var(--sp-4); font-size: var(--fs-md); }
@@ -708,10 +703,9 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
 /* Claude's own note ("did X, next is Y"): one line on a desktop card, two on a phone; text colour while its run works. */
 .card-note {
   margin-top: var(--sp-2); font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere;
-  display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 .card-note.fresh { color: var(--text); animation: activity-in var(--dur-base) var(--ease-out); }
-@media (max-width: 720px) { .card-note { -webkit-line-clamp: 2; } }
 /* A run plan's segmented bar (PlanBar.tsx): one piece per step, green done, blue (pulsing) on now, grey to do; done
    pieces grey once the run is over. Full width by default; .compact (card, Tasks row) grows with the steps up to 45% of
    the row, then its pieces shrink, so it never overflows. */

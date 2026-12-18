@@ -256,7 +256,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   // Older ones read "3d ago" and change at most once a day: the shared hourly ticker keeps them moving.
   const showsAgo = !!lastAt && !working && !(ownWorking && ticket.runStartedAt);
   const now = useNow(att || (showsAgo && Date.now() - Date.parse(lastAt!) < 86_400_000) ? true : showsAgo ? "hourly" : false);
-  // The desk: who sits here, one word, the thin edge of its steps (a main ticket's tasks while it has none of its own).
+  // The desk: who sits here, one word, the count of its steps (a main ticket's tasks while it has none of its own).
   const desk = cardDesk(ticket, ai, { now, works: !ownWorking && familyWorks && !att ? (fc?.line ? familyLineText(fc.line, fc) : "its tasks work") : null, tasks: fc ? taskCount(fc) : null });
   const [picking, setPicking] = useState(false);
   // What the last run says now behaves differently (or a warning that it named nothing), under its last message.
@@ -292,7 +292,9 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   const planFact = cardPlan(used, ai);
   const capped = overCap(ticket);
   const facts: { key: string; node: ReactNode }[] = [];
-  if (fc && stepsShown(fc)) facts.push({ key: "steps", node: (
+  const taskProgress = fc && !att && working && (desk.state === "plain" || (desk.state === "working" && !ticket.desk?.step && !ticket.stalled)) && taskCount(fc).total
+    ? stepsText(fc) : null;
+  if (fc && !taskProgress && stepsShown(fc)) facts.push({ key: "steps", node: (
     <span title={workingNames.length ? `Working now:\n${workingNames.join("\n")}` : "No task is working now"}>{stepsText(fc)}</span>
   ) });
   if (planFact) facts.push({ key: "plan", node: (
@@ -302,8 +304,10 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
     </span>
   ) });
 
-  if (ownWorking && ticket.runStartedAt) facts.push({ key: "time", node: <Elapsed since={ticket.runStartedAt} sep={false} /> });
-  else if (lastAt && !working) facts.push({ key: "time", node: <time dateTime={lastAt} title={fullTime(lastAt)}>{timeAgo(lastAt)}</time> });
+  const cardTime = ownWorking && ticket.runStartedAt ? <Elapsed since={ticket.runStartedAt} sep={false} />
+    : lastAt && !working ? <time dateTime={lastAt} title={fullTime(lastAt)}>{timeAgo(lastAt)}</time> : null;
+  const deskShown = ticket.status !== "backlog" || !!ticket.teammate || !!att || desk.state !== "plain";
+  if (!deskShown && cardTime) facts.push({ key: "time", node: cardTime });
   // A main ticket's plan runs in the background: its card shows In progress instead, unless it stopped.
   const planPill = ticket.plan && ticket.plan.state !== "done" && !(ticket.main && (ticket.plan.state === "running" || ticket.plan.state === "finishing")) && (
     <span className={`badge plan ${ticket.plan.state}`} title="This ticket's plan runs its tasks">
@@ -338,19 +342,19 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   const ref = useRef<HTMLElement>(null);
   const onDelivered = useCardResult(ticket, dragging ? undefined : limit?.slug, ref);
   useEffect(() => (moving && ref.current ? watchMotion(ref.current) : undefined), [moving]);
-  // The combined row is already described by -turn. Avoid announcing it twice or repeating the quiet time.
   const combined = desk.state === "working";
   const activity = showActivity ? (
     // Keyed on the text, so each new step fades in instead of swapping.
-    <div key={ticket.lastActivity!} id={a11yId && !combined ? `${a11yId}-line` : undefined} className="card-activity" title={step ? `${ticket.lastActivity!}\n${step.quiet ? "No new step" : "Last step"} ${step.text} ago` : ticket.lastActivity!}>
+    <div key={ticket.lastActivity!} id={a11yId ? `${a11yId}-line` : undefined} className="card-activity" title={step ? `${ticket.lastActivity!}\n${step.quiet ? "No new step" : "Last step"} ${step.text} ago` : ticket.lastActivity!}>
       <span className="activity-text">{ticket.lastActivity}</span>
       {step && !(combined && ticket.stalled?.minutes) && <span className={`step-age${step.quiet ? " quiet" : ""}`}>{step.quiet ? ` · quiet for ${step.text}` : ` · ${step.text}`}</span>}
     </div>
   ) : null;
-  // Leave the line off an unassigned idea.
-  const deskShown = ticket.status !== "backlog" || !!ticket.teammate || !!att || desk.state !== "plain";
   // What it waits for in full, over the word. A main ticket's "with you" steps count as tasks of its own.
   const attWhy = att?.kind === "limit" ? chromeWaitText(ticket) ?? limitLabel(ticket) : att?.label;
+  const needsDetail = att && desk.state === "needs" && desk.note && (att.kind === "blocked" || att.kind === "questions");
+  const rowDesk = taskProgress ? { ...desk, state: "working" as const, word: "Working", note: taskProgress }
+    : needsDetail ? { ...desk, note: "" } : desk;
   const runEdge = (working || !!huddleLine) && !att && !pinned;
   return (
     <ChatBot.Provider value={ai}>
@@ -376,30 +380,31 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
       {done && followUp}
       {part?.note && <div className="card-shown-note" title={part.note}>{part.note}</div>}
       {via && <div className="card-via" title={`Found in the step “${via}”`}>via {via}</div>}
-      {note && (
-        <div key={note.text} className={`card-note${note.fresh ? " fresh" : ""}`} title={`${sits}'s note: ${note.text}`}>{note.text}</div>
-      )}
-      {deskShown && <CardDeskLine activity={activity} onDelivered={onDelivered} ticketId={ticket.id} desk={desk} ai={ai} id={a11yId && `${a11yId}-turn`} title={att ? attWhy : undefined} onPick={limit && !dragging && desk.pick ? () => setPicking(true) : undefined} />}
-      {picking && limit && <CarrySheet slug={limit.slug} ticket={ticket} onClose={() => setPicking(false)} />}
-      {showActivity ? (!combined && activity) : last && !signIn && previewShown(boardColumnOf(ticket)) && (
-        <div className="card-last" title={last.text}>
-          {(!deskShown || !desk.who || lastWho(last, sits) !== sits) && <span className={`who ${last.role}`}>{lastWho(last, sits)}: </span>}
-          {plainPreview(last.from === "huddle" ? digestPreview(last.text) : last.text)}
-        </div>
-      )}
       {/* A schedule's ticket waiting in Ready for its AI or pinned Claude account: the server's plain reason. */}
       {aiWait && (
         <div className="card-ai-wait" title={aiWait}><ClockIcon size={12} strokeWidth={1.8} /><span>{aiWait}</span></div>
       )}
+      {!aiWait && (needsDetail ? (
+        <div className="card-note" id={a11yId && `${a11yId}-line`}>{attWhy || desk.note}</div>
+      ) : tryIt && (!att || att.kind === "review") ? (
+        <div className={`card-try${tryIt.warn ? " warn" : ""}`} title={tryIt.text}>
+          {tryIt.warn ? tryIt.text : <><span className="card-try-label">Try this:</span> {tryIt.text}</>}
+        </div>
+      ) : note?.fresh && !att && !quiet ? (
+        <div key={note.text} className="card-note fresh" title={note.text}>{note.text}</div>
+      ) : activity && !att ? activity : last && !signIn && previewShown(boardColumnOf(ticket)) ? (
+        <div className="card-last" title={last.text}>
+          {(!deskShown || !desk.who || lastWho(last, sits) !== sits) && <span className={`who ${last.role}`}>{lastWho(last, sits)}: </span>}
+          {plainPreview(last.from === "huddle" ? digestPreview(last.text) : last.text)}
+        </div>
+      ) : note && !att ? <div className="card-note" title={note.text}>{note.text}</div> : null)}
+
+      {deskShown && <CardDeskLine time={cardTime} onDelivered={onDelivered} ticketId={ticket.id} desk={rowDesk} ai={ai} id={a11yId && `${a11yId}-turn`} title={att ? attWhy : taskProgress ? workingNames.join(", ") : undefined} onPick={limit && !dragging && desk.pick ? () => setPicking(true) : undefined} />}
+      {picking && limit && <CarrySheet slug={limit.slug} ticket={ticket} onClose={() => setPicking(false)} />}
       {/* With several Claude accounts: which one this run uses ("Runs on B", "Uses your Chrome · runs on A"). */}
       {/* Claude's accounts only: another AI's run isn't on one (the server still notes the board's Claude account). */}
       {ai !== "claude" ? null : ownWorking && accountSwapText(ticket) ? <div className="card-acct swap">{accountSwapText(ticket)}</div>
         : ownWorking && cardAccountLine(ticket) && <div className="card-acct">{cardAccountLine(ticket)}</div>}
-      {tryIt && (
-        <div className={`card-try${tryIt.warn ? " warn" : ""}`} title={tryIt.text}>
-          {tryIt.warn ? tryIt.text : <><span className="card-try-label">Try this:</span> {tryIt.text}</>}
-        </div>
-      )}
       {(pill || facts.length > 0 || modelWarn || ticket.scheduleId || ticket.needs?.length || ticket.devices || ticket.signInPause || (!done && followUp) || shape || sameFiles || bigChange || ideas || hasJobs || ticket.terminalOpen || extras.length > 0) && (
         <div className="card-meta" id={a11yId && `${a11yId}-meta`}>
           {pill}
