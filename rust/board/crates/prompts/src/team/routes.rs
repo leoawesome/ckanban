@@ -190,6 +190,11 @@ pub fn answer(team: &Team, call: &Call) -> Answer {
             if p.get(3).map(String::as_str) == Some("first") {
                 return done(201, team.make_first(slug, &b).and_then(|_| team.people(slug)));
             }
+            if matches!(b["scope"].as_str(), Some("inherit" | "core")) || b.get("expected").is_some() || b.get("boardOverride").is_some() {
+                let name = b["name"].as_str().unwrap_or("").trim().trim_start_matches('@');
+                let scope = scope_of(&b);
+                return done(200, team.save_defaults(slug, scope.as_str().unwrap_or(""), name, b.get("boardOverride"), b.get("expected")).and_then(|_| team.people(slug)));
+            }
             let Some(level) = Level::of(Some(&scope_of(&b))) else { return err(400, "scope must be board or global") };
             let Some(name) = get(&b, "name").and_then(Value::as_str).filter(|n| !n.trim().is_empty()) else {
                 return err(400, "name is required: the teammate to make the default");

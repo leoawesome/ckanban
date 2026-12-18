@@ -666,3 +666,157 @@ fn a_teammate_the_user_made_means_no_setup_one_a_review_added_does_not() {
     assert_eq!(team.people("a").unwrap()["needsFirst"], false);
     assert_eq!(call(&team, "POST", "profiles/a/teammates/first", json!({ "ai": "claude" })).0, 409);
 }
+
+#[test]
+fn core_agent_only_changes_future_work() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    old_folder(root);
+    let team = Team::new(root);
+    run(&team, &["claude"], &mut |_| true).unwrap();
+    let pick = |slug: &str, scope: &str, name: &str| {
+        let (s, v) = call(&team, "POST", &format!("profiles/{slug}/teammates/default"), json!({ "name": name, "scope": scope }));
+        assert_eq!(s, 200, "{v}");
+        v
+    };
+    let old = read(&root.join("profiles/a/profile.json"));
+    assert_eq!(call(&team, "POST", "profiles/a/teammates/default", json!({"scope":"core","name":"qa"})).0, 400);
+    let first = pick("b", "core", "claude");
+    assert_eq!(team.people("a").unwrap()["default"], "claude");
+    assert_eq!(read(&root.join("profiles/a/profile.json")), old);
+    assert_eq!(team.who("a").default().unwrap()["name"], "codex");
+    board(root, "new", json!({"provider":"codex"}));
+    assert_eq!(team.people("new").unwrap()["default"], "claude");
+    assert_eq!(pick("a", "board", "qa")["boardOverride"], "qa");
+    pick("a", "core", "codex");
+    let back = pick("a", "core", "claude");
+    assert_ne!(first["coreRevision"], back["coreRevision"]);
+    assert_eq!(back["default"], "qa");
+    assert_eq!(pick("a", "inherit", "")["default"], "claude");
+    pick("b", "core", "codex");
+    assert_eq!(Team::new(root).people("a").unwrap()["default"], "codex");
+}
+
+fn defaults_fixture(root: &Path) -> Team {
+    old_folder(root);
+    let team = Team::new(root);
+    run(&team, &["claude"], &mut |_| true).unwrap();
+    team
+}
+
+#[test]
+fn guarded_defaults_reject_stale_tabs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let team = defaults_fixture(tmp.path());
+    let save = |body| call(&team, "POST", "profiles/a/teammates/default", body);
+    let old = json!({"coreRevision":0,"default":"codex","boardOverride":null});
+    team.set_core("b","claude").unwrap();
+    assert_eq!(save(json!({"scope":"board","name":"qa","expected":old})).0,409);
+    let first = json!({"coreRevision":1,"default":"claude","boardOverride":null});
+    assert_eq!(save(json!({"scope":"board","name":"qa","expected":first})).0,200);
+    assert_eq!(save(json!({"scope":"inherit","expected":first})).0,409);
+    assert_eq!(team.people("a").unwrap()["default"],"qa");
+}
+
+#[test]
+fn guarded_defaults_validate_both_before_saving() {
+    let tmp = tempfile::tempdir().unwrap();
+    let team = defaults_fixture(tmp.path());
+    let save = |local: &str| call(&team, "POST", "profiles/a/teammates/default",
+        json!({"scope":"core","name":"claude","boardOverride":local,"expected":{"coreRevision":0,"default":"codex","boardOverride":null}}));
+    assert_eq!(save("gone").0,404);
+    assert_eq!(team.people("a").unwrap()["coreRevision"],0);
+    assert_eq!(save("qa").0,200);
+    assert_eq!(team.people("a").unwrap()["default"],"qa");
+    assert_eq!(team.people("b").unwrap()["default"],"claude");
+}
+
+#[test]
+fn guarded_defaults_transfer_and_restore_only_affected_rows() {
+    use ckanban_board_prompts::team::{layers::Level, removal::Takers};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let team = defaults_fixture(root);
+    team.set_core("b","reviewer").unwrap();
+    team.set_default("b","reviewer",Level::Board).unwrap();
+    team.set_default("c","codex",Level::Board).unwrap();
+    write(&root.join("profiles/a/huddle-presets.json"),json!([{"name":"reviewer","prompt":"Local."}]));
+    let t = team.delete_target("b","reviewer",Some("global"),false).unwrap();
+    assert!(team.holds(&t).default_everywhere);
+    let plan = team.plan_removal(&t,&Takers{default:Some("claude".into()),..Default::default()}).unwrap();
+    team.apply_removal("b","reviewer",Level::Global,&plan).unwrap();
+    assert_eq!(team.people("a").unwrap()["default"],"reviewer");
+    assert_eq!(team.people("b").unwrap()["boardOverride"],"claude");
+    assert_eq!(team.people("c").unwrap()["default"],"codex");
+    assert_eq!(team.people("b").unwrap()["coreRevision"],2);
+    let file = root.join("huddle-presets.json");
+    let before = read(&file);
+    let mut reused = before.clone();
+    reused.as_array_mut().unwrap().push(json!({"name":"reviewer","prompt":"New."}));
+    write(&file,reused);
+    assert_eq!(team.people("b").unwrap()["default"],"claude");
+    write(&file,before);
+    team.inherit_core("b").unwrap();
+    team.undo_removal("b",Level::Global,&mut [plan],0).unwrap();
+    assert_eq!(team.people("b").unwrap()["coreAgent"],"reviewer");
+    assert_eq!(team.people("b").unwrap()["coreRevision"],3);
+    assert_eq!(team.people("b").unwrap()["boardOverride"],Value::Null);
+    assert_eq!(team.people("a").unwrap()["boardOverride"],Value::Null);
+}
+
+#[test]
+fn guarded_defaults_rename_keeps_the_local_version() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let team = defaults_fixture(root);
+    team.set_core("b","reviewer").unwrap();
+    write(&root.join("profiles/a/huddle-presets.json"),json!([{"name":"reviewer","prompt":"Local."}]));
+    team.rename_preset("b","reviewer",Some(&json!("checker")),Some("global")).unwrap();
+    assert_eq!(team.people("b").unwrap()["coreRevision"],2);
+    assert_eq!(team.people("b").unwrap()["default"],"checker");
+    assert_eq!(team.people("a").unwrap()["default"],"reviewer");
+    team.rename_preset("a","reviewer",Some(&json!("mine")),Some("board")).unwrap();
+    assert_eq!(team.people("a").unwrap()["boardOverride"],"mine");
+}
+
+#[cfg(unix)]
+#[test]
+fn guarded_defaults_roll_back_when_the_shared_write_fails() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let team = defaults_fixture(root);
+    // Only the second atomic replacement fails. The board directory remains writable.
+    let original = fs::metadata(root).unwrap().permissions();
+    fs::set_permissions(root, fs::Permissions::from_mode(0o500)).unwrap();
+    let result = call(&team,"POST","profiles/a/teammates/default",json!({"scope":"core","name":"claude","boardOverride":"qa"}));
+    fs::set_permissions(root,original).unwrap();
+    assert_eq!(result.0,500);
+    assert_eq!(team.people("a").unwrap()["coreRevision"],0);
+    assert_eq!(team.people("a").unwrap()["boardOverride"],Value::Null);
+}
+
+#[test]
+fn guarded_defaults_settings_and_team_requests() {
+    let tmp = tempfile::tempdir().unwrap();
+    let team = defaults_fixture(tmp.path());
+    let save = |body| {
+        let (status, list) = call(&team, "POST", "profiles/a/teammates/default", body);
+        assert_eq!(status, 200, "{list}");
+        list
+    };
+    let legacy = json!({"coreRevision":0,"default":"codex","boardOverride":null});
+    let inherited = json!({"coreRevision":1,"default":"claude","boardOverride":null});
+    let overridden = json!({"coreRevision":1,"default":"codex","boardOverride":"codex"});
+    let first = save(json!({"scope":"core","name":"claude","expected":legacy}));
+    assert_eq!(first["default"],"claude");
+    assert_eq!(first["boardOverride"],Value::Null);
+    for reset_name in ["codex", ""] {
+        let local = save(json!({"scope":"board","name":"codex","expected":inherited}));
+        assert_eq!(local["boardOverride"],"codex");
+        let reset = save(json!({"scope":"inherit","name":reset_name,"expected":overridden}));
+        assert_eq!(reset["default"],"claude");
+        assert_eq!(reset["boardOverride"],Value::Null);
+    }
+    assert_eq!(team.people("b").unwrap()["default"],"claude");
+}

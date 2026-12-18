@@ -16,6 +16,8 @@ let sent: { method: string; path: string; body: any }[] = [];
 globalThis.fetch = (async (url: string, init?: RequestInit) => {
   const path = String(url).replace(/^https?:\/\/[^/]+/, ""), method = init?.method ?? "GET";
   if (method !== "GET") sent.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : null });
+  const answer = answers[`${method} ${path}`];
+  if (answer instanceof Response) return answer.clone();
   return new Response(JSON.stringify(answers[`${method} ${path}`] ?? {}), { headers: { "content-type": "application/json" } });
 }) as never;
 
@@ -227,7 +229,7 @@ test("Board settings saves the default for this board only, with Save", async ()
   expect(sent).toEqual([]);
   expect(document.querySelectorAll(".bset-ai-head .badge.plan").length).toBe(0);
   await click(button("Save"));
-  expect(sent).toEqual([{ method: "POST", path: path + "/default", body: { name: "codex", scope: "board" } }]);
+  expect(sent).toEqual([{ method: "POST", path: path + "/default", body: { name: "codex", scope: "board", expected: { coreRevision: 0, default: "claude", boardOverride: null } } }]);
   expect(button("Default teammate").textContent).toContain("@codex");
   expect(button("Save").disabled).toBe(true);
 });
@@ -327,3 +329,111 @@ for (const scenario of ["untouched", "reset", "override", "main model", "default
     expect(saved[0].effort).toBe(explicit ? "low" : undefined);
   });
 }
+
+const defaultsPath = "/api/profiles/demo/teammates";
+const defaultsPost = `POST ${defaultsPath}/default`;
+const defaultsGet = `GET ${defaultsPath}`;
+function choices(coreAgent: string | null, boardOverride: string | null = null) {
+  const start = boardOverride ?? coreAgent ?? "codex";
+  return {
+    coreAgent, coreRevision: coreAgent ? 1 : 0, boardOverride, default: start,
+    teammates: ["claude", "codex"].map(name => ({ ...mate(name, name, { isDefault: name === start }), shared: true })),
+  };
+}
+async function settings() {
+  const { BoardSettingsDialog } = await import("../settings/BoardSettingsDialog");
+  providers("claude", "codex");
+  answers["GET /api/plan"] = { plans: { claude: {} } };
+  answers["GET /api/claude-signin/accounts"] = { accounts: [] };
+  answers[defaultsGet] = choices(null);
+  await render(createElement(BoardSettingsDialog, {
+    profile: { slug: "demo", name: "Demo", path: "/demo" } as import("../../lib/api").Profile,
+    onClose() {}, onSaved() {}, onDeleted() {}, onManageAccounts() {},
+  }));
+  await click(document.querySelector<HTMLElement>('[data-sec="ai"]')!);
+}
+async function choose(field: string, value: string) {
+  await click(button(field));
+  await click([...document.querySelectorAll<HTMLElement>('[role="option"]')].find(el => el.textContent?.includes(value))!);
+}
+const legacy = { coreRevision: 0, default: "codex", boardOverride: null };
+const inherited = { coreRevision: 1, default: "claude", boardOverride: null };
+const overridden = { coreRevision: 1, default: "codex", boardOverride: "codex" };
+
+for (const local of [false, true]) test(`Settings Save activates the core in one request, override ${local}`, async () => {
+  await settings();
+  await choose("Core agent", "@claude");
+  expect(button("Default teammate").textContent).toContain("Use core agent");
+  if (local) await choose("Default teammate", "@codex");
+  answers[defaultsPost] = choices("claude", local ? "codex" : null);
+  await click(button("Save"));
+  expect(sent).toEqual([{ method: "POST", path: defaultsPath + "/default",
+    body: { name: "claude", scope: "core", expected: legacy, ...(local ? { boardOverride: "codex" } : {}) } }]);
+  expect(button("Save").disabled).toBe(true);
+  expect(button("Core agent").textContent).toContain("@claude");
+  expect(button("Default teammate").textContent).toContain(local ? "@codex" : "Use core agent");
+  if (local) {
+    await choose("Default teammate", "Use core agent");
+    answers[defaultsPost] = choices("claude");
+    await click(button("Save"));
+    expect(sent[1].body).toEqual({ name: "", scope: "inherit", expected: overridden });
+    expect(button("Default teammate").textContent).toContain("Use core agent");
+    expect(button("Save").disabled).toBe(true);
+  }
+});
+
+test("Settings Save reloads after a conflict and discards the stale board choice", async () => {
+  await settings();
+  await choose("Default teammate", "@claude");
+  answers[defaultsGet] = choices("claude", "codex");
+  answers[defaultsPost] = Response.json({ error: "Someone changed the defaults." }, { status: 409 });
+  await click(button("Save"));
+  expect(sent[0].body).toEqual({ name: "claude", scope: "board", expected: legacy });
+  expect(document.body.textContent).toContain("Someone changed the defaults.");
+  expect(button("Core agent").textContent).toContain("@claude");
+  expect(button("Default teammate").textContent).toContain("@codex");
+  expect(button("Save").disabled).toBe(true);
+});
+
+test("Team Make default and Use core agent refresh the selected teammate after each save", async () => {
+  const { TeamTab } = await import("../team/Team");
+  providers("claude", "codex");
+  answers[defaultsGet] = choices("claude");
+  answers["GET /api/profiles/demo/teammate-gallery"] = gallery("claude", ["claude", "codex"]);
+  answers["GET /api/profiles/demo/memory"] = { lines: [] };
+  answers["GET /api/team-usage"] = { teammates: {}, templates: {} };
+  answers["GET /api/claude-signin/accounts"] = { accounts: [] };
+  for (const name of ["claude", "codex"]) answers[`${defaultsGet}/${name}/now`] = { places: [] };
+  await render(createElement(TeamTab, { slug: "demo", boardName: "Demo", active: true, openTicket: null, onStartHuddle() {} }));
+  await click(button(/codex/i));
+  answers[defaultsPost] = answers[defaultsGet] = choices("claude", "codex");
+  await click(button("Make default"));
+  expect(sent).toEqual([{ method: "POST", path: defaultsPath + "/default", body: { name: "codex", scope: "board", expected: inherited } }]);
+  expect(document.querySelector(".tp-title")?.textContent).toContain("Default");
+  answers[defaultsPost] = answers[defaultsGet] = choices("claude");
+  await click(button("Use core agent"));
+  expect(sent[1].body).toEqual({ name: "codex", scope: "inherit", expected: overridden });
+  expect(button("Use core agent")).toBeUndefined();
+  expect(button("Make default")).toBeTruthy();
+  answers[defaultsPost] = Response.json({ error: "Defaults changed." }, { status: 409 });
+  answers[defaultsGet] = choices("claude", "codex");
+  await click(button("Make default"));
+  expect(sent[2].body).toEqual({ name: "codex", scope: "board", expected: inherited });
+  expect(button("Use core agent")).toBeTruthy();
+  expect(button("Make default")).toBeUndefined();
+});
+
+test("Settings keeps both picks available for retry after a failed combined save", async () => {
+  await settings();
+  await choose("Core agent", "@claude");
+  await choose("Default teammate", "@codex");
+  answers[defaultsPost] = Response.json({ error: "Could not save both choices." }, { status: 500 });
+  await click(button("Save"));
+  expect(document.body.textContent).toContain("Could not save both choices.");
+  expect(button("Save").disabled).toBe(false);
+  answers[defaultsPost] = choices("claude", "codex");
+  await click(button("Save"));
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).toEqual(sent[0]);
+  expect(button("Save").disabled).toBe(true);
+});

@@ -6,6 +6,8 @@
   "type": "object",
   "additionalProperties": true,
   "properties": {
+    "coreAgent": { "type": "string", "description": "Explicit all-board teammate for new tickets and Ask." },
+    "coreRevision": { "type": "integer", "minimum": 0, "description": "Changes on each different explicit core choice." },
     "default": { "type": "string", "description": "A teammate's handle (huddle-presets.json). One that no longer exists: the teammate of the board's AI." },
     "jobs": {
       "type": "object",

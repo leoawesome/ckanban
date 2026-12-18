@@ -2,7 +2,7 @@
 use super::{Refused, Teammates, refused};
 use crate::team::{layers::Level, memory};
 use crate::tickets::files;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 impl Teammates {
@@ -89,8 +89,20 @@ impl Teammates {
                 }
                 Ok(result)
             }
+            "core" if scope == Some(Level::Global) => {
+                self.team.set_core(slug, name()?)?;
+                self.core.bus.emit_json(json!({ "type": "core-agent.updated" }));
+                self.list(slug)
+            }
+            "inherit" => {
+                self.team.inherit_core(slug)?;
+                self.list(slug)
+            }
             "default" => {
                 self.team.set_default(slug, name()?, scope.unwrap_or(Level::Board))?;
+                if scope == Some(Level::Global) {
+                    self.core.bus.emit_json(json!({ "type": "core-agent.updated" }));
+                }
                 self.look_at_alerts();
                 self.list(slug)
             }

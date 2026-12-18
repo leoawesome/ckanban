@@ -46,6 +46,10 @@ pub struct Who {
     /// The user's teammates on this board (all boards' and its own, merged), as saved.
     pub rows: Vec<Obj>,
     default: Option<String>,
+    // Only new work follows the core. Old desks and jobs still resolve their original defaults.
+    pub core_agent: Option<String>,
+    pub board_override: Option<String>,
+    pub core_revision: u64,
     jobs: Map<String, Value>,
     /// The board isn't moved to the one list yet, or its teammates can't be read (`waiting`).
     waiting: bool,
@@ -72,14 +76,23 @@ impl Who {
         let jobs_in = |m: Option<&Map<String, Value>>, k: &str| m.and_then(|m| m.get(k)).and_then(Value::as_object).cloned();
         let mut jobs = jobs_in(global, "jobs").unwrap_or_default();
         jobs.extend(jobs_in(profile, JOBS_KEY).unwrap_or_default());
-        Who { rows, default, jobs, waiting: false }
+        let core_agent = text(global, "coreAgent").filter(has).map(str::to_owned);
+        let board_override = text(profile, "coreOverride").filter(has).map(str::to_owned);
+        let core_revision = global.and_then(|g| g.get("coreRevision")?.as_u64()).unwrap_or_default();
+        Who { rows, default, jobs, core_agent, board_override, core_revision, waiting: false }
     }
 
     /// A board whose older settings are still the only truth: the one-time move hasn't done it (yet), or its teammates
     /// file can't be read now. Its AIs have no teammates and there is no default, so runs, chats and guests work on the
     /// settings as before, and nothing is written over them. The user's own teammates are there.
     pub fn waiting(rows: Vec<Obj>) -> Who {
-        Who { rows: rows.into_iter().filter(|r| presets::ai_of(r).is_none()).collect(), waiting: true, default: None, jobs: Map::new() }
+        Who { rows: rows.into_iter().filter(|r| presets::ai_of(r).is_none()).collect(), waiting: true, ..Default::default() }
+    }
+
+    /// A new ticket must save this seat, even if it matches the legacy board AI.
+    pub fn starter(&self) -> Option<&str> {
+        let core = self.core_agent.as_deref()?;
+        Some(self.board_override.as_deref().unwrap_or(core))
     }
 
     pub fn is_waiting(&self) -> bool {

@@ -11,6 +11,14 @@ export interface ChatLike { id: string; face: string; running: boolean }
 /** A face id kept in this browser before every Claude account shared one face (`claude:b`) as it is now. */
 export const faceId = (id: string): string => (id.startsWith("claude:") ? DEFAULT_CHAT_AI : id);
 
+/** Keep the manual choice across reloads. A revision also catches A to B to A while the page was closed. */
+export function askFace(ais: FloatingAi[] | null, saved: string, revision: number, starter?: string | null): string {
+  const [version, id] = saved.includes("|") ? saved.split("|") : ["0", saved];
+  const manual = Number(version) === revision && id ? faceId(id) : null;
+  if (manual && (!ais || ais.some((a) => a.id === manual))) return manual;
+  return starter ?? firstAi(ais)?.id ?? DEFAULT_CHAT_AI;
+}
+
 /** The AI a face id runs on, as far as the id says (a teammate's AI comes with the list). */
 export const kindOfId = (id: string): NamedBot => (id === "codex" || id === "gemini" || id === "grok" ? id : "claude");
 

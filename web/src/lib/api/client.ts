@@ -251,8 +251,12 @@ export const api = {
   firstTeammate: (slug: string, first: { ai: ProviderId; name?: string; also?: ProviderId[] }) =>
     req<Teammates>("POST", `/api/profiles/${encodeURIComponent(slug)}/teammates/first`, first),
   /** Who starts at every new ticket (scope: this board or every board). */
-  setDefaultTeammate: (slug: string, name: string, scope: Level) =>
-    req<Teammates>("POST", `/api/profiles/${encodeURIComponent(slug)}/teammates/default`, { name, scope }),
+  setDefaultTeammate: (slug: string, name: string, scope: Level | "core" | "inherit",
+    prior?: Pick<Teammates, "coreRevision" | "default" | "boardOverride">, boardOverride?: string | null) =>
+    req<Teammates>("POST", `/api/profiles/${encodeURIComponent(slug)}/teammates/default`, {
+      name, scope, boardOverride,
+      expected: prior && { coreRevision: prior.coreRevision ?? 0, default: prior.default, boardOverride: prior.boardOverride ?? null },
+    }),
   /** Where a teammate is right now on this board. */
   teammateNow: (slug: string, name: string) => req<TeammateNow>("GET", `/api/profiles/${encodeURIComponent(slug)}/teammates/${encodeURIComponent(name)}/now`),
   /** Edits a saved teammate (any, an AI's own too): only the fields given change. */

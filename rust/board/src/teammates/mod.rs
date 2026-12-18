@@ -160,6 +160,9 @@ impl Teammates {
                 if !a.success {
                     return Err(Refused { status: a.status, body: a.value });
                 }
+                if matches!(body(call)?["scope"].as_str(), Some("core" | "global")) {
+                    self.core.bus.emit_json(json!({ "type": "core-agent.updated" }));
+                }
                 self.look_at_alerts();
                 self.list(slug)
             }

@@ -161,7 +161,7 @@ pub fn worker(s: &Obj, who: &Who) -> Option<Worker> {
     }
     match text("provider").and_then(choice::ai_id).or_else(|| text("account").map(|_| CLAUDE)) {
         Some(ai) => who.of_ai(ai).map(|p| Worker { name: name(p), named: true }),
-        None => who.default().map(|p| Worker { name: name(p), named: false }),
+        None => who.starter().map(str::to_owned).or_else(|| who.default().map(name)).map(|name| Worker { name, named: false }),
     }
 }
 

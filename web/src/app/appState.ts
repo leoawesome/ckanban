@@ -3,7 +3,7 @@ import { toast } from "../components/toast";
 import { hasOpenPr } from "../features/board/boardStats";
 
 export const LAST_PROFILE = "ckanban.profile";
-/** Who the phone's Ask tab last talked to (a face id, this browser). */
+/** Last manual Ask choice on this device (core revision and face id, formerly only a face id). */
 export const ASK_AI_KEY = "ckanban.askAi";
 /** "Look around the board first" on setup's empty desk: it doesn't open by itself again on this board, in this browser. */
 const setupSkipKey = (slug: string) => `ckanban.setupSkipped.${slug}`;

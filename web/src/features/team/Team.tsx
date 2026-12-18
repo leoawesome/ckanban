@@ -190,12 +190,17 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
   const accountsState = useClaudeAccounts();
   const accountList = accountsState?.accounts?.map(({ id, name }) => ({ id, name })) ?? null;
 
-  const makeDefault = async (m: Teammate) => {
+  const makeDefault = async (m: Teammate, inherit = false) => {
+    if (!team) return;
+    setErr(null);
     try {
-      await api.setDefaultTeammate(slug, m.name, "board");
+      const saved = await api.setDefaultTeammate(slug, m.name, inherit ? "inherit" : "board", team);
       await reloadMates();
-      toast(`@${m.name} starts at every new desk now`, { tone: "ok" });
-    } catch (e) { fail(e); }
+      toast(`@${saved.default} starts at every new desk now`, { tone: "ok" });
+    } catch (e) {
+      await reloadMates();
+      toast((e as Error).message, { tone: "error" });
+    }
   };
   const startDelete = (m: Teammate) => {
     setErr(null);
@@ -281,6 +286,7 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
                       onLearned: () => setSheet({ kind: "learned", name: cur.name }),
                       onShared: () => { setView("memory"); setPhoneOpen(false); },
                       onMakeDefault: () => void makeDefault(cur),
+                      onInherit: team?.boardOverride === cur.name ? () => void makeDefault(cur, true) : undefined,
                       onDelete: () => startDelete(cur),
                       onOpenTicket, onOpenHuddle,
                       onStartMeeting: () => onStartHuddle({ preset: cur.name }),

@@ -23,14 +23,20 @@ import type { BoardForm } from "./useBoardForm";
 const FACE = 24;
 
 /** The board's teammates; null while they load. `failed`: they couldn't be read. */
-export function useBoardTeammates(slug: string): { list: BoardTeammates | null; failed: boolean; load: () => void; saveDefault: (name: string) => Promise<void> } {
+export function useBoardTeammates(slug: string) {
   const [state, setState] = useState<{ list: BoardTeammates | null; failed: boolean }>({ list: null, failed: false });
-  const load = useCallback(() => {
-    api.teammates(slug).then((list) => setState({ list, failed: false })).catch(() => setState((s) => ({ ...s, failed: true })));
+  const load = useCallback(async () => {
+    try {
+      setState({ list: await api.teammates(slug), failed: false });
+    } catch {
+      setState({ list: null, failed: true });
+    }
   }, [slug]);
-  useEffect(load, [load]);
-  const saveDefault = async (name: string) => {
-    const list = await api.setDefaultTeammate(slug, name, "board");
+  useEffect(() => { void load(); }, [load]);
+  const saveDefault = async (core: string | undefined, local: string | undefined) => {
+    if (!state.list) throw new Error("Reload the teammates before saving.");
+    const list = await api.setDefaultTeammate(slug, core ?? local ?? "", core ? "core" : local ? "board" : "inherit",
+      state.list, core && local !== undefined ? local || null : undefined);
     setState({ list, failed: false });
   };
   return { ...state, load, saveDefault };

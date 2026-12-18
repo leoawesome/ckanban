@@ -115,7 +115,7 @@ impl Team {
         let everywhere = t.level == Level::Global;
         let global = read_global(&self.dir.root);
         let mut h = Holds {
-            default_everywhere: everywhere && global.as_ref().and_then(|g| text(g, "default")) == Some(t.name.as_str()),
+            default_everywhere: everywhere && ["default", "coreAgent"].iter().any(|k| global.as_ref().and_then(|g| text(g, k)) == Some(t.name.as_str())),
             alerts: everywhere && does(None, ALERTS),
             small: everywhere && does(None, SMALL),
             ..Default::default()
@@ -125,7 +125,7 @@ impl Team {
             if who.is_waiting() {
                 continue;
             }
-            if is(who.default()) {
+            if is(who.default()) || who.starter() == Some(t.name.as_str()) {
                 h.default_on.push(b.clone());
             }
             if does(Some(b), SMALL) && (!h.small || board_job(self.profile_map(b).as_ref()) == Some(t.name.as_str())) {
@@ -210,8 +210,13 @@ impl Team {
         if !t.reset {
             let gjob = |k: &str| global.get("jobs").and_then(|j| j.get(k)).and_then(Value::as_str);
             let me = Some(t.name.as_str());
+            let legacy = global.get("default").and_then(Value::as_str) == me && t.level == Level::Global;
+            let core = global.get("coreAgent").and_then(Value::as_str) == me && t.level == Level::Global;
             if t.level == Level::Global {
-                if h.default_everywhere {
+                if core {
+                    pick(None, "coreAgent", me, to.default.as_deref());
+                }
+                if legacy {
                     pick(None, "default", me, to.default.as_deref());
                 }
                 for (k, mine, next) in [(ALERTS, h.alerts, &to.alerts), (SMALL, h.small, &to.small)] {
@@ -222,7 +227,10 @@ impl Team {
                 // A board with its own teammate of the name means that one, now said by itself.
                 for b in self.boards().into_iter().filter(|b| !t.boards.contains(b)) {
                     let p = self.profile_map(&b);
-                    if h.default_everywhere && p.as_ref().and_then(|p| text(p, DEFAULT_KEY)).is_none() && !self.who(&b).is_waiting() {
+                    if core && p.as_ref().and_then(|p| text(p, "coreOverride")).is_none() {
+                        pick(Some(&b), "coreOverride", None, me);
+                    }
+                    if legacy && p.as_ref().and_then(|p| text(p, DEFAULT_KEY)).is_none() && !self.who(&b).is_waiting() {
                         pick(Some(&b), "default", None, me);
                     }
                     if gjob(SMALL) == me && board_job(p.as_ref()).is_none() {
@@ -233,7 +241,10 @@ impl Team {
             for b in &t.boards {
                 let p = self.profile_map(b);
                 let (own, job) = (p.as_ref().and_then(|p| text(p, DEFAULT_KEY)), board_job(p.as_ref()));
-                if own == me || (h.default_on.contains(b) && !h.default_everywhere) {
+                if p.as_ref().and_then(|p| text(p, "coreOverride")) == me {
+                    pick(Some(b), "coreOverride", me, to.default.as_deref());
+                }
+                if own == me || (!legacy && self.who(b).default().map(name_of) == me) {
                     pick(Some(b), "default", own, to.default.as_deref());
                 }
                 if job == me || h.small_on.contains(b) {
@@ -293,6 +304,7 @@ impl Team {
     /// A fresh undo must not consume the record if another save claimed the
     /// name. Recovery and rollback may already have restored some rows.
     pub fn restore_removal(&self, slug: &str, level: Level, plans: &mut [Value], at: usize, fresh: bool) -> Result<(), Fail> {
+        let _n = self.naming_closed();
         let p = &plans[at].clone();
         {
             let _w = WRITES.lock();
@@ -427,6 +439,12 @@ fn swap(m: &mut Map<String, Value>, key: &str, jobs_key: &str, default_key: &str
             m.insert(k.into(), to.clone());
         }
     };
+    if key == "coreAgent" || key == "coreOverride" {
+        if key == "coreAgent" && m.get(key) == Some(from) && from != to {
+            super::ai_rows::bump_core(m);
+        }
+        return set(m, key);
+    }
     if key == "default" {
         return set(m, default_key);
     }

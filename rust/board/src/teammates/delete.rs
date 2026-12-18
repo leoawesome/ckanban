@@ -196,6 +196,7 @@ impl Teammates {
                 Err(b) => refused(500, format!("{} Putting back what had changed already failed too ({}); the board tries again at its next start.", text(&e.body, "error"), text(&b.body, "error"))),
             });
         }
+        self.core.bus.emit_json(json!({ "type": "core-agent.updated" }));
         self.look_at_alerts();
         if each(&r, "desks").any(|d| d["start"] == true) {
             self.start_later(&id);
@@ -323,6 +324,7 @@ impl Teammates {
             return Err(refused(409, format!("There is a new @{} now. Rename or delete that one first.", text(&r, "name"))));
         }
         let kept = self.take_back(&mut r)?;
+        self.core.bus.emit_json(json!({ "type": "core-agent.updated" }));
         self.look_at_alerts();
         let mut v = self.list(slug)?;
         v["restored"] = json!({ "id": r["id"], "name": r["name"], "label": r["label"], "desksKept": kept });

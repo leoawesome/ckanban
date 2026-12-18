@@ -361,7 +361,7 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, ai, ais, f
         { label: "Delete chat", icon: <TrashIcon size={16} />, danger: true, onSelect: () => setDeleting(current) },
       ] : []),
     ];
-    const chips = (ais ?? []).filter((a) => a.floating);
+    const chips = (ais ?? []).filter((a) => a.floating || a.id === ai);
     return (
       <Speaker bot={bot} mate={mate}>
         <div className="qc qc-phone">

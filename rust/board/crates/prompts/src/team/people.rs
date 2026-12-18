@@ -69,6 +69,7 @@ fn one(p: &Obj, ais: &[AiInfo], accounts: &Accounts, faces: &Map<String, Value>,
         "accountName": account.and_then(|a| accounts.get(a)).map(|a| format!("Claude account {}", a.name)),
         "aiOf": presets::ai_of(p),
         "scope": text(p, "source"),
+        "shared": text(p, "source") == Some("global") || text(p, "base") == Some("global"),
         "gallery": text(p, "gallery"),
         "isDefault": default == Some(name),
         "canWork": work.can,
@@ -94,7 +95,7 @@ impl Team {
             return Err(Fail::new(404, format!("board {slug} not found")));
         }
         let who = self.who(slug);
-        let default = who.default().and_then(|p| text(p, "name")).map(str::to_string);
+        let default = who.starter().or_else(|| who.default().and_then(|p| text(p, "name"))).map(str::to_string);
         if who.rows.is_empty() {
             return Ok(json!({ "default": null, "needsFirst": needs_first(&who), "teammates": [] }));
         }
@@ -111,7 +112,8 @@ impl Team {
                 one(p, &ais, &accounts, &faces, &self.work_of(p), default.as_deref(), learned)
             })
             .collect();
-        Ok(json!({ "default": default, "needsFirst": needs_first(&who), "teammates": list }))
+        Ok(json!({ "default": default, "needsFirst": who.starter().is_none() && needs_first(&who), "teammates": list,
+            "coreAgent": who.core_agent, "coreRevision": who.core_revision, "boardOverride": who.board_override }))
     }
 
     /// Whether this teammate can work now, from the board's kept answer (`AiSource::work`).

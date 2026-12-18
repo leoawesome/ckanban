@@ -6,7 +6,7 @@ import { orderBoards } from "../lib/boardOrder";
 import { useViewportFit } from "../lib/sheet";
 import { markOpened } from "../features/board/cardState";
 import { setLearnedVersions } from "../lib/models";
-import { api, copy, DEFAULT_CHAT_AI, onReconnect, subscribe, waitsForSlot, type Health, type InboxItem, type Job, type McpState, type Profile, type Schedule, type Status, type Ticket } from "../lib/api";
+import { api, copy, onReconnect, subscribe, waitsForSlot, type Health, type InboxItem, type Job, type McpState, type Profile, type Schedule, type Status, type Ticket } from "../lib/api";
 import { avatarColor, avatarLetter } from "../features/avatar/avatar";
 import { BugReportDialog } from "../features/settings/BugReportDialog";
 import { AutomationsDialog } from "../features/schedules/AutomationsDialog";
@@ -43,7 +43,7 @@ import { QuickChatPane } from "../features/quickchat/QuickChat";
 import { FloatingChats } from "../features/quickchat/FloatingChats";
 import { FloatChooser } from "../features/quickchat/AiPick";
 import { useFloatingAis, useReplyDots } from "../features/quickchat/useFloatingAis";
-import { aiName, cantLine, faceId, firstAi } from "../features/quickchat/floatingAis";
+import { aiName, askFace, cantLine } from "../features/quickchat/floatingAis";
 import { useSavedAvatars } from "../features/avatar/AvatarFace";
 import { usePhone } from "../hooks/usePhone";
 import { StatusPill, UsageBox, type UsageRequest } from "../features/usage/UsagePill";
@@ -246,21 +246,25 @@ export function App() {
   }, [floatingAis.ais]);
   // ⋯ "Chat with…": opens the window with its teammate switch open.
   const [aiSwitchRequest, setAiSwitchRequest] = useState(0);
-  const [askAi, setAskAi] = useState<string | null>(() => {
-    try { return faceId(localStorage.getItem(ASK_AI_KEY) ?? "") || null; } catch { return null; }
+  const [askPick, setAskPick] = useState(() => {
+    try { return localStorage.getItem(ASK_AI_KEY) ?? ""; } catch { return ""; }
   });
+  const revision = mates?.coreRevision ?? 0;
+  const starter = mates?.teammates.find((m) => m.isDefault);
+  const askAi = askFace(floatingAis.ais, askPick, revision, starter && (starter.aiOf ?? `teammate:${starter.name}`));
+  // Like the desktop window, an open phone chat stays put when settings change elsewhere.
+  const [phoneChat, setPhoneChat] = useState<{ slug: typeof slug; id: string } | null>(null);
   const pickAskAi = (id: string) => {
-    setAskAi(id);
-    try { localStorage.setItem(ASK_AI_KEY, id); } catch {}
+    const pick = `${revision}|${id}`;
+    setAskPick(pick);
+    try { localStorage.setItem(ASK_AI_KEY, pick); } catch {}
+    if (phoneRef.current) setPhoneChat({ slug, id });
   };
-  /**
-   * Quick chats with a teammate (`aiId`: "claude", "codex", "teammate:qa"; none: the first floating one, else the first
-   * of the list): the Ask tab on phones, its chat window on computers. `pick`: with the teammate switch open.
-   */
   const openAiChat = (aiId?: string, pick?: boolean) => {
-    const id = aiId ?? firstAi(floatingAis.ais)?.id ?? DEFAULT_CHAT_AI;
+    const id = aiId ?? askAi;
+    if (aiId) pickAskAi(aiId);
     if (phoneRef.current) {
-      if (aiId) pickAskAi(aiId);
+      setPhoneChat({ slug, id });
       setPhoneTab("ask");
       return;
     }
@@ -700,8 +704,7 @@ export function App() {
   );
 
   const profile = useMemo(() => profiles?.find((p) => p.slug === slug) ?? null, [profiles, slug]);
-  // The phone's Ask tab talks to the one last picked there while it floats, else the first floating one.
-  const phoneAi = (floatingAis.ais ? floatingAis.ais.find((a) => a.id === askAi && a.floating)?.id ?? firstAi(floatingAis.ais)?.id : askAi) ?? DEFAULT_CHAT_AI;
+  const phoneAi = phoneChat && phoneChat.slug === slug ? phoneChat.id : askAi;
   const replyDots = useReplyDots(slug, phone ? (phoneTab === "ask" ? phoneAi : null) : aiOpen);
   const savedAvatars = useSavedAvatars();
   // The Looks list, with New look on this board and its open look tickets.
@@ -1003,6 +1006,7 @@ export function App() {
   const showPhoneTab = (t: PhoneTab) => {
     if (t === "team" && (phoneTab !== "team" || msgRoute)) setPhoneTeamRequest(liveHuddles ? { action: "huddles", n: Date.now() } : learnedNew ? { action: "learned", n: Date.now() } : null);
     if (msgRoute && backToBoard(history, hashFor(slug)) === "replace") hashMoved();
+    if (t === "ask") setPhoneChat({ slug, id: askAi });
     setPhoneTab(t);
   };
 
@@ -1026,7 +1030,7 @@ export function App() {
       // A chat with any teammate, floating or not, and the chooser.
       ...(floatingAis.ais ?? []).map((a) => ({
         id: `chat-${a.id}`, label: `Chat with ${aiName(a, savedAvatars)}`, icon: <ChatIcon size={14} />, hint: cantLine(a) ?? (phone ? "the Ask tab" : a.floating ? "floating" : "not floating"),
-        ...(firstAi(floatingAis.ais)?.id === a.id && !phone ? { keys: ["C"] } : {}), run: () => openAiChat(a.id),
+        ...(askAi === a.id && !phone ? { keys: ["C"] } : {}), run: () => openAiChat(a.id),
       })),
       { id: "ai-chooser", label: "Choose floating chats…", icon: <ChatIcon size={14} />, hint: "which teammates float, their order", run: () => setAiChooser(true) },
     ] : []),
@@ -1360,7 +1364,7 @@ export function App() {
       )}
       {profile && !phone && (
         <FloatingChats profile={profile} ais={floatingAis.ais} open={aiOpen} fresh={replyDots} chooser={aiChooser} switchRequest={aiSwitchRequest} rightCover={rightCover}
-          ticketId={open?.id ?? null} onOpen={setAiOpen} onChooser={setAiChooser} onSave={floatingAis.save} onOpenTicket={(id) => openTicket(id)} />
+          ticketId={open?.id ?? null} onOpen={(id) => { if (id) pickAskAi(id); setAiOpen(id); }} onChooser={setAiChooser} onSave={floatingAis.save} onOpenTicket={(id) => openTicket(id)} />
       )}
       {phone && aiChooser && floatingAis.ais && (
         <FloatChooser ais={floatingAis.ais} phone onSave={floatingAis.save} onClose={() => setAiChooser(false)} />

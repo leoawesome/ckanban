@@ -115,7 +115,7 @@ export function NewTicketDialog({ slug, folder, profile, mates, knownTags = [], 
     if (busy || !title.trim() || images.uploading) return;
     setBusy(true);
     try {
-      await onCreate({ title: title.trim(), body, status, sessionId: session?.id, mode, ...(tags.length ? { tags } : {}), ...(partOf ? { partOf } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(picked && picked !== boardStarter(mates!.teammates, profile?.provider) ? { teammate: picked.name } : {}) });
+      await onCreate({ title: title.trim(), body, status, sessionId: session?.id, mode, ...(tags.length ? { tags } : {}), ...(partOf ? { partOf } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(picked && (pickedName === picked.name || picked !== boardStarter(mates!.teammates, profile?.provider)) ? { teammate: picked.name } : {}) });
     } catch (e: any) {
       setErr(e.message);
       setBusy(false);

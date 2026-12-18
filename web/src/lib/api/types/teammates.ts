@@ -11,6 +11,7 @@ export interface BoardTeammate {
   /** The AI whose own teammate it is; null: one the user made. */
   aiOf: ProviderId | null;
   isDefault: boolean;
+  shared?: boolean;
   /** It can work now; if not, till when it rests (when known) and why. */
   canWork: boolean;
   restsTill: string | null;
@@ -19,6 +20,9 @@ export interface BoardTeammate {
 
 /** `default`: who new tickets start with; null before the board has teammates. */
 export interface BoardTeammates {
+  coreAgent?: string | null;
+  coreRevision?: number;
+  boardOverride?: string | null;
   default: string | null;
   teammates: BoardTeammate[];
   /** The board's jobs, alerts and small first. */

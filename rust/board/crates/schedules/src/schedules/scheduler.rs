@@ -484,6 +484,7 @@ impl Schedules {
 
     /// `runNow`: fires now (skip-if-running applies); `by` is the run's ticket noted on the entry.
     pub fn run_schedule_now(&self, slug: &str, id: &str, by: Option<&str>) -> Result<Value, Fail> {
+        let _naming = self.d.tickets.team().map(|t| t.naming());
         let _g = self.fire_lock.lock();
         let s = self.get_schedule(slug, id)?;
         Ok(self.fire(slug, &s, "manual", by))
@@ -611,13 +612,14 @@ impl Schedules {
         }
         let t = match place {
             Some(Ok(p)) => self.create_feature_task(slug, &p, input, "schedule", st(s, "name"))?,
-            _ => self.d.tickets.create(slug, input).map_err(|(_, e)| e)?,
+            _ => self.d.tickets.create_under_naming(slug, input).map_err(|(_, e)| e)?,
         };
         Ok((t.id.clone(), note))
     }
 
     /// `tick`: fire every enabled schedule that is due (one catch-up however many slots were missed).
     pub fn tick_schedules(&self) {
+        let _naming = self.d.tickets.team().map(|t| t.naming());
         let _g = self.fire_lock.lock();
         let now = self.now();
         for (slug, _) in self.files.boards() {

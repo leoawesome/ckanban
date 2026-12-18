@@ -64,8 +64,15 @@ export function BoardSettingsDialog({ profile, onClose, onSaved, onDeleted, onMa
   const savedProfile = useRef(profile);
   const team = useBoardTeammates(profile.slug);
   const [pick, setPick] = useState<string | null>(null);
-  const starter = pick ?? team.list?.default;
-  const changedStarter = !!pick && pick !== team.list?.default;
+  const [corePick, setCorePick] = useState<string | null>(null);
+  const savedCore = team.list?.coreAgent ?? "";
+  const core = corePick ?? savedCore;
+  const savedLocal = core ? team.list?.boardOverride ?? "" : team.list?.default ?? "";
+  const local = pick ?? savedLocal;
+  const starter = local || core;
+  const changedCore = core !== savedCore;
+  const changedLocal = local !== savedLocal;
+  const changedStarter = changedCore || changedLocal;
   const dirty = f.dirty || (!f.saving && changedStarter);
   const ask = useDiscardAsk(dirty);
 
@@ -104,7 +111,7 @@ export function BoardSettingsDialog({ profile, onClose, onSaved, onDeleted, onMa
   const saved = justSaved && n === 0;
   useEffect(() => { if (n > 0) setJustSaved(false); }, [n]);
   // A save error is about the values as sent: it goes once the form changes, so "Fix … in <section>" shows again.
-  useEffect(() => { f.setErr(null); }, [f.formKey, pick]);
+  useEffect(() => { f.setErr(null); }, [f.formKey]);
   // Phone: the Save bar shows "Saved…" for a moment after a save, then hides (it shows only while something changed).
   useEffect(() => {
     if (!phone || !saved) return;
@@ -117,20 +124,32 @@ export function BoardSettingsDialog({ profile, onClose, onSaved, onDeleted, onMa
     if (f.saving || problem || !n) return;
     f.setSaving(true);
     f.setErr(null);
+    let profileSaved = false;
     try {
       if (f.changed.count) {
         savedProfile.current = await api.updateProfile(profile.slug, f.updateBody(savedProfile.current));
         f.markSaved();
+        profileSaved = true;
         onSaved(savedProfile.current);
       }
       if (changedStarter) {
-        await team.saveDefault(pick);
+        try {
+          await team.saveDefault(changedCore ? core : undefined, changedLocal ? local : undefined);
+        } catch (err: any) {
+          if (err.status === 409 || err.status === 404) {
+            setPick(null);
+            setCorePick(null);
+          }
+          await team.load();
+          throw err;
+        }
         setPick(null);
+        setCorePick(null);
         onSaved(savedProfile.current, true);
       }
       setJustSaved(true);
     } catch (err: any) {
-      f.setErr(err.message);
+      f.setErr((profileSaved ? "Other board settings saved. " : "") + err.message);
     } finally {
       f.setSaving(false);
     }
@@ -185,7 +204,7 @@ export function BoardSettingsDialog({ profile, onClose, onSaved, onDeleted, onMa
                   <h3 className="bset-sec-title">{s.name}</h3>
                   <p className="bset-sec-intro">{s.intro}</p>
                   {s.id === "general" && <GeneralSection f={f} ticketCount={ticketCount} onDelete={() => setConfirmDelete(true)} />}
-                  {s.id === "ai" && <AiSection starter={starter} onStarter={setPick} f={f} team={team} onManageAccounts={() => ask.leave(onManageAccounts)} onOpenTeam={onOpenTeam && ((name) => ask.leave(() => onOpenTeam(name)))} />}
+                  {s.id === "ai" && <AiSection core={core} local={local} onCore={(name) => { f.setErr(null); setCorePick(name); }} starter={starter} onStarter={(name) => { f.setErr(null); setPick(name); }} f={f} team={team} onManageAccounts={() => ask.leave(onManageAccounts)} onOpenTeam={onOpenTeam && ((name) => ask.leave(() => onOpenTeam(name)))} />}
                   {s.id === "work" && <WorkSection f={f} />}
                   {s.id === "checks" && <ChecksSection f={f} slug={profile.slug} shown={active === "checks" && (!phone || phoneOpen)} otherNames={orList(inUse.map((id) => AI_NAMES[id]))} />}
                   {s.id === "tools" && <ToolsSection f={f} />}

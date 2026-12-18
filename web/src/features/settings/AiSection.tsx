@@ -137,7 +137,8 @@ function ClaudeAccounts({ aUsage, onManage }: { aUsage: UsageResult | null; onMa
   );
 }
 
-export function AiSection({ f, team, starter, onStarter, onManageAccounts, onOpenTeam }: {
+export function AiSection({ f, team, core, local, onCore, starter, onStarter, onManageAccounts, onOpenTeam }: {
+  core: string; local: string; onCore: (name: string) => void;
   starter?: string | null; onStarter: (name: string) => void;
   f: BoardForm; team: ReturnType<typeof useBoardTeammates>; onManageAccounts: () => void;
   /** Close the window and open this teammate in Team. */
@@ -183,15 +184,29 @@ export function AiSection({ f, team, starter, onStarter, onManageAccounts, onOpe
   return (
     <>
       {!!team.list?.teammates.length && (
-        <Group title="New tickets start with" foot="A ticket keeps its teammate until you change it there.">
-          <Row label="Default teammate">
-            <Select ariaLabel="Default teammate" value={starter ?? ""} onChange={onStarter}
-              options={[
-                ...(!team.list.default ? [{ value: "", label: "Use the board AI" }] : []),
-                ...team.list.teammates.map((m) => ({ value: m.name, label: `@${m.name}`, hint: m.why || m.runsOn.aiName })),
-              ]} />
-          </Row>
-        </Group>
+        <>
+          <Group title="All boards" foot={<>New tickets and Ask use this teammate unless a board has its own default.<br />
+            Ask remembers your last pick until you change the core agent.
+            {!team.list.coreAgent && <><br />Your first choice replaces existing board defaults for new work.</>}</>}>
+            <Row label="Core agent">
+              <Select ariaLabel="Core agent" value={core} onChange={onCore}
+                options={[
+                  ...(!team.list.coreAgent ? [{ value: "", label: "Choose a teammate" }] : []),
+                  ...team.list.teammates.filter((m) => m.shared).map((m) => ({ value: m.name, label: `@${m.name}`, hint: m.why || m.runsOn.aiName })),
+                ]} />
+            </Row>
+          </Group>
+          <Group title="This board only" foot={<>Existing tickets keep their teammates.
+            {starter && <div aria-live="polite">{f.name} will use @{starter}.</div>}</>}>
+            <Row label="Default teammate">
+              <Select ariaLabel="Default teammate" value={local} onChange={onStarter}
+                options={[
+                  ...(core ? [{ value: "", label: `Use core agent (@${core})` }] : !team.list.default ? [{ value: "", label: "Use the board AI" }] : []),
+                  ...team.list.teammates.map((m) => ({ value: m.name, label: `@${m.name}`, hint: m.why || m.runsOn.aiName })),
+                ]} />
+            </Row>
+          </Group>
+        </>
       )}
       {!starter && (team.list || team.failed) && (
         <Group title="New tickets use">

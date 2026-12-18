@@ -369,7 +369,9 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     {
         let weak = Arc::downgrade(&schedules);
         let rooms = Arc::downgrade(&huddles);
+        let bus = core.bus.clone();
         team.set_rename_hook(Arc::new(move |old: &str, new: &str, boards: &[String]| {
+            bus.emit_json(json!({ "type": "core-agent.updated" }));
             if let Some(h) = rooms.upgrade() {
                 h.teammate_renamed(old, new, boards);
             }

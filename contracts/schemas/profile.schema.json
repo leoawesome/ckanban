@@ -28,6 +28,7 @@
     "model": { "type": ["string", "null"] },
     "effort": { "type": ["string", "null"], "description": "low, medium, high, xhigh, max; empty or null: Claude's own." },
     "provider": { "enum": ["claude", "codex", "gemini", "grok", null], "description": "The board's default AI for its tickets; missing or null: claude." },
+    "coreOverride": { "type": "string", "description": "Board teammate selected after setting the core agent. Missing means inherit." },
     "defaultTeammate": { "type": "string", "description": "The board's own default teammate (its handle): who sits at a ticket nobody else was picked for. Missing: the one for all boards (teammates.json), else the teammate of the board's AI. provider is that teammate's AI." },
     "teammateJobs": { "type": "object", "additionalProperties": { "type": "string" }, "description": "The board's own teammates for jobs, by job: small (lessons, simpler words, explanations, related tickets). Missing: teammates.json's." },
     "huddleProvider": { "enum": ["codex", "gemini", "grok", null], "description": "The AI of the board's huddle helpers; missing or null: claude. A helper that already started keeps its AI." },

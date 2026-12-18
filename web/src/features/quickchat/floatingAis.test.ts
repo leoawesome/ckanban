@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { FloatingAi } from "../../lib/api/types/floatingAis";
-import { type ChatLike, aiLine, aiName, cantLine, chatPlace, choiceOf, faceId, faceMate, facesFit, faceState, firstAi, foldFaces, kindOfId, moveItem, replyLanded, withFloating } from "./floatingAis";
+import { type ChatLike, askFace, aiLine, aiName, cantLine, chatPlace, choiceOf, faceId, faceMate, facesFit, faceState, firstAi, foldFaces, kindOfId, moveItem, replyLanded, withFloating } from "./floatingAis";
 
 const ai = (id: string, over: Partial<FloatingAi> = {}): FloatingAi => {
   const mate = id.startsWith("teammate:");
@@ -116,4 +116,14 @@ test("only the unread face celebrates, then returns to its usual state", () => {
   expect(faceState(ai("claude"), false)).toBe("plain");
   expect(faceState(resting, true)).toBe("done");
   expect(faceState(resting, false)).toBe("resting");
+});
+
+test("Ask remembers manual switches until a new core revision, including a return to the same agent", () => {
+  const faces = [ai("claude"), ai("codex"), ai("teammate:qa")];
+  expect(askFace(faces, "codex", 0)).toBe("codex");
+  expect(askFace(faces, "codex", 1, "teammate:qa")).toBe("teammate:qa");
+  expect(askFace(faces, "1|codex", 1, "claude")).toBe("codex");
+  expect(askFace(faces, "1|codex", 3, "claude")).toBe("claude");
+  expect(askFace(faces, "3|teammate:gone", 3, "codex")).toBe("codex");
+  expect(askFace(faces, "3|teammate:qa", 3, "codex")).toBe("teammate:qa");
 });

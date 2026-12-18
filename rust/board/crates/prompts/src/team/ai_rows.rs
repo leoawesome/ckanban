@@ -33,7 +33,7 @@ pub static PROFILE_WRITES: Mutex<()> = Mutex::new(());
 
 /// The fields of `profile.json` the teammates write.
 fn team_keys() -> Vec<&'static str> {
-    let mut out = vec![DEFAULT_KEY, JOBS_KEY, "provider"];
+    let mut out = vec![DEFAULT_KEY, "coreOverride", JOBS_KEY, "provider"];
     for ai in PROVIDER_IDS {
         let (m, e) = provider_setting_keys(ai);
         out.extend([m, e]);
@@ -339,7 +339,9 @@ impl Team {
         }
         if board_ai(before) != board_ai(after) {
             let r = self.ensure_ai(slug, board_ai(after))?;
-            self.patch_board(slug, |p, who| set_board_default(p, who, &r))?;
+            let _n = self.naming();
+            let _w = WRITES.lock();
+            self.patch_board(slug, |p, who| { if who.core_agent.is_none() { set_board_default(p, who, &r); } })?;
         }
         let helper = |p| board_pick(Some(p), HELPER_AI);
         if helper(before) != helper(after) {
@@ -389,9 +391,93 @@ impl Team {
         })
     }
 
+    pub fn set_core(&self, slug: &str, name: &str) -> Result<(), Fail> {
+        self.save_defaults(slug, "core", name, None, None)
+    }
+
+    pub fn inherit_core(&self, slug: &str) -> Result<(), Fail> {
+        self.save_defaults(slug, "inherit", "", None, None)
+    }
+
+    /// Serialize with the last removal check, rename and other picks. The profile lock is
+    /// last. Validate both rows before writing either file and notify only after both succeed.
+    pub(super) fn save_defaults(&self, slug: &str, scope: &str, name: &str, local: Option<&Value>, expected: Option<&Value>) -> Result<(), Fail> {
+        let _n = self.naming_closed();
+        let _w = WRITES.lock();
+        if !self.has_board(slug) {
+            return Err(Fail::new(404, format!("board {slug} not found")));
+        }
+        if self.who(slug).is_waiting() {
+            return Err(Fail::new(409, WAITING));
+        }
+        let rows = self.own_teammates(slug);
+        let global = read_global(&self.dir.root);
+        let ais = if scope == "board" { self.ais() } else { vec![] };
+        let file = self.level_file(Some(slug), "profile.json");
+        let _p = PROFILE_WRITES.lock();
+        let before = read_object_strict(&file).map_err(|e| Fail::new(500, e))?.ok_or_else(|| Fail::new(404, "Board no longer exists"))?;
+        let who = Who::new(rows, global.as_ref(), Some(&before));
+        let current = who.starter().or_else(|| who.default()?.get("name")?.as_str());
+        if let Some(e) = expected
+            && *e != json!({"coreRevision":who.core_revision,"boardOverride":who.board_override,"default":current})
+        {
+            return Err(Fail::new(409, "Someone changed the defaults. Check the latest choices and try again."));
+        }
+        let mut next = before.clone();
+        let name = presets::preset_name(name);
+        let row = |n: &str| who.get(n).ok_or_else(|| Fail::new(404, format!("no teammate \"{n}\" on this board")));
+        let legacy = scope == "board" && who.core_agent.is_none();
+        match scope {
+            "core" => {
+                let shared = row(&name)?;
+                if !["source", "base"].iter().any(|k| shared.get(*k).and_then(Value::as_str) == Some("global")) {
+                    return Err(Fail::new(400, "Choose a teammate shared by all boards"));
+                }
+                match local {
+                    None => {}
+                    Some(Value::Null) => { next.shift_remove("coreOverride"); }
+                    Some(Value::String(n)) => { row(n)?; next.insert("coreOverride".into(), n.clone().into()); }
+                    _ => return Err(Fail::new(400, "Choose a board teammate or use the core agent")),
+                }
+            }
+            "inherit" => { next.shift_remove("coreOverride"); }
+            "board" => set_board_default(&mut next, &who, &runs_on(row(&name)?, &ais)),
+            _ => return Err(Fail::new(400, "Unknown default scope")),
+        }
+        let save = |p: &Obj| write_json(&file, &Value::Object(p.clone()), formats::PROFILE).map_err(|e| Fail::new(500, e.to_string()));
+        if next != before {
+            save(&next)?;
+        }
+        if scope == "core" && who.core_agent.as_ref() != Some(&name)
+            && let Err(e) = self.patch_global(|m| {
+                m.insert("coreAgent".into(), name.into());
+                bump_core(m);
+            })
+        {
+            if next != before && save(&before).is_err() {
+                return Err(Fail::new(500, "The board choice was saved but the core agent was not. Check both choices."));
+            }
+            return Err(e);
+        }
+        drop(_p);
+        drop(_w);
+        if next != before && let Some(h) = self.ai_hooks.read().board_saved.clone() {
+            h(slug, &next);
+        }
+        if legacy {
+            self.mirror_on(slug, &ais)?;
+        }
+        Ok(())
+    }
+
     /// Makes `name` the default teammate: on this board, or (`Level::Global`) on every board without its own pick. The
     /// board's AI setting follows, so new tickets run on that teammate's AI.
     pub fn set_default(&self, slug: &str, name: &str, level: Level) -> Result<Arc<Who>, Fail> {
+        if level == Level::Board {
+            self.save_defaults(slug, "board", name, None, None)?;
+            return Ok(self.who(slug));
+        }
+        let guard = self.naming_closed();
         if !self.has_board(slug) {
             return Err(Fail::new(404, format!("board {slug} not found")));
         }
@@ -401,28 +487,28 @@ impl Team {
         if who.is_waiting() {
             return Err(Fail::new(409, WAITING));
         }
+        if who.core_agent.is_some() {
+            drop(guard);
+            self.set_core(slug, &name)?;
+            return Ok(self.who(slug));
+        }
         // An older one saved without an AI: the one it runs on now, which new tickets then start on.
         let ais = self.ais();
         let row = runs_on(row, &ais);
-        match level {
-            Level::Board => self.patch_board(slug, |p, who| set_board_default(p, who, &row))?,
-            Level::Global => {
-                if row.get("source").and_then(Value::as_str) != Some("global") && row.get("base").and_then(Value::as_str) != Some("global") {
-                    return Err(Fail::new(400, format!("@{name} is only on this board, so it can't be the default for all boards")));
-                }
-                {
-                    let _w = WRITES.lock();
-                    self.patch_global(|m| {
-                        m.insert("default".into(), Value::from(name.clone()));
-                    })?;
-                }
-                self.patch_board(slug, |p, _| {
-                    p.shift_remove(DEFAULT_KEY);
-                })?;
-                for b in self.boards() {
-                    self.mirror_on(&b, &ais)?;
-                }
-            }
+        if row.get("source").and_then(Value::as_str) != Some("global") && row.get("base").and_then(Value::as_str) != Some("global") {
+            return Err(Fail::new(400, format!("@{name} is only on this board, so it can't be the default for all boards")));
+        }
+        {
+            let _w = WRITES.lock();
+            self.patch_global(|m| {
+                m.insert("default".into(), Value::from(name.clone()));
+            })?;
+        }
+        self.patch_board(slug, |p, _| {
+            p.shift_remove(DEFAULT_KEY);
+        })?;
+        for b in self.boards() {
+            self.mirror_on(&b, &ais)?;
         }
         self.mirror_on(slug, &ais)?;
         Ok(self.who(slug))
@@ -549,9 +635,12 @@ impl Team {
                 m.values_mut().for_each(|v| swap(Some(v)));
             }
         };
+        let was_core = read_global(&self.dir.root).is_some_and(|g| g.get("coreAgent").and_then(Value::as_str) == Some(old));
         if level == Level::Global {
             self.patch_global(|m| {
+                if was_core { bump_core(m); }
                 swap(m.get_mut("default"));
+                swap(m.get_mut("coreAgent"));
                 swap_jobs(m.get_mut("jobs"));
             })?;
         }
@@ -559,6 +648,9 @@ impl Team {
         for b in boards {
             // A board with its own teammate of the old name means that one.
             if level == Level::Global && layers::find(&self.level_presets(Some(&b)), old).is_some() {
+                if was_core {
+                    self.patch_board(&b, |p, _| { p.entry("coreOverride").or_insert_with(|| old.into()); })?;
+                }
                 continue;
             }
             let was_default = level == Level::Board && self.dir.root.join(TEAMMATES_FILE).exists() && read_global(&self.dir.root).is_some_and(|g| g.get("default").and_then(Value::as_str) == Some(old));
@@ -568,6 +660,10 @@ impl Team {
                     p.insert(DEFAULT_KEY.into(), Value::from(new));
                 }
                 swap(p.get_mut(DEFAULT_KEY));
+                if level == Level::Board && was_core {
+                    p.entry("coreOverride").or_insert_with(|| new.into());
+                }
+                swap(p.get_mut("coreOverride"));
                 swap_jobs(p.get_mut(JOBS_KEY));
                 // "Who does tasks": the rows that name it.
                 if let Some(Value::Object(rows)) = p.get_mut("taskModels") {
@@ -579,7 +675,16 @@ impl Team {
     }
 }
 
-fn set_board_default(p: &mut Map<String, Value>, _who: &Who, row: &Obj) {
+pub(super) fn bump_core(m: &mut Obj) {
+    let revision = m.get("coreRevision").and_then(Value::as_u64).unwrap_or_default();
+    m.insert("coreRevision".into(), revision.wrapping_add(1).into());
+}
+
+fn set_board_default(p: &mut Map<String, Value>, who: &Who, row: &Obj) {
+    if who.core_agent.is_some() {
+        p.insert("coreOverride".into(), row.get("name").cloned().unwrap_or(Value::Null));
+        return;
+    }
     p.insert(DEFAULT_KEY.into(), row.get("name").cloned().unwrap_or(Value::Null));
     if let Some(ai) = row.get("provider").and_then(Value::as_str).and_then(ai_id)
         && ai != board_ai(p)

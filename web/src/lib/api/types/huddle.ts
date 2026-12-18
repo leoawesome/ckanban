@@ -499,6 +499,7 @@ export interface Teammate {
   /** The AI whose own teammate this is, also after a rename; null: one the user added. */
   aiOf: ProviderId | null;
   scope: Level;
+  shared?: boolean;
   gallery: string | null;
   isDefault: boolean;
   canWork: boolean;
@@ -525,6 +526,9 @@ export interface PlaceCounts { desks: number; visiting: number; meetings: number
 
 /** GET /api/profiles/:slug/teammates: the board's teammates, the default one first. */
 export interface Teammates {
+  coreAgent?: string | null;
+  coreRevision?: number;
+  boardOverride?: string | null;
   default: string | null;
   /** Nobody has been picked yet: setup's "Meet your first teammate" shows. */
   needsFirst?: boolean;

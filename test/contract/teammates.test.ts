@@ -392,3 +392,40 @@ test("setup on a plain folder with only Codex: a ticket before setup and the fir
     rmSync(dir, { recursive: true, force: true });
   }
 }, 120_000);
+
+test("core changes affect only future tickets, including after resetting a board override", async () => {
+  const d = await startDaemon({ before: ({ home, project }) => oldFolder(home, project) });
+  try {
+    await moved(d);
+    const pick = async (scope: string, name: string) => {
+      const r = await d.api("POST", "/api/profiles/alpha/teammates/default", { scope, name });
+      expect(r.status).toBe(200);
+      return r.data;
+    };
+    const ticket = async (title: string, more = {}) => {
+      const r = await d.api("POST", "/api/profiles/alpha/tickets", { title, body: "Work", status: "backlog", ...more });
+      expect(r.status).toBe(201);
+      return r.data;
+    };
+    const old = await ticket("Before");
+    await pick("core", "claude");
+    expect((await people(d, "alpha")).default).toBe("claude");
+    const inherited = await ticket("Inherited");
+    expect(inherited.provider).toBe("claude");
+    expect((await ticket("Explicit", { provider: "codex" })).provider).toBe("codex");
+    expect((await ticket("Named", { teammate: "reviewer" })).teammate).toBe("reviewer");
+    await pick("board", "reviewer");
+    await pick("core", "codex");
+    expect((await people(d, "beta")).default).toBe("codex");
+    expect(await ticket("Board")).toMatchObject({ teammate: "reviewer", teammatePrompt: "Review it." });
+    await pick("inherit", "");
+    expect((await ticket("Reset")).provider).toBe("codex");
+    for (const t of [old, inherited]) {
+      const now = (await d.api("GET", `/api/profiles/alpha/tickets/${t.id}`)).data;
+      expect(now.provider).toBe(t.provider);
+      expect(now.teammate).toBe(t.teammate);
+    }
+  } finally {
+    await d.stop();
+  }
+}, 90_000);

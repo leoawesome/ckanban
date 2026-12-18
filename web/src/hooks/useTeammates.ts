@@ -21,7 +21,7 @@ export function useTeammates(slug: string | null | undefined): { mates: Teammate
     void reload();
     const offReconnect = onReconnect(() => void reload());
     const off = subscribe((e) => {
-      if ((e.type === "profile.updated" && e.slug === slug) || e.type === "claude-signin.updated" || e.type === "claude-accounts.updated") void reload();
+      if (e.type === "core-agent.updated" || (e.type === "profile.updated" && e.slug === slug) || e.type === "claude-signin.updated" || e.type === "claude-accounts.updated") void reload();
     });
     const onSee = () => { if (document.visibilityState === "visible") void reload(); };
     document.addEventListener("visibilitychange", onSee);

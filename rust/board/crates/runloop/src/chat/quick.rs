@@ -317,7 +317,8 @@ fn obj(v: Value) -> Map<String, Value> {
 pub fn make_ticket_hook(runs: Arc<crate::runloop::RunLoop>, writes: Arc<crate::tickets::routes::Writes>) -> MakeTicket {
     Arc::new(move |slug: &str, title: &str, body: &str, part_of: Option<&str>, session: &str, cards: &Map<String, Value>| {
         let tickets = runs.tickets.clone();
-        let mut input = obj(json!({ "title": title, "body": body, "status": "backlog" }));
+        // This ticket continues the linked Claude session, even with another core agent.
+        let mut input = obj(json!({ "title": title, "body": body, "status": "backlog", "provider": "claude" }));
         if let Some(p) = part_of {
             input.insert("partOf".into(), json!(p));
         }

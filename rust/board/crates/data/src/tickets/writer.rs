@@ -462,6 +462,27 @@ impl Tickets {
 
     /// `Board.createTicket`. `input` holds `createTicket`'s fields by Bun's names.
     pub fn create(&self, slug: &str, input: Map<String, Value>) -> Result<Arc<Tk>, Refusal> {
+        let automatic = !truthy(input.get("tool")) && !truthy(input.get("provider")) && !truthy(input.get(EXTRA_FIELDS).and_then(|v| v.get("teammate")));
+        let _naming = self.team().filter(|_| automatic).map(|t| t.naming());
+        self.create_under_naming(slug, input)
+    }
+
+    /// Schedules take Team::naming before the fire lock. Never take it again under that lock.
+    pub fn create_under_naming(&self, slug: &str, input: Map<String, Value>) -> Result<Arc<Tk>, Refusal> {
+        let mut input = input;
+        if !truthy(input.get("tool")) && !truthy(input.get("provider")) && !truthy(input.get(EXTRA_FIELDS).and_then(|v| v.get("teammate")))
+            && let Some(team) = self.team()
+            && let Some(name) = team.who(slug).starter()
+        {
+            let seat = self.hooks().seat_fields(slug, name)?;
+            for (k, v) in seat.into_iter().filter(|(_, v)| !v.is_null()) {
+                if super::task_who::EXTRA.contains(&k.as_str()) {
+                    input.entry(EXTRA_FIELDS).or_insert_with(|| json!({}))[k] = v;
+                } else if !truthy(input.get(&k)) {
+                    input.insert(k, v);
+                }
+            }
+        }
         self.create_with(slug, input, true).map(|(t, _)| t)
     }
 

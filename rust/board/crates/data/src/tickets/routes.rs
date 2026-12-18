@@ -539,7 +539,7 @@ impl Writes {
         // is at the desk.
         // A teammate it names isn't deleted between the check and the save (`Team::naming`). Schedules make their tickets
         // through the writer, under their own lock, so this never waits inside one.
-        let team = b.get("teammate").and_then(Value::as_str).filter(|n| !n.trim().is_empty()).and_then(|_| self.tickets.team().cloned());
+        let team = self.tickets.team().cloned();
         let _naming = team.as_ref().map(|t| t.naming());
         let named = match b.get("teammate") {
             None | Some(Value::Null) => None,
@@ -548,6 +548,9 @@ impl Writes {
             Some(_) => return Err(bad("teammate must be a teammate's name")),
         };
         let own_ai = provider_param(&b)?;
+        // Resolve before model validation. A linked chat or a planned task already has its own seat.
+        let defaults = team.as_ref().filter(|_| named.is_none() && own_ai.is_none() && planner.is_none() && !truthy(b.get("sessionId"))).map(|t| t.who(slug));
+        let named = named.or_else(|| defaults.as_ref()?.starter());
         let profile = self.profile(slug);
         let seat = match (&planner, named) {
             (Some(pl), _) => {
@@ -2336,6 +2339,35 @@ mod naming_tests {
             let row = who.get(name.trim_start_matches('@')).ok_or_else(|| (404, format!("There is no teammate @{name} on this board.")))?;
             Ok(Map::from_iter([("teammate".to_string(), row.get("name").cloned().unwrap_or(Value::Null))]))
         }
+    }
+
+    #[test]
+    fn guarded_defaults_idea_waits_for_rename() {
+        let d = tempfile::tempdir().unwrap();
+        let project = d.path().join("project");
+        std::fs::create_dir_all(d.path().join("profiles/b/tickets")).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(d.path().join("profiles/b/profile.json"), json!({ "name": "B", "slug": "b", "path": project, "workspace": "folder", "createdAt": "2026-11-01T00:00:00.000Z" }).to_string()).unwrap();
+        let presets = d.path().join("profiles/b/huddle-presets.json");
+        std::fs::write(&presets, json!([{ "name": "goner", "prompt": "Help.", "provider": "claude" }]).to_string()).unwrap();
+        let core = Core::new(d.path(), Services::stand_ins());
+        let team = Arc::new(crate::team::Team::new(d.path()));
+        core.tickets.set_team(team.clone());
+        core.tickets.set_hooks(Arc::new(Seats(team.clone())));
+        std::fs::write(d.path().join("teammates.json"), r#"{"coreAgent":"goner"}"#).unwrap();
+        std::fs::write(d.path().join("teammates-moved.json"), "{}").unwrap();
+        let closed = team.naming_closed();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let input = json!({"title":"Idea","status":"backlog","madeFrom":"old"});
+            tx.send(core.tickets.create("b", input.as_object().unwrap().clone()).unwrap()).unwrap();
+        });
+        assert!(rx.recv_timeout(std::time::Duration::from_millis(250)).is_err());
+        std::fs::write(presets, r#"[{"name":"renamed","prompt":"Help.","provider":"claude"}]"#).unwrap();
+        std::fs::write(d.path().join("teammates.json"), r#"{"coreAgent":"renamed"}"#).unwrap();
+        drop(closed);
+        assert_eq!(rx.recv().unwrap().get("teammate").unwrap(),"renamed");
+        worker.join().unwrap();
     }
 
     #[test]

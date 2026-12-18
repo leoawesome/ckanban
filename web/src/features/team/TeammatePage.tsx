@@ -29,6 +29,7 @@ export interface PageActions {
   onLearned: () => void;
   onShared: () => void;
   onMakeDefault: () => void;
+  onInherit?: () => void;
   onDelete: () => void;
   onOpenTicket?: (id: string) => void;
   onOpenHuddle?: (ticketId: string, huddleId?: string) => void;
@@ -123,6 +124,7 @@ export function TeammatePage({ slug, mate: m, only, boardJobs, shared, usage, re
         </Section>
 
         <div className="tp-tail">
+          {a.onInherit && <button type="button" className="tp-link" onClick={a.onInherit}>Use core agent</button>}
           {only ? <p className="tp-muted">@{m.name} is your only teammate, so it can't be deleted.</p> : (
             <>
               {!m.isDefault && <button type="button" className="tp-link" onClick={a.onMakeDefault}>Make default</button>}
