@@ -1874,8 +1874,7 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 /* Ticket details share one reading pane between the fixed ID and next action. */
 .panel-details { min-height: 0; overflow: hidden; border-right: 1px solid var(--border); display: flex; flex-direction: column; background: var(--bg); }
 .details-upper { flex: 1; overflow-y: auto; min-height: 0; }
-.fixed-id, .ticket-sheet > .ticket-work-details { flex: none; display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2h) var(--sp-5); border-bottom: 1px solid var(--border); }
-.fixed-id .ticket-work-details, .ticket-sheet > .ticket-work-details .ticket-copy-row { flex: 1; min-width: 0; }
+.details-heading { justify-content: space-between; flex: none; display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2h) var(--sp-5); border-bottom: 1px solid var(--border); }
 .details-intro { padding: var(--sp-3) var(--sp-5) 0; }
 .details-intro .title-input { min-width: 0; width: 100%; field-sizing: content; resize: none; overflow-wrap: anywhere; }
 .details-upper:has(.desc-edit), .details-desc:has(.desc-edit) { display: flex; flex-direction: column; flex: 1; min-height: 0; }
@@ -1896,8 +1895,6 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .ticket-copy-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
 .ticket-copy-row code { min-width: 0; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .ticket-copy-row .btn { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2); width: 11ch; padding-inline: 0; }
-.fixed-id { padding-inline: var(--sp-2h); }
-.fixed-id .ticket-copy-row { gap: var(--sp-1); font-size: var(--fs-xs); }
 .ticket-work-details summary { cursor: pointer; color: var(--muted); padding-block: var(--sp-2); }
 .details-desc h4 { margin: 0; }
 .desc-scroll { padding: 0 var(--sp-5) var(--sp-5); }
@@ -1992,19 +1989,6 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
    60vh, which won before; its 360px width stays. Phones get MenuSheet's bottom sheet instead. */
 .inbox-menu.ticket-menu { max-height: calc(100dvh - 2 * var(--sp-7)); }
 .menu-heading { display: flex; align-items: center; gap: var(--sp-2h); padding: var(--sp-2h) var(--sp-3) var(--sp-2); }
-.live-badge { margin-left: auto; text-transform: none; letter-spacing: 0; display: inline-flex; align-items: center; gap: var(--sp-2); }
-.term-block {
-  display: flex; flex-direction: column; gap: var(--sp-2); width: calc(100% - 8px); margin: var(--sp-1) var(--sp-2) var(--sp-2h); text-align: left; cursor: pointer;
-  background: var(--term-bg); color: var(--term-text); border: 0; border-radius: var(--r-md); padding: var(--sp-3h) var(--sp-4); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--term-text) 8%, transparent);
-}
-.term-block:hover:not(:disabled), .term-block:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
-.term-block:disabled { cursor: default; opacity: 0.7; }
-.term-bar { display: flex; gap: var(--sp-3); font-size: var(--fs-2xs); color: var(--term-muted); }
-.term-bar .live-badge { margin-left: 0; color: var(--term-text); }
-.term-copy { margin-left: auto; color: var(--term-text); font-weight: 600; }
-.term-line { font-family: var(--mono); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.term-line::before { content: "$ "; color: var(--term-prompt); }
-.term-note { font-size: var(--fs-2xs); color: var(--term-muted); white-space: normal; }
 .menu-value { margin-left: auto; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: var(--fs-2xs); color: var(--muted); }
 .menu-item .menu-label + .menu-value { flex: 0 1 auto; }
 .menu-item:disabled { cursor: default; opacity: 0.6; }
@@ -5116,7 +5100,6 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   /* 16px in the cap field, so iPhone doesn't zoom in when it gets focus. */
   .menu-sheet .cap-input input { width: 136px; font-size: var(--fs-lg); padding: var(--sp-2h) var(--sp-3); }
   .menu-sheet .select-item { align-items: center; white-space: normal; padding: var(--sp-3) var(--sp-4) var(--sp-3) var(--sp-3); }
-  .menu-sheet .term-block { width: 100%; margin: var(--sp-1) 0 var(--sp-2h); }
   /* More sheet: the plan usage list above the items; rows stack (face, name and chips, then the two cells). */
   .usage-box { border: 1px solid var(--border); border-radius: var(--r-md); margin: 0 var(--sp-2) var(--sp-2h); padding: var(--sp-2) var(--sp-4) var(--sp-3h); }
   .usage-box .plan-head { margin-bottom: var(--sp-2); }

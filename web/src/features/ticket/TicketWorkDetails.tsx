@@ -22,14 +22,13 @@ function CopyRow({ value, label }: { value: string; label: string }) {
   );
 }
 
-export function TicketWorkDetails({ id, branch }: { id?: string; branch?: string | null }) {
+export function TicketWorkDetails({ branch }: { branch: string }) {
   return (
     <div className="ticket-work-details">
-      {id && <CopyRow value={id} label="Copy ID" />}
-      {branch && <details>
+      <details>
         <summary>Work details</summary>
         <CopyRow key={branch} value={branch} label="Copy name" />
-      </details>}
+      </details>
     </div>
   );
 }

@@ -3,7 +3,6 @@ import { api, type HelpKind } from "../../lib/api";
 import { chipText, type ContextView } from "../chat/contextText";
 import { HELP_ITEMS, type HelpState } from "../../app/HelpMenu";
 import { messageHash, useHelper } from "../helper/helper";
-import { TicketWorkDetails } from "./TicketWorkDetails";
 import { PinIcon, CheckIcon, ChevronRightIcon } from "../../components/icons";
 import { Modal } from "../../components/Modal";
 
@@ -28,8 +27,7 @@ interface Extras {
 }
 
 export function TicketSheet({ title, desk, details, columns, current, onMove, onRename, focusMove, guard, onClose,
-  teammate, openDesk, editing, face, menu, footer, ticketId, pin }: {
-  ticketId: string;
+  teammate, openDesk, editing, face, menu, footer, pin }: {
   pin?: { on: boolean; toggle: () => void } | null;
   teammate: string;
   openDesk: () => void;
@@ -85,7 +83,6 @@ export function TicketSheet({ title, desk, details, columns, current, onMove, on
   return (
     <Modal title="Ticket details" onClose={onClose} className="ticket-sheet" focusDialog beforeClose={!editing && !renaming && menu}
       guard={guard || (renaming && name !== title)}>
-      <TicketWorkDetails id={ticketId} />
       <div ref={box} className="ts-body">
         {!editing && <>
           {renaming ? (

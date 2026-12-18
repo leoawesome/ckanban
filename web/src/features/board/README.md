@@ -8,6 +8,6 @@ New ticket (`NewTicketDialog.tsx`) splits one note into a title and details. Upl
 
 Each seated teammate has a 28px round face with a state mark, a name on hover and an accessible label. Working cards show progress and current activity (`CardDeskLine.tsx`, words from `cardDesk` in `ticket/deskView.ts`). Reduced motion keeps the ring still. Codex cards use the reported five-hour share or the weekly share, including tasks on features. The plan's thin edge sits below the line. The line fetches nothing. "Pick" opens "Who carries on?" over the board.
 
-"N lines to review" opens its panel through `ChipPopover.tsx` (a popover on a computer, a bottom sheet on a phone). What the last run did has no chip: it is in the ticket's ⋯ menu (`ticket/RunStepsDialog.tsx`); `runSteps.ts` keeps its types and texts.
+"N lines to review" opens its panel through `ChipPopover.tsx` (a popover on a computer, a bottom sheet on a phone).
 
 Components are PascalCase `.tsx`, the rest camelCase. Unit tests sit next to their source (`*.test.ts`).

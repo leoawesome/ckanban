@@ -63,7 +63,7 @@ test("phone opens columns only on request, preserves edits on cancelled dismissa
   await click(".phone-who");
   expect(find(".ts-title").textContent).toContain(ticket.title);
   expect(find(".ts-cols")).toBeNull();
-  expect(find(".ticket-work-details").textContent).toContain("Copy ID");
+  expect(find(".ticket-sheet > .ticket-work-details")).toBeNull();
   expect(find(".ticket-sheet .ticket-footer").textContent).toContain("Start work");
   await click(".view-details");
   expect(find(".ts-rows").textContent).toContain("Chat memory used");
@@ -231,7 +231,7 @@ test("Details keeps the original brief separate from links and chat memory", asy
   expect(find(".details-group").textContent).toContain("Tags");
   expect(find(".ts-rows").textContent).toContain("Chat memory usedCheck");
   expect(find(".details-group .ticket-copy-row").textContent).toContain("Copy name");
-  expect(find(".fixed-id").textContent).toContain("Copy ID");
+  expect(find(".panel-details").textContent).not.toContain("Copy ID");
   expect(find(".panel-details .status-select")).toBeNull();
   await click(".view-brief");
   expect(find(".body-view").textContent).toContain("Original");

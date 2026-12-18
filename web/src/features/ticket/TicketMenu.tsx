@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { copy, type Ticket } from "../../lib/api";
 import { useDeskName } from "./DeskName";
-import { BranchIcon, BugIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, CopyIcon, HuddleIcon, InfoIcon, MoreIcon, MoveIcon, PinIcon, RefreshIcon, ShieldCheckIcon, SparkIcon, TerminalIcon, TrashIcon } from "../../components/icons";
+import { BranchIcon, BugIcon, CheckIcon, ChevronRightIcon, CopyIcon, HuddleIcon, InfoIcon, MoreIcon, MoveIcon, PinIcon, RefreshIcon, SparkIcon, TrashIcon } from "../../components/icons";
 import { capInputText, parseCap } from "../usage/capText";
 import { useLayer } from "../../lib/layers";
 import { MenuSheet } from "../../components/MenuSheet";
@@ -9,12 +9,10 @@ import { aboutPct, limitDollars } from "../../lib/plan";
 import { usePlanRate } from "../../hooks/usePlanTotals";
 
 /**
- * "⋯" menu in the ticket panel header: the resume command first (the button's live dot points at it), then the groups
- * "How Claude works", "Get help" and "This ticket" (its last row folds away the branch and the linked Claude
- * Code chat), then Report a bug and, alone at the end, Delete. Hints are a grey line under the label.
+ * Ticket actions start with the copy shortcuts.
  * ↑↓ move, Esc closes only the menu.
  */
-export function TicketMenu({ onPick, choices, runSettings, ticket, working, live, linkedLabel, boardCap, onCap, onBranch, onMoveToBoard, onPickSession, onUnlink, onCheckPr, onReportBug, onRunSteps, onDelete, onHuddle, onContext, onPin, doneCheck, shapeCheck, otherAi, terminal = true, resumeNote, canBranch = true }: {
+export function TicketMenu({ onPick, choices, runSettings, ticket, working, live, boardCap, onCap, onBranch, onMoveToBoard, onCheckPr, onReportBug, onDelete, onHuddle, onContext, onPin, doneCheck, otherAi, canBranch = true }: {
   onPick?: () => void;
   choices?: import("./RunSettings").RunChoice[];
   /** Opens the same staged settings as the avatar. */
@@ -25,8 +23,6 @@ export function TicketMenu({ onPick, choices, runSettings, ticket, working, live
   working: boolean;
   /** The session is open in a terminal right now. */
   live: boolean;
-  /** Label of the linked Claude session, when there is one. */
-  linkedLabel: string | null;
   /** The board's spending cap per run (null: none). */
   boardCap: number | null;
   /** Set this ticket's cap: an amount, 0 for none, null for the board's. */
@@ -35,12 +31,8 @@ export function TicketMenu({ onPick, choices, runSettings, ticket, working, live
   onBranch: () => void;
   /** Move a Backlog ticket to another board; missing when there is no other board. */
   onMoveToBoard?: () => void;
-  onPickSession: () => void;
-  onUnlink: () => void;
   onCheckPr: () => void;
   onReportBug: () => void;
-  /** Open "What the last run did" (missing: no run has left a summary yet, so the item is left out). */
-  onRunSteps?: () => void;
   /** Open the Huddle tab (hidden until the ticket has a huddle) to start one. */
   onHuddle?: () => void;
   onDelete: () => void;
@@ -48,22 +40,12 @@ export function TicketMenu({ onPick, choices, runSettings, ticket, working, live
   onPin?: () => void;
   /** Turn the per-ticket skip of the board's done check on or off (missing: the board has no check). */
   doneCheck?: () => void;
-  /** Turn the shape check on or off (missing: the ticket can't have one, a main ticket or a task). */
-  shapeCheck?: () => void;
-  /** The ticket runs on another AI (its name, "Codex"): the Claude Code items (copy this ticket, linking a Claude Code
-   *  chat) are left out, not greyed. */
   otherAi?: string | null;
   /** The ticket's AI can copy its conversation into a new ticket (its `branch` capability); default yes. */
   canBranch?: boolean;
-  /** The ticket's AI can reopen its chat in a terminal (`capabilities.terminal`): the resume command row shows. */
-  terminal?: boolean;
-  /** A short line under the resume command (Gemini: agy may first ask for a colour scheme). */
-  resumeNote?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
-  // "Work details": shut each time the menu opens.
-  const [fold, setFold] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -72,7 +54,6 @@ export function TicketMenu({ onPick, choices, runSettings, ticket, working, live
     clearTimeout(closeTimer.current);
     setOpen(false);
     setCopied(null);
-    setFold(false);
     if (focusButton) button.current?.focus();
   };
   useLayer(() => close(), { active: open });
@@ -100,7 +81,7 @@ export function TicketMenu({ onPick, choices, runSettings, ticket, working, live
     const ok = await copy(text);
     clearTimeout(closeTimer.current);
     if (!ok) {
-      setCopied(key === "id" ? "id-failed" : null);
+      setCopied(key + "-failed");
       return;
     }
     setCopied(key);
@@ -108,15 +89,10 @@ export function TicketMenu({ onPick, choices, runSettings, ticket, working, live
   };
   const pick = (fn: () => void) => () => { close(false); onPick?.(); fn(); };
 
-  const hasSession = !!(ticket.workdir && ticket.sessionId);
-  const canLink = !hasSession && !working && ticket.status !== "done" && ticket.runCount === 0;
   const { who: ai } = useDeskName();
   const wait = `Wait until ${ai} is done`;
-  const showResume = !!(terminal && ticket.resumeCommand);
   const showTry = !!(canBranch && ticket.session);
-  const showLinkEdit = !otherAi && hasSession && !working;
-  const showLinkNew = !otherAi && canLink;
-  const howWorks = !!(runSettings || shapeCheck || doneCheck || onContext);
+  const howWorks = !!(runSettings || doneCheck || onContext);
   const getHelp = !!(onHuddle || showTry);
 
   return (
@@ -130,18 +106,16 @@ export function TicketMenu({ onPick, choices, runSettings, ticket, working, live
       {open && (
         <MenuSheet onClose={() => close(false)}>
           <div className="inbox-menu ticket-menu" role="menu" aria-label="Ticket actions" ref={menu} onKeyDown={onKey}>
-            {/* First, on its own: the ⋯ button's live dot points at it. */}
-            {showResume && (
-              <button role="menuitem" className="term-block" disabled={working}
-                title={working ? wait : ticket.resumeCommand!}
-                onClick={() => copyItem("resume", ticket.resumeCommand!)}>
-                <span className="term-bar">
-                  <span>Resume in your terminal</span>
-                  {live && <span className="live-badge"><span className="live-dot" /> open now</span>}
-                  <span className="term-copy">{working ? wait : copied === "resume" ? "Copied ✓" : "Click to copy"}</span>
-                </span>
-                <span className="term-line">{ticket.resumeCommand}</span>
-                {resumeNote && <span className="term-note">{resumeNote}</span>}
+            <button role="menuitem" className="menu-item" onClick={() => copyItem("id", ticket.id)}>
+              <span className="menu-icon" aria-hidden>{copied === "id" ? <CheckIcon size={14} /> : <CopyIcon size={14} />}</span>
+              <span className="menu-label" aria-live="polite">{copied === "id" ? "Copied ✓" : copied === "id-failed" ? "Copy failed" : "Copy ticket ID"}</span>
+              <span className="menu-value">{ticket.id}</span>
+            </button>
+            {ticket.branch && (
+              <button role="menuitem" className="menu-item" title={ticket.worktree ?? undefined} onClick={() => copyItem("branch", ticket.branch!)}>
+                <span className="menu-icon" aria-hidden>{copied === "branch" ? <CheckIcon size={14} /> : <CopyIcon size={14} />}</span>
+                <span className="menu-label" aria-live="polite">{copied === "branch" ? "Copied ✓" : copied === "branch-failed" ? "Copy failed" : "Copy branch"}</span>
+                <span className="menu-value">{ticket.branch}</span>
               </button>
             )}
             {howWorks && <div className="menu-heading">How {ai} works</div>}
@@ -159,13 +133,6 @@ export function TicketMenu({ onPick, choices, runSettings, ticket, working, live
             {runSettings?.pause && <button role="menuitem" className="menu-item" onClick={pick(runSettings.pause)}>
               <span className="menu-label">Pause</span>
             </button>}
-            {shapeCheck && (
-              <button role="menuitemcheckbox" aria-checked={!!ticket.shapeCheck} className="menu-item" onClick={pick(shapeCheck)}
-                title="The run builds a rough version first and waits for your look before the details and tests">
-                <span className="menu-icon" aria-hidden><span className={`menu-box${ticket.shapeCheck ? " on" : ""}`}>{ticket.shapeCheck && <CheckIcon size={12} />}</span></span>
-                <span className="menu-label">Show me a rough version first{ticket.main && <small className="menu-sub">When {ai} does it in one go</small>}</span>
-              </button>
-            )}
             {doneCheck && (
               <button role="menuitemcheckbox" aria-checked={!!ticket.skipDoneCheck} className="menu-item" onClick={pick(doneCheck)}
                 title="The board runs its done check when a run changed files and says it's done">
@@ -217,55 +184,6 @@ export function TicketMenu({ onPick, choices, runSettings, ticket, working, live
                 <span className="menu-icon" aria-hidden><RefreshIcon size={14} /></span>
                 <span className="menu-label">Check PR status now</span>
               </button>
-            )}
-            {onRunSteps && (
-              <button role="menuitem" className="menu-item" onClick={pick(onRunSteps)}
-                title="Commands from the last run that reach outside this ticket's folder or are hard to take back, and the files it touched">
-                <span className="menu-icon" aria-hidden><ShieldCheckIcon size={14} /></span>
-                <span className="menu-label">What the last run did…</span>
-              </button>
-            )}
-            <button role="menuitem" className="menu-item" onClick={() => copyItem("id", ticket.id)}>
-              <span className="menu-icon" aria-hidden>{copied === "id" ? <CheckIcon size={14} /> : <CopyIcon size={14} />}</span>
-              <span className="menu-label" aria-live="polite">{copied === "id" ? "Copied ✓" : copied === "id-failed" ? "Copy failed" : "Copy ticket ID"}</span>
-              <span className="menu-value">{ticket.id}</span>
-            </button>
-            {(ticket.branch || showLinkEdit || showLinkNew) && (
-              <button role="menuitem" className="menu-item" aria-expanded={fold} onClick={() => setFold((f) => !f)}>
-                <span className="menu-icon" aria-hidden>{fold ? <ChevronDownIcon size={14} /> : <ChevronRightIcon size={14} />}</span>
-                <span className="menu-label">Work details</span>
-              </button>
-            )}
-            {/* Folded rows are unmounted, not hidden, so ↑↓ skip them while the fold is shut. */}
-            {fold && (
-              <>
-                {ticket.branch && (
-                  <button role="menuitem" className="menu-item" title={ticket.worktree ?? undefined} onClick={() => copyItem("branch", ticket.branch!)}>
-                    <span className="menu-icon" aria-hidden>{copied === "branch" ? <CheckIcon size={14} /> : <CopyIcon size={14} />}</span>
-                    <span className="menu-label">{copied === "branch" ? "Copied ✓" : "Copy branch"}</span>
-                    <span className="menu-value">{ticket.branch}</span>
-                  </button>
-                )}
-                {showLinkEdit && (
-                  <>
-                    <button role="menuitem" className="menu-item" onClick={pick(onPickSession)}>
-                      <span className="menu-icon" aria-hidden><TerminalIcon size={14} /></span>
-                      <span className="menu-label">Change linked Claude Code chat…</span>
-                      {linkedLabel && <span className="menu-value">{linkedLabel}</span>}
-                    </button>
-                    <button role="menuitem" className="menu-item" onClick={pick(onUnlink)}>
-                      <span className="menu-icon" aria-hidden><CloseIcon size={14} /></span>
-                      <span className="menu-label">Unlink Claude Code chat</span>
-                    </button>
-                  </>
-                )}
-                {showLinkNew && (
-                  <button role="menuitem" className="menu-item" onClick={pick(onPickSession)}>
-                    <span className="menu-icon" aria-hidden><TerminalIcon size={14} /></span>
-                    <span className="menu-label">Continue a Claude Code chat…</span>
-                  </button>
-                )}
-              </>
             )}
             <button role="menuitem" className="menu-item" title="Something wrong with ckanban on this ticket? File a GitHub issue with its details attached"
               onClick={pick(onReportBug)}>

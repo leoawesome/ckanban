@@ -18,18 +18,23 @@ for (const branch of [null, "ck/another-name"]) {
     const write = navigator.clipboard.writeText;
     try {
       act(() => root.render(createElement(TicketMenu, {
-        ticket: { id, branch, status: "backlog", runCount: 0 } as Ticket,
-        otherAi: "Codex", working: false, live: false, linkedLabel: null, boardCap: null,
-        onCap: async () => {}, onBranch: noop, onPickSession: noop, onUnlink: noop,
+        ticket: { id, branch, status: "backlog", runCount: 0, resumeCommand: "resume" } as Ticket,
+        otherAi: "Codex", working: false, live: false, boardCap: null,
+        onCap: async () => {}, onBranch: noop,
         onCheckPr: noop, onReportBug: noop, onDelete: noop,
       })));
       act(() => host.querySelector("button")!.click());
       const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
-      const fold = items.find(item => item.textContent === "Work details");
-      expect(fold?.getAttribute("aria-expanded")).toBe(branch ? "false" : undefined);
-      const button = items.find(item => item.textContent?.includes("Copy ticket ID"));
-      expect(button).toBeDefined();
-      if (fold) expect(items.indexOf(button!)).toBeLessThan(items.indexOf(fold));
+      const button = items[0]!;
+      expect(button.textContent).toContain("Copy ticket ID");
+      expect(document.body.textContent).not.toMatch(/Work details|Claude Code chat|Resume in|rough version|last run did/);
+      if (branch) {
+        expect(items[1]!.textContent).toContain("Copy branch");
+        await act(async () => items[1]!.click());
+        expect(await navigator.clipboard.readText()).toBe(branch);
+      } else {
+        expect(document.body.textContent).not.toContain("Copy branch");
+      }
       navigator.clipboard.writeText = async () => { throw new Error("Denied"); };
       await act(async () => button!.click());
       expect(button!.textContent).toContain("Copy failed");

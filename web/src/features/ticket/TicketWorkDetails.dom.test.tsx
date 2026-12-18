@@ -8,37 +8,32 @@ const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { TicketWorkDetails } = await import("./TicketWorkDetails");
 
-for (const branch of [null, "ck/another-name"]) {
-  test(`Copy ID without opening work details (${branch ?? "no branch"})`, async () => {
-    const id = "t_20261217_abcd";
-    const host = document.createElement("div");
-    document.body.appendChild(host);
-    const root = createRoot(host);
-    try {
-      act(() => root.render(createElement(TicketWorkDetails, { id, branch })));
-      expect(host.querySelector("code")?.textContent).toBe(id);
-      expect(host.querySelector("details")?.open).toBe(branch ? false : undefined);
-      const button = host.querySelector("button")!;
-      expect(button.closest("details")).toBeNull();
-      expect(button.textContent).toBe("Copy ID");
-      await act(async () => button.click());
-      expect(await navigator.clipboard.readText()).toBe(id);
-      expect(button.textContent).toBe("Copied");
-      if (branch) expect(host.querySelector("details code")?.textContent).toBe(branch);
-    } finally {
-      act(() => root.unmount());
-      host.remove();
-    }
-  });
-}
+test("Work details only shows the branch and copies its full name", async () => {
+  const branch = "ck/another-name";
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    act(() => root.render(createElement(TicketWorkDetails, { branch })));
+    expect(host.querySelector("details")?.open).toBe(false);
+    expect(host.querySelector("details code")?.textContent).toBe(branch);
+    const button = host.querySelector("button")!;
+    expect(button.textContent).toBe("Copy name");
+    await act(async () => button.click());
+    expect(await navigator.clipboard.readText()).toBe(branch);
+    expect(button.textContent).toBe("Copied");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
 
-test("Copy ID reports a blocked clipboard", async () => {
+test("Copy name reports a blocked clipboard", async () => {
   const host = document.createElement("div");
   const root = createRoot(host);
   const write = navigator.clipboard.writeText;
   try {
     navigator.clipboard.writeText = async () => { throw new Error("Denied"); };
-    act(() => root.render(createElement(TicketWorkDetails, { id: "t_20261217_abcd" })));
+    act(() => root.render(createElement(TicketWorkDetails, { branch: "ck/another-name" })));
     const button = host.querySelector("button")!;
     await act(async () => button.click());
     expect(button.textContent).toBe("Copy failed");

@@ -1,5 +1,4 @@
 import { LiveTabCard } from "./LiveTabCard";
-import { shapeAllowed } from "../chat/shapeText";
 import { useKeyboardFit } from "../../lib/sheet";
 import { hashIsTicket, readTabLink } from "./tabLink";
 import { useChatJump } from "../chatsearch/chatJump";
@@ -57,7 +56,6 @@ import { useBotName } from "../avatar/AvatarFace";
 import { ChatBot } from "../chat/ConvTurn";
 import { useProvider } from "../../hooks/useProviders";
 import { useDeskRun } from "./useDeskRun";
-import { SessionPicker, sessionLabel } from "../../components/SessionPicker";
 import { TicketMenu } from "./TicketMenu";
 import { ticketPlan, UsagePanel, usageChipText, usageChipTitle, usagePlanOf } from "../usage/UsagePanel";
 import { usePlanRate } from "../../hooks/usePlanTotals";
@@ -78,7 +76,6 @@ import { FollowUpChip } from "./FollowUpChip";
 import { SameFilesChip } from "../board/SameFilesChip";
 import { BigChangeChip } from "../board/BigChangeChip";
 import { bigChangeOf } from "../board/bigChange";
-import { RunStepsDialog } from "./RunStepsDialog";
 import { sameFilesOthers } from "../board/sameFiles";
 import { PartOfField } from "../family/FamilyPanel";
 import { taskStart, TASK_START_HINT } from "./taskStart";
@@ -304,7 +301,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   // "Move to board…": the dialog, and the board picked in it.
   const [moveBoard, setMoveBoard] = useState<string | null>(null);
   const [confirmStop, setConfirmStop] = useState(false);
-  const [picking, setPicking] = useState(false);
   const [linked, setLinked] = useState<ClaudeSession | null>(null);
   const [detailsOpen, setDetailsOpenState] = useState(() => {
     try {
@@ -341,7 +337,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const revertTitle = useRef(false);
   // Leaving for the neighbouring ticket: keep a title edit, and don't drop an unsaved description edit.
   const step = (id: string | null | undefined, fresh = false) => {
-    if (!id || !nav || editing || confirmDelete || confirmBranch || moveBoard !== null || confirmStop || confirmPark || picking || reportingBug) return;
+    if (!id || !nav || editing || confirmDelete || confirmBranch || moveBoard !== null || confirmStop || confirmPark || reportingBug) return;
     if (title !== ticket.title) saveTitle();
     nav.go(id, fresh);
   };
@@ -378,8 +374,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const briefFolded = whereShown && !briefOpen && !editing;
   // The face, details and menu share the same desk and picker.
   const [deskPanel, setDeskPanel] = useState<DeskPanel>(null);
-  // "What the last run did…" from the ⋯ menu (only once a run left a summary); the list is fetched when it opens.
-  const [stepsOpen, setStepsOpen] = useState(false);
   // Phones: the details sheet under the header's title ("move": opened by M, the keyboard on the current column).
   const [sheet, setSheet] = useState<null | "open" | "move">(null);
   useEffect(() => setSheet(null), [ticket.id]);
@@ -657,19 +651,13 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const { choices, dialog } = useRunChoices(profile, ticket, locked, onError);
   const menu = <TicketMenu ticket={ticket} working={working} onPick={phone ? () => setSheet(null) : undefined} choices={locked ? undefined : choices} onPin={phone && canPin ? togglePin : undefined} live={!!(ticket.terminalOpen || linked?.live)}
     runSettings={{ value: settings.effective.text, disabled: locked, pause: pause && !pending && !stopping ? changeRun : undefined, onOpen: () => setDeskPanel("switch") }}
-    linkedLabel={ticket.workdir && ticket.sessionId ? (linked ? sessionLabel(linked) : ticket.sessionId.slice(0, 8)) : null}
     boardCap={profile.runCapUsd ?? null}
     onCap={(usd) => api.updateTicket(slug, ticket.id, { runCapUsd: usd })}
     doneCheck={profile.doneCheck?.trim() ? () => act(() => api.updateTicket(slug, ticket.id, { skipDoneCheck: !ticket.skipDoneCheck })) : undefined}
-    shapeCheck={shapeAllowed(ticket) && ticket.status !== "done" ? () => act(() => api.updateTicket(slug, ticket.id, { shapeCheck: !ticket.shapeCheck })) : undefined}
     onBranch={() => setConfirmBranch(true)} otherAi={otherAi} canBranch={ai.capabilities.branch}
-    terminal={ai.capabilities.terminal} resumeNote={ai.id === "gemini" ? "The first time, agy may ask you to pick a colour scheme." : undefined}
     onMoveToBoard={moveTo?.boards.length ? () => setMoveBoard(moveTo.boards[0].slug) : undefined}
-    onPickSession={() => setPicking(true)}
-    onUnlink={() => act(() => api.linkSession(slug, ticket.id, null))}
     onCheckPr={() => act(() => api.checkPr(slug, ticket.id))}
     onReportBug={() => setReportingBug(true)}
-    onRunSteps={ticket.runSteps ? () => setStepsOpen(true) : undefined}
     onHuddle={tabs.includes("huddle") ? undefined : () => setTab("huddle")}
     onContext={ai.capabilities.contextPanel || ai.capabilities.contextTotal ? () => { setTab("chat"); setContextRequest(Date.now()); } : undefined}
     onDelete={() => setConfirmDelete(true)} />;
@@ -705,8 +693,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   </>;
   const details = (
     <div className="panel-details">
-      {!phone && <div className="fixed-id">
-        <TicketWorkDetails key={ticket.id} id={ticket.id} />
+      {!phone && <div className="details-heading">
+        <strong>Ticket details</strong>
         <button type="button" className="icon-btn" aria-label="Close details" onClick={() => {
           setDetailsOpen(() => false);
           headerTitle.current?.focus();
@@ -1052,7 +1040,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
             {resume && <button className="btn primary" disabled={pending || stopping}
               title={`Resume (${MOD}⇧Enter)`} onClick={changeRun}>Resume</button>}
           </div>
-          {stepsOpen && <RunStepsDialog slug={slug} ticketId={ticket.id} onClose={() => setStepsOpen(false)} />}
         </header>
 
         <TicketDesk key={`${slug}/${ticket.id}`} slug={slug} profile={profile} ticket={ticket} huddle={huddle} result={meetingResult} need={need} goalLabel={goal?.button === REPLY ? "Answer" : goal?.button ?? null} onGoal={goTo}
@@ -1075,7 +1062,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
               </>}
               details={<div className={`panel-ticket ${editing ? "editing" : ""}`}>{details}</div>}
               columns={statusOptions} current={boardColumnOf(ticket)} onMove={(s) => setStatus(menuPick(ticket, s as Status))}
-              ticketId={ticket.id} pin={canPin ? { on: pinned, toggle: togglePin } : null} onRename={rename} />
+              pin={canPin ? { on: pinned, toggle: togglePin } : null} onRename={rename} />
           ) : undefined}
           onAddMate={onOpenTeam && (() => onOpenTeam({ action: "new" }))} />
 
@@ -1152,10 +1139,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
             }}>
             <p>What you typed here will be lost.</p>
           </ConfirmDialog>
-        )}
-        {picking && (
-          <SessionPicker slug={slug} folder={profile.path} currentTicketId={ticket.id} onClose={() => setPicking(false)}
-            onPick={(s) => act(async () => { await api.linkSession(slug, ticket.id, s.id); setPicking(false); })} />
         )}
         {ticket.error?.startsWith("corrupt") && <div className="banner error inline"><pre>{ticket.error}</pre></div>}
         {confirmStop && (
