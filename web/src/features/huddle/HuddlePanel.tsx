@@ -44,7 +44,7 @@ import { participantMood } from "../avatar/avatarMood";
 import { enterSends } from "../../lib/enterSends";
 import { FaceStrip, HuddleTable, lastSaid, NeedsLook, SeatFace, SeatSheet, TABLE_MIN_W, useSeatAccounts, useSeats, useWidth } from "./HuddleTable";
 import { FilterBar, ThreadsView, TimelineView, ViewPick, ViewTabs } from "./HuddleViews";
-import { readView, saveView, showsPerson, type HuddleView } from "./huddleViewData";
+import { readPosition, readView, saveView, showsPerson, type HuddleView } from "./huddleViewData";
 import { aiBylines, aiName, aiNote, aiSplit, seatChoiceText } from "./runningSeatText";
 import { useProviders } from "../../hooks/useProviders";
 
@@ -222,18 +222,24 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
   const [only, setOnly] = useState<string | null>(null);
   useEffect(() => setOnly(null), [h.id]);
   // A line in Threads or a dot in Timeline: back to Chat, scrolled to that message, which flashes for a moment.
-  const [jumpTo, setJumpTo] = useState<{ seq: number; n: number } | null>(null);
-  const openInChat = (seq: number) => { pickView("chat"); setJumpTo((j) => ({ seq, n: (j?.n ?? 0) + 1 })); };
+  const [jumpTo, setJumpTo] = useState<{ id: string; seq: number; posted: boolean } | null>(null);
+  const openInChat = (seq: number, posted = false) => {
+    pickView("chat");
+    setJumpTo({ id: h.id, seq, posted });
+  };
+  const onPosted = view === "table" ? (seq: number) => openInChat(seq, true) : undefined;
+  // The POST can finish before the feed receives the message. Jump once when it arrives.
+  const ready = jumpTo?.id === h.id && (state.messages.at(-1)?.seq ?? 0) >= jumpTo.seq ? jumpTo : null;
   useEffect(() => {
-    if (!jumpTo) return;
-    const el = log.current?.querySelector<HTMLElement>(`[data-seq="${jumpTo.seq}"]`);
+    if (!ready) return;
+    const el = log.current?.querySelector<HTMLElement>(`[data-seq="${ready.seq}"]`);
     if (!el) return;
     // Its start, so a long message shows its first lines.
-    el.scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" });
+    el.scrollIntoView({ block: "start", behavior: ready.posted || reducedMotion() ? "auto" : "smooth" });
     el.classList.add("hd-flash");
     const t = setTimeout(() => el.classList.remove("hd-flash"), 1600);
     return () => { clearTimeout(t); el.classList.remove("hd-flash"); };
-  }, [jumpTo]);
+  }, [ready]);
   // Who spoke last, while the huddle is live and not all quiet: the face row marks them "speaking".
   const speaking = h.status === "live" && !h.quiet ? lastSaid(state.messages)?.from ?? null : null;
   // The Table tab draws narrower seats when the feed is narrow (a session open beside it, a phone).
@@ -270,7 +276,9 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
   const now = useNow();
   const closed = h.status === "closed";
   const run = (p: Promise<unknown>) => p.catch((e) => onError((e as Error).message));
-  const count = members(h).length;
+  const count = viewable.length;
+  const working = viewable.filter((p) => p.status === "working").length;
+  const finished = viewable.filter((p) => p.status === "done").length;
   const spent = huddleCost(h);
   const max = h.maxCostUsd ?? DEFAULT_BUDGET;
   // Plan % of the 5-hour window: what it used and its budget (dollars underneath; dollars only beside the budget).
@@ -344,12 +352,17 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
     <>
       <span className="hd-head-meta">
         {stateLabel}<span aria-hidden> · </span>
+        <span role="status">
+          {!phone && <>{count} {count === 1 ? "teammate" : "teammates"} · </>}
+          {working} working · {finished} finished
+        </span>
+        <span aria-hidden> · </span>
         {split ? (
           <>
             {split.claude} on Claude<span aria-hidden> · </span>{budget}
             <span className="hd-onplan">{split.others.map(([a, n]) => <span key={a}><span aria-hidden> · </span>{onPlanText(n, aiName(a))}</span>)}</span>
           </>
-        ) : <>{count} {count === 1 ? "teammate" : "teammates"}<span aria-hidden> · </span>{budget}</>}
+        ) : budget}
       </span>
     </>
   );
@@ -504,10 +517,10 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
             // A brake stopped it: the dock takes the message box's place (its unfolded part can still open the box).
             <BrakeDock slug={slug} ticket={ticket} huddle={h} reason={brake} spent={spent} max={max} plan={plan} done={doneStop} spenders={spenders} prefill={prefill}
               onResume={resume} onClose={askClose} onOpenOutput={onOpenOutput}>
-              <Composer slug={slug} ticket={ticket} huddle={h} onError={onError} prefill={prefill} onPrefilled={() => setPrefill(null)} onOpenOutput={onOpenOutput} />
+              <Composer onPosted={onPosted} slug={slug} ticket={ticket} huddle={h} onError={onError} prefill={prefill} onPrefilled={() => setPrefill(null)} onOpenOutput={onOpenOutput} />
             </BrakeDock>
           ) : (
-            <Composer slug={slug} ticket={ticket} huddle={h} onError={onError} prefill={prefill} onPrefilled={() => setPrefill(null)} onOpenOutput={onOpenOutput}
+            <Composer onPosted={onPosted} slug={slug} ticket={ticket} huddle={h} onError={onError} prefill={prefill} onPrefilled={() => setPrefill(null)} onOpenOutput={onOpenOutput}
               stopped={h.status === "stopped" ? { spent, max, rate: plan.rate, overBudget, onResume: resume } : undefined} />
           )}
         </div>}
@@ -788,9 +801,8 @@ function Feed({ slug, huddle: h, state, handles, scroller, onSeen, onError, hidd
   /** The person filter: messages @only neither wrote nor was tagged in are dimmed. */
   only?: string | null;
 }) {
-  const stick = useRef(true);
   // Where the log was scrolled, kept while another tab hides it (a hidden box loses its scroll place).
-  const pos = useRef(0);
+  const pos = useRef({ top: 0, stick: true });
   const keep = useRef<number | null>(null);
   const sent = useRef(0);
   const [loading, setLoading] = useState(false);
@@ -803,7 +815,7 @@ function Feed({ slug, huddle: h, state, handles, scroller, onSeen, onError, hidd
   // Viewing the latest message (at the bottom, in a visible window) counts as seeing what tagged you: "for you" clears.
   const seen = () => {
     if (h.status === "closed" || !(h.forYou ?? 0) || !last || last <= (h.forYouSince ?? 0) || last <= sent.current) return;
-    if (hidden || !stick.current || document.visibilityState !== "visible") return;
+    if (hidden || !pos.current.stick || document.visibilityState !== "visible") return;
     sent.current = last;
     onSeen(last);
   };
@@ -819,13 +831,13 @@ function Feed({ slug, huddle: h, state, handles, scroller, onSeen, onError, hidd
     if (keep.current !== null) {
       el.scrollTop = el.scrollHeight - keep.current;
       keep.current = null;
-    } else if (stick.current) el.scrollTop = el.scrollHeight;
+    } else if (pos.current.stick) el.scrollTop = el.scrollHeight;
   }, [last, state.messages.length]);
   // Back on the Chat tab: the latest message if you were at the bottom, else where you were.
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el || hidden) return;
-    el.scrollTop = stick.current ? el.scrollHeight : pos.current;
+    el.scrollTop = pos.current.stick ? el.scrollHeight : pos.current.top;
   }, [hidden]);
 
   const earlier = async () => {
@@ -842,9 +854,9 @@ function Feed({ slug, huddle: h, state, handles, scroller, onSeen, onError, hidd
   return (
     <div className="huddle-log" ref={scroller} aria-live="polite" hidden={hidden}
       onScroll={(e) => {
-        const el = e.currentTarget;
-        pos.current = el.scrollTop;
-        stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+        const position = readPosition(e.currentTarget);
+        if (!position) return;
+        pos.current = position;
         seen();
       }}>
       {state.hasMore && <button className="btn ghost small load-earlier" onClick={earlier} disabled={loading}>{loading ? "Loading…" : "Load earlier"}</button>}
@@ -1047,8 +1059,9 @@ function BrakeDock({ slug, ticket, huddle: h, reason, spent, max, plan, done, sp
   );
 }
 
-function Composer({ slug, ticket, huddle: h, onError, prefill, onPrefilled, onOpenOutput, stopped }: {
+function Composer({ onPosted, slug, ticket, huddle: h, onError, prefill, onPrefilled, onOpenOutput, stopped }: {
   slug: string; ticket: Ticket; huddle: Huddle; onError: (m: string) => void; prefill: { handle: string; n: number } | null;
+  onPosted?: (seq: number) => void;
   /** The prefill is applied: cleared, so a remount (the phone's Chat pane) doesn't apply it again. */
   onPrefilled: () => void;
   onOpenOutput: (name: string) => void;
@@ -1120,8 +1133,9 @@ function Composer({ slug, ticket, huddle: h, onError, prefill, onPrefilled, onOp
     if (!text || sending || closed || tooLong) return;
     setSending(true);
     try {
-      await api.postHuddle(slug, h.id, text);
+      const posted = await api.postHuddle(slug, h.id, text);
       setDraft("");
+      onPosted?.(posted.seq);
     } catch (e) {
       onError((e as Error).message);
     } finally {

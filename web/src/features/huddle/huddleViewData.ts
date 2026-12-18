@@ -128,3 +128,9 @@ export function groupDots(dots: Dot[], minGap: number): DotGroup[] {
   }
   return out;
 }
+
+export function readPosition(el: { hidden: boolean; scrollTop: number; scrollHeight: number; clientHeight: number }) {
+  // Scroll events can arrive after switching tabs, when all three dimensions are zero.
+  if (el.hidden || !el.clientHeight) return null;
+  return { top: el.scrollTop, stick: el.scrollHeight - el.scrollTop - el.clientHeight < 60 };
+}

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { HuddleMessage } from "../../lib/api";
-import { groupDots, KICK_OFF, NO_TAG, oneLine, showsPerson, threadsOf, timelineOf } from "./huddleViewData";
+import { readPosition, groupDots, KICK_OFF, NO_TAG, oneLine, showsPerson, threadsOf, timelineOf } from "./huddleViewData";
 
 let seq = 0;
 const msg = (from: string, mentions: string[], text = "hi", min = seq, kind: HuddleMessage["kind"] = "message"): HuddleMessage => ({
@@ -78,4 +78,11 @@ describe("groupDots", () => {
     const g = groupDots([d(0), d(3), d(50), d(5), d(99)], 4);
     expect(g.map((x) => [x.at, x.dots.length])).toEqual([[0, 2], [5, 1], [50, 1], [99, 1]]);
   });
+});
+
+test("a delayed scroll from a hidden log cannot replace the reading position", () => {
+  const box = { hidden: false, scrollTop: 800, scrollHeight: 3000, clientHeight: 500 };
+  expect(readPosition(box)).toEqual({ top: 800, stick: false });
+  expect(readPosition({ hidden: true, scrollTop: 0, scrollHeight: 0, clientHeight: 0 })).toBeNull();
+  expect(readPosition({ ...box, scrollTop: 2490 })).toEqual({ top: 2490, stick: true });
 });
