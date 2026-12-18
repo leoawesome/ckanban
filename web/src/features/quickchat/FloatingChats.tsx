@@ -137,9 +137,10 @@ export function FloatingChats({ profile, phone, ais, open, fresh, chooser, switc
 
   const box = useTicketBox(open ? ticketId : null, rightCover);
   const floating = floatingOnly(ais ?? []);
-  // Leave the top of the phone board clear and room for the bottom bar and touch-sized Edit.
+  // Leave the top of the phone board clear and leave room for the bottom bar.
   const fit = facesFit(height - FACES_KEEP, FACE_STEP);
   const { shown, folded } = foldFaces(floating, phone ? Math.min(3, Math.max(2, fit - 2)) : fit);
+  if (phone && !floating.length) return null;
   const toggle = (id: string) => {
     setMoreOpen(false);
     onOpen(open === id ? null : id);
@@ -162,7 +163,7 @@ export function FloatingChats({ profile, phone, ais, open, fresh, chooser, switc
   return (
     <>
       <div className={`ai-stack${chooser ? " editing" : ""}`} aria-label="Chats with teammates" role="group">
-        <button className="ai-edit" onClick={() => onChooser(!chooser)} aria-expanded={chooser} aria-haspopup="dialog" title="Choose who floats">Edit</button>
+        {!phone && <button className="ai-edit" onClick={() => onChooser(!chooser)} aria-expanded={chooser} aria-haspopup="dialog" title="Choose who floats">Edit</button>}
         {folded.length > 0 && (
           <div className="ai-more-wrap">
             <button className={`ai-fab ai-more${foldedOpen ? " on" : ""}`} onClick={() => setMoreOpen((o) => !o)} aria-expanded={moreOpen} aria-haspopup="menu"

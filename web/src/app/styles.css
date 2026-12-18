@@ -4970,14 +4970,13 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
     bottom: calc(var(--ai-face) + var(--sp-5) + max(var(--sp-3), env(safe-area-inset-bottom)));
     gap: var(--sp-3);
   }
-  .ai-stack .ai-edit { opacity: 1; pointer-events: auto; min-height: var(--tap); min-width: var(--tap); }
   .ai-stack .ai-tip { display: none; }
   .ai-stack .ai-more-menu { max-height: 45dvh; overflow-y: auto; max-width: calc(100vw - var(--ai-face) - var(--sp-6) - var(--sp-5)); }
   .app:has(.ai-stack) .push-prompt { right: calc(var(--ai-face) + var(--sp-6)); }
   .app.ask-route .push-prompt { display: none; }
-  /* The last card can scroll past Edit and up to three faces. */
+  /* The last card can scroll past up to three faces. */
   .app .board > .column > .column-body {
-    padding-bottom: min(40dvh, calc(3 * (var(--ai-face) + var(--sp-3)) + var(--tap) + var(--sp-5)));
+    padding-bottom: min(40dvh, calc(3 * (var(--ai-face) + var(--sp-3)) + var(--sp-5)));
   }
 }
 

@@ -174,7 +174,7 @@ export function FloatChooser({ ais, phone, onSave, onClose }: {
     </ul>
   );
   const foot = <p className="ai-choose-foot">{phone
-    ? "Same on your computer and on every board with that teammate. Tap Edit on the board to change these later."
+    ? "Same on your computer and on every board with that teammate."
     : "Same on your phone and on every board with that teammate. With none on, press C to chat."}</p>;
   if (phone) {
     return (
