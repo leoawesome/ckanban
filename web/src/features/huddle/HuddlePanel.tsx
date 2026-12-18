@@ -43,7 +43,7 @@ import { HelperFace } from "../helper/HelperFace";
 import { participantMood } from "../avatar/avatarMood";
 import { enterSends } from "../../lib/enterSends";
 import { FaceStrip, HuddleTable, lastSaid, NeedsLook, SeatFace, SeatSheet, TABLE_MIN_W, useSeatAccounts, useSeats, useWidth } from "./HuddleTable";
-import { FilterBar, ThreadsView, TimelineView, ViewTabs } from "./HuddleViews";
+import { FilterBar, ThreadsView, TimelineView, ViewPick, ViewTabs } from "./HuddleViews";
 import { readView, saveView, showsPerson, type HuddleView } from "./huddleViewData";
 import { aiBylines, aiName, aiNote, aiSplit, seatChoiceText } from "./runningSeatText";
 import { useProviders } from "../../hooks/useProviders";
@@ -390,6 +390,16 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
     ...(current?.status === "closed" ? [{ label: "+ New huddle", onSelect: onNew }] : []),
   ];
 
+  // The view tabs (desktop: their own line, so the face row gets the full width; phone: one button at the start of the
+  // face row, so Chat / People / Finds stays the only tab row) and, except on Table, the slim face row. On a desktop it
+  // spans the feed and the sidebar, so at 1280px wide five or more faces show.
+  const viewbar = (
+    <div className={`hd-viewbar${view === "table" ? " tabs-only" : ""}`}>
+      {phone ? <ViewPick view={view} onPick={pickView} /> : <ViewTabs view={view} onPick={pickView} forYou={forYou} onNextForYou={jump} />}
+      {view !== "table" && <FaceStrip h={h} seats={seats} open={seatOpen} onOpen={setSeatOpen} speaking={speaking} />}
+    </div>
+  );
+
   return (
     <div className="huddle">
       {phone ? (
@@ -475,13 +485,10 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
         </div>
       )}
       {adding && !closed && <AddAgent key={seed?.n} slug={slug} huddle={h} preset={addSeed ?? undefined} onDone={() => setAdding(false)} onError={onError} />}
+      {!phone && viewbar}
       <div className={`huddle-body${side.dragging ? " resizing" : ""}`} ref={body} style={{ "--hd-side-w": `${side.width}px` } as React.CSSProperties}>
         {(!phone || pane === "chat") && <div className="huddle-feed" ref={feedRef}>
-          {/* The view tabs and, except on the Table tab, the slim face row (one line, scrolls sideways). */}
-          <div className={`hd-viewbar${view === "table" ? " tabs-only" : ""}`}>
-            <ViewTabs view={view} onPick={pickView} forYou={phone ? 0 : forYou} onNextForYou={jump} />
-            {view !== "table" && <FaceStrip h={h} seats={seats} open={seatOpen} onOpen={setSeatOpen} speaking={speaking} />}
-          </div>
+          {phone && viewbar}
           {view === "table" && (
             <div className={`hd-table-view${phone || feedW < TABLE_MIN_W ? " narrow" : ""}`}>
               <HuddleTable h={h} seats={seats} messages={state.messages} open={seatOpen} onOpen={setSeatOpen}

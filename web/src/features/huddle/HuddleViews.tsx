@@ -1,6 +1,8 @@
 // The running huddle's view tabs (Chat / Table / Threads / Timeline), the Threads and Timeline views and the bar of
 // the person filter. Grouping and placing live in huddleViewData.ts; both views use only the messages loaded in the log.
-import { useMemo, useRef, type KeyboardEvent } from "react";
+import { useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { MoreSheet } from "../../app/PhoneNav";
+import { CheckIcon, ChevronDownIcon } from "../../components/icons";
 import type { Huddle, HuddleMessage } from "../../lib/api";
 import { fullTime } from "../../lib/time";
 import { SeatFace, useWidth, type Seat } from "./HuddleTable";
@@ -35,6 +37,25 @@ export function ViewTabs({ view, onPick, forYou = 0, onNextForYou }: {
         </button>
       ))}
     </div>
+  );
+}
+
+/**
+ * The phone's view picker: one button at the start of the face row instead of a second tab row under Chat / People /
+ * Finds. It reads "Views" on Chat (so "Chat" isn't shown twice) and the view's name elsewhere; a tap opens a sheet.
+ */
+export function ViewPick({ view, onPick }: { view: HuddleView; onPick: (v: HuddleView) => void }) {
+  const [open, setOpen] = useState(false);
+  const label = view === "chat" ? "Views" : HUDDLE_VIEWS.find((x) => x.key === view)!.label;
+  return (
+    <>
+      <button className="hd-viewpick" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}
+        aria-label={`View: ${HUDDLE_VIEWS.find((x) => x.key === view)!.label}. Change view`}>
+        {label}<ChevronDownIcon size={14} />
+      </button>
+      {open && <MoreSheet label="Huddle view" onClose={() => setOpen(false)}
+        items={HUDDLE_VIEWS.map(({ key, label }) => ({ label, icon: view === key ? <CheckIcon size={16} /> : null, onSelect: () => onPick(key) }))} />}
+    </>
   );
 }
 
