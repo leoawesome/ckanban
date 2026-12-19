@@ -153,20 +153,40 @@ const publish = (next: SavedAvatars) => {
   for (const f of listeners) f();
 };
 
-/** Loads the saved choices (once per page; again with force). Failure leaves the defaults showing. */
+let writing = 0;
+let refreshAfterWrite = false;
+
 export function loadAvatars(force = false): Promise<void> {
+  if (writing) {
+    if (force) refreshAfterWrite = true;
+    return Promise.resolve();
+  }
   if (!loading || force) {
-    loading = req<SavedAvatars>("GET", "/api/avatars").then((v) => publish(v && typeof v === "object" ? v : {}), () => {
-      loading = null;
+    const version = changes;
+    const read = req<SavedAvatars>("GET", "/api/avatars").then(v => {
+      if (loading === read && version === changes) publish(v && typeof v === "object" ? v : {});
+    }, () => {
+      if (loading === read) loading = null;
     });
+    loading = read;
   }
   return loading;
+}
+
+// The event for our own write can arrive before its response. Keep the optimistic
+// choice visible and catch up once, including any changes made on another board.
+function finishWrite() {
+  if (--writing === 0 && refreshAfterWrite) {
+    refreshAfterWrite = false;
+    void loadAvatars(true);
+  }
 }
 
 /** Shows `next` everywhere at once, then sends the change. On failure the choices as they were come back (and are
  * reloaded from the server) and the error is thrown for the caller to say so. */
 async function change(next: SavedAvatars, send: () => Promise<SavedAvatars>): Promise<SavedAvatars> {
   const before = saved ?? {};
+  writing++;
   const n = ++changes;
   publish(next);
   try {
@@ -179,15 +199,22 @@ async function change(next: SavedAvatars, send: () => Promise<SavedAvatars>): Pr
       void loadAvatars(true);
     }
     throw e;
+  } finally {
+    finishWrite();
   }
 }
 
 /** Saves the user's choice for "claude", "you" or a teammate (every board). Returns the choices as stored. */
 export async function saveEditFace(slug: string, name: string, editTarget: string, expectedFace: SavedAvatars[string] | null, look: AvatarLook | null) {
+  writing++;
   const n = ++changes;
-  const stored = await req<SavedAvatars>("PUT", `/api/avatars/${encodeURIComponent(name)}/teammate`, { slug, editTarget, expectedFace, look });
-  if (n === changes) publish(stored);
-  return stored[name] ?? null;
+  try {
+    const stored = await req<SavedAvatars>("PUT", `/api/avatars/${encodeURIComponent(name)}/teammate`, { slug, editTarget, expectedFace, look });
+    if (n === changes) publish(stored);
+    return stored[name] ?? null;
+  } finally {
+    finishWrite();
+  }
 }
 
 export function saveAvatar(who: AvatarWho, look: AvatarLook): Promise<SavedAvatars> {

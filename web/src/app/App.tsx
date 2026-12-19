@@ -45,7 +45,7 @@ import { Modal } from "../components/Modal";
 import { ChatFace, FloatChooser } from "../features/quickchat/AiPick";
 import { useFloatingAis, useReplyDots } from "../features/quickchat/useFloatingAis";
 import { aiName, askFace, cantLine, chatBots } from "../features/quickchat/floatingAis";
-import { useSavedAvatars } from "../features/avatar/AvatarFace";
+import { loadAvatars, useSavedAvatars } from "../features/avatar/AvatarFace";
 import { usePhone } from "../hooks/usePhone";
 import { StatusPill, UsageBox, type UsageRequest } from "../features/usage/UsagePill";
 import { useUsageSummary } from "../features/usage/PlanUsage";
@@ -566,6 +566,7 @@ export function App() {
   useEffect(() => { api.awakeState().then((s) => setAwake(s.held)).catch(() => {}); }, []);
 
   useEffect(() => onReconnect(() => {
+    void loadAvatars(true);
     api.restartState().then(setRestart).catch(() => {});
     // Back after a restart into another version (Update now): load that version's page.
     api.version().then((v) => {
@@ -687,6 +688,10 @@ export function App() {
   useEffect(
     () =>
       subscribe((e) => {
+        if (e.type === "avatars.updated") {
+          void loadAvatars(true);
+          return;
+        }
         if (e.type === "mcp.updated") {
           setMcp(e.state);
           return;
@@ -765,6 +770,11 @@ export function App() {
   useBackEntry(!!(phone && profile && phonePanel), () => setPhonePanel(null));
   const phoneAi = phoneChat && phoneChat.slug === slug ? phoneChat.id : askAi;
   const replyDots = useReplyDots(slug, phone ? (phoneTab === "ask" ? phoneAi : null) : aiOpen);
+  useEffect(() => {
+    const visible = () => { if (document.visibilityState === "visible") void loadAvatars(true); };
+    document.addEventListener("visibilitychange", visible);
+    return () => document.removeEventListener("visibilitychange", visible);
+  }, []);
   const savedAvatars = useSavedAvatars();
   const ticketsLoaded = !!slug && loadedSlug === slug;
   const open = tickets.find((t) => t.id === openId) ?? null;

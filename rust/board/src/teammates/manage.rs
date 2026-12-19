@@ -74,6 +74,7 @@ impl Teammates {
                 if b.get("animal").is_none() && b.get("tile").is_none() {
                     let next = files::without_avatar(&map, who);
                     files::save_avatars(&self.core.root, &next).map_err(|(s, e)| refused(s, e))?;
+                    self.core.bus.emit_json(json!({ "type": "avatars.updated" }));
                     return Ok(serde_json::json!({"reset":true}));
                 }
                 let mut look = map.get(who).cloned().unwrap_or_else(|| serde_json::json!({}));
@@ -87,6 +88,7 @@ impl Teammates {
                 }
                 let next = files::with_avatar(&map, who, &look).map_err(|(s, e)| refused(s, e))?;
                 files::save_avatars(&self.core.root, &next).map_err(|(s, e)| refused(s, e))?;
+                self.core.bus.emit_json(json!({ "type": "avatars.updated" }));
                 Ok(next[who].clone())
             }
             "gallery" => Ok(self.team.gallery(slug)?),

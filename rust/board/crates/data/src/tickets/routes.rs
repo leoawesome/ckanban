@@ -1896,7 +1896,10 @@ impl Writes {
                 Ok(next)
             });
             return match saved {
-                Ok(Ok(next)) => Reply::Json(200, Value::Object(next)),
+                Ok(Ok(next)) => {
+                    self.tickets.bus.emit_json(serde_json::json!({ "type": "avatars.updated" }));
+                    Reply::Json(200, Value::Object(next))
+                }
                 Ok(Err(e)) => err(e),
                 Err(e) => err((e.status, e.message)),
             };
@@ -1925,6 +1928,7 @@ impl Writes {
             };
             files::save_avatars(&root, &next)?;
             drop(guard);
+            self.tickets.bus.emit_json(serde_json::json!({ "type": "avatars.updated" }));
             // An AI's new name is its teammate's plain name too.
             if p.len() == 3
                 && let Some(team) = self.tickets.team()

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
 import { readJsonl, parseTicketFile } from "./files";
-import { Scripts, scriptDir, view } from "./runs";
+import { events, Scripts, scriptDir, view } from "./runs";
 import { schemaProblems } from "./schema";
 
 const p = "/api/profiles/red";
@@ -314,6 +314,16 @@ test("upgraded shortcuts and old chats stay with the original bot", async () => 
     const team = await people();
     const id = (ai: string) => team.teammates.find((r: any) => r.runsOn.ai === ai).botId;
     const a = "teammate:" + id("claude"), b = "teammate:" + id("codex");
+    const stream = await events(d);
+    try {
+      const bot = id("claude");
+      const save = await d.api("POST", p + "/teammates/manage", { action: "avatar", name: bot, animal: "fox" });
+      expect(save.status).toBe(200);
+      expect((await d.api("GET", "/api/avatars")).data[bot]).toEqual({ animal: "fox" });
+      await until(() => stream.all.some(e => e.type === "avatars.updated"), 3000, "notify open boards of saved avatar");
+    } finally {
+      stream.close();
+    }
     const url = "/api/floating-ais?profile=red";
     const shortcuts = async (board = "red") => (await d.api("GET", "/api/floating-ais?profile=" + board)).data.ais.map((r: any) => [r.id, r.floating]);
     const history = async (face: string, board = "red") => (await d.api("GET", "/api/profiles/" + board + "/chats?limit=10&ai=" + encodeURIComponent(face))).data.chats.map((c: any) => c.id);

@@ -143,6 +143,9 @@ export function defaultAvatar(who: AvatarWho): AvatarLook {
 
 /** The names a saved choice may be under, most specific first: preset, handle, handle without -N. */
 function savedKeys(who: AvatarWho): string[] {
+  // Permanent bot IDs are longer than the 24-character huddle handles.
+  const id = (typeof who === "string" ? who : who.handle).replace(/^@/, "");
+  if (/^[0-9a-f]{32}$/.test(id)) return [id];
   if (typeof who === "string") {
     const h = handleBase(who);
     return [h, h.replace(/-\d+$/, "")];

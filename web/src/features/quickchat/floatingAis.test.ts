@@ -1,3 +1,5 @@
+import { badgeLook } from "../desk/desk";
+import { avatarFor, avatarKey } from "../avatar/avatarLook";
 import { expect, test } from "bun:test";
 import type { FloatingAi } from "../../lib/api/types/floatingAis";
 import { type ChatLike, chatBots, askFace, aiLine, aiName, cantLine, chatPlace, choiceOf, faceId, faceMate, facesFit, faceState, firstAi, foldFaces, kindOfId, moveItem, replyLanded, withFloating } from "./floatingAis";
@@ -133,4 +135,17 @@ test("chat choices keep distinct saved bots and drop raw Agents and archived fac
   const list = [ai("claude"), pip, ai("teammate:archived"), jay];
   expect(chatBots(list, [{ name: "pip" }, { name: "jay" }])).toEqual([pip, jay]);
   expect(chatBots(list, [])).toEqual([]);
+});
+
+test("an animal-only bot choice survives a fresh load, separate from the Agent and the clock", () => {
+  const id = "a".repeat(32);
+  const bot = ai("teammate:" + id, { canWork: false, restsTill: "2099-01-01T00:00:00Z" });
+  const saved = { [id]: { animal: "fox" } } as const;
+  const mate = faceMate(bot, saved);
+  expect(mate.look).toEqual({ animal: "fox", tile: "black" });
+  expect(badgeLook(mate)).toBeNull();
+  expect(faceState(bot)).toBe("resting");
+  expect(badgeLook(faceMate({ ...bot, kind: "codex" }, saved))?.animal).toBe("owl");
+  expect(avatarKey(id)).toBe(id);
+  expect(avatarFor({ handle: id }, saved)).toEqual(mate.look);
 });
