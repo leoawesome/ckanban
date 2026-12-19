@@ -3,7 +3,7 @@
 // goes through a sheet (TeamSheets.tsx, MemoryTab.tsx, RunsOnSheet.tsx). Squads lists who is invited to a meeting and
 // the past meetings under them; Memory is what every teammate knows, what only one knows, and the recent changes.
 import { useEffect, useMemo, useState } from "react";
-import { api, subscribe, type Huddle, type HuddlePreset, type HuddleTemplate, type LearnedView, type Level, type MemoryView, type SquadCardRef, type SquadDraft, type TeamUsage, type Teammate, type TeammateGallery, type TeammateJob } from "../../lib/api";
+import { api, subscribe, type Huddle, type HuddlePreset, type HuddleTemplate, type LearnedView, type Level, type SquadCardRef, type SquadDraft, type TeamUsage, type Teammate, type TeammateGallery, type TeammateJob } from "../../lib/api";
 import { useAvatar, useSavedAvatars } from "../avatar/AvatarFace";
 import type { FaceMood } from "../avatar/avatarLook";
 import { FaceWithAi } from "../avatar/AiBadge";
@@ -34,7 +34,7 @@ import type { TeammateEditRequest } from "./teammateText";
 import { TeammateList } from "./TeammateList";
 import { TeammatePage } from "./TeammatePage";
 import { DeleteSheet, EditSheet, JobSheet, NewDefaultSheet } from "./TeamSheets";
-import { MemorySheet, MemoryTab } from "./MemoryTab";
+import { MemorySheet, MemoryTab, useMemory } from "./MemoryTab";
 import { nobodyCanWork, plural, teamOrder } from "./teamPageText";
 
 const VIEW_KEY = "ckanban.team.view";
@@ -93,13 +93,13 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
     try { return viewOf(localStorage.getItem(VIEW_KEY)); } catch { return "teammates"; }
   });
   useEffect(() => { try { localStorage.setItem(VIEW_KEY, view); } catch {} }, [view]);
-  const { mates: team, reload } = useTeammates(active ? slug : null);
+  const { mates: team, reload, error: ownersError, retry: retryOwners } = useTeammates(active ? slug : null);
   const mates = useMemo(() => teamOrder(team?.teammates ?? []), [team]);
   const [presets, setPresets] = useState<HuddlePreset[] | null>(null);
   const [templates, setTemplates] = useState<HuddleTemplate[] | null>(null);
   const [usage, setUsage] = useState<{ teammates: UsageMap; templates: UsageMap } | null>(null);
   const [gallery, setGallery] = useState<TeammateGallery | null>(null);
-  const [memory, setMemory] = useState<MemoryView | null>(null);
+  const memory = useMemory(slug, undefined, active);
   const [learned, setLearned] = useState<LearnedView | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [sheet, setSheet] = useState<Sheet | null>(null);
@@ -129,7 +129,7 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
   const loadPresets = () => api.huddlePresets(slug).then(setPresets).catch(fail);
   const loadTemplates = () => api.huddleTemplates(slug).then(setTemplates).catch(fail);
   const loadGallery = () => api.teammateGallery(slug).then(setGallery).catch(fail);
-  const loadMemory = () => api.memory(slug).then(setMemory).catch(fail);
+  const loadMemory = memory.load;
   const loadLearned = () => api.learned(slug).then(setLearned).catch(fail);
   const reloadMates = async () => { await reload(); setRefresh((n) => n + 1); };
   useEffect(() => {
@@ -137,7 +137,6 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
     loadPresets();
     loadGallery();
     loadTemplates();
-    loadMemory();
     api.teamUsage().then(setUsage).catch(() => setUsage((u) => u ?? { teammates: {}, templates: {} }));
     // Where everyone is changes with the work on the board: read the list again now and then while it is shown.
     const t = setInterval(() => { if (document.visibilityState === "visible") void reload(); }, LIST_EVERY_MS);
@@ -277,7 +276,7 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
                     <div className="tme-cancel"><button type="button" className="btn ghost small" onClick={() => ask.leave(() => { setProposal(null); setProposalDirty(false); })}>Cancel</button></div>
                   </TeammateEditor>
                 ) : cur ? (
-                  <TeammatePage key={cur.name} slug={slug} mate={cur} only={mates.length === 1} boardJobs={team.jobs ?? []} shared={memory?.lines.length ?? null}
+                  <TeammatePage key={cur.name} slug={slug} mate={cur} only={mates.length === 1} boardJobs={team.jobs ?? []} shared={memory.view?.lines.length ?? null}
                     usage={usage?.teammates[cur.name]} refresh={refresh}
                     actions={{
                       onEdit: () => setSheet({ kind: "edit" }),
@@ -312,7 +311,7 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
 
       {view === "memory" && (
         <div className="tp-single">
-          <MemoryTab slug={slug} mates={mates} view={memory} learned={learned} onChanged={() => { loadMemory(); void reload(); }} onLearnedChanged={() => { loadLearned(); loadMemory(); }}
+          <MemoryTab key={slug} slug={slug} mates={team ? mates : null} ownersError={ownersError} retryOwners={retryOwners} memory={memory} learned={learned} onChanged={() => { loadMemory(); void reload(); }} onLearnedChanged={() => { loadLearned(); loadMemory(); }}
             onOpenTicket={onOpenTicket} onOpenHuddle={onOpenHuddle} onError={setErr} />
         </div>
       )}

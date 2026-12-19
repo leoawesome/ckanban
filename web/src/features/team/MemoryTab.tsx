@@ -2,10 +2,10 @@
 // teammate knows, each line with where it came from and the mark "only when you're there"; add, edit and forget (with
 // Undo). Under them the recent changes the board made on its own (LearnedPane: Undo, Save, Drop). The same list of
 // lines, for one teammate, is MemorySheet (a teammate's page opens it).
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type LearnedView, type MemoryLine, type MemoryView, type Teammate } from "../../lib/api";
 import { Modal } from "../../components/Modal";
-import { FormError } from "../../components/formParts";
+import { FormError, LoadState } from "../../components/formParts";
 import { ChevronRightIcon, CloseIcon, PlusIcon } from "../../components/icons";
 import { toast } from "../../components/toast";
 import { useSavedAvatars } from "../avatar/AvatarFace";
@@ -22,11 +22,54 @@ export const EVERYONE = "_all";
 /** "From a meeting · 15 Nov · All boards". */
 const lineSource = (l: MemoryLine) => [sourceText(l.source), l.date && shortDate(l.date), l.scope === "all" ? "All boards" : "This board"].filter(Boolean).join(" · ");
 
+/** Background refreshes keep the last rows and error until a successful read. */
+export function useMemory(slug: string, name?: string, active = true) {
+  const [result, setResult] = useState<{ slug: string; name?: string; view: MemoryView | null; error: string | null }>();
+  const latest = useRef(0);
+  const currentLoad = useRef<((retry?: boolean) => Promise<void>) | null>(null);
+  const load = useCallback(async (retry = false) => {
+    // An Undo callback can outlive the board or personal sheet that created it.
+    if (currentLoad.current !== load) return;
+    const request = ++latest.current;
+    if (retry) setResult(old => old && { ...old, error: null });
+    try {
+      const view = await (name === undefined ? api.memory(slug) : api.teammateMemory(slug, name));
+      if (!Array.isArray(view?.lines)) throw new Error("Lessons unavailable.");
+      if (request === latest.current) setResult({ slug, name, view, error: null });
+    } catch (e) {
+      if (request !== latest.current) return;
+      const error = (e instanceof Error && e.message) || "Lessons unavailable.";
+      setResult(old => ({ slug, name, error, view: old?.slug === slug && old.name === name ? old.view : null }));
+    }
+  }, [slug, name]);
+  useEffect(() => {
+    currentLoad.current = load;
+    if (active) void load();
+    return () => { currentLoad.current = null; latest.current++; };
+  }, [load, active]);
+  const current = result?.slug === slug && result.name === name ? result : null;
+  return { view: current?.view ?? null, error: current?.error ?? null, load };
+}
+
+function MemoryStatus({ error, retry, ready, children, personal }: {
+  error: string | null; retry: () => void; ready: boolean; children: React.ReactNode; personal?: boolean;
+}) {
+  const anchor = useRef<HTMLHeadingElement>(null);
+  const Heading = personal ? "p" : "h4";
+  return <>
+    <Heading className={personal ? "tp-sub" : "tp-h"} ref={anchor} tabIndex={-1}>{children}</Heading>
+    {(error || !ready) && <LoadState className="tm-loading" error={error} rows={2} onRetry={() => {
+      anchor.current?.focus();
+      retry();
+    }} />}
+  </>;
+}
+
 /** The lines of one memory (`_all` or a teammate), each opening its edit sheet, and Add. */
 export function MemoryLines({ slug, name, view, onChanged, onOpenTicket, limit }: {
   slug: string;
   name: string;
-  view: MemoryView | null;
+  view: MemoryView;
   onChanged: () => void;
   onOpenTicket?: (id: string) => void;
   /** Show this many, then "N more". */
@@ -34,7 +77,6 @@ export function MemoryLines({ slug, name, view, onChanged, onOpenTicket, limit }
 }) {
   const [open, setOpen] = useState<MemoryLine | "new" | null>(null);
   const [all, setAll] = useState(false);
-  if (!view) return <p className="tp-muted tp-pad-s">Loading…</p>;
   const lines = limit && !all ? view.lines.slice(0, limit) : view.lines;
   const forget = async (l: MemoryLine) => {
     try {
@@ -118,10 +160,7 @@ function LineSheet({ slug, name, line, maxLength, onClose, onSaved, onForget }: 
 
 /** What only one teammate learned, from its page or the Memory tab. */
 export function MemorySheet({ slug, name, onClose, onChanged, onOpenTicket }: { slug: string; name: string; onClose: () => void; onChanged?: () => void; onOpenTicket?: (id: string) => void }) {
-  const [view, setView] = useState<MemoryView | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const load = () => api.teammateMemory(slug, name).then(setView).catch((e) => setErr((e as Error).message));
-  useEffect(() => { void load(); }, [slug, name]);
+  const { view, error, load } = useMemory(slug, name);
   const n = view?.lines.length ?? 0;
   // Keep the sheet mounted so Back restores the exact correction and scroll position.
   const [returnHash, setReturnHash] = useState<string | null>(null);
@@ -141,18 +180,21 @@ export function MemorySheet({ slug, name, onClose, onChanged, onOpenTicket }: { 
   });
   return (
     <Modal covered={returnHash !== null} title={view ? (n ? `@${name} learned ${plural(n, "thing")}` : `@${name} learned nothing yet`) : `What @${name} learned`} onClose={onClose} className="tp-sheet">
-      <p className="tp-sub">Only @{name} gets these. They come from your corrections and from meetings.</p>
-      <FormError>{err}</FormError>
-      <MemoryLines slug={slug} name={name} view={view} onChanged={() => { void load(); onChanged?.(); }} onOpenTicket={openSource} />
+      <MemoryStatus personal ready={!!view} error={error} retry={() => void load(true)}>
+        Only @{name} gets these. They come from your corrections and from meetings.
+      </MemoryStatus>
+      {view && <MemoryLines key={JSON.stringify([slug, name])} slug={slug} name={name} view={view} onChanged={() => { void load(); onChanged?.(); }} onOpenTicket={openSource} />}
     </Modal>
   );
 }
 
 /** The tab. */
-export function MemoryTab({ slug, mates, view, learned, onChanged, onLearnedChanged, onOpenTicket, onOpenHuddle, onError }: {
+export function MemoryTab({ slug, mates, ownersError, retryOwners, memory, learned, onChanged, onLearnedChanged, onOpenTicket, onOpenHuddle, onError }: {
   slug: string;
-  mates: Teammate[];
-  view: MemoryView | null;
+  mates: Teammate[] | null;
+  ownersError: string | null;
+  retryOwners: () => void;
+  memory: ReturnType<typeof useMemory>;
   learned: LearnedView | null;
   onChanged: () => void;
   onLearnedChanged: () => void;
@@ -162,20 +204,25 @@ export function MemoryTab({ slug, mates, view, learned, onChanged, onLearnedChan
 }) {
   const saved = useSavedAvatars();
   const [mate, setMate] = useState<string | null>(null);
-  const own = teamOrder(mates).filter((m) => m.learned > 0);
+  const { view, error, load } = memory;
+  const own = teamOrder(mates ?? []).filter((m) => m.learned > 0);
   return (
     <div className="tp-mem">
-      <h4 className="tp-h">Every teammate knows{view ? `, ${view.lines.length}` : ""}</h4>
-      <MemoryLines slug={slug} name={EVERYONE} view={view} onChanged={onChanged} onOpenTicket={onOpenTicket} limit={FIRST_LINES} />
+      <MemoryStatus ready={!!view} error={error} retry={() => void load(true)}>
+        Every teammate knows{view ? `, ${view.lines.length}` : ""}
+      </MemoryStatus>
+      {view && <MemoryLines slug={slug} name={EVERYONE} view={view} onChanged={onChanged} onOpenTicket={onOpenTicket} limit={FIRST_LINES} />}
 
-      <h4 className="tp-h">Only one teammate knows</h4>
+      <MemoryStatus ready={!!mates} error={ownersError} retry={retryOwners}>
+        Only one teammate knows
+      </MemoryStatus>
       {own.length ? own.map((m) => (
         <button key={m.name} type="button" className="tp-ln" onClick={() => setMate(m.name)}>
           <DeskFace mate={deskMate(m.name, { ai: m.runsOn.ai, saved })} size={28} ai={false} still />
           <span className="tp-ln-n"><span className="tp-ln-t">@{m.name}</span><small>{plural(m.learned, "thing")}</small></span>
           <ChevronRightIcon size={16} />
         </button>
-      )) : <p className="tp-quiet">Nobody has learned something of their own yet.</p>}
+      )) : mates && !ownersError && <p className="tp-quiet">Nobody has learned something of their own yet.</p>}
 
       <h4 className="tp-h">Recent changes{learned?.newCount ? <span className="tab-count">{learned.newCount} new</span> : null}</h4>
       <LearnedPane slug={slug} view={learned} onChanged={onLearnedChanged} onError={onError} onOpenTicket={onOpenTicket} onOpenHuddle={onOpenHuddle} />
