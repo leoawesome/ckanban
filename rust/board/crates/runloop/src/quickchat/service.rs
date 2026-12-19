@@ -36,6 +36,7 @@ use crate::runs::js as rjs;
 use crate::sessions::js;
 
 mod ticket_draft;
+mod title;
 
 const DRAFT_THROTTLE_MS: u64 = 120;
 const ACTIVITY_THROTTLE_MS: f64 = 1000.0;
@@ -167,7 +168,8 @@ pub struct QuickChats {
     chrome_on: std::sync::OnceLock<Arc<dyn Fn(&str) -> bool + Send + Sync>>,
     /// Saves a key box's keys for a board (board mode sets it; the same store as a ticket's key box).
     pub(crate) save_keys: std::sync::OnceLock<crate::tickets::routes::SaveKeys>,
-    /// Hides saved keys in a run log line (board mode sets it; the ticket run log's `mask_json`).
+    /// Hide saved keys in plain title inputs and serialized log lines, respectively.
+    mask_text: std::sync::OnceLock<crate::tickets::writer::TextMask>,
     mask_json: std::sync::OnceLock<crate::tickets::writer::TextMask>,
     /// Key and Connect boxes being answered right now (`slug/id/box`).
     pub(crate) answering: Mutex<HashSet<String>>,
@@ -292,6 +294,7 @@ impl QuickChats {
                 browser_runs: std::sync::OnceLock::new(),
                 chrome_on: std::sync::OnceLock::new(),
                 save_keys: std::sync::OnceLock::new(),
+                mask_text: std::sync::OnceLock::new(),
                 mask_json: std::sync::OnceLock::new(),
                 answering: Mutex::new(HashSet::new()),
                 account_signed_in: std::sync::OnceLock::new(),
@@ -329,8 +332,9 @@ impl QuickChats {
         let _ = self.chrome_on.set(f);
     }
 
-    /// Board mode plugs in how saved keys are hidden in the chat's run log.
-    pub fn set_mask(&self, mask: crate::tickets::writer::TextMask) {
+    /// Board mode plugs in how saved keys are hidden in JSON and raw text.
+    pub fn set_mask(&self, mask: crate::tickets::writer::TextMask, text: crate::tickets::writer::TextMask) {
+        let _ = self.mask_text.set(text);
         let _ = self.mask_json.set(mask);
     }
 
@@ -528,7 +532,8 @@ impl QuickChats {
             if want.as_ref().is_some_and(|f| ai::face_of(c, who.as_deref()) != *f) {
                 return false;
             }
-            q.is_empty() || s(c, "title").map_or_else(|| text::full_title(s(c, "firstMessage")), str::to_owned).to_lowercase().contains(&q)
+            q.is_empty() || s(c, "firstMessage").is_some_and(|m| m.to_lowercase().contains(&q))
+                || s(c, "title").map_or_else(|| text::full_title(s(c, "firstMessage")), str::to_owned).to_lowercase().contains(&q)
         })
     }
 
@@ -548,7 +553,7 @@ impl QuickChats {
         let run = self.runs.lock().get(&key(slug, id)).cloned();
         let mut out = Map::new();
         for (k, v) in c {
-            if !["pending", "interrupted", "title", "accountSwaps"].contains(&k.as_str()) {
+            if !["pending", "interrupted", "titleState", "title", "accountSwaps"].contains(&k.as_str()) {
                 out.insert(k.clone(), v.clone());
             }
         }
@@ -557,7 +562,7 @@ impl QuickChats {
             Some(t) => t.clone(),
             None => Value::String(text::full_title(s(c, "firstMessage"))),
         });
-        out.insert("renamed".into(), Value::Bool(js::truthy(title)));
+        out.insert("renamed".into(), Value::Bool(js::truthy(title) && s(c, "titleState") != Some("generated")));
         // Who it is with now: the list's filter and the floating faces go by it.
         out.insert("face".into(), Value::String(ai::face_of(c, who)));
         if let Some(gone) = ai::gone_of(c, who) {
@@ -624,10 +629,21 @@ impl QuickChats {
     }
 
     /// Saves a change to a chat that still exists (a run ending after Delete must not bring it back).
-    pub(crate) fn patch(&self, slug: &str, id: &str, patch: Map<String, Value>) -> Option<Chat> {
+    pub(crate) fn patch(&self, slug: &str, id: &str, mut patch: Map<String, Value>) -> Option<Chat> {
         let next = {
             let _w = self.writes.lock();
             let mut c = (*self.get(slug, id)?).clone();
+            // Rewind does file work outside this lock. A rename since its snapshot wins.
+            if patch.get("firstMessage").is_some_and(Value::is_null) && s(&c, "titleState") != Some("generated") {
+                patch.shift_remove("title");
+            }
+            // A fresh conversation cannot title the previous opener. A provider assigning
+            // its own session id during startup only patches sessionId, not started.
+            if patch.contains_key("sessionId") && patch.get("started") == Some(&Value::Bool(false))
+                && s(&c, "titleState") == Some("pending")
+            {
+                c.shift_remove("titleState");
+            }
             for (k, v) in patch {
                 c.insert(k, v);
             }
@@ -690,11 +706,19 @@ impl QuickChats {
         let mut c: Map<String, Value> = match id {
             None => {
                 let v = json!({
-                    "id": new_id(), "sessionId": text::random_uuid(), "title": null, "firstMessage": msg, "createdAt": at,
+                    "id": new_id(), "sessionId": text::random_uuid(), "title": null, "titleState": "pending", "firstMessage": msg, "createdAt": at,
                     "updatedAt": at, "started": false, "ticketId": null, "error": null,
                 });
                 let mut m = v.as_object().cloned().unwrap_or_default();
                 m.extend(with.unwrap_or_default());
+                // fields_for already resolved the opener's AI, including a teammate's provider.
+                // Bind the initial session even if the first reply never reaches "started".
+                if let Some(ai) = m.get("ai").cloned() {
+                    m.insert("provider".into(), ai);
+                }
+                if let Some(name) = m.get("teammate").cloned() {
+                    m.insert("conversationWith".into(), name);
+                }
                 m
             }
             Some(id) => {
@@ -837,9 +861,10 @@ impl QuickChats {
                     fresh.insert("earlierSessions".into(), Value::Array(earlier));
                     fresh.insert("carryChat".into(), Value::Null);
                 }
-                if let Ok(Some(next)) = tokio::task::spawn_blocking(move || me.patch(&sl, &cid, fresh)).await {
-                    c = next;
-                }
+                let Some(next) = tokio::task::spawn_blocking(move || me.patch(&sl, &cid, fresh)).await.map_err(|e| e.to_string())? else {
+                    return Ok(());
+                };
+                c = next;
             }
             let provider = self.providers.get(ai).unwrap_or_else(|| self.provider.clone());
             // Claude's file for a conversation that already started is gone (Claude Code deletes old ones): carry on in a
@@ -1059,8 +1084,15 @@ impl QuickChats {
                     }
                     patch.insert("error".into(), Value::String(text::error_line(&error)));
                 }
-                let _ = c2;
-                me.patch(&run2.slug, &run2.id, patch);
+                me.patch(&run2.slug, &run2.id, patch)?;
+                if s(&c2, "titleState") == Some("pending") && pv.id() == ai && out2.code == 0
+                    && !handle2.stopped() && !run2.state.lock().stop_requested
+                    && let Some(result) = out2.events.iter().rev().find(|e| e["type"] == "result")
+                    && !js::truthy(result.get("is_error"))
+                    && let Some(reply) = result["result"].as_str().filter(|v| !v.trim().is_empty())
+                {
+                    me.start_title(&run2.slug, &run2.id, pv, account, reply);
+                }
                 None
             })
             .await
@@ -1363,6 +1395,7 @@ impl QuickChats {
                 return fail(409, "This chat is being made into a ticket.");
             }
             let mut c = (*self.get_or_404(slug, id)?).clone();
+            c.shift_remove("titleState");
             c.insert("title".into(), if t.is_empty() { Value::Null } else { Value::String(t) });
             self.save(slug, c)
         };
@@ -1504,10 +1537,10 @@ fn obj(v: Value) -> Map<String, Value> {
 mod tests {
     use super::*;
 
-    const SLUG: &str = "kb";
+    pub(super) const SLUG: &str = "kb";
     const SECRET: &str = "sk_test_VALUE_9f8e7d6c";
 
-    fn chats(dir: &Path) -> Arc<QuickChats> {
+    pub(super) fn chats(dir: &Path) -> Arc<QuickChats> {
         let p = dir.join("profiles").join(SLUG);
         std::fs::create_dir_all(&p).unwrap();
         std::fs::write(p.join("profile.json"), json!({ "slug": SLUG, "name": "KB", "path": dir, "createdAt": "2026-12-07T00:00:00.000Z" }).to_string()).unwrap();
@@ -1526,7 +1559,7 @@ mod tests {
         c
     }
 
-    fn chat(c: &QuickChats, id: &str, desk: bool) {
+    pub(super) fn chat(c: &QuickChats, id: &str, desk: bool) {
         let mut m = json!({ "id": id, "sessionId": "s-1", "title": null, "firstMessage": "hi", "createdAt": "x", "updatedAt": "x", "started": true, "ticketId": null, "error": null })
             .as_object()
             .cloned()

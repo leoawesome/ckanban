@@ -405,13 +405,18 @@ function ChatListSheet({ slug, ai, name, currentId, onPick, onClose }: {
 }) {
   useNow();
   const [query, setQuery] = useState("");
+  const [revision, refresh] = useState(0);
+  useEffect(() => subscribe(e => {
+    if (e.type === "chat.updated" && e.profile === slug && (!e.chat || e.chat.face === ai)) refresh(n => n + 1);
+  }), [slug, ai]);
+  useEffect(() => onReconnect(() => refresh(n => n + 1)), []);
   const [cursors, setCursors] = useState<string[]>([]);
   const [page, setPage] = useState<Awaited<ReturnType<typeof api.chats>> | null>(null);
   const [error, setError] = useState("");
+  useEffect(() => setPage(null), [slug, ai, query, cursors]);
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    setPage(null);
     setError("");
     const timer = window.setTimeout(() => {
       api.chats(slug, cursors.at(-1) ?? null, ai, query.trim(), signal)
@@ -419,7 +424,7 @@ function ChatListSheet({ slug, ai, name, currentId, onPick, onClose }: {
         .catch(e => { if (!signal.aborted) setError(e.message); });
     }, query && !cursors.length ? 200 : 0);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [slug, ai, query, cursors]);
+  }, [slug, ai, query, cursors, revision]);
   return (
     <Modal title={`Chats with ${name}`} onClose={onClose} className="qc-sheet" focusDialog>
       <div className="qc-sheet-body">

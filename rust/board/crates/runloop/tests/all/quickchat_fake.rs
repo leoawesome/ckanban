@@ -166,7 +166,7 @@ async fn a_chat_from_first_message_to_delete() {
     assert_eq!((saved["title"].clone(), saved["started"].clone(), saved["ticketId"].clone()), (Value::Null, json!(true), Value::Null));
     assert!(saved.get("running").is_none() && saved.get("renamed").is_none());
     let keys: Vec<&str> = saved.as_object().unwrap().keys().map(String::as_str).collect();
-    assert_eq!(keys, ["id", "sessionId", "title", "firstMessage", "createdAt", "updatedAt", "started", "ticketId", "error"]);
+    assert_eq!(keys, ["id", "sessionId", "title", "titleState", "firstMessage", "createdAt", "updatedAt", "started", "ticketId", "error"]);
     let log = std::fs::read_to_string(e.chats.activity_path(SLUG, &id)).unwrap();
     assert!(log.lines().next().unwrap().starts_with("{\"run\":1,\"at\":"));
 

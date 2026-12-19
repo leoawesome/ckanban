@@ -126,6 +126,9 @@ impl QuickChats {
         if new_sid.is_some() && c.get("earlierSessions").and_then(Value::as_array).is_none_or(Vec::is_empty) {
             undo.insert("firstMessage".into(), c.get("firstMessage").cloned().unwrap_or(Value::Null));
             p.insert("firstMessage".into(), Value::Null);
+            // patch checks under the write lock whether this title is still automatic.
+            p.insert("title".into(), Value::Null);
+            p.insert("titleState".into(), Value::Null);
         }
         p.insert("rewindUndo".into(), Value::Object(undo));
         if let Some(n) = new_sid {

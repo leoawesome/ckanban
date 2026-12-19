@@ -26,12 +26,13 @@
       "type": "string",
       "description": "Claude Code session id, a random UUID (a new one after a reset or a rewind that left nothing)."
     },
+    "titleState": { "enum": ["pending", "claimed", "generated", null] },
     "title": {
       "type": [
         "string",
         "null"
       ],
-      "description": "Set by Rename (or a fork's title); null: the title comes from the first message."
+      "description": "Set by Rename, title generation or a fork; null: the title comes from the first message."
     },
     "firstMessage": {
       "type": [

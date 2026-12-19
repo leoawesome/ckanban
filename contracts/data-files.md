@@ -649,7 +649,7 @@ Fix it.
 ### `chats/<id>.json`
 
 - **Format:** JSON object, pretty +nl. **Type:** `QuickChat` (`src/chat/quickchat.ts`): `{ id, sessionId, title,
-  firstMessage, createdAt, updatedAt, started, ticketId, error, accountBlock?, ai?, teammate?, teammateAt?, teammateLabel?, conversationWith?, claudeAccount?, accountSwaps?, provider?, earlierSessions?, pending?, interrupted?,
+  titleState?, firstMessage, createdAt, updatedAt, started, ticketId, error, accountBlock?, ai?, teammate?, teammateAt?, teammateLabel?, conversationWith?, claudeAccount?, accountSwaps?, provider?, earlierSessions?, pending?, interrupted?,
   frontDesk? (only on a chat an older version's Telegram front desk saved), rewindUndo?, keyCards?, connectCards? }`.
   `ai`: the AI the chat runs on (`codex`, `gemini`, `grok`; missing or `claude:<account id>`: Claude. The account in it is
   only from when each Claude account had its own face, and isn't used to pick one any more);
@@ -663,6 +663,11 @@ Fix it.
   box closed by a message the user sent while it was open), never on a chat with `frontDesk`. ckanban no longer has
   Telegram: such a chat still loads and shows, but refuses to run, to become a ticket or to show a box. The box's resume message waits in
   `pending` as a hidden board block (`<ckanban-context ... hidden="resume">`).
+  New chats have `titleState: "pending"` until their first successful reply in the original conversation.
+  Starting a fresh conversation retires a pending title, even after a failed or stopped reply. The daemon saves `"claimed"`
+  before requesting a short title once. Success sets `title` and `"generated"` together. A rename removes
+  the state, and rewinding past the opener clears it and any generated name. Only manual names and fork
+  titles set `renamed` in the view. Older chats with no state never request a title.
   Always set at creation: `id`, `sessionId` (a random UUID), `title` (or null), `firstMessage`, `createdAt`,
   `updatedAt`, `started: false`, `ticketId: null`, `error: null`. A fork (`QuickChats.fork`) starts with
   `firstMessage: null` and a made-up title, then copies the source's `firstMessage` and sets `started: true` once the

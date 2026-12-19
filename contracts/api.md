@@ -1087,7 +1087,7 @@ a browser: ...`.
 
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
-| GET | `/chats` | query `limit?`, `before?`, `ai?` (face), `q?` (title) | no limit or search: 200 `QuickChatView[]`; with `limit`: 200 `{chats, next}` | |
+| GET | `/chats` | query `limit?`, `before?`, `ai?` (face), `q?` (title or opening message) | no limit or search: 200 `QuickChatView[]`; with `limit`: 200 `{chats, next}` | |
 | POST | `/chats` | `{text, ai?}`; user only | 201 `QuickChats.send()` result (new chat, with `ai`: a face id; none: `claude`) | 403, 400 empty message, 400 `ai` not a string or not an AI or a teammate of the board (`unknown AI: ...`), 409 `AccountBlock` (no chat is made), 413 message too long |
 | GET | `/chats/:cid` | | 200 `QuickChatView` | 404 |
 | PATCH | `/chats/:cid` | `{title}` and/or `{ai}`; user only | 200 the chat (`QuickChatView`) | 403, 400 `ai` unknown or not a string |
@@ -1110,8 +1110,8 @@ a browser: ...`.
 | POST | `/chats/:cid/key-cards/:uuid` | `{keys: {NAME: value}}` or `{self: true}`; user only | 202 `QuickChatView` with `keyCards[uuid] = {saved, self?, at}`; only names the box asked for are saved, for the chat's board (the same store as a ticket's key box); the chat carries on in a new run with a message naming the keys (never a value) | 403 user only or a chat saved by the old Telegram front desk, 400 no key or no box id, 404 box gone, 409 in flight, already answered, the chat became a ticket, or saved but not delivered |
 | POST | `/chats/:cid/connect-cards/:uuid` | `{state: "connected"\|"skipped"}`; user only | 202 `QuickChatView` with `connectCards[uuid] = {state, service, at}`; the chat carries on in a new run saying the service is connected or skipped (a hidden board message, see below) | 403 user only or a chat saved by the old Telegram front desk, 400 bad state or no box id, 404 box gone, 409 in flight, already answered (`...: you carried on in the chat` when the box was closed by a message) or the chat became a ticket |
 
-A chat displays its saved manual title or the full first meaningful line of its first message with Markdown marks removed.
-A nonempty `q` searches that title by case-insensitive substring, including endings, and returns pages even without a limit.
+A chat displays its manual or generated title, falling back to the full first meaningful line of its first message with Markdown marks removed.
+A nonempty `q` searches that title and the complete opening message by case-insensitive substring, including endings, and returns pages even without a limit.
 Each search examines up to 500 indexed chats after the cursor. Follow `next` even on empty pages, keeping the query and face.
 Reset the cursor when either changes.
 

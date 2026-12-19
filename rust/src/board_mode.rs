@@ -458,7 +458,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     chats.set_chrome_allowed(Arc::new(move |slug: &str| chat_browsers.allowed(slug).any_own_chrome()));
     // Their run log keeps the whole chat now, saved keys hidden like a ticket's.
     let chat_mask = masker(root);
-    chats.set_mask(Arc::new(move |t: &str| chat_mask(t)));
+    chats.set_mask(Arc::new(move |t: &str| chat_mask(t)), text_masker(root));
     let writes = Arc::new(Writes::new(core.tickets.clone(), core.reads.clone(), sessions.clone(), save_keys));
     writes.set_families(families);
     writes.set_runs(runs.clone());

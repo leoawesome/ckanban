@@ -26,8 +26,10 @@ test("search old titles, discard a draft, reject stale edits and confirm once", 
     const page = (await d.api("GET", search)).data;
     expect(page.chats[0]).toMatchObject({ id, title: line });
     const next = (await d.api("GET", search + "&before=" + encodeURIComponent(page.next))).data;
-    expect(next.chats[0]).toMatchObject({ id: "old", title: line });
-    expect(next.next).toBeNull();
+    expect(next.chats[0]).toMatchObject({ id: "renamed", title: "Manual" });
+    const last = (await d.api("GET", search + "&before=" + encodeURIComponent(next.next))).data;
+    expect(last.chats[0]).toMatchObject({ id: "old", title: line });
+    expect(last.next).toBeNull();
     expect((await d.api("GET", base + "?q=manual")).data.chats[0]).toMatchObject({ title: "Manual", renamed: true });
 
     const draft = "/" + id + "/ticket-draft";
@@ -69,7 +71,7 @@ test("draft stdin follows rewind, undo and replacement and stays in this chat", 
     }, 20000, "finished reply");
     const draft = async (id: string) => {
       expect((await post("/" + id + "/ticket-draft")).status).toBe(200);
-      return readJsonl(join(d.home, "..", "claude-args.jsonl")).filter(r => r.side).at(-1).prompt;
+      return readJsonl(join(d.home, "..", "claude-args.jsonl")).filter(r => r.side && r.args.some((a: string) => a.includes("Draft only a ticket"))).at(-1).prompt;
     };
     const a = (await post("", { text: "discard622" })).data.id;
     await wait(a);

@@ -7,7 +7,13 @@ use sha1::{Digest, Sha1};
 impl QuickChats {
     // Include rewind, teammate switches and renames even when updatedAt didn't change.
     pub(crate) fn ticket_revision(c: &Map<String, Value>) -> String {
-        format!("{:x}", Sha1::digest(serde_json::to_vec(c).unwrap()))
+        // A background title arriving during review doesn't change the conversation or edits.
+        let mut revision = c.clone();
+        if s(c, "titleState") == Some("generated") {
+            revision.insert("title".into(), Value::Null);
+            revision.insert("titleState".into(), json!("claimed"));
+        }
+        format!("{:x}", Sha1::digest(serde_json::to_vec(&revision).unwrap()))
     }
 
     fn prepare_draft(&self, sessions: &Sessions, slug: &str, id: &str) -> Result<(Arc<dyn Provider>, SideCallInput, String), ChatError> {
