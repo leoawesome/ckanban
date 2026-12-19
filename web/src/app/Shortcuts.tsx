@@ -1,3 +1,4 @@
+import { boardNeedLabel } from "./appState";
 import { useMemo, useState } from "react";
 import type { Profile } from "../lib/api";
 import { avatarColor, avatarLetter } from "../features/avatar/avatar";
@@ -204,7 +205,7 @@ export function BoardSwitcher({ profiles, current, needYou, onPick, onClose, onL
             <span className="profile-name">{p.name}</span>
             <span className="profile-path" title={p.path}>{tilde(p.path)}</span>
           </span>
-          {!!need && <span className="need-chip">{need} need you</span>}
+          {!!need && <span className="need-chip">{boardNeedLabel(need)}</span>}
           {p.slug === current && <span className="bs-current">Current</span>}
           {num && <kbd aria-label={`Key ${num}`}>{num}</kbd>}
           <button type="button" className={`icon-btn bs-more${menuOpen ? " open" : ""}`} tabIndex={-1}
@@ -254,7 +255,7 @@ export function BoardSwitcher({ profiles, current, needYou, onPick, onClose, onL
             <>
               <button type="button" className="bs-group" aria-expanded={open} onMouseDown={(e) => e.preventDefault()} onClick={toggleGroup}>
                 {open ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
-                <span>Less used · {low.length}{!!lowNeed && <span className="bs-group-need"> · {lowNeed} need you</span>}</span>
+                <span>Less used · {low.length}{!!lowNeed && <span className="bs-group-need"> · {boardNeedLabel(lowNeed)}</span>}</span>
               </button>
               {shown.slice(mainCount).map((p, i) => row(p, mainCount + i))}
             </>

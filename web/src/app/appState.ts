@@ -72,3 +72,7 @@ export function checkinOffer(profile: Profile, mcp: McpState | null, schedules: 
   if (!found.length) return null;
   return found.length === 1 ? found[0] : `${found.slice(0, -1).join(", ")} and ${found.at(-1)}`;
 }
+
+export function boardNeedLabel(count: number | undefined) {
+  return count ? `${count} ${count === 1 ? "needs" : "need"} you` : "";
+}

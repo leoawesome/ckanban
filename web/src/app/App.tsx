@@ -106,7 +106,7 @@ import { hashMoved, helperApi, messagesRoute, MESSAGES_HASH, setHelperStatus, ta
 import { backFromMessage, backToBoard, settleMessagesEntry } from "../features/chat/msgNav";
 import { HelperNotice, MessagePage } from "../features/chat/Messages";
 import { AlertsPage } from "../features/chat/Alerts";
-import { ASK_AI_KEY, LAST_PROFILE, setupSkipped, skipSetup, NO_VIA, sameMap, FILTERS, type FilterId, DISMISSED, readDismissed, tildePath, quiet, readLast, checkinOffer } from "./appState";
+import { boardNeedLabel, ASK_AI_KEY, LAST_PROFILE, setupSkipped, skipSetup, NO_VIA, sameMap, FILTERS, type FilterId, DISMISSED, readDismissed, tildePath, quiet, readLast, checkinOffer } from "./appState";
 import { parseHash, hashFor, refocusCard } from "./hash";
 import { useInboxActions } from "./useInboxActions";
 import { useCardMoves } from "./useCardMoves";
@@ -326,6 +326,7 @@ export function App() {
   }, []);
   const schedulesOpen = routine === "schedules";
   const automationsOpen = routine === "automations";
+  const routineBackLabel = schedulesOpen ? "Back to Schedules" : automationsOpen ? "Back to Automations" : undefined;
   useEffect(() => { if (!schedulesOpen) setRoutineBot(undefined); }, [schedulesOpen]);
   // One-time scheduled jobs (Schedules → Upcoming, the chip on the ticket that scheduled them); jobFilter: one ticket's only.
   const [jobFilter, setJobFilter] = useState<string | null>(null);
@@ -1189,7 +1190,7 @@ export function App() {
           <span className="profile-body">
             <span className="profile-row">
               <span className="profile-name">{o.label}</span>
-              {!!perBoard.get(o.value) && <span className="need-chip">{perBoard.get(o.value)} need you</span>}
+              {!!perBoard.get(o.value) && <span className="need-chip">{boardNeedLabel(perBoard.get(o.value))}</span>}
             </span>
             <span className="profile-path" title={profiles.find((p) => p.slug === o.value)?.path}>{o.hint}</span>
           </span>
@@ -1322,7 +1323,8 @@ export function App() {
       </header>
 
       {/* Below the header: the board column (banners, board) and, on computers, the side panel column. */}
-      <div className={`app-row${boardDown ? " board-down" : ""}`}>
+      <div className={`app-row${boardDown ? " board-down" : ""}`}
+        data-floating-chats={phone && availableChats?.some(a => a.floating) || undefined}>
       <div className="app-col">
 
       <BoardDownStrip state={downState} />
@@ -1462,7 +1464,7 @@ export function App() {
           <button className="btn" onClick={() => setChooseChat(true)}>Choose a bot</button>
         ) : (
           <QuickChatPane key={`${profile.slug}:${phoneAi}`} profile={profile} phone
-            backLabel={schedulesOpen ? "Back to Schedules" : automationsOpen ? "Back to Automations" : undefined}
+            backLabel={routineBackLabel}
             onOpenTicket={(id) => openTicket(id)} onBack={() => setPhoneTab("board")}
             ai={phoneAi} ais={floatingAis.ais} onSwitchAi={pickAskAi} onChoose={() => setAiChooser(true)} />
         )
@@ -1610,7 +1612,7 @@ export function App() {
       {findLinksOpen && profile && <FindLinksDialog slug={profile.slug} tickets={tickets} onClose={() => setFindLinksOpen(false)} />}
       {open && profile && <TicketDrawer key={profile.slug + "/" + open.id} profile={profile} ticket={open} tickets={tickets} onOpenTicket={openTicket} onClose={closeTicket} moveTo={moveTo}
         backLabel={history.state?.ckTicketFrom === "inbox" ? "Back to Inbox" : history.state?.ckTicketFrom === "message" ? "Back to message"
-          : history.state?.ckTicketFrom === "list" ? "Back to Alerts" : undefined}
+          : history.state?.ckTicketFrom === "list" ? "Back to Alerts" : routineBackLabel}
         jobs={jobs} onOpenJobs={openSchedules}
         nav={{ prev: prevId, next: nextId, go: stepTicket, afterDone }} slideIn={!stepped.current}
         onWidth={setTicketWidth} top={panelOpen ? topbarBottom : undefined}
