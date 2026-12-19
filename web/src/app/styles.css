@@ -2944,6 +2944,7 @@ textarea.drop-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--
   .mcp-copy-label { display: inline; }
   .mcp-actions { flex-basis: 100%; gap: var(--sp-2h); }
   .mcp-actions .btn, .mcp-help-actions .btn, .mcp-manual .btn { min-height: var(--tap); }
+  .mcp-actions .btn { min-width: var(--tap); }
   .mcp-actions .btn.ghost { background: var(--surface-2); }
   .mcp-actions .mcp-managed { white-space: normal; }
   .mcp-section > .link-btn { min-height: 36px; }
@@ -3250,6 +3251,7 @@ button.badge.job-chip:hover { filter: brightness(0.96); text-decoration: underli
 }
 .cmdbar-input { display: flex; align-items: center; gap: var(--sp-3h); padding: var(--sp-4) var(--sp-5); border-bottom: 1px solid var(--border); color: var(--muted); }
 .cmdbar-input input, .cmdbar-input input:focus { flex: 1; min-width: 0; border: 0; outline: 0; box-shadow: none; border-radius: 0; font: inherit; font-size: var(--fs-lg); background: none; color: var(--text); padding: 0; }
+.cmdbar-input input { min-height: var(--sp-6); }
 .cmdbar-list { overflow-y: auto; padding-bottom: var(--sp-2h); }
 .cmdbar-group { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3h) var(--sp-5) var(--sp-2); }
 .cmdbar-group-note { text-transform: none; letter-spacing: 0; font-weight: 500; }
@@ -6206,9 +6208,9 @@ label.bset-row.disabled { cursor: default; }
   .auto-tabs button { min-height: 44px; padding: var(--sp-3h) var(--sp-4); font-size: var(--fs-md); }
   .auto-pane { overflow: visible; padding: var(--sp-2) var(--sp-5) var(--sp-5); }
   .auto-field { grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); padding: var(--sp-3h) 0 var(--sp-5); border-bottom: 0; }
-  .auto-key { padding-top: 0; font-size: var(--fs-md); }
+  .auto-key { min-height: var(--tap); padding-top: 0; font-size: var(--fs-md); }
   .auto-help-btn { width: 32px; height: 32px; font-size: var(--fs-sm); }
-  .auto-help-btn::after { content: ""; position: absolute; inset: -6px; }
+  .auto-help-btn::after { content: ""; position: absolute; top: 50%; left: 50%; width: var(--tap); height: var(--tap); transform: translate(-50%, -50%); }
   .auto-tip { order: 0; font-size: var(--fs-sm); }
   .auto-seg { display: flex; align-self: stretch; }
   .auto-seg label { flex: 1; min-width: 0; min-height: 46px; padding: var(--sp-3h) var(--sp-2); font-size: var(--fs-md); }
@@ -6722,6 +6724,7 @@ button.fc-chip:hover, button.fc-chip[aria-expanded="true"] { color: var(--text);
 .sp-terminal[hidden] { display: none; }
 /* Files in a narrow panel: the tree, then the picked file (with ‹ back). */
 .files-view [hidden] { display: none !important; }
+.files-view .tree-row { min-height: var(--sp-6); }
 .files-view .tree-row > span:last-child { overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 720px), (pointer: coarse) {
   .files-view .tree-row { min-height: var(--tap); white-space: normal; overflow-wrap: anywhere; }
@@ -7396,7 +7399,9 @@ button.composer-old:hover { color: var(--text); }
   /* Ticket chat on a phone: Claude's face small on the name line, then the replies, cards and steps at full width. */
   .chat-log .turn { grid-template-columns: 24px minmax(0, 1fr); column-gap: var(--sp-3); }
   .chat-log .turn-av { width: 24px; height: 24px; font-size: var(--fs-2xs); }
-  .chat-log .turn-av-btn::before { inset: -10px; }
+  /* Keep the expanded face above the next turn and within its own gutter. */
+  .chat-log .turn-av-btn { z-index: var(--z-raised); }
+  .chat-log .turn-av-btn::before { inset: calc(-1 * var(--sp-3h)); border-radius: 0; }
   .chat-log .turn-name { min-height: 28px; }
   .chat-log .turn-body { grid-column: 1 / -1; }
   .chat-log .steps-line ul { margin-left: var(--sp-3); }
@@ -7502,6 +7507,7 @@ button.composer-old:hover { color: var(--text); }
   button.badge::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: var(--tap); transform: translateY(-50%); }
 }
 @media (max-width: 720px) {
+  .cmdbar-item, .cmdbar-input input { min-height: var(--tap); }
   .cmdbar-cancel { flex: none; min-height: var(--tap); padding: 0 var(--sp-2); font-size: var(--fs-lg); }
   .topbar-icon { width: var(--tap); height: var(--tap); }
   .row-more-btn { width: var(--tap); min-height: var(--tap); }
@@ -7833,7 +7839,7 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 
 @media (max-width: 720px) {
   /* Phone: a small face gutter; the bubbles use the rest of the column, text stays 16px. */
-  .chat-log .turn { --turn-av: 24px; column-gap: var(--sp-3); }
+  .chat-log .turn { --turn-av: 24px; column-gap: var(--sp-3h); }
   .chat-log .turn > .turn-name { min-height: 0; }
   .chat-log .turn:has(> .turn-body > .reply-actions:last-child) { --av-lift: calc(var(--sp-7) + var(--sp-1)); }
   .chat-log .turn .reply-text { padding: var(--sp-3) var(--sp-4); }

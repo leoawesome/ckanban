@@ -1,0 +1,31 @@
+import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+
+const css = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
+const routines = readFileSync(new URL("../features/schedules/routine.css", import.meta.url), "utf8");
+// Phone layouts also run with a mouse. Ignore rules gated on a coarse pointer.
+function phone(sheet: string) {
+  return Array.from(sheet.matchAll(/@media \(max-width: 720px\) \{((?:[^{}]|\{[^{}]*\})*)\}/g), m => m[1]).join("\n");
+}
+
+test("search options and the field itself accept phone taps", () => {
+  expect(phone(css)).toMatch(/\.cmdbar-item,[^{]*\.cmdbar-input input\s*\{[^}]*min-height: var\(--tap\)/);
+});
+test("routine history gives each phone row its own tap height", () => {
+  expect(phone(routines)).toMatch(/\.routine-link \{[^}]*min-height: var\(--tap\)/);
+});
+test("file rows have a desktop minimum before rounding", () => {
+  expect(css).toMatch(/\.files-view \.tree-row \{ min-height: var\(--sp-6\)/);
+});
+test("the following chat turn cannot cover the avatar target", () => {
+  expect(phone(css)).toMatch(/\.chat-log \.turn-av-btn \{[^}]*z-index: var\(--z-raised\)/);
+});
+test("schedule guidance has a desktop target", () => {
+  expect(routines).toMatch(/\.routine-list summary \{[^}]*min-height: var\(--sp-6\)/);
+});
+test("automation help measures the target independently of its border", () => {
+  expect(phone(css)).toMatch(/\.auto-help-btn::after \{[^}]*width: var\(--tap\); height: var\(--tap\)/);
+});
+test("connection actions have room for short labels", () => {
+  expect(phone(css)).toMatch(/\.mcp-actions \.btn \{[^}]*min-width: var\(--tap\)/);
+});

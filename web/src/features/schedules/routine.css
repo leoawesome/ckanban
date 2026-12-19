@@ -35,6 +35,7 @@
   border-right: 1px solid var(--border);
 }
 .routine-list > * + *, .routine-list section > * + * { margin-top: var(--sp-3); }
+.routine-list summary { min-height: var(--sp-6); cursor: pointer; }
 .routine-list h3 { padding: var(--sp-3) var(--sp-4); color: var(--muted); }
 .routine-item, .routine-link {
   width: 100%;
@@ -94,6 +95,7 @@
 @media (max-width: 720px) {
   .routine-list { flex-basis: 100%; border: none; }
   .routine-inner, .routine-page > header { padding: var(--sp-4); }
+  .routine-link { min-height: var(--tap); }
   .routine-stats > div, .routine-link { padding: var(--sp-3); }
   .routine-page :is(.btn, .link-btn, .tabs button, summary) { min-height: calc(var(--sp-7) + var(--sp-4)); }
   .routine-page :is(input, textarea) { font-size: var(--fs-lg); }
