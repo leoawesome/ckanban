@@ -231,6 +231,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
           let dot = self.badge.color == Palette.stuck ? "red" : self.badge.color == Palette.needs ? "orange" : "none"
           print("icon: dot \(dot), dimmed \(self.item.button?.appearsDisabled ?? false)")
           for i in self.menu.items {
+            if ProcessInfo.processInfo.environment["CKANBAN_STATUS_DUMP"] == "details",
+              let path = i.representedObject as? String
+            {
+              let fields = ["path": path, "visible": i.attributedTitle?.string ?? "",
+                            "tip": i.toolTip ?? "", "label": i.accessibilityLabel() ?? ""]
+              if let data = try? JSONEncoder().encode(fields) { print(String(decoding: data, as: UTF8.self)) }
+            }
             print(i.isSeparatorItem ? "----" : "\(i.isEnabled ? "" : "(off) ")\(i.attributedTitle?.string.replacingOccurrences(of: "\t", with: "  |  ") ?? i.title)\(i.state == .on ? "  ✓" : "")\(i.keyEquivalent.isEmpty ? "" : "  ⌘" + i.keyEquivalent.uppercased())")
           }
           exit(0)
@@ -262,7 +269,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     case .down:
       button.appearsDisabled = true
       badge.color = nil
-      button.toolTip = "ckanban: the board is not running"
+      button.toolTip = "ckanban: can’t reach the board"
     case .up:
       button.appearsDisabled = false
       let stuck = items("stuck").count, needs = items("needs_you").count, working = items("working").count
@@ -284,7 +291,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
   func menuDidClose(_ menu: NSMenu) { menuOpen = false }
   func menuNeedsUpdate(_ menu: NSMenu) { fill(menu) }
 
-  let rowWidth: CGFloat = 300
+  let rowWidth: CGFloat = 380
 
   func fill(_ menu: NSMenu) {
     menu.removeAllItems()
@@ -293,8 +300,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     case .unknown:
       menu.addItem(note("Checking the board…"))
     case .down:
-      menu.addItem(note("The board is not running"))
-      menu.addItem(note("It will show here again once it starts.", small: true))
+      menu.addItem(note("Can’t reach the board"))
+      menu.addItem(note("Retrying automatically.", small: true))
     case .up:
       let needs = items("needs_you"), stuck = items("stuck"), working = items("working")
       menu.addItem(summary(working: working.count, needs: needs.count, stuck: stuck.count))
@@ -302,8 +309,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(note("Nothing running right now"))
       }
-      section("Needs you", needs, Palette.needs) { $0.profileName ?? $0.profile }
-      section("Looks stuck", stuck, Palette.stuck) { "quiet " + span(since: parseDate($0.lastOutputAt)) }
+      section("Needs you", needs, Palette.needs) { _ in "" }
+      section("Looks stuck", stuck, Palette.stuck) {
+        let time = span(since: parseDate($0.lastOutputAt))
+        return time.isEmpty ? "" : "quiet " + time
+      }
       section("Working", working, Palette.working) { span(since: parseDate($0.startedAt)) }
     }
     menu.addItem(.separator())
@@ -360,38 +370,87 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
       h.attributedTitle = NSAttributedString(string: title, attributes: [.font: NSFont.boldSystemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor])
     }
     menu.addItem(h)
-    for r in rows { menu.addItem(row(r, color, sub(r))) }
+    let labels = rows.map { RowLabel($0, state: title, time: sub($0), width: rowWidth) }
+    let groups = Dictionary(grouping: labels.indices) { labels[$0].title + "\t" + labels[$0].detail }
+    var references = [Int: String]()
+    for group in groups.values where group.count > 1 {
+      let paths = Set(group.map { labels[$0].path })
+      guard paths.count > 1 else { continue }
+      // Keep the ticket or board ending. Break ties independently of poll order.
+      let endings = Dictionary(grouping: paths) { path in
+        String((path.split(separator: "/").last ?? "").suffix(4))
+      }
+      var byPath = [String: String]()
+      for (ending, matches) in endings {
+        for (index, path) in matches.sorted().enumerated() {
+          byPath[path] = matches.count == 1 ? ending : "\(ending)-\(index + 1)"
+        }
+      }
+      for index in group { references[index] = byPath[labels[index].path] }
+    }
+    for index in labels.indices { menu.addItem(row(labels[index], color, references[index])) }
   }
 
-  /// One row: dot, the title (cut to fit) and, right-aligned, the board name or the time.
-  func row(_ r: Item, _ color: NSColor, _ sub: String) -> NSMenuItem {
-    let font = NSFont.menuFont(ofSize: 0)
-    let small = NSFont.menuFont(ofSize: 12)
-    let subWidth = (sub as NSString).size(withAttributes: [.font: small]).width
-    let title = fit(r.title ?? r.id ?? "Untitled", font: font, width: rowWidth - subWidth - 24)
+  struct RowLabel {
+    let path: String
+    let fullTitle: String
+    let title: String
+    let detail: String
+    let description: String
+    static let font = NSFont.menuFont(ofSize: 0)
+    static let small = NSFont.menuFont(ofSize: 12)
+
+    init(_ r: Item, state: String, time: String, width: CGFloat) {
+      path = r.id.map { "\(r.profile)/\($0)" } ?? r.profile
+      fullTitle = r.title ?? r.id ?? "Untitled"
+      let board = r.profileName.flatMap { $0.isEmpty ? nil : $0 } ?? r.profile
+      let shortBoard = App.fit(board, font: Self.small, width: 96)
+      detail = time.isEmpty ? shortBoard : shortBoard + " · " + time
+      let available = width - (detail as NSString).size(withAttributes: [.font: Self.small]).width - 24
+      title = App.fit(fullTitle, font: Self.font, width: available)
+      let kind = ["huddle": "huddle", "job": "scheduled command", "chat": "chat reply"][r.kind]
+      description = [fullTitle, board, state, time, kind].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+  }
+
+  func row(_ label: RowLabel, _ color: NSColor, _ reference: String?) -> NSMenuItem {
+    let font = RowLabel.font
+    let small = RowLabel.small
+    let suffix = reference.map { " #" + $0 } ?? ""
+    let sub = label.detail + suffix
+    let available = rowWidth - (sub as NSString).size(withAttributes: [.font: small]).width - 24
+    let title = reference == nil ? label.title : Self.fit(label.fullTitle, font: font, width: available)
     let para = NSMutableParagraphStyle()
     para.tabStops = [NSTextTab(textAlignment: .right, location: rowWidth)]
     let s = NSMutableAttributedString(string: title, attributes: [.font: font, .paragraphStyle: para])
-    s.append(NSAttributedString(string: "\t" + sub, attributes: [.font: small, .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: para]))
+    s.append(NSAttributedString(string: "\t" + sub, attributes: [.font: small, .foregroundColor: NSColor.labelColor, .paragraphStyle: para]))
     let i = NSMenuItem(title: title, action: #selector(openRow(_:)), keyEquivalent: "")
     i.attributedTitle = s
     i.image = dotImage(color)
     i.target = self
-    i.representedObject = r.id.map { "\(r.profile)/\($0)" } ?? r.profile
-    var tip = r.profileName ?? r.profile
-    if r.kind == "huddle" { tip += " · huddle" } else if r.kind == "job" { tip += " · scheduled command" } else if r.kind == "chat" { tip += " · chat reply" }
-    i.toolTip = tip
-    i.setAccessibilityLabel("\(title), \(sub)")
+    i.representedObject = label.path
+    i.toolTip = label.description + suffix
+    i.setAccessibilityLabel(label.description + suffix)
     return i
   }
 
-  /// The text, cut with "…" so it fits `width` points.
-  func fit(_ text: String, font: NSFont, width: CGFloat) -> String {
+  /// Measure a bounded number of whole graphemes, retaining both ends.
+  static func fit(_ text: String, font: NSFont, width: CGFloat) -> String {
     let attrs: [NSAttributedString.Key: Any] = [.font: font]
-    if (text as NSString).size(withAttributes: attrs).width <= width { return text }
-    var chars = Array(text)
-    while !chars.isEmpty && (String(chars) + "…" as NSString).size(withAttributes: attrs).width > width { chars.removeLast() }
-    return String(chars).trimmingCharacters(in: .whitespaces) + "…"
+    func fits(_ s: String) -> Bool { (s as NSString).size(withAttributes: attrs).width <= width }
+    let limit = 128
+    let start = text.prefix(limit)
+    if start.endIndex == text.endIndex && fits(text) { return text }
+    let end = text.suffix(limit)
+    func shortened(_ n: Int) -> String {
+      String(start.prefix((n + 1) / 2)) + "…" + String(end.suffix(n / 2))
+    }
+    var low = 0, high = start.count
+    while high - low > 1 {
+      let mid = (low + high) / 2
+      if fits(shortened(mid)) { low = mid } else { high = mid }
+    }
+    return shortened(low)
   }
 
   // MARK: Actions
