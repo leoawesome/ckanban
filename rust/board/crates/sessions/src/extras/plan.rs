@@ -34,7 +34,7 @@ use serde_json::{Map, Value, json};
 
 use super::Extras;
 use super::learn::{ms, s};
-use super::usage::{FileAt, TicketRun, read_lines, ticket_runs};
+use super::usage::{CodexRanges, FileAt, TicketRun, read_lines, ticket_runs};
 use crate::provider::claude::prices::message_cost;
 
 /// The plan the numbers are for (the key in every `plans` object).
@@ -645,24 +645,23 @@ pub fn plans_of(f: impl Fn(Kind) -> Option<f64>) -> Value {
 #[derive(Default)]
 struct FamilyPlan {
     claude: [Option<f64>; 2],
-    codex: [Option<f64>; 2],
+    codex: CodexRanges,
 }
 
 impl FamilyPlan {
-    fn add(&mut self, claude: [Option<f64>; 2], codex: Option<[Option<f64>; 2]>) {
-        for (sum, shares) in [(&mut self.claude, claude), (&mut self.codex, codex.unwrap_or_default())] {
-            for (total, value) in sum.iter_mut().zip(shares) {
-                if let Some(v) = value {
-                    *total.get_or_insert(0.0) += v;
-                }
+    fn add(&mut self, claude: [Option<f64>; 2], codex: &CodexRanges) {
+        self.codex.extend(codex);
+        for (total, value) in self.claude.iter_mut().zip(claude) {
+            if let Some(v) = value {
+                *total.get_or_insert(0.0) += v;
             }
         }
     }
 
     fn value(self) -> Value {
         let mut result = plans_of(|k| self.claude[k as usize]);
-        if self.codex.iter().any(Option::is_some) {
-            result["codex"] = super::usage::codex_json(self.codex);
+        if let Some(c) = self.codex.totals() {
+            result["codex"] = super::usage::codex_json(c);
         } else if self.claude.iter().all(Option::is_none) {
             return Value::Null;
         }
@@ -670,12 +669,56 @@ impl FamilyPlan {
     }
 }
 
+#[cfg(test)]
+fn weekly_run(start: u32, end: u32) -> Vec<TicketRun> {
+    let mut log = [start, end].map(|used| json!({"run":1,"event":{"type":"system","subtype":"rate_limits",
+        "rate_limits":{"primary":{"windowDurationMins":10080,"usedPercent":used,"resetsAt":9000000}}}})).to_vec();
+    log.push(json!({"run":1,"event":{"type":"result"}}));
+    ticket_runs(&log)
+}
+
+#[test]
+fn overlapping_codex_tasks_count_each_point_once() {
+    let mut plan = FamilyPlan::default();
+    for (start, end) in [(65, 69), (65, 69), (68, 70), (72, 73)] {
+        plan.add([None; 2], &super::usage::codex_total(&weekly_run(start, end)));
+    }
+    assert_eq!(plan.value()["codex"]["week"].as_f64(), Some(6.0));
+}
+
+#[test]
+fn codex_account_reports_across_parallel_tasks() {
+    // Completed runs with nonzero changes during one 47% to 69% week segment.
+    // Each tuple is (first report, last report, number of runs). Naive addition yields 111.
+    let mut family = FamilyPlan::default();
+    let mut src = Sources::default();
+    for (start, end, count) in [
+        (47, 48, 3), (48, 49, 4), (49, 50, 5), (50, 51, 4), (51, 52, 5), (51, 53, 1),
+        (52, 53, 2), (53, 54, 4), (54, 55, 5), (55, 56, 4), (55, 57, 2), (56, 57, 3),
+        (57, 58, 3), (58, 59, 4), (59, 60, 4), (60, 61, 3), (60, 62, 2), (61, 62, 2),
+        (62, 63, 4), (62, 64, 1), (63, 64, 1), (63, 65, 2), (63, 66, 2), (64, 65, 2),
+        (64, 66, 1), (64, 67, 1), (65, 66, 2), (65, 67, 1), (66, 67, 2), (66, 68, 2),
+        (66, 69, 1), (67, 68, 2), (67, 69, 2), (68, 69, 3),
+    ] {
+        for _ in 0..count {
+            let runs = weekly_run(start, end);
+            family.add([None; 2], &super::usage::codex_total(&runs));
+            src.runs.extend(runs);
+        }
+    }
+    let card = family.value();
+    let detail = super::usage::ticket_usage(&src, &History::default(), 0.0, None, &Value::Null, 0.0, card.clone());
+    assert_eq!(card["codex"]["week"].as_f64(), Some(22.0));
+    assert_eq!(detail["family"], card);
+    assert_eq!(detail["plans"]["codex"]["week"]["total"], card["codex"]["week"]);
+}
+
 #[test]
 fn mixed_feature_keeps_codex_windows_separate() {
     let mut plan = FamilyPlan::default();
-    plan.add([Some(16.0), None], None);
-    plan.add([None; 2], Some([None, Some(6.0)]));
-    plan.add([None; 2], Some([None, Some(1.0)]));
+    plan.add([Some(16.0), None], &CodexRanges::default());
+    plan.add([None; 2], &super::usage::codex_total(&weekly_run(0, 6)));
+    plan.add([None; 2], &super::usage::codex_total(&weekly_run(6, 7)));
     let value = plan.value();
     assert_eq!(value["claude"]["fiveHour"].as_f64(), Some(16.0));
     assert_eq!(value["codex"]["week"].as_f64(), Some(7.0));
@@ -709,8 +752,9 @@ fn stamp(p: &Path) -> Stamp {
 struct Card {
     key: (Stamp, Stamp, u64, u64),
     plan: [Option<f64>; 2],
-    /// Codex's share (`usage::codex_total`), None when no Codex run reported one.
-    codex: Option<[Option<f64>; 2]>,
+    /// Retain intervals for family aggregation and cache totals for card reads.
+    codex: Arc<CodexRanges>,
+    codex_totals: Option<[Option<f64>; 2]>,
     /// Its own and its helpers' sessions.
     sessions: Arc<Vec<String>>,
 }
@@ -818,11 +862,12 @@ impl PlanMeter {
     pub fn card(&self, slug: &str, id: &str) -> Value {
         let cards = self.cards.read();
         let Some(c) = cards.get(&(slug.to_string(), id.to_string())) else { return Value::Null };
-        if c.plan.iter().all(Option::is_none) && c.codex.is_none() {
+        let codex = c.codex_totals;
+        if c.plan.iter().all(Option::is_none) && codex.is_none() {
             return Value::Null;
         }
         let mut v = plans_of(|k| c.plan[k as usize]);
-        if let Some(x) = c.codex {
+        if let Some(x) = codex {
             v["codex"] = super::usage::codex_json(x);
         }
         v
@@ -881,7 +926,7 @@ impl Extras {
             for k in Kind::ALL {
                 plan[k as usize] = share(&h, k, &src, now).total;
             }
-            sum.add(plan, super::usage::codex_total(&src.runs));
+            sum.add(plan, &super::usage::codex_total(&src.runs));
         }
         sum.value()
     }
@@ -933,7 +978,8 @@ impl Extras {
                     _ => {
                         let src = self.plan_sources(&slug, &id, &huddles);
                         let plan = [share(&h, Kind::FiveHour, &src, now).total, share(&h, Kind::Week, &src, now).total];
-                        Card { key, plan, codex: super::usage::codex_total(&src.runs), sessions: Arc::new(src.own.iter().chain(&src.helpers).cloned().collect()) }
+                        let codex = Arc::new(super::usage::codex_total(&src.runs));
+                        Card { key, plan, codex_totals: codex.totals(), codex, sessions: Arc::new(src.own.iter().chain(&src.helpers).cloned().collect()) }
                     }
                 };
                 cards.insert(k2, card);
@@ -947,7 +993,7 @@ impl Extras {
                 members.dedup();
                 for i in members {
                     if let Some(c) = cards.get(&(slug.clone(), list.at(i).id.clone())) {
-                        sum.add(c.plan, c.codex);
+                        sum.add(c.plan, &c.codex);
                     }
                 }
                 let value = sum.value();
@@ -1151,7 +1197,7 @@ mod tests {
     fn a_ticket_with_no_history_is_unknown_and_runs_split_by_cost() {
         let h = History::default();
         let at = |a: &str, c: f64| (a.to_string(), c);
-        let run = |parts: Vec<(String, f64)>| TicketRun { run: json!(1), kind: json!("work"), started_at: json!(T0), model: None, tokens: 0.0, cost_usd: 0.0, parts, codex: [None; 2] };
+        let run = |parts: Vec<(String, f64)>| TicketRun { run: json!(1), kind: json!("work"), started_at: json!(T0), model: None, tokens: 0.0, cost_usd: 0.0, parts, codex: Default::default() };
         let src = Sources { own: ["t".to_string()].into(), runs: vec![run(vec![at("2026-12-01T10:10:00.000Z", 1.0)]), run(vec![at("2026-12-01T10:20:00.000Z", 3.0)])], ..Default::default() };
         let now = ms("2026-12-01T12:00:00.000Z");
         assert_eq!(share(&h, Kind::FiveHour, &src, now).total, None);

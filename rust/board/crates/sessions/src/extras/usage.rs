@@ -92,7 +92,7 @@ pub struct TicketRun {
     pub parts: Vec<(String, f64)>,
     /// Codex: the share of its plan's 5-hour and weekly windows the run used, from the plan reports in its log
     /// (`codex_share`); None for a run with no report (every other AI).
-    pub codex: [Option<f64>; 2],
+    pub codex: CodexRanges,
 }
 
 impl TicketRun {
@@ -112,7 +112,7 @@ pub fn ticket_runs(activity: &[Value]) -> Vec<TicketRun> {
         done: bool,
         models: Vec<(String, f64)>,
         /// Codex: the last plan report's (used %, reset s) per window kind.
-        plan_seen: [Option<(f64, f64)>; 2],
+        plan_seen: HashMap<(String, usize), (f64, f64)>,
     }
     let mut out: Vec<Cur> = Vec::new();
     let mut last_total: HashMap<String, f64> = HashMap::new();
@@ -137,11 +137,11 @@ pub fn ticket_runs(activity: &[Value]) -> Vec<TicketRun> {
                 Value::String("run".into())
             };
             out.push(Cur {
-                r: TicketRun { run, kind, started_at: e.get("at").cloned().unwrap_or(Value::Null), model: None, tokens: 0.0, cost_usd: 0.0, parts: Vec::new(), codex: [None; 2] },
+                r: TicketRun { run, kind, started_at: e.get("at").cloned().unwrap_or(Value::Null), model: None, tokens: 0.0, cost_usd: 0.0, parts: Vec::new(), codex: Default::default() },
                 marked: marker,
                 done: false,
                 models: Vec::new(),
-                plan_seen: [None; 2],
+                plan_seen: HashMap::new(),
             });
         }
         let cur = out.last_mut().expect("a run");
@@ -149,7 +149,7 @@ pub fn ticket_runs(activity: &[Value]) -> Vec<TicketRun> {
             cur.r.kind = Value::String("planning".into());
         }
         if ty == "system" && s(ev, "subtype") == "rate_limits" {
-            codex_share(cur.plan_seen.as_mut(), &mut cur.r.codex, ev.get("rate_limits"));
+            codex_share(&mut cur.plan_seen, &mut cur.r.codex, ev.get("rate_limits"));
             continue;
         }
         if ty != "result" {
@@ -214,38 +214,83 @@ fn codex_kind(id: &str, w: &Value) -> Option<usize> {
     }
 }
 
-/// Adds one Codex plan report (`rateLimits`) to a run's share: per window, what the used % grew since the run's
-/// previous report in the same window, or the new window's whole used % after a reset. The first report only sets
-/// the start, so a run's share leaves out its first model call. Codex reports whole percents and counts everything
-/// on the account (other tickets, codex elsewhere), so this is an estimate.
-fn codex_share(seen: &mut [Option<(f64, f64)>], share: &mut [Option<f64>; 2], rl: Option<&Value>) {
-    let Some(rl) = rl.filter(|r| r.is_object()) else { return };
-    for id in ["primary", "secondary"] {
-        let Some(w) = rl.get(id).filter(|w| w.is_object()) else { continue };
-        let Some(k) = codex_kind(id, w) else { continue };
-        let Some(used) = w.get("usedPercent").and_then(Value::as_f64).filter(|u| u.is_finite()) else { continue };
-        let reset = w.get("resetsAt").and_then(Value::as_f64).unwrap_or(f64::NAN);
-        let grew = match seen[k] {
-            None => 0.0,
-            Some((was, at)) if (reset - at).abs() <= SAME_WINDOW_S => (used - was).max(0.0),
-            Some(_) => used.max(0.0),
-        };
-        *share[k].get_or_insert(0.0) += grew;
-        seen[k] = Some((used, reset));
+/// Keep the observed intervals until the last aggregation (run, ticket or family).
+/// Codex reports account-wide usage, so even the union can include unrelated work.
+#[derive(Clone, Debug, Default)]
+pub struct CodexRanges(Vec<Interval>);
+
+#[derive(Clone, Debug)]
+struct Interval {
+    account: String,
+    kind: usize,
+    reset: f64,
+    start: f64,
+    end: f64,
+}
+
+impl CodexRanges {
+    pub(super) fn extend(&mut self, other: &Self) {
+        self.0.extend_from_slice(&other.0);
+    }
+
+    pub(super) fn totals(&self) -> Option<[Option<f64>; 2]> {
+        if self.0.is_empty() {
+            return None;
+        }
+        let mut totals = [None; 2];
+        let mut ranges: Vec<_> = self.0.iter().collect();
+        ranges.sort_unstable_by(|a, b| (&a.account, a.kind).cmp(&(&b.account, b.kind)).then_with(|| a.reset.total_cmp(&b.reset)));
+        let mut rest = ranges.as_mut_slice();
+        while let Some(&first) = rest.first() {
+            let n = rest.partition_point(|r| r.account == first.account && r.kind == first.kind && r.reset - first.reset <= SAME_WINDOW_S);
+            let (window, tail) = rest.split_at_mut(n);
+            rest = tail;
+            window.sort_unstable_by(|a, b| a.start.total_cmp(&b.start));
+            let total = totals[first.kind].get_or_insert(0.0);
+            let mut through: f64 = 0.0;
+            for r in window {
+                *total += (r.end - through.max(r.start)).max(0.0);
+                through = through.max(r.end);
+            }
+        }
+        Some(totals)
     }
 }
 
-/// A ticket's Codex share (`{ fiveHour, week }`), all its runs added up; None when no run reported one.
-pub fn codex_total(runs: &[TicketRun]) -> Option<[Option<f64>; 2]> {
-    let mut sum = [None::<f64>; 2];
-    for r in runs {
-        for k in 0..2 {
-            if let Some(v) = r.codex[k] {
-                *sum[k].get_or_insert(0.0) += v;
-            }
+/// The first sample sets a baseline. Only a confirmed later reset starts from zero.
+/// Older logs carry no account ID and share the board's default Codex account.
+fn codex_share(seen: &mut HashMap<(String, usize), (f64, f64)>, share: &mut CodexRanges, rl: Option<&Value>) {
+    let Some(rl) = rl else { return };
+    let account = s(rl, "accountId");
+    for id in ["primary", "secondary"] {
+        let Some(w) = rl.get(id).filter(|w| w.is_object()) else { continue };
+        let Some(kind) = codex_kind(id, w) else { continue };
+        let Some(end) = w.get("usedPercent").and_then(Value::as_f64).filter(|u| u.is_finite()) else { continue };
+        let Some(reset) = w.get("resetsAt").and_then(Value::as_f64).filter(|t| *t > 0.0) else { continue };
+        let key = (account.to_string(), kind);
+        let Some((was, at)) = seen.get_mut(&key) else {
+            seen.insert(key, (end, reset));
+            continue;
+        };
+        if reset < *at - SAME_WINDOW_S {
+            continue;
         }
+        if reset > *at + SAME_WINDOW_S {
+            *at = reset;
+            *was = 0.0;
+        }
+        let start = *was;
+        *was = start.max(end);
+        share.0.push(Interval { account: account.to_string(), kind, reset: *at, start, end });
     }
-    sum.iter().any(Option::is_some).then_some(sum)
+}
+
+pub(super) fn codex_total(runs: &[TicketRun]) -> CodexRanges {
+    let mut ranges = CodexRanges::default();
+    for r in runs {
+        ranges.extend(&r.codex);
+    }
+    ranges
 }
 
 /// `{ fiveHour, week }` of a Codex share.
@@ -266,8 +311,8 @@ pub fn ticket_usage(src: &super::plan::Sources, hist: &super::plan::History, now
         .enumerate()
         .map(|(i, r)| {
             let mut plans = plans_of(|k| shares[k as usize].runs[i]);
-            if r.codex.iter().any(Option::is_some) {
-                plans["codex"] = codex_json(r.codex);
+            if let Some(c) = r.codex.totals() {
+                plans["codex"] = codex_json(c);
             }
             json!({
                 "run": r.run, "kind": r.kind, "startedAt": r.started_at, "model": r.model, "tokens": num(r.tokens),
@@ -287,7 +332,7 @@ pub fn ticket_usage(src: &super::plan::Sources, hist: &super::plan::History, now
     let mut plans = Map::new();
     plans.insert(PROVIDER.into(), Value::Object(plan));
     // Codex: its share per window kind, from its own plan reports (no "now" or helpers: those are Claude's).
-    if let Some(c) = codex_total(&src.runs) {
+    if let Some(c) = codex_total(&src.runs).totals() {
         plans.insert("codex".into(), json!({ "fiveHour": { "total": c[0].map(num) }, "week": { "total": c[1].map(num) } }));
     }
     let team_cost = teammates.get("costUsd").and_then(Value::as_f64).unwrap_or(0.0);
@@ -408,9 +453,12 @@ fn add_entry(entries: &mut Vec<Value>, last_run: &mut Option<f64>, line: &str) {
     entries.push(json!({ "run": num(run), "at": &m[2], "event": { "type": "other" } }));
 }
 
-/// A plan report's windows only (used %, length, reset), the rest dropped.
+/// Keep only the account identifier and plan windows.
 fn slim_rate_limits(rl: &Value) -> Value {
     let mut m = Map::new();
+    if let Some(account) = rl.get("accountId") {
+        m.insert("accountId".into(), account.clone());
+    }
     for id in ["primary", "secondary"] {
         if let Some(w) = rl.get(id).filter(|w| w.is_object()) {
             let mut o = Map::new();
@@ -433,6 +481,9 @@ fn same_report_stretch(a: &Value, b: &Value, c: &Map<String, Value>) -> bool {
     };
     let c = Value::Object(c.clone());
     let same = |x: &Value, y: &Value| {
+        if x.pointer("/event/rate_limits/accountId") != y.pointer("/event/rate_limits/accountId") {
+            return false;
+        }
         resets(x).iter().zip(resets(y)).all(|(p, q)| match (p, q) {
             (Some(p), Some(q)) => (p - q).abs() <= SAME_WINDOW_S,
             (None, None) => true,
@@ -599,11 +650,30 @@ mod tests {
             at(3, json!({ "type": "result", "session_id": "c", "total_cost_usd": 0.1 })),
         ];
         let r = ticket_runs(&a);
-        assert_eq!(r[0].codex, [Some(2.0), Some(0.0)]);
-        assert_eq!(r[1].codex, [Some(5.0), Some(1.0)]);
-        assert_eq!(r[2].codex, [None, None]);
-        assert_eq!(codex_total(&r), Some([Some(7.0), Some(1.0)]));
-        assert_eq!(codex_total(&r[2..]), None);
+        assert_eq!(r[0].codex.totals().unwrap_or_default(), [Some(2.0), Some(0.0)]);
+        assert_eq!(r[1].codex.totals().unwrap_or_default(), [Some(5.0), Some(1.0)]);
+        assert_eq!(r[2].codex.totals().unwrap_or_default(), [None, None]);
+        assert_eq!(codex_total(&r).totals(), Some([Some(7.0), Some(1.0)]));
+        assert_eq!(codex_total(&r[2..]).totals(), None);
+    }
+
+    #[test]
+    fn codex_requires_a_baseline_and_keeps_accounts_and_resets_separate() {
+        let mut ranges = CodexRanges::default();
+        let mut seen = HashMap::new();
+        let report = |account: &str, used: u32, reset: Option<u32>| slim_rate_limits(&json!({
+            "accountId": account, "primary": {"usedPercent": used, "resetsAt": reset}
+        }));
+        for r in [report("a", 20, None), report("a", 22, None), report("a", 65, Some(1000)), report("b", 65, Some(1000))] {
+            codex_share(&mut seen, &mut ranges, Some(&r));
+        }
+        assert_eq!(ranges.totals(), None);
+        for r in [report("a", 69, Some(1001)), report("a", 69, None), report("a", 69, Some(1000)), report("b", 69, Some(1000))] {
+            codex_share(&mut seen, &mut ranges, Some(&r));
+        }
+        assert_eq!(ranges.totals(), Some([Some(8.0), None]));
+        codex_share(&mut seen, &mut ranges, Some(&report("b", 95, Some(19000))));
+        assert_eq!(ranges.totals(), Some([Some(103.0), None]));
     }
 
     #[test]
@@ -617,7 +687,7 @@ mod tests {
         let used: Vec<u64> = e.iter().map(|x| x.pointer("/event/rate_limits/primary/usedPercent").and_then(Value::as_u64).unwrap()).collect();
         assert_eq!(used, vec![1, 4, 1, 2]);
         assert!(e[0].pointer("/event/rate_limits/credits").is_none());
-        assert_eq!(ticket_runs(&[e, vec![json!({ "run": 1, "at": "b", "event": { "type": "result" } })]].concat())[0].codex[0], Some(5.0));
+        assert_eq!(ticket_runs(&[e, vec![json!({ "run": 1, "at": "b", "event": { "type": "result" } })]].concat())[0].codex.totals().unwrap()[0], Some(5.0));
     }
 
     #[test]
