@@ -50,6 +50,8 @@ export function FileLinksProvider({ slug, ticketId, panel, children }: {
 function FileViewer({ slug, ticketId, path, onClose }: { slug: string; ticketId: string; path: string; onClose: () => void }) {
   const [file, setFile] = useState<TicketFile | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [launchError, setLaunchError] = useState<string | null>(null);
+  const launchAttempt = useRef(0);
   const [copied, setCopied] = useState(false);
   const phone = usePhone();
 
@@ -69,14 +71,25 @@ function FileViewer({ slug, ticketId, path, onClose }: { slug: string; ticketId:
   const text = file?.content ?? null;
   const folder = file ? file.path.split("/").slice(0, -1).join("/") : "";
 
+  function openOnComputer(projectPath: string) {
+    const attempt = ++launchAttempt.current;
+    setLaunchError(null);
+    void api.openFile(slug, projectPath).catch((e) => {
+      if (attempt === launchAttempt.current) setLaunchError(e.message);
+    });
+  }
+
   const noPreview = file && (
     <div className="output-binary muted">
       {file.tooLarge ? `This file is too big to show here (${formatSize(file.size)}).` : "This file can't be shown here."}{" "}
       <a href={download} download={name}>Download it</a>
       {!phone && file.root === "project" && (
-        <> or <button className="link-btn" onClick={() => void api.openFile(slug, file.path).catch((e) => setError(e.message))}>open it on this computer</button></>
+        <> or <button className="link-btn" onClick={() => openOnComputer(file.path)}>open it on this computer</button></>
       )}
       .
+      {!phone && launchError && (
+        <div className="banner error inline" role="alert">Couldn't open this file on this computer: {launchError}</div>
+      )}
     </div>
   );
 
