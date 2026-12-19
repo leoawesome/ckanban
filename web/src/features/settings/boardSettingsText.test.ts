@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ClaudeAccountsState } from "../../lib/api/types/claudeAccounts";
-import { accountsNote, accountWarning, accountWindowsLine, aiSummary, boardFields, changes, checksSummary, generalSummary, problemText, toolsSummary, unsavedText, workSummary, type BoardValues, type FieldMap } from "./boardSettingsText";
+import { accountsNote, accountWarning, accountWindowsLine, aiSummary, boardFields, changes, checksSummary, generalSummary, problemText, SECTIONS, toolsSummary, unsavedText, workSummary, type BoardValues, type FieldMap } from "./boardSettingsText";
 
 describe("unsaved changes", () => {
   const opened: FieldMap = {
@@ -96,6 +96,12 @@ const opened: BoardValues = {
 const count = (now: Partial<BoardValues>) => changes(boardFields(opened), boardFields({ ...opened, ...now }));
 
 describe("unsaved count", () => {
+  test("Who does tasks follows AI and models and owns the main ticket model", () => {
+    expect(SECTIONS.map(s => s.id)).toEqual(["general", "ai", "tasks", "work", "checks", "tools"]);
+    expect(count({ mainModel: "opus" })).toEqual({ count: 1, sections: ["tasks"] });
+    expect(count({ model: "opus", tasks: {} })).toEqual({ count: 2, sections: ["ai", "tasks"] });
+  });
+
   test("nothing changed", () => {
     expect(count({})).toEqual({ count: 0, sections: [] });
   });
@@ -104,9 +110,9 @@ describe("unsaved count", () => {
     expect(count({ tasks: { review: { provider: "", effort: "high", model: "opus" } } }).count).toBe(0);
   });
 
-  test("who, model and effort of one kind are one change in AI and models; a reset row too", () => {
-    expect(count({ tasks: { review: { teammate: "hoot", provider: "codex", model: "", effort: "low" } } })).toEqual({ count: 1, sections: ["ai"] });
-    expect(count({ tasks: {} })).toEqual({ count: 1, sections: ["ai"] });
+  test("who, model and effort of one kind are one change in Who does tasks; a reset row too", () => {
+    expect(count({ tasks: { review: { teammate: "hoot", provider: "codex", model: "", effort: "low" } } })).toEqual({ count: 1, sections: ["tasks"] });
+    expect(count({ tasks: {} })).toEqual({ count: 1, sections: ["tasks"] });
   });
 
   test("Detect again with a new result counts in Where tickets work, even with the same files and command", () => {

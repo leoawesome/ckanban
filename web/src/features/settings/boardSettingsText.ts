@@ -8,12 +8,13 @@ import { clockTime } from "../usage/limitText";
 import { PROVIDERS, TASK_ROWS, type ProviderId, type TaskModels } from "../../lib/models";
 import { rowKey } from "./taskWho";
 
-export type SectionId = "general" | "ai" | "work" | "checks" | "tools";
+export type SectionId = "general" | "ai" | "tasks" | "work" | "checks" | "tools";
 
 /** The sections in the side list's order. */
 export const SECTIONS: { id: SectionId; name: string; intro: string }[] = [
   { id: "general", name: "General", intro: "The board's name and folder." },
   { id: "ai", name: "AI and models", intro: "Who new tickets start with, and the model each AI uses on this board. Each ticket can still pick its own." },
+  { id: "tasks", name: "Who does tasks", intro: "Choose who works on each kind of task. Existing tasks keep their settings." },
   { id: "work", name: "Where tickets work", intro: "In your folder, or each in its own copy of it, and how a copy gets ready." },
   { id: "checks", name: "Checks and limits", intro: "What the board checks before work is done, and when it warns or pauses." },
   { id: "tools", name: "claude.ai tools", intro: "What this board's runs can use from your claude.ai account." },
@@ -56,11 +57,11 @@ export function boardFields(v: BoardValues): FieldMap {
   const at = (section: SectionId, value: unknown) => ({ section, value });
   return {
     name: at("general", v.name), path: at("general", v.path), keepAwake: at("general", v.keepAwake),
-    provider: at("ai", v.boardAi), model: at("ai", v.model), effort: at("ai", v.effort), ultracode: at("ai", v.ultracode), mainModel: at("ai", v.mainModel),
+    provider: at("ai", v.boardAi), model: at("ai", v.model), effort: at("ai", v.effort), ultracode: at("ai", v.ultracode), mainModel: at("tasks", v.mainModel),
     ...Object.fromEntries(PROVIDERS.filter((id) => id !== "claude").flatMap((id) => [[`${id}Model`, at("ai", v.aiDefaults[id].model)], [`${id}Effort`, at("ai", v.aiDefaults[id].effort)]])),
     ...Object.fromEntries(Object.entries(v.helperAis).map(([k, p]) => [k, at("ai", p)])),
     // One change per kind of task, however many of its teammate, model and effort differ.
-    ...Object.fromEntries(TASK_ROWS.map(({ kind }) => [`task:${kind}`, at("ai", rowKey(v.tasks[kind]))])),
+    ...Object.fromEntries(TASK_ROWS.map(({ kind }) => [`task:${kind}`, at("tasks", rowKey(v.tasks[kind]))])),
     workspace: at("work", v.workspace), folderTurns: at("work", v.folderTurns), copyFiles: at("work", unordered(v.copyFiles)),
     setupCommand: at("work", v.setupCommand), cleanupCommand: at("work", v.cleanupCommand),
     // Detect again's result is saved even when it finds the same files and command (it records where and when).

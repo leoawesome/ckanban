@@ -1,4 +1,4 @@
-// Board settings → AI and models → Who does tasks: the main ticket's model, then one row per kind of task with who does
+// Board settings → Who does tasks: the main ticket's model, then one row per kind of task with who does
 // it (a copy of whoever is at the desk, or a teammate), its model and its effort. On a phone each row is a block
 // (styles.css .bset-tasks). What a row means and saves: taskWho.ts.
 import { useCallback, useEffect, useState, type ReactNode } from "react";
@@ -82,12 +82,12 @@ export function TasksGroup({ f, team, list, inUse }: { f: BoardForm; team: Retur
   ];
 
   return (
-    <Group title="Who does tasks"
+    <Group title="Task defaults"
       action={<HeadAction onClick={f.resetTasks} disabled={f.tasksDefault}>Reset to defaults</HeadAction>}
       foot={<>
         A task gets a copy of its teammate when it is made, so later changes leave it alone. It waits while its teammate
         rests. What the main ticket picks for one task still wins.
-        {inUse.length > 0 && ` On rows that copy whoever is at the desk, the models are for Claude: another AI uses its model above. The dollar cap doesn't apply to ${others} tasks.`}
+        {inUse.length > 0 && ` On rows that copy whoever is at the desk, the models are for Claude: another AI uses its model from AI and models. The dollar cap doesn't apply to ${others} tasks.`}
       </>}>
       {failed && <div className="bset-tasks-err"><span className="field-error">Couldn't load the teammates.</span><HeadAction onClick={load}>Try again</HeadAction></div>}
       <table className="bset-tasks">

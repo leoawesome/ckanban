@@ -1,4 +1,4 @@
-// Board settings for an existing board: a window over the board (Modal, the Automations frame) with the five sections
+// Board settings for an existing board: a window over the board (Modal, the Automations frame) with the six sections
 // in a side list, each with a one-line summary, and the open section on the right. One Save at the bottom covers the
 // whole window. Phone: full screen, the section list first; a tap opens that section on its own screen with a back
 // arrow, and the Save bar shows only while something changed. Form state and the save body: useBoardForm.
@@ -13,14 +13,14 @@ import { useDiscardAsk } from "../../hooks/useDiscardAsk";
 import { useBackEntry } from "../../app/backEntry";
 import { Modal, ModalCancel } from "../../components/Modal";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
-import { ChevronRightIcon, FolderIcon, PlugIcon, ShieldCheckIcon, SlidersIcon, SparklesIcon } from "../../components/icons";
+import { ChecklistIcon, ChevronRightIcon, FolderIcon, PlugIcon, ShieldCheckIcon, SlidersIcon, SparklesIcon } from "../../components/icons";
 import { PhoneBar } from "../schedules/AutomationsDialog";
 import { aiCards, aisInUse, orList } from "./AiSection";
 import { AiSection } from "./AiSection";
 import { GeneralSection } from "./GeneralSection";
 import { WorkSection } from "./WorkSection";
 import { ChecksSection } from "./ChecksSection";
-import { useBoardTeammates } from "./TasksGroup";
+import { TasksGroup, useBoardTeammates } from "./TasksGroup";
 import { ToolsSection } from "./ToolsSection";
 import { useBoardForm } from "./useBoardForm";
 import {
@@ -30,6 +30,7 @@ import {
 const ICONS: Record<SectionId, ReactNode> = {
   general: <SlidersIcon size={16} />,
   ai: <SparklesIcon size={16} />,
+  tasks: <ChecklistIcon size={16} />,
   work: <FolderIcon size={16} />,
   checks: <ShieldCheckIcon size={16} />,
   tools: <PlugIcon size={16} />,
@@ -159,6 +160,7 @@ export function BoardSettingsDialog({ profile, onClose, onSaved, onDeleted, onMa
   const summary: Record<SectionId, string> = {
     general: generalSummary(f.name, f.keepAwake, machine()),
     ai: aiSummary(starter ? `@${starter}` : AI_NAMES[f.boardAi], 1 + aiCards(list, f).length),
+    tasks: "Teammates, models and effort",
     work: workSummary(f.shownWorkspace === "folder", f.folderTurns, f.setupCommand),
     checks: checksSummary(f.doneCheck, f.cap),
     tools: toolsSummary(f.artifacts, f.connectorMode, f.keepConnectors.length),
@@ -205,6 +207,7 @@ export function BoardSettingsDialog({ profile, onClose, onSaved, onDeleted, onMa
                   <p className="bset-sec-intro">{s.intro}</p>
                   {s.id === "general" && <GeneralSection f={f} ticketCount={ticketCount} onDelete={() => setConfirmDelete(true)} />}
                   {s.id === "ai" && <AiSection core={core} local={local} onCore={(name) => { f.setErr(null); setCorePick(name); }} starter={starter} onStarter={(name) => { f.setErr(null); setPick(name); }} f={f} team={team} onManageAccounts={() => ask.leave(onManageAccounts)} onOpenTeam={onOpenTeam && ((name) => ask.leave(() => onOpenTeam(name)))} />}
+                  {s.id === "tasks" && <TasksGroup f={f} team={team} list={list} inUse={inUse} />}
                   {s.id === "work" && <WorkSection f={f} />}
                   {s.id === "checks" && <ChecksSection f={f} slug={profile.slug} shown={active === "checks" && (!phone || phoneOpen)} otherNames={orList(inUse.map((id) => AI_NAMES[id]))} />}
                   {s.id === "tools" && <ToolsSection f={f} />}

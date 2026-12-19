@@ -1,6 +1,6 @@
 // Board settings → AI and models: who new tickets start with (an AI, while the board has no default teammate), one card per AI (sign-in, plan usage, the model and
 // effort its tickets use when they don't pick their own; Claude's card also lists the Claude accounts, read only, and
-// Ultracode), then who does tasks (TasksGroup.tsx). Every list here comes from PROVIDERS and the server's entries
+// Ultracode). Every list here comes from PROVIDERS and the server's entries
 // (GET /api/providers): a later AI needs no change.
 import { useId, useState } from "react";
 import { api } from "../../lib/api";
@@ -18,7 +18,7 @@ import { topPercent, usageLine as accountUsageLine, usageOf } from "../claudeAcc
 import { usageTone, type UsageResult } from "../usage/usage";
 import { accountsNote, accountWarning, accountWindowsLine } from "./boardSettingsText";
 import { Group, HeadAction, Row, SwitchRow } from "./settingsParts";
-import { TasksGroup, type useBoardTeammates } from "./TasksGroup";
+import type { useBoardTeammates } from "./TasksGroup";
 import { SmallJobsRow, smallJob, type OpenTeam } from "./WhoRows";
 import type { BoardForm } from "./useBoardForm";
 
@@ -164,7 +164,6 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, on
     }
   };
   const { boardAi, aiDefaults } = f;
-  const inUse = aisInUse(list, f);
   const cards = aiCards(list, f);
   // The board's default AI: Claude, then every AI on this computer (and the board's own pick, even when it isn't).
   const choices = PROVIDERS.filter((p) => p === "claude" || p === "codex" || !!providerInfo(list, p)?.installed || p === boardAi);
@@ -272,8 +271,6 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, on
           );
         })}
       </Group>
-
-      <TasksGroup f={f} team={team} list={list} inUse={inUse} />
 
       <Group title="Meetings and small jobs" foot={<>
         A teammate with an AI of its own keeps it. One that already started keeps the AI it has. Changes apply from the next run.
