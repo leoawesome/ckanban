@@ -22,39 +22,50 @@ const DASHBOARD = "https://dash.cloudflare.com/";
 
 const splitEmails = (s: string) => s.split(/[\s,;]+/).map((e) => e.trim()).filter(Boolean);
 
-/** Header menu → Phone access → "Your web address": set up, use and turn off phone access through Cloudflare (same as `ckanban remote cloudflare`). */
-export function CloudflareAccess({ state, setState, local }: { state: CfState | null; setState: (s: CfState) => void; local: boolean }) {
+type Draft = { host?: string; emails?: string; originalEmails?: string; editEmails?: boolean };
+
+// Own requests and ordinary edits for the lifetime of the dialog. The key stays in the mounted panel only.
+export function useCloudflareAccess(state: CfState | null, setState: (s: CfState) => void, local: boolean) {
+  const [draft, setDraft] = useState<Draft>({});
+  const [reset, setReset] = useState(0);
+  const host = state?.hostname ?? "";
+  const emails = state?.allowedEmails.join(", ") ?? "";
+  // Saving replaces the entire list. Never infer which entries to grant or remove.
+  const conflict = draft.originalEmails !== undefined && draft.originalEmails !== emails && draft.emails !== emails;
+  const dirty = (draft.host ?? host) !== host || (draft.emails ?? emails) !== emails;
   const [busy, setBusy] = useState<null | "key" | "setup" | "off" | "emails" | "check">(null);
   const [error, setError] = useState<string | null>(null);
-  const [key, setKey] = useState("");
-  const [replacingKey, setReplacingKey] = useState(false);
-  const [host, setHost] = useState("");
-  const [emails, setEmails] = useState("");
-  const [fieldErr, setFieldErr] = useState<{ host?: string; emails?: string }>({});
-  const [editEmails, setEditEmails] = useState(false);
-  const ids = useId();
-
-  // Fill the fields from what the board saved (a half-done setup keeps its address and emails).
-  useEffect(() => {
-    if (!state) return;
-    if (!host && state.hostname) setHost(state.hostname);
-    if (!emails && state.allowedEmails.length) setEmails(state.allowedEmails.join(", "));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state?.hostname, state?.allowedEmails.join(",")]);
-
   // The setup runs on in the daemon (202): read the status until it stops working.
   const working = !!state?.working;
   useEffect(() => {
     if (!working) return;
-    const t = setInterval(() => api.cfRemote().then(setState).catch(() => {}), 1500);
-    return () => clearInterval(t);
+    let live = true;
+    let polling = false;
+    const t = setInterval(async () => {
+      if (polling) return;
+      polling = true;
+      try {
+        const next = await api.cfRemote();
+        if (live) setState(next);
+      } catch { /* retry on the next tick */ }
+      finally { polling = false; }
+    }, 1500);
+    return () => { live = false; clearInterval(t); };
   }, [working, setState]);
 
   const act = async (what: NonNullable<typeof busy>, fn: () => Promise<CfState>) => {
+    if (!local || busy || (conflict && (what === "emails" || what === "setup"))) return null;
     setBusy(what);
     setError(null);
     try {
       const next = await fn();
+      if (what === "setup" || what === "emails" || what === "off" ||
+          next.hostname !== state?.hostname || next.enabled !== state?.enabled ||
+          next.teamDomain !== state?.teamDomain || next.url !== state?.url) {
+        setDraft({});
+        // Remount the panel to clear private input and replacement mode only after success.
+        setReset((n) => n + 1);
+      }
       setState(next);
       if (next.warning) toast(next.warning, { tone: "error" });
       return next;
@@ -65,6 +76,31 @@ export function CloudflareAccess({ state, setState, local }: { state: CfState | 
       setBusy(null);
     }
   };
+
+  return { busy, error, working, act, dirty, reset, conflict, draft, setDraft, host, emails };
+}
+
+/** Header menu → Phone access → Your web address. */
+export function CloudflareAccess({ state, access, local, onOff, onPrivate }: {
+  state: CfState | null;
+  access: ReturnType<typeof useCloudflareAccess>;
+  local: boolean;
+  onOff: () => void;
+  onPrivate: (dirty: boolean) => void;
+}) {
+  const { busy, error, working, act, conflict, draft, setDraft } = access;
+  const host = draft.host ?? access.host;
+  const emails = draft.emails ?? access.emails;
+  const editEmails = local && draft.editEmails;
+  const [key, setKey] = useState("");
+  const [replacingKey, setReplacingKey] = useState(false);
+  const [fieldErr, setFieldErr] = useState<{ host?: string; emails?: string }>({});
+  const ids = useId();
+  const hasKey = !!key;
+  useEffect(() => {
+    onPrivate(hasKey);
+    return () => onPrivate(false);
+  }, [hasKey, onPrivate]);
 
   if (!state) return null;
 
@@ -95,15 +131,28 @@ export function CloudflareAccess({ state, setState, local }: { state: CfState | 
       return;
     }
     setFieldErr({});
-    if (await act("emails", () => api.cfEmails(list))) setEditEmails(false);
+    await act("emails", () => api.cfEmails(list));
   };
 
   const errId = (f: string) => `${ids}-${f}-err`;
+  const review = conflict && (
+    <div className="pa-fix" role="alert" style={{ overflowWrap: "anywhere" }}>
+      <b>The allowed emails changed.</b>
+      <p>Current list: {access.emails || "None"}</p>
+      <p>Your list: {emails || "None"}</p>
+      <p>Saving replaces the current list. Anyone left out loses access.</p>
+      <div className="pa-edit">
+        <button className="btn" disabled={!!busy} onClick={() => setDraft({ ...draft, originalEmails: access.emails })}>Keep my list</button>
+        <button className="btn" disabled={!!busy} onClick={() => setDraft({ ...draft, emails: undefined, originalEmails: undefined })}>Use current list</button>
+      </div>
+    </div>
+  );
   const emailsField = (
     <label className="pa-field">
       <span>Who may open the board</span>
       <input type="text" inputMode="email" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} value={emails}
-        onChange={(e) => setEmails(e.target.value)} placeholder="you@example.com" disabled={!!busy || working}
+        onChange={(e) => setDraft({ ...draft, emails: e.target.value,
+          originalEmails: e.target.value === access.emails ? undefined : draft.originalEmails ?? access.emails })} placeholder="you@example.com" disabled={!!busy || working}
         aria-invalid={!!fieldErr.emails} aria-describedby={fieldErr.emails ? errId("emails") : `${ids}-emails-help`} />
       {fieldErr.emails
         ? <span className="pa-field-err" id={errId("emails")}>{fieldErr.emails}</span>
@@ -131,15 +180,16 @@ export function CloudflareAccess({ state, setState, local }: { state: CfState | 
             {editEmails ? (
               <div className="pa-edit">
                 {emailsField}
+                {review}
                 <div className="pa-row">
-                  <button className="btn" disabled={!!busy} onClick={() => { setEditEmails(false); setFieldErr({}); setEmails(state.allowedEmails.join(", ")); }}>Cancel</button>
-                  <button className="btn primary" disabled={!!busy} onClick={saveEmails}>{busy === "emails" ? "Saving…" : "Save emails"}</button>
+                  <button className="btn" disabled={!!busy} onClick={() => { setDraft({}); setFieldErr({}); }}>Cancel</button>
+                  <button className="btn primary" disabled={!!busy || conflict} onClick={saveEmails}>{busy === "emails" ? "Saving…" : "Save emails"}</button>
                 </div>
               </div>
             ) : (
               <div className="pa-kv pa-kv-row">
                 <span>Allowed: <b>{state.allowedEmails.join(", ")}</b></span>
-                {local && <button className="btn small" onClick={() => setEditEmails(true)}>Change</button>}
+                {local && <button className="btn small" onClick={() => setDraft({ editEmails: true })}>Change</button>}
               </div>
             )}
             <div className="pa-kv">Last phone visit: <b>{state.lastVisit ? timeAgo(state.lastVisit) : "not yet"}</b></div>
@@ -155,7 +205,7 @@ export function CloudflareAccess({ state, setState, local }: { state: CfState | 
             <span className="muted small">Turn it on or off on the {machine()}.</span>
           ) : (
             <>
-              <button className="btn" disabled={!!busy} onClick={() => act("off", api.cfOff)}>{busy === "off" ? "Turning off…" : "Turn off"}</button>
+              <button className="btn" disabled={!!busy} onClick={onOff}>{busy === "off" ? "Turning off…" : "Turn off"}</button>
               {down ? (
                 <button className="btn primary" disabled={!!busy} onClick={() => act("check", api.cfRemote)}>
                   {busy === "check" ? <><span className="spinner" /> Checking…</> : "Check again"}
@@ -222,7 +272,7 @@ export function CloudflareAccess({ state, setState, local }: { state: CfState | 
                         <button className="btn primary" type="submit" disabled={!!busy || !key.trim()}>{busy === "key" ? "Checking…" : "Save key"}</button>
                       </div>
                     </label>
-                    {replacingKey && <button type="button" className="btn ghost small" onClick={() => { setReplacingKey(false); setKey(""); }}>Keep the saved key</button>}
+                    {replacingKey && <button type="button" disabled={!!busy} className="btn ghost small" onClick={() => { setReplacingKey(false); setKey(""); }}>Keep the saved key</button>}
                   </form>
                 ) : stuck && s.message ? (
                   <>
@@ -251,13 +301,14 @@ export function CloudflareAccess({ state, setState, local }: { state: CfState | 
           <label className="pa-field">
             <span>Address</span>
             <input type="text" inputMode="url" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} value={host}
-              onChange={(e) => setHost(e.target.value)} placeholder="board.yourname.com" disabled={!!busy || !local || (started && !!state.hostname)}
+              onChange={(e) => setDraft({ ...draft, host: e.target.value })} placeholder="board.yourname.com" disabled={!!busy || !local || (started && !!state.hostname)}
               aria-invalid={!!fieldErr.host} aria-describedby={fieldErr.host ? errId("host") : `${ids}-host-help`} />
             {fieldErr.host
               ? <span className="pa-field-err" id={errId("host")}>{fieldErr.host}</span>
               : <span className="pa-help" id={`${ids}-host-help`}>{started && state.hostname ? "To use another address, press Undo first." : "A new name on your domain. The board makes it; it must not be in use yet."}</span>}
           </label>
           {local && emailsField}
+          {local && review}
         </div>
       )}
       {error && <div className="form-error" role="alert">{error}</div>}
@@ -269,8 +320,8 @@ export function CloudflareAccess({ state, setState, local }: { state: CfState | 
           <button className="btn primary" disabled><span className="spinner" /> Setting up…</button>
         ) : (
           <>
-            {started && <button className="btn" disabled={!!busy} onClick={() => act("off", api.cfOff)}>{busy === "off" ? "Undoing…" : "Undo"}</button>}
-            <button className="btn primary" disabled={!!busy || !state.keySaved || replacingKey} onClick={startSetup}>
+            {started && <button className="btn" disabled={!!busy} onClick={onOff}>{busy === "off" ? "Undoing…" : "Undo"}</button>}
+            <button className="btn primary" disabled={!!busy || conflict || !state.keySaved || replacingKey} onClick={startSetup}>
               {busy === "setup" ? "Starting…" : !started ? "Set up" : failed || asks ? "Try again" : "Resume"}
             </button>
           </>

@@ -16,7 +16,7 @@ type LogView = { id: string; entries: RemoteAgentLog["entries"]; next: RemoteAge
  * stays in the list, greyed, so its log can still be read.
  * Lists are small (a handful of agents); the log is paged by the server.
  */
-export function RemoteAgents({ cfOn, onOpenTicket }: { cfOn: boolean; onOpenTicket?: (board: string, id: string) => void }) {
+export function RemoteAgents({ cfOn, onOpenTicket, onPrivate }: { onPrivate: (dirty: boolean) => void; cfOn: boolean; onOpenTicket?: (board: string, id: string) => void }) {
   const [state, setState] = useState<RemoteAgentsState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -28,6 +28,13 @@ export function RemoteAgents({ cfOn, onOpenTicket }: { cfOn: boolean; onOpenTick
   const [log, setLog] = useState<LogView | null>(null);
   const ids = useId();
   useNow();
+
+  // Only report whether leaving would lose the name or one-time key.
+  const privateWork = !!name || !!added;
+  useEffect(() => {
+    onPrivate(privateWork);
+    return () => onPrivate(false);
+  }, [privateWork, onPrivate]);
 
   // Read again when Cloudflare is turned on or off above.
   useEffect(() => {

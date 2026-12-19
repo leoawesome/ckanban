@@ -2,9 +2,9 @@ import type { KeyboardEvent } from "react";
 
 /**
  * Arrow keys on a role="tablist" (WAI-ARIA tabs): Left/Right move to the previous/next tab (wrapping), Home/End to the
- * first/last; the new tab is picked and focused. `idPrefix` + tab id is each tab button's DOM id.
+ * first/last; the new tab is picked and focused. `idPrefix` + tab id is each tab button's DOM id. Omit it when pick manages focus (e.g. a discard prompt).
  */
-export function tabKeys<T extends string>(order: readonly T[], current: T, pick: (t: T) => void, idPrefix: string) {
+export function tabKeys<T extends string>(order: readonly T[], current: T, pick: (t: T) => void, idPrefix?: string) {
   return (e: KeyboardEvent) => {
     const at = order.indexOf(current);
     const n = order.length;
@@ -12,6 +12,6 @@ export function tabKeys<T extends string>(order: readonly T[], current: T, pick:
     if (to === null || to === at) return;
     e.preventDefault();
     pick(order[to]);
-    requestAnimationFrame(() => document.getElementById(`${idPrefix}${order[to]}`)?.focus());
+    if (idPrefix) requestAnimationFrame(() => document.getElementById(`${idPrefix}${order[to]}`)?.focus());
   };
 }
