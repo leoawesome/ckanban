@@ -525,9 +525,11 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       el.scrollTop = el.scrollHeight - keepOffset.current;
       keepOffset.current = null;
     } else if (stickToBottom.current && !pressing.current) el.scrollTop = el.scrollHeight;
-    // While reading history, let the observer compare the incoming reply with
-    // the old gap, even when the desk changes in the same render.
-    else if (newReply && !stickToBottom.current) return;
+    else if (newReply && !stickToBottom.current) {
+      // A simultaneous rewrap can hide a real arrival from the gap observer.
+      setJump((j) => j && !j.fresh ? { fresh: true } : j);
+      return;
+    }
     lastGap.current = gapOf(el);
   }, [page, pending, running, live, waitingHandoff, help?.cards.length, help?.failed]);
   // Back from a form's preview: show that open form (once it is drawn), not the bottom of the chat.
@@ -1545,13 +1547,13 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
             <ArrowUpIcon size={14} /><span>{chip}</span>
           </button>
         )}
-        {jump && !docked && (
-          <button className={`jump-latest${jump.fresh ? " fresh" : ""}`} onClick={toBottom}
-            aria-label={jump.fresh ? "New messages: jump to the latest" : "Jump to the latest message"} title={jump.fresh ? "New messages" : "Jump to latest"}>
-            <ArrowDownIcon size={14} />{jump.fresh && <span>New</span>}
-          </button>
-        )}
       </div>
+      {jump && !docked && (
+        <button className={`jump-latest${jump.fresh ? " fresh" : ""}`} onClick={toBottom}
+          aria-label={jump.fresh ? "New messages: jump to the latest" : "Jump to the latest message"} title={jump.fresh ? "New messages" : "Jump to latest"}>
+          <ArrowDownIcon size={14} />{jump.fresh && <span>New</span>}
+        </button>
+      )}
 
       {ticket.terminalOpen && !running && caps.terminal && (
         <div className="composer-warn">

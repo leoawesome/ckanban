@@ -10,7 +10,7 @@ const { useShrinkHeader } = await import("./useShrinkHeader");
 const { useChatFollow } = await import("./useChatFollow");
 
 test("wrapping a ticket desk keeps history in place and only a reply counts as new", async () => {
-  let check!: () => void, notifications = 0, content = 2000, height = 82;
+  let check!: () => void, notifications = 0, content = 2000, jumpHeight = 0, height = 82;
   globalThis.ResizeObserver = class {
     constructor(cb: () => void) { check = cb; }
     observe() {}
@@ -29,13 +29,24 @@ test("wrapping a ticket desk keeps history in place and only a reply counts as n
   await act(async () => root.render(createElement(Log)));
   const log = document.querySelector<HTMLDivElement>(".chat-log")!;
   Object.defineProperties(log, {
-    clientHeight: { get: () => 600 - height },
+    clientHeight: { get: () => 600 - height - jumpHeight },
     scrollHeight: { get: () => content },
     scrollTop: { value: 800, writable: true },
   });
   log.dispatchEvent(new Event("scroll"));
   log.scrollTop = 500;
   log.dispatchEvent(new Event("scroll"));
+  check();
+  jumpHeight = 44;
+  log.dispatchEvent(new Event("scroll"));
+  content += 30;
+  check();
+  expect(notifications).toBe(1);
+  notifications = 0;
+  jumpHeight = 52;
+  check();
+  expect(log.scrollTop).toBe(500);
+  expect(notifications).toBe(0);
   log.dispatchEvent(new Event("wheel", { bubbles: true }));
   height = 132;
   check();

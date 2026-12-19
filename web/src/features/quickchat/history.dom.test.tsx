@@ -155,14 +155,15 @@ test("the jump button and composer can grow the gap without a new reply", async 
   const scroller = host.querySelector(".chat-log")!;
   let height = 480;
   Object.defineProperties(scroller, {
-    scrollHeight: { get: () => host.querySelector(".jump-latest") ? 1212 : 1200 },
-    clientHeight: { get: () => height },
+    scrollHeight: { value: 1200 },
+    clientHeight: { get: () => height - (host.querySelector(".jump-latest") ? 44 : 0) },
   });
   Object.defineProperty(scroller, "scrollTop", { writable: true, value: 720 });
   act(() => scroller.dispatchEvent(new Event("scroll")));
   scroller.scrollTop = 180;
   await act(async () => scroller.dispatchEvent(new Event("scroll")));
   expect(log()).toContain("Jump to latest");
+  expect(scroller.nextElementSibling?.className).toBe("jump-latest");
   height = 380;
   await act(async () => scroller.dispatchEvent(new Event("load")));
   expect(log()).toContain("Jump to latest");

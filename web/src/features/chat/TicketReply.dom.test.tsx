@@ -174,3 +174,37 @@ for (const [origin, choice] of [
     }
   });
 }
+
+test("a reply still marks the jump row when the log rewraps at the same time", async () => {
+  const original = globalThis.fetch;
+  const entries = [{ role: "assistant", kind: "text", uuid: "first", text: "First", at: new Date().toISOString() }];
+  globalThis.fetch = (async (url) => !String(url).match(/\/files|\/outputs/)
+    ? Response.json({ runs: [], files: [], options: [], start: 0, entries }) : Response.json([])) as typeof fetch;
+  const render = (sessionId: string) => {
+    const ticket = { id: "jump", title: "Chat", status: "review", sessionId } as import("../../lib/api").Ticket;
+    root.render(createElement(Chat, { slug: "board", ticket, tickets: [ticket], onOpenTicket: () => {}, onError: () => {} }));
+  };
+  try {
+    await act(async () => render("first"));
+    const log = document.querySelector<HTMLElement>(".chat-log")!;
+    let width = 390;
+    Object.defineProperties(log, {
+      clientWidth: { get: () => width },
+      clientHeight: { value: 500 },
+      scrollHeight: { get: () => width === 390 ? 2000 : 1500 },
+      scrollTop: { value: 1500, writable: true },
+    });
+    await act(async () => log.dispatchEvent(new Event("scroll")));
+    log.scrollTop = 180;
+    await act(async () => log.dispatchEvent(new Event("scroll")));
+    expect(log.nextElementSibling?.className).toBe("jump-latest");
+    width = 600;
+    entries.push({ ...entries[0]!, uuid: "second", text: "Second" });
+    await act(async () => render("second"));
+    expect(log.textContent).toContain("Second");
+    expect(log.nextElementSibling?.className).toBe("jump-latest fresh");
+    expect(log.scrollTop).toBe(180);
+  } finally {
+    globalThis.fetch = original;
+  }
+});

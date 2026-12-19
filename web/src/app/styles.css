@@ -2307,8 +2307,8 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .composer-warn-more { margin-top: var(--sp-2); color: var(--text); opacity: 0.8; }
 /* Small, at the right just above the message box: an arrow, "↓ New" when something arrived while reading up. */
 .jump-latest {
-  position: sticky; bottom: 6px; align-self: flex-end; z-index: 2; display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2);
-  min-width: 36px; height: 36px; margin-top: calc(-1 * (var(--sp-7) + var(--sp-2))); border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: var(--r-pill);
+  flex: none; align-self: flex-end; margin: var(--sp-2) var(--sp-4); display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2);
+  min-width: 36px; height: 36px; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: var(--r-pill);
   padding: 0 var(--sp-3h); font-size: var(--fs-sm); font-weight: 600; cursor: pointer; box-shadow: var(--shadow-pop);
 }
 .jump-latest.fresh { background: var(--accent-strong); border-color: var(--accent-strong); color: var(--on-accent); }
@@ -7163,14 +7163,8 @@ button.composer-old:hover { color: var(--text); }
   }
   .panel-ticket .show-on-board input { width: 20px; height: 20px; margin: 0; }
 }
-.jump-latest { flex: none; }
-@media (min-width: 721px) {
-  /* Cancel the row gap too so the ticket chat doesn't count the button as a new reply. */
-  .panel-main .jump-latest { margin-top: calc(-1 * (var(--sp-7) + var(--sp-2) + var(--sp-4))); }
-}
 @media (max-width: 720px) {
-  /* Cancel the button's height and the phone chat row gap so the reader stays in place when it appears. */
-  .jump-latest { min-width: var(--tap); height: var(--tap); margin-top: calc(-1 * (var(--tap) + var(--sp-3h))); }
+  .jump-latest { min-width: var(--tap); height: var(--tap); }
   /* The PR card's top line wraps at phone width instead of squeezing "Pull request" and the base branch. */
   .panel-ticket .pr-head { flex-wrap: wrap; row-gap: var(--sp-1); }
   .panel-ticket .pr-head .pr-label { white-space: nowrap; }

@@ -1056,12 +1056,12 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreating, onCreat
             </span>
           </div>
         )}
-        {jump && (
-          <button className={`jump-latest${jump.fresh ? " fresh" : ""}`} onClick={toBottom}>
-            <ArrowDownIcon size={12} /> {jump.fresh ? "New messages" : "Jump to latest"}
-          </button>
-        )}
       </div>
+      {jump && (
+        <button className={`jump-latest${jump.fresh ? " fresh" : ""}`} onClick={toBottom}>
+          <ArrowDownIcon size={12} /> {jump.fresh ? "New messages" : "Jump to latest"}
+        </button>
+      )}
       {tailFailed && (
         <div className="banner warn inline recovery qc-read-error" role="status">
           <span>{page ? "Couldn't refresh messages." : "Couldn't load messages."}</span>

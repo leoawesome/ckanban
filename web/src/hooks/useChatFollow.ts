@@ -14,6 +14,11 @@ export function useChatFollow(scroller: RefObject<HTMLDivElement | null>, onNew:
   // Bottom gap and scroll position as last seen, to tell new content below the view from a scroll.
   const lastGap = useRef(0);
   const lastTop = useRef(0);
+  const viewport = useRef({ width: 0, height: 0 });
+  function rememberSize(el: HTMLElement) {
+    viewport.current.width = el.clientWidth;
+    viewport.current.height = el.clientHeight;
+  }
   const pressing = useRef(false);
   const held = useRef(false);
   const releasedAt = useRef(0);
@@ -28,6 +33,7 @@ export function useChatFollow(scroller: RefObject<HTMLDivElement | null>, onNew:
     const sibling = el.closest(".panel-body")?.previousElementSibling;
     const desk = sibling instanceof HTMLElement && sibling.matches(".dk-strip") ? sibling : null;
     let deskHeight = desk?.offsetHeight ?? 0;
+    rememberSize(el);
     const check = () => {
       const height = desk?.offsetHeight ?? 0;
       const shift = height - deskHeight;
@@ -39,6 +45,14 @@ export function useChatFollow(scroller: RefObject<HTMLDivElement | null>, onNew:
         else scrollForDesk(el, el.scrollTop + shift);
       }
       const after = gapOf(el);
+      // The jump row and growing composer shorten the viewport without adding
+      // messages. Width changes also rewrap history. Keep following at the tail.
+      if (!stickToBottom.current) {
+        const { width, height } = viewport.current;
+        if (width !== el.clientWidth) lastGap.current = after;
+        else if (!shift) lastGap.current += height - el.clientHeight;
+      }
+      rememberSize(el);
       const userCaused = Date.now() - releasedAt.current < USER_CHANGE_MS;
       const what = onContentChange({ before: lastGap.current, after, stuck: stickToBottom.current, pressing: pressing.current, userCaused });
       if (userCaused && after > lastGap.current) stickToBottom.current = after < NEAR_BOTTOM;
@@ -82,6 +96,8 @@ export function useChatFollow(scroller: RefObject<HTMLDivElement | null>, onNew:
 
   /** Call from the log's onScroll: updates whether it follows. Returns the bottom gap and whether it moved up. */
   const noteScroll = (el: HTMLElement) => {
+    // A scroll can record the resized viewport before ResizeObserver runs.
+    rememberSize(el);
     const gap = gapOf(el);
     const movedUp = el.scrollTop < lastTop.current - 2;
     stickToBottom.current = stickAfterScroll({ gap, stuck: stickToBottom.current, movedDown: el.scrollTop > lastTop.current });
