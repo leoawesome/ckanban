@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties
 import { createPortal } from "react-dom";
 import { CheckIcon, PlusIcon } from "./icons";
 import { useLayer } from "../lib/layers";
-import { useBackEntry } from "../app/backEntry";
+import { openBackEntry } from "../app/backEntry";
 import { usePhone } from "../hooks/usePhone";
 import { MenuSheet } from "./MenuSheet";
 
@@ -56,10 +56,25 @@ export function Select<T extends string>({ value, options, onChange, footer, cla
   const listId = useId();
   const typed = useRef({ text: "", at: 0 });
   useLayer(() => setOpen(false), { active: open });
-  useBackEntry(usePhone() && open, () => {
-    setOpen(false);
-    triggerButton.current?.focus({ preventScroll: true });
-  });
+  const phone = usePhone();
+  useEffect(() => {
+    if (!phone || !open) return;
+    // On rotation React runs this child effect before the form's. Register after
+    // the commit so Back reaches the picker first, even when both just became active.
+    let cancelled = false;
+    let close: (() => void) | undefined;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      close = openBackEntry(() => {
+        setOpen(false);
+        triggerButton.current?.focus({ preventScroll: true });
+      });
+    });
+    return () => {
+      cancelled = true;
+      close?.();
+    };
+  }, [phone, open]);
   const items = [
     ...options.map((o) => ({ kind: "option" as const, o })),
     ...(footer ?? []).map((f) => ({ kind: "footer" as const, f })),
