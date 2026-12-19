@@ -519,6 +519,7 @@ export function App() {
 
   // Close always shows the board: Back over every ticket opened in a row (browser Back still steps through them).
   const closeTicket = useCallback(() => {
+    if (history.state?.ckRecap) return history.back();
     const steps = closeSteps(history.state, slug);
     if (steps > 0) {
       closing.current = true;
@@ -603,6 +604,8 @@ export function App() {
   // Board switching (B picker, [ ] prev/next, 1…9) leaves the open ticket: it belongs to the old board.
   const switchBoard = useCallback((to: string) => {
     if (to === slugRef.current) return;
+    // Switching boards replaces the URL silently, without the recap's hashchange.
+    if (history.state?.ckRecap) closeRecap();
     setOpenId(null);
     setSlug(to);
   }, []);
@@ -1384,7 +1387,12 @@ export function App() {
       )}
       {notifications && <NotificationsDialog profile={profile?.slug ?? null} start={notifications === "push" ? "push" : undefined} onClose={() => setNotifications(false)}
         onOpenTeam={profile ? (name) => { setNotifications(false); openPanel("team", { action: "open", name }); } : undefined} />}
-      {recap && <RecapDialog shown={recap} onClose={closeRecap} onOpen={(r) => { closeRecap(); openFrom(r.profile, r.id); }} />}
+      {recap && <RecapDialog shown={recap} onClose={closeRecap} onOpen={(r) => {
+        // Always return one step, even across boards or when the recap appeared over another ticket.
+        const previous = location.href;
+        history.pushState({ ckRecap: true, ckLayers: keptLayers(history.state) }, "", hashFor(r.profile, r.id));
+        hashMoved(previous);
+      }} />}
 
       {phone && profile && phonePanel && (
         <Suspense fallback={null}>
