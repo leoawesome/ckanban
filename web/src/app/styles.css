@@ -8117,7 +8117,11 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 .landed-line { font-size: var(--fs-xs); color: var(--muted); }
 .landed-close { flex: none; }
 @media (max-width: 720px) {
-  .landed-banner { top: calc(env(safe-area-inset-top) + var(--sp-4)); }
+  body:has(.landed-banner) { --landed-top: calc(env(safe-area-inset-top) + var(--sp-4)); }
+  .landed-banner { top: var(--landed-top); }
+  body:has(.landed-banner):not(:has(.overlay)) .toaster {
+    top: calc(var(--landed-top) + var(--landed-height) + var(--sp-4));
+  }
   .landed-close { width: var(--tap); height: var(--tap); }
 }
 

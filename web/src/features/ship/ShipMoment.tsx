@@ -72,6 +72,19 @@ function LandedBanner({ banner, onClose }: { banner: Banner; onClose: () => void
   const arm = () => { clearTimeout(timer.current); timer.current = setTimeout(() => close.current(), BANNER_MS); };
   const hold = () => clearTimeout(timer.current);
   useEffect(() => { arm(); return hold; }, []);
+  // Reserve the banner's full height for phone toasts, even as the title reflows.
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    const style = document.body.style;
+    const measure = () => style.setProperty("--landed-height", `${el.offsetHeight}px`);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el, { box: "border-box" });
+    return () => {
+      observer.disconnect();
+      style.removeProperty("--landed-height");
+    };
+  }, []);
   // A few bursts along its top edge as it arrives.
   useLayoutEffect(() => {
     const r = ref.current?.getBoundingClientRect();
