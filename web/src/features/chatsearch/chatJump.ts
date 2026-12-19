@@ -13,6 +13,7 @@ export interface ChatJump {
   /** Where it opens: the ticket itself, or the main ticket whose chat shows the task. */
   openIn: string;
   uuid: string;
+  query: string;
   /** Moves on with every request, so asking for the same message again jumps again. */
   n: number;
 }

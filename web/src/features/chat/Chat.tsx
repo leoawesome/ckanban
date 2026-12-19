@@ -6,7 +6,8 @@ import { at as clockAt, boxWords, deskView, deskWho } from "../ticket/deskView";
 import { useDeskOptions } from "../ticket/useDeskOptions";
 import { MeetingResultCard } from "../huddle/MeetingResult";
 import { taskStart, TASK_START_HINT } from "../ticket/taskStart";
-import { finishJump, useChatJump } from "../chatsearch/chatJump";
+import { revealPassage } from "../chatsearch/passage";
+import { finishJump, pendingJump, useChatJump } from "../chatsearch/chatJump";
 import {
   api, NotStarted, onReconnect, subscribe, type Huddle, type MeetingResult, type OutputFile, type QueuedMessage, type SessionEntry, type Ticket,
 } from "../../lib/api";
@@ -590,23 +591,34 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // A ⌘K chat search hit (chatJump.ts): this chat loads older pages until the message is in, then scrolls to it and
   // rings it. A hit in one of this ticket's tasks opens that task's panel, whose chat takes it.
   const hitJump = useChatJump();
-  const jumpLoading = useRef(false);
+  useEffect(() => {
+    if (!hitJump || hitJump.ticket !== ticket.id || hitJump.board !== slug) return;
+    const log = scroller.current;
+    const stop = () => finishJump(hitJump);
+    const events = ["wheel", "touchstart", "pointerdown", "keydown"];
+    for (const event of events) log?.addEventListener(event, stop);
+    return () => {
+      for (const event of events) log?.removeEventListener(event, stop);
+    };
+  }, [hitJump?.n, ticket.id, slug]);
   useEffect(() => {
     if (!hitJump || hitJump.board !== slug || hitJump.openIn !== ticket.id && hitJump.ticket !== ticket.id) return;
     if (hitJump.ticket !== ticket.id) {
       if (sheet.id !== hitJump.ticket) sheet.open(hitJump.ticket);
       return;
     }
-    if (!page || jumpLoading.current) return;
+    if (!page) return;
     if (page.entries.some((e) => e.uuid === hitJump.uuid)) {
       // Drawn on the next frames (a long page can take a few): look for up to 2 seconds.
       const until = performance.now() + 2000;
       let frame = 0;
       const look = () => {
-        const el = scroller.current?.querySelector<HTMLElement>(`[data-entry="${CSS.escape(hitJump.uuid)}"]`);
-        if (el) {
+        if (pendingJump() !== hitJump) return;
+        const log = scroller.current;
+        const el = log?.querySelector<HTMLElement>(`[data-entry="${CSS.escape(hitJump.uuid)}"]`);
+        if (log && el) {
           stickToBottom.current = false;
-          flash(el, "center");
+          revealPassage(log, el, hitJump.query, center => flash(el, center ? "center" : null));
           finishJump(hitJump);
         } else if (performance.now() < until) frame = requestAnimationFrame(look);
         else finishJump(hitJump);
@@ -616,11 +628,13 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     }
     // Not loaded yet: the pages before, 500 entries at a time; gone (rewound past it): nothing to show.
     if (page.start === 0) return finishJump(hitJump);
-    jumpLoading.current = true;
+    let cancelled = false;
     api.conversation(slug, ticket.id, page.start, 500).then((r) => {
+      if (cancelled || pendingJump() !== hitJump) return;
       setPage((prev) => prev && prev.start === page.start ? { entries: [...r.entries, ...prev.entries], start: r.start } : prev);
-    }).catch(() => finishJump(hitJump)).finally(() => { jumpLoading.current = false; });
-  }, [hitJump?.n, page, sheet.id, ticket.id]);
+    }).catch(() => { if (!cancelled) finishJump(hitJump); });
+    return () => { cancelled = true; };
+  }, [hitJump?.n, page, sheet.id, ticket.id, slug]);
 
   const loadEarlier = async () => {
     if (!page || page.start === 0) return;
@@ -1057,12 +1071,12 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     form.querySelector<HTMLElement>("input, textarea, button")?.focus({ preventScroll: true });
   };
   /** Scroll to a part of the chat and ring it for a moment. */
-  const flash = (el: HTMLElement, block: ScrollLogicalPosition) => {
+  const flash = (el: HTMLElement, block: ScrollLogicalPosition | null) => {
     // The ring first: its scroll margin keeps the ring in view when the form lands at the top.
     el.classList.remove("attn-flash");
     void el.offsetWidth;
     el.classList.add("attn-flash");
-    el.scrollIntoView({ block, behavior: reducedMotion() ? "auto" : "smooth" });
+    if (block) el.scrollIntoView({ block, behavior: reducedMotion() ? "auto" : "smooth" });
     setTimeout(() => el.classList.remove("attn-flash"), 2200);
   };
   // Turns: avatar and name line on the first row of each; time dividers after long pauses.

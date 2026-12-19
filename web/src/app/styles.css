@@ -2519,6 +2519,8 @@ button.your-turn.go:focus-visible { outline: 2px solid currentColor; outline-off
 /* "Your turn" landed here: a ring that fades, so the eye finds the form, card or message. */
 /* The ring sits a little outside the box (outline-offset: no layout shift) so it never touches the text; the scroll
    margin keeps it in view when the box is scrolled to the top. */
+.conv-msg.user::highlight(chat-match) { background-color: var(--bg); color: var(--text); text-decoration: underline; }
+::highlight(chat-match) { background-color: var(--accent-strong); color: var(--on-accent); text-decoration: underline; }
 .attn-flash { animation: attn-flash 2s var(--ease-out); border-radius: var(--r-md); outline: 3px solid transparent; outline-offset: 6px; scroll-margin: 14px; }
 @keyframes attn-flash {
   0%, 35% { outline-color: var(--accent); }

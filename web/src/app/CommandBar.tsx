@@ -73,7 +73,7 @@ export function CommandBar({ profiles, current, tickets, needYou, actions, onOpe
   actions: CommandAction[];
   onOpenTicket: (board: string, id: string) => void;
   /** Opens a ticket's chat at one message (a hit of the chat search). */
-  onOpenChat: (hit: ChatHit) => void;
+  onOpenChat: (hit: ChatHit, query: string) => void;
   onSwitchBoard: (slug: string) => void;
   onClose: () => void;
 }) {
@@ -194,7 +194,7 @@ export function CommandBar({ profiles, current, tickets, needYou, actions, onOpe
     if (!item) return;
     onClose();
     if (item.kind === "ticket") onOpenTicket(item.row.profile, item.row.id);
-    else if (item.kind === "chat") onOpenChat(item.hit);
+    else if (item.kind === "chat") onOpenChat(item.hit, chatQuery);
     else if (item.kind === "action") item.action.run();
     else onSwitchBoard(item.profile.slug);
   };

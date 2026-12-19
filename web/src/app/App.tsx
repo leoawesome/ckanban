@@ -1394,9 +1394,9 @@ export function App() {
             if (board !== slug) switchBoard(board);
             openTicket(id, board);
           }}
-          onOpenChat={(hit) => {
+          onOpenChat={(hit, query) => {
             const openIn = hit.openIn ?? hit.ticketId;
-            requestChatJump({ board: hit.board, ticket: hit.ticketId, openIn, uuid: hit.uuid });
+            requestChatJump({ board: hit.board, ticket: hit.ticketId, openIn, uuid: hit.uuid, query });
             if (hit.board !== slug) switchBoard(hit.board);
             openTicket(openIn, hit.board);
           }} />
