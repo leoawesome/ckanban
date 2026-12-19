@@ -5059,7 +5059,7 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .inbox-page-list .inbox-title { font-size: var(--fs-lg); white-space: normal; overflow-wrap: anywhere; }
   .inbox-page-list .inbox-why { font-size: var(--fs-sm); }
   .inbox-page-list .inbox-actions { padding: 0 var(--sp-4); }
-  .inbox-page-list .inbox-actions .btn { min-height: var(--tap); font-size: var(--fs-md); }
+  .inbox-page-list .inbox-notice .btn, .inbox-page-list .inbox-actions .btn { min-height: var(--tap); font-size: var(--fs-md); }
   .inbox-page-list .row-more-btn { width: var(--tap); }
   .inbox-page-list .swipe-row { background: var(--surface); }
   .inbox-page-list .inbox-empty { margin: 0; padding: var(--sp-4); text-align: center; }

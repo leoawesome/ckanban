@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { api, type InboxItem, type Ticket } from "../lib/api";
-import { INBOX_SAFETY_MS, INBOX_GAP_MS, quiet } from "./appState";
+import { INBOX_SAFETY_MS, INBOX_GAP_MS } from "./appState";
 
 /** The Inbox list: loading it, snoozed items and the throttled refresh on live updates (moved from App.tsx). */
 export function useInbox({ inboxTimer, setInbox, setInboxLoaded }: {
@@ -9,11 +9,45 @@ export function useInbox({ inboxTimer, setInbox, setInboxLoaded }: {
   setInboxLoaded: Dispatch<SetStateAction<boolean>>;
 }) {
   const [snoozed, setSnoozed] = useState<InboxItem[]>([]);
-  const loadInbox = useCallback(() => quiet(api.inbox, "the inbox", (list) => {
-    setInbox(list.filter((i) => !i.snoozedUntil));
-    setSnoozed(list.filter((i) => i.snoozedUntil));
-    setInboxLoaded(true);
-  }), []);
+  const [inboxState, setState] = useState<"loading" | "ready" | "failed" | "retrying">("loading");
+  const latest = useRef(0);
+  const pending = useRef(false);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Direct reloads after actions and reconnects supersede any older snapshot.
+  // Keep quiet's single delayed retry for these loads, with feedback in the list.
+  const request = useCallback(async function request(autoRetry: boolean) {
+    if (retryTimer.current) clearTimeout(retryTimer.current);
+    if (inboxTimer.current) clearTimeout(inboxTimer.current);
+    inboxTimer.current = null;
+    const id = ++latest.current;
+    pending.current = true;
+    setState(state => state === "failed" ? "retrying" : state);
+    try {
+      const list = await api.inbox();
+      if (latest.current !== id) return;
+      setInbox(list.filter(i => !i.snoozedUntil));
+      setSnoozed(list.filter(i => i.snoozedUntil));
+      setInboxLoaded(true);
+      setState("ready");
+    } catch {
+      if (latest.current !== id) return;
+      setState("failed");
+      if (autoRetry) retryTimer.current = setTimeout(() => void request(false), 3000);
+    } finally {
+      if (latest.current === id) pending.current = false;
+    }
+  }, [inboxTimer, setInbox, setInboxLoaded]);
+  const loadInbox = useCallback(() => { void request(true); }, [request]);
+  const retryInbox = useCallback(() => {
+    if (!pending.current) void request(false);
+  }, [request]);
+  useEffect(() => () => {
+    latest.current++;
+    if (retryTimer.current) clearTimeout(retryTimer.current);
+    if (inboxTimer.current) clearTimeout(inboxTimer.current);
+    inboxTimer.current = null;
+  }, [inboxTimer]);
   // Live updates refresh the Inbox, but at most one request at a time and one every INBOX_GAP_MS: the Inbox looks at
   // every ticket on every board, and with several runs going, ticket updates arrive many times a second (each one
   // used to reload it, which kept the daemon busy and the whole board slow).
@@ -52,13 +86,9 @@ export function useInbox({ inboxTimer, setInbox, setInboxLoaded }: {
         inboxBusy.current = false;
         if (inboxAgain.current) refreshInboxSoon();
       };
-      api.inbox().then((list) => {
-        setInbox(list.filter((i) => !i.snoozedUntil));
-        setSnoozed(list.filter((i) => i.snoozedUntil));
-        setInboxLoaded(true);
-      }).catch(() => {}).finally(done);
+      void request(false).finally(done);
     }, wait);
-  }, []);
+  }, [inboxTimer, request]);
 
   // Live updates reload the Inbox only when a ticket's own attention changes; a main ticket's comes from its tasks, which
   // an event may not carry. A slow reload while the page is shown (and on coming back to it) catches what they miss.
@@ -69,5 +99,5 @@ export function useInbox({ inboxTimer, setInbox, setInboxLoaded }: {
     document.addEventListener("visibilitychange", back);
     return () => { clearInterval(timer); document.removeEventListener("visibilitychange", back); };
   }, [refreshInboxSoon]);
-  return { inboxHas, inboxLists, inboxMayChange, loadInbox, refreshInboxSoon, setSnoozed, snoozed };
+  return { inboxState, retryInbox, inboxHas, inboxLists, inboxMayChange, loadInbox, refreshInboxSoon, setSnoozed, snoozed };
 }

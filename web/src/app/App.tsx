@@ -385,7 +385,7 @@ export function App() {
   });
 
   const {
-    inboxHas, inboxLists, inboxMayChange, loadInbox, refreshInboxSoon, setSnoozed, snoozed,
+    inboxState, retryInbox, inboxHas, inboxLists, inboxMayChange, loadInbox, refreshInboxSoon, setSnoozed, snoozed,
   } = useInbox({
     inboxTimer, setInbox, setInboxLoaded,
   });
@@ -1020,7 +1020,7 @@ export function App() {
   } : undefined;
   // The desktop Inbox pill and the phone's Inbox tab show the same entries with the same actions.
   const inboxProps = {
-    items: inbox, snoozed, helper: inboxHelper,
+    items: inbox, snoozed, helper: inboxHelper, inboxState, retryInbox,
     onPick: (i: InboxItem) => openFrom(i.profile, i.id),
     onMarkDone: (i: InboxItem) => void inboxDone(i),
     onSnooze: (i: InboxItem, on: boolean, len?: SnoozeLength) => void inboxSnooze(i, on, len),

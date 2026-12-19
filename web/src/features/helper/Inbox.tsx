@@ -87,7 +87,9 @@ export function RowMore({ label, actions }: { label: string; actions: { label: s
 }
 
 /** What the Inbox list needs: the entries and what each action does. */
-interface InboxProps {
+export interface InboxProps {
+  inboxState: "loading" | "ready" | "failed" | "retrying";
+  retryInbox: () => void;
   items: InboxItem[];
   snoozed?: InboxItem[];
   onPick: (i: InboxItem) => void;
@@ -175,7 +177,7 @@ export function Inbox({ items, snoozed = [], openRequest, ...rest }: InboxProps 
  * ↑↓ move, Enter opens, d marks done, s snoozes (or unsnoozes; on the Older row: snoozes them all), Esc closes.
  * Drawn in the desktop popover (onClose closes it) and on the phone's Inbox tab (`page`).
  */
-export function InboxList({ items, snoozed = [], onPick, onMarkDone, onSnooze, onSnoozeAll, helper, onClose, focusRequest, page: onPage }: InboxProps & {
+export function InboxList({ inboxState, retryInbox, items, snoozed = [], onPick, onMarkDone, onSnooze, onSnoozeAll, helper, onClose, focusRequest, page: onPage }: InboxProps & {
   onClose?: () => void;
   /** Non-zero: focus the first entry once it is on screen (a frame later can still be too early). */
   focusRequest?: number;
@@ -314,10 +316,19 @@ export function InboxList({ items, snoozed = [], onPick, onMarkDone, onSnooze, o
                     <button className="btn small ghost" onClick={helper.onNoticeSeen}>Got it</button>
                   </div>
                 )}
-                <HelperStatusLine status={helper.status} reach={false} compact total={items.length} />
+                <HelperStatusLine status={helper.status} reach={false} compact bare={inboxState !== "ready"} total={items.length} />
               </div>
             )}
-            {!items.length && <p className="inbox-empty muted small">Nothing needs you right now.</p>}
+            {inboxState === "loading" && <p className="inbox-empty muted small" role="status">Loading tickets…</p>}
+            {(inboxState === "failed" || inboxState === "retrying") && (
+              <div className="inbox-notice small">
+                <span role="status">{inboxState === "retrying" ? "Retrying…"
+                  : items.length || snoozed.length ? "Couldn’t refresh tickets. Showing the last results." : "Couldn’t load tickets."}</span>
+                <button type="button" className="btn" role="menuitem" aria-disabled={inboxState === "retrying"}
+                  onClick={retryInbox}>Retry</button>
+              </div>
+            )}
+            {inboxState === "ready" && !items.length && <p className="inbox-empty muted small" role="status">Nothing needs you right now.</p>}
             {groups.waiting.length > 0 && <div className="inbox-board" role="presentation">Waiting on you · {groups.waiting.length}</div>}
             {page("waiting", groups.waiting).map(row)}
             {moreRow("waiting", groups.waiting)}
