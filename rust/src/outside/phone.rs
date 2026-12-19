@@ -350,6 +350,10 @@ impl Phone {
 
     /// `status()` plus the live Tailscale state when enabled. Never fails.
     pub async fn live_status(self: &Arc<Self>) -> Map<String, Value> {
+        self.read_status(true).await
+    }
+
+    async fn read_status(self: &Arc<Self>, repair: bool) -> Map<String, Value> {
         let mut st = self.status();
         if st.get("enabled") != Some(&Value::Bool(true)) {
             return st;
@@ -368,7 +372,8 @@ impl Phone {
             st.insert("backendState".into(), Value::String(backend));
             return st;
         }
-        let serve = self.check_serve().await;
+        // The shared check can start a repair, so status-only callers must never drive it.
+        let serve = if repair { self.check_serve().await } else { self.serve_check(false).await };
         st.insert("tailscale".into(), json!("running"));
         st.insert("backendState".into(), json!("Running"));
         add_serve(&mut st, &serve);
@@ -383,7 +388,7 @@ impl Phone {
         }
         let me = self.clone();
         let fut: BoxFuture<'static, ServeCheck> = async move {
-            let out = me.serve_check().await;
+            let out = me.serve_check(true).await;
             *me.checking.lock() = None;
             out
         }
@@ -405,7 +410,7 @@ impl Phone {
         self.port != 0 && (target == format!("http://127.0.0.1:{}", self.port) || target == format!("http://localhost:{}", self.port))
     }
 
-    async fn serve_check(&self) -> ServeCheck {
+    async fn serve_check(&self, repair: bool) -> ServeCheck {
         let Some(c) = self.active() else { return ServeCheck::default() };
         let Some(link) = self.read_serve().await else { return ServeCheck::default() };
         if link != ServeLink::None && link.funnel() {
@@ -435,6 +440,12 @@ impl Phone {
                     "Tailscale's address for this Mac ({}) goes to another program, so your phone can't reach the board. Press Turn off, then Turn on, to point it back at the board.",
                     remote_url(&c.host)
                 )),
+            };
+        }
+        if !repair {
+            return ServeCheck {
+                serve: Some("missing"),
+                problem: Some("Tailscale lost the link to the board. Press Turn off, then Turn on to restore it.".into()),
             };
         }
         let missing = |why: &str| {
@@ -616,6 +627,9 @@ impl Phone {
 
     /// `/api/remote` (src/api/remote.ts).
     pub async fn answer(self: &Arc<Self>, c: &Call<'_>) -> Option<Answer> {
+        if c.method == "GET" && c.parts == ["remote", "status"] {
+            return Some(Answer::Json(200, self.with_qr(self.read_status(false).await, c.local)));
+        }
         if c.parts.len() != 1 || c.parts[0] != "remote" {
             return None;
         }
@@ -788,6 +802,24 @@ mod tests {
         let (p, _) = phone(&root, run, true);
         assert!(!p.off().await.unwrap().contains_key("warning"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn status_only_never_restores_a_missing_link() {
+        let root = dir();
+        std::fs::write(root.join("remote.json"), r#"{"enabled":true,"host":"mac.tail1.ts.net","allowedLogin":"a@b"}"#).unwrap();
+        let (run, calls) = fake(vec![("status --json", ok(STATUS)), ("serve status --json", ok("null")),
+            ("serve --bg --https=443 http://127.0.0.1:4321", ok(""))]);
+        let (p, _) = phone(&root, run, true);
+        let parts = vec!["remote".to_string(), "status".to_string()];
+        let c = Call { method: "GET", parts: &parts, query: "", body: b"", local: false, from_run: false, user: &|_| Ok(()) };
+        let Some(Answer::Json(200, st)) = p.answer(&c).await else { panic!() };
+        assert_eq!(*calls.lock(), ["status --json", "serve status --json"]);
+        assert_eq!(st["local"], false);
+        assert_eq!(st["tailscale"], "running");
+        assert_eq!(st["serve"], "missing");
+        assert!(st["serveProblem"].is_string());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]

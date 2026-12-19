@@ -23,9 +23,13 @@ export function PhoneAccessDialog({ onClose, onOpenTicket }: { onClose: () => vo
   const [error, setError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [cf, setCf] = useState<CfState | null>(null);
-  const [cfError, setCfError] = useState<string | null>(null);
+  const [cfFailed, setCfFailed] = useState(false);
   const [tab, setTab] = useState<Tab>("tailscale");
-  const local = state?.local === true;
+  // Keep the last snapshot visible, but never authorize edits from stale data.
+  const [verified, setVerified] = useState<boolean>();
+  const version = useRef(0);
+  const reading = useRef(false);
+  const local = verified === true && !checking;
   const access = useCloudflareAccess(cf, setCf, local);
   const [keyDirty, setKeyDirty] = useState(false);
   const [agentDirty, setAgentDirty] = useState(false);
@@ -36,14 +40,35 @@ export function PhoneAccessDialog({ onClose, onOpenTicket }: { onClose: () => vo
   const ids = useId();
   useNow();
 
-  const load = (live = () => true) => api.remote()
-    .then((next) => { if (live()) setState(next); })
-    .catch((e) => { if (live()) setError(e.message); });
+  const load = async () => {
+    reading.current = true;
+    const request = ++version.current;
+    setError(null);
+    try {
+      const next = await api.remoteStatus();
+      if (request !== version.current) return;
+      if (typeof next?.local !== "boolean" || typeof next.enabled !== "boolean") throw new Error();
+      setState(next);
+      setVerified(next.local);
+    } catch {
+      if (request !== version.current) return;
+      setVerified(undefined);
+      setError("Couldn’t check phone access.");
+    } finally {
+      if (request === version.current) {
+        reading.current = false;
+        setChecking(false);
+      }
+    }
+  };
+  const loadAddress = (live = () => true) => api.cfRemote()
+    .then((next) => { if (live()) setCf(next); })
+    .catch(() => { if (live()) setCfFailed(true); });
   useEffect(() => {
     let live = true;
-    load(() => live);
-    api.cfRemote().then((next) => { if (live) setCf(next); }).catch((e) => { if (live) setCfError(e.message); });
-    return () => { live = false; };
+    void load();
+    loadAddress(() => live);
+    return () => { live = false; version.current++; };
   }, []);
   // Open on the web address tab when that is the one in use (or half set up) and Tailscale is off.
   useEffect(() => {
@@ -68,20 +93,54 @@ export function PhoneAccessDialog({ onClose, onOpenTicket }: { onClose: () => vo
     else select();
   };
 
-  const recheck = async () => {
+  const recheck = () => {
+    if (reading.current || busy) return;
     setChecking(true);
-    setError(null);
-    await load();
-    setChecking(false);
+    void load();
   };
 
+  // Retry only the missing reads for this panel. The other one may still be in flight.
+  const retryingAddress = useRef(false);
+  const locationFailed = verified === undefined && !!error;
+  const addressFailed = tab === "cloudflare" && cfFailed;
+  const retryMissing = () => {
+    picked.current = true;
+    focusTab(tab);
+    if (locationFailed) recheck();
+    if (addressFailed && !retryingAddress.current) {
+      retryingAddress.current = true;
+      setCfFailed(false);
+      void loadAddress().finally(() => { retryingAddress.current = false; });
+    }
+  };
+  const checks = (
+    <>
+      {(verified === undefined || (checking && tab === "cloudflare")) && !locationFailed && <div className="muted small" role="status">Checking whether you’re on this {machine()}…</div>}
+      {tab === "cloudflare" && !cf && !addressFailed && <div className="muted small" role="status">Checking web address…</div>}
+      {(locationFailed || addressFailed) && (
+        <>
+          <div className="form-error" role="alert">
+            {locationFailed && <>Couldn’t check whether you’re on this {machine()}. </>}
+            {addressFailed && <>Couldn’t check your web address.</>}
+          </div>
+          <div><button className="btn" onClick={retryMissing}>Check again</button></div>
+        </>
+      )}
+    </>
+  );
+
   const toggle = async (enabled: boolean) => {
-    if (!local) return;
+    if (verified !== true || busy) return;
+    // Turn off may finish while an earlier status read is still in flight.
+    version.current++;
+    reading.current = false;
+    setChecking(false);
     setBusy(true);
     setError(null);
     try {
       const next = await api.setRemote(enabled);
       setState(next);
+      setVerified(next.local);
       if (next.warning) toast(`Phone access is off, but ${next.warning}`, { tone: "error" });
     } catch (e) {
       setError((e as Error).message);
@@ -108,15 +167,14 @@ export function PhoneAccessDialog({ onClose, onOpenTicket }: { onClose: () => vo
       </div>
       {tab === "cloudflare" ? (
         <div className="phone-access" role="tabpanel" id={`${ids}-panel`} aria-labelledby={`${ids}-tab-cloudflare`}>
-          {!cf && !cfError && <div className="muted small"><span className="spinner" /> Checking…</div>}
-          {cfError && !cf && <div className="form-error" role="alert">{cfError}</div>}
+          {checks}
           <CloudflareAccess key={access.reset} state={cf} access={access}
             onOff={() => {
               const off = () => { void access.act("off", api.cfOff); };
               if (access.dirty || keyDirty) setLeave(() => off);
               else off();
             }}
-            onPrivate={setKeyDirty} local={local} />
+            onPrivate={setKeyDirty} local={checking ? undefined : verified} />
           {cf && <RemoteAgents cfOn={cf.enabled} onPrivate={setAgentDirty} onOpenTicket={onOpenTicket && ((board, id) => {
             if (dirty) setLeave(() => () => onOpenTicket(board, id));
             else onOpenTicket(board, id);
@@ -125,10 +183,11 @@ export function PhoneAccessDialog({ onClose, onOpenTicket }: { onClose: () => vo
       ) : (
       <div className="phone-access" role="tabpanel" id={`${ids}-panel`} aria-labelledby={`${ids}-tab-tailscale`}>
         <p className="muted small">Open the board from your phone over Tailscale. Same as <code>ckanban remote on</code>.</p>
-        {!state && !error && <div className="muted small"><span className="spinner" /> Checking…</div>}
+        {checks}
         {state && (
           <div className={`pa-state ${down ? "down" : on ? "on" : ""}`} role="status">
             <span className="pa-dot" aria-hidden />
+            {verified === undefined && "Last checked: "}
             {tsDown
               ? state!.tailscale === "stopped" ? `Tailscale is off on this ${machine()} · phone can't connect` : `Can't check Tailscale on this ${machine()}`
               : linkDown ? "On, but Tailscale isn't sending your phone to the board" : on ? "On · Tailscale connected" : "Off"}
@@ -167,16 +226,16 @@ export function PhoneAccessDialog({ onClose, onOpenTicket }: { onClose: () => vo
             turned on for your tailnet.
           </p>
         )}
-        {error && <div className="form-error" role="alert">{error}</div>}
+        {state && !locationFailed && error && <div className="form-error" role="alert">{error}</div>}
         <div className="pa-warn">Only devices on your tailnet signed in as you can open it. Never public (no Funnel).</div>
         <div className="form-actions">
-          {state && !local ? (
+          {verified === undefined ? null : !verified ? (
             <span className="muted small">Turn phone access on or off on the {machine()}.</span>
           ) : on ? (
             <>
               <button className="btn" disabled={busy} onClick={() => toggle(false)}>{busy ? "Turning off…" : "Turn off"}</button>
               {down ? (
-                <button className="btn primary" disabled={checking} onClick={recheck}>
+                <button className="btn primary" disabled={checking || busy} onClick={recheck}>
                   {checking ? <><span className="spinner" /> Checking…</> : "Check again"}
                 </button>
               ) : (

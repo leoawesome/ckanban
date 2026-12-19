@@ -30,6 +30,9 @@ test("never set up: GET /api/remote says off; the phone listener refuses everyth
   const r = await d.api("GET", "/api/remote");
   expect(r.status).toBe(200);
   expect(r.data).toEqual({ enabled: false, url: null, host: null, allowedLogin: null, lastVisit: null, qrSvg: null, local: true });
+  const status = await d.api("GET", "/api/remote/status");
+  expect(status.status).toBe(200);
+  expect(status.data).toEqual(r.data);
 
   const p = await phone(d, "GET", "/api/profiles");
   expect(p.status).toBe(403);

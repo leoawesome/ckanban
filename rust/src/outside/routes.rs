@@ -34,6 +34,7 @@ pub fn claims(method: &str, parts: &[String], agents: bool) -> bool {
         Some("connection-call") => parts.len() == 1,
         Some("agents") => agents,
         Some("remote") if parts.get(1).map(String::as_str) == Some("cloudflare") => matches!(method, "GET" | "POST" | "DELETE"),
+        Some("remote") if parts == ["remote", "status"] => method == "GET",
         Some("remote") => parts.len() == 1 && (method == "GET" || method == "POST"),
         Some("bug-report") => method == "POST" && parts.len() <= 2,
         _ => false,
@@ -108,6 +109,8 @@ mod tests {
         assert!(claims("POST", &p("agents/claude/install"), true));
         assert!(!claims("POST", &p("agents/claude/install"), false));
         assert!(claims("GET", &p("remote"), true));
+        assert!(claims("GET", &p("remote/status"), true));
+        assert!(!claims("POST", &p("remote/status"), true));
         assert!(!claims("PUT", &p("remote"), true));
         assert!(!claims("GET", &p("remote/x"), true));
         assert!(claims("GET", &p("remote/cloudflare"), true));

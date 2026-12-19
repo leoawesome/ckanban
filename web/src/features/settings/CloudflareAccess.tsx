@@ -84,7 +84,7 @@ export function useCloudflareAccess(state: CfState | null, setState: (s: CfState
 export function CloudflareAccess({ state, access, local, onOff, onPrivate }: {
   state: CfState | null;
   access: ReturnType<typeof useCloudflareAccess>;
-  local: boolean;
+  local: boolean | undefined;
   onOff: () => void;
   onPrivate: (dirty: boolean) => void;
 }) {
@@ -202,7 +202,7 @@ export function CloudflareAccess({ state, access, local, onOff, onPrivate }: {
         <div className="pa-warn">Nobody gets in without the email code from Cloudflare. If the login check breaks, the board says no to everyone.</div>
         <div className="form-actions pa-actions">
           {!local ? (
-            <span className="muted small">Turn it on or off on the {machine()}.</span>
+            local === false && <span className="muted small">Turn it on or off on the {machine()}.</span>
           ) : (
             <>
               <button className="btn" disabled={!!busy} onClick={onOff}>{busy === "off" ? "Turning off…" : "Turn off"}</button>
@@ -315,7 +315,7 @@ export function CloudflareAccess({ state, access, local, onOff, onPrivate }: {
       <div className="pa-warn">Nobody gets in without the email code from Cloudflare. If the login check breaks, the board says no to everyone.</div>
       <div className="form-actions pa-actions">
         {!local ? (
-          <span className="muted small">Set it up on the {machine()}.</span>
+          local === false && <span className="muted small">Set it up on the {machine()}.</span>
         ) : working ? (
           <button className="btn primary" disabled><span className="spinner" /> Setting up…</button>
         ) : (

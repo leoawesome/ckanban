@@ -346,6 +346,7 @@ found"}`, also for `/info`.
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
 | GET | `/api/remote` | | 200 `RemoteStatus` (remote.ts) plus `qrSvg` (or null) and `local` (request came in on the local listener) | |
+| GET | `/api/remote/status` | | 200 same shape as GET `/api/remote`, reports missing Serve links without probing the phone listener or repairing them | |
 | POST | `/api/remote` | `{enabled: boolean}` | 200 same shape, `local: true` | 403 remote listener, 403 `x-ckanban-run`, 400 enabled not boolean, `RemoteError` status |
 
 - Checks run in the order listed, before any Tailscale command. `on` runs `tailscale status --json` and
@@ -355,6 +356,7 @@ found"}`, also for `/info`.
   it runs `tailscale serve --https=443 off`; Tailscale's "handler does not exist" is plain off too, any other failure
   is `warning` (still 200). `RemoteError` statuses: 424 Tailscale missing, stopped, not signed in or Serve not enabled;
   409 the phone access listener isn't answering; 502 Tailscale failed.
+- Phone access uses `GET /api/remote/status` for initial checks and retries. Until the updated daemon restarts, an older server may reject this path. Keep editing locked and retry the same path. Never fall back to `GET /api/remote` or a query flag that older servers can ignore. Existing repairs on the original route and the periodic check remain unchanged.
 - `GET /api/remote` while phone access is on also runs `tailscale status --json` (at most 3 s) and adds `tailscale`
   (`running`, `stopped` or `unavailable`) and `backendState`. While off it runs nothing. When running, it also checks
   the link (below) and adds `serve`: `ok`, or `missing` / `other` / `public` with `serveProblem`, a plain-words sentence

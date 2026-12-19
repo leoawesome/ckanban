@@ -40,7 +40,7 @@ async function open(enabled = false, keySaved = true, extra = {}, remote?: Promi
   let answer = async () => Response.json(saved);
   globalThis.fetch = (async (url, options) => {
     if (options?.method === "POST") posts.push(String(url));
-    if (remote && String(url).endsWith("/remote")) return remote;
+    if (remote && String(url).endsWith("/remote/status")) return remote;
     return String(url).includes("/cloudflare") ? answer() : Response.json({ enabled: false, local: true });
   }) as typeof fetch;
   root = createRoot(document.body.appendChild(document.createElement("div")));
@@ -244,4 +244,158 @@ test("choosing the current list drops the conflicting edit without a write", asy
   await click(close);
   expect(get(".modal")).toBeNull();
   expect(posts).toHaveLength(0);
+});
+
+const locationRead = "/api/remote/status";
+const addressRead = "/api/remote/cloudflare";
+const retryButton = () => Array.from(document.querySelectorAll("button")).find(b => b.textContent === "Check again");
+for (const missing of [[locationRead], [addressRead], [locationRead, addressRead]]) {
+  test(`Check again only reads failed status on the web tab: ${missing.join(", ")}`, async () => {
+    const calls: string[] = [];
+    const pending = Promise.withResolvers<void>();
+    let attempt = 0;
+    globalThis.fetch = (async (url, options) => {
+      const path = new URL(String(url), location.href).pathname;
+      const method = options?.method ?? "GET";
+      if (method !== "GET") calls.push(method + path);
+      if (path === locationRead || path === addressRead) {
+        calls.push(path);
+        if (missing.includes(path)) {
+          if (attempt === 1) await pending.promise;
+          if (attempt < 2) throw new Error("offline");
+        }
+      }
+      return Response.json(path === addressRead ? { enabled: false, keySaved: true, allowedEmails: [], stages: [] } : { local: true, enabled: false });
+    }) as typeof fetch;
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => root.render(createElement(PhoneAccessDialog, { onClose: () => {} })));
+    await click(web);
+    expect(document.body.textContent).not.toContain("Set it up on the Mac");
+    expect(retryButton()).toBeDefined();
+    expect(input(host)?.disabled ?? true).toBe(true);
+    attempt++;
+    const button = retryButton()!;
+    button.focus();
+    await act(async () => { button.click(); button.click(); });
+    expect(document.activeElement).toBe(get(web));
+    expect(retryButton()).toBeUndefined();
+    expect(document.body.textContent).toContain("Checking");
+    expect(input(host)?.disabled ?? true).toBe(true);
+    await click(tail);
+    await act(async () => pending.resolve());
+    expect(document.activeElement).toBe(get(tail));
+    expect(!!retryButton()).toBe(missing.includes(locationRead));
+    await click(web);
+    attempt++;
+    await act(async () => retryButton()!.click());
+    expect(document.activeElement).toBe(get(web));
+    expect(input(host).disabled).toBe(false);
+    await type(host, "draft.example.com");
+    await click(tail);
+    await click(web);
+    expect(input(host).value).toBe("draft.example.com");
+    expect(calls).toEqual([locationRead, addressRead, ...missing, ...missing]);
+  });
+}
+
+test("retry on Tailscale keeps the selected tab when the location is confirmed nonlocal", async () => {
+  const { posts } = await open(true, true, {}, Promise.resolve(new Response("", { status: 503 })));
+  await click(tail);
+  expect(retryButton()).toBeDefined();
+  const pending = Promise.withResolvers<Response>();
+  globalThis.fetch = (async () => pending.promise) as typeof fetch;
+  await act(async () => retryButton()!.click());
+  await click(web);
+  expect(document.body.textContent).not.toContain("Turn it on or off on the Mac");
+  expect(get(".pa-kv-row button")).toBeNull();
+  await click(tail);
+  await act(async () => pending.resolve(Response.json({ local: false, enabled: false })));
+  expect(get(tail).getAttribute("aria-selected")).toBe("true");
+  await click(web);
+  expect(document.body.textContent).toContain("Turn it on or off on the Mac");
+  expect(get(".pa-kv-row button")).toBeNull();
+  expect(posts).toHaveLength(0);
+});
+
+test("a missing local flag cannot unlock editing or imply nonlocal access", async () => {
+  await open(false, true, {}, Promise.resolve(Response.json({ enabled: false })));
+  expect(document.body.textContent).not.toContain("Set it up on the Mac");
+  expect(input(host).disabled).toBe(true);
+  expect(retryButton()).toBeDefined();
+});
+
+const down = { local: true, enabled: true, url: "https://fixture.example", tailscale: "stopped" };
+const turnOff = () => Array.from(document.querySelectorAll("button")).find(b => b.textContent === "Turn off");
+async function recheckDown() {
+  await open(false, true, {}, Promise.resolve(Response.json(down)));
+  await type(host, "draft.example.com");
+  await type(emails, "draft@example.com ");
+  await click(tail);
+  const pending = Promise.withResolvers<Response>();
+  const calls: string[] = [];
+  globalThis.fetch = (async (url, options) => {
+    if (String(url) === "/api/remote-agents" && options?.method === "GET") return Response.json({ enabled: false });
+    calls.push(options?.method + " " + url);
+    if (options?.method === "POST") return Response.json({ enabled: false, local: true });
+    return calls.length === 1 ? pending.promise : Response.json(down);
+  }) as typeof fetch;
+  await act(async () => retryButton()!.click());
+  return { pending, calls };
+}
+
+for (const failed of [true, false]) {
+  test(`a ${failed ? "failed" : "malformed"} recheck locks both tabs and retry preserves drafts`, async () => {
+    const { pending, calls } = await recheckDown();
+    await click(web);
+    await act(async () => pending.resolve(failed ? new Response("", { status: 503 }) : Response.json({ enabled: false })));
+    expect(input(host).disabled).toBe(true);
+    expect(get(".pa-actions .primary")).toBeNull();
+    expect(retryButton()).toBeDefined();
+    await click(tail);
+    expect(turnOff()?.disabled ?? true).toBe(true);
+    await click(web);
+    await act(async () => retryButton()!.click());
+    expect(get(web).getAttribute("aria-selected")).toBe("true");
+    expect(input(host).disabled).toBe(false);
+    expect(input(host).value).toBe("draft.example.com");
+    expect(input(emails).value).toBe("draft@example.com ");
+    expect(calls).toEqual(["GET /api/remote/status", "GET /api/remote/status"]);
+  });
+
+  test(`late ${failed ? "error" : "success"} cannot replace Turn off`, async () => {
+    const { pending, calls } = await recheckDown();
+    await act(async () => turnOff()!.click());
+    await act(async () => pending.resolve(failed ? new Response("", { status: 503 }) : Response.json(down)));
+    expect(get(".pa-state").textContent).toContain("Off");
+    expect(!!get("[role=alert]")).toBe(false);
+    expect(calls).toEqual(["GET /api/remote/status", "POST /api/remote"]);
+  });
+}
+
+test("unsupported status endpoint never falls back to a repairing read", async () => {
+  const calls: string[] = [];
+  globalThis.fetch = (async (url) => {
+    calls.push(String(url));
+    return new Response("", { status: 404 });
+  }) as typeof fetch;
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root.render(createElement(PhoneAccessDialog, { onClose: () => {} })));
+  await act(async () => retryButton()!.click());
+  expect(calls).toEqual(["/api/remote/status", addressRead, "/api/remote/status"]);
+  expect(retryButton()).toBeDefined();
+});
+
+test("after a failed Turn off a newer check wins over a delayed status", async () => {
+  const { pending } = await recheckDown();
+  const calls: string[] = [];
+  globalThis.fetch = (async (url, options) => {
+    calls.push(options?.method + " " + url);
+    return options?.method === "POST" ? new Response("", { status: 503 }) : Response.json({ enabled: false, local: false });
+  }) as typeof fetch;
+  await act(async () => turnOff()!.click());
+  await act(async () => retryButton()!.click());
+  await act(async () => pending.resolve(Response.json(down)));
+  expect(calls).toEqual(["POST /api/remote", "GET /api/remote/status"]);
+  expect(get(".pa-state").textContent).toContain("Off");
+  expect(document.body.textContent).toContain("Turn phone access on or off on the Mac");
 });

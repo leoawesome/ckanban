@@ -96,6 +96,8 @@ export const api = {
   /** Update now: the user only; 202 started, 200 with `alreadyRunning` when one runs or waits for its restart. */
   updateNow: () => req<UpdateInstall & { alreadyRunning: boolean }>("POST", "/api/update", {}),
   health: () => req<Health>("GET", "/api/health"),
+  // Older servers repair missing links on GET /remote. Never fall back to that route.
+  remoteStatus: () => req<RemoteState>("GET", "/api/remote/status"),
   remote: () => req<RemoteState>("GET", "/api/remote"),
   setRemote: (enabled: boolean) => req<RemoteState>("POST", "/api/remote", { enabled }),
   /** Phone access through Cloudflare: setup answers 202 and runs on; read `cfRemote` until `working` is false. */
