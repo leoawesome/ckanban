@@ -720,6 +720,8 @@ export function App() {
   );
 
   const profile = useMemo(() => profiles?.find((p) => p.slug === slug) ?? null, [profiles, slug]);
+  // Take over More's entry even while PhonePanels loads. Switching panels keeps this same step.
+  useBackEntry(!!(phone && profile && phonePanel), () => setPhonePanel(null));
   const phoneAi = phoneChat && phoneChat.slug === slug ? phoneChat.id : askAi;
   const replyDots = useReplyDots(slug, phone ? (phoneTab === "ask" ? phoneAi : null) : aiOpen);
   const savedAvatars = useSavedAvatars();

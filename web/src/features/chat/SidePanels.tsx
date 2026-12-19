@@ -258,7 +258,8 @@ function PanelMenu({ label, items }: { label: string; items: MenuItem[] }) {
 }
 
 /** A panel's content. `visible`: on screen (not hidden behind another one or closed). */
-function PanelBody({ id, props, visible, extra }: {
+function PanelBody({ id, props, visible, extra, phonePanel }: {
+  phonePanel?: boolean;
   id: PanelId;
   props: PanelsProps;
   visible: boolean;
@@ -273,7 +274,7 @@ function PanelBody({ id, props, visible, extra }: {
     return <TerminalPanel slug={slug} folder={folder} active={visible} focus={props.focus?.id === "terminal" ? props.focus.n : 0}
       restart={extra.restart} command={props.command} onCommandSent={props.onCommandSent} />;
   }
-  if (id === "files") return <FilesView key={`${slug}:${folder ?? ""}`} slug={slug} ticket={folder} refreshSignal={extra.refresh} narrow />;
+  if (id === "files") return <FilesView key={`${slug}:${folder ?? ""}`} slug={slug} ticket={folder} refreshSignal={extra.refresh} phonePanel={phonePanel} narrow />;
   const request = extra.team && (!props.teamRequest || extra.team.n > props.teamRequest.n) ? extra.team : props.teamRequest;
   return (
     <SheetsInPage.Provider value><TeamTab key={slug} slug={slug} boardName={profile.name} active={visible} openTicket={ticket ? { id: ticket.id, title: ticket.title } : null}
@@ -357,7 +358,7 @@ export function PhonePanels(props: PanelsProps & { shown: PanelId; onShow: (id: 
       {where && <div className="pp-where">{where}{ticket && where === "ticket copy" ? ` · ${ticket.title}` : ""}</div>}
       <div className="pp-body">
         <div className="pp-pane" key={shown}>
-          <PanelBody id={shown} props={props} visible extra={actions} />
+          <PanelBody phonePanel id={shown} props={props} visible extra={actions} />
         </div>
       </div>
       {actions.dialogs}

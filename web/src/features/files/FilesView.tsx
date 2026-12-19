@@ -1,10 +1,12 @@
 import hljs from "highlight.js/lib/common";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, copy, type FileContent, type FileEntry } from "../../lib/api";
 import {
   CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, CopyIcon, ExternalIcon, FileCodeIcon, FileIcon, FileImageIcon,
   FileTextIcon, FolderIcon, FolderOpenIcon,
 } from "../../components/icons";
+import { useBackEntry } from "../../app/backEntry";
+import { useLayer } from "../../lib/layers";
 import { toast } from "../../components/toast";
 
 type Dir = FileEntry[] | "loading" | { error: string };
@@ -74,7 +76,7 @@ function CodeView({ file, scroller }: { file: FileContent; scroller: React.RefOb
  * Read-only tree of the board folder, or with `ticket` of that ticket's copy of it (gitignored entries hidden), with a
  * file viewer. `narrow`: the tree above the file instead of beside it (the side panel column).
  */
-export function FilesView({ slug, ticket = null, refreshSignal, narrow = false }: { slug: string; ticket?: string | null; refreshSignal: number; narrow?: boolean }) {
+export function FilesView({ slug, ticket = null, refreshSignal, narrow = false, phonePanel = false }: { slug: string; ticket?: string | null; refreshSignal: number; narrow?: boolean; phonePanel?: boolean }) {
   const [dirs, setDirs] = useState<Map<string, Dir>>(new Map());
   // Entries a capped folder didn't send (the server sends at most 2,000 per folder).
   const [more, setMore] = useState<Map<string, number>>(new Map());
@@ -86,6 +88,19 @@ export function FilesView({ slug, ticket = null, refreshSignal, narrow = false }
   // Narrow: one pane at a time, the tree, then the picked file with a way back.
   const [reading, setReading] = useState(false);
   const body = useRef<HTMLDivElement>(null);
+
+  const tree = useRef<HTMLElement>(null);
+  const phonePreview = phonePanel && narrow && reading && !!selected;
+  const backToFiles = () => setReading(false);
+  // The tree stays mounted. Focus once React has revealed it, without moving the phone list.
+  useLayoutEffect(() => {
+    if (!narrow || reading || !selected) return;
+    const row = tree.current?.querySelector<HTMLElement>(`.tree-row[data-path="${CSS.escape(selected)}"]`);
+    if (phonePanel) row?.focus({ preventScroll: true });
+    else requestAnimationFrame(() => row?.focus());
+  }, [narrow, reading, selected, phonePanel]);
+  useBackEntry(phonePreview, backToFiles);
+  useLayer(backToFiles, { active: phonePreview });
 
   const load = useCallback((path: string) => {
     setDirs((m) => new Map(m).set(path, "loading"));
@@ -221,7 +236,7 @@ export function FilesView({ slug, ticket = null, refreshSignal, narrow = false }
             <button className="search-clear" aria-label="Clear filter" onClick={() => setFilter("")}><CloseIcon size={12} /></button>
           )}
         </div>
-        <nav className="file-tree" aria-label="Files" role="tree" onKeyDown={onTreeKey}>
+        <nav ref={tree} className="file-tree" aria-label="Files" role="tree" onKeyDown={onTreeKey}>
           {needle ? (
             <>
               {matches.map((e) => renderRow(e, 0, true))}
@@ -237,7 +252,7 @@ export function FilesView({ slug, ticket = null, refreshSignal, narrow = false }
           <div className="file-viewer-head">
             {narrow && (
               <button className="icon-btn tiny" aria-label="Back to the files" title="Back to the files"
-                onClick={() => { setReading(false); requestAnimationFrame(() => document.querySelector<HTMLElement>(`.files-view .tree-row[data-path="${CSS.escape(selected)}"]`)?.focus()); }}>
+                onClick={backToFiles}>
                 <ChevronLeftIcon size={12} />
               </button>
             )}

@@ -79,3 +79,27 @@ for (const refresh of [false, true]) {
     }
   }
 }
+
+for (const phonePanel of [false, true]) {
+  test(`narrow preview uses Back only in a phone panel (phonePanel=${phonePanel})`, async () => {
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    const props = { slug: "sample", narrow: true, refreshSignal: 0, phonePanel };
+    await act(async () => root.render(createElement(FilesView, props)));
+    const row = document.querySelector<HTMLButtonElement>('[data-path="Draft.txt"]')!;
+    const before = history.state;
+    await act(async () => row.click());
+    if (!phonePanel) {
+      expect(history.state).toEqual(before);
+      return;
+    }
+    expect(history.state?.ckLayers).toHaveLength(1);
+    await act(async () => {
+      history.replaceState(before, "");
+      window.dispatchEvent(new PopStateEvent("popstate", { state: before }));
+    });
+    await new Promise(requestAnimationFrame);
+    expect(document.querySelector<HTMLElement>(".file-side")!.hidden).toBe(false);
+    expect(row.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement === row).toBe(true);
+  });
+}
