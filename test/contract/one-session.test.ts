@@ -2,7 +2,7 @@
 // fake Claude (test/fixtures/fake-claude.ts, per-ticket scripts via FAKE_SCRIPT_DIR):
 // - run path: a main ticket's own run asks with oneSession; when that run ends the ticket turns plain and a work run
 //   continues the same session, in the same folder, with edit tools on and the one-session line in its prompt;
-// - Planning path: the user's start (status ready + oneSession) switches it before the first work run;
+// - Planning path: the chat can ask directly, or the user's start (status ready + oneSession) switches it before the first work run;
 // - a main ticket with a task is refused on both paths and stays a main ticket;
 // - a tool ticket's own run gets 409, another ticket's run or a huddle gets 403.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -106,15 +106,27 @@ describe("a small job runs as one session", () => {
     expect(meta(t.id).oneSessionStart ?? null).toBeNull();
   }, 60_000);
 
-  test("a Planning chat can't switch it through update_ticket: the proposal card and the user's start do that", async () => {
-    const tag = s.set("talk", [{ calls: [oneSession], summary: "Proposed it." }]);
+  test("a Planning chat can switch an eligible main ticket when its reply ends", async () => {
+    const tag = s.set("talk", [{ calls: [oneSession], summary: "One session." }, { summary: "Finished." }]);
     const t = await create("Planned small job", `Tiny. ${tag}`, "planning");
-    await until(async () => (s.runs("talk").length === 1 && !(await view(d, SLUG, t.id)).running ? true : null), 45_000, "the planning run");
-    const out = s.out("talk");
-    expect(out[0].status).toBe(409);
-    expect(JSON.stringify(out[0].data)).toContain("propose_ticket");
-    const v = await view(d, SLUG, t.id);
-    expect(v).toMatchObject({ main: true, status: "planning" });
+    const v = await settled(d, SLUG, t.id, (x) => x.status === "review" && s.runs("talk").length === 2);
+    expect(s.out("talk")[0]).toMatchObject({ status: 200, data: { oneSession: "requested", main: true } });
+    expect(v.main).toBe(false);
+    const [chat, work] = s.runs("talk");
+    expect(sessionOf(work.args)).toBe(sessionOf(chat.args));
+    expect(work.prompt).toContain(LINE);
+    expect(meta(t.id).oneSessionAsked ?? null).toBeNull();
+  }, 60_000);
+
+  test("a later Backlog move cancels a pending switch even when the run finishes successfully", async () => {
+    const move = { method: "PATCH", path: `${T}/{ticket}`, body: { status: "backlog" } };
+    const tag = s.set("move", [{ calls: [oneSession, move], summary: "Parked." }]);
+    const t = await create("Park this job", `Tiny. ${tag}`, "ready");
+    const v = await settled(d, SLUG, t.id, (x) => x.status === "backlog");
+    expect(s.out("move").map((r) => r.status)).toEqual([200, 200]);
+    expect(v.main).toBe(true);
+    expect(meta(t.id).oneSessionAsked ?? null).toBeNull();
+    expect(s.runs("move")).toHaveLength(1);
   }, 60_000);
 
   test("a main ticket with a task is refused on both paths and stays a main ticket", async () => {

@@ -633,13 +633,13 @@ impl Tickets {
             if file.body != t.body || file.meta.get("title") != t.get("title") || file.meta.get("status") != t.get("status") {
                 return Err(bad("The plan changed. Check this ticket before starting work."));
             }
-            Ok(Map::from_iter([("startRequested".into(), token.clone())]))
+            Ok(Map::from_iter([("startRequested".into(), token.clone()), ("oneSessionAsked".into(), Value::Null)]))
         })?;
         Ok(token)
     }
 
     pub fn start_from_chat(&self, slug: &str, id: &str, token: &Value) -> Result<Arc<Tk>, Refusal> {
-        self.update_guarded(slug, id, &Map::from_iter([("status".into(), "ready".into())]), true, Some(token))
+        self.update_guarded(slug, id, &Map::from_iter([("status".into(), "ready".into())]), false, Some(token))
     }
 
     /// `Board.updateTicket`: the user's or a run's change to a ticket. `patch` holds Bun's patch fields (`title`,
@@ -703,19 +703,6 @@ impl Tickets {
         }
         if patch.contains_key("needs") {
             clean.insert("needs".into(), json!(normalize_needs(patch.get("needs"))));
-        }
-        if patch.contains_key("tags") {
-            clean.insert("tags".into(), json!(normalize_tags(patch.get("tags"))));
-        }
-        if patch.contains_key("suggestedTags") || patch.contains_key("tags") {
-            // A suggestion that is now a tag is no longer a suggestion.
-            let tags: Vec<String> = match clean.get("tags") {
-                Some(v) => serde_json::from_value(v.clone()).unwrap_or_default(),
-                None => current.tags.clone(),
-            };
-            let from = patch.get("suggestedTags").or_else(|| current.get("suggestedTags"));
-            let kept: Vec<String> = normalize_tags(from).into_iter().filter(|s| !tags.contains(s)).collect();
-            clean.insert("suggestedTags".into(), json!(kept));
         }
         if let Some(v) = patch.get("skipDoneCheck") {
             clean.insert("skipDoneCheck".into(), if truthy(Some(v)) { Value::Bool(true) } else { Value::Null });
@@ -877,11 +864,27 @@ impl Tickets {
                     return Err((409, "The ticket changed or started working. Reload it before changing settings.".into()));
                 }
             }
-            if from_plan || request.is_some() {
+            let check_plan = from_plan || request.is_some();
+            let edit_tags = ["tags", "addTags", "suggestedTags"].iter().any(|k| patch.contains_key(*k));
+            if check_plan || edit_tags {
                 self.update_with_file(slug, id, |file| {
-                    if request.is_some_and(|token| file.meta.get("startRequested").unwrap_or(&Value::Null) != token)
-                        || file.body != current.body || file.meta.get("title") != current.get("title") || file.meta.get("status") != current.get("status") {
+                    if check_plan && (request.is_some_and(|token| file.meta.get("startRequested").unwrap_or(&Value::Null) != token)
+                        || file.body != current.body || file.meta.get("title") != current.get("title") || file.meta.get("status") != current.get("status")) {
                         return Err((409, "The plan changed. Check this ticket before starting work.".into()));
+                    }
+                    if edit_tags {
+                        // Both the union and suggestion removal depend on the latest locked file.
+                        let mut tags = normalize_tags(patch.get("tags").or_else(|| file.meta.get("tags")));
+                        if let Some(extra) = patch.get("addTags") {
+                            tags.extend(normalize_tags(Some(extra)));
+                            tags = normalize_tags(Some(&json!(tags)));
+                        }
+                        let from = patch.get("suggestedTags").or_else(|| file.meta.get("suggestedTags"));
+                        let kept: Vec<_> = normalize_tags(from).into_iter().filter(|s| !tags.contains(s)).collect();
+                        clean.insert("suggestedTags".into(), json!(kept));
+                        if patch.contains_key("tags") || patch.contains_key("addTags") {
+                            clean.insert("tags".into(), json!(tags));
+                        }
                     }
                     Ok(clean)
                 })?;

@@ -24,7 +24,7 @@ fn milestone_rule(r: &MainRole) -> &'static str {
     }
 }
 
-pub const MAIN_GO_AHEAD: &str = "Discussion is not a go-ahead. Design approval, skipping mockups and vague replies such as 'go ahead' or 'do it' do not start work. For an explicit build request such as 'start building', first save the agreed plan on this ticket with propose_ticket if necessary. Once saved, call move_ticket on this ticket with status ready and end the reply. Never create implementation tasks during that reply. If a prerequisite is missing, stay in Planning and explain what is missing. In Planning only read-only explore and review tasks are allowed. The user moving this ticket to Ready (Start work on its card or its proposal card) is the go-ahead. In the resulting work run, start the agreed tasks without asking again. Continue work already started when a result wakes you.";
+pub const MAIN_GO_AHEAD: &str = "Discussion is not a go-ahead. Design approval, skipping mockups and vague replies such as 'go ahead' or 'do it' do not start work. When work is ready to start, save the agreed plan with update_ticket if necessary. Once saved, call move_ticket on this ticket with status ready and end the reply. Never create implementation tasks during that reply. If a prerequisite is missing, stay in Planning and explain what is missing. In Planning only read-only explore and review tasks are allowed. The user moving this ticket to Ready (Start work on its card or its proposal card) is the go-ahead. In the resulting work run, start the agreed tasks without asking again. Continue work already started when a result wakes you.";
 
 pub const MAIN_NOTES_RULE: &str = "Keep one short notes file, `notes.md` in your outputs folder (next to `status.md`), in Planning and in every later run: what you found that a tool ticket would otherwise look up again (files and lines, values, commands that worked, decisions, dead ends). Update that file instead of writing new ones, and keep it short. The board gives its path to every tool ticket in its first prompt, so don't paste the notes into descriptions; when a report says a note was wrong, fix the note.";
 
@@ -216,6 +216,7 @@ pub fn tool_first_prompt(t: &Ticket, r: &ToolRole, ctx: &ToolContext) -> String 
             "\n\n",
             artifact_rule_for(t, ctx.artifacts.unwrap_or(false)),
             "\n\n",
+            SELF_MOVE_RULE, "\n\n",
             RESULT_RULE,
         ),
         &[],

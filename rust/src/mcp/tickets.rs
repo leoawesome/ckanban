@@ -252,6 +252,9 @@ async fn update_ticket(a: &Value, cx: &Ctx) -> R<String> {
     if let Some(g) = tags_list(a, "tags")? {
         patch.insert("tags".into(), json!(g));
     }
+    if let Some(g) = tags_list(a, "addTags")? {
+        patch.insert("addTags".into(), json!(g));
+    }
     if js::is_true(a, "release") {
         patch.insert("parentId".into(), Value::Null);
     }
@@ -267,6 +270,9 @@ async fn update_ticket(a: &Value, cx: &Ctx) -> R<String> {
     let tk = cx.client.update_ticket(&slug, req_str(a, "id")?, &Value::Object(patch), cx.run_env()).await?;
     if sh(&tk, "oneSession") == "requested" {
         return Ok(format!("{}: when this run ends, the board turns it into a plain ticket and continues this session with the work (the project's files editable). Finish this reply now; don't start the change in this run.", sh(&tk, "id")));
+    }
+    if t(&tk, "selfMove") {
+        return Ok(format!("Updated {}. Moves to {} once this reply ends.", sh(&tk, "id"), sh(&tk, "selfMove")));
     }
     Ok(format!("Updated {}: {}", sh(&tk, "id"), ticket_line(&tk)))
 }

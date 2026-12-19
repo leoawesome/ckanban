@@ -328,9 +328,6 @@ async fn propose_delete(a: &Value, cx: &Ctx) -> R<String> {
     if let Err(m) = super::schedules::cancel_jobs_arg(get(a, "cancelJobs")) {
         return err(format!("{m}. Fix it and call propose_delete again."));
     }
-    if let Some(own) = cx.run_ticket().filter(|o| ids.iter().any(|i| i == o)) {
-        return err(format!("{own} is this chat's own ticket and can't be proposed for deletion; ask the user to delete it from the board."));
-    }
     // Always this chat's board: the card can only delete tickets there.
     let slug = cx.slug(&Value::Object(Default::default())).await?;
     let found = cx.client.tickets_by_ids(&slug, &ids).await?;

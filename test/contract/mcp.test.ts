@@ -182,6 +182,8 @@ describe("tickets group", () => {
     expect(created.text).toBe(`Created main ticket ${id} on board ${SLUG} in backlog (auto mode): Made by MCP`);
     expect(await ticket(id)).toMatchObject({ id, title: "Made by MCP", body: "## Goal\nTest it.", status: "backlog", mode: "auto", tags: ["post"] });
 
+    await user.call("update_ticket", { id, addTags: ["Met", "post"] });
+    expect((await ticket(id)).tags).toEqual(["post", "met"]);
     const updated = await user.call("update_ticket", { id, title: "Renamed by MCP", tags: [] });
     expect(updated.text).toBe(`Updated ${id}: ${id}  [backlog]  Renamed by MCP`);
     expect(await ticket(id)).toMatchObject({ title: "Renamed by MCP", tags: [] });
@@ -422,7 +424,8 @@ describe("forms group", () => {
     const other = await newTicket("Maybe delete");
     expect((await user.call("propose_delete", { ids: [other], reason: "duplicate" })).text).toBe(SHOWN);
     expect((await user.call("propose_delete", { ids: ["t_20200101_none"], reason: "x" })).text).toBe(`no such ticket on board ${SLUG}: t_20200101_none. Check list_tickets.`);
-    expect((await run.call("propose_delete", { ids: [host], reason: "x" })).text).toBe(`${host} is this chat's own ticket and can't be proposed for deletion; ask the user to delete it from the board.`);
+    expect((await run.call("propose_delete", { ids: [host], reason: "x" })).text).toBe(SHOWN);
+    expect((await d.api("GET", P + "/tickets/" + host)).status).toBe(200);
     // Nothing was deleted.
     expect((await d.api("GET", `${P}/tickets/${other}`)).status).toBe(200);
     expect((await user.call("propose_teammate", { name: "checker", prompt: "Check it.", why: "needed" })).text).toBe(SHOWN);

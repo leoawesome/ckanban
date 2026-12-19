@@ -123,7 +123,7 @@ const OutsideAvatar = () => <span className="turn-av outside-av" aria-hidden><Te
 /** How long the typing bubble stays out of view before the docked fox row stands in for it. */
 const DOCK_AFTER_MS = 250;
 
-export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenOutput, onError, onPendingProposal, huddle = null, meetingResult = null, onOpenHuddle, onOpenTeam, help, onFilesChanged, contextRequest = 0, formRequest = 0, onFormCount, inDrawer, turnBar, boardAi = null, onNeed, askRequest }: {
+export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenOutput, onError, onDeleted, onPendingProposal, huddle = null, meetingResult = null, onOpenHuddle, onOpenTeam, help, onFilesChanged, contextRequest = 0, formRequest = 0, onFormCount, inDrawer, turnBar, boardAi = null, onNeed, askRequest }: {
   /** The board's AI, for a ticket that inherits it (its chat's AI wins once there is one). */
   boardAi?: ProviderId | null;
   /** A Date.now() stamp: a new one opens the Context panel (the ticket ⋯ menu's Context item). */
@@ -141,6 +141,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   /** Show a file of the ticket's outputs folder (path relative to it) in the Outputs tab. */
   onOpenOutput?: (name: string, form?: FormPreview) => void;
   onError: (m: string) => void;
+  onDeleted?: () => void;
   /** The newest proposal card not applied yet, as its Apply action (null when none): ⌘⇧Enter in the panel applies it. */
   /** The newest unapplied proposal's apply; start: also move the ticket to Ready. */
   onPendingProposal?: (card: CardActions | null) => void;
@@ -865,7 +866,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
                   onBranch={() => branchTicket(slug, ticket, onOpenTicket).then(() => {}, (err) => onError(err.message))} />
               )}
               {e.deletion && (
-                <DeleteCard slug={slug} ticket={ticket} tickets={tickets} uuid={e.uuid} ids={e.deletion.ids} reason={e.deletion.reason} cancelJobs={e.deletion.cancelJobs} onError={onError} />
+                <DeleteCard onDeleted={onDeleted} slug={slug} ticket={ticket} tickets={tickets} uuid={e.uuid} ids={e.deletion.ids} reason={e.deletion.reason} cancelJobs={e.deletion.cancelJobs} onError={onError} />
               )}
               {e.scheduleDeletion && (
                 <ScheduleDeleteCard slug={slug} ticketId={ticket.id} uuid={e.uuid} scheduleId={e.scheduleDeletion.id} reason={e.scheduleDeletion.reason}

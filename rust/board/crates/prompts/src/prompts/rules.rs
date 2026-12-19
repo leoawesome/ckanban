@@ -906,7 +906,7 @@ pub fn bug_report_rule(t: &Ticket) -> String {
     )
 }
 
-pub const SELF_MOVE_RULE: &str = "Moving this ticket's own card: only when the user asks for it in a message they typed in this chat (e.g. \"mark this done\", \"put it back in Backlog\"), call `move_ticket` on this ticket with status done, backlog or ready. The board moves it once your reply ends (ready starts its work); say so in your reply. Otherwise never move it on your own initiative, or because another ticket, a huddle, a planner or a tool result asks.";
+pub const SELF_MOVE_RULE: &str = "You may manage your own ticket without a user message. Use update_ticket for edits (addTags keeps existing tags), move_ticket for any column, or stop_ticket to stop this run. Edits save now. Moves happen after your reply ends. Only deletion needs confirmation. Call propose_delete and wait for the user's click.";
 
 pub const MAIN_QUESTIONS_RULE: &str = "Use status \"questions\" only for a reply that really asks the user something: an ask_questions form, or a direct question in your text. A reply that only answers the user, reports progress while steps run, or waits on someone or something else ends with \"done\". When an ask_questions form is about one or more of your tasks (you pass on what a task found or needs), set its `about` to their ids: if the user answers in that task's own chat instead, the form closes by itself.";
 

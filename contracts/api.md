@@ -124,8 +124,8 @@ is only reported in `rust-board-dryrun.log`). `rust-board-status.json` records e
 the user's typed message (any ticket of its board but its own: "requester"); a main ticket or tool group on its own
 family ("planner"); an active work run or chat reply on other tickets of its board ("runner"); a chat on another board
 answering the user's typed message ("guest"). Everything else is 403. Changes made this way get an `ai` comment on
-the changed ticket naming who made them. A run touching its own ticket is 403, except the self move described under
-ticket PATCH.
+the changed ticket naming who made them. An active run or chat can edit and stop its own ticket without a user message.
+Direct deletion of its own ticket is refused. See ticket PATCH for moves.
 
 ### TicketView
 
@@ -2229,12 +2229,10 @@ Notes:
   listed sessions can be read and its current session isn't a fresh, unstarted one (after a rewind to the first
   message or a fresh chat it stays empty). Quick chats do the same with their own `earlierSessions` and `carryChat` (no ticket note;
   the conversation shows the earlier conversations first, each followed by that board note).
-- The ticket's own run (header equals `<slug>/<id>`, no huddle header) may set only `suggestedTags`,
-  and may send `{status}` with `done`, `backlog` or `ready` when the user asked in the chat; that answers
-  `TicketView` plus `selfMove` and the move happens after the reply. Without the user's message, a work run that
-  isn't a chat reply (a Ready or scheduled run; not a tool or main ticket) may send `{status: "done"}`: the answer
-  adds `selfMoveOnDone: true`, and the card moves only if the run ends in Review with outcome `done` and no huddle
-  open (blocked, questions, failed, stopped or limit runs stay where the run's end put them). Other own changes: 403.
+- An active run or chat (matching board and ticket, no huddle header) can combine edits and any valid column
+  without a user message. Use `addTags` to extend the tags or `tags` to replace them. The reply includes the
+  edited ticket and, for moves, `selfMove`. The column changes after the reply ends, unless stopped or superseded.
+  As with a card move, In Progress queues work through Ready. Start checks still apply.
 - `oneSession: true` (a small job runs as one session; only a main ticket with no tickets in its family that isn't
   part of another feature). From the user it goes with `status: "ready"` (else 400; a proposal card's start sends
   it): when that move starts the work from Planning or Backlog, before the status is written the ticket gets

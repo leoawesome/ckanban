@@ -1,5 +1,8 @@
 import { useState } from "react";
 import { api, type Ticket } from "../lib/api";
+import { byIdOf, mainTicketOf } from "../features/family/family";
+import { toolCount } from "../features/family/familyActions";
+import { DeleteWarnings } from "../features/ticket/DeleteTicketDialog";
 import { COLUMNS } from "../features/board/columns";
 import { formKey } from "../lib/drafts";
 import { TrashIcon } from "./icons";
@@ -12,9 +15,9 @@ import { WaitingJobs, proposedCancel, useWaitingJobs } from "../features/schedul
  * running unless "Also cancel these jobs" is ticked; Claude's cancelJobs only pre-ticks it). The outcome
  * ("Deleted …" / "Kept.") is remembered per card.
  */
-export function DeleteCard({ slug, ticket, tickets, uuid, ids, reason, cancelJobs, onError }: {
+export function DeleteCard({ slug, ticket, tickets, uuid, ids, reason, cancelJobs, onDeleted, onError }: {
   slug: string;
-  /** The ticket whose chat shows the card; it can't delete itself from here. */
+  /** The ticket whose chat shows the card. */
   ticket: Ticket;
   tickets: Ticket[];
   uuid: string;
@@ -22,12 +25,25 @@ export function DeleteCard({ slug, ticket, tickets, uuid, ids, reason, cancelJob
   reason: string;
   /** Claude proposed cancelling their waiting jobs too (true: all; else job ids). */
   cancelJobs?: true | string[];
+  onDeleted?: () => void;
   onError: (msg: string) => void;
 }) {
   const [result, setResult] = usePersistentState<string | null>(formKey(slug, ticket.id, `delete-${uuid}`), () => null, (v) => !v, (v) => typeof v === "string");
   const [busy, setBusy] = useState(false);
-  const rows = ids.map((id) => ({ id, t: id === ticket.id ? undefined : tickets.find((x) => x.id === id) }));
-  const found = rows.flatMap((r) => (r.t ? [r.t] : []));
+  const byId = byIdOf(tickets);
+  const rows = [...new Set(ids)].map((id) => ({ id, t: id === ticket.id ? ticket : byId.get(id) }));
+  const selected = rows.flatMap((r) => (r.t ? [r.t] : []));
+  // The server deletes a main ticket's tasks with it. Linked non-task tickets stay independent.
+  const mains = new Set(selected.filter((t) => t.main).map((t) => t.id));
+  const coveredBy = (t: Ticket) => {
+    if (!t.tool) return;
+    const main = t.mainTicket?.id ?? mainTicketOf(tickets, t.id)?.id ?? t.partOf;
+    return main && mains.has(main) ? main : undefined;
+  };
+  // Keep this chat available if an earlier request fails.
+  const host = coveredBy(ticket) ?? ticket.id;
+  const found = selected.filter((t) => !coveredBy(t)).sort((a, b) => Number(a.id === host) - Number(b.id === host));
+  const hasTasks = found.some(toolCount);
   const gone = !result && !found.length;
   const waiting = useWaitingJobs(slug, found.map((t) => t.id), !result && !gone);
   const [cancelPick, setCancel] = useState<boolean | null>(null);
@@ -42,6 +58,7 @@ export function DeleteCard({ slug, ticket, tickets, uuid, ids, reason, cancelJob
     // The whole list goes on each delete: the board cancels only the jobs of the ticket being deleted.
     const pick = cancel ? jobs.map((j) => j.id) : undefined;
     let cancelled = 0;
+    let failure = "";
     try {
       for (const t of found) {
         const r = await api.deleteTicket(slug, t.id, pick);
@@ -49,36 +66,42 @@ export function DeleteCard({ slug, ticket, tickets, uuid, ids, reason, cancelJob
         deleted.push(t.id);
       }
     } catch (e) {
-      onError((e as Error).message);
+      failure = (e as Error).message;
+      onError(failure);
     } finally {
       setBusy(false);
       const kept = jobs.length - cancelled;
       const after = !deleted.length || !jobs.length ? ""
         : cancelled ? ` Cancelled ${cancelled} job${cancelled === 1 ? "" : "s"}.` : ` ${kept} job${kept === 1 ? " still runs" : "s still run"}.`;
-      setResult(deleted.length ? `Deleted ${deleted.join(", ")}.${after}` : "Kept.");
+      const summary = deleted.length ? `Deleted ${deleted.join(", ")}.${after}` : "";
+      setResult(failure ? `Deletion stopped. ${failure} ${summary}` : summary);
+      if (deleted.includes(host)) onDeleted?.();
     }
   };
 
   return (
     <div className={`proposal delete-card${result || gone ? " done" : ""}`}>
       <div className="proposal-head">
-        <span className="proposal-tag"><TrashIcon size={12} /> {ids.length > 1 ? `Delete ${ids.length} tickets?` : "Delete ticket?"}</span>
+        <span className="proposal-tag"><TrashIcon size={12} /> {hasTasks ? "Delete tickets and their tasks?" : rows.length > 1 ? `Delete ${rows.length} tickets?` : "Delete ticket?"}</span>
       </div>
       <ul className="delete-list">
         {rows.map(({ id, t }) => (
           <li key={id}>
-            {t ? <><b>{t.title}</b> <span className="muted small">{id} · {column(t)}</span></>
+            {t ? <><b>{t.title}{toolCount(t) > 0 && ` and its ${toolCount(t)} task${toolCount(t) === 1 ? "" : "s"}`}</b> <span className="muted small">{id} · {column(t)}</span>
+              {!result && (coveredBy(t) ? <span className="small"> Included with {coveredBy(t)}.</span>
+                : <div className="small"><DeleteWarnings ticket={t} /></div>)}</>
               : result ? <s className="muted small">{id}</s>
-              : <span className="muted small">{id} · {id === ticket.id ? "this ticket, skipped" : "not on this board, skipped"}</span>}
+              : <span className="muted small">{id} · not on this board, skipped</span>}
           </li>
         ))}
       </ul>
-      <div className="small">{found.length > 1 || (!found.length && ids.length > 1) ? "Their copies of the folder, saved versions and chats are removed." : "Its copy of the folder, saved versions and chat are removed."} This can't be undone.</div>
+      {!result && !gone && <div className="small">This can't be undone.</div>}
       {reason && <div className="muted small">Reason: {reason}</div>}
-      {!result && !gone && <WaitingJobs state={waiting} many={found.length > 1} cancel={cancel} onCancel={setCancel} suggested={suggested} />}
+      {!result && !gone && <WaitingJobs state={waiting} many={found.length > 1 || hasTasks} cancel={cancel} onCancel={setCancel} suggested={suggested} />}
       <div className="proposal-actions">
         {result ? (
-          <span className={`badge ${result === "Kept." ? "" : "ok"}`}>{result}</span>
+          result.startsWith("Deletion stopped.") ? <span className="small" role="alert">{result}</span>
+            : <span className={`badge ${result === "Kept." ? "" : "ok"}`}>{result}</span>
         ) : gone ? (
           <span className="muted small">None of these tickets are on the board any more.</span>
         ) : (

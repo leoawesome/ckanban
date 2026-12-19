@@ -758,7 +758,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `search_chat` | GET `{p}/chat/search?q=&ticket=&tools=1` | search earlier chat messages of a ticket |
 | `read_chat` | GET `{p}/chat/read?ref=&before=&after=` | messages around a `search_chat` hit |
 | `create_ticket` | POST `{t}` | create a ticket (optionally a main ticket that gathers others) |
-| `update_ticket` | PATCH `{t}/{id}` | change title, body, status, mode, deps, needs, tags, pinned, plan link, showOnBoard; `oneSession` from a main ticket's own run asks to run as one session |
+| `update_ticket` | PATCH `{t}/{id}` | change title, body, status, mode, deps, needs, tags (addTags extends the list), pinned, plan link, showOnBoard; `oneSession` from a main ticket's own run asks to run as one session |
 | `move_ticket` | PATCH `{t}/{id}` body `{status}` | move a ticket to a column |
 | `suggest_tags` | GET `{t}/{id}`, PATCH `{t}/{id}` body `{suggestedTags}` | suggest tags the user keeps or drops |
 | `answer_review` | PATCH `{t}/{id}` body `{reviewAnswers}` | mark the user's sent line comments fixed or open |
@@ -843,7 +843,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `search_chat` | `profile` string, `query`* string, `ticket` string, `includeTools` boolean | yes |
 | `read_chat` | `profile` string, `ref`* string, `before` number, `after` number | yes |
 | `create_ticket` | `profile` string, `title`* string, `body` string, `status` string (backlog\|planning\|ready\|in_progress\|review\|done), `mode` string (interview\|auto), `key` string, `dependsOn` string[], `needs` string[], `tags` string[], `kind` string (explore\|build\|test\|review\|fix\|group\|round\|with_you), `partOf` string, `model` string, `effort` string (low\|medium\|high\|xhigh\|max\|none\|minimal\|ultra), `provider` string (claude\|codex\|gemini\|grok), `teammate` string, `partOfThisTicket` boolean, `main` boolean, `gather` object[], `newGroup` string |  |
-| `update_ticket` | `profile` string, `id`* string, `title` string, `body` string, `status` string (backlog\|planning\|ready\|in_progress\|review\|done), `mode` string (interview\|auto), `dependsOn` string[], `needs` string[], `tags` string[], `release` boolean, `showOnBoard` boolean, `oneSession` boolean |  |
+| `update_ticket` | `profile` string, `id`* string, `title` string, `body` string, `status` string (backlog\|planning\|ready\|in_progress\|review\|done), `mode` string (interview\|auto), `dependsOn` string[], `needs` string[], `tags` string[], `release` boolean, `showOnBoard` boolean, `oneSession` boolean, `addTags` string[] |  |
 | `suggest_tags` | `tags`* string[], `profile` string, `id` string |  |
 | `answer_review` | `answers`* object[], `profile` string, `id` string |  |
 | `follow_up` | `after` string, `at` string, `note`* string, `cancelOnReply` boolean, `profile` string |  |

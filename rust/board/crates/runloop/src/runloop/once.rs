@@ -1464,18 +1464,13 @@ impl RunLoop {
                 result = Some(RunResult { status: "done".into(), ..r.clone() });
             }
         }
-        // So isn't a run that only waits for someone else (`waiting.rs`). Its work isn't finished: no done check, and
-        // neither the run's own move nor its follow-up's way back puts the card in Done.
+        // So isn't a run that only waits for someone else (`waiting.rs`). Its work isn't finished: skip the done check.
         let mut only_waits = false;
         if let Some(r) = result.as_ref().filter(|r| r.status == "questions")
             && self.only_waits(run, &current, r, &body, &[provider.turn_texts(&out.events), vec![final_text.clone()]].concat(), &out.events)
         {
             only_waits = true;
             result = Some(RunResult { status: "done".into(), ..r.clone() });
-            let mut st = run.st.lock();
-            if st.self_move_on_done {
-                st.self_move = None;
-            }
         }
         let nudge = chat.as_ref().is_some_and(|c| c.nudge);
         let prs = |cur: &Tk, urls: &[String]| crate::git::pr::add_prs(&Value::Object(cur.json.clone()), urls);
@@ -1545,6 +1540,7 @@ impl RunLoop {
         }
         // A quiet schedule's run that found nothing: Done without a word to the user.
         if chat.is_none() && target.is_none() && let Some(r) = &result
+            && run.st.lock().self_move.is_none() && !current.is("oneSessionAsked")
             && self.can_end_quietly(slug, &current, r)
             && !self.huddle_open(slug, id)
         {

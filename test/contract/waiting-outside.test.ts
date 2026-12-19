@@ -1,5 +1,5 @@
 // Outside-in contract: a run that ends with status "questions" but asks nothing, on a ticket with a follow-up set, is
-// only waiting for someone else: it ends as "done" (Review, follow-up kept, no done check, no move to Done), so no
+// only waiting for someone else: it ends as "done" (Review, follow-up kept, no done check, moves only on request), so no
 // "Needs your answer". Any sign of a question keeps `needs_input`. Uses the fake Claude's per-ticket scripts.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -68,11 +68,11 @@ describe("a run that only waits for someone else", () => {
     expect(t.attention?.label).not.toBe("Needs your answer");
   }, 60_000);
 
-  test("its changed files don't start the done check, and its own move to Done doesn't happen", async () => {
+  test("its changed files don't start the done check, and its own move to Done still happens", async () => {
     const id = await start([waits({ writes: { "draft.md": "Dear customer" }, calls: [followUp, { method: "PATCH", path: `${T}/{ticket}`, body: { status: "done" } }] })]);
-    const t = await ended(id);
+    const t = await settled(d, SLUG, id, t => t.status === "done");
     expect(s.out(`w${n}`).map((c) => [c.status, c.data.error ?? null])).toEqual([[201, null], [200, null]]);
-    expect(t).toMatchObject({ outcome: "done", status: "review" });
+    expect(t).toMatchObject({ outcome: "done", status: "done" });
     expect(t.doneChecks ?? []).toEqual([]);
     expect(t.followUp.note).toBe(followUp.body.note);
   }, 60_000);

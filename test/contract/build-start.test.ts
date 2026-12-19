@@ -54,17 +54,17 @@ async function complete(id: string, name: string) {
   return m.runCount;
 }
 
-test("approval alone cannot start work, explore and review can run in Planning", async () => {
+test("implementation waits for the move, explore and review can run in Planning", async () => {
   for (const name of ["forbidden", "research", "audit"]) s.set(name, [{}]);
-  const marker = s.set("planning", [{ outputs: { "mockups/list.html": "<main>List</main>" } }, { calls: [ready, task("forbidden"), task("research", "explore"), task("audit", "review")] }]);
+  const marker = s.set("planning", [{ outputs: { "mockups/list.html": "<main>List</main>" } }, { calls: [task("forbidden"), task("research", "explore"), task("audit", "review")] }]);
   const id = await main(marker + "\n" + design);
   const chosen = join(d.home, "profiles", slug, "tickets", id, "outputs/mockups/list.html");
   const saved = await d.api("PATCH", T + "/" + id, { body: marker + "\n## Target design\n" + chosen });
   expect(saved.status).toBe(200);
   await chat(id, "Go ahead with the design");
-  await until(() => s.out("planning").length === 4);
-  expect(s.out("planning").map(a => a.status)).toEqual([409, 400, 201, 201]);
-  for (const a of s.out("planning").slice(0, 2)) expect(a.data.error).toContain("start building");
+  await until(() => s.out("planning").length === 3);
+  expect(s.out("planning").map(a => a.status)).toEqual([400, 201, 201]);
+  expect(s.out("planning")[0].data.error).toContain("start building");
   for (const name of ["research", "audit"]) {
     await until(() => s.runs(name).length > 0);
     expect(s.runs(name)).toHaveLength(1);
@@ -163,3 +163,29 @@ for (const status of ["ready", "in_progress"]) {
     await complete(id, name);
   }, 75_000);
 }
+
+test("Planning can edit, extend tags and start its own main ticket before the first user message", async () => {
+  const path = T + "/{ticket}";
+  const body = s.set("own", [{ calls: [
+    { method: "DELETE", path },
+    { ...ready, body: { title: "Revised", body: "Updated plan", mode: "auto", addTags: ["met"], status: "ready" } },
+  ] }, { calls: [{ ...ready, body: { status: "done" } }] }]);
+  const r = await d.api("POST", T, { title: "Original", body, main: true, tags: ["enquiry"], status: "planning" });
+  await until(() => s.out("own").length >= 2);
+  expect(s.out("own")[0].status).toBe(403);
+  expect(s.out("own")[1]).toMatchObject({ status: 200, data: { selfMove: "ready", title: "Revised", tags: ["enquiry", "met"] } });
+  const t = await settled(d, slug, r.data.id, t => t.status === "done");
+  expect(t).toMatchObject({ title: "Revised", body: "Updated plan", mode: "auto", tags: ["enquiry", "met"] });
+  expect(s.out("own")[2].data.selfMove).toBe("done");
+}, 60_000);
+
+test("a run can stop itself and cancel its pending move", async () => {
+  const body = s.set("ownstop", [{ calls: [
+    { ...ready, body: { status: "backlog" } },
+    { method: "POST", path: T + "/{ticket}/stop", body: {} },
+  ] }]);
+  const r = await d.api("POST", T, { title: "Stop", body, mode: "auto", status: "ready" });
+  const t = await settled(d, slug, r.data.id, t => !!t.runEndedAt);
+  expect(s.out("ownstop")[0].data.selfMove).toBe("backlog");
+  expect(t).toMatchObject({ outcome: "stopped", status: "review" });
+}, 60_000);

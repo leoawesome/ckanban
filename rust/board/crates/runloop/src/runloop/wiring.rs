@@ -76,24 +76,6 @@ fn design_and_generic_approval_are_not_build_permission() {
     }
 }
 
-/// Which own move a run may ask for. A message the user typed (or steered the run with) allows done, backlog or
-/// ready, moved once the reply ends. Without one, only a plain work run (no chat reply: a Ready run, a scheduled
-/// run) may move its card to done, and only if it ends with status done. Tool tickets already go to done on their
-/// own after merging and reporting to their main ticket (with checks this move would skip), and main tickets follow
-/// their plan, so both keep needing the user's message. Ready and backlog without the user can restart work and loop.
-pub fn self_move_kind(s: &RunState, status: &str, tool: bool, main: bool) -> SelfMove {
-    if !s.active {
-        return SelfMove::Refused;
-    }
-    if (s.chat_user && !s.chat_slash) || s.user_steered {
-        return SelfMove::Asked;
-    }
-    if status == "done" && s.chat_mode.is_none() && !tool && !main {
-        return SelfMove::OnDone;
-    }
-    SelfMove::Refused
-}
-
 /// `RunControl` for services made before the run loop: answers "nothing running" until `set` is called.
 #[derive(Default)]
 pub struct LateRuns {
@@ -252,59 +234,51 @@ impl RunHooks {
     pub fn request_self_move(&self, slug: &str, id: &str, status: &str) -> SelfMove {
         let _decision = self.runs.decide.lock();
         let Some(r) = self.runs.run_of(slug, id) else { return SelfMove::Refused };
-        let s = self.run_state(slug, id);
-        // main as the run started (`no_edit`): a plain ticket's run that made a task (and so made its ticket a main
-        // ticket) may still close its own card, as a scheduled run does.
+        if !self.run_state(slug, id).active {
+            return SelfMove::Refused;
+        }
         let Some(ticket) = self.runs.get(slug, id) else { return SelfMove::Refused };
-        let tool = ticket.tool;
-        let main = r.no_edit;
-        let kind = self_move_kind(&s, status, tool, main);
         let mut token = Value::Null;
-        if kind == SelfMove::Asked && status == "ready" && matches!(ticket.status.as_str(), "planning" | "backlog") {
-            let permitted = {
-                let st = r.st.lock();
-                if !st.start_request.is_null() {
-                    // A retry cannot approve a revision that invalidated the first request.
-                    return if ticket.get("startRequested") == Some(&st.start_request) { SelfMove::Asked } else { SelfMove::NeedsStart };
-                }
-                if st.user_steered || st.latest_user_turn.is_some() {
-                    st.steer_starts_work
-                } else {
-                    st.chat.as_ref().is_some_and(|c| c.user && explicit_start(&c.text))
-                }
-            };
-            if !permitted { return SelfMove::NeedsStart; }
+        if status == "ready" && matches!(ticket.status.as_str(), "planning" | "backlog") {
+            let pending = r.st.lock().start_request.clone();
+            if !pending.is_null() {
+                return if ticket.get("startRequested") == Some(&pending) { SelfMove::Asked } else { SelfMove::NeedsStart };
+            }
             let Ok(saved) = self.runs.tickets.save_chat_start(slug, &ticket) else { return SelfMove::SaveFailed };
             token = saved;
+        } else if ticket.is("oneSessionAsked") && self.runs.patch_quiet(slug, id, obj(json!({"oneSessionAsked":null}))).is_none() {
+            return SelfMove::SaveFailed;
         }
-        if kind != SelfMove::Refused {
-            let mut st = r.st.lock();
-            let old = std::mem::replace(&mut st.start_request, token);
-            st.self_move = Some(status.to_string());
-            st.self_move_on_done = kind == SelfMove::OnDone;
-            drop(st);
-            if status != "ready" { self.runs.clear_start(slug, id, &old); }
-        }
-        kind
+        let mut st = r.st.lock();
+        let old = std::mem::replace(&mut st.start_request, token);
+        st.self_move = Some(status.to_string());
+        drop(st);
+        if status != "ready" { self.runs.clear_start(slug, id, &old); }
+        SelfMove::Asked
     }
 
     /// `requestOneSession`: a main ticket's own run asks to do the job itself as one session. Saved on the ticket
     /// (`oneSessionAsked`) for when the run ends (`apply_one_session`), or for recovery when the daemon restarts first:
     /// the run's edit tools were fixed when it started. Refused for a ticket with tasks.
     pub fn request_one_session(&self, slug: &str, id: &str) -> Result<(), String> {
+        // Serialize with moves and run completion. Only the latest accepted action survives recovery.
+        let _decision = self.runs.decide.lock();
         let Some(r) = self.runs.run_of(slug, id) else { return Err("only this ticket's own run can ask to run as one session".into()) };
-        // Planning starts no work: there the proposal card carries it and the user's start switches the ticket.
-        if r.st.lock().chat.as_ref().is_some_and(|c| c.refine()) {
-            return Err("in Planning, propose it with propose_ticket and oneSession: true; the user's start of the work switches it".into());
-        }
         if let Some(why) = self.runs.families.one_session_refused(slug, id) {
             return Err(why);
         }
-        drop(r);
-        match self.runs.patch_quiet(slug, id, serde_json::Map::from_iter([("oneSessionAsked".to_string(), serde_json::Value::Bool(true))])) {
-            Some(_) => Ok(()),
-            None => Err("couldn't save the request on the ticket".into()),
-        }
+        let token = r.st.lock().start_request.clone();
+        self.runs.tickets.update_with(slug, id, |meta| {
+            let mut patch = obj(json!({"oneSessionAsked":true}));
+            if !token.is_null() && meta.get("startRequested") == Some(&token) {
+                patch.insert("startRequested".into(), Value::Null);
+            }
+            Ok(patch)
+        }).map_err(|(_, e)| e)?;
+        let mut st = r.st.lock();
+        st.withdraw_start();
+        st.self_move = None;
+        Ok(())
     }
 
     /// The user moved a running ticket: its run stops and ends in `target`; waits for its end.
@@ -396,49 +370,4 @@ impl crate::runs::run_log_compress::CompressBoard for RunLoop {
         RunLoop::is_running(self, slug, id)
     }
     fn activity_compressed(&self, _slug: &str, _id: &str) {}
-}
-
-#[cfg(test)]
-mod self_move_tests {
-    use super::*;
-
-    fn work_run() -> RunState {
-        RunState { active: true, ..Default::default() }
-    }
-
-    #[test]
-    fn an_unattended_work_run_may_move_its_own_card_to_done_when_it_ends_done() {
-        assert_eq!(self_move_kind(&work_run(), "done", false, false), SelfMove::OnDone);
-    }
-
-    #[test]
-    fn ready_or_backlog_still_need_the_users_message() {
-        assert_eq!(self_move_kind(&work_run(), "ready", false, false), SelfMove::Refused);
-        assert_eq!(self_move_kind(&work_run(), "backlog", false, false), SelfMove::Refused);
-        let asked = RunState { chat_mode: Some("act".into()), chat_user: true, ..work_run() };
-        assert_eq!(self_move_kind(&asked, "ready", false, false), SelfMove::Asked);
-        let steered = RunState { user_steered: true, ..work_run() };
-        assert_eq!(self_move_kind(&steered, "backlog", false, false), SelfMove::Asked);
-    }
-
-    #[test]
-    fn chat_replies_without_the_users_message_keep_their_limits() {
-        for mode in ["refine", "act"] {
-            let chat = RunState { chat_mode: Some(mode.into()), ..work_run() };
-            assert_eq!(self_move_kind(&chat, "done", false, false), SelfMove::Refused, "{mode}");
-        }
-        let slash = RunState { chat_mode: Some("act".into()), chat_user: true, chat_slash: true, ..work_run() };
-        assert_eq!(self_move_kind(&slash, "done", false, false), SelfMove::Refused);
-    }
-
-    #[test]
-    fn tool_and_main_tickets_keep_needing_the_users_message() {
-        assert_eq!(self_move_kind(&work_run(), "done", true, false), SelfMove::Refused);
-        assert_eq!(self_move_kind(&work_run(), "done", false, true), SelfMove::Refused);
-    }
-
-    #[test]
-    fn a_stopping_run_moves_nothing() {
-        assert_eq!(self_move_kind(&RunState::default(), "done", false, false), SelfMove::Refused);
-    }
 }

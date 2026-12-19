@@ -34,10 +34,8 @@ pub enum SelfMove {
     SaveFailed,
     /// Not this way: the run has no such right (the usual run rights decide).
     Refused,
-    /// The user asked in a message they typed: the card moves once the reply ends.
+    /// The run requested a move after its reply ends.
     Asked,
-    /// A work run without the user's message moves it to done: only if the run ends with status done.
-    OnDone,
 }
 
 /// Which waiting jobs a delete cancels on purpose (`cancelJobs` of a delete request). Without it, none: a deleted

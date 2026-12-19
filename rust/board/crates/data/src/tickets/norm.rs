@@ -15,8 +15,6 @@ pub const TAG_MAX_LEN: usize = 24;
 pub const TAGS_MAX: usize = 10;
 
 pub const STATUSES: [&str; 6] = ["backlog", "planning", "ready", "in_progress", "review", "done"];
-/// Moves a ticket's own chat may ask for (`SELF_MOVES`).
-pub const SELF_MOVES: [&str; 3] = ["done", "backlog", "ready"];
 pub const TICKET_KINDS: [&str; 8] = ["explore", "build", "test", "review", "fix", "group", "round", "with_you"];
 /// A planner restarts a child at most this often (`MAX_RETRIES`).
 pub const MAX_RETRIES: f64 = 3.0;

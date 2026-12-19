@@ -16,7 +16,7 @@ use serde_json::{Map, Value, json};
 use super::files::{self, js_string};
 use super::hooks::{BoardHooks, SelfMove};
 use super::huddle_gate;
-use super::norm::{SELF_MOVES, STATUSES, TICKET_KINDS, effort_help_for, model_help_for, strings, valid_effort_for, valid_model_for};
+use super::norm::{STATUSES, TICKET_KINDS, effort_help_for, model_help_for, strings, valid_effort_for, valid_model_for};
 use crate::provider::{conversation_provider, known_provider, provider_help, provider_name, resolve_provider};
 use super::rights::{Rights, Who, is_manager, split_run};
 use super::writer::{Refusal, Tickets, bad, block, now};
@@ -838,36 +838,26 @@ impl Writes {
             return Err(bad("oneSession goes with status \"ready\" (starting the work)"));
         }
         if matches!(status_in, Some("ready" | "in_progress")) {
-            self.tickets.check_start(slug, &target).map_err(bad)?;
+            // An own move may save the design in the same request.
+            let mut plan = target.clone();
+            if own {
+                if let Some(title) = b.get("title").and_then(Value::as_str) {
+                    Arc::make_mut(&mut plan).title = title.into();
+                }
+                if let Some(body) = b.get("body").and_then(Value::as_str) {
+                    Arc::make_mut(&mut plan).body = body.into();
+                }
+            }
+            self.tickets.check_start(slug, &plan).map_err(bad)?;
         }
         // A run's own move to Ready waits for its reply to end (`apply_self_move` closes a finished huddle then); a
         // huddle that still holds the start refuses it now, so Claude hears why.
-        if own_move(req.run.as_deref(), req.huddle, slug, id, &b) == Some("ready")
+        let deferred = own_move(req.run.as_deref(), req.huddle, slug, id, &b);
+        if matches!(deferred, Some("ready" | "in_progress"))
             && !matches!(target.status.as_str(), "ready" | "in_progress")
-            && let Some(h) = huddle_gate::start_gate(&*self.hooks(), slug, id, false)
+            && let Err(reply) = self.huddle_gate(req, slug, id, &b)?
         {
-            return Ok(Reply::Json(409, huddle_gate::body(&h, &huddle_gate::run_message(&h))));
-        }
-        let self_move = match own_move(req.run.as_deref(), req.huddle, slug, id, &b) {
-            Some(s) => self.hooks().request_self_move(slug, id, s),
-            None => SelfMove::Refused,
-        };
-        if self_move == SelfMove::NeedsStart {
-            return Err((409, super::start::NEED_START.into()));
-        }
-        if self_move == SelfMove::SaveFailed {
-            return Err((500, "Could not save the start request. Please try again.".into()));
-        }
-        if self_move != SelfMove::Refused {
-            let mut v = match self.view(slug, &target) {
-                Value::Object(m) => m,
-                _ => Map::new(),
-            };
-            v.insert("selfMove".into(), status_in.unwrap_or("").into());
-            if self_move == SelfMove::OnDone {
-                v.insert("selfMoveOnDone".into(), true.into());
-            }
-            return Ok(Reply::Json(200, Value::Object(v)));
+            return Ok(reply);
         }
         let who = self.who();
         let rights = if own && only_own { Rights::default() } else { who.rights(req.run.as_deref(), req.agent.as_deref(), req.huddle, slug, Some(&target))? };
@@ -876,6 +866,12 @@ impl Writes {
             if let Some(v) = strings(b.get(k)) {
                 patch.insert(k.into(), json!(v));
             }
+        }
+        if let Some(extra) = strings(b.get("addTags")) {
+            if patch.contains_key("tags") {
+                return Err(bad("use tags to replace the list or addTags to extend it"));
+            }
+            patch.insert("addTags".into(), json!(extra));
         }
         match b.get("parentId") {
             Some(Value::Null) => {
@@ -905,7 +901,7 @@ impl Writes {
                 patch.insert(k.into(), s.clone().into());
             }
         }
-        if truthy(b.get("status")) {
+        if deferred.is_none() && truthy(b.get("status")) {
             patch.insert("status".into(), b["status"].clone());
         }
         let working = |s: Option<&str>| matches!(s, Some("ready" | "in_progress"));
@@ -1105,7 +1101,7 @@ impl Writes {
         {
             t = self.set_show_on_board(slug, id, *on)?;
         }
-        if !link_only {
+        if !link_only && (deferred.is_none() || !patch.is_empty()) {
             t = self.tickets.update(slug, id, &patch, !req.not_user()).map_err(|(s, e)| (if s == 409 { 409 } else { 400 }, e))?;
         }
         if let Some(by) = &started_by {
@@ -1127,6 +1123,7 @@ impl Writes {
                 .iter()
                 .filter(|(k, _)| k.as_str() != "freshChat" && k.as_str() != "oneSession")
                 .map(|(k, v)| match k.as_str() {
+                    "addTags" => "changed tags".into(),
                     "status" => format!("moved it to {}", js_string(Some(v), "")),
                     "parentId" => format!("released it from plan {}", js_string(target.get("parentId"), "undefined")),
                     "pinned" => if truthy(Some(v)) { "pinned it".into() } else { "unpinned it".into() },
@@ -1168,7 +1165,17 @@ impl Writes {
                 self.tickets.note(slug, id, &say(&what));
             }
         }
-        let out = if started_by.is_none() { self.view(slug, &t) } else { self.view_now(slug, id) };
+        let mut out = if started_by.is_none() { self.view(slug, &t) } else { self.view_now(slug, id) };
+        // Queue after validation and edits so a start is bound to the updated plan.
+        if let Some(status) = deferred {
+            let column = if status == "in_progress" { "ready" } else { status };
+            match hooks.request_self_move(slug, id, column) {
+                SelfMove::Asked => out["selfMove"] = column.into(),
+                SelfMove::Refused => return Err((409, "The run ended before the move could be queued.".into())),
+                SelfMove::NeedsStart => return Err((409, "The plan changed. Check the updated plan before starting work.".into())),
+                SelfMove::SaveFailed => return Err((500, "Could not save the start request. Please try again.".into())),
+            }
+        }
         Ok(Reply::Json(200, out))
     }
 
@@ -1892,15 +1899,15 @@ impl Writes {
     }
 }
 
-/// `?? {}` for a body that is JSON null.
-/// The status a ticket's own run asks to move its card to, when the request can be a self move: only `{status}` with
-/// done, backlog or ready, from the ticket's own run and never from a huddle helper (whose header names the host).
+/// Defer only the column change, even in a mixed edit. Exclude huddle helpers
+/// whose header names the host.
 fn own_move<'a>(run: Option<&str>, huddle: bool, slug: &str, id: &str, b: &'a Map<String, Value>) -> Option<&'a str> {
     let own = run == Some(format!("{slug}/{id}").as_str()) && !huddle;
     let status = b.get("status").and_then(Value::as_str)?;
-    (own && b.len() == 1 && SELF_MOVES.contains(&status)).then_some(status)
+    (own && STATUSES.contains(&status)).then_some(status)
 }
 
+/// `?? {}` for a body that is JSON null.
 fn null_obj(v: Value) -> Value {
     if v.is_null() { json!({}) } else { v }
 }
@@ -2084,6 +2091,40 @@ mod connect_card_tests {
         id
     }
 
+    #[test]
+    fn regression_concurrent_tag_additions() {
+        // Synchronize two requests after reading the ticket, before either writes.
+        struct SyncReads(std::sync::Barrier);
+        impl BoardHooks for SyncReads {
+            fn browsers(&self, _: &str, _: bool, _: Option<&Value>, _: Option<&Value>) -> Result<(Value, Value), Refusal> {
+                self.0.wait();
+                Ok((Value::Null, Value::Null))
+            }
+        }
+        let (_d, core, w, _) = board();
+        core.tickets.set_hooks(Arc::new(SyncReads(std::sync::Barrier::new(2))));
+        let id = ticket(&core);
+        core.tickets.patch("b", &id, json!({"tags":["enquiry"],"suggestedTags":["met","post","later"]}).as_object().unwrap().clone()).unwrap();
+        std::thread::scope(|scope| {
+            for tag in ["Met", "post"] {
+                let req = Req {
+                    method: "PATCH".into(), path: format!("/api/profiles/b/tickets/{id}"),
+                    query: String::new(), run: None, huddle: false, source: Some("ui".into()),
+                    agent: None, content_type: "application/json".into(), file_name: None,
+                    body: json!({"addTags":[tag],"chrome":null}).to_string().into_bytes(),
+                    user: Arc::new(|| true), from_user: Arc::new(|| true),
+                };
+                let (w, id) = (&w, &id);
+                scope.spawn(move || { w.patch(&req, "b", id).unwrap(); });
+            }
+        });
+        let t = core.tickets.get("b", &id).unwrap();
+        let mut tags = t.tags.clone();
+        tags.sort();
+        assert_eq!(tags, ["enquiry", "met", "post"]);
+        assert_eq!(t.get("suggestedTags"), Some(&json!(["later"])));
+    }
+
     fn post(w: &Writes, id: &str, what: &str, body: Value) -> (u16, Value) {
         let req = Req {
             method: "POST".into(),
@@ -2167,10 +2208,10 @@ mod own_move_tests {
     }
 
     #[test]
-    fn other_tickets_statuses_and_changes_are_no_self_move() {
+    fn only_own_moves_are_deferred_including_mixed_edits() {
         assert_eq!(own_move(Some("b/t2"), false, "b", "t1", &body(json!({ "status": "done" }))), None);
-        assert_eq!(own_move(Some("b/t1"), false, "b", "t1", &body(json!({ "status": "review" }))), None);
-        assert_eq!(own_move(Some("b/t1"), false, "b", "t1", &body(json!({ "status": "done", "title": "x" }))), None);
+        assert_eq!(own_move(Some("b/t1"), false, "b", "t1", &body(json!({ "status": "review" }))), Some("review"));
+        assert_eq!(own_move(Some("b/t1"), false, "b", "t1", &body(json!({ "status": "done", "title": "x" }))), Some("done"));
         assert_eq!(own_move(None, false, "b", "t1", &body(json!({ "status": "done" }))), None);
     }
 }
@@ -2189,6 +2230,9 @@ mod huddle_gate_route_tests {
         closed: Mutex<Vec<(String, Option<String>)>>,
     }
     impl BoardHooks for Huddled {
+        fn run_state(&self, _: &str, _: &str) -> super::super::hooks::RunState {
+            super::super::hooks::RunState { active: true, chat_mode: Some("refine".into()), ..Default::default() }
+        }
         fn live_huddles(&self, _slug: &str, _id: &str) -> Vec<LiveHuddle> {
             self.live.lock().clone()
         }
@@ -2244,6 +2288,20 @@ mod huddle_gate_route_tests {
             Some(Reply::Json(st, v)) => (st, v),
             _ => panic!("no JSON answer"),
         }
+    }
+
+    #[test]
+    fn own_tags_without_a_message() {
+        let (b, id) = board(QUIET, false);
+        let run = format!("b/{id}");
+        let (code, v) = patch(&b, &id, json!({"tags":["enquiry","met"]}), Some(&run), None);
+        assert_eq!(code, 200, "{v}");
+        assert_eq!(v["tags"], json!(["enquiry","met"]));
+        for other in ["b/other", &format!("other/{id}")] {
+            assert_eq!(patch(&b, &id, json!({"tags":[]}), Some(other), None).0, 403);
+        }
+        assert_eq!(patch(&b, &id, json!({"status":"wrong","tags":[]}), Some(&run), None).0, 400);
+        assert_eq!(b.core.tickets.get("b", &id).unwrap().tags, ["enquiry", "met"]);
     }
 
     fn status(b: &Board, id: &str) -> String {

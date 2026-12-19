@@ -79,13 +79,11 @@ pub struct RunSt {
     pub handle: Option<Arc<RunHandle>>,
     /// Status to land on when the run ends because the user moved the card.
     pub target_status: Option<String>,
-    /// The user asked this run, in its own chat, to move its card once the reply is over.
+    /// The run asked to move its card once the reply is over.
     pub self_move: Option<String>,
     pub start_request: Value,
     /// A queued user turn supersedes earlier permission even before delivery.
     pub latest_user_turn: Option<String>,
-    /// The run asked for `self_move` without the user's message: it happens only if the run ends with status done.
-    pub self_move_on_done: bool,
     /// A quiet schedule's run found nothing: (summary, cost) once it is over.
     pub quiet_end: Option<(String, f64)>,
     pub stop_requested: bool,
@@ -348,13 +346,6 @@ pub fn uuid() -> String {
 }
 
 /// A field as text.
-/// A run's own move to done without the user's message goes ahead only from where a run that ended with status done
-/// lands: Review with outcome done, no huddle open on it. Blocked, questions, failed, stopped or limit runs (and an
-/// auto huddle still to run) leave the card where the run end put it.
-pub fn ended_well(t: &Tk, huddle_open: bool) -> bool {
-    t.status == "review" && t.s("outcome") == Some("done") && !huddle_open
-}
-
 pub fn ts<'a>(t: &'a Tk, k: &str) -> Option<&'a str> {
     t.s(k).filter(|s| !s.is_empty())
 }
@@ -945,7 +936,9 @@ impl RunLoop {
             me.share_changed(&r.slug, &r.id);
             // Its copy may change other files now: the "same files" warning looks again soon.
             crate::git::overlap::kick();
-            r.st.lock().quiet_end.clone()
+            // A move may have arrived after the quiet result, before unregistering the run.
+            let st = r.st.lock();
+            if st.self_move.is_some() || st.target_status.is_some() { None } else { st.quiet_end.clone() }
         })
         .await
         .unwrap_or(None);
@@ -1047,11 +1040,11 @@ impl RunLoop {
         }
     }
 
-    /// The move the user asked the run for, now that its reply is over (`applySelfMove`).
+    /// The move the run requested, now that its reply is over (`applySelfMove`).
     async fn apply_self_move(self: &Arc<Self>, run: &Arc<ActiveRun>) {
-        let (status, token, on_done, stopped, target) = {
+        let (status, token, stopped, target) = {
             let st = run.st.lock();
-            (st.self_move.clone(), st.start_request.clone(), st.self_move_on_done, st.stop_requested, st.target_status.clone())
+            (st.self_move.clone(), st.start_request.clone(), st.stop_requested, st.target_status.clone())
         };
         let Some(status) = status else { return };
         if (stopped || target.is_some()) && !self.shutting_down() && status == "ready" {
@@ -1070,10 +1063,6 @@ impl RunLoop {
             if t.status == status {
                 return;
             }
-            // A move the user didn't ask for: only from where a run that ended well lands (Review, outcome done).
-            if on_done && !ended_well(&t, me.huddle_open(&r.slug, &r.id)) {
-                return;
-            }
             // Starting the work: a finished huddle is closed first; one that still holds the start keeps the card.
             if status == "ready"
                 && !matches!(t.status.as_str(), "ready" | "in_progress")
@@ -1081,22 +1070,21 @@ impl RunLoop {
             {
                 me.clear_start(&r.slug, &r.id, &token);
                 let why = crate::tickets::huddle_gate::user_message(&h);
-                me.note(&r.slug, &r.id, &format!("Couldn't move it to ready as asked in the chat: {why} Close huddle {} (or let it finish), then start the work.", h.id));
+                me.note(&r.slug, &r.id, &format!("Couldn't move it to ready: {why} Close huddle {} (or let it finish), then start the work.", h.id));
                 return;
             }
             let result = if status == "ready" {
                 me.tickets.start_from_chat(&r.slug, &r.id, &token)
             } else {
-                me.tickets.update(&r.slug, &r.id, &obj(json!({ "status": status })), true)
+                me.tickets.update(&r.slug, &r.id, &obj(json!({ "status": status })), false)
             };
             match result {
-                Ok(_) if on_done => me.note(&r.slug, &r.id, "Moved it to done by its own run (the run ended done)."),
-                Ok(_) => me.note(&r.slug, &r.id, &format!("Moved it to {status} by its own chat (user request).")),
+                Ok(_) => me.note(&r.slug, &r.id, &format!("Moved it to {status} by its own run.")),
                 Err((_, e)) => {
                     if status == "ready" {
                         me.clear_start(&r.slug, &r.id, &token);
                     }
-                    me.note(&r.slug, &r.id, &format!("Couldn't move it to {status} as asked in the chat: {e}"));
+                    me.note(&r.slug, &r.id, &format!("Couldn't move it to {status}: {e}"));
                 }
             }
         })
@@ -1392,13 +1380,13 @@ mod self_move_tests {
     }
 
     /// A ticket as its run's end left it, and that (ended) run with its stored own move.
-    fn ended(b: &Board, fields: Value, on_done: bool) -> (String, Arc<ActiveRun>) {
+    fn ended(b: &Board, fields: Value) -> (String, Arc<ActiveRun>) {
         let mut m = Map::new();
         m.insert("title".into(), "T".into());
         m.insert("body".into(), "".into());
         let id = b.core.tickets.create("b", m).unwrap().id.clone();
         b.core.tickets.patch("b", &id, fields.as_object().unwrap().clone()).unwrap();
-        let st = RunSt { self_move: Some("done".into()), self_move_on_done: on_done, ..Default::default() };
+        let st = RunSt { self_move: Some("done".into()), ..Default::default() };
         let run = Arc::new(ActiveRun { slug: "b".into(), id: id.clone(), no_edit: false, st: Mutex::new(st), done: watch::channel(false).0 });
         (id, run)
     }
@@ -1410,29 +1398,15 @@ mod self_move_tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_run_that_ended_done_moves_its_card_to_done() {
         let b = board();
-        let (id, run) = ended(&b, json!({ "status": "review", "outcome": "done" }), true);
+        let (id, run) = ended(&b, json!({ "status": "review", "outcome": "done" }));
         b.runs.apply_self_move(&run).await;
         assert_eq!(status(&b, &id), "done");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_run_that_ended_not_done_leaves_its_card_where_the_end_put_it() {
+    async fn a_requested_move_is_independent_of_the_run_result() {
         let b = board();
-        for outcome in ["blocked", "needs_input", "failed", "stopped", "limit"] {
-            let (id, run) = ended(&b, json!({ "status": "review", "outcome": outcome }), true);
-            b.runs.apply_self_move(&run).await;
-            assert_eq!(status(&b, &id), "review", "outcome {outcome}");
-        }
-        // An auto huddle still to run: the run end kept it In Progress.
-        let (id, run) = ended(&b, json!({ "status": "in_progress", "outcome": null }), true);
-        b.runs.apply_self_move(&run).await;
-        assert_eq!(status(&b, &id), "in_progress");
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_move_the_user_asked_for_happens_whatever_the_run_ended_with() {
-        let b = board();
-        let (id, run) = ended(&b, json!({ "status": "review", "outcome": "blocked" }), false);
+        let (id, run) = ended(&b, json!({ "status": "review", "outcome": "blocked" }));
         b.runs.apply_self_move(&run).await;
         assert_eq!(status(&b, &id), "done");
     }
@@ -1440,7 +1414,7 @@ mod self_move_tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_stopped_run_never_moves_its_card() {
         let b = board();
-        let (id, run) = ended(&b, json!({ "status": "review", "outcome": "done" }), true);
+        let (id, run) = ended(&b, json!({ "status": "review", "outcome": "done" }));
         run.st.lock().stop_requested = true;
         b.runs.apply_self_move(&run).await;
         assert_eq!(status(&b, &id), "review");
@@ -1469,7 +1443,7 @@ mod self_move_tests {
             let b = board();
             let hooks = Arc::new(OneHuddle(Mutex::new(Some(LiveHuddle { id: "h1".into(), state, hand_in_waiting: wait, why: "" }))));
             b.core.tickets.set_hooks(hooks.clone());
-            let (id, run) = ended(&b, json!({ "status": "planning" }), false);
+            let (id, run) = ended(&b, json!({ "status": "planning" }));
             let token = b.core.tickets.save_chat_start("b", &b.core.tickets.get("b", &id).unwrap()).unwrap();
             run.st.lock().start_request = token;
             run.st.lock().self_move = Some("ready".into());
@@ -1482,9 +1456,117 @@ mod self_move_tests {
         }
     }
 
+    fn active(b: &Board, fields: Value) -> (String, Arc<ActiveRun>, super::super::wiring::RunHooks) {
+        let (id, run) = ended(b, fields);
+        run.st.lock().self_move = None;
+        b.runs.state.lock().runs.insert(RunLoop::key("b", &id), run.clone());
+        (id, run, super::super::wiring::RunHooks { runs: b.runs.clone() })
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn regression_quiet_move() {
+        for column in ["review", "backlog"] {
+            let b = board();
+            let (id, run, hooks) = active(&b, json!({"status":"done","scheduleId":"quiet"}));
+            // Quiet was already accepted when the final move arrived.
+            run.st.lock().quiet_end = Some(("Nothing new".into(), 0.0));
+            assert_eq!(hooks.request_self_move("b", &id, column), crate::tickets::hooks::SelfMove::Asked);
+            b.runs.clone().after_run(run).await;
+            assert_eq!(status(&b, &id), column);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn regression_review_actor() {
+        let b = board();
+        let (id, run, hooks) = active(&b, json!({"status":"backlog","deskUndo":{"id":"saved"}}));
+        hooks.request_self_move("b", &id, "review");
+        b.runs.clone().after_run(run).await;
+        let t = b.runs.get("b", &id).unwrap();
+        assert_eq!(t.status, "review");
+        assert!(!t.is(crate::git::pr::USER_HELD_REVIEW) && t.is("deskUndo"));
+        tokio::task::block_in_place(|| {
+            b.core.tickets.update("b", &id, &obj(json!({"status":"backlog"})), true).unwrap();
+            let t = b.core.tickets.update("b", &id, &obj(json!({"status":"review"})), true).unwrap();
+            assert!(t.is(crate::git::pr::USER_HELD_REVIEW) && !t.is("deskUndo"));
+        });
+    }
+
+    struct PlanHook(Weak<Families>);
+    impl crate::tickets::hooks::BoardHooks for PlanHook {
+        fn after_update(&self, slug: &str, id: &str, status: Option<&str>, user: bool, _: bool) -> futures_util::future::BoxFuture<'_, ()> {
+            if user && status == Some("ready") {
+                self.0.upgrade().unwrap().resume_stopped_plan(slug, id, "manual start");
+            }
+            Box::pin(async {})
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn regression_ready_actor() {
+        let b = board();
+        b.core.tickets.set_hooks(Arc::new(PlanHook(Arc::downgrade(&b.runs.families))));
+        let (id, run, hooks) = active(&b, json!({"status":"planning","main":true,"plan":{"state":"paused"},"deskUndo":true}));
+        ended(&b, json!({"parentId":id,"tool":true,"kind":"build","status":"backlog"}));
+        hooks.request_self_move("b", &id, "ready");
+        b.runs.state.lock().runs.clear();
+        b.runs.apply_self_move(&run).await;
+        let t = b.runs.get("b", &id).unwrap();
+        assert_eq!(t.status, "ready");
+        assert_eq!(t.plan_state(), Some("paused"));
+        assert!(t.is("deskUndo"));
+        tokio::task::block_in_place(|| {
+            b.core.tickets.update("b", &id, &obj(json!({"status":"review"})), true).unwrap();
+            b.core.tickets.update("b", &id, &obj(json!({"status":"ready"})), true).unwrap();
+            assert_ne!(b.runs.get("b", &id).unwrap().plan_state(), Some("paused"));
+        });
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn regression_one_session() {
+        for planning in [false, true] {
+            let b = board();
+            let (id, run, hooks) = active(&b, json!({"main":true,"status":if planning {"planning"} else {"review"}}));
+            if planning {
+                run.st.lock().chat = Some(Chat { mode:"refine".into(), ..Default::default() });
+            }
+            hooks.request_one_session("b", &id).unwrap();
+            b.runs.state.lock().runs.clear();
+            b.runs.apply_one_session(&run).await;
+            let t = b.runs.get("b", &id).unwrap();
+            assert!(!t.main && t.is("oneSessionStart") && !t.is("oneSessionAsked"));
+            assert_eq!(t.status, "ready");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn regression_later_move() {
+        let b = board();
+        let (id, run, hooks) = active(&b, json!({"main":true,"status":"review"}));
+        hooks.request_one_session("b", &id).unwrap();
+        hooks.request_self_move("b", &id, "backlog");
+        b.runs.clone().after_run(run).await;
+        let t = b.runs.get("b", &id).unwrap();
+        assert_eq!(t.status, "backlog");
+        assert!(t.main && !t.is("oneSessionAsked"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn regression_later_conversion() {
+        let b = board();
+        let (id, run, hooks) = active(&b, json!({"main":true,"status":"planning"}));
+        hooks.request_self_move("b", &id, "ready");
+        hooks.request_one_session("b", &id).unwrap();
+        assert!(!b.runs.get("b", &id).unwrap().is("startRequested"));
+        assert!(run.st.lock().self_move.is_none());
+        b.runs.state.lock().runs.clear();
+        b.runs.apply_one_session(&run).await;
+        assert!(!b.runs.get("b", &id).unwrap().main);
+    }
+
     /// A main ticket whose run asked for one session (saved on the ticket, as `request_one_session` does).
     fn asked(b: &Board) -> (String, Arc<ActiveRun>) {
-        let (id, run) = ended(b, json!({ "main": true, "status": "review", "outcome": "done", "sessionId": "s-1", "oneSessionAsked": true }), false);
+        let (id, run) = ended(b, json!({ "main": true, "status": "review", "outcome": "done", "sessionId": "s-1", "oneSessionAsked": true }));
         run.st.lock().self_move = None;
         (id, run)
     }
@@ -1546,14 +1628,13 @@ mod self_move_tests {
         use super::super::wiring::RunHooks;
         use crate::tickets::hooks::SelfMove;
         let b = board();
-        let (id, run) = ended(&b, json!({"main":true,"status":"planning"}), false);
+        let (id, run) = ended(&b, json!({"main":true,"status":"planning"}));
         run.st.lock().chat = Some(Chat { user:true, mode:"refine".into(), text:"Start building".into(), ..Default::default() });
         b.runs.state.lock().runs.insert(RunLoop::key("b", &id), run.clone());
         let hooks = RunHooks { runs: b.runs.clone() };
         assert_eq!(hooks.request_self_move("b", &id, "ready"), SelfMove::Asked);
         if change == "cancel" {
             b.runs.chat_now("b", &id, "Hold off, stay in Planning", ChatOptions::default()).unwrap();
-            assert_eq!(hooks.request_self_move("b", &id, "ready"), SelfMove::NeedsStart);
             assert!(!b.core.tickets.get("b", &id).unwrap().is("startRequested"));
         } else if change == "stop" {
             run.st.lock().started = true;
@@ -1569,7 +1650,7 @@ mod self_move_tests {
         } else if change == "steer" {
             let msg = obj(json!({"id":"withdraw","text":"Hold off, stay in Planning","state":"queued"}));
             b.runs.steer(&run, &msg);
-            assert_eq!(hooks.request_self_move("b", &id, "ready"), SelfMove::NeedsStart);
+            assert!(run.st.lock().self_move.is_none());
         } else if change == "replace" {
             b.core.tickets.set_hooks(Arc::new(ReplaceStart(Arc::downgrade(&b.runs))));
         }
@@ -1617,25 +1698,22 @@ mod self_move_tests {
     async fn pending_start_edited_restart() { pending_start("edit", true).await; }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn planning_blocks_direct_dispatch_and_recovers_an_explicit_chat_start() {
+    async fn planning_blocks_direct_dispatch_and_recovers_a_chat_start() {
         use super::super::wiring::RunHooks;
         use crate::tickets::hooks::SelfMove;
         let b = board();
-        let (main, run) = ended(&b, json!({"main":true,"status":"planning"}), false);
-        let (task, _) = ended(&b, json!({"tool":true,"parentId":main,"kind":"build","status":"ready"}), false);
+        let (main, run) = ended(&b, json!({"main":true,"status":"planning"}));
+        let (task, _) = ended(&b, json!({"tool":true,"parentId":main,"kind":"build","status":"ready"}));
         assert!(b.runs.start("b", &task, None, None).unwrap().contains("Planning"));
         assert!(!b.runs.is_running("b", &task));
         assert!(b.runs.requeue("b", &task).is_err());
         assert!(b.runs.start("b", &main, None, None).is_some());
-        let (ui, _) = ended(&b, json!({"title":"Improve UI", "status":"ready"}), false);
+        let (ui, _) = ended(&b, json!({"title":"Improve UI", "status":"ready"}));
         assert!(b.runs.start("b", &ui, None, None).unwrap().contains("Target design"));
         assert_eq!(status(&b, &ui), "planning");
         let hooks = RunHooks { runs: b.runs.clone() };
         run.st.lock().chat = Some(Chat { user:true, mode:"refine".into(), text:"go ahead with the design".into(), ..Default::default() });
         b.runs.state.lock().runs.insert(RunLoop::key("b", &main), run.clone());
-        assert_eq!(hooks.request_self_move("b", &main, "ready"), SelfMove::NeedsStart);
-        assert!(!b.core.tickets.get("b", &main).unwrap().is("startRequested"));
-        run.st.lock().chat.as_mut().unwrap().text = "Start building".into();
         assert_eq!(hooks.request_self_move("b", &main, "ready"), SelfMove::Asked);
         assert!(b.core.tickets.get("b", &main).unwrap().is("startRequested"));
         b.runs.state.lock().runs.clear();
@@ -1650,8 +1728,8 @@ mod self_move_tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_build_reply_resumes_when_the_user_answers() {
         let b = board();
-        let (id, mut run) = ended(&b, json!({"main":true, "status":"review", "outcome":"needs_input", "plan":{"state":"running"}}), false);
-        ended(&b, json!({"tool":true, "kind":"build", "parentId":id, "status":"ready"}), false);
+        let (id, mut run) = ended(&b, json!({"main":true, "status":"review", "outcome":"needs_input", "plan":{"state":"running"}}));
+        ended(&b, json!({"tool":true, "kind":"build", "parentId":id, "status":"ready"}));
         Arc::get_mut(&mut run).unwrap().no_edit = true;
         run.st.lock().chat = Some(Chat { mode:"act".into(), user:true, ..Default::default() });
         b.runs.begin(&run).unwrap();
@@ -1664,9 +1742,9 @@ mod self_move_tests {
     async fn legacy_planning_restart_requires_an_interrupted_build_to_resume() {
         let b = board();
         let family = |status: &str| {
-            let (id, _) = ended(&b, json!({"main":true,"status":"planning","plan":{"state":"running"}}), false);
-            ended(&b, json!({"tool":true,"parentId":id,"kind":"build","status":"done","runCount":1}), false);
-            let (task, _) = ended(&b, json!({"tool":true,"parentId":id,"kind":"build","status":status}), false);
+            let (id, _) = ended(&b, json!({"main":true,"status":"planning","plan":{"state":"running"}}));
+            ended(&b, json!({"tool":true,"parentId":id,"kind":"build","status":"done","runCount":1}));
+            let (task, _) = ended(&b, json!({"tool":true,"parentId":id,"kind":"build","status":status}));
             (id, task)
         };
         let (paused, queued) = family("ready");
@@ -1685,8 +1763,8 @@ mod self_move_tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn restart_after_plan_close_does_not_wake_the_finished_build() {
         let b = board();
-        let (id, _) = ended(&b, json!({"main":true, "status":"in_progress", "plan":{"state":"done"}}), false);
-        ended(&b, json!({"tool":true, "kind":"build", "parentId":id, "status":"done"}), false);
+        let (id, _) = ended(&b, json!({"main":true, "status":"in_progress", "plan":{"state":"done"}}));
+        ended(&b, json!({"tool":true, "kind":"build", "parentId":id, "status":"done"}));
         std::fs::remove_dir_all(b.runs.board_path("b").unwrap()).unwrap();
         let runs = b.runs.clone();
         tokio::task::spawn_blocking(move || runs.recover()).await.unwrap();

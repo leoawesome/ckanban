@@ -133,26 +133,16 @@ impl Who<'_> {
         {
             return Ok(Rights { planner: Some(planner), ..Default::default() });
         }
-        let requester = if mine { self.user_request_rights(slug, &run_id) } else { None };
-        if let Some(requester) = requester {
-            if target_id == Some(requester.id.as_str()) {
-                return Err((
-                    403,
-                    format!(
-                        "{} is this Planning chat's own ticket: ask the user to edit or stop it themselves (changing it from here would end this reply or start its work). Only moving it to done, backlog or ready works, when the user asks in this chat",
-                        requester.id
-                    ),
-                ));
-            }
-            return Ok(Rights { requester: Some(requester), ..Default::default() });
-        }
         if mine && target_id == Some(run_id.as_str()) {
-            return Err((
-                403,
-                format!(
-                    "{run_id} is this run's own ticket: it may only move it to done, backlog or ready, and only when the user asks for that in a message they typed in this ticket's chat (a work run that isn't a chat reply, a tool or a main ticket may move it to done on its own: it moves only if the run ends with status done); otherwise ask the user to change it on the board"
-                ),
-            ));
+            if self.hooks.run_state(slug, &run_id).active
+                && let Some(ticket) = self.tickets.get(slug, &run_id)
+            {
+                return Ok(Rights { runner: Some(ticket), ..Default::default() });
+            }
+            return Err((403, format!("{run_id} has no active run or chat reply")));
+        }
+        if mine && let Some(requester) = self.user_request_rights(slug, &run_id) {
+            return Ok(Rights { requester: Some(requester), ..Default::default() });
         }
         let planner = if mine { self.planner_rights(slug, &run_id) } else { None };
         if let Some(p) = &planner {
