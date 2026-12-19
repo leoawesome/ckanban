@@ -6383,7 +6383,11 @@ label.bset-row.disabled { cursor: default; }
 /* Reserve the whole target even with a fine pointer. Keep the coarse-pointer
    link margins from pulling More options into the sticky footer. */
 @media (max-width: 720px) {
-  select.feature-picker, #new-ticket-title, .tt-edit input.mono { min-height: var(--tap); }
+  select.feature-picker, #new-ticket-title, .new-board-name,
+  .tt-edit input:not([type=checkbox]), .tt-edit .form-actions .btn,
+  .sched-form-modal label.check-row { min-height: var(--tap); }
+  /* Keep the Tasks link's extended hit area inside its row, below Edit. */
+  .where-we-are .mini-link { min-width: var(--tap); min-height: var(--tap); }
   .link-btn.more-options { min-height: var(--tap); margin-block: 0; }
 }
 /* Loading: grey placeholders stand in for cards until the board's tickets arrive (no counts, no "empty" texts). */

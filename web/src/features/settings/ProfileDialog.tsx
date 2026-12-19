@@ -109,7 +109,7 @@ export function ProfileDialog({ onClose, onSaved }: {
 
         <label>
           <span>Name<span className="req" aria-hidden>*</span></span>
-          <input aria-required="true" value={name} onChange={(e) => f.typeName(e.target.value)} placeholder="My app" />
+          <input className="new-board-name" aria-required="true" value={name} onChange={(e) => f.typeName(e.target.value)} placeholder="My app" />
         </label>
         <VersionHistoryOffer path={path} onRepo={f.setRepo} />
 

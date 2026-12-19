@@ -30,7 +30,11 @@ test("connection actions have room for short labels", () => {
   expect(phone(css)).toMatch(/\.mcp-actions \.btn \{[^}]*min-width: var\(--tap\)/);
 });
 
-for (const selector of ["select.feature-picker", "#new-ticket-title", ".tt-edit input.mono", ".link-btn.more-options"]) {
+for (const selector of [
+  "select.feature-picker", "#new-ticket-title", ".link-btn.more-options",
+  ".new-board-name", ".tt-edit input:not([type=checkbox])", ".tt-edit .form-actions .btn",
+  ".where-we-are .mini-link", ".sched-form-modal label.check-row",
+]) {
   test(`${selector} reserves a full phone tap without relying on pointer type`, () => {
     const rules = phone(css).split("}").filter(rule => rule.split("{")[0].includes(selector));
     expect(rules.some(rule => rule.includes("min-height: var(--tap)"))).toBe(true);
