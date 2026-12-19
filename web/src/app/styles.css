@@ -6377,6 +6377,11 @@ label.bset-row.disabled { cursor: default; }
 .qc-phone .qc-thread .undo-bar { margin: 0 var(--sp-3) var(--sp-3); }
 @media (max-width: 720px) { .panel-main .undo-bar { margin: 0 var(--sp-3) var(--sp-3); } }
 .rewind-confirm { margin-top: var(--sp-3); padding: var(--sp-3h); border: 1px solid var(--warn); background: var(--surface); border-radius: var(--r-md); font-size: var(--fs-sm); }
+.rewind-confirm > [role="status"] { overflow-wrap: anywhere; }
+.rewind-confirm > [role="status"] p { margin: var(--sp-2h) 0; }
+@media (max-width: 720px) {
+  .rewind-confirm:not(.fork-confirm) .rewind-actions .btn { min-height: var(--tap); }
+}
 .rewind-confirm ul { margin: var(--sp-2h) 0; padding-left: var(--sp-5); }
 .rewind-warn { font-size: var(--fs-xs); color: var(--muted); margin-bottom: var(--sp-2h); }
 .rewind-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2h); }

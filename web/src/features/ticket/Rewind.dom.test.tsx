@@ -1,0 +1,104 @@
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { afterAll, afterEach, expect, test } from "bun:test";
+import type { RewindPreview } from "./Rewind";
+
+GlobalRegistrator.register();
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+afterAll(() => GlobalRegistrator.unregister());
+const { act, createElement } = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { RewindConfirm } = await import("./Rewind");
+
+const ready: RewindPreview = { blocked: null, files: [{ status: "M", path: "receipt.ts" }], filesReason: null };
+const reason = "Another ticket is editing this folder right now.";
+const host = document.body.appendChild(document.createElement("div"));
+const buttons = () => Array.from(host.querySelectorAll("button"), b => b.textContent);
+const click = (name: string) => act(() => { Array.from(host.querySelectorAll("button")).find(b => b.textContent === name)!.click(); });
+let root: ReturnType<typeof createRoot>;
+afterEach(() => act(() => root.unmount()));
+
+function open() {
+  root = createRoot(host);
+  const requests: { resolve: (p: RewindPreview) => void; reject: (e: Error) => void }[] = [];
+  const applied: boolean[] = [];
+  act(() => root.render(createElement(RewindConfirm, {
+    later: 3,
+    preview: () => new Promise<RewindPreview>((resolve, reject) => requests.push({ resolve, reject })),
+    apply: async files => { applied.push(files); },
+    onClose: () => root.render(null),
+    onError: message => { throw new Error(message); },
+  })));
+  return { requests, applied };
+}
+
+for (const files of [ready.files, null]) {
+  test(`blocked preview with ${files ? "changes" : "no files"} only offers retry and cancel`, async () => {
+    const { requests, applied } = open();
+    await act(async () => requests[0].resolve({ ...ready, blocked: reason, files }));
+    expect(host.textContent).toContain(reason);
+    expect(buttons()).toEqual(["Retry", "Cancel"]);
+    expect(applied).toEqual([]);
+  });
+}
+
+test("retry checks again, even after a second block and a network failure", async () => {
+  const { requests, applied } = open();
+  expect(buttons()).toEqual(["Cancel"]);
+  for (let i = 0; i < 2; i++) {
+    await act(async () => requests[i].resolve({ ...ready, blocked: reason + i }));
+    expect(host.querySelector('[role="status"]')?.textContent).toContain(reason + i);
+    expect(buttons()).toEqual(["Retry", "Cancel"]);
+    click("Retry");
+    expect(buttons()).toEqual(["Cancel"]);
+    expect(requests).toHaveLength(i + 2);
+  }
+  await act(async () => requests[2].reject(new Error("Offline")));
+  expect(host.textContent).toContain("Offline");
+  expect(buttons()).toEqual(["Retry", "Cancel"]);
+  click("Retry");
+  await act(async () => requests[3].resolve(ready));
+  expect(applied).toEqual([]);
+  expect(host.textContent).toContain("Files you edited yourself");
+  expect(buttons()).toEqual(["Rewind chat and files", "Chat only", "Cancel"]);
+  await act(async () => { click("Chat only"); });
+  expect(applied).toEqual([false]);
+});
+
+test("cancel ignores a late retry", async () => {
+  const { requests, applied } = open();
+  await act(async () => requests[0].resolve({ ...ready, blocked: reason }));
+  click("Retry");
+  click("Cancel");
+  await act(async () => requests[1].resolve(ready));
+  expect(host.textContent).toBe("");
+  expect(applied).toEqual([]);
+});
+
+test("Quick chat only rewinds chat on explicit choice", async () => {
+  const { requests, applied } = open();
+  await act(async () => requests[0].resolve({ blocked: null, files: null, filesReason: "quick-chat" }));
+  expect(buttons()).toEqual(["Rewind chat", "Cancel"]);
+  expect(applied).toEqual([]);
+  await act(async () => { click("Rewind chat"); });
+  expect(applied).toEqual([false]);
+});
+
+test("Escape cancels a pending check and a late failure stays closed", async () => {
+  const { requests, applied } = open();
+  const panel = host.querySelector('[role="group"]')!;
+  expect(document.activeElement).toBe(panel);
+  act(() => { panel.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  await act(async () => requests[0].reject(new Error("Late failure")));
+  expect(host.textContent).toBe("");
+  expect(applied).toEqual([]);
+});
+
+test("files need an explicit choice after an unblocked retry", async () => {
+  const { requests, applied } = open();
+  await act(async () => requests[0].resolve({ ...ready, blocked: reason }));
+  click("Retry");
+  await act(async () => requests[1].resolve(ready));
+  expect(applied).toEqual([]);
+  await act(async () => { click("Rewind chat and files"); });
+  expect(applied).toEqual([true]);
+});
