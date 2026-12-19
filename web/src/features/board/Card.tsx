@@ -25,6 +25,7 @@ import { BigChangeChip } from "./BigChangeChip";
 import { FixChecksRow } from "../ticket/FixChecks";
 import { bigChangeOf } from "./bigChange";
 import { sameFilesOthers } from "./sameFiles";
+import { TagChip } from "./Tags";
 import { IdeasChip } from "../ideas/IdeasChip";
 import { aiWaitLine, cardFamily, cardNote, folderShareText, folderWaitPill, familyLineText, partChip, cardHuddleLine, HUDDLE_WAIT, waitsForHuddle, HUDDLE_WORKING, huddleLineText, familyWorkingNames, finishMark, foldChips, overCap, previewShown, taskCount, tryLine, signInError, stepAge, stepsShown, stepsText, type FinishMark } from "./cardState";
 import { boardColumnOf } from "./columns";
@@ -187,7 +188,7 @@ export function cardOwnWorking(ticket: Ticket) {
 
 /**
  * queued: 1-based place in the queue (status `ready`, or a reply waiting for the folder). held: a pending daemon restart holds it.
- * PR, huddle, linked tickets and tags show only in the ticket panel, not on the card.
+ * PR, huddle and linked tickets show only in the ticket panel, not on the card.
  * limit: the board's slug and error toast, for the usage-limit buttons ("Continue now", auto-continue) and a stalled
  * run's Stop / Keep waiting / Restart.
  */
@@ -377,6 +378,11 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
         {arrival.isNew && <span className="arrived-dot" role="img" aria-label="New here" title="A teammate moved this card here" />}
         {ticket.title}
       </div>
+      {!!ticket.tags?.length && (
+        <div className="card-tags">
+          {ticket.tags.map(name => <TagChip key={name} name={name} />)}
+        </div>
+      )}
       {done && followUp}
       {part?.note && <div className="card-shown-note" title={part.note}>{part.note}</div>}
       {via && <div className="card-via" title={`Found in the step “${via}”`}>via {via}</div>}

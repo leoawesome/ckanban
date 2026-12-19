@@ -5510,6 +5510,8 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
 .vh-ok { background: var(--surface-2); color: var(--text); border-radius: var(--r-sm); padding: var(--sp-3) var(--sp-4); margin-top: var(--sp-3); font-size: var(--fs-sm); }
 
 /* tags: one color per name (--tag-h, a hue from tagStyle()), soft in light and dark mode */
+.card-tags { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-2h); }
+.card-tags .tag-chip { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .tag-chip {
   --tag-bg: hsl(var(--tag-h, 30) 70% 92%); --tag-fg: hsl(var(--tag-h, 30) 55% 27%);
   display: inline-flex; align-items: center; gap: var(--sp-1); font: inherit; font-size: var(--fs-2xs); font-weight: 600; line-height: 1.45;

@@ -78,3 +78,27 @@ test("manual navigation while waiting wins", async () => {
   show("");
   expect(open("review")).toBe(true);
 });
+
+for (const status of ["in_progress", "done"] as const) {
+  test(`${status} cards show only assigned tags under the title and follow edits`, () => {
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    const render = (tags?: string[]) => {
+      const ticket = { id: "one", title: "Ship", status, tags, suggestedTags: ["draft"] } as Ticket;
+      flushSync(() => root!.render(createElement(Board, {
+        tickets: [ticket], collapsed: new Set<Status>(), temporary: null,
+        setTemporary() {}, onCollapse() {}, onOpen() {}, onAdd() {}, onMove() {},
+      })));
+    };
+    render(["urgent", "mobile"]);
+    const card = document.querySelector('[data-ticket="one"]')!;
+    const labels = () => Array.from(card.querySelectorAll(".card-title + .card-tags > span.tag-chip"), el => el.textContent);
+    expect(labels()).toEqual(["#urgent", "#mobile"]);
+    expect(card.textContent).not.toContain("#draft");
+    render(["updated"]);
+    expect(labels()).toEqual(["#updated"]);
+    render([]);
+    expect(card.querySelector(".card-tags")).toBeNull();
+    render();
+    expect(card.querySelector(".tag-chip")).toBeNull();
+  });
+}
