@@ -273,6 +273,7 @@ export function App() {
     if (pick) setAiSwitchRequest(Date.now());
   };
   const [mcp, setMcp] = useState<McpState | null>(null);
+  const connectionsDirty = useRef<boolean | null>(null);
   const [connections, setConnections] = useState(false);
   const [schedules, setSchedules] = useState<Schedule[] | null>(null);
   const [schedulesOpen, setSchedulesOpen] = useState(false);
@@ -411,6 +412,12 @@ export function App() {
     settleMessagesEntry(history, location.hash, null, hashFor(slugRef.current), fromNotif);
     setMsgRoute(messagesRoute(location.hash));
     const onHash = (e: HashChangeEvent) => {
+      const next = parseHash().slug;
+      if (next && next !== slugRef.current && connectionsDirty.current &&
+          !window.confirm("Discard unsaved connection changes and switch boards?")) {
+        history.replaceState(history.state, "", new URL(e.oldURL).hash || hashFor(slugRef.current));
+        return;
+      }
       takeReadFromHash();
       let prev = "";
       try {
@@ -1381,7 +1388,7 @@ export function App() {
       </div>
 
       {connections && (
-        <ConnectionsDialog state={mcp} refreshKey={autoTick} onClose={() => setConnections(false)}
+        <ConnectionsDialog key={slug} dirtyRef={connectionsDirty} state={mcp} refreshKey={autoTick} onClose={() => setConnections(false)}
           board={profile ? { slug: profile.slug, name: profile.name } : null}
           onRunInTerminal={profile && health?.pty !== false ? (cmd) => { setConnections(false); runInTerminal(cmd); } : undefined} />
       )}

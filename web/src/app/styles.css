@@ -6039,6 +6039,7 @@ label.bset-row.disabled { cursor: default; }
   .bset-foot-note { font-size: var(--fs-sm); }
 }
 /* Connections window: tabs, one card per server, buttons in a fixed order on the right of the top line. */
+.cx-modal .form.mcp[hidden] { display: none; }
 .conn-tabs { padding: 0; margin-top: calc(-1 * var(--sp-1)); }
 .conn-count { margin-left: var(--sp-2h); background: var(--warn-soft); color: var(--warn); border-radius: var(--r-pill); font-size: var(--fs-2xs); padding: 0 var(--sp-2h); font-weight: 600; }
 .conn-section { display: flex; flex-direction: column; gap: var(--sp-3); }
@@ -6183,7 +6184,7 @@ label.bset-row.disabled { cursor: default; }
   .conn-actions .btn, .conn-paste-row .btn, .conn-add-pass { min-height: var(--tap); }
   .conn-card .mcp-target-row .icon-btn.mcp-copy { opacity: 1; }
   .conn-details > summary { padding: var(--sp-3) 0; font-size: var(--fs-sm); }
-  .conn-tabs button { flex: 1; }
+  .conn-tabs button { flex: 1; min-height: var(--tap); }
   .conn-paste-row input { font-size: var(--fs-lg); }
 }
 

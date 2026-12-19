@@ -50,7 +50,7 @@ export function ConnectionRow({ c, onOpen, onSignIn, signingIn }: {
  * + Add connection: an online service the board signs in to (every AI and automation can then use it), or a key for
  * a service that takes one. New connections start on for every AI and all boards.
  */
-export function AddConnectionForm({ onDone, onCancel }: { onDone: (note: string) => void; onCancel: () => void }) {
+export function AddConnectionForm({ active, onDone, onCancel }: { active: boolean; onDone: (note: string) => void; onCancel: () => void }) {
   const [kind, setKind] = useState<"signin" | "key">("signin");
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
@@ -117,7 +117,7 @@ export function AddConnectionForm({ onDone, onCancel }: { onDone: (note: string)
       {kind === "key" && (
         <label>
           Key
-          <SecretInput value={secret} onChange={(e) => setSecret(e.target.value)} aria-label="Key" />
+          <SecretInput key={String(active)} value={secret} onChange={(e) => setSecret(e.target.value)} aria-label="Key" />
         </label>
       )}
       <FormError>{err}</FormError>

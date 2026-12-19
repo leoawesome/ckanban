@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useImperativeHandle, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { KeyHint } from "./KeyHint";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -36,7 +36,9 @@ export function useFormDirty(dirty: boolean) {
  * On a phone it is a bottom sheet (sheet.ts): grab handle, swipe down to close, sized to what the keyboard leaves,
  * and it doesn't open the keyboard by itself unless it has a single field. The phone's Back gesture closes it (backEntry.ts).
  */
-export function Modal({ title, subtitle, onClose, children, wide, guard, guardKind = "draft", focusDialog, onKeys, className, bare, beforeClose, action, covered }: {
+export function Modal({ dirtyRef, title, subtitle, onClose, children, wide, guard, guardKind = "draft", focusDialog, onKeys, className, bare, beforeClose, action, covered }: {
+  /** Lets board navigation consult the same guard as Close. */
+  dirtyRef?: React.Ref<boolean>;
   title: string;
   /** Supply a boolean for sheets that stay in history underneath a ticket, true while covered. */
   covered?: boolean;
@@ -77,6 +79,7 @@ export function Modal({ title, subtitle, onClose, children, wide, guard, guardKi
     return next;
   }), []);
   const guarded = guard || dirtyForms.size > 0;
+  useImperativeHandle(dirtyRef, () => guarded, [guarded]);
   const kind = guard ? guardKind : "changes";
   const tryClose = () => (guarded ? setAsking(true) : onClose());
   useLayer(tryClose, { active: !covered });

@@ -86,7 +86,13 @@ export function needsAttention(s: McpServer): boolean {
  * Claude's own connectors folded below it (Claude only, with Share with every AI), and the Keys tab. A row's
  * "Who can use it" opens that connection's page (ConnectionPage.tsx); on a phone it is its own screen.
  */
-export function ConnectionsDialog({ state, refreshKey = 0, onClose, onRunInTerminal, board: thisBoard }: {
+export function ConnectionsDialog(props: ConnectionsProps) {
+  // All local state, including pending config requests, belongs to one board.
+  return <BoardConnections key={props.board?.slug} {...props} />;
+}
+
+type ConnectionsProps = {
+  dirtyRef?: React.Ref<boolean>;
   state: McpState | null;
   /** The board the window was opened from: its keys come first in the Keys tab. */
   board?: BoardRef | null;
@@ -95,7 +101,19 @@ export function ConnectionsDialog({ state, refreshKey = 0, onClose, onRunInTermi
   onClose: () => void;
   /** Opens the board's terminal and runs the command there. Missing when there's no terminal (no profile). */
   onRunInTerminal?: (command: string) => void;
-}) {
+};
+
+type Edit = {
+  name: string;
+  scope: McpServer["scope"];
+  board?: string;
+  target: string;
+  transport: McpServer["transport"];
+  config?: McpConfig;
+  error?: string;
+};
+
+function BoardConnections({ state, refreshKey = 0, onClose, onRunInTerminal, board: thisBoard, dirtyRef }: ConnectionsProps) {
   const [tab, setTab] = useState<"connections" | "keys">("connections");
   const [adding, setAdding] = useState(false);
   const [addingClaude, setAddingClaude] = useState(false);
@@ -103,7 +121,7 @@ export function ConnectionsDialog({ state, refreshKey = 0, onClose, onRunInTermi
   const [busy, setBusy] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{ kind: "remove" | "logout"; server: McpServer } | null>(null);
   const [showIdle, setShowIdle] = useState(false);
-  const [editing, setEditing] = useState<McpConfig | null>(null);
+  const [editing, setEditing] = useState<Edit | null>(null);
   // Command to show with a Copy button when there is no terminal to run it in.
   const [manual, setManual] = useState<{ server: string; command: string } | null>(null);
   const [copied, setCopied] = useState(false);
@@ -234,10 +252,30 @@ export function ConnectionsDialog({ state, refreshKey = 0, onClose, onRunInTermi
     const line = cfg?.commandLine ?? (s.target && !s.target.includes("***") ? s.target : null);
     run(s.name, line ? `cd ~ && ${line}` : `claude mcp get ${shellQuote(s.name)}`);
   });
-  const startEdit = (s: McpServer) => act(`edit:${s.name}`, async () => {
+  const editBoard = (s: McpServer) => s.scope === "board" ? targetBoard(s, thisBoard) : undefined;
+  const matches = (edit: Edit, s: McpServer) => edit.name === s.name && edit.scope === s.scope &&
+    edit.board === editBoard(s) && edit.target === s.target && edit.transport === s.transport;
+  // Forget removed or retargeted edits before rendering, even while hidden or still loading.
+  if (editing && !servers.some((s) => matches(editing, s))) setEditing(null);
+
+  const startEdit = async (s: McpServer) => {
+    const board = editBoard(s);
+    if (board === "") return;
+    const request: Edit = { name: s.name, scope: s.scope, board, target: s.target, transport: s.transport };
     setAddingClaude(false);
-    setEditing(await api.mcpConfig(s.name, s.scope === "board" ? targetBoard(s, thisBoard) : undefined));
-  });
+    setErr(null);
+    setEditing(request);
+    // Only the exact request still selected may install its result, even after remove and re-add.
+    try {
+      const config = await api.mcpConfig(s.name, board);
+      if (config.name !== s.name || config.scope !== s.scope || (config.board && config.board !== board)) {
+        throw new Error("This tool changed. Refresh and try again.");
+      }
+      setEditing((current) => current === request ? { ...request, config } : current);
+    } catch (e: any) {
+      setEditing((current) => current === request ? { ...request, error: e.message } : current);
+    }
+  };
 
   // Claude's own (Claude only). Tools an old board kept ("board") are programs every AI on that board gets: listed with
   // the connections. "Needs attention" first, then connected; claude.ai connectors never set up stay folded away.
@@ -261,6 +299,7 @@ export function ConnectionsDialog({ state, refreshKey = 0, onClose, onRunInTermi
   );
 
   const card = (s: McpServer) => {
+    const edit = editing && matches(editing, s) ? editing : null;
     const [label, tone] = statusBadge(s);
     const login = s.login;
     const waiting = login?.state === "waiting";
@@ -304,8 +343,8 @@ export function ConnectionsDialog({ state, refreshKey = 0, onClose, onRunInTermi
             )}
             {own && (
               <>
-                <button className="btn small" disabled={busy === `edit:${s.name}`} onClick={() => (editing?.name === s.name ? setEditing(null) : startEdit(s))}>
-                  {editing?.name === s.name ? "Close" : "Edit"}
+                <button className="btn small" disabled={editBoard(s) === "" || !!(edit && !edit.config && !edit.error)} onClick={() => edit?.config ? setEditing(null) : startEdit(s)}>
+                  {edit?.config ? "Close" : "Edit"}
                 </button>
                 <button className="btn small ghost danger" onClick={() => setConfirm({ kind: "remove", server: s })}>Remove</button>
               </>
@@ -412,9 +451,10 @@ export function ConnectionsDialog({ state, refreshKey = 0, onClose, onRunInTermi
             </button>
           </div>
         )}
-        {editing?.name === s.name && (
-          <AddServerForm key={s.name} initial={editing} editBoard={s.scope === "board" ? targetBoard(s, thisBoard) : undefined}
-            onAdded={() => { setEditing(null); setChanged(true); }} onCancel={() => setEditing(null)} />
+        <FormError>{edit?.error}</FormError>
+        {edit?.config && (
+          <AddServerForm active={active} initial={edit.config} editBoard={edit.board}
+            onAdded={() => { setEditing((current) => current === edit ? null : current); setChanged(true); }} onCancel={() => setEditing(null)} />
         )}
       </div>
     );
@@ -454,8 +494,9 @@ export function ConnectionsDialog({ state, refreshKey = 0, onClose, onRunInTermi
   );
 
   const pageOpen = !!(open && conns);
+  const active = !pageOpen && tab === "connections";
   return (
-    <Modal title={pageOpen ? open!.name : "Connections"} onClose={onClose} wide bare={pageOpen} className="cx-modal">
+    <Modal dirtyRef={dirtyRef} title={pageOpen ? open!.name : "Connections"} onClose={onClose} wide bare={pageOpen} className="cx-modal">
       {pageOpen && (
         <>
           <ConnectionPage key={open!.id} c={open!} state={conns!} onBack={() => setPage(null)} onSignIn={connSignIn} signingIn={busy === `conn:${open!.id}`}
@@ -464,19 +505,20 @@ export function ConnectionsDialog({ state, refreshKey = 0, onClose, onRunInTermi
           {err && <FormError className="cx-page-note">{err}</FormError>}
         </>
       )}
-      {!pageOpen && <div className="form mcp">
+      {/* Keep drafts and their Modal dirty registrations alive through detail and tab changes.
+          React 18 passes inert through as a string attribute. */}
+      <div className="form mcp" hidden={pageOpen} {...(pageOpen && { inert: "" })}>
         <div className="tabs conn-tabs" role="tablist" aria-label="Connections" onKeyDown={tabKeys(TABS, tab, setTab, `${tabIds}-tab-`)}>
           {TABS.map((t) => (
-            <button key={t} role="tab" id={`${tabIds}-tab-${t}`} aria-controls={`${tabIds}-panel`} aria-selected={tab === t} tabIndex={tab === t ? 0 : -1}
+            <button key={t} role="tab" id={`${tabIds}-tab-${t}`} aria-controls={`${tabIds}-panel-${t}`} aria-selected={tab === t} tabIndex={tab === t ? 0 : -1}
               className={tab === t ? "active" : ""} onClick={() => setTab(t)}>
               {t === "connections" ? "Connections" : "Keys"}
             </button>
           ))}
         </div>
         <FormError>{err}</FormError>
-        <div className="conn-panel" role="tabpanel" id={`${tabIds}-panel`} aria-labelledby={`${tabIds}-tab-${tab}`}>
-        {tab === "connections" && (
-          <>
+        <div className="conn-panel" role="tabpanel" id={`${tabIds}-panel-connections`} aria-labelledby={`${tabIds}-tab-connections`}
+          hidden={tab !== "connections"} {...(tab !== "connections" && { inert: "" })}>
             <span className="muted small">Sign in once here. Every AI on your boards (Claude, Codex, Gemini, Grok) and your automations can use these.</span>
             <div className="mcp-toolbar cx-toolbar">
               {!adding && addButton}
@@ -487,7 +529,7 @@ export function ConnectionsDialog({ state, refreshKey = 0, onClose, onRunInTermi
               <button className="btn small" disabled={!!state?.checking} onClick={refresh}>Refresh</button>
             </div>
             {note && <div className="mcp-msg info">{note}</div>}
-            {adding && <AddConnectionForm onDone={(msg) => { setAdding(false); setNote(msg); loadConns(); }} onCancel={() => setAdding(false)} />}
+            {adding && <AddConnectionForm active={active} onDone={(msg) => { setAdding(false); setNote(msg); loadConns(); }} onCancel={() => setAdding(false)} />}
             {!conns && <LoadState error={connsErr} onRetry={() => void loadConns()} className="conn-loading" />}
             {conns && !list.length && !boardPrograms.length && !adding && (
               <EmptyState icon={<PlugIcon size={20} />} title="No connections yet" actions={addButton}>
@@ -536,14 +578,13 @@ export function ConnectionsDialog({ state, refreshKey = 0, onClose, onRunInTermi
                 </div>
               )}
               {addingClaude
-                ? <AddServerForm onAdded={() => { setAddingClaude(false); setChanged(true); }} onCancel={() => setAddingClaude(false)} />
+                ? <AddServerForm active={active} onAdded={() => { setAddingClaude(false); setChanged(true); }} onCancel={() => setAddingClaude(false)} />
                 : <button className="link-btn small cx-add-claude" onClick={() => { setEditing(null); setAddingClaude(true); }}>+ Add a tool for Claude only</button>}
             </details>
             <AgentsSection />
-          </>
-        )}
-        {tab === "keys" && (
-          <>
+        </div>
+        <div className="conn-panel" role="tabpanel" id={`${tabIds}-panel-keys`} aria-labelledby={`${tabIds}-tab-keys`}
+          hidden={tab !== "keys"} {...(tab !== "keys" && { inert: "" })}>
             <span className="muted small">
               Keys you saved when a teammate asked for them. They are saved on this {machine()} only, for one board: the runs on that board get each one under its name, without seeing it. Delete one and new runs no longer get it.
             </span>
@@ -555,10 +596,8 @@ export function ConnectionsDialog({ state, refreshKey = 0, onClose, onRunInTermi
                 {boardKeys.filter((p) => p.board === slug).map(keyRow)}
               </div>
             ))}
-          </>
-        )}
         </div>
-      </div>}
+      </div>
       {removePass && (
         <ConfirmDialog title={`Delete the key ${removePass.name}?`} confirmLabel="Delete" busyLabel="Deleting…"
           onCancel={() => setRemovePass(null)}
@@ -666,8 +705,8 @@ type Pair = { k: string; v: string };
  * Add or edit a tool. `board`: the board the window belongs to, for the "Only this board" choice (adding only).
  * `editBoard`: editing a board-only tool, saved back to that board's tools.
  */
-function AddServerForm({ onAdded, initial, onCancel, board, editBoard }: {
-  onAdded: () => void; initial?: McpConfig; onCancel?: () => void; board?: BoardRef | null; editBoard?: string;
+function AddServerForm({ active, onAdded, initial, onCancel, board, editBoard }: {
+  active: boolean; onAdded: () => void; initial?: McpConfig; onCancel?: () => void; board?: BoardRef | null; editBoard?: string;
 }) {
   const [name, setName] = useState(initial?.name ?? "");
   const [transport, setTransport] = useState<McpTransport>(initial?.transport ?? "stdio");
@@ -757,7 +796,7 @@ function AddServerForm({ onAdded, initial, onCancel, board, editBoard }: {
           <div key={i} className="mcp-pair">
             <input value={p.k} onChange={(e) => setPair(i, { k: e.target.value })} placeholder={stdio ? "API_KEY" : "Authorization"}
               aria-label={stdio ? "Variable name" : "Header name"} spellCheck={false} autoCapitalize="off" autoCorrect="off" />
-            <SecretInput value={p.v} onChange={(e) => setPair(i, { v: e.target.value })} placeholder="value" aria-label="Value" />
+            <SecretInput key={String(active)} value={p.v} onChange={(e) => setPair(i, { v: e.target.value })} placeholder="value" aria-label="Value" />
             <button type="button" className="icon-btn" aria-label="Remove" onClick={() => setPairs((ps) => ps.filter((_, j) => j !== i))}><CloseIcon /></button>
           </div>
         ))}
