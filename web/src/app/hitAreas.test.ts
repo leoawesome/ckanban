@@ -43,3 +43,8 @@ for (const selector of [
     }
   });
 }
+
+test("schedule checkbox labels reserve a full desktop click before the phone override", () => {
+  const rows = css.split("}").filter(rule => rule.includes(".sched-form-modal label.check-row"));
+  expect(rows[0]).toContain("min-height: var(--sp-6)");
+});

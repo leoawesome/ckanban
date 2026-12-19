@@ -3045,6 +3045,7 @@ button.badge.job-chip:hover { filter: brightness(0.96); text-decoration: underli
 .mcp-add input.mono { font-family: var(--mono); font-size: var(--fs-sm); }
 .mcp-add label.check-row { flex-direction: row; align-items: center; justify-content: flex-start; gap: var(--sp-3); font-weight: 500; }
 .mcp-add label.check-row input { width: auto; flex: none; margin: 0; }
+.sched-form-modal label.check-row { min-height: var(--sp-6); }
 .field-help-tight { margin-top: calc(-1 * var(--sp-2h)); }
 .badge.sched { background: var(--info-soft); color: var(--info); }
 /* A schedule's ticket waiting in Ready for its AI: why, in plain words. */
