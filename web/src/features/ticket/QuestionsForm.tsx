@@ -46,7 +46,7 @@ function AnswerBox({ value, onChange, onEnter, autoFocus, disabled, placeholder,
       onKeyDown={(e) => {
         if (enterSends(e)) {
           e.preventDefault();
-          onEnter();
+          if (!e.repeat) onEnter();
         }
       }} />
   );
@@ -215,7 +215,14 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
   if (answered) return <AnsweredCard questions={questions} answer={answer} />;
 
   const onKey = (e: React.KeyboardEvent) => {
-    if (disabled || (e.target as HTMLElement).tagName === "INPUT" || (e.target as HTMLElement).tagName === "TEXTAREA") return;
+    const { tagName } = e.target as HTMLElement;
+    if (tagName === "INPUT" || tagName === "TEXTAREA") return;
+    // A held Enter can follow focus from Change to the card or activate Send again after a failure.
+    if (e.key === "Enter" && e.repeat) {
+      e.preventDefault();
+      return;
+    }
+    if (disabled) return;
     if (!summary && /^[1-9]$/.test(e.key)) {
       const opt = q.options[Number(e.key) - 1];
       if (opt) pick(opt.label);
@@ -223,7 +230,7 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
         e.preventDefault(); // the digit isn't typed into the field it moves to
         otherRef.current?.focus();
       }
-    } else if (e.key === "Enter") {
+    } else if (e.key === "Enter" && e.target === e.currentTarget) {
       e.preventDefault();
       if (summary) send(); else next();
     } else if ((e.key === "ArrowLeft" || e.key === "Backspace") && step > 0) {
