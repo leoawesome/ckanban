@@ -1,15 +1,52 @@
-import { useCallback, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { useLayoutEffect, useCallback, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { flushSync } from "react-dom";
-import { api, type TicketPage, type Job, type Schedule, type Ticket } from "../lib/api";
+import { api, type TicketPage, type Ticket } from "../lib/api";
 import { doneCursor, doneDrifted, heldDoneHead, mergeTickets, reloadAsk, takeReload, unseenDone } from "../features/board/donePaging";
 import { toast } from "../components/toast";
 
+// Each list has its own request order. Reconnects can supersede a pending read,
+// but repeated Retry clicks must not issue a second request.
+function useScheduleList<T>(slugRef: MutableRefObject<string | null>, read: (slug: string) => Promise<T[]>) {
+  const slug = slugRef.current;
+  const [rows, setRows] = useState<T[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const sequence = useRef(0);
+  const manual = useRef(false);
+  useLayoutEffect(() => {
+    setRows(null);
+    setFailed(false);
+    setRetrying(false);
+    manual.current = false;
+    return () => { sequence.current++; };
+  }, [slug]);
+
+  const load = useCallback(async (board: string, retry = false) => {
+    if (board !== slugRef.current || (retry && manual.current)) return;
+    const id = ++sequence.current;
+    manual.current = retry;
+    setRetrying(retry);
+    const current = () => sequence.current === id && slugRef.current === board;
+    try {
+      const list = await read(board);
+      if (!current()) return;
+      setRows(list);
+      setFailed(false);
+    } catch {
+      if (current()) setFailed(true);
+    } finally {
+      if (current()) {
+        manual.current = false;
+        setRetrying(false);
+      }
+    }
+  }, [slugRef, read]);
+  return { rows, setRows, load, feedback: { failed, retrying, retry: () => slug && load(slug, true) } };
+}
+
 /** Loading the board's tickets (Done a page at a time), schedules and jobs (moved from App.tsx). */
-export function useBoardData({ schedulesTimer, setJobs, setLoadedSlug, setSchedules, setTickets, slugRef, tickets }: {
-  schedulesTimer: MutableRefObject<ReturnType<typeof setTimeout> | null>;
-  setJobs: Dispatch<SetStateAction<Job[] | null>>;
+export function useBoardData({ setLoadedSlug, setTickets, slugRef, tickets }: {
   setLoadedSlug: Dispatch<SetStateAction<string | null>>;
-  setSchedules: Dispatch<SetStateAction<Schedule[] | null>>;
   setTickets: Dispatch<SetStateAction<Ticket[]>>;
   slugRef: MutableRefObject<string | null>;
   tickets: Ticket[];
@@ -92,20 +129,21 @@ export function useBoardData({ schedulesTimer, setJobs, setLoadedSlug, setSchedu
     if (!takeTickets(board, page)) return;
     for (const t of page.tickets) if (t.status === "done") extraIds.current.add(t.id);
   }, [takeTickets]);
-  const loadSchedules = useCallback((board: string) => api.schedules(board).then((list) => {
-    // Ignore a late answer for a board we already left.
-    if (slugRef.current === board) setSchedules(list);
-  }).catch(() => {}), []);
-  const loadJobs = useCallback((board: string) => api.jobs(board).then((list) => {
-    if (slugRef.current === board) setJobs(list);
-  }).catch(() => {}), []);
+  const { rows: schedules, load: loadSchedules, feedback: scheduleRead } = useScheduleList(slugRef, api.schedules);
+  const { rows: jobs, setRows: setJobs, load: loadJobs, feedback: jobRead } = useScheduleList(slugRef, api.jobs);
+  const schedulesTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const slug = slugRef.current;
+  useLayoutEffect(() => () => {
+    if (schedulesTimer.current) clearTimeout(schedulesTimer.current);
+    schedulesTimer.current = null;
+  }, [slug]);
   // Fires and ticket changes move "next run", "running" and errors: refetch for the computed fields.
   const refreshSchedulesSoon = useCallback((board: string) => {
-    if (schedulesTimer.current) return;
+    if (board !== slugRef.current || schedulesTimer.current) return;
     schedulesTimer.current = setTimeout(() => {
       schedulesTimer.current = null;
       loadSchedules(board);
     }, 300);
   }, [loadSchedules]);
-  return { doneLoading, donePaged, doneUnseen, doneUnseenRef, extraIds, loadJobs, loadMoreDone, loadSchedules, loadTickets, refreshSchedulesSoon, setDoneUnseen, takeExtra, ticketsRef };
+  return { jobs, setJobs, schedules, jobRead, scheduleRead, doneLoading, donePaged, doneUnseen, doneUnseenRef, extraIds, loadJobs, loadMoreDone, loadSchedules, loadTickets, refreshSchedulesSoon, setDoneUnseen, takeExtra, ticketsRef };
 }

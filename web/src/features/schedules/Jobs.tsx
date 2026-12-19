@@ -163,14 +163,13 @@ export function JobRow({ slug, job, tickets, onOpenTicket, showSource = true }: 
 /** The Schedules dialog's Upcoming list: one-time jobs; filter: only one ticket's. */
 export function UpcomingJobs({ slug, jobs, tickets, filter, onFilter, onOpenTicket }: {
   slug: string;
-  jobs: Job[] | null;
+  jobs: Job[];
   tickets: Ticket[];
   filter: string | null;
   onFilter: (ticketId: string | null) => void;
   onOpenTicket: (id: string) => void;
 }) {
   const [showOver, setShowOver] = useState(false);
-  if (!jobs) return <div className="muted">Loading…</div>;
   const { open, over } = jobsToShow(jobs, filter);
   const filterTicket = filter ? tickets.find((t) => t.id === filter) : undefined;
   const row = (j: Job) => <JobRow key={j.id} slug={slug} job={j} tickets={tickets} onOpenTicket={onOpenTicket} showSource={!filter} />;

@@ -115,14 +115,37 @@ function ticketBadge(t: { status: Status; outcome: Outcome; running?: boolean })
   return <span className="badge stopped">{t.status}</span>;
 }
 
+type ListRead = { failed: boolean; retrying: boolean; retry: () => void };
+
+function ListFeedback({ name, read, loaded }: { name: string; read: ListRead; loaded: boolean }) {
+  const retry = () => {
+    if (read.retrying) return;
+    document.getElementById(`schedule-${name}`)?.focus();
+    read.retry();
+  };
+  if (!read.failed && !read.retrying) {
+    return loaded ? null : <LoadState onRetry={retry} rows={2} className="sched-loading" />;
+  }
+  return (
+    <div className="load-banner err">
+      <span role="status">{read.retrying ? `Retrying ${name}…${loaded ? " Results may be out of date." : ""}` :
+        loaded ? `Couldn't refresh ${name}. Results may be out of date.` : `Couldn't load ${name}.`}</span>
+      <button type="button" className="btn small" aria-label={`Retry ${name}`} aria-disabled={read.retrying}
+        onClick={retry}>Retry</button>
+    </div>
+  );
+}
+
 /**
  * Upcoming one-time jobs (jobFilter: only those one ticket scheduled), then the board's recurring ticket templates:
  * each cron tick creates a ticket that runs right away.
  */
-export function SchedulesDialog({ profile, schedules, jobs, jobFilter, onJobFilter, tickets, onOpenTicket, onClose }: {
+export function SchedulesDialog({ profile, schedules, jobs, jobRead, scheduleRead, jobFilter, onJobFilter, tickets, onOpenTicket, onClose }: {
   profile: Profile;
   schedules: Schedule[] | null;
   jobs: Job[] | null;
+  jobRead: ListRead;
+  scheduleRead: ListRead;
   jobFilter: string | null;
   onJobFilter: (ticketId: string | null) => void;
   tickets: Ticket[];
@@ -306,11 +329,12 @@ export function SchedulesDialog({ profile, schedules, jobs, jobFilter, onJobFilt
     <Modal title={`Schedules · ${profile.name}`} onClose={onClose} wide className={phone ? "sched-modal" : undefined}>
       <div className="form mcp">
         <section className="sched-group">
-          <h3 className="sched-heading">Upcoming</h3>
+          <h3 id="schedule-Upcoming" tabIndex={-1} className="sched-heading">Upcoming</h3>
           <span className="muted small">Runs once, at the set time.</span>
-          <UpcomingJobs slug={profile.slug} jobs={jobs} tickets={tickets} filter={jobFilter} onFilter={onJobFilter} onOpenTicket={onOpenTicket} />
+          <ListFeedback name="Upcoming" read={jobRead} loaded={!!jobs} />
+          {jobs && <UpcomingJobs slug={profile.slug} jobs={jobs} tickets={tickets} filter={jobFilter} onFilter={onJobFilter} onOpenTicket={onOpenTicket} />}
         </section>
-        {!jobFilter && <h3 className="sched-heading">Recurring</h3>}
+        {!jobFilter && <h3 id="schedule-Recurring" tabIndex={-1} className="sched-heading">Recurring</h3>}
         {!jobFilter && <>
         {schedules && schedules.length > 0 && (
           <div className="sched-summary">
@@ -334,7 +358,7 @@ export function SchedulesDialog({ profile, schedules, jobs, jobFilter, onJobFilt
         </div>
         <FormError>{err}</FormError>
         {note && <div className="muted small" role="status">{note}</div>}
-        {!schedules && <LoadState onRetry={() => location.reload()} rows={3} className="sched-loading" />}
+        <ListFeedback name="Recurring" read={scheduleRead} loaded={!!schedules} />
         {schedules && !schedules.length && (
           <EmptyState icon={<ClockIcon size={20} />} title="No recurring schedules yet" actions={!phone && newButton}>
             Each one starts a ticket on a timer. For example: a nightly dependency audit, a weekly changelog draft, or a daily "fix failing CI".

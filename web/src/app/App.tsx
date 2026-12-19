@@ -6,7 +6,7 @@ import { orderBoards } from "../lib/boardOrder";
 import { useViewportFit } from "../lib/sheet";
 import { markOpened } from "../features/board/cardState";
 import { setLearnedVersions } from "../lib/models";
-import { api, copy, onReconnect, subscribe, waitsForSlot, type Health, type InboxItem, type Job, type McpState, type Profile, type Schedule, type Status, type Ticket } from "../lib/api";
+import { api, copy, onReconnect, subscribe, waitsForSlot, type Health, type InboxItem, type McpState, type Profile, type Status, type Ticket } from "../lib/api";
 import { avatarColor, avatarLetter } from "../features/avatar/avatar";
 import { BugReportDialog } from "../features/settings/BugReportDialog";
 import { AutomationsDialog } from "../features/schedules/AutomationsDialog";
@@ -280,10 +280,8 @@ export function App() {
   const [mcp, setMcp] = useState<McpState | null>(null);
   const connectionsDirty = useRef<boolean | null>(null);
   const [connections, setConnections] = useState(false);
-  const [schedules, setSchedules] = useState<Schedule[] | null>(null);
   const [schedulesOpen, setSchedulesOpen] = useState(false);
   // One-time scheduled jobs (Schedules → Upcoming, the chip on the ticket that scheduled them); jobFilter: one ticket's only.
-  const [jobs, setJobs] = useState<Job[] | null>(null);
   const [jobFilter, setJobFilter] = useState<string | null>(null);
   const openSchedules = useCallback((ticketId: string | null = null) => {
     setJobFilter(ticketId);
@@ -310,7 +308,6 @@ export function App() {
     return () => window.removeEventListener(OPEN_AUTOMATIONS_EVENT, on);
   }, []);
   const [autoTick, setAutoTick] = useState(0);
-  const schedulesTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const phone = usePhone();
   // Looks (features/looks): the look this device shows in the board area, and the Looks list.
   const lookUse = useLookChoice().use;
@@ -378,10 +375,10 @@ export function App() {
   const slugRef = useRef(slug);
   slugRef.current = slug;
   const {
-    doneLoading, donePaged, doneUnseen, doneUnseenRef, extraIds, loadJobs, loadMoreDone, loadSchedules, loadTickets,
+    doneLoading, donePaged, doneUnseen, doneUnseenRef, extraIds, jobs, setJobs, schedules, jobRead, scheduleRead, loadJobs, loadMoreDone, loadSchedules, loadTickets,
     refreshSchedulesSoon, setDoneUnseen, takeExtra, ticketsRef,
   } = useBoardData({
-    schedulesTimer, setJobs, setLoadedSlug, setSchedules, setTickets, slugRef, tickets,
+    setLoadedSlug, setTickets, slugRef, tickets,
   });
 
   const {
@@ -651,8 +648,6 @@ export function App() {
     donePaged.current = new Set();
     extraIds.current = new Set();
     setLoadedSlug(null);
-    setSchedules(null);
-    setJobs(null);
     loadTickets(slug).catch((e) => setError(e.message));
     loadSchedules(slug);
     loadJobs(slug);
@@ -1447,7 +1442,7 @@ export function App() {
           }} />
       )}
       {schedulesOpen && profile && (
-        <SchedulesDialog profile={profile} schedules={schedules} jobs={jobs} jobFilter={jobFilter} onJobFilter={setJobFilter} tickets={tickets} onClose={() => setSchedulesOpen(false)}
+        <SchedulesDialog key={profile.slug} profile={profile} jobRead={jobRead} scheduleRead={scheduleRead} schedules={schedules} jobs={jobs} jobFilter={jobFilter} onJobFilter={setJobFilter} tickets={tickets} onClose={() => setSchedulesOpen(false)}
           onOpenTicket={(id) => { setSchedulesOpen(false); openTicket(id); }} />
       )}
       {automationsOpen && profile && (
