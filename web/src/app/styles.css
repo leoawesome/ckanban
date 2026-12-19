@@ -6548,13 +6548,14 @@ button.fc-chip:hover, button.fc-chip[aria-expanded="true"] { color: var(--text);
 .result-by { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--sp-2); font-size: var(--fs-sm); }
 .result-by time { margin-left: auto; font-size: var(--fs-xs); color: var(--muted); }
 .result-role, .result-role > span { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--k); }
-.result-role { font-size: var(--fs-xs); font-weight: 500; }
+.mate-turn .turn-name b { overflow-wrap: anywhere; }
+.result-role { white-space: nowrap; font-size: var(--fs-xs); font-weight: 500; }
 .team-msg { flex: none; width: 100%; max-width: 72ch; border-block: 1px solid var(--border); }
 .team-row + .team-row { border-top: 1px solid var(--border); }
 .team-row .result-head { align-items: flex-start; padding: var(--sp-3) 0; gap: var(--sp-3h); }
 .result-main { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .result-outcome { display: flex; gap: var(--sp-2h); margin-top: var(--sp-1); }
-.result-outcome > [aria-hidden], .result-outcome .passed { color: var(--ok); display: inline-flex; align-items: center; height: 1.5em; }
+.result-outcome > [aria-hidden], .result-outcome .passed { flex: none; white-space: nowrap; color: var(--ok); display: inline-flex; align-items: center; height: 1.5em; }
 .result-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .team-row:not(:only-child) .result-preview { -webkit-line-clamp: 1; }
 .alert-msg { width: 100%; max-width: 72ch; border-radius: var(--r-bubble); border-bottom-left-radius: var(--r-sm); overflow: hidden; }

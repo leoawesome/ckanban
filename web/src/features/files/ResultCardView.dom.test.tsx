@@ -64,3 +64,32 @@ test("a question and a failed check stay separate and open, older alerts start c
   expect(document.querySelector(".bad.open")?.textContent).toContain("Found a problem");
   expect(document.querySelector(".bad:not(.open)")?.textContent).toContain("Blocked");
 });
+
+const { BotNames, botNames } = await import("../../hooks/botNames");
+
+test("saved results follow board handles on success, problems and questions without exposing IDs", () => {
+  const author = "a".repeat(32);
+  const check = { ...result, author, kind: "test" };
+  const cards = createElement(TaskResults, { results: [check,
+    { ...check, ticketId: "b", verdict: "problem" },
+    { ...check, ticketId: "c", outcome: "needs_input" },
+    { ...check, ticketId: "d", author: "old" },
+    { ...check, ticketId: "e", author: "b".repeat(32) },
+    { ...check, ticketId: "f", author: "claude" },
+  ], onOpenTicket: () => {} });
+  const view = (handle?: string) => createElement(BotNames.Provider, { value: botNames(handle ? {
+    default: null, teammates: [{ name: author, handle } as import("../../lib/api/types/teammates").BoardTeammate],
+    legacyOwners: [{ name: "old", label: "Former tester", hidden: true }],
+  } : null) }, cards);
+  mount(view());
+  expect(document.querySelector(".result-by b")?.textContent).toBe("@unknown bot");
+  for (const handle of ["codex", "quality-assurance-lead"]) {
+    act(() => root.render(view(handle)));
+    expect(Array.from(document.querySelectorAll(".result-by b"), b => b.textContent))
+      .toEqual([`@${handle}`, "@Former tester", "@unknown bot", "@claude"]);
+    expect(Array.from(document.querySelectorAll(".mate-turn .turn-name b"), b => b.textContent))
+      .toEqual([`@${handle}`, `@${handle}`]);
+    expect(document.querySelector(".passed")?.textContent).toBe("Passed");
+    expect(document.body.textContent).not.toContain(author);
+  }
+});
