@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { api, onReconnect, subscribe, type Huddle, type HuddleMessage } from "../../lib/api";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { api, onReconnect, subscribe, type BusEvent, type Huddle, type HuddleMessage } from "../../lib/api";
 import { AVATAR_COLORS } from "../avatar/avatar";
 import { DEFAULT_BUDGET, huddleIdle, huddlePlan } from "./huddleText";
 import { mergeMessages, pickHuddle, ticketHuddles, upsertHuddle, withActivity } from "./huddleText";
@@ -150,54 +150,101 @@ export function useHuddle(slug: string, ticketId: string, huddleId: string | nul
   return { huddle, list, latest: latest && huddle && latest.id === huddle.id ? huddle : latest, messages, hasMore, loaded, error, reload, loadEarlier };
 }
 
-const ALL_HUDDLES = "ckanban-all-huddles";
+export type MeetingHistory = {
+  state: "loading" | "ready" | "error";
+  load: () => void;
+};
 
-/** The Huddles list is on screen: the board's earlier huddles load too (the first load has only the open ones). */
-export function useAllHuddles(on: boolean, slug: string) {
+export function useAllHuddles(on: boolean, load?: () => void) {
   useEffect(() => {
-    // After the board's own reset (its effects run first): the next tick.
-    if (!on) return;
-    const t = setTimeout(() => window.dispatchEvent(new Event(ALL_HUDDLES)), 0);
-    return () => clearTimeout(t);
-  }, [on, slug]);
+    if (on) load?.();
+  }, [on, load]);
 }
 
-/**
- * The board's huddles, kept live from huddle.updated events (counts, the running agents and the Team's Huddles list).
- * The first load has only the open ones; the closed ones load once the Huddles list asks (useAllHuddles).
- */
-export function useBoardHuddles(slug: string | null): Huddle[] {
-  const [list, setList] = useState<Huddle[]>([]);
-  const all = useRef(false);
-  const reload = useCallback(() => {
-    if (!slug) return;
-    api.boardHuddles(slug, !all.current).then((hs) => setList((cur) => {
-      // Open only: closed ones already here (from events) stay.
-      if (all.current) return hs;
-      const ids = new Set(hs.map((h) => h.id));
-      return [...hs, ...cur.filter((h) => !ids.has(h.id) && h.status === "closed")];
-    })).catch(() => {});
-  }, [slug]);
-  useEffect(() => {
-    all.current = false;
+type Activity = Extract<BusEvent, { type: "huddle.activity" }>;
+const applyActivity = (h: Huddle, e: Activity) =>
+  withActivity(h, e.handle, e.lastActivity, e.liveCostUsd, e.contextTokens);
+
+/** Load open meetings for counts, then include history once Squads asks for it. */
+export function useBoardHuddles(slug: string | null) {
+  const [huddles, setList] = useState<Huddle[]>([]);
+  const [state, setState] = useState<MeetingHistory["state"]>("loading");
+  const request = useRef<() => void>(() => {});
+  const load = useCallback(() => request.current(), [slug]);
+
+  // Reset before Team's effect can request history, including on a board switch.
+  useLayoutEffect(() => {
     setList([]);
-    reload();
-  }, [reload]);
-  useEffect(() => {
-    const onAll = () => {
-      if (all.current) return;
-      all.current = true;
+    setState("loading");
+    if (!slug) return;
+    let all = false;
+    let loaded = false;
+    // Keep only the latest event per meeting or seat while a snapshot is in flight.
+    function changes() {
+      return { updates: new Map<string, Huddle>(), activity: new Map<string, Map<string, Activity>>() };
+    }
+    let pending: ReturnType<typeof changes> | null = null;
+    const reload = () => {
+      const open = !all;
+      const current = pending = changes();
+      if (!open) setState("loading");
+      api.boardHuddles(slug, open).then(rows => {
+        if (pending !== current) return;
+        pending = null;
+        const next = new Map(rows.map(h => [h.id, h]));
+        for (const [id, h] of current.updates) next.set(id, h);
+        for (const [id, seats] of current.activity) {
+          let h = next.get(id);
+          if (!h) continue;
+          for (const e of seats.values()) h = applyActivity(h, e);
+          next.set(id, h);
+        }
+        const snapshot = [...next.values()];
+        setList(prev => open
+          ? [...snapshot, ...prev.filter(h => h.status === "closed" && !next.has(h.id))]
+          : snapshot);
+        if (!open) {
+          loaded = true;
+          setState("ready");
+        }
+      }).catch(() => {
+        if (pending !== current) return;
+        pending = null;
+        if (!open) {
+          loaded = false;
+          setState("error");
+        }
+      });
+    };
+    request.current = () => {
+      if (all && (loaded || pending)) return;
+      all = true;
       reload();
     };
-    window.addEventListener(ALL_HUDDLES, onAll);
-    return () => window.removeEventListener(ALL_HUDDLES, onAll);
-  }, [reload]);
-  useEffect(() => subscribe((e) => {
-    if (e.type === "huddle.updated" && e.profile === slug) setList((hs) => upsertHuddle(hs, e.huddle));
-    else if (e.type === "huddle.activity" && e.profile === slug) setList((hs) => hs.map((h) => (h.id === e.huddleId ? withActivity(h, e.handle, e.lastActivity, e.liveCostUsd, e.contextTokens) : h)));
-  }), [slug]);
-  useEffect(() => onReconnect(reload), [reload]);
-  return list;
+    const unsubscribe = subscribe(e => {
+      if (e.type === "huddle.updated" && e.profile === slug) {
+        pending?.updates.set(e.huddle.id, e.huddle);
+        pending?.activity.delete(e.huddle.id);
+        setList(hs => upsertHuddle(hs, e.huddle));
+      } else if (e.type === "huddle.activity" && e.profile === slug) {
+        if (pending) {
+          const seats = pending.activity.get(e.huddleId) ?? new Map<string, Activity>();
+          seats.set(e.handle, { ...seats.get(e.handle), ...e });
+          pending.activity.set(e.huddleId, seats);
+        }
+        setList(hs => hs.map(h => h.id === e.huddleId ? applyActivity(h, e) : h));
+      }
+    });
+    const disconnect = onReconnect(reload);
+    reload();
+    return () => {
+      pending = null;
+      request.current = () => {};
+      unsubscribe();
+      disconnect();
+    };
+  }, [slug]);
+  return { huddles, history: { state, load } };
 }
 
 const KEEP_KEY = (id: string) => `ckanban.huddleKeep.${id}`;

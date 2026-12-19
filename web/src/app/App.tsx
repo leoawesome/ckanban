@@ -509,11 +509,11 @@ export function App() {
 
   // A huddle badge or the Team panel's Huddles list: open the ticket on its Huddle tab.
   const [huddleTab, setHuddleTab] = useState<{ id: string; n: number; huddleId?: string } | null>(null);
-  const openHuddle = useCallback((id: string, huddleId?: string) => {
+  const openHuddle = useCallback((id: string, huddleId?: string, fromTeam = false) => {
     setHuddleTab({ id, n: Date.now(), huddleId });
-    if (id !== openId) openTicket(id);
-  }, [openId, openTicket]);
-  const huddles = useBoardHuddles(slug);
+    if (id !== openId) openTicket(id, slug, fromTeam);
+  }, [openId, openTicket, slug]);
+  const { huddles, history: meetingHistory } = useBoardHuddles(slug);
   // The Team tab's Start huddle: the drawer's ticket (or a new one) opens on its Huddle tab with this roster filled in.
   const [huddleSeed, setHuddleSeed] = useState<{ id: string; seed: HuddleSeed; n: number } | null>(null);
 
@@ -804,7 +804,7 @@ export function App() {
   /** What the side column and the phone's panel screen show: they follow the open ticket. */
   const panelProps = (p: Profile) => ({
     profile: p, pty: health?.pty ?? true, panels, ticket: open, focus: panelFocus,
-    command: panelCommand, onCommandSent: () => setPanelCommand(null), teamRequest, huddles,
+    command: panelCommand, onCommandSent: () => setPanelCommand(null), teamRequest, huddles, meetingHistory,
     // On a phone the panel covers the ticket: showing a ticket from it goes back to the board first (the panel stays open).
     onOpenHuddle: (id: string, huddleId?: string) => { setPhonePanel(null); openHuddle(id, huddleId); },
     onOpenTicket: (id: string) => { setPhonePanel(null); openTicket(id); },
@@ -1278,7 +1278,7 @@ export function App() {
           <main className="phone-team">
             <Suspense fallback={<div className="empty"><span className="spinner" /> Loading Team…</div>}>
               <PhoneTeam key={profile.slug} slug={profile.slug} boardName={profile.name} active openTicket={null} request={phoneTeamRequest}
-                onOpenHuddle={openHuddle} onOpenTicket={(id) => openTicket(id, slug, true)} onStartHuddle={(seed) => void startHuddle(seed)} huddles={huddles} />
+                onOpenHuddle={(id, huddleId) => openHuddle(id, huddleId, true)} onOpenTicket={(id) => openTicket(id, slug, true)} onStartHuddle={(seed) => void startHuddle(seed)} huddles={huddles} meetingHistory={meetingHistory} />
             </Suspense>
           </main>
         ) : <>

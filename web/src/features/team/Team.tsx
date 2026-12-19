@@ -9,7 +9,7 @@ import type { FaceMood } from "../avatar/avatarLook";
 import { FaceWithAi } from "../avatar/AiBadge";
 import { TeamSquads } from "../huddle/HuddleTemplates";
 import { HuddleList } from "../huddle/HuddleList";
-import { liveHuddleCount, useAllHuddles } from "../huddle/huddle";
+import { liveHuddleCount, useAllHuddles, type MeetingHistory } from "../huddle/huddle";
 import { PhoneBar } from "../schedules/AutomationsDialog";
 import { LoadState } from "../../components/formParts";
 import { PlusIcon } from "../../components/icons";
@@ -72,7 +72,7 @@ type Sheet =
   | { kind: "edit" } | { kind: "runs" } | { kind: "job"; job: TeammateJob } | { kind: "learned"; name: string }
   | { kind: "newdef"; takers: string[] } | { kind: "delete"; def: string | null };
 
-export function TeamTab({ slug, boardName, active, openTicket, request, onStartHuddle, onOpenHuddle, onOpenTicket, huddles = [] }: {
+export function TeamTab({ slug, boardName, active, openTicket, request, onStartHuddle, onOpenHuddle, onOpenTicket, huddles = [], meetingHistory }: {
   slug: string;
   boardName: string;
   /** The tab is visible: lists refresh each time it is shown again. */
@@ -88,6 +88,7 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
   onOpenTicket?: (id: string) => void;
   /** The board's huddles (kept live by the App), for the past meetings. */
   huddles?: Huddle[];
+  meetingHistory?: MeetingHistory;
 }) {
   const [view, setView] = useState<View>(() => {
     try { return viewOf(localStorage.getItem(VIEW_KEY)); } catch { return "teammates"; }
@@ -184,7 +185,7 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
   const cur: Teammate | null = mates.find((m) => m.name === selected) ?? (stacked ? null : mates[0] ?? null);
   const pick = (name: string) => ask.leave(() => { setSelected(name); setProposal(null); setProposalDirty(false); setErr(null); setPhoneOpen(true); });
   const liveCount = liveHuddleCount(huddles);
-  useAllHuddles(view === "squads" && active, slug);
+  useAllHuddles(view === "squads" && active, meetingHistory?.load);
   const startHint = openTicket ? `Starts on the open ticket “${openTicket.title}”.` : "No ticket open: a new one is made in Planning.";
   const accountsState = useClaudeAccounts();
   const accountList = accountsState?.accounts?.map(({ id, name }) => ({ id, name })) ?? null;
@@ -304,7 +305,7 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
             onStart={(name) => onStartHuddle({ template: name })} />
           <section id={`tp-meetings-${slug}`} className="tp-meetings" aria-label="Meetings">
             <h4 className="tp-h">Meetings{liveCount > 0 && <span className="tab-count ok">{liveCount} live</span>}</h4>
-            <HuddleList huddles={huddles} onOpen={onOpenHuddle} />
+            <HuddleList huddles={huddles} history={meetingHistory} onOpen={onOpenHuddle} />
           </section>
         </div>
       )}

@@ -1,5 +1,6 @@
 import { SheetsInPage } from "../../components/Modal";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { MeetingHistory } from "../huddle/huddle";
 import type { Huddle, Profile, Ticket } from "../../lib/api";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { FilesView } from "../files/FilesView";
@@ -28,6 +29,7 @@ export interface PanelsProps {
   /** What the Team shows (the new-teammate editor, the huddles…); `n` changes for each new request. */
   teamRequest: { team: TeamRequest; n: number } | null;
   huddles: Huddle[];
+  meetingHistory: MeetingHistory;
   onOpenHuddle: (ticketId: string, huddleId?: string) => void;
   onOpenTicket: (id: string) => void;
   onStartHuddle: (seed: HuddleSeed) => void;
@@ -279,7 +281,7 @@ function PanelBody({ id, props, visible, extra, phonePanel }: {
   return (
     <SheetsInPage.Provider value><TeamTab key={slug} slug={slug} boardName={profile.name} active={visible} openTicket={ticket ? { id: ticket.id, title: ticket.title } : null}
       onOpenHuddle={props.onOpenHuddle} onOpenTicket={props.onOpenTicket} request={request ? { ...request.team, n: request.n } : null}
-      onStartHuddle={props.onStartHuddle} huddles={props.huddles} /></SheetsInPage.Provider>
+      onStartHuddle={props.onStartHuddle} huddles={props.huddles} meetingHistory={props.meetingHistory} /></SheetsInPage.Provider>
   );
 }
 

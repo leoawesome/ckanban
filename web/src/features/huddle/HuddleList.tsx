@@ -1,3 +1,4 @@
+import type { MeetingHistory } from "./huddle";
 import type { Huddle } from "../../lib/api";
 import { FaceStack } from "../helper/HelperFace";
 import { brakeLabel, huddleTitle, huddleUsed, members, quietLabel, roundTag, sortHuddles } from "./huddle";
@@ -10,11 +11,11 @@ import { usePlanRate } from "../../hooks/usePlanTotals";
  * Team's Huddles view: live huddles under "Live", the rest under "Earlier". Each row is the full title, then a small
  * line with the helpers' faces, when, any flags and the plan % it used; a row opens that huddle in its host ticket's Huddle tab.
  */
-export function HuddleList({ huddles, onOpen }: { huddles: Huddle[]; onOpen?: (ticketId: string, huddleId: string) => void }) {
+export function HuddleList({ huddles, history, onOpen }: { history?: MeetingHistory; huddles: Huddle[]; onOpen?: (ticketId: string, huddleId: string) => void }) {
   const now = useNow();
   const rate = usePlanRate();
   const list = sortHuddles(huddles);
-  if (!list.length) {
+  if (!list.length && history?.state === "ready") {
     return <div className="team-huddles"><div className="empty">No huddles on this board yet. Start one from a ticket's Huddle tab.</div></div>;
   }
   const live = list.filter((h) => h.status === "live");
@@ -48,6 +49,12 @@ export function HuddleList({ huddles, onOpen }: { huddles: Huddle[]; onOpen?: (t
   };
   return (
     <div className="team-huddles">
+      {history?.state === "error" ? (
+        <div className="load-banner err" role="alert">
+          <span>Couldn’t load past meetings.</span>
+          <button type="button" className="btn small" onClick={history.load}>Retry</button>
+        </div>
+      ) : history?.state === "loading" && <div className="empty" role="status">Loading past meetings…</div>}
       {([["Live", live], ["Earlier", earlier]] as const).map(([label, rows]) => rows.length > 0 && (
         <section key={label} className="hr-group">
           <h3 className="hr-sec">{label}</h3>
