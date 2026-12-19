@@ -1205,8 +1205,10 @@ impl BoardMode {
             // explicit rename marker and save via POST rather than Edit's PUT.
             if ui && !from_run && let Ok(v) = serde_json::from_slice::<serde_json::Value>(&body)
                 && match (method.as_str(), parts.len(), parts.get(2).map(String::as_str)) {
+                    ("POST", 5, Some("teammates")) if parts[4] == "delete" => !v["scope"].as_str().is_some_and(|s| s.starts_with("checked-")),
                     ("POST", 5, Some("huddle-presets")) if parts[4] == "rename" => v["scope"] != "edit" && v["proposal"] != true,
-                    ("PUT", 4, Some("huddle-presets")) => v.get("prompt").is_some() && !matches!(v["scope"].as_str(), Some("edit-board" | "edit-global")),
+                    ("PUT", 4, Some("huddle-presets")) => !matches!(v["scope"].as_str(), Some("edit-board" | "edit-global"))
+                        && !(v.get("prompt").is_none() && v["scope"].as_str().is_some_and(|s| s.starts_with("checked-"))),
                     _ => false,
                 }
             {

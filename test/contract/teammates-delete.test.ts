@@ -428,13 +428,18 @@ describe("deleting", () => {
 
   test("when the very last write fails everything is put back, and the work goes on", async () => {
     await add("three", "lastwrite");
+    await ok("PUT", P("three") + "/huddle-presets/lastwrite", { scope: "board", label: "Last local" });
     const w = await working("three", "lastwrite", "lasts");
     const session = (await view(d, "three", w.id)).sessionId;
     await ok("PUT", `${P("three")}/jobs`, { jobs: { small: "lastwrite" } });
     const kept = records();
-    const r = await del("three", "lastwrite", { takers: suggested(await handover("three", "lastwrite")) });
+    const h = await ok("GET", P("three") + "/teammates/lastwrite/handover?scope=checked-override");
+    const r = await del("three", "lastwrite", { scope: "checked-override", expectedVersion: h.version,
+      expectedSharedVersion: h.sharedVersion, expectedDefault: h.default, takers: suggested(h) });
     expect([r.status, r.data.error]).toEqual([500, expect.stringContaining("couldn't write down")]);
     const v = await team("three");
+    expect(mate(v, "lastwrite")).toMatchObject({ label: "Last local", shared: true, version: h.version });
+    expect(mate(await team("one"), "lastwrite").version).toBe(h.sharedVersion);
     expect(mate(v, "lastwrite").jobs.map((j: any) => j.id)).toEqual(["small"]);
     expect(records()).toEqual(kept);
     const after = await settled(d, "three", w.id, (x) => x.outcome === "done");
@@ -530,3 +535,117 @@ test("the only teammate can't be deleted", async () => {
     await only.stop();
   }
 }, 90_000);
+
+test("checked teammate writes reject a changed layer before mutation and preserve shared override semantics", async () => {
+  const slug = "old", name = "layercheck";
+  const url = P(slug) + "/huddle-presets/" + name;
+  const review = (scope: string) => d.api("GET", P(slug) + "/teammates/" + name + "/handover?scope=" + scope);
+  const change = (scope: string, expectedVersion: unknown, provider = "codex") => d.api("PUT", url, { scope, expectedVersion, provider });
+  const current = async () => mate(await team(slug), name);
+  await add(slug, name, { scope: "board" });
+  const board = await current();
+  const stale = async (scope: string, version: unknown) => {
+    const before = await current();
+    expect((await review(scope)).status).toBe(409);
+    expect((await change(scope, version)).status).toBe(409);
+    expect((await del(slug, name, { scope, expectedVersion: version, expectedDefault: null })).status).toBe(409);
+    expect(await current()).toEqual(before);
+  };
+  await stale("checked-global", board.version);
+  await ok("PUT", url, { scope: "global" });
+  await stale("checked-board", board.version);
+  const shared = await current();
+  expect((await change("checked-global", shared.version)).status).toBe(200);
+  await ok("PUT", url, { scope: "board", provider: "claude" });
+  const override = await current();
+  await stale("checked-global", shared.version);
+  await stale("checked-board", override.version);
+  expect((await change("checked-override", override.version)).status).toBe(200);
+  expect((await current()).scope).toBe("board");
+  expect((await current()).shared).toBe(true);
+  const h = (await review("checked-override")).data;
+  expect(h.scope).toBe("global");
+  const body = { scope: "checked-override", expectedVersion: h.version, expectedSharedVersion: h.sharedVersion, expectedDefault: h.default };
+  expect((await del(slug, name, { ...body, expectedVersion: override.version })).status).toBe(409);
+  expect((await del(slug, name, { ...body, expectedDefault: {} })).status).toBe(409);
+  expect((await del(slug, name, body)).status).toBe(200);
+  expect(await current()).toBeUndefined();
+});
+
+test("old Team tabs must refresh before deleting or changing Runs on", async () => {
+  const ui = { "x-ckanban-source": "ui" };
+  await add("old", "oldtab", { scope: "board" });
+  const before = mate(await team("old"), "oldtab");
+  const base = P("old");
+  expect((await d.api("PUT", base + "/huddle-presets/oldtab", { scope: "board", provider: "codex", model: null, effort: null, account: null }, ui)).status).toBe(409);
+  expect((await d.api("POST", base + "/teammates/oldtab/delete", { takers: {} }, ui)).status).toBe(409);
+  expect(mate(await team("old"), "oldtab")).toEqual(before);
+});
+
+test("checked deletion requires the reviewed default and replacement, including their current scope", async () => {
+  const slug = "old", name = "starts", replacement = "follows";
+  await add(slug, name, { scope: "board" });
+  await add(slug, replacement, { scope: "board" });
+  const set = (name: string) => ok("POST", P(slug) + "/teammates/default", { name, scope: "board" });
+  await set(name);
+  const review = async () => {
+    const h = await ok("GET", P(slug) + "/teammates/starts/handover?scope=checked-board");
+    expect(h.default.takers).toContain(replacement);
+    return { scope: "checked-board", expectedVersion: h.version, expectedDefault: h.default, default: replacement, takers: suggested(h) };
+  };
+  const initial = await review();
+  await set(replacement);
+  expect((await del(slug, name, initial)).status).toBe(409);
+  expect((await team(slug)).default).toBe(replacement);
+  await set(name);
+  await ok("PUT", P(slug) + "/huddle-presets/follows", { scope: "global" });
+  expect((await del(slug, name, initial)).status).toBe(409);
+  expect((await team(slug)).default).toBe(name);
+  const result = await del(slug, name, await review());
+  expect(result.status).toBe(200);
+  expect(result.data.default).toBe(replacement);
+  expect(mate(result.data, name)).toBeUndefined();
+});
+
+test("reviewed override also pins the hidden shared row, including without default work", async () => {
+  const name = "twolayers";
+  await add("old", name);
+  await ok("PUT", P("old") + "/huddle-presets/" + name, { scope: "board", label: "Local" });
+  const review = () => ok("GET", P("old") + "/teammates/twolayers/handover?scope=checked-override");
+  const h = await review();
+  expect(h.default).toBeNull();
+  await ok("PUT", P("two") + "/huddle-presets/" + name, { scope: "global", label: "Changed" });
+  const body = { scope: "checked-override", expectedVersion: h.version, expectedSharedVersion: h.sharedVersion, expectedDefault: null };
+  expect((await del("old", name, body)).status).toBe(409);
+  expect(mate(await team("old"), name).label).toBe("Local");
+  expect(mate(await team("two"), name).label).toBe("Changed");
+  const fresh = await review();
+  expect(fresh.sharedVersion).toBeTruthy();
+  expect((await del("old", name, { ...body, expectedSharedVersion: undefined })).status).toBe(409);
+  const gone = await del("old", name, { ...body, expectedSharedVersion: fresh.sharedVersion });
+  expect(gone.status).toBe(200);
+  expect((await undo("old", gone.data.deleted.id)).status).toBe(200);
+  expect(mate(await team("old"), name).label).toBe("Local");
+  expect(mate(await team("two"), name).label).toBe("Changed");
+});
+
+test("reviewed default catches a replacement override added on a second board", async () => {
+  const name = "bothboards", next = "nextboth";
+  await add("one", name);
+  await add("one", next);
+  await ok("POST", P("one") + "/teammates/default", { name, scope: "global" });
+  for (const slug of ["one", "two"]) await ok("POST", P(slug) + "/teammates/default", { name, scope: "board" });
+  const review = () => ok("GET", P("one") + "/teammates/bothboards/handover?scope=checked-global");
+  const h = await review();
+  expect(h.default.everywhere).toBe(true);
+  expect(h.default.boards.map((b:any) => b.board)).toContain("two");
+  await ok("PUT", P("two") + "/huddle-presets/" + next, { scope: "board", label: "Local next" });
+  const body = { scope: "checked-global", expectedVersion: h.version, expectedDefault: h.default, default: next, takers: suggested(h) };
+  expect((await del("one", name, body)).status).toBe(409);
+  for (const slug of ["one","two"]) expect((await team(slug)).default).toBe(name);
+  const gone = await del("one", name, { ...body, expectedDefault: (await review()).default });
+  expect(gone.status).toBe(200);
+  expect((await team("two")).default).toBe(next);
+  expect((await undo("one", gone.data.deleted.id)).status).toBe(200);
+  for (const slug of ["one","two"]) expect((await team(slug)).default).toBe(name);
+});

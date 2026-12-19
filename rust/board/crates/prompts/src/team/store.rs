@@ -392,13 +392,24 @@ impl Team {
         let ais = self.ais();
         let name = presets::input_name(input);
         let was = presets::ai_label(&self.who(slug).rows, &name);
+        // Older daemons reject these scope values instead of silently ignoring a precondition.
+        let checked = level.and_then(Value::as_str).and_then(|s| s.strip_prefix("checked-")).filter(|_| !new);
+        let effective = checked.map(|s| Value::from(if s == "global" { "global" } else { "board" }));
         let edit = level.and_then(Value::as_str).and_then(|s| s.strip_prefix("edit-")).filter(|_| !new).map(Value::from);
-        let level = edit.as_ref().or(level);
+        let level = edit.as_ref().or(effective.as_ref()).or(level);
         let saved = {
+            // A deletion holds naming_closed from its final target check through removing the rows.
             let _n = self.naming();
             let _w = WRITES.lock();
             if edit.is_some() {
                 self.check_edit(slug, &name, input.and_then(|v| v.get("editTarget")))?;
+            }
+            if let Some(expected) = checked {
+                let row = self.own_teammates(slug).into_iter().find(|p| p["name"] == name);
+                if !row.is_some_and(|p| super::removal::layer(&p) == expected
+                    && input.and_then(|v| v.get("expectedVersion")) == Some(p.get("updatedAt").unwrap_or(&Value::Null))) {
+                    return Err(Fail::new(409, "This teammate changed. Reopen Runs on.".to_string()));
+                }
             }
             if new {
                 self.not_an_ai_s_own(slug, &name)?;

@@ -197,6 +197,47 @@ impl Teammates {
         Ok(self.handover_view(&self.leaving(target)))
     }
 
+    pub(super) fn default_view(&self, l: &Leaving) -> Value {
+        if !l.is_default() {
+            return Value::Null;
+        }
+        // Only the candidates shown, on boards whose default will change. Shared
+        // candidates need one timestamp plus any local exceptions, not a copy per board.
+        let candidates = |b: &str, local_only: bool| {
+            let who = self.team.who(b);
+            l.defaults.iter().filter_map(|name| {
+                let r = who.get(name)?;
+                let global = r.get("source").and_then(Value::as_str) == Some("global");
+                if global && local_only {
+                    return None;
+                }
+                let shared = global || r.get("base").and_then(Value::as_str) == Some("global");
+                Some((name.clone(), json!([r.get("source"), shared, r.get("updatedAt")])))
+            }).collect::<Map<String, Value>>()
+        };
+        let versions = candidates(&l.target.board, false);
+        let shared: Map<String, Value> = self.team.level_presets(None).iter().filter_map(|r| {
+            let name = r.get("name")?.as_str()?;
+            versions.contains_key(name).then(|| (name.to_string(), json!(r.get("updatedAt"))))
+        }).collect();
+        let effective: Map<String, Value> = l.holds.default_on.iter().filter_map(|b| {
+            let local = candidates(b, true);
+            (!local.is_empty()).then(|| (b.clone(), Value::Object(local)))
+        }).collect();
+        let names = |b: &str| self.board_name(b);
+        json!({
+            "everywhere": l.holds.default_everywhere, "boards": l.holds.default_on.iter().map(|b| json!({ "board": b, "boardName": names(b) })).collect::<Vec<_>>(),
+            "versions": versions, "effective": effective, "shared": shared, "suggested": l.defaults.first(), "takers": l.defaults,
+        })
+    }
+
+    pub(super) fn shared_version(&self, l: &Leaving) -> Option<Value> {
+        if !l.target.with_own {
+            return None;
+        }
+        self.team.level_presets(None).iter().find(|r| r["name"] == l.target.name).map(|r| json!(r.get("updatedAt")))
+    }
+
     pub fn handover_view(&self, l: &Leaving) -> Value {
         let t = &l.target;
         let names = |b: &str| self.board_name(b);
@@ -217,17 +258,16 @@ impl Teammates {
             }
         }
         let of = |desk: bool| l.items.iter().filter(|i| i.desk == desk).map(|i| i.json(&names)).collect::<Vec<_>>();
-        let default = l.is_default().then(|| {
-            json!({
-                "everywhere": l.holds.default_everywhere, "boards": l.holds.default_on.iter().map(|b| json!({ "board": b, "boardName": names(b) })).collect::<Vec<_>>(),
-                "suggested": l.defaults.first(), "takers": l.defaults,
-            })
-        });
-        json!({
-            "name": t.name, "label": crate::team::people::label(&t.row), "scope": if t.level == Level::Global { "global" } else { "board" }, "reset": t.reset,
+        let default = self.default_view(l);
+        let mut view = json!({
+            "name": t.name, "version": t.row.get("updatedAt"), "label": crate::team::people::label(&t.row), "scope": if t.level == Level::Global { "global" } else { "board" }, "reset": t.reset,
             "canDelete": l.why.is_none(), "why": l.why, "default": default, "jobs": of(false), "desks": of(true),
             "leaves": { "meetings": meetings, "visits": visits }, "squads": self.team.squads_of(t), "people": self.takers_view(l),
-        })
+        });
+        if let Some(version) = self.shared_version(l) {
+            view["sharedVersion"] = version;
+        }
+        view
     }
 
     /// What becomes of `name`'s visit to ticket `id` once it is deleted: whether an answer still comes, and how many

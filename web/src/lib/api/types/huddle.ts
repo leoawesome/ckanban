@@ -597,13 +597,18 @@ export interface HandoverItem {
 
 /** GET teammates/:name/handover: what deleting it needs. */
 export interface Handover {
+  sharedVersion?: string | null;
+  version?: string | null;
   name: string;
   label: string;
   scope: string;
   reset: boolean;
   canDelete: boolean;
   why: string | null;
-  default: { everywhere: boolean; boards: { board: string; boardName: string }[]; suggested: string | null; takers: string[] } | null;
+  default: {
+    versions: Record<string, [Level, boolean, string | null]>;
+    effective: Record<string, unknown>;
+    everywhere: boolean; boards: { board: string; boardName: string }[]; suggested: string | null; takers: string[] } | null;
   jobs: HandoverItem[];
   desks: HandoverItem[];
   leaves: { meetings: { board: string; boardName: string; ticketId: string; huddleId: string; title: string }[]; 

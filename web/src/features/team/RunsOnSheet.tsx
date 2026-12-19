@@ -196,7 +196,7 @@ function ModelRows({ ai, value, onChange, unpicked }: { ai: RunsOnAi; value: Run
  * A schedule adds `teammates` (an "A teammate" list above "An AI"; picking one wins over the AI) and `accounts` (under
  * Claude: either account, only A, only B); Done then also passes which teammate and account were picked.
  */
-export function RunsOnSheet({ title, ais, value, onDone, onClose, note, doneLabel = "Done", secondary, busy, head, remove, error, teammates, accounts }: {
+export function RunsOnSheet({ title, ais, value, onDone, onClose, note, doneLabel = "Done", secondary, busy, head, remove, error, invalid, stackedBack, teammates, accounts }: {
   title: string;
   ais: RunsOnAi[] | null;
   value: RunsOn;
@@ -213,6 +213,8 @@ export function RunsOnSheet({ title, ais, value, onDone, onClose, note, doneLabe
   remove?: { label: string; onClick: () => void };
   /** The parent's save failed. */
   error?: string | null;
+  invalid?: string;
+  stackedBack?: boolean;
   /** The teammates to pick from (null while loading) and the one picked (null: the AI below). */
   teammates?: { list: TeammateOption[] | null; value: string | null; note?: ReactNode };
   /** Claude's accounts and the one picked (null: either account); shown only with two or more. A teammate names the
@@ -233,9 +235,10 @@ export function RunsOnSheet({ title, ais, value, onDone, onClose, note, doneLabe
       onPick={(id) => { setAccount(id); if (mate || v.provider !== "claude") pickAi(claude ? switchAi(claude, v.effort) : { provider: "claude", model: null, effort: v.effort }); }} />
   );
   return (
-    <Modal title={title} onClose={onClose} className="ro-sheet" guard={!same} guardKind="changes">
+    <Modal stackedBack={stackedBack} title={title} onClose={onClose} className="ro-sheet" guard={!same} guardKind="changes">
       <div className="ro-body">
         {head}
+        {invalid && <p className="form-error" role="alert">{invalid}</p>}
         {note && <p className="ro-note">{note}</p>}
         {teammates && (
           <section className="ro-section" aria-labelledby="ro-mates">
@@ -250,12 +253,12 @@ export function RunsOnSheet({ title, ais, value, onDone, onClose, note, doneLabe
             <RunsOnPicker ais={ais} value={v} onChange={pickAi} unpicked={!!mate} aiExtra={accountRow ? { claude: accountRow } : undefined} />
           </section>
         ) : <RunsOnPicker ais={ais} value={v} onChange={pickAi} aiExtra={accountRow ? { claude: accountRow } : undefined} />}
-        {(problem || error) && <p className="form-error" role="alert">{problem || error}</p>}
+        {!invalid && (problem || error) && <p className="form-error" role="alert">{problem || error}</p>}
       </div>
       <div className="ro-foot">
         {remove && <button type="button" className="btn ghost danger ro-remove" onClick={remove.onClick} disabled={busy}>{remove.label}</button>}
         {secondary && <button type="button" className="btn" onClick={secondary.onClick} disabled={busy}>{secondary.label}</button>}
-        <button type="button" className="btn primary" disabled={!!problem || busy}
+        <button type="button" className="btn primary" disabled={!!invalid || !!problem || busy}
           onClick={() => onDone(v, { teammate: mate, account: mate || v.provider !== "claude" ? null : account })}>{busy ? "Saving…" : doneLabel}</button>
       </div>
     </Modal>

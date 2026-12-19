@@ -150,6 +150,16 @@ impl Teammates {
     fn delete_with(self: &Arc<Self>, slug: &str, name: &str, scope: Option<&str>, exact: bool, body: &Value) -> Result<Value, Refused> {
         let _g = self.busy.lock();
         let l = self.leaving(self.team.delete_target(slug, name, scope, exact)?);
+        let checked = scope.is_some_and(|s| s.starts_with("checked-"));
+        let validate = |state: &Leaving| {
+            if checked && (body.get("expectedVersion") != Some(state.target.row.get("updatedAt").unwrap_or(&Value::Null))
+                || (state.target.with_own && self.shared_version(state).is_none_or(|v| body.get("expectedSharedVersion") != Some(&v)))
+                || body.get("expectedDefault") != Some(&self.default_view(state))) {
+                return Err(refused(409, "This teammate or the default choices changed. Reopen Delete.".to_string()));
+            }
+            Ok(())
+        };
+        validate(&l)?;
         let (takers, picks) = self.takers_from(&l, body)?;
         let t = &l.target;
         let plan = self.team.plan_removal(t, &takers)?;
@@ -184,8 +194,12 @@ impl Teammates {
             && (look.get("animal").is_some() || look.get("tile").is_some()) {
             r["avatar"] = look.clone();
         }
+        // Planning can take time. Recheck before creating an undo record or transferring any desks.
+        if checked {
+            validate(&self.leaving(self.team.delete_target(slug, name, scope, exact)?))?;
+        }
         self.write_record(&r)?;
-        let done = self.carry_out(&mut r, &|r| self.still(&l, &takers, r)).and_then(|()| {
+        let done = self.carry_out(&mut r, &|r| self.still(&l, &takers, r, &validate)).and_then(|()| {
             r["state"] = DONE.into();
             self.write_record(&r)
         });
@@ -205,10 +219,14 @@ impl Teammates {
     }
 
     /// Asked again once the desks are handed over: nothing new names it, and the files read as they did.
-    fn still(&self, l: &Leaving, takers: &Takers, r: &Value) -> Result<(), Refused> {
+    fn still(&self, l: &Leaving, takers: &Takers, r: &Value, validate: &dyn Fn(&Leaving) -> Result<(), Refused>) -> Result<(), Refused> {
         let changed = || refused(409, format!("Something changed on the board while @{} was being deleted. Nothing was deleted: look again at what it does.", l.target.name));
         let t = self.team.delete_target(&l.target.board, &l.target.name, Some(text(r, "level")), !l.target.with_own).map_err(|_| changed())?;
+        if t.row != l.target.row || t.reset != l.target.reset || t.with_own != l.target.with_own {
+            return Err(changed());
+        }
         let now = self.leaving(t);
+        validate(&now)?;
         let new: Vec<&str> = now.items.iter().filter(|i| i.desk || !l.items.iter().any(|x| x.key == i.key)).map(|i| i.key.as_str()).collect();
         if !new.is_empty() {
             let mut e = changed();

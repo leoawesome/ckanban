@@ -1,5 +1,3 @@
-// The delete window (happy-dom): when the new default picked in the step before was deleted meanwhile, the refusal's
-// fresh hand-over puts another one in its place, the window names that one, and the next try goes through.
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, afterEach, expect, test } from "bun:test";
 
@@ -10,7 +8,7 @@ afterAll(() => GlobalRegistrator.unregister());
 
 const handover = (takers: string[]) => ({
   name: "otter", label: "Otter", scope: "global", reset: false, canDelete: true, why: null,
-  default: { everywhere: true, boards: [], suggested: takers[0], takers },
+  default: { everywhere: true, boards: [{ board: "b", boardName: "B" }], suggested: takers[0], takers, versions: Object.fromEntries(takers.map(t => [t, ["global", true, null]])), effective: {} },
   jobs: [{ key: "small", kind: "small", title: "Small jobs", board: null, boardName: null, suggested: takers[0], takers }],
   desks: [], leaves: { meetings: [], visits: [] }, squads: [],
   people: takers.map((name) => ({ name, label: name, face: null, ai: "claude", canWork: true, restsTill: null, why: null, outsideJobs: null })),
@@ -20,7 +18,14 @@ const sent: { default?: string; takers: Record<string, string> }[] = [];
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json" } });
 globalThis.fetch = (async (url: string, init?: RequestInit) => {
   const u = String(url);
-  if (u.endsWith("/handover")) return json(handover(there));
+  if (u.includes("/legacy/handover")) return json({ ...handover([]), name:"legacy", default:null, jobs:[] });
+  if (u.includes("/layer/delete")) {
+    expect(JSON.parse(String(init?.body))).toEqual({ scope:"checked-override", expectedVersion:null, expectedSharedVersion:"base", expectedDefault:null, takers:{} });
+    return json({ deleted:{ id:"both" } });
+  }
+  if (u.includes("/layer/handover")) return json({ ...handover([]), name:"layer", sharedVersion:"base", default:null, jobs:[] });
+  if (u.includes("/stale/handover")) return json({ ...handover(["fox"]), name:"stale", sharedVersion:"base", default:{...handover(["fox"]).default, versions:{fox:["board",false,"new"]}, effective:{} } });
+  if (u.endsWith("/handover?scope=checked-global")) return json(handover(there));
   if (u.endsWith("/otter/delete")) {
     const b = JSON.parse(String(init!.body));
     sent.push(b);
@@ -42,19 +47,47 @@ afterEach(() => {
 });
 const settle = () => act(async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 5)); });
 
-test("the picked new default is gone by now: the window goes on with one who is there and says who", async () => {
+test("a missing explicit replacement ends confirmation until Delete is reopened", async () => {
   const done: unknown[] = [];
+  const mate = { name: "otter", scope: "global", learned: 0, isDefault: true } as import("../../lib/api").Teammate;
   root = createRoot(document.body.appendChild(document.createElement("div")));
-  await act(async () => { root!.render(createElement(DeleteSheet, { slug: "b", name: "otter", learned: 0, firstDefault: "fox", onDone: (d) => done.push(d), onClose: () => {} })); });
-  await settle();
-  const words = () => document.querySelector(".tp-sub")!.textContent;
+  const open = async (key: string) => {
+    await act(async () => { root!.render(createElement(DeleteSheet, { key, slug: "b", mate, mates: there.map(name => ({ ...mate, name, shared: true, runsOn: { ai: "claude" } } as typeof mate)), onDone: d => done.push(d), onClose: () => {} })); });
+    await settle();
+    await act(async () => { [...document.querySelectorAll<HTMLElement>(".tp-opts button")].at(-1)!.click(); });
+    await settle();
+  };
   const go = async () => { await act(async () => { document.querySelector<HTMLElement>(".btn.danger")!.click(); }); await settle(); };
-  expect(words()).toContain("Everything goes to @fox");
+  await open("first");
+  expect(document.body.textContent).toContain("Everything goes to @fox");
   there = ["bear"];
   await go();
-  expect(document.body.textContent).toContain("@fox can't be the new default");
-  expect(words()).toBe("@bear is the new default. Everything goes to @bear unless you pick someone else. ");
+  expect(document.body.textContent).toContain("Reopen Delete");
+  expect(document.activeElement?.textContent).toBe("Close");
+  expect(document.querySelector(".btn.danger")).toBeNull();
+  expect(document.body.textContent).not.toContain("Everything goes");
+  expect(done).toEqual([]);
+  await open("second");
+  expect(document.body.textContent).toContain("Everything goes to @bear");
   await go();
-  expect(sent).toEqual([{ takers: { small: "fox" }, default: "fox" }, { takers: { small: "bear" }, default: "bear" }]);
+  const request = (name: string, options: string[]) => ({
+    scope: "checked-global", expectedVersion: null, expectedDefault: handover(options).default, takers: { small: name }, default: name,
+  });
+  expect(sent).toEqual([request("fox", ["bear", "fox"]), request("bear", ["bear"])]);
   expect(done).toEqual([{ id: "d1", name: "otter" }]);
+});
+
+for (const name of ["layer","stale","legacy"]) test("reviewed removal " + name, async () => {
+  const done: unknown[] = [];
+  const mate = { name, runsOn:{ai:"claude"}, canWork:true, scope: "board", shared: true, learned: 0, isDefault: name === "stale" } as import("../../lib/api").Teammate;
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root!.render(createElement(DeleteSheet, { slug:"b", mate, mates:[{ ...mate, name:"fox", shared:false, version:"old" }], onDone:d=>done.push(d), onClose:()=>{} })));
+  await settle();
+  expect(document.body.textContent).toContain(name === "layer" ? "both this board’s version and the shared version" : "Reopen Delete");
+  expect(document.querySelector(".tp-opts")).toBeNull();
+  if (name === "layer") {
+    await act(async () => document.querySelector<HTMLElement>(".btn.danger")!.click());
+    await settle();
+    expect(done).toEqual([{ id:"both", name }]);
+  } else expect(document.querySelector(".btn.danger")).toBeNull();
 });

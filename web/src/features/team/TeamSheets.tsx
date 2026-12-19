@@ -1,7 +1,7 @@
 // The Team page's sheets, each in a Modal (a sheet on a phone): deleting a teammate with its hand-over (a new default
 // first when it is the default), who does a job, and Edit (face, name with its handle, what it does, its instructions
 // and the rest of what the old editor had).
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { api, type Handover, type HandoverItem, type Level, type Teammate, type TeammateJob } from "../../lib/api";
 import { Modal } from "../../components/Modal";
 import { Select } from "../../components/Select";
@@ -16,7 +16,7 @@ import { OptionRow, RadioGroup } from "../desk/rows";
 import { FaceGrid } from "../joining/JoinStage";
 import { handleOf, MAX_NAME, nameProblem } from "../joining/joinText";
 import { clockTime } from "../usage/limitText";
-import { handleHint, handoverNote, jobOff, leavesText, newDefault, startTakers, tillText } from "./teamPageText";
+import { handleHint, handoverNote, jobOff, leavesText, startTakers, tillText } from "./teamPageText";
 
 const clock = (iso: string) => clockTime(iso);
 /** The server's limits on a teammate's one line and instructions. */
@@ -27,12 +27,14 @@ const restsWords = (p: { canWork: boolean; restsTill: string | null; why: string
   p.canWork ? null : tillText(p.restsTill, clock) ? `Resting till ${tillText(p.restsTill, clock)}` : (p.why ?? "Resting").replace(/\.$/, "");
 
 /** Pick a new default first: deleting the default needs someone who starts at every new desk. */
-export function NewDefaultSheet({ name, takers, mates, onPick, onClose }: { name: string; takers: string[]; mates: Teammate[]; onPick: (n: string) => void; onClose: () => void }) {
+function NewDefaultSheet({ name, takers, mates, onPick, onClose }: { name: string; takers: string[]; mates: Teammate[]; onPick: (n: string) => void; onClose: () => void }) {
   const saved = useSavedAvatars();
+  const options = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { options.current?.querySelector("button")?.focus({ preventScroll: true }); }, []);
   return (
-    <Modal title="Pick a new default first" onClose={onClose} className="tp-sheet">
+    <>
       <p className="tp-sub">@{name} starts at every new desk. Who does that from now on? Next you choose who takes its jobs and desks.</p>
-      <div className="tp-opts">
+      <div ref={options} className="tp-opts">
         {takers.map((t) => {
           const m = mates.find((x) => x.name === t);
           return <OptionRow key={t} mate={deskMate(t, { ai: m?.runsOn.ai, saved })} state={m && !m.canWork ? "resting" : "plain"}
@@ -40,50 +42,99 @@ export function NewDefaultSheet({ name, takers, mates, onPick, onClose }: { name
         })}
       </div>
       <div className="tp-foot"><button type="button" className="btn ghost" onClick={onClose}>Keep @{name}</button></div>
-    </Modal>
+    </>
   );
 }
 
 /** Who takes each job and desk, already filled in; what it still does; who rests; Hand over and delete. */
-export function DeleteSheet({ slug, name, learned, firstDefault, onDone, onClose }: {
+export function DeleteSheet({ stacked, slug, mate, mates, invalid, onDone, onClose }: {
   slug: string;
-  name: string;
-  learned: number;
-  /** The new default picked in the step before (the default is being deleted). */
-  firstDefault: string | null;
+  mate: Teammate;
+  mates: Teammate[];
+  invalid?: boolean;
+  stacked?: boolean;
   onDone: (deleted: { id: string; name: string }) => void;
   onClose: () => void;
 }) {
   const saved = useSavedAvatars();
+  const { name, learned } = mate;
+  const [choice, setChoice] = useState<{ name: string; options: Handover["default"] } | null>(null);
+  const [changed, setChanged] = useState(false);
+  const live = useRef(false);
   const [h, setH] = useState<Handover | null>(null);
   const [pick, setPick] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const show = (x: Handover) => { setH(x); setPick((p) => startTakers([...x.jobs, ...x.desks], p, newDefault(x.default, firstDefault))); };
-  useEffect(() => {
-    api.handover(slug, name).then(show).catch((e) => setErr((e as Error).message));
-  }, [slug, name]);
+  const def = choice?.name ?? null;
+  const stale = invalid || changed;
+  const both = mate.scope === "board" && mate.shared;
+  const scopeNote = both ? <p className="tp-sub">Deleting @{name} removes both this board’s version and the shared version used by other boards.</p> : null;
+  useLayoutEffect(() => {
+    if (stale) return;
+    let here = true;
+    live.current = true;
+    api.handover(slug, mate).then((x) => {
+      if (!here) return;
+      const candidates = x.default;
+      const mismatch = candidates && (!candidates.effective || candidates.takers.some(t => {
+        const row = mates.find(m => m.name === t);
+        const expected = candidates.versions?.[t];
+        return !row || !expected || row.scope !== expected[0] || (row.scope === "global" || !!row.shared) !== expected[1]
+          || (row.version ?? null) !== expected[2];
+      }));
+      if ((both && x.sharedVersion === undefined) || mismatch || x.name !== name || x.reset || x.scope !== (mate.shared ? "global" : mate.scope) || x.version !== mate.version ||
+        (x.canDelete && !!mate.isDefault !== !!x.default?.boards.some(b => b.board === slug)) ||
+        (choice && (!x.default?.takers.includes(choice.name) || JSON.stringify(choice.options) !== JSON.stringify(x.default)))) {
+        setChanged(true);
+        return;
+      }
+      setH(x);
+      setPick(startTakers([...x.jobs, ...x.desks], {}, def));
+    }).catch((e) => {
+      if (!here) return;
+      if ([404, 409].includes(e.status)) setChanged(true);
+      else setErr(e.status === 400 ? "Refresh after the board restarts to review this teammate." : e.message);
+    });
+    return () => { here = false; live.current = false; };
+  }, [slug, mate, mates, name, choice, def, stale, both]);
+  // Keep one dialog (and its original focus return) through both steps.
+  const safeButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (stale || choice) safeButton.current?.focus({ preventScroll: true });
+  }, [stale, choice]);
+  if (stale) return (
+    <Modal stackedBack={stacked} title={`Delete @${name}?`} onClose={onClose} className="tp-sheet">
+      <p role="alert" className="tp-sub">The team or default choices changed. Reopen Delete to review who takes over.</p>
+      <div className="tp-foot"><button ref={safeButton} type="button" className="btn ghost" onClick={onClose}>Close</button></div>
+    </Modal>
+  );
+  if (h?.canDelete && h.default && !choice) return (
+    <Modal stackedBack={stacked} title="Pick a new default first" onClose={onClose} className="tp-sheet">
+      {scopeNote}
+      <NewDefaultSheet name={name} takers={h.default.takers} mates={mates} onClose={onClose}
+        onPick={(n) => { setH(null); setPick({}); setChoice({ name: n, options: h.default }); }} />
+    </Modal>
+  );
   const items = h ? [...h.jobs, ...h.desks] : [];
-  // The one picked before may be gone by now.
-  const def = h ? newDefault(h.default, firstDefault) : null;
   // Everything goes to the default unless the user picks someone else: the words name who most of it goes to.
   const main = def ?? h?.jobs[0]?.suggested ?? h?.desks[0]?.suggested ?? null;
   const person = (n: string) => h?.people.find((p) => p.name === n);
   const resting = [...new Set(Object.values(pick))].map(person).filter((p) => p && !p.canWork);
   const leaves = h ? leavesText(h.leaves.meetings.length, h.leaves.visits) : null;
   const go = async () => {
+    if (!live.current || !h?.canDelete || busy) return;
     setBusy(true);
     setErr(null);
     try {
-      const r = await api.deleteTeammate(slug, name, pick, def);
+      const r = await api.deleteTeammate(slug, mate, h, pick, def);
+      // A successful operation owns its Undo even after the dialog unmounts.
       onDone({ id: r.deleted.id, name });
     } catch (e) {
-      // 409: something changed meanwhile; the answer has the fresh hand-over.
-      const fresh = (e as { body?: { handover?: Handover } }).body?.handover;
-      if (fresh) show(fresh);
-      setErr((e as Error).message);
+      if (!live.current) return;
+      if ([404, 409].includes((e as { status: number }).status)) setChanged(true);
+      else setErr((e as Error).message);
     } finally {
-      setBusy(false);
+      if (live.current) setBusy(false);
     }
   };
   const n = items.length;
@@ -99,7 +150,8 @@ export function DeleteSheet({ slug, name, learned, firstDefault, onDone, onClose
     </div>
   );
   return (
-    <Modal title={title} onClose={onClose} className="tp-sheet">
+    <Modal stackedBack={stacked} title={title} onClose={onClose} className="tp-sheet">
+      {h?.canDelete && scopeNote}
       {sub && <p className="tp-sub">{sub}</p>}
       {!h && !err && <p className="tp-muted">Looking at what @{name} does…</p>}
       {h?.canDelete && (
@@ -117,7 +169,7 @@ export function DeleteSheet({ slug, name, learned, firstDefault, onDone, onClose
       <FormError>{err}</FormError>
       <div className="tp-foot">
         {h?.canDelete && <button type="button" className="btn danger" onClick={go} disabled={busy}>{busy ? "Deleting…" : n ? "Hand over and delete" : `Delete @${name}`}</button>}
-        <button type="button" className="btn ghost" onClick={onClose} disabled={busy}>{h?.canDelete === false ? "Close" : `Keep @${name}`}</button>
+        <button ref={safeButton} type="button" className="btn ghost" onClick={onClose} disabled={busy}>{h?.canDelete === false ? "Close" : `Keep @${name}`}</button>
       </div>
     </Modal>
   );

@@ -72,6 +72,11 @@ pub struct Takers {
     pub small_on: HashMap<String, String>,
 }
 
+/// The visible row and whether removing it also removes a shared version.
+pub(super) fn layer(row: &Obj) -> &'static str {
+    if text(row, "source") == Some("global") { "global" } else if text(row, "base") == Some("global") { "override" } else { "board" }
+}
+
 impl Team {
     /// What deleting `name` on board `slug` means. `scope` "board" or "global"; none: this board's own teammate, or for a
     /// shared one the one for all boards together with this board's version of it. `exact`: just the named level, as
@@ -81,13 +86,18 @@ impl Team {
             return Err(Fail::new(404, format!("board {slug} not found")));
         }
         let scope = scope.filter(|s| !s.is_empty());
+        let checked = scope.and_then(|s| s.strip_prefix("checked-")).filter(|_| !exact);
         let asked = match scope {
+            _ if checked.is_some() => None,
             Some(s) => Some(Level::of(Some(&Value::from(s))).ok_or_else(|| Fail::new(400, "scope must be board or global"))?),
             None => None,
         };
         let name = presets::preset_name(name);
         let none = || Fail::new(404, format!("no teammate \"{name}\" on this board"));
         let row = self.own_teammates(slug).into_iter().find(|p| name_of(p) == name && name != MAIN_PRESET).ok_or_else(none)?;
+        if checked.is_some_and(|s| s != layer(&row)) {
+            return Err(Fail::new(409, "This teammate changed. Reopen Delete.".to_string()));
+        }
         let (own, shared) = (text(&row, "source") == Some("board"), text(&row, "source") == Some("global") || text(&row, "base") == Some("global"));
         let level = match asked {
             Some(l) => l,

@@ -29,7 +29,7 @@ import type { AgentStatus, Connection, ConnectionInput, ConnectionPatch, Connect
 import type { FileContent, FileEntry, FileRootName, OutputFile, TicketDiff, TicketFile } from "./types/files";
 import type { RecapAnswer } from "./types/recap";
 import type { DroppedPushDevice, InboxItem, NotifyPatch, NotifyState, PushDevice } from "./types/helper";
-import type { GenericSquadResult, HandIn, Huddle, HuddleFinding, HuddleLearning, HuddleMessage, HuddleMode, HuddleParticipant, HuddlePreset, HuddleTemplate, LayerInfo, MeetingOptions, MeetingResult, TeammateGallery, Teammates, TeammateNow, Handover, MemoryLine, MemoryView, Level, ParticipantSession, RosterEntry, SquadCardRef, SquadCardState, SquadDraft, TeammateCardState } from "./types/huddle";
+import type { GenericSquadResult, HandIn, Huddle, HuddleFinding, HuddleLearning, HuddleMessage, HuddleMode, HuddleParticipant, HuddlePreset, HuddleTemplate, LayerInfo, MeetingOptions, MeetingResult, TeammateGallery, Teammate, Teammates, TeammateNow, Handover, MemoryLine, MemoryView, Level, ParticipantSession, RosterEntry, SquadCardRef, SquadCardState, SquadDraft, TeammateCardState } from "./types/huddle";
 import type { CronPreview, Job, Schedule, ScheduleHistoryItem, ScheduleInput } from "./types/schedules";
 import type { BugBlock, BugBlockId, BugReportResult, LearnCandidate, LearnChange, LearnedView, RemoteState, CfState, RemoteAgentsState, RemoteAgent, RemoteAgentLog } from "./types/settings";
 import type { RunStepsEntry } from "../../features/board/runSteps";
@@ -69,6 +69,11 @@ let shotAvailable: Promise<boolean> | undefined;
 export interface LiveTabShot { src: string; browserId: string; browser: string; url: string; title: string; at: number }
 
 export type ChatTicketDraft = { title: string; description: string; revision: string };
+
+// A server without preconditions must reject the scope, even before its next restart.
+function checkedScope(m: Teammate) {
+  return m.scope === "global" ? "checked-global" : m.shared ? "checked-override" : "checked-board";
+}
 
 export const api = {
   claudeProjects: () => req<ClaudeProject[]>("GET", "/api/claude/projects"),
@@ -268,17 +273,18 @@ export const api = {
   /** Where a teammate is right now on this board. */
   teammateNow: (slug: string, name: string) => req<TeammateNow>("GET", `/api/profiles/${encodeURIComponent(slug)}/teammates/${encodeURIComponent(name)}/now`),
   /** Edits a saved teammate (any, an AI's own too): only the fields given change. */
-  updateTeammate: (slug: string, name: string, p: Record<string, unknown>, scope: Level) =>
-    req<HuddlePreset>("PUT", `/api/profiles/${encodeURIComponent(slug)}/huddle-presets/${encodeURIComponent(name)}`, { ...p, scope }),
+  updateTeammate: (slug: string, name: string, p: Record<string, unknown>, scope: Level | Teammate) =>
+    req<HuddlePreset>("PUT", `/api/profiles/${encodeURIComponent(slug)}/huddle-presets/${encodeURIComponent(name)}`,
+      { ...p, ...(typeof scope === "string" ? { scope } : { scope: checkedScope(scope), expectedVersion: scope.version ?? null }) }),
   /** Who does which job (`alerts`, `small`, `schedule:<id>`). */
   setJobs: (slug: string, jobs: Record<string, string>, scope?: Level) =>
     req<Teammates>("PUT", `/api/profiles/${encodeURIComponent(slug)}/jobs`, { jobs, ...(scope ? { scope } : {}) }),
   /** What deleting a teammate needs: its jobs and desks with their takers, a new default. */
-  handover: (slug: string, name: string) => req<Handover>("GET", `/api/profiles/${encodeURIComponent(slug)}/teammates/${encodeURIComponent(name)}/handover`),
+  handover: (slug: string, m: Teammate) => req<Handover>("GET", `/api/profiles/${encodeURIComponent(slug)}/teammates/${encodeURIComponent(m.name)}/handover?scope=${checkedScope(m)}`),
   /** Hands everything over and deletes the teammate; 409 carries `missing` and a fresh `handover`. */
-  deleteTeammate: (slug: string, name: string, takers: Record<string, string>, def: string | null) =>
-    req<Teammates & { deleted: { id: string; name: string; label: string } }>("POST", `/api/profiles/${encodeURIComponent(slug)}/teammates/${encodeURIComponent(name)}/delete`,
-      { takers, ...(def ? { default: def } : {}) }),
+  deleteTeammate: (slug: string, m: Teammate, review: Handover, takers: Record<string, string>, def: string | null) =>
+    req<Teammates & { deleted: { id: string; name: string; label: string } }>("POST", `/api/profiles/${encodeURIComponent(slug)}/teammates/${encodeURIComponent(m.name)}/delete`,
+      { scope: checkedScope(m), expectedVersion: m.version ?? null, expectedDefault: review.default, expectedSharedVersion: review.sharedVersion, takers, ...(def ? { default: def } : {}) }),
   undoDeleteTeammate: (slug: string, id: string) =>
     req<Teammates & { restored: { name: string; desksKept: { title: string; who: string }[] } }>("POST", `/api/profiles/${encodeURIComponent(slug)}/teammates/undo-delete`, { id }),
   /** What every teammate knows (`_all`'s lines) and who learned something of its own. */

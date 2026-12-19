@@ -33,7 +33,7 @@ import { teammateAccountHint } from "./runsOn";
 import type { TeammateEditRequest } from "./teammateText";
 import { TeammateList } from "./TeammateList";
 import { TeammatePage } from "./TeammatePage";
-import { DeleteSheet, EditSheet, JobSheet, NewDefaultSheet } from "./TeamSheets";
+import { DeleteSheet, EditSheet, JobSheet } from "./TeamSheets";
 import { MemorySheet, MemoryTab, useMemory } from "./MemoryTab";
 import { nobodyCanWork, plural, teamOrder } from "./teamPageText";
 
@@ -69,8 +69,8 @@ export function TeammateAvatar({ name, big, size, ai, mood, live }: { name: stri
 }
 
 type Sheet =
-  | { kind: "edit"; slug: string; mate: Teammate; lost?: boolean; rename?: { name: string; target?: string } } | { kind: "runs" } | { kind: "job"; job: TeammateJob } | { kind: "learned"; name: string }
-  | { kind: "newdef"; takers: string[] } | { kind: "delete"; def: string | null };
+  | { kind: "edit"; slug: string; mate: Teammate; lost?: boolean; rename?: { name: string; target?: string } } | { kind: "job"; job: TeammateJob } | { kind: "learned"; name: string }
+  | { kind: "delete" | "runs"; id: number; slug: string; mate: Teammate; roster: Teammate[]; invalid?: boolean; saving?: boolean };
 
 export function TeamTab({ slug, boardName, active, openTicket, request, onStartHuddle, onOpenHuddle, onOpenTicket, huddles = [], meetingHistory }: {
   slug: string;
@@ -163,7 +163,7 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
 
   const openMate = (name: string) => { setView("teammates"); setProposal(null); setSelected(name); setPhoneOpen(true); };
   const addTeammate = () => ask.leave(() => { setErr(null); setAdding(true); });
-  const back = () => ask.leave(() => { setProposal(null); setProposalDirty(false); setPhoneOpen(false); });
+  const back = () => ask.leave(() => { setSheet(s => s?.kind === "delete" || s?.kind === "runs" ? null : s); setProposal(null); setProposalDirty(false); setPhoneOpen(false); });
   useBackEntry(stacked && phoneOpen && view === "teammates", back);
   useEffect(() => {
     if (!request) return;
@@ -189,6 +189,7 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
   }, [request?.n]);
 
   const cur: Teammate | null = mates.find((m) => m.name === selected) ?? (stacked ? null : mates[0] ?? null);
+  const action = sheet?.kind === "runs" || sheet?.kind === "delete" ? sheet : null;
   const edit = sheet?.kind === "edit" ? sheet : null;
   // A replacement with the same handle must never revive an invalidated draft.
   if (edit && !edit.lost) {
@@ -211,14 +212,14 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
     setRecovering(true);
   };
   useLayoutEffect(() => {
-    if (!team || proposal || view !== "teammates" || edit) return;
+    if (!team || proposal || view !== "teammates" || edit || action) return;
     const last = previous.current;
     if (last?.slug === slug && (!selected || selected === last.name) && !mates.some(m => m.name === last.name)) {
       recoverSelection();
     } else {
       previous.current = cur ? { slug, name: cur.name } : null;
     }
-  }, [team, proposal, view, edit, cur, slug, selected, mates, stacked]);
+  }, [team, proposal, view, edit, action, cur, slug, selected, mates, stacked]);
   // Run after the dialog has returned focus to its opener, which may also have disappeared.
   useEffect(() => {
     if (!recovering) return;
@@ -253,22 +254,43 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
       toast((e as Error).message, { tone: "error" });
     }
   };
-  const startDelete = (m: Teammate) => {
+  // Keep the original detail through list fallback. Invalidation sticks even if the row returns.
+  const nextAction = useRef(0);
+  const current = useRef(action);
+  useLayoutEffect(() => {
+    current.current = action;
+    return () => { current.current = null; };
+  }, [action]);
+  const sameRow = (a: Teammate, b: Teammate | null) => a.name === b?.name && a.scope === b.scope
+    && !!a.shared === !!b.shared && a.version === b.version;
+  if (action) {
+    if (!active || view !== "teammates" || proposal || adding || (action.slug !== slug && (action.kind === "delete" || action.saving))) {
+      setSheet(null);
+    } else if (!action.invalid && (action.slug !== slug || !sameRow(action.mate, cur) || (action.kind === "delete" &&
+      (mates.length !== action.roster.length || action.roster.some((m, i) => !sameRow(m, mates[i]) || m.isDefault !== mates[i].isDefault))))) {
+      setSheet({ ...action, invalid: true, saving: false });
+    }
+  }
+  const startAction = (kind: "delete" | "runs", mate: Teammate) => {
     setErr(null);
-    if (!m.isDefault) return setSheet({ kind: "delete", def: null });
-    api.handover(slug, m.name).then((h) => setSheet(h.default && h.canDelete ? { kind: "newdef", takers: h.default.takers } : { kind: "delete", def: null })).catch(fail);
+    setSheet({ kind, mate, slug, roster: mates, id: ++nextAction.current });
   };
   const deleted = (d: { id: string; name: string }) => {
-    setSheet(null);
-    setSelected(null);
-    setPhoneOpen(false);
-    void reloadMates();
-    loadPresets();
-    loadTemplates();
-    toast(`@${d.name} is deleted`, {
+    if (!action) return;
+    // A list refresh may invalidate this sheet before the receipt arrives.
+    if (current.current?.id === action.id) {
+      setSheet(null);
+      setSelected(null);
+      setPhoneOpen(false);
+      void reloadMates();
+      loadPresets();
+      loadTemplates();
+    }
+    // Identical strings are deduplicated by the toaster. Each receipt has its own Undo.
+    toast(<>@{d.name} was deleted from {boardName}</>, {
       // Under the 10 s after which the work at its desks goes on with whoever took them.
       ms: 8000,
-      action: { label: "Undo", run: () => { void api.undoDeleteTeammate(slug, d.id).then((r) => { void reloadMates(); openMate(r.restored.name); }, (e) => toast((e as Error).message, { tone: "error" })); } },
+      action: { label: "Undo", run: () => { void api.undoDeleteTeammate(action.slug, d.id).then(() => { void reload(); }, (e) => toast((e as Error).message, { tone: "error" })); } },
     });
   };
 
@@ -333,13 +355,13 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
                     usage={usage?.teammates[cur.name]} refresh={refresh}
                     actions={{
                       onEdit: () => setSheet({ kind: "edit", slug, mate: cur }),
-                      onRunsOn: () => setSheet({ kind: "runs" }),
+                      onRunsOn: () => startAction("runs", cur),
                       onJob: (job) => setSheet({ kind: "job", job }),
                       onLearned: () => setSheet({ kind: "learned", name: cur.name }),
                       onShared: () => { setView("memory"); setPhoneOpen(false); },
                       onMakeDefault: () => void makeDefault(cur),
                       onInherit: team?.boardOverride === cur.name ? () => void makeDefault(cur, true) : undefined,
-                      onDelete: () => startDelete(cur),
+                      onDelete: () => startAction("delete", cur),
                       onOpenTicket, onOpenHuddle,
                       onStartMeeting: () => onStartHuddle({ preset: cur.name }),
                     }} />
@@ -397,20 +419,33 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
             toast(`Saved @${name}`, { tone: "ok" });
           }} />
       )}
-      {sheet && cur && sheet.kind === "runs" && (
-        <RunsOnSheet title={`What does @${cur.name} run on?`} ais={gallery?.ais ?? null} note="It keeps its name, jobs and memory."
-          value={{ provider: cur.runsOn.ai, model: cur.runsOn.model, effort: cur.runsOn.effort }} onClose={() => setSheet(null)}
-          accounts={{ list: accountList, value: cur.account, anyLabel: "Any with usage left", label: true, hint: (id) => teammateAccountHint(cur.name, id, accountList, accountsState?.chrome) }}
+      {action?.kind === "runs" && (
+        <RunsOnSheet key={action.id} stackedBack={stacked} title={`What does @${action.mate.name} run on?`} ais={gallery?.ais ?? null} note="It keeps its name, jobs and memory."
+          value={{ provider: action.mate.runsOn.ai, model: action.mate.runsOn.model, effort: action.mate.runsOn.effort }} onClose={() => setSheet(null)}
+          busy={action.saving} invalid={action.invalid ? "The board or teammate changed. Reopen Runs on to make changes." : undefined}
+          accounts={{ list: accountList, value: action.mate.account, anyLabel: "Any with usage left", label: true, hint: (id) => teammateAccountHint(action.mate.name, id, accountList, accountsState?.chrome) }}
           onDone={async (v, more) => {
+            if (action.invalid || action.saving || current.current !== action) return;
+            const saving = { ...action, saving: true };
+            current.current = saving;
+            const m = action.mate;
+            setSheet(saving);
             try {
-              await api.updateTeammate(slug, cur.name, { provider: v.provider, model: v.model, effort: v.effort, account: v.provider === "claude" ? more.account : null }, cur.scope === "board" ? "board" : "global");
+              await api.updateTeammate(action.slug, m.name, { provider: v.provider, model: v.model, effort: v.effort, account: v.provider === "claude" ? more.account : null }, m);
+              if (current.current !== saving) return;
+              const latest = await api.teammates(action.slug).catch(() => null);
+              if (current.current !== saving) return;
               setSheet(null);
-              const t = await api.teammates(slug);
-              await reloadMates();
-              const now = t.teammates.find((x) => x.name === cur.name);
-              const ownDesks = cur.counts?.desks ?? 0;
-              toast(`@${cur.name} runs on ${SOFTWARE[v.provider]} now${now && !now.canWork ? (now.restsTill ? ` and rests till ${new Date(now.restsTill).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : `, but ${(now.why ?? "it can't work yet").replace(/\.$/, "").toLowerCase()}`) : !cur.canWork && ownDesks ? `. Its ${ownDesks === 1 ? "desk carries" : "desks carry"} on` : ""}`, { tone: "ok" });
-            } catch (e) { toast((e as Error).message, { tone: "error" }); }
+              void reloadMates();
+              const now = latest?.teammates.find((x) => x.name === m.name);
+              const ownDesks = m.counts?.desks ?? 0;
+              toast(`@${m.name} runs on ${SOFTWARE[v.provider]} now${now && !now.canWork ? (now.restsTill ? ` and rests till ${new Date(now.restsTill).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : `, but ${(now.why ?? "it can't work yet").replace(/\.$/, "").toLowerCase()}`) : !m.canWork && ownDesks ? `. Its ${ownDesks === 1 ? "desk carries" : "desks carry"} on` : ""}`, { tone: "ok" });
+            } catch (e) {
+              if (current.current !== saving) return;
+              const invalid = [404, 409].includes((e as { status: number }).status);
+              setSheet({ ...action, invalid });
+              if (!invalid) toast((e as Error).message, { tone: "error" });
+            }
           }} />
       )}
       {sheet && sheet.kind === "job" && (
@@ -425,11 +460,9 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
       {sheet && sheet.kind === "learned" && (
         <MemorySheet slug={slug} name={sheet.name} onClose={() => setSheet(null)} onChanged={() => { void reload(); loadMemory(); }} onOpenTicket={onOpenTicket} />
       )}
-      {sheet && cur && sheet.kind === "newdef" && (
-        <NewDefaultSheet name={cur.name} takers={sheet.takers} mates={mates} onClose={() => setSheet(null)} onPick={(n) => setSheet({ kind: "delete", def: n })} />
-      )}
-      {sheet && cur && sheet.kind === "delete" && (
-        <DeleteSheet slug={slug} name={cur.name} learned={cur.learned} firstDefault={sheet.def} onClose={() => setSheet(null)} onDone={deleted} />
+      {action?.kind === "delete" && (
+        <DeleteSheet key={action.id} stacked={stacked} slug={action.slug} mate={action.mate} mates={action.roster} invalid={action.invalid}
+          onClose={() => setSheet(null)} onDone={deleted} />
       )}
     </div>
   );
