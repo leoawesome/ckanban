@@ -200,3 +200,49 @@ test("created tickets page through older runs and open the selected ticket", asy
     globalThis.fetch = original;
   }
 });
+
+test("job paging focuses the new range in both directions", async () => {
+  const { Pager } = await import("./RoutinePage");
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  function move(offset: number) {
+    root.render(createElement(Pager, { label: "Upcoming jobs", move,
+      page: { offset, total: 25, rows: Array(offset ? 5 : 20) } }));
+  }
+  try {
+    await act(async () => move(0));
+    for (const [index, range] of [[1, "21 to 25 of 25"], [0, "1 to 20 of 25"]] as const) {
+      const button = host.querySelectorAll("button")[index];
+      button.focus();
+      await act(async () => button.click());
+      expect(document.activeElement?.textContent).toBe(range);
+      expect(document.activeElement?.getAttribute("aria-live")).toBe("polite");
+    }
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+for (const count of [1, 2]) test(`deleting ${count} finished schedules uses matching copy`, async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const original = globalThis.fetch;
+  const rows = Array.from({ length: count }, (_, i) => ({ ...existing, id: String(i), cron: "0 9 1 1 *",
+    lastFiredAt: new Date().toISOString(), nextRunAt: null }));
+  globalThis.fetch = (async () => Response.json({ total: count, offset: 0, rows, finished: count, batch: "batch" })) as typeof fetch;
+  try {
+    await act(async () => root.render(createElement(SchedulesDialog, {
+      profile: { slug: "fern", name: "Fern" } as any, tickets: [], scheduleTick: 0, jobTick: 0,
+      jobFilter: null, onJobFilter() {}, onOpenTicket() {}, onClose() {},
+    })));
+    const start = host.querySelector<HTMLButtonElement>(".routine-list .danger")!;
+    expect(start.textContent).toBe(count === 1 ? "Delete finished schedule" : "Delete all 2 finished schedules");
+    await act(async () => start.click());
+    expect(document.querySelector(".confirm-actions button:last-child")?.textContent).toBe(count === 1 ? "Delete" : "Delete all 2");
+  } finally {
+    await act(async () => root.unmount());
+    globalThis.fetch = original;
+    host.remove();
+  }
+});

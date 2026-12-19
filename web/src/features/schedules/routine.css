@@ -71,9 +71,8 @@
   padding: var(--sp-7);
 }
 .routine-line { justify-content: space-between; }
-/* Keep clearance while the phone hides chats behind a ticket so the scroll position survives. */
-.routine-page .routine-inner { padding-bottom: calc(3 * (var(--ai-face) + var(--sp-3)) + var(--sp-5)); }
-.routine-page .routine-pager { flex-wrap: wrap; justify-content: center; padding-right: var(--ai-face); }
+.routine-page .routine-pager { flex-wrap: wrap; justify-content: center; }
+.routine-list .btn { max-width: 100%; white-space: normal; }
 .routine-list .routine-pager { padding-right: 0; gap: var(--sp-2); }
 .routine-list .routine-pager .btn { padding-inline: var(--sp-2); min-width: var(--tap); }
 .routine-actions { flex-wrap: wrap; }
@@ -101,5 +100,5 @@
   .routine-page > header .btn { padding-inline: var(--sp-3); }
   .routine-page > header h2 { font-size: var(--fs-lg); }
   .routine-list, .routine-content { padding-bottom: env(safe-area-inset-bottom); }
-  .routine-page .routine-list { padding-bottom: calc(3 * (var(--ai-face) + var(--sp-3)) + var(--sp-5)); }
+  .routine-page .routine-list { padding-bottom: var(--sp-5); }
 }

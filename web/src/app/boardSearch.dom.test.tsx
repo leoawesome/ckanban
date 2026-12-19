@@ -162,3 +162,39 @@ test("phone chat Back keeps the current routine and list position", async () => 
     globalThis.fetch = original;
   }
 });
+
+test("Silver names activity and failures in both rail sizes and Team once on phones", async () => {
+  window.happyDOM.setInnerWidth(1280);
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (path: string) => {
+    const url = new URL(path, location.href);
+    if (url.pathname === "/api/profiles") return Response.json([{ slug: "west", name: "West", path: "/west" }]);
+    if (url.pathname.endsWith("/tickets")) return Response.json({ tickets: [], doneTotal: 0 });
+    if (url.pathname.endsWith("/learned")) return Response.json({ newCount: 3 });
+    if (url.pathname.endsWith("/schedules")) return Response.json({ total: 2, checkin: true, enabled: 2, failures: 1 });
+    if (url.pathname === "/api/mcp") return Response.json({ servers: [{ attention: true }] });
+    return new Promise(() => {});
+  }) as unknown as typeof fetch;
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  const find = async (selector: string) => {
+    for (let i = 0; i < 100 && !document.querySelector(selector); i++) await Bun.sleep(10);
+    const el = document.querySelector<HTMLElement>(selector);
+    if (!el) throw Error(selector);
+    return el;
+  };
+  try {
+    root.render(createElement(App));
+    for (const badge of ["1 failed", "! 1"]) {
+      expect((await find('[aria-label="Schedules, 1 failed"] small')).textContent).toBe(badge);
+      await find('[aria-label="Connections, 1 connection needs attention"]');
+      await find('[aria-label="Team, 3 new lessons"]');
+      if (badge === "1 failed") { (await find('[aria-label="Collapse sidebar"]')).click(); await find(".silver-rail.slim"); }
+    }
+    window.happyDOM.setInnerWidth(390);
+    expect((await find(".pn-item:nth-child(3)")).getAttribute("aria-label")).toBe("Team, 3 new lessons");
+  } finally {
+    root.unmount();
+    window.happyDOM.setInnerWidth(1280);
+    globalThis.fetch = original;
+  }
+});

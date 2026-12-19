@@ -130,6 +130,9 @@ function BoardConnections({ state, refreshKey = 0, onClose, onRunInTerminal, boa
   const [removePass, setRemovePass] = useState<Pass | null>(null);
   // ckanban's connections, Claude's own (shareable or not), the boards and the AIs.
   const [conns, setConns] = useState<ConnectionsState | null>(null);
+  const [checkingAccess, setCheckingAccess] = useState(false);
+  const [accessCheck, setAccessCheck] = useState<{ original: McpState | null; result: McpState }>();
+  const accessState = accessCheck && accessCheck.original === state ? accessCheck.result : state;
   const [connsErr, setConnsErr] = useState<string | null>(null);
   // The connection whose page is open.
   const [page, setPage] = useState<string | null>(null);
@@ -147,6 +150,21 @@ function BoardConnections({ state, refreshKey = 0, onClose, onRunInTerminal, boa
     return api.connections(thisBoard?.slug).then((c) => {
       if (id === request.current) { setConns(c); setConnsErr(null); }
     }, (e) => { if (id === request.current) setConnsErr(e.message); });
+  };
+  const retryAccess = async () => {
+    setCheckingAccess(true);
+    try {
+      // Re-read both snapshots if discovery itself failed. Refresh on Board connections also starts discovery.
+      if (accessState?.error || !accessState?.checkedAt) {
+        const result = await api.mcp();
+        setAccessCheck({ original: state, result });
+      }
+      await loadConns();
+    } catch {
+      setConnsErr("Couldn’t confirm access.");
+    } finally {
+      setCheckingAccess(false);
+    }
   };
   useEffect(() => { loadBoard(); }, [refreshKey]);
   useEffect(() => { loadConns(); }, [refreshKey, state?.checkedAt, tab]);
@@ -539,7 +557,7 @@ function BoardConnections({ state, refreshKey = 0, onClose, onRunInTerminal, boa
                 <ChevronRightIcon size={14} className="cx-own-chev" aria-hidden />
                 <span>Claude Code · {attention.length + connected.length}</span>
                 <span className="badge cx-only">Claude only</span>
-                {attention.length > 0 && <span className="conn-count" aria-label={`${attention.length} need attention`}>{attention.length}</span>}
+                {attention.length > 0 && <span className="conn-count" aria-label={attention.length === 1 ? "1 connection needs attention" : `${attention.length} connections need attention`}>{attention.length}</span>}
               </summary>
               <p className="muted small">Manage tools from Claude Code here. Share a supported tool to let other AIs use it.</p>
               {changed && <div className="mcp-msg info">{CHANGES_APPLY}</div>}
@@ -556,13 +574,17 @@ function BoardConnections({ state, refreshKey = 0, onClose, onRunInTerminal, boa
             </details>
             <AgentsSection />
         </div>
-        <div className="conn-panel" role="tabpanel" id={`${tabIds}-panel-teammates`} aria-labelledby={`${tabIds}-tab-teammates`}
+        <div className="conn-panel" role="tabpanel" aria-live="polite" id={`${tabIds}-panel-teammates`} aria-labelledby={`${tabIds}-tab-teammates`}
           hidden={tab !== "teammates"} {...(tab !== "teammates" && { inert: "" })}>
           <h2>Teammate connections</h2>
           <span className="muted small">Services available to Claude teammates starting work on {thisBoard?.name ?? "this board"}.</span>
           {!thisBoard ? <p>Choose a board to see teammate access.</p>
-            : state?.error || connsErr ? <p role="status">Couldn’t confirm access.</p>
-            : !state?.checkedAt || !conns ? <p role="status">Checking access…</p>
+            : checkingAccess ? <p>Checking access…</p>
+            : accessState?.error || connsErr ? <div className="load-banner err">
+                <span>Couldn’t confirm access.</span>
+                <button className="btn small" onClick={retryAccess}>Retry</button>
+              </div>
+            : !accessState?.checkedAt || !conns ? <p>Checking access…</p>
             : !conns.teammateAccess ? <p>Access is unknown.</p>
             : !conns.teammateAccess.length ? <div className="conn-card">No teammate connections</div>
             : conns.teammateAccess.map((name) => (

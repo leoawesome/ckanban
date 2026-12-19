@@ -203,3 +203,28 @@ test("account tools have no management actions and only effective access appears
   }
   expect(calls.every(call => call.startsWith("GET "))).toBe(true);
 });
+
+test("access retry stays read-only through another failure and recovery", async () => {
+  let offline = true;
+  const methods: string[] = [];
+  globalThis.fetch = (async (url, init) => {
+    methods.push(init?.method ?? "GET");
+    if (String(url).includes("passes")) return Response.json({ passes: [] });
+    return offline ? Response.json({ error: "Offline" }, { status: 503 })
+      : Response.json({ connections: [], claude: [], teammateAccess: ["Slack"] });
+  }) as typeof fetch;
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  const state = { servers: [], checkedAt: "2026-12-01", unparsed: [] } as unknown as import("../../lib/api").McpState;
+  await act(async () => root.render(createElement(ConnectionsDialog, { board: board("alpha"), state, onClose() {} })));
+  await click(keys);
+  const panel = '[role=tabpanel]:not([hidden])';
+  const retry = panel + " button";
+  expect(get(retry)?.textContent).toContain("Retry");
+  await click(retry);
+  expect(get(panel).textContent).toContain("Couldn’t confirm access");
+  offline = false;
+  await click(retry);
+  expect(get(panel).textContent).toContain("Slack");
+  expect(get(panel).querySelector("button,input,a")).toBeNull();
+  expect(methods.every(m => m === "GET")).toBe(true);
+});

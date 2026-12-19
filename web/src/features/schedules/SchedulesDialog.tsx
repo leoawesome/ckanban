@@ -302,8 +302,8 @@ export function SchedulesDialog({ onEnter, routineBot, profile, scheduleTick, jo
     </EmptyState>}
     {(["on", "paused", "finished"] as const).map(group => groups[group].length > 0 && <section key={group}>
       {group === "finished" && <>
-        <button className="btn small danger" onClick={() => { if (page?.batch) { finished.move(0); setConfirmAll({ count: page.finished, batch: page.batch }); } }}>Delete all {page?.finished} finished schedules</button>
-        <p className="muted small">These ran once and would only run again next year.</p>
+        <button className="btn small danger" onClick={() => { if (page?.batch) { finished.move(0); setConfirmAll({ count: page.finished, batch: page.batch }); } }}>{page?.finished === 1 ? "Delete finished schedule" : `Delete all ${page?.finished} finished schedules`}</button>
+        <p className="muted small">{page?.finished === 1 ? "This ran" : "These ran"} once and would only run again next year.</p>
       </>}
       {groups[group].map(s => <RoutineItem key={s.id} title={s.name} subtitle={s.summary} status={state(s)}
         selected={active === s.id} onClick={() => setPick(s.id)} />)}
@@ -375,7 +375,7 @@ export function SchedulesDialog({ onEnter, routineBot, profile, scheduleTick, jo
       {confirmAll && (
         <ConfirmDialog
           title={`Delete ${confirmAll.count} finished schedule${confirmAll.count === 1 ? "" : "s"}?`}
-          confirmLabel={`Delete all ${confirmAll.count}`}
+          confirmLabel={confirmAll.count === 1 ? "Delete" : `Delete all ${confirmAll.count}`}
           busyLabel="Deleting…"
           onCancel={() => setConfirmAll(null)}
           onConfirm={async () => {
@@ -390,7 +390,7 @@ export function SchedulesDialog({ onEnter, routineBot, profile, scheduleTick, jo
             setConfirmAll(null);
           }}
         >
-          <p>They already ran on their one date. Tickets they created stay on the board.</p>
+          <p>{confirmAll.count === 1 ? "It already ran on its one date. Tickets it created stay on the board." : "They already ran on their one date. Tickets they created stay on the board."}</p>
           <ListFeedback name="Finished" read={finished} loaded={!!finished.page} />
           <ul className="sched-del-list">{finished.page?.rows.map((s) => <li key={s.id}>{s.name}</li>)}</ul>
           <Pager label="Finished schedules" page={finished.page} move={finished.move} />

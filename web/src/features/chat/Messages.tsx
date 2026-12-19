@@ -338,7 +338,7 @@ export function PracticeAlert({ compact }: { compact?: boolean }) {
 
 /** A summary's page: new rows (under board headings when there are several boards), what still waits behind "Show all". */
 function SummaryBody({ view, states, onOpen }: { view: SummaryView; states?: Record<string, ItemState>; onOpen: (r: SummaryRow) => void }) {
-  const [all, setAll] = useState(false);
+  const [all, setAll] = useState(() => history.state?.ckAlertExpanded === true);
   const rows = (list: SummaryRow[]) => (view.grouped ? rowsByBoard(list) : [{ board: "", boardName: "", rows: list }]).map((g) => (
     <div key={g.board || "all"} className="msg-group">
       {g.boardName && <div className="msg-label">{g.boardName}</div>}

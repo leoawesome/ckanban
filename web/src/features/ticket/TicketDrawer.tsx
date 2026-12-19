@@ -94,13 +94,14 @@ import { SignInPauseBanner } from "../browsers/SignInPause";
 import { useDrawerTabs } from "./useDrawerTabs";
 
 /** Ticket view: details on the left, the chat with Claude filling the right side. */
-export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: closeNow, nav, slideIn = true, beside = null, tabRequest, huddleSeed, onOpenTeam, jobs, onOpenJobs, moveTo, onPin, onWidth, top }: {
+export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: closeNow, backLabel, nav, slideIn = true, beside = null, tabRequest, huddleSeed, onOpenTeam, jobs, onOpenJobs, moveTo, onPin, onWidth, top }: {
   profile: Profile;
   ticket: Ticket;
   /** The board's tickets, for the planner/child links. */
   tickets: Ticket[];
   onOpenTicket: (id: string) => void;
   onClose: () => void;
+  backLabel?: string;
   /** The other boards, and the move of this ticket to one (true when it moved): "Move to board" in the ticket menu. */
   moveTo?: MoveTo;
   /** The previous/next visible ticket in board order (null at the ends or when this one isn't on the board view). */
@@ -987,7 +988,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
           <h2 className="sr-only">{ticket.title}</h2>
           {/* Row 1: the title (with its status line under it), then the buttons, which line up with the title's first line. */}
           <div className="head-row1">
-            {phone && <button className="icon-btn phone-back" onClick={onClose} aria-label="Back to the board"><ChevronLeftIcon size={20} /></button>}
+            {phone && <button className="icon-btn phone-back" onClick={onClose} aria-label={backLabel ?? "Back to the board"}><ChevronLeftIcon size={20} /></button>}
             {!phone && boardHidden && (
               <button className="btn ghost small icon-label board-back" onClick={onClose} title="The window is too narrow for the board beside this ticket and the side panels: close the ticket to see the board">
                 <ChevronLeftIcon size={14} /> Board

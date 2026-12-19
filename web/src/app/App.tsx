@@ -521,15 +521,16 @@ export function App() {
     if (slug && !location.hash.startsWith("#/~") && parseHash().slug !== slug) history.replaceState(null, "", hashFor(slug, openId));
   }, [slug]);
 
-  const openTicket = useCallback((id: string, board = slug, fromTeam = false) => {
+  const openTicket = useCallback((id: string, board = slug, source: boolean | "inbox" | "message" = false) => {
     if (!board) return;
     const target = hashFor(board, id);
     if (location.hash === target) return;
-    const ckDepth = openDepth(history.state, parseHash().slug, board);
+    const origin = typeof source === "string" ? source : phoneRef.current ? history.state?.ckTicketFrom : undefined;
+    const ckDepth = origin ? (history.state?.ckDepth ?? 0) + 1 : openDepth(history.state, parseHash().slug, board);
     // The phone tab under the ticket (Ask, Inbox, Team) stays open while a dialog over the ticket comes and goes.
     const kept = keptLayers(history.state);
-    const state = { ckDepth, ckBoard: board, ...(messagesRoute(location.hash) ? { ckTicketFrom: "message" } : {}), ...(kept.length ? { ckLayers: kept } : {}) };
-    if (fromTeam) {
+    const state = { ckDepth, ckBoard: board, ...(origin ? { ckTicketFrom: origin } : messagesRoute(location.hash) ? { ckTicketFrom: "message" } : {}), ...(kept.length ? { ckLayers: kept } : {}) };
+    if (source || origin) {
       // Setting location.hash fires popstate before replaceState can preserve Team and its Memory sheet.
       const previous = location.href;
       history.pushState(state, "", target);
@@ -570,9 +571,9 @@ export function App() {
   // The Team tab's Start huddle: the drawer's ticket (or a new one) opens on its Huddle tab with this roster filled in.
   const [huddleSeed, setHuddleSeed] = useState<{ id: string; seed: HuddleSeed; n: number } | null>(null);
 
-  // Close always shows the board: Back over every ticket opened in a row (browser Back still steps through them).
+  // Close returns to the page beneath the ticket chain. Browser Back still steps through tickets.
   const closeTicket = useCallback(() => {
-    if (history.state?.ckRecap) return history.back();
+    if (history.state?.ckRecap || (phoneRef.current && history.state?.ckTicketFrom && !history.state.ckDepth)) return history.back();
     const steps = closeSteps(history.state, slug);
     if (steps > 0) {
       closing.current = true;
@@ -1007,6 +1008,7 @@ export function App() {
     { label: "Chat with…", icon: <ChatIcon size={14} />, hint: phone ? undefined : "C", title: "Chat with any teammate in this board's folder", onSelect: () => openAiChat(undefined, true) },
     { label: "Choose floating chats…", icon: <ChatIcon size={14} />, separator: true, title: "Which teammates float as chats, and their order", onSelect: () => setAiChooser(true) },
   ] : [];
+  const connectionStatus = mcpAttention === 1 ? "1 connection needs attention" : `${mcpAttention} connections need attention`;
   const menuItems: MenuItem[] = [
     ...toolItems,
     ...aiItems,
@@ -1026,7 +1028,7 @@ export function App() {
           { label: "Devices", icon: <DevicesIcon />, onSelect: () => setDevicesOpen(true), title: "Shared devices (a phone, a WhatsApp Web tab): who uses each one and who waits" },
           {
             label: "Connections", icon: <PlugIcon />, onSelect: () => showPhoneTab("connections"), separator: true,
-            title: mcpAttention ? `${mcpAttention} connection${mcpAttention === 1 ? "" : "s"} failed or need you to sign in again` : "Services your teammates can use, like Notion or Linear",
+            title: mcpAttention ? connectionStatus : "Services your teammates can use, like Notion or Linear",
             badge: mcpAttention > 0 ? <span className="need-chip">{mcpAttention} to fix</span> : null,
           },
           ...(profile ? [{ label: "Board settings", icon: <SlidersIcon />, onSelect: () => showPhoneTab("settings") }] : []),
@@ -1069,7 +1071,8 @@ export function App() {
   const {
     inboxDone, inboxSnooze, inboxSnoozeAll, openFrom: openInboxTicket,
   } = useInboxActions({
-    loadInbox, loadTickets, move, openTicket, setError, setInbox, setSlug, setSnoozed, setTickets, slug, slugRef,
+    loadInbox, loadTickets, move, setError, setInbox, setSlug, setSnoozed, setTickets, slug, slugRef,
+    openTicket: (id, board) => openTicket(id, board, phone && (msgRoute ? "message" : "inbox")),
   });
 
   const openFrom = (board: string, id: string) => {
@@ -1212,10 +1215,13 @@ export function App() {
     if (!item) return null;
     const count = name === "Schedules" ? scheduleFails || schedules?.enabled :
       name === "Connections" ? mcpAttention : panel === "team" ? liveHuddles || (learnedNew ? "New" : null) : null;
-    return <button className="silver-link" aria-label={name} title={item.title ?? name}
+    const schedule = name === "Schedules" && count ? `${count} ${scheduleFails ? "failed" : "active"}` : null;
+    const label = panel === "team" ? teamButtonText(liveHuddles, learnedNew).label
+      : schedule ? `Schedules, ${schedule}` : name === "Connections" && count ? `Connections, ${connectionStatus}` : name;
+    return <button className="silver-link" aria-label={label} title={schedule ?? item.title ?? name}
       aria-current={current ? "page" : undefined} data-panel-btn={panel}
       onClick={panel && panel !== "team" ? () => togglePanelIcon(panel) : item.onSelect}>
-      {item.icon}<span>{name}</span>{!!count && <small>{count}</small>}
+      {item.icon}<span>{name}</span>{!!count && <small>{schedule ? slim ? `${scheduleFails ? "!" : "▶"} ${count}` : schedule : count}</small>}
     </button>;
   };
   const total = alerts + inbox.length;
@@ -1464,7 +1470,7 @@ export function App() {
       {phone && profile && (
         <PhoneNav tab={msgRoute || routine ? null : phoneTab} alerts={alerts} inbox={inbox.length} onTab={showPhoneTab}
           onTools={() => setSheet("Tools")} onMore={() => setMoreOpen(true)} toolsAlert={mcpAttention > 0 || scheduleFails > 0 || !!usageAlert}
-          teamNews={teamNews ? teamButtonText(liveHuddles, learnedNew).label : undefined} toolsNews={usageAlert ?? undefined} />
+          teamNews={teamNews ? teamButtonText(liveHuddles, learnedNew).label.replace(/^Team, /, "") : undefined} toolsNews={usageAlert ?? undefined} />
       )}
       {phone && sheet === "Settings" && <MoreSheet label="Settings" items={settingsItems}
         onClose={() => setSheet(null)} after={<ThemePicker />} />}
@@ -1603,6 +1609,8 @@ export function App() {
       })()}
       {findLinksOpen && profile && <FindLinksDialog slug={profile.slug} tickets={tickets} onClose={() => setFindLinksOpen(false)} />}
       {open && profile && <TicketDrawer key={profile.slug + "/" + open.id} profile={profile} ticket={open} tickets={tickets} onOpenTicket={openTicket} onClose={closeTicket} moveTo={moveTo}
+        backLabel={history.state?.ckTicketFrom === "inbox" ? "Back to Inbox" : history.state?.ckTicketFrom === "message" ? "Back to message"
+          : history.state?.ckTicketFrom === "list" ? "Back to Alerts" : undefined}
         jobs={jobs} onOpenJobs={openSchedules}
         nav={{ prev: prevId, next: nextId, go: stepTicket, afterDone }} slideIn={!stepped.current}
         onWidth={setTicketWidth} top={panelOpen ? topbarBottom : undefined}
@@ -1712,7 +1720,7 @@ function TicketLookup({ board, id, held, takeExtra, close }: {
         : result === "error" ? "Couldn’t load this ticket." : "We couldn’t find this ticket on this board."}</span>
       {result === "error" && <button className="btn primary" onClick={() => { setResult("loading"); retry(n => n + 1); }}>Try again</button>}
       <button className="btn" onClick={leave}>
-        {from === "message" ? "Back to message" : from === "list" ? "Back to Alerts" : alert ? "Open Alerts" : "Back to board"}
+        {from === "inbox" ? "Back to Inbox" : from === "message" ? "Back to message" : from === "list" ? "Back to Alerts" : alert ? "Open Alerts" : "Back to board"}
       </button>
     </div>
   );

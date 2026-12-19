@@ -147,16 +147,17 @@ export function Pager({ page, move, label }: {
   useLayoutEffect(() => {
     if (!moving.current) return;
     moving.current = false;
-    const parent = ref.current?.parentElement;
-    if (parent?.classList.contains("routine-list")) parent.scrollTop = 0;
-    else parent?.scrollIntoView?.({ block: "start" });
+    // The triggering button may now be disabled. Keep both directions within reach.
+    const range = ref.current?.querySelector<HTMLElement>("[aria-live]");
+    range?.focus({ preventScroll: true });
+    ref.current?.scrollIntoView?.({ block: "center" });
   }, [page]);
   if (!page || page.total <= 20) return null;
   const { offset, rows, total } = page;
   const go = (to: number) => { moving.current = true; move(to); };
   return <nav ref={ref} aria-label={label} className="routine-line routine-pager">
     <button type="button" className="btn" disabled={!offset} onClick={() => go(offset - 20)}>Previous</button>
-    <small aria-live="polite">{offset + 1} to {offset + rows.length} of {total}</small>
+    <small tabIndex={-1} aria-live="polite">{offset + 1} to {offset + rows.length} of {total}</small>
     <button type="button" className="btn" disabled={offset + rows.length >= total} onClick={() => go(offset + rows.length)}>Next</button>
   </nav>;
 }

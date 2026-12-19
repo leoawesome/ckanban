@@ -7,6 +7,7 @@ import { AlertsMateFace } from "../helper/AlertsMate";
 import { PushHint } from "../helper/PushHint";
 import { HelperStatusLine } from "./Messages";
 import { openFromInbox, openFromList } from "./msgNav";
+import { keptLayers } from "../../app/backEntry";
 import { hashFor } from "../../app/hash";
 import { useNow } from "../../hooks/useNow";
 import { usePhone } from "../../hooks/usePhone";
@@ -153,13 +154,18 @@ function WaitingCard({ card: c, now, onDone, fromInbox, onNavigate }: { card: Al
     }
   };
   // Opening the ticket marks it seen (the ticket view), which clears the alert; ?read= marks the message read.
+  const phone = usePhone();
   const open = () => {
     // Several tickets, or its one ticket is gone: Details lists what it was about.
     if (several || !c.board || !c.ticketId) openDetails(c.id, fromInbox);
     else {
       const href = alertTarget(c, ticketHash, { read: true });
       if (location.hash === MESSAGES_HASH) openListTicket(c.id, href);
-      else location.hash = href;
+      else if (fromInbox && phone) {
+        const from = location.href;
+        history.pushState({ ckTicketFrom: "inbox", ckLayers: keptLayers(history.state) }, "", href);
+        hashMoved(from);
+      } else location.hash = href;
     }
     onNavigate?.();
   };
