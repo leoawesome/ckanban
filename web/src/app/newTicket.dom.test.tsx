@@ -42,7 +42,10 @@ for (const pending of [false, true]) test("Back under New ticket preserves " + (
     get("aside.panel")!.dispatchEvent(new KeyboardEvent("keydown", { key: "n", code: "KeyN", bubbles: true }));
     await wait(() => !!get("#new-ticket-note"));
     const note = get("#new-ticket-note") as HTMLTextAreaElement;
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(note, "First\nDetails");
+    const title = get("#new-ticket-title") as HTMLInputElement;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(title, "First");
+    title.dispatchEvent(new Event("input", { bubbles: true }));
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(note, "Details");
     note.dispatchEvent(new Event("input", { bubbles: true }));
     note.dispatchEvent(Object.assign(new Event("drop", { bubbles: true }), {
       dataTransfer: { files: [new File(["abc"], "plan.txt", { type: "text/plain" })] },
@@ -66,7 +69,8 @@ for (const pending of [false, true]) test("Back under New ticket preserves " + (
       await wait(() => !!get(".new-ticket-modal .form-error") && !save().disabled);
       expect(document.activeElement === note).toBe(true);
     }
-    expect(note.value).toBe("First\nDetails");
+    expect(title.value).toBe("First");
+    expect(note.value).toBe("Details");
     expect(get(".new-ticket-modal .file-card")?.textContent).toContain("plan.txt");
     expect(!!get(".new-ticket-run-panel")).toBe(true);
     expect(get(".new-ticket-modal .segmented .on")?.textContent).toContain("Just do it");

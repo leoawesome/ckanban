@@ -4,7 +4,7 @@ The board: columns and cards (`Board.tsx`, `Card.tsx`), new tickets and snippets
 
 A new board (made on or after `SETUP_SINCE` in `setupSteps.ts`) shows the "Get started" checklist (`SetupChecklist.tsx`) at the top of Backlog: five steps that tick themselves, hidden per device with ✕ or once all are done. The first one is "Meet your first teammate" (`../joining/`).
 
-New ticket (`NewTicketDialog.tsx`) splits one note into a title and details. Uploaded files are kept separately until submission. `WhoStarts.tsx` shows saved avatars and the full searchable list. `startWords.ts` picks the default and describes availability. Model and effort are behind the settings icon.
+New ticket (`NewTicketDialog.tsx`) requires a title and accepts an optional description. Uploaded files are kept separately until submission. `WhoStarts.tsx` shows saved avatars and the full searchable list. `startWords.ts` picks the default and describes availability. Model and effort are behind the settings icon.
 
 Each seated teammate has a 28px round face with a state mark, a name on hover and an accessible label. Working cards show progress and current activity (`CardDeskLine.tsx`, words from `cardDesk` in `ticket/deskView.ts`). Reduced motion keeps the ring still. Codex cards use the reported five-hour share or the weekly share, including tasks on features. The row groups status, step count and time without a progress bar. The line fetches nothing. "Pick" opens "Who carries on?" over the board.
 

@@ -34,7 +34,7 @@ async function click(selector: string) {
 function type(selector: string, value: string) {
   act(() => {
     const box = find<HTMLTextAreaElement>(selector);
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, value);
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), "value")!.set!.call(box, value);
     box.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
@@ -64,7 +64,7 @@ test("desktop title opens the sidebar and close returns focus", async () => {
 
 test("phone opens columns only on request, preserves edits on cancelled dismissal and saves", async () => {
   await mount(390);
-  await click(".phone-who");
+  await click(".phone-who .ticket-title");
   expect(find(".ts-title").textContent).toContain(ticket.title);
   expect(find(".ts-cols")).toBeNull();
   expect(find(".ticket-sheet > .ticket-work-details")).toBeNull();
@@ -89,7 +89,7 @@ test("phone opens columns only on request, preserves edits on cancelled dismissa
   await click(".desc-edit .form-actions .primary");
   expect(writes).toContainEqual({ body: "Changed", expectedBody: "Original" });
   await click('.ticket-sheet [aria-label="Close"]');
-  expect(document.activeElement === find(".phone-who")).toBe(true);
+  expect(document.activeElement === find(".phone-who .ticket-title")).toBe(true);
 });
 
 test("desktop rename saves on blur, M shows column hints, the avatar is inactive", async () => {
@@ -106,7 +106,7 @@ test("desktop rename saves on blur, M shows column hints, the avatar is inactive
 
 test("phone M focuses the current column and the teammate is inactive", async () => {
   await mount(390);
-  find(".phone-who").focus();
+  find(".phone-who .ticket-title").focus();
   await act(async () => { document.querySelector(".panel")!.dispatchEvent(new KeyboardEvent("keydown", { key: "m", bubbles: true })); });
   await new Promise(requestAnimationFrame);
   expect(find(".ts-col.current")).toBeTruthy();
@@ -114,7 +114,7 @@ test("phone M focuses the current column and the teammate is inactive", async ()
   await click(".ts-col.current");
   expect(find(".ts-controls .ts-row.static").closest("button")).toBeNull();
   await click('.ticket-sheet [aria-label="Close"]');
-  expect(document.activeElement === find(".phone-who")).toBe(true);
+  expect(document.activeElement === find(".phone-who .ticket-title")).toBe(true);
 });
 
 for (const width of [390, 1280]) test(`show one task count unless an answer is due at ${width}px`, async () => {
@@ -135,6 +135,7 @@ for (const width of [390, 1280]) test(`show one task count unless an answer is d
   expect(header()).toContain("2 tasks running");
   await show({ ...main, attention: { kind: "questions", label: "Answer 2 questions" } as Ticket["attention"] });
   expect(header()).toContain("Answer 2 questions");
+  expect(find(width === 390 ? ".pw-status .ticket-face" : ".head-status .ticket-face .ticket-teammate")).toBeTruthy();
   expect(header()).not.toContain("task running");
   await click("#ticket-tab-outputs");
   expect(find("[data-jump]")).toBeNull();
@@ -152,7 +153,7 @@ test("phone rename guards a draft while the sheet fits the keyboard", async () =
   const viewport = Object.assign(new EventTarget(), { height: 844, offsetTop: 0 });
   Object.defineProperty(window, "visualViewport", { value: viewport, configurable: true });
   await mount(390);
-  await click(".phone-who");
+  await click(".phone-who .ticket-title");
   await click(".ts-title .btn");
   type(".ts-rename textarea", "Unsaved");
   viewport.height = 420;
@@ -277,7 +278,7 @@ for (const [status, action] of [["backlog", "Refine"], ["in_progress", "Stop"], 
     await act(async () => root.render(createElement(TicketDrawer, {
       profile, ticket: current, tickets: [current], onOpenTicket() {}, onClose() {},
     })));
-    await click(".phone-who");
+    await click(".phone-who .ticket-title");
     expect(find(".status-fold").getAttribute("aria-expanded")).toBe("false");
     expect(find(".ticket-footer").textContent).toContain(action);
     expect(find(".ticket-footer").closest(".ts-body")).toBeNull();
@@ -292,6 +293,7 @@ test("phone questions and Stop all confirmation stay reachable with Status close
     profile, ticket: current, tickets: [current], onOpenTicket() {}, onClose() {},
   })));
   expect(find(".question-link").textContent).toBe("Answer 1 question");
+  expect(find(".pw-status .ticket-face")).toBeTruthy();
   await click(".phone-who .ticket-title");
   expect(find(".status-fold").getAttribute("aria-expanded")).toBe("false");
   expect(find(".ticket-footer .goal-btn")).toBeNull();
@@ -308,7 +310,7 @@ test("phone keeps ordinary replies in the header and the desk in details", async
   await mount(390, undefined, reply);
   expect(find(".phone-who").textContent).toContain("New reply");
   expect(document.querySelectorAll(".dk-strip")).toHaveLength(0);
-  await click(".phone-who");
+  await click(".phone-who .ticket-title");
   expect(find(".ticket-sheet .dk-strip").textContent).toContain("@claude answered");
 });
 
@@ -356,10 +358,11 @@ test("pending creation locks the submitted draft and ignores Close", async () =>
   root = createRoot(document.body.appendChild(document.createElement("div")));
   let closes = 0;
   await newDraft(() => closes++, () => new Promise(() => {}));
-  type("#new-ticket-note", "First");
+  type("#new-ticket-title", "First");
   await click(".new-ticket-actions .ghost");
   await click('.new-ticket-modal [aria-label="Close"]');
   expect(closes).toBe(0);
+  expect(find<HTMLInputElement>("#new-ticket-title").readOnly).toBe(true);
   expect(find<HTMLTextAreaElement>("#new-ticket-note").readOnly).toBe(true);
 });
 
@@ -373,7 +376,7 @@ test("a late creation cannot close a replacement draft", async () => {
     await new Promise<void>(resolve => { finish = resolve; });
     if (!signal?.aborted) close();
   });
-  type("#new-ticket-note", "First");
+  type("#new-ticket-title", "First");
   await click(".new-ticket-actions .ghost");
   await newDraft(close, async () => {}, "second");
   type("#new-ticket-note", "Separate draft");
@@ -433,14 +436,16 @@ test("a lost create reply retains the draft and waits for an explicit retry", as
   root = createRoot(document.body.appendChild(document.createElement("div")));
   const submit = mock(async () => { throw new Error("Lost reply."); });
   await newDraft(() => {}, submit);
-  type("#new-ticket-note", "Title\nDetails");
+  type("#new-ticket-title", "Title");
+  type("#new-ticket-note", "Details");
   await click(".new-ticket-actions .ghost");
   expect(submit).toHaveBeenCalledTimes(1);
   expect(find(".form-error").textContent).toContain("Check the board");
   const note = find<HTMLTextAreaElement>("#new-ticket-note");
   expect(document.activeElement === note).toBe(true);
   expect(note.readOnly).toBe(false);
-  expect(note.value).toBe("Title\nDetails");
+  expect(find<HTMLInputElement>("#new-ticket-title").value).toBe("Title");
+  expect(note.value).toBe("Details");
   await click(".new-ticket-actions .ghost");
   expect(submit).toHaveBeenCalledTimes(2);
 });

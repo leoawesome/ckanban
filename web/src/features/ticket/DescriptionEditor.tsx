@@ -53,7 +53,7 @@ export function DescriptionEditor({ slug, ticketId, value, setValue, images, inp
   return (
     <>
     <div className={`desc-editor${fill ? " fill" : ""}${images?.dragOver ? " drop-target" : ""}`}>
-      <textarea id={note ? "new-ticket-note" : undefined} aria-required={note ? true : undefined} ref={inputRef} rows={rows} value={value} readOnly={readOnly} onChange={(e) => { if (!readOnly) setValue(e.target.value); }} autoFocus={autoFocus} aria-label={ariaLabel}
+      <textarea id={note ? "new-ticket-note" : undefined} ref={inputRef} rows={rows} value={value} readOnly={readOnly} onChange={(e) => { if (!readOnly) setValue(e.target.value); }} autoFocus={autoFocus} aria-label={ariaLabel}
         placeholder={placeholder ?? "Context, what done looks like, links…"} {...(readOnly ? {
           onDrop: (e: React.DragEvent) => e.preventDefault(),
           onPaste: (e: React.ClipboardEvent) => e.preventDefault(),

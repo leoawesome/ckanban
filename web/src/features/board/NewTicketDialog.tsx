@@ -1,7 +1,7 @@
 import { useDraftSave } from "../../hooks/useDraftSave";
 import { useLayoutEffect, useRef, useState } from "react";
 import { type Profile, type Status, type TicketMode } from "../../lib/api";
-import { splitNote } from "./newTicketText";
+import { ticketBody } from "./newTicketText";
 import type { ProviderId } from "../../lib/models";
 import { aiEfforts, aiModelLabel, aiModelOptions, boardAiEffort, boardAiModel, defaultAiModel } from "../../lib/aiModels";
 import { providerInfo, ticketProvider, useProviders } from "../../hooks/useProviders";
@@ -40,9 +40,10 @@ export function NewTicketDialog({ slug, profile, mates, onAddMate, onSetup, onCl
   onCreate: (input: { title: string; body: string; status: Status; mode?: TicketMode; model?: string; effort?: string; teammate?: string }, signal: AbortSignal) => Promise<void>;
 }) {
   const [mode, setMode] = useState<TicketMode>("interview");
+  const [subject, setSubject] = useState("");
   const [note, setNote] = useState("");
   const [attachments, setAttachments] = useState("");
-  const { title, body } = splitNote(note, attachments);
+  const title = subject.trim();
   // Model and effort for this ticket ("" = whoever starts uses their own). Not remembered.
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("");
@@ -84,7 +85,7 @@ export function NewTicketDialog({ slug, profile, mates, onAddMate, onSetup, onCl
   const submit = (status: Status) => {
     if (disabled) return;
     void save(signal => onCreate({
-      title, body, status, mode,
+      title, body: ticketBody(note, attachments), status, mode,
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
       ...(picked && (pickedName === picked.name || picked !== boardStarter(list, profile?.provider)) ? { teammate: picked.name } : {}),
@@ -92,7 +93,7 @@ export function NewTicketDialog({ slug, profile, mates, onAddMate, onSetup, onCl
   };
 
   return (
-    <Modal title="New ticket" className="new-ticket-modal" onClose={() => { if (!busy) onClose(); }} guard={!busy && (!!note.trim() || !!attachments || images.uploading)}
+    <Modal title="New ticket" className="new-ticket-modal" onClose={() => { if (!busy) onClose(); }} guard={!busy && (!!title || !!note.trim() || !!attachments || images.uploading)}
       onKeys={(e) => {
         const k = newTicketKey(e.nativeEvent);
         if (!k) return;
@@ -103,13 +104,24 @@ export function NewTicketDialog({ slug, profile, mates, onAddMate, onSetup, onCl
         else if (k === "mode") setMode((m) => (m === "interview" ? "auto" : "interview"));
       }}>
       <form className="form" onSubmit={(e) => e.preventDefault()}>
-        <label className="muted small" htmlFor="new-ticket-note">The first line is your title. Add details below it.</label>
-        <DescriptionEditor readOnly={busy} slug={slug} value={note} setValue={setNote} images={images} inputRef={noteRef}
-          rows={4} autoFocus placeholder="What needs doing?"
-          note={{ attachments, settings: (
-            <button type="button" className="icon-btn" aria-label="Model and effort" title="Model and effort"
-              aria-expanded={more} onClick={() => setMore((v) => !v)}><SlidersIcon size={16} /></button>
-          ) }} />
+        <label>Title
+          <input id="new-ticket-title" required autoFocus readOnly={busy} placeholder="What needs doing?"
+            value={subject} onChange={(e) => setSubject(e.target.value)} enterKeyHint="next"
+            onKeyDown={(e) => {
+              if (e.key !== "Enter" || e.nativeEvent.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+              e.preventDefault();
+              noteRef.current?.focus();
+            }} />
+        </label>
+        <div className="new-ticket-description">
+          <label className="field-label" htmlFor="new-ticket-note">Description <span className="muted">(optional)</span></label>
+          <DescriptionEditor readOnly={busy} slug={slug} value={note} setValue={setNote} images={images} inputRef={noteRef}
+            rows={3} placeholder="Add details"
+            note={{ attachments, settings: (
+              <button type="button" className="icon-btn" aria-label="Model and effort" title="Model and effort"
+                aria-expanded={more} onClick={() => setMore((v) => !v)}><SlidersIcon size={16} /></button>
+            ) }} />
+        </div>
         <fieldset disabled={busy} key={String(busy)} style={{ display: "contents" }} {...(busy && { inert: "" })}>
           {more && (
             <div className="new-ticket-run-panel">

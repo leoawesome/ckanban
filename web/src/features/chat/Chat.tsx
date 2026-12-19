@@ -1549,12 +1549,14 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           </button>
         )}
       </div>
-      {jump && !docked && (
-        <button className={`jump-latest${jump.fresh ? " fresh" : ""}`} onClick={toBottom}
-          aria-label={jump.fresh ? "New messages: jump to the latest" : "Jump to the latest message"} title={jump.fresh ? "New messages" : "Jump to latest"}>
-          <ArrowDownIcon size={14} />{jump.fresh && <span>New</span>}
-        </button>
-      )}
+      <div className="ticket-jump">
+        {jump && !docked && (
+          <button className={`jump-latest${jump.fresh ? " fresh" : ""}`} onClick={toBottom}
+            aria-label={jump.fresh ? "New messages: jump to the latest" : "Jump to the latest message"} title={jump.fresh ? "New messages" : "Jump to latest"}>
+            <ArrowDownIcon size={14} />{jump.fresh && <span>New</span>}
+          </button>
+        )}
+      </div>
 
       {ticket.terminalOpen && !running && caps.terminal && (
         <div className="composer-warn">

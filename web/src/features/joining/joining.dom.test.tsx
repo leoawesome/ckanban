@@ -440,7 +440,17 @@ for (const start of [false, true]) for (const override of [false, true]) {
     expect(button(/^Save for later/).disabled).toBe(true);
     expect(button(/^Ask @codex/).disabled).toBe(true);
     expect(words()).not.toMatch(/Snippet|Skill|# Tag|Part of|Add to a feature|Use teammate defaults|Continue a Claude Code chat/);
-    await type(note, "  \nTest\nLine one\n\nLine two");
+    const title = document.querySelector<HTMLInputElement>("#new-ticket-title")!;
+    expect(title?.required).toBe(true);
+    expect(note.hasAttribute("aria-required")).toBe(false);
+    await type(note, "Line one\n\nLine two");
+    await type(title, "   ");
+    expect(button(/^Save for later/).disabled).toBe(true);
+    title.focus();
+    await type(title, " Test ");
+    title.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(document.activeElement === note).toBe(true);
+    expect(created).toHaveLength(0);
     expect(document.querySelectorAll(".who-starts")).toHaveLength(1);
     if (override) await click(button(/@claude$/));
     if (start && override) await click(button("Just do it"));
@@ -517,7 +527,7 @@ for (const explicit of [false, true]) {
       slug: "demo", mates, profile: { effort: "high" }, onClose() {}, onAddMate() {}, onSetup() {},
       async onCreate(input) { saved.push(input); },
     }));
-    await type(document.querySelector<HTMLTextAreaElement>("#new-ticket-note")!, "Test");
+    await type(document.querySelector<HTMLInputElement>("#new-ticket-title")!, "Test");
     await click(button("Model and effort"));
     const values = () => [...document.querySelectorAll(".new-ticket-run-panel .select-value")].map(el => el.textContent);
     expect(values()).toEqual(["GPT-6.3 Astra", "Medium"]);
@@ -559,7 +569,7 @@ for (const scenario of ["untouched", "reset", "override", "main model", "default
       slug: "demo", mates, profile: scenario === "main model" || mates.default ? { mainModel: "haiku" } : {},
       onClose() {}, onAddMate() {}, onSetup() {}, async onCreate(input) { saved.push(input); },
     }));
-    await type(document.querySelector<HTMLTextAreaElement>("#new-ticket-note")!, "Test");
+    await type(document.querySelector<HTMLInputElement>("#new-ticket-title")!, "Test");
     await click(button("Model and effort"));
     expect(document.querySelector(".who-starts [role=status] b")?.textContent).toBe(own.isDefault ? "@fox" : "@ink");
     const values = () => [...document.querySelectorAll(".new-ticket-run-panel .select-value")].map(el => el.textContent);

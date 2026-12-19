@@ -184,7 +184,7 @@ for (const [origin, choice] of [
   });
 }
 
-test("a reply still marks the jump row when the log rewraps at the same time", async () => {
+test("a reply still marks the jump button when the log rewraps at the same time", async () => {
   const original = globalThis.fetch;
   const entries = [{ role: "assistant", kind: "text", uuid: "first", text: "First", at: new Date().toISOString() }];
   globalThis.fetch = (async (url) => !String(url).match(/\/files|\/outputs/)
@@ -206,12 +206,12 @@ test("a reply still marks the jump row when the log rewraps at the same time", a
     await act(async () => log.dispatchEvent(new Event("scroll")));
     log.scrollTop = 180;
     await act(async () => log.dispatchEvent(new Event("scroll")));
-    expect(log.nextElementSibling?.className).toBe("jump-latest");
+    expect(log.nextElementSibling?.querySelector("button")?.className).toBe("jump-latest");
     width = 600;
     entries.push({ ...entries[0]!, uuid: "second", text: "Second" });
     await act(async () => render("second"));
     expect(log.textContent).toContain("Second");
-    expect(log.nextElementSibling?.className).toBe("jump-latest fresh");
+    expect(log.nextElementSibling?.querySelector("button")?.className).toBe("jump-latest fresh");
     expect(log.scrollTop).toBe(180);
   } finally {
     globalThis.fetch = original;

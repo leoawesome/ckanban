@@ -901,22 +901,24 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const colLabel = STATUS_MENU.find((c) => c.id === boardColumnOf(ticket))?.label ?? col?.label ?? ticket.status;
   const activity = ps.label;
   const titleLine = <span className="ticket-title-line"><b className="pw-title">{title || ticket.title}</b><ChevronDownIcon size={14} aria-hidden /></span>;
-  const face = ticket.desk?.state === "empty" ? <EmptySeat size={40} /> : <DeskFace mate={deskMate(sits, { ai: ai.id, saved: settings.saved })} size={40} ai={false}
+  const face = ticket.desk?.state === "empty" ? <EmptySeat size={28} /> : <DeskFace mate={deskMate(sits, { ai: ai.id, saved: settings.saved })} size={28} ai={false}
                 state={deskView(ticket, ai.id, { phone, now: Date.now(), need: need?.found === null ? need : null, found: need?.found }).state} />;
   const who = <span className="ticket-teammate">{teammate}</span>;
-  const phoneWho = questionLink ? (
-    <div className="phone-who tone-warn">
+  const phoneWho = (
+    <div className={`phone-who tone-${questionLink ? "warn" : ps.tone}`}>
       <button ref={headerTitle} type="button" className="ticket-title" onClick={() => setSheet("open")} aria-haspopup="dialog"
         aria-label={`Ticket details: ${title || ticket.title}`}>{titleLine}</button>
-      <span className="pw-status">{who} · {questionLink}</span>
+      <span className="pw-status">
+        <span className="ticket-face">{face}</span>
+        {questionLink ? <>{who} · {questionLink}</> : (
+          <button type="button" className="pw-details" onClick={() => setSheet("open")} aria-haspopup="dialog"
+            aria-label={`${teammate}. ${resume ? activity : `${colLabel}, ${activity}`}. Ticket details`}>
+            {who} · <span className={`pw-dot${ps.icon ? " mark" : ""}`} aria-hidden>{ps.icon}</span>
+            <span className="pw-word" role={ps.count ? "status" : undefined}>{activity}{runTime && <> {runTime}</>}</span>
+          </button>
+        )}
+      </span>
     </div>
-  ) : (
-    <button ref={headerTitle} type="button" className={`phone-who tone-${ps.tone}`} onClick={() => setSheet("open")} aria-haspopup="dialog"
-      aria-label={`${title || ticket.title}. ${resume ? activity : `${colLabel}, ${activity}`}. ${teammate}. Ticket details`}>
-      {titleLine}
-      <span className="pw-status" role={ps.count ? "status" : undefined}><span className={`pw-dot${ps.icon ? " mark" : ""}`} aria-hidden>{ps.icon}</span>
-        {who} · <span className="pw-word">{activity}{runTime && <> {runTime}</>}</span></span>
-    </button>
   );
   // Desktop keeps the quick column picker and cost beside the activity.
   const pill = <StatusPill ticket={ticket} paused={resume} onPick={(s) => setStatus(s)} />;
@@ -1007,7 +1009,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                 <KeyHint keys="P" />
               </button>
             )}
-            <span className="ticket-face">{face}{!phone && who}</span>
             {phone && phoneWho}
             {/* Keep one line for the title and leave the status controls reachable in narrow panels. */}
             {!phone && (
@@ -1028,7 +1029,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                   </span>
                 </div>
                 <div className="head-status">
-                  {questionLink}
+                  <span className="ticket-face">{face}{who}</span>
+                  {questionLink && <>· {questionLink}</>}
                   {!questionLink && ps.count && <span className="ticket-activity" role="status">· {activity}</span>}
                   {!questionLink && !ps.count && headerRequest && headerRequest.kind !== "review" && !finish && !resume && <span title={attLabel}>{activity}</span>}
                   {pill}

@@ -2311,6 +2311,8 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
   min-width: 36px; height: 36px; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: var(--r-pill);
   padding: 0 var(--sp-3h); font-size: var(--fs-sm); font-weight: 600; cursor: pointer; box-shadow: var(--shadow-pop);
 }
+.ticket-jump { position: relative; flex: none; height: 0; z-index: var(--z-raised); }
+.ticket-jump > .jump-latest { position: absolute; right: var(--sp-4); bottom: var(--sp-3); margin: 0; }
 .jump-latest.fresh { background: var(--accent-strong); border-color: var(--accent-strong); color: var(--on-accent); }
 /* "↑ Answer N questions": centred just above the message box while the open questions form is scrolled out of view
    (Chat.tsx). It takes its own row at the end of the log, so at the bottom it sits under the last message, not on it. */
@@ -5285,13 +5287,14 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .panel-head .phone-back, .panel-head .more-btn { width: var(--tap); height: var(--tap); }
   .panel-head button.badge.job-chip { min-height: var(--tap); padding: 0 var(--sp-3h); border-radius: var(--r-pill); font-size: var(--fs-sm); margin: 0; }
   .head-row1 > .phone-who { flex: 1 1 auto; min-width: 0; }
-  .phone-who {
-    display: flex; flex-direction: column; align-items: stretch; gap: var(--sp-1); padding: 0; min-height: var(--tap); justify-content: center; margin: 0;
-    border: 0; border-radius: var(--r-md); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer;
-    -webkit-tap-highlight-color: transparent;
+  .phone-who { display: flex; flex-direction: column; min-width: 0; }
+  .head-row1:has(.phone-who) { align-items: flex-start; }
+  .pw-details {
+    display: flex; align-items: center; gap: var(--sp-2h); min-width: 0; min-height: var(--tap);
+    padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer;
   }
-  .phone-who:active { background: var(--surface-2); }
-  .phone-who:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .pw-details .ticket-teammate { max-width: none; }
+  .pw-details:active, .phone-who > .ticket-title:active { background: var(--surface-2); }
   .pw-title { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-lg); font-weight: 600; line-height: 1.25; }
   .pw-status { --pw-c: var(--muted); display: flex; align-items: center; gap: var(--sp-2h); min-width: 0; font-size: var(--fs-sm); line-height: 1.3; }
   .pw-word { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--pw-c); font-weight: 500; }
@@ -5672,7 +5675,8 @@ a.tk-link:hover { text-decoration-style: solid; }
 }
 /* New ticket keeps the note and attachments together, above the avatar and mode choices. */
 .new-ticket-modal .form { gap: var(--sp-3h); padding-top: var(--sp-2); }
-.new-ticket-modal .form > label { font-weight: 400; }
+.new-ticket-description { display: flex; flex-direction: column; gap: var(--sp-2); }
+.new-ticket-description .muted { font-weight: 400; }
 .new-ticket-modal .desc-editor textarea { font-size: var(--fs-lg); resize: none; }
 .desc-editor-foot.note-tools { gap: var(--sp-2); padding: var(--sp-1) var(--sp-2); border: 0; }
 .note-tools .image-pick-group .btn.image-pick {
@@ -8894,10 +8898,10 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
 
 .card-face { display: inline-flex; flex: none; }
 .question-link { border: 0; background: none; padding: 0; color: var(--warn); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
-div.phone-who { cursor: default; }
+.head-title-line > .ticket-title, .head-status .question-link { min-height: 24px; }
 div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap); }
 .pw-status .question-link { flex: none; }
-.head-row1 .ticket-face { display: inline-flex; align-items: center; justify-content: center; flex: none; width: var(--tap); height: var(--tap); padding: 0; }
+.head-row1 .ticket-face { display: inline-flex; align-items: center; justify-content: center; flex: none; gap: var(--sp-2); }
 .head-row1 .ticket-face svg.av { width: var(--av); height: var(--av); }
 
 /* The illustrated desk. Transform distances inside the SVG are in its 240 x 144 drawing units. */
@@ -9040,8 +9044,8 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 }
 
 @media (min-width: 721px) {
-  .head-row1 .ticket-face { width: auto; max-width: 20%; height: auto; min-height: var(--tap); gap: var(--sp-2); }
-  .ticket-face .ticket-teammate { font-size: var(--fs-md); max-width: none; white-space: normal; overflow-wrap: anywhere; color: var(--text); font-weight: 600; }
+  .head-row1 .ticket-face { max-width: 40%; }
+  .ticket-face .ticket-teammate { font-size: var(--fs-md); max-width: none; color: var(--text); font-weight: 600; }
 }
 
 /* Proposed huddles live in chat, which can be narrow even on desktop. */
