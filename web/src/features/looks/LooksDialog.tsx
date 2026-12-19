@@ -5,7 +5,7 @@
 // notice when the board's kit is newer than one of your looks.
 // Delete on your own looks (never built-in ones): asks first, moves the folder to the looks folder's `.old/`, and its
 // toast's Undo puts it back. Deleting the look in use here shows Board again and forgets the look's allowed mark.
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useMemo, useState, type ReactNode } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Modal } from "../../components/Modal";
 import { CopyIcon, PlusIcon, TrashIcon } from "../../components/icons";
@@ -114,7 +114,36 @@ export function LooksDialog({ current, onClose, board, boardName, tickets, onOpe
   const [form, setForm] = useState<Form>(null);
   const [copying, setCopying] = useState(false);
   const [deleting, setDeleting] = useState<Row | null>(null);
-  const reload = () => listLooks().then(setMine, (e: Error) => setError(e.message));
+  const [loading, setLoading] = useState(false);
+  const activeRead = useRef<Promise<LooksList> | null>(null);
+  const retry = useRef<HTMLButtonElement>(null);
+  const newLook = useRef<HTMLButtonElement>(null);
+  const yoursHeading = useRef<HTMLParagraphElement>(null);
+  const restoreFocus = useRef(false);
+
+  const reload = async () => {
+    const read = listLooks();
+    activeRead.current = read;
+    setLoading(true);
+    try {
+      const list = await read;
+      if (activeRead.current !== read) return;
+      restoreFocus.current = document.activeElement === retry.current;
+      setMine(list);
+      setError(null);
+    } catch (e) {
+      if (activeRead.current === read) setError(e instanceof Error && e.message || "No response from the board.");
+    } finally {
+      if (activeRead.current === read) {
+        activeRead.current = null;
+        setLoading(false);
+      }
+    }
+  };
+  useLayoutEffect(() => {
+    if (restoreFocus.current) (newLook.current ?? yoursHeading.current)?.focus();
+    restoreFocus.current = false;
+  }, [mine]);
 
   // Look tickets on this board that are still being worked on (the board holds every open ticket), by look id. One in
   // Review or Done has finished: its look is in the folder (or its ticket says why not).
@@ -155,7 +184,10 @@ export function LooksDialog({ current, onClose, board, boardName, tickets, onOpe
   }, [board]);
   // The list is read again when a look ticket finishes (its look is in the folder now).
   const workingIds = [...lookTickets.values()].map((t) => t.id).sort().join(",");
-  useEffect(() => { void reload(); }, [workingIds]);
+  useLayoutEffect(() => {
+    void reload();
+    return () => { activeRead.current = null; };
+  }, [board, workingIds]);
 
   const built: Row[] = [
     { key: BOARD, name: BOARD_LOOK.name, description: BOARD_LOOK.description, thumb: "board", problem: null },
@@ -277,9 +309,17 @@ export function LooksDialog({ current, onClose, board, boardName, tickets, onOpe
       <ul className="looks-list" aria-labelledby="looks-built">
         {built.map((r) => row(board ? r : { ...r, source: undefined }, 0))}
       </ul>
-      <p className="looks-sec" id="looks-yours">Yours</p>
-      {error ? <div className="banner error inline" role="alert">Couldn't list your looks: {error}</div>
-        : !mine ? (
+      <p className="looks-sec" id="looks-yours" ref={yoursHeading} tabIndex={-1}>Yours</p>
+      {error && (
+        <div className="banner error inline load-error recovery" role="alert">
+          <span style={{ overflowWrap: "anywhere" }}>{mine ? "Couldn't refresh your looks" : "Couldn't list your looks"}: {error}</span>
+          <button ref={retry} type="button" className="btn" aria-disabled={loading}
+            onClick={() => { if (!activeRead.current) void reload(); }}>
+            {loading ? "Trying…" : "Try again"}
+          </button>
+        </div>
+      )}
+      {!mine ? !error && (
           <ul className="looks-list" aria-busy="true" aria-label="Loading your looks">
             <li className="look-row skeleton" aria-hidden><span className="look-thumb" /><span className="look-row-text"><b /><small /></span></li>
           </ul>
@@ -294,7 +334,7 @@ export function LooksDialog({ current, onClose, board, boardName, tickets, onOpe
             {mine.more > 0 && <p className="muted small">And {mine.more} more folders not listed.</p>}
             {board && (
               <div className="looks-new">
-                <button type="button" className="btn" onClick={() => setForm({ kind: "make", id: "" })}><PlusIcon size={14} /> New look</button>
+                <button ref={newLook} type="button" className="btn" onClick={() => setForm({ kind: "make", id: "" })}><PlusIcon size={14} /> New look</button>
               </div>
             )}
             <p className="looks-hint muted small">
