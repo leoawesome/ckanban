@@ -4,7 +4,7 @@ import { useEffect, useRef, type RefObject } from "react";
  * One stack for everything Esc can close (panel, dialogs, menus). Esc only closes the topmost
  * layer, so a confirm on top of a dialog on top of the ticket panel closes one at a time.
  */
-type Layer = { close: () => void; skipInInputs: boolean; base: boolean };
+type Layer = { close: () => void; skipInInputs: boolean; base: boolean; escapeOnly: boolean };
 const stack: Layer[] = [];
 let bound = false;
 
@@ -24,9 +24,10 @@ function onKey(e: KeyboardEvent) {
 /**
  * Returns isTop(): true while this layer is the topmost one (nothing opened above it).
  * `base`: the ticket panel, which the board's own keys (⌘K, ⌘B, N, ?, B) may open things over.
+ * `escapeOnly`: inline confirmation. Leave other shortcuts with the surrounding panel.
  * `under`: joins at the bottom of the stack, so whatever opens later or earlier closes first.
  */
-export function useLayer(onEscape: () => void, opts: { active?: boolean; skipInInputs?: boolean; base?: boolean; under?: boolean } = {}) {
+export function useLayer(onEscape: () => void, opts: { active?: boolean; skipInInputs?: boolean; base?: boolean; under?: boolean; escapeOnly?: boolean } = {}) {
   const fn = useRef(onEscape);
   fn.current = onEscape;
   const mine = useRef<Layer | null>(null);
@@ -37,7 +38,7 @@ export function useLayer(onEscape: () => void, opts: { active?: boolean; skipInI
       window.addEventListener("keydown", onKey, true);
       bound = true;
     }
-    const layer: Layer = { close: () => fn.current(), skipInInputs: !!opts.skipInInputs, base: !!opts.base };
+    const layer: Layer = { close: () => fn.current(), skipInInputs: !!opts.skipInInputs, base: !!opts.base, escapeOnly: !!opts.escapeOnly };
     if (opts.under) stack.unshift(layer);
     else stack.push(layer);
     mine.current = layer;
@@ -46,8 +47,8 @@ export function useLayer(onEscape: () => void, opts: { active?: boolean; skipInI
       if (i >= 0) stack.splice(i, 1);
       mine.current = null;
     };
-  }, [active, opts.skipInInputs, opts.base, opts.under]);
-  return () => !!mine.current && stack[stack.length - 1] === mine.current;
+  }, [active, opts.skipInInputs, opts.base, opts.under, opts.escapeOnly]);
+  return () => !!mine.current && stack.findLast(l => !l.escapeOnly || l === mine.current) === mine.current;
 }
 
 /** True while any panel, dialog or menu is open (board shortcuts stay quiet then). */
@@ -57,7 +58,7 @@ export function anyLayerOpen(): boolean {
 
 /** Nothing is open but the ticket panel (or nothing at all): ⌘K, ⌘B, N, ? and B may open their dialog on top. */
 export function onlyBaseLayers(): boolean {
-  return stack.every((l) => l.base);
+  return stack.every((l) => l.base || l.escapeOnly);
 }
 
 const FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex='-1'])";

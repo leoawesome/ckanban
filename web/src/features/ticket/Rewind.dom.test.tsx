@@ -102,3 +102,44 @@ test("files need an explicit choice after an unblocked retry", async () => {
   await act(async () => { click("Rewind chat and files"); });
   expect(applied).toEqual([true]);
 });
+
+function escape(target: Element, isComposing = false) {
+  act(() => { target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, isComposing })); });
+}
+
+for (const state of ["blocked", "failed"]) {
+  test(`Escape on Retry cancels a ${state} preview without applying`, async () => {
+    const { requests, applied } = open();
+    await act(async () => {
+      if (state === "blocked") requests[0].resolve({ ...ready, blocked: reason });
+      else requests[0].reject(new Error("Offline"));
+    });
+    const retry = host.querySelector("button")!;
+    expect(retry.textContent).toBe("Retry");
+    escape(retry, true);
+    expect(retry.isConnected).toBe(true);
+    escape(retry);
+    expect(host.textContent).toBe("");
+    expect(applied).toEqual([]);
+  });
+}
+
+test("a newer layer takes Escape first and a busy rewind stays open", async () => {
+  const { useLayer } = await import("../../lib/layers");
+  const { requests, applied } = open();
+  await act(async () => requests[0].resolve(ready));
+  const overlay = createRoot(document.createElement("div"));
+  function Overlay() {
+    useLayer(() => overlay.render(null));
+    return null;
+  }
+  act(() => overlay.render(createElement(Overlay)));
+  const panel = host.querySelector('[role="group"]')!;
+  escape(panel);
+  expect(panel.isConnected).toBe(true);
+  act(() => overlay.unmount());
+  await act(async () => { click("Chat only"); });
+  expect(applied).toEqual([false]);
+  escape(panel);
+  expect(panel.isConnected).toBe(true);
+});

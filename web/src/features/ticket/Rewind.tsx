@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useLayer } from "../../lib/layers";
 import { filesLine, laterLine, noFilesLine, type Change } from "./rewindText";
 
 export type RewindPreview = { blocked: string | null; files: Change[] | null; filesReason: "no-history" | "no-snapshot" | "quick-chat" | null };
@@ -22,6 +23,7 @@ export function RewindConfirm({ later, preview: load, apply, onClose, onError }:
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const panel = useRef<HTMLDivElement>(null);
+  useLayer(() => { if (!busy) onClose(); }, { skipInInputs: true, escapeOnly: true });
 
   useEffect(() => {
     panel.current?.focus({ preventScroll: true });
@@ -54,7 +56,7 @@ export function RewindConfirm({ later, preview: load, apply, onClose, onError }:
 
   const canFiles = !!preview?.files?.length;
   return (
-    <div ref={panel} tabIndex={-1} className="rewind-confirm" role="group" aria-label="Rewind" onKeyDown={(e) => e.key === "Escape" && !busy && (e.stopPropagation(), onClose())}>
+    <div ref={panel} tabIndex={-1} className="rewind-confirm" role="group" aria-label="Rewind">
       <div role="status">
         {ready ? (
           <>

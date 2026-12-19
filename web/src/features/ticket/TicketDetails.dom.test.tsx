@@ -6,11 +6,13 @@ GlobalRegistrator.register({ url: "http://localhost:4000/" });
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, EventSource: class { close() {} addEventListener() {} } });
 afterAll(() => GlobalRegistrator.unregister());
 mock.module("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({ default: "/pdf.worker.js" }));
+let chat: React.ReactNode;
 mock.module("../chat/Chat", () => ({ Chat: ({ formRequest, onFormCount }: { formRequest: number; onFormCount: (count: number | null) => void }) =>
-  <button data-jump={formRequest} onClick={() => onFormCount(null)}>Submit</button>, AiNote: () => null }));
+  chat ?? <button data-jump={formRequest} onClick={() => onFormCount(null)}>Submit</button>, AiNote: () => null }));
 const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { TicketDrawer } = await import("./TicketDrawer");
+const { onlyBaseLayers } = await import("../../lib/layers");
 
 const profile = { slug: "sample", provider: "claude" } as Profile;
 const ticket = { id: "sample", title: "A full title", body: "Original", status: "planning", tags: [], createdAt: new Date().toISOString() } as unknown as Ticket;
@@ -44,6 +46,7 @@ async function mount(width: number, onClose = () => {}, current = ticket) {
 afterEach(() => {
   act(() => root.unmount());
   writes.length = 0;
+  chat = undefined;
   document.body.innerHTML = "";
   localStorage.clear();
 });
@@ -318,3 +321,26 @@ test("a failure still appears above phone chat even with reply attention", async
   await mount(390, undefined, { ...reply, outcome: "failed", error: "Stopped" });
   expect(find(".dk-strip").textContent).toContain("Stopped");
 });
+
+for (const width of [390, 1280]) {
+  test(`Escape cancels Rewind before closing the ticket at ${width}px`, async () => {
+    const { UserMessage } = await import("../chat/MessageActions");
+    const apply = mock(async (): Promise<never> => { throw new Error("Unexpected rewind"); });
+    chat = <UserMessage text="Hello" off={null} onError={message => { throw new Error(message); }}
+      rewind={{ later: 1, preview: async () => ({ blocked: null, files: null, filesReason: "no-history" }), apply, onDone() {} }}>
+      Hello
+    </UserMessage>;
+    await mount(width);
+    if (width === 390) await click(".me-more");
+    const trigger = '[aria-label="Rewind to before this message"]';
+    await click(trigger);
+    expect(onlyBaseLayers()).toBe(true);
+    await escapeFrom(width === 390 ? ".rewind-confirm .primary" : ".rewind-confirm");
+    expect(!!find(".drawer-wrap.leaving")).toBe(false);
+    expect(find(".rewind-confirm")).toBeNull();
+    expect(document.activeElement === find(trigger)).toBe(true);
+    expect(apply).not.toHaveBeenCalled();
+    await escapeFrom(trigger);
+    expect(find(".drawer-wrap.leaving")).toBeTruthy();
+  });
+}
