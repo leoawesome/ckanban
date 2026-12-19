@@ -935,6 +935,18 @@ mod tests {
     }
 
     #[test]
+    fn force_restart_requires_typing_in_both_chats() {
+        let ticket = crate::prompts::types::Ticket::default();
+        let chat = super::chat_prompt(&ticket, "How do I restart?", "act", "/o", false, "none", false, "", None, None);
+        for prompt in [chat.as_str(), &crate::prompts::rules::QUICK_CHAT_PLAIN_WORDS] {
+            assert!(prompt.contains("Never offer a force restart as a quick reply"));
+            assert!(prompt.contains("Force restart the board now only if no huddle is running"));
+            assert!(prompt.contains("keep every condition"));
+        }
+        assert!(chat.contains("<ckanban-replies>"));
+    }
+
+    #[test]
     fn chat_rules_key_follows_the_rules_not_the_message() {
         use super::{chat_brief_prompt, chat_prompt, chat_rules_key};
         let t = crate::prompts::types::Ticket { id: "t1".into(), title: "T".into(), body: "the plan".into(), status: "in_progress".into(), ..Default::default() };
