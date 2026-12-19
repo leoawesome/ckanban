@@ -1,3 +1,4 @@
+import { uploadTokens } from "../../lib/attachText";
 import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { gapOf } from "../chat/chatFollow";
 import { useChatFollow } from "../../hooks/useChatFollow";
@@ -561,10 +562,11 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreated, onForked
   liveRef.current = live;
   const [handoff, setHandoff] = useState<Handoff[]>([]);
   const entriesRef = useRef<SessionEntry[]>([]);
-  const [draft, setDraft] = usePersistentState(chatDraftKey(slug, id, ai), () => "", (v) => !v.trim(), (v) => typeof v === "string");
+  const uploadKey = chatDraftKey(slug, id, ai);
+  const [draft, setDraft] = usePersistentState(uploadKey, () => "", (v) => !v.trim(), (v) => typeof v === "string");
   const [unassigned, setUnassigned] = useState(() => id ? null : unassignedDraft(browserStore(), slug));
-  const images = useImagePaste(setDraft);
   const composer = useRef<HTMLTextAreaElement>(null);
+  const images = useImagePaste(setDraft, "inline", { key: uploadKey, text: draft, target: composer });
   const scroller = useRef<HTMLDivElement>(null);
   const keepOffset = useRef<number | null>(null);
   const [jump, setJump] = useState<{ fresh: boolean } | null>(null);
@@ -735,7 +737,7 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreated, onForked
   /** Sends the draft, or `given` (Retry) without touching the draft. */
   const send = async (given?: string) => {
     const text = (given ?? draft).trim();
-    if (!text || sending || images.uploading) return;
+    if (!text || uploadTokens(text).length || sending || images.uploading || images.interrupted) return;
     images.clearError();
     stickToBottom.current = true;
     // The board's own "carry on" message (a kept block's) never shows as the user's.

@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { api } from "./api";
-import { cleanFileName, fileHolder, isImageFile, refusal } from "./attachText";
+import { cleanFileName, fileHolder, isImageFile, refusal, uploadTokens } from "./attachText";
 import { insertBlock, mapIndex, pickRange, swapHolder, type Edit } from "./imageText";
+import { cancelUpload, cleanEditedUpload, startUpload, composers, finishUpload, pendingUploads, type UploadDraft } from "./chatUploads";
 
 let seq = 0;
 
@@ -10,7 +11,7 @@ let seq = 0;
  * inserted at the cursor, on its own line, as `![image](/api/attachments/…)` or, for other files,
  * `[<file name>](/api/attachments/…)`. Text paste is left alone. Files that can't be attached are refused with an error.
  */
-export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placement: "inline" | "separate" = "inline") {
+export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placement: "inline" | "separate" = "inline", chat?: UploadDraft) {
   const [error, setError] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const uploads = useRef(0);
@@ -42,6 +43,72 @@ export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placem
   // Uploads in flight by placeholder, so a chip's ✕ can cancel one.
   const inFlight = useRef(new Map<string, AbortController>());
 
+  const key = chat?.key;
+  const tokens = chat ? uploadTokens(chat.text) : [];
+  const previous = useRef(chat);
+  const requests = key ? pendingUploads.get(key) : undefined;
+  const abandoned = tokens.filter(t => !requests?.has(t));
+  const damaged = requests && chat ? [...requests.keys()].filter(t => !chat.text.includes(t)) : [];
+  const [warning, setWarning] = useState<string | null>(null);
+  const noticeKey = key + ".upload-interrupted";
+  const acknowledge = (message: string | null) => {
+    setWarning(message);
+    try {
+      if (message) sessionStorage.setItem(noticeKey, "1");
+      else sessionStorage.removeItem(noticeKey);
+    } catch { /* storage unavailable */ }
+  };
+  const interrupted = "Upload interrupted. Attach missing files again.";
+  useLayoutEffect(() => {
+    if (!key) return;
+    setError(null);
+    setWarning(null);
+    try {
+      if (sessionStorage.getItem(noticeKey)) setWarning(interrupted);
+    } catch { /* storage unavailable */ }
+  }, [key]);
+  useLayoutEffect(() => {
+    if (!key) return;
+    const before = previous.current;
+    previous.current = chat;
+    if (damaged.length) {
+      for (const token of damaged) cancelUpload(key, token);
+      acknowledge(interrupted);
+      if (before?.key === key && chat) {
+        const cleaned = cleanEditedUpload(before.text, chat.text, damaged);
+        setValue(v => v === chat.text ? cleaned : v);
+      }
+    } else if (abandoned.length) {
+      acknowledge(interrupted);
+      setValue(v => abandoned.reduce((text, token) => swapHolder(text, token, "", 0, 0).value, v));
+    }
+    composers.set(key, (token, replacement, failure) => {
+      if (failure) acknowledge(failure + " Attach the file again.");
+      const el = chat?.target?.current;
+      if (el) edit(el, (v, start, end) => swapHolder(v, token, replacement, start, end));
+      else setValue(v => swapHolder(v, token, replacement, 0, 0).value);
+    });
+    return () => { composers.delete(key); };
+  });
+
+  const start = (token: string) => {
+    const abort = new AbortController();
+    if (key) startUpload(key, token, abort);
+    else {
+      inFlight.current.set(token, abort);
+      uploads.current++;
+      setUploading(true);
+    }
+    return abort;
+  };
+  const finish = (el: HTMLTextAreaElement, token: string, replacement: string, failure?: string) => {
+    if (key) return finishUpload(key, token, replacement, failure);
+    edit(el, (v, start, end) => swapHolder(v, token, replacement, start, end));
+    if (failure) setError(failure);
+    inFlight.current.delete(token);
+    if (--uploads.current === 0) setUploading(false);
+  };
+
   const insert = (el: HTMLTextAreaElement, all: File[], picked = false) => {
     const refused = all.map(refusal).filter((r): r is string => !!r);
     setError(refused.length ? `Not added: ${refused.join("; ")}` : null);
@@ -52,26 +119,25 @@ export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placem
     edit(el, (v, start, end) => insertBlock(v, ...pickRange(v.length, start, end, inBox), holders), picked);
     if (picked) touched.current.add(el);
     files.forEach(async (file, i) => {
-      const abort = new AbortController();
-      inFlight.current.set(holders[i], abort);
-      uploads.current++;
-      setUploading(true);
+      const token = holders[i];
+      const abort = start(token);
       try {
         const { url } = await api.uploadAttachment(file, abort.signal);
         const md = isImageFile(file) ? `![image](${url})` : `[${cleanFileName(file.name)}](${url})`;
-        edit(el, (v, start, end) => swapHolder(v, holders[i], md, start, end));
+        finish(el, token, abort.signal.aborted ? "" : md);
       } catch (e: any) {
-        edit(el, (v, start, end) => swapHolder(v, holders[i], "", start, end));
-        if (!abort.signal.aborted) setError(`Not added: ${file.name || "image"}: ${e.message}`);
-      } finally {
-        inFlight.current.delete(holders[i]);
-        if (--uploads.current === 0) setUploading(false);
+        finish(el, token, "", abort.signal.aborted ? undefined : `Not added: ${file.name || "image"}: ${e.message}`);
       }
     });
   };
 
   /** A chip's ✕: cancel the upload behind a placeholder, or drop an uploaded file's line from the text. */
   const remove = (token: string) => {
+    const request = requests?.get(token);
+    if (key && request) {
+      request.abort();
+      return finishUpload(key, token, "");
+    }
     const abort = inFlight.current.get(token);
     if (abort) return abort.abort();
     setValue((v) => swapHolder(v, token, "", 0, 0).value);
@@ -115,22 +181,24 @@ export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placem
     const holder = `![uploading image ${++seq}…]()`;
     edit(el, (v, start, end) => insertBlock(v, ...pickRange(v.length, start, end, touched.current.has(el)), [holder]), true);
     touched.current.add(el);
-    const abort = new AbortController();
-    inFlight.current.set(holder, abort);
-    uploads.current++;
-    setUploading(true);
+    const abort = start(holder);
     try {
       const r = await api.captureScreenshot(abort.signal);
-      edit(el, (v, start, end) => swapHolder(v, holder, "url" in r ? `![image](${r.url})` : "", start, end));
+      finish(el, holder, "url" in r ? `![image](${r.url})` : "");
     } catch (e: any) {
-      edit(el, (v, start, end) => swapHolder(v, holder, "", start, end));
-      if (!abort.signal.aborted) setError(e.message);
+      finish(el, holder, "", abort.signal.aborted ? undefined : e.message);
     } finally {
-      inFlight.current.delete(holder);
       shooting.current = false;
-      if (--uploads.current === 0) setUploading(false);
     }
   };
 
-  return { handlers, pick, shoot, remove, error, uploading, dragOver, clearError: () => setError(null) };
+  return {
+    handlers, pick, shoot, remove, error: warning ?? error, dragOver,
+    uploading: chat ? !!requests?.size || tokens.length > 0 : uploading,
+    interrupted: !!warning,
+    clearError: () => {
+      if (warning) acknowledge(null);
+      setError(null);
+    },
+  };
 }

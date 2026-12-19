@@ -30,13 +30,15 @@ export function ChatComposer({ images, target, extra, running, stopping, onStop,
       {!phone && hint}
       {pickers}
       <AttachmentChips text={draft} images={images} />
-      {images.error && <div className="form-error" id={errorId} role="alert">{images.error}</div>}
+      {images.error && <div className="form-error" id={errorId} role="alert">{images.error} {images.interrupted && (
+        <button type="button" className="btn" style={{ minHeight: "var(--tap)" }} onClick={() => { images.clearError(); target.current?.focus(); }}>Got it</button>
+      )}</div>}
       {warning}
       <div className="composer-foot one-row">
         {context}
         <span className="composer-actions">
           <SendOrStop running={running} hasDraft={!!draft.trim()} stopping={stopping} onStop={onStop} onSend={onSend}
-            sendOff={sendOff} uploading={images.uploading} keyHint={phone ? null : <KeyHint keys="↵" />} />
+            sendOff={sendOff || images.interrupted} uploading={images.uploading} keyHint={phone ? null : <KeyHint keys="↵" />} />
         </span>
         {!phone && meta && <span className="composer-meta">{meta}</span>}
       </div>

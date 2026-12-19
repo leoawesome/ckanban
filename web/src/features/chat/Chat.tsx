@@ -194,7 +194,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const queued = ticket.queued ?? [];
   // Unsent text survives closing the drawer, switching tickets and reloads.
   // Older boards saved typed drafts and suggestions as plain strings. Keep guest mentions, but no restart until cleared.
-  const [stored, storeDraft] = usePersistentState<ChatDraft>(draftKey(slug, ticket.id), () => "",
+  const uploadKey = draftKey(slug, ticket.id);
+  const [stored, storeDraft] = usePersistentState<ChatDraft>(uploadKey, () => "",
     (v) => !draftText(v).trim(), (v) => typeof v === "string" || isTypedDraft(v) || typeof v?.suggestion === "string");
   const draft = draftText(stored);
   const setDraft = (next: string | ((prev: string) => string)) => storeDraft((prev) => {
@@ -202,7 +203,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     if (!text.trim() || !draftText(prev).trim() || isTypedDraft(prev)) return { typed: text };
     return typeof prev === "string" ? text : { suggestion: text };
   });
-  const images = useImagePaste(setDraft);
+  const images = useImagePaste(setDraft, "inline", { key: uploadKey, text: draft, target: composer });
   // Typing `@` lists other AIs and teammates who can answer here (chat guests), then the snippets.
   const guests = useGuests(slug, ticket);
   const snippets = useSnippetPicker({ slug, ref: composer, setValue: setDraft, lead: guests.lead });

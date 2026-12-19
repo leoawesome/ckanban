@@ -129,3 +129,10 @@ export function draftAttachments(text: string): DraftAttachment[] {
   ];
   return all.sort((x, y) => x.at - y.at).map((x) => x.a);
 }
+
+// Older drafts can also end a line with the final parenthesis deleted.
+const BROKEN_UPLOAD = /(?:!\[uploading image \d+…\]\(|\[Uploading [^\]\n]*…\]\(#upload-\d+)$/gm;
+
+export function uploadTokens(text: string) {
+  return [...text.matchAll(PHOTO_UPLOADING_RE), ...text.matchAll(UPLOADING_RE), ...text.matchAll(BROKEN_UPLOAD)].map(m => m[0]);
+}

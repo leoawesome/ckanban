@@ -1,3 +1,4 @@
+import { uploadTokens } from "../../lib/attachText";
 import { deskLocked } from "../ticket/deskLock";
 import { useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import type { useImagePaste } from "../../lib/imagePaste";
@@ -44,7 +45,7 @@ export function useChatSend({
   const asking = askOld && oldUnconfirmed && !!draft.trim();
   /** Send or Enter in the box: asks first on an old chat; Enter (or Send) again means send anyway. */
   const submit = () => {
-    if (!draft.trim() || stopping || images.uploading) return;
+    if (!draft.trim() || stopping || images.uploading || images.interrupted) return;
     if (old && oldUnconfirmed) {
       if (!asking) {
         setAskOld(true);
@@ -73,7 +74,7 @@ export function useChatSend({
   const send = async (text: string, how: SendHow = {}) => {
     // A command goes as `/name args`, the way the server queues it and the session shows it.
     const t = messageCommand(text, commands) ? text.trim().replace(/^(\S+)\s+/, "$1 ") : text.trim();
-    if (!t || stopping || images.uploading) return;
+    if (!t || uploadTokens(t).length || stopping || images.uploading || images.interrupted) return;
     if (deskLocked(ticket) && /^\/(model|effort)\s+\S/i.test(t)) {
       onError("Pause before changing the model or effort.");
       return;
