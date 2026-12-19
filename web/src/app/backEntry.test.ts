@@ -1,7 +1,7 @@
 // The phone's Back gesture closes the layer on top (web/src/app/backEntry.ts): each layer adds a history entry; Back pops
 // only the top one, and closing a layer another way goes back over its entry so none is left behind.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { afterBackSteps, keptLayers, layersOf, openBackEntry, resetBackEntries } from "./backEntry";
+import { afterBackSteps, afterPendingBack, keptLayers, layersOf, openBackEntry, resetBackEntries } from "./backEntry";
 
 /** A browser history: entries with state, go() fires popstate later, like a real browser. */
 function fakeHistory() {
@@ -210,4 +210,47 @@ test("a ticket opened from a phone tab carries the tab (keep), so Back from a di
 test("a layer without keep is never carried onto a ticket", () => {
   openBackEntry(() => {});
   expect(keptLayers(env.h.state)).toEqual([]);
+});
+
+test("jobs opened during the Tools back step survive Back from their source ticket", async () => {
+  const closed: string[] = [];
+  const closeTools = openBackEntry(() => closed.push("tools"));
+  closeTools();
+  await Promise.resolve(); // flush issued go(-1), its popstate hasn't landed
+  expect(env.h.pending).toBe(1);
+  openBackEntry(() => closed.push("jobs"), true);
+  await tick();
+  const kept = keptLayers(env.h.state);
+  expect(kept).toHaveLength(1);
+  expect(layersOf(env.h.state)).toEqual(kept);
+  env.h.pushState({ ckDepth: 1, ckBoard: "b", ckLayers: kept });
+  env.h.back();
+  await tick();
+  expect(closed).toEqual([]);
+  env.h.back();
+  await tick();
+  expect(closed).toEqual(["jobs"]);
+  expect(env.h.index).toBe(0);
+});
+
+test("leaving jobs before Tools finishes closing leaves no extra Back step", async () => {
+  openBackEntry(() => {})();
+  await Promise.resolve();
+  const closeJobs = openBackEntry(() => {}, true);
+  closeJobs();
+  await tick();
+  expect(env.h.index).toBe(0);
+  expect(env.h.length).toBe(2); // base and the original Tools entry in forward history
+});
+
+test("a source opened before the Tools popstate sees the jobs entry as soon as it lands", async () => {
+  openBackEntry(() => {})();
+  await Promise.resolve();
+  openBackEntry(() => {}, true);
+  const depths: number[] = [];
+  afterPendingBack(() => depths.push(keptLayers(env.h.state).length));
+  expect(depths).toEqual([]);
+  env.pops.push(() => depths.push(keptLayers(env.h.state).length));
+  await tick();
+  expect(depths).toEqual([1, 1]);
 });

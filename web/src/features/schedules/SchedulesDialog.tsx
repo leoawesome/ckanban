@@ -14,7 +14,7 @@ import { ClockIcon, PlusIcon, SparkIcon } from "../../components/icons";
 import { PhoneBar } from "./AutomationsDialog";
 import { EmptyState, FormError, LoadState } from "../../components/formParts";
 import { useDiscardAsk } from "../../hooks/useDiscardAsk";
-import { useBackEntry } from "../../app/backEntry";
+import { afterPendingBack, useBackEntry } from "../../app/backEntry";
 import { ModeToggle } from "../../components/ModeToggle";
 import { TagChip, TagEditor } from "../board/Tags";
 import { boardTags } from "../board/tagText";
@@ -368,7 +368,8 @@ export function SchedulesDialog({ onEnter, routineBot, profile, scheduleTick, jo
         {note && <div role="status">{note}</div>}
         {active === "jobs" ? <section className="sched-group">
           <h3 id="schedule-Upcoming" tabIndex={-1}>One-time jobs</h3>
-          <UpcomingJobs key={jobFilter} slug={profile.slug} tick={jobTick} tickets={tickets} filter={jobFilter} onFilter={onJobFilter} onOpenTicket={onOpenTicket} />
+          <UpcomingJobs key={jobFilter} slug={profile.slug} tick={jobTick} tickets={tickets} filter={jobFilter} onFilter={onJobFilter}
+            onOpenTicket={id => afterPendingBack(() => onOpenTicket(id))} />
         </section> : active === "routines" ? whoData.bots.length ?
           <ScheduleRoutines slug={profile.slug} bots={whoData.bots} initial={routineBot ?? whoData.bots[0].value} /> :
           <p>{whoData.problem || (whoData.teammates ? "No teammates with routines yet." : "Loading teammates…")}</p> :

@@ -84,6 +84,10 @@ const SETTLE_MAX_MS = 1000;
  */
 export function afterBackSteps(fn: () => void) {
   if (!live.length && !queued && ignore === 0) return fn();
+  setTimeout(() => waitForSettlement(fn), 0);
+}
+
+function waitForSettlement(fn: () => void) {
   let done = false;
   const once = () => {
     if (done) return;
@@ -92,11 +96,17 @@ export function afterBackSteps(fn: () => void) {
     if (i >= 0) waiting.splice(i, 1);
     fn();
   };
-  setTimeout(() => {
-    waiting.push(once);
-    settle();
-    setTimeout(once, SETTLE_MAX_MS);
-  }, 0);
+  waiting.push(once);
+  settle();
+  setTimeout(once, SETTLE_MAX_MS);
+}
+
+/** A push during history.go can be discarded when the earlier traversal lands.
+ * Reuse the existing popstate wait only while a traversal is actually in flight.
+ * In the same task we still want push() to take over the closing sheet's entry. */
+export function afterPendingBack(fn: () => void) {
+  if (ignore > 0) waitForSettlement(fn);
+  else fn();
 }
 
 function push(l: Layer) {
@@ -126,8 +136,12 @@ function push(l: Layer) {
  */
 export function openBackEntry(onBack: () => void, keep = false): () => void {
   const layer: Layer = { token: `l${++seq}`, onBack, keep };
-  push(layer);
+  let closed = false;
+  afterPendingBack(() => {
+    if (!closed) push(layer);
+  });
   return () => {
+    closed = true;
     if (!live.includes(layer)) return; // closed by Back: its entry is already gone
     drop(layer);
     closing.add(layer.token);
