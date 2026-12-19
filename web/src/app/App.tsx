@@ -470,7 +470,7 @@ export function App() {
     const ckDepth = openDepth(history.state, parseHash().slug, board);
     // The phone tab under the ticket (Ask, Inbox, Team) stays open while a dialog over the ticket comes and goes.
     const kept = keptLayers(history.state);
-    const state = { ckDepth, ckBoard: board, ...(kept.length ? { ckLayers: kept } : {}) };
+    const state = { ckDepth, ckBoard: board, ...(messagesRoute(location.hash) ? { ckTicketFrom: "message" } : {}), ...(kept.length ? { ckLayers: kept } : {}) };
     if (fromTeam) {
       // Setting location.hash fires popstate before replaceState can preserve Team and its Memory sheet.
       const previous = location.href;
@@ -760,17 +760,6 @@ export function App() {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  // A finished ticket opened from a link, the Inbox or ⌘K may not be loaded yet, nor its family (the Family tab and
-  // chips read the board's list): fetch it with its family, once per opened ticket.
-  const fetchedOpen = useRef(new Set<string>());
-  useEffect(() => {
-    if (!openId || !slug || !ticketsLoaded) return;
-    const held = tickets.find((t) => t.id === openId);
-    if ((held && held.status !== "done") || fetchedOpen.current.has(`${slug}/${openId}`)) return;
-    fetchedOpen.current.add(`${slug}/${openId}`);
-    const board = slug;
-    api.ticketsByIds(board, [openId]).then((page) => takeExtra(board, page)).catch(() => {});
-  }, [openId, slug, ticketsLoaded, open?.status, takeExtra]);
   // Opening a ticket (or having it open when it starts waiting) stops its "Your turn" pulse.
   useEffect(() => {
     if (openId) markOpened(openId);
@@ -1235,6 +1224,11 @@ export function App() {
         </div>
       )}
 
+      {slug && ticketsLoaded && openId && (!open || open.status === "done") && (
+        <TicketLookup key={hashFor(slug, openId)} board={slug} id={openId} held={!!open}
+          takeExtra={takeExtra} close={closeTicket} />
+      )}
+
       {helper.status?.notice && !msgRoute && (
         <HelperNotice status={helper.status} onSettings={() => setNotifications(true)}
           onSeen={() => void helperApi.noticeSeen().then(setHelperStatus, () => {})} />
@@ -1540,5 +1534,51 @@ export function App() {
       <Toaster />
     </div>
     </TicketLinkContext.Provider>
+  );
+}
+
+// A linked Done ticket and its family may be outside the loaded pages. Keep one
+// request per opening, including when its own result turns an absent card into Done.
+function TicketLookup({ board, id, held, takeExtra, close }: {
+  board: string;
+  id: string;
+  held: boolean;
+  takeExtra: ReturnType<typeof useBoardData>["takeExtra"];
+  close: () => void;
+}) {
+  const [attempt, retry] = useState(0);
+  const [result, setResult] = useState<"loading" | "missing" | "error" | "found">("loading");
+  useEffect(() => {
+    let current = true;
+    api.ticketsByIds(board, [id]).then(page => {
+      if (!current) return;
+      if (!page.tickets.some(ticket => ticket.id === id)) return setResult("missing");
+      takeExtra(board, page);
+      setResult("found");
+    }).catch(() => { if (current) setResult("error"); });
+    return () => { current = false; };
+  }, [board, id, attempt, takeExtra]);
+
+  if (held || result === "found") return null;
+  const from = history.state?.ckTicketFrom;
+  const alert = history.state?.ckAlertLink;
+  const leave = () => {
+    if (from) history.back();
+    else if (alert) {
+      // No known Alerts entry to return to. Close the broken link in place
+      // before opening Alerts, so its Board button has the right destination.
+      history.replaceState(null, "", hashFor(board));
+      location.hash = MESSAGES_HASH;
+    } else close();
+  };
+  return (
+    <div className="banner info update-banner has-action">
+      <span role="status">{result === "loading" ? "Looking for this ticket…"
+        : result === "error" ? "Couldn’t load this ticket." : "We couldn’t find this ticket on this board."}</span>
+      {result === "error" && <button className="btn primary" onClick={() => { setResult("loading"); retry(n => n + 1); }}>Try again</button>}
+      <button className="btn" onClick={leave}>
+        {from === "message" ? "Back to message" : from === "list" ? "Back to Alerts" : alert ? "Open Alerts" : "Back to board"}
+      </button>
+    </div>
   );
 }

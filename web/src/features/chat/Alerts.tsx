@@ -14,6 +14,14 @@ import { toast } from "../../components/toast";
 import { useCardSignIn, useSignInActions } from "./signInAlert";
 import { CardMenu } from "./AlertMenu";
 
+// Mark only an actual trip from the list. A fresh alert URL has no list underneath.
+function openListTicket(id: string, href: string) {
+  rememberAlertControl(id);
+  const from = location.href;
+  history.pushState({ ckTicketFrom: "list" }, "", href);
+  hashMoved(from);
+}
+
 const ticketHash = (board: string, ticketId: string) => hashFor(board, ticketId);
 
 /**
@@ -149,8 +157,9 @@ function WaitingCard({ card: c, now, onDone, fromInbox, onNavigate }: { card: Al
     // Several tickets, or its one ticket is gone: Details lists what it was about.
     if (several || !c.board || !c.ticketId) openDetails(c.id, fromInbox);
     else {
-      if (location.hash === MESSAGES_HASH) rememberAlertControl(c.id);
-      location.hash = alertTarget(c, ticketHash, { read: true });
+      const href = alertTarget(c, ticketHash, { read: true });
+      if (location.hash === MESSAGES_HASH) openListTicket(c.id, href);
+      else location.hash = href;
     }
     onNavigate?.();
   };
@@ -197,8 +206,8 @@ function HandledRow({ row: h, now }: { row: HandledAlert; now: number }) {
   const sub = `${handledWord(h.how, h.practice)} · ${whenLine(h.at, now)}`;
   const onClick = (e: ReactMouseEvent) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-    if (!details) return rememberAlertControl(h.id);
     e.preventDefault();
+    if (!details) return openListTicket(h.id, href);
     openDetails(h.id);
   };
   return (

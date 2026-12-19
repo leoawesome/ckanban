@@ -114,7 +114,7 @@ export const READ_TAKEN = "ck:read-taken";
 export function takeReadFromHash() {
   const r = readFromHash(location.hash);
   if (!r) return;
-  history.replaceState(history.state, "", r.hash);
+  history.replaceState({ ...history.state, ckAlertLink: true }, "", r.hash);
   helperApi.markRead(r.id).catch(() => {});
   window.dispatchEvent(new CustomEvent(READ_TAKEN, { detail: r.hash }));
 }
