@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, subscribe, type BoardBrowserView, type BrowserHolder, type BrowserPick, type BrowsersState, type ChromeBrowser, type CopiedLogin, type LoginHealth } from "../../lib/api";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Modal } from "../../components/Modal";
@@ -88,11 +88,30 @@ export function BrowsersDialog({ onClose, onOpenTicket }: {
   const fallback: Pane | null = boardBrowsers.length ? { kind: "browser", id: (boardBrowsers.find((b) => b.default) ?? boardBrowsers[0]).id } : state ? { kind: "own" } : null;
   const current: Pane | null = pane && (pane.kind !== "browser" || boardBrowsers.some((b) => b.id === pane.id)) ? pane : fallback;
 
-  const open = (p: Pane) => { setPane(p); setPhoneOpen(true); };
+  const list = useRef<HTMLDivElement>(null);
+  const selected = useRef<HTMLButtonElement>(null);
+  const scrollTop = useRef(0);
+  const open = (p: Pane) => {
+    scrollTop.current = list.current?.scrollTop ?? 0;
+    setPane(p);
+    setPhoneOpen(true);
+  };
   const back = () => setPhoneOpen(false);
   useBackEntry(phone && phoneOpen, back);
 
   const detail = phone && phoneOpen;
+  // Only restore on return, never on a background refresh or initial desktop load.
+  const wasDetail = useRef(false);
+  useLayoutEffect(() => {
+    const returning = wasDetail.current && !detail;
+    wasDetail.current = detail;
+    if (!returning || !list.current) return;
+    const row = selected.current ?? list.current.querySelector("button");
+    list.current.scrollTop = scrollTop.current;
+    if (phone || document.activeElement === document.body) row?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: "nearest" });
+  }, [detail, phone]);
+
   const picked = current?.kind === "browser" ? boardBrowsers.find((b) => b.id === current.id) ?? null : null;
   const title = !detail ? "Browsers" : picked ? picked.name : current?.kind === "own" ? "Your own Chrome" : "Browsers each board uses";
 
@@ -109,13 +128,14 @@ export function BrowsersDialog({ onClose, onOpenTicket }: {
                 </p>
               )}
               {!state.chrome.installed && state.chrome.message && <div className="browsers-note bw-side-note">{state.chrome.message}</div>}
-              <div className="auto-list" role="list" aria-label="Browsers">
+              <div ref={list} className="auto-list" role="list" aria-label="Browsers">
                 {boardBrowsers.map((b) => {
                   const p: Pane = { kind: "browser", id: b.id };
                   const warn = b.signIn === "Needs sign-in";
                   const tone = warn ? "blocked" : b.signIn === "Signed in" ? "ok" : "";
                   return (
-                    <button key={b.id} type="button" role="listitem" className={`auto-item${!phone && samePane(current, p) ? " sel" : ""}`} onClick={() => open(p)}>
+                    <button key={b.id} type="button" ref={samePane(current, p) ? selected : undefined}
+                      role="listitem" className={`auto-item${!phone && samePane(current, p) ? " sel" : ""}`} onClick={() => open(p)}>
                       <span className={`auto-dot ${tone}`} role="img" aria-label={b.signIn} title={b.signIn} />
                       <span className="auto-item-main">
                         <span className="auto-item-name">{b.name}{b.default && <StarIcon size={12} className="bw-star" />}</span>
@@ -125,7 +145,8 @@ export function BrowsersDialog({ onClose, onOpenTicket }: {
                     </button>
                   );
                 })}
-                <button type="button" role="listitem" className={`auto-item${!phone && current?.kind === "own" ? " sel" : ""}`} onClick={() => open({ kind: "own" })}>
+                <button type="button" ref={current?.kind === "own" ? selected : undefined}
+                  role="listitem" className={`auto-item${!phone && current?.kind === "own" ? " sel" : ""}`} onClick={() => open({ kind: "own" })}>
                   <span className="auto-dot" role="img" aria-label={state.ownChrome ? "On" : "Off"} />
                   <span className="auto-item-main">
                     <span className="auto-item-name">Your own Chrome</span>
@@ -134,7 +155,8 @@ export function BrowsersDialog({ onClose, onOpenTicket }: {
                   {phone && <ChevronRightIcon size={16} className="auto-chev" />}
                 </button>
                 {state.boards.length > 0 && (
-                  <button type="button" role="listitem" className={`auto-item bw-boards-item${!phone && current?.kind === "boards" ? " sel" : ""}`} onClick={() => open({ kind: "boards" })}>
+                  <button type="button" ref={current?.kind === "boards" ? selected : undefined}
+                    role="listitem" className={`auto-item bw-boards-item${!phone && current?.kind === "boards" ? " sel" : ""}`} onClick={() => open({ kind: "boards" })}>
                     <span className="auto-item-main">
                       <span className="auto-item-name">Browsers each board uses</span>
                       <span className="auto-item-sub">{state.boards.length} board{state.boards.length === 1 ? "" : "s"}</span>

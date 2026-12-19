@@ -47,3 +47,35 @@ test("only a successful empty read says no sign-ins and each Retry reads the sel
     globalThis.fetch = original;
   }
 });
+
+test("phone Back restores the browser button and list position on every visit", async () => {
+  const boardBrowsers = Array.from({ length: 55 }, (_, i) => ({
+    name: "Sim " + i, id: "b" + i, sharing: "single", default: !i, state: "hidden",
+    note: "", signIn: "Not checked", signedInByHand: [], holders: [], inUse: 0,
+  }));
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (url: string) => Response.json(url.endsWith("/browsers")
+    ? { boardBrowsers, chrome: { installed: true }, browsers: [], boards: [], connected: [] }
+    : { sites: [] })) as unknown as typeof fetch;
+  const width = window.innerWidth;
+  window.happyDOM.setWindowSize({ width: 390, height: 844 });
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  const list = () => document.querySelector<HTMLElement>(".auto-list")!;
+  try {
+    await act(async () => root.render(createElement(BrowsersDialog, { onClose() {} })));
+    for (const i of [45, 41]) {
+      list().scrollTop = i * 50;
+      const row = list().querySelectorAll("button")[i];
+      row.focus();
+      await act(async () => row.click());
+      expect(list()).toBeNull();
+      await act(async () => document.querySelector<HTMLButtonElement>(".auto-phone-bar button")!.click());
+      expect(document.activeElement === list().querySelectorAll("button")[i]).toBe(true);
+      expect(list().scrollTop).toBe(i * 50);
+    }
+  } finally {
+    act(() => root.unmount());
+    window.happyDOM.setWindowSize({ width });
+    globalThis.fetch = original;
+  }
+});
