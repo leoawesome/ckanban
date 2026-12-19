@@ -2125,17 +2125,19 @@ Notes:
   without a user message. Use `addTags` to extend the tags or `tags` to replace them. The reply includes the
   edited ticket and, for moves, `selfMove`. The column changes after the reply ends, unless stopped or superseded.
   As with a card move, In Progress queues work through Ready. Start checks still apply.
-- `oneSession: true` (a small job runs as one session; only a main ticket with no tickets in its family that isn't
-  part of another feature). From the user it goes with `status: "ready"` (else 400; a proposal card's start sends
+- `oneSession: true` runs the work in one session. Only a main ticket with no other tickets in its family and no
+  parent is eligible. The prompts recommend this by default. The API still requires the explicit flag.
+  From the user it goes with `status: "ready"` (else 400; a proposal card's start sends
   it): when that move starts the work from Planning or Backlog, before the status is written the ticket gets
   `main: false`, `plan`, `statusAt`, `startSha` and `oneSessionAsked` cleared, the board's `mainModel` and `effort`
-  written when it has no `model`/`effort` of its own, `oneSessionStart: true`, and the chat note "Small job: this
-  ticket now runs as one session and does the work itself, without tasks."; refused (it has tasks, isn't a main
+  written when it has no `model`/`effort` of its own, `oneSessionStart: true`, and the chat note "This ticket will
+  run in one session without separate tasks." If refused (it has tasks, isn't a main
   ticket, is a sub-feature), a "Couldn't run it as one session: …" note is written and the move goes on. A move that
   doesn't start the work from Planning or Backlog switches nothing and writes "Couldn't run it as one session: it
   switches only when its work starts from Planning or Backlog.". From the ticket's own run it must be alone in the
   body: 200 `TicketView` plus `oneSession: "requested"` (409 with the reason when the ticket has tasks, isn't a main
-  ticket, is a sub-feature or the run is a Planning chat). The request is saved on the ticket as
+  ticket or is a sub-feature). In Planning the instructions put the choice on the proposal for the user to start.
+  The request from the ticket's own run is saved as
   `oneSessionAsked: true`; when the run ends the same switch happens and the ticket moves to `ready`, so a work run
   continues the same session and copy. A run that was stopped or whose card was moved drops it with a chat note
   ("Didn't switch to one session: …"); a refused switch drops it with the refusal note; a daemon that stops first

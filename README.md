@@ -24,7 +24,7 @@
 
 - 🤖 **AI teammates.** Pick who works on each ticket. Pause to hand it over or mention another teammate with `@` for a second opinion.
 - 💬 **Planning chat.** Your teammate interviews you with a clickable question form, draws HTML mockups for UI work and proposes a clear ticket that writes itself into the card (with *Undo*). *Start work* is one click.
-- 🗺️ **Features and tasks.** Talk to one main ticket; it splits the work into tasks that run unattended in order and report back as short cards in its chat, with a *Tasks* tab that shows where things stand. Bigger work can hold sub-features with their own card, and schedules and automations can drop each run into a feature instead of a new card.
+- 🗺️ **Features and tasks.** Your teammate keeps related work in one session by default. It can split independent tasks when that saves significant time, when a review or live step requires it, or when you ask. Follow tasks in the *Tasks* tab and see their results in the same chat. Bigger work can hold sub-features with their own card, and schedules and automations can drop each run into a feature instead of a new card.
 - 🗣️ **Huddles.** A team of teammates (reviewer, QA, researcher, UX critic, facilitator, ...) discuss one ticket in a shared room, tag each other and pin findings, with a budget you set. Ask for a huddle in chat or start one from the ticket.
 - ⏰ **Follow-ups and scheduled jobs.** Your teammate comes back to a ticket by itself when work waits on someone ("check for a reply every morning"), and can start a ticket or run a command at a set time.
 - 🙂 **Office view.** Switch from cards to desks to see who is working, who needs you and what shipped.

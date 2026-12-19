@@ -140,7 +140,7 @@ fn plan_in(meta: &Map<String, Value>) -> Option<Map<String, Value>> {
 }
 
 /// The chat note when a main ticket starts running as one session (`make_one_session`).
-pub const ONE_SESSION_NOTE: &str = "Small job: this ticket now runs as one session and does the work itself, without tasks.";
+pub const ONE_SESSION_NOTE: &str = "This ticket will run in one session without separate tasks.";
 
 /// Why a ticket can't switch to one session: only a main ticket with no tickets in its family may (the same family
 /// check `role_of` uses for "it already has tickets in its family"), and not one inside another feature.
@@ -373,8 +373,8 @@ impl Families {
         p
     }
 
-    /// `makeOneSession`: a main ticket with no tasks becomes a plain ticket that does a small job itself, in the same
-    /// copy of the project and the same Claude session. Refused once it has tickets in its family. Callers make sure
+    /// `makeOneSession`: a main ticket with no tasks becomes a plain ticket that does the work itself, in the same
+    /// copy of the project and the same session. Refused once it has tickets in its family. Callers make sure
     /// no run of the ticket is going on (its edit tools are fixed when a run starts).
     pub fn make_one_session(&self, slug: &str, id: &str) -> Result<Arc<Tk>, String> {
         let lock = self.link_lock(slug);

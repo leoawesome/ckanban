@@ -174,7 +174,7 @@ pub struct MainRole {
     pub paused: Option<bool>,
     pub planned: Option<String>,
     pub sub_feature_of: Option<IdTitle>,
-    /// No tickets in its family yet and not a sub-feature: it may decide the job is small and run as one session.
+    /// Eligible for one session (a top-level ticket with no tasks yet), regardless of the job's size.
     pub small_job: bool,
     /// The board's "Who does tasks" setting as stored (each kind's `{model, effort, provider?, teammate?}`).
     pub task_models: Option<Value>,

@@ -1,4 +1,4 @@
-// Outside-in contract: a small job on a main ticket runs as one session (contracts/api.md, PATCH oneSession). On the
+// Outside-in contract: an eligible main ticket defaults to one session (contracts/api.md, PATCH oneSession). On the
 // fake Claude (test/fixtures/fake-claude.ts, per-ticket scripts via FAKE_SCRIPT_DIR):
 // - run path: a main ticket's own run asks with oneSession; when that run ends the ticket turns plain and a work run
 //   continues the same session, in the same folder, with edit tools on and the one-session line in its prompt;
@@ -19,7 +19,7 @@ let s: Scripts;
 let root: string;
 const SLUG = "one";
 const T = `/api/profiles/${SLUG}/tickets`;
-const NOTE = "Small job: this ticket now runs as one session and does the work itself, without tasks.";
+const NOTE = "This ticket will run in one session without separate tasks.";
 const LINE = "This ticket now runs as one session: the earlier rule that you never change the project's files no longer applies. Do the work yourself, run the checks and land it as the rules above say.";
 
 beforeAll(async () => {
@@ -49,10 +49,10 @@ async function create(title: string, body: string, status: string, extra: Record
   return r.data;
 }
 
-describe("a small job runs as one session", () => {
+describe("one session by default", () => {
   test("run path: the main ticket asks during its run, turns plain when it ends, and a work run continues the same session with edits on", async () => {
-    const tag = s.set("run", [{ calls: [oneSession], summary: "Small job: I'll do it myself in one session." }, { files: { "small.txt": "done\n" }, summary: "Changed small.txt." }]);
-    const t = await create("Small fix", `Change one line. ${tag}`, "ready");
+    const tag = s.set("run", [{ calls: [oneSession], summary: "I'll do it myself in one session." }, { files: { "small.txt": "done\n" }, summary: "Changed small.txt." }]);
+    const t = await create("Browser preview", `Add zoom and scrolling, check both, then release. ${tag}`, "ready");
     expect(t.main).toBe(true);
     const done = await until(async () => {
       const v = await view(d, SLUG, t.id);
@@ -64,6 +64,9 @@ describe("a small job runs as one session", () => {
     expect(out[0]).toMatchObject({ status: 200, data: { oneSession: "requested", main: true } });
 
     const [first, second] = s.runs("run");
+    expect(flag(first.args, "--append-system-prompt")).toContain("Default to one session");
+    expect(first.prompt).toContain("only this ticket's id and oneSession: true");
+    expect(first.prompt).not.toContain("hand this to one task");
     // The main ticket's run couldn't edit; the run after the switch can.
     expect(disallowed(first.args)).toEqual(expect.arrayContaining(["Edit", "Write", "NotebookEdit"]));
     for (const tool of ["Edit", "Write", "NotebookEdit"]) expect(disallowed(second.args)).not.toContain(tool);
@@ -92,15 +95,22 @@ describe("a small job runs as one session", () => {
   }, 90_000);
 
   test("Planning path: starting the work with oneSession switches it before the first work run", async () => {
-    const tag = s.set("plan", [{ summary: "Done in one session." }]);
-    const t = await create("Small planned job", `Tiny. ${tag}`, "backlog");
+    const tag = s.set("plan", [{ summary: "One session proposed." }, { summary: "Done in one session." }]);
+    const t = await create("Planned change", `Build and check it. ${tag}`, "planning");
     expect(t.main).toBe(true);
+    await settled(d, SLUG, t.id, () => s.runs("plan").length === 1);
+    const [planning] = s.runs("plan");
+    expect(flag(planning.args, "--append-system-prompt")).toContain("Default to one session");
+    expect(planning.prompt).toContain("`propose_ticket` with oneSession: true");
+    expect(planning.prompt).toContain("omit oneSession");
+    expect(planning.prompt).not.toContain("only this ticket's id and oneSession: true");
+    expect(meta(t.id).main).toBe(true);
     const r = await d.api("PATCH", `${T}/${t.id}`, { status: "ready", oneSession: true });
     expect(r.status).toBe(200);
     expect(r.data.main).toBe(false);
-    const v = await settled(d, SLUG, t.id, (x) => x.status === "review" && s.runs("plan").length === 1);
+    const v = await settled(d, SLUG, t.id, (x) => x.status === "review" && s.runs("plan").length === 2);
     expect(v.main).toBe(false);
-    const [run] = s.runs("plan");
+    const [, run] = s.runs("plan");
     for (const tool of ["Edit", "Write", "NotebookEdit"]) expect(disallowed(run.args)).not.toContain(tool);
     expect(run.prompt).toContain(LINE);
     expect(notes(t.id)).toContain(NOTE);
@@ -147,6 +157,8 @@ describe("a small job runs as one session", () => {
     expect(out[0].status).toBe(409);
     expect(JSON.stringify(out[0].data)).toContain("already has tickets in its family");
     const [run] = s.runs("big");
+    expect(flag(run.args, "--append-system-prompt")).not.toContain("Default to one session");
+    expect(run.prompt).not.toContain("oneSession: true");
     expect(disallowed(run.args)).toEqual(expect.arrayContaining(["Edit", "Write", "NotebookEdit"]));
     await Bun.sleep(500);
     expect((await view(d, SLUG, main.id)).main).toBe(true);

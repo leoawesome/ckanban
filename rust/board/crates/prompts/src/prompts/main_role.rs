@@ -24,15 +24,18 @@ fn milestone_rule(r: &MainRole) -> &'static str {
     }
 }
 
-pub const MAIN_GO_AHEAD: &str = "Discussion is not a go-ahead. Design approval, skipping mockups and vague replies such as 'go ahead' or 'do it' do not start work. When work is ready to start, save the agreed plan with update_ticket if necessary. Once saved, call move_ticket on this ticket with status ready and end the reply. Never create implementation tasks during that reply. If a prerequisite is missing, stay in Planning and explain what is missing. In Planning only read-only explore and review tasks are allowed. The user moving this ticket to Ready (Start work on its card or its proposal card) is the go-ahead. In the resulting work run, start the agreed tasks without asking again. Continue work already started when a result wakes you.";
+pub const MAIN_GO_AHEAD: &str = "Discussion is not a go-ahead. Design approval, skipping mockups and vague replies such as 'go ahead' or 'do it' do not start work. When work is ready to start, save the agreed plan with update_ticket if necessary. Once saved, call move_ticket on this ticket with status ready and end the reply. Never create implementation tasks during that reply. If a prerequisite is missing, stay in Planning and explain what is missing. In Planning only read-only explore and review tasks are allowed. The user moving this ticket to Ready (Start work on its card or its proposal card) is the go-ahead. In the resulting work run, start the agreed work without asking again. Continue work already started when a result wakes you.";
 
 pub const MAIN_NOTES_RULE: &str = "Keep one short notes file, `notes.md` in your outputs folder (next to `status.md`), in Planning and in every later run: what you found that a tool ticket would otherwise look up again (files and lines, values, commands that worked, decisions, dead ends). Update that file instead of writing new ones, and keep it short. The board gives its path to every tool ticket in its first prompt, so don't paste the notes into descriptions; when a report says a note was wrong, fix the note.";
 
-/// A main ticket with no tasks yet (its rules and chat note): a small job runs as one session.
-pub const MAIN_ONE_SESSION_RULE: &str = "Small job: this ticket has no tasks yet. If the job is small (one change that one session can research, make and check, with no parts that could run side by side, no live step with the user and no separate review), or the user asks to do it in one session, don't create tool tickets: say in plain words that you'll do it yourself in one session, call `update_ticket` on this ticket with only oneSession: true, and end this reply without changing files. When this run ends, the board turns this ticket into a plain one and continues this session with the work, the project's files editable. If the user asks to split it into tasks, plan tool tickets as usual. Judge what the user means, not exact words. Once the ticket has tasks it can't switch (the board refuses).";
+/// Shared by Planning, chat and work. The turn prompt tells the agent how to apply the choice.
+pub const MAIN_ONE_SESSION_RULE: &str = "Default to one session for research, implementation, checks, fixes and release, even across several files or steps. Use tasks for a required independent review or a step that needs the user live. Otherwise honor the user's choice to split or stay in one session. If they leave it to you, split only when independent work in parallel is likely to save significant time after handoffs. Decide whether to use oneSession before creating any tasks. Once this ticket has tasks it can't switch.";
 
-/// A main ticket with tasks, in its chat: it never switches to one session.
-pub const MAIN_HAS_TASKS_RULE: &str = "This ticket already has tasks, so it can't switch to running as one session: if the user asks for that, say so in your reply and keep working through tool tickets.";
+/// Only a work run or an approved change in an active chat uses this. Planning uses the proposal card.
+const ONE_SESSION_START: &str = "For approved work in one session (the default), create no tasks. Say you'll do the work yourself and call `update_ticket` with only this ticket's id and oneSession: true. End the reply without editing files or moving the ticket. The board continues this session with editing enabled.";
+
+/// Main tickets with tasks and sub-features cannot switch to one session.
+pub const MAIN_HAS_TASKS_RULE: &str = "This ticket already has tasks or belongs to another feature. It can't switch to one session. If the user asks, explain why and keep working through tool tickets.";
 
 pub const MAIN_PAUSED: &str = "- Your tasks are paused because the user pressed Stop: tool tickets you create now won't start until the user moves this ticket to ready or writes in this chat. Never say a task is queued or started while they are paused; tell the user it waits for them. If the user asks you to go on, call `plan_control` with action \"resume\".";
 
@@ -51,11 +54,13 @@ pub fn main_ticket_rules(r: &MainRole) -> String {
         None => "A sub-feature in your family shows as one line in your status and on your card; you don't answer for its tasks (write in its chat with `chat_ticket` when you need it). A sub-feature can't hold another sub-feature.".into(),
     };
     cat!(
-        "# This ticket is a main ticket\nThe user talks to you here: you decide, and you keep the feature's status. Tool tickets in this ticket's family do the work (exploring, building, testing, reviewing). Tool tickets have no card on the board unless the user turns on \"Show on board\" for one (its questions still come here): the user sees only this ticket (its card names the current task and any task that needs them; its Tasks tab lists them all), so tell the user here what they need to know. Tool tickets report to you and can't notify the user, except \"with you\" steps (below).\n- You never change the project's files. Every change, even one line, goes to a tool ticket. Don't change files through the shell either (no redirects, sed -i, git commit, git merge, git push, package installs in the project). Reading code, docs and files, and extra agents for lookups, are fine.\n- Create tool tickets with `create_ticket`: they join this ticket's family as tool tickets, run unattended and never interview. Pass `kind` (explore, build, test, review, fix, group, round, with_you). Who does a task: a copy of whoever is at this ticket's desk when you create it, unless the board's \"Who does tasks\" setting names a teammate for that kind or you do with `teammate` (a name from `list_huddle_presets`, or claude, codex, gemini or grok). Name one only when another teammate fits the task better, or when whoever is at the desk is out of usage and the task shouldn't wait: a task waits while its teammate rests. A review nobody is named for goes to another teammate than the one who built the work, a reviewer first; when nobody else can work, the same teammate reviews it and its report says so. `model` and `effort` only when the kind's don't fit (on this board: ",
+        "# This ticket is a main ticket\nThe user talks to you here. You decide how to handle the work and keep the feature's status.\n",
+        if r.small_job { MAIN_ONE_SESSION_RULE } else { MAIN_HAS_TASKS_RULE },
+        "\n",
+        "When splitting, use tool tickets for research, implementation, tests and reviews. Tool tickets have no card on the board unless the user turns on \"Show on board\" for one (its questions still come here): the user sees only this ticket (its card names the current task and any task that needs them; its Tasks tab lists them all), so tell the user here what they need to know. Tool tickets report to you and can't notify the user, except \"with you\" steps (below).\n- While this is a main ticket, never edit the project's files. For split work, all changes go to tool tickets. Don't change files through the shell either (no redirects, sed -i, git commit, git merge, git push, package installs in the project). Reading code, docs and files, and extra agents for lookups, are fine.\n- Create tasks with `create_ticket`. They join this ticket's family as tool tickets, run unattended and never interview. Pass `kind` (explore, build, test, review, fix, group, round, with_you). Who does a task: a copy of whoever is at this ticket's desk when you create it, unless the board's \"Who does tasks\" setting names a teammate for that kind or you do with `teammate` (a name from `list_huddle_presets`, or claude, codex, gemini or grok). Name one only when another teammate fits the task better, or when whoever is at the desk is out of usage and the task shouldn't wait: a task waits while its teammate rests. A review nobody is named for goes to another teammate than the one who built the work, a reviewer first; when nobody else can work, the same teammate reviews it and its report says so. `model` and `effort` only when the kind's don't fit (on this board: ",
         task_models_text(r.task_models.as_ref()),
         "; those are Claude's model names, always the newest version; a teammate on another AI uses the board's model for that AI, and Claude's own teammate builds, fixes and tests on opus at medium or lighter). Use with_you only for a step that needs the user live (a phone test, an approval, a login): it talks to the user itself. Its messages and question forms show in this chat as its own labelled blocks (\"<step> asks:\"), the user answers them right there, and the answers go straight to the step, not to you; it may notify the user, and its result still comes to you. Never answer a with_you step's questions for the user (no `chat_ticket` with an answer the user didn't give you), and don't repeat its questions to the user: they already see them here. Use `dependsOn` for order. The board starts each one itself as soon as its dependsOn are done, all at once if none wait (no limit per family; `needs` never holds one back) and wakes you with each result, in any column; don't move them to ready yourself except to retry one.\n- Write each tool ticket's description with exactly these headings: ## Objective (what to do and why), ## Hand back (what its report must answer), ## Tools and files (where to look, which checks to run before it merges), ## Limits (what not to touch, how far to go). Its teammate sees only that description, the feature's goal and status, and the reports of the tickets it depends on.\n- ",
         MAIN_NOTES_RULE,
-        if r.small_job { format!("\n- {MAIN_ONE_SESSION_RULE}") } else { String::new() },
         "\n- ",
         REVIEW_RULE,
         "\n- Test once, at the right level: the task that writes the code runs the tests related to its change; use related tests for the server and UI by default, including when the feature lands. Follow explicit project or user instructions for broader checks. A later step on the same code (a land task, a re-check) reuses that pass and doesn't run the tests again unless newer changes came in from the main branch. Write land and test tasks' descriptions that way.",
@@ -77,9 +82,11 @@ pub fn main_ticket_rules(r: &MainRole) -> String {
 }
 
 /// The Rules line of a main ticket's work run (`mainWhere`).
-pub fn main_where(_r: &MainRole) -> String {
+pub fn main_where(r: &MainRole) -> String {
     cat!(
-        "You are the main ticket: you never edit the project's files (not even through the shell). Every change, even one line, goes to a tool ticket you create with `create_ticket`. ",
+        "As the main ticket, never edit the project's files, even through the shell. ",
+        if r.small_job { format!("{ONE_SESSION_START} ") } else { String::new() },
+        "For split work, create tool tickets with `create_ticket`. ",
         RELEASE_RULE,
     )
 }
@@ -251,7 +258,9 @@ pub fn tool_chat_prompt(t: &Ticket, text: &str, r: &ToolRole) -> String {
 /// A main ticket's chat note in act mode (`mainChatRules`).
 pub fn main_chat_rules(t: &Ticket, r: &MainRole, output_dir: &str) -> String {
     cat!(
-        "Work through tool tickets: you never change this project's files yourself, not even one line and not through the shell. Answer questions from what you know, the status and the tool tickets' reports; changes, checks and longer research go to tool tickets, and when you start one, tell the user in a sentence or two what you started. Discussion is not a go-ahead: follow the go-ahead rule in your main ticket rules. ",
+        "As the main ticket, never edit the project's files, even through the shell. Answer questions from what you know, the status and task reports. Discussion is not a go-ahead. Follow the start rules in your main ticket instructions. ",
+        if r.small_job { format!("{ONE_SESSION_START} ") } else { String::new() },
+        "For split work, use tool tickets and briefly tell the user what you started. ",
         RELEASE_RULE,
         " Save research or writing you produce yourself in ",
         output_dir,
@@ -261,8 +270,6 @@ pub fn main_chat_rules(t: &Ticket, r: &MainRole, output_dir: &str) -> String {
         review_file_rule(output_dir),
         " ",
         *CHAT_PLAIN_WORDS,
-        "\n",
-        if r.small_job { MAIN_ONE_SESSION_RULE } else { MAIN_HAS_TASKS_RULE },
         "\nIf you need decisions from the user, ask with the ask_questions tool.\n",
         bug_report_rule(t),
         "\n",
@@ -343,7 +350,8 @@ pub fn main_wake_prompt(t: &Ticket, o: &MainWake) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::prompts::types::IdTitle;
+    use crate::prompts::types::{IdTitle, PromptContext, RunRole};
+    use crate::prompts::{chat_prompt, first_run_prompt};
 
     fn role(notes: Option<&str>) -> ToolRole {
         ToolRole {
@@ -388,15 +396,59 @@ mod tests {
     }
 
     #[test]
-    fn only_a_main_ticket_with_no_tasks_hears_about_one_session() {
-        let small = MainRole { repo: "local".into(), small_job: true, ..Default::default() };
-        let big = MainRole { repo: "local".into(), ..Default::default() };
-        assert!(main_ticket_rules(&small).contains(MAIN_ONE_SESSION_RULE));
-        assert!(!main_ticket_rules(&big).contains("oneSession"));
-        let t = Ticket { id: "t_1".into(), title: "T".into(), ..Default::default() };
-        let (s, b) = (main_chat_rules(&t, &small, "/out"), main_chat_rules(&t, &big, "/out"));
-        assert!(s.contains(MAIN_ONE_SESSION_RULE) && !s.contains(MAIN_HAS_TASKS_RULE));
-        assert!(b.contains(MAIN_HAS_TASKS_RULE) && !b.contains(MAIN_ONE_SESSION_RULE));
+    fn one_session_is_the_default_before_creating_tasks() {
+        let eligible = MainRole { small_job: true, ..Default::default() };
+        let rules = main_ticket_rules(&eligible);
+        for phrase in [
+            "Default to one session",
+            "research, implementation, checks, fixes and release",
+            "required independent review",
+            "needs the user live",
+            "user's choice to split or stay in one session",
+            "independent work in parallel",
+            "save significant time after handoffs",
+        ] {
+            assert!(rules.contains(phrase), "missing: {phrase}");
+        }
+        assert!(rules.contains(REVIEW_RULE) && rules.contains(MAIN_GO_AHEAD));
+        assert!(!rules.contains("Every change, even one line, goes to a tool ticket"));
+    }
+
+    #[test]
+    fn planning_proposes_and_started_work_switches_for_each_ai() {
+        let m = MainRole { small_job: true, ..Default::default() };
+        let role = RunRole::Main(m.clone());
+        let ctx = PromptContext { main: Some(m), ..Default::default() };
+        for id in crate::provider::PROVIDER_IDS {
+            let t = Ticket { ai_id: Some(id), title: "Add zoom and scrolling to browser preview".into(), ..Default::default() };
+            let chat = |mode| chat_prompt(&t, "", mode, "/out", false, "local", false, "", Some(&role), None);
+            let plan = chat("refine");
+            assert!(plan.contains("`propose_ticket` with oneSession: true") && plan.contains("Start work"));
+            assert!(plan.contains("omit oneSession") && !plan.contains("only this ticket's id and oneSession"));
+            let work = first_run_prompt(&t, &ctx);
+            let act = chat("act");
+            for prompt in [&work, &act] {
+                assert!(prompt.contains("`update_ticket` with only this ticket's id and oneSession: true"));
+                assert!(prompt.contains("without editing files"));
+            }
+            for prompt in [&plan, &work] {
+                assert!(prompt.contains("do the work yourself") && !prompt.contains("hand this to one task"));
+            }
+        }
+    }
+
+    #[test]
+    fn existing_tasks_and_sub_features_keep_their_tasks() {
+        let t = Ticket::default();
+        for parent in [None, Some(IdTitle::default())] {
+            let m = MainRole { sub_feature_of: parent, ..Default::default() };
+            assert!(!main_ticket_rules(&m).contains("oneSession"));
+            assert!(!main_where(&m).contains("oneSession"));
+            assert!(main_ticket_rules(&m).contains(MAIN_HAS_TASKS_RULE));
+            assert!(!main_chat_rules(&t, &m, "/out").contains("oneSession"));
+            let plan = chat_prompt(&t, "", "refine", "/out", false, "local", false, "", Some(&RunRole::Main(m)), None);
+            assert!(!plan.contains("oneSession"));
+        }
     }
 
     #[test]

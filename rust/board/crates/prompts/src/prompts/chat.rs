@@ -6,7 +6,7 @@ use chrono::{DateTime, Datelike, Local, Timelike};
 use super::deps::{self, checkin_setup_prompt};
 use super::js::{self, plural, some_text};
 use super::main_role::{automation_note, main_chat_rules, main_where, tool_chat_prompt, tool_rules};
-use super::planning::{MAIN_FIRST_REPLY, MAIN_PLANNING, MAIN_SMALL_JOB_PLANNING, PUSHBACK_RULE, main_planned_rule};
+use super::planning::{MAIN_FIRST_REPLY, MAIN_ONE_SESSION_PLANNING, MAIN_PLANNING, PUSHBACK_RULE, main_planned_rule};
 use super::rules::*;
 use super::types::{Comment, FollowUpPlace, FreshContext, FreshFeature, PromptContext, QuietContext, RunRole, ScheduleRef, Ticket};
 use crate::cat;
@@ -636,7 +636,7 @@ pub fn chat_prompt(
             },
             "\n\n",
             match main {
-                Some(m) if m.small_job => format!("{MAIN_PLANNING}\n{MAIN_SMALL_JOB_PLANNING}"),
+                Some(m) if m.small_job => format!("{MAIN_PLANNING}\n{MAIN_ONE_SESSION_PLANNING}"),
                 Some(_) => MAIN_PLANNING.to_string(),
                 None => SPLIT_RULE.clone(),
             },
