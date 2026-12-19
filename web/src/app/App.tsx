@@ -171,6 +171,7 @@ export function App() {
   const [tagFilter, setTagFilter] = useState<string[]>([]);
   useEffect(() => setTagFilter([]), [slug]);
   const clearSearch = () => { setQuery(""); setTagFilter([]); };
+  const phoneSearchButton = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   // Phones: the top bar 🔍 on the Board tab opens and closes the search and filter panel under the top bar (Done closes it
   // too and keeps the search and filters).
@@ -832,17 +833,28 @@ export function App() {
   const boardTickets = useMemo(() => (doneWaiting?.size ? shownTickets.filter((t) => !doneWaiting.has(t.id)) : shownTickets), [shownTickets, doneWaiting]);
   // The search also finds finished tickets Done hasn't loaded (the server looks through all of them).
   const tagKey = tagsWanted.join(",");
+  const [attempt, retryDone] = useState(0);
+  // A new request is pending even during debounce, including when retyping a cleared query.
+  const lookup = useMemo(() => slug && (q || tagKey) ? { board: slug, q, tagKey } : null,
+    [slug, q, tagKey, attempt, ticketsLoaded]);
+  const [result, setResult] = useState<{ request: NonNullable<typeof lookup>; failed: boolean }>();
+  const doneStatus = !lookup ? "" : result?.request !== lookup ? "Searching Done…"
+    : result.failed ? "Couldn’t search Done" : "";
   useEffect(() => {
-    if (!slug || !ticketsLoaded || (!q && !tagKey)) return;
-    const board = slug;
+    if (!lookup || !ticketsLoaded) return;
+    const { board, q, tagKey } = lookup;
     let current = true;
     const timer = setTimeout(() => {
       api.searchDone(board, q, tagKey ? tagKey.split(",") : []).then((page) => {
-        if (current) takeExtra(board, page);
-      }).catch(() => {});
+        if (!current) return;
+        takeExtra(board, page);
+        setResult({ request: lookup, failed: false });
+      }).catch(() => {
+        if (current) setResult({ request: lookup, failed: true });
+      });
     }, 250);
     return () => { current = false; clearTimeout(timer); };
-  }, [slug, ticketsLoaded, q, tagKey, takeExtra]);
+  }, [lookup, ticketsLoaded, takeExtra]);
   // Prev/next walk the visible tickets of the column the drawer opened in, in its order at that time, so
   // moving the open ticket (e.g. Planning to Done) keeps Next in Planning, and the ends of the column stop
   // there. Stepping keeps that order; deleted tickets are skipped.
@@ -1158,7 +1170,7 @@ export function App() {
         )}
         {phone && phoneTab === "board" && profile && boardShowing ? (
           // The Board tab: 🔍 searches and filters this board; a dot says a search or filter is on while the panel is closed.
-          <button className={`btn ghost phone-only topbar-icon board-search-btn${phoneSearch ? " on" : ""}`} aria-expanded={phoneSearch}
+          <button ref={phoneSearchButton} className={`btn ghost phone-only topbar-icon board-search-btn${phoneSearch ? " on" : ""}`} aria-expanded={phoneSearch}
             aria-label={phoneSearch ? "Close search and filter" : filtering ? "Search and filter this board (a filter is on)" : "Search and filter this board"}
             onClick={() => {
               if (phoneSearch) { setPhoneSearch(false); searchRef.current?.blur(); }
@@ -1315,20 +1327,27 @@ export function App() {
             <button className="link-btn phone-only board-search-all" onClick={() => setCommandBar(true)}>
               <SearchIcon size={16} />Search chats, every board and action ›
             </button>
-            {/* One live region for the whole board, always mounted so the first count is read too. */}
-            <span className="sr-only" role="status">
-              {filtering ? `${shownTickets.length} of ${visibleTickets.length} ticket${visibleTickets.length === 1 ? "" : "s"} match` : ""}
-            </span>
             {filtering && (
               <span className="muted small desktop-only">
-                <span aria-hidden>{shownTickets.length} of {visibleTickets.length} ticket{visibleTickets.length === 1 ? "" : "s"}{" · "}</span><button className="link-btn small" onClick={() => { clearSearch(); setFilters(new Set()); }}>Clear all</button>
+                {!doneStatus && <span aria-hidden>{shownTickets.length} of {visibleTickets.length} ticket{visibleTickets.length === 1 ? "" : "s"}{" · "}</span>}<button className="link-btn small" onClick={() => { clearSearch(); setFilters(new Set()); }}>Clear all</button>
               </span>
+            )}
+          </div>
+          {/* Keep feedback available when phone search is folded. */}
+          <div className={doneStatus ? "board-search-status" : "sr-only"}>
+            <span role="status">{doneStatus || (filtering ? `${shownTickets.length} of ${visibleTickets.length} ticket${visibleTickets.length === 1 ? "" : "s"} match` : "")}</span>
+            {lookup && result?.request === lookup && result.failed && (
+              <button className="btn" aria-label="Retry Done search" onClick={() => {
+                if (phone && !phoneSearch) phoneSearchButton.current?.focus();
+                else searchRef.current?.focus();
+                retryDone(n => n + 1);
+              }}>Retry</button>
             )}
           </div>
           <Board tickets={boardTickets} ai={ticketProvider(null, profile)} loading={!ticketsLoaded} done={{ more: filtering ? 0 : doneUnseen + (doneWaiting?.size ?? 0), loading: doneLoading, loadMore: loadMoreDone }} filtered={filtering} onOpen={openCard} onMove={move} onPin={pin} onAdd={() => setNewTicket(true)} restartPending={restart.pending}
             collapsed={collapsed} temporary={temporary} setTemporary={setTemporary} onCollapse={setColumnCollapsed}
             slug={slug ?? undefined} jobs={jobs ?? undefined} onOpenJobs={openSchedules} via={searchVia}
-            filter={filtering ? { key: JSON.stringify([slug, q, tagKey, [...filters]]), all: visibleTickets, doneMore: doneUnseen, clear: () => { clearSearch(); setFilters(new Set()); } } : undefined}
+            filter={filtering ? { incomplete: !!doneStatus, key: JSON.stringify([slug, q, tagKey, [...filters]]), all: visibleTickets, doneMore: doneUnseen, clear: () => { clearSearch(); setFilters(new Set()); } } : undefined}
             backlogTop={!filtering && boardIsNew(profile.createdAt) ? (
               <SetupChecklist key={profile.slug} slug={profile.slug} teammate={mates ? !mates.needsFirst : null} onTeammate={openSetup} ranTicket={doneUnseen > 0 || tickets.some((t) => t.status === "review" || t.status === "done")}
                 onNewTicket={() => setNewTicket(true)} onAlerts={() => setNotifications("push")} onPhone={() => setPhoneAccess(true)} />

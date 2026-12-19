@@ -82,7 +82,7 @@ interface Props {
    * Phones, while a search or filter is on: every ticket the board shows unfiltered (and Done's cards not loaded yet),
    * for the "N of M match" line at the top of each column, and Clear filters.
    */
-  filter?: { key: string; all: Ticket[]; doneMore: number; clear: () => void };
+  filter?: { incomplete?: boolean; key: string; all: Ticket[]; doneMore: number; clear: () => void };
   /** 📌 Pin (true) or unpin a ticket (the card's pin button). */
   onPin?: (id: string, on: boolean) => void;
   /** Done loads in pages: `more` cards aren't loaded yet (counted in its badge), loadMore fetches the next page. */
@@ -226,14 +226,14 @@ function MoreDone({ paging, loaded }: { paging: DonePaging; loaded: number }) {
 
 const NO_QUEUE: Ticket[] = [];
 
-function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = false, onOpen, onAdd, collapsed, onCollapse, filtered, loading, ctx, phone = false, done, match, dragId = null, top }: {
+function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = false, onOpen, onAdd, collapsed, onCollapse, filtered, incomplete, loading, ctx, phone = false, done, match, dragId = null, top }: {
   id: Status; label: string; hint: string; claude: boolean; tickets: Ticket[]; loading: boolean;
   /** In Progress only: tickets waiting their turn on the folder, in start order. */
   queue?: Ticket[];
   /** A pending daemon restart holds the queue. */
   held?: boolean;
   onOpen: (id: string) => void; onAdd: (s: Status) => void;
-  collapsed: boolean; onCollapse: (v: boolean) => void; filtered: boolean; ctx: CardCtx; phone?: boolean;
+  collapsed: boolean; onCollapse: (v: boolean) => void; filtered: boolean; incomplete?: boolean; ctx: CardCtx; phone?: boolean;
   /** Done only: its paging. */
   done?: DonePaging;
   /** Phones while filtering: the column's count before the filter, and Clear filters. */
@@ -276,14 +276,15 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
     lastCount.current = count;
     if (grew && !reducedMotion()) countRef.current?.animate?.([{ transform: "scale(1)" }, { transform: "scale(1.15)" }, { transform: "scale(1)" }], { duration: 200, easing: "ease-out" });
   }, [count]);
-  const countBadge = loading ? null : <span ref={countRef} data-ship-count={id === "done" || undefined} className={`count${collapsed && needYou > 0 ? " needs-you" : ""}`} role="img" title={collapsed ? countLabel : total} aria-label={collapsed ? countLabel : total}>{count}</span>;
+  const unknown = loading || (incomplete && id === "done" && !count);
+  const countBadge = unknown ? null : <span ref={countRef} data-ship-count={id === "done" || undefined} className={`count${collapsed && needYou > 0 ? " needs-you" : ""}`} role="img" title={collapsed ? countLabel : total} aria-label={collapsed ? countLabel : total}>{count}</span>;
   // Waiting on you gets its own chip in words, not only an amber count (colour alone).
   const needChip = loading || needYou === 0 ? null : <span className="count needs-you">{needYou} need{needYou === 1 ? "s" : ""} you</span>;
   if (collapsed) {
     // Narrow strip: still a drop target; click to expand.
     return (
       <section ref={setNodeRef} className={`column collapsed col-${id} ${claude ? "claude-zone" : ""} ${isOver ? "over" : ""}`}>
-        <button className="column-strip" onClick={() => onCollapse(false)} title={`Expand ${label}`} aria-label={loading ? `Expand ${label}` : `Expand ${label}, ${countLabel}`}>
+        <button className="column-strip" onClick={() => onCollapse(false)} title={`Expand ${label}`} aria-label={unknown ? `Expand ${label}` : `Expand ${label}, ${countLabel}`}>
           {countBadge}
           <span className="column-strip-title">{label}</span>
         </button>
@@ -315,7 +316,7 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
           className={windowed ? "column-body windowed" : "column-body"} role="list" aria-label={`${label} tickets`}>
           {match && !loading && (
             <div className="col-filter-bar">
-              <span>{count} of {match.total} match</span>
+              <span>{incomplete ? label : `${count} of ${match.total} match`}</span>
               <button className="link-btn" onClick={match.clear}>Clear filters</button>
             </div>
           )}
@@ -331,7 +332,7 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
             <SortableCard key={t.id} ticket={t} onOpen={onOpen} queued={i + 1} held={held} ctx={ctx} />
           ))}
           {!loading && done && more > 0 && <MoreDone paging={done} loaded={tickets.length} />}
-          {!loading && count === 0 && phone && (
+          {!loading && !incomplete && count === 0 && phone && (
             <div className="col-empty">
               {filtered ? <div className="col-empty-title">No matching tickets</div> : <>
                 <div className="col-empty-icon" aria-hidden>{PHONE_EMPTY_ICON[id]}</div>
@@ -341,7 +342,7 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
               </>}
             </div>
           )}
-          {!loading && count === 0 && !phone && (
+          {!loading && !incomplete && count === 0 && !phone && (
             <div className={claude ? "column-drop-hint" : "column-empty"}>{filtered ? "No matching tickets" : EMPTY_HINT[id]}</div>
           )}
         </div>
@@ -589,13 +590,14 @@ export function Board({ tickets, ai = "claude", loading = false, onOpen, onMove,
           {BOARD_COLUMNS.map((c, i) => {
             const list = [...(byColumn.get(c.id) ?? []), ...(c.id === "in_progress" ? byColumn.get("ready") ?? [] : [])];
             const n = list.length + (c.id === "done" ? done?.more ?? 0 : 0);
+            const unknown = loading || (filter?.incomplete && c.id === "done" && !n);
             const needYou = list.some((t) => t.attention);
             return (
               <button key={c.id} data-col={c.id} className={`col-tab${i === shownCol ? " on" : ""}`} aria-current={i === shownCol || undefined} title={c.hint}
-                aria-label={`${c.label}${loading ? "" : `, ${n}`}${needYou ? ", needs you" : ""}${c.claude ? `, work starts here` : ""}`}
+                aria-label={`${c.label}${unknown ? "" : `, ${n}`}${needYou ? ", needs you" : ""}${c.claude ? `, work starts here` : ""}`}
                 aria-expanded={i === shownCol ? hintOpen : undefined} onClick={() => { manual(); if (i === shownCol) setHintOpen((v) => !v); else jumpTo(i); }}>
                 <span className="col-tab-count" aria-hidden>
-                  {loading ? "·" : n}
+                  {unknown ? "·" : n}
                   {c.claude && <span className="col-tab-claude"><SparkIcon size={12} /></span>}
                   {needYou && <span className="col-tab-you" />}
                 </span>
@@ -608,7 +610,7 @@ export function Board({ tickets, ai = "claude", loading = false, onOpen, onMove,
       {phone && hintOpen && <p className="col-jump-hint" role="status">{BOARD_COLUMNS[shownCol]?.hint}</p>}
       <main className={`board${fadeIn ? " fade-in" : ""}`} ref={boardRef} onScroll={onBoardScroll}>
         {BOARD_COLUMNS.map((c) => (
-          <Column key={c.id} {...c} tickets={byColumn.get(c.id) ?? []} queue={c.id === "in_progress" ? byColumn.get("ready") : undefined} held={restartPending} onOpen={onOpen} onAdd={onAdd} filtered={filtered} loading={loading} ctx={ctx} phone={phone}
+          <Column key={c.id} {...c} tickets={byColumn.get(c.id) ?? []} queue={c.id === "in_progress" ? byColumn.get("ready") : undefined} held={restartPending} onOpen={onOpen} onAdd={onAdd} filtered={filtered} incomplete={filter?.incomplete} loading={loading} ctx={ctx} phone={phone}
             done={c.id === "done" ? done : undefined} dragId={dragId} top={c.id === "backlog" ? backlogTop : undefined}
             match={phone && filter && totals ? { total: totals(c.id), clear: filter.clear } : undefined}
             collapsed={!phone && collapsed.has(c.id) && !(filter && temporary === c.id)} onCollapse={(v) => setColumnCollapsed(c.id, v)} />

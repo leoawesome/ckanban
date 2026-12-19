@@ -538,6 +538,8 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
 .filter-chips { display: flex; gap: var(--sp-2h); flex-wrap: wrap; }
 /* A phone's search field and its Done button share a row; a computer lays them out in the bar as before. */
 .board-search-row { display: contents; }
+.board-search-status { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-3); padding: var(--sp-3) var(--sp-5) 0; }
+.board-search-status .btn { min-height: var(--tap); }
 .chip {
   display: inline-flex; align-items: center; gap: var(--sp-2h); border: 1px solid var(--border-strong); background: var(--surface);
   border-radius: var(--r-pill); padding: var(--sp-2) var(--sp-3h); font-size: var(--fs-sm); font-weight: 600; cursor: pointer; color: var(--muted);
