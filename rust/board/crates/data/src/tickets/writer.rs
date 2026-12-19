@@ -1046,6 +1046,47 @@ impl Tickets {
         super::files::referenced_attachments(&texts)
     }
 
+    /// Short explanation for the dialog and the existing refusal for a move.
+    pub(super) fn check_move(&self, slug: &str, t: &Tk) -> Result<(), (&'static str, &'static str)> {
+        let id = t.id.as_str();
+        if t.status != "backlog" {
+            let reason = "Only tickets in Backlog can move to another board.";
+            return Err((reason, reason));
+        }
+        if self.runs.is_running(slug, id) {
+            let reason = "A teammate is working on this ticket. Stop it first.";
+            return Err((reason, reason));
+        }
+        if truthy(t.get("worktree")) || truthy(t.get("branch")) {
+            return Err((
+                "This ticket has work in a copy of the folder.",
+                "This ticket has work in a copy of the folder. Delete the ticket or finish it instead of moving it.",
+            ));
+        }
+        let deps = |o: &Tk| match o.get("dependsOn") {
+            Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>(),
+            _ => Vec::new(),
+        };
+        let plan_key = t.get("planKey").and_then(Value::as_str).filter(|k| !k.is_empty()).map(str::to_string);
+        let linked = t.parent_id.is_some()
+            || !deps(t).is_empty()
+            || ["branchedFrom", "madeFrom", "plan"].iter().any(|k| truthy(t.get(k)))
+            || self.list(slug).tickets.iter().any(|o| {
+                o.id != id
+                    && (o.parent_id.as_deref() == Some(id)
+                        || o.get("branchedFrom").and_then(Value::as_str) == Some(id)
+                        || o.get("madeFrom").and_then(Value::as_str) == Some(id)
+                        || deps(o).iter().any(|d| d == id || plan_key.as_deref() == Some(d.as_str())))
+            });
+        if linked {
+            return Err((
+                "This ticket is linked to other tickets. Remove the links first.",
+                "Can't move: this ticket is linked to other tickets. Remove the links first.",
+            ));
+        }
+        Ok(())
+    }
+
     /// `Board.moveTicket`: a fresh Backlog ticket on `target` with the same title, description and tags, then the
     /// original goes. Refused while it is linked to other tickets or has work in a copy of the folder.
     pub fn move_to(&self, slug: &str, id: &str, target: &str) -> Result<Arc<Tk>, Refusal> {
@@ -1056,33 +1097,7 @@ impl Tickets {
         if target == slug {
             return Err(bad("The ticket is already on that board."));
         }
-        if t.status != "backlog" {
-            return Err(bad("Only tickets in Backlog can move to another board."));
-        }
-        if self.runs.is_running(slug, id) {
-            return Err(bad("A teammate is working on this ticket. Stop it first."));
-        }
-        if truthy(t.get("worktree")) || truthy(t.get("branch")) {
-            return Err(bad("This ticket has work in a copy of the folder. Delete the ticket or finish it instead of moving it."));
-        }
-        let deps = |o: &Tk| match o.get("dependsOn") {
-            Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>(),
-            _ => Vec::new(),
-        };
-        let plan_key = t.get("planKey").and_then(Value::as_str).filter(|k| !k.is_empty()).map(str::to_string);
-        let linked = t.parent_id.is_some()
-            || !deps(&t).is_empty()
-            || ["branchedFrom", "madeFrom", "plan"].iter().any(|k| truthy(t.get(k)))
-            || self.list(slug).tickets.iter().any(|o| {
-                o.id != id
-                    && (o.parent_id.as_deref() == Some(id)
-                        || o.get("branchedFrom").and_then(Value::as_str) == Some(id)
-                        || o.get("madeFrom").and_then(Value::as_str) == Some(id)
-                        || deps(o).iter().any(|d| d == id || plan_key.as_deref() == Some(d.as_str())))
-            });
-        if linked {
-            return Err(bad("Can't move: this ticket is linked to other tickets. Remove the links first."));
-        }
+        self.check_move(slug, &t).map_err(|(_, message)| bad(message))?;
         let mut input = Map::new();
         input.insert("title".into(), t.title.clone().into());
         input.insert("body".into(), t.body.clone().into());
@@ -1376,6 +1391,32 @@ mod tests {
         let raw = std::fs::read_to_string(t.ticket_dir("b", &a.id).join("comments.jsonl")).unwrap();
         assert!(!raw.contains("sk-secret-1"));
         assert!(raw.starts_with("{\"id\":"));
+    }
+
+    #[test]
+    fn move_check_uses_the_whole_board_and_refreshes_after_edits() {
+        let (_d, t) = board();
+        let a = t.create("b", input("A", "backlog")).unwrap();
+        let other = t.create("b", input("Off page", "backlog")).unwrap();
+        let patch = |id: &str, v: Value| t.patch("b", id, v.as_object().unwrap().clone()).unwrap();
+        let a = patch(&a.id, json!({"partOf":"feature", "planKey":"step"}));
+        assert!(t.check_move("b", &a).is_ok());
+        for (field, value) in [
+            ("parentId", json!(a.id)), ("branchedFrom", json!(a.id)), ("madeFrom", json!(a.id)),
+            ("dependsOn", json!([a.id])), ("dependsOn", json!(["step"])),
+        ] {
+            let linked = patch(&other.id, json!({(field): value}));
+            for ticket in [&a, &linked] {
+                assert!(t.check_move("b", ticket).unwrap_err().0.contains("linked"), "{field}");
+            }
+            patch(&other.id, json!({(field): null}));
+            assert!(t.check_move("b", &a).is_ok());
+        }
+        for field in ["branch", "worktree"] {
+            let copy = patch(&other.id, json!({(field): "copy"}));
+            assert!(t.check_move("b", &copy).unwrap_err().0.contains("folder"));
+            patch(&other.id, json!({(field): null}));
+        }
     }
 
     #[test]

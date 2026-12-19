@@ -47,7 +47,7 @@ import { Outputs } from "../files/Outputs";
 import { PrBox } from "./PrBox";
 import { FixChecksBanner } from "./FixChecks";
 import { PrList } from "./PrList";
-import { Select } from "../../components/Select";
+import { MoveBoardDialog, type MoveTo } from "./MoveBoardDialog";
 import { phoneStatus, tasksUnderWay, turnReason, turnStep } from "./phoneStatus";
 import { DeskName } from "./DeskName";
 import { DeskFace, EmptySeat } from "../desk/DeskFace";
@@ -100,7 +100,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   onOpenTicket: (id: string) => void;
   onClose: () => void;
   /** The other boards, and the move of this ticket to one (true when it moved): "Move to board" in the ticket menu. */
-  moveTo?: { boards: { slug: string; name: string }[]; onMove: (id: string, board: { slug: string; name: string }) => Promise<boolean> };
+  moveTo?: MoveTo;
   /** The previous/next visible ticket in board order (null at the ends or when this one isn't on the board view). */
   /** afterDone: the ticket to open once this one is marked Done (the next card of its current column), null to close. */
   nav?: { prev: string | null; next: string | null; go: (id: string, fresh?: boolean) => void; afterDone?: (id: string) => string | null };
@@ -300,7 +300,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const [reportingBug, setReportingBug] = useState(false);
   const [confirmBranch, setConfirmBranch] = useState(false);
   // "Move to board…": the dialog, and the board picked in it.
-  const [moveBoard, setMoveBoard] = useState<string | null>(null);
+  const [moving, setMoving] = useState<string | null>(null);
+  useEffect(() => setMoving(null), [slug, ticket.id]);
   const [confirmStop, setConfirmStop] = useState(false);
   const [linked, setLinked] = useState<ClaudeSession | null>(null);
   const [detailsOpen, setDetailsOpenState] = useState(() => {
@@ -338,7 +339,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const revertTitle = useRef(false);
   // Leaving for the neighbouring ticket: keep a title edit, and don't drop an unsaved description edit.
   const step = (id: string | null | undefined, fresh = false) => {
-    if (!id || !nav || editing || confirmDelete || confirmBranch || moveBoard !== null || confirmStop || confirmPark || reportingBug) return;
+    if (!id || !nav || editing || confirmDelete || confirmBranch || moving !== null || confirmStop || confirmPark || reportingBug) return;
     if (title !== ticket.title) saveTitle();
     nav.go(id, fresh);
   };
@@ -668,7 +669,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     onCap={(usd) => api.updateTicket(slug, ticket.id, { runCapUsd: usd })}
     doneCheck={profile.doneCheck?.trim() ? () => act(() => api.updateTicket(slug, ticket.id, { skipDoneCheck: !ticket.skipDoneCheck })) : undefined}
     onBranch={() => setConfirmBranch(true)} otherAi={otherAi} canBranch={ai.capabilities.branch}
-    onMoveToBoard={moveTo?.boards.length ? () => setMoveBoard(moveTo.boards[0].slug) : undefined}
+    onMoveToBoard={moveTo?.boards.length ? () => setMoving(ticket.id) : undefined}
     onCheckPr={() => act(() => api.checkPr(slug, ticket.id))}
     onReportBug={() => setReportingBug(true)}
     meetingOpen={meetingOpen} onHuddle={() => setDeskPanel(meetingOpen ? "look" : "meeting")}
@@ -1187,19 +1188,9 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
             <p>Creates a copy of this ticket in Planning with this conversation{ticket.branch ? " and the work it has saved so far" : ""}. Take the copy in another direction; this ticket stays as it is.</p>
           </ConfirmDialog>
         )}
-        {moveBoard !== null && moveTo && (
-          <ConfirmDialog title="Move to another board?" confirmLabel="Move ticket" busyLabel="Moving…" tone="primary"
-            onCancel={() => setMoveBoard(null)}
-            onConfirm={async () => {
-              const target = moveTo.boards.find((b) => b.slug === moveBoard);
-              if (target && await moveTo.onMove(ticket.id, target)) leaveDrawer();
-              else setMoveBoard(null);
-            }}>
-            <p>Sends <b>{ticket.title}</b> to the Backlog of another board. Only the title, description and tags come along; chat and comments stay behind, and it leaves this board.</p>
-            <Select ariaLabel="Board to move to" value={moveBoard} onChange={setMoveBoard}
-              className="block move-board" menuClassName="ticket-options"
-              options={moveTo.boards.map((b) => ({ value: b.slug, label: b.name }))} />
-          </ConfirmDialog>
+        {moving === ticket.id && moveTo && (
+          <MoveBoardDialog key={`${slug}/${ticket.id}/${ticket.updatedAt}`} slug={slug} ticket={ticket} moveTo={moveTo}
+            onCancel={() => setMoving(null)} onMoved={leaveDrawer} />
         )}
         {reportingBug && (
           <BugReportDialog ticket={{ profile: slug, id: ticket.id, title: ticket.title }} onClose={() => setReportingBug(false)} />

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 
 // Select portals its options outside the dialog, so both surfaces need wrapping.
 test("Move keeps distinguishing board suffixes visible even before opening the picker", () => {
-  const drawer = readFileSync(import.meta.dir + "/TicketDrawer.tsx", "utf8");
+  const drawer = readFileSync(import.meta.dir + "/MoveBoardDialog.tsx", "utf8");
   const css = readFileSync(import.meta.dir + "/../../app/styles.css", "utf8");
   const picker = drawer.match(/<Select ariaLabel="Board to move to"[^>]+/)?.[0];
   expect(picker).toContain('className="block move-board"');
@@ -13,4 +13,17 @@ test("Move keeps distinguishing board suffixes visible even before opening the p
     expect(rule).toContain("white-space: normal");
     expect(rule).toContain("overflow-wrap: anywhere");
   }
+});
+
+test("Move requires a successful eligibility check before confirmation", () => {
+  const drawer = readFileSync(import.meta.dir + "/MoveBoardDialog.tsx", "utf8");
+  const dialog = drawer.match(/<ConfirmDialog title="Move to another board\?"[\s\S]*?<\/ConfirmDialog>/)?.[0];
+  expect(dialog).toContain("confirmDisabled={!canMove}");
+  expect(dialog).toContain("if (!canMove) return");
+  expect(dialog).toContain('role="status"');
+});
+
+test("Move gives Retry, Cancel, confirmation and the picker phone tap targets", () => {
+  const css = readFileSync(import.meta.dir + "/../../app/styles.css", "utf8");
+  expect(css).toMatch(/\.move-confirm button\s*\{[^}]*min-height: var\(--tap\)/);
 });

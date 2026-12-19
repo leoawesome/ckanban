@@ -1089,6 +1089,9 @@ textarea { resize: vertical; font-size: var(--fs-md); }
 .select.open .select-trigger, .select-trigger:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); outline: none; }
 .select-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .move-board .select-value { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 720px), (pointer: coarse) {
+  .move-confirm button { min-height: var(--tap); }
+}
 .select-chevron { flex: none; color: var(--muted); transition: transform var(--dur-base); }
 .select.open .select-chevron { transform: rotate(180deg); }
 .select-menu {

@@ -110,6 +110,10 @@ describe("tickets", () => {
     expect(b.status).toBe(201);
     expect(b.data.slug).toBe("other-board");
     const t = (await d.api("POST", `/api/profiles/${SLUG}/tickets`, { title: "Travels" })).data;
+    const check = await d.api("GET", `/api/profiles/${SLUG}/tickets/${t.id}/move-check`);
+    expect(check.status).toBe(200);
+    expect(check.data).toEqual({ reason: null });
+    expect(existsSync(ticketDir(SLUG, t.id))).toBe(true);
     const moved = await d.api("POST", `/api/profiles/${SLUG}/tickets/${t.id}/move`, { board: "other-board" });
     expect(moved.status).toBe(201);
     expect(moved.data.title).toBe("Travels");

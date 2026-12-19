@@ -111,6 +111,7 @@ pub fn wanted(method: &str, path: &str) -> bool {
         ("POST", ["tickets", "lookup"]) => true,
         ("POST", ["profiles"]) | ("PATCH" | "DELETE", ["profiles", _]) => true,
         ("POST", ["profiles", _, "tickets"]) | ("PATCH" | "DELETE", ["profiles", _, "tickets", _]) => true,
+        ("GET", ["profiles", _, "tickets", _, "move-check"]) => true,
         ("POST", ["profiles", _, "tickets", _, "move" | "seen"]) => true,
         ("GET" | "POST", ["profiles", _, "tickets", _, "comments"]) => true,
         ("POST" | "DELETE", ["profiles", _, "tickets", _, "snooze"]) => true,
@@ -311,9 +312,9 @@ impl Writes {
                     return Some(self.create(req, slug).unwrap_or_else(err));
                 }
                 let id = p[3];
-                if self.tickets.get(slug, id).is_none() {
+                let Some(ticket) = self.tickets.get(slug, id) else {
                     return Some(err((404, format!("ticket {id} not found"))));
-                }
+                };
                 if super::upper_routes::runloop_wanted(m, &p[4..]) {
                     return Some(match self.runs.get() {
                         Some(r) => r.clone().runloop_answer(self, req, slug, id, &p[4..]).unwrap_or_else(err),
@@ -341,6 +342,10 @@ impl Writes {
                 let r = match (m, p.get(4).copied()) {
                     ("PATCH", None) => self.patch(req, slug, id),
                     ("DELETE", None) => self.delete(req, slug, id),
+                    ("GET", Some("move-check")) => {
+                        let reason = self.tickets.check_move(slug, &ticket).err().map(|(reason, _)| reason);
+                        Ok(Reply::Json(200, json!({ "reason": reason })))
+                    }
                     (_, Some("move")) => self.move_to(req, slug, id),
                     (_, Some("comments")) => self.comments(req, slug, id),
                     (_, Some("snooze")) => self.snooze(req, slug, id),
