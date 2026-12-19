@@ -2,6 +2,8 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties
 import { createPortal } from "react-dom";
 import { CheckIcon, PlusIcon } from "./icons";
 import { useLayer } from "../lib/layers";
+import { useBackEntry } from "../app/backEntry";
+import { usePhone } from "../hooks/usePhone";
 import { MenuSheet } from "./MenuSheet";
 
 const GAP = 4;
@@ -48,11 +50,16 @@ export function Select<T extends string>({ value, options, onChange, footer, cla
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const root = useRef<HTMLDivElement>(null);
+  const triggerButton = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<CSSProperties>({ visibility: "hidden" });
   const listId = useId();
   const typed = useRef({ text: "", at: 0 });
   useLayer(() => setOpen(false), { active: open });
+  useBackEntry(usePhone() && open, () => {
+    setOpen(false);
+    triggerButton.current?.focus({ preventScroll: true });
+  });
   const items = [
     ...options.map((o) => ({ kind: "option" as const, o })),
     ...(footer ?? []).map((f) => ({ kind: "footer" as const, f })),
@@ -161,7 +168,7 @@ export function Select<T extends string>({ value, options, onChange, footer, cla
 
   return (
     <div className={`select ${open ? "open" : ""} ${className ?? ""}`} ref={root} onKeyDown={onKey}>
-      <button type="button" className="select-trigger" aria-haspopup="listbox" aria-expanded={open} aria-label={ariaLabel} aria-describedby={ariaDescribedBy}
+      <button ref={triggerButton} type="button" className="select-trigger" aria-haspopup="listbox" aria-expanded={open} aria-label={ariaLabel} aria-describedby={ariaDescribedBy}
         aria-controls={open ? listId : undefined} aria-activedescendant={open ? `${listId}-${active}` : undefined}
         onClick={() => (open ? setOpen(false) : openMenu())}>
         <span className="select-value">{renderValue ? renderValue(current) : current?.label ?? "Select…"}</span>
