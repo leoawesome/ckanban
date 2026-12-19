@@ -90,9 +90,13 @@ impl Schedules {
 
     /// `view`: the schedule with its cron in words, whether a run is going, and its feature's title.
     pub fn schedule_view(&self, slug: &str, s: &Obj) -> Obj {
+        self.view_with_active(slug, s, self.active_ticket(slug, st(s, "id")).is_some())
+    }
+
+    fn view_with_active(&self, slug: &str, s: &Obj, active: bool) -> Obj {
         let mut v = s.clone();
         v.insert("summary".into(), cron::describe(st(s, "cron")).into());
-        v.insert("active".into(), self.active_ticket(slug, st(s, "id")).is_some().into());
+        v.insert("active".into(), active.into());
         if js::truthy(s.get("partOf")) {
             v.insert("partOfTitle".into(), self.title_of(slug, st(s, "partOf")).map(Value::from).unwrap_or(Value::Null));
         }
@@ -101,10 +105,14 @@ impl Schedules {
 
     /// The list's row: the view plus spend over 7 days, quiet checks per day and, for a paused one, when and by whom.
     pub fn schedule_row(&self, slug: &str, s: &Obj) -> Obj {
+        self.row_with_active(slug, s, self.active_ticket(slug, st(s, "id")).is_some())
+    }
+
+    pub(super) fn row_with_active(&self, slug: &str, s: &Obj, active: bool) -> Obj {
         let h = self.files.history_digest(slug, st(s, "id"));
         let cost_of = |tid: &str| if self.d.tickets.get(slug, tid).is_some() { self.spend.ticket(slug, tid).cost_usd } else { 0.0 };
         let from = ckanban_core::time::iso(self.now() - 7.0 * 86_400_000.0);
-        let mut v = self.schedule_view(slug, s);
+        let mut v = self.view_with_active(slug, s, active);
         let spend = schedule_spend(&h.recent, &from, &cost_of);
         v.insert("spend7dUsd".into(), ckanban_core::jsnum::num(spend));
         // The same spend as plan % at the recent dollar → % rate (`plan.rs`); null without window history.

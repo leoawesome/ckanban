@@ -10,12 +10,12 @@ export function WorkSection({ f }: { f: BoardForm }) {
   const inFolder = f.shownWorkspace === "folder";
   return (
     <>
-      <Group title="Folder">
+      <Group title="Where tickets work">
         <SwitchRow label="Work in my folder directly" checked={inFolder} disabled={f.noHistory}
-          title={f.noHistory ? "Turn on version history in General to use copies" : undefined}
+          title={f.noHistory ? "Turn on version history above to use copies" : undefined}
           onChange={(on) => f.setWorkspace(on ? "folder" : "worktree")}
           help={f.noHistory
-            ? "Copies need version history: turn it on in General to give each ticket its own copy."
+            ? "Copies need version history: turn it on above to give each ticket its own copy."
             : "Off: each ticket works on its own copy. On: tickets change the files in your folder. Affects new tickets only."} />
         <SwitchRow label="One ticket at a time in my folder" checked={f.folderTurns} onChange={f.setFolderTurns}
           help="Off: tickets that work in your folder run at the same time, like several teammates at once. On: they take turns, so two can never change the same file at once." />

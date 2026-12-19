@@ -7,32 +7,31 @@ afterAll(() => GlobalRegistrator.unregister());
 globalThis.fetch = (async () => Response.json([])) as typeof fetch;
 const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { PhoneMore, MoreSheet } = await import("./PhoneNav");
+const { PhoneTools, MoreSheet } = await import("./PhoneNav");
 const host = document.body.appendChild(document.createElement("div"));
 let root: ReturnType<typeof createRoot>;
 afterEach(() => act(() => root.unmount()));
 const click = (selector: string) => act(() => host.querySelector<HTMLButtonElement>(selector)!.click());
-const shortcuts = ["Team", "Board settings", "Search", "Files", "Terminal", "Browsers"];
-const names = [...shortcuts, "Schedules", "Connections", "Automations", "Notifications", "Snippets", "Devices",
-  "Chat with…", "Choose floating chats…", "Phone access", "Report a bug"];
+const shortcuts = ["Terminal", "Files", "Connections"];
+const names = [...shortcuts, "Schedules", "Automations", "Board settings"];
 
 for (const [scheduleFails, connections, ais] of [[0, 0, 1], [1, 0, 2], [0, 13, 5], [1, 13, 24]]) {
-  test(`More with ${ais} ais, ${scheduleFails} failed schedules and ${connections} connection issues`, () => {
+  test(`Tools with ${ais} ais, ${scheduleFails} failed schedules and ${connections} connection issues`, () => {
     root = createRoot(host);
     const calls: string[] = [];
-    const items = names.map((label) => ({ label, onSelect: () => calls.push(label), badge: label === "Team" ? "1 live new" : null }));
-    act(() => root.render(createElement(PhoneMore, {
+    const items = names.map((label) => ({ label, onSelect: () => calls.push(label), badge: label === "Terminal" ? "board folder" : null }));
+    act(() => root.render(createElement(PhoneTools, {
       items, scheduleFails, connections, ais, runs: 1, warning: ais > 1 ? "Claude is full" : null,
-      usage: "Usage details", startUsage: false, bottom: "Theme", onClose: () => calls.push("close"),
+      usage: "Usage details", onClose: () => calls.push("close"),
     })));
     const labels = (selector: string) => Array.from(host.querySelectorAll(selector), (el) => el.textContent);
-    expect(labels(".more-grid .sheet-label")).toEqual(shortcuts);
+    expect(labels(".more-grid .sheet-label")).toEqual(shortcuts.filter(name => !connections || name !== "Connections"));
     expect(labels(".sheet-label").filter((name) => !name?.startsWith("Plan usage")).sort()).toEqual([...names].sort());
-    expect(host.textContent).toContain("1 live new");
+    expect(host.textContent).toContain("board folder");
     expect(host.textContent?.includes("Needs attention")).toBe(!!(scheduleFails || connections));
     const before = host.textContent!.split("Plan usage")[0];
     expect(before.includes("Schedules")).toBe(!!scheduleFails);
-    expect(before.includes("Connections")).toBe(!!connections);
+    expect(before.includes("Connections")).toBe(true);
     expect(host.textContent).toContain(`${ais} AI${ais === 1 ? "" : "s"} · 1 run`);
     expect(host.textContent?.includes("Claude is full")).toBe(ais > 1);
     const content = host.querySelector<HTMLElement>(".more-content")!;
@@ -40,12 +39,12 @@ for (const [scheduleFails, connections, ais] of [[0, 0, 1], [1, 0, 2], [0, 13, 5
     click(".more-usage");
     expect(content.textContent).toBe("Usage details");
     expect(content.scrollTop).toBe(0);
-    expect(document.activeElement?.getAttribute("aria-label")).toBe("Back to More");
-    click('[aria-label="Back to More"]');
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Back to Tools");
+    click('[aria-label="Back to Tools"]');
     expect(document.activeElement).toBe(host.querySelector(".more-usage"));
     expect(content.scrollTop).toBe(80);
     click(".more-grid button");
-    expect(calls).toEqual(["close", "Team"]);
+    expect(calls).toEqual(["close", "Terminal"]);
   });
 }
 
@@ -65,11 +64,11 @@ for (const label of ["Chat actions", "Add"]) {
   });
 }
 
-test("More omits an unknown AI count and keeps the run count", () => {
+test("Tools omits an unknown AI count and keeps the run count", () => {
   root = createRoot(host);
-  act(() => root.render(createElement(PhoneMore, {
+  act(() => root.render(createElement(PhoneTools, {
     items: [], scheduleFails: 0, connections: 0, ais: null, runs: 1, warning: null,
-    usage: "Usage details", startUsage: false, bottom: "Theme", onClose() {},
+    usage: "Usage details", onClose() {},
   })));
   expect(host.querySelector(".more-usage small")?.textContent).toBe("1 run");
 });

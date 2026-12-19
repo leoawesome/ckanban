@@ -21,7 +21,7 @@ const defaultWidth = (room: Room) => Math.round(Math.min(1120, room.width * 0.72
 export const CHANGES_WIDTH = 1280;
 
 /** Chat room for the default width: a comfortable reading column plus side padding. Dragging can go wider. */
-export const CHAT_ROOM = 800;
+export const CHAT_ROOM = 520;
 
 export function clampWidth(w: number, room: Room = windowRoom()): number {
   const vw = room.width;
@@ -31,7 +31,7 @@ export function clampWidth(w: number, room: Room = windowRoom()): number {
 }
 
 const SIDE_KEY = "ckanban.sidebarWidth";
-const SIDE_DEFAULT = 340;
+const SIDE_DEFAULT = 260;
 const SIDE_MIN = 260;
 /** The chat column always keeps at least this much room. */
 const CHAT_MIN = 420;
@@ -40,7 +40,7 @@ const clampSide = (w: number, bodyWidth: number) =>
   Math.round(Math.max(SIDE_MIN, Math.min(w, bodyWidth ? bodyWidth - CHAT_MIN : w)));
 
 /**
- * Drag the line between the details sidebar and the chat; double-click resets to 340px.
+ * Drag the line between the details sidebar and the chat; double-click resets to the default width.
  * The preference persists per browser and is clamped to the panel's current width when shown.
  */
 export function useSidebarWidth(bodyRef: React.RefObject<HTMLDivElement | null>) {
@@ -80,8 +80,7 @@ export function useSidebarWidth(bodyRef: React.RefObject<HTMLDivElement | null>)
     setDragging(true);
   };
   const onPointerMove = (e: React.PointerEvent) => {
-    const left = bodyRef.current?.getBoundingClientRect().left ?? 0;
-    if (dragging) set(e.clientX - left);
+    if (dragging && bodyRef.current) set(bodyRef.current.getBoundingClientRect().right - e.clientX);
   };
   const onPointerUp = () => {
     if (!dragging) return;
@@ -93,7 +92,7 @@ export function useSidebarWidth(bodyRef: React.RefObject<HTMLDivElement | null>)
     const step = e.shiftKey ? 120 : 40;
     if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
       e.preventDefault();
-      persist(set(widthRef.current + (e.key === "ArrowRight" ? step : -step)));
+      persist(set(widthRef.current + (e.key === "ArrowLeft" ? step : -step)));
     }
   };
   return { width, pref, dragging, handle: { onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp, onDoubleClick: reset, onKeyDown } };

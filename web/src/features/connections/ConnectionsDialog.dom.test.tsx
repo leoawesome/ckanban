@@ -33,7 +33,7 @@ async function openDraft() {
   expect(input.value).toBe("https://example.org/tools");
 }
 
-test("Keys round trip retains the address and keeps inactive controls out of focus", async () => {
+test("Teammate tab round trip retains the address and keeps inactive controls out of focus", async () => {
   await openDraft();
   await click('[role=tab]:last-child');
   const hidden = get(".cx-add")?.closest("[hidden][inert]");
@@ -68,7 +68,7 @@ test("keyboard navigation focuses the selected tab without resetting the form", 
       await new Promise(requestAnimationFrame);
     });
     expect(document.activeElement === get(selected)).toBe(true);
-    expect(get(selected).textContent).toBe(key === "ArrowRight" || key === "End" ? "Keys" : "Connections");
+    expect(get(selected).textContent).toBe(key === "ArrowRight" || key === "End" ? "Teammate connections" : "Board connections");
   }
   expect(document.querySelector<HTMLInputElement>(".cx-add input")!.value).toBe("https://example.org/tools");
 });
@@ -178,4 +178,28 @@ test("a pasted key stays masked and guarded after returning", async () => {
   expect(field().value).toBe("dummy");
   await click('.modal-head [aria-label="Close"]');
   expect(!!get('[role=alertdialog]')).toBe(true);
+});
+
+test("account tools have no management actions and only effective access appears", async () => {
+  const calls: string[] = [];
+  globalThis.fetch = (async (url, init) => {
+    calls.push((init?.method ?? "GET") + " " + url);
+    return Response.json(String(url).includes("connections")
+      ? { connections: [], claude: [], teammateAccess: String(url).endsWith("board=alpha") ? ["Slack"] : [] }
+      : String(url).includes("passes") ? { passes: [{ id: "b", kind: "key", board: "beta", name: "Other key" }] } : []);
+  }) as typeof fetch;
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  for (const slug of ["alpha", "beta"]) {
+    const servers = ["Slack", "Gmail"].map(name => ({ name: "claude.ai " + name, status: "connected", scope: "claude.ai" }));
+    const state = { servers, checkedAt: "2026-12-01T00:00:00Z", unparsed: [] } as unknown as import("../../lib/api").McpState;
+    await act(async () => root.render(createElement(ConnectionsDialog, { board: board(slug), state, onClose() {} })));
+    expect(document.body.textContent).not.toContain("Gmail");
+    expect(document.body.textContent?.includes("Other key")).toBe(slug === "beta");
+    await click('[role=tab]:last-child');
+    const panel = get('[role=tabpanel]:not([hidden])');
+    expect(panel.textContent).toContain(slug === "alpha" ? "Slack" : "No teammate connections");
+    expect(panel.querySelector("button,a,input")).toBeNull();
+    expect(document.querySelector('a[href*="claude.ai"]')).toBeNull();
+  }
+  expect(calls.every(call => call.startsWith("GET "))).toBe(true);
 });

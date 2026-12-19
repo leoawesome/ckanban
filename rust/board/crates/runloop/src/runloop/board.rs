@@ -503,7 +503,7 @@ impl RunLoop {
     }
 
     pub fn profile(&self, slug: &str) -> Option<Map<String, Value>> {
-        ckanban_core::DataDir::new(self.root.clone()).profile(slug).map(|p| p.record.0)
+        ckanban_core::DataDir::new(self.root.clone()).work_profile(slug).map(|p| p.record.0)
     }
 
     /// `emitTicket`.

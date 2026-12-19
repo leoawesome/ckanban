@@ -141,7 +141,7 @@ impl Team {
         let (model, effort) = if ai == CLAUDE {
             (None, None)
         } else {
-            let profile = slug.and_then(|s| self.profile_map(s));
+            let profile = slug.and_then(|s| self.dir.work_profile(s).map(|p| p.record.0));
             let (m, e) = board_model(profile.as_ref(), ai);
             choice::light(info, m.as_deref(), e.as_deref())
         };
@@ -181,6 +181,25 @@ impl Team {
         match outside_refusal(ai_of_row(&row)).filter(|_| job == ALERTS || job == SMALL) {
             Some(why) => Err(Fail::new(409, format!("@{name} can't do it. {why}"))),
             None => Ok(row),
+        }
+    }
+
+    /// Edit just one scope. Changing Team must leave this board's own choice alone.
+    pub fn small_default(&self, slug: &str, name: &str, shared: bool) -> Result<(), Fail> {
+        let _guard = self.naming();
+        let level = if shared { Level::Global } else { Level::Board };
+        if !name.is_empty() {
+            let row = self.may_do(slug, name, SMALL, level)?;
+            self.put_job(slug, SMALL, &row, level)
+        } else if shared {
+            let _w = WRITES.lock();
+            self.patch_global(|m| {
+                if let Some(Value::Object(jobs)) = m.get_mut("jobs") {
+                    jobs.shift_remove(SMALL);
+                }
+            })
+        } else {
+            self.patch_board(slug, |p, _| drop_job(p, SMALL))
         }
     }
 

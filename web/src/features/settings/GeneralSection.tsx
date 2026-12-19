@@ -36,6 +36,10 @@ export function GeneralSection({ f, ticketCount, onDelete }: { f: BoardForm; tic
         <SwitchRow label={`Keep this ${m} awake while a teammate works`} checked={f.keepAwake} onChange={f.setKeepAwake}
           help={`Only while this board's work runs. The screen can still turn off.`} />
       </Group>
+      <Group title="Publishing">
+        <SwitchRow label="Artifacts" checked={f.artifacts} onChange={f.setArtifacts}
+          help="Claude teammates can publish, read and update artifacts. Messages with an artifact link always can." />
+      </Group>
       <Group title="Delete">
         <Row label="Delete this board" help={`Removes ${tickets} with their chats. Your folder and its version history stay as they are.`}>
           <button type="button" className="btn danger outline bset-delete" onClick={onDelete}>Delete board…</button>

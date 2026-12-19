@@ -6,7 +6,7 @@ A new board (made on or after `SETUP_SINCE` in `setupSteps.ts`) shows the "Get s
 
 New ticket (`NewTicketDialog.tsx`) requires a title and accepts an optional description. Uploaded files are kept separately until submission. `WhoStarts.tsx` shows saved avatars and the full searchable list. `startWords.ts` picks the default and describes availability. Model and effort are behind the settings icon.
 
-Each seated teammate has a 28px round face with a state mark, a name on hover and an accessible label. Working cards show progress and current activity (`CardDeskLine.tsx`, words from `cardDesk` in `ticket/deskView.ts`). Reduced motion keeps the ring still. Codex cards use the reported five-hour share or the weekly share, including tasks on features. The row groups status, step count and time without a progress bar. The line fetches nothing. "Pick" opens "Who carries on?" over the board.
+Each seated teammate has a 28px round face with a state mark, a visible handle and an accessible label. Working cards show progress and current activity (`CardDeskLine.tsx`, words from `cardDesk` in `ticket/deskView.ts`). Reduced motion keeps the ring still. Codex cards use the reported five-hour share or the weekly share, including tasks on features. The byline shows time. The status row shows the current step and the bar counts completed steps. Waiting cards preview the first question from the session summary. The line fetches nothing. "Pick" opens "Who carries on?" over the board.
 
 "N lines to review" opens its panel through `ChipPopover.tsx` (a popover on a computer, a bottom sheet on a phone).
 

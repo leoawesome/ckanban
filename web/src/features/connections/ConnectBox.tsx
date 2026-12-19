@@ -2,16 +2,15 @@ import { useDeskName } from "../ticket/DeskName";
 import { useEffect, useRef, useState } from "react";
 import { api, safeHref, subscribe, type ConnectAsk, type McpServer } from "../../lib/api";
 import { openSignIn } from "./passConnect";
-import { CLAUDE_AI_CONNECTORS, shortName } from "./claudeSignIn";
+import { shortName } from "./claudeSignIn";
 import { PasteRedirect } from "./PasteRedirect";
 import { BoxDone } from "./BoxDone";
-import { connectBoxState, reasonSentence, recheckLoop } from "./connectBoxState";
+import { connectBoxState, reasonSentence } from "./connectBoxState";
 
 /**
  * Claude asked to connect one of its tools (ask_connection): "Connect <service>" and "Skip, carry on without it". The
  * board picks the sign-in: a tool added in Claude Code signs in with the board's own flow (as in Connections, with the
- * paste fallback for a phone); a claude.ai connector opens claude.ai's connectors page and the box re-checks it until
- * it is connected. Once connected (or skipped) the box tells the board, which resumes the ticket in a new run.
+ * paste fallback for a phone). Once connected (or skipped) the box tells the board, which resumes the ticket in a new run.
  */
 export function ConnectBox({ slug, ticketId, chatId, uuid, ask, answered, old, onError }: {
   slug: string;
@@ -33,7 +32,6 @@ export function ConnectBox({ slug, ticketId, chatId, uuid, ask, answered, old, o
   // The user clicked Connect here: this sign-in tells Claude by itself once the tool is connected.
   const [signing, setSigning] = useState(false);
   const [busy, setBusy] = useState<"connect" | "skip" | "cancel" | null>(null);
-  const [note, setNote] = useState<string | null>(null);
   // The tab opened on the Connect click, waiting for the sign-in link (opened in the click so it isn't blocked).
   const tab = useRef<{ win: Window | null; seen: boolean } | null>(null);
   const told = useRef(false);
@@ -97,35 +95,6 @@ export function ConnectBox({ slug, ticketId, chatId, uuid, ask, answered, old, o
     }
   }, [server]);
 
-  // A claude.ai connector is connected on claude.ai: re-check it every few seconds until it is (or the box gives up),
-  // and at once when the user comes back to this tab (likely from claude.ai, where a hidden tab's timers run slowly).
-  useEffect(() => {
-    if (!signing || !claudeAi || !live) return;
-    let on = true;
-    const loop = recheckLoop({
-      check: async () => {
-        try {
-          const s = await api.mcpRecheck(ask.service);
-          if (on) setServers(s.servers);
-        } catch {}
-      },
-      giveUp: () => {
-        if (!on) return;
-        setSigning(false);
-        setNote(`${name} isn't connected yet. Finish on claude.ai, then press Connect again.`);
-      },
-    });
-    const back = () => { if (document.visibilityState === "visible") loop.now(); };
-    document.addEventListener("visibilitychange", back);
-    window.addEventListener("focus", back);
-    return () => {
-      on = false;
-      loop.stop();
-      document.removeEventListener("visibilitychange", back);
-      window.removeEventListener("focus", back);
-    };
-  }, [signing, claudeAi, live]);
-
   if (state === "connected") {
     return <BoxDone ok className="connect-box" verb="Connected" at={answered?.at}>✓ {name} is connected. {Who} is carrying on.</BoxDone>;
   }
@@ -135,7 +104,7 @@ export function ConnectBox({ slug, ticketId, chatId, uuid, ask, answered, old, o
   if (state === "carried") {
     return (
       <BoxDone ok={false} className="connect-box" verb="Closed" at={answered?.at}>
-        Closed because you wrote in the chat. If {who} still needs {name}, connect it in Connections (the ⋯ menu).
+        Closed because you wrote in the chat.
       </BoxDone>
     );
   }
@@ -144,19 +113,10 @@ export function ConnectBox({ slug, ticketId, chatId, uuid, ask, answered, old, o
   }
 
   const connect = () => {
-    setNote(null);
     // The sign-in page must not be able to steer the board's tab.
     const win = window.open("about:blank", "_blank");
     if (win) win.opener = null;
     setBlocked(!win);
-    if (claudeAi) {
-      // Always claude.ai's own connectors page: never a link from Claude.
-      try {
-        openSignIn(win, CLAUDE_AI_CONNECTORS);
-      } catch {}
-      setSigning(true);
-      return;
-    }
     tab.current?.win?.close();
     tab.current = { win, seen: false };
     setSigning(true);
@@ -186,7 +146,15 @@ export function ConnectBox({ slug, ticketId, chatId, uuid, ask, answered, old, o
 
   const skip = <button type="button" className="btn ghost" disabled={!!busy} onClick={() => void answer("skipped")}>{busy === "skip" ? `Telling ${who}…` : "Skip, carry on without it"}</button>;
   const login = server?.login;
-  const again = claudeAi ? CLAUDE_AI_CONNECTORS : safeHref(login?.url);
+  // Existing requests can still be dismissed without claiming the account grants board access.
+  if (state === "external") return (
+    <div className="keys-box connect-box">
+      <div className="keys-title">{name}</div>
+      <div className="keys-sub">Access is managed outside the board.</div>
+      <div className="keys-actions">{skip}</div>
+    </div>
+  );
+  const again = safeHref(login?.url);
 
   return (
     <div className="keys-box connect-box" role="group" aria-label={`Connect ${name}`}>
@@ -195,19 +163,15 @@ export function ConnectBox({ slug, ticketId, chatId, uuid, ask, answered, old, o
         <>
           <div className="keys-sub" aria-live="polite">
             <span className="spinner" />{" "}
-            {claudeAi
-              ? blocked
-                ? `Your browser blocked the new tab. Open claude.ai to connect ${name}.`
-                : `claude.ai opened in a new tab. Connect ${name} there and this box updates by itself.`
-              : login?.url ? blocked
+            {login?.url ? blocked
                 ? "Your browser blocked the new tab. Open the sign-in page to finish."
                 : "A sign-in page opened in a new tab. Finish there and this box updates by itself." : "Starting the sign-in…"}
           </div>
           <div className="keys-actions">
-            {again && <a className="btn" href={again} target="_blank" rel="noopener noreferrer" onClick={() => setBlocked(false)}>{claudeAi ? (blocked ? "Open claude.ai" : "Open claude.ai again") : blocked ? "Open the sign-in page" : "Open the sign-in page again"}</a>}
+            {again && <a className="btn" href={again} target="_blank" rel="noopener noreferrer" onClick={() => setBlocked(false)}>{blocked ? "Open the sign-in page" : "Open the sign-in page again"}</a>}
             <button type="button" className="btn ghost" disabled={busy === "cancel"} onClick={() => void cancel()}>Cancel</button>
           </div>
-          {!claudeAi && login?.canPaste && login.url && <PasteRedirect name={ask.service} />}
+          {login?.canPaste && login.url && <PasteRedirect name={ask.service} />}
         </>
       ) : state === "ready" ? (
         <>
@@ -229,8 +193,8 @@ export function ConnectBox({ slug, ticketId, chatId, uuid, ask, answered, old, o
       ) : (
         <>
           <div className="keys-sub">{reason} You sign in once, and {who} can use it from then on.</div>
-          {(state === "failed" || note) && (
-            <div className="keys-sub connect-note" role="status">{note ?? "The last sign-in didn't finish. Try again, or skip it."}</div>
+          {state === "failed" && (
+            <div className="keys-sub connect-note" role="status">The last sign-in didn't finish. Try again, or skip it.</div>
           )}
           <div className="keys-actions">
             <button type="button" className="btn primary" disabled={state === "loading" || !!busy} onClick={connect}>

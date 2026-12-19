@@ -19,7 +19,7 @@ export interface PanelsProps {
   /** The daemon can run a terminal. */
   pty: boolean;
   panels: Panels;
-  /** The ticket open in the ticket panel: Terminal and Files work in its copy of the folder. */
+  /** The ticket open in the ticket panel: Team can link to it. */
   ticket: Ticket | null;
   /** Put the keyboard in this panel; `n` changes for each request. */
   focus: { id: PanelId; n: number } | null;
@@ -40,9 +40,6 @@ const FOCUS_ON_OPEN: Record<Exclude<PanelId, "terminal">, string[]> = {
   files: [".tree-row.selected", ".tree-row", ".file-filter input"],
   team: ["[role=tablist] [aria-selected=true]", "button"],
 };
-/** Terminals kept connected (hidden) for the folders visited last, so switching back shows the same screen at once. */
-const KEEP_TERMINALS = 4;
-
 /**
  * Focuses the first match of `selectors` in `root()` once the panel's content is there. Content may still be loading
  * (and re-render, dropping focus to the page): for a moment, look again on each frame, and focus again when focus fell
@@ -157,9 +154,8 @@ export default function SidePanels(props: PanelsProps & { windowWidth: number; t
 
 /** One panel: its header (name, where it works, ⋯, close) and its content; hidden while another one shows. */
 function PanelFrame({ id, props, visible, onClose }: { id: PanelId; props: PanelsProps; visible: boolean; onClose: () => void }) {
-  const { ticket } = props;
   const label = panelLabel(id);
-  const where = whereHint(id, ticket);
+  const where = whereHint(id);
   const body = useRef<HTMLDivElement>(null);
   const actions = usePanelActions(id, props);
   const focusN = props.focus?.id === id ? props.focus.n : null;
@@ -167,9 +163,9 @@ function PanelFrame({ id, props, visible, onClose }: { id: PanelId; props: Panel
   return (
     <section className="sp-panel" hidden={!visible} aria-label={`${label} panel`} data-panel={id}>
       <div className="sp-head">
-        <h2 className="sp-title" title={where ? `${label} · works in the ${where}${ticket && where === "ticket copy" ? ` of “${ticket.title}”` : ""}` : label}>
+        <h2 className="sp-title" title={where ? `${label} · works in the ${where}` : label}>
           <span className="sp-label">{label}</span>
-          {where && <span className="sp-where">{where}{ticket && where === "ticket copy" ? ` · ${ticket.title}` : ""}</span>}
+          {where && <span className="sp-where">{where}</span>}
         </h2>
         <PanelMenu label={label} items={actions.menu} />
         <button className="icon-btn sp-icon" onClick={onClose} aria-label={`Close ${label}`}
@@ -199,7 +195,7 @@ function usePanelActions(id: PanelId, props: PanelsProps) {
       { label: "Past meetings", onSelect: () => setTeam({ team: { action: "huddles" }, n: Date.now() }) },
       { label: "New teammate…", onSelect: () => setTeam({ team: { action: "new" }, n: Date.now() }) },
     ] : [];
-  const folder = props.ticket?.worktree ? "this ticket's copy of the folder" : "the board folder";
+  const folder = "the board folder";
   return {
     restart, refresh, team, menu,
     dialogs: confirmRestart ? (
@@ -269,14 +265,14 @@ function PanelBody({ id, props, visible, extra, phonePanel }: {
 }) {
   const { profile, ticket } = props;
   const slug = profile.slug;
-  // Terminal and Files work in the open ticket's copy of the folder, else the board folder.
-  const folder = ticket?.worktree ? ticket.id : null;
   if (id === "terminal") {
     if (!props.pty) return <PtyUnsupported />;
-    return <TerminalPanel slug={slug} folder={folder} active={visible} focus={props.focus?.id === "terminal" ? props.focus.n : 0}
-      restart={extra.restart} command={props.command} onCommandSent={props.onCommandSent} />;
+    return <div className="sp-terminals"><div className="sp-terminal">
+      <TerminalView key={slug} slug={slug} ticket={null} active={visible} focusSignal={props.focus?.id === "terminal" ? props.focus.n : 0}
+      restartSignal={extra.restart} command={props.command} onCommandSent={props.onCommandSent} />
+    </div></div>;
   }
-  if (id === "files") return <FilesView key={`${slug}:${folder ?? ""}`} slug={slug} ticket={folder} refreshSignal={extra.refresh} phonePanel={phonePanel} narrow />;
+  if (id === "files") return <FilesView key={slug} slug={slug} ticket={null} refreshSignal={extra.refresh} phonePanel={phonePanel} narrow />;
   const request = extra.team && (!props.teamRequest || extra.team.n > props.teamRequest.n) ? extra.team : props.teamRequest;
   return (
     <SheetsInPage.Provider value><TeamTab key={slug} slug={slug} boardName={profile.name} active={visible} openTicket={ticket ? { id: ticket.id, title: ticket.title } : null}
@@ -298,57 +294,15 @@ function PtyUnsupported() {
 }
 
 /**
- * Terminals for the folders visited last: the open ticket's copy or the board folder. Switching tickets hides one and
- * shows (or connects) the other; nothing is stopped, the shells keep running on the server (one per folder), and a
- * folder visited long ago reconnects to its still-running shell, which replays its recent output.
- */
-function TerminalPanel({ slug, folder, active, focus, restart, command, onCommandSent }: {
-  slug: string;
-  /** The ticket whose copy the shell runs in; null: the board folder. */
-  folder: string | null;
-  active: boolean;
-  focus: number;
-  restart: number;
-  command: { text: string; n: number } | null;
-  onCommandSent: () => void;
-}) {
-  const key = folder ?? "";
-  const [kept, setKept] = useState<string[]>([key]);
-  const list = kept.includes(key) ? kept : [key, ...kept].slice(0, KEEP_TERMINALS);
-  if (list !== kept) setKept(list);
-  // Restart and focus requests go to the terminal shown when they're made, never to one shown later.
-  const [restarts, setRestarts] = useState<Record<string, number>>({});
-  const [focusFor, setFocusFor] = useState<{ key: string; n: number }>({ key, n: 0 });
-  const keyRef = useRef(key);
-  keyRef.current = key;
-  useEffect(() => {
-    if (restart) setRestarts((r) => ({ ...r, [keyRef.current]: (r[keyRef.current] ?? 0) + 1 }));
-  }, [restart]);
-  useEffect(() => {
-    if (focus) setFocusFor({ key: keyRef.current, n: focus });
-  }, [focus]);
-  return (
-    <div className="sp-terminals">
-      {list.map((k) => (
-        <div key={`${slug}:${k}`} className="sp-terminal" hidden={k !== key}>
-          <TerminalView slug={slug} ticket={k || null} active={active && k === key} focusSignal={focusFor.key === k ? focusFor.n : 0}
-            restartSignal={restarts[k] ?? 0} command={k === key ? command : null} onCommandSent={onCommandSent} />
-        </div>
-      ))}
-    </div>
-  );
-}
-
-/**
  * Phones: the panel picked in the More sheet fills the screen, one at a time, with Back to the board. Nothing runs on
  * from here once closed but the shell, which keeps running on the server and shows again when Terminal reopens.
  */
 export function PhonePanels(props: PanelsProps & { shown: PanelId; onShow: (id: PanelId | null) => void }) {
-  const { shown, onShow, ticket } = props;
+  const { shown, onShow } = props;
   useLayer(() => onShow(null), { skipInInputs: true });
   const actions = usePanelActions(shown, props);
   const label = panelLabel(shown);
-  const where = whereHint(shown, ticket);
+  const where = whereHint(shown);
   return (
     <div className="phone-panels" role="dialog" aria-modal="true" aria-label={`${label} panel`}>
       <div className="pp-top">
@@ -357,7 +311,7 @@ export function PhonePanels(props: PanelsProps & { shown: PanelId; onShow: (id: 
         <PanelMenu label={label} items={actions.menu} />
         {!actions.menu.length && <span className="pp-btn" aria-hidden />}
       </div>
-      {where && <div className="pp-where">{where}{ticket && where === "ticket copy" ? ` · ${ticket.title}` : ""}</div>}
+      {where && <div className="pp-where">{where}</div>}
       <div className="pp-body">
         <div className="pp-pane" key={shown}>
           <PanelBody phonePanel id={shown} props={props} visible extra={actions} />

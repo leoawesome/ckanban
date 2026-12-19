@@ -260,7 +260,7 @@ stdout: `VERSION` alone, e.g. `0.18.1`. From source it prints `dev` (the build d
   ckanban ticket show <id> [--comments-before <n>]
   ckanban ticket routines ID [JSON]   View or change bot routines
   ckanban ticket bots   List saved bot IDs and availability
-  ckanban ticket create --title <t> [--body <md> | --body-file <f>] [--status <s>] [--mode interview|auto] [--needs <r1,r2>] [--tags <t1,t2>] [--teammate <bot-id>] [--provider claude|codex|gemini|grok]
+  ckanban ticket create --title <t> [--kind <kind>] [--body <md> | --body-file <f>] [--status <s>] [--mode interview|auto] [--needs <r1,r2>] [--tags <t1,t2>] [--teammate <bot-id>] [--provider claude|codex|gemini|grok]
   ckanban ticket update <id> [--title <t>] [--body <md> | --body-file <f>] [--status <s>] [--mode <m>] [--needs <r1,r2>] [--tags <t1,t2>] [--show-on-board true|false] [--provider claude|codex|gemini|grok|default]
   ckanban ticket move <id> <status>
   ckanban ticket chat <id> <message>
@@ -474,9 +474,10 @@ Comments (the last 50; 3 earlier not shown: ckanban ticket show t_20261115_cot1 
 
 Prints the Team response as JSON. Use a botId from teammates as the value of --teammate. An explicit provider must match the saved Agent.
 
-### `ckanban ticket create --title <t> [--body <md> | --body-file <f>] [--status <s>] [--mode interview|auto] [--needs <r1,r2>] [--tags <t1,t2>] [--teammate <bot-id>] [--provider claude|codex|gemini|grok]`
+### `ckanban ticket create --title <t> [--kind <kind>] [--body <md> | --body-file <f>] [--status <s>] [--mode interview|auto] [--needs <r1,r2>] [--tags <t1,t2>] [--teammate <bot-id>] [--provider claude|codex|gemini|grok]`
 
-- Title: `--title`, else the positional args after `create` joined by spaces (so `ticket create Fix the login` works). Trimmed. Empty: error `usage: ckanban ticket create --title <t> [--body <md>]`.
+- `--kind` accepts the same kinds as `create_ticket`, including `design`. It labels a standalone ticket. A running planner uses the board tool `create_ticket` for assigned tasks.
+- Title: `--title`, else the positional args after `create` joined by spaces (so `ticket create Fix the login` works). Trimmed. Empty: error `usage: ckanban ticket create --title <t> [--kind <kind>] [--body <md>]`.
 - Route: `POST /api/profiles/<slug>/tickets` body `{ title, body (default ""), status (default "backlog"), mode (default "interview"), needs? (only when non-empty), tags? (only when non-empty) }`. No `x-ckanban-run` (the CLI refuses inside runs anyway).
 - Text: `Created <id> on <slug> in <status> (<mode> mode): <title>`.
 
@@ -826,7 +827,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `get_family` | `profile` string, `id`* string | yes |
 | `search_chat` | `profile` string, `query`* string, `ticket` string, `includeTools` boolean | yes |
 | `read_chat` | `profile` string, `ref`* string, `before` number, `after` number | yes |
-| `create_ticket` | `profile` string, `title`* string, `body` string, `status` string (backlog\|planning\|ready\|in_progress\|review\|done), `mode` string (interview\|auto), `key` string, `dependsOn` string[], `needs` string[], `tags` string[], `kind` string (explore\|build\|test\|review\|fix\|group\|round\|with_you), `partOf` string, `model` string, `effort` string (low\|medium\|high\|xhigh\|max\|none\|minimal\|ultra), `provider` string (claude\|codex\|gemini\|grok), `teammate` string, `partOfThisTicket` boolean, `main` boolean, `gather` object[], `newGroup` string |  |
+| `create_ticket` | `profile` string, `title`* string, `body` string, `status` string (backlog\|planning\|ready\|in_progress\|review\|done), `mode` string (interview\|auto), `key` string, `dependsOn` string[], `needs` string[], `tags` string[], `kind` string (explore\|design\|build\|test\|review\|fix\|group\|round\|with_you), `partOf` string, `model` string, `effort` string (low\|medium\|high\|xhigh\|max\|none\|minimal\|ultra), `provider` string (claude\|codex\|gemini\|grok), `teammate` string, `partOfThisTicket` boolean, `main` boolean, `gather` object[], `newGroup` string |  |
 | `update_ticket` | `profile` string, `id`* string, `title` string, `body` string, `status` string (backlog\|planning\|ready\|in_progress\|review\|done), `mode` string (interview\|auto), `dependsOn` string[], `needs` string[], `tags` string[], `release` boolean, `showOnBoard` boolean, `oneSession` boolean, `addTags` string[] |  |
 | `suggest_tags` | `tags`* string[], `profile` string, `id` string |  |
 | `answer_review` | `answers`* object[], `profile` string, `id` string |  |

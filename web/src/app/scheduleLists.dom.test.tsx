@@ -9,7 +9,7 @@ mock.module("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({ default: "/pdf.w
 const { createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 import type { Profile } from "../lib/api";
-const { useRef, useEffect } = await import("react");
+const { useRef } = await import("react");
 const { useBoardData } = await import("./useBoardData");
 const { SchedulesDialog } = await import("../features/schedules/SchedulesDialog");
 
@@ -18,10 +18,11 @@ test("schedule reads retry independently and ignore superseded board visits", as
   const calls: string[] = [];
   const replies: ((rows?: unknown[]) => void)[] = [];
   globalThis.fetch = (async (url: string, init: RequestInit) => {
+    if (url.endsWith("?summary=1")) return Response.json({ total: 0 });
+    if (!/\/(jobs|schedules)\?/.test(url)) return new Promise(() => {});
     calls.push(`${init.method} ${url}`);
-    if (!/\/(jobs\?|schedules$)/.test(url)) return new Promise(() => {});
     return new Promise<Response>(resolve => replies.push(rows =>
-      resolve(rows ? Response.json(rows) : new Response("", { status: 503 }))));
+      resolve(rows ? Response.json({ rows, total: rows.length, offset: 0, finished: 0 }) : new Response("", { status: 503 }))));
   }) as unknown as typeof fetch;
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   const noop = () => {};
@@ -31,10 +32,10 @@ test("schedule reads retry independently and ignore superseded board visits", as
     slugRef.current = slug;
     const data = useBoardData({ setLoadedSlug: noop, setTickets: noop, slugRef, tickets: [] });
     reconnect = () => { data.loadJobs(slug); data.loadSchedules(slug); };
-    useEffect(() => { reconnect(); }, [slug]);
+
     return createElement(SchedulesDialog, { profile: { slug, name: slug } as Profile,
-      jobs: data.jobs ?? null, schedules: data.schedules ?? null, jobRead: data.jobRead, scheduleRead: data.scheduleRead,
-      tickets: [], jobFilter: null, onJobFilter: noop, onOpenTicket: noop, onClose: noop });
+      key: slug, jobTick: data.jobTick, scheduleTick: data.scheduleTick,
+      tickets: [], jobFilter: "source", onJobFilter: noop, onOpenTicket: noop, onClose: noop });
   }
   const visit = (slug: string) => root.render(createElement(Board, { slug }));
   const retry = (name: string) => document.querySelector<HTMLButtonElement>(`[aria-label="Retry ${name}"]`);
@@ -49,30 +50,38 @@ test("schedule reads retry independently and ignore superseded board visits", as
     expect(content()).not.toContain("Nothing scheduled");
     replies[0]();
     replies[1]();
+    await wait(() => retry("Upcoming"));
+    expect(retry("Recurring")).toBeNull();
+    // Widen to show both panes together and retry each without leaving the job draft.
+    window.happyDOM.setInnerWidth(1280);
+    visit("east");
     await wait(() => retry("Upcoming") && retry("Recurring"));
     calls.length = 0;
     retry("Upcoming")!.click();
     retry("Upcoming")!.click();
-    expect(calls).toEqual(["GET /api/profiles/east/jobs?finishedDays=7"]);
+    expect(calls).toEqual(["GET /api/profiles/east/jobs?finishedDays=7&offset=0&ticketId=source"]);
     replies[2]([]);
     await wait(() => content().includes("Nothing scheduled"));
     retry("Recurring")!.click();
-    expect(calls.slice(1)).toEqual(["GET /api/profiles/east/schedules"]);
+    expect(calls.slice(1)).toEqual(["GET /api/profiles/east/schedules?offset=0&listOnly=1"]);
     replies[3]([]);
     await wait(() => content().includes("No recurring schedules"));
     reconnect();
+    await wait(() => replies.length === 6);
     replies[4]();
     replies[5]([]);
     await wait(() => content().includes("out of date"));
     expect(content()).toContain("Nothing scheduled");
     expect(retry("Recurring")).toBeNull();
     reconnect();
+    await wait(() => replies.length === 8);
     visit("west");
     await wait(() => replies.length === 10);
     expect(content()).not.toContain("Nothing scheduled");
     visit("east");
     await wait(() => replies.length === 12);
     reconnect();
+    await wait(() => replies.length === 14);
     replies[12]([]);
     replies[13]([]);
     await wait(() => content().includes("No recurring schedules"));
@@ -84,6 +93,7 @@ test("schedule reads retry independently and ignore superseded board visits", as
     const jobs = [{ id: "j1", name: "Digest", state: "scheduled", at: "2030-01-01T12:00:00Z",
       action: { kind: "command", command: "demo" } }];
     reconnect();
+    await wait(() => replies.length === 16);
     replies[14](jobs);
     replies[15]();
     await wait(() => retry("Recurring") && content().includes("Change time"));
@@ -98,9 +108,10 @@ test("schedule reads retry independently and ignore superseded board visits", as
     retry("Recurring")!.click();
     replies[16]([]);
     await wait(() => !retry("Recurring"));
-    expect(calls).toEqual(["GET /api/profiles/east/schedules"]);
+    expect(calls).toEqual(["GET /api/profiles/east/schedules?offset=0&listOnly=1"]);
     expect(draft()?.value).toBe("2030-02-02T10:00");
     reconnect();
+    await wait(() => replies.length === 19);
     replies[17]();
     replies[18]([]);
     await wait(() => retry("Upcoming"));

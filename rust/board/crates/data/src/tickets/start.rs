@@ -103,7 +103,7 @@ impl Tickets {
     }
 
     pub fn check_task(&self, slug: &str, parent: Option<&str>, kind: Option<&str>) -> Result<(), String> {
-        if matches!(kind, Some("explore" | "review")) {
+        if matches!(kind, Some("explore" | "design" | "review")) {
             return Ok(());
         }
         let mut next = parent.map(str::to_owned);

@@ -47,6 +47,7 @@ pub struct BoardList {
     pub version: u64,
     by_id: HashMap<String, usize>,
     direct: HashMap<String, Vec<usize>>,
+    routines: HashMap<(String, String), Vec<usize>>,
     planners: Vec<usize>,
     remote_work: HashMap<String, Vec<usize>>,
     kids: OnceLock<Kids>,
@@ -60,12 +61,19 @@ pub struct BoardList {
 
 impl BoardList {
     pub fn new(slug: &str, tickets: Vec<Arc<Tk>>, version: u64) -> BoardList {
+        let mut routines = HashMap::<(String, String), Vec<usize>>::new();
         let mut planners = Vec::new();
         let mut remote_work = HashMap::<String, Vec<usize>>::new();
         let mut direct = HashMap::<String, Vec<usize>>::new();
         let mut by_id = HashMap::with_capacity(tickets.len());
         for (i, t) in tickets.iter().enumerate() {
             by_id.entry(t.id.clone()).or_insert(i);
+            if let Some(id) = t.s("scheduleId") {
+                routines.entry(("schedule".into(), id.into())).or_default().push(i);
+            }
+            if let Some(id) = t.get("source").and_then(|v| v.get("loopId")).and_then(|v| v.as_str()) {
+                routines.entry(("loop".into(), id.into())).or_default().push(i);
+            }
             // Rebuilt with the existing index, including after restart. A chat can keep its column.
             if (matches!(t.status.as_str(), "ready" | "in_progress") || t.is("slotWait") || t.is("runStartedAt"))
                 && let Some(agent) = t.get("startedBy").and_then(|by| by.get("remoteAgentId")).and_then(|id| id.as_str())
@@ -83,7 +91,11 @@ impl BoardList {
                 direct.entry(parent.clone()).or_default().push(i);
             }
         }
+        for rows in routines.values_mut() {
+            rows.sort_unstable_by_key(|&i| std::cmp::Reverse((&tickets[i].created_at, &tickets[i].id)));
+        }
         BoardList {
+            routines,
             slug: slug.to_string(),
             tickets,
             version,
@@ -99,6 +111,10 @@ impl BoardList {
             open: OnceLock::new(),
             seated: OnceLock::new(),
         }
+    }
+
+    pub fn routine(&self, kind: String, id: String) -> &[usize] {
+        self.routines.get(&(kind, id)).map(Vec::as_slice).unwrap_or_default()
     }
 
     pub fn remote_work(&self, agent: &str) -> impl Iterator<Item = &str> {
@@ -563,6 +579,19 @@ mod tests {
         let d = root.join("profiles").join(slug).join("tickets").join(id);
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join("ticket.md"), format!("---\nid: {id}\ntitle: T {id}\nstatus: backlog\n{extra}---\nbody\n")).unwrap();
+    }
+
+    #[test]
+    fn routine_links_are_separate_and_newest_first() {
+        let d = tempfile::tempdir().unwrap();
+        write(d.path(), "b", "t_a", "scheduleId: report\ncreatedAt: 2026-12-02\n");
+        write(d.path(), "b", "t_b", "scheduleId: report\ncreatedAt: 2026-12-01\n");
+        write(d.path(), "b", "t_c", "source: {loopId: report}\n");
+        let ix = Index::new(d.path());
+        let list = ix.list("b");
+        let ids = |kind: &str| list.routine(kind.into(), "report".into()).iter().map(|&i| list.at(i).id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids("schedule"), ["t_a", "t_b"]);
+        assert_eq!(ids("loop"), ["t_c"]);
     }
 
     #[test]

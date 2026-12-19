@@ -20,6 +20,7 @@ pub mod files;
 pub mod history;
 pub mod jobs;
 pub mod loops;
+mod pages;
 pub mod passbook;
 pub mod runs_on;
 #[cfg(test)]

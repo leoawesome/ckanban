@@ -1,11 +1,12 @@
+import type { BadgeReader } from "../schedules/jobBadges";
 import { useOwnerName } from "../../hooks/botNames";
 import { Fragment, memo, useEffect, useRef, useState, type ReactNode } from "react";
-import { newestArtifact, safeHref, waitsForSlot, type Job, type SessionMessage, type Ticket } from "../../lib/api";
+import { newestArtifact, safeHref, waitsForSlot, type SessionMessage, type Ticket } from "../../lib/api";
 import { digestPreview } from "../huddle/huddleText";
 import { ClockIcon, CloseIcon, ExternalIcon, PinIcon } from "../../components/icons";
 import { FollowUpChip } from "../ticket/FollowUpChip";
 import { JobChip } from "../schedules/Jobs";
-import { jobChip } from "../schedules/jobText";
+import { useBadge } from "../schedules/jobBadges";
 import { KeyHint } from "../../components/KeyHint";
 import { CapActions } from "../../components/CapActions";
 import { capWait } from "../usage/capText";
@@ -38,7 +39,7 @@ import { ticketProvider } from "../../hooks/useProviders";
 import { machine } from "../../lib/host";
 import { ModelWarningChip, ticketModelWarning } from "../ticket/ModelWarning";
 import { CarrySheet } from "../ticket/CarrySheet";
-import { CardDeskLine } from "./CardDeskLine";
+import { CardByline, CardDeskLine } from "./CardDeskLine";
 import { cardDesk, deskWho } from "../ticket/deskView";
 
 /**
@@ -196,7 +197,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   ticket: Ticket; onClick?: () => void; dragging?: boolean; queued?: number; held?: boolean;
   limit?: { slug: string; onError: (msg: string) => void };
   /** The board's one-time jobs: "⏰ N scheduled" when this ticket scheduled some; onOpenJobs opens them. */
-  jobs?: Job[];
+  jobs?: BadgeReader;
   onOpenJobs?: (ticketId: string) => void;
   /** Opens another ticket (the "Same files" popover's "Open that ticket"). */
   onOpenTicket?: (id: string) => void;
@@ -208,7 +209,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   const phone = usePhone();
   const ownWorking = cardOwnWorking(ticket);
   // A main ticket with a step, or a ticket of its feature working: one card for the feature (working line, "7 of 16
-  // steps", family cost). Its feature working shows the blue stripe too (cardFamily).
+  // steps", family cost).
   const { fc, busy: familyBusy, familyWorks, working, att, doneHint } = cardFamily(ticket, ownWorking);
   // One status pill, and only when it says something the card doesn't: its own huddle working on it hides a stale
   // Blocked or Failed, and a running card's spinner and time sit in the muted line instead of a Running pill.
@@ -265,7 +266,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   const shape = shapeChip(ticket, ownWorking || !!huddleLine);
   const artifact = newestArtifact(ticket);
   const artifactHref = safeHref(artifact?.url);
-  const hasJobs = !!jobs && !!jobChip(jobs, ticket.id);
+  const hasJobs = useBadge(jobs, ticket.id);
   // Chips that need no action: at most two, the rest fold into "+N".
   const extras: { key: string; node: ReactNode; label: string }[] = [];
   if (ticket.source?.url) extras.push({ key: "source", label: `From ${ticket.source.provider}`, node: (
@@ -332,7 +333,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
     <FollowUpChip slug={limit.slug} ticket={ticket} onError={limit.onError} disabled={dragging} />
   );
   const pill = signInChip || (finish ? finishBadge(finish) : badge) || shareChip || planPill || null;
-  // Something on this card moves (a face, spinner, pulse, the running edge, the arrival ring): watched so its motion
+  // Something on this card moves (a face, spinner, pulse, the arrival ring): watched so its motion
   // pauses while it is off screen or under the open ticket (cardMotion.ts). Generous on purpose: a card left out
   // only keeps moving where nobody sees it, as before.
   const moving = arrival.ring || !!finish || (!done && (desk.state === "working" || desk.state === "resting" || desk.state === "choose" || working || ownWorking || !!huddleLine
@@ -350,19 +351,20 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   ) : null;
   // What it waits for in full, over the word. A main ticket's "with you" steps count as tasks of its own.
   const attWhy = att?.kind === "limit" ? limitLabel(ticket) : att?.label;
-  const needsDetail = att && desk.state === "needs" && desk.note && (att.kind === "blocked" || att.kind === "questions");
+  // The board already gets the open form in its session summary. A child's wait is a different conversation.
+  const session: typeof ticket.session & { openForm?: { question: string }[] } | null | undefined = ticket.session;
+  const question = att?.kind === "questions" && !att.step ? session?.openForm?.[0]?.question : undefined;
+  const needsDetail = question || att && desk.state === "needs" && desk.note && (att.kind === "blocked" || att.kind === "questions");
   const rowDesk = taskProgress ? { ...desk, state: "working" as const, word: "Working", note: taskProgress }
     : needsDetail ? { ...desk, note: "" } : desk;
-  const runEdge = (working || !!huddleLine) && !att && !pinned;
   return (
     <ChatBot.Provider value={ai}>
     <article ref={ref}
       className={`card ${dragging ? "dragging" : ""} ${done ? "is-done" : ""} ${queued && !working ? "is-queued" : ""} ${working || huddleLine ? "is-running" : ""} ${quiet ? "is-quiet" : ""} ${att ? `needs-you att-${att.kind}` : ""}${arrival.ring ? " just-arrived" : ""}${pinned ? " is-pinned" : ""}${pinBtn ? " has-pin" : ""}${pinBtn && phone ? " pin-phone" : ""}`}
       onClick={() => { clearArrival(ticket.id); onClick?.(); }} onMouseEnter={arrival.isNew ? () => clearArrival(ticket.id) : undefined}>
-      {/* Running: a light band moving down the left edge (transform only, so it costs no repaint). */}
-      {runEdge && <span className="run-edge" aria-hidden />}
       {pinBtn && <PinButton pinned={pinned} onPin={onPin} />}
       {pinned && <div className="card-pinned-label" aria-hidden><PinIcon size={12} /> Pinned</div>}
+      {deskShown && <CardByline time={cardTime} onDelivered={onDelivered} ticketId={ticket.id} desk={rowDesk} ai={ai} />}
       {part && (
         <div className="card-part">
           <span className={`part-chip ${part.kind}`} title={part.kind === "sub"
@@ -388,7 +390,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
         <div className="card-ai-wait" title={aiWait}><ClockIcon size={12} strokeWidth={1.8} /><span>{aiWait}</span></div>
       )}
       {!aiWait && (needsDetail ? (
-        <div className="card-note" id={a11yId && `${a11yId}-line`}>{attWhy || desk.note}</div>
+        <div className="card-note" id={a11yId && `${a11yId}-line`}>{question || attWhy || desk.note}</div>
       ) : tryIt && (!att || att.kind === "review") ? (
         <div className={`card-try${tryIt.warn ? " warn" : ""}`} title={tryIt.text}>
           {tryIt.warn ? tryIt.text : <><span className="card-try-label">Try this:</span> {tryIt.text}</>}
@@ -402,7 +404,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
         </div>
       ) : note && !att ? <div className="card-note" title={note.text}>{note.text}</div> : null)}
 
-      {deskShown && <CardDeskLine time={cardTime} onDelivered={onDelivered} ticketId={ticket.id} desk={rowDesk} ai={ai} id={a11yId && `${a11yId}-turn`} title={att ? attWhy : taskProgress ? workingNames.join(", ") : undefined} onPick={limit && !dragging && desk.pick ? () => setPicking(true) : undefined} />}
+      {deskShown && <CardDeskLine ticketId={ticket.id} desk={rowDesk} ai={ai} id={a11yId && `${a11yId}-turn`} title={att ? attWhy : taskProgress ? workingNames.join(", ") : undefined} onPick={limit && !dragging && desk.pick ? () => setPicking(true) : undefined} />}
       {picking && limit && <CarrySheet slug={limit.slug} ticket={ticket} onClose={() => setPicking(false)} />}
       {(pill || facts.length > 0 || modelWarn || ticket.scheduleId || ticket.needs?.length || ticket.devices || ticket.signInPause || (!done && followUp) || shape || sameFiles || bigChange || ideas || hasJobs || ticket.terminalOpen || extras.length > 0) && (
         <div className="card-meta" id={a11yId && `${a11yId}-meta`}>
@@ -420,7 +422,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
           {sameFiles && <SameFilesChip ticket={ticket} onOpenTicket={onOpenTicket} disabled={dragging} />}
           {bigChange && <BigChangeChip slug={limit?.slug} ticket={ticket} onError={limit?.onError} disabled={dragging} />}
           {ideas && <IdeasChip slug={limit?.slug} ticket={ticket} onOpenTicket={onOpenTicket} onError={limit?.onError} disabled={dragging} />}
-          {hasJobs && <JobChip jobs={jobs!} ticketId={ticket.id} onOpen={dragging ? undefined : onOpenJobs} />}
+          {hasJobs && <JobChip badge={hasJobs} ticketId={ticket.id} onOpen={dragging ? undefined : onOpenJobs} />}
           {ticket.terminalOpen && <span className="badge running" title="This ticket's chat is open in a terminal"><span className="live-dot" /> In terminal</span>}
           {folded.shown.map((x) => <Fragment key={x.key}>{x.node}</Fragment>)}
           {folded.more > 0 && <span className="badge more-chips" title={hiddenLabels.join("\n")} aria-label={`${folded.more} more: ${hiddenLabels.join(", ")}`}>+{folded.more}</span>}

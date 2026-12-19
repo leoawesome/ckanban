@@ -254,7 +254,7 @@ impl Writes {
     }
 
     fn profile(&self, slug: &str) -> Option<Map<String, Value>> {
-        DataDir::new(self.root()).profile(slug).map(|p| p.record.0)
+        DataDir::new(self.root()).work_profile(slug).map(|p| p.record.0)
     }
 
     /// `view(profile, t)`: the ticket as the board shows it.

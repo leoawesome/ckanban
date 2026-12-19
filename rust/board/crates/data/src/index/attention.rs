@@ -144,7 +144,7 @@ pub fn last_change(t: &Tk, s: Option<&Value>) -> String {
     first_truthy(&[get(get(s, "lastMessage"), "at"), get(s, "updatedAt"), t.get("lastRunAt"), t.get("updatedAt"), t.get("createdAt")])
 }
 
-const KIND_WORDS: [(&str, &str); 5] = [("explore", "Explore"), ("build", "Build"), ("test", "Test"), ("review", "Review"), ("fix", "Fix")];
+const KIND_WORDS: [(&str, &str); 6] = [("explore", "Research"), ("design", "Design"), ("build", "Build"), ("test", "Test"), ("review", "Review"), ("fix", "Fix")];
 
 /// `stepName`: the title, led by its kind unless the title already says it.
 pub fn step_name(t: &Tk) -> String {

@@ -1,3 +1,4 @@
+import { TeamDefaults } from "../settings/BoardSettingsDialog";
 import { BotEditor, BotProfile } from "./BotProfile";
 // The Team tab: three tabs, Teammates, Squads and Memory. Teammates is one list (TeammateList.tsx) and a teammate's page
 // (TeammatePage.tsx) side by side on a desktop, the list then the page on a phone or in a narrow panel. Every change
@@ -42,9 +43,9 @@ const STACK_BELOW = 760;
 /** The list is read again this often while the tab is shown (where everyone is: a cheap read from memory). */
 const LIST_EVERY_MS = 20_000;
 
-type View = "teammates" | "squads" | "memory";
+type View = "defaults" | "teammates" | "squads" | "memory";
 /** Today's tab from what an older version saved (five segments then). */
-const viewOf = (v: string | null): View => (v === "templates" || v === "huddles" || v === "squads" ? "squads" : v === "notes" || v === "learned" || v === "memory" ? "memory" : "teammates");
+const viewOf = (v: string | null): View => v === "defaults" ? "defaults" : (v === "templates" || v === "huddles" || v === "squads" ? "squads" : v === "notes" || v === "learned" || v === "memory" ? "memory" : "teammates");
 
 /** What Start huddle opens: a roster with one teammate, or a squad (`template`: its name). */
 export type HuddleSeed = { preset: string } | { template: string };
@@ -71,7 +72,7 @@ type Sheet =
   | { kind: "edit"; slug: string; mate: Teammate; lost?: boolean; rename?: { name: string; target?: string } } | { kind: "job"; job: TeammateJob } | { kind: "learned"; name: string }
   | { kind: "delete" | "runs"; id: number; slug: string; mate: Teammate; roster: Teammate[]; invalid?: boolean; saving?: boolean };
 
-export function TeamTab({ slug, boardName, active, openTicket, request, onStartHuddle, onOpenHuddle, onOpenTicket, huddles = [], meetingHistory }: {
+export function TeamTab({ onDirty, slug, boardName, active, openTicket, request, onStartHuddle, onOpenHuddle, onOpenTicket, huddles = [], meetingHistory }: {
   slug: string;
   boardName: string;
   /** The tab is visible: lists refresh each time it is shown again. */
@@ -87,6 +88,7 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
   onOpenTicket?: (id: string) => void;
   /** The board's huddles (kept live by the App), for the past meetings. */
   huddles?: Huddle[];
+  onDirty?: (v: boolean) => void;
   meetingHistory?: MeetingHistory;
 }) {
   const [view, setView] = useState<View>(() => {
@@ -107,7 +109,12 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
   /** A proposal's "Edit first": the full editor in the page's place. */
   const [proposal, setProposal] = useState<{ draft: EditorDraft; isNew: boolean; scope: Level; card?: TeammateEditRequest["card"] } | null>(null);
   const [proposalDirty, setProposalDirty] = useState(false);
-  const ask = useDiscardAsk(!!proposal && proposalDirty);
+  const [defaultsDirty, setDefaultsDirty] = useState(false);
+  useEffect(() => {
+    onDirty?.(defaultsDirty || (!!proposal && proposalDirty));
+    return () => onDirty?.(false);
+  }, [onDirty, defaultsDirty, proposal, proposalDirty]);
+  const ask = useDiscardAsk(defaultsDirty || (!!proposal && proposalDirty));
   const [newSquad, setNewSquad] = useState(0);
   const [squadEdit, setSquadEdit] = useState<{ draft: SquadDraft; card?: SquadCardRef; n: number } | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -294,7 +301,7 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
   const bots = team?.coreRevision != null || !!team?.legacyOwners || mates.some(m => m.botId);
   const tabs = (
     <div className="tp-tabs" role="tablist" aria-label="Team">
-      {([["teammates", "Teammates"], ["squads", "Squads"], ["memory", "Memory"]] as const).map(([id, label]) => (
+      {([["teammates", "Teammates"], ["defaults", "Defaults"], ["squads", "Squads"], ["memory", "Memory"]] as const).map(([id, label]) => (
         <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => ask.leave(() => { setView(id); setErr(null); setProposal(null); setPhoneOpen(false); })}>
           {bots && id === "teammates" ? "Your bots" : label}
           {id === "squads" && liveCount > 0 && <span className="tab-count ok">{liveCount} live</span>}
@@ -318,6 +325,7 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
       )}
       {stacked && err && !showPage && <p className="team-err tp-pad-s" role="alert">{err}</p>}
 
+      {view === "defaults" && <TeamDefaults key={slug} slug={slug} reload={reload} onDirty={setDefaultsDirty} />}
       {view === "teammates" && (
         team === null ? <LoadState error={null} onRetry={() => void reload()} rows={4} className="tm-loading" />
         : nobody ? <NobodyCanWork count={team.teammates.length} gallery={gallery} onRetry={async () => { await reloadMates(); await loadGallery(); }} />

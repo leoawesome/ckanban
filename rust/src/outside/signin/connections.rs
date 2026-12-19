@@ -29,7 +29,8 @@ impl SignIn {
         let p = |i: usize| parts.get(i).map(String::as_str);
         if parts.len() == 1 && m == "GET" {
             let me = self.clone();
-            return Ok(match tokio::task::spawn_blocking(move || me.list_view()).await.ok().flatten() {
+            let board = url::form_urlencoded::parse(c.query.as_bytes()).find(|(k, _)| k == "board").map(|(_, v)| v.into_owned());
+            return Ok(match tokio::task::spawn_blocking(move || me.list_view(board.as_deref())).await.ok().flatten() {
                 Some(v) => Answer::Json(200, v),
                 None => Answer::error(500, format!("{PASSES_FILE} can't be read")),
             });
@@ -131,16 +132,20 @@ impl SignIn {
     // ----- the list -----
 
     /// `GET /api/connections`. None: the passes file can't be read. Blocking.
-    fn list_view(&self) -> Option<Value> {
+    fn list_view(&self, board: Option<&str>) -> Option<Value> {
         let all = self.store.read();
         let used = self.front.used()?;
         let dir = ckanban_core::DataDir::new(self.root.clone());
+        let mut access = None;
         let boards: Vec<(String, String)> = dir
             .list_profiles()
             .ok()?
             .iter()
             .filter_map(|p| {
                 let slug = p.slug()?.to_string();
+                if board == Some(&slug) {
+                    access = Some(ckanban_board::runs::connectors::board_connector_options(p.record.get("claudeAiConnectors")));
+                }
                 let name = p.name().as_str().map(str::to_string).filter(|n| !n.is_empty()).unwrap_or_else(|| slug.clone());
                 Some((slug, name))
             })
@@ -163,7 +168,12 @@ impl SignIn {
                 .collect()
         };
         let boards: Vec<Value> = boards.into_iter().map(|(slug, name)| json!({ "slug": slug, "name": name })).collect();
-        Some(json!({ "connections": connections, "claude": claude_own, "boards": boards, "ais": ais }))
+        let mut result = json!({ "connections": connections, "claude": claude_own, "boards": boards, "ais": ais });
+        if let (Some(slug), Some(options)) = (board, access) {
+            let (_, hidden) = super::runs::pick(&all, slug, "claude", &claude);
+            result["teammateAccess"] = teammate_access(&claude, options, &hidden);
+        }
+        Some(result)
     }
 
     /// One connection as the window sees it (after a change).
@@ -209,12 +219,14 @@ impl SignIn {
         p.insert("id".into(), json!(front::new_id()));
         let mut claude_name: Option<String> = None;
         let (kind, url, name, from_claude) = if let Some(from) = text("fromClaude") {
-            // Share with every AI: the claude.ai connector's (or Claude's own online server's) address, signed in by the
-            // board itself (claude.ai's sign-in can't be reused).
+            // Only Claude Code servers can be shared.
             let servers = self.claude_servers();
             let Some(sv) = servers.iter().find(|s| s.get("name").and_then(Value::as_str) == Some(from.as_str())) else {
                 return Err(Fault::pass(404, format!("{from} isn't in Claude's list any more")));
             };
+            if sv["scope"] == "claude.ai" {
+                return Err(Fault::Pass { status: 409, msg: "Managed outside the board.".into(), code: Some("no_registration") });
+            }
             let target = sv.get("target").and_then(Value::as_str).unwrap_or("");
             let transport = sv.get("transport").and_then(Value::as_str).unwrap_or("");
             if transport == "stdio" {
@@ -482,6 +494,21 @@ fn blocked(url: &str, found: &[String]) -> Option<String> {
     found.iter().any(|h| *h == host).then(|| format!("{host} can't let the board sign in by itself, so it stays Claude only."))
 }
 
+/// Use the same exclusions as a new Claude run, including board services replacing account tools.
+fn teammate_access(servers: &[Value], options: ckanban_board::runs::connectors::ConnectorRunOptions, hidden: &[String]) -> Value {
+    use ckanban_board::runs::connectors::{connector_tool_prefix, short_connector_name};
+    let mut rows = Vec::new();
+    for server in servers.iter().filter(|s| s["scope"] == "claude.ai" && s["status"] == "connected") {
+        let Some(name) = server["name"].as_str() else { continue };
+        let prefix = connector_tool_prefix(name);
+        let short = short_connector_name(name);
+        if options.env.is_empty() && options.selected.as_ref().is_none_or(|names| names.contains(&short)) && !hidden.contains(&prefix) {
+            rows.push(short);
+        }
+    }
+    json!(rows)
+}
+
 /// The claude.ai connector a connection replaces in Claude runs (same address), when it is on for Claude.
 fn twin_of(p: &Map<String, Value>, claude: &[Value]) -> Option<String> {
     let url = p.get("url").and_then(Value::as_str)?;
@@ -543,6 +570,8 @@ fn claude_view(sv: &Map<String, Value>, all: &[Value], found: &[String]) -> Valu
     let online = transport == "http" || transport == "sse";
     let why: Option<String> = if name == "ckanban" {
         Some("This is the board's own tool server.".into())
+    } else if scope == "claude.ai" {
+        Some("Managed outside the board.".into())
     } else if online {
         if target.starts_with("https://") || target.starts_with("http://127.0.0.1") || target.starts_with("http://localhost") {
             blocked(target, found)
@@ -551,8 +580,6 @@ fn claude_view(sv: &Map<String, Value>, all: &[Value], found: &[String]) -> Valu
         }
     } else if scope == "project" {
         Some("It comes from a project's .mcp.json: the board only starts programs from your own Claude settings.".into())
-    } else if scope == "claude.ai" {
-        Some("claude.ai keeps this one; it has no address the board can use.".into())
     } else {
         None
     };
@@ -580,15 +607,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn access_is_board_specific_even_for_connected_accounts() {
+        use ckanban_board::runs::connectors::{connector_run_options, connector_setting};
+        let servers = vec![
+            json!({"scope":"claude.ai","name":"claude.ai Slack","status":"connected"}),
+            json!({"scope":"claude.ai","name":"claude.ai Gmail","status":"connected"}),
+            json!({"scope":"claude.ai","name":"claude.ai Docs","status":"needs_auth"}),
+            json!({"scope":"user","name":"local","status":"connected"}),
+        ];
+        // Gmail appeared after discovery.
+        let names = ["Slack".to_string(), "Docs".to_string()];
+        let access = |setting: Value, known: bool, hidden: &[String]| {
+            let options = connector_run_options(&connector_setting(Some(&setting)), known.then_some(&names));
+            teammate_access(&servers, options, hidden)
+        };
+        assert_eq!(access(json!(["Slack"]), false, &[]), json!([]));
+        assert_eq!(access(json!(["Slack"]), true, &[]), json!(["Slack"]));
+        assert_eq!(access(json!(["Slack"]), true, &["mcp__claude_ai_Slack".into()]), json!([]));
+        assert_eq!(access(json!("none"), true, &[]), json!([]));
+        assert_eq!(access(json!("all"), true, &[]), json!(["Slack","Gmail"]));
+    }
+
+    #[test]
     fn slack_stays_claude_only() {
         let sv = json!({ "name": "claude.ai Slack", "scope": "claude.ai", "transport": "http", "target": "https://mcp.slack.com/mcp", "status": "connected" });
         let v = claude_view(sv.as_object().unwrap(), &[], &[]);
         assert_eq!(v["shareable"], false);
-        assert!(v["why"].as_str().unwrap().starts_with("Slack only lets in apps your workspace admin approves"));
+        assert_eq!(v["why"], "Managed outside the board.");
         let n = json!({ "name": "claude.ai Notion", "scope": "claude.ai", "transport": "http", "target": "https://mcp.notion.com/mcp", "status": "connected" });
         let all = vec![json!({ "id": "c1", "kind": "mcp", "url": "https://mcp.notion.com/mcp/" })];
         let v = claude_view(n.as_object().unwrap(), &all, &[]);
-        assert_eq!((v["shareable"].clone(), v["sharedAs"].clone()), (json!(true), json!("c1")));
+        assert_eq!((v["shareable"].clone(), v["sharedAs"].clone()), (json!(false), json!("c1")));
         let v = claude_view(n.as_object().unwrap(), &[], &["mcp.notion.com".into()]);
         assert_eq!(v["shareable"], false);
         let own = json!({ "name": "ckanban", "scope": "user", "transport": "stdio", "target": "ck mcp" });

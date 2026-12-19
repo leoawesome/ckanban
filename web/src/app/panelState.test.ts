@@ -61,9 +61,9 @@ test("panelPlace sits left of the ticket panel and keeps the width within its li
   expect(p.right + p.width).toBeLessThanOrEqual(900);
 });
 
-test("whereHint: Terminal and Files work in the open ticket's copy, else the board folder", () => {
+test("whereHint: Terminal and Files work in the board folder even with a ticket open", () => {
   expect(whereHint("terminal", null)).toBe("board folder");
-  expect(whereHint("files", { worktree: "/x" })).toBe("ticket copy");
+  expect(whereHint("files", { worktree: "/x" })).toBe("board folder");
   expect(whereHint("files", { worktree: null })).toBe("board folder");
   expect(whereHint("team", { worktree: "/x" })).toBe("");
 });

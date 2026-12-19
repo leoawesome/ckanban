@@ -124,6 +124,23 @@ fn route(s: &Arc<Schedules>, r: &Req) -> Result<Answer, Fail> {
     if s.files.board(slug).is_none() {
         return Err(fail(404, format!("board {slug} not found")));
     }
+    if n == 3 && m == "GET" && matches!(p(2), "schedules" | "jobs" | "loops") {
+        let arg = |name: &str| query(r.query, name);
+        // A linked ticket can contain a card referring to a single definition.
+        if let Some(id) = arg("detail") {
+            match p(2) {
+                "loops" => return ok(s.files.get_loop(slug, &id).map(|l| json!({"autoStart":l.get("autoStart"),"column":l.get("column")})).unwrap_or(Value::Null)),
+                "schedules" => return ok(s.files.get_schedule(slug, &id).map(|row| json!({
+                    "name":row.get("name"),"enabled":row.get("enabled"),"nextRunAt":row.get("nextRunAt"),
+                    "summary":super::cron::describe(super::st(&row, "cron"))
+                })).unwrap_or(Value::Null)),
+                _ => {}
+            }
+        }
+        if arg("offset").is_some() || (p(2) == "schedules" && arg("summary").is_some()) || (p(2) == "jobs" && arg("badges").is_some()) {
+            return ok(s.page(slug, p(2), arg));
+        }
+    }
     match p(2) {
         "schedules" => {
             // Set by the MCP tools inside a board run: the edit is credited to that ticket.

@@ -44,6 +44,8 @@ const query = (q: Record<string, number | undefined>) => {
 };
 const hud = (slug: string, id?: string) => `/api/profiles/${encodeURIComponent(slug)}/huddles${id ? `/${encodeURIComponent(id)}` : ""}`;
 
+const routineQuery = (offset: number, selected?: string, listOnly?: boolean) =>
+  "?offset=" + offset + (selected ? "&selected=" + encodeURIComponent(selected) : "") + (listOnly ? "&listOnly=1" : "");
 const sch = (slug: string, id?: string) =>
   `/api/profiles/${encodeURIComponent(slug)}/schedules${id ? `/${encodeURIComponent(id)}` : ""}`;
 
@@ -207,6 +209,9 @@ export const api = {
   profiles: () => req<Profile[]>("GET", "/api/profiles"),
   createProfile: (p: { name: string; path: string; model?: string; effort?: string; ultracode?: boolean; baseBranch?: string; workspace?: Workspace; folderTurns?: boolean }) =>
     req<Profile>("POST", "/api/profiles", p),
+  teamDefaults: (slug: string) => req<{ shared: Partial<Profile>; board: Profile & { teammateJobs?: { small?: string } }; small: string | null }>("GET", `/api/profiles/${slug}?teamDefaults=1`),
+  saveTeamDefaults: (slug: string, teamDefaults: Partial<Profile>) => req<Partial<Profile>>("PATCH", `/api/profiles/${slug}`, { teamDefaults }),
+  smallDefault: (slug: string, smallJob: string, shared: boolean) => req<void>("PATCH", `/api/profiles/${slug}`, { smallJob, ...(shared ? { teamDefaults: {} } : {}) }),
   updateProfile: (slug: string, p: Partial<Profile>) => req<Profile>("PATCH", `/api/profiles/${slug}`, p),
   deleteProfile: (slug: string) => req<void>("DELETE", `/api/profiles/${slug}`),
   detectSetup: (slug: string) => req<SetupDetection>("POST", `/api/profiles/${slug}/detect-setup`),
@@ -674,6 +679,24 @@ export const api = {
     req<QuickChat>("POST", `${chatsUrl(slug, chatId)}/connect-cards/${encodeURIComponent(uuid)}`, { state }),
   answerAutomationCard: (slug: string, ticketId: string, uuid: string, loopId: string) =>
     req<Ticket>("PUT", `/api/profiles/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(ticketId)}/automation-cards/${encodeURIComponent(uuid)}`, { loopId }),
+  scheduleCard: (slug: string, id: string) => req<Pick<Schedule, "name" | "enabled" | "nextRunAt" | "summary"> | null>("GET", sch(slug) + "?detail=" + encodeURIComponent(id)),
+  loopCard: (slug: string, id: string) => req<Pick<Loop, "autoStart" | "column"> | null>("GET", lp(slug) + "?detail=" + encodeURIComponent(id)),
+  scheduleSummary: (slug: string) => req<{ total: number; enabled: number; failures: number; checkin: boolean }>("GET", sch(slug) + "?summary=1"),
+  schedulePage: (slug: string, offset: number, selected?: string, listOnly = false) =>
+    req<{ rows: Pick<Schedule, "id" | "name" | "summary" | "enabled" | "active" | "lastError" | "cron" | "nextRunAt" | "lastFiredAt">[];
+      detail: Schedule | null; offset: number; total: number; finished: number; batch: string | null }>("GET",
+      sch(slug) + routineQuery(offset, selected, listOnly)),
+  finishedSchedules: (slug: string, offset: number) =>
+    req<{ rows: Pick<Schedule, "id" | "name">[]; offset: number; total: number; batch: string | null; next: string | null }>("GET",
+      sch(slug) + "?finished=1&offset=" + offset),
+  loopPage: (slug: string, offset: number, selected?: string, listOnly = false) =>
+    req<{ rows: Pick<Loop, "id" | "name" | "enabled" | "state" | "lastError" | "everyMinutes" | "lastCheckedAt" | "problems">[];
+      detail: Loop | null; offset: number; total: number }>("GET", lp(slug) + routineQuery(offset, selected, listOnly)),
+  jobPage: (slug: string, offset: number, ticketId: string | null, finished = false) =>
+    req<{ rows: Job[]; offset: number; total: number; finished: number }>("GET",
+      jb(slug) + "?finishedDays=7&offset=" + offset + (ticketId ? "&ticketId=" + encodeURIComponent(ticketId) : "") + (finished ? "&finished=1" : "")),
+  jobBadges: (slug: string, ids: string[]) =>
+    req<Record<string, { count: number; name: string; at: string }>>("GET", jb(slug) + "?badges=" + ids.map(encodeURIComponent).join(",")),
   loops: (slug: string) => req<Loop[]>("GET", lp(slug)),
   createLoop: (slug: string, input: LoopInput) => req<Loop>("POST", lp(slug), input),
   updateLoop: (slug: string, id: string, patch: Partial<LoopInput>) => req<Loop>("PATCH", lp(slug, id), patch),
@@ -685,6 +708,9 @@ export const api = {
   updateSchedule: (slug: string, id: string, patch: Partial<ScheduleInput & { enabled: boolean }>) => req<Schedule>("PATCH", sch(slug, id), patch),
   deleteSchedule: (slug: string, id: string) => req<void>("DELETE", sch(slug, id)),
   runSchedule: (slug: string, id: string) => req<{ entry: ScheduleHistoryItem; schedule: Schedule }>("POST", `${sch(slug, id)}/run`),
+  routineTickets: (slug: string, kind: "schedule" | "loop", id: string, offset: number) =>
+    req<{ total: number; tickets: Pick<Ticket, "id" | "title" | "status" | "createdAt">[] }>("GET",
+      `${t(slug)}?scope=routine&kind=${kind}&id=${encodeURIComponent(id)}&offset=${offset}`),
   scheduleHistory: (slug: string, id: string) => req<ScheduleHistoryItem[]>("GET", `${sch(slug, id)}/history`),
   /** Upcoming jobs plus every one that finished in the last 7 days. */
   jobs: (slug: string) => req<Job[]>("GET", `${jb(slug)}?finishedDays=7`),
@@ -696,7 +722,7 @@ export const api = {
   runJobNow: (slug: string, id: string) => req<Job>("POST", `${jb(slug, id)}/run`),
   cronPreview: (expr: string) => req<CronPreview>("GET", `/api/cron/preview?expr=${encodeURIComponent(expr)}`),
   /** ckanban's connections, Claude's own connectors, the boards and the AIs (installed or not). */
-  connections: () => req<ConnectionsState>("GET", "/api/connections"),
+  connections: (board?: string) => req<ConnectionsState>("GET", "/api/connections" + (board ? `?board=${encodeURIComponent(board)}` : "")),
   addConnection: (input: ConnectionInput) => req<Connection>("POST", "/api/connections", input),
   updateConnection: (id: string, patch: ConnectionPatch) => req<Connection>("PATCH", `/api/connections/${encodeURIComponent(id)}`, patch),
   /** Starts (or restarts, with full access) the board's sign-in: open the answer's url in a tab. */

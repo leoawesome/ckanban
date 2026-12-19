@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { aiSummary, boardFields, changes, checksSummary, generalSummary, problemText, SECTIONS, toolsSummary, unsavedText, workSummary, type BoardValues, type FieldMap } from "./boardSettingsText";
+import { aiSummary, boardFields, changes, checksSummary, generalSummary, problemText, SECTIONS, unsavedText, workSummary, type BoardValues, type FieldMap } from "./boardSettingsText";
 
 describe("unsaved changes", () => {
   const opened: FieldMap = {
@@ -36,9 +36,6 @@ describe("side list summaries", () => {
     expect(workSummary(true, true, "npm ci")).toBe("In your folder · one at a time");
     expect(checksSummary("", null)).toBe("No done check · no spending cap");
     expect(checksSummary("npm test", 5)).toBe("Done check on · $5 cap per run");
-    expect(toolsSummary(true, "all", 0)).toBe("Artifacts on · all connectors");
-    expect(toolsSummary(false, "some", 1)).toBe("Artifacts off · 1 connector");
-    expect(toolsSummary(true, "none", 3)).toBe("Artifacts on · no connectors");
   });
 });
 
@@ -52,13 +49,13 @@ const opened: BoardValues = {
   workspace: "worktree", folderTurns: false, copyFiles: [".env", ".env.local"], setupCommand: "npm ci", cleanupCommand: "",
   detected: { at: "2026-12-10T10:00:00Z", copyFiles: [".env"], setupCommand: "npm ci", setupFrom: ["package-lock.json"] },
   doneCheck: "", reviewText: "400", capText: "", stallText: "20", freshText: "",
-  artifacts: true, connectorMode: "some", keepConnectors: ["Gmail", "Slack"],
+  artifacts: true,
 };
 const count = (now: Partial<BoardValues>) => changes(boardFields(opened), boardFields({ ...opened, ...now }));
 
 describe("unsaved count", () => {
   test("Who does tasks follows AI and models and owns the main ticket model", () => {
-    expect(SECTIONS.map(s => s.id)).toEqual(["general", "ai", "tasks", "work", "checks", "tools"]);
+    expect(SECTIONS.map(s => s.id)).toEqual(["general", "ai", "tasks", "work", "checks"]);
     expect(count({ mainModel: "opus" })).toEqual({ count: 1, sections: ["tasks"] });
     expect(count({ model: "opus", tasks: {} })).toEqual({ count: 2, sections: ["ai", "tasks"] });
   });
@@ -81,8 +78,8 @@ describe("unsaved count", () => {
     expect(count({ detected: again })).toEqual({ count: 1, sections: ["work"] });
   });
 
-  test("files and connectors ticked again in another order are no change", () => {
-    expect(count({ copyFiles: [".env.local", ".env"], keepConnectors: ["Slack", "Gmail"] }).count).toBe(0);
-    expect(count({ keepConnectors: ["Slack"] })).toEqual({ count: 1, sections: ["tools"] });
+  test("files ticked again in another order are no change", () => {
+    expect(count({ copyFiles: [".env.local", ".env"] }).count).toBe(0);
+    expect(count({ artifacts: false })).toEqual({ count: 1, sections: ["general"] });
   });
 });

@@ -435,6 +435,9 @@ pub fn ticket(argv: &[String], c: &Client) -> R<()> {
             if let Some(ai) = provider_flag(&p)?.filter(|v| !v.is_null()) {
                 input.insert("provider".into(), ai);
             }
+            if let Some(kind) = p.str("kind") {
+                input.insert("kind".into(), json!(kind));
+            }
             let tk = c.req("POST", &t(&slug, None), Some(&Value::Object(input)), &[], false)?;
             let f = |k: &str| js_str(tk.get(k));
             print(&tk, format!("Created {} on {slug} in {} ({} mode): {}", f("id"), f("status"), f("mode"), f("title")));

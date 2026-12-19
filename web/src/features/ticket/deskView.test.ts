@@ -83,7 +83,7 @@ describe("the strip", () => {
 describe("the card", () => {
   const card = (t: DeskTicket, x = {}) => cardDesk(t, "claude", { now, ...x });
   test("one word each, and only amber asks for the user", () => {
-    expect(card(working)).toMatchObject({ word: "Working", note: "3 of 4", warn: false, edge: { steps: 4, done: 2 } });
+    expect(card(working)).toMatchObject({ word: "Working", note: "Step 3 of 4", warn: false, edge: { steps: 4, done: 2 } });
     expect(card(rest())).toMatchObject({ word: "Resting", note: "till 16:00", warn: false, pick: false });
     expect(card(rest({ state: "pick" }))).toMatchObject({ word: "Who carries on?", warn: true, pick: true });
     expect(card({ status: "review", desk: { who: "qa", state: "need" } })).toMatchObject({ word: "Needs your answer", warn: true });

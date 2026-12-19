@@ -3,18 +3,18 @@ import { api, type Loop, type LoopColumn, type LoopInput, type LoopTest, type Pa
 import { COLUMN_LABEL, COLUMN_MEANING, EVERY_CHOICES, everyLabel, groupLastItems, loopStatus, loopSubtitle, saveBlocker } from "./automations";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { FeaturePicker } from "../board/FeaturePicker";
-import { ChevronLeftIcon, ChevronRightIcon, LoopIcon, MoreIcon, PlusIcon, SparkIcon } from "../../components/icons";
+import { ChevronLeftIcon, LoopIcon, MoreIcon, PlusIcon, SparkIcon } from "../../components/icons";
 import { EmptyState, FormError, LoadState } from "../../components/formParts";
 import { useDiscardAsk } from "../../hooks/useDiscardAsk";
 import { tabKeys } from "../../lib/tabKeys";
 import { MenuSheet } from "../../components/MenuSheet";
+import { useRoutineEntry, Pager, useRoutinePage, ListFeedback, RoutinePage, RoutineDetail, RoutineItem } from "./RoutinePage";
 import { Modal } from "../../components/Modal";
 import { Select } from "../../components/Select";
 import { timeAgo } from "../../lib/time";
 import { usePhone } from "../../hooks/usePhone";
 import { useBackEntry } from "../../app/backEntry";
 
-type Data = { passes: Pass[]; loops: Loop[] };
 type Tab = "settings" | "last" | "how";
 type SeenItem = Loop["lastItems"][number];
 
@@ -29,12 +29,13 @@ const INTRO = "An automation checks a service on a timer, by itself and for free
 /**
  * The board's automations: a check script the board runs on a timer, without Claude; each item it finds for the first
  * time becomes a ticket. Most people set one up with Claude (a Planning chat); the editor here shows and fine-tunes it.
- * Desktop: the list on the left, the picked one on the right (header, tabs, Save at the bottom). Phone: the list fills
+ * Desktop: the list on the left, the picked one on the right (tickets, latest check, setup). Phone: the list fills
  * the screen; tapping one opens its own screen with a back arrow.
  * refreshKey: bumps when an automation or a pass changed on the server.
  */
-export function AutomationsDialog({ profile, boards, tickets, refreshKey, initialId, onClose, onOpenTicket, onOpenConnections }: {
+export function AutomationsDialog({ onEnter, profile, boards, tickets, refreshKey, initialId, onClose, onOpenTicket, onOpenConnections }: {
   profile: Profile;
+  onEnter?: () => void;
   /** Every board, for "Copy to board". */
   boards: Profile[];
   /** This board's tickets, for "Where each new ticket goes". */
@@ -47,29 +48,28 @@ export function AutomationsDialog({ profile, boards, tickets, refreshKey, initia
   onOpenTicket: (id: string) => void;
   onOpenConnections: () => void;
 }) {
+  useRoutineEntry(profile.slug, initialId, onEnter);
   const phone = usePhone();
-  const [data, setData] = useState<Data | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [selected, setSelected] = useState<string | "new" | null>(initialId ?? null);
+  const [selected, setSelected] = useState<string | null>(initialId ?? null);
   /** Phone only: the picked automation's screen is showing (else the list). */
   const [phoneOpen, setPhoneOpen] = useState(!!initialId);
+  useEffect(() => {
+    if (initialId) { setSelected(initialId); setPhoneOpen(true); }
+  }, [initialId]);
   const [busy, setBusy] = useState(false);
-  /** A new automation just saved: its editor reopens under its id and still says "Saved". */
-  const [justMade, setJustMade] = useState<string | null>(null);
   /** The open editor has unsaved edits: closing, picking another or going back asks first. */
   const [dirty, setDirty] = useState(false);
   const ask = useDiscardAsk(dirty);
 
-  const reload = async () => {
-    const [p, loops] = await Promise.all([api.passes(), api.loops(profile.slug)]);
-    setData({ passes: p.passes, loops });
-    return loops;
-  };
-  const load = () => {
-    setErr(null);
-    reload().then((loops) => setSelected((s) => s ?? loops[0]?.id ?? null)).catch((e) => setErr(e.message));
-  };
-  useEffect(load, [profile.slug, refreshKey]);
+  const listOnly = phone && !phoneOpen;
+  const read = useRoutinePage(profile.slug + ":" + selected + ":" + listOnly, refreshKey, async offset => {
+    const [p, page] = await Promise.all([api.passes(), api.loopPage(profile.slug, offset, selected ?? undefined, listOnly)]);
+    return { ...page, passes: p.passes };
+  });
+  const data = read.page;
+  const reload = () => read.load();
+  const load = () => { setErr(null); void reload(); };
 
   const setUpWithClaude = async () => {
     setBusy(true);
@@ -84,109 +84,102 @@ export function AutomationsDialog({ profile, boards, tickets, refreshKey, initia
     }
   };
 
-  const open = (id: string | "new") => {
-    if (id === selected && (!phone || phoneOpen)) return;
-    ask.leave(() => {
-      setDirty(false);
-      setSelected(id);
-      setPhoneOpen(true);
-    });
+  const [justMade, setJustMade] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const closeEditor = () => { setJustMade(null); setCreating(false); setEditing(false); setDirty(false); };
+  const back = () => setPhoneOpen(false);
+  useBackEntry(phone && phoneOpen, back, { keep: true });
+  const loop = selected && selected !== data?.detail?.id ? undefined : data?.detail ?? undefined;
+  const choose = (id: string) => { setSelected(id); setPhoneOpen(true); setErr(null); };
+  const change = async (check: boolean) => {
+    if (!loop || busy) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      if (check) await api.checkLoop(profile.slug, loop.id);
+      else await api.updateLoop(profile.slug, loop.id, { enabled: !loop.enabled });
+      await reload();
+    } catch (e: any) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
   };
-  // Back to the list: the editor closes, so unsaved edits are asked about (and dropped on Discard).
-  const back = () => ask.leave(() => {
-    setDirty(false);
-    setPhoneOpen(false);
-    if (dirty) setSelected((s) => (s === "new" ? null : s));
-    setEditorKey((n) => n + 1);
-  });
-  /** Bumped to throw away an editor's unsaved edits (a fresh editor for the same automation). */
-  const [editorKey, setEditorKey] = useState(0);
-  // Phone: Back from an automation's screen goes to the list first (the window's own entry closes it after that).
-  useBackEntry(phone && phoneOpen, back);
+
+  const list = <>
+    <h3>Automations · {data?.total ?? "…"}</h3>
+    {data && <>
+      {!data.rows.length && <EmptyState icon={<LoopIcon size={20} />} title="No automations yet">{INTRO}</EmptyState>}
+      {data.rows.map(l => <RoutineItem key={l.id} title={l.name} subtitle={loopSubtitle(l, timeAgo)}
+        status={loopStatus(l).label} selected={l.id === (selected ?? loop?.id)} onClick={() => choose(l.id)} />)}
+      <Pager label="Automations" page={data} move={to => { setSelected(null); read.move(to); }} />
+      <button className="btn icon-label" disabled={busy} onClick={setUpWithClaude}>
+        <SparkIcon size={14} aria-hidden /> {busy ? "Working…" : "Set up with your teammate"}
+      </button>
+    </>}
+    <ListFeedback name="Automations" read={read} loaded={!!data} />
+    {phone && err && <LoadState error={err} onRetry={load} />}
+  </>;
+  const edit = () => setEditing(true);
+  const editor = creating ? null : loop;
   const deleted = async () => {
-    setDirty(false);
+    closeEditor();
+    back();
     setSelected(null);
-    setPhoneOpen(false);
-    await reload();
+    read.move(data?.offset ?? 0);
   };
-
-  const loop = data && selected && selected !== "new" ? data.loops.find((l) => l.id === selected) ?? null : null;
-  const detail = phone && phoneOpen;
-  const title = detail ? (selected === "new" ? "New automation" : loop?.name ?? "Automation") : `Automations · ${profile.name}`;
-  // One "Set up with Claude" at a time: in the right pane while nothing is open there (desktop), else under the list.
-  const setUpButton = <button className="btn primary icon-label" disabled={busy} onClick={setUpWithClaude}><SparkIcon size={14} aria-hidden /> {busy ? "Starting…" : "Set up with your teammate"}</button>;
-
-  return (
-    <Modal title={title} onClose={onClose} wide className="auto-modal" bare={detail} guard={dirty} guardKind="changes">
-      {!data && <LoadState error={err} onRetry={load} />}
-      {data && err && <FormError className="auto-msg">{err}</FormError>}
-      {data && (
-        <div className="auto-wrap">
-          {!detail && (
-            <div className="auto-side">
-              {!phone && data.loops.length > 0 && (
-                <button type="button" className="btn small auto-new" onClick={() => open("new")}><PlusIcon size={14} aria-hidden /> New automation</button>
-              )}
-              {!data.loops.length ? (
-                <EmptyState icon={<LoopIcon size={20} />} title="No automations yet">
-                  {INTRO} For example: every new Linear issue assigned to you becomes a ticket in Backlog.
-                </EmptyState>
-              ) : <div className="auto-list" role="list" aria-label="Automations">
-                {data.loops.map((l) => {
-                  const st = loopStatus(l);
-                  return (
-                    <button key={l.id} role="listitem" className={`auto-item${!phone && selected === l.id ? " sel" : ""}`} onClick={() => open(l.id)}>
-                      <span className={`auto-dot ${st.tone}`} role="img" aria-label={st.label} title={st.label} />
-                      <span className="auto-item-main">
-                        <span className="auto-item-name">{l.name}</span>
-                        <span className="auto-item-sub">{loopSubtitle(l, timeAgo)}</span>
-                      </span>
-                      {phone && <ChevronRightIcon size={16} className="auto-chev" />}
-                    </button>
-                  );
-                })}
-                {phone && <div className="auto-intro">{INTRO}</div>}
-              </div>}
-              <div className="auto-side-actions">
-                {(phone || selected) && setUpButton}
-                {(phone || !data.loops.length) && <button className="btn icon-label" onClick={() => open("new")}><PlusIcon size={14} aria-hidden /> New automation, by hand</button>}
-              </div>
-            </div>
-          )}
-          {(!phone || phoneOpen) && (
-            <div className="auto-main">
-              {!selected && (
-                <EmptyState title="Set one up with your teammate" actions={setUpButton}>
-                  Say what to watch; your teammate writes and tests the check, and you save it. Or make one by hand on the left.
-                </EmptyState>
-              )}
-              {selected === "new" && (
-                <LoopEditor key={`new-${editorKey}`} onDirty={setDirty} slug={profile.slug} passes={data.passes} tickets={tickets} loop={null} phone={phone} onBack={back}
-                  onOpenTicket={onOpenTicket} onOpenConnections={onOpenConnections}
-                  onSaved={async (l) => { await reload(); setJustMade(l.id); setSelected(l.id); }} onDeleted={deleted} />
-              )}
-              {loop && loop.state === "unsupported" && (
-                <UnsupportedLoop key={loop.id} slug={profile.slug} loop={loop} phone={phone} onBack={back}
-                  onSaved={async () => { await reload(); }} onDeleted={deleted} />
-              )}
-              {loop && loop.state !== "unsupported" && (
-                <LoopEditor key={`${loop.id}-${editorKey}`} onDirty={setDirty} slug={profile.slug} passes={data.passes} tickets={tickets} loop={loop} otherBoards={boards.filter((b) => b.slug !== profile.slug)}
-                  phone={phone} onBack={back} onOpenTicket={onOpenTicket} onOpenConnections={onOpenConnections} justSaved={justMade === loop.id}
-                  onSaved={async () => { await reload(); }} onDeleted={deleted} />
-              )}
-              {selected && selected !== "new" && !loop && (
-                <>
-                  {phone && <PhoneBar title="Automation" onBack={back} />}
-                  <div className="muted auto-empty">This automation no longer exists.</div>
-                </>
-              )}
-            </div>
-          )}
-        </div>
-      )}
+  return <>
+    <RoutinePage title="Automations" onClose={onClose} list={list} back={phone && phoneOpen && data ? back : undefined}
+      action={<button className="btn primary icon-label" disabled={!data} onClick={() => { setCreating(true); edit(); }}>
+        <PlusIcon size={14} aria-hidden /> New automation
+      </button>}>
+      {(!phone || phoneOpen) && data && <>
+        {phone && loop && read.failed && <ListFeedback name="Automations" read={read} loaded />}
+        {err && <FormError>{err} <button className="link-btn" onClick={load}>Retry</button></FormError>}
+        {loop ? <RoutineDetail key={loop.id} kind="loop" id={loop.id} slug={profile.slug} refresh={tickets}
+          onOpenTicket={onOpenTicket} name={loop.name} status={loopStatus(loop).label}
+          subtitle={<>Every {everyLabel(loop.everyMinutes)} · {loop.service}</>}
+          last={loop.lastCheckedAt ? timeAgo(loop.lastCheckedAt) : "Not checked"}
+          next={!loop.enabled ? "Paused" : loop.state !== "ok" ? "Needs attention" : loop.lastError ? "Waiting" :
+            loop.lastCheckedAt ? new Date(Date.parse(loop.lastCheckedAt) + loop.everyMinutes * 60000).toLocaleTimeString([], {hour:"numeric", minute:"2-digit"}) : "Pending"}
+          actions={<>
+            <button className="btn primary" disabled={busy || !loop.enabled || loop.state !== "ok"} onClick={() => change(true)}>Check now</button>
+            <button className="btn" disabled={busy || loop.state !== "ok"} onClick={() => change(false)}>{loop.enabled ? "Pause" : "Resume"}</button>
+            <button className="btn" disabled={busy} onClick={edit}>Edit</button>
+          </>}
+          issue={<>
+            {loop.problems.map(p => <div className="mcp-msg" key={p}>{p}</div>)}
+            {loop.lastError && <div className="mcp-msg">Last check failed: {loop.lastError}</div>}
+          </>}
+          history={<LastCheck loop={loop} busy={null} onOpenTicket={onOpenTicket} />}
+          setup={<>
+            <h3>New tickets go to {loop.partOfTitle || COLUMN_LABEL[loop.column]}</h3>
+            <p>{loop.instructions}</p>
+            {loop.passViews.map(p => <div key={p.id}>{p.name} · {p.status}</div>)}
+            <button className="btn" onClick={edit}>Edit setup and check script</button>
+          </>} /> : selected ? read.failed || !read.current ?
+            <ListFeedback name="Automations" read={read} loaded={false} /> : <p>This automation no longer exists.</p> :
+          <EmptyState title="Set one up with your teammate">Say what to watch. Your teammate writes and tests the check, and you save it.</EmptyState>}
+      </>}
+    </RoutinePage>
+    {editing && data && editor !== undefined && <Modal title={editor?.name ?? "New automation"} onClose={closeEditor}
+      wide className="auto-modal" bare={phone} guard={dirty} guardKind="changes">
+      {editor?.state === "unsupported" ?
+        <UnsupportedLoop slug={profile.slug} loop={editor} phone={phone} onBack={closeEditor}
+          onSaved={async () => { await reload(); }} onDeleted={deleted} /> :
+        <LoopEditor key={editor?.id ?? "new"} onDirty={setDirty} slug={profile.slug} passes={data.passes} tickets={tickets} loop={editor}
+          otherBoards={boards.filter(b => b.slug !== profile.slug)} phone={phone} onBack={() => ask.leave(closeEditor)}
+          onOpenTicket={id => ask.leave(() => { closeEditor(); onOpenTicket(id); })} onOpenConnections={() => ask.leave(onOpenConnections)}
+          justSaved={editor != null && editor.id === justMade}
+          onSaved={async l => {
+            if (creating) { setCreating(false); setJustMade(l.id); choose(l.id); }
+            else await reload();
+          }}
+          onDeleted={deleted} />}
       {ask.dialog}
-    </Modal>
-  );
+    </Modal>}
+  </>;
 }
 
 /** A phone screen's top bar: back to the list, the name, and an optional ⋯ button. */
@@ -536,17 +529,17 @@ function LoopEditor({ slug, passes, tickets, loop, otherBoards = [], phone, just
 }
 
 /** The Last check tab: Check now, new and skipped items, and the ones that were already there folded into one line. */
-function LastCheck({ loop, busy, onCheck, onOpenTicket }: { loop: Loop; busy: string | null; onCheck: () => void; onOpenTicket: (id: string) => void }) {
+function LastCheck({ loop, busy, onCheck, onOpenTicket }: { loop: Loop; busy: string | null; onCheck?: () => void; onOpenTicket: (id: string) => void }) {
   const { shown, first, seen } = groupLastItems(loop.lastItems);
   const canCheck = loop.state === "ok" && loop.enabled;
   return (
     <div className="auto-last">
       <div className="auto-lhead">
         <b>{loop.lastCheckedAt ? `Checked ${timeAgo(loop.lastCheckedAt)}` : "Not checked yet"}</b>
-        <button type="button" className="btn" disabled={!!busy || !canCheck} onClick={onCheck}>{busy === "check" ? "Checking…" : "Check now"}</button>
+        {onCheck && <button type="button" className="btn" disabled={!!busy || !canCheck} onClick={onCheck}>{busy === "check" ? "Checking…" : "Check now"}</button>}
       </div>
       {!loop.enabled && <div className="auto-hint">It's off, so it doesn't check. Switch it on and save first.</div>}
-      {!loop.lastItems.length && canCheck && (
+      {!loop.lastItems.length && !loop.lastError && canCheck && (
         <div className="auto-hint">{loop.lastCheckedAt ? "The last check found nothing." : "The first check notes what is already there; it makes no tickets."}</div>
       )}
       {shown.length > 0 && <ul className="auto-items">{shown.map((i) => <ItemRow key={i.id} item={i} onOpenTicket={onOpenTicket} />)}</ul>}

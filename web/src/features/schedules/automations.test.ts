@@ -20,6 +20,7 @@ test("the Board column: ✓ for a linked pass, Connect for your own servers, a d
 
 test("a proposed connection is matched to a pass, or says what the card must still do", () => {
   const passes = [pass({ id: "a", claudeName: "linear" }), pass({ id: "b", kind: "key", name: "Jira", envName: "JIRA_KEY", status: "connected" })];
+  expect(resolveProposedPass({ name: "Slack", from: "claude.ai Slack" }, passes)).toEqual({ pass: null, need: "external" });
   expect(resolveProposedPass({ name: "Linear", from: "linear" }, passes)).toMatchObject({ pass: { id: "a" }, need: null });
   expect(resolveProposedPass({ name: "Jira", envName: "JIRA_KEY" }, passes)).toMatchObject({ pass: { id: "b" }, need: null });
   expect(resolveProposedPass({ name: "Sentry", from: "sentry" }, passes)).toEqual({ pass: null, need: "connect" });
@@ -33,6 +34,7 @@ test("list labels say whether it runs, and why not", () => {
   expect(loopStatus(base)).toEqual({ label: "On", tone: "ok" });
   expect(loopStatus({ ...base, enabled: false })).toEqual({ label: "Off", tone: "stopped" });
   expect(loopStatus({ ...base, state: "script_changed" })).toEqual({ label: "Review script", tone: "blocked" });
+  expect(loopSubtitle({ ...base, enabled: false }, () => "x")).toBe("every 15 min");
   expect(loopSubtitle(base, () => "x")).toBe("every 15 min · not checked yet");
   expect(loopSubtitle({ ...base, state: "needs_connection", problems: ["Linear needs to be connected again (Connections)."] }, () => "x")).toBe("Linear needs to be connected again (Connections).");
   expect(everyLabel(60)).toBe("hour");

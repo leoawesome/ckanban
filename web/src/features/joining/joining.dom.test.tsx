@@ -473,11 +473,12 @@ test("Board settings saves the default for this board only, with Save", async ()
   const teammates = [mate("claude", "claude", { isDefault: true }), mate("codex", "codex")];
   answers[`GET ${path}`] = { default: "claude", teammates };
   answers[`POST ${path}/default`] = { default: "codex", teammates };
+  answers["GET /api/profiles/demo?teamDefaults=1"] = { board: demo, shared: {}, small: null };
   await render(createElement(BoardSettingsDialog, {
     profile: { slug: "demo", name: "Demo", path: "/demo" } as import("../../lib/api").Profile,
     onClose() {}, onSaved() {}, onDeleted() {},
   }));
-  await click(document.querySelector<HTMLElement>('[data-sec="ai"]')!);
+  expect(sent.shift()).toEqual({ method: "POST", path: "/api/profiles/demo/detect-check", body: {} });
   await click(button("Default teammate"));
   await click([...document.querySelectorAll<HTMLElement>('[role="option"]')].find(el => el.textContent?.includes("@codex"))!);
   expect(sent).toEqual([]);
@@ -592,6 +593,7 @@ for (const scenario of ["untouched", "reset", "override", "main model", "default
   });
 }
 
+const demo = { slug: "demo", name: "Demo", path: "/demo" };
 const defaultsPath = "/api/profiles/demo/teammates";
 const defaultsPost = `POST ${defaultsPath}/default`;
 const defaultsGet = `GET ${defaultsPath}`;
@@ -602,16 +604,23 @@ function choices(coreAgent: string | null, boardOverride: string | null = null) 
     teammates: ["claude", "codex"].map(name => ({ ...mate(name, name, { isDefault: name === start }), shared: true })),
   };
 }
-async function settings() {
+async function settings(shared = false, core: string | null = null) {
   const { BoardSettingsDialog } = await import("../settings/BoardSettingsDialog");
   providers("claude", "codex");
   answers["GET /api/plan"] = { plans: { claude: {} } };
-  answers[defaultsGet] = choices(null);
+  answers[defaultsGet] = choices(core);
+  answers["GET /api/profiles"] = [demo];
+  if (shared) {
+    const { TeamDefaults } = await import("../settings/BoardSettingsDialog");
+    answers["GET /api/profiles/demo?teamDefaults=1"] = { board: demo, shared: {}, small: null };
+    return render(createElement(TeamDefaults, { slug: "demo", reload() {}, onDirty() {} }));
+  }
+  answers["GET /api/profiles/demo?teamDefaults=1"] = { board: demo, shared: {}, small: null };
   await render(createElement(BoardSettingsDialog, {
     profile: { slug: "demo", name: "Demo", path: "/demo" } as import("../../lib/api").Profile,
     onClose() {}, onSaved() {}, onDeleted() {},
   }));
-  await click(document.querySelector<HTMLElement>('[data-sec="ai"]')!);
+  expect(sent.shift()).toEqual({ method: "POST", path: "/api/profiles/demo/detect-check", body: {} });
 }
 async function choose(field: string, value: string) {
   await click(button(field));
@@ -621,29 +630,34 @@ const legacy = { coreRevision: 0, default: "codex", boardOverride: null };
 const inherited = { coreRevision: 1, default: "claude", boardOverride: null };
 const overridden = { coreRevision: 1, default: "codex", boardOverride: "codex" };
 
-for (const local of [false, true]) test(`Settings Save activates the core in one request, override ${local}`, async () => {
-  await settings();
-  await choose("Core agent", "@claude");
-  expect(button("Default teammate").textContent).toContain("Use core agent");
-  if (local) await choose("Default teammate", "@codex");
-  answers[defaultsPost] = choices("claude", local ? "codex" : null);
+test("Team saves the shared starter without setting a board exception", async () => {
+  await settings(true);
+  await choose("Default teammate", "@claude");
+  answers[defaultsPost] = choices("claude");
   await click(button("Save"));
   expect(sent).toEqual([{ method: "POST", path: defaultsPath + "/default",
-    body: { name: "claude", scope: "core", expected: legacy, ...(local ? { boardOverride: "codex" } : {}) } }]);
+    body: { name: "claude", scope: "core", expected: legacy } }]);
+  expect(button("Default teammate").textContent).toContain("@claude");
   expect(button("Save").disabled).toBe(true);
-  expect(button("Core agent").textContent).toContain("@claude");
-  expect(button("Default teammate").textContent).toContain(local ? "@codex" : "Use core agent");
-  if (local) {
-    await choose("Default teammate", "Use core agent");
-    answers[defaultsPost] = choices("claude");
-    await click(button("Save"));
-    expect(sent[1].body).toEqual({ name: "", scope: "inherit", expected: overridden });
-    expect(button("Default teammate").textContent).toContain("Use core agent");
-    expect(button("Save").disabled).toBe(true);
-  }
 });
 
-test("Settings Save reloads after a conflict and discards the stale board choice", async () => {
+test("Board settings overrides the starter and can return to the Team default", async () => {
+  await settings(false, "claude");
+  expect(button("Default teammate").textContent).toContain("Team default");
+  await choose("Default teammate", "@codex");
+  answers[defaultsPost] = choices("claude", "codex");
+  await click(button("Save"));
+  expect(sent[0].body).toEqual({ name: "codex", scope: "board", expected: inherited });
+  expect(button("Default teammate").textContent).toContain("@codex");
+  await choose("Default teammate", "Team default");
+  answers[defaultsPost] = choices("claude");
+  await click(button("Save"));
+  expect(sent[1].body).toEqual({ name: "", scope: "inherit", expected: overridden });
+  expect(button("Default teammate").textContent).toContain("Team default");
+  expect(button("Save").disabled).toBe(true);
+});
+
+test("Settings refreshes the revision on conflict and retains the draft for explicit retry", async () => {
   await settings();
   await choose("Default teammate", "@claude");
   answers[defaultsGet] = choices("claude", "codex");
@@ -651,8 +665,11 @@ test("Settings Save reloads after a conflict and discards the stale board choice
   await click(button("Save"));
   expect(sent[0].body).toEqual({ name: "claude", scope: "board", expected: legacy });
   expect(document.body.textContent).toContain("Someone changed the defaults.");
-  expect(button("Core agent").textContent).toContain("@claude");
-  expect(button("Default teammate").textContent).toContain("@codex");
+  expect(button("Default teammate").textContent).toContain("@claude");
+  expect(button("Save").disabled).toBe(false);
+  answers[defaultsPost] = choices("claude", "claude");
+  await click(button("Save"));
+  expect(sent[1].body).toEqual({ name: "claude", scope: "board", expected: overridden });
   expect(button("Save").disabled).toBe(true);
 });
 
@@ -683,18 +700,21 @@ test("Team Make default and Use core agent refresh the selected teammate after e
   expect(button("Make default")).toBeUndefined();
 });
 
-test("Settings keeps both picks available for retry after a failed combined save", async () => {
-  await settings();
-  await choose("Core agent", "@claude");
-  await choose("Default teammate", "@codex");
-  answers[defaultsPost] = Response.json({ error: "Could not save both choices." }, { status: 500 });
+test("Team reports saved groups and retries only the failed starter", async () => {
+  await settings(true);
+  await choose("Claude effort", "high");
+  await choose("Small jobs", "@claude");
+  await choose("Default teammate", "@claude");
+  answers[defaultsPost] = Response.json({ error: "Try again." }, { status: 500 });
   await click(button("Save"));
-  expect(document.body.textContent).toContain("Could not save both choices.");
+  expect(document.body.textContent).toContain("Models and tasks saved. Small jobs saved. Default teammate could not be saved. Try again.");
   expect(button("Save").disabled).toBe(false);
-  answers[defaultsPost] = choices("claude", "codex");
+  expect(sent[0].body.teamDefaults.effort).toBe("high");
+  expect(sent[1].body).toEqual({ smallJob: "claude", teamDefaults: {} });
+  answers[defaultsPost] = choices("claude");
   await click(button("Save"));
-  expect(sent).toHaveLength(2);
-  expect(sent[1]).toEqual(sent[0]);
+  expect(sent).toHaveLength(4);
+  expect(sent[3]).toEqual(sent[2]);
   expect(button("Save").disabled).toBe(true);
 });
 
@@ -715,4 +735,57 @@ test("saved bots on one Agent use distinct IDs and a missing default requires an
   await click(button(/@jay$/));
   await click(button(/^Save for later/));
   expect(created).toEqual([jay]);
+});
+
+test("pending Team save guards scope, preserves rejection and retries only the starter", async () => {
+  await settings(true);
+  await choose("Who does: Design", "@claude");
+  await choose("Default teammate", "@claude");
+  let finish!: (answer: Response) => void;
+  answers[defaultsPost] = new Promise(resolve => { finish = resolve; });
+  await click(button("Save"));
+  expect(sent).toHaveLength(2);
+  await choose("Defaults for", "Demo");
+  expect(button("Defaults for").textContent).toContain("All boards");
+  await click(button(/Cancel|Keep editing|Stay/));
+  await act(async () => finish(unavailable()));
+  await settle();
+  expect(words()).toContain("Models and tasks saved. Default teammate could not be saved. Unavailable");
+  expect(button("Default teammate").textContent).toContain("@claude");
+  expect(sent[0].body.teamDefaults.expectedTaskModels).toBeNull();
+  answers[defaultsPost] = choices("claude");
+  await click(button("Save"));
+  expect(sent.map(r => r.method)).toEqual(["PATCH", "POST", "POST"]);
+});
+
+test("pending board save keeps fields inert until delayed success", async () => {
+  await settings(false, "claude");
+  await choose("Default teammate", "@codex");
+  let finish!: (answer: unknown) => void;
+  answers[defaultsPost] = new Promise(resolve => { finish = resolve; });
+  await click(button("Save"));
+  expect(button("Default teammate").closest("[inert]")).toBeTruthy();
+  await act(async () => finish(choices("claude", "codex")));
+  await settle();
+  expect(button("Default teammate").closest("[inert]")).toBeNull();
+  expect(button("Default teammate").textContent).toContain("@codex");
+  expect(button("Save").disabled).toBe(true);
+});
+
+test("board uses merged rows for retry after partial save", async () => {
+  await settings(false, "claude");
+  await choose("Who does: Design", "@claude");
+  await choose("Default teammate", "@codex");
+  const row = { provider: "claude", teammate: "claude", model: "", effort: "" };
+  const taskModels = { design: row, build: row };
+  answers["PATCH /api/profiles/demo"] = { ...demo, taskModels };
+  answers[defaultsPost] = unavailable();
+  await click(button("Save"));
+  expect(sent[0].body).toEqual({ taskModels: { design: row }, expectedTaskModels: null });
+  expect(words()).toContain("Board settings saved. Default teammate could not be saved.");
+  expect(button("Who does: Build").textContent).toContain("@claude");
+  await choose("Who does: Build", "@codex");
+  answers[defaultsPost] = choices("claude", "codex");
+  await click(button("Save"));
+  expect(sent[2].body.expectedTaskModels).toEqual(taskModels);
 });

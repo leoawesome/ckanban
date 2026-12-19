@@ -4,7 +4,7 @@
 import { PROVIDERS, TASK_ROWS, type ProviderId, type TaskModels } from "../../lib/models";
 import { rowKey } from "./taskWho";
 
-export type SectionId = "general" | "ai" | "tasks" | "work" | "checks" | "tools";
+export type SectionId = "general" | "ai" | "tasks" | "work" | "checks";
 
 /** The sections in the side list's order. */
 export const SECTIONS: { id: SectionId; name: string; intro: string }[] = [
@@ -13,7 +13,6 @@ export const SECTIONS: { id: SectionId; name: string; intro: string }[] = [
   { id: "tasks", name: "Who does tasks", intro: "Choose who works on each kind of task. Existing tasks keep their settings." },
   { id: "work", name: "Where tickets work", intro: "In your folder, or each in its own copy of it, and how a copy gets ready." },
   { id: "checks", name: "Checks and limits", intro: "What the board checks before work is done, and when it warns or pauses." },
-  { id: "tools", name: "claude.ai tools", intro: "What this board's runs can use from your claude.ai account." },
 ];
 
 export const sectionName = (id: SectionId): string => SECTIONS.find((s) => s.id === id)?.name ?? id;
@@ -44,7 +43,7 @@ export interface BoardValues {
   /** The AIs for meetings and small jobs (huddleProvider, helperProvider). */ helperAis: Record<string, ProviderId>;
   workspace: string; folderTurns: boolean; copyFiles: string[]; setupCommand: string; cleanupCommand: string; /** Detect again's result (SetupDetection), compared as a whole. */ detected: unknown;
   doneCheck: string; reviewText: string; capText: string; stallText: string; freshText: string;
-  artifacts: boolean; connectorMode: "all" | "none" | "some"; keepConnectors: string[];
+  artifacts: boolean;
 }
 
 /** Every setting with its section, for the unsaved-change count (changes() compares the form as opened or last saved
@@ -64,7 +63,7 @@ export function boardFields(v: BoardValues): FieldMap {
     setupDetected: at("work", v.detected),
     doneCheck: at("checks", v.doneCheck), reviewLimit: at("checks", v.reviewText),
     runCapUsd: at("checks", v.capText), stallMinutes: at("checks", v.stallText), freshChatTokens: at("checks", v.freshText),
-    artifacts: at("tools", v.artifacts), claudeAiConnectors: at("tools", v.connectorMode === "some" ? unordered(v.keepConnectors) : v.connectorMode),
+    artifacts: at("general", v.artifacts),
   };
 }
 
@@ -102,9 +101,4 @@ export function workSummary(inFolder: boolean, oneAtATime: boolean, setupCommand
 /** cap: dollars, or null for none (undefined while the box holds something that isn't an amount). */
 export function checksSummary(doneCheck: string, cap: number | null | undefined): string {
   return `${doneCheck.trim() ? "Done check on" : "No done check"} · ${cap ? `$${cap} cap per run` : "no spending cap"}`;
-}
-
-export function toolsSummary(artifacts: boolean, mode: "all" | "none" | "some", picked: number): string {
-  const conn = mode === "all" ? "all connectors" : mode === "none" ? "no connectors" : `${picked} connector${picked === 1 ? "" : "s"}`;
-  return `Artifacts ${artifacts ? "on" : "off"} · ${conn}`;
 }

@@ -50,7 +50,7 @@ export function loopStatus(l: Pick<Loop, "enabled" | "state" | "lastError">): { 
 /** The line under the name in the list. */
 export function loopSubtitle(l: Pick<Loop, "everyMinutes" | "enabled" | "lastError" | "lastCheckedAt" | "state" | "problems">, ago: (iso: string) => string): string {
   if (l.state !== "ok") return l.problems[0] ?? "";
-  if (!l.enabled) return "off";
+  if (!l.enabled) return `every ${everyLabel(l.everyMinutes)}`;
   if (l.lastError) return l.lastError;
   return `every ${everyLabel(l.everyMinutes)}${l.lastCheckedAt ? ` · checked ${ago(l.lastCheckedAt)}` : " · not checked yet"}`;
 }
@@ -72,13 +72,14 @@ export function boardCell(s: ClaudeServer, passes: Pass[]): BoardCell {
 }
 
 /** A proposed connection resolved against the board's passes: the pass it is, or what the card must still do. */
-export function resolveProposedPass(p: AutomationProposal["passes"][number], all: Pass[], board?: string): { pass: Pass | null; need: "connect" | "key" | "missing" | null } {
+export function resolveProposedPass(p: AutomationProposal["passes"][number], all: Pass[], board?: string): { pass: Pass | null; need: "connect" | "key" | "missing" | "external" | null } {
   const name = p.name.toLowerCase();
   // A key saved for this board serves its automations; another board's keys never do.
   const passes = board === undefined ? all : all.filter((x) => !x.board || x.board === board);
   const pass = passes.find((x) => (p.from && x.claudeName === p.from) || (p.envName && x.envName === p.envName) || (p.url && x.url === p.url))
     ?? passes.find((x) => x.name.toLowerCase() === name || x.claudeName?.toLowerCase() === name) ?? null;
   if (pass?.status === "connected") return { pass, need: null };
+  if (p.from && /^claude\.ai\s/i.test(p.from)) return { pass: null, need: "external" };
   if (pass) return { pass, need: pass.kind === "key" ? "key" : "connect" };
   if (p.from || p.url) return { pass: null, need: "connect" };
   if (p.envName) return { pass: null, need: "key" };

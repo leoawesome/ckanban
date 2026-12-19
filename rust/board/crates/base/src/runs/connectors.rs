@@ -1,7 +1,7 @@
 //! What every board run leaves out of Claude's context (`src/runs/connectors.ts`): built-in tools board runs never
 //! use, and the claude.ai connectors its board turned off.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use parking_lot::RwLock;
 use serde_json::Value;
@@ -31,9 +31,10 @@ pub fn skill_overrides(own: Option<&Value>) -> Value {
 /// A run's --disallowedTools: its own list plus the unused tools, without repeats. Ultracode keeps Workflow.
 pub fn run_disallowed(own: &[String], ultracode: bool) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
+    let mut seen = HashSet::new();
     let unused = UNUSED_TOOLS.iter().filter(|t| !(ultracode && **t == "Workflow")).map(|t| t.to_string());
     for t in own.iter().cloned().chain(unused) {
-        if !out.contains(&t) {
+        if seen.insert(t.clone()) {
             out.push(t);
         }
     }
@@ -116,16 +117,54 @@ pub const NO_CONNECTORS_ENV: (&str, &str) = ("ENABLE_CLAUDEAI_MCP_SERVERS", "fal
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ConnectorRunOptions {
     pub disallowed: Vec<String>,
+    /// Exact short names from the selection intersected with discovery. None for unrestricted or disabled.
+    pub selected: Option<Vec<String>>,
     pub env: BTreeMap<String, String>,
 }
 
 fn no_connectors() -> ConnectorRunOptions {
-    ConnectorRunOptions { disallowed: Vec::new(), env: BTreeMap::from([(NO_CONNECTORS_ENV.0.to_string(), NO_CONNECTORS_ENV.1.to_string())]) }
+    ConnectorRunOptions { selected: None, disallowed: Vec::new(), env: BTreeMap::from([(NO_CONNECTORS_ENV.0.to_string(), NO_CONNECTORS_ENV.1.to_string())]) }
 }
 
-/// `connectorRunOptions`. known: the account's claude.ai connector names as last listed (None: not listed yet). A
-/// keep-list hides every other known connector; without a list to hide from, or with nothing to keep, the run gets
-/// none, so the cheap setting never turns into "all".
+/// Claude Code collapses punctuation and strips trailing underscores on account servers.
+/// A tool name alone cannot distinguish "Slack" from "Slack!".
+fn server_key(name: &str) -> String {
+    connector_tool_prefix(name)["mcp__claude_ai_".len()..].split('_').filter(|s| !s.is_empty()).collect::<Vec<_>>().join("_")
+}
+
+/// Deny rules take * globs, with no exception syntax. At each character of a
+/// permitted server (including its __ separator), deny every other next character.
+/// This also covers services added after discovery, without touching other MCP namespaces.
+pub fn deny_unselected(names: &[String]) -> Vec<String> {
+    const CHARS: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
+    let mut next = BTreeMap::<String, BTreeSet<char>>::new();
+    for name in names {
+        let mut prefix = "mcp__claude_ai_".to_string();
+        // Bound argument growth for long selections. The exact hook still guards every call.
+        for c in server_key(name).chars().chain(['_', '_']).take(48) {
+            next.entry(prefix.clone()).or_default().insert(c);
+            prefix.push(c);
+        }
+    }
+    let mut rules = Vec::new();
+    for (prefix, allowed) in next.into_iter().take(24) {
+        for c in CHARS.chars().filter(|c| !allowed.contains(c)) {
+            rules.push(format!("{prefix}{c}*"));
+        }
+    }
+    rules
+}
+
+/// A synchronous Claude PreToolUse hook. Check the original name even when a newly
+/// added connector normalizes to the same identifier. Missing provenance fails closed.
+pub fn permits_call(names: &[String], event: &Value) -> bool {
+    if event["mcp_server"]["source"] != "claudeai" {
+        return false;
+    }
+    let Some(server) = event["mcp_server"]["name"].as_str().and_then(|n| n.strip_prefix(CLAUDE_AI_PREFIX)) else { return false };
+    names.iter().any(|n| n == server)
+}
+
 pub fn connector_run_options(setting: &Connectors, known: Option<&[String]>) -> ConnectorRunOptions {
     let keep = match setting {
         Connectors::All => return ConnectorRunOptions::default(),
@@ -143,10 +182,15 @@ pub fn connector_run_options(setting: &Connectors, known: Option<&[String]>) -> 
             known_short.push(n);
         }
     }
-    if !known_short.iter().any(|n| keep.contains(n)) {
+    let selected: Vec<_> = known_short.iter().filter(|n| keep.contains(n)).cloned().collect();
+    if selected.is_empty() || selected.iter().any(|n| {
+        let key = server_key(n);
+        key.is_empty() || known_short.iter().any(|other| other != n && server_key(other) == key)
+    }) {
         return no_connectors();
     }
     ConnectorRunOptions {
+        selected: Some(selected),
         disallowed: known_short.iter().filter(|n| !keep.contains(n)).map(|n| connector_tool_prefix(n)).collect(),
         env: BTreeMap::new(),
     }
@@ -175,12 +219,32 @@ pub fn set_known_connectors(names: Option<&[String]>) {
 
 /// `boardConnectorOptions`: for a run of a board whose profile has this `claudeAiConnectors` value.
 pub fn board_connector_options(setting: Option<&Value>) -> ConnectorRunOptions {
-    connector_run_options(&connector_setting(setting), known_connectors().as_deref())
+    // Only an absent setting defaults to all. Corrupt saved values must never grant access.
+    let setting = match setting {
+        None => Connectors::All,
+        Some(v) => parse_connector_setting(v).unwrap_or(Connectors::None),
+    };
+    connector_run_options(&setting, known_connectors().as_deref())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_exact_account_server_can_use_a_selected_prefix() {
+        let names = vec!["Slack".to_string()];
+        let event = |name: &str, source: &str| serde_json::json!({"mcp_server":{"name":name,"source":source}});
+        assert!(permits_call(&names, &event("claude.ai Slack", "claudeai")));
+        assert!(!permits_call(&names, &event("claude.ai Slack!", "claudeai")));
+        assert!(!permits_call(&names, &event("claude.ai Slack", "dynamic")));
+        assert!(!permits_call(&names, &Value::Null));
+        let collision = ["Slack".into(), "Slack!".into()];
+        assert_eq!(connector_run_options(&Connectors::Keep(names), Some(&collision)), no_connectors());
+        for invalid in [serde_json::json!("unknown"), serde_json::json!(["Slack",42]), Value::Null] {
+            assert_eq!(board_connector_options(Some(&invalid)), no_connectors());
+        }
+    }
 
     #[test]
     fn keep_list_hides_the_others() {

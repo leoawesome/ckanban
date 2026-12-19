@@ -25,3 +25,12 @@ test("short viewports scroll long overrides before they push the next action out
   expect(css).toMatch(/\.ticket-overrides\s*\{[^}]*overflow-y: auto/);
   expect(css).toMatch(/\.ticket-footer \.action-stack\s*\{[^}]*flex: none/);
 });
+
+test("narrow desktops leave the drawer's backdrop clear for floating chats", () => {
+  expect(css.includes("@media (max-width: 900px) {\n  .panel { width: 100% !important; }")).toBe(false);
+});
+
+test("automation script disclosure has a full tap target on phones", () => {
+  const phone = css.split("@media (max-width: 720px) {").slice(1).map(block => block.split("\n}")[0]).join("\n");
+  expect(/\.auto-card \.link-btn\s*\{[^}]*min-height: var\(--tap\)/.test(phone)).toBe(true);
+});

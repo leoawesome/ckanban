@@ -550,6 +550,9 @@ impl SignIn {
             Some(Value::String(s)) if !js::trim(s).is_empty() => Some(js::trim(s).to_string()),
             _ => None,
         };
+        if claude_name.as_deref().is_some_and(|n| n.starts_with("claude.ai ")) {
+            return Err(Fault::pass(403, "Managed outside the board"));
+        }
         let mut p = Map::new();
         p.insert("id".into(), json!(front::new_id()));
         p.insert("claudeName".into(), claude_name.clone().map(Value::String).unwrap_or(Value::Null));

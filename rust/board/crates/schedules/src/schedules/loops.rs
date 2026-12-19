@@ -69,6 +69,10 @@ impl Schedules {
 
     /// `view`: the automation with whether it can run and why not, its script as it is now, its passes and memory.
     pub fn loop_view(&self, slug: &str, l: &Obj) -> Obj {
+        self.loop_row(slug, l, true)
+    }
+
+    pub(super) fn loop_row(&self, slug: &str, l: &Obj, detail: bool) -> Obj {
         let id = st(l, "id");
         let mut problems: Vec<String> = Vec::new();
         let mut state = "ok";
@@ -105,6 +109,10 @@ impl Schedules {
         if state == "ok" && script.as_deref().is_none_or(|s| sha256(s) != st(l, "scriptHash")) {
             problems.push("Script changed, review it: it doesn't run until you save it again.".into());
             state = "script_changed";
+        }
+        if !detail {
+            return obj(json!({"id":id,"name":l.get("name"),"enabled":l.get("enabled"),"state":state,
+                "problems":problems,"everyMinutes":l.get("everyMinutes"),"lastCheckedAt":l.get("lastCheckedAt"),"lastError":l.get("lastError")}));
         }
         let stt = self.files.loop_state(slug, id);
         let mut v = l.clone();

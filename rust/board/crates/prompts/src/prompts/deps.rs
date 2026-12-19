@@ -147,8 +147,9 @@ pub fn ticket_topic(t: &Ticket) -> String {
 }
 
 /// The kinds with their default model and effort, in Bun's order (`KIND_DEFAULTS`).
-const KIND_DEFAULTS: [(&str, &str, &str); 8] = [
+const KIND_DEFAULTS: [(&str, &str, &str); 9] = [
     ("explore", "sonnet", "medium"),
+    ("design", "opus", "medium"),
     ("build", "opus", "medium"),
     ("fix", "opus", "medium"),
     ("test", "opus", "medium"),
@@ -166,7 +167,7 @@ pub fn task_models_text(overrides: Option<&Value>) -> String {
     for (kind, model, effort) in KIND_DEFAULTS {
         let o = overrides.and_then(|v| v.as_object()).and_then(|m| m.get(kind));
         let text = |k: &str| o.and_then(|o| o.get(k)).and_then(Value::as_str).filter(|s| !s.is_empty());
-        let own = matches!(kind, "build" | "fix" | "test");
+        let own = matches!(kind, "design" | "build" | "fix" | "test");
         let (model, effort) = if own { ("its own model", "its own effort") } else { (model, effort) };
         let key = match (text("teammate"), text("provider"), text("model"), text("effort")) {
             (Some(n), _, None, None) => format!("@{n}"),
@@ -277,18 +278,18 @@ mod tests {
 
     #[test]
     fn who_does_tasks_names_only_who_the_board_picked() {
-        let plain = "explore, with_you: sonnet at medium; build, fix, test: its own model and effort; review: fable at high; group, round: sonnet at low";
+        let plain = "explore, with_you: sonnet at medium; design, build, fix, test: its own model and effort; review: fable at high; group, round: sonnet at low";
         assert_eq!(task_models_text(None), plain);
         assert_eq!(task_models_text(Some(&serde_json::json!({ "review": { "provider": "", "model": "fable", "effort": "high" } }))), plain);
         let codex = serde_json::json!({ "review": { "provider": "codex", "model": "gpt-6.2-sol", "effort": "high" }, "test": { "provider": "codex", "model": "", "effort": "" } });
         assert_eq!(
             task_models_text(Some(&codex)),
-            "explore, with_you: sonnet at medium; build, fix: its own model and effort; test: Codex its default model at its default effort; review: Codex gpt-6.2-sol at high; group, round: sonnet at low"
+            "explore, with_you: sonnet at medium; design, build, fix: its own model and effort; test: Codex its default model at its default effort; review: Codex gpt-6.2-sol at high; group, round: sonnet at low"
         );
         let named = serde_json::json!({ "review": { "provider": "codex", "teammate": "hoot", "model": "", "effort": "" }, "fix": { "provider": "claude", "teammate": "qa", "model": "", "effort": "high" }, "build": { "model": "opus", "effort": "medium" } });
         assert_eq!(
             task_models_text(Some(&named)),
-            "explore, with_you: sonnet at medium; build: opus at medium; fix: @qa on its usual model at high; test: its own model and effort; review: @hoot; group, round: sonnet at low"
+            "explore, with_you: sonnet at medium; design, test: its own model and effort; build: opus at medium; fix: @qa on its usual model at high; review: @hoot; group, round: sonnet at low"
         );
     }
 

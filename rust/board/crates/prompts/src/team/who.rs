@@ -83,7 +83,16 @@ impl Who {
         let mut jobs = jobs_in(global, "jobs").unwrap_or_default();
         jobs.extend(jobs_in(profile, JOBS_KEY).unwrap_or_default());
         let core_agent = text(global, "coreAgent").filter(has).map(str::to_owned);
-        let board_override = text(profile, "coreOverride").filter(has).map(str::to_owned);
+        // Older boards also have a mirrored AI default. Only a named teammate is a
+        // personal choice. A null override explicitly opts back into inheritance.
+        let legacy = || {
+            if core_agent.is_none() || global?.get("keepNamedDefaults")?.as_bool() != Some(true) || profile?.contains_key("coreOverride") {
+                return None;
+            }
+            let n = text(profile, DEFAULT_KEY)?;
+            rows.iter().find(|r| name_of(r) == n && presets::ai_of(r).is_none()).map(|_| n)
+        };
+        let board_override = text(profile, "coreOverride").filter(has).or_else(legacy).map(str::to_owned);
         let core_revision = global.and_then(|g| g.get("coreRevision")?.as_u64()).unwrap_or_default();
         Who { rows, default, jobs, core_agent, board_override, core_revision, ..Default::default() }
     }

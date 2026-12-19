@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
-import { api, subscribe, type Schedule, type ScheduleDeleteCardState } from "../../lib/api";
+import { api, subscribe, type ScheduleDeleteCardState } from "../../lib/api";
 import { TrashIcon } from "../../components/icons";
 import { when } from "./SchedulesDialog";
+
+type CardSchedule = Awaited<ReturnType<typeof api.scheduleCard>>;
 
 /**
  * Claude asked to delete a schedule (delete_schedule in this ticket's chat or run): runs and chats can't delete one, so
@@ -21,23 +23,23 @@ export function ScheduleDeleteCard({ slug, ticketId, uuid, scheduleId, reason, a
   onError: (msg: string) => void;
 }) {
   // undefined: loading; null: not on the board (any more).
-  const [schedule, setSchedule] = useState<Schedule | null | undefined>(undefined);
+  const [schedule, setSchedule] = useState<CardSchedule | undefined>(undefined);
   // The schedule's name as last seen: once it is gone (another card deleted it) the card still names it.
   const [lastName, setLastName] = useState<string | null>(null);
   // Which button is in flight, so only that one says so.
   const [busy, setBusy] = useState<"deleted" | "kept" | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
-  const show = (s: Schedule | null) => {
+  const show = (s: CardSchedule) => {
     setSchedule(s);
     if (s) setLastName(s.name);
   };
   useEffect(() => {
     if (answered) return;
     let live = true;
-    const load = () => api.schedules(slug).then((ss) => {
+    const load = () => api.scheduleCard(slug, scheduleId).then(s => {
       if (!live) return;
       setLoadFailed(false);
-      show(ss.find((s) => s.id === scheduleId) ?? null);
+      show(s);
     }).catch(() => live && setLoadFailed(true));
     load();
     const off = subscribe((e) => {
@@ -56,7 +58,7 @@ export function ScheduleDeleteCard({ slug, ticketId, uuid, scheduleId, reason, a
     } catch (e) {
       onError((e as Error).message);
       // Gone meanwhile (deleted in Schedules, say): show it as gone instead of a button that can't work.
-      api.schedules(slug).then((ss) => show(ss.find((s) => s.id === scheduleId) ?? null)).catch(() => {});
+      api.scheduleCard(slug, scheduleId).then(show).catch(() => {});
     } finally {
       setBusy(null);
     }

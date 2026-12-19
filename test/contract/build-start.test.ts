@@ -55,23 +55,24 @@ async function complete(id: string, name: string) {
   return m.runCount;
 }
 
-test("implementation waits for the move, explore and review can run in Planning", async () => {
-  for (const name of ["forbidden", "research", "audit"]) s.set(name, [{}]);
-  const marker = s.set("planning", [{ outputs: { "mockups/list.html": "<main>List</main>" } }, { calls: [task("forbidden"), task("research", "explore"), task("audit", "review")] }]);
+test("implementation waits for the move, explore, design and review can run in Planning", async () => {
+  for (const name of ["forbidden", "research", "sketch", "audit"]) s.set(name, [{}]);
+  const marker = s.set("planning", [{ outputs: { "mockups/list.html": "<main>List</main>" } }, { calls: [task("forbidden"), task("research", "explore"), task("sketch", "design"), task("audit", "review")] }]);
   const id = await main(marker + "\n" + design);
   const chosen = join(d.home, "profiles", slug, "tickets", id, "outputs/mockups/list.html");
   const saved = await d.api("PATCH", T + "/" + id, { body: marker + "\n## Target design\n" + chosen });
   expect(saved.status).toBe(200);
   await chat(id, "Go ahead with the design");
-  await until(() => s.out("planning").length === 3);
-  expect(s.out("planning").map(a => a.status)).toEqual([400, 201, 201]);
+  await until(() => s.out("planning").length === 4);
+  expect(s.out("planning").map(a => a.status)).toEqual([400, 201, 201, 201]);
   expect(s.out("planning")[0].data.error).toContain("start building");
-  for (const name of ["research", "audit"]) {
+  for (const name of ["research", "sketch", "audit"]) {
     await until(() => s.runs(name).length > 0);
     expect(s.runs(name)).toHaveLength(1);
   }
   expect((await settled(d, slug, id, t => t.plan?.state === "done")).status).toBe("planning");
-  expect(await tasks(id)).toHaveLength(2);
+  expect(await tasks(id)).toHaveLength(3);
+  expect(s.runs("sketch")[0].args.join(" ")).toContain(join(d.home, "profiles", slug, "tickets", id, "outputs/mockups"));
   expect(s.runs("forbidden")).toHaveLength(0);
 }, 60_000);
 

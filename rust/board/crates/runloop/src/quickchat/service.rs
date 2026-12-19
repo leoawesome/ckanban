@@ -477,7 +477,7 @@ impl QuickChats {
 
     /// The board's `profile.json` as JSON (`store.getProfile`).
     pub fn profile(&self, slug: &str) -> Option<Map<String, Value>> {
-        self.dir.profile(slug).map(|p| p.record.0.clone())
+        self.dir.work_profile(slug).map(|p| p.record.0.clone())
     }
 
     pub(crate) fn session_exists(&self, id: &str) -> bool {
@@ -1251,8 +1251,7 @@ impl QuickChats {
         }
         let setup = self.run_setup(slug, &profile, &c, &talk, true)?;
         // Claude-only: the Context panel runs Claude's own `/context` with the chat's command line (`Capabilities::context_panel`).
-        let args = crate::provider::claude::run_args(&setup);
-        let mut env = crate::provider::claude::run_env(&setup);
+        let (args, mut env) = crate::provider::claude::launch_options(&setup);
         crate::provider::claude::runner::artifact_env(&mut env, setup.features.artifacts);
         let cwd = profile.get("path").and_then(Value::as_str).unwrap_or("").to_string();
         Ok(Some(crate::chat::context::ContextSpec { session_id: sid, cwd, args, env, reported: None }))

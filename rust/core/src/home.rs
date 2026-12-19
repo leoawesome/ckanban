@@ -93,6 +93,31 @@ impl DataDir {
         JsonRecord::read(&self.profile_dir(slug).join("profile.json")).ok().flatten().map(|record| Profile { record })
     }
 
+    pub fn team_defaults(&self) -> JsonRecord {
+        JsonRecord::read(&self.root.join("team-defaults.json")).ok().flatten().unwrap_or_else(|| JsonRecord(Default::default()))
+    }
+
+    /// Runtime only. Editors and writers always read the unmerged profile.
+    pub fn work_profile(&self, slug: &str) -> Option<Profile> {
+        let mut profile = self.profile(slug)?;
+        let local = &mut profile.record.0;
+        for (key, mut value) in self.team_defaults().0 {
+            if key == "taskModels" {
+                if let Some(rows) = value.as_object_mut() {
+                    if let Some(overrides) = local.get(&key).and_then(|v| v.as_object()) {
+                        rows.extend(overrides.clone());
+                    }
+                    local.insert(key, value);
+                }
+            } else if matches!(key.as_str(), "model" | "effort" | "mainModel" | "codexModel" | "codexEffort" | "geminiModel" | "geminiEffort" | "grokModel" | "grokEffort")
+                && value.is_string() && local.get(&key).is_none_or(|v| v.is_null() || v == "")
+            {
+                local.insert(key, value);
+            }
+        }
+        Some(profile)
+    }
+
     /// `Store.listProfiles`: every readable board, oldest first (by `createdAt`). Errors when `profiles/` is missing,
     /// as Bun's readdirSync does.
     pub fn list_profiles(&self) -> io::Result<Vec<Profile>> {

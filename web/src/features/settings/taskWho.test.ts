@@ -12,6 +12,7 @@ const hoot = mate("hoot", "codex", null, "gpt-2"), qa = mate("qa", "claude", nul
 const list: BoardTeammates = { default: "claude", teammates: [claude, codex, hoot, qa] };
 
 test("one row per kind of task", () => {
+  expect(TASK_ROWS.slice(0, 3).map(r => r.label)).toEqual(["Research", "Design", "Build"]);
   expect(TASK_ROWS.map((r) => r.kind).sort()).toEqual([...TICKET_KINDS].sort());
 });
 
@@ -74,6 +75,7 @@ describe("what an open row runs on", () => {
     expect(usualPick("test", "claude", null, null)).toEqual({ model: "opus", effort: "medium" });
   });
   test("a teammate of your own builds on its model and looks things up on the usual one", () => {
+    expect(usualPick("design", "claude", qa, null)).toEqual({ model: "fable", effort: "max" });
     expect(usualPick("build", "claude", qa, null)).toEqual({ model: "fable", effort: "max" });
     expect(usualPick("explore", "claude", qa, null)).toEqual({ model: "sonnet", effort: "medium" });
     expect(usualPick("fix", "codex", hoot, { model: "gpt-0", effort: "low" })).toEqual({ model: "gpt-2", effort: "low" });

@@ -24,7 +24,7 @@ export function folderName(path: string): string {
 
 export type BoardForm = ReturnType<typeof useBoardForm>;
 
-export function useBoardForm(profile: Profile | null) {
+export function useBoardForm(profile: Profile | null, inherited?: TaskModels | null) {
   const isNew = !profile;
   const [name, setName] = useState(profile?.name ?? "");
   const [nameTouched, setNameTouched] = useState(!isNew);
@@ -36,8 +36,15 @@ export function useBoardForm(profile: Profile | null) {
   // Who does tasks: the rows as saved, changed one at a time (taskWho.ts), so a row nobody touched is sent as it was.
   const [tasks, setTasks] = useState<TaskModels>(() => profile?.taskModels ?? {});
   const tasksDefault = !Object.keys(tasks).length;
-  const setTaskWho = (kind: TicketKind, value: string, list: BoardTeammates | null) => setTasks((t) => setWho(t, kind, value, list));
-  const setTaskPick = (kind: TicketKind, patch: Partial<{ model: string; effort: string }>, list: BoardTeammates | null) => setTasks((t) => setPick(t, kind, patch, list));
+  // An edit starts from the visible row. Only that kind becomes a board exception.
+  const editTask = (kind: TicketKind, edit: (rows: TaskModels) => TaskModels) => setTasks(t => {
+    if (!inherited?.[kind]) return edit(t);
+    const next = edit({ ...t, [kind]: t[kind] ?? inherited[kind] });
+    return next[kind] ? next : { ...next, [kind]: { model: "", effort: "", copy: true } };
+  });
+  const setTaskWho = (kind: TicketKind, value: string, list: BoardTeammates | null) => editTask(kind, t => setWho(t, kind, value, list));
+  const setTaskPick = (kind: TicketKind, patch: Partial<{ model: string; effort: string }>, list: BoardTeammates | null) => editTask(kind, t => setPick(t, kind, patch, list));
+  const resetTask = (kind: TicketKind) => setTasks(({ [kind]: _, ...rest }) => rest);
   const resetTasks = () => setTasks({});
   // The board's AI settings: its default AI and, per other AI, the model and effort its tickets use without their own.
   const [boardAi, setBoardAi] = useState<ProviderId>(profile?.provider ?? "claude");
@@ -64,10 +71,6 @@ export function useBoardForm(profile: Profile | null) {
   const cap = parseCap(capText);
   const capError = cap === undefined ? "An amount in $, e.g. 5 (empty: no cap)" : null;
   const [artifacts, setArtifacts] = useState(profile?.artifacts !== false);
-  const savedConnectors = profile?.claudeAiConnectors;
-  const [connectorMode, setConnectorMode] = useState<"all" | "none" | "some">(
-    Array.isArray(savedConnectors) ? "some" : savedConnectors === "none" ? "none" : "all");
-  const [keepConnectors, setKeepConnectors] = useState<string[]>(Array.isArray(savedConnectors) ? savedConnectors : []);
   const [workspace, setWorkspace] = useState<Workspace>(profile?.workspace ?? "worktree");
   // The folder's version history (VersionHistoryOffer checks it): without commits there is nothing to make copies from.
   const [repo, setRepo] = useState<RepoKind | null>(null);
@@ -158,7 +161,6 @@ export function useBoardForm(profile: Profile | null) {
     ...Object.fromEntries(HELPER_PICKS.filter((key) => helperAis[key] !== (p[key] ?? "claude")).map((key) => [key, helperAis[key] === "claude" ? null : helperAis[key]])),
     ...Object.fromEntries(OTHER_AIS.flatMap((id) => [[`${id}Model`, aiDefaults[id].model || null], [`${id}Effort`, aiDefaults[id].effort || null]])),
     freshChatTokens: freshK === null ? null : Math.round(freshK * 1000),
-    claudeAiConnectors: connectorMode === "some" ? keepConnectors : connectorMode,
     copyFiles: copyFilesNow,
     setupCommand: setupCommand.trim(), cleanupCommand: cleanupCommand.trim(), setupDetected: detected,
     // Sent only when changed: a board saved by an older page keeps its check.
@@ -179,17 +181,19 @@ export function useBoardForm(profile: Profile | null) {
     ...(!isNew && reviewError ? [{ section: "checks" as const, text: "Fix the big-change lines" }] : []),
   ];
 
-  const fields = boardFields({
+  const fieldsFor = (tasks: TaskModels) => boardFields({
     name, path, keepAwake, boardAi, model, effort, ultracode, mainModel, aiDefaults, helperAis, tasks, workspace, folderTurns,
     copyFiles: copyFilesNow, setupCommand, cleanupCommand, detected, doneCheck, reviewText, capText, stallText,
-    freshText, artifacts, connectorMode, keepConnectors,
+    freshText, artifacts,
   });
+  const fields = fieldsFor(tasks);
   const [opened, setOpened] = useState(fields);
   const changed = changes(opened, fields);
   /** After a save: what is in the form now is what is saved. A file typed but not added was saved (copyFilesNow), so
    *  it moves into the list as a chip. */
-  const markSaved = () => {
-    setOpened(fields);
+  const markSaved = (savedTasks: TaskModels) => {
+    setTasks(savedTasks);
+    setOpened(fieldsFor(savedTasks));
     if (newFile.trim()) addFile();
   };
   /** Changes whenever any setting in the form changes (Board settings clears a save error then). */
@@ -199,10 +203,10 @@ export function useBoardForm(profile: Profile | null) {
   return {
     isNew, name, typeName, nameTouched, path, choose, browse, picking, pickErr, saving, setSaving, err, setErr,
     model, setModel, effort, setEffort, ultracode, setUltracode, claudeModel, mainModel, setMainModel,
-    tasks, tasksDefault, setTaskWho, setTaskPick, resetTasks,
+    tasks, tasksDefault, setTaskWho, setTaskPick, resetTasks, resetTask,
     boardAi, setBoardAi, aiDefaults, setAiDefaults, helperAis, setHelperAis,
     freshText, setFreshText, freshError, keepAwake, setKeepAwake, folderTurns, setFolderTurns,
-    capText, setCapText, cap, capError, artifacts, setArtifacts, connectorMode, setConnectorMode, keepConnectors, setKeepConnectors,
+    capText, setCapText, cap, capError, artifacts, setArtifacts,
     workspace, setWorkspace, repo, setRepo, noHistory, shownWorkspace,
     stallText, setStallText, stallError, reviewText, setReviewText, reviewError,
     copyFiles, setCopyFiles, newFile, setNewFile, addFile, setupCommand, setSetupCommand, cleanupCommand, setCleanupCommand,

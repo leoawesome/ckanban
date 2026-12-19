@@ -15,13 +15,14 @@ pub const TAG_MAX_LEN: usize = 24;
 pub const TAGS_MAX: usize = 10;
 
 pub const STATUSES: [&str; 6] = ["backlog", "planning", "ready", "in_progress", "review", "done"];
-pub const TICKET_KINDS: [&str; 8] = ["explore", "build", "test", "review", "fix", "group", "round", "with_you"];
+pub const TICKET_KINDS: [&str; 9] = ["explore", "design", "build", "test", "review", "fix", "group", "round", "with_you"];
 /// A planner restarts a child at most this often (`MAX_RETRIES`).
 pub const MAX_RETRIES: f64 = 3.0;
 
 /// `KIND_DEFAULTS`: the kinds with their default model and effort, in Bun's order.
-pub const KIND_DEFAULTS: [(&str, &str, &str); 8] = [
+pub const KIND_DEFAULTS: [(&str, &str, &str); 9] = [
     ("explore", "sonnet", "medium"),
+    ("design", "opus", "medium"),
     ("build", "opus", "medium"),
     ("fix", "opus", "medium"),
     ("test", "opus", "medium"),

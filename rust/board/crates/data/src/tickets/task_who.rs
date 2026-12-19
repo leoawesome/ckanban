@@ -7,7 +7,7 @@
 //!    Nobody else can: the copy below, marked `sameReviewer` so its report says so.
 //! 4. A copy of whoever is at the main ticket's desk now.
 //!
-//! Model and effort (`task_pick`): what the board saved for the kind, else for building, fixing and testing the
+//! Model and effort (`task_pick`): what the board saved for the kind, else for designing, building, fixing and testing the
 //! teammate's own, else what that AI used for the kind before teammates did tasks (`kind_pick`). An AI's own teammate
 //! is everyone's default, so its own model and effort only count where they are lighter than that: by default no task
 //! costs more than it did.
@@ -31,7 +31,7 @@ pub const SAME_REVIEWER_NOTE: &str = "Nobody else could work when this review wa
 /// What a ticket keeps of whoever does it, next to `provider`, `model` and `effort`.
 pub const EXTRA: [&str; 4] = ["teammate", "teammateAt", "teammatePrompt", SAME_REVIEWER];
 /// The kinds that run on the teammate's own model and effort.
-pub const OWN_MODEL_KINDS: [&str; 3] = ["build", "fix", "test"];
+pub const OWN_MODEL_KINDS: [&str; 4] = ["design", "build", "fix", "test"];
 
 /// What a new task asks for.
 #[derive(Debug, Clone, Copy, Default)]

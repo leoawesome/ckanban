@@ -82,12 +82,13 @@ const RETRY = "That reply stopped with an error. Please try again.";
  * show on both. Each runs on the daemon, so a reply keeps going when the window or page is closed. The caller remounts
  * it (key) when the teammate changes.
  */
-export function QuickChatPane({ profile, phone, onOpenTicket, onBack, ai, ais, onSwitchAi, onChoose, big, onBig, onMinimise, switchRequest }: {
+export function QuickChatPane({ profile, phone, onOpenTicket, onBack, backLabel = "Back to the board", ai, ais, onSwitchAi, onChoose, big, onBig, onMinimise, switchRequest }: {
   profile: Profile;
   phone: boolean;
   onOpenTicket: (id: string) => void;
   /** Phone: the top bar's ‹, back to the board (the same history entry as the Back gesture, App.tsx). */
   onBack?: () => void;
+  backLabel?: string;
   /** Who this chat is with: a face id (`claude`, `codex`, `teammate:qa`...). */
   ai: string;
   /** Everyone who can float on this board (null while loading). */
@@ -309,7 +310,7 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, ai, ais, o
       <Speaker bot={bot} mate={mate}>
         <div className="qc qc-phone">
           <div className="qc-head">
-            <button className="icon-btn pp-btn" onClick={onBack} aria-label="Back to the board" title="Back to the board"><ChevronLeftIcon size={20} /></button>
+            <button className="icon-btn pp-btn" onClick={onBack} aria-label={backLabel} title={backLabel}><ChevronLeftIcon size={20} /></button>
             {nav}
             <button className="icon-btn pp-btn" onClick={() => setSheet("menu")} aria-label="Chat actions"><MoreIcon size={20} /></button>
           </div>

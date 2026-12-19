@@ -63,7 +63,9 @@ export function useDrawerTabs({
   // The questions form the file was previewed from (its Preview link): the reader then goes back to the chat.
   const [outputFrom, setOutputFrom] = useState<FormPreview | null>(null);
   // A stamp the chat scrolls to its open form on (set when a form's preview goes back to the chat).
-  const [formRequest, setFormRequest] = useState(0);
+  const [formRequest, setFormRequest] = useState(() =>
+    tab === "chat" && ticket.attention?.kind === "questions" && !ticket.attention.step && ticket.session?.openQuestions ? Date.now() : 0
+  );
   useEffect(() => { if (tab !== "outputs") setOutputFrom(null); }, [tab]);
   /** Show a file in the Outputs tab; `form`: previewed from that questions form. */
   const openOutput = (name: string, form: FormPreview | null = null) => {

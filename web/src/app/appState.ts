@@ -62,9 +62,9 @@ export function readLast(): string | null {
  * Claude server for messages, issues, code or a calendar exists, the board has no check-in schedule yet and the user
  * hasn't dismissed it. Null: don't offer.
  */
-export function checkinOffer(profile: Profile, mcp: McpState | null, schedules: Schedule[] | null): string | null {
+export function checkinOffer(profile: Profile, mcp: McpState | null, schedules: Schedule[] | { checkin: boolean } | null): string | null {
   if (profile.checkinOfferDismissed || !mcp || !schedules) return null;
-  if (schedules.some((s) => s.quiet || s.tags?.includes("check-in"))) return null;
+  if ("checkin" in schedules ? schedules.checkin : schedules.some((s) => s.quiet || s.tags?.includes("check-in"))) return null;
   const found: string[] = [];
   for (const [re, name] of [[/slack/i, "Slack"], [/linear/i, "Linear"], [/github/i, "GitHub"], [/gmail/i, "Gmail"], [/calendar/i, "your calendar"]] as const) {
     if (mcp.servers.some((x) => x.status === "connected" && re.test(x.name)) && !found.includes(name)) found.push(name);

@@ -1,0 +1,105 @@
+.routine-page {
+  --accent: var(--text);
+  --accent-text: var(--text);
+  --accent-strong: var(--text);
+  --on-accent: var(--surface);
+  --ok: var(--text);
+  --ok-soft: var(--surface-2);
+  --warn: var(--text);
+  --warn-soft: var(--surface-2);
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.routine-page > header, .routine-line, .routine-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.routine-page > header {
+  padding: var(--sp-4) var(--sp-5);
+  border-bottom: 1px solid var(--border);
+}
+.routine-page h2, .routine-page h3 { margin: 0; font-size: var(--fs-xl); }
+.routine-page h3 { font-size: var(--fs-md); }
+.routine-page > header h2 { flex: 1; }
+.routine-columns { flex: 1; display: flex; min-height: 0; }
+.routine-list, .routine-content { overflow: auto; min-width: 0; }
+.routine-list {
+  flex: 0 0 30%;
+  padding: var(--sp-5);
+  border-right: 1px solid var(--border);
+}
+.routine-list > * + *, .routine-list section > * + * { margin-top: var(--sp-3); }
+.routine-list h3 { padding: var(--sp-3) var(--sp-4); color: var(--muted); }
+.routine-item, .routine-link {
+  width: 100%;
+  text-align: left;
+  display: flex;
+  gap: var(--sp-3);
+  color: inherit;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  font: inherit;
+  padding: var(--sp-4);
+}
+.routine-item { flex-direction: column; align-items: flex-start; border-radius: var(--r-md); }
+.routine-item:hover, .routine-link:hover { background: var(--bg); }
+.routine-item[aria-current=true] { background: var(--surface-2); }
+.routine-pill {
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-pill);
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  text-transform: capitalize;
+}
+.routine-content { flex: 1; }
+.routine-page .tabs { padding-inline: 0; }
+.routine-inner > * { min-width: 0; }
+.routine-inner {
+  max-width: 52rem;
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+  padding: var(--sp-7);
+}
+.routine-line { justify-content: space-between; }
+/* Keep clearance while the phone hides chats behind a ticket so the scroll position survives. */
+.routine-page .routine-inner { padding-bottom: calc(3 * (var(--ai-face) + var(--sp-3)) + var(--sp-5)); }
+.routine-page .routine-pager { flex-wrap: wrap; justify-content: center; padding-right: var(--ai-face); }
+.routine-list .routine-pager { padding-right: 0; gap: var(--sp-2); }
+.routine-list .routine-pager .btn { padding-inline: var(--sp-2); min-width: var(--tap); }
+.routine-actions { flex-wrap: wrap; }
+.routine-stats { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: var(--sp-3); }
+.routine-stats > div {
+  display: grid;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+.routine-page small { font-size: var(--fs-xs); color: var(--muted); }
+.routine-link { align-items: center; border-top: 1px solid var(--border); }
+.routine-link strong { flex: 1; }
+.routine-content .sched-history { max-height: none; background: var(--surface); }
+.routine-content .sched-entry { padding-block: var(--sp-4); border-top: 1px solid var(--border); }
+.routine-page .auto-li { flex-wrap: wrap; }
+.routine-page .auto-tag { white-space: normal; }
+@media (max-width: 720px) {
+  .routine-list { flex-basis: 100%; border: none; }
+  .routine-inner, .routine-page > header { padding: var(--sp-4); }
+  .routine-stats > div, .routine-link { padding: var(--sp-3); }
+  .routine-page :is(.btn, .link-btn, .tabs button, summary) { min-height: calc(var(--sp-7) + var(--sp-4)); }
+  .routine-page :is(input, textarea) { font-size: var(--fs-lg); }
+  .routine-page > header .btn { padding-inline: var(--sp-3); }
+  .routine-page > header h2 { font-size: var(--fs-lg); }
+  .routine-list, .routine-content { padding-bottom: env(safe-area-inset-bottom); }
+  .routine-page .routine-list { padding-bottom: calc(3 * (var(--ai-face) + var(--sp-3)) + var(--sp-5)); }
+}

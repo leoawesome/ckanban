@@ -118,6 +118,14 @@ impl Reads {
             return None;
         }
         let Some(profile) = self.data().profile(slug) else { return Some(error(404, format!("board {slug} not found"))) };
+        if parts.len() == 2 && param(query, "teamDefaults").as_deref() == Some("1") {
+            let dir = self.data();
+            let global = crate::team::who::read_global(&dir.root);
+            return Some((200, serde_json::json!({
+                "shared": dir.team_defaults().0, "board": profile.record.0,
+                "small": global.as_ref().and_then(|g| g.get("jobs")).and_then(|j| j.get("small")),
+            })));
+        }
         let p = profile.record.0;
         match parts.len() {
             2 => Some((200, Value::Object(p))),
@@ -177,6 +185,15 @@ impl Reads {
         };
         let num = |k: &str| js_number(param(query, k).as_deref());
         match scope.as_str() {
+            "routine" => {
+                let rows = list.routine(param(query, "kind").unwrap_or_default(), param(query, "id").unwrap_or_default());
+                let offset = num("offset") as usize;
+                let tickets: Vec<_> = rows.iter().skip(offset).take(20).map(|&i| {
+                    let t = list.at(i);
+                    json!({"id": t.id, "title": t.title, "status": t.status, "createdAt": t.created_at})
+                }).collect();
+                (200, json!({"total": rows.len(), "tickets": tickets}))
+            }
             "count" => {
                 let (total, open, done_total) = count_scope(&list);
                 (200, json!({ "total": total, "open": open, "doneTotal": done_total }))

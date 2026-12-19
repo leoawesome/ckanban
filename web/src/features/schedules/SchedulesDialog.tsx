@@ -1,7 +1,7 @@
 import { ScheduleRoutines } from "../team/BotRoutines";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
-  api, type CronPreview, type Job, type ScheduleTrigger, type Outcome, type Profile, type Schedule, type ScheduleHistoryItem, type ScheduleInput, type Status,
+  api, type CronPreview, type ScheduleTrigger, type Outcome, type Profile, type Schedule, type ScheduleHistoryItem, type ScheduleInput, type Status,
   type Ticket, type TicketMode,
 } from "../../lib/api";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -9,8 +9,8 @@ import { UpcomingJobs } from "./Jobs";
 import { DescriptionEditor } from "../ticket/DescriptionEditor";
 import { FeaturePicker } from "../board/FeaturePicker";
 import { Modal } from "../../components/Modal";
-import { MenuSheet } from "../../components/MenuSheet";
-import { ClockIcon, MoreIcon, PlusIcon, SparkIcon } from "../../components/icons";
+import { ListFeedback, Pager, useRoutinePage, useRoutineEntry, RoutinePage, RoutineItem, RoutineDetail } from "./RoutinePage";
+import { ClockIcon, PlusIcon, SparkIcon } from "../../components/icons";
 import { PhoneBar } from "./AutomationsDialog";
 import { EmptyState, FormError, LoadState } from "../../components/formParts";
 import { useDiscardAsk } from "../../hooks/useDiscardAsk";
@@ -87,10 +87,6 @@ function WhoFace({ who, teammates, size = 20 }: { who: ScheduleWho; teammates: T
   return <TeammateAvatar name={who.teammate} ai={t ? teammateRuns(t).provider : null} size={size} />;
 }
 
-/** Finished schedules shown before "Show N more". */
-const FINISHED_SHOWN = 3;
-
-
 /** Local day key (YYYY-MM-DD), as the server counts quiet checks. */
 const today = () => {
   const d = new Date();
@@ -121,38 +117,16 @@ function ticketBadge(t: { status: Status; outcome: Outcome; running?: boolean })
   return <span className="badge stopped">{t.status}</span>;
 }
 
-type ListRead = { failed: boolean; retrying: boolean; retry: () => void };
-
-function ListFeedback({ name, read, loaded }: { name: string; read: ListRead; loaded: boolean }) {
-  const retry = () => {
-    if (read.retrying) return;
-    document.getElementById(`schedule-${name}`)?.focus();
-    read.retry();
-  };
-  if (!read.failed && !read.retrying) {
-    return loaded ? null : <LoadState onRetry={retry} rows={2} className="sched-loading" />;
-  }
-  return (
-    <div className="load-banner err">
-      <span role="status">{read.retrying ? `Retrying ${name}…${loaded ? " Results may be out of date." : ""}` :
-        loaded ? `Couldn't refresh ${name}. Results may be out of date.` : `Couldn't load ${name}.`}</span>
-      <button type="button" className="btn small" aria-label={`Retry ${name}`} aria-disabled={read.retrying}
-        onClick={retry}>Retry</button>
-    </div>
-  );
-}
-
 /**
  * Upcoming one-time jobs (jobFilter: only those one ticket scheduled), then the board's recurring ticket templates:
  * each cron tick creates a ticket that runs right away.
  */
-export function SchedulesDialog({ routineBot, profile, schedules, jobs, jobRead, scheduleRead, jobFilter, onJobFilter, tickets, onOpenTicket, onClose }: {
+export function SchedulesDialog({ onEnter, routineBot, profile, scheduleTick, jobTick, jobFilter, onJobFilter, tickets, onOpenTicket, onClose }: {
   routineBot?: string;
   profile: Profile;
-  schedules: Schedule[] | null;
-  jobs: Job[] | null;
-  jobRead: ListRead;
-  scheduleRead: ListRead;
+  onEnter?: () => void;
+  scheduleTick: number;
+  jobTick: number;
   jobFilter: string | null;
   onJobFilter: (ticketId: string | null) => void;
   tickets: Ticket[];
@@ -162,20 +136,28 @@ export function SchedulesDialog({ routineBot, profile, schedules, jobs, jobRead,
   const [form, setForm] = useState<{ slug: string; target: Schedule | "new" } | null>(null);
   const editing = form?.slug === profile.slug ? form.target : null;
   if (form && !editing) setForm(null);
-  const [historyOf, setHistoryOf] = useState<string | null>(null);
+  const initial = jobFilter ? "jobs" : routineBot ? "routines" : null;
+  const [pick, setPick] = useState<string | null>(initial);
+  useEffect(() => { if (initial) setPick(initial); }, [initial]);
   const [confirm, setConfirm] = useState<Schedule | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  /** Phone: the schedule whose "…" menu (History, Edit, Delete) is open. */
-  const [menuOf, setMenuOf] = useState<Schedule | null>(null);
   /** The finished schedules "Delete all N" asks about. */
-  const [confirmAll, setConfirmAll] = useState<Schedule[] | null>(null);
-  const [showAllFinished, setShowAllFinished] = useState(false);
+  const [confirmAll, setConfirmAll] = useState<{ count: number; batch: string } | null>(null);
+  useRoutineEntry(profile.slug, jobFilter ?? routineBot, onEnter);
   const phone = usePhone();
+  useBackEntry(phone && !!pick, () => { setPick(null); onJobFilter(null); }, { keep: true });
   const browserState = useBrowsers();
   const whoData = useWhoData(profile.slug);
   useNow();
+  const listOnly = (phone && !pick) || pick === "jobs" || pick === "routines";
+  const scheduleRead = useRoutinePage(profile.slug + ":" + pick + ":" + listOnly, scheduleTick,
+    offset => api.schedulePage(profile.slug, offset, listOnly ? undefined : pick ?? undefined, listOnly));
+  const page = scheduleRead.page;
+  const schedules = page?.rows;
+  const finished = useRoutinePage(profile.slug, confirmAll,
+    offset => api.finishedSchedules(profile.slug, offset), !!confirmAll);
   /** The open form has unsaved edits: closing it or the window asks first. */
   const [formDirty, setFormDirty] = useState(false);
   const ask = useDiscardAsk(!!editing && formDirty);
@@ -249,15 +231,12 @@ export function SchedulesDialog({ routineBot, profile, schedules, jobs, jobRead,
     return parts.join(" · ");
   };
 
-  const row = (s: Schedule) => {
+  const setup = (s: Schedule) => {
     const g = scheduleGroup(s);
     const done = g === "finished";
     const warn = done ? null : modelWarning(s.model, s.modelGone);
     return (
-      <div key={s.id} className={`sched-item sched-${g}`}>
-        <div className="mcp-row sched-row">
-          <span className={`sched-dot ${g}`} aria-hidden="true" />
-          <div className="mcp-main">
+      <div>
             <div className="mcp-name">
               <span>{s.name}</span>
               {s.active && <span className="badge running"><span className="spinner" /> Running</span>}
@@ -270,54 +249,33 @@ export function SchedulesDialog({ routineBot, profile, schedules, jobs, jobRead,
               {metaLine(s, g)}
             </div>
             {!done && s.teammateGone && <div className="mcp-msg" role="status">{whoWarning({ ...whoOf(s), teammate: s.teammate && whoData.handle(s.teammate) || null }, whoData.ais, { teammateGone: true, clock: clockTime })}</div>}
-            {s.lastError && <div className="mcp-msg">Last run failed to start: {s.lastError}</div>}
             <ModelWarningBanner warning={warn} onSwitch={(model) => act(`model:${s.id}`, () => api.updateSchedule(profile.slug, s.id, { model }))} />
-          </div>
-          {!done && (
-            <label className="sched-switch" title={s.enabled ? "On: click to pause" : "Paused: click to turn on"}>
-              <input type="checkbox" role="switch" className="switch" checked={s.enabled} aria-checked={s.enabled}
-                aria-label={`${s.enabled ? "Pause" : "Resume"} ${s.name}`} disabled={busy === `toggle:${s.id}`}
-                onChange={() => toggle(s)} />
-            </label>
-          )}
-          <div className="mcp-actions">
-            {!done && (
-              <button className="btn small" disabled={busy === `run:${s.id}`} onClick={() => runNow(s)}>
-                {busy === `run:${s.id}` ? "Starting…" : "Run now"}
-              </button>
-            )}
-            {phone ? (
-              <button className="btn small ghost sched-more-btn" aria-label={`More for ${s.name}`} aria-haspopup="menu" onClick={() => setMenuOf(s)}>
-                <MoreIcon size={20} />
-              </button>
-            ) : (
-              <>
-                <button className={`btn small ghost${historyOf === s.id ? " on" : ""}`} aria-pressed={historyOf === s.id}
-                  onClick={() => setHistoryOf((h) => (h === s.id ? null : s.id))}>History</button>
-                {!done && <button className="btn small ghost" onClick={() => openForm(s)}>Edit</button>}
-                <button className="btn small ghost danger" onClick={() => setConfirm(s)}>Delete</button>
-              </>
-            )}
-          </div>
-        </div>
-        {historyOf === s.id && <History slug={profile.slug} schedule={s} tickets={tickets} onOpenTicket={onOpenTicket} />}
+            <p>{s.cron}</p>
+            <h3>{s.title}</h3>
+            <TicketText noTitle text={s.body} />
       </div>
     );
   };
 
   // On (soonest first), Paused, then Finished (latest run first).
-  const groups: Record<ScheduleGroup, Schedule[]> = { on: [], paused: [], finished: [] };
+  const groups: Record<ScheduleGroup, NonNullable<typeof schedules>> = { on: [], paused: [], finished: [] };
   for (const s of schedules ?? []) groups[scheduleGroup(s)].push(s);
-  groups.on.sort((a, b) => (a.nextRunAt ?? "~").localeCompare(b.nextRunAt ?? "~"));
-  groups.finished.sort((a, b) => (b.lastFiredAt ?? "").localeCompare(a.lastFiredAt ?? ""));
-  const shownFinished = showAllFinished ? groups.finished : groups.finished.slice(0, FINISHED_SHOWN);
+  const selected = page?.detail;
+  const special = pick === "jobs" || pick === "routines";
+  const active = special || !scheduleRead.current ? pick : selected?.id;
+  useEffect(() => {
+    if (pick && !special && scheduleRead.current && selected?.id !== pick) setPick(null);
+  }, [pick, special, scheduleRead.current, selected?.id]);
+  const back = () => { setPick(null); onJobFilter(null); };
+  const state = (s: NonNullable<typeof schedules>[number]) => scheduleGroup(s) === "finished" ? "Finished" : s.active ? "Running" :
+    s.lastError ? "Needs attention" : s.enabled ? "Active" : "Paused";
 
   // Editing (or making) one opens its own screen: the form only, with a back arrow on a phone.
-  const editingSchedule = editing && editing !== "new" ? schedules?.find((x) => x.id === editing.id) ?? editing : null;
+  const editingSchedule = editing && editing !== "new" ? selected?.id === editing.id ? selected : editing : null;
   if (editing) {
     const formTitle = editingSchedule ? `Edit ${editingSchedule.name}` : "New schedule";
     return (
-      <Modal title={phone ? formTitle : `${formTitle} · ${profile.name}`} onClose={onClose} wide bare={phone} guard={formDirty} guardKind="changes"
+      <Modal title={phone ? formTitle : `${formTitle} · ${profile.name}`} onClose={() => { setForm(null); setFormDirty(false); }} wide bare={phone} guard={formDirty} guardKind="changes"
         className={phone ? "auto-modal sched-form-modal" : "sched-form-modal"}>
         {phone && <PhoneBar title={formTitle} onBack={closeForm} />}
         <div className={phone ? "auto-scroll sched-form-scroll" : undefined}>
@@ -334,99 +292,71 @@ export function SchedulesDialog({ routineBot, profile, schedules, jobs, jobRead,
     <button className={`btn${phone ? " primary" : " small primary"} icon-label`} onClick={() => openForm("new")}><PlusIcon size={14} aria-hidden /> New schedule</button>
   );
 
-  return (
-    <Modal title={`Schedules · ${profile.name}`} onClose={onClose} wide className={phone ? "sched-modal" : undefined}>
-      <div className="form mcp">
-        {!jobFilter && <ScheduleRoutines slug={profile.slug} bots={whoData.bots} initial={routineBot} />}
-        <section className="sched-group">
-          <h3 id="schedule-Upcoming" tabIndex={-1} className="sched-heading">Upcoming</h3>
-          <span className="muted small">Runs once, at the set time.</span>
-          <ListFeedback name="Upcoming" read={jobRead} loaded={!!jobs} />
-          {jobs && <UpcomingJobs slug={profile.slug} jobs={jobs} tickets={tickets} filter={jobFilter} onFilter={onJobFilter} onOpenTicket={onOpenTicket} />}
-        </section>
-        {!jobFilter && <h3 id="schedule-Recurring" tabIndex={-1} className="sched-heading">Recurring</h3>}
-        {!jobFilter && <>
-        {schedules && schedules.length > 0 && (
-          <div className="sched-summary">
-            {groups.on.length > 0 && <span className="sched-pill on"><span className="sched-pill-dot" aria-hidden="true" />{groups.on.length} on</span>}
-            {groups.paused.length > 0 && <span className="sched-pill paused"><span className="sched-pill-dot" aria-hidden="true" />{groups.paused.length} paused</span>}
-            {groups.finished.length > 0 && <span className="sched-pill finished"><span className="sched-pill-dot" aria-hidden="true" />{groups.finished.length} finished</span>}
-          </div>
-        )}
-        <div className="mcp-toolbar">
-          <details className="muted small sched-intro">
-            <summary>Each time one fires, a new ticket starts on this board.</summary>
-            Your teammate starts it right away. Times are this computer's local time; runs happen only while ckanban is running (one missed
-            run is caught up on start).
-          </details>
-          <div className="spacer" />
-          <button className="btn small icon-label" disabled={busy === "checkin"} onClick={setUpCheckins}
-            title="Your teammate checks every work hour what needs you and tells you only then. Set it up in a short chat.">
-            <SparkIcon size={14} aria-hidden /> {busy === "checkin" ? "Opening…" : "Proactive check-ins"}
-          </button>
-          {!phone && schedules && schedules.length > 0 && newButton}
-        </div>
-        <FormError>{err}</FormError>
-        {note && <div className="muted small" role="status">{note}</div>}
-        <ListFeedback name="Recurring" read={scheduleRead} loaded={!!schedules} />
-        {schedules && !schedules.length && (
-          <EmptyState icon={<ClockIcon size={20} />} title="No recurring schedules yet" actions={!phone && newButton}>
-            Each one starts a ticket on a timer. For example: a nightly dependency audit, a weekly changelog draft, or a daily "fix failing CI".
-          </EmptyState>
-        )}
-        {schedules && schedules.length > 0 && (
-          <div className="mcp-section sched-sections">
-            {groups.on.length > 0 && (
-              <section aria-labelledby="sched-on">
-                <h4 id="sched-on" className="sched-sec-head">On <span className="sched-sec-n">{groups.on.length}</span></h4>
-                {groups.on.map(row)}
-              </section>
-            )}
-            {groups.paused.length > 0 && (
-              <section aria-labelledby="sched-paused">
-                <h4 id="sched-paused" className="sched-sec-head">Paused <span className="sched-sec-n">{groups.paused.length}</span></h4>
-                {groups.paused.map(row)}
-              </section>
-            )}
-            {groups.finished.length > 0 && (
-              <section aria-labelledby="sched-finished">
-                <h4 id="sched-finished" className="sched-sec-head">
-                  Finished <span className="sched-sec-n">{groups.finished.length}</span>
-                  <button type="button" className="btn small ghost danger sched-del-all" onClick={() => setConfirmAll(groups.finished)}>
-                    Delete all {groups.finished.length}
-                  </button>
-                </h4>
-                <div className="muted small sched-hint">Set for one date. They already ran and would only run again next year.</div>
-                {shownFinished.map(row)}
-                {groups.finished.length > shownFinished.length && (
-                  <button type="button" className="link-btn sched-more-done" onClick={() => setShowAllFinished(true)}>
-                    Show {groups.finished.length - shownFinished.length} more
-                  </button>
-                )}
-              </section>
-            )}
-          </div>
-        )}
+  const list = <>
+    <RoutineItem title="One-time jobs" subtitle="Upcoming and past jobs" selected={active === "jobs"} onClick={() => setPick("jobs")} />
+    <RoutineItem title="Routines" subtitle="Work by teammate" selected={active === "routines"} onClick={() => setPick("routines")} />
+    <h3 id="schedule-Recurring" tabIndex={-1}>Recurring · {page?.total ?? "…"}</h3>
+    <ListFeedback name="Recurring" read={scheduleRead} loaded={!!schedules} />
+    {schedules && !schedules.length && <EmptyState icon={<ClockIcon size={20} />} title="No recurring schedules yet">
+      Each run starts a ticket on this board. Times are local to this computer.
+    </EmptyState>}
+    {(["on", "paused", "finished"] as const).map(group => groups[group].length > 0 && <section key={group}>
+      {group === "finished" && <>
+        <button className="btn small danger" onClick={() => { if (page?.batch) { finished.move(0); setConfirmAll({ count: page.finished, batch: page.batch }); } }}>Delete all {page?.finished} finished schedules</button>
+        <p className="muted small">These ran once and would only run again next year.</p>
+      </>}
+      {groups[group].map(s => <RoutineItem key={s.id} title={s.name} subtitle={s.summary} status={state(s)}
+        selected={active === s.id} onClick={() => setPick(s.id)} />)}
+    </section>)}
+    <Pager label="Recurring schedules" page={page} move={to => { setPick(null); scheduleRead.move(to); }} />
+    <button className="btn icon-label" disabled={busy === "checkin"} onClick={setUpCheckins}>
+      <SparkIcon size={14} aria-hidden /> {busy === "checkin" ? "Opening…" : "Proactive check-ins"}
+    </button>
+    <details className="small muted"><summary>How schedules work</summary>
+      Each run starts a ticket here. Times are local to this computer. Runs happen while ckanban is running, with one missed run caught up on start.
+      Proactive check-ins ask a teammate to check every work hour and tell you when something needs you.
+    </details>
+    {phone && !pick && <FormError>{err}</FormError>}
+  </>;
+  const detail = (s: Schedule) => {
+    const done = scheduleGroup(s) === "finished";
+    return <RoutineDetail key={s.id} slug={profile.slug} kind="schedule" id={s.id} name={s.name} status={state(s)}
+      subtitle={<>{s.summary} · {ownerLine(whoOf(s), whoData)}</>} refresh={tickets} onOpenTicket={onOpenTicket}
+      last={s.lastFiredAt ? when(s.lastFiredAt) : "Not run yet"}
+      next={done ? "Finished" : !s.enabled ? "Paused" : s.nextRunAt ? when(s.nextRunAt) : "Unknown"}
+      actions={<>
+        {!done && <>
+          <button className="btn primary" disabled={!!busy} onClick={() => runNow(s)}>{busy === `run:${s.id}` ? "Starting…" : "Run now"}</button>
+          <button className="btn" disabled={!!busy} onClick={() => toggle(s)}>{s.enabled ? "Pause" : "Resume"}</button>
+          <button className="btn" onClick={() => openForm(s)}>Edit</button>
         </>}
-      </div>
-      {phone && !jobFilter && <div className="sched-phone-foot">{newButton}</div>}
-      {menuOf && (
-        <MenuSheet onClose={() => setMenuOf(null)}>
-          <div className="auto-menu" role="menu" aria-label={menuOf.name}>
-            <button type="button" role="menuitem" className="menu-item" onClick={() => { setHistoryOf((h) => (h === menuOf.id ? null : menuOf.id)); setMenuOf(null); }}>
-              <span className="menu-label">{historyOf === menuOf.id ? "Hide history" : "History"}</span>
-            </button>
-            {scheduleGroup(menuOf) !== "finished" && (
-              <button type="button" role="menuitem" className="menu-item" onClick={() => { openForm(menuOf); setMenuOf(null); }}>
-                <span className="menu-label">Edit</span>
-              </button>
-            )}
-            <button type="button" role="menuitem" className="menu-item danger" onClick={() => { setConfirm(menuOf); setMenuOf(null); }}>
-              <span className="menu-label">Delete</span>
-            </button>
-          </div>
-        </MenuSheet>
-      )}
+        <button className="btn ghost danger" onClick={() => setConfirm(s)}>Delete</button>
+      </>}
+      issue={<>
+        {s.lastError && <div className="mcp-msg">Last run failed to start: {s.lastError}</div>}
+        {!s.enabled && !done && <div>{stateLine(s, "paused")}</div>}
+        {!done && s.teammateGone && <div className="mcp-msg">Teammate unavailable. Check Setup.</div>}
+        {!done && <ModelWarningChip warning={modelWarning(s.model, s.modelGone)} />}
+      </>}
+      setup={setup(s)} history={<History slug={profile.slug} schedule={s} tickets={tickets} onOpenTicket={onOpenTicket} />} />;
+  };
+  return (
+    <>
+    <RoutinePage title="Schedules" onClose={onClose} action={newButton} list={list} back={phone && pick ? back : undefined}>
+      {(!phone || pick) && <>
+        {phone && selected && scheduleRead.failed && <ListFeedback name="Recurring" read={scheduleRead} loaded />}
+        <FormError>{err}</FormError>
+        {note && <div role="status">{note}</div>}
+        {active === "jobs" ? <section className="sched-group">
+          <h3 id="schedule-Upcoming" tabIndex={-1}>One-time jobs</h3>
+          <UpcomingJobs key={jobFilter} slug={profile.slug} tick={jobTick} tickets={tickets} filter={jobFilter} onFilter={onJobFilter} onOpenTicket={onOpenTicket} />
+        </section> : active === "routines" ? whoData.bots.length ?
+          <ScheduleRoutines slug={profile.slug} bots={whoData.bots} initial={routineBot ?? whoData.bots[0].value} /> :
+          <p>{whoData.problem || (whoData.teammates ? "No teammates with routines yet." : "Loading teammates…")}</p> :
+          selected && (!pick || pick === selected.id) ? detail(selected) :
+          pick ? <ListFeedback name="Recurring" read={scheduleRead} loaded={false} /> : null}
+      </>}
+    </RoutinePage>
       {confirm && (
         <ConfirmDialog
           title={`Delete ${confirm.name}?`}
@@ -435,7 +365,7 @@ export function SchedulesDialog({ routineBot, profile, schedules, jobs, jobRead,
           onCancel={() => setConfirm(null)}
           onConfirm={async () => {
             await api.deleteSchedule(profile.slug, confirm.id);
-            if (historyOf === confirm.id) setHistoryOf(null);
+            back();
             setConfirm(null);
           }}
         >
@@ -444,23 +374,29 @@ export function SchedulesDialog({ routineBot, profile, schedules, jobs, jobRead,
       )}
       {confirmAll && (
         <ConfirmDialog
-          title={`Delete ${confirmAll.length} finished schedule${confirmAll.length === 1 ? "" : "s"}?`}
-          confirmLabel={`Delete all ${confirmAll.length}`}
+          title={`Delete ${confirmAll.count} finished schedule${confirmAll.count === 1 ? "" : "s"}?`}
+          confirmLabel={`Delete all ${confirmAll.count}`}
           busyLabel="Deleting…"
           onCancel={() => setConfirmAll(null)}
           onConfirm={async () => {
-            for (const s of confirmAll) {
-              await api.deleteSchedule(profile.slug, s.id);
-              if (historyOf === s.id) setHistoryOf(null);
+            // Continue only while the remaining IDs match what was confirmed.
+            let batch: string | null = confirmAll.batch;
+            while (batch) {
+              const part = await api.finishedSchedules(profile.slug, 0);
+              if (part.batch !== batch) throw Error("Finished schedules changed. Close and review the list again.");
+              for (const s of part.rows) await api.deleteSchedule(profile.slug, s.id);
+              batch = part.next;
             }
             setConfirmAll(null);
           }}
         >
           <p>They already ran on their one date. Tickets they created stay on the board.</p>
-          <ul className="sched-del-list">{confirmAll.map((s) => <li key={s.id}>{s.name}</li>)}</ul>
+          <ListFeedback name="Finished" read={finished} loaded={!!finished.page} />
+          <ul className="sched-del-list">{finished.page?.rows.map((s) => <li key={s.id}>{s.name}</li>)}</ul>
+          <Pager label="Finished schedules" page={finished.page} move={finished.move} />
         </ConfirmDialog>
       )}
-    </Modal>
+    </>
   );
 }
 

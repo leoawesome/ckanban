@@ -1,4 +1,4 @@
-import { useEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { useEffect, useRef, type Dispatch, type SetStateAction } from "react";
 import { type Profile, type Ticket } from "../lib/api";
 import { onlyBaseLayers } from "../lib/layers";
 import { digitBoards } from "../lib/boardOrder";
@@ -11,7 +11,7 @@ import { cardGrid, focusedCard, focusedCardId, focusCard } from "./hash";
 /** The board's window-wide keyboard shortcuts (moved from App.tsx). */
 export function useAppKeys({
   automationsOpen, connections, newTicket, openChat, openId, openPanel, profileDialog, profiles, schedulesOpen,
-  searchRef, setBoardSwitcher, setCmdCard, setCommandBar, setInboxRequest, setMoveAsk, setNewTicket, setShortcuts,
+  setBoardSwitcher, setCmdCard, setCommandBar, setMoveAsk, setNewTicket, setShortcuts,
   slug, switchBoard, tickets,
 }: {
   automationsOpen: boolean;
@@ -24,11 +24,9 @@ export function useAppKeys({
   profileDialog: "new" | "edit" | null;
   profiles: Profile[] | null;
   schedulesOpen: boolean;
-  searchRef: RefObject<HTMLInputElement>;
   setBoardSwitcher: Dispatch<SetStateAction<boolean>>;
   setCmdCard: Dispatch<SetStateAction<string | null>>;
   setCommandBar: Dispatch<SetStateAction<boolean>>;
-  setInboxRequest: Dispatch<SetStateAction<number>>;
   setMoveAsk: Dispatch<SetStateAction<string | null>>;
   setNewTicket: Dispatch<SetStateAction<boolean>>;
   setShortcuts: Dispatch<SetStateAction<boolean>>;
@@ -37,7 +35,7 @@ export function useAppKeys({
   tickets: Ticket[];
 }) {
   // Latest values for the window key handler below, which is bound once per dialog state.
-  const live = useRef({ openChat, profiles, tickets, markDone: (_id: string) => {}, togglePin: (_id: string) => {}, inboxCount: 0 });
+  const live = useRef({ openChat, profiles, tickets, markDone: (_id: string) => {}, togglePin: (_id: string) => {}, openInbox: () => {}, search: () => {} });
 
   // Shortcuts: N new ticket, / search, ? cheatsheet, Ctrl+` Terminal, F Files, T Team (each opens or focuses its panel over the board),
   // C the first floating AI's chat window,
@@ -125,15 +123,14 @@ export function useAppKeys({
         return;
       }
       if (isInboxKey(e)) {
-        if (!live.current.inboxCount) return;
         e.preventDefault();
-        setInboxRequest(Date.now());
+        live.current.openInbox();
       } else if (e.key === "n" || e.key === "N") {
         e.preventDefault();
         if (slug) setNewTicket(true);
       } else if (e.key === "/") {
         e.preventDefault();
-        searchRef.current?.focus();
+        live.current.search();
       } else if (e.key === "?") {
         e.preventDefault();
         setShortcuts(true);

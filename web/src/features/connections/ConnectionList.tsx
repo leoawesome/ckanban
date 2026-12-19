@@ -39,7 +39,7 @@ export function ConnectionRow({ c, onOpen, onSignIn, signingIn }: {
           {signFirst && (
             <button className="btn small primary" disabled={signingIn} onClick={onSignIn}>{signingIn ? "Starting…" : sign}</button>
           )}
-          <button className="btn small" onClick={onOpen} aria-label={`Who can use ${c.name}`}>Who can use it</button>
+          <button className="btn small" onClick={onOpen} aria-label={`Manage ${c.name}`}>Manage</button>
         </div>
       </div>
     </div>

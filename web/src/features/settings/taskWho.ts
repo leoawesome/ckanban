@@ -73,7 +73,7 @@ export function setPick(tasks: TaskModels, kind: TicketKind, patch: Partial<{ mo
 export const rowKey = (p: ModelPick | undefined) => (p ? { teammate: p.teammate ?? "", provider: p.provider ?? "", model: p.model, effort: p.effort } : null);
 
 /** The kinds that run on their teammate's own model and effort (the server's `OWN_MODEL_KINDS`). */
-export const ownModelKind = (kind: TicketKind): boolean => kind === "build" || kind === "fix" || kind === "test";
+export const ownModelKind = (kind: TicketKind): boolean => kind === "design" || kind === "build" || kind === "fix" || kind === "test";
 
 const family = (m: string) => ["haiku", "sonnet", "opus", "fable"].findIndex((f) => m.toLowerCase().includes(f));
 /** `own` where it is lighter than `usual` (the order of `at`, -1: unknown). */

@@ -164,10 +164,10 @@ impl Mcp {
         if let Some(Value::Array(a)) = o.seen_file.as_deref().and_then(read_json) {
             inner.seen = a.iter().filter_map(Value::as_str).map(str::to_string).collect();
         }
-        if let Some(Value::Array(a)) = o.connectors_file.as_deref().and_then(read_json) {
-            let names: Vec<String> = a.iter().filter_map(Value::as_str).map(str::to_string).collect();
-            ckanban_board::runs::connectors::set_known_connectors(Some(&names));
-        }
+        let names = o.connectors_file.as_deref().and_then(read_json)
+            .and_then(|v| serde_json::from_value::<Vec<String>>(v).ok())
+            .filter(|names| names.iter().all(|s| !s.trim().is_empty() && s.trim() == s && !s.contains(char::is_control)));
+        ckanban_board::runs::connectors::set_known_connectors(names.as_deref());
         Arc::new(Mcp { o, emit, inner: Mutex::new(inner) })
     }
 
@@ -339,7 +339,7 @@ impl Mcp {
         if status == "connected" {
             i.seen.insert(name.clone());
         }
-        let attention = status == "failed" || (status == "needs_auth" && i.seen.contains(&name));
+        let attention = s(&o, "scope") != "claude.ai" && (status == "failed" || (status == "needs_auth" && i.seen.contains(&name)));
         o.insert("attention".into(), json!(attention));
         o
     }
@@ -351,13 +351,13 @@ impl Mcp {
         let _ = std::fs::write(f, serde_json::to_string(&list).unwrap_or_else(|_| "[]".into()));
     }
 
-    /// Boards' runs hide the connectors their board turned off by name, so they need the current list.
-    fn note_connectors(&self) {
-        let names: Vec<String> = self.inner.lock().servers.iter().filter(|x| s(x, "scope") == "claude.ai").map(|x| s(x, "name").to_string()).collect();
-        ckanban_board::runs::connectors::set_known_connectors(Some(&names));
+    /// A partial or failed listing must also invalidate the next cold start.
+    async fn note_connectors(&self, names: &[String]) {
+        use ckanban_board::runs::connectors::{known_connectors, set_known_connectors};
+        set_known_connectors(Some(names));
         let Some(f) = &self.o.connectors_file else { return };
-        let known = ckanban_board::runs::connectors::known_connectors().unwrap_or_default();
-        let _ = std::fs::write(f, serde_json::to_string(&known).unwrap_or_else(|_| "[]".into()));
+        let known = known_connectors().unwrap_or_default();
+        let _ = tokio::fs::write(f, json!(known).to_string()).await;
     }
 
     fn note_board_statuses(&self, session: Option<&Session>) {
@@ -437,12 +437,13 @@ impl Mcp {
         self.inner.lock().touched = HashSet::new();
         let (r, session) = tokio::join!(self.run(&["mcp", "list"], self.o.list_timeout, None, None), self.session_statuses());
         if r.code != 0 {
+            self.note_connectors(&[]).await;
             self.inner.lock().error = Some(error_text(&r, "claude mcp list", &[]));
             return;
         }
         let (servers, unparsed) = parse_mcp_list(&r.stdout);
         let scopes = config_scopes(&self.o.cwd, &self.o.config_file);
-        {
+        let names = {
             let mut i = self.inner.lock();
             let mut next: Vec<Obj> = servers
                 .into_iter()
@@ -466,7 +467,13 @@ impl Mcp {
             }
             i.servers = next;
             i.unparsed = unparsed;
-        }
+            if i.unparsed.is_empty() {
+                i.servers.iter().filter(|x| s(x, "scope") == "claude.ai").map(|x| s(x, "name").to_string()).collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            }
+        };
+        self.note_connectors(&names).await;
         self.note_board_statuses(session.as_ref());
         {
             let mut i = self.inner.lock();
@@ -474,7 +481,6 @@ impl Mcp {
             i.error = None;
         }
         self.save_seen();
-        self.note_connectors();
     }
 
     // ----- checks -----
@@ -666,7 +672,7 @@ impl Mcp {
         if !can_login(transport.as_deref(), s(&srv, "scope")) {
             return Err(McpError::new(400, format!("{name} doesn't use OAuth, so there's nothing to log in to")));
         }
-        let claude_ai = s(&srv, "scope") == "claude.ai";
+        let claude_ai = false;
         let id = {
             let mut i = self.inner.lock();
             if i.logins.get(name).is_some_and(|l| l.state == "waiting") {
@@ -680,11 +686,10 @@ impl Mcp {
         self.emit();
         let me = self.clone();
         let name = name.to_string();
-        let was_connected = s(&srv, "status") == "connected";
         let board = s(&srv, "scope") == "board";
         tokio::spawn(async move {
-            if let Err(e) = me.login_flow(&name, id, claude_ai, was_connected, board).await {
-                me.login_failed(&name, id, claude_ai, e).await;
+            if let Err(e) = me.login_flow(&name, id, board).await {
+                me.login_failed(&name, id, e).await;
             }
         });
         Ok(())
@@ -694,11 +699,7 @@ impl Mcp {
         self.inner.lock().logins.get(name).is_some_and(|l| l.id == id)
     }
 
-    fn login_url(&self, name: &str, id: u64) -> Option<String> {
-        self.inner.lock().logins.get(name).filter(|l| l.id == id).and_then(|l| l.url.clone())
-    }
-
-    async fn login_failed(&self, name: &str, id: u64, claude_ai: bool, error: String) {
+    async fn login_failed(&self, name: &str, id: u64, error: String) {
         {
             let mut i = self.inner.lock();
             let Some(l) = i.logins.get_mut(name).filter(|l| l.id == id) else { return };
@@ -708,9 +709,7 @@ impl Mcp {
         }
         self.emit();
         // An OAuth login deletes the old one before it starts: show what's left, not the stale "Connected".
-        if !claude_ai {
-            let _ = self.recheck(name).await;
-        }
+        let _ = self.recheck(name).await;
     }
 
     fn on_output(self: &Arc<Self>, name: &str, id: u64) -> OnOutput {
@@ -735,30 +734,9 @@ impl Mcp {
         })
     }
 
-    async fn login_flow(self: &Arc<Self>, name: &str, id: u64, claude_ai: bool, was_connected: bool, board: bool) -> Result<(), String> {
+    async fn login_flow(self: &Arc<Self>, name: &str, id: u64, board: bool) -> Result<(), String> {
         let on = self.on_output(name, id);
-        if claude_ai {
-            let r = self.run(&["mcp", "login", name, "--no-browser"], Duration::from_secs(60), Some(on), None).await;
-            if !self.current(name, id) {
-                return Ok(());
-            }
-            if r.code != 0 {
-                return Err(error_text(&r, "claude mcp login", &[]));
-            }
-            if self.login_url(name, id).is_none() {
-                return Err("claude mcp login didn't print a sign-in link".into());
-            }
-            let until = now_ms() + self.o.login_timeout.as_millis() as f64;
-            while self.current(name, id) && now_ms() < until {
-                if !was_connected {
-                    match self.recheck(name).await {
-                        Some(now) if s(&now, "status") != "connected" => {}
-                        _ => break,
-                    }
-                }
-                tokio::time::sleep(self.o.login_poll).await;
-            }
-        } else {
+        {
             let copy = if board { Some(self.local_copy(name).await.map_err(|e| e.1)?) } else { None };
             let r = self.run_login(name, id, on, copy.as_ref().map(|c| c.0.as_path())).await;
             if let Some((cwd, entry_name)) = &copy {
@@ -1153,6 +1131,10 @@ impl Mcp {
             _ => McpError::new(400, "invalid JSON body"),
         });
         let board_q = query(c.query, "board");
+        // Account connectors are read-only, including direct requests from older windows.
+        if name.starts_with("claude.ai ") || (p.len() == 1 && m == "POST" && body()?["name"].as_str().is_some_and(|n| n.trim().starts_with("claude.ai "))) {
+            return Err(McpError::new(403, "Managed outside the board"));
+        }
         match (p.len(), m, sub) {
             (1, "GET", _) => ok(200, self),
             (1, "POST", _) => {

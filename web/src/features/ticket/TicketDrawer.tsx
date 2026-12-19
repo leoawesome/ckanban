@@ -1,3 +1,4 @@
+import type { BadgeReader } from "../schedules/jobBadges";
 import { useOwnerName } from "../../hooks/botNames";
 import { useDraftSave } from "../../hooks/useDraftSave";
 import { LiveTabCard } from "./LiveTabCard";
@@ -8,13 +9,13 @@ import { READ_TAKEN } from "../helper/helper";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { setCoveredFrom } from "../board/cardMotion";
 import { parkNeedsConfirm, parkText, parkTitle, runningTools, stopTitle } from "../family/familyActions";
-import { api, COLUMNS, NotStarted, safeHref, startWorkTarget, type ClaudeSession, type Job, type Profile, type Status, type Ticket } from "../../lib/api";
+import { api, COLUMNS, NotStarted, safeHref, startWorkTarget, type ClaudeSession, type Profile, type Status, type Ticket } from "../../lib/api";
 import { boardColumnOf, columnHint, menuPick, STATUS_MENU } from "../board/columns";
 import { StatusPill } from "../../components/StatusPill";
 import { PANEL_LEAVE_MS, reducedMotion } from "../../lib/motion";
 import { Elapsed, finishBadge, huddleBadge, outcomeBadge, useFinishMark } from "../board/Card";
 import { cardNote, featureBusy, waitsForHuddle } from "../board/cardState";
-import { JobChip } from "../schedules/Jobs";
+import { TicketJobChip } from "../schedules/Jobs";
 import { CapActions } from "../../components/CapActions";
 import { capLabel, capWait } from "../usage/capText";
 import { limitLabel } from "../usage/limitText";
@@ -93,7 +94,7 @@ import { SignInPauseBanner } from "../browsers/SignInPause";
 import { useDrawerTabs } from "./useDrawerTabs";
 
 /** Ticket view: details on the left, the chat with Claude filling the right side. */
-export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: closeNow, nav, slideIn = true, beside = null, tabRequest, huddleSeed, onOpenTeam, jobs = [], onOpenJobs, moveTo, onPin, onWidth, top }: {
+export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: closeNow, nav, slideIn = true, beside = null, tabRequest, huddleSeed, onOpenTeam, jobs, onOpenJobs, moveTo, onPin, onWidth, top }: {
   profile: Profile;
   ticket: Ticket;
   /** The board's tickets, for the planner/child links. */
@@ -120,7 +121,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   /** Open the dock's Team tab on a teammate or a proposal to edit (teammate cards). */
   onOpenTeam?: (r: TeamRequest) => void;
   /** The board's one-time scheduled jobs: this ticket's chip. */
-  jobs?: Job[];
+  jobs?: BadgeReader;
   /** The chip was clicked: open Schedules → Upcoming for this ticket. */
   onOpenJobs?: (ticketId: string) => void;
   /** 📌 Pin (true) or unpin this ticket (with the board's Undo note). */
@@ -998,8 +999,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
               <KeyHint keys="⌘\" />
               <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden>
                 <rect x="2" y="3" width="14" height="12" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
-                <line x1="7" y1="3.5" x2="7" y2="14.5" stroke="currentColor" strokeWidth="1.5" />
-                {detailsShown && <rect x="2.75" y="3.75" width="3.5" height="10.5" rx="1.5" fill="currentColor" opacity="0.35" />}
+                <line x1="11" y1="3.5" x2="11" y2="14.5" stroke="currentColor" strokeWidth="1.5" />
+                {detailsShown && <rect x="11.75" y="3.75" width="3.5" height="10.5" rx="1.5" fill="currentColor" opacity="0.35" />}
               </svg>
             </button>}
             {!phone && canPin && (
@@ -1047,7 +1048,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                 </div>
               </div>
             )}
-            <JobChip jobs={jobs} ticketId={ticket.id} onOpen={onOpenJobs} />
+            <TicketJobChip jobs={jobs} ticketId={ticket.id} onOpen={onOpenJobs} />
             {/* Phones: cost, alerts, help, pin and moving the ticket are in the details sheet (the title opens it). */}
             {!phone && <HelpMenu help={help} phone={false} onAsk={(kind) => { setTab("chat"); void help.ask(kind); }} />}
             {nav && (

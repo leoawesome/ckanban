@@ -91,7 +91,7 @@ export function panelPlace(want: number | null, windowWidth: number, ticketWidth
 }
 
 /** The "where" hint in a panel's header: the folder its Terminal or Files work in. */
-export function whereHint(id: PanelId, ticket: { worktree: string | null } | null): string {
-  if (id === "terminal" || id === "files") return ticket?.worktree ? "ticket copy" : "board folder";
+export function whereHint(id: PanelId, _ticket?: { worktree: string | null } | null): string {
+  if (id === "terminal" || id === "files") return "board folder";
   return "";
 }

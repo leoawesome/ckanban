@@ -1,3 +1,4 @@
+import type { BadgeReader } from "../schedules/jobBadges";
 import {
   closestCenter, DndContext, pointerWithin, DragOverlay, KeyboardSensor, PointerSensor, rectIntersection, useDroppable, useSensor, useSensors,
   type CollisionDetection, type DragEndEvent, type DragStartEvent, type KeyboardCoordinateGetter,
@@ -5,7 +6,7 @@ import {
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { BOARD_COLUMNS, type Job, type Status, type Ticket } from "../../lib/api";
+import { BOARD_COLUMNS, type Status, type Ticket } from "../../lib/api";
 import { Card } from "./Card";
 import { boardColumnOf, dropOrder, groupByColumn, regroupByColumn } from "./columns";
 import type { ProviderId } from "../../lib/models";
@@ -68,7 +69,7 @@ interface Props {
   /** The board's slug: cards waiting on the usage limit get "Continue now" and the auto-continue toggle. */
   slug?: string;
   /** The board's one-time scheduled jobs: "⏰ N scheduled" on the cards that scheduled them. */
-  jobs?: Job[];
+  jobs?: BadgeReader;
   /** That chip was clicked: open Schedules → Upcoming for the ticket. */
   onOpenJobs?: (ticketId: string) => void;
   /** A search found a main ticket through one of its tool tickets: main ticket id to that tool ticket's title. */
@@ -96,7 +97,7 @@ export interface DonePaging { more: number; loading: boolean; loadMore: () => vo
 
 /** Card props shared down the columns. */
 interface CardCtx {
-  limit?: { slug: string; onError: (msg: string) => void }; jobs?: Job[]; onOpenJobs?: (ticketId: string) => void; via?: Map<string, string>;
+  limit?: { slug: string; onError: (msg: string) => void }; jobs?: BadgeReader; onOpenJobs?: (ticketId: string) => void; via?: Map<string, string>;
   /** 📌 Pin (true) or unpin a ticket: the card's pin button. */
   onPin?: (id: string, on: boolean) => void;
 }
@@ -277,9 +278,7 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
     if (grew && !reducedMotion()) countRef.current?.animate?.([{ transform: "scale(1)" }, { transform: "scale(1.15)" }, { transform: "scale(1)" }], { duration: 200, easing: "ease-out" });
   }, [count]);
   const unknown = loading || (incomplete && id === "done" && !count);
-  const countBadge = unknown ? null : <span ref={countRef} data-ship-count={id === "done" || undefined} className={`count${collapsed && needYou > 0 ? " needs-you" : ""}`} role="img" title={collapsed ? countLabel : total} aria-label={collapsed ? countLabel : total}>{count}</span>;
-  // Waiting on you gets its own chip in words, not only an amber count (colour alone).
-  const needChip = loading || needYou === 0 ? null : <span className="count needs-you">{needYou} need{needYou === 1 ? "s" : ""} you</span>;
+  const countBadge = unknown ? null : <span ref={countRef} data-ship-count={id === "done" || undefined} className={`count${needYou > 0 ? " needs-you" : ""}`} role="img" title={countLabel} aria-label={countLabel}>{count}{needYou > 0 && !collapsed && " ?"}</span>;
   if (collapsed) {
     // Narrow strip: still a drop target; click to expand.
     return (
@@ -297,18 +296,16 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
       {!phone && (
       <header className="column-head">
         {/* The column's hint is the title's tooltip (a phone has no title here: a tap on its column chip shows it). */}
-        <h2 className="column-title" title={hint}>{label}</h2>
-        {/* One badge: total count, turning amber with a dot while tickets wait on you. */}
+        <h2 className="column-title" title={claude ? `${hint}. ${CLAUDE_TAG}` : hint}>{label}</h2>
+        {/* One badge: total count, with a question mark while tickets wait on you. */}
         {countBadge}
-        {needChip}
-        {claude && <span className="claude-tag" role="img" title={CLAUDE_TAG} aria-label={CLAUDE_TAG}><SparkIcon /></span>}
         <span className="spacer" />
         <button className="icon-btn tiny column-collapse" title={`Collapse ${label}`} aria-label={`Collapse ${label}`} onClick={() => onCollapse(true)}>
           <CollapseIcon />
         </button>
         {canAdd ? (
           <button className="icon-btn" title={`Add to ${label}`} aria-label={`Add ticket to ${label}`} onClick={() => onAdd(id)}><PlusIcon /></button>
-        ) : <span className="icon-btn-placeholder" aria-hidden />}
+        ) : null}
       </header>
       )}
       <SortableContext items={sortIds} strategy={verticalListSortingStrategy}>
@@ -585,7 +582,7 @@ export function Board({ tickets, ai = "claude", loading = false, onOpen, onMove,
   return (
     <DndContext accessibility={ACCESSIBILITY} sensors={sensors} collisionDetection={collision} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setDragId(null)}>
       {phone && (
-        // Five equal tabs that all fit: the count on top (✦ where Claude starts work, an amber dot when one needs you), the name under it.
+        // Five equal tabs that all fit: the count on top (a question mark when one needs you), the name under it.
         <nav className="col-jump" aria-label="Columns">
           {BOARD_COLUMNS.map((c, i) => {
             const list = [...(byColumn.get(c.id) ?? []), ...(c.id === "in_progress" ? byColumn.get("ready") ?? [] : [])];
@@ -598,8 +595,7 @@ export function Board({ tickets, ai = "claude", loading = false, onOpen, onMove,
                 aria-expanded={i === shownCol ? hintOpen : undefined} onClick={() => { manual(); if (i === shownCol) setHintOpen((v) => !v); else jumpTo(i); }}>
                 <span className="col-tab-count" aria-hidden>
                   {unknown ? "·" : n}
-                  {c.claude && <span className="col-tab-claude"><SparkIcon size={12} /></span>}
-                  {needYou && <span className="col-tab-you" />}
+                  {needYou && <span className="col-tab-you">?</span>}
                 </span>
                 <span className="col-tab-label" aria-hidden>{c.label}</span>
               </button>

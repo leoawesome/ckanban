@@ -9,7 +9,7 @@ export type { ThemeChoice } from "./themeChoice";
 export const THEME_KEY = "ckanban.theme";
 export const THEME_EVENT = "ckanban-theme";
 const DARK_QUERY = "(prefers-color-scheme: dark)";
-const META_COLOR: Record<Theme, string> = { light: "#f6f5f1", dark: "#1a1917" };
+const META_COLOR: Record<Theme, string> = { light: "#ffffff", dark: "#18181b" };
 
 export function savedThemeChoice(): ThemeChoice {
   try {

@@ -27,13 +27,13 @@ Names are the CSS variables. Contrast is measured against the token in the "on" 
 
 | Token | Light | Dark | Use | Contrast check |
 |---|---|---|---|---|
-| `--bg` | `#f6f5f1` | `#1a1917` | Page, board background, dark chat background | |
-| `--surface` | `#ffffff` | `#242320` | Cards, dialogs, panels, menus, top bar | |
-| `--surface-2` | `#efede7` | `#2d2b28` | Columns, hover fills, done cards, inline code, banners | |
-| `--border` | `#e2dfd6` | `#3a3834` | Dividers and card edges only (decorative, no 3:1 needed) | 1.33 / 1.34 on surface |
-| `--border-strong` **new** | `#8c887f` | `#77736a` | Outline of anything you type in or toggle: inputs, selects, checkboxes, switch track off, segmented controls | 3.53 / 3.33 on surface, 3.24 / 3.72 on bg |
-| `--text` | `#1f1e1b` | `#ecebe6` | Body text, titles | 16.7 / 13.2 on surface |
-| `--muted` **changed (light)** | `#65625c` (was `#6b6862`) | `#9c998f` | Secondary text, labels, timestamps, placeholders | light 4.90 on accent-soft (was 4.47, fail), 5.19 on surface-2; dark 4.74 on accent-soft |
+| `--bg` | `#ffffff` | `#18181b` | Page, board background, dark chat background | |
+| `--surface` | `#ffffff` | `#202023` | Cards, dialogs, panels, menus, top bar | |
+| `--surface-2` | `#f5f5f6` | `#2c2c30` | Columns, hover fills, done cards, inline code, banners | |
+| `--border` | `#e9e9ec` | `#39393e` | Dividers and card edges only (decorative, no 3:1 needed) | 1.33 / 1.34 on surface |
+| `--border-strong` **new** | `#85858d` | `#808088` | Outline of anything you type in or toggle: inputs, selects, checkboxes, switch track off, segmented controls | 3.53 / 3.33 on surface, 3.24 / 3.72 on bg |
+| `--text` | `#222225` | `#f4f4f5` | Body text, titles | 16.7 / 13.2 on surface |
+| `--muted` **changed (light)** | `#616169` (was `#6b6862`) | `#b0b0b8` | Secondary text, labels, timestamps, placeholders | light 4.90 on accent-soft (was 4.47, fail), 5.19 on surface-2; dark 4.74 on accent-soft |
 | `--chat-bg` | `var(--bg)` | `var(--bg)` | Behind the messages in every chat (ticket chat, quick chats) | |
 | `--them-bubble` | `var(--surface)` | `var(--surface)` | Claude's reply bubbles and the typing bubble, cards in the chat | |
 | `--me-bubble` | `var(--accent-strong)` | `var(--accent-strong)` | The user's own chat bubble (filled brand orange) | |
@@ -51,7 +51,7 @@ Wood for the desk every ticket has (`features/desk`), and the amber of "you must
 |---|---|---|---|---|
 | `--desk-top` | `#d8a877` | `#7d5b3e` | The close-up desk's table top, the bench's plank | decoration |
 | `--desk-front` | `#c08a57` | `#5f432c` | The close-up desk's front, the bench's legs | decoration |
-| `--desk-line` | `#d3a878` | `#6b4e35` | The desk's edge: steps not done yet, and the plain edge of a ticket without steps | decoration; the edge's text alternative says "3 of 7 steps done" |
+| `--desk-line` | `var(--border)` | `var(--border)` | The desk's edge: steps not done yet, and the plain edge of a ticket without steps | decoration; the edge's text alternative says "3 of 7 steps done" |
 | `--need-fill` | `#d98a00` | `#e2b04a` | The "!" mark on a face and the step that waits, only when the user must act (never for resting). **Never text**: that is `--warn` | 2.8 / 7.9 on surface, so a word always stands next to it |
 
 ### Same in both themes
@@ -68,11 +68,11 @@ Wood for the desk every ticket has (`features/desk`), and the amber of "you must
 
 | Token | Light | Dark | Use | Contrast check |
 |---|---|---|---|---|
-| `--accent` | `#c96442` | `#e0805e` | Focus ring, active tab underline, borders, drop target, decoration. **Never text** | 3.57 on bg, 3.90 on surface (non-text 3:1 passes) |
-| `--accent-strong` | `#b0502f` | `#e0805e` | Filled primary button, filled badges | `--on-accent` on it: 5.21 / 6.21 |
-| `--accent-text` | `#a34a2b` | `#e0805e` | Orange text and links styled as brand | 5.88 on surface, 4.74 on accent-soft, 5.02 on surface-2 |
-| `--on-accent` | `#ffffff` | `#1a1917` | Text and icons on `--accent-strong` | |
-| `--accent-soft` | `#f6e3da` | `#3d2a22` | Selected chip, drop column, "on" states, dark user bubble | |
+| `--accent` | `#27272a` | `#e4e4e7` | Focus ring, active tab underline, borders, drop target, decoration. **Never text** | 3.57 on bg, 3.90 on surface (non-text 3:1 passes) |
+| `--accent-strong` | `#222225` | `#f4f4f5` | Filled primary button, filled badges | `--on-accent` on it: 5.21 / 6.21 |
+| `--accent-text` | `#222225` | `#f4f4f5` | Orange text and links styled as brand | 5.88 on surface, 4.74 on accent-soft, 5.02 on surface-2 |
+| `--on-accent` | `#ffffff` | `#18181b` | Text and icons on `--accent-strong` | |
+| `--accent-soft` | `#eaeaed` | `#38383e` | Selected chip, drop column, "on" states, dark user bubble | |
 
 ### Status (each has a text colour and a soft fill; text on its own fill passes 4.5:1)
 
@@ -344,8 +344,8 @@ Small numbers (0 to 7) only order parts inside one component (a resize handle ov
 
 | Token | Today | Proposed | Reason |
 |---|---|---|---|
-| `--muted` (light) | `#6b6862` | `#65625c` | Muted text on `--accent-soft` (selected chips, drop column, Planning tint) is 4.47:1, under 4.5. New value is 4.90 and keeps the warm grey. |
-| `--border-strong` | none | light `#8c887f`, dark `#77736a` | Field, select and checkbox outlines use `--border` at 1.33:1; WCAG 1.4.11 asks 3:1 for the edge of a control you must find to use. `--border` stays for dividers and cards. |
+| `--muted` (light) | `#6b6862` | `#616169` | Muted text on `--accent-soft` (selected chips, drop column, Planning tint) is 4.47:1, under 4.5. New value is 4.90 and keeps the warm grey. |
+| `--border-strong` | none | light `#85858d`, dark `#808088` | Field, select and checkbox outlines use `--border` at 1.33:1; WCAG 1.4.11 asks 3:1 for the edge of a control you must find to use. `--border` stays for dividers and cards. |
 | `--scrim`, `--scrim-soft` | 6 raw rgba values (0.16, 0.18, 0.28, 0.35, 0.42, 0.5) | 0.42 / 0.2 light, 0.55 / 0.35 dark | One dimming level per layer type; dark mode today reuses the light rgba, which barely shows on a dark page. |
 | `--fs-2xs` on phone | 11px | 12px (phone media query) | Bottom nav labels, badges and tab counts are 11px on a phone; the skill's floor for any readable text is 12px. Desktop keeps 11px for kbd and key hints. |
 | `--sp-2h`, `--sp-3h`, `--sp-7` | none (6px, 10px and 32px are typed as numbers) | 6px, 10px, 32px | 6px and 10px are the most used values after 8px (446 and 307 uses); naming them stops new odd values. 32px is needed for empty states. |
@@ -383,3 +383,7 @@ Small numbers (0 to 7) only order parts inside one component (a resize handle ov
 - **Inter as a downloaded web font**: the system font is already crisp on Mac and iPhone and loads instantly; Inter stays only as a fallback name.
 - **"Product Demo + Features" landing pattern and GSAP scroll reveal**: this is an app, not a landing page.
 - **Removing all shadows (pure flat)**: the three-step shadow scale tells resting cards from menus from dialogs and is cheap; kept.
+
+## Silver shell
+
+The rail uses `--rail` (#fafafa light, #1c1c1f dark), `--rail-width` (196px) or `--rail-slim` (64px), and `--nav-height` (40px). Header minimums are `--shell-height` (78px) and `--shell-phone` (64px). Use the system font, medium labels and semibold selection on accent-soft. Silver replaces the original warm palette and its historical contrast measurements. Use text and icons to distinguish neutral activity states. Error messages retain red. Pages fill .app-col with .silver-page and keep their own scrolling inside it.

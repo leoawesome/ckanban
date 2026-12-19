@@ -32,9 +32,7 @@ export function AutomationCard({ slug, ticketId, uuid, proposal, saved, onOpenAu
   const done = justSaved ?? saved ?? null;
   useEffect(() => {
     if (!saved || justSaved) return;
-    // An automation list is small (a handful per board), so reading it whole is fine.
-    api.loops(slug).then((ls) => {
-      const l = ls.find((x) => x.id === saved.loopId);
+    api.loopCard(slug, saved.loopId).then(l => {
       setSavedStarts(l ? l.autoStart && l.column !== "backlog" : null);
     }).catch(() => {});
   }, [slug, saved?.loopId, !!justSaved]);
@@ -150,6 +148,7 @@ export function AutomationCard({ slug, ticketId, uuid, proposal, saved, onOpenAu
                   <button className="btn small primary" disabled={!!busy} onClick={() => connect(r)}>{busy === `c:${r.p.name}` ? "Connecting…" : "Connect"}</button>
                 )}
                 {r.need === "key" && keyFor !== r.p.name && <button className="btn small primary" onClick={() => setKeyFor(r.p.name)}>Paste a key</button>}
+                {r.need === "external" && <span className="muted small">Automations need a separate board connection.</span>}
                 {r.need === "missing" && <span className="badge blocked">not connected: connect it in Connections</span>}
                 {keyFor === r.p.name && (
                   <KeyForm name={r.p.name} claudeName={r.p.from ?? null} url={r.p.envName ? null : r.pass?.url ?? r.p.url ?? null} envName={r.p.envName} help={r.p.keyHelp} board={r.p.envName && !r.pass ? slug : undefined}

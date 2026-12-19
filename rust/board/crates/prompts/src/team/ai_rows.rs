@@ -33,7 +33,7 @@ pub static PROFILE_WRITES: Mutex<()> = Mutex::new(());
 
 /// The fields of `profile.json` the teammates write.
 fn team_keys() -> Vec<&'static str> {
-    let mut out = vec![DEFAULT_KEY, "coreOverride", JOBS_KEY, "provider"];
+    let mut out = vec![DEFAULT_KEY, "coreOverride", JOBS_KEY, "provider", "taskModels"];
     for ai in PROVIDER_IDS {
         let (m, e) = provider_setting_keys(ai);
         out.extend([m, e]);
@@ -60,14 +60,17 @@ pub fn save_profile_keeping_team(root: &Path, slug: &str, mut next: Map<String, 
 
 /// Saves only what `after` changed against `before` (the settings page's save), on top of the file as it is now.
 /// Answers what was saved.
-pub fn save_profile_changes(root: &Path, slug: &str, before: &Map<String, Value>, after: &Map<String, Value>) -> Result<Map<String, Value>, String> {
+pub fn save_profile_changes(root: &Path, slug: &str, before: &Map<String, Value>, after: &Map<String, Value>) -> Result<Map<String, Value>, Fail> {
     let _p = PROFILE_WRITES.lock();
     let file = ckanban_core::DataDir::new(root.to_path_buf()).profile_dir(slug).join("profile.json");
-    let mut next = read_object_strict(&file)?.unwrap_or_else(|| before.clone());
+    let mut next = read_object_strict(&file).map_err(|e| Fail::new(500, e))?.ok_or_else(|| Fail::new(404, "Board no longer exists"))?;
+    if after.get("taskModels") != before.get("taskModels") && next.get("taskModels") != before.get("taskModels") {
+        return Err(Fail::new(409, "Task choices changed during save. Try again."));
+    }
     for (k, v) in after.iter().filter(|(k, v)| before.get(*k) != Some(*v)) {
         next.insert(k.clone(), v.clone());
     }
-    write_json(&file, &Value::Object(next.clone()), formats::PROFILE).map_err(|e| e.to_string())?;
+    write_json(&file, &Value::Object(next.clone()), formats::PROFILE).map_err(|e| Fail::new(500, e.to_string()))?;
     Ok(next)
 }
 
@@ -440,6 +443,13 @@ impl Team {
         let name = presets::preset_name(name);
         let row = |n: &str| who.get(n).ok_or_else(|| Fail::new(404, format!("no teammate \"{n}\" on this board")));
         let legacy = scope == "board" && who.core_agent.is_none();
+        let inherit = |p: &mut Obj| {
+            if global.as_ref().is_some_and(|g| g.contains_key("keepNamedDefaults")) || who.core_agent.is_none() {
+                p.insert("coreOverride".into(), Value::Null);
+            } else {
+                p.shift_remove("coreOverride");
+            }
+        };
         match scope {
             "core" => {
                 let shared = row(&name)?;
@@ -448,12 +458,12 @@ impl Team {
                 }
                 match local {
                     None => {}
-                    Some(Value::Null) => { next.shift_remove("coreOverride"); }
+                    Some(Value::Null) => { inherit(&mut next); }
                     Some(Value::String(n)) => { row(n)?; next.insert("coreOverride".into(), n.clone().into()); }
                     _ => return Err(Fail::new(400, "Choose a board teammate or use the core agent")),
                 }
             }
-            "inherit" => { next.shift_remove("coreOverride"); }
+            "inherit" => { inherit(&mut next); }
             "board" => set_board_default(&mut next, &who, &runs_on(row(&name)?, &ais)),
             _ => return Err(Fail::new(400, "Unknown default scope")),
         }
@@ -463,6 +473,9 @@ impl Team {
         }
         if scope == "core" && who.core_agent.as_ref() != Some(&name)
             && let Err(e) = self.patch_global(|m| {
+                if !m.contains_key("coreAgent") {
+                    m.insert("keepNamedDefaults".into(), true.into());
+                }
                 m.insert("coreAgent".into(), name.into());
                 bump_core(m);
             })
@@ -666,6 +679,15 @@ impl Team {
                 swap(m.get_mut("coreAgent"));
                 swap_jobs(m.get_mut("jobs"));
             })?;
+            let _p = PROFILE_WRITES.lock();
+            let file = self.dir.root.join("team-defaults.json");
+            if let Some(mut defaults) = read_object_strict(&file).map_err(|e| Fail::new(500, e))?
+                && let Some(Value::Object(rows)) = defaults.get_mut("taskModels")
+                && rows.values().any(|r| r.get("teammate").and_then(Value::as_str) == Some(old))
+            {
+                rows.values_mut().for_each(|r| swap(r.get_mut("teammate")));
+                write_json(&file, &Value::Object(defaults), formats::PROFILE).map_err(|e| Fail::new(500, e.to_string()))?;
+            }
         }
         let boards = if level == Level::Global { self.boards() } else { vec![slug.to_string()] };
         for b in boards {

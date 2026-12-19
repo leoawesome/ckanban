@@ -8,6 +8,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
+import { parseTicketFile } from "./files";
+import { startLegacyDaemon } from "./legacy-team";
 import { dropRunTemp, Golden } from "./golden";
 
 const SLUG = "writes";
@@ -209,7 +211,8 @@ let d: Daemon;
 let steps: Step[] = [];
 
 beforeAll(async () => {
-  d = await startDaemon({ before: ({ home }) => seed(home) });
+  // Bun's recorded ticket bytes predate saved teammate IDs.
+  d = await startLegacyDaemon({ before: ({ home }) => seed(home) });
 }, 60_000);
 
 afterAll(async () => {
@@ -250,3 +253,28 @@ describe("writes as Bun's did", () => {
     }
   }, 120_000);
 });
+
+test("a fresh board saves Design with its first Team default and rejects unknown kinds", async () => {
+  const fresh = await startDaemon();
+  const board = "/api/profiles/fresh";
+  try {
+    await until(() => existsSync(join(fresh.home, "bots-v1/active/index.json")), 30_000, "published bot registry");
+    expect((await fresh.api("POST", "/api/profiles", { name: "Fresh", path: fresh.project })).status).toBe(201);
+    expect((await fresh.api("GET", board + "/teammates")).data.needsFirst).toBe(true);
+    expect(await fresh.api("POST", board + "/tickets", { title: "Early" })).toMatchObject({
+      status: 409, data: { error: "Choose a saved bot in Team" },
+    });
+    const first = await fresh.api("POST", board + "/teammates/first", { ai: "claude", name: "Pip" });
+    expect(first.status).toBe(201);
+    expect(first.data.default).toMatch(/^[0-9a-f]{32}$/);
+    const made = await fresh.api("POST", board + "/tickets", { title: "Layout", kind: "design" });
+    expect(made.status).toBe(201);
+    const saved = join(fresh.home, "profiles", "fresh", "tickets", made.data.id, "ticket.md");
+    expect(parseTicketFile(readFileSync(saved, "utf8")).meta).toMatchObject({ kind: "design", teammate: first.data.default });
+    expect(await fresh.api("POST", board + "/tickets", { title: "Unknown", kind: "nope" })).toMatchObject({
+      status: 400, data: { error: "kind must be one of explore, design, build, test, review, fix, group, round, with_you" },
+    });
+  } finally {
+    await fresh.stop();
+  }
+}, 60_000);

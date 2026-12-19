@@ -195,8 +195,8 @@ export function wouldLoop(tickets: FamilyTicket[], id: string, parent: string): 
  * ticket that needs the user live (a phone test, an approval): it talks to the user in its main ticket's chat. Old
  * tickets have none.
  */
-export type TicketKind = "explore" | "build" | "test" | "review" | "fix" | "group" | "round" | "with_you";
-export const TICKET_KINDS: TicketKind[] = ["explore", "build", "test", "review", "fix", "group", "round", "with_you"];
+export type TicketKind = "explore" | "design" | "build" | "test" | "review" | "fix" | "group" | "round" | "with_you";
+export const TICKET_KINDS: TicketKind[] = ["explore", "design", "build", "test", "review", "fix", "group", "round", "with_you"];
 
 /**
  * A tool ticket ("task"): no Your turn of its own; it lives in its main ticket's Family tab and reports there. "With

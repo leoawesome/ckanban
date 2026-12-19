@@ -33,6 +33,8 @@ test("Done search keeps partial results and retries without reporting a false ze
   try {
     root.render(createElement(App));
     await wait(() => has("Opal"));
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "/" }));
+    await wait(() => document.activeElement === document.querySelector(".search input"));
     const input = document.querySelector<HTMLInputElement>(".search input")!;
     const type = (value: string) => {
       input.focus();
@@ -85,8 +87,78 @@ test("Done search keeps partial results and retries without reporting a false ze
     await Bun.sleep(30);
     expect(has("Quartz finished")).toBe(false);
     expect(has("No matching tickets")).toBe(true);
+    document.querySelector<HTMLButtonElement>('[aria-label="Schedules"]')!.click();
+    await wait(() => !!document.querySelector(".routine-page"));
+    document.querySelector<HTMLButtonElement>('[aria-label="Automations"]')!.click();
+    await wait(() => document.querySelector(".routine-page h2")?.textContent === "Automations");
+    document.querySelector<HTMLButtonElement>('[aria-label="Connections"]')!.click();
+    await wait(() => !!document.querySelector(".cx-modal"));
+    expect(document.querySelector(".app-col .cx-modal")).toBeTruthy();
+    expect(document.querySelector(".routine-page")).toBeNull();
+    document.querySelector<HTMLButtonElement>('.silver-link[aria-label="Board"]')!.click();
+    await wait(() => !!document.querySelector(".search input") && !document.querySelector(".routine-page"));
+    window.happyDOM.setInnerWidth(390);
+    await wait(() => !!document.querySelector(".phone-nav"));
+    document.querySelector<HTMLButtonElement>(".board-search-btn")!.click();
+    await wait(() => !!document.querySelector(".silver-header.searching"));
+    expect(document.querySelector(".silver-header .phone-only.topbar-icon") === null).toBe(true);
+  } finally {
+    window.happyDOM.setInnerWidth(1280);
+    root.unmount();
+    globalThis.fetch = original;
+  }
+});
+
+test("Connections stays available before the first board is created", async () => {
+  window.happyDOM.setInnerWidth(1280);
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (path: string) => new URL(path, location.href).pathname === "/api/profiles"
+    ? Response.json([]) : new Promise(() => {})) as unknown as typeof fetch;
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  try {
+    root.render(createElement(App));
+    for (let i = 0; i < 100 && !document.body.textContent?.includes("No boards yet"); i++) await Bun.sleep(10);
+    expect(document.body.textContent).toContain("No boards yet");
+    document.querySelector<HTMLButtonElement>('.silver-link[aria-label="Connections"]')!.click();
+    await Bun.sleep(20);
+    expect(!!document.querySelector(".app-col .cx-modal")).toBe(true);
   } finally {
     root.unmount();
+    globalThis.fetch = original;
+  }
+});
+
+test("phone chat Back keeps the current routine and list position", async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (path: string) => {
+    const p = new URL(path, location.href).pathname;
+    if (p === "/api/profiles") return Response.json([{ slug: "west", name: "West", path: "/west" }]);
+    if (p.endsWith("/tickets")) return Response.json({ tickets: [], doneTotal: 0 });
+    if (p.endsWith("/teammates")) return Response.json({ teammates: [{ name: "sam", runsOn: { ai: "claude" } }] });
+    if (p === "/api/floating-ais") return Response.json({ ais: [{ id: "teammate:sam", name: "Sam", kind: "claude", floating: true }] });
+    return new Promise(() => {});
+  }) as unknown as typeof fetch;
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  const find = async (selector: string) => {
+    for (let i = 0; i < 100 && !document.querySelector(selector); i++) await Bun.sleep(10);
+    const el = document.querySelector<HTMLElement>(selector);
+    if (!el) throw Error(selector);
+    return el;
+  };
+  try {
+    root.render(createElement(App));
+    (await find('[aria-label="Schedules"]')).click();
+    const list = await find(".routine-list");
+    window.happyDOM.setInnerWidth(390);
+    await find(".phone-nav");
+    list.scrollTop = 250;
+    (await find(".ai-fab")).click();
+    (await find('.ask-route [aria-label="Back to Schedules"]')).click();
+    await find(".app:not(.ask-route)");
+    expect(document.querySelector(".routine-list")?.scrollTop).toBe(250);
+  } finally {
+    root.unmount();
+    window.happyDOM.setInnerWidth(1280);
     globalThis.fetch = original;
   }
 });

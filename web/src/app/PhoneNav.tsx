@@ -1,16 +1,16 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useWantUsage } from "../hooks/useProviders";
 import type { MenuItem } from "./HeaderMenu";
-import { BoardIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, InboxIcon, MoreIcon } from "../components/icons";
+import { PanelsIcon, TeamIcon, BoardIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, InboxIcon, MoreIcon } from "../components/icons";
 import { useBackEntry } from "./backEntry";
 import { useFocusTrap, useLayer } from "../lib/layers";
 import { useBackdropClose, useSwipeClose } from "../lib/sheet";
 import { usePhone } from "../hooks/usePhone";
 
-/** The screens the bottom bar switches between. Team has no tab: it opens from the More sheet (its first item). */
-export type PhoneTab = "board" | "inbox" | "ask" | "team";
+/** The screens the bottom bar switches between. */
+export type PhoneTab = "board" | "inbox" | "ask" | "team" | "settings" | "connections";
 /** Each screen's name, for back buttons that return to it ("‹ Inbox"). */
-export const PHONE_TAB_NAMES: Record<PhoneTab, string> = { board: "Board", inbox: "Inbox", ask: "Ask", team: "Team" };
+export const PHONE_TAB_NAMES: Record<PhoneTab, string> = { board: "Board", inbox: "Inbox", ask: "Ask", team: "Team", settings: "Board settings", connections: "Connections" };
 
 /** "Inbox, 2 urgent alerts and 5 tickets need you": the Inbox tab's name with its badge spelled out. */
 export function inboxTabSays(alerts: number, tickets: number): string | undefined {
@@ -22,11 +22,9 @@ export function inboxTabSays(alerts: number, tickets: number): string | undefine
 }
 
 /**
- * Bottom tab bar on phones (≤720px): Board · Inbox · More. The board is home. Inbox holds urgent alerts and the
- * tickets that need you (InboxPage.tsx); its number is both together, red while an urgent alert waits. Team and the
- * rest are in More, whose dot lights for live huddles, new lessons or anything else there that needs attention.
+ * Board and global pages, board tools and the More sheet.
  */
-export function PhoneNav({ tab, onTab, alerts, inbox, onMore, moreAlert, moreSays }: {
+export function PhoneNav({ tab, onTab, alerts, inbox, onTools, onMore, toolsAlert, toolsNews, teamNews }: {
   /** The tab showing; null while Alerts or a message page covers them (none is marked current). */
   tab: PhoneTab | null;
   onTab: (t: PhoneTab) => void;
@@ -34,10 +32,11 @@ export function PhoneNav({ tab, onTab, alerts, inbox, onMore, moreAlert, moreSay
   alerts: number;
   /** Tickets that need the user, on every board. */
   inbox: number;
+  onTools: () => void;
   onMore: () => void;
-  moreAlert: boolean;
-  /** What the More dot means, for screen readers. */
-  moreSays?: string;
+  toolsAlert: boolean;
+  toolsNews?: string;
+  teamNews?: string;
 }) {
   // The badge and dot are decoration: each button's name says what they mean ("Inbox, 2 urgent alerts").
   const item = (label: string, icon: ReactNode, on: boolean, onClick: () => void, badge?: ReactNode, says?: string) => (
@@ -54,9 +53,9 @@ export function PhoneNav({ tab, onTab, alerts, inbox, onMore, moreAlert, moreSay
       {item("Inbox", <InboxIcon size={20} />, tab === "inbox", () => onTab("inbox"),
         total > 0 && <span className={`pn-badge${alerts > 0 ? " urgent" : ""}`}>{total > 99 ? "99+" : total}</span>,
         inboxTabSays(alerts, inbox))}
-      {/* Team opens from More, so More is the current tab while Team shows. */}
-      {item("More", <MoreIcon size={20} />, tab === "team", onMore, moreAlert && <span className="pn-dot" />,
-        moreAlert ? moreSays ?? "something needs attention" : undefined)}
+      {item("Team", <TeamIcon size={20} />, tab === "team", () => onTab("team"), teamNews && <span className="pn-dot" />, teamNews)}
+      {item("Tools", <PanelsIcon size={20} />, false, onTools, toolsAlert && <span className="pn-dot" />, toolsAlert ? toolsNews ?? "something needs attention" : undefined)}
+      {item("More", <MoreIcon size={20} />, false, onMore)}
     </nav>
   );
 }
@@ -67,9 +66,10 @@ type SheetProps = {
   onClose: () => void;
 };
 
-export function MoreSheet({ items, footer, onClose, label = "More", children, onBack }: SheetProps & {
+export function MoreSheet({ items, footer, onClose, label = "More", children, after, onBack }: SheetProps & {
   label?: string;
   children?: ReactNode;
+  after?: ReactNode;
   onBack?: () => void;
 }) {
   // A dialog like Modal.tsx: focus moves in and returns, Tab stays inside, Esc, a swipe down and the phone's Back close
@@ -98,28 +98,27 @@ export function MoreSheet({ items, footer, onClose, label = "More", children, on
       <div ref={box} className={children ? "sheet phone-more" : "sheet"} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} {...swipe}>
         <span className="sheet-grip" aria-hidden />
         <div className="sheet-head">
-          {onBack && <button autoFocus className="icon-btn sheet-close" aria-label="Back to More" onClick={onBack}><ChevronLeftIcon /></button>}
+          {onBack && <button autoFocus className="icon-btn sheet-close" aria-label="Back to Tools" onClick={onBack}><ChevronLeftIcon /></button>}
           <span className="sheet-title">{label}</span>
           <button className="icon-btn sheet-close" aria-label="Close" onClick={onClose}><CloseIcon size={16} /></button>
         </div>
-        {children ?? items.map(row)}
+        {children ?? items.map(row)}{after}
         {footer && <div className="sheet-foot muted small">{footer}</div>}
       </div>
     </div>
   );
 }
 
-type PhoneMoreProps = SheetProps & {
+type PhoneToolsProps = SheetProps & {
   scheduleFails: number;
   connections: number;
   ais: number | null;
   runs: number | null;
   warning: string | null;
   usage: ReactNode;
-  bottom: ReactNode;
 };
 
-export function PhoneMore({ items, footer, onClose, scheduleFails, connections, ais, runs, warning, usage, bottom }: PhoneMoreProps) {
+export function PhoneTools({ items, footer, onClose, scheduleFails, connections, ais, runs, warning, usage }: PhoneToolsProps) {
   useWantUsage();
   const [detail, setDetail] = useState(false);
   const scroll = useRef<HTMLDivElement>(null);
@@ -131,7 +130,6 @@ export function PhoneMore({ items, footer, onClose, scheduleFails, connections, 
     if (!detail) link.current?.focus({ preventScroll: true });
   }, [detail]);
 
-  // Only the bottom navigation uses groups. Alerts live in Inbox and keyboard shortcuts are desktop only.
   const summary = [
     ais !== null && `${ais} AI${ais === 1 ? "" : "s"}`,
     runs !== null && `${runs} run${runs === 1 ? "" : "s"}`,
@@ -149,12 +147,12 @@ export function PhoneMore({ items, footer, onClose, scheduleFails, connections, 
   });
   const issues = [...(scheduleFails ? ["Schedules"] : []), ...(connections ? ["Connections"] : [])];
   return (
-    <MoreSheet items={[]} onClose={onClose} label={detail ? "Plan usage" : "More"}
+    <MoreSheet items={[]} onClose={onClose} label={detail ? "Plan usage" : "Tools"}
       onBack={detail ? () => setDetail(false) : undefined}>
       <div className="more-content" ref={scroll}>
         {detail ? usage : <>
           <div className="more-grid">
-            {buttons(["Team", "Board settings", "Search", "Files", "Terminal", "Browsers"], true)}
+            {buttons(["Terminal", "Files", "Connections"].filter(name => !issues.includes(name)), true)}
           </div>
           {issues.length > 0 && <><h3>Needs attention</h3>{buttons(issues)}</>}
           <button ref={link} className="sheet-item more-usage" onClick={() => {
@@ -171,12 +169,7 @@ export function PhoneMore({ items, footer, onClose, scheduleFails, connections, 
             <ChevronRightIcon aria-hidden />
           </button>
           <h3>Board tools</h3>
-          {buttons(["Schedules", "Automations", "Notifications", "Snippets", "Devices", "Connections"].filter((n) => !issues.includes(n)))}
-          <h3>Chat</h3>
-          {buttons(["Chat with…", "Choose floating chats…"])}
-          <h3>Access and help</h3>
-          {buttons(["Phone access", "Report a bug"])}
-          {bottom}
+          {buttons(["Schedules", "Automations", "Board settings"].filter((n) => !issues.includes(n)))}
           {footer && <div className="sheet-foot muted small">{footer}</div>}
         </>}
       </div>

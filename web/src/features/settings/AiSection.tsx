@@ -2,10 +2,10 @@ import { botNames } from "../../hooks/botNames";
 // Board settings → AI and models. Each card shows sign-in, usage and the default model and effort.
 // Claude also has Ultracode.
 import { useState } from "react";
-import { api } from "../../lib/api";
+import { api, type Profile } from "../../lib/api";
 import type { ProviderInfo } from "../../lib/api/types/providers";
 import { EFFORTS, MODELS, modelOptions, PROVIDERS, type ProviderId } from "../../lib/models";
-import { AI_NAMES, aiEfforts, aiModelOptions, defaultAiModel } from "../../lib/aiModels";
+import { AI_NAMES, boardAiModel, boardAiEffort, aiEfforts, aiModelOptions, defaultAiModel } from "../../lib/aiModels";
 import { providerInfo, setProviders, useProviders, useWantUsage } from "../../hooks/useProviders";
 import { Select } from "../../components/Select";
 import { RefreshIcon } from "../../components/icons";
@@ -14,7 +14,7 @@ import { aiState, aiWindows, planName, usageLine, usageWarning } from "./aiSetti
 import { usageTone } from "../usage/usage";
 import { Group, HeadAction, Row, SwitchRow } from "./settingsParts";
 import type { useBoardTeammates } from "./TasksGroup";
-import { SmallJobsRow, smallJob, type OpenTeam } from "./WhoRows";
+import { smallJob } from "./WhoRows";
 import type { BoardForm } from "./useBoardForm";
 
 /** Every AI but Claude, in the server's order: the ones with their own board model and effort. */
@@ -94,12 +94,12 @@ function AiHead({ id, info, isDefault }: { id: ProviderId; info: ProviderInfo | 
   );
 }
 
-export function AiSection({ f, team, core, local, onCore, starter, onStarter, onOpenTeam }: {
+export function AiSection({ f, team, core, local, onCore, starter, onStarter, shared, defaults, small: job, sharedSmall, setSmall, embedded }: {
+  shared: boolean; defaults: Partial<Profile>; small: string; sharedSmall: string | null; setSmall: (s: string) => void; embedded: boolean;
   core: string; local: string; onCore: (name: string) => void;
   starter?: string | null; onStarter: (name: string) => void;
   f: BoardForm; team: ReturnType<typeof useBoardTeammates>;
-  /** Close the window and open this teammate in Team. */
-  onOpenTeam?: OpenTeam;
+
 }) {
   const small = smallJob(team.list);
   const list = useProviders();
@@ -120,10 +120,11 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, on
   };
   const { boardAi, aiDefaults } = f;
   const handle = botNames(team.list);
-  const cards = aiCards(list, f);
-  const defaults = team.list?.teammates.filter(m => m.eligibleDefault !== false) ?? [];
-  const canInherit = defaults.some(m => m.name === core && m.shared);
-  const defaultChoices = (shared: boolean) => defaults.filter(m => !shared || m.shared)
+  const cards = OTHER_AIS;
+  const inherit = (value: string | null | undefined, fallback: string) => shared ? fallback : `Team default (${value || fallback})`;
+  const eligible = team.list?.teammates.filter(m => m.eligibleDefault !== false) ?? [];
+  const canInherit = eligible.some(m => m.name === core && m.shared);
+  const defaultChoices = (shared: boolean) => eligible.filter(m => !shared || m.shared)
     .map(m => ({ value: m.name, label: `@${handle(m.name)}`, hint: m.why || m.runsOn.aiName }));
   // The board's default AI: Claude, then every AI on this computer (and the board's own pick, even when it isn't).
   const choices = PROVIDERS.filter((p) => p === "claude" || p === "codex" || !!providerInfo(list, p)?.installed || p === boardAi);
@@ -141,32 +142,25 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, on
 
   return (
     <>
-      {!!team.list?.teammates.length && (
-        <>
-          <Group title="All boards" foot={<>New tickets and Ask use this teammate unless a board has its own default.<br />
-            Ask remembers your last pick until you change the core agent.
-            {!team.list.coreAgent && <><br />Your first choice replaces existing board defaults for new work.</>}</>}>
-            <Row label="Core agent">
-              <Select ariaLabel="Core agent" value={core} onChange={onCore} renderValue={option => option?.label ?? `@${handle(core)} (unavailable)`}
-                options={[
-                  ...(!team.list.coreAgent ? [{ value: "", label: "Choose a teammate" }] : []),
-                  ...defaultChoices(true),
-                ]} />
-            </Row>
-          </Group>
-          <Group title="This board only" foot={<>Existing tickets keep their teammates.
-            {starter && <div aria-live="polite">{f.name} will use @{handle(starter)}.</div>}</>}>
-            <Row label="Default teammate">
-              <Select ariaLabel="Default teammate" value={local} onChange={onStarter} renderValue={option => option?.label ?? `@${handle(local)} (unavailable)`}
-                options={[
-                  ...(core ? [{ value: "", label: `Use core agent (@${handle(core)})`, disabled: !canInherit }] : !team.list.default ? [{ value: "", label: "Choose a bot" }] : []),
-                  ...defaultChoices(false),
-                ]} />
-            </Row>
-          </Group>
-        </>
-      )}
-      {team.list?.defaultProblem && <p role="status">{team.list.defaultProblem}</p>}
+      {team.list && <Group title="New tickets" foot="Existing tickets keep their teammates. Small jobs use Claude or Gemini for summaries and quick checks.">
+        <Row label="Default teammate" help={starter ? `New tickets start with @${handle(starter)}.` : undefined}>
+          <Select ariaLabel="Default teammate" value={shared ? core : local} onChange={shared ? onCore : onStarter}
+            renderValue={option => option?.label ?? `@${handle(shared ? core : local)} (unavailable)`}
+            options={[
+              ...(!shared && core ? [{ value: "", label: `Team default (@${handle(core)})`, disabled: !canInherit }] :
+                !starter ? [{ value: "", label: "Choose a teammate" }] : []),
+              ...defaultChoices(shared),
+            ]} />
+        </Row>
+        <Row label="Small jobs" help={!shared && small?.off || undefined}>
+          <Select ariaLabel="Small jobs" value={job} onChange={setSmall}
+            renderValue={option => option?.label ?? `@${handle(job)} (unavailable)`}
+            options={[{ value: "", label: inherit(sharedSmall && `@${handle(sharedSmall)}`, "Default teammate") },
+              ...team.list.teammates.filter(m => !NO_OUTSIDE_TEXT.includes(m.runsOn.ai))
+                .map(m => ({ value: m.name, label: `@${handle(m.name)}`, hint: m.runsOn.aiName }))]} />
+        </Row>
+      </Group>}
+      {!shared && team.list?.defaultProblem && <p role="status">{team.list.defaultProblem}</p>}
 
       <Group title="Your AIs" plain foot="Used by teammates on that AI that have no model of their own. Changes apply from the next run."
         action={<HeadAction onClick={check} disabled={checking} icon={<RefreshIcon size={12} aria-hidden />}>{checking ? "Checking…" : "Check again"}</HeadAction>}>
@@ -177,15 +171,15 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, on
             <div className="bset-pair">
               <Select ariaLabel="Claude model" value={f.model} onChange={f.setModel}
                 options={[
-                  { value: "", label: f.claudeModel ? `Claude default (${f.claudeModel})` : "Claude default", hint: "follows ~/.claude/settings.json" },
+                  { value: "", label: inherit(defaults.model, f.claudeModel || "Claude default"), hint: "follows ~/.claude/settings.json" },
                   ...modelOptions(customModel),
                 ]} />
               <Select ariaLabel="Claude effort" className="bset-eff" value={f.effort} onChange={f.setEffort}
-                options={[{ value: "", label: "Default effort" }, ...EFFORTS.map((e) => ({ value: e, label: e }))]} />
+                options={[{ value: "", label: inherit(defaults.effort, "Default effort") }, ...EFFORTS.map((e) => ({ value: e, label: e }))]} />
             </div>
           </Row>
-          <SwitchRow label={<>Ultracode <span className="badge stopped">Claude only</span></>} checked={f.ultracode} onChange={f.setUltracode}
-            help="Extra agents on every big task: more thorough, uses much more of your plan." />
+          {!embedded && <SwitchRow label={<>Ultracode <span className="badge stopped">Claude only</span></>} checked={f.ultracode} onChange={f.setUltracode}
+            help="Extra agents on every big task: more thorough, uses much more of your plan." />}
         </div>
         {cards.map((id) => {
           const info = providerInfo(list, id);
@@ -199,9 +193,9 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, on
               <Row label="Model and effort">
                 <div className="bset-pair">
                   <Select ariaLabel={`${name} model`} value={v.model} onChange={(m) => setDefaults(id, { model: m })}
-                    options={[{ value: "", label: defLabel ? `${name} default (${defLabel})` : `${name} default` }, ...aiModelOptions(id, info, v.model || null)]} />
+                    options={[{ value: "", label: inherit(boardAiModel(defaults, id), defLabel || `${name} default`) }, ...aiModelOptions(id, info, v.model || null)]} />
                   <Select ariaLabel={`${name} effort`} className="bset-eff" value={v.effort} onChange={(e) => setDefaults(id, { effort: e })}
-                    options={[{ value: "", label: "Default effort" }, ...aiEfforts(id, info, v.model || def).map((e) => ({ value: e, label: e }))]} />
+                    options={[{ value: "", label: inherit(boardAiEffort(defaults, id), "Default effort") }, ...aiEfforts(id, info, v.model || (!shared && boardAiModel(defaults, id)) || def).map((e) => ({ value: e, label: e }))]} />
                 </div>
               </Row>
             </div>
@@ -209,19 +203,19 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, on
         })}
       </Group>
 
-      <Group title="Meetings and small jobs" foot={<>
+      {!embedded && <Group title="Meetings" foot={<>
         A teammate with an AI of its own keeps it. One that already started keeps the AI it has. Changes apply from the next run.
         {!small && ` Small jobs read text from outside, so they run only on Claude or Gemini, and on Gemini they can only read (no secret files, no web) and use the board's tools.`}
       </>}>
         <Row label={MEETING_LABEL} help="If that AI can't work, the first one that can takes its place.">
           <Select ariaLabel={MEETING_LABEL} value={f.helperAis.huddleProvider} onChange={(p) => f.setHelperAis({ ...f.helperAis, huddleProvider: p })} options={helperOptions("huddleProvider")} />
         </Row>
-        {small ? <SmallJobsRow job={small} onOpenTeam={onOpenTeam} fallback={team.list?.default ?? null} /> : team.list && !("legacyOwners" in team.list) && (
-          <Row label={SMALL_LABEL}>
+        {!small && team.list && !("legacyOwners" in team.list) && (
+          <Row label="Backup AI for small jobs">
             <Select ariaLabel={SMALL_LABEL} value={f.helperAis.helperProvider} onChange={(p) => f.setHelperAis({ ...f.helperAis, helperProvider: p })} options={helperOptions("helperProvider")} />
           </Row>
         )}
-      </Group>
+      </Group>}
     </>
   );
 }

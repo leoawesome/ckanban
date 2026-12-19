@@ -355,3 +355,47 @@ test("upgraded shortcuts and old chats stay with the original bot", async () => 
     await d.stop();
   }
 }, 90000);
+
+test("saved Team choices survive restart, preserve board exceptions and apply to new work", async () => {
+  const d = await startDaemon();
+  try {
+    await until(() => existsSync(join(d.home, "bots-v1/active/index.json")), 30000, "bot registry");
+    for (const name of ["red", "blue"]) {
+      const path = join(d.project, name);
+      mkdirSync(path);
+      expect((await d.api("POST", "/api/profiles", { name, path })).status).toBe(201);
+    }
+    const blue = "/api/profiles/blue";
+    const first = (await d.api("POST", p + "/teammates/first", { ai: "claude", name: "Pip" })).data.default;
+    const next = (await d.api("POST", p + "/teammates/create", { name: "nova", provider: "claude", scope: "global" })).data.teammate.name;
+    const patch = async (body: object) => expect((await d.api("PATCH", p, body)).status).toBe(200);
+    const assign = async (scope: string, name: string) => expect((await d.api("POST", p + "/teammates/default", { scope, name })).status).toBe(200);
+    const read = async (url: string) => (await d.api("GET", url + "?teamDefaults=1")).data;
+    const make = async (url: string) => (await d.api("POST", url + "/tickets", { title: "Normal work" })).data;
+    await assign("board", first);
+    await assign("core", next);
+    await patch({ smallJob: first });
+    await patch({ teamDefaults: {}, smallJob: next });
+    const design = { teammate: next, model: "opus", effort: "high" };
+    await patch({ teamDefaults: { taskModels: { design }, model: "sonnet", codexEffort: "low" } });
+    expect((await d.api("POST", p + "/teammates/manage", {
+      action: "rename", scope: "global", name: next, newName: "star",
+      revision: (await d.api("GET", p + "/teammates")).data.coreRevision,
+    })).status).toBe(200);
+    await patch({ taskModels: { design: { model: "", effort: "", copy: true } }, model: "haiku" });
+    d.kill();
+    await d.respawn();
+    expect(await read(p)).toMatchObject({ small: next, board: { teammateJobs: { small: first }, model: "haiku", taskModels: { design: { copy: true } } } });
+    expect((await read(blue)).shared).toMatchObject({ taskModels: { design }, model: "sonnet", codexEffort: "low" });
+    const old = await make(p);
+    expect(old.teammate).toBe(first);
+    expect(old.kind).toBeFalsy();
+    expect((await make(blue)).teammate).toBe(next);
+    await assign("inherit", "");
+    await patch({ smallJob: "" });
+    await patch({ taskModels: null, model: null });
+    expect((await read(p)).board.teammateJobs?.small).toBeUndefined();
+    expect((await make(p)).teammate).toBe(next);
+    expect((await view(d, "red", old.id)).teammate).toBe(first);
+  } finally { await d.stop(); }
+}, 60000);

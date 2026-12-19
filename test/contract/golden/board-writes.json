@@ -100,7 +100,7 @@
   "value": {
    "what": "create bad kind",
    "status": 400,
-   "data": "{\"error\":\"kind must be one of explore, build, test, review, fix, group, round, with_you\"}"
+   "data": "{\"error\":\"kind must be one of explore, design, build, test, review, fix, group, round, with_you\"}"
   }
  },
  {

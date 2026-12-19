@@ -738,10 +738,20 @@ impl RunLoop {
             ultracode = false;
         }
         let conversation = if resume { Conversation::Resume(session_id.into()) } else { Conversation::New(session_id.into()) };
-        let planning_task = t.tool && matches!(t.s("kind"), Some("explore" | "review"))
-            && self.tickets.main_of(slug, t).is_some_and(|m| matches!(m.status.as_str(), "planning" | "backlog" | "ready"));
-        let system_prompt = if planning_task {
-            Some(format!("{}\nThis is a read-only planning task. Do not change the project or start implementation. Save findings in your report.", system_prompt.unwrap_or_default()))
+        let planning_main = if t.tool && matches!(t.s("kind"), Some("explore" | "design" | "review")) {
+            self.tickets.main_of(slug, t).filter(|m| matches!(m.status.as_str(), "planning" | "backlog" | "ready"))
+        } else {
+            None
+        };
+        let system_prompt = if let Some(main) = &planning_main {
+            let mut prompt = system_prompt.unwrap_or_default();
+            prompt.push_str("\nThis is a read-only planning task. Do not change the project or start implementation. Save findings in your report.");
+            if t.s("kind") == Some("design") {
+                // The main ticket can only start from an approved mockup in its own outputs.
+                let dir = self.tickets.ticket_dir(slug, &main.id).join("outputs/mockups");
+                prompt.push_str(&format!(" Save any new HTML mockups directly in {} with unique filenames. Link them in your report.", dir.display()));
+            }
+            Some(prompt)
         } else {
             system_prompt
         };
@@ -751,7 +761,7 @@ impl RunLoop {
             model,
             effort,
             planning: refine,
-            no_edit: t.main || planning_task,
+            no_edit: t.main || planning_main.is_some(),
             tools: Some(self.tool_set(servers)),
             identity: Identity { ticket: Some(format!("{slug}/{}", t.id)), output_dir: Some(output_dir.into()), ..Default::default() },
             env: (self.opts.key_env)(slug),
@@ -954,7 +964,7 @@ impl RunLoop {
         let out = self.outputs_dir(slug, id);
         let setup = self.run_setup(slug, &t, &profile, refine, &sid, true, None, None, None, &out.to_string_lossy());
         // Claude-only: the Context panel runs Claude's own `/context` with the chat's command line (`Capabilities::context_panel`).
-        let (args, env) = (crate::provider::claude::run_args(&setup), crate::provider::claude::run_env(&setup));
+        let (args, env) = crate::provider::claude::launch_options(&setup);
         Some(crate::chat::context::ContextSpec { session_id: sid, cwd, args, env, reported: None })
     }
 

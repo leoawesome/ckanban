@@ -60,8 +60,13 @@ pub fn mcp_config(tools: &BoardTools) -> String {
 
 /// `chatArgs`: a run's flags. Its own limits first (Planning, no edits, no commands), then the claude.ai connectors
 /// the board turned off, then a narrowed run's (ask_ticket's chat reader).
-pub fn run_args(s: &RunSetup) -> Vec<String> {
+pub fn launch_options(s: &RunSetup) -> (Vec<String>, BTreeMap<String, String>) {
     let connectors = connectors::board_connector_options(s.board.get("claudeAiConnectors"));
+    // A refresh between the two reads could otherwise enable everything with an empty deny list.
+    (run_args(s, connectors.disallowed, connectors.selected), run_env(s, connectors.env))
+}
+
+fn run_args(s: &RunSetup, denied: Vec<String>, selected: Option<Vec<String>>) -> Vec<String> {
     let mut disallowed = Vec::new();
     if s.planning {
         disallowed.extend(runner::planning_disallowed_tools());
@@ -78,13 +83,28 @@ pub fn run_args(s: &RunSetup) -> Vec<String> {
     if s.guest {
         disallowed.extend(super::guest::claude_denied());
     }
-    disallowed.extend(connectors.disallowed);
+    disallowed.extend(denied);
     for t in &s.hide_tools {
         if !disallowed.contains(t) {
             disallowed.push(t.clone());
         }
     }
-    let narrow = s.narrow.clone().unwrap_or_default();
+    let mut narrow = s.narrow.clone().unwrap_or_default();
+    if let Some(names) = selected {
+        disallowed.extend(connectors::deny_unselected(&names));
+        let settings = narrow.settings.get_or_insert_default();
+        let hooks = settings.entry("hooks").or_insert_with(|| json!({}));
+        if hooks["PreToolUse"].is_null() {
+            hooks["PreToolUse"] = json!([]);
+        }
+        let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+        let command = std::env::current_exe().ok().and_then(|p| p.to_str().map(quote))
+            .map(|exe| format!("{exe} --check-connector {} || exit 2", quote(&json!(names).to_string())))
+            .unwrap_or_else(|| "exit 2".into());
+        hooks["PreToolUse"].as_array_mut().expect("board PreToolUse hooks").push(json!({
+            "matcher": "^mcp__claude_ai_", "hooks": [{"type":"command", "command":command}]
+        }));
+    }
     disallowed.extend(narrow.denied);
     let (session_id, resume) = match &s.conversation {
         Some(Conversation::Resume(id)) => (id.clone(), true),
@@ -111,10 +131,9 @@ pub fn run_args(s: &RunSetup) -> Vec<String> {
 /// `chatEnv`: a run's environment added to the daemon's: the saved keys, the connectors switch, then its
 /// identity (the board's variables win). The artifacts switch is added by `start` only (the context check has none).
 /// A chat guest gets git's guest hooks on top (`guest::run_env`).
-pub fn run_env(s: &RunSetup) -> BTreeMap<String, String> {
-    let connectors = connectors::board_connector_options(s.board.get("claudeAiConnectors"));
+fn run_env(s: &RunSetup, switches: BTreeMap<String, String>) -> BTreeMap<String, String> {
     let mut env = super::guest::run_env(s);
-    env.extend(connectors.env);
+    env.extend(switches);
     for (k, v) in s.identity.vars() {
         env.insert(k.into(), v);
     }
@@ -202,12 +221,12 @@ impl Provider for ClaudeProvider {
     }
 
     fn start(&self, setup: RunSetup, watch: RunWatch) -> RunHandle {
-        let args = run_args(&setup);
+        let (args, env) = launch_options(&setup);
         let mut o = RunOptions::new(self.bin.clone(), setup.cwd.clone(), args, watch.on_event);
         o.input = setup.prompt.clone();
         o.input_local = setup.prompt_is_command;
         o.planning = setup.planning;
-        o.env = run_env(&setup);
+        o.env = env;
         runner::artifact_env(&mut o.env, setup.features.artifacts);
         o.idle_ms = setup.keep_open_ms;
         o.stall_ms = watch.stall_ms;
@@ -324,14 +343,50 @@ mod tests {
     }
 
     #[test]
+    fn refresh_between_flags_and_env_cannot_open_all_connectors() {
+        let mut s = setup();
+        s.board.insert("claudeAiConnectors".into(), json!(["Slack"]));
+        connectors::set_known_connectors(None);
+        let (args, env) = launch_options(&s);
+        connectors::set_known_connectors(Some(&["Slack".into(), "Gmail".into()]));
+        let mut peer = setup();
+        peer.board = s.board.clone();
+        peer.identity.ticket = Some("b/t_2".into());
+        for teammate in [&s, &peer] {
+            let (a, e) = launch_options(teammate);
+            assert!(!e.contains_key("ENABLE_CLAUDEAI_MCP_SERVERS"));
+            assert!(a.join(" ").contains("mcp__claude_ai_Gmail"));
+            let settings: Value = serde_json::from_str(&a[a.iter().position(|x| x == "--settings").unwrap() + 1]).unwrap();
+            let guard = &settings["hooks"]["PreToolUse"][0];
+            assert_eq!(guard["matcher"], "^mcp__claude_ai_");
+            assert!(guard["hooks"][0]["command"].as_str().unwrap().ends_with(r#"--check-connector '["Slack"]' || exit 2"#));
+            let denied = &a[a.iter().position(|x| x == "--disallowedTools").unwrap() + 1];
+            let blocked = |tool: &str| denied.split(',').any(|rule| match rule.strip_suffix('*') {
+                Some(prefix) => tool.starts_with(prefix),
+                None => tool.starts_with(&format!("{rule}__")),
+            });
+            assert!(blocked("mcp__claude_ai_Sheets__read"));
+            assert!(blocked("mcp__claude_ai_SlackPro__read"));
+            assert!(!blocked("mcp__claude_ai_Slack__read"));
+            assert!(!blocked("mcp__board__read"));
+            assert!(!blocked("mcp__plugin_other__read"));
+        }
+        assert!(!launch_options(&setup()).0.join(" ").contains("mcp__claude_ai_"));
+        peer.board.insert("claudeAiConnectors".into(), json!("none"));
+        assert!(launch_options(&peer).1.contains_key("ENABLE_CLAUDEAI_MCP_SERVERS"));
+        connectors::set_known_connectors(None);
+        assert!(args.join(" ").contains("mcp__claude_ai_Gmail") || env.contains_key("ENABLE_CLAUDEAI_MCP_SERVERS"));
+    }
+
+    #[test]
     fn a_ticket_runs_flags_and_environment() {
-        let a = run_args(&setup());
+        let a = launch_options(&setup()).0;
         assert_eq!(&a[12..14], ["--resume", "s1"]);
         assert!(a[11].starts_with("Edit,Write,NotebookEdit,Workflow"));
         let i = a.iter().position(|x| x == "--mcp-config").unwrap();
         assert_eq!(a[i + 1], r#"{"mcpServers":{"b":{"command":"b"},"ckanban":{"command":"/bin/ck","args":["mcp"]}}}"#);
         assert!(a.contains(&"--chrome".to_string()));
-        let env = run_env(&setup());
+        let env = launch_options(&setup()).1;
         assert_eq!(env.get("CKANBAN_TICKET").map(String::as_str), Some("b/t_1"));
         assert_eq!(env.get("CKANBAN_OUTPUT_DIR").map(String::as_str), Some("/o"));
         assert_eq!(env.get("KEY").map(String::as_str), Some("v"));
@@ -341,7 +396,7 @@ mod tests {
     #[test]
     fn a_guest_never_saves_pushes_or_publishes() {
         let s = RunSetup { no_edit: false, guest: true, ..setup() };
-        let a = run_args(&s);
+        let a = launch_options(&s).0;
         let i = a.iter().position(|x| x == "--disallowedTools").unwrap();
         let denied: Vec<&str> = a[i + 1].split(',').collect();
         for r in ["Bash(git commit:*)", "Bash(git push:*)", "Bash(git -c:*)", "Bash(gh pr create:*)", "Bash(git branch:*)", "Bash(git stash:*)"] {
@@ -349,7 +404,7 @@ mod tests {
         }
         assert!(!denied.contains(&"Edit") && !denied.contains(&"Write") && !denied.contains(&"Bash"), "{denied:?}");
         // Not a guest: none of it.
-        let a = run_args(&RunSetup { no_edit: false, ..setup() });
+        let a = launch_options(&RunSetup { no_edit: false, ..setup() }).0;
         assert!(!a.iter().any(|x| x.contains("git commit")));
     }
 
@@ -358,8 +413,8 @@ mod tests {
     #[test]
     fn a_guest_runs_like_a_normal_run_of_its_ticket() {
         for normal in [RunSetup { no_edit: false, ..setup() }, RunSetup { no_edit: false, planning: true, ..setup() }, setup()] {
-            let n = run_args(&normal);
-            let g = run_args(&RunSetup { guest: true, ..normal.clone() });
+            let n = launch_options(&normal).0;
+            let g = launch_options(&RunSetup { guest: true, ..normal.clone() }).0;
             let after = |a: &[String], f: &str| a.iter().position(|x| x == f).map(|i| a[i + 1].clone());
             for f in ["--permission-mode", "--settings", "--allowedTools", "--mcp-config", "--model"] {
                 assert_eq!(after(&g, f), after(&n, f), "{f}");

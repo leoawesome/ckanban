@@ -214,7 +214,7 @@ export function cardDesk(t: DeskTicket, ai: string, o: { now: number; works?: st
   if (t.status === "done") return line("done", "Done", "", "idle", { edge: null });
   if (working) {
     const quiet = t.stalled?.minutes ? `quiet for ${t.stalled.minutes} min` : "";
-    return line("working", "Working", quiet || (s.steps ? `${s.now} of ${s.steps}` : ""), "working");
+    return line("working", "Working", quiet || (s.steps ? `Step ${s.now} of ${s.steps}` : ""), "working");
   }
   const back = at(d.restsTill, now);
   const far = d.meeting ? (d.meeting.total ? `${d.meeting.done} of ${d.meeting.total} done` : "") : "";

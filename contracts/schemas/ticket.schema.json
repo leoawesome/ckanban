@@ -9,7 +9,7 @@
   "$defs": {
     "status": { "enum": ["backlog", "planning", "ready", "in_progress", "review", "done"] },
     "outcome": { "enum": [null, "done", "blocked", "failed", "stopped", "needs_input", "limit"] },
-    "kind": { "enum": [null, "explore", "build", "test", "review", "fix", "group", "round", "with_you"] },
+    "kind": { "enum": [null, "explore", "design", "build", "test", "review", "fix", "group", "round", "with_you"] },
     "obj": { "type": "object", "additionalProperties": true },
     "nullableObj": { "type": ["object", "null"], "additionalProperties": true },
     "strings": { "type": "array", "items": { "type": "string" } }

@@ -900,7 +900,7 @@ Example answer:
 | POST | `/api/mcp/:name/login-paste` | `{text}`; user only | 200 `McpState` | 403, `McpError` |
 | POST | `/api/mcp/:name/cancel-login` | user only | 200 `McpState` | 403 |
 | POST | `/api/mcp/:name/logout` | user only | 200 `McpState` | 403, `McpError` |
-| POST | `/api/mcp/:name/recheck` | user only | 200 `McpState` (a claude.ai connector: checked with `claude mcp get`, taken off Claude's needs-sign-in list once connected; one no check names keeps its status) | 403, 502 couldn't check (not a claude.ai connector, or not in the list) |
+| POST | `/api/mcp/:name/recheck` | user only | 200 `McpState` | 403, 502 couldn't check |
 | GET | `/api/mcp/:name/config` | query `board?`; user only (read) | 200 `McpManager.config()` | 403, `McpError` |
 | GET | `/api/agents` | | 200 `AgentRegistry.status()` (agents.ts) | |
 | POST | `/api/agents/:id/install` | `:id` in `AGENT_IDS`; user only | 200 status | 403, 404 unknown id, `AgentError` |
@@ -920,14 +920,16 @@ Example answer:
 | PATCH | `/api/passes/:id` | `{secret}`; user only | 200 `PassView` | 403, `PassError` |
 | DELETE | `/api/passes/:id` | user only | 204 | 403, `PassError` |
 | POST | `/api/passes/:id/authorize` | user only | 200 `{url}` | 403, `PassError` |
-| GET | `/api/connections` | | 200 `{connections: Connection[], claude: ClaudeOwn[], boards: {slug, name}[], ais: {id, name, installed}[]}` | 500 passes file unreadable |
-| POST | `/api/connections` | `{url, name?}` sign-in; `{url, secret, name?}` key for a server; `{fromClaude: "<Claude server name>"}` Share with every AI; `{claudeName}` a program from Claude's settings. Optional `ais`, `automations`, `boards`. User only | 201 `Connection` (`mcp` starts `pending`) | 403; 400 bad url or fields, unknown AI or board; 404 `fromClaude`/`claudeName` not in Claude's list; 409 same address and name already listed (one entry per account), or the same program; 409 `code: "no_registration"` for a host that stays Claude only (Slack) |
+| GET | `/api/connections` | query `board?` adds `teammateAccess: string[]` for a known board (connected Claude account tools enabled for new runs) | 200 `{connections: Connection[], claude: ClaudeOwn[], boards: {slug, name}[], ais: {id, name, installed}[]}` | 500 passes file unreadable |
+| POST | `/api/connections` | `{url, name?}` sign-in; `{url, secret, name?}` key for a server; `{fromClaude: "<Claude server name>"}` Share a Claude Code tool with every AI (account connectors return 409); `{claudeName}` a program from Claude's settings. Optional `ais`, `automations`, `boards`. User only | 201 `Connection` (`mcp` starts `pending`) | 403; 400 bad url or fields, unknown AI or board; 404 `fromClaude`/`claudeName` not in Claude's list; 409 same address and name already listed (one entry per account), or the same program; 409 `code: "no_registration"` for a host that stays Claude only (Slack) |
 | PATCH | `/api/connections/:id` | any of `{name, ais: {claude?, codex?, gemini?, grok?}, automations, boards: "all" \| slug[]}`; user only | 200 `Connection` | 403, 400 unknown AI or board or a wrong type, 404 (a key for scripts is no connection) |
 | POST | `/api/connections/:id/sign-in` | user only; also "Sign in again" | 200 `{url}` (open it; `GET /api/passes/oauth/callback` finishes and sets `signedInAt`) | 403, 404, `PassError` (409 `no_registration` also adds the host to `connections-unshareable.json`) |
 | POST | `/api/connections/:id/sign-out` | user only | 200 `Connection` (`status: "pending"`, tokens dropped, switches kept) | 403, 404, 400 not a sign-in |
 | DELETE | `/api/connections/:id` | query `force=1` to delete one automations use; user only | 204 | 403, 404, 409 `code: "in_use"` naming the automations |
 | GET | `/api/connections/:id/tools` | query `claim?` (a run's live claim) | 200 `{name, description?}[]` (as `/api/passes/:id/tools`; kept in memory, fetched again in the background after 10 minutes). Only the user, or a run's live `claim` on the local listener that was offered this connection while it is on for the run's AI and board, gets it from the service (which may renew the sign-in); anyone else (a run's `ckanban` tools, other programs) gets only the list kept from before and never touches the sign-in | 404, 409 `code: "not_loaded"` nothing kept yet for a caller who may not load it ("ask the user to open it in Connections"), `PassError`, else 502 (masked) |
 | POST | `/api/connection-call` | `{claim, connection, method: "tools/list"\|"tools/call", params}`; local listener only; for `ckanban connection-mcp`, never the browser | 200 the JSON-RPC `result` as the service sent it (masked) | 403 with the reason (phone or Cloudflare listener, no or released claim, a connection the run wasn't given, removed, off for the run's AI or board), 400 bad method or tool name, 502 the service's error (masked) |
+
+Account connectors (names starting with `claude.ai `) are read-only. Named MCP management and config routes and adding a tool with that prefix return 403.
 
 - Connections (`rust/src/outside/signin/connections.rs`, `runs.rs`, `shape.rs`): the passes file seen as one list
   for every AI and the automations. A key for scripts (`kind: "key"` with `envName`, no `url`) never shows here (Keys
@@ -2063,16 +2065,20 @@ teammate leaves tasks that exist. Who, first match wins:
    starts its checks with "Reviewed by the same teammate that built it: no other teammate could work.";
 4. whoever is at the main ticket's desk now.
 
-Model and effort, each: the call's; else the row's, on the AI it was saved for; else for `build`, `fix` and `test` the
+Model and effort, each: the call's; else the row's, on the AI it was saved for; else for `design`, `build`, `fix` and `test` the
 teammate's own (Claude's own teammate: only where lighter than the usual); else the usual: Claude `explore` and `with_you`
-sonnet medium, `build`, `fix` and `test` opus medium, `review` fable high, `group` and `round` sonnet low; another AI
+sonnet medium, `design`, `build`, `fix` and `test` opus medium, `review` fable high, `group` and `round` sonnet low; another AI
 the board's setting for it (`codexModel`, `codexEffort`...), else none. A task whose teammate rests waits as a desk does (`waitsForAi.desk`). Setting
 `provider` to another AI on a task without a conversation takes the teammate off it.
 
 `PATCH /api/profiles/:slug` `taskModels`: kind → `{model, effort, provider?, teammate?}`, null clears. `teammate` must
 exist (400) and is saved with its AI as `provider`, so an older version reads the row; `model` and `effort` are checked
-against that AI. `""` for one: the usual; a row with nothing in it, or (except `build`, `fix`, `test`) with today's usual
-values, isn't kept. A row equal to the saved one always is. Renaming a teammate renames it here.
+against that AI. `""` picks the usual value. Use `{model:"", effort:"", copy:true}` for a board copy even when Team
+names someone. Removing the board row restores inheritance. Global legacy renames also update Team rows.
+Send `expectedTaskModels` beside `taskModels` (inside `teamDefaults` for Team), with the map as opened or last
+saved, or null if empty. Only changed kinds are applied. Conflicting changes return 409. Use the returned map
+as the next baseline. Without this field the map is replaced as before. Explicit built-ins persist except for
+legacy board replacements without Team task rows, which still omit redundant values outside Design, Build, Fix and Test.
 
 **The board's helpers.** The board settings `huddleProvider` and `helperProvider` pick the AI
 of its huddle helpers and its short helper answers (side calls); each is an AI id or
@@ -2613,3 +2619,14 @@ discards the draft. A deferred due slot stays eligible on the next idle tick.
 
 Standalone `ckanban ticket routines ID '[JSON object]'` (omit the final argument to view) and MCP
 `bot_routines` (same body plus id and optional profile) use this endpoint. Board runs cannot operate it.
+
+### Team defaults
+
+GET `/api/profiles/:slug?teamDefaults=1` returns the raw `board`, `shared` choices from
+`team-defaults.json` and the global `small` job assignment. PATCH the profile with
+`{teamDefaults: {model, effort, mainModel, codexModel, codexEffort, …, taskModels}}`
+to change shared model fields or replace the shared task map. These changes require a user request.
+Board fields take precedence when nonempty. Task rows override by kind, with
+`{copy:true,model:"",effort:""}` for an explicit ordinary desk selection. Remove the
+row to inherit again. PATCH `{smallJob: id}` for this board or include `teamDefaults: {}`
+for all boards. An empty ID clears that scope. Default teammates use the existing teammate routes.

@@ -31,10 +31,11 @@ export interface ModelPick {
 /** Board setting "Who does tasks" (contracts/api.md): only the kinds the user changed; "" for a model or effort: the usual one. */
 export type TaskModels = Partial<Record<TicketKind, ModelPick>>;
 
-/** Claude's usual model and effort per kind of task. Build, fix and test run on their teammate's own instead (Claude's
+/** Claude's usual model and effort per kind of task. Design, build, fix and test run on their teammate's own instead (Claude's
  *  own teammate: these, or its own where lighter). The server's `KIND_DEFAULTS` says the same. */
 export const KIND_DEFAULTS: Record<TicketKind, { model: string; effort: string }> = {
   explore: { model: "sonnet", effort: "medium" },
+  design: { model: "opus", effort: "medium" },
   build: { model: "opus", effort: "medium" },
   fix: { model: "opus", effort: "medium" },
   test: { model: "opus", effort: "medium" },
@@ -46,7 +47,8 @@ export const KIND_DEFAULTS: Record<TicketKind, { model: string; effort: string }
 
 /** The rows of the "Who does tasks" table, one per kind. */
 export const TASK_ROWS: { kind: TicketKind; label: string; what: string }[] = [
-  { kind: "explore", label: "Look things up", what: "Finds files and facts" },
+  { kind: "explore", label: "Research", what: "Finds files and facts" },
+  { kind: "design", label: "Design", what: "Creates layouts and mockups" },
   { kind: "build", label: "Build", what: "Writes the code" },
   { kind: "fix", label: "Fix", what: "Repairs what a check found" },
   { kind: "test", label: "Test", what: "Tries it in the app or browser" },

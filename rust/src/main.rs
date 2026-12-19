@@ -44,6 +44,18 @@ fn main() -> ExitCode {
     // board, so every one of them knows all the AIs.
     ckanban_board::provider::install_ais();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Internal Claude PreToolUse hook. Never print the tool input or start the daemon.
+    if args.first().is_some_and(|arg| arg == "--check-connector") {
+        let names = args.get(1).and_then(|s| serde_json::from_str::<Vec<String>>(s).ok());
+        let event = serde_json::from_reader(std::io::stdin().lock()).ok();
+        if let (Some(names), Some(event)) = (names, event) {
+            if ckanban_board::runs::connectors::permits_call(&names, &event) {
+                return ExitCode::SUCCESS;
+            }
+        }
+        eprintln!("This connector is unavailable on this board.");
+        return ExitCode::from(2);
+    }
     // `ckanban-rs mcp`: the board's stdio MCP server (src/mcp/, the port of `ckanban mcp`).
     if args.len() == 1 && args[0] == "mcp" {
         return mcp::main();

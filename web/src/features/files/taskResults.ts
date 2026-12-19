@@ -35,7 +35,7 @@ export function resultBadge(r: Pick<ResultCard, "outcome" | "verdict" | "kind">)
   return { text: "Failed", tone: "fail" };
 }
 
-const MATES: Record<string, string> = { build: "Builder", test: "Tester", review: "Reviewer", explore: "Explorer", fix: "Fixer" };
+const MATES: Record<string, string> = { build: "Builder", test: "Tester", review: "Reviewer", explore: "Explorer", design: "Designer", fix: "Fixer" };
 
 /** The teammate a task kind is: its name and colour key (`k-<key>` in styles.css). Unknown or none: a grey "Task". */
 export function mateOf(kind: string | null | undefined): { key: string; name: string } {

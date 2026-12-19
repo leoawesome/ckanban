@@ -131,6 +131,7 @@ export interface ClaudeOwn {
 }
 
 export interface ConnectionsState {
+  teammateAccess?: string[];
   connections: Connection[];
   claude: ClaudeOwn[];
   boards: { slug: string; name: string }[];

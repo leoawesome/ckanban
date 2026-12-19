@@ -572,7 +572,7 @@ pub static REPLY_RULE: LazyLock<String> = LazyLock::new(|| cat!("# How to write 
 
 pub const KEYS_RULE: &str = "When you need a key or token from the user (an API key, a personal access token), don't ask them to paste it in the chat or into a file: call the ckanban `ask_keys` tool, then end your turn; never print, echo, cat or log a value. Before putting a key into a file that already exists, call `backup_file` with its path first.";
 
-pub const CONNECT_RULE: &str = "When one of Claude's tools you need isn't connected (a service like Gmail or Linear that the user signs in to), don't tell the user to open Connections: call the ckanban `ask_connection` tool, then end your turn.";
+pub const CONNECT_RULE: &str = "Access to claude.ai connectors is managed outside the board. Never ask to connect them here. When another Claude Code tool needs a sign-in, don't tell the user to open Connections: call the ckanban `ask_connection` tool, then end your turn.";
 
 const NOT_TECHNICAL: &str = "The user may not be technical: explain results in plain words; if there's no git, just edit the files and list what changed.";
 pub static PLAIN_WORDS: LazyLock<String> = LazyLock::new(|| cat!(NOT_TECHNICAL, " ", *WRITING_RULE, " ", KEYS_RULE, " ", CONNECT_RULE, " ", QUICK_REPLIES_RULE, " ", RESTART_REPLY_RULE));

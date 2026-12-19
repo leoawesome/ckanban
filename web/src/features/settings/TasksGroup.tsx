@@ -3,7 +3,7 @@ import { botNames } from "../../hooks/botNames";
 // it (a copy of whoever is at the desk, or a teammate), its model and its effort. On a phone each row is a block
 // (styles.css .bset-tasks). What a row means and saves: taskWho.ts.
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { api } from "../../lib/api";
+import { api, type Profile } from "../../lib/api";
 import type { ProviderInfo } from "../../lib/api/types/providers";
 import type { BoardTeammate, BoardTeammates } from "../../lib/api/types/teammates";
 import { EFFORTS, modelOptions, pickerLabel, PROVIDERS, TASK_ROWS, type ProviderId } from "../../lib/models";
@@ -49,7 +49,7 @@ function cant(m: BoardTeammate, info: ProviderInfo | null, now: number): string 
   return line && line[0].toUpperCase() + line.slice(1);
 }
 
-export function TasksGroup({ f, team, list, inUse }: { f: BoardForm; team: ReturnType<typeof useBoardTeammates>; list: ProviderInfo[] | null; inUse: OtherAi[] }) {
+export function TasksGroup({ f, team, list, inUse, defaults }: { defaults?: Partial<Profile>; f: BoardForm; team: ReturnType<typeof useBoardTeammates>; list: ProviderInfo[] | null; inUse: OtherAi[] }) {
   const { list: mates, failed, load } = team;
   const saved = useSavedAvatars();
   const now = useNow();
@@ -84,8 +84,8 @@ export function TasksGroup({ f, team, list, inUse }: { f: BoardForm; team: Retur
   ];
 
   return (
-    <Group title="Task defaults"
-      action={<HeadAction onClick={f.resetTasks} disabled={f.tasksDefault}>Reset to defaults</HeadAction>}
+    <Group title="Who does tasks"
+      action={<HeadAction onClick={f.resetTasks} disabled={f.tasksDefault}>{defaults ? "Use Team for all tasks" : "Reset tasks"}</HeadAction>}
       foot={<>
         A task gets a copy of its teammate when it is made, so later changes leave it alone. It waits while its teammate
         rests. What the main ticket picks for one task still wins.
@@ -100,12 +100,12 @@ export function TasksGroup({ f, team, list, inUse }: { f: BoardForm; team: Retur
             <td className="note-only"><span className="bset-cell-note">Whoever is at the desk</span></td>
             <td className="bset-task-model" data-l="Model">
               <Select ariaLabel="Main ticket model" className="roster-select" value={f.mainModel} onChange={f.setMainModel}
-                options={[{ value: "", label: "Same as the board's" }, ...modelOptions(f.mainModel)]} />
+                options={[{ value: "", label: defaults?.mainModel ? `Team default (${defaults.mainModel})` : "Use provider model" }, ...modelOptions(f.mainModel)]} />
             </td>
             <td className="note-only"><span className="bset-cell-note">Board's</span></td>
           </tr>
           {TASK_ROWS.map(({ kind, label, what }) => {
-            const row = f.tasks[kind];
+            const row = f.tasks[kind] ?? defaults?.taskModels?.[kind];
             const w = rowWho(row, mates);
             const pick = rowPick(row, w);
             const review = kind === "review";
@@ -124,7 +124,8 @@ export function TasksGroup({ f, team, list, inUse }: { f: BoardForm; team: Retur
             const note = w.gone ? "Unavailable. Choose a bot for new tasks." : w.mate ? cant(w.mate, infoOf(w.mate.runsOn.ai), now) : null;
             return (
               <tr key={kind}>
-                <td className="bset-task-name"><b>{label}</b><small>{what}</small></td>
+                <td className="bset-task-name"><b>{label}</b><small>{what}</small>
+                  {defaults && (f.tasks[kind] ? <HeadAction onClick={() => f.resetTask(kind)}>Use Team default</HeadAction> : <small>Team default</small>)}</td>
                 <td className="bset-task-who">
                   <Select ariaLabel={`Who does: ${label}`} className="roster-select" menuClassName="bset-who-menu" value={w.value} onChange={(v) => f.setTaskWho(kind, v, mates)}
                     options={options(w, review)}

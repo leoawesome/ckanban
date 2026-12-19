@@ -32,7 +32,7 @@ import { planOf, planPct, usdToPlanPct } from "../../lib/plan";
 const columnLabel = (status: string) => COLUMNS.find((c) => c.id === status)?.label ?? status;
 
 /** A step's kind as a word on its detail line. */
-const KIND_WORDS: Record<string, string> = { explore: "Explore", build: "Build", test: "Test", review: "Review", fix: "Fix", with_you: "With you" };
+const KIND_WORDS: Record<string, string> = { explore: "Research", design: "Design", build: "Build", test: "Test", review: "Review", fix: "Fix", with_you: "With you" };
 
 
 /** The pill class for a status word. */

@@ -1,0 +1,183 @@
+import { hashFor, parseHash } from "../../app/hash";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { api } from "../../lib/api";
+import { LoadState } from "../../components/formParts";
+import { ChevronLeftIcon } from "../../components/icons";
+import "./routine.css";
+
+// A job chip or automation card can open the page from inside a ticket.
+// Move that ticket out of the way only on entry, before phone Back entries are added.
+export function useRoutineEntry(slug: string, source: string | null | undefined, onEnter?: () => void) {
+  useLayoutEffect(() => {
+    if (!onEnter || !parseHash().ticket) return;
+    history.pushState({ ckBoard: slug }, "", hashFor(slug));
+    onEnter();
+  }, [slug, source]);
+}
+
+export function RoutinePage({ title, onClose, action, list, children, back }: {
+  title: string; onClose: () => void; action: ReactNode; list: ReactNode; children: ReactNode; back?: () => void;
+}) {
+  const scroll = useRef(0);
+  const listRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (listRef.current) listRef.current.scrollTop = scroll.current;
+  }, [!!back]);
+  return <main className="routine-page">
+    <header>
+      <button className="btn ghost" aria-label={back ? "Back to list" : "Back to board"} onClick={back ?? onClose}><ChevronLeftIcon size={20} aria-hidden /></button>
+      <h2>{title}</h2>{action}
+    </header>
+    <div className="routine-columns">
+      {!back && <div ref={listRef} className="routine-list" onScroll={e => { scroll.current = e.currentTarget.scrollTop; }}>{list}</div>}
+      {children && <div className="routine-content"><div className="routine-inner">{children}</div></div>}
+    </div>
+  </main>;
+}
+
+export function RoutineItem({ title, subtitle, status, selected, onClick }: {
+  title: string; subtitle: string; status?: string; selected: boolean; onClick: () => void;
+}) {
+  return <button className="routine-item" aria-current={selected} onClick={onClick}>
+    <strong>{title}</strong><span className="muted small">{subtitle}</span>
+    {status && <span className="routine-pill">{status}</span>}
+  </button>;
+}
+
+type Page = Awaited<ReturnType<typeof api.routineTickets>>;
+
+export function RoutineDetail({ slug, kind, id, name, status, subtitle, actions, last, next, history, setup, issue, onOpenTicket, refresh }: {
+  slug: string; kind: "loop" | "schedule"; id: string; name: string; status: string; subtitle: ReactNode;
+  actions: ReactNode; last: string; next: string; history: ReactNode; setup: ReactNode; issue?: ReactNode;
+  onOpenTicket: (id: string) => void; refresh: unknown;
+}) {
+  const [tab, setTab] = useState(0);
+  const [offset, setOffset] = useState(0);
+  const [page, setPage] = useState<Page>();
+  const [error, setError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let stale = false;
+    setError(null);
+    api.routineTickets(slug, kind, id, offset).then(result => {
+      if (stale) return;
+      if (offset && offset >= result.total) setOffset(0);
+      else setPage(result);
+    }).catch(e => { if (!stale) setError(e.message); });
+    return () => { stale = true; };
+  }, [slug, kind, id, offset, refresh, retry]);
+  const move = (to: number) => { setPage(undefined); setOffset(to); };
+  const loop = kind === "loop";
+  return <>
+    <div className="routine-line"><h2>{name}</h2><span className="routine-pill">{status}</span></div>
+    <div className="muted">{subtitle}</div>
+    <div className="routine-actions">{actions}</div>
+    <div className="routine-stats">
+      <div><small>Last {loop ? "check" : "run"}</small><strong>{last}</strong></div>
+      <div><small>Next {loop ? "check" : "run"}</small><strong>{next}</strong></div>
+      <div><small>Tickets created</small><strong>{page?.total ?? "…"}</strong></div>
+    </div>
+    {issue}
+    <div className="tabs">{["Tickets", loop ? "Last check" : "History", "Setup"].map((label, i) =>
+      <button key={label} className={i === tab ? "active" : ""} aria-pressed={i === tab} onClick={() => setTab(i)}>{label}</button>)}</div>
+    {tab === 2 ? setup : tab === 1 ? history : <>
+      <div className="routine-line"><h3>Created tickets</h3><small>Newest first</small></div>
+      {error || !page ? <LoadState error={error} onRetry={() => setRetry(n => n + 1)} rows={2} /> :
+        !page.total ? <p className="muted">No tickets created yet.</p> : <div>
+          {page.tickets.map(t => <button key={t.id} className="routine-link" onClick={() => onOpenTicket(t.id)}>
+            <small>{new Date(t.createdAt).toLocaleDateString()}</small><strong>{t.title}</strong>
+            <span className="routine-pill">{t.status.replace("_", " ")}</span>
+          </button>)}
+          {(offset > 0 || page.total > page.tickets.length) && <div className="routine-line routine-pager">
+            <button className="btn" disabled={!offset} onClick={() => move(Math.max(0, offset - 20))}>Previous</button>
+            {offset + 1} to {offset + page.tickets.length} of {page.total}
+            <button className="btn" disabled={offset + page.tickets.length >= page.total} onClick={() => move(offset + page.tickets.length)}>Next</button>
+          </div>}
+        </div>}
+    </>}
+  </>;
+}
+
+// Retain the previous page during live refresh and ignore superseded reads.
+// The server may move the offset to follow a selection or a shortened list.
+export function useRoutinePage<T extends { offset: number }>(
+  key: string, refresh: unknown, read: (offset: number) => Promise<T>, enabled = true,
+) {
+  const [page, setPage] = useState<T>();
+  const [loadedKey, setLoadedKey] = useState<string>();
+  const [failed, setFailed] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const offset = useRef(0);
+  const seq = useRef(0);
+  const manual = useRef(false);
+  const load = async (retry = false) => {
+    if (retry && manual.current) return;
+    manual.current = retry;
+    setRetrying(retry);
+    const id = ++seq.current;
+    try {
+      const data = await read(offset.current);
+      if (seq.current !== id) return;
+      offset.current = data.offset;
+      setPage(data);
+      setLoadedKey(key);
+      setFailed(false);
+    } catch {
+      if (seq.current === id) setFailed(true);
+    } finally {
+      if (seq.current === id) { setRetrying(false); manual.current = false; }
+    }
+  };
+  const [turn, setTurn] = useState(0);
+  useLayoutEffect(() => {
+    if (enabled) void load();
+    return () => { seq.current++; };
+  }, [key, refresh, turn, enabled]);
+  return {
+    page, current: loadedKey === key, load, failed, retrying, retry: () => load(true),
+    move(to: number) { offset.current = to; setTurn(n => n + 1); },
+  };
+}
+
+export function Pager({ page, move, label }: {
+  page?: { offset: number; total: number; rows: unknown[] }; move: (offset: number) => void; label: string;
+}) {
+  const ref = useRef<HTMLElement>(null);
+  const moving = useRef(false);
+  useLayoutEffect(() => {
+    if (!moving.current) return;
+    moving.current = false;
+    const parent = ref.current?.parentElement;
+    if (parent?.classList.contains("routine-list")) parent.scrollTop = 0;
+    else parent?.scrollIntoView?.({ block: "start" });
+  }, [page]);
+  if (!page || page.total <= 20) return null;
+  const { offset, rows, total } = page;
+  const go = (to: number) => { moving.current = true; move(to); };
+  return <nav ref={ref} aria-label={label} className="routine-line routine-pager">
+    <button type="button" className="btn" disabled={!offset} onClick={() => go(offset - 20)}>Previous</button>
+    <small aria-live="polite">{offset + 1} to {offset + rows.length} of {total}</small>
+    <button type="button" className="btn" disabled={offset + rows.length >= total} onClick={() => go(offset + rows.length)}>Next</button>
+  </nav>;
+}
+
+type ListRead = { failed: boolean; retrying: boolean; retry: () => void };
+
+export function ListFeedback({ name, read, loaded }: { name: string; read: ListRead; loaded: boolean }) {
+  const retry = () => {
+    if (read.retrying) return;
+    document.getElementById(`schedule-${name}`)?.focus();
+    read.retry();
+  };
+  if (!read.failed && !read.retrying) {
+    return loaded ? null : <LoadState onRetry={retry} rows={2} className="sched-loading" />;
+  }
+  return (
+    <div className="load-banner err">
+      <span role="status">{read.retrying ? `Retrying ${name}…${loaded ? " Results may be out of date." : ""}` :
+        loaded ? `Couldn't refresh ${name}. Results may be out of date.` : `Couldn't load ${name}.`}</span>
+      <button type="button" className="btn small" aria-label={`Retry ${name}`} aria-disabled={read.retrying}
+        onClick={retry}>Retry</button>
+    </div>
+  );
+}

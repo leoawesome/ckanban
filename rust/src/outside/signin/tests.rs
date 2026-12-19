@@ -773,3 +773,78 @@ async fn a_patch_keeps_slugs_unique() {
     let raw: Vec<Value> = stored(&e)["passes"].as_array().unwrap().iter().map(|p| p["slug"].clone()).collect();
     assert_eq!(raw, vec![json!("linear"), json!("linear-2")]);
 }
+
+#[tokio::test]
+async fn teammate_connections_after_restart() {
+    // Mcp owns a process-wide list. Run this fixture in isolation from parallel MCP refreshes.
+    if std::env::var_os("CKANBAN_CONNECTOR_FIXTURE").is_none() {
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["teammate_connections_after_restart", "--nocapture"])
+            .env("CKANBAN_CONNECTOR_FIXTURE", "1").status().unwrap();
+        assert!(result.success());
+        return;
+    }
+    use crate::outside::mcp::{Mcp, McpOptions};
+    let e = env();
+    let profiles = e.dir.join("profiles");
+    for (slug, setting) in [("kanban", json!(["Slack"])), ("other", json!("none")), ("mail", json!(["Gmail"]))] {
+        let path = profiles.join(slug);
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(path.join("profile.json"), json!({"slug":slug, "claudeAiConnectors":setting}).to_string()).unwrap();
+    }
+    e.sign.set_lists(Arc::new(|| vec![
+        json!({"scope":"claude.ai","name":"claude.ai Slack","status":"connected"}),
+        json!({"scope":"claude.ai","name":"claude.ai Gmail","status":"connected"}),
+    ]), Arc::new(Vec::new));
+    let fixture = &e;
+    let access = |board: &'static str| async move {
+        let path = format!("/api/connections?board={board}");
+        let (status, data) = json_of(&call(fixture, "GET", &path, Value::Null).await);
+        assert_eq!(status, 200);
+        data["teammateAccess"].clone()
+    };
+    let start = || Mcp::new(McpOptions::new(&e.dir), Arc::new(|_| {}));
+    drop(start());
+    assert_eq!(access("kanban").await, json!([]));
+    std::fs::write(e.dir.join("claude-ai-connectors.json"), r#"["Slack","Gmail"]"#).unwrap();
+    let restarted = start();
+    assert_eq!(access("kanban").await, json!(["Slack"]));
+    assert_eq!(access("other").await, json!([]));
+    assert_eq!(access("mail").await, json!(["Gmail"]));
+    assert_eq!(access("keys").await, json!(["Slack","Gmail"]));
+    assert_eq!(access("unknown").await, Value::Null);
+    drop(restarted);
+    let bin = e.dir.join("fake-claude");
+    let cache = e.dir.join("claude-ai-connectors.json");
+    let mut opts = McpOptions::new(&e.dir);
+    opts.cwd = e.dir.clone();
+    opts.config_file = e.dir.join("config.json");
+    opts.claude_bin = bin.to_string_lossy().into_owned();
+    let m = Mcp::new(opts, Arc::new(|_| {}));
+    let slack = "claude.ai Slack: https://example.invalid/mcp - ✓ Connected";
+    for (body, expected) in [
+        (format!("echo '{slack}'; echo 'unparsed service'"), json!([])),
+        (format!("echo '{slack}'"), json!(["Slack"])),
+        ("exit 1".to_string(), json!([])),
+        (format!("echo '{slack}'; echo 'claude.ai Sheets: https://example.invalid/new - ✓ Connected'"), json!(["Slack"])),
+    ] {
+        std::fs::write(&bin, format!("#!/bin/sh\n[ \"$1 $2\" = 'mcp list' ] || exit 1\n{body}\n")).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        m.refresh();
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while m.state()["checking"] == true {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }).await.unwrap();
+        assert_eq!(access("kanban").await, expected, "{body}");
+        assert_eq!(access("mail").await, json!([]));
+        assert_eq!(access("keys").await, json!(["Slack","Gmail"]));
+        if expected == json!([]) {
+            assert_eq!(std::fs::read_to_string(&cache).unwrap(), "[]");
+        }
+    }
+    std::fs::write(cache, r#"["Slack",42]"#).unwrap();
+    drop(start());
+    assert_eq!(access("kanban").await, json!([]));
+    std::fs::remove_dir_all(&e.dir).unwrap();
+}

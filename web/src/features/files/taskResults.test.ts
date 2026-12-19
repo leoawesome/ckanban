@@ -25,6 +25,7 @@ test("each task kind is a teammate; anything else is a grey Task", () => {
   expect(mateOf("build")).toEqual({ key: "build", name: "Builder" });
   expect(mateOf("test").name).toBe("Tester");
   expect(mateOf("review").name).toBe("Reviewer");
+  expect(mateOf("design")).toEqual({ key: "design", name: "Designer" });
   expect(mateOf("explore").name).toBe("Explorer");
   expect(mateOf("fix").name).toBe("Fixer");
   expect(mateOf("chore")).toEqual({ key: "task", name: "Task" });

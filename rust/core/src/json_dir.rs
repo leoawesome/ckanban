@@ -94,6 +94,20 @@ impl<T> JsonDir<T> {
         d.list.clone().unwrap_or_default()
     }
 
+    /// A page reader can reuse the current snapshot between normal background
+    /// lists. saved() invalidates it immediately. Atomic external writes change
+    /// the directory mtime, in-place edits appear on the next normal list.
+    pub fn snapshot(&mut self, dir: &Path) -> Arc<Vec<Arc<T>>> {
+        if let Some(d) = self.dirs.get(dir) {
+            if let Some(list) = &d.list {
+                if Some(d.mtime) == mtime_of(dir) && (self.o.now)() - d.checked_at < RECHECK_MS {
+                    return list.clone();
+                }
+            }
+        }
+        self.list(dir)
+    }
+
     /// Only the live entries, sorted.
     pub fn live_list(&mut self, dir: &Path) -> Arc<Vec<Arc<T>>> {
         let all = self.list(dir);

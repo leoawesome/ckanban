@@ -332,7 +332,7 @@ pub fn user_entry(name: &str, config_file: &Path) -> Option<Obj> {
 
 /// `canLogin`.
 pub fn can_login(transport: Option<&str>, scope: &str) -> bool {
-    scope == "claude.ai" || matches!(transport, Some("http" | "sse"))
+    scope != "claude.ai" && matches!(transport, Some("http" | "sse"))
 }
 
 static NAME: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$"));

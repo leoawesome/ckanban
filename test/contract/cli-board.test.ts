@@ -187,11 +187,11 @@ describe("ticket list, show, create, update: what is sent", () => {
     await run(["ticket", "create", "--title", " T ", "--body", "-", "--status", "In Progress", "--mode", "AUTO", "--needs", " Emulator, ,GPU", "--tags", "Post,xhs"], { stdin: "from stdin\n" });
     const file = join(sb.root, "body.md");
     writeFileSync(file, "from a file");
-    await run(["ticket", "create", "--title=Eq", "--body-file", file, "--needs", ""]);
+    await run(["ticket", "create", "--title=Eq", "--kind", "design", "--body-file", file, "--needs", ""]);
     expect(calls().map((s) => s.body)).toEqual([
       { title: "Fix the login", body: "", status: "backlog", mode: "interview" },
       { title: "T", body: "from stdin\n", status: "in_progress", mode: "auto", needs: ["emulator", "gpu"], tags: ["post", "xhs"] },
-      { title: "Eq", body: "from a file", status: "backlog", mode: "interview" },
+      { title: "Eq", kind: "design", body: "from a file", status: "backlog", mode: "interview" },
     ]);
   });
 

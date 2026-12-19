@@ -57,6 +57,7 @@ pub struct Files {
     jobs: Mutex<JsonDir<Obj>>,
     loops: Mutex<JsonDir<Obj>>,
     histories: Digests,
+    pub(super) pages: super::pages::Cache,
 }
 
 /// The pretty text Bun's `JSON.stringify(v, null, 2) + "\n"` gives.
@@ -91,6 +92,7 @@ impl Files {
             jobs: Mutex::new(JsonDir::new(o(Some(open), by_due, parse_job))),
             loops: Mutex::new(JsonDir::new(o(None, by_created, parse_obj))),
             histories: Digests::new(),
+            pages: Default::default(),
         })
     }
 
@@ -114,6 +116,14 @@ impl Files {
     }
 
     // ---- schedules ----
+
+    pub(super) fn snapshot(&self, slug: &str, kind: &str) -> Arc<Vec<Arc<Obj>>> {
+        match kind {
+            "jobs" => self.jobs.lock().snapshot(&self.dir.jobs_dir(slug)),
+            "loops" => self.loops.lock().snapshot(&self.dir.loops_dir(slug)),
+            _ => self.schedules.lock().snapshot(&self.dir.schedules_dir(slug)),
+        }
+    }
 
     pub fn list_schedules(&self, slug: &str) -> Vec<Obj> {
         self.schedules.lock().list(&self.dir.schedules_dir(slug)).iter().map(|v| (**v).clone()).collect()

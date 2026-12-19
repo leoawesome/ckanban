@@ -186,7 +186,7 @@ fn ai_settings(b: &Map<String, Value>) -> Result<Map<String, Value>, Refusal> {
 /// - `teammate`: one of the board's, or an AI's id; saved with the AI it runs on, so an older version reads the row.
 ///
 /// A row the board already had (`saved`) is kept as it is, also when its teammate was deleted since.
-fn parse_task_models(v: &Value, saved: Option<&Value>, mate: &dyn Fn(&str) -> Option<(String, &'static str)>) -> Result<Value, String> {
+fn parse_task_models(v: &Value, saved: Option<&Value>, explicit: bool, mate: &dyn Fn(&str) -> Option<(String, &'static str)>) -> Result<Value, String> {
     if v.is_null() {
         return Ok(Value::Null);
     }
@@ -235,6 +235,9 @@ fn parse_task_models(v: &Value, saved: Option<&Value>, mate: &dyn Fn(&str) -> Op
         }
         let empty = |v: Option<&Value>| v.and_then(Value::as_str) == Some("");
         if empty(model) && empty(effort) && provider.is_none() {
+            if pick.get("copy") == Some(&Value::Bool(true)) {
+                out.insert(kind.clone(), json!({"model":"","effort":"","copy":true}));
+            }
             continue;
         }
         if !empty(model) && !model.and_then(Value::as_str).is_some_and(valid_model) {
@@ -247,11 +250,38 @@ fn parse_task_models(v: &Value, saved: Option<&Value>, mate: &dyn Fn(&str) -> Op
         let d = KIND_DEFAULTS.iter().find(|(k, _, _)| k == kind).map(|(_, m, e)| (*m, *e)).unwrap_or(("", ""));
         if let Some(ai) = provider {
             out.insert(kind.clone(), json!({ "provider": ai, "model": model, "effort": effort }));
-        } else if model != d.0 || effort != d.1 || OWN_MODEL_KINDS.contains(&kind.as_str()) {
+        } else if explicit || model != d.0 || effort != d.1 || OWN_MODEL_KINDS.contains(&kind.as_str()) {
             out.insert(kind.clone(), json!({ "model": model, "effort": effort }));
         }
     }
     Ok(if out.is_empty() { Value::Null } else { Value::Object(out) })
+}
+
+/// Reapply only edits relative to the rows the editor actually saw. A missing
+/// row in the submission resets that kind only if the editor had it before.
+fn merge_tasks(expected: &Value, submitted: &Value, current: Option<&Value>) -> Result<Value, Refusal> {
+    for rows in [expected, submitted] {
+        if !rows.is_null() && !rows.as_object().is_some_and(|m| m.keys().all(|k| TICKET_KINDS.contains(&k.as_str()))) {
+            return Err(bad("Expected a map of task kinds or null"));
+        }
+    }
+    let mut result = current.and_then(Value::as_object).cloned().unwrap_or_default();
+    for kind in TICKET_KINDS {
+        let before = expected.get(kind);
+        let desired = submitted.get(kind).filter(|v| !v.is_null());
+        if before == desired || result.get(kind) == desired {
+            continue;
+        }
+        if result.get(kind) != before {
+            return Err((409, format!("Someone changed {kind}. Reopen settings to see their choice.")));
+        }
+        if let Some(row) = desired {
+            result.insert(kind.into(), row.clone());
+        } else {
+            result.shift_remove(kind);
+        }
+    }
+    Ok(Value::Object(result))
 }
 
 fn connectors_json(c: Connectors) -> Value {
@@ -279,7 +309,29 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
         w.tickets.bus.emit_json(json!({ "type": "profile.updated", "slug": slug, "profile": null }));
         return Ok(Reply::Empty(204));
     }
-    let b = body_obj(req)?;
+    let mut b = body_obj(req)?;
+    let shared = b.contains_key("teamDefaults");
+    if shared || b.contains_key("smallJob") {
+        if req.not_user() || req.huddle || !(req.from_user)() {
+            return Err((403, "Only you can change Team defaults".into()));
+        }
+        if let Some(name) = b.get("smallJob").and_then(Value::as_str) {
+            let team = w.tickets.team().ok_or_else(|| bad("Team is unavailable"))?;
+            team.small_default(slug, name, shared).map_err(|e| (e.status, e.message))?;
+            return Ok(Reply::Json(200, json!({})));
+        }
+    }
+    let mut original = Map::new();
+    if shared {
+        original = data.team_defaults().0;
+        b = b.remove("teamDefaults").and_then(|v| v.as_object().cloned()).ok_or_else(|| bad("Expected Team settings"))?;
+        b.retain(|k, _| matches!(k.as_str(), "model" | "effort" | "mainModel" | "taskModels" | "expectedTaskModels")
+            || OTHER_AIS.iter().any(|ai| { let (m,e) = provider_setting_keys(ai); k == m || k == e }));
+        if let Some(v) = b.get("model").filter(|v| !v.is_null() && !v.as_str().is_some_and(valid_model)) {
+            return Err(bad(format!("Unknown model {v}")));
+        }
+    }
+    let profile = if shared { original } else { profile };
     let mut next = profile.clone();
     let set = |next: &mut Map<String, Value>, k: &str, v: Value| {
         next.insert(k.into(), v);
@@ -303,8 +355,19 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
     // asked only for a changed value). Sending what the board already has changes nothing and passes (a resent form).
     let not_user = || req.not_user() || req.huddle || !(req.from_user)();
     if let Some(v) = b.get("taskModels") {
+        let merged = b.get("expectedTaskModels").map(|base| merge_tasks(base, v, profile.get("taskModels"))).transpose()?;
+        let v = merged.as_ref().unwrap_or(v);
         let who = w.tickets.team().map(|t| t.who(slug)).unwrap_or_default();
-        let mate = |n: &str| w.tickets.task_mate(&who, n);
+        let mate = |n: &str| {
+            let pick = w.tickets.task_mate(&who, n)?;
+            if shared {
+                let row = who.choice(&pick.0)?;
+                if !["source", "base"].iter().any(|k| row.get(*k).and_then(Value::as_str) == Some("global")) {
+                    return None;
+                }
+            }
+            Some(pick)
+        };
         if who.personal
             && let Some(rows) = v.as_object()
         {
@@ -317,7 +380,10 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
                 }
             }
         }
-        let picked = parse_task_models(v, profile.get("taskModels"), &mate).map_err(bad)?;
+        // Legacy full replacements historically omitted redundant built-ins.
+        // Once Team supplies rows, even those values can be board exceptions.
+        let explicit = shared || merged.is_some() || data.team_defaults().0.contains_key("taskModels");
+        let picked = parse_task_models(v, profile.get("taskModels"), explicit, &mate).map_err(bad)?;
         if &picked != profile.get("taskModels").unwrap_or(&Value::Null) && not_user() {
             return Err((403, "only the user can change who does tasks".into()));
         }
@@ -468,6 +534,19 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
     if let Some(v) = b.get("setupDetected") {
         set(&mut next, "setupDetected", if truthy(Some(v)) && v.is_object() { v.clone() } else { Value::Null });
     }
+    if shared {
+        let _lock = ai_rows::PROFILE_WRITES.lock();
+        let file = root.join("team-defaults.json");
+        let current = JsonRecord::read(&file).map_err(|e| (500, e.to_string()))?;
+        if current.is_none() && (file.exists() || !profile.is_empty()) || current.is_some_and(|r| r.0 != profile) {
+            return Err((409, "Team defaults changed. Reopen Team.".into()));
+        }
+        next.retain(|_, v| !v.is_null());
+        let value = Value::Object(next);
+        use ckanban_core::datafile::{formats, write_json};
+        write_json(&file, &value, formats::PROFILE).map_err(|e| (500, e.to_string()))?;
+        return Ok(Reply::Json(200, value));
+    }
     let new_path = next.get("path").and_then(Value::as_str).unwrap_or("").to_string();
     if new_path != folder && real_folder(&new_path) != real_folder(&folder) {
         let others: Vec<Map<String, Value>> = profiles(&root).into_iter().filter(|p| p.get("slug").and_then(Value::as_str) != Some(slug)).collect();
@@ -477,7 +556,7 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
         w.tickets.hooks().kill_shells(slug);
     }
     // Only what this request changed goes onto the file as it is now: the teammates write their settings there too.
-    let mut saved = ai_rows::save_profile_changes(&root, slug, &profile, &next).map_err(|e| (500, e))?;
+    let mut saved = ai_rows::save_profile_changes(&root, slug, &profile, &next).map_err(|e| (e.status, e.message))?;
     w.tickets.bus.emit_json(json!({ "type": "profile.updated", "slug": slug, "profile": Value::Object(saved.clone()) }));
     // A changed AI, model or effort is the board's teammates' too.
     if let Some(team) = w.tickets.team() {

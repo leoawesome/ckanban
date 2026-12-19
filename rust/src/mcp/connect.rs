@@ -1,5 +1,5 @@
 //! ask_connection: the connect box Claude asks for when one of Claude's tools (a service in the Connections window,
-//! claude.ai connectors included) isn't connected. One of the board's own connections (every AI's) gets a reply saying
+//! excluding claude.ai connectors) isn't connected. One of the board's own connections (every AI's) gets a reply saying
 //! what the user does in Connections instead (sign in, or turn it on for this board or AI). Like ask_keys (keys.rs): the chat draws the box from
 //! the call's input (sessions/cards.rs `parse_connect_ask`), and an error reply shows no box. The sign-in the box opens
 //! always comes from the board (its own sign-in flow for the tool), never from this call's input.
@@ -36,7 +36,7 @@ fn str_trim(v: Option<&Value>) -> &str {
 fn connect_ask(input: &Value) -> Result<(String, String), String> {
     let service = squash_spaces(str_trim(js::get(input, "service")));
     if service.is_empty() {
-        return Err("service is required: the tool's name as Connections lists it, e.g. \"claude.ai Gmail\"".into());
+        return Err("service is required: the tool's name as Connections lists it, e.g. \"linear\"".into());
     }
     if service.encode_utf16().count() > 100 {
         return Err("service is too long: use the tool's name as Connections lists it".into());
@@ -82,13 +82,21 @@ pub fn find<'a>(servers: &'a [Value], asked: &str) -> Found<'a> {
 
 /// Whether the board can sign the user in to this tool (canLogin in ConnectionsDialog.tsx).
 fn can_sign_in(srv: &Value) -> bool {
-    s(srv, "scope") == Some("claude.ai") || matches!(s(srv, "transport"), Some("http" | "sse"))
+    matches!(s(srv, "transport"), Some("http" | "sse"))
+}
+
+const EXTERNAL: &str = "No box shown. Access to claude.ai connectors is managed outside the board. Only use tools available in this run.";
+
+fn external(name: &str) -> bool {
+    name.get(..10).is_some_and(|p| p.eq_ignore_ascii_case("claude.ai "))
 }
 
 /// The tool's reply for a service, or Ok(()) when the box is shown.
 pub fn answer(servers: &[Value], service: &str) -> Result<(), String> {
+    if external(service) { return Err(EXTERNAL.into()); }
     let srv = match find(servers, service) {
         Found::Exact(x) => x,
+        Found::Like(name) if external(&name) => return Err(EXTERNAL.into()),
         Found::Like(name) => return Err(format!("No box shown. The tool is listed as \"{name}\": call ask_connection again with service: \"{name}\".")),
         Found::Several(names) => {
             let list = names.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", ");
@@ -99,10 +107,11 @@ pub fn answer(servers: &[Value], service: &str) -> Result<(), String> {
             let names: Vec<String> = servers.iter().filter_map(|x| s(x, "name")).take(40).map(|n| format!("\"{n}\"")).collect();
             let listed = if names.is_empty() { String::new() } else { format!(" Its tools are: {}.", names.join(", ")) };
             return Err(format!(
-                "No box shown. \"{service}\" isn't one of Claude's tools on this Mac or on claude.ai.{listed} If none of them is the one you need, tell the user it isn't set up yet, and that they can add it in Connections (the ⋯ menu), or as a connector on claude.ai; then a new run can use it."
+                "No box shown. \"{service}\" isn't one of Claude's tools on this Mac or on claude.ai.{listed} If none of them is the one you need, tell the user it isn't set up yet, and that they can add it in Connections (the ⋯ menu), with its own sign-in."
             ));
         }
     };
+    if s(srv, "scope") == Some("claude.ai") { return Err(EXTERNAL.into()); }
     let name = s(srv, "name").unwrap_or(service);
     match s(srv, "status") {
         Some("connected") => Err(format!(
@@ -154,6 +163,7 @@ async fn ask_connection(a: &Value, cx: &Ctx) -> R<String> {
         Ok(x) => x,
         Err(m) => return err(format!("{m}. Fix it and call ask_connection again.")),
     };
+    if external(&service) { return err(EXTERNAL); }
     if let Some(id) = &ticket {
         let me = cx.client.get_ticket(&board, id).await.ok();
         if hidden_tool(me.as_ref()) {
@@ -218,17 +228,17 @@ mod tests {
     fn replies_per_case() {
         let list = servers();
         // Not connected and the board can sign in: the box.
-        assert_eq!(answer(&list, "claude.ai Gmail"), Ok(()));
+        assert_eq!(answer(&list, "claude.ai Gmail").unwrap_err(), EXTERNAL);
         assert_eq!(answer(&list, "linear"), Ok(()));
         assert_eq!(answer(&list, "notes"), Ok(()));
         // Connected: no box.
         let m = answer(&list, "claude.ai Google Calendar").unwrap_err();
-        assert!(m.starts_with("No box shown. claude.ai Google Calendar is already connected."), "{m}");
+        assert_eq!(m, EXTERNAL);
         // Not one of Claude's tools: no box, add it in Connections.
         let m = answer(&list, "Dropbox").unwrap_err();
         assert!(m.contains("\"Dropbox\" isn't one of Claude's tools") && m.contains("add it in Connections"), "{m}");
         // A loose name: the exact one to call again with.
-        assert_eq!(answer(&list, "gmail").unwrap_err(), "No box shown. The tool is listed as \"claude.ai Gmail\": call ask_connection again with service: \"claude.ai Gmail\".");
+        assert_eq!(answer(&list, "gmail").unwrap_err(), EXTERNAL);
         assert!(answer(&list, "NOTES").unwrap_err().starts_with("No box shown. Several tools match \"NOTES\": \"notes\", \"Notes\"."));
         // No sign-in to fix it, or waiting for an approval: no box.
         assert!(answer(&list, "files").unwrap_err().contains("doesn't use a sign-in"));

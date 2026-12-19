@@ -1,6 +1,9 @@
 import { useState } from "react";
 import { api, type Job, type Ticket } from "../../lib/api";
-import { commandResult, jobChip, jobDate, jobDoes, jobInstant, jobOffset, jobsToShow, jobWhen, localInput, STATE_LABEL } from "./jobText";
+import { commandResult, jobDate, jobDoes, jobInstant, jobOffset, jobWhen, localInput, STATE_LABEL } from "./jobText";
+import { Pager, ListFeedback, useRoutinePage } from "./RoutinePage";
+import { useBadge, type BadgeReader } from "./jobBadges";
+import { useNow } from "../../hooks/useNow";
 import { TicketText } from "../../components/TicketText";
 
 const STATE_TONE: Record<Job["state"], string> = {
@@ -161,16 +164,20 @@ export function JobRow({ slug, job, tickets, onOpenTicket, showSource = true }: 
 }
 
 /** The Schedules dialog's Upcoming list: one-time jobs; filter: only one ticket's. */
-export function UpcomingJobs({ slug, jobs, tickets, filter, onFilter, onOpenTicket }: {
+export function UpcomingJobs({ slug, tick, tickets, filter, onFilter, onOpenTicket }: {
   slug: string;
-  jobs: Job[];
+  tick: number;
   tickets: Ticket[];
   filter: string | null;
   onFilter: (ticketId: string | null) => void;
   onOpenTicket: (id: string) => void;
 }) {
   const [showOver, setShowOver] = useState(false);
-  const { open, over } = jobsToShow(jobs, filter);
+  const refresh = tick + ":" + useNow();
+  const upcoming = useRoutinePage(slug, refresh, offset => api.jobPage(slug, offset, filter));
+  const count = upcoming.page?.finished ?? 0;
+  const finished = useRoutinePage(slug, refresh, offset => api.jobPage(slug, offset, filter, true), showOver && count > 0);
+  const open = upcoming.page?.rows;
   const filterTicket = filter ? tickets.find((t) => t.id === filter) : undefined;
   const row = (j: Job) => <JobRow key={j.id} slug={slug} job={j} tickets={tickets} onOpenTicket={onOpenTicket} showSource={!filter} />;
   return (
@@ -181,18 +188,24 @@ export function UpcomingJobs({ slug, jobs, tickets, filter, onFilter, onOpenTick
           <button className="link-btn small" onClick={() => onFilter(null)}>Show all</button>
         </div>
       )}
-      {open.length > 0 && <div className="mcp-section">{open.map(row)}</div>}
-      {!open.length && (
+      <ListFeedback name="Upcoming" read={upcoming} loaded={!!open} />
+      {open && open.length > 0 && <div className="mcp-section">{open.map(row)}</div>}
+      {open && !open.length && (
         <div className="muted small">
           Nothing scheduled{filter ? " by this ticket" : ""}. Ask your teammate in a ticket to do something once at a set time, e.g. "post this on Tuesday at 22:00".
         </div>
       )}
-      {over.length > 0 && (
+      <Pager label="Upcoming jobs" page={upcoming.page} move={upcoming.move} />
+      {count > 0 && (
         <>
           <button className="link-btn small job-over-toggle" aria-expanded={showOver} onClick={() => setShowOver((s) => !s)}>
-            {showOver ? "Hide" : "Show"} finished ({over.length}, last 7 days)
+            {showOver ? "Hide" : "Show"} finished ({count}, last 7 days)
           </button>
-          {showOver && <div className="mcp-section">{over.map(row)}</div>}
+          {showOver && <div className="mcp-section">
+            <ListFeedback name="Finished" read={finished} loaded={!!finished.page} />
+            {finished.page?.rows.map(row)}
+            <Pager label="Finished jobs" page={finished.page} move={finished.move} />
+          </div>}
         </>
       )}
     </div>
@@ -200,9 +213,14 @@ export function UpcomingJobs({ slug, jobs, tickets, filter, onFilter, onOpenTick
 }
 
 /** "⏰ 5 scheduled" on the ticket that scheduled them (card and drawer); the next one is in the tooltip. */
-export function JobChip({ jobs, ticketId, onOpen }: { jobs: Job[]; ticketId: string; onOpen?: (ticketId: string) => void }) {
-  const chip = jobChip(jobs, ticketId);
-  if (!chip) return null;
+type ChipProps = { ticketId: string; onOpen?: (ticketId: string) => void };
+export function TicketJobChip({ jobs, ...props }: ChipProps & { jobs?: BadgeReader }) {
+  const badge = useBadge(jobs, props.ticketId);
+  return badge ? <JobChip badge={badge} {...props} /> : null;
+}
+
+export function JobChip({ badge, ticketId, onOpen }: ChipProps & { badge: NonNullable<ReturnType<typeof useBadge>> }) {
+  const chip = { label: badge.count + " scheduled", title: "Next: " + badge.name + ", " + jobWhen(badge.at, Date.now()) };
   return (
     <button type="button" className="badge job-chip" title={`${chip.title}. Click to see them.`} aria-label={`${chip.label}. ${chip.title}`}
       onClick={(e) => { e.stopPropagation(); onOpen?.(ticketId); }} onKeyDown={(e) => e.stopPropagation()}>

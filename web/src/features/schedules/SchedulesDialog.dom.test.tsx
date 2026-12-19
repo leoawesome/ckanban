@@ -25,6 +25,9 @@ for (const edit of [false, true]) {
     const previews: { expr: string; reply: (r: Response) => void }[] = [];
     globalThis.fetch = (async (path: string, init: RequestInit) => {
       const url = new URL(path, location.href);
+      if (url.pathname.endsWith("/schedules") && init.method === "GET") {
+        return Response.json({ total: 1, offset: 0, rows: [existing], detail: existing, finished: 0 });
+      }
       if (url.pathname.endsWith("/teammates")) return Response.json({ teammates: [
         { name: "a".repeat(32), handle: "pip", runsOn: { ai: "claude" }, isDefault: true },
       ] });
@@ -40,10 +43,8 @@ for (const edit of [false, true]) {
     }) as typeof fetch;
     const host = document.body.appendChild(document.createElement("div"));
     const root = createRoot(host);
-    const loaded = { failed: false, retrying: false, retry() {} };
     const render = (slug: string) => act(async () => root.render(createElement(SchedulesDialog, {
-      profile: { slug, name: slug } as any, schedules: [existing as any], tickets: [], jobs: [],
-      jobRead: loaded, scheduleRead: loaded,
+      profile: { slug, name: slug } as any, tickets: [], scheduleTick: 0, jobTick: 0,
       jobFilter: null, onJobFilter() {}, onOpenTicket() {}, onClose() {},
     })));
     const click = (label: string) => act(async () => {
@@ -164,3 +165,38 @@ for (const edit of [false, true]) {
     }
   });
 }
+
+test("created tickets page through older runs and open the selected ticket", async () => {
+  const { RoutineDetail } = await import("./RoutinePage");
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const original = globalThis.fetch;
+  const requests: URLSearchParams[] = [];
+  let opened = "";
+  globalThis.fetch = (async (path: string) => {
+    const query = new URL(path, location.href).searchParams;
+    requests.push(query);
+    const offset = Number(query.get("offset"));
+    return Response.json({ total: 21, tickets: Array.from({ length: offset ? 1 : 20 }, (_, i) => ({
+      id: String(i + offset), title: "Run " + (i + offset), status: "review", createdAt: "2026-12-01",
+    })) });
+  }) as typeof fetch;
+  try {
+    await act(async () => root.render(createElement(RoutineDetail, {
+      slug: "pine", kind: "loop", id: "watch", name: "Watcher", status: "On", subtitle: "", actions: null,
+      last: "", next: "", setup: null, history: null, refresh: 1, onOpenTicket: id => { opened = id; },
+    })));
+    expect(host.querySelectorAll(".routine-link")).toHaveLength(20);
+    await act(async () => Array.from(host.querySelectorAll("button")).find(b => b.textContent === "Next")!.click());
+    expect(requests[1].get("offset")).toBe("20");
+    expect(requests[1].get("kind")).toBe("loop");
+    expect(requests[1].get("id")).toBe("watch");
+    expect(host.querySelectorAll(".routine-link")).toHaveLength(1);
+    host.querySelector<HTMLButtonElement>(".routine-link")!.click();
+    expect(opened).toBe("20");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    globalThis.fetch = original;
+  }
+});

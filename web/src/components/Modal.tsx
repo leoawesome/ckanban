@@ -30,6 +30,29 @@ export function useFormDirty(dirty: boolean) {
   useEffect(() => () => report?.(key, false), [report, key]);
 }
 
+function useDirtyForms() {
+  const [dirtyForms, setDirtyForms] = useState<ReadonlySet<string>>(new Set());
+  const report = useCallback((key: string, dirty: boolean) => setDirtyForms((s) => {
+    if (s.has(key) === dirty) return s;
+    const next = new Set(s);
+    if (dirty) next.add(key);
+    else next.delete(key);
+    return next;
+  }), []);
+  return { dirtyForms, report };
+}
+
+/** Share the dialog forms' draft tracking with a page whose shell handles navigation. */
+export function PageForms({ onDirty, onClose, children }: {
+  onDirty: (dirty: boolean) => void; onClose: () => void; children: ReactNode;
+}) {
+  const { dirtyForms, report } = useDirtyForms();
+  useEffect(() => () => onDirty(false), [onDirty]);
+  useEffect(() => onDirty(dirtyForms.size > 0), [onDirty, dirtyForms]);
+  useLayer(onClose, { base: true, under: true });
+  return <CloseCtx.Provider value={onClose}><DirtyCtx.Provider value={report}>{children}</DirtyCtx.Provider></CloseCtx.Provider>;
+}
+
 /**
  * Dialog with focus trap and Esc (topmost layer only). `guard` = there is typed work to lose:
  * Esc, the × and clicking outside ask before closing.
@@ -72,14 +95,7 @@ export function Modal({ stackedBack, dirtyRef, title, subtitle, onClose, childre
   const box = useRef<HTMLDivElement>(null);
   const overlay = useRef<HTMLDivElement>(null);
   const [asking, setAsking] = useState(false);
-  const [dirtyForms, setDirtyForms] = useState<ReadonlySet<string>>(new Set());
-  const report = useCallback((key: string, dirty: boolean) => setDirtyForms((s) => {
-    if (s.has(key) === dirty) return s;
-    const next = new Set(s);
-    if (dirty) next.add(key);
-    else next.delete(key);
-    return next;
-  }), []);
+  const { dirtyForms, report } = useDirtyForms();
   const guarded = guard || dirtyForms.size > 0;
   useImperativeHandle(dirtyRef, () => guarded, [guarded]);
   const kind = guard ? guardKind : "changes";

@@ -6,7 +6,7 @@ import { FileLinkContext } from "../../lib/fileLinkContext";
 import { QuestionText } from "../ticket/QuestionText";
 import {
   ArrowUpRightIcon, CheckIcon, ChevronRightIcon, CompassIcon, FileTextIcon, FlaskIcon, HammerIcon, MagnifierIcon,
-  QuestionIcon, WarnIcon, WrenchIcon,
+  PenIcon, QuestionIcon, WarnIcon, WrenchIcon,
 } from "../../components/icons";
 import { DeskFace } from "../desk/DeskFace";
 import { sentTime } from "../../lib/time";
@@ -17,7 +17,7 @@ import { usePlanRate } from "../../hooks/usePlanTotals";
 
 /** Each role label's icon (taskResults.ts mateOf names the key). */
 const MATE_ICON: Record<string, ComponentType<{ size?: number }>> = {
-  build: HammerIcon, test: FlaskIcon, review: MagnifierIcon, explore: CompassIcon, fix: WrenchIcon, task: CheckIcon,
+  build: HammerIcon, test: FlaskIcon, review: MagnifierIcon, explore: CompassIcon, design: PenIcon, fix: WrenchIcon, task: CheckIcon,
 };
 
 type ResultCard = Card & { author: string | null; delivery?: Delivery };

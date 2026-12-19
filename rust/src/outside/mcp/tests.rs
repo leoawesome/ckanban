@@ -185,22 +185,11 @@ async fn board_only_tool_add_move_and_back() {
     assert_eq!(api(m, "POST", "mcp/nope/login-paste", json!({ "text": "https://x/cb" })).await.0, 409);
 }
 
-/// A claude.ai connector the list (and Claude's sessions, through its needs-sign-in list) still shows as needing
-/// sign-in, while `claude mcp get` says it is connected: the recheck answers connected and takes it off that list.
-/// When nothing names it, the recheck answers 200 with the status the board had (it used to be a 502).
 #[tokio::test]
-async fn claude_ai_recheck_sees_the_real_state_and_clears_the_sign_in_list() {
+async fn claude_ai_management_is_read_only() {
     let dir = parse::tests::tempfile_dir();
-    let flag = dir.join("connected");
     let bin = dir.join("claude");
-    std::fs::write(
-        &bin,
-        format!(
-            "#!/bin/sh\nif [ \"$1 $2\" = 'mcp list' ]; then printf 'claude.ai E: https://e.io/mcp - ! Needs authentication\\n'; exit 0; fi\nif [ \"$1 $2\" = 'mcp get' ] && [ -f '{}' ]; then printf '%s:\\n  Scope: claude.ai config\\n  Status: \\342\\234\\224 Connected\\n' \"$3\"; exit 0; fi\nexit 1\n",
-            flag.display()
-        ),
-    )
-    .unwrap();
+    std::fs::write(&bin, "#!/bin/sh\nif [ \"$1 $2\" = 'mcp list' ]; then printf 'claude.ai E: https://e.io/mcp - ! Needs authentication\\n'; exit 0; fi\nexit 1\n").unwrap();
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
     let data = dir.join("data");
     std::fs::create_dir_all(&data).unwrap();
@@ -218,17 +207,15 @@ async fn claude_ai_recheck_sees_the_real_state_and_clears_the_sign_in_list() {
     m.refresh();
     settle(&m).await;
 
-    // Not connected yet, and the test session names nothing: the old status, not an error.
-    let (st, v) = api(&m, "POST", "mcp/claude.ai E/recheck", Value::Null).await;
-    assert_eq!(st, 200, "{v}");
-    assert_eq!(server(&v, "claude.ai E").unwrap()["status"], "needs_auth");
+    assert!(server(&m.state(), "claude.ai E").is_some());
+    for action in ["login", "logout", "recheck", "move", "login-paste", "cancel-login", "retry-move"] {
+        assert_eq!(api(&m, "POST", &format!("mcp/claude.ai E/{action}"), Value::Null).await.0, 403);
+    }
+    for method in ["PUT", "DELETE"] {
+        assert_eq!(api(&m, method, "mcp/claude.ai E", Value::Null).await.0, 403);
+    }
+    assert_eq!(api(&m, "POST", "mcp", json!({"name":"claude.ai E"})).await.0, 403);
     assert!(std::fs::read_to_string(&cache).unwrap().contains("claude.ai E"));
-
-    std::fs::write(&flag, "").unwrap();
-    let (st, v) = api(&m, "POST", "mcp/claude.ai E/recheck", Value::Null).await;
-    assert_eq!(st, 200, "{v}");
-    assert_eq!(server(&v, "claude.ai E").unwrap()["status"], "connected");
-    assert_eq!(std::fs::read_to_string(&cache).unwrap(), r#"{"claude.ai F":{"timestamp":2}}"#);
     assert_eq!(api(&m, "POST", "mcp/nope/recheck", Value::Null).await.0, 502);
     let _ = std::fs::remove_dir_all(&dir);
 }
