@@ -98,6 +98,7 @@
   .routine-page :is(.btn, .link-btn, .tabs button, summary) { min-height: calc(var(--sp-7) + var(--sp-4)); }
   .routine-page :is(input, textarea) { font-size: var(--fs-lg); }
   .routine-page > header .btn { padding-inline: var(--sp-3); }
+  .routine-page > header > .btn:first-child { flex: none; min-width: var(--tap); min-height: var(--tap); }
   .routine-page > header h2 { font-size: var(--fs-lg); }
   .routine-list, .routine-content { padding-bottom: env(safe-area-inset-bottom); }
   .routine-page .routine-list { padding-bottom: var(--sp-5); }

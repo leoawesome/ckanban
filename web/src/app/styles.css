@@ -8809,6 +8809,7 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
 .tp-check input { width: 20px; height: 20px; accent-color: var(--accent); }
 .tp-check small { color: var(--muted); }
 .tp-scope { margin-top: var(--sp-3); }
+@media (max-width: 720px) { .tp-scope button { min-height: var(--tap); } }
 .modal.tp-sheet > .tp-scope:not(.modal-head):not(.modal-grip) { width: fit-content; }
 .btn.danger-text { color: var(--err); }
 
@@ -9162,7 +9163,7 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .slim .silver-link small { position: absolute; right: 0; top: 0; font-size: var(--fs-2xs); }
 .silver-header { min-height: var(--shell-height); padding-inline: var(--sp-6); border: 0; }
 .silver-header strong { font-size: var(--fs-xl); font-weight: 600; }
-.silver-crumb { color: var(--muted); max-width: 20%; flex-shrink: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.silver-crumb { min-width: var(--sp-6); min-height: var(--sp-7); color: var(--muted); max-width: 20%; flex-shrink: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .silver-header .search { flex-shrink: 1; min-width: 0; max-width: 32%; }
 .silver-header .search input { width: 100%; min-width: 0; background: var(--surface-2); border-color: transparent; border-radius: var(--r-md); }
 .silver-header .search.has-tags { overflow-x: auto; flex-wrap: nowrap; }
