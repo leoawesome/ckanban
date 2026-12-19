@@ -114,3 +114,18 @@ test("Files gives phone and touch users full tap targets without enlarging narro
     expect(rule).toContain("height: var(--tap)");
   }
 });
+
+for (const [name, selector] of [
+  ["Changes comparison", ".changes-count .tap-tip-btn"],
+  ["notification channel switch", ".ch-switch"],
+  ["chat attachment cancel and remove", ".chat-composer .draft-files .file-btn"],
+]) {
+  test(`${name} reserves a full phone target even with a fine pointer`, () => {
+    const css = readFileSync(join(WEB, "app", "styles.css"), "utf8");
+    const phone = [...css.matchAll(/@media \(max-width: 720px\) \{([^]*?)\n\}/g)]
+      .map(match => match[1]).join("\n");
+    const rule = phone.split(selector + " {")[1]?.split("}")[0] ?? "";
+    expect(rule).toContain("width: var(--tap)");
+    expect(rule).toContain("height: var(--tap)");
+  });
+}

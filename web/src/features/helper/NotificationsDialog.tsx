@@ -57,7 +57,9 @@ function ChannelRow({ ch, title, detail, onToggle, children }: {
           <div className="ch-ttl">{title}</div>
           <div className="muted small">{detail ?? ch.detail}</div>
         </div>
-        <Switch on={ch.on} label={title} onChange={onToggle} />
+        <label className="ch-switch">
+          <Switch on={ch.on} label={title} onChange={onToggle} />
+        </label>
       </div>
       {children && <div className="ch-body">{children}</div>}
     </div>
