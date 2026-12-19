@@ -49,7 +49,7 @@ const rowOf = (p: Profile, t: Ticket, summary: string, mainTicket?: { id: string
  * Every board's tickets that aren't Done, kept for the session: the bar shows the last list at once and refreshes it
  * quietly each time it opens. Done tickets (thousands on a big board) are searched on the daemon as the user types.
  */
-let openRows: TicketRow[] | null = null;
+const openRows = new Map<string, TicketRow[]>();
 /** Recent Done searches (query → rows), so typing back or reopening the bar with the same words shows them at once. */
 const doneFound = new Map<string, TicketRow[]>();
 const DONE_FOUND_MAX = 30;
@@ -59,6 +59,35 @@ const SEARCH_WAIT_MS = 180;
 const chatFound = new Map<string, { hits: ChatHit[]; total: number; indexing: boolean }>();
 /** Chat messages listed under the tickets. */
 const CHAT_HITS = 8;
+
+const noTickets: TicketRow[] = [];
+const noChats = { hits: [], total: 0, indexing: false };
+
+// The request identity changes immediately on typing or retry. Only its own cached
+// answer can be shown during the debounce, and late replies cannot update the cache.
+function useSearchSource<T>(label: string, cache: Map<string, T>, key: string | null, load: () => Promise<T>, delay = 0) {
+  const [attempt, retry] = useState(0);
+  const [answer, setAnswer] = useState<{ load: () => Promise<T>; attempt: number; failed: boolean }>();
+  useEffect(() => {
+    if (key === null) return;
+    let live = true;
+    const start = () => load().then(data => {
+      if (!live) return;
+      cache.delete(key);
+      cache.set(key, data);
+      if (cache.size > DONE_FOUND_MAX) cache.delete(cache.keys().next().value!);
+      setAnswer({ load, attempt, failed: false });
+    }, () => {
+      if (live) setAnswer({ load, attempt, failed: true });
+    });
+    const timer = delay ? setTimeout(start, delay) : undefined;
+    if (!delay) start();
+    return () => { live = false; clearTimeout(timer); };
+  }, [cache, key, load, delay, attempt]);
+  const settled = answer?.load === load && answer.attempt === attempt;
+  return { label, data: key === null ? undefined : cache.get(key), pending: key !== null && !settled,
+    failed: settled && answer.failed, retry: () => retry(n => n + 1) };
+}
 
 /**
  * ⌘K: one box for tickets on every board, board actions and board switching.
@@ -79,63 +108,26 @@ export function CommandBar({ profiles, current, tickets, needYou, actions, onOpe
 }) {
   const [q, setQ] = useState("");
   const [active, setActive] = useState(0);
-  const [others, setOthers] = useState<TicketRow[] | null>(openRows);
-  // Done tickets matching what is typed (the last search's until the next one answers: the ranking drops misses).
-  const [found, setFound] = useState<TicketRow[]>([]);
-  const [searching, setSearching] = useState(false);
-  // Chat messages with every typed word (the daemon's chat search), the last answer's until the next one comes.
-  const [chats, setChats] = useState<{ hits: ChatHit[]; total: number; indexing: boolean }>({ hits: [], total: 0, indexing: false });
-  const [chatSearching, setChatSearching] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLDivElement>(null);
   useLayer(onClose);
   useFocusTrap(box);
   const backdrop = useBackdropClose(onClose);
   const phone = usePhone();
 
-  useEffect(() => {
-    api.openTickets().then((r) => { openRows = r; setOthers(r); }).catch(() => setOthers((o) => o ?? []));
-  }, []);
-
   const query = q.trim();
-  useEffect(() => {
-    if (!query) { setSearching(false); return; }
-    const key = `${current ?? ""}\u0000${query.toLowerCase()}`;
-    // A query asked before shows its last answer at once and is still asked again (a ticket finished, renamed or
-    // deleted since), as the open rows are.
-    const hit = doneFound.get(key);
-    if (hit) setFound(hit);
-    setSearching(!hit);
-    let live = true;
-    const timer = setTimeout(() => {
-      api.findDoneTickets(query, current).then((r) => {
-        doneFound.delete(key);
-        doneFound.set(key, r);
-        if (doneFound.size > DONE_FOUND_MAX) doneFound.delete(doneFound.keys().next().value!);
-        if (live) setFound(r);
-      }).catch(() => {}).finally(() => { if (live) setSearching(false); });
-    }, SEARCH_WAIT_MS);
-    return () => { live = false; clearTimeout(timer); };
-  }, [query, current]);
-
-  // Two letters at least: one letter would match most messages.
   const chatQuery = query.length >= 2 ? query : "";
-  useEffect(() => {
-    if (!chatQuery) { setChats({ hits: [], total: 0, indexing: false }); setChatSearching(false); return; }
-    const key = chatQuery.toLowerCase();
-    const hit = chatFound.get(key);
-    if (hit) setChats(hit);
-    setChatSearching(!hit);
-    let live = true;
-    const timer = setTimeout(() => {
-      api.chatSearch(chatQuery, CHAT_HITS).then((r) => {
-        chatFound.delete(key);
-        chatFound.set(key, r);
-        if (chatFound.size > DONE_FOUND_MAX) chatFound.delete(chatFound.keys().next().value!);
-        if (live) setChats(r);
-      }).catch(() => { if (live) setChats({ hits: [], total: 0, indexing: false }); }).finally(() => { if (live) setChatSearching(false); });
-    }, SEARCH_WAIT_MS);
-    return () => { live = false; clearTimeout(timer); };
-  }, [chatQuery]);
+  const open = useSearchSource("open tickets", openRows, "all", api.openTickets);
+  const done = useSearchSource("Done tickets", doneFound, query ? `${current ?? ""}\u0000${query.toLowerCase()}` : null,
+    useMemo(() => () => api.findDoneTickets(query, current), [query, current]), SEARCH_WAIT_MS);
+  const chat = useSearchSource("chats", chatFound, chatQuery.toLowerCase() || null,
+    useMemo(() => () => api.chatSearch(chatQuery, CHAT_HITS), [chatQuery]), SEARCH_WAIT_MS);
+  const others = open.data;
+  const found = done.data ?? noTickets;
+  const chats = chat.data ?? noChats;
+  const sources = [open, done, chat];
+  const pending = sources.some(source => source.pending);
+  const failures = sources.filter(source => source.failed);
 
   const here = profiles.find((p) => p.slug === current) ?? null;
   const rows = useMemo(() => {
@@ -201,7 +193,7 @@ export function CommandBar({ profiles, current, tickets, needYou, actions, onOpe
 
   const onKey = (e: React.KeyboardEvent) => {
     // Functional updates: fast repeats land before the next render.
-    const last = items.length - 1;
+    const last = Math.max(0, items.length - 1);
     if (e.key === "ArrowDown") { e.preventDefault(); setActive((i) => Math.min(last, Math.min(i, last) + 1)); }
     else if (e.key === "ArrowUp") { e.preventDefault(); setActive((i) => Math.max(0, Math.min(i, last) - 1)); }
     else if (e.key === "Home" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); setActive(0); }
@@ -218,14 +210,25 @@ export function CommandBar({ profiles, current, tickets, needYou, actions, onOpe
       <div ref={box} className="cmdbar" role="dialog" aria-modal="true" aria-label="Command bar">
         <div className="cmdbar-input">
           <SearchIcon className="icon" />
-          <input autoFocus value={q} placeholder={phone ? "Search tickets and chats" : "Search tickets and chats on every board, actions and boards…"} aria-label="Search tickets, chats, actions and boards"
+          <input ref={input} autoFocus value={q} placeholder={phone ? "Search tickets and chats" : "Search tickets and chats on every board, actions and boards…"} aria-label="Search tickets, chats, actions and boards"
             role="combobox" aria-expanded aria-controls="cmdbar-list" aria-autocomplete="list"
             aria-activedescendant={items[at] ? optionId(items[at]) : undefined}
             onChange={(e) => { setQ(e.target.value); setActive(0); }} onKeyDown={onKey} />
           {phone ? <button type="button" className="link-btn cmdbar-cancel" onClick={onClose}>Cancel</button> : <kbd aria-hidden>esc</kbd>}
         </div>
+        <div role="status" style={{ overflowY: "auto" }}>
+          {failures.map(source => (
+            <div className="cmdbar-input" key={source.label} style={{ paddingBlock: "var(--sp-2)", color: "var(--text)" }}>
+              <span style={{ flex: 1 }}>Couldn’t {source.data ? "refresh" : "search"} {source.label}.</span>
+              <button type="button" className="btn" style={{ minHeight: "var(--tap)" }} aria-label={`Retry searching ${source.label}`}
+                onClick={() => { input.current?.focus(); source.retry(); }}>Retry</button>
+            </div>
+          ))}
+          {pending && <div className="cmdbar-input"><span className="spinner" aria-hidden />Searching…</div>}
+          {!pending && !chat.failed && chats.indexing && !chats.hits.length && <div className="cmdbar-input">Still reading older chats…</div>}
+        </div>
         <div className="cmdbar-list" id="cmdbar-list" role="listbox" aria-label="Results">
-          {items.length === 0 && <div className="picker-empty">Nothing matches “{q.trim()}”.</div>}
+          {items.length === 0 && !pending && !failures.length && !chats.indexing && <div className="picker-empty">Nothing matches “{q.trim()}”.</div>}
           {items.map((item, i) => {
             const head = i === 0 || items[i - 1].kind !== item.kind;
             const on = i === at;
@@ -235,9 +238,7 @@ export function CommandBar({ profiles, current, tickets, needYou, actions, onOpe
                   <div className="cmdbar-group" role="presentation">
                     {GROUP_TITLE[item.kind]}
                     {item.kind === "ticket" && !q.trim() && <span className="cmdbar-group-note">active, most recent first</span>}
-                    {item.kind === "ticket" && (others === null || searching) && <span className="spinner" />}
                     {item.kind === "chat" && <span className="cmdbar-group-note">{chatNote(chats.total, chats.hits.length, chats.indexing)}</span>}
-                    {item.kind === "chat" && chatSearching && <span className="spinner" />}
                   </div>
                 )}
                 <div id={optionId(item)} role="option" aria-selected={on} className={`cmdbar-item${on ? " active" : ""}`}
