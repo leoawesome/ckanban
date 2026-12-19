@@ -452,15 +452,23 @@ export function App() {
     if (slug && !location.hash.startsWith("#/~") && parseHash().slug !== slug) history.replaceState(null, "", hashFor(slug, openId));
   }, [slug]);
 
-  const openTicket = useCallback((id: string, board = slug) => {
+  const openTicket = useCallback((id: string, board = slug, fromTeam = false) => {
     if (!board) return;
     const target = hashFor(board, id);
     if (location.hash === target) return;
     const ckDepth = openDepth(history.state, parseHash().slug, board);
     // The phone tab under the ticket (Ask, Inbox, Team) stays open while a dialog over the ticket comes and goes.
     const kept = keptLayers(history.state);
+    const state = { ckDepth, ckBoard: board, ...(kept.length ? { ckLayers: kept } : {}) };
+    if (fromTeam) {
+      // Setting location.hash fires popstate before replaceState can preserve Team and its Memory sheet.
+      const previous = location.href;
+      history.pushState(state, "", target);
+      hashMoved(previous);
+      return;
+    }
     location.hash = target;
-    history.replaceState({ ckDepth, ckBoard: board, ...(kept.length ? { ckLayers: kept } : {}) }, "", target);
+    history.replaceState(state, "", target);
   }, [slug]);
 
   // Ticket ids in any text on the page link to their ticket (Markdown, TicketText): one shared finder asks the board.
@@ -1245,7 +1253,7 @@ export function App() {
           <main className="phone-team">
             <Suspense fallback={<div className="empty"><span className="spinner" /> Loading Team…</div>}>
               <PhoneTeam key={profile.slug} slug={profile.slug} boardName={profile.name} active openTicket={null} request={phoneTeamRequest}
-                onOpenHuddle={openHuddle} onOpenTicket={(id) => openTicket(id)} onStartHuddle={(seed) => void startHuddle(seed)} huddles={huddles} />
+                onOpenHuddle={openHuddle} onOpenTicket={(id) => openTicket(id, slug, true)} onStartHuddle={(seed) => void startHuddle(seed)} huddles={huddles} />
             </Suspense>
           </main>
         ) : <>

@@ -36,8 +36,10 @@ export function useFormDirty(dirty: boolean) {
  * On a phone it is a bottom sheet (sheet.ts): grab handle, swipe down to close, sized to what the keyboard leaves,
  * and it doesn't open the keyboard by itself unless it has a single field. The phone's Back gesture closes it (backEntry.ts).
  */
-export function Modal({ title, subtitle, onClose, children, wide, guard, guardKind = "draft", focusDialog, onKeys, className, bare, beforeClose, action }: {
+export function Modal({ title, subtitle, onClose, children, wide, guard, guardKind = "draft", focusDialog, onKeys, className, bare, beforeClose, action, covered }: {
   title: string;
+  /** Supply a boolean for sheets that stay in history underneath a ticket, true while covered. */
+  covered?: boolean;
   /** A muted line under the title (e.g. Board settings: the board's name and folder). */
   subtitle?: ReactNode;
   /** Shown at the title bar's right instead of the × (e.g. a Done button that closes it). */
@@ -77,15 +79,15 @@ export function Modal({ title, subtitle, onClose, children, wide, guard, guardKi
   const guarded = guard || dirtyForms.size > 0;
   const kind = guard ? guardKind : "changes";
   const tryClose = () => (guarded ? setAsking(true) : onClose());
-  useLayer(tryClose);
-  useBackEntry(usePhone(), tryClose);
+  useLayer(tryClose, { active: !covered });
+  useBackEntry(usePhone(), tryClose, { keep: covered !== undefined });
   useFocusTrap(box, focusDialog);
   useCalmTouchFocus(box);
   useKeyboardFit(overlay, box);
   const backdrop = useBackdropClose(tryClose);
   const swipe = useSwipeClose(box, tryClose);
   const sheet = (
-    <div ref={overlay} className="overlay modal-overlay" {...backdrop}>
+    <div ref={overlay} hidden={covered} className="overlay modal-overlay" {...backdrop}>
       <div ref={box} className={`modal ${wide ? "wide" : ""} ${className ?? ""}`} role="dialog" aria-modal="true"
         aria-labelledby={bare ? undefined : id} aria-label={bare ? title : undefined} tabIndex={-1}
         onKeyDown={onKeys && ((e) => { if ((e.target as HTMLElement).closest(".modal") === e.currentTarget) onKeys(e); })}>

@@ -123,11 +123,27 @@ export function MemorySheet({ slug, name, onClose, onChanged, onOpenTicket }: { 
   const load = () => api.teammateMemory(slug, name).then(setView).catch((e) => setErr((e as Error).message));
   useEffect(() => { void load(); }, [slug, name]);
   const n = view?.lines.length ?? 0;
+  // Keep the sheet mounted so Back restores the exact correction and scroll position.
+  const [returnHash, setReturnHash] = useState<string | null>(null);
+  useEffect(() => {
+    if (returnHash === null) return;
+    const restore = () => {
+      if (location.hash === returnHash) setReturnHash(null);
+    };
+    window.addEventListener("hashchange", restore);
+    return () => window.removeEventListener("hashchange", restore);
+  }, [returnHash]);
+  const openSource = onOpenTicket && ((id: string) => {
+    const from = location.hash;
+    onOpenTicket(id);
+    if (location.hash !== from) setReturnHash(from);
+    else onClose();
+  });
   return (
-    <Modal title={view ? (n ? `@${name} learned ${plural(n, "thing")}` : `@${name} learned nothing yet`) : `What @${name} learned`} onClose={onClose} className="tp-sheet">
+    <Modal covered={returnHash !== null} title={view ? (n ? `@${name} learned ${plural(n, "thing")}` : `@${name} learned nothing yet`) : `What @${name} learned`} onClose={onClose} className="tp-sheet">
       <p className="tp-sub">Only @{name} gets these. They come from your corrections and from meetings.</p>
       <FormError>{err}</FormError>
-      <MemoryLines slug={slug} name={name} view={view} onChanged={() => { void load(); onChanged?.(); }} onOpenTicket={onOpenTicket} />
+      <MemoryLines slug={slug} name={name} view={view} onChanged={() => { void load(); onChanged?.(); }} onOpenTicket={openSource} />
     </Modal>
   );
 }

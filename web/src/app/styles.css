@@ -869,6 +869,7 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
 .dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin-left: var(--sp-2); vertical-align: 2px; }
 
 /* modal */
+.modal-overlay[hidden] { display: none; }
 .overlay {
   position: fixed; inset: 0; background: var(--scrim); display: flex; align-items: flex-start;
   justify-content: center; padding: 8vh var(--sp-5); z-index: var(--z-modal); overflow-y: auto; animation: fade-in var(--dur-fast) var(--ease-out);
@@ -8831,7 +8832,9 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
   .tp-sheet .tp-foot .btn { flex: 1 1 100%; min-height: var(--tap); justify-content: center; }
   .tp-to { flex: 0 1 auto; min-width: 0; max-width: 100%; }
   .tp-link { min-height: var(--tap); }
-  .tp-mline-src { display: none; }
+  .tp-mline { display: grid; row-gap: var(--sp-3); grid-template-columns: minmax(0, 1fr) auto; }
+  .tp-mline-src { grid-row: 2; justify-self: start; }
+  .tp-forget { grid-column: 2; grid-row: 1; }
 }
 @media (pointer: coarse) {
   .tp-tabs button, .tp-link { min-height: var(--tap); }
