@@ -383,8 +383,8 @@ fn chat(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str) -> Res
     } else if let Some(g) = &r.guest {
         Some(Some(who.guest_start(g, Some(id))?))
     } else if let Some(a) = &r.agent {
-        Some(Some(Who::agent_start(a)))
-    } else if r.planner.is_none() && r.requester.is_none() && !runs.is_running(slug, id) {
+        Some(Some(Who::agent_start(a, req.agent_id.as_deref())))
+    } else if r.planner.is_none() && r.requester.is_none() {
         Some(None)
     } else {
         None
@@ -437,7 +437,7 @@ fn chat(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str) -> Res
     };
     // Before the message is written, so the message in the conversation is never older than its mark.
     let at = super::board::now_iso();
-    let t = runs.chat(slug, id, &body, opts).map_err(err)?;
+    let t = runs.chat_from(slug, id, &body, opts, started_by).map_err(err)?;
     if let Some(host) = outside.clone() {
         // Read and written under the board's lock (two chat_ticket calls at once keep both marks). The message is
         // already sent, so a failed write is only logged.
@@ -457,9 +457,6 @@ fn chat(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str) -> Res
         if let Err((_, e)) = done {
             eprintln!("board: {slug}/{id}: couldn't keep the outside-session mark: {e}");
         }
-    }
-    if let Some(by) = started_by {
-        runs.tickets.mark_started_by(slug, id, by);
     }
     if !req.not_user() && !text.starts_with('/') {
         runs.user_replied(slug, id);

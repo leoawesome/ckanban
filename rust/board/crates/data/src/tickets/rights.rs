@@ -213,8 +213,8 @@ impl Who<'_> {
         format!("by the remote agent \"{name}\" (its key, through the board's web address)")
     }
     /// `startedBy` for a run a remote agent started (no run chain: an agent isn't a run on this board).
-    pub fn agent_start(name: &str) -> Value {
-        json!({ "remoteAgent": name })
+    pub fn agent_start(name: &str, id: Option<&str>) -> Value {
+        json!({ "remoteAgent": name, "remoteAgentId": id })
     }
     pub fn by_guest(&self, g: &Guest) -> String {
         format!("by the chat of {} on {} (user request)", g.ticket.id, self.board_name(&g.slug))

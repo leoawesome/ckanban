@@ -10,3 +10,4 @@ export function isInstalled(dir?: string): boolean;
 export const MENU_ZIP: string;
 export function menuAppPath(home?: string): string;
 export function installMenuApp(opts?: { version?: string; log?: (msg: string) => void; warn?: (msg: string) => void }): Promise<string | null>;
+export function isMenuApp(app: string): boolean;

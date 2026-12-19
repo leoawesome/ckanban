@@ -1,0 +1,104 @@
+import { expect, test } from "bun:test";
+import { existsSync, mkdirSync, symlinkSync, lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+function install(mode: string, os = "Darwin", port = "7790", menu = "") {
+  const home = mkdtempSync(join(tmpdir(), "website-install-"));
+  const board = "http://localhost:" + port;
+  function stub(name: string, body: string) {
+    writeFileSync(join(home, name), "#!/bin/bash\n" + body, { mode: 0o755 });
+  }
+  try {
+    stub("uname", 'if [ "$1" = -s ]; then echo "$OS"; else echo arm64; fi');
+    stub("sleep", "exit 0");
+    stub("asset", 'if [ "$1" = install ]; then echo "Board: $EXPECTED"; else echo test; fi');
+    const hash = new Bun.CryptoHasher("sha256").update(readFileSync(join(home, "asset"))).digest("hex");
+    const app = join(home, "Applications", "ckanban status.app");
+    let sums = hash + "  ckanban-" + os.toLowerCase() + "-arm64\n";
+    if (menu) {
+      stub("pkill", 'echo quit >> "$HOME/events"');
+      const bundle = (path: string) => {
+        mkdirSync(join(path, "Contents/MacOS"), { recursive: true });
+        writeFileSync(join(path, "Contents/Info.plist"), readFileSync("macos/menubar/Info.plist"));
+        writeFileSync(join(path, "Contents/MacOS/ckanban-status"), "#!/bin/sh\nexit 0", { mode: 0o755 });
+      };
+      const fresh = join(home, "ckanban status.app");
+      bundle(fresh);
+      const zip = join(home, "ckanban-status.zip");
+      expect(Bun.spawnSync(["ditto", "-c", "-k", "--keepParent", fresh, zip]).exitCode).toBe(0);
+      sums += new Bun.CryptoHasher("sha256").update(readFileSync(zip)).digest("hex") + "  ckanban-status.zip\n";
+      mkdirSync(join(home, "Applications"));
+      if (menu === "link") symlinkSync(fresh, app);
+      else if (menu === "nested") {
+        mkdirSync(app);
+        symlinkSync(join(fresh, "Contents"), join(app, "Contents"));
+      }
+      else if (menu === "folder") mkdirSync(app);
+      else if (menu !== "fresh") bundle(app);
+      if (menu !== "fresh") writeFileSync(join(app, "keep"), "mine");
+    }
+    writeFileSync(join(home, "SHA256SUMS"), sums);
+    stub("curl", `
+for url in "$@"; do :; done
+case "$url" in
+  file://*) exec /usr/bin/curl "$@" ;;
+  "$EXPECTED/api/health")
+    [ "$MODE" != down ] || exit 7
+    if [ ! -f "$HOME/tried" ]; then touch "$HOME/tried"; exit 7; fi
+    echo '{"claude":false,"git":true,"gh":false,"pty":true}' ;;
+  "$EXPECTED/") [ "$MODE" != broken ] || exit 22; echo '<!doctype html>' ;;
+  *) exit 1 ;;
+esac
+echo "$url" >> "$HOME/events"`);
+    for (const command of ["open", "xdg-open"]) stub(command, 'echo "open $1" >> "$HOME/events"');
+    writeFileSync(join(home, "events"), "");
+    const result = Bun.spawnSync(["bash", "install.sh"], {
+      env: { HOME: home, PATH: home + ":/usr/bin:/bin", OS: os, MODE: mode, EXPECTED: board,
+        CKANBAN_NO_MENUBAR: !menu || menu === "skip" ? "1" : "", CKANBAN_DOWNLOAD_URL: "file://" + join(home, "asset") },
+    });
+    return { kept: existsSync(join(app, "keep")), linked: lstatSync(app, { throwIfNoEntry: false })?.isSymbolicLink(),
+      opened: result.exitCode === 0 && readFileSync(join(home, "events"), "utf8").includes("open " + app),
+      code: result.exitCode, output: result.stdout.toString() + result.stderr.toString(),
+      events: readFileSync(join(home, "events"), "utf8").trim().split("\n") };
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
+for (const port of ["7777", "7790"]) {
+  test("Mac waits for health and the board page on port " + port, () => {
+    const url = "http://localhost:" + port;
+    const result = install("slow", "Darwin", port);
+    expect(result.code).toBe(0);
+    expect(result.events).toEqual([url + "/api/health", url + "/", "open " + url]);
+    expect(result.output).toContain("Done. Board: " + url);
+  });
+}
+
+for (const mode of ["down", "broken"]) {
+  test("Mac reports startup trouble without opening a browser: " + mode, () => {
+    const result = install(mode);
+    expect(result.events.join(" ")).not.toContain("open ");
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("daemon.log");
+    expect(result.output).not.toContain("Done. Board:");
+  });
+}
+
+test("Linux still opens the configured address", () => {
+  expect(install("slow", "Linux").events.at(-1)).toBe("open http://localhost:7790");
+});
+
+for (const menu of ["folder", "link", "nested", "skip", "fresh", "upgrade"]) {
+  test.skipIf(process.platform !== "darwin")("Mac menu app: " + menu, () => {
+    const result = install("slow", "Darwin", "7790", menu);
+    const installed = menu === "upgrade" || menu === "fresh";
+    expect(result.code).toBe(0);
+    expect(result.kept).toBe(!installed);
+    expect(result.linked).toBe(menu === "link");
+    expect(result.opened).toBe(installed);
+    if (!installed) expect(result.events).not.toContain("quit");
+    expect(result.events.at(-1)).toBe("open http://localhost:7790");
+  });
+}

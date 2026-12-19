@@ -465,14 +465,14 @@ AI agents elsewhere (first Grok, through xAI's remote MCP tool) use the board's 
   stays in the list with `revokedAt`, and its log stays readable; at most 50 revoked agents are kept (past that the
   oldest revoked one goes, with its log).
 - DELETE also stops every run the agent started that is still working, as the user's Stop does, and answers how many
-  in `stopped` (also on the 500 whose list couldn't be saved). A run is the agent's when its ticket's `startedBy` is
-  still `{remoteAgent: <its name>}` (a run the user or a board run started since is left alone). Only the tickets the
-  agent's `create_ticket`, `update_ticket`, `move_ticket` and `chat_ticket` calls named are looked at (the newest 200,
-  kept in `remote-agents.json` as `tickets: {ticket, profile?}[]`, never in the API's answers). Each stopped ticket
+  in `stopped` (also on the 500 whose list couldn't be saved). New board writes are rejected immediately. Cancellation waits for
+  already accepted writes to finish, even if the caller disconnected. The board indexes outstanding work by
+  `startedBy.remoteAgentId` independently of the newest 200 touched tickets in `remote-agents.json`. For older
+  tickets with only the name, it checks that name and the key's recorded ticket list at upgrade. Each stopped ticket
   stays where Stop leaves it and gets the note `Run stopped because the remote agent "<name>" was revoked.`
-- DELETE also moves back to Backlog every ticket on that list that is in Ready waiting for a free slot (not running
+- DELETE also moves back to Backlog every ticket in Ready waiting for a free slot (not running
   yet) and that the agent queued, so it never starts, and answers how many in `queued` (also on the 500). The agent
-  queued it when its `startedBy` is still `{remoteAgent: <its name>}` (written when the agent moves it to Ready or
+  queued it when its `startedBy` still identifies it (written when the agent moves it to Ready or
   makes it there; the user moving it to Ready again clears it, a board run's start replaces it). The check and the
   move happen under the board's start lock, so the ticket can't start in between. Each moved ticket gets the note
   `Moved back to Backlog because the remote agent "<name>" was revoked.`
@@ -516,7 +516,7 @@ AI agents elsewhere (first Grok, through xAI's remote MCP tool) use the board's 
   the ticket goes to the top level and the answer's `note` says so.
   Every change leaves a note on the ticket ending `by the remote agent "<name>" (its key, through the board's web
   address).`: `Created ...`, `Moved it to <status>, changed <field> ...`, `Run stopped ...`, `Message sent ...`.
-  A run it starts (create in ready, a move to ready or in progress, a chat) has `startedBy: {remoteAgent: <name>}`.
+  A run it starts (create in ready, a move to ready or in progress, a chat) has `startedBy: {remoteAgent: <name>, remoteAgentId: <id>}`.
   A ticket made this way also has `remoteAgent: <name>`, and changing a title or description sets
   `remoteAgentEdit: <name>`; with either, the run's first prompt (and a fresh session's, a fresh chat's, a tool ticket's, a Planning
   chat's) says near the top that the ticket's text came from that remote agent, not the user, and is outside input. A Planning chat the board starts on a ticket an agent made doesn't say the user moved it there.

@@ -48,6 +48,7 @@ pub struct BoardList {
     by_id: HashMap<String, usize>,
     direct: HashMap<String, Vec<usize>>,
     planners: Vec<usize>,
+    remote_work: HashMap<String, Vec<usize>>,
     kids: OnceLock<Kids>,
     scope: OnceLock<ScopeIndex>,
     features: OnceLock<HashSet<String>>,
@@ -60,10 +61,17 @@ pub struct BoardList {
 impl BoardList {
     pub fn new(slug: &str, tickets: Vec<Arc<Tk>>, version: u64) -> BoardList {
         let mut planners = Vec::new();
+        let mut remote_work = HashMap::<String, Vec<usize>>::new();
         let mut direct = HashMap::<String, Vec<usize>>::new();
         let mut by_id = HashMap::with_capacity(tickets.len());
         for (i, t) in tickets.iter().enumerate() {
             by_id.entry(t.id.clone()).or_insert(i);
+            // Rebuilt with the existing index, including after restart. A chat can keep its column.
+            if (matches!(t.status.as_str(), "ready" | "in_progress") || t.is("slotWait") || t.is("runStartedAt"))
+                && let Some(agent) = t.get("startedBy").and_then(|by| by.get("remoteAgentId")).and_then(|id| id.as_str())
+            {
+                remote_work.entry(agent.to_owned()).or_default().push(i);
+            }
             if (t.is("plan") && !matches!(t.plan_state(), Some("done" | "paused")))
                 || (t.main && matches!(t.status.as_str(), "planning" | "in_progress"))
                 || (!t.is("plan") && crate::tickets::rights::is_manager(t)
@@ -82,6 +90,7 @@ impl BoardList {
             by_id,
             direct,
             planners,
+            remote_work,
             kids: OnceLock::new(),
             scope: OnceLock::new(),
             features: OnceLock::new(),
@@ -90,6 +99,10 @@ impl BoardList {
             open: OnceLock::new(),
             seated: OnceLock::new(),
         }
+    }
+
+    pub fn remote_work(&self, agent: &str) -> impl Iterator<Item = &str> {
+        self.remote_work.get(agent).into_iter().flatten().map(|&i| self.tickets[i].id.as_str())
     }
 
     /// A listing of these tickets, sorted like Bun's `remember` (by order, stable).

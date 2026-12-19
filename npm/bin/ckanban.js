@@ -5,7 +5,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { assetName, binDir, installBinary, installMenuApp, isInstalled, noBuildMessage } from "../lib/install.js";
+import { assetName, binDir, installBinary, installMenuApp, isInstalled, isMenuApp, noBuildMessage } from "../lib/install.js";
 
 const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 const args = process.argv.slice(2);
@@ -41,7 +41,7 @@ async function setup() {
     if (mac) {
       if (run(["install"]) !== 0) process.exit(1);
       // Its first start turns "Open at login" on; the user can untick it in its menu.
-      if (menuApp) spawnSync("open", [menuApp], { stdio: "ignore" });
+      if (menuApp && isMenuApp(menuApp)) spawnSync("open", [menuApp], { stdio: "ignore" });
       await new Promise((r) => setTimeout(r, 1000));
       run(["open"]);
     } else {

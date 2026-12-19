@@ -80,17 +80,18 @@ impl RunLoop {
         true
     }
 
-    /// A Ready ticket still waiting for a slot goes back to Backlog when `still` holds for it. Checked and moved under
-    /// the start lock (`decide`, which dispatch also holds), so it can't start in between. Whether it moved.
-    pub fn unqueue(&self, slug: &str, id: &str, still: impl Fn(&Tk) -> bool) -> bool {
+    /// Recheck the current owner under the same reentrant decision lock used by starts,
+    /// chat and status changes. Return true for an unqueue, false for a stop, None for neither.
+    pub fn cancel_owned(&self, slug: &str, id: &str, owns: impl Fn(&Tk) -> bool) -> Option<bool> {
         let _g = self.decide.lock();
-        if self.is_running(slug, id) {
-            return false;
+        let t = self.get(slug, id)?;
+        if !owns(&t) {
+            return None;
         }
-        match self.get(slug, id) {
-            Some(t) if t.status == "ready" && still(&t) => self.patch_quiet(slug, id, obj(json!({ "status": "backlog" }))).is_some(),
-            _ => false,
+        if t.status == "ready" && !self.is_running(slug, id) {
+            return self.patch_quiet(slug, id, obj(json!({ "status": "backlog" }))).map(|_| true);
         }
+        self.stop(slug, id).then_some(false)
     }
 
     /// `toolTickets`: a main ticket's own tool tickets.

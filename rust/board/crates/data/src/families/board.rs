@@ -2249,7 +2249,7 @@ mod one_session_tests {
             let id = make(&core, "Task", json!({"tool":true,"kind":"explore","parentId":parent,"planKey":"first","status":status}));
             let req = Req {
                 method: "POST".into(), path: "/api/profiles/b/tickets".into(), query: String::new(),
-                run: Some(format!("b/{parent}")), huddle: false, source: None, agent: None,
+                run: Some(format!("b/{parent}")), huddle: false, source: None, agent: None, agent_id: None,
                 content_type: "application/json".into(), file_name: None,
                 body: json!({"title":"Task","kind":"explore","planKey":"first"}).to_string().into_bytes(),
                 user: Arc::new(|| false), from_user: Arc::new(|| false),

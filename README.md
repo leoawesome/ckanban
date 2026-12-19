@@ -4,7 +4,7 @@
 
 <h1 align="center">ckanban</h1>
 
-<p align="center"><b>Kanban for Claude Code.</b> Drop a ticket into Ready and a headless Claude Code session picks it up, does the work and moves it to Review, with a GitHub PR when it changed code.</p>
+<p align="center"><b>Kanban for Claude Code, Codex, Gemini and Grok.</b> Choose a teammate and move a ticket to Ready. Follow the work on the card and review the changes when it finishes.</p>
 
 <p align="center"><a href="https://ckanban.dev/"><b>Website</b></a> · <a href="docs/features.md">Features</a> · <a href="docs/faq.md">FAQ</a> · <a href="CHANGELOG.md">Changelog</a></p>
 
@@ -22,26 +22,26 @@
 
 ## What it does
 
-- 🤖 **Tickets run by headless Claude.** Move a card to Ready and a `claude -p` session works it in its own copy of the folder, with no limit on how many run at once. No git? It works in the folder itself, one ticket at a time, and lists what changed.
-- 💬 **Planning chat.** Claude interviews you with a clickable question form, draws HTML mockups for UI work and proposes a clear ticket that writes itself into the card (with *Undo*). *Start work* is one click.
+- 🤖 **AI teammates.** Pick who works on each ticket. Pause to hand it over or mention another teammate with `@` for a second opinion.
+- 💬 **Planning chat.** Your teammate interviews you with a clickable question form, draws HTML mockups for UI work and proposes a clear ticket that writes itself into the card (with *Undo*). *Start work* is one click.
 - 🗺️ **Features and tasks.** Talk to one main ticket; it splits the work into tasks that run unattended in order and report back as short cards in its chat, with a *Tasks* tab that shows where things stand. Bigger work can hold sub-features with their own card, and schedules and automations can drop each run into a feature instead of a new card.
-- 🗣️ **Huddles.** A team of Claude teammates (reviewer, QA, researcher, UX critic, facilitator, ...) discuss one ticket in a shared room, tag each other and pin findings, with a budget you set. Ask for a huddle in chat or start one from the ticket.
-- ⏰ **Follow-ups and scheduled jobs.** Claude comes back to a ticket by itself when work waits on someone ("check for a reply every morning"), and can start a ticket or run a command at a set time.
-- 🙂 **Avatars and a name for Claude.** Claude and every teammate get an animal avatar whose eyes show when they think, work, wait on you or finish. Pick each one's animal and tile colour, and give Claude a name the whole board uses.
-- 📱 **Built for your phone too.** The board is the home screen, with five column tabs and one search button. Tickets open as a chat-app screen with bubbles and a *Claude needs you* bar, plus a Tasks tab. A bell counts only urgent alerts that still wait on you; routine waits arrive grouped.
-- 🌐 **Board browsers.** Chromes the board starts for each set of logins (say, two WhatsApp accounts), with a sign-in check, an alert when one is logged out, and sign-in again from your phone.
-- 💬 **Ask Claude without a ticket.** Quick chats from the *Ask* tab on your phone or the *Claude* button on your computer, the same saved chats on both. *Make ticket* turns one into a ticket.
+- 🗣️ **Huddles.** A team of teammates (reviewer, QA, researcher, UX critic, facilitator, ...) discuss one ticket in a shared room, tag each other and pin findings, with a budget you set. Ask for a huddle in chat or start one from the ticket.
+- ⏰ **Follow-ups and scheduled jobs.** Your teammate comes back to a ticket by itself when work waits on someone ("check for a reply every morning"), and can start a ticket or run a command at a set time.
+- 🙂 **Office view.** Switch from cards to desks to see who is working, who needs you and what shipped.
+- 📱 **Phone access.** Read the recap, answer questions in the Inbox and get urgent alerts on your phone.
+- 🌐 **Board browsers.** Choose which browsers a board can use, watch a task’s tab and open a window when you need to sign in.
+- 💬 **Quick chats.** Tap a teammate’s icon on your phone or computer. Use *Make ticket* to review a draft before adding it to the board.
 - 📎 **Files and tags.** Attach PDFs, Office, text and code files, preview them in Outputs, tap a file name in the chat to open it. Tag tickets and filter the board by tag with the *Tags* chip.
 - 💡 **Help me understand.** Ask what happened while you were away, have the changes explained, or get a reply in simpler words. The board learns from your repeated corrections on its own, with *Undo* in *Team → Learned*.
-- ✅ **Review with PR checks.** See the diff, comment on lines, watch the PR's checks on the card, send failures back to Claude, or **Merge & done**.
+- ✅ **Review with PR checks.** See the diff, comment on lines, watch the PR's checks on the card, track automatic retries, or **Merge & done**.
 - 👥 **Team tab.** Your teammates, their prompts and the notes they've learned, for every board or just one.
-- ⌘ **`⌘K` everywhere.** Jump to any ticket on any board by title, description, result or PR number, or run any action.
+- ⌘ **`⌘K` everywhere.** Jump to any ticket on any board by title, description, chat message, result or PR number, or run any action.
 
 All data lives in plain files under `~/.claude-kanban/`.
 
 ## Install (macOS and Linux)
 
-You need [Claude Code](https://claude.com/claude-code) installed and logged in. `git` is optional: with it each ticket gets its own copy of the folder. For PRs, also install `gh` and run `gh auth login`.
+Install and sign in to at least one command-line tool ([Claude Code](https://claude.com/claude-code), Codex, Gemini or Grok). `git` is optional: with it each ticket gets its own copy of the folder. For PRs, also install `gh` and run `gh auth login`.
 
 ```bash
 curl -fsSL https://ckanban.dev/install | bash
@@ -58,11 +58,11 @@ Install ckanban for me by following
 https://raw.githubusercontent.com/leoawesome/ckanban/main/docs/install-ai.md
 ```
 
-Then open the board switcher (top left) → **New board…**, pick a folder you've used Claude Code in, and create a ticket.
+Then open the board switcher (top left) → **New board…**, pick your project folder, and create a ticket.
 
 ## How it works
 
-**Backlog → Planning → Ready → In Progress → Review → Done.** Park ideas in Backlog. In Planning, Claude asks questions and shapes the ticket without changing files. Ready starts a run; In Progress shows Claude's latest step on the card. In Review you check the diff and the PR, chat to change it, and merge. A merged PR moves the card to Done.
+**Backlog → Planning → Ready → In Progress → Review → Done.** Park ideas in Backlog. In Planning, your teammate asks questions and shapes the ticket without changing files. Ready starts a run; In Progress shows the current step on the card. In Review you check the diff and the PR, chat to change it, and merge. A merged PR moves the card to Done.
 
 ## Screenshots
 
@@ -81,7 +81,7 @@ On a phone:
 
 ## More features
 
-Inbox of everything waiting on you, Changes tab with line comments, per-ticket folder setup (`.env` copy, install only when needed), auto-continue after a usage limit, one-click session recovery, schedules on a cron and one-time jobs, follow-up work on a finished ticket without leaving its chat, a brief of related past tickets for every run, prompt snippets, terminal and files panel, MCP connections, automations that turn new items from a service into tickets ([details](docs/automations.md)), shared devices, rewinding a ticket chat, pinned tickets at the top of a column, a Context ring that shows how full Claude's memory of a chat is, a key paste box so you never paste API keys into a chat, quick chat keys, a Schedules window with On, Paused and Finished, a Done column that loads 20 cards at a time, model and effort in the New ticket form, boards with thousands of tickets that stay fast, ultracode with a live view of its helper agents, a note when a long chat has gone cold and what the next message costs, moving a ticket to another board, several PRs per ticket, a spending cap per run, a light or dark theme, branching a ticket, and keyboard shortcuts for nearly everything.
+Inbox of everything waiting on you, Changes tab with line comments, per-ticket folder setup (`.env` copy, install only when needed), auto-continue after a usage limit, one-click session recovery, schedules on a cron and one-time jobs, follow-up work on a finished ticket without leaving its chat, a brief of related past tickets for every run, prompt snippets, terminal and files panel, MCP connections, automations that turn new items from a service into tickets ([details](docs/automations.md)), shared devices, rewinding a ticket chat, pinned tickets at the top of a column, a Context ring that shows how full your teammate’s memory of a chat is, a key paste box so you never paste API keys into a chat, quick chat keys, a Schedules window with On, Paused and Finished, a Done column that loads 20 cards at a time, model and effort per teammate, boards with thousands of tickets that stay fast, ultracode with a live view of its helper agents, a note when a long chat has gone cold and what the next message costs, moving a ticket to another board, several PRs per ticket, a spending cap per run, a light or dark theme, branching a ticket, and keyboard shortcuts for nearly everything.
 
 Every feature in detail: **[docs/features.md](docs/features.md)**. What changed in each release: **[CHANGELOG.md](CHANGELOG.md)**.
 
@@ -102,7 +102,7 @@ It runs in the background and survives restarts ([details](docs/features.md#runs
 
 ## On your phone
 
-With [Tailscale](https://tailscale.com/download) on your Mac and phone (same account, MagicDNS and HTTPS certificates on for the tailnet), run `ckanban remote on` or use **⋯ → Phone access**. You get `https://<your-mac>.<tailnet>.ts.net` and a QR code. On a phone the board opens on the **Board** tab, one column at a time under five column tabs, with a bell for urgent *Alerts*, and tickets open full screen with *Chat*, *Tasks* and *Outputs* tabs. Add it to the Home Screen to use it like an app. Turn on **Notifications → This phone** to get a notification on the phone when a ticket needs you, no extra app needed. *More* shows your Claude plan usage and today's spend.
+With [Tailscale](https://tailscale.com/download) on your Mac and phone (same account, MagicDNS and HTTPS certificates on for the tailnet), run `ckanban remote on` or use **⋯ → Phone access**. You get `https://<your-mac>.<tailnet>.ts.net` and a QR code. Open the Inbox for waiting tickets and alerts. Add the board to the Home Screen and turn on **Notifications → This phone** to get alerts when a ticket needs you.
 
 **No Tailscale on the phone?** Put the board at your own web address instead (**⋯ → Phone access → Your web address**, or `ckanban remote cloudflare`). You need a domain on Cloudflare, Cloudflare's free Zero Trust plan (it costs $0, but Cloudflare asks for a card on file) and a Cloudflare key, which the window helps you make on a pre-filled page. Type the address and the emails that may get in, press **Set up**, and the board does the rest, ticking off each step; Cloudflare then asks for an email code before anyone gets in. If the phone already has the Tailscale one on its Home Screen, remove that one, or alerts arrive twice. Details in the [FAQ](docs/faq.md).
 
@@ -118,7 +118,7 @@ Found a bug? **⋯ → Report a bug** in the header ([how it works](docs/feature
 
 ## Security
 
-Runs use `--permission-mode bypassPermissions`: Claude can execute any command in the ticket's folder without asking. Only put tickets on boards whose folders you trust Claude to modify.
+Teammates can run commands and change files without asking. Claude runs use `--permission-mode bypassPermissions`. Only give the board work and folders you trust your teammates to handle.
 
 The server binds to `127.0.0.1` only and rejects requests with a non-localhost `Host` or cross-site `Origin`, so other websites cannot drive it.
 
@@ -130,9 +130,9 @@ Phone access at your own address (`ckanban remote cloudflare`) puts Cloudflare's
 
 Short answers on what runs where, what leaves your Mac, phone access, cost and uninstalling: **[docs/faq.md](docs/faq.md)**.
 
-- **Where does it listen?** Only on your Mac, at http://localhost:7777. Phone access is off until you turn it on, and then only your own Tailscale devices, or people who pass Cloudflare's email login for an allowed email at your own address, can reach it.
-- **What leaves my machine?** Your code goes to Anthropic through your own Claude Code. ckanban adds an update check, your plan usage and GitHub calls through `gh`; nothing else unless you turn it on.
-- **What does it cost?** Nothing. It's MIT licensed and runs on your own Claude plan; each card shows what its runs cost.
+- **Where does it listen?** On your computer, at http://localhost:7777. Phone access is off until you turn it on, and then only your own Tailscale devices, or people who pass Cloudflare's email login for an allowed email at your own address, can reach it.
+- **What leaves my machine?** Your chosen AI tool sends prompts and project context to its provider. The board also checks for updates and plan usage. Connected services and commands your teammates run can send data too.
+- **What does it cost?** ckanban is free and MIT licensed. Your AI provider’s usual charges and plan limits apply.
 
 ## Development
 
@@ -167,7 +167,7 @@ Move the `## Unreleased` notes in [CHANGELOG.md](CHANGELOG.md) under `## [X.Y.Z]
 git tag vX.Y.Z && git push origin vX.Y.Z
 ```
 
-GitHub Actions takes the release notes from that CHANGELOG section, runs the tests, builds `ckanban-darwin-arm64` / `ckanban-darwin-x64` with `bun scripts/build-bin.ts vX.Y.Z` (the web page, then the Rust server for each Mac chip with the page built into the binary), signs and notarizes them, builds `ckanban-linux-x64` / `ckanban-linux-arm64` on Linux runners (`bun scripts/build-bin.ts vX.Y.Z --os linux --arch <chip>`, static musl binaries), and publishes a GitHub Release with all four, `SHA256SUMS` and the `npx ckanban` installer. It stops early if CHANGELOG has no section for the version. Users get it with `ckanban update`. To try a release build locally: `bun scripts/build-bin.ts v0.0.0-test --arch arm64` writes `dist/ckanban-darwin-arm64`, which runs from any folder.
+GitHub Actions takes the release notes from that CHANGELOG section, runs the tests, builds `ckanban-darwin-arm64` / `ckanban-darwin-x64` with `bun scripts/build-bin.ts vX.Y.Z` (the web page, then the Rust server for each Mac chip with the page built into the binary), signs and notarizes them, builds `ckanban-linux-x64` / `ckanban-linux-arm64` on Linux runners (`bun scripts/build-bin.ts vX.Y.Z --os linux --arch <chip>`, static musl binaries), and publishes a GitHub Release with all four, the Mac menu bar app when built (`ckanban-status.zip`), `SHA256SUMS` and the `npx ckanban` installer. It stops early if CHANGELOG has no section for the version. Users get it with `ckanban update`. To try a release build locally: `bun scripts/build-bin.ts v0.0.0-test --arch arm64` writes `dist/ckanban-darwin-arm64`, which runs from any folder.
 
 Design: `docs/superpowers/specs/2026-09-29-claude-kanban-design.md`.
 

@@ -639,7 +639,7 @@ impl Tickets {
     }
 
     pub fn start_from_chat(&self, slug: &str, id: &str, token: &Value) -> Result<Arc<Tk>, Refusal> {
-        self.update_guarded(slug, id, &Map::from_iter([("status".into(), "ready".into())]), false, Some(token))
+        self.update_guarded(slug, id, &Map::from_iter([("status".into(), "ready".into())]), false, Some(token), None)
     }
 
     /// `Board.updateTicket`: the user's or a run's change to a ticket. `patch` holds Bun's patch fields (`title`,
@@ -647,23 +647,23 @@ impl Tickets {
     /// `runCapUsd`, `model`, `effort`, `provider`, `ultracode`, `chrome`, `browsers`, `expectedBody`, `parentId: null`, `pinned`).
     /// A Conflict is 409, other refusals 400.
     pub fn update(&self, slug: &str, id: &str, patch: &Map<String, Value>, by_user: bool) -> Result<Arc<Tk>, Refusal> {
-        self.update_guarded(slug, id, patch, by_user, None)
+        self.update_guarded(slug, id, patch, by_user, None, None)
     }
 
-    fn update_guarded(&self, slug: &str, id: &str, patch: &Map<String, Value>, by_user: bool, request: Option<&Value>) -> Result<Arc<Tk>, Refusal> {
+    pub(super) fn update_guarded(&self, slug: &str, id: &str, patch: &Map<String, Value>, by_user: bool, request: Option<&Value>, started_by: Option<&Option<Value>>) -> Result<Arc<Tk>, Refusal> {
         if !matches!(patch.get("status").and_then(Value::as_str), Some("ready" | "in_progress")) {
-            return self.apply_update(slug, id, patch, by_user, request);
+            return self.apply_update(slug, id, patch, by_user, request, started_by);
         }
         let key = (slug.to_owned(), id.to_owned());
         if !self.starting.lock().insert(key.clone()) {
             return Err((409, "Start work is already being processed.".into()));
         }
-        let result = self.apply_update(slug, id, patch, by_user, request);
+        let result = self.apply_update(slug, id, patch, by_user, request, started_by);
         self.starting.lock().remove(&key);
         result
     }
 
-    fn apply_update(&self, slug: &str, id: &str, patch: &Map<String, Value>, by_user: bool, request: Option<&Value>) -> Result<Arc<Tk>, Refusal> {
+    fn apply_update(&self, slug: &str, id: &str, patch: &Map<String, Value>, by_user: bool, request: Option<&Value>, started_by: Option<&Option<Value>>) -> Result<Arc<Tk>, Refusal> {
         let mut current = self.get(slug, id).ok_or_else(|| bad(format!("ticket {id} not found")))?;
         if let Some(token) = request {
             let planning = matches!(current.status.as_str(), "planning" | "backlog");
@@ -856,7 +856,10 @@ impl Tickets {
             clean.insert("reopenedFrom".into(), Value::Null);
         }
         {
-            let _guard = settings.then(|| self.runs.start_guard());
+            let _guard = (settings || new_status.is_some()).then(|| self.runs.start_guard());
+            if new_status.is_some() && let Some(by) = started_by {
+                clean.insert("startedBy".into(), by.clone().unwrap_or(Value::Null));
+            }
             if settings {
                 self.require_idle_settings(slug, id)?;
                 let mut keys = Self::RUN_SETTINGS.into_iter().chain(["teammate", "conversationProvider"]);

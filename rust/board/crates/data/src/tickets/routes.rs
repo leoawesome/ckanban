@@ -55,6 +55,7 @@ pub struct Req {
     pub source: Option<String>,
     /// A remote agent's name (`AGENT_HEADER`, decoded) when one of its tool calls sent this request.
     pub agent: Option<String>,
+    pub agent_id: Option<String>,
     /// The content type before any `;`, trimmed, lowercase.
     pub content_type: String,
     pub file_name: Option<String>,
@@ -596,7 +597,7 @@ impl Writes {
         let started_by = match (&runner, &rights.guest, &rights.agent) {
             (Some(r), _, _) if starts => Some(who.run_start(slug, r, None)?),
             (None, Some(g), _) if starts => Some(who.guest_start(g, None)?),
-            (None, None, Some(a)) if starts => Some(Who::agent_start(a)),
+            (None, None, Some(a)) if starts => Some(Who::agent_start(a, req.agent_id.as_deref())),
             _ => None,
         };
         let session = b.get("sessionId").filter(|v| truthy(Some(v))).cloned();
@@ -638,7 +639,10 @@ impl Writes {
         put_opt(&mut input, "model", model);
         put_opt(&mut input, "effort", effort);
         // Written as they are (`NewTicket::extra`): checked by `seat_fields` and `task_seat`.
-        let seated: Map<String, Value> = super::task_who::EXTRA.iter().filter_map(|k| seat.as_ref()?.get(*k).filter(|v| !v.is_null()).map(|v| (k.to_string(), v.clone()))).collect();
+        let mut seated: Map<String, Value> = super::task_who::EXTRA.iter().filter_map(|k| seat.as_ref()?.get(*k).filter(|v| !v.is_null()).map(|v| (k.to_string(), v.clone()))).collect();
+        if let Some(by) = started_by {
+            seated.insert("startedBy".into(), by);
+        }
         if !seated.is_empty() {
             input.insert(super::writer::EXTRA_FIELDS.into(), Value::Object(seated));
         }
@@ -710,9 +714,6 @@ impl Writes {
         {
             let ptitle = self.tickets.get(slug, po).map(|p| p.title.clone()).unwrap_or_default();
             self.tickets.note(slug, &tid, &format!("Linked as part of {po} (\"{ptitle}\"), the ticket whose chat created it."));
-        }
-        if let Some(by) = started_by {
-            self.tickets.mark_started_by(slug, &tid, Some(by));
         }
         if want_main && from_run.is_some() {
             self.tickets.note(slug, &tid, "Created as a main ticket at the user's request.");
@@ -1061,7 +1062,7 @@ impl Writes {
             } else if let Some(g) = &rights.guest {
                 started_by = Some(Some(who.guest_start(g, Some(id))?));
             } else if let Some(a) = &rights.agent {
-                started_by = Some(Some(Who::agent_start(a)));
+                started_by = Some(Some(Who::agent_start(a, req.agent_id.as_deref())));
             } else if rights.planner.is_none() {
                 started_by = Some(None);
             }
@@ -1102,10 +1103,7 @@ impl Writes {
             t = self.set_show_on_board(slug, id, *on)?;
         }
         if !link_only && (deferred.is_none() || !patch.is_empty()) {
-            t = self.tickets.update(slug, id, &patch, !req.not_user()).map_err(|(s, e)| (if s == 409 { 409 } else { 400 }, e))?;
-        }
-        if let Some(by) = &started_by {
-            self.tickets.mark_started_by(slug, id, by.clone());
+            t = self.tickets.update_guarded(slug, id, &patch, !req.not_user(), None, started_by.as_ref()).map_err(|(s, e)| (if s == 409 { 409 } else { 400 }, e))?;
         }
         // The title or description now holds a remote agent's words: the ticket's runs are told so (`remoteAgentEdit`,
         // read by `prompts::rules::remote_agent_note`).
@@ -2137,7 +2135,7 @@ mod connect_card_tests {
                 let req = Req {
                     method: "PATCH".into(), path: format!("/api/profiles/b/tickets/{id}"),
                     query: String::new(), run: None, huddle: false, source: Some("ui".into()),
-                    agent: None, content_type: "application/json".into(), file_name: None,
+                    agent: None, agent_id: None, content_type: "application/json".into(), file_name: None,
                     body: json!({"addTags":[tag],"chrome":null}).to_string().into_bytes(),
                     user: Arc::new(|| true), from_user: Arc::new(|| true),
                 };
@@ -2160,7 +2158,7 @@ mod connect_card_tests {
             run: None,
             huddle: false,
             source: Some("ui".into()),
-            agent: None,
+            agent: None, agent_id: None,
             content_type: "application/json".into(),
             file_name: None,
             body: body.to_string().into_bytes(),
@@ -2304,7 +2302,7 @@ mod huddle_gate_route_tests {
             run: run.map(str::to_string),
             huddle: false,
             source: source.map(str::to_string),
-            agent: None,
+            agent: None, agent_id: None,
             content_type: "application/json".into(),
             file_name: None,
             body: body.to_string().into_bytes(),
@@ -2491,7 +2489,7 @@ mod naming_tests {
             run: None,
             huddle: false,
             source: Some("ui".into()),
-            agent: None,
+            agent: None, agent_id: None,
             content_type: "application/json".into(),
             file_name: None,
             body: json!({ "title": "For goner", "body": "", "status": "backlog", "teammate": "goner" }).to_string().into_bytes(),

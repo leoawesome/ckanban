@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { assetName, assetUrl, expectedSum, installBinary, installMenuApp, sha256 } from "../npm/lib/install.js";
+import { execFileSync } from "node:child_process";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { assetName, assetUrl, expectedSum, installBinary, installMenuApp, menuAppPath, sha256 } from "../npm/lib/install.js";
 
 test("npm installer picks the release asset for each Mac and Linux chip, nothing elsewhere", () => {
   expect(assetName("darwin", "arm64")).toBe("ckanban-darwin-arm64");
@@ -65,3 +69,74 @@ test("npm installer skips the menu bar app quietly when a release has none, and 
     globalThis.fetch = realFetch;
   }
 });
+
+// Run the npm entry point with local downloads and a fake board. Never stop or open a real app.
+for (const scenario of ["folder", "wrong id", "wrong executable", "linked parent", "linked app", "linked plist",
+  "broken link", "invalid download", "skip", "changed before open", "fresh", "upgrade"]) {
+  test.skipIf(process.platform !== "darwin")(`npm menu app: ${scenario}`, () => {
+    const home = mkdtempSync(join(tmpdir(), "npm-menu-"));
+    const target = menuAppPath(home);
+    const source = join(home, "ckanban status.app");
+    const plist = readFileSync("macos/menubar/Info.plist", "utf8");
+    function bundle(path: string, info: string) {
+      mkdirSync(join(path, "Contents/MacOS"), { recursive: true });
+      writeFileSync(join(path, "Contents/Info.plist"), info);
+      writeFileSync(join(path, "Contents/MacOS/ckanban-status"), "#!/bin/sh\n", { mode: 0o755 });
+    }
+    try {
+      bundle(source, scenario === "invalid download" ? plist.replace("io.ckanban.status", "other") : plist);
+      execFileSync("ditto", ["-c", "-k", "--keepParent", source, join(home, "menu.zip")]);
+      const sentinel = join(target, "keep");
+      if (scenario !== "fresh") {
+        mkdirSync(target, { recursive: true });
+        if (scenario !== "folder") bundle(target, scenario === "wrong id" ? plist.replace("io.ckanban.status", "other")
+          : scenario === "wrong executable" ? plist.replace("ckanban-status", "other") : plist);
+        writeFileSync(sentinel, "mine");
+      }
+      const link = scenario === "linked parent" ? join(home, "Applications")
+        : scenario === "linked plist" ? join(target, "Contents/Info.plist")
+        : scenario === "linked app" || scenario === "broken link" ? target : null;
+      if (link) {
+        renameSync(link, join(home, "original"));
+        symlinkSync(join(home, scenario === "broken link" ? "missing" : "original"), link);
+      }
+      for (const cmd of ["pkill", "open", "xattr"]) {
+        writeFileSync(join(home, cmd), `#!/bin/sh\necho ${cmd} "$@" >> "$HOME/actions"\n`, { mode: 0o755 });
+      }
+      writeFileSync(join(home, "board"), `#!/bin/sh
+echo "board $1" >> "$HOME/actions"
+if [ "$1" = install ] && [ "$CHANGE" = yes ]; then
+  rm "$HOME/Applications/ckanban status.app/Contents/Info.plist"
+fi
+exit 0
+`);
+      execFileSync("node", ["--input-type=module", "-e", `
+        import { readFileSync } from "node:fs";
+        import { assetName, menuAppPath, sha256, MENU_ZIP } from "./npm/lib/install.js";
+        if (menuAppPath() !== process.env.TARGET) throw Error("unexpected home");
+        const file = name => readFileSync(process.env.HOME + "/" + name);
+        const assets = { [assetName()]: file("board"), [MENU_ZIP]: file("menu.zip") };
+        assets.SHA256SUMS = Object.entries(assets).map(([key, data]) => sha256(data) + "  " + key).join("\\n");
+        globalThis.fetch = async url => new Response(assets[url.split("/").pop()]);
+        globalThis.setTimeout = callback => callback(); // No real service to wait for.
+        await import("./npm/bin/ckanban.js");
+      `], { env: { HOME: home, PATH: home + ":" + process.env.PATH, TARGET: target,
+        CKANBAN_NO_MENUBAR: scenario === "skip" ? "1" : "", CHANGE: scenario === "changed before open" ? "yes" : "no" },
+        stdio: "pipe" });
+      const actions = readFileSync(join(home, "actions"), "utf8");
+      expect(actions).toContain("board open");
+      if (link) expect(lstatSync(link).isSymbolicLink()).toBe(true);
+      const launch = scenario === "fresh" || scenario === "upgrade";
+      if (launch) {
+        expect(existsSync(sentinel)).toBe(false);
+        expect(readFileSync(join(target, "Contents/Info.plist"), "utf8")).toBe(plist);
+      } else if (scenario !== "changed before open" && scenario !== "broken link") {
+        expect(readFileSync(sentinel, "utf8")).toBe("mine");
+      }
+      expect(actions.includes("open " + target)).toBe(launch);
+      expect(actions.includes("pkill")).toBe(scenario === "upgrade" || scenario === "changed before open");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+}

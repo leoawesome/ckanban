@@ -78,6 +78,15 @@ fi
 # older release without it, or a failed download, only skips it.
 MENU_ZIP="ckanban-status.zip"
 MENU_APP="$HOME/Applications/ckanban status.app"
+MENU_INSTALLED=0
+# Match existing releases too. Never follow a link to identify someone else's folder as ours.
+is_menu_app() {
+  local app="$1" info="$1/Contents/Info.plist" exe="$1/Contents/MacOS/ckanban-status"
+  [ ! -L "$app" ] && [ ! -L "$app/Contents" ] && [ ! -L "$app/Contents/MacOS" ] &&
+    [ ! -L "$info" ] && [ -f "$info" ] && [ ! -L "$exe" ] && [ -f "$exe" ] && [ -x "$exe" ] &&
+    [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$info" 2>/dev/null)" = io.ckanban.status ] &&
+    [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$info" 2>/dev/null)" = ckanban-status ]
+}
 install_menu_app() {
   local want zip dir got
   want="$(curl -fsSL "$SUMS_URL" 2>/dev/null | awk -v f="$MENU_ZIP" '$2 == f || $2 == "*" f { print $1; exit }')" || return 0
@@ -86,23 +95,34 @@ install_menu_app() {
   if ! curl -fsSL -o "$zip" "${URL%/*}/$MENU_ZIP"; then warn "Couldn't download the menu bar app; the board works without it."; rm -rf "$zip" "$dir"; return 0; fi
   got="$(shasum -a 256 "$zip" | awk '{ print $1 }')"
   if [ "$got" != "$want" ]; then warn "Checksum mismatch for the menu bar app: not installed."; rm -rf "$zip" "$dir"; return 0; fi
-  ditto -x -k "$zip" "$dir" && [ -d "$dir/ckanban status.app" ] || { warn "Couldn't unpack the menu bar app."; rm -rf "$zip" "$dir"; return 0; }
-  pkill -x ckanban-status 2>/dev/null || true
+  ditto -x -k "$zip" "$dir" && is_menu_app "$dir/ckanban status.app" || { warn "Couldn't unpack the menu bar app."; rm -rf "$zip" "$dir"; return 0; }
+  xattr -dr com.apple.quarantine "$dir/ckanban status.app" 2>/dev/null || true
+  if [ ! -L "$HOME/Applications" ] && is_menu_app "$MENU_APP"; then
+    pkill -x ckanban-status 2>/dev/null || true
+    rm -rf "$MENU_APP"
+  elif [ -L "$HOME/Applications" ] || [ -e "$MENU_APP" ] || [ -L "$MENU_APP" ]; then
+    warn "Left $MENU_APP alone because it isn't a known ckanban app."
+    rm -rf "$zip" "$dir"
+    return 0
+  fi
   mkdir -p "$HOME/Applications"
-  rm -rf "$MENU_APP"
   mv "$dir/ckanban status.app" "$MENU_APP"
-  xattr -dr com.apple.quarantine "$MENU_APP" 2>/dev/null || true
   rm -rf "$zip" "$dir"
+  MENU_INSTALLED=1
   echo "✓ Installed the menu bar app ($MENU_APP)"
 }
 # The menu bar app is a Mac app.
 [ "$OS" = "darwin" ] && [ -z "${CKANBAN_NO_MENUBAR:-}" ] && install_menu_app
 
 BOARD="http://localhost:7777"
-# Linux: whether the board answers at $BOARD (started by the service), trying for up to 10 s.
+# A successful service registration does not mean the daemon is listening yet.
 board_up() {
-  for _ in 1 2 3 4 5 6 7 8 9 10; do
-    curl -fs -o /dev/null --max-time 2 "$BOARD/api/health" && return 0
+  local attempt
+  for ((attempt=0; attempt<20; attempt++)); do
+    if curl -fs --noproxy localhost --max-time 2 "$BOARD/api/health" | grep -q '"claude":' &&
+       curl -fs --noproxy localhost --max-time 2 -o /dev/null "$BOARD/"; then
+      return 0
+    fi
     sleep 1
   done
   return 1
@@ -110,23 +130,23 @@ board_up() {
 
 STARTED=1
 if [ -z "${CKANBAN_NO_DAEMON:-}" ]; then
-  if [ "$OS" = "darwin" ]; then
-    "$BIN_DIR/ckanban" install
-    # Its first start turns "Open at login" on; the user can untick it in its menu.
-    [ -d "$MENU_APP" ] && open "$MENU_APP" 2>/dev/null || true
-    sleep 1
-    open "http://localhost:7777" 2>/dev/null || true
-  else
-    # `ckanban install` prints "Board: <address>" when the service started (another port in config.json counts).
-    OUT="$("$BIN_DIR/ckanban" install)" || { echo "$OUT"; die "ckanban install failed (see above)."; }
-    echo "$OUT"
-    BOARD_URL="$(printf '%s\n' "$OUT" | sed -n 's/^Board: //p' | head -1)"
-    [ -n "$BOARD_URL" ] && BOARD="$BOARD_URL"
-    if [ -n "$BOARD_URL" ] && board_up; then
-      xdg-open "$BOARD" >/dev/null 2>&1 || true
+  OUT="$("$BIN_DIR/ckanban" install)" || { echo "$OUT"; die "ckanban install failed (see above)."; }
+  echo "$OUT"
+  # The service reports its configured port. Linux may have no user service.
+  BOARD_URL="$(printf '%s\n' "$OUT" | sed -n 's/^Board: //p' | head -1)"
+  [ -n "$BOARD_URL" ] && BOARD="$BOARD_URL"
+  if [ -n "$BOARD_URL" ] && board_up; then
+    if [ "$OS" = "darwin" ]; then
+      # Its first start turns "Open at login" on; the user can untick it in its menu.
+      [ "$MENU_INSTALLED" = 1 ] && [ ! -L "$HOME/Applications" ] && is_menu_app "$MENU_APP" && open "$MENU_APP" 2>/dev/null || true
+      open "$BOARD" 2>/dev/null || true
     else
-      STARTED=0
+      xdg-open "$BOARD" >/dev/null 2>&1 || true
     fi
+  elif [ "$OS" = "darwin" ]; then
+    die "Installed ckanban, but the board did not respond at $BOARD. Check ${CKANBAN_HOME:-$HOME/.claude-kanban}/daemon.log and try $BIN_DIR/ckanban fix."
+  else
+    STARTED=0
   fi
 fi
 

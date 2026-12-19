@@ -4,6 +4,51 @@ What changed in each ckanban release. Get the latest with `ckanban update`.
 
 ## Unreleased
 
+## [0.23.0] - 2026-12-19
+
+### Linux and Mac
+- The website installer waits until the board is ready before opening it at the configured address. If startup fails on Mac, it tells you where to find the log and how to retry.
+- Installing or removing the Mac menu bar app leaves unrelated folders and links with the same name alone.
+- Run ckanban on Linux (x64 or arm64). The installer sets up a systemd user service. Without systemd, run `ckanban start` in a terminal.
+- On Mac, the menu bar app shows which runs need you or may be stuck. You can capture part of your screen from a message box.
+- A checklist on a new board walks you through your first ticket and phone alerts.
+
+### Choose who works on a ticket
+- Pick Claude Code, Codex, Gemini or Grok for a ticket or quick chat. Set a default across boards and choose who handles tasks in Board settings.
+- Give teammates their own name, face, instructions, model and effort. See what each has learned. Create a teammate from chat or use one for a schedule.
+- Pause work to change teammates or hand the ticket to another AI. Mention a teammate with `@` for a second opinion while the original teammate keeps the ticket.
+- See plan usage for each AI. With several Claude accounts, choose one for a teammate or switch when an account reaches its limit.
+- Start a huddle when you want one. Search for teammates, adjust effort for this meeting and switch between Chat and Table. Automatic huddles and the Important star are gone. Use Pin to keep a card in view.
+- Put shared project instructions in `AGENTS.md` so every AI gets the same rules.
+
+### Follow the work
+- Start a ticket with one note. Cards show a short update and a live plan. Open the ticket for the current step, time spent and task results with their authors.
+- Switch to Office to see who's working at a desk, what's next and what shipped. Create your own board look or remove one with Undo.
+- A run can split its own work into tasks. Follow them on the main ticket and see when the feature lands.
+- Review a rough version before the details, set a command to check work before Done and undo a run even in a folder without version history.
+- See warnings about overlapping edits, large changes and retired models. Review commands from the last run and track which line comments are fixed.
+- Failed pull request checks go back for another attempt automatically. Runs focus on related tests by default.
+- Try the result using the suggestion on the card. Check extra ideas individually or together, do them on this ticket or save them for later.
+
+### Chat and search
+- Search ticket chats with ⌘K and jump to the matching words. Ticket references in messages open the linked ticket.
+- Open a quick chat from a floating teammate icon. Search past conversations by title or original message and review the draft before making a ticket.
+- Zoom in on diagrams and photos. Teammates can send files directly to the ticket chat.
+- Chat history stays on the board if an AI session is lost. Retrying a message keeps it in its original chat and preserves newer drafts and attachments.
+- Ask a running teammate to update or move its ticket. Deletion still needs your confirmation.
+
+### Browsers and connections
+- Choose which Chrome browsers each board can use. Copy selected logins from Chrome, watch a task's tab and open a window to sign in when asked.
+- Manage tools for different AIs and automations in one Connections list. Quick chats can use saved keys and ask you to connect a service.
+- Give a remote agent its own key to use the board. Revoking a key stops the work it still owns, even after a restart. Jobs you took over keep running.
+- Claude tickets can publish claude.ai artifacts by default. Turn this off in Board settings.
+
+### Phone and alerts
+- Open the board at your own web address with Cloudflare email sign-in, or keep using Tailscale.
+- Catch up with a recap, swipe through the phone Inbox and get urgent task alerts right away. Telegram support has been removed.
+- Phone chats leave more room above the keyboard. Back returns to the selected item in more views, and file controls are easier to tap.
+- Failed searches and list loads show what couldn't be read. Retry without losing your place or overwriting edits in settings, schedules and chats.
+
 ## [0.22.0] - 2026-12-07
 
 ### Ticket chat
@@ -552,6 +597,7 @@ First release.
 - Terminal & file explorer panel, Connections panel for MCP servers, scheduled tickets on a cron, claude.ai artifacts from runs.
 - Standalone binary, installer, `ckanban update` and a background service that starts at login.
 
+[0.23.0]: https://github.com/leoawesome/ckanban/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/leoawesome/ckanban/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/leoawesome/ckanban/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/leoawesome/ckanban/compare/v0.19.1...v0.20.0

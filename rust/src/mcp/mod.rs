@@ -120,7 +120,7 @@ impl Ctx {
     /// request, and none of the run or chat headers, since its environment is empty).
     pub fn for_remote(port: u16, caller: crate::remote_agents::Caller) -> Ctx {
         let env = Env(HashMap::new());
-        Ctx { client: Client::for_agent(port, &caller.name), cwd: PathBuf::new(), env, client_name: Default::default(), remote: Some(caller), resolved: Default::default() }
+        Ctx { client: Client::for_agent(port, &caller.name, &caller.id), cwd: PathBuf::new(), env, client_name: Default::default(), remote: Some(caller), resolved: Default::default() }
     }
 }
 

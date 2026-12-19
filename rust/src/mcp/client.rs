@@ -68,7 +68,7 @@ pub struct Client {
     /// CKANBAN_ASK, sent on every request: the daemon then lets it read only its one ticket.
     ask: Option<String>,
     /// A remote agent's name, percent-encoded (`AGENT_HEADER`).
-    agent: Option<String>,
+    agent: Option<(String, String)>,
 }
 
 type Headers = Vec<(&'static str, String)>;
@@ -88,9 +88,9 @@ impl Client {
     }
 
     /// The client of a remote agent's tool calls: nothing from an environment, its name on every request.
-    pub fn for_agent(port: u16, name: &str) -> Self {
+    pub fn for_agent(port: u16, name: &str, id: &str) -> Self {
         let mut c = Self::new(port, &super::Env(Default::default()));
-        c.agent = Some(enc(name));
+        c.agent = Some((enc(name), id.to_owned()));
         c
     }
 
@@ -111,9 +111,9 @@ impl Client {
         if let Some(a) = &self.ask {
             b = b.header(ASK_HEADER, a);
         }
-        if let Some(a) = &self.agent {
+        if let Some((a, id)) = &self.agent {
             // With this daemon's pass: the board takes an agent's name from nobody else (`remote_agents::board_gate`).
-            b = b.header(AGENT_HEADER, a).header(crate::remote_agents::PASS_HEADER, crate::remote_agents::pass());
+            b = b.header(AGENT_HEADER, a).header(crate::remote_agents::ID_HEADER, id).header(crate::remote_agents::PASS_HEADER, crate::remote_agents::pass());
         }
         for (k, v) in extra {
             b = b.header(k, v);

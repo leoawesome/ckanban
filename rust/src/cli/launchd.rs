@@ -637,15 +637,46 @@ pub fn menu_app_path() -> PathBuf {
     PathBuf::from(home()).join("Applications").join("ckanban status.app")
 }
 
+/// Match install.sh, including bundles installed before these checks were added.
+fn is_menu_app(app: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+
+    let contents = app.join("Contents");
+    let macos = contents.join("MacOS");
+    let info = contents.join("Info.plist");
+    let exe = macos.join("ckanban-status");
+    for dir in [app.parent().unwrap(), app, &contents, &macos] {
+        if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            return false;
+        }
+    }
+    if !info.symlink_metadata().is_ok_and(|m| m.is_file())
+        || !exe.symlink_metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    {
+        return false;
+    }
+    let Some(path) = info.to_str() else { return false };
+    let matches = |key: &str, expected: &[u8]| {
+        let (status, value) = run_limited("/usr/libexec/PlistBuddy", &["-c", key, path], CHILD_LIMIT, true);
+        status == 0 && value == expected
+    };
+    matches("Print :CFBundleIdentifier", b"io.ckanban.status\n")
+        && matches("Print :CFBundleExecutable", b"ckanban-status\n")
+}
+
 /// Takes the menu bar app away, if the installer put it there: its login item off, the app quit, then removed.
 fn remove_menu_app() {
     let app = menu_app_path();
-    if !app.exists() {
+    if !is_menu_app(&app) {
         return;
     }
     let exe = app.join("Contents").join("MacOS").join("ckanban-status");
     run_limited(&exe.to_string_lossy(), &["--login", "off"], CHILD_LIMIT, false);
     quiet("pkill", &["-x", "ckanban-status"]);
+    // The login command ran code outside this process. Check the path again before deleting it.
+    if !is_menu_app(&app) {
+        return;
+    }
     match std::fs::remove_dir_all(&app) {
         Ok(()) => out("Removed the ckanban status menu bar app"),
         Err(e) => eprintln!("Couldn't remove {} ({e}); drag it to the Bin to remove it.", app.display()),
@@ -655,6 +686,59 @@ fn remove_menu_app() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn menu_removal_only_touches_our_bundle() {
+        use std::fs;
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        // Isolate HOME and pkill from both the real installation and other tests.
+        if std::env::var_os("CKANBAN_TEST_MENU_CHILD").is_some() {
+            assert_eq!(std::env::var_os("HOME"), std::env::var_os("CKANBAN_TEST_MENU_CHILD"));
+            remove_menu_app();
+            return;
+        }
+        let tmp = std::env::temp_dir().join(format!("ck-menu-{}", std::process::id()));
+        let root = tmp.as_path();
+        fs::create_dir(root).unwrap();
+        let script = |path: &Path, body: &str| {
+            fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        script(&root.join("pkill"), "echo quit >> \"$HOME/actions\"");
+        let remove = || {
+            assert!(Command::new(std::env::current_exe().unwrap())
+                .arg("menu_removal_only_touches_our_bundle")
+                .env("HOME", root).env("CKANBAN_TEST_MENU_CHILD", root).env("PATH", root)
+                .status().unwrap().success());
+        };
+        let app = root.join("Applications/ckanban status.app");
+        let contents = app.join("Contents");
+        fs::create_dir_all(contents.join("MacOS")).unwrap();
+        fs::write(app.join("keep"), "mine").unwrap();
+        remove();
+        assert!(app.join("keep").exists());
+        let info = contents.join("Info.plist");
+        let plist = include_str!("../../../macos/menubar/Info.plist");
+        fs::write(&info, plist.replace("io.ckanban.status", "other.app")).unwrap();
+        script(&contents.join("MacOS/ckanban-status"), "echo \"$@\" >> \"$HOME/actions\"");
+        remove();
+        assert!(app.join("keep").exists());
+        fs::write(info, plist).unwrap();
+        let other = root.join("other");
+        fs::rename(&app, &other).unwrap();
+        symlink(&other, &app).unwrap();
+        remove();
+        assert!(app.is_symlink());
+        assert!(!root.join("actions").exists());
+        fs::remove_file(&app).unwrap();
+        fs::rename(other, &app).unwrap();
+        remove();
+        assert!(!app.exists());
+        assert_eq!(fs::read_to_string(root.join("actions")).unwrap(), "--login off\nquit\n");
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn plist_escapes_values() {

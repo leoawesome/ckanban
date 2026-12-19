@@ -50,9 +50,9 @@ pub const MAX_REVOKED: usize = 50;
 pub const NAME_MAX: usize = 60;
 /// A log moves aside past this size.
 const LOG_MAX_BYTES: u64 = 4 * 1024 * 1024;
-/// Tickets kept per agent in `Agent::tickets` (the newest; a run older than these is not found on revoke).
+/// Tickets kept per agent in `Agent::tickets` (recent history only).
 pub const TICKETS_KEEP: usize = 200;
-/// The tools that can start a run on the ticket they name (or make): their tickets are kept for a revoke.
+/// The tools that can start a run on the ticket they name (or make): their tickets appear in history.
 pub const STARTS_RUNS: [&str; 4] = ["create_ticket", "update_ticket", "move_ticket", "chat_ticket"];
 /// Log entries one page answers.
 pub const LOG_PAGE: usize = 50;
@@ -80,8 +80,10 @@ pub struct Agent {
     /// When the key was revoked: it never works again; the entry stays for its log.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revoked_at: Option<String>,
-    /// The tickets its calls that can start a run named, newest last (at most `TICKETS_KEEP`): a revoke stops the
-    /// runs among them it started, without reading every ticket. Never shown by the API.
+    /// Freeze pre-ID history on upgrade. Later touches cannot claim or evict these name-only starts.
+    #[serde(default)]
+    legacy_tickets: Option<Vec<Touched>>,
+    /// Recent history, newest last (at most `TICKETS_KEEP`). Never shown by the API.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tickets: Vec<Touched>,
 }
@@ -110,7 +112,8 @@ impl Agent {
     }
 }
 
-/// The header that carries this daemon's own pass on a remote agent's board calls.
+/// Internal headers paired with the remote name on board calls.
+pub const ID_HEADER: &str = "x-ckanban-agent-id";
 pub const PASS_HEADER: &str = "x-ckanban-agent-pass";
 
 /// This daemon's pass for its remote agents' board calls: random, made once per start, kept only in memory.
@@ -185,7 +188,24 @@ struct Session {
     seen: Instant,
 }
 
+/// Lives through the actual blocking board write, even if the HTTP caller disconnects.
+pub struct Admission<'a>(&'a Store, String);
+
+impl Drop for Admission<'_> {
+    fn drop(&mut self) {
+        let mut pending = self.0.pending.lock();
+        let count = pending.get_mut(&self.1).unwrap();
+        *count -= 1;
+        if *count == 0 {
+            pending.remove(&self.1);
+            self.0.drained.notify_all();
+        }
+    }
+}
+
 pub struct Store {
+    pending: Mutex<HashMap<String, usize>>,
+    drained: parking_lot::Condvar,
     root: PathBuf,
     agents: Mutex<Vec<Agent>>,
     /// One file write at a time (each writes the newest list).
@@ -248,9 +268,15 @@ impl Store {
     /// Reads `remote-agents.json` (a small file: at most `MAX_AGENTS` entries). A missing or broken file is no agents.
     pub fn load(root: &Path) -> Arc<Store> {
         let agents = std::fs::read_to_string(root.join(FILE)).ok().and_then(|t| serde_json::from_str::<FileShape>(&t).ok()).map(|f| f.agents).unwrap_or_default();
+        let agents = agents.into_iter().filter(|a| valid_id(&a.id) && a.key_hash.len() == 64).map(|mut a| {
+            a.legacy_tickets.get_or_insert_with(|| a.tickets.clone());
+            a
+        }).collect();
         Arc::new(Store {
+            pending: Mutex::default(),
+            drained: parking_lot::Condvar::new(),
             root: root.to_path_buf(),
-            agents: Mutex::new(agents.into_iter().filter(|a| valid_id(&a.id) && a.key_hash.len() == 64).collect()),
+            agents: Mutex::new(agents),
             writing: Arc::new(Mutex::new(())),
             revoked: tokio::sync::watch::Sender::new(0),
             sessions: Mutex::new(HashMap::new()),
@@ -271,7 +297,7 @@ impl Store {
     pub fn create(&self, raw_name: &str) -> Result<(Agent, String), (u16, String)> {
         let name = clean_name(raw_name).map_err(|e| (400, e.to_string()))?;
         let key = new_key();
-        let agent = Agent { id: new_id(), name: name.clone(), key_hash: sha_hex(key.as_bytes()), added_at: ckanban_core::time::iso(ckanban_core::time::now_ms()), last_used_at: None, actions: 0, revoked_at: None, tickets: vec![] };
+        let agent = Agent { id: new_id(), name: name.clone(), key_hash: sha_hex(key.as_bytes()), added_at: ckanban_core::time::iso(ckanban_core::time::now_ms()), last_used_at: None, actions: 0, revoked_at: None, legacy_tickets: Some(vec![]), tickets: vec![] };
         {
             let mut list = self.agents.lock();
             if list.iter().filter(|a| a.active()).count() >= MAX_AGENTS {
@@ -287,6 +313,14 @@ impl Store {
             return Err((500, format!("can't save the remote agents: {e}")));
         }
         Ok((agent, key))
+    }
+
+    /// Register under the same lock that disables the key. No lock spans the write.
+    pub fn admit(&self, id: &str, name: &str) -> Option<Admission<'_>> {
+        let agents = self.agents.lock();
+        agents.iter().find(|a| a.id == id && a.name == name && a.active())?;
+        *self.pending.lock().entry(id.to_owned()).or_default() += 1;
+        Some(Admission(self, id.to_owned()))
     }
 
     /// Revokes an agent: its key stops working at once (requests in progress end, its sessions close); its entry and
@@ -306,6 +340,12 @@ impl Store {
         };
         self.sessions.lock().retain(|_, s| s.agent != id);
         self.revoked.send_modify(|n| *n += 1);
+        {
+            let mut pending = self.pending.lock();
+            while pending.contains_key(id) {
+                self.drained.wait(&mut pending);
+            }
+        }
         let _g = self.writing.lock();
         let dir = self.root.join(LOG_DIR);
         for old in dropped.iter().filter(|x| valid_id(x)) {
@@ -315,9 +355,9 @@ impl Store {
         self.save_locked().map(|()| true).map_err(|e| e.to_string())
     }
 
-    /// An agent's name and the tickets its calls could have started runs on (`Agent::tickets`).
+    /// Only old starts without a stable ID need a list of candidates.
     pub fn started(&self, id: &str) -> Option<(String, Vec<Touched>)> {
-        self.agents.lock().iter().find(|a| a.id == id).map(|a| (a.name.clone(), a.tickets.clone()))
+        self.agents.lock().iter().find(|a| a.id == id).map(|a| (a.name.clone(), a.legacy_tickets.clone().unwrap_or_default()))
     }
 
     /// Whether this agent is kept (active or revoked): its log can be read.
@@ -597,7 +637,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn tickets_that_could_start_runs_are_kept_for_a_revoke() {
+    async fn recent_history_is_bounded_and_private() {
         let dir = tempfile_dir();
         let s = Store::load(&dir);
         let a = s.create("Grok").unwrap().0;
@@ -606,7 +646,7 @@ mod tests {
         s.record(&a.id, "create_ticket", Some("t_20261211_bbb".into()), p(), false);
         s.record(&a.id, "move_ticket", Some("t_20261211_ccc".into()), None, true);
         s.record(&a.id, "chat_ticket", Some("t_20261211_bbb".into()), p(), false);
-        let (name, tickets) = s.started(&a.id).unwrap();
+        let Agent { name, tickets, .. } = s.list().remove(0);
         assert_eq!(name, "Grok");
         let ids: Vec<&str> = tickets.iter().map(|t| t.ticket.as_str()).collect();
         assert_eq!(ids, ["t_20261211_ccc", "t_20261211_bbb"]);
@@ -614,7 +654,7 @@ mod tests {
         for i in 0..TICKETS_KEEP + 5 {
             s.record(&a.id, "update_ticket", Some(format!("t_20261211_{i:03}")), p(), false);
         }
-        assert_eq!(s.started(&a.id).unwrap().1.len(), TICKETS_KEEP);
+        assert_eq!(s.list()[0].tickets.len(), TICKETS_KEEP);
         // Never shown by the API.
         assert!(s.list()[0].view().get("tickets").is_none());
     }
@@ -742,7 +782,7 @@ mod tests {
         assert_eq!(s.log_page("../x", None).0.len(), 0);
     }
 
-    fn tempfile_dir() -> PathBuf {
+    pub(super) fn tempfile_dir() -> PathBuf {
         let d = std::env::temp_dir().join(format!("ck-remote-agents-{}", sha_hex(&random(8))));
         std::fs::create_dir_all(&d).unwrap();
         d

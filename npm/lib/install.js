@@ -2,9 +2,12 @@
 // and puts it in place. Same steps as install.sh, in plain Node (no Bun needed).
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  accessSync, chmodSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync,
+  renameSync, rmSync, writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 export const REPO = "leoawesome/ckanban";
 
@@ -118,6 +121,28 @@ export function menuAppPath(home = homedir()) {
   return join(home, "Applications", "ckanban status.app");
 }
 
+// Match install.sh and uninstall. Check each directory before looking through it.
+export function isMenuApp(app) {
+  const contents = join(app, "Contents");
+  const macOS = join(contents, "MacOS");
+  const info = join(contents, "Info.plist");
+  const executable = join(macOS, "ckanban-status");
+  try {
+    for (const dir of [dirname(app), app, contents, macOS]) {
+      if (!lstatSync(dir).isDirectory()) return false;
+    }
+    if (!lstatSync(info).isFile() || !lstatSync(executable).isFile()) return false;
+    accessSync(executable, constants.X_OK);
+    const matches = (key, value) => {
+      const result = spawnSync("/usr/libexec/PlistBuddy", ["-c", `Print :${key}`, info], { encoding: "utf8" });
+      return result.status === 0 && result.stdout === value + "\n";
+    };
+    return matches("CFBundleIdentifier", "io.ckanban.status") && matches("CFBundleExecutable", "ckanban-status");
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The menu bar app (what every board is doing, from the Mac's menu bar) to ~/Applications, checked against the
  * release's SHA256SUMS. Never fails the install: an older release without it, a failed download or a bad checksum
@@ -139,16 +164,23 @@ export async function installMenuApp({ version = "latest", log = console.log, wa
       writeFileSync(join(dir, MENU_ZIP), zip);
       const x = spawnSync("ditto", ["-x", "-k", join(dir, MENU_ZIP), join(dir, "out")], { stdio: "ignore" });
       const built = join(dir, "out", "ckanban status.app");
-      if (x.status !== 0 || !existsSync(built)) {
+      if (x.status !== 0 || !isMenuApp(built)) {
         warn("! Couldn't unpack the menu bar app.");
         return null;
       }
-      spawnSync("pkill", ["-x", "ckanban-status"], { stdio: "ignore" });
       const target = menuAppPath();
-      mkdirSync(join(target, ".."), { recursive: true });
-      rmSync(target, { recursive: true, force: true });
+      const parent = dirname(target);
+      mkdirSync(parent, { recursive: true });
+      if (isMenuApp(target)) {
+        spawnSync("pkill", ["-x", "ckanban-status"], { stdio: "ignore" });
+        rmSync(target, { recursive: true });
+      } else if (!lstatSync(parent).isDirectory() || lstatSync(target, { throwIfNoEntry: false })) {
+        warn(`! Left ${target} alone because it isn't a known ckanban app.`);
+        return null;
+      }
+      mkdirSync(target);
       // ditto copies across disks and keeps the signature's extended attributes.
-      if (spawnSync("ditto", [built, target], { stdio: "ignore" }).status !== 0) {
+      if (spawnSync("ditto", [built, target], { stdio: "ignore" }).status !== 0 || !isMenuApp(target)) {
         warn("! Couldn't put the menu bar app in place.");
         return null;
       }

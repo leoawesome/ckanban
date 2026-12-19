@@ -1,14 +1,6 @@
-//! A revoke stops the runs its agent started (`api::Stopper`): only the tickets the agent's calls could have started
-//! a run on are looked at (`Agent::tickets`, at most `TICKETS_KEEP`), never every ticket. A run counts as the agent's
-//! when the ticket's `startedBy` still names it (`{"remoteAgent": <name>}`, written by the board when the agent
-//! starts a run): a run the user or a board run started since then is left alone. Each is stopped as the user's Stop
-//! does (`RunLoop::stop`), and its ticket gets a note. A ticket the agent moved to Ready (or made in Ready) that still
-//! waits for a free slot isn't running yet: it goes back to Backlog (`RunLoop::unqueue`) with a note, so it never
-//! starts. "The agent queued it" is the same `startedBy` check: the board writes `{"remoteAgent": <name>}` when the
-//! agent moves a ticket to Ready or makes one there, and a later move to Ready by the user clears it (a board run's
-//! sets its own chain), so a ticket someone else queued since is left alone.
-
-use std::collections::HashSet;
+//! Revocation runs on the blocking pool after admitted board writes finish.
+//! Iterate immutable board indexes one at a time. Each cancellation checks the live owner.
+#[cfg(test)]
 use std::path::Path;
 
 use ckanban_board::runloop::RunLoop;
@@ -20,36 +12,31 @@ pub fn note(name: &str) -> String {
     format!("Run stopped because the remote agent \"{name}\" was revoked.")
 }
 
-/// Stops the still-working runs `name` started among `tickets` and moves the Ready tickets it queued that wait for a
-/// slot back to Backlog; (runs stopped, tickets moved). A ticket with no known board is looked for on every board.
-/// Blocking.
-pub fn stop_runs(runs: &RunLoop, root: &Path, name: &str, tickets: &[Touched]) -> (usize, usize) {
-    let boards: Vec<String> = if tickets.iter().any(|t| t.profile.is_none()) {
-        ckanban_core::DataDir::new(root).list_profiles().map(|ps| ps.iter().filter_map(|p| p.slug().map(str::to_string)).collect()).unwrap_or_default()
-    } else {
-        vec![]
-    };
-    let mut seen: HashSet<(String, String)> = HashSet::new();
+pub fn stop_runs(runs: &RunLoop, agent: &str, name: &str, history: &[Touched]) -> (usize, usize) {
+    let index = &runs.tickets.index;
     let (mut stopped, mut queued) = (0, 0);
-    for t in tickets {
-        let slugs = match &t.profile {
-            Some(p) => std::slice::from_ref(p),
-            None => boards.as_slice(),
-        };
-        for slug in slugs {
-            if !seen.insert((slug.clone(), t.ticket.clone())) {
-                continue;
-            }
-            let Some(tk) = runs.tickets.get(slug, &t.ticket) else { continue };
-            if started_by(tk.get("startedBy")) != Some(name) {
-                continue;
-            }
-            if tk.status == "ready" && runs.unqueue(slug, &t.ticket, |now| started_by(now.get("startedBy")) == Some(name)) {
-                runs.note(slug, &t.ticket, &queued_note(name));
-                queued += 1;
-            } else if runs.stop(slug, &t.ticket) {
-                runs.note(slug, &t.ticket, &note(name));
-                stopped += 1;
+    index.wait_loaded(std::time::Duration::from_secs(600));
+    for slug in index.board_slugs() {
+        let Some(list) = index.peek(&slug) else { continue };
+        // Old releases wrote only the display name. Restrict that fallback to their recorded
+        // tickets. A new key with the same name never matches an ID-bearing start.
+        let legacy = history.iter().filter(|t| t.profile.as_ref().is_none_or(|p| p == &slug))
+            .filter(|t| list.get(&t.ticket).is_some_and(|tk| tk.get("startedBy").is_some_and(|by| by.get("remoteAgentId").is_none())))
+            .map(|t| t.ticket.as_str());
+        for id in list.remote_work(agent).chain(legacy) {
+            match runs.cancel_owned(&slug, id, |now| {
+                let by = now.get("startedBy");
+                started_by(by) == Some(name) && by.and_then(|v| v.get("remoteAgentId")).is_none_or(|key| key == agent)
+            }) {
+                Some(true) => {
+                    runs.note(&slug, id, &queued_note(name));
+                    queued += 1;
+                }
+                Some(false) => {
+                    runs.note(&slug, id, &note(name));
+                    stopped += 1;
+                }
+                None => {}
             }
         }
     }
@@ -79,5 +66,108 @@ mod tests {
         assert_eq!(started_by(None), None);
         assert_eq!(note("Grok"), "Run stopped because the remote agent \"Grok\" was revoked.");
         assert_eq!(queued_note("Grok"), "Moved back to Backlog because the remote agent \"Grok\" was revoked.");
+    }
+}
+
+#[cfg(test)]
+mod regression {
+    use super::*;
+    use crate::remote_agents::Store;
+    use ckanban_board::{api::StandIn, core::{Core, Services}, families::Families,
+        git::{landing::Git, ops::mem::MemBoard}, runloop::{RunLoopDeps, RunLoopOptions}};
+    use serde_json::json;
+    use std::sync::Arc;
+
+    fn board(root: &Path) -> Arc<RunLoop> {
+        std::fs::create_dir_all(root.join("profiles/b/tickets")).unwrap();
+        let profile = json!({"name":"B","slug":"b","path":root,"workspace":"folder","createdAt":"2026-11-01T00:00:00.000Z"});
+        std::fs::write(root.join("profiles/b/profile.json"), profile.to_string()).unwrap();
+        let mem = MemBoard::default();
+        mem.profiles.lock().push(profile);
+        let core = Core::new(root, Services::stand_ins());
+        RunLoop::new(RunLoopDeps {
+            root: root.to_owned(), tickets: core.tickets.clone(), bus: core.bus.clone(),
+            families: Families::new(core.tickets.clone(), core.reads.clone()),
+            git: Git::new(root, Arc::new(mem)), sessions: Arc::new(StandIn),
+            huddles: Arc::new(StandIn), browsers: None, devices: Arc::new(StandIn),
+            satellite: Arc::new(StandIn), opts: RunLoopOptions::new("/nonexistent/claude-for-tests"),
+        })
+    }
+
+    fn ready(runs: &RunLoop, agent: &str) -> String {
+        let t = runs.tickets.create("b", json!({"title":"Waiting","status":"ready"}).as_object().unwrap().clone()).unwrap();
+        runs.tickets.mark_started_by("b", &t.id, Some(json!({"remoteAgent":"A","remoteAgentId":agent})));
+        t.id.clone()
+    }
+
+    #[tokio::test(flavor="multi_thread")]
+    async fn older_work_survives_history_rollover_and_restart() {
+        let dir = super::super::tests::tempfile_dir();
+        let store = Store::load(dir.as_path());
+        let a = store.create("A").unwrap().0;
+        let id = ready(&board(dir.as_path()), &a.id);
+        store.record(&a.id, "create_ticket", Some(id.clone()), Some("b".into()), false);
+        for i in 0..201 {
+            store.record(&a.id, "update_ticket", Some(format!("t_20261211_{i:03}")), Some("b".into()), false);
+        }
+        let runs = board(dir.as_path());
+        let history = store.started(&a.id).unwrap().1;
+        assert_eq!(store.list()[0].tickets.len(), 200);
+        runs.tickets.index.load_all();
+        assert_eq!(stop_runs(&runs, "new-key", "A", &[]), (0,0));
+        assert_eq!(stop_runs(&runs, &a.id, "A", &history), (0,1));
+        assert_eq!(runs.tickets.get("b", &id).unwrap().status, "backlog");
+    }
+
+    #[tokio::test(flavor="multi_thread")]
+    async fn revoke_drains_an_accepted_start_before_stopping() {
+        let dir = super::super::tests::tempfile_dir();
+        let store = Store::load(dir.as_path());
+        let a = store.create("A").unwrap().0;
+        let runs = board(dir.as_path());
+        let admitted = store.admit(&a.id, "A").unwrap();
+        let writer = runs.clone();
+        let worker = store.clone();
+        let agent = a.id.clone();
+        let job = std::thread::spawn(move || {
+            let history = worker.started(&agent).unwrap().1;
+            worker.revoke(&agent).unwrap();
+            stop_runs(&runs, &agent, "A", &history)
+        });
+        store.revoked(&a.id).await;
+        assert!(store.admit(&a.id, "A").is_none());
+        ready(&writer, &a.id);
+        drop(admitted);
+        assert_eq!(job.join().unwrap(), (0,1));
+    }
+
+    #[tokio::test(flavor="multi_thread")]
+    async fn old_name_only_work_needs_the_original_keys_history() {
+        let dir = super::super::tests::tempfile_dir();
+        let runs = board(&dir);
+        let id = ready(&runs, "old");
+        runs.tickets.mark_started_by("b", &id, Some(json!({"remoteAgent":"A"})));
+        let store = Store::load(&dir);
+        let a = store.create("A").unwrap().0;
+        let mut old = serde_json::to_value(&a).unwrap();
+        old.as_object_mut().unwrap().remove("legacyTickets");
+        old["tickets"] = json!([{"ticket":id,"profile":"b"}]);
+        std::fs::write(dir.join(super::super::FILE), json!({"agents":[old]}).to_string()).unwrap();
+        let loaded = Store::load(&dir);
+        let history = loaded.started(&a.id).unwrap().1;
+        assert_eq!(stop_runs(&runs, "replacement", "A", &[]), (0,0));
+        assert_eq!(stop_runs(&runs, &a.id, "A", &history), (0,1));
+    }
+
+    #[tokio::test(flavor="multi_thread")]
+    async fn user_start_after_ready_snapshot_is_left_alone() {
+        let dir = super::super::tests::tempfile_dir();
+        let runs = board(dir.as_path());
+        let id = ready(&runs, "old");
+        let snapshot = runs.tickets.list("b");
+        runs.tickets.patch("b", &id, json!({"status":"in_progress","startedBy":null}).as_object().unwrap().clone()).unwrap();
+        assert_eq!(snapshot.remote_work("old").next(), Some(id.as_str()));
+        assert_eq!(runs.cancel_owned("b", &id, |t| started_by(t.get("startedBy")) == Some("A")), None);
+        assert_eq!(runs.tickets.get("b", &id).unwrap().status, "in_progress");
     }
 }

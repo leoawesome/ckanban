@@ -550,6 +550,10 @@ impl RunLoop {
     /// `chat`: send a message. It resumes the ticket's session right away; while Claude works it steers the run
     /// instead. Blocking.
     pub fn chat(&self, slug: &str, id: &str, text: &str, opts: ChatOptions) -> Result<Arc<Tk>, RunError> {
+        self.chat_from(slug, id, text, opts, None)
+    }
+
+    pub(super) fn chat_from(&self, slug: &str, id: &str, text: &str, opts: ChatOptions, owner: Option<Option<Value>>) -> Result<Arc<Tk>, RunError> {
         if self.state.lock().rewinding.contains(&Self::key(slug, id)) {
             return Err(RunError::conflict(rules::REWINDING));
         }
@@ -563,7 +567,12 @@ impl RunLoop {
             self.snapshot_before(slug, id, text);
         }
         let _g = self.decide.lock();
-        self.chat_now(slug, id, text, opts)
+        let steering = self.is_running(slug, id);
+        let result = self.chat_now(slug, id, text, opts)?;
+        if let Some(by) = owner && !steering {
+            self.tickets.mark_started_by(slug, id, by);
+        }
+        Ok(result)
     }
 
     /// Rewind needs the folder as it is right before a message: saved quietly, the user's own history untouched.

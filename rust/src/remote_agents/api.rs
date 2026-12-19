@@ -52,11 +52,11 @@ pub fn address_fields(enabled: bool, mcp_made: bool, mcp_error: &str, any_active
     (ready, error)
 }
 
-/// Stops the runs a revoked agent started: given its name and the tickets its calls could have started runs on
-/// (`Agent::tickets`, a short list), stops each whose run is still working and was started by that agent, moves each
+/// Stops the runs a revoked agent started: given its ID, name and legacy tickets
+/// (`Agent::legacy_tickets`, a short list), stops each whose run is still working and was started by that agent, moves each
 /// Ready ticket it queued that still waits for a slot back to Backlog, and answers (runs stopped, tickets moved).
 /// Blocking (runs on the blocking pool).
-pub type Stopper = Box<dyn FnOnce(&str, &[super::Touched]) -> (usize, usize) + Send>;
+pub type Stopper = Box<dyn FnOnce(&str, &str, &[super::Touched]) -> (usize, usize) + Send>;
 
 /// The answer: status and JSON. `user` is asked only once the run check passed (it may run lsof). `stop` is used
 /// only by a revoke.
@@ -98,11 +98,11 @@ where
             let (store, id) = (store.clone(), id.to_string());
             // The key goes first, so the agent can't start anything while its runs stop.
             let revoke = move || {
-                let started = store.started(&id);
+                let legacy = store.started(&id);
                 let done = store.revoke(&id);
                 // A list that couldn't be saved still has the key revoked in memory: its runs stop too.
-                let stopped = match (&done, started) {
-                    (Ok(true) | Err(_), Some((name, tickets))) => stop(&name, &tickets),
+                let stopped = match (&done, legacy) {
+                    (Ok(true) | Err(_), Some((name, tickets))) => stop(&id, &name, &tickets),
                     _ => (0, 0),
                 };
                 (done, stopped)

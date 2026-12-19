@@ -1546,6 +1546,7 @@ impl BoardMode {
             return Ok(self.json(403, &json!({ "error": guard::refusal("Changing who works at a ticket, its usage limit wait or a waiting message") }), false));
         }
         // A remote agent's name (only the daemon's own /mcp endpoint sets it; it names, it grants nothing).
+        let agent_id = header(crate::remote_agents::ID_HEADER);
         let agent = header(write_routes::AGENT_HEADER).map(|n| percent_encoding::percent_decode_str(&n).decode_utf8_lossy().into_owned()).filter(|n| !n.trim().is_empty());
         let headers = h.clone();
         let method = req.method().as_str().to_string();
@@ -1569,7 +1570,8 @@ impl BoardMode {
             Listener::Local => Arc::new(move || ckanban_board::tickets::writer::block(guard::in_conn(c.clone(), crate::guard::user_only(&headers, port)))),
         };
         let from_user: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(move || ckanban_board::tickets::writer::block(guard::in_conn(conn.clone(), guard::from_user(via, &fh, port, remote_port))));
-        let r = write_routes::Req { method, path, query, run, huddle, source, agent, content_type, file_name, body, user, from_user };
+        let agents = self.remote_agents.clone();
+        let r = write_routes::Req { agent_id, method, path, query, run, huddle, source, agent, content_type, file_name, body, user, from_user };
         let writes = self.writes.clone();
         let (root, huddles, runs, exit) = (self.root.clone(), self.huddles.clone(), self.runs.clone(), self.exit.clone());
         let reply = match tokio::task::spawn_blocking(move || {
@@ -1594,6 +1596,14 @@ impl BoardMode {
                     Err((status, why)) => Reply::Json(status, json!({"error":why})),
                 });
             }
+            let _admission = if let Some(name) = &r.agent {
+                let Some(permit) = agents.admit(r.agent_id.as_deref().unwrap_or_default(), name) else {
+                    return Some(Reply::Json(403, json!({"error":"Remote agent revoked"})));
+                };
+                Some(permit)
+            } else {
+                None
+            };
             writes.answer(&r)
         }).await {
             Ok(Some(reply)) => reply,
@@ -1691,8 +1701,8 @@ impl BoardMode {
                 Listener::Cloudflare => crate::guard::cloudflare_user(h, peer.port()).await,
             }
         };
-        let (runs, root) = (self.runs.clone(), self.root.clone());
-        let stop: crate::remote_agents::api::Stopper = Box::new(move |name, tickets| crate::remote_agents::stop::stop_runs(&runs, &root, name, tickets));
+        let runs = self.runs.clone();
+        let stop: crate::remote_agents::api::Stopper = Box::new(move |id, name, tickets| crate::remote_agents::stop::stop_runs(&runs, id, name, tickets));
         let (status, v) = crate::remote_agents::api::answer(&self.remote_agents, &call, user, stop).await;
         // An agent added or revoked: Cloudflare's `/mcp` rule follows (made for the first active agent, removed after
         // the last). The answer waits for it, in its own task so a closed request can't cut it off half way; its
