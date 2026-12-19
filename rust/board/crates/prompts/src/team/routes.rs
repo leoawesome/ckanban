@@ -146,7 +146,7 @@ pub fn answer(team: &Team, call: &Call) -> Answer {
                     Err(a) => return a,
                 };
                 let scope = get(&b, "scope").and_then(Value::as_str);
-                return done(200, team.rename_preset(slug, &p[3], get(&b, "name"), scope));
+                return done(200, team.rename_with_target(slug, &p[3], get(&b, "name"), scope, get(&b, "editTarget")));
             }
             err(404, "not found")
         }

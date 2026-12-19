@@ -354,13 +354,52 @@ impl Team {
         Ok(saved)
     }
 
+    /// Optimistic concurrency token, not an authorization credential. Include both saved
+    /// layers (including timestamps and legacy rows without one), before AI resolution.
+    pub(super) fn edit_target(slug: &str, row: &Obj, global: &[Obj]) -> String {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut h = DefaultHasher::new();
+        slug.hash(&mut h);
+        let name = row["name"].as_str().unwrap_or("");
+        json!([row, layers::find(global, name)]).to_string().hash(&mut h);
+        format!("{:016x}", h.finish())
+    }
+
+    // Caller holds naming and WRITES from the comparison through the mutation.
+    fn check_edit(&self, slug: &str, name: &str, expected: Option<&Value>) -> Result<Obj, Fail> {
+        self.need_board(slug)?;
+        let read = |scope| {
+            let rows = super::ai_rows::read_list_strict(&self.level_file(scope, "huddle-presets.json")).map_err(|e| Fail::new(500, e))?;
+            Ok::<_, Fail>(presets::clean_presets(Some(&Value::Array(rows))))
+        };
+        let global = read(None)?;
+        let board = read(Some(slug))?;
+        Self::own_from(presets::merge_presets(&global, &board)).into_iter()
+            .find(|p| p["name"] == name && expected.and_then(Value::as_str) == Some(Self::edit_target(slug, p, &global).as_str()))
+            .ok_or_else(|| Fail::new(409, "This teammate changed. Copy your changes and reopen Edit."))
+    }
+
+    /// The face writer takes AVATAR_WRITES last. No network or async work in the callback.
+    pub fn with_edit_target<T>(&self, slug: &str, name: &str, expected: Option<&Value>, write: impl FnOnce() -> T) -> Result<T, Fail> {
+        let _n = self.naming();
+        let _w = WRITES.lock();
+        self.check_edit(slug, name, expected)?;
+        Ok(write())
+    }
+
     fn save_preset_as(&self, slug: &str, input: Option<&Value>, level: Option<&Value>, new: bool) -> Result<Obj, Fail> {
         // The AIs first: the first read waits for their probe, which must not hold up every other team write.
         let ais = self.ais();
         let name = presets::input_name(input);
         let was = presets::ai_label(&self.who(slug).rows, &name);
+        let edit = level.and_then(Value::as_str).and_then(|s| s.strip_prefix("edit-")).filter(|_| !new).map(Value::from);
+        let level = edit.as_ref().or(level);
         let saved = {
+            let _n = self.naming();
             let _w = WRITES.lock();
+            if edit.is_some() {
+                self.check_edit(slug, &name, input.and_then(|v| v.get("editTarget")))?;
+            }
             if new {
                 self.not_an_ai_s_own(slug, &name)?;
             }
@@ -564,6 +603,10 @@ impl Team {
     /// as `<scope>:<name>`; `schedules`: the schedules that ran as it, rewritten through the rename hook, as
     /// `<board>:<id>`).
     pub fn rename_preset(&self, slug: &str, old: &str, new_in: Option<&Value>, level: Option<&str>) -> Result<Value, Fail> {
+        self.rename_with_target(slug, old, new_in, level, None)
+    }
+
+    pub(super) fn rename_with_target(&self, slug: &str, old: &str, new_in: Option<&Value>, level: Option<&str>, expected: Option<&Value>) -> Result<Value, Fail> {
         let _n = self.naming_closed();
         let _w = WRITES.lock();
         self.need_board(slug)?;
@@ -577,7 +620,13 @@ impl Team {
         }
         let source = self.own_teammates(slug).into_iter().find(|p| p["name"] == old.as_str()).and_then(|p| p.get("source").and_then(Value::as_str).map(String::from));
         let Some(source) = source else { return Err(Fail::new(404, format!("no teammate \"{old}\""))) };
-        let lvl = Self::level_of(level, Some(source.as_str()))?;
+        let editing = level == Some("edit");
+        let lvl = if editing {
+            self.check_edit(slug, &old, expected)?;
+            Self::level_of(None, Some(source.as_str()))?
+        } else {
+            Self::level_of(level, Some(source.as_str()))?
+        };
         let at = (lvl == Level::Board).then_some(slug);
         let list = self.level_presets(at);
         if layers::find(&list, &old).is_none() {
@@ -666,6 +715,10 @@ impl Team {
         }
         self.rename_picks(slug, lvl, &old, &new)?;
         let not_moved = self.rename_memory(slug, lvl, &old, &new);
+        // Capture the receipt before releasing WRITES, never by looking up a possibly
+        // replaced teammate in a later request.
+        let target = editing.then(|| self.own_teammates(slug).into_iter().find(|p| p["name"] == new)
+            .map(|p| Self::edit_target(slug, &p, &self.level_presets(None)))).flatten();
         // Delete takes the schedule lock before WRITES. Never enter the
         // schedule hook with WRITES held.
         drop(_w);
@@ -675,6 +728,7 @@ impl Team {
         let mut t = Self::shown(t, &self.ais());
         t.insert("builtin".into(), Value::Bool(false));
         let mut out = json!({ "teammate": t, "squads": squads, "schedules": schedules });
+        if let Some(target) = target { out["editTarget"] = target.into(); }
         if !not_moved.is_empty() {
             // The teammate and its squads are saved already; the notes files listed stay under the old name, whole.
             eprintln!("[team] renaming {old} to {new}: notes files not moved: {}", not_moved.join("; "));

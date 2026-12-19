@@ -2,7 +2,7 @@
 // (TeammatePage.tsx) side by side on a desktop, the list then the page on a phone or in a narrow panel. Every change
 // goes through a sheet (TeamSheets.tsx, MemoryTab.tsx, RunsOnSheet.tsx). Squads lists who is invited to a meeting and
 // the past meetings under them; Memory is what every teammate knows, what only one knows, and the recent changes.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, subscribe, type Huddle, type HuddlePreset, type HuddleTemplate, type LearnedView, type Level, type SquadCardRef, type SquadDraft, type TeamUsage, type Teammate, type TeammateGallery, type TeammateJob } from "../../lib/api";
 import { useAvatar, useSavedAvatars } from "../avatar/AvatarFace";
 import type { FaceMood } from "../avatar/avatarLook";
@@ -69,7 +69,7 @@ export function TeammateAvatar({ name, big, size, ai, mood, live }: { name: stri
 }
 
 type Sheet =
-  | { kind: "edit" } | { kind: "runs" } | { kind: "job"; job: TeammateJob } | { kind: "learned"; name: string }
+  | { kind: "edit"; slug: string; mate: Teammate; lost?: boolean; rename?: { name: string; target?: string } } | { kind: "runs" } | { kind: "job"; job: TeammateJob } | { kind: "learned"; name: string }
   | { kind: "newdef"; takers: string[] } | { kind: "delete"; def: string | null };
 
 export function TeamTab({ slug, boardName, active, openTicket, request, onStartHuddle, onOpenHuddle, onOpenTicket, huddles = [], meetingHistory }: {
@@ -189,6 +189,51 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
   }, [request?.n]);
 
   const cur: Teammate | null = mates.find((m) => m.name === selected) ?? (stacked ? null : mates[0] ?? null);
+  const edit = sheet?.kind === "edit" ? sheet : null;
+  // A replacement with the same handle must never revive an invalidated draft.
+  if (edit && !edit.lost) {
+    const original = mates.find(m => m.name === edit.mate.name);
+    const renamed = edit.rename && mates.find(m => m.name === edit.rename?.name);
+    // The list may beat the rename receipt. Only the server receipt authorizes
+    // continuing at the new name. An older list may still show the original.
+    const matches = renamed ? !edit.rename?.target || renamed.editTarget === edit.rename.target
+      : original && original.scope === edit.mate.scope && !!original.shared === !!edit.mate.shared
+        && original.version === edit.mate.version && original.editTarget === edit.mate.editTarget;
+    if (edit.slug !== slug || (team && !matches)) setSheet({ ...edit, lost: true });
+  }
+  // Only recover a name we have actually shown. Newly saved names may still be loading.
+  const previous = useRef<{ slug: string; name: string } | null>(null);
+  const [recovering, setRecovering] = useState(false);
+  const recoverSelection = () => {
+    previous.current = null;
+    setSelected(stacked ? null : cur?.name ?? null);
+    setPhoneOpen(false);
+    setRecovering(true);
+  };
+  useLayoutEffect(() => {
+    if (!team || proposal || view !== "teammates" || edit) return;
+    const last = previous.current;
+    if (last?.slug === slug && (!selected || selected === last.name) && !mates.some(m => m.name === last.name)) {
+      recoverSelection();
+    } else {
+      previous.current = cur ? { slug, name: cur.name } : null;
+    }
+  }, [team, proposal, view, edit, cur, slug, selected, mates, stacked]);
+  // Run after the dialog has returned focus to its opener, which may also have disappeared.
+  useEffect(() => {
+    if (!recovering) return;
+    setRecovering(false);
+    if (!active || sheet || !root || (document.activeElement !== document.body && !root.contains(document.activeElement))) return;
+    if (stacked && document.activeElement?.closest(".tp-list")) return;
+    const row = !stacked && root.querySelector<HTMLElement>(".tp-rows [aria-current]");
+    if (row) row.focus();
+    else {
+      const fallback = root.querySelector<HTMLElement>(".tp-find input")
+        ?? root.querySelector<HTMLElement>(".tp-rows button, .tp-empty button")
+        ?? root.querySelector<HTMLElement>(".tp-top button");
+      fallback?.focus({ preventScroll: true });
+    }
+  }, [recovering, active, root, sheet, stacked]);
   const pick = (name: string) => ask.leave(() => { setSelected(name); setProposal(null); setProposalDirty(false); setErr(null); setPhoneOpen(true); });
   const liveCount = liveHuddleCount(huddles);
   useAllHuddles(view === "squads" && active, meetingHistory?.load);
@@ -263,7 +308,7 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
           </div>
         ) : (
           <div className={`tp-team${stacked ? " stacked" : ""}`}>
-            <TeammateList key={slug} mates={mates} hidden={showPage} selected={proposal ? null : cur?.name ?? null}
+            <TeammateList key={slug} mates={mates} hidden={showPage} editing={!!edit} selected={proposal ? null : cur?.name ?? null}
               onPick={pick} onAdd={addTeammate} />
             {(!stacked || showPage) && (
               <div className="tp-side">
@@ -287,7 +332,7 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
                   <TeammatePage key={cur.name} slug={slug} mate={cur} only={mates.length === 1} boardJobs={team.jobs ?? []} shared={memory.view?.lines.length ?? null}
                     usage={usage?.teammates[cur.name]} refresh={refresh}
                     actions={{
-                      onEdit: () => setSheet({ kind: "edit" }),
+                      onEdit: () => setSheet({ kind: "edit", slug, mate: cur }),
                       onRunsOn: () => setSheet({ kind: "runs" }),
                       onJob: (job) => setSheet({ kind: "job", job }),
                       onLearned: () => setSheet({ kind: "learned", name: cur.name }),
@@ -329,9 +374,28 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
         <AddTeammate slug={slug} onClose={() => setAdding(false)} onJoined={(name) => { void reloadMates(); loadPresets(); loadGallery(); if (name) { setAdding(false); openMate(name); } }}
           onOpen={(name) => { setAdding(false); openMate(name); }} />
       )}
-      {sheet && cur && sheet.kind === "edit" && (
-        <EditSheet slug={slug} mate={cur} taken={mates.map((m) => m.name)} onClose={() => setSheet(null)}
-          onSaved={(name) => { setSheet(null); setSelected(name); void reloadMates(); loadPresets(); toast(`Saved @${name}`, { tone: "ok" }); }} />
+      {edit && (
+        <EditSheet slug={edit.slug} mate={edit.mate} stacked={stacked}
+          rename={edit.rename} onRename={(rename) => {
+            setSheet(s => s?.kind === "edit" && s.mate === edit.mate ? { ...s, rename } : s);
+            if (rename?.target) { setSelected(rename.name); void reload(); }
+          }}
+          unavailable={edit.lost ? "This teammate changed or was removed. You can copy your changes, but you can’t save them."
+            : !edit.mate.editTarget ? "Update the board and reopen Edit before saving. You can copy your changes here."
+            : !team ? "Wait for the teammate list to load before saving." : null}
+          taken={mates.map((m) => m.name)} onClose={() => {
+            setSheet(null);
+            if (edit.lost || (edit.rename?.target && !mates.some(m => m.name === edit.rename?.name))) recoverSelection();
+          }}
+          onSaved={(name) => {
+            if (slug !== edit.slug) return;
+            setSheet(null);
+            if (edit.lost && !mates.some(m => m.name === name)) recoverSelection();
+            else setSelected(name);
+            void reloadMates();
+            loadPresets();
+            toast(`Saved @${name}`, { tone: "ok" });
+          }} />
       )}
       {sheet && cur && sheet.kind === "runs" && (
         <RunsOnSheet title={`What does @${cur.name} run on?`} ais={gallery?.ais ?? null} note="It keeps its name, jobs and memory."

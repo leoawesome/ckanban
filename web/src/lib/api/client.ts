@@ -239,8 +239,12 @@ export const api = {
   saveHuddlePreset: (slug: string, p: Partial<Omit<HuddlePreset, keyof LayerInfo>> & { name: string }, scope: Level) =>
     req<HuddlePreset>("POST", `/api/profiles/${encodeURIComponent(slug)}/huddle-presets`, { ...p, scope }),
   /** Renames a teammate at its level (scope: the one asked, else the one in effect); the squads naming it follow. 409 when taken. */
+  renameEditedTeammate: (slug: string, name: string, to: string, editTarget: string) =>
+    req<{ editTarget: string; notesNotMoved?: string[] }>("POST", `/api/profiles/${encodeURIComponent(slug)}/huddle-presets/${encodeURIComponent(name)}/rename`, { name: to, scope: "edit", editTarget }),
+  saveEditedTeammate: (slug: string, name: string, fields: Record<string, unknown>, scope: Level, editTarget: string) =>
+    req<HuddlePreset>("PUT", `/api/profiles/${encodeURIComponent(slug)}/huddle-presets/${encodeURIComponent(name)}`, { ...fields, scope: "edit-" + scope, editTarget }),
   renameHuddlePreset: (slug: string, name: string, to: string, scope?: Level) =>
-    req<{ teammate: HuddlePreset; squads: string[] }>("POST", `/api/profiles/${encodeURIComponent(slug)}/huddle-presets/${encodeURIComponent(name)}/rename`, { name: to, ...(scope ? { scope } : {}) }),
+    req<{ teammate: HuddlePreset; squads: string[] }>("POST", `/api/profiles/${encodeURIComponent(slug)}/huddle-presets/${encodeURIComponent(name)}/rename`, { name: to, proposal: true, ...(scope ? { scope } : {}) }),
   /** Deletes a teammate at one level: it falls back to the level below (all boards, then built-in), or goes away. */
   deleteHuddlePreset: (slug: string, name: string, scope: Level) =>
     req<{ reset: boolean; presets: HuddlePreset[] }>("DELETE", `/api/profiles/${encodeURIComponent(slug)}/huddle-presets/${encodeURIComponent(name)}?scope=${scope}`),

@@ -1142,6 +1142,7 @@ impl BoardMode {
         let method = req.method().as_str().to_string();
         // Jobs, right now and deleting need the run loop, schedules and meetings too (`ckanban_board::teammates`).
         let of_mates = teammates::claims(&method, &parts);
+        let ui = h.get(write_routes::SOURCE_HEADER).is_some_and(|source| source == "ui");
         if !of_mates && !team::routes::claims(&method, &parts) {
             return Err(req);
         }
@@ -1200,6 +1201,19 @@ impl BoardMode {
         };
         let (t, mates) = (self.team.clone(), self.mates.clone());
         let answer = tokio::task::spawn_blocking(move || {
+            // Old tabs can submit a different selection. Proposal edits have a separate
+            // explicit rename marker and save via POST rather than Edit's PUT.
+            if ui && !from_run && let Ok(v) = serde_json::from_slice::<serde_json::Value>(&body)
+                && match (method.as_str(), parts.len(), parts.get(2).map(String::as_str)) {
+                    ("POST", 5, Some("huddle-presets")) if parts[4] == "rename" => v["scope"] != "edit" && v["proposal"] != true,
+                    ("PUT", 4, Some("huddle-presets")) => v.get("prompt").is_some() && !matches!(v["scope"].as_str(), Some("edit-board" | "edit-global")),
+                    _ => false,
+                }
+            {
+                return team::routes::Answer {
+                    status: 409, success: false, value: serde_json::json!({ "error": "Refresh this page before changing a teammate." }),
+                };
+            }
             let call = team::routes::Call { method: &method, parts: &parts, scope, from_run: from_run && !chat_create, body: &body };
             if of_mates { mates.answer(&call, agent.as_deref()) } else { team::routes::answer(&t, &call) }
         })

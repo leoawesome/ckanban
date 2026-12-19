@@ -1,15 +1,15 @@
 // The Team page's sheets, each in a Modal (a sheet on a phone): deleting a teammate with its hand-over (a new default
 // first when it is the default), who does a job, and Edit (face, name with its handle, what it does, its instructions
 // and the rest of what the old editor had).
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, type Handover, type HandoverItem, type Level, type Teammate, type TeammateJob } from "../../lib/api";
 import { Modal } from "../../components/Modal";
 import { Select } from "../../components/Select";
 import { FormError } from "../../components/formParts";
 import { BoardIcon, ClockIcon, DoorIcon, BellIcon, PenIcon } from "../../components/icons";
-import { moveLook, saveAvatar, useSavedAvatars } from "../avatar/AvatarFace";
-import { avatarFor, type AvatarLook, type SavedAvatars } from "../avatar/avatarLook";
-import { openAvatarEditor } from "../avatar/AvatarEditor";
+import { saveEditFace, useSavedAvatars } from "../avatar/AvatarFace";
+import { avatarFor, defaultAvatar, type AvatarLook, type SavedAvatars } from "../avatar/avatarLook";
+import { AvatarEditor } from "../avatar/AvatarEditor";
 import { DeskFace } from "../desk/DeskFace";
 import { deskMate } from "../desk/desk";
 import { OptionRow, RadioGroup } from "../desk/rows";
@@ -164,8 +164,12 @@ export function JobSheet({ job, mates, onPick, onClose }: { job: TeammateJob; ma
 }
 
 /** Edit: face, name (the handle shows while typing), what it does, its instructions, and the rest under More. */
-export function EditSheet({ slug, mate: m, taken, onSaved, onClose }: {
+export function EditSheet({ rename, onRename, stacked, unavailable, slug, mate: m, taken, onSaved, onClose }: {
   slug: string;
+  stacked: boolean;
+  unavailable: string | null;
+  rename?: { name: string; target?: string };
+  onRename: (rename?: { name: string; target?: string }) => void;
   mate: Teammate;
   /** Every handle in use (a rename can't take one). */
   taken: string[];
@@ -173,7 +177,26 @@ export function EditSheet({ slug, mate: m, taken, onSaved, onClose }: {
   onClose: () => void;
 }) {
   const saved = useSavedAvatars();
-  const start = avatarFor(m.name, saved);
+  const [initialFaces] = useState(saved);
+  const [start] = useState(() => avatarFor(m.name, saved));
+  const cancel = useRef<HTMLButtonElement>(null);
+  const [facesOpen, setFacesOpen] = useState(false);
+  const [reset, setReset] = useState(false);
+  const [conflict, setConflict] = useState(false);
+  const [faceReceipt, setFaceReceipt] = useState<{ look: AvatarLook | null; stored: SavedAvatars[string] | null }>();
+  if (conflict) unavailable = "This teammate or face changed. Copy your changes and reopen Edit.";
+  // A successful PUT can publish its own new version before the reply arrives.
+  // That stops further writes, but the mounted form still owns the receipt.
+  const acknowledge = useRef<typeof onSaved | null>(onSaved);
+  useLayoutEffect(() => {
+    acknowledge.current = onSaved;
+    return () => { acknowledge.current = null; };
+  }, [onSaved]);
+  const writable = useRef(false);
+  useLayoutEffect(() => {
+    writable.current = !unavailable;
+    return () => { writable.current = false; };
+  }, [unavailable]);
   const [look, setLook] = useState<AvatarLook>(start);
   const [label, setLabel] = useState(m.label);
   const [does, setDoes] = useState(m.does);
@@ -182,47 +205,82 @@ export function EditSheet({ slug, mate: m, taken, onSaved, onClose }: {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const handle = label.trim() === m.label.trim() ? m.name : handleOf(label);
-  const problem = handle === m.name ? null : nameProblem(handle, taken.filter((t) => t !== m.name));
-  const changed = look.animal !== start.animal || look.tile !== start.tile || label !== m.label || does !== m.does || prompt !== (m.prompt ?? "")
+  const problem = handle === m.name || rename?.name === handle ? null : nameProblem(handle, taken.filter((t) => t !== m.name));
+  const changed = reset || !!rename?.target || !!faceReceipt || look.animal !== start.animal || look.tile !== start.tile || label !== m.label || does !== m.does || prompt !== (m.prompt ?? "")
     || more.mode !== (m.mode ?? "tagged") || more.lead !== !!m.lead || more.canEdit !== !!m.canEdit || more.scope !== (m.scope === "board" ? "board" : "global");
   const blocked = !label.trim() ? "Give them a name with letters or numbers" : problem ?? (!prompt.trim() ? "Say what it does in its instructions" : null);
   const save = async () => {
+    if (!writable.current || busy || blocked || !changed || !m.editTarget) return;
     setBusy(true);
     setErr(null);
+    let target = rename?.target ?? m.editTarget;
+    let renaming = false;
     try {
-      let name = m.name;
-      const scope: Level = m.scope === "board" ? "board" : "global";
-      if (handle !== m.name) {
-        await api.renameHuddlePreset(slug, m.name, handle, scope);
-        await moveLook(m.name, handle).catch(() => {});
-        name = handle;
+      if (handle !== m.name && !rename?.target) {
+        renaming = true;
+        onRename({ name: handle });
+        const receipt = await api.renameEditedTeammate(slug, m.name, handle, target);
+        if (!writable.current) return;
+        if (!receipt.editTarget) { setConflict(true); return; }
+        target = receipt.editTarget;
+        renaming = false;
+        onRename({ name: handle, target });
+        if (receipt.notesNotMoved?.length) {
+          setErr("Some notes stayed under the old name. Save again to finish the other changes.");
+          return;
+        }
       }
-      if (look.animal !== start.animal || look.tile !== start.tile) await saveAvatar(name, look);
-      await api.updateTeammate(slug, name, {
+      if (!writable.current) return;
+      // Faces are shared by handle. Copy a saved look only into an empty destination.
+      // Never clear the old key, which may already belong to another teammate.
+      const old = initialFaces[m.name];
+      const copy = handle !== m.name && (old?.animal || old?.tile) && !initialFaces[handle];
+      const desired = reset ? null : look;
+      const faceChanged = reset || look.animal !== start.animal || look.tile !== start.tile;
+      if (faceReceipt ? faceReceipt.look !== desired : faceChanged || copy) {
+        const expected = faceReceipt ? faceReceipt.stored : initialFaces[handle] ?? null;
+        const stored = await saveEditFace(slug, handle, target, expected, desired);
+        setFaceReceipt({ look: desired, stored });
+      }
+      if (!writable.current) return;
+      await api.saveEditedTeammate(slug, handle, {
         label: label.trim(), does: does.trim() || null, prompt: prompt.trim(), mode: more.mode, lead: more.lead, canEdit: more.canEdit,
         workspace: more.canEdit ? "own" : "shared",
-      }, more.scope);
-      onSaved(name);
+      }, more.scope, target);
+      acknowledge.current?.(handle);
     } catch (e) {
-      setErr((e as Error).message);
+      if (renaming) onRename();
+      const error = e as Error & { status?: number };
+      if (error.status === 404 || (error.status === 409 && !error.message.includes("already exists"))) setConflict(true);
+      setErr(error.message);
+    } finally {
       setBusy(false);
     }
   };
   const id = `tp-edit-${m.name}`;
   return (
-    <Modal title={`Edit @${m.name}`} onClose={onClose} className="tp-sheet tp-edit" guard={changed && !busy} guardKind="changes">
+    <Modal stackedBack={stacked} title={`Edit @${rename?.target ? rename.name : m.name}`} onClose={() => { if (!busy) onClose(); }} className="tp-sheet tp-edit" guard={changed && !busy} guardKind="changes">
+      <FormError>{unavailable}</FormError>
+      {rename?.target && <p className="tp-hint" role="status">Renamed to @{rename.name}. Save to finish the remaining changes.</p>}
+      {faceReceipt && <p className="tp-hint" role="status">Face saved. Cancel won’t undo it.</p>}
       <div className="tp-edit-face">
         <DeskFace mate={{ handle: handle || m.name, look }} size={56} ai={false} still />
-        <FaceGrid picked={look.animal} onPick={(l) => setLook(l)} />
+        <FaceGrid picked={look.animal} onPick={(l) => { if (!busy) { setLook(l); setReset(false); } }} />
       </div>
-      <button type="button" className="tp-link tp-more-looks" onClick={() => openAvatarEditor(m.name)}>More looks and colours</button>
+      <button type="button" className="tp-link tp-more-looks" disabled={!!unavailable || busy} onClick={() => setFacesOpen(true)}>More looks and colours</button>
+      <p className="tp-hint">Everyone with the same handle shares one face across boards.</p>
+      {facesOpen && <AvatarEditor slug={null} initial={handle || m.name} extra={[]} onClose={() => {
+        setFacesOpen(false);
+        if (unavailable) cancel.current?.focus();
+      }}
+        draft={{ stacked, unavailable, look, pick: next => { setReset(!next); setLook(next ?? defaultAvatar(handle || m.name)); } }} />}
       <label className="tp-lab" htmlFor={`${id}-n`}>Name</label>
-      <input id={`${id}-n`} className="tp-field" value={label} maxLength={MAX_NAME} autoComplete="off" onChange={(e) => setLabel(e.target.value)} aria-describedby={`${id}-h`} />
+      <input id={`${id}-n`} className="tp-field" readOnly={busy || !!rename?.target} value={label} maxLength={MAX_NAME} autoComplete="off" onChange={(e) => setLabel(e.target.value)} aria-describedby={`${id}-h`} />
       <p id={`${id}-h`} className={`tp-hint${problem || !label.trim() ? " bad" : ""}`} aria-live="polite">{label.trim() ? handleHint(handle, problem) : "Give them a name with letters or numbers"}</p>
       <label className="tp-lab" htmlFor={`${id}-d`}>What it does</label>
-      <input id={`${id}-d`} className="tp-field" value={does} maxLength={MAX_DOES} onChange={(e) => setDoes(e.target.value)} placeholder="One line for lists" />
+      <input id={`${id}-d`} className="tp-field" readOnly={busy} value={does} maxLength={MAX_DOES} onChange={(e) => setDoes(e.target.value)} placeholder="One line for lists" />
       <label className="tp-lab" htmlFor={`${id}-p`}>Its instructions</label>
-      <textarea id={`${id}-p`} className="tp-field" rows={5} value={prompt} maxLength={MAX_PROMPT} onChange={(e) => setPrompt(e.target.value)}
+      <textarea id={`${id}-p`} className="tp-field" rows={5} readOnly={busy} value={prompt} maxLength={MAX_PROMPT} onChange={(e) => setPrompt(e.target.value)}
         placeholder="Who it is and how it works, in plain words." />
       <details className="tp-details">
         <summary>More: files, meetings, which boards</summary>
@@ -237,8 +295,8 @@ export function EditSheet({ slug, mate: m, taken, onSaved, onClose }: {
       </details>
       <FormError>{err}</FormError>
       <div className="tp-foot">
-        <button type="button" className="btn primary" onClick={save} disabled={busy || !changed || !!blocked} title={blocked ?? undefined}>{busy ? "Saving…" : "Save"}</button>
-        <button type="button" className="btn ghost" onClick={onClose} disabled={busy}>Cancel</button>
+        <button type="button" className="btn primary" onClick={save} disabled={!!unavailable || busy || !changed || !!blocked} title={blocked ?? undefined}>{busy ? "Saving…" : "Save"}</button>
+        <button type="button" className="btn ghost" ref={cancel} onClick={onClose} disabled={busy}>Cancel</button>
       </div>
       {changed && blocked && <p className="tp-hint bad">{blocked}</p>}
     </Modal>

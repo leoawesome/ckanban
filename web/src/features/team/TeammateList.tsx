@@ -11,9 +11,10 @@ import { everyoneResting, filterMates, FIND_FROM, isBusy, isResting, teamOrder, 
 
 const clock = (iso: string) => clockTime(iso);
 
-export function TeammateList({ mates, hidden, selected, onPick, onAdd }: {
+export function TeammateList({ mates, hidden, editing, selected, onPick, onAdd }: {
   mates: Teammate[];
   hidden: boolean;
+  editing: boolean;
   selected: string | null;
   onPick: (name: string) => void;
   onAdd: () => void;
@@ -24,18 +25,27 @@ export function TeammateList({ mates, hidden, selected, onPick, onAdd }: {
   // Keep the scroll container intact. Only return focus when leaving stacked detail.
   const list = useRef<HTMLDivElement>(null);
   const returnTo = useRef<HTMLDivElement>(null);
+  const pickedIndex = useRef(0);
   const wasHidden = useRef(false);
   useLayoutEffect(() => {
-    if (wasHidden.current && !hidden) {
+    if (wasHidden.current && !hidden && !editing) {
       const row = returnTo.current?.querySelector("button");
       if (row) row.focus({ preventScroll: true });
-      else (list.current?.querySelector("input") ?? list.current?.querySelector("button"))?.focus();
+      else if (list.current) {
+        const find = list.current.querySelector("input");
+        const rows = list.current.querySelector(".tp-rows")?.children;
+        // If Find is above the viewport, use the row that took the missing person's place.
+        const nearby = rows && (!find || find.getBoundingClientRect().top < list.current.getBoundingClientRect().top)
+          ? rows[Math.min(pickedIndex.current, rows.length - 1)]?.querySelector("button") : null;
+        (nearby ?? find ?? list.current.querySelector("button"))?.focus({ preventScroll: true });
+      }
     }
     wasHidden.current = hidden;
-  }, [hidden]);
+  }, [hidden, editing]);
   const all = teamOrder(mates);
   const n = all.length;
-  const shown = filterMates(all, filter, n >= FIND_FROM ? q : "");
+  const showFind = n >= FIND_FROM || !!q;
+  const shown = filterMates(all, filter, q);
   const resting = everyoneResting(all, clock);
   const counts: [Filter, string][] = [["all", `All ${n}`], ["busy", `Busy ${all.filter(isBusy).length}`], ["rest", `Resting ${all.filter(isResting).length}`]];
   return (
@@ -45,7 +55,7 @@ export function TeammateList({ mates, hidden, selected, onPick, onAdd }: {
           {counts.map(([k, t]) => <button key={k} type="button" aria-pressed={filter === k} onClick={() => setFilter(k)}>{t}</button>)}
         </div>
       )}
-      {n >= FIND_FROM && (
+      {showFind && (
         <div className="tp-find">
           <input className="tp-field" type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a teammate" aria-label="Find a teammate"
             onKeyDown={(e) => { if (e.key === "Escape" && q) { e.stopPropagation(); setQ(""); } }} />
@@ -53,12 +63,12 @@ export function TeammateList({ mates, hidden, selected, onPick, onAdd }: {
       )}
       {resting && <div className="tp-say" role="status"><b>Everyone is resting</b><p>{resting}</p></div>}
       <div className="tp-rows" role="list" aria-label="Teammates">
-        {shown.map((m) => {
+        {shown.map((m, index) => {
           const w = whereWords(m, clock);
           return (
             <div role="listitem" key={m.name} ref={selected === m.name ? returnTo : null}>
               <TeammateRow mate={deskMate(m.name, { ai: m.runsOn.ai, name: m.label, saved })} state={w.state} does={m.does} where={w.where} quiet={w.quiet}
-                needs={w.needs} isDefault={m.isDefault} selected={selected === m.name} onClick={() => onPick(m.name)} />
+                needs={w.needs} isDefault={m.isDefault} selected={selected === m.name} onClick={() => { pickedIndex.current = index; onPick(m.name); }} />
             </div>
           );
         })}

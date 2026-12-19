@@ -1502,6 +1502,10 @@ first, and each teammate's own in its `jobs`. `who` null: nobody does it, and `o
 
 ### Deleting a teammate
 
+Team Edit echoes the opaque `editTarget` from GET teammates. It covers the board, handle, effective layer and saved versions including any shared row underneath. POST huddle-presets/:name/rename with `scope: "edit"` renames at the original layer and returns the new editTarget. PUT huddle-presets/:name uses `edit-board` or `edit-global` for the chosen destination independently. A stale target returns 409 (missing names may return 404). Older servers reject these scopes. The separate proposal editor marks its rename with `proposal: true` and saves by POST.
+
+PUT /api/avatars/:name/teammate takes `slug`, `editTarget`, `expectedFace` (the previous saved entry or null) and `look` (animal and tile, or null to reset). It checks the teammate and the shared face before writing, returning the saved avatar map or 409 on mismatch. Faces are shared by handle. Rename copies a chosen face without clearing the old handle. Current standalone browser avatar mutations include `?faces=2`. Stale UI mutations without the new markers are refused, including unchecked Edit PUT and rename. Non-browser clients retain the existing routes.
+
 Its jobs and desks get somebody else first, in one step with the deletion. `GET /teammates/:name/handover`:
 
 ```json

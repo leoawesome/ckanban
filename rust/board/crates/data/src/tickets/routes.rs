@@ -106,7 +106,7 @@ pub fn wanted(method: &str, path: &str) -> bool {
     let p: Vec<&str> = parts.iter().map(String::as_str).collect();
     match (method, p.as_slice()) {
         ("POST", ["attachments"]) | ("GET", ["attachments", _]) | ("GET", ["attachments", _, "info"]) => true,
-        ("GET", ["avatars"]) | ("PUT" | "DELETE", ["avatars", _]) | ("PUT", ["avatars", "claude" | "codex" | "gemini" | "grok", "name"]) => true,
+        ("PUT", ["avatars", _, "teammate"]) | ("GET", ["avatars"]) | ("PUT" | "DELETE", ["avatars", _]) | ("PUT", ["avatars", "claude" | "codex" | "gemini" | "grok", "name"]) => true,
         ("GET" | "POST", ["snippets"]) | ("PATCH" | "DELETE", ["snippets", _]) => true,
         ("POST", ["tickets", "lookup"]) => true,
         ("POST", ["profiles"]) | ("PATCH" | "DELETE", ["profiles", _]) => true,
@@ -1845,6 +1845,33 @@ impl Writes {
         }
         if req.not_user() || req.huddle {
             return err((403, "a board or huddle run can't change avatars; ask the user".into()));
+        }
+        if p.get(2) == Some(&"teammate") {
+            let Some(team) = self.tickets.team() else { return err((409, "Team unavailable".into())) };
+            let b = match body(req) { Ok(b) => b, Err(e) => return err(e) };
+            let slug = b["slug"].as_str().unwrap_or("");
+            let saved = team.with_edit_target(slug, p[1], b.get("editTarget"), || {
+                let _faces = files::AVATAR_WRITES.lock().unwrap_or_else(|e| e.into_inner());
+                let map = files::list_avatars(&root);
+                if b.get("expectedFace") != Some(map.get(p[1]).unwrap_or(&Value::Null)) {
+                    return Err((409, "This face changed. Copy your changes and reopen Edit.".into()));
+                }
+                let next = match b.get("look") {
+                    Some(Value::Null) => files::without_avatar(&map, p[1]),
+                    Some(look) => files::with_avatar(&map, p[1], look)?,
+                    None => return Err(bad("Choose a face or reset it")),
+                };
+                files::save_avatars(&root, &next)?;
+                Ok(next)
+            });
+            return match saved {
+                Ok(Ok(next)) => Reply::Json(200, Value::Object(next)),
+                Ok(Err(e)) => err(e),
+                Err(e) => err((e.status, e.message)),
+            };
+        }
+        if req.source.as_deref() == Some("ui") && param(&req.query, "faces").as_deref() != Some("2") {
+            return err((409, "Refresh this page before changing a face.".into()));
         }
         // An AI's name is its teammate's: the user's own change, as on the Team screen.
         if p.len() == 3 && !(req.from_user)() {

@@ -485,6 +485,8 @@ export interface HuddleMessage {
 
 /** One teammate from GET /teammates: who it is, what it runs on and whether it can work now. */
 export interface Teammate {
+  editTarget?: string;
+  version?: string | null;
   /** The @handle. */
   name: string;
   /** The plain name on the nameplate. */

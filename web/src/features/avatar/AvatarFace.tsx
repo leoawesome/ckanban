@@ -183,10 +183,17 @@ async function change(next: SavedAvatars, send: () => Promise<SavedAvatars>): Pr
 }
 
 /** Saves the user's choice for "claude", "you" or a teammate (every board). Returns the choices as stored. */
+export async function saveEditFace(slug: string, name: string, editTarget: string, expectedFace: SavedAvatars[string] | null, look: AvatarLook | null) {
+  const n = ++changes;
+  const stored = await req<SavedAvatars>("PUT", `/api/avatars/${encodeURIComponent(name)}/teammate`, { slug, editTarget, expectedFace, look });
+  if (n === changes) publish(stored);
+  return stored[name] ?? null;
+}
+
 export function saveAvatar(who: AvatarWho, look: AvatarLook): Promise<SavedAvatars> {
   const key = avatarKey(who), cur = saved ?? {};
   const body = { animal: look.animal, tile: look.tile };
-  return change({ ...cur, [key]: { ...(cur[key] ?? {}), ...body } }, () => req<SavedAvatars>("PUT", `/api/avatars/${encodeURIComponent(key)}`, body));
+  return change({ ...cur, [key]: { ...(cur[key] ?? {}), ...body } }, () => req<SavedAvatars>("PUT", `/api/avatars/${encodeURIComponent(key)}?faces=2`, body));
 }
 
 /** Saves the name shown in place of "Claude" (every board); "" goes back to "Claude". Returns the choices as stored. */
@@ -198,7 +205,7 @@ export function saveClaudeName(name: string): Promise<SavedAvatars> {
 export function saveBotName(bot: NamedBot, name: string): Promise<SavedAvatars> {
   const cur = saved ?? {};
   const { name: _, ...rest } = cur[bot] ?? {};
-  return change({ ...cur, [bot]: name ? { ...rest, name } : rest }, () => req<SavedAvatars>("PUT", `/api/avatars/${bot}/name`, { name }));
+  return change({ ...cur, [bot]: name ? { ...rest, name } : rest }, () => req<SavedAvatars>("PUT", `/api/avatars/${bot}/name?faces=2`, { name }));
 }
 
 /**
@@ -242,7 +249,7 @@ export function resetAvatar(who: AvatarWho): Promise<SavedAvatars> {
   const key = avatarKey(who), cur = saved ?? {};
   const { [key]: old, ...rest } = cur;
   const name = isNamedBot(key) && old?.name;
-  return change(name ? { ...rest, [key]: { name } } : rest, () => req<SavedAvatars>("DELETE", `/api/avatars/${encodeURIComponent(key)}`));
+  return change(name ? { ...rest, [key]: { name } } : rest, () => req<SavedAvatars>("DELETE", `/api/avatars/${encodeURIComponent(key)}?faces=2`));
 }
 
 /** Every saved choice (empty until loaded); re-renders when one changes. */

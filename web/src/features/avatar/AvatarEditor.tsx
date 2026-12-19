@@ -52,7 +52,10 @@ const hasSavedLook = (saved: SavedAvatars, who: string) => {
 
 const failed = (e: unknown) => toast(`Couldn't save the avatar: ${(e as Error)?.message || "the board didn't answer"}. The saved one is back.`, { tone: "error" });
 
-export function AvatarEditor({ slug, initial, extra, onClose }: { slug: string | null; initial: string; extra: AvatarPerson[]; onClose: () => void }) {
+/** Team Edit stages changes in its own draft. Only that form can submit a checked face. */
+type FaceDraft = { look: AvatarLook; unavailable: string | null; stacked: boolean; pick: (look: AvatarLook | null) => void };
+
+export function AvatarEditor({ slug, initial, extra, onClose, draft }: { draft?: FaceDraft; slug: string | null; initial: string; extra: AvatarPerson[]; onClose: () => void }) {
   const phone = usePhone();
   const saved = useSavedAvatars();
   const savedName = botName(saved, "claude");
@@ -73,10 +76,11 @@ export function AvatarEditor({ slug, initial, extra, onClose }: { slug: string |
   const [view, setView] = useState<"list" | "detail">("detail");
   const [mood, setMood] = useState<FaceMood>("working");
   const person = people.find((p) => p.who === cur) ?? { who: cur, label: cur };
-  const look = avatarFor(cur, saved);
+  const look = draft?.look ?? avatarFor(cur, saved);
 
   const pick = (next: AvatarLook) => {
-    if (sameLook(next, look)) return;
+    if (sameLook(next, look) || draft?.unavailable) return;
+    if (draft) return draft.pick(next);
     // The default is kept as "no choice", so a later change to the defaults still reaches it.
     const p = sameLook(next, defaultAvatar(cur)) ? (hasSavedLook(saved, cur) ? resetAvatar(cur) : null) : saveAvatar(cur, next);
     p?.catch(failed);
@@ -84,7 +88,7 @@ export function AvatarEditor({ slug, initial, extra, onClose }: { slug: string |
 
   // A named bot's name (Claude's, Codex's): saves a moment after the last key, or when the field is left. The text is
   // the shown bot's; a name still waiting saves to the bot it was typed for.
-  const nameBot: NamedBot | null = isNamedBot(cur) ? cur : null;
+  const nameBot: NamedBot | null = !draft && isNamedBot(cur) ? cur : null;
   const typedName = (bot: NamedBot, s: SavedAvatars) => { const n = botName(s, bot); return n === BOT_NAMES[bot] ? "" : n; };
   const [nameText, setNameText] = useState(() => (nameBot ? typedName(nameBot, saved) : ""));
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -124,6 +128,7 @@ export function AvatarEditor({ slug, initial, extra, onClose }: { slug: string |
   const def = defaultAvatar(cur);
   const isDefault = sameLook(look, def) && (!nameBot || botName(saved, nameBot) === BOT_NAMES[nameBot]);
   const reset = async () => {
+    if (draft) return draft.unavailable ? undefined : draft.pick(null);
     try {
       if (hasSavedLook(saved, cur)) await resetAvatar(cur);
       if (nameBot) {
@@ -152,16 +157,22 @@ export function AvatarEditor({ slug, initial, extra, onClose }: { slug: string |
     list.current?.querySelector<HTMLElement>("[aria-current='true']")?.scrollIntoView?.({ block: "nearest" });
   }, [cur, view]);
 
+  const detail = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (draft?.unavailable && document.activeElement === document.body) detail.current?.closest<HTMLElement>(".modal")?.focus();
+  }, [draft?.unavailable]);
   const ids = useId();
-  const showList = !phone || view === "list";
+  const showList = !draft && (!phone || view === "list");
   const showDetail = !phone || view === "detail";
   const labelOf = (p: AvatarPerson) => (isNamedBot(p.who) ? botName(saved, p.who) : p.label);
 
   // On document.body: the Team page sits in panels that may clip or transform a fixed overlay.
   return createPortal(
-    <Modal title="Avatars" wide className="ave-modal" onClose={onClose}>
-      <p className="ave-sub">Shared by every board.</p>
-      <div className="ave-body">
+    <Modal stackedBack={draft?.stacked} title={draft ? `Face for @${initial}` : "Avatars"} wide={!draft} className="ave-modal" onClose={onClose}>
+      <p className="ave-sub" role={draft?.unavailable ? "alert" : undefined}>{draft
+        ? draft.unavailable ?? "Close to return to Edit. Save there to change the face for this handle on every board."
+        : "Shared by every board."}</p>
+      <div className={draft ? "ave-body ave-draft" : "ave-body"}>
         {showList && (
           <nav className="ave-bots" aria-label="Faces" ref={list}>
             {people.map((p) => {
@@ -179,8 +190,8 @@ export function AvatarEditor({ slug, initial, extra, onClose }: { slug: string |
           </nav>
         )}
         {showDetail && (
-          <div className="ave-detail">
-            {phone && <button type="button" className="btn ave-back" onClick={() => { flushName(); setView("list"); }}>‹ All faces</button>}
+          <div className="ave-detail" ref={detail}>
+            {phone && !draft && <button type="button" className="btn ave-back" onClick={() => { flushName(); setView("list"); }}>‹ All faces</button>}
             <div className="ave-pv">
               <AvatarFace look={look} mood={mood} size={120} live className="ave-live" />
               <div className="ave-pv-side">
@@ -209,7 +220,7 @@ export function AvatarEditor({ slug, initial, extra, onClose }: { slug: string |
                   const on = look.animal === a;
                   const used = usedBy(a);
                   return (
-                    <button key={a} type="button" role="radio" aria-checked={on} className="ave-opt" onClick={() => pick(pickAnimal(a))}>
+                    <button key={a} type="button" role="radio" aria-checked={on} disabled={!!draft?.unavailable} className="ave-opt" onClick={() => pick(pickAnimal(a))}>
                       <AvatarFace look={{ animal: a, tile: on ? look.tile : ANIMALS[a].tile }} size={48} />
                       <span>{ANIMALS[a].name}</span>
                       {used && <small className="ave-used">{used}</small>}
@@ -222,14 +233,14 @@ export function AvatarEditor({ slug, initial, extra, onClose }: { slug: string |
               <h4 id={`${ids}-tile`}>Tile colour</h4>
               <div className="ave-tiles" role="radiogroup" aria-labelledby={`${ids}-tile`}>
                 {AVATAR_TILES.map((t) => (
-                  <button key={t} type="button" role="radio" aria-checked={look.tile === t} aria-label={tileLabel(t)} title={tileLabel(t)} className="ave-sw"
+                  <button key={t} type="button" role="radio" aria-checked={look.tile === t} aria-label={tileLabel(t)} title={tileLabel(t)} disabled={!!draft?.unavailable} className="ave-sw"
                     onClick={() => pick({ animal: look.animal, tile: t })}>
                     <AvatarFace look={{ animal: look.animal, tile: t }} size={40} />
                   </button>
                 ))}
               </div>
             </section>
-            <button type="button" className="btn ave-reset" onClick={() => void reset()} disabled={isDefault}
+            <button type="button" className="btn ave-reset" onClick={() => void reset()} disabled={isDefault || !!draft?.unavailable}
               title={`Back to ${labelOf(person)}'s default: ${lookLine(def)}`}>Reset to default</button>
           </div>
         )}

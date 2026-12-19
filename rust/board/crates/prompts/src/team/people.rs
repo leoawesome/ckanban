@@ -69,6 +69,8 @@ fn one(p: &Obj, ais: &[AiInfo], accounts: &Accounts, faces: &Map<String, Value>,
         "accountName": account.and_then(|a| accounts.get(a)).map(|a| format!("Claude account {}", a.name)),
         "aiOf": presets::ai_of(p),
         "scope": text(p, "source"),
+        "version": text(p, "updatedAt"),
+        "editTarget": text(p, "editTarget"),
         "shared": text(p, "source") == Some("global") || text(p, "base") == Some("global"),
         "gallery": text(p, "gallery"),
         "isDefault": default == Some(name),
@@ -94,7 +96,10 @@ impl Team {
         if !self.has_board(slug) {
             return Err(Fail::new(404, format!("board {slug} not found")));
         }
-        let who = self.who(slug);
+        let (who, global) = {
+            let _w = super::store::WRITES.lock();
+            (self.who(slug), self.level_presets(None))
+        };
         let default = who.starter().or_else(|| who.default().and_then(|p| text(p, "name"))).map(str::to_string);
         if who.rows.is_empty() {
             return Ok(json!({ "default": null, "needsFirst": needs_first(&who), "teammates": [] }));
@@ -102,7 +107,11 @@ impl Team {
         let ais = self.ais();
         let accounts = Accounts::load(&self.dir.root);
         let faces = faces(&self.dir.root);
-        let mut rows: Vec<Obj> = who.rows.iter().map(|p| runs_on(p, &ais)).collect();
+        let mut rows: Vec<Obj> = who.rows.iter().map(|p| {
+            let mut row = runs_on(p, &ais);
+            row.insert("editTarget".into(), Self::edit_target(slug, p, &global).into());
+            row
+        }).collect();
         rows.sort_by_key(|p| (text(p, "name") != default.as_deref(), text(p, "name").unwrap_or("").to_string()));
         let list: Vec<Value> = rows
             .iter()

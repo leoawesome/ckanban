@@ -36,7 +36,9 @@ export function useFormDirty(dirty: boolean) {
  * On a phone it is a bottom sheet (sheet.ts): grab handle, swipe down to close, sized to what the keyboard leaves,
  * and it doesn't open the keyboard by itself unless it has a single field. The phone's Back gesture closes it (backEntry.ts).
  */
-export function Modal({ dirtyRef, title, subtitle, onClose, children, wide, guard, guardKind = "draft", focusDialog, onKeys, className, bare, beforeClose, action, covered }: {
+export function Modal({ stackedBack, dirtyRef, title, subtitle, onClose, children, wide, guard, guardKind = "draft", focusDialog, onKeys, className, bare, beforeClose, action, covered }: {
+  /** Also take Back over a stacked desktop detail page. */
+  stackedBack?: boolean;
   /** Lets board navigation consult the same guard as Close. */
   dirtyRef?: React.Ref<boolean>;
   title: string;
@@ -83,7 +85,7 @@ export function Modal({ dirtyRef, title, subtitle, onClose, children, wide, guar
   const kind = guard ? guardKind : "changes";
   const tryClose = () => (guarded ? setAsking(true) : onClose());
   useLayer(tryClose, { active: !covered });
-  useBackEntry(usePhone(), tryClose, { keep: covered !== undefined });
+  useBackEntry(usePhone() || !!stackedBack, tryClose, { keep: covered !== undefined });
   useFocusTrap(box, focusDialog);
   useCalmTouchFocus(box);
   useKeyboardFit(overlay, box);

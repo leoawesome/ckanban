@@ -7275,6 +7275,8 @@ button.composer-old:hover { color: var(--text); }
 .ave-sw { padding: var(--sp-1); border: 2px solid transparent; border-radius: 50%; background: none; cursor: pointer; line-height: 0; }
 .ave-sw[aria-checked="true"] { border-color: var(--text); }
 .ave-reset { align-self: flex-start; }
+.ave-body.ave-draft { grid-template-columns: minmax(0, 1fr); }
+.ave-draft .ave-reset { min-height: var(--tap); }
 .ave-back { display: none; }
 :is(.ave-bot, .ave-moods button, .ave-opt, .ave-sw, .ave-back):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (max-width: 720px) {
