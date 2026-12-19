@@ -27,7 +27,12 @@ test("inline reply actions simplify only on request", async () => {
   expect(called).toBe(1);
 });
 
-Object.assign(globalThis, { EventSource: class extends EventTarget { close() {} } });
+let events: { onmessage?: (m: { data: string }) => void };
+Object.assign(globalThis, { EventSource: class extends EventTarget {
+  onmessage?: (m: { data: string }) => void;
+  constructor() { super(); events = this; }
+  close() {}
+} });
 const { Chat } = await import("./Chat");
 const { draftKey, save } = await import("../../lib/drafts");
 
@@ -217,3 +222,45 @@ test("a reply still marks the jump button when the log rewraps at the same time"
     globalThis.fetch = original;
   }
 });
+
+for (const streaming of [true, false]) {
+  test(`ticket steps stay between updates ${streaming ? "while streaming and saving" : "after reload with multiple groups"}`, async () => {
+    const id = streaming ? "stream" : "reload";
+    const ticket = { id, title: "Test", status: "in_progress", sessionId: id, running: streaming } as import("../../lib/api").Ticket;
+    const original = globalThis.fetch;
+    const at = new Date().toISOString();
+    const first = "I’ll check which tools change";
+    const next = "I checked what changes";
+    const entries = [first, "Read", "Check", "Read", "Check", next, "Edit", "Done"].map((text, i) => ({
+      role: "assistant", kind: [0, 5, 7].includes(i) ? "text" : "tool", uuid: id + i, text, at,
+    }));
+    let count = streaming ? 5 : entries.length;
+    globalThis.fetch = (async (url) => {
+      if (String(url).includes("/files") || String(url).includes("/outputs")) return Response.json([]);
+      return Response.json({ runs: [], files: [], options: [], start: 0, entries: entries.slice(0, count) });
+    }) as typeof fetch;
+    const rows = () => Array.from(document.querySelectorAll(".reply-text, .steps-text"), el => el.textContent?.trim());
+    const draft = (text: string, final?: string) => act(async () => {
+      events.onmessage!({ data: JSON.stringify({ type: "draft", profile: "board", id, text, final }) });
+    });
+    try {
+      await act(async () => root.render(createElement(Chat, { slug: "board", ticket, tickets: [ticket],
+        onOpenTicket: () => {}, onError: () => {} })));
+      if (streaming) {
+        expect(document.querySelectorAll(".steps-line.live")).toHaveLength(1);
+        await draft(next);
+        expect(rows()).toEqual([first, "Did 4 steps", next]);
+        await draft("", next);
+        expect(rows()).toEqual([first, "Did 4 steps", next]);
+        count = 6;
+        await draft("");
+        expect(rows()).toEqual([first, "Did 4 steps", next]);
+      } else {
+        expect(rows()).toEqual([first, "Did 4 steps", next, "Did 1 step", "Done"]);
+      }
+      expect(document.querySelector(".steps-line.live")).toBeNull();
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+}

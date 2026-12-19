@@ -182,7 +182,7 @@ export function stepsSummary(items: { text: string; error?: true }[], live: "ste
 }
 
 /**
- * One steps line per turn: every group of steps in a turn (start[i]: block i starts a turn) merges into one group,
+ * Ask AI only: one steps line per turn: every group of steps in a turn (start[i]: block i starts a turn) merges into one group,
  * placed after the turn's last block, so a reply reads text first and "Did 14 steps" once at its end. merge builds the
  * merged group from the turn's groups, in order. Other blocks keep their order.
  */
@@ -200,18 +200,6 @@ export function mergeTurnSteps<B extends { kind: string }>(blocks: readonly B[],
   });
   flush();
   return out;
-}
-
-/**
- * The newest block's index when it is the turn's steps line and a reply of Claude's is still arriving (streaming, or
- * finished but not loaded from the session yet), else -1. That reply is drawn under the saved conversation; once saved
- * it joins the turn before its steps line (mergeTurnSteps). Drawing the steps line (the typing bubble while Claude
- * works) under the arriving reply too keeps the bubble the newest row, so it doesn't jump when the saved copy loads.
- * Not when something else sits between them (a message of the user's, a cut-off reply, a divider): the order stays.
- */
-export function heldSteps(o: { kinds: readonly string[]; arriving: boolean; between: boolean; divider: boolean }): number {
-  const last = o.kinds.length - 1;
-  return last >= 0 && o.kinds[last] === "tools" && o.arriving && !o.between && !o.divider ? last : -1;
 }
 
 /** A message another ticket's Claude sent, as the board labels it (src/runs/session.ts fromTicketText): its sender and text. */

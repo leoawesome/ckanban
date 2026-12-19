@@ -70,7 +70,7 @@ import { IdeasCard } from "../ideas/IdeasCard";
 import { ideaGroups } from "../ideas/ideasText";
 import { ShapeCard } from "./ShapeCard";
 import { shapeWaiting } from "./shapeText";
-import { fromAutomation, fromTicket, heldSteps, labelOutside, layoutTurns, outsideKey, mergeTurnSteps, placeByTime, plainActivity, splitFolded, stepsSummary, type TurnLayout } from "./chatTurns";
+import { fromAutomation, fromTicket, labelOutside, layoutTurns, outsideKey, placeByTime, plainActivity, splitFolded, stepsSummary, type TurnLayout } from "./chatTurns";
 import { DockedLive } from "./ComposerStrip";
 import { dockShown, needsYou } from "./stripRules";
 import { ASKED_IN_WORDS, attentionGoal, REPLY } from "../board/attentionGoal";
@@ -107,8 +107,7 @@ import { useQueuedEdits } from "./useQueuedEdits";
 import { useChatRewind } from "./useChatRewind";
 import { SignInPauseBanner } from "../browsers/SignInPause";
 
-/** When a block happened, for turns and placing notes: a group of steps counts from its last step (a turn's merged
- *  steps sit after its replies). */
+/** Place notes relative to the last step in each consecutive group. */
 const blockAt = (b: Block) => (b.kind === "entry" ? b.e.at : b.items.at(-1)!.at);
 
 /** A queued peer message that carries huddle messages (see the server's huddleMainPrompt). */
@@ -948,11 +947,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // A branched ticket: a divider marks where the copied conversation ends.
   const bp = ticket.branchPoint ?? undefined;
   const branchedFrom = ticket.branchedFrom ? tickets.find((t) => t.id === ticket.branchedFrom) : undefined;
-  const grouped = group(entries, bp?.at);
-  // One steps line per turn: a turn's groups of steps merge into one after its last block (a branch point ends a turn).
-  const groupedNew = bp ? grouped.findIndex((b) => !before(b.kind === "entry" ? b.e : b.items[0], bp.at)) : -1;
-  const turnStarts = layoutTurns(grouped.map((b) => ({ speaker: speaker(b), at: blockAt(b) }))).map((l, i) => l.start || i === groupedNew);
-  const blocks = mergeTurnSteps(grouped, turnStarts, (gs): Block => ({ kind: "tools", items: gs.flatMap((g) => (g.kind === "entry" ? [] : g.items)) }));
+  const blocks = group(entries, bp?.at);
   // Divider before the first block after the branch point (after all of them while nothing new was said yet).
   const firstNew = bp ? blocks.findIndex((b) => !before(b.kind === "entry" ? b.e : b.items[0], bp.at)) : -1;
   const dividerAt = !bp || page === null || page.start > 0 && firstNew === 0 ? -1 : firstNew < 0 ? blocks.length : firstNew;
@@ -1098,16 +1093,6 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // Rows after the saved conversation (sent messages, the reply being written, the working row) continue Claude's turn
   // only when Claude spoke last.
   let tail = blocks.length ? speaker(blocks[blocks.length - 1]) : "";
-  // A reply still arriving shows under the saved conversation: the turn's steps line (the typing bubble) is drawn under
-  // it too, where the saved copy will put it, so the bubble stays the newest row (heldSteps).
-  const held = heldSteps({
-    kinds: blocks.map((b) => b.kind), arriving: !!live || waitingHandoff.length > 0,
-    between: pending.some((p) => !p.steer) || !!ticket.interrupted?.partial,
-    divider: dividerAt >= blocks.length - 1 || !!layout.at(-1)?.divider,
-  });
-  const heldLayout = held >= 0 ? { ...layout[held], start: false } : null;
-  // When the held steps line started Claude's turn, the arriving reply starts it instead (name and face on it).
-  if (held >= 0 && layout[held].start) tail = "";
   const tailStart = () => {
     const start = tail !== "claude";
     tail = "claude";
@@ -1119,7 +1104,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // saved conversation (sent after Stop, sent again from unsent, or held for Claude's next step) makes those steps an
   // earlier reply's: the working row then shows under that message.
   const { stepsLive, workingRow } = liveProgress({
-    running, streaming: !!live, lastBlock: grouped.at(-1)?.kind, turnSteps: blocks.at(-1)?.kind === "tools",
+    running, streaming: !!live || waitingHandoff.length > 0, lastBlock: blocks.at(-1)?.kind,
     userAfter: userAfterSaved(pending, queued, entries), waitingOn: !!ticket.waitingOn?.length, stalled: !!stalled,
   });
   // The ring around the avatar of the turn Claude works in.
@@ -1398,7 +1383,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
               {i === dividerAt && divider}
               {layout[i].divider && <TimeDivider label={layout[i].divider!} />}
               {/* Drawn again only when its deps change (see blockDeps). */}
-              {i !== held && !merged.has(first) && <MemoBlock deps={blockDeps(b, old, layout[i], newest)} render={() => renderBlock(b, old, layout[i], newest)} />}
+              {!merged.has(first) && <MemoBlock deps={blockDeps(b, old, layout[i], newest)} render={() => renderBlock(b, old, layout[i], newest)} />}
               {i === newestReply && quickShown.length > 0 && (
                 <Turn start={false} avatar={null} className="no-av">
                   <QuickReplies key={quickEntry!.uuid} replies={quickShown} onTap={(t) => send(t, { draft: false })} onEdit={editQuick} />
@@ -1455,11 +1440,6 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
             </div>
           </Turn>
         )}
-        {held >= 0 && heldLayout && (() => {
-          const b = blocks[held];
-          const old = before(b.kind === "entry" ? b.e : b.items[0], bp?.at);
-          return <MemoBlock deps={blockDeps(b, old, heldLayout, true)} render={() => renderBlock(b, old, heldLayout, true)} />;
-        })()}
         <ReplyAnnouncer live={!!live} />
         {running && !live && !!ticket.waitingOn?.length && <WaitingCard tasks={ticket.waitingOn} />}
         <SignInPauseBanner slug={slug} ticket={ticket} onError={onError} place="chat" />
