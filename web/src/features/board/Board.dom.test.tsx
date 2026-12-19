@@ -1,0 +1,80 @@
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { afterAll, afterEach, expect, test } from "bun:test";
+import type { Status, Ticket } from "../../lib/api";
+
+GlobalRegistrator.register();
+afterAll(() => GlobalRegistrator.unregister());
+const { createElement } = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { flushSync } = await import("react-dom");
+const { Board, useCollapsedColumns } = await import("./Board");
+
+function Fixture({ tickets, query }: { tickets: Ticket[]; query: string }) {
+  const { setColumnCollapsed, ...columns } = useCollapsedColumns();
+  return createElement(Board, {
+    ...columns, tickets, filtered: !!query,
+    filter: query ? { key: query, all: tickets, doneMore: 0, clear() {} } : undefined,
+    onOpen() {}, onAdd() {}, onMove() {}, onCollapse: setColumnCollapsed,
+  });
+}
+let root: ReturnType<typeof createRoot> | undefined;
+afterEach(() => {
+  root?.unmount();
+  root = undefined;
+  document.body.innerHTML = "";
+});
+
+function show(key: string, ...statuses: Status[]) {
+  if (!root) localStorage.setItem("ckanban.collapsedColumns", '["review","done"]');
+  root ??= createRoot(document.body.appendChild(document.createElement("div")));
+  const tickets = statuses.map((status, order) => ({
+    status, order, id: status, title: status, body: "", createdAt: new Date().toISOString(),
+  } as Ticket));
+  flushSync(() => root!.render(createElement(Fixture, { tickets, query: key })));
+}
+const open = (id: string) => !!document.querySelector(".col-" + id + ":not(.collapsed)");
+const settle = () => Bun.sleep(300);
+
+test("late Done matches open temporarily and clear restores the strip", async () => {
+  show("whatsapp");
+  await settle();
+  expect(open("done")).toBe(false);
+  show("whatsapp", "done");
+  await settle();
+  expect(open("done")).toBe(true);
+  show("");
+  expect(open("done")).toBe(false);
+});
+
+test("typing, zero and visible queue matches leave folded columns alone", async () => {
+  show("w", "done");
+  show("wrong");
+  await settle();
+  expect(open("done")).toBe(false);
+  show("work", "ready", "done");
+  await settle();
+  expect(open("done")).toBe(false);
+});
+
+test("board order wins, manual collapse sticks through updates and only explicit edits persist", async () => {
+  show("work", "done", "review");
+  await settle();
+  expect(open("review")).toBe(true);
+  expect(open("done")).toBe(false);
+  expect(JSON.parse(localStorage.getItem("ckanban.collapsedColumns")!)).toEqual(["review", "done"]);
+  flushSync(() => document.querySelector<HTMLButtonElement>(".col-review .column-collapse")!.click());
+  show("work", "done");
+  await settle();
+  expect(open("review")).toBe(false);
+  expect(open("done")).toBe(false);
+});
+
+test("manual navigation while waiting wins", async () => {
+  show("late");
+  flushSync(() => document.querySelector<HTMLButtonElement>(".col-review .column-strip")!.click());
+  show("late", "done");
+  await settle();
+  expect(open("done")).toBe(false);
+  show("");
+  expect(open("review")).toBe(true);
+});

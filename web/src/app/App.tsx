@@ -191,7 +191,8 @@ export function App() {
   const downState = useBoardDown();
   const boardDown = downState === "down" || downState === "gaveUp";
   const [filters, setFilters] = useState<Set<FilterId>>(new Set());
-  const { collapsed, setColumnCollapsed } = useCollapsedColumns();
+  const { collapsed, setColumnCollapsed, temporary, setTemporary } = useCollapsedColumns();
+  const folded = (id: Status) => collapsed.has(id) && id !== temporary;
   // A focused card's M (Move to column) and ⌘K Delete ticket…; cmdCard: the card focused when ⌘K opened.
   const [moveAsk, setMoveAsk] = useState<string | null>(null);
   const [deleteAsk, setDeleteAsk] = useState<string | null>(null);
@@ -817,10 +818,13 @@ export function App() {
   useEffect(() => {
     if (!slug || !ticketsLoaded || (!q && !tagKey)) return;
     const board = slug;
+    let current = true;
     const timer = setTimeout(() => {
-      api.searchDone(board, q, tagKey ? tagKey.split(",") : []).then((page) => takeExtra(board, page)).catch(() => {});
+      api.searchDone(board, q, tagKey ? tagKey.split(",") : []).then((page) => {
+        if (current) takeExtra(board, page);
+      }).catch(() => {});
     }, 250);
-    return () => clearTimeout(timer);
+    return () => { current = false; clearTimeout(timer); };
   }, [slug, ticketsLoaded, q, tagKey, takeExtra]);
   // Prev/next walk the visible tickets of the column the drawer opened in, in its order at that time, so
   // moving the open ticket (e.g. Planning to Done) keeps Next in Planning, and the ends of the column stop
@@ -1067,8 +1071,8 @@ export function App() {
       })),
       ...(filtering ? [{ id: "filter-clear", label: "Clear search and filters", searchOnly: true, run: () => { clearSearch(); setFilters(new Set()); } }] : []),
       ...STATUS_MENU.map((c) => ({
-        id: `column-${c.id}`, label: `${collapsed.has(c.id) ? "Expand" : "Collapse"} column: ${c.label}`, searchOnly: true,
-        run: () => setColumnCollapsed(c.id, !collapsed.has(c.id)),
+        id: `column-${c.id}`, label: `${folded(c.id) ? "Expand" : "Collapse"} column: ${c.label}`, searchOnly: true,
+        run: () => setColumnCollapsed(c.id, !folded(c.id)),
       })),
     ] : []),
     ...(["system", "light", "dark"] as ThemeChoice[]).map((v) => ({
@@ -1312,9 +1316,9 @@ export function App() {
             )}
           </div>
           <Board tickets={boardTickets} ai={ticketProvider(null, profile)} loading={!ticketsLoaded} done={{ more: filtering ? 0 : doneUnseen + (doneWaiting?.size ?? 0), loading: doneLoading, loadMore: loadMoreDone }} filtered={filtering} onOpen={openCard} onMove={move} onPin={pin} onAdd={() => setNewTicket(true)} restartPending={restart.pending}
-            collapsed={collapsed} onCollapse={setColumnCollapsed}
+            collapsed={collapsed} temporary={temporary} setTemporary={setTemporary} onCollapse={setColumnCollapsed}
             slug={slug ?? undefined} jobs={jobs ?? undefined} onOpenJobs={openSchedules} via={searchVia}
-            filter={filtering ? { all: visibleTickets, doneMore: doneUnseen, clear: () => { clearSearch(); setFilters(new Set()); } } : undefined}
+            filter={filtering ? { key: JSON.stringify([slug, q, tagKey, [...filters]]), all: visibleTickets, doneMore: doneUnseen, clear: () => { clearSearch(); setFilters(new Set()); } } : undefined}
             backlogTop={!filtering && boardIsNew(profile.createdAt) ? (
               <SetupChecklist key={profile.slug} slug={profile.slug} teammate={mates ? !mates.needsFirst : null} onTeammate={openSetup} ranTicket={doneUnseen > 0 || tickets.some((t) => t.status === "review" || t.status === "done")}
                 onNewTicket={() => setNewTicket(true)} onAlerts={() => setNotifications("push")} onPhone={() => setPhoneAccess(true)} />

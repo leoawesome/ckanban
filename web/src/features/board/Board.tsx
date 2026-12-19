@@ -33,19 +33,23 @@ function readCollapsed(): Set<Status> {
  * starts folded on every load: its cards load only once it is opened.
  */
 export function useCollapsedColumns() {
+  const [temporary, setTemporary] = useState<Status | null>(null);
   const [collapsed, setCollapsed] = useState(() => readCollapsed().add("done"));
   useEffect(() => {
     try {
       localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...collapsed]));
     } catch {}
   }, [collapsed]);
-  const setColumnCollapsed = (id: Status, v: boolean) => setCollapsed((s) => {
-    const next = new Set(s);
-    if (v) next.add(id);
-    else next.delete(id);
-    return next;
-  });
-  return { collapsed, setColumnCollapsed };
+  const setColumnCollapsed = (id: Status, v: boolean) => {
+    if (temporary === id) setTemporary(null);
+    setCollapsed((s) => {
+      const next = new Set(s);
+      if (v) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  };
+  return { collapsed, setColumnCollapsed, temporary, setTemporary };
 }
 
 interface Props {
@@ -71,12 +75,14 @@ interface Props {
   via?: Map<string, string>;
   /** Folded columns (useCollapsedColumns). */
   collapsed: Set<Status>;
+  temporary: Status | null;
+  setTemporary: (id: Status | null) => void;
   onCollapse: (id: Status, v: boolean) => void;
   /**
    * Phones, while a search or filter is on: every ticket the board shows unfiltered (and Done's cards not loaded yet),
    * for the "N of M match" line at the top of each column, and Clear filters.
    */
-  filter?: { all: Ticket[]; doneMore: number; clear: () => void };
+  filter?: { key: string; all: Ticket[]; doneMore: number; clear: () => void };
   /** 📌 Pin (true) or unpin a ticket (the card's pin button). */
   onPin?: (id: string, on: boolean) => void;
   /** Done loads in pages: `more` cards aren't loaded yet (counted in its badge), loadMore fetches the next page. */
@@ -250,6 +256,11 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
   const shown = tickets;
   // A long Done column draws only the cards in view (useCardWindow.ts); the others stay short and draw every card.
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  // Filtering can shrink a long list and clamp its scroll position before clear.
+  const unfilteredTop = useRef(0);
+  useLayoutEffect(() => {
+    if (!filtered && bodyRef.current) bodyRef.current.scrollTop = unfilteredTop.current;
+  }, [filtered]);
   const bodyNode = useCallback((n: HTMLDivElement | null) => { setNodeRef(n); bodyRef.current = n; }, [setNodeRef]);
   const windowed = id === "done" && !collapsed && !loading && shown.length > WINDOW_MIN;
   const shownIds = useSameArray(useMemo(() => shown.map((t) => t.id), [shown]));
@@ -300,7 +311,8 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
       </header>
       )}
       <SortableContext items={sortIds} strategy={verticalListSortingStrategy}>
-        <div ref={bodyNode} className={windowed ? "column-body windowed" : "column-body"} role="list" aria-label={`${label} tickets`}>
+        <div ref={bodyNode} onScroll={filtered ? undefined : (e) => { unfilteredTop.current = e.currentTarget.scrollTop; }}
+          className={windowed ? "column-body windowed" : "column-body"} role="list" aria-label={`${label} tickets`}>
           {match && !loading && (
             <div className="col-filter-bar">
               <span>{count} of {match.total} match</span>
@@ -382,7 +394,7 @@ const KEYBOARD_OPTIONS = {
 };
 const ACCESSIBILITY = { screenReaderInstructions: { draggable: CARD_HELP } };
 
-export function Board({ tickets, ai = "claude", loading = false, onOpen, onMove, onAdd, filtered = false, restartPending = false, slug, jobs, onOpenJobs, via, collapsed, onCollapse: setColumnCollapsed, filter, onPin, done, backlogTop }: Props) {
+export function Board({ tickets, ai = "claude", loading = false, onOpen, onMove, onAdd, filtered = false, restartPending = false, slug, jobs, onOpenJobs, via, collapsed, temporary, setTemporary, onCollapse: setColumnCollapsed, filter, onPin, done, backlogTop }: Props) {
   // The latest onPin, so the cards' context doesn't change on every render.
   const pinRef = useRef(onPin);
   pinRef.current = onPin;
@@ -460,7 +472,10 @@ export function Board({ tickets, ai = "claude", loading = false, onOpen, onMove,
   const boardRef = useRef<HTMLElement>(null);
   const remembered = phone && phoneSpot.slug === slug;
   const [shownCol, setShownCol] = useState(remembered ? phoneSpot.col : 0);
-  useEffect(() => { if (phone) Object.assign(phoneSpot, { slug, col: shownCol }); }, [phone, slug, shownCol]);
+  const origin = useRef<number | null>(null);
+  useEffect(() => {
+    if (phone) Object.assign(phoneSpot, { slug, col: origin.current ?? shownCol });
+  }, [phone, slug, shownCol]);
   useLayoutEffect(() => {
     const el = boardRef.current;
     if (!phone || !el) return;
@@ -477,21 +492,94 @@ export function Board({ tickets, ai = "claude", loading = false, onOpen, onMove,
   // A phone has no column title: a tap on the shown column's chip says what the column is for, another tap hides it.
   const [hintOpen, setHintOpen] = useState(false);
   useEffect(() => setHintOpen(false), [shownCol]);
+  // A settled search gets one chance to move. An empty first draw can still get late Done hits.
+  const key = filter?.key;
+  const handled = useRef<string>();
+  const expectedLeft = useRef<number>();
+  const manual = () => {
+    handled.current = key;
+    origin.current = null;
+  };
   const onBoardScroll = () => {
     const el = boardRef.current;
     if (!el) return;
+    if (key && Math.abs(el.scrollLeft - (expectedLeft.current ?? 0)) > 1) manual();
+    expectedLeft.current = el.scrollLeft;
+    if (!phone) return;
     const left = el.getBoundingClientRect().left;
     const dist = [...el.querySelectorAll<HTMLElement>(":scope > .column")].map((c) => Math.abs(c.getBoundingClientRect().left - left));
     setShownCol(dist.indexOf(Math.min(...dist)));
   };
-  const jumpTo = (i: number) => {
+  const jumpTo = useCallback((i: number, instant = false) => {
     const el = boardRef.current;
     const col = el?.querySelectorAll<HTMLElement>(":scope > .column")[i];
     if (!el || !col) return;
     const pad = parseFloat(getComputedStyle(el).paddingLeft) || 0;
-    el.scrollTo({ left: el.scrollLeft + col.getBoundingClientRect().left - el.getBoundingClientRect().left - pad, behavior: reducedMotion() ? "auto" : "smooth" });
+    el.scrollTo({ left: el.scrollLeft + col.getBoundingClientRect().left - el.getBoundingClientRect().left - pad, behavior: instant || reducedMotion() ? "auto" : "smooth" });
+    expectedLeft.current = el.scrollLeft;
     setShownCol(i);
-  };
+  }, []);
+
+  const lastCollapsed = useRef(collapsed);
+  const [settled, setSettled] = useState<string>();
+  useLayoutEffect(() => {
+    handled.current = undefined;
+    setSettled(undefined);
+    if (!key) return;
+    const timer = setTimeout(() => setSettled(key), 250);
+    return () => clearTimeout(timer);
+  }, [key, phone]);
+  useLayoutEffect(() => () => {
+    origin.current = null;
+    setTemporary(null);
+  }, [phone, slug, setTemporary]);
+
+  useLayoutEffect(() => {
+    const el = boardRef.current;
+    if (!el) return;
+    // Both the column controls and the command bar update the saved set.
+    if (lastCollapsed.current !== collapsed) {
+      lastCollapsed.current = collapsed;
+      manual();
+    }
+    if (!key) {
+      if (temporary) setTemporary(null);
+      if (origin.current !== null) {
+        if (phone) jumpTo(origin.current, true);
+        else el.scrollLeft = origin.current;
+        origin.current = null;
+      }
+      return;
+    }
+    if (loading || key !== settled || handled.current === key) return;
+    const columns = el.querySelectorAll<HTMLElement>(":scope > .column");
+    const bounds = el.getBoundingClientRect();
+    const hits = BOARD_COLUMNS.map(({ id }) => !!byColumn.get(id)?.length ||
+      (id === "in_progress" && !!byColumn.get("ready")?.length));
+    const first = hits.indexOf(true);
+    if (first < 0) return;
+    const visible = hits.some((hit, i) => {
+      if (!hit) return false;
+      if (phone) return i === shownCol;
+      if (columns[i].classList.contains("collapsed")) return false;
+      const rect = columns[i].getBoundingClientRect();
+      return rect.left >= bounds.left && rect.right <= bounds.right;
+    });
+    if (!visible) {
+      origin.current ??= phone ? shownCol : el.scrollLeft;
+      if (phone) jumpTo(first, true);
+      else if (columns[first].classList.contains("collapsed")) {
+        // Measure again after the strip expands, before paint.
+        setTemporary(BOARD_COLUMNS[first].id);
+        return;
+      } else {
+        const rect = columns[first].getBoundingClientRect();
+        el.scrollLeft += rect.left < bounds.left ? rect.left - bounds.left : rect.right - bounds.right;
+        expectedLeft.current = el.scrollLeft;
+      }
+    }
+    handled.current = key;
+  }, [key, settled, loading, byColumn, phone, shownCol, collapsed, temporary, setTemporary, jumpTo]);
 
   return (
     <DndContext accessibility={ACCESSIBILITY} sensors={sensors} collisionDetection={collision} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setDragId(null)}>
@@ -505,7 +593,7 @@ export function Board({ tickets, ai = "claude", loading = false, onOpen, onMove,
             return (
               <button key={c.id} data-col={c.id} className={`col-tab${i === shownCol ? " on" : ""}`} aria-current={i === shownCol || undefined} title={c.hint}
                 aria-label={`${c.label}${loading ? "" : `, ${n}`}${needYou ? ", needs you" : ""}${c.claude ? `, work starts here` : ""}`}
-                aria-expanded={i === shownCol ? hintOpen : undefined} onClick={() => (i === shownCol ? setHintOpen((v) => !v) : jumpTo(i))}>
+                aria-expanded={i === shownCol ? hintOpen : undefined} onClick={() => { manual(); if (i === shownCol) setHintOpen((v) => !v); else jumpTo(i); }}>
                 <span className="col-tab-count" aria-hidden>
                   {loading ? "·" : n}
                   {c.claude && <span className="col-tab-claude"><SparkIcon size={12} /></span>}
@@ -518,12 +606,12 @@ export function Board({ tickets, ai = "claude", loading = false, onOpen, onMove,
         </nav>
       )}
       {phone && hintOpen && <p className="col-jump-hint" role="status">{BOARD_COLUMNS[shownCol]?.hint}</p>}
-      <main className={`board${fadeIn ? " fade-in" : ""}`} ref={boardRef} onScroll={phone ? onBoardScroll : undefined}>
+      <main className={`board${fadeIn ? " fade-in" : ""}`} ref={boardRef} onScroll={onBoardScroll}>
         {BOARD_COLUMNS.map((c) => (
           <Column key={c.id} {...c} tickets={byColumn.get(c.id) ?? []} queue={c.id === "in_progress" ? byColumn.get("ready") : undefined} held={restartPending} onOpen={onOpen} onAdd={onAdd} filtered={filtered} loading={loading} ctx={ctx} phone={phone}
             done={c.id === "done" ? done : undefined} dragId={dragId} top={c.id === "backlog" ? backlogTop : undefined}
             match={phone && filter && totals ? { total: totals(c.id), clear: filter.clear } : undefined}
-            collapsed={!phone && collapsed.has(c.id)} onCollapse={(v) => setColumnCollapsed(c.id, v)} />
+            collapsed={!phone && collapsed.has(c.id) && !(filter && temporary === c.id)} onCollapse={(v) => setColumnCollapsed(c.id, v)} />
         ))}
       </main>
       <DragOverlay>{dragging ? <Card ticket={dragging} dragging /> : null}</DragOverlay>
