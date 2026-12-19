@@ -246,3 +246,46 @@ for (const count of [1, 2]) test(`deleting ${count} finished schedules uses matc
     host.remove();
   }
 });
+
+for (const remaining of [0, 20]) test(`deleting the last schedule on a page returns focus and announces ${remaining} left`, async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const original = globalThis.fetch;
+  let deleted = false;
+  const rows = Array.from({ length: remaining }, (_, i) => ({ ...existing, id: String(i) }));
+  globalThis.fetch = (async (path: string, init: RequestInit) => {
+    if (!path.includes("/schedules")) return Response.json({ total: 0, tickets: [] });
+    if (init.method === "DELETE") deleted = true;
+    const last = !deleted && (!remaining || new URL(path, location.href).searchParams.get("offset") === "20");
+    return Response.json({ total: remaining + Number(!deleted), offset: last ? remaining : 0,
+      rows: last ? [existing] : rows, detail: last ? existing : rows[0], finished: 0 });
+  }) as typeof fetch;
+  try {
+    const render = (scheduleTick: number) => act(async () => root.render(createElement(SchedulesDialog, {
+      profile: { slug: "fern", name: "Fern" } as any, tickets: [], scheduleTick, jobTick: 0,
+      jobFilter: null, onJobFilter() {}, onOpenTicket() {}, onClose() {},
+    })));
+    const click = async (selector: string) => {
+      const button = host.querySelector<HTMLButtonElement>(selector)!;
+      button.focus();
+      await act(async () => button.click());
+    };
+    await render(0);
+    if (remaining) await click(".routine-list .routine-pager button:last-child");
+    await click(".routine-actions .danger");
+    await click(".confirm-actions .danger");
+    await render(1);
+    expect(deleted).toBe(true);
+    expect(document.activeElement?.id).toBe("schedule-Recurring");
+    expect(host.querySelector('[role="status"]')?.textContent).toContain(
+      remaining ? "Deleted Check. Showing 1 to 20 of 20" : "Deleted Check. No recurring schedules");
+    const next = host.querySelector<HTMLButtonElement>(".routine-list button")!;
+    next.focus();
+    await render(2);
+    expect(document.activeElement).toBe(next);
+  } finally {
+    await act(async () => root.unmount());
+    globalThis.fetch = original;
+    host.remove();
+  }
+});

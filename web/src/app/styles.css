@@ -626,8 +626,11 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
 .setup-steps li.done .setup-dot { background: var(--ok); border-color: var(--ok); }
 @media (max-width: 720px) {
   .setup-steps li { min-height: 48px; font-size: var(--fs-md); }
-  .setup-steps .btn.small { min-height: 40px; padding: var(--sp-2) var(--sp-4); font-size: var(--fs-sm); }
-  .setup-head .icon-btn { width: 40px; height: 40px; }
+  .setup-steps .btn.small { min-height: var(--tap); padding: var(--sp-2) var(--sp-4); font-size: var(--fs-sm); }
+  .setup-head .icon-btn { width: var(--tap); height: var(--tap); flex: none; }
+  .setup-title, .setup-label { overflow-wrap: anywhere; }
+  /* The list scrolls past the fixed faces, including when a step wraps. */
+  .app-row:has(.ai-fab) .setup-card { margin-right: calc(var(--ai-face) + max(var(--sp-3), env(safe-area-inset-right))); }
 }
 .sortable-card { border-radius: var(--r-md); }
 .sortable-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -3005,7 +3008,7 @@ textarea.drop-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--
 .sched-history { display: flex; flex-direction: column; gap: var(--sp-1); margin: 0 0 var(--sp-3h); padding: var(--sp-3) var(--sp-3h); background: var(--surface-2); border-radius: var(--r-sm); max-height: 260px; overflow-y: auto; }
 .sched-entry { display: flex; align-items: center; gap: var(--sp-3); min-height: 24px; font-size: var(--fs-sm); }
 .sched-at { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.sched-ticket { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); }
+.sched-ticket { min-height: var(--sp-6); min-width: var(--sp-6); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); }
 .sched-presets { flex-wrap: wrap; }
 .sched-browsers { display: flex; flex-direction: column; gap: var(--sp-3h); }
 /* The ticket's browser rows inside a schedule form: a radio or checkbox beside its words, not a form field's stack. */
@@ -3029,7 +3032,7 @@ textarea.drop-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--
 button.badge.job-chip { min-height: var(--sp-6); border: 0; font: inherit; font-size: var(--fs-2xs); font-weight: 600; cursor: pointer; background: var(--info-soft); color: var(--info); }
 button.badge.job-chip:hover { filter: brightness(0.96); text-decoration: underline; }
 @media (max-width: 720px) {
-  .job-row { flex-wrap: wrap; }
+  .job-row { flex-wrap: wrap; row-gap: var(--sp-3); }
   .job-actions { flex-basis: 100%; flex-wrap: wrap; }
   .job-time label { flex-basis: 100%; }
   .job-time .btn, .job-time input, .job-actions .btn { min-height: var(--tap); }
@@ -3985,7 +3988,7 @@ button.ro-card:hover { background: var(--surface-2); }
 .ln-old { margin-top: var(--sp-2); font-size: var(--fs-xs); color: var(--muted); }
 .ln-old summary { cursor: pointer; }
 .ln-old ul { margin: var(--sp-2) 0 0; padding-left: var(--sp-5); }
-.ln-watching > summary { cursor: pointer; color: var(--muted); font-size: var(--fs-sm); margin: var(--sp-3h) 0 var(--sp-2h); }
+.ln-watching > summary { min-height: var(--sp-6); align-content: center; cursor: pointer; color: var(--muted); font-size: var(--fs-sm); margin: var(--sp-3h) 0 var(--sp-2h); }
 .ln-watching .ln-row + .ln-row { margin-top: var(--sp-3); }
 .ln-empty { padding: var(--sp-2) var(--sp-1); }
 .hp-roster { display: flex; flex-direction: column; gap: var(--sp-2); }
@@ -5095,7 +5098,7 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .menu-sheet .menu-value { max-width: 50vw; }
   .menu-sheet .menu-label .menu-sub { font-size: var(--fs-sm); }
   /* 16px in the cap field, so iPhone doesn't zoom in when it gets focus. */
-  .menu-sheet .cap-input input { width: 136px; font-size: var(--fs-lg); padding: var(--sp-2h) var(--sp-3); }
+  .menu-sheet .cap-input input { min-height: var(--tap); width: 136px; font-size: var(--fs-lg); padding: var(--sp-2h) var(--sp-3); }
   .menu-sheet .select-item { align-items: center; white-space: normal; padding: var(--sp-3) var(--sp-4) var(--sp-3) var(--sp-3); }
   /* More sheet: the separate plan usage list; rows stack (face, name and chips, then the two cells). */
   .usage-box { border: 1px solid var(--border); border-radius: var(--r-md); margin: 0 var(--sp-2) var(--sp-2h); padding: var(--sp-2) var(--sp-4) var(--sp-3h); }
@@ -5419,7 +5422,8 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .hd-add-finding { min-height: var(--tap); }
   .hd-chk { padding: var(--sp-3) 0; }
   .hd-chk input { width: 18px; height: 18px; margin-top: var(--sp-1); }
-  .hd-brief .btn.small { min-height: var(--tap); }
+  .hd-brief-empty { margin-top: var(--sp-3); }
+  .hd-brief .btn.small, .hd-brief-empty { min-height: var(--tap); }
   .hd-brief-text { max-height: none; overflow: visible; }
   .hd-brief-text.clamp { max-height: 6.2em; overflow: hidden; line-height: 1.5; }
   .hd-brief-text.cut { -webkit-mask-image: linear-gradient(#000 60%, transparent); mask-image: linear-gradient(#000 60%, transparent); }
@@ -7476,7 +7480,10 @@ button.composer-old:hover { color: var(--text); }
   .card:not(.is-pinned):not(.pin-phone) > .card-pin { visibility: hidden; }
 }
 @media (max-width: 720px), (pointer: coarse) {
-  button.badge.job-chip, button.device-ticket, .msg-sum .btn, .tell-helper .btn, .find-links-foot .btn {
+  .tstat-note + .tstat-more { margin-top: var(--sp-2); }
+  button.badge.job-chip, button.device-ticket, .msg-sum .btn, .tell-helper .btn, .find-links-foot .btn,
+  .btn.small.share-btn, .btn.small[data-alert-control], .ln-watching > summary, .device-free,
+  .icon-btn.pin-toggle, .hd-brief-edit, .ft-actions .mini-link, .ws-act.tstat-more, .ws-act.tstat-note, .sched-ticket {
     min-height: var(--tap);
     min-width: var(--tap);
   }
@@ -8833,7 +8840,6 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
 @media (pointer: coarse) {
   .tp-tabs button, .tp-link { min-height: var(--tap); }
   .tp-fil button { min-width: var(--tap); }
-  .tp-mem .ln-watching > summary { min-height: var(--tap); align-content: center; }
 }
 /* A narrow side (a tablet at 834px, the panel at its smallest two-column width): headings go above, as on a phone. */
 .tp-side { container: tp-side / inline-size; }

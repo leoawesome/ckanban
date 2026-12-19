@@ -152,10 +152,28 @@ export function SchedulesDialog({ onEnter, routineBot, profile, scheduleTick, jo
   const whoData = useWhoData(profile.slug);
   useNow();
   const listOnly = (phone && !pick) || pick === "jobs" || pick === "routines";
+  const recurring = useRef<HTMLHeadingElement>(null);
+  const removed = useRef<Schedule | null>(null);
+  const confirmation = useRef<HTMLParagraphElement>(null);
+  const [announcement, setAnnouncement] = useState("");
   const scheduleRead = useRoutinePage(profile.slug + ":" + pick + ":" + listOnly, scheduleTick,
     offset => api.schedulePage(profile.slug, offset, listOnly ? undefined : pick ?? undefined, listOnly));
   const page = scheduleRead.page;
   const schedules = page?.rows;
+  // Return focus once, after the confirm dialog restores its opener. A later
+  // page refresh must never pull focus back from another control.
+  useEffect(() => {
+    if (!confirm && removed.current) recurring.current?.focus();
+  }, [confirm]);
+  useEffect(() => {
+    const deleted = removed.current;
+    if (!deleted) return;
+    if (pick || confirm) { removed.current = null; return; }
+    if (!page || !scheduleRead.current || page.rows.some(s => s.id === deleted.id)) return;
+    removed.current = null;
+    const position = page.total ? `Showing ${page.offset + 1} to ${page.offset + page.rows.length} of ${page.total}.` : "No recurring schedules left.";
+    setAnnouncement(`Deleted ${deleted.name}. ${position}`);
+  }, [confirm, pick, page, scheduleRead.current]);
   const finished = useRoutinePage(profile.slug, confirmAll,
     offset => api.finishedSchedules(profile.slug, offset), !!confirmAll);
   /** The open form has unsaved edits: closing it or the window asks first. */
@@ -295,7 +313,7 @@ export function SchedulesDialog({ onEnter, routineBot, profile, scheduleTick, jo
   const list = <>
     <RoutineItem title="One-time jobs" subtitle="Upcoming and past jobs" selected={active === "jobs"} onClick={() => setPick("jobs")} />
     <RoutineItem title="Routines" subtitle="Work by teammate" selected={active === "routines"} onClick={() => setPick("routines")} />
-    <h3 id="schedule-Recurring" tabIndex={-1}>Recurring · {page?.total ?? "…"}</h3>
+    <h3 ref={recurring} id="schedule-Recurring" tabIndex={-1}>Recurring · {page?.total ?? "…"}</h3>
     <ListFeedback name="Recurring" read={scheduleRead} loaded={!!schedules} />
     {schedules && !schedules.length && <EmptyState icon={<ClockIcon size={20} />} title="No recurring schedules yet">
       Each run starts a ticket on this board. Times are local to this computer.
@@ -342,6 +360,7 @@ export function SchedulesDialog({ onEnter, routineBot, profile, scheduleTick, jo
   };
   return (
     <>
+    <div className="sr-only" role="status">{announcement}</div>
     <RoutinePage title="Schedules" onClose={onClose} action={newButton} list={list} back={phone && pick ? back : undefined}>
       {(!phone || pick) && <>
         {phone && selected && scheduleRead.failed && <ListFeedback name="Recurring" read={scheduleRead} loaded />}
@@ -364,12 +383,18 @@ export function SchedulesDialog({ onEnter, routineBot, profile, scheduleTick, jo
           busyLabel="Deleting…"
           onCancel={() => setConfirm(null)}
           onConfirm={async () => {
+            const dialog = confirmation.current;
             await api.deleteSchedule(profile.slug, confirm.id);
+            if (!dialog?.isConnected) return;
+            removed.current = confirm;
+            setAnnouncement("");
+            // Clearing an explicit selection already reloads the list.
+            if (!pick) void scheduleRead.load();
             back();
             setConfirm(null);
           }}
         >
-          <p>No more tickets will be created from it. Tickets it already created stay on the board.</p>
+          <p ref={confirmation}>No more tickets will be created from it. Tickets it already created stay on the board.</p>
         </ConfirmDialog>
       )}
       {confirmAll && (
