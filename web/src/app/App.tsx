@@ -605,12 +605,19 @@ export function App() {
     setOpenId(null);
     setSlug(to);
   }, []);
+  // Only explicit board picks leave Alerts here. Ticket and chat results set their own destination.
+  const pickBoard = useCallback((to: string) => {
+    if (!msgRoute) return switchBoard(to);
+    // Let the picker close first, then let the hash handler check drafts and select the board.
+    setPhoneTab("board");
+    afterBackSteps(() => { location.hash = hashFor(to); });
+  }, [msgRoute, switchBoard]);
   const {
     live,
   } = useAppKeys({
     automationsOpen, connections, newTicket, openChat: () => openAiChat(), openId, openPanel, profileDialog, profiles, schedulesOpen,
     searchRef, setBoardSwitcher, setCmdCard, setCommandBar, setInboxRequest, setMoveAsk, setNewTicket, setShortcuts,
-    slug, switchBoard, tickets,
+    slug, switchBoard: pickBoard, tickets,
   });
 
   const runInTerminal = (text: string) => {
@@ -1100,11 +1107,7 @@ export function App() {
             className="profile-select"
             ariaLabel="Board"
             value={slug ?? ""}
-            onChange={(v) => {
-              // Picking a board on a Messages page goes to that board.
-              if (msgRoute) location.hash = hashFor(v);
-              setSlug(v);
-            }}
+            onChange={msgRoute ? pickBoard : setSlug}
             menuClassName="profile-menu"
             menuMaxHeight={440}
             options={profiles.map((p, i) => ({
@@ -1396,7 +1399,7 @@ export function App() {
       {bugReport && <BugReportDialog onClose={() => setBugReport(false)} />}
       {boardSwitcher && profiles && (
         <BoardSwitcher profiles={profiles} current={slug} needYou={perBoard} onClose={() => setBoardSwitcher(false)}
-          onPick={(s) => { setBoardSwitcher(false); switchBoard(s); }}
+          onPick={(s) => { setBoardSwitcher(false); pickBoard(s); }}
           onLessUsed={(s, lessUsed) => {
             api.updateProfile(s, { lessUsed }).then(() => loadProfiles())
               .catch((e) => toast(`Couldn't move the board: ${e instanceof Error ? e.message : e}`, { tone: "error" }));
@@ -1404,7 +1407,7 @@ export function App() {
       )}
       {commandBar && (
         <CommandBar profiles={profiles ?? []} current={profile?.slug ?? null} tickets={tickets} needYou={perBoard} actions={commandActions}
-          onClose={() => setCommandBar(false)} onSwitchBoard={switchBoard}
+          onClose={() => setCommandBar(false)} onSwitchBoard={pickBoard}
           onOpenTicket={(board, id) => {
             if (board !== slug) switchBoard(board);
             openTicket(id, board);

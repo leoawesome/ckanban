@@ -10,14 +10,14 @@ const { createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { App } = await import("./App");
 
-test("Back from a ticket returns focus to Alerts without a drawer", async () => {
+test("Back restores Alerts focus and B opens a Less used board without a drawer", async () => {
   const at = new Date().toISOString();
   const ticket = { id: "t_one", title: "Sample", status: "backlog", tags: [], createdAt: at, updatedAt: at, body: "" };
   const alert = { id: "first", board: "east", ticketId: ticket.id, tickets: 1, oneLine: "Check", at, reminders: 0 };
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async (url: string) => {
     const path = new URL(url, location.href).pathname;
-    const data = path === "/api/profiles" ? [{ slug: "east", name: "East", path: "/demo" }]
+    const data = path === "/api/profiles" ? [{ slug: "east", name: "East", path: "/demo" }, { slug: "west", name: "West", path: "/west", lessUsed: true }]
       : path.endsWith("/tickets") ? { tickets: [ticket], doneTotal: 0 }
       : path.endsWith("/alerts") ? { waiting: [alert], handled: [], open: 1 } : null;
     return data ? Response.json(data) : new Promise(() => {});
@@ -40,6 +40,14 @@ test("Back from a ticket returns focus to Alerts without a drawer", async () => 
     expect(!!document.querySelector("aside.panel")).toBe(false);
     await wait(".alerts-page .alert-open:focus");
     expect(document.activeElement === restored).toBe(true);
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "b", code: "KeyB" }));
+    (await wait(".board-switcher .bs-group")).click();
+    (await wait("#bs-west")).click();
+    await wait("h1.sr-only");
+    expect(document.querySelector("h1.sr-only")?.textContent).toBe("West");
+    expect(location.hash).toBe("#/west");
+    expect(document.querySelector(".alerts-page, .board-switcher, aside.panel") === null).toBe(true);
   } finally {
     root.unmount();
     globalThis.fetch = originalFetch;
