@@ -5662,6 +5662,10 @@ a.tk-link:hover { text-decoration-style: solid; }
   color: var(--muted); white-space: nowrap;
 }
 .file-viewer .output-back { padding: 0 var(--sp-3h); }
+@media (max-width: 720px) {
+  .file-viewer .output-back { min-width: var(--tap); min-height: var(--tap); justify-content: center; }
+  .file-viewer .output-binary a { display: inline-flex; align-items: center; min-height: var(--tap); white-space: nowrap; }
+}
 .file-viewer-where {
   flex: none; padding: var(--sp-3) var(--sp-5) calc(var(--sp-3) + env(safe-area-inset-bottom)); border-top: 1px solid var(--border);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

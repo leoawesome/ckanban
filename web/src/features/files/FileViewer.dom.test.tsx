@@ -71,3 +71,16 @@ test("launch failures keep Download and manual retry, scoped to the current view
     act(() => root.unmount());
   }
 });
+
+test("phone file viewer gives Close and the whole download link a full tap target", async () => {
+  const css = await Bun.file(new URL("../../app/styles.css", import.meta.url)).text();
+  const phone = css.split("@media (max-width: 720px) {").slice(1).map(block => block.split("\n}")[0]).join("\n");
+  const rule = (selector: string) => phone.split(selector + " {")[1]?.split("}")[0] ?? "";
+  const close = rule(".file-viewer .output-back");
+  const download = rule(".file-viewer .output-binary a");
+  expect(download).toContain("min-height: var(--tap)");
+  expect(download).toContain("display: inline-flex");
+  expect(download).toContain("white-space: nowrap");
+  expect(close).toContain("min-width: var(--tap)");
+  expect(close).toContain("min-height: var(--tap)");
+});
