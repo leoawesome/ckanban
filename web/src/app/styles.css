@@ -6502,6 +6502,9 @@ label.bset-row.disabled { cursor: default; }
   .ft-row { row-gap: 0; }
   .ft-actions { flex-basis: 100%; flex-wrap: wrap; gap: 0 var(--sp-5); padding-left: var(--sp-6); font-size: var(--fs-xs); }
   .ft-actions > * { min-height: 36px; display: inline-flex; align-items: center; margin: 0; }
+  /* Phone menus sit above dialogs. Keep the report opener mounted for focus return. */
+  .family-tab > .menu-sheet:has(~ .modal-overlay .ft-report) { display: none; }
+  .ft-report > .btn { min-height: var(--tap); }
   .ft-peek .ft-peek-btns { flex-wrap: wrap; }
   .ft-peek .ft-peek-btns .btn { min-height: 44px; }
   .ft-peek-close { margin-left: auto; }

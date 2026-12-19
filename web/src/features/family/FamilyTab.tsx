@@ -5,7 +5,7 @@ import { PlanLine } from "../board/PlanLine";
 import { PlanSteps } from "../board/PlanSteps";
 import { planLive, progressLine } from "../board/runPlan";
 import { resolveRun, runText } from "../../lib/models";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { api, COLUMNS, type FamilyViewRow, type Profile, type Ticket } from "../../lib/api";
 import { childrenByParent, familyOf, runsTasks, familyState, featureRows, featureTasks, groupsOf, groupSummary, hideableCard, MAX_LEVEL, matchWords, newestFirst, settled, STATE_WORDS, shownState, subFeatureState, type FamilyRow, type FamilyState } from "./family";
 import { ChatBot, ClaudeFace } from "../chat/ConvTurn";
@@ -135,7 +135,10 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
   const [doneChoice, setDoneChoice] = useState<{ id: string; open: boolean } | null>(saved ? { id: ticket.id, open: saved.done } : null);
   const [donePage, setDonePage] = useState(saved?.shown ?? DONE_PAGE);
   const [gathering, setGathering] = useState(false);
-  const [report, setReport] = useState<{ title: string; text: string } | null>(null);
+  type Report = { id: string; text?: string; error?: string };
+  const [report, setReport] = useState<Report | null>(null);
+  const peeked = peek ? rows.find((r) => r.ticket.id === peek) : undefined;
+  useLayoutEffect(() => setReport(null), [slug, ticket.id, peeked?.ticket.id]);
   const phone = usePhone();
 
   const below = (id: string): Ticket[] => (kids.get(id) ?? []).flatMap((c) => [c.ticket, ...(c.ticket.main ? [] : below(c.ticket.id))]);
@@ -211,17 +214,22 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
     if (r.depth === 0 || !holds(r, kids) || isOpen(r)) return own;
     return below(r.ticket.id).reduce((n, k) => n + used(k), own);
   };
-  const peeked = peek ? rows.find((r) => r.ticket.id === peek) : undefined;
   const pv = peeked && view.get(peeked.ticket.id);
   const groupOf = (id: string) => {
     const at = rows.findIndex((r) => r.ticket.id === id);
     return rows.slice(0, at).findLast((r) => r.depth === 1 && r.depth < rows[at].depth)?.ticket.title ?? null;
   };
   const readReport = async (t: Ticket) => {
+    // Each open owns a new request, even when the same task is reopened.
+    const request = { id: t.id };
+    setReport(request);
     try {
-      setReport({ title: t.title, text: await api.outputText(slug, t.id, "report.md") });
+      const text = await api.outputText(slug, t.id, "report.md");
+      setReport(current => current === request ? { ...request, text } : current);
     } catch (e) {
-      onError(`Couldn't open the report: ${(e as Error).message}`);
+      const error = e instanceof Error && e.message.startsWith("404")
+        ? "This report could not be found." : "Couldn’t load this report.";
+      setReport(current => current === request ? { ...request, error } : current);
     }
   };
   // The tasks every count uses (featureTasks): a group's line counts only these, not the groups nested in it.
@@ -364,9 +372,21 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
         </MenuSheet>
       )}
       {gathering && <GatherDialog slug={slug} top={top} tickets={tickets} onClose={() => setGathering(false)} onError={onError} />}
-      {report && (
-        <Modal title={`Report: ${report.title}`} wide onClose={() => setReport(null)}>
-          <div className="ft-report"><Markdown text={report.text} /></div>
+      {report && peeked && report.id === peeked.ticket.id && (
+        <Modal title={`Report: ${peeked.ticket.title}`} wide onClose={() => setReport(null)}>
+          <div className="form ft-report">
+            {report.error ? (
+              <>
+                <div role="alert">{report.error}</div>
+                <button className="btn" onClick={e => {
+                  e.currentTarget.closest<HTMLElement>('[role="dialog"]')?.focus();
+                  void readReport(peeked.ticket);
+                }}>Retry</button>
+              </>
+            ) : report.text === undefined ? (
+              <div role="status">Loading report…</div>
+            ) : <Markdown text={report.text} />}
+          </div>
         </Modal>
       )}
     </section>

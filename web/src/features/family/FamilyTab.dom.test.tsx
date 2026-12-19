@@ -70,3 +70,73 @@ test("Back to Tasks restores Done, the second page and row focus only on the ori
   expect(panel.querySelector(".ft-done-fold")?.getAttribute("aria-expanded")).toBe("false");
   act(() => root.unmount());
 });
+
+for (const scenario of ["loading", "late success", "late error", "ABA", "board", "ticket", "leave", "retry"]) {
+  test("task report: " + scenario, async () => {
+    const panel = document.createElement("div");
+    document.body.append(panel);
+    const root = createRoot(panel);
+    const errors: string[] = [];
+    const replies: Array<(body?: string) => void> = [];
+    const original = api.outputText;
+    api.outputText = () => new Promise((resolve, reject) => {
+      replies.push(body => body ? resolve(body) : reject(new Error("404 Not Found")));
+    });
+    api.familyView = async () => ["Amber", "Blue"].map(id => ({
+      id, report: true, depth: 1, parent: "root", model: null, effort: null, costUsd: 0,
+      needsYou: false, summary: null, finishedAt: null,
+    }));
+    const render = (slug = "b", id = "root") => act(async () => {
+      const ticket = { id, title: "Project", status: "ready" } as Ticket;
+      const tickets = [ticket, ...["Amber", "Blue"].map(title =>
+        ({ id: title, title, status: "ready", partOf: id } as Ticket))];
+      root.render(<FamilyTab slug={slug} profile={{ slug } as Profile} ticket={ticket} tickets={tickets}
+        planTasks={[]} onError={msg => errors.push(msg)} onOpenTicket={() => {}} onAddMore={() => {}} />);
+    });
+    const click = (button: HTMLButtonElement) => act(() => button.click());
+    const press = (label: string) => click(Array.from(panel.querySelectorAll("button")).find(b => b.textContent === label)!);
+    const open = (name: string) => {
+      click(panel.querySelector<HTMLButtonElement>(`.ft-open[title="${name}"]`)!);
+      press("Read report");
+    };
+    const dialog = () => panel.querySelector(".modal");
+    try {
+      await render();
+      open("Amber");
+      if (scenario === "loading") {
+        expect(dialog()?.textContent).toContain("Report: Amber");
+        expect(dialog()?.querySelector('[role=status]')?.textContent).toContain("Loading");
+        click(dialog()!.querySelector<HTMLButtonElement>('[aria-label=Close]')!);
+        await act(async () => replies[0]("late"));
+        expect(dialog()?.textContent).toBeUndefined();
+      } else if (scenario === "retry") {
+        await act(async () => replies[0]());
+        expect(dialog()?.querySelector('[role=alert]')).toBeTruthy();
+        press("Retry");
+        expect(dialog()?.querySelector('[role=alert]')).toBeNull();
+        await act(async () => replies[1]("**Recovered**"));
+        expect(dialog()?.querySelector("strong")?.textContent).toBe("Recovered");
+      } else if (scenario === "board" || scenario === "ticket" || scenario === "leave") {
+        if (scenario === "leave") act(() => root.render(null));
+        else await render(scenario === "board" ? "other" : "b", scenario === "ticket" ? "other" : "root");
+        await render();
+        await act(async () => replies[0](scenario === "leave" ? undefined : "old"));
+        expect(dialog()?.textContent).toBeUndefined();
+      } else {
+        // Simulate selection changes even while the first request is pending.
+        open("Blue");
+        if (scenario === "ABA") open("Amber");
+        await act(async () => replies.at(-1)!("**Current**"));
+        await act(async () => replies[0](scenario === "late error" ? undefined : "old"));
+        expect(dialog()?.textContent).toContain(scenario === "ABA" ? "Report: Amber" : "Report: Blue");
+        expect(dialog()?.querySelector("strong")?.textContent).toBe("Current");
+      }
+      expect(errors).toEqual([]);
+    } finally {
+      act(() => root.unmount());
+      panel.remove();
+      api.outputText = original;
+      api.familyView = async () => [];
+    }
+  });
+}
