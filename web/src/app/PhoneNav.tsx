@@ -172,7 +172,7 @@ export function PhoneMore({ items, footer, onClose, scheduleFails, connections, 
             <ChevronRightIcon aria-hidden />
           </button>
           <h3>Board tools</h3>
-          {buttons(["Schedules", "Automations", "Notifications", "Looks", "Snippets", "Devices", "Connections"].filter((n) => !issues.includes(n)))}
+          {buttons(["Schedules", "Automations", "Notifications", "Snippets", "Devices", "Connections"].filter((n) => !issues.includes(n)))}
           <h3>Chat</h3>
           {buttons(["Chat with…", "Choose floating chats…"])}
           <h3>Access and help</h3>

@@ -41,8 +41,6 @@ const OLD_WORDS = /\bbots?\b|\bhelpers?\b|\bhosts?\b|\bowners?\b|\btwins?\b|task
 
 /** As ALLOWED, for the old words. */
 const OLD_ALLOWED: [string, string, string][] = [
-  ["features/looks/frame.ts", "x-dns-prefetch-control", "the code put inside a look's page, never shown"],
-  ["features/looks/frame.ts", "ck-host-rearm", "the code put inside a look's page, never shown"],
 ];
 
 export interface Leak { file: string; line: number; text: string }

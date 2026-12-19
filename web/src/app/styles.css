@@ -201,10 +201,6 @@
   --alerts-pop-max-h: 70vh;
   /* Phone touch target (MASTER §10). */
   --tap: 44px;
-  /* A look's small picture in the Looks list (features/looks/LooksDialog.tsx), and the longest look name on the switch. */
-  --look-thumb-w: 72px;
-  --look-thumb-h: 48px;
-  --look-switch-max: 150px;
   /* A photo thumbnail under a question in the question form (QuestionPhotos.tsx). */
   --photo-thumb: 72px;
   /* The same in an answered form, so four fit in a row on a phone. */
@@ -3142,7 +3138,7 @@ button.badge.job-chip:hover { filter: brightness(0.96); text-decoration: underli
   .topbar > .pill { max-width: max-content; }
   .topbar > .usage { flex: 2 1 0; }
   .topbar .panel-icons { margin-left: auto; }
-  .topbar :is(.inbox-pill, .panel-icon, .more-btn, .alerts-bell, .desktop-only, .select-trigger, .looks-btn, .look-seg button, .usage-pill) {
+  .topbar :is(.inbox-pill, .panel-icon, .more-btn, .alerts-bell, .desktop-only, .select-trigger, .usage-pill) {
     min-height: var(--tap); min-width: var(--tap);
   }
   /* Inbox and alerts now open from the left edge, usage from the right. */
@@ -8196,85 +8192,6 @@ ul.family-tab-tree { list-style: none; margin: 0; }
     top: calc(var(--landed-top) + var(--landed-height) + var(--sp-4));
   }
   .landed-close { width: var(--tap); height: var(--tap); }
-}
-
-/* ============ Looks (features/looks/): the switch, the Looks list and the board area a look draws ============
-   Remove this block with the folder to take looks out. */
-.look-switch { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
-/* The switch keeps its natural width in the top bar (its words are short; a long name of the user's own look stops at
-   --look-switch-max with "…"): the usage strip and the Restart pill give way first (.topbar rules at the top). */
-.look-seg { flex-shrink: 0; border-radius: var(--r-pill); }
-.look-seg button { border-radius: var(--r-pill); max-width: var(--look-switch-max); overflow: hidden; text-overflow: ellipsis; touch-action: manipulation; }
-.look-seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.look-area { flex: 1; min-height: 0; position: relative; display: flex; }
-/* Stretched by the flex row (a percentage height would fall back to the frame's own 150px). */
-/* color-scheme light matches the frames' own documents, so the browser keeps them see-through (a mismatch with a
-   dark board makes it paint them white until the look paints). */
-.look-frame { flex: 1; align-self: stretch; display: block; min-width: 0; border: 0; background: var(--bg); color-scheme: light; }
-/* While the look starts: a quiet spinner, only once it takes longer than a moment (MASTER: nothing under 300ms). */
-.look-wait { position: absolute; top: var(--sp-4); right: var(--sp-5); pointer-events: none; opacity: 0; animation: look-wait-in var(--dur-base) var(--ease-out) 300ms forwards; }
-@keyframes look-wait-in { to { opacity: 1; } }
-.banner.look-note { flex-wrap: wrap; row-gap: var(--sp-2); }
-.banner.look-note > span { flex: 1 1 260px; }
-.looks-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-2) var(--sp-5) var(--sp-5); }
-.looks-dialog .looks-sec { margin: var(--sp-5) 0 var(--sp-2); font-size: var(--fs-xs); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
-.looks-body > .looks-sec:first-of-type { margin-top: 0; }
-.looks-list { list-style: none; margin: 0; padding: 0; }
-.look-row { display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-3) 0; border-top: 1px solid var(--border); }
-.look-thumb {
-  flex: none; width: var(--look-thumb-w); height: var(--look-thumb-h); border-radius: var(--r-sm); background: var(--surface-2);
-  border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; font-size: var(--fs-lg); font-weight: 700; color: var(--muted);
-}
-.look-thumb.board { align-items: stretch; gap: var(--sp-1); padding: var(--sp-2); }
-.look-thumb.board > i { flex: 1; border-radius: var(--r-sm); background: var(--surface); }
-.look-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
-.look-row-text b { font-weight: 600; overflow-wrap: anywhere; }
-.look-row-text small { font-size: var(--fs-xs); color: var(--muted); }
-.look-row-text small.look-row-problem { color: var(--warn); }
-.look-row .chip.look-in-use { cursor: default; background: var(--ok-soft); border-color: transparent; color: var(--ok); font-weight: 600; }
-.look-row.skeleton .look-row-text b, .look-row.skeleton .look-row-text small {
-  display: block; height: 9px; width: 40%; margin-top: var(--sp-2); border-radius: var(--r-sm); background: var(--border); animation: skeleton-pulse 1.4s ease-in-out infinite;
-}
-.looks-hint { margin: var(--sp-3) 0 0; overflow-wrap: anywhere; }
-.looks-hint .link-btn { display: inline-flex; align-items: center; gap: var(--sp-2); }
-.looks-foot { margin: var(--sp-5) 0 0; }
-/* Making looks (NewLookDialog.tsx): change and copy links under a look's line, looks Claude is making, the update
-   notice, New look, and the New look form. */
-.look-row-text .look-row-act { align-self: flex-start; margin-top: var(--sp-1); font-size: var(--fs-xs); }
-.look-row-acts { display: flex; flex-wrap: wrap; column-gap: var(--sp-4); align-self: flex-start; }
-.look-row-text .look-row-act.danger { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--err); }
-.look-row-text small.look-row-busy { color: var(--info); }
-.look-row-busy .link-btn { font-size: inherit; }
-.look-thumb.making { animation: skeleton-pulse 1.4s ease-in-out infinite; }
-.banner.looks-update { flex-wrap: wrap; row-gap: var(--sp-2); margin: 0 0 var(--sp-3); border: 0; border-radius: var(--r-md); background: var(--info-soft); }
-.banner.looks-update > span { flex: 1 1 260px; }
-.banner.looks-update b { display: block; }
-.looks-new { margin: var(--sp-3) 0 0; }
-.looks-new .btn { display: inline-flex; align-items: center; gap: var(--sp-2); }
-.new-look-form textarea { font-size: var(--fs-lg); min-height: 96px; }
-.new-look-hint { margin: 0; }
-.new-look-examples { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
-@media (max-width: 720px) {
-  .look-row-text .look-row-act, .look-row-busy .link-btn { min-height: var(--tap); font-size: var(--fs-sm); }
-  .looks-new .btn, .banner.looks-update .btn, .new-look-form .form-actions .btn { min-height: var(--tap); }
-  .new-look-examples .chip { min-height: var(--tap); }
-}
-@media (max-width: 720px) {
-  .look-switch-row { padding: var(--sp-2) var(--sp-4) 0; }
-  .look-switch-row .look-seg { display: flex; width: 100%; }
-  .look-switch-row .look-seg button { flex: 1; min-height: var(--tap); max-width: none; font-size: var(--fs-md); }
-  .look-row { gap: var(--sp-3); }
-  .look-row .btn.small { min-height: var(--tap); padding: 0 var(--sp-5); font-size: var(--fs-md); }
-  .looks-hint .link-btn { min-height: var(--tap); }
-  .banner.look-note .btn { min-height: var(--tap); }
-  /* On a phone the words take the whole row and the buttons sit together under them. */
-  .banner.look-note > span { flex-basis: 100%; }
-  .look-row-text small { font-size: var(--fs-sm); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .look-wait { animation: none; opacity: 1; }
-  .look-row.skeleton .look-row-text b, .look-row.skeleton .look-row-text small { animation: none; }
-  .look-thumb.making { animation: none; opacity: 0.6; }
 }
 
 /* ============ The desk: shared parts (features/desk, its README lists them) ============

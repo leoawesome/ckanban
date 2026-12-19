@@ -12,7 +12,7 @@ import { Modal } from "../../components/Modal";
 import { UsedVersion } from "./ModelWarning";
 import { useTeammates } from "../../hooks/useTeammates";
 import type { Teammate } from "../../lib/api/types/huddle";
-import { sha256Hex } from "../looks/sha256";
+import { sha256Hex } from "./sha256";
 import { DeskFace } from "../desk/DeskFace";
 import { deskMate } from "../desk/desk";
 import { deskWho, losesLine } from "./deskView";

@@ -4,7 +4,6 @@ import { afterAll, expect, mock, test } from "bun:test";
 GlobalRegistrator.register({ url: "http://localhost:4000/#/east" });
 afterAll(() => GlobalRegistrator.unregister());
 Object.assign(globalThis, { EventSource: class { addEventListener() {} close() {} } });
-mock.module("../features/looks/builtin", () => ({ BOARD_LOOK: { id: "board" }, BUILTIN_LOOKS: [] }));
 mock.module("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({ default: "/pdf.worker.js" }));
 const { createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");

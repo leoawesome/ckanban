@@ -56,20 +56,10 @@ export function rustc(cwd: string): string | null {
   return r.status === 0 && r.stdout.trim() ? r.stdout.trim() : null;
 }
 
-/** Files outside rust/ that the server builds in (include_str!); keep in step with BUILT_IN in scripts/build-rust.sh. */
-export const BUILT_IN = ["contracts/looks.md"];
-
-/**
- * What the server is built from: git tree of rust/ at HEAD, plus each BUILT_IN file's blob, only when none of them is
- * changed or untracked (ignored build output doesn't count). "<tree>" alone when no BUILT_IN file is in HEAD.
- */
 export function rustTree(cwd: string): string | null {
-  const status = git(cwd, ["status", "--porcelain", "--untracked-files=all", "--", "rust", ...BUILT_IN]);
+  const status = git(cwd, ["status", "--porcelain", "--untracked-files=all", "--", "rust"]);
   if (status === null || status !== "") return null;
-  const tree = git(cwd, ["rev-parse", "HEAD:rust"]);
-  if (!tree) return null;
-  const blobs = BUILT_IN.map((f) => git(cwd, ["rev-parse", "--verify", "-q", `HEAD:${f}`])).filter((b): b is string => !!b);
-  return [tree, ...blobs].join("+");
+  return git(cwd, ["rev-parse", "HEAD:rust"]);
 }
 
 /** The cache key: what the server is built from. Null when unsure (no git, rust/ changed, no rustc). */

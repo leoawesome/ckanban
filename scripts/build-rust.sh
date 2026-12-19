@@ -118,18 +118,12 @@ if [ "${#T}" -gt 60 ] && [ -d /tmp ] && [ -w /tmp ]; then export TMPDIR=/tmp/; f
 # and only when rust/ has no uncommitted or untracked changes: a binary newer than its stamp is never trusted.
 STAMP="$BIN.stamp"
 rm -f "$STAMP"
-# Files outside rust/ that the server builds in (include_str!); keep in step with BUILT_IN in scripts/test-server.ts.
-BUILT_IN="contracts/looks.md"
-# Prints "tree <hash>[+<blob>...]" and "rustc <version>" for a clean rust/ (and BUILT_IN files), nothing otherwise.
+# Prints "tree <hash>" and "rustc <version>" for a clean rust/, nothing otherwise.
 source_id() {
   local tree rustc_v
   command -v git >/dev/null 2>&1 || return 0
-  [ -z "$(git -C "$REPO" status --porcelain --untracked-files=all -- rust $BUILT_IN 2>/dev/null)" ] || return 0
+  [ -z "$(git -C "$REPO" status --porcelain --untracked-files=all -- rust 2>/dev/null)" ] || return 0
   tree="$(git -C "$REPO" rev-parse HEAD:rust 2>/dev/null)" || return 0
-  local f blob
-  for f in $BUILT_IN; do
-    blob="$(git -C "$REPO" rev-parse --verify -q "HEAD:$f" 2>/dev/null)" && tree="$tree+$blob"
-  done
   if [ -x "$HOME/.cargo/bin/rustc" ]; then rustc_v="$(cd "$REPO/rust" && "$HOME/.cargo/bin/rustc" -V 2>/dev/null)"; else rustc_v="$(cd "$REPO/rust" && rustc -V 2>/dev/null)"; fi
   [ -n "$tree" ] && [ -n "$rustc_v" ] || return 0
   printf 'tree %s\nrustc %s\n' "$tree" "$rustc_v"

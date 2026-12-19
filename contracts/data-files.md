@@ -137,7 +137,6 @@ it listed).
   last-update.json                                                                                STATE (last update)
   daemon.log(.1,.2)  debug/  share-tmp/  side-calls/  artifact-helper/  signin/
   automation-tests/  browsers-removed/  browser-files/                                            scratch
-  looks/GUIDE.md  looks/<id>/look.json  looks/<id>/index.html                                      CORE (the user's looks; GUIDE.md is the board's)
 ```
 
 ### Machine-readable path list
@@ -264,8 +263,6 @@ signin/**
 automation-tests/<file>
 browsers-removed/**
 browser-files/**
-looks/GUIDE.md                    # the look guide, rewritten at start-up when it differs
-looks/**                          # the user's looks: <id>/look.json and <id>/index.html; never written by the board
 ```
 
 ### Schemas and checks
@@ -932,18 +929,6 @@ One-time setup of `board-browsers.json` (at start, when `setup` is missing or 0;
   This look reads every board's files once, on the blocking pool, and stops at the first pick it finds.
 - At every start, a list that isn't empty keeps exactly one default (the first marked; none marked: the first
   `shared` browser, else the first).
-
-### `looks/`
-
-Looks: other ways to draw the board area (`contracts/looks.md`). Written by the user (or their Claude), one folder per
-look: `<id>/look.json` (`{ name, description, kit }`) and `<id>/index.html`. The board only reads them, through
-`GET /api/looks` and `GET /api/looks/<id>` (no links, at most 50 looks, page at most 2 MB). The one file the board
-writes is `looks/GUIDE.md`: a copy of `contracts/looks.md`, written at start-up (temp file and rename) only when it
-differs, so an edit to it is replaced. Deleting the folder loses only the user's looks; the board makes it again.
-The install (`ckanban look install`, `install_look`, `POST /api/looks`) and the Looks list's Delete
-(`DELETE /api/looks/<id>`, the user only) move a replaced or deleted look's folder to `looks/.old/<id>-<millis>`
-(the newest three per look are kept; Undo, `POST /api/looks/<id>/restore`, renames the newest back).
-Which look is in use is kept in each browser (localStorage), not here.
 
 ## Core: spend history (root)
 

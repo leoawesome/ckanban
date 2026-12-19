@@ -13,7 +13,7 @@ let root: ReturnType<typeof createRoot>;
 afterEach(() => act(() => root.unmount()));
 const click = (selector: string) => act(() => host.querySelector<HTMLButtonElement>(selector)!.click());
 const shortcuts = ["Team", "Board settings", "Search", "Files", "Terminal", "Browsers"];
-const names = [...shortcuts, "Schedules", "Connections", "Automations", "Notifications", "Looks", "Snippets", "Devices",
+const names = [...shortcuts, "Schedules", "Connections", "Automations", "Notifications", "Snippets", "Devices",
   "Chat with…", "Choose floating chats…", "Phone access", "Report a bug"];
 
 for (const [scheduleFails, connections, accounts] of [[0, 0, 1], [1, 0, 2], [0, 13, 5], [1, 13, 24]]) {

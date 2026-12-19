@@ -106,25 +106,6 @@ test("rust/ counts as unchanged only when committed and clean, untracked files i
   expect(rustTree(plain)).toBeNull();
 });
 
-test("files outside rust/ that the server builds in (the looks guide) count as part of what it is built from", () => {
-  const { dir } = makeCopy();
-  const before = rustTree(dir);
-  mkdirSync(join(dir, "contracts"));
-  writeFileSync(join(dir, "contracts", "looks.md"), "# Guide v1\n");
-  expect(rustTree(dir)).toBeNull();
-  run(["git", "add", "-A"], dir);
-  run(["git", "commit", "-q", "-m", "guide"], dir);
-  const v1 = rustTree(dir);
-  expect(v1).toBeTruthy();
-  expect(v1).not.toBe(before);
-  writeFileSync(join(dir, "contracts", "looks.md"), "# Guide v2\n");
-  expect(rustTree(dir)).toBeNull();
-  run(["git", "commit", "-q", "-am", "guide 2"], dir);
-  const v2 = rustTree(dir);
-  expect(v2).toBeTruthy();
-  expect(v2).not.toBe(v1);
-});
-
 test.skipIf(!haveRustc)("a stamped release build is reused, and a change to rust/ never reuses it", () => {
   const { dir, env } = makeCopy("v1");
   run(["/bin/bash", "scripts/build-rust.sh"], dir, env);

@@ -1,6 +1,5 @@
 // "Shipped" and "landed": a card on the board shown reached Done (any ticket or shown task), or a feature (a main
-// ticket) did. Pure (no DOM, no React) so it can be tested and so other views (the coming Office look) can listen to
-// the same events: `onShip(fn)` hears every moment the board plays. `useShipEvents.ts` feeds it from the page.
+// ticket) did. Pure (no DOM, no React) for testing. `useShipEvents.ts` feeds it from the page.
 
 import { boardColumnOf, type Status } from "../board/columns";
 
@@ -80,7 +79,7 @@ export function landedLine(t: { createdAt?: string; familyCard?: { tasks?: numbe
 
 const listeners = new Set<(e: ShipEvent) => void>();
 
-/** Hear every shipping moment (the board's stamp and banner, the Office look's foxes). Returns the unsubscribe. */
+/** Hear every shipping moment (the board's stamp and banner). Returns the unsubscribe. */
 export function onShip(fn: (e: ShipEvent) => void): () => void {
   listeners.add(fn);
   return () => { listeners.delete(fn); };

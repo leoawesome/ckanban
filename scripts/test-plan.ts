@@ -50,7 +50,6 @@ export const RUST_AREAS: [area: string, tests: string[]][] = [
   ["rust/src/outside/signin/", ["claude-signin"]],
   ["rust/src/mcp/", ["mcp", "connections", "passes", "cli-", "run-plan"]],
   ["rust/src/cli/", ["cli-"]],
-  ["rust/src/looks/", ["looks"]],
   ["rust/src/screenshot.rs", ["screenshot"]],
 ];
 const SHARED_RUST = [/(^|\/)Cargo\.(toml|lock)$/, /(^|\/)build\.rs$/, /^rust\/core\//];

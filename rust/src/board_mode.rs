@@ -1816,31 +1816,7 @@ impl BoardMode {
         {
             return self.own(own, req.map(|b| b.boxed()), via, peer.port()).await;
         }
-        // 3a. Looks (looks/): reads after the gate, so the phone gets them too; adding, deleting and Undo for the user only.
-        if let Some(r) = crate::looks::route_of(req.method(), req.uri().path()) {
-            let root = self.root.clone();
-            // "Make a copy to change" (POST /api/looks): the user's own page only, never a run or another program.
-            if r == crate::looks::Route::Add {
-                if !crate::guard::user_on(via, req.headers(), peer.port(), self.remote_port).await {
-                    return self.error(StatusCode::FORBIDDEN, &crate::guard::refusal("Adding a look"));
-                }
-                let body = match read_body(req.into_body().boxed()).await {
-                    Ok(b) => b,
-                    Err(e) => return self.error(StatusCode::PAYLOAD_TOO_LARGE, &e),
-                };
-                return tokio::task::spawn_blocking(move || crate::looks::answer_add(&root, &body)).await.unwrap_or_else(|_| self.error(StatusCode::INTERNAL_SERVER_ERROR, "looks failed"));
-            }
-            // Delete and its Undo (DELETE /api/looks/<id>, POST /api/looks/<id>/restore): the user only, as adding.
-            if matches!(r, crate::looks::Route::Delete(_) | crate::looks::Route::Restore(_)) {
-                if !crate::guard::user_on(via, req.headers(), peer.port(), self.remote_port).await {
-                    let what = if matches!(r, crate::looks::Route::Delete(_)) { "Deleting a look" } else { "Putting a look back" };
-                    return self.error(StatusCode::FORBIDDEN, &crate::guard::refusal(what));
-                }
-                return tokio::task::spawn_blocking(move || crate::looks::answer_user(&root, r)).await.unwrap_or_else(|_| self.error(StatusCode::INTERNAL_SERVER_ERROR, "looks failed"));
-            }
-            return tokio::task::spawn_blocking(move || crate::looks::answer(&root, r)).await.unwrap_or_else(|_| self.error(StatusCode::INTERNAL_SERVER_ERROR, "looks failed"));
-        }
-        // 3a'. The message boxes' screenshot button (screenshot.rs): only from the board opened on this Mac.
+        // 3a. The message boxes' screenshot button (screenshot.rs): only from the board opened on this Mac.
         if let Some(r) = crate::screenshot::route_of(req.method(), req.uri().path()) {
             return match r {
                 crate::screenshot::Route::Info => self.json(200, &json!({ "available": crate::screenshot::available(via, peer, req.headers()) }), true),

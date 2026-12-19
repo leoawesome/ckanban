@@ -35,9 +35,6 @@ import { useAppBadge } from "../features/helper/appBadge";
 import { useBoardSounds } from "../features/helper/useBoardSounds";
 import { useShipEvents } from "../features/ship/useShipEvents";
 import { ShipMoment } from "../features/ship/ShipMoment";
-import { LookSwitch, LooksIcon, useLooksList } from "../features/looks/LookSwitch";
-import { LookArea } from "../features/looks/LookView";
-import { useBoardShowing, useLookChoice } from "../features/looks/lookChoice";
 import { markLeaving } from "../features/ship/shipFx";
 import { QuickChatPane } from "../features/quickchat/QuickChat";
 import { FloatingChats } from "../features/quickchat/FloatingChats";
@@ -323,10 +320,6 @@ export function App() {
   }, []);
   const [autoTick, setAutoTick] = useState(0);
   const phone = usePhone();
-  // Looks (features/looks): the look this device shows in the board area, and the Looks list.
-  const lookUse = useLookChoice().use;
-  // The plain board is in the board area: no look chosen, or the chosen one fell back to it (the phone search then shows).
-  const boardShowing = useBoardShowing();
   const phoneRef = useRef(phone);
   phoneRef.current = phone;
   // Phone home is the board (bottom tab bar: Board, Inbox, More); More opens the header menu as a sheet, with Team first.
@@ -520,10 +513,6 @@ export function App() {
 
   // The board's cards open their ticket (stable, so the memoised cards don't redraw on every render).
   const openCard = useCallback((id: string) => openTicket(id), [openTicket]);
-  // Kit 5: a built-in look's page of Done (LookView.tsx), one server page per ask, never the whole column.
-  const donePage = useCallback((offset: number, limit: number) =>
-    slug ? api.doneTickets(slug, offset, null, limit) : Promise.reject(new Error("no board")), [slug]);
-
   // Prev/next in the drawer: replace the history entry, so one Close or Back still returns to the board.
   // fresh: start a new prev/next order from the ticket's column as the board shows it now (after Done).
   // On a phone the step may come from a sheet's pick (Move to → Done): that sheet goes back over its own history entry
@@ -770,13 +759,6 @@ export function App() {
   const phoneAi = phoneChat && phoneChat.slug === slug ? phoneChat.id : askAi;
   const replyDots = useReplyDots(slug, phone ? (phoneTab === "ask" ? phoneAi : null) : aiOpen);
   const savedAvatars = useSavedAvatars();
-  // The Looks list, with New look on this board and its open look tickets.
-  // A look ticket this browser started on another board opens there, the Inbox's way.
-  const openLookTicketOn = useCallback((board: string, id: string) => {
-    if (board !== slug && !switchBoard(board)) return;
-    openTicket(id, board);
-  }, [slug, switchBoard, openTicket]);
-  const looks = useLooksList(profile?.slug, tickets, openCard, profile?.name, openLookTicketOn);
   const ticketsLoaded = !!slug && loadedSlug === slug;
   const open = tickets.find((t) => t.id === openId) ?? null;
   // The floating panel (computers) sits just left of the open ticket panel, whose width the drawer reports.
@@ -1032,7 +1014,6 @@ export function App() {
     }] : []),
     { label: "Search", icon: <SearchIcon />, onSelect: () => setCommandBar(true), title: "Find tickets on every board, actions and boards" },
     browsersItem,
-    ...(profile ? [{ label: "Looks", icon: <LooksIcon />, onSelect: looks.openList, title: "Other ways to draw this board" }] : []),
   ];
   const menuAlert = scheduleFails > 0 || mcpAttention > 0;
   const menuFooter = version && version.version !== "dev" ? `ckanban v${version.version} · by Leo` : "by Leo";
@@ -1190,7 +1171,6 @@ export function App() {
             ]}
           />
         )}
-        {profile && !phone && <LookSwitch onOpenList={looks.openList} />}
         <StatusPill state={usage} openRequest={usageRequest}
           board={!profile ? undefined : !ticketsLoaded ? null : { ...running, queued, awake }} />
         {pill && <span className="pill warn" title={pill.title}>{pill.text}</span>}
@@ -1206,7 +1186,7 @@ export function App() {
           <PanelButtons open={profile ? panels.state.open : null} board={!!profile} onToggle={togglePanelIcon}
             liveHuddles={liveHuddles} learnedNew={learnedNew} onBrowsers={() => setBrowsersOpen(true)} browsersTitle={browsersTitle} />
         )}
-        {phone && phoneTab === "board" && profile && boardShowing ? (
+        {phone && phoneTab === "board" && profile ? (
           // The Board tab: 🔍 searches and filters this board; a dot says a search or filter is on while the panel is closed.
           <button ref={phoneSearchButton} className={`btn ghost phone-only topbar-icon board-search-btn${phoneSearch ? " on" : ""}`} aria-expanded={phoneSearch}
             aria-label={phoneSearch ? "Close search and filter" : filtering ? "Search and filter this board (a filter is on)" : "Search and filter this board"}
@@ -1317,12 +1297,6 @@ export function App() {
             </Suspense>
           </main>
         ) : <>
-          {phone && <LookSwitch onOpenList={looks.openList} phone />}
-          {/* A look draws only this area; the plain board below is also what a look that can't run falls back to. */}
-          <LookArea lookKey={lookUse} board={profile.slug} boardName={profile.name} tickets={tickets} doneUnloaded={doneUnseen} inbox={inbox}
-            onOpenTicket={openCard} onOpenInbox={() => (phone ? showPhoneTab("inbox") : setInboxRequest(Date.now()))} onOpenLooks={looks.openList}
-            onNewTicket={() => setNewTicket(true)} onMove={move} donePage={donePage} windowOpen={!!openId || newTicket}
-            fallback={<>
           <div className={`board-bar${phone && !phoneSearch ? " folded" : ""}`}>
             {/* A phone puts Done beside the field; a computer lays the row out as before (display: contents). */}
             <div className="board-search-row">
@@ -1390,7 +1364,6 @@ export function App() {
               <SetupChecklist key={profile.slug} slug={profile.slug} teammate={mates ? !mates.needsFirst : null} onTeammate={openSetup} ranTicket={doneUnseen > 0 || tickets.some((t) => t.status === "review" || t.status === "done")}
                 onNewTicket={() => setNewTicket(true)} onAlerts={() => setNotifications("push")} onPhone={() => setPhoneAccess(true)} />
             ) : undefined} />
-            </>} />
           <ShipMoment board={slug} tickets={tickets} />
         </>
       )}
@@ -1399,7 +1372,6 @@ export function App() {
           onMore={() => setMoreOpen(true)} moreAlert={teamNews || mcpAttention > 0 || scheduleFails > 0 || !!usageAlert}
           moreSays={[teamNews ? teamButtonText(liveHuddles, learnedNew).label : null, usageAlert].filter(Boolean).join("; ") || undefined} />
       )}
-      {looks.dialog}
       {phone && moreOpen && <PhoneMore items={phoneItems} scheduleFails={scheduleFails} connections={mcpAttention}
         accounts={accountCount} runs={ticketsLoaded ? running.runs : null} warning={usageAlert} startUsage={moreAccounts}
         footer={menuFooter} onClose={() => setMoreOpen(false)}
