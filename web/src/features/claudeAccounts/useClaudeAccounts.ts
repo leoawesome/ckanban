@@ -7,17 +7,35 @@ import type { ClaudeAccountsState } from "../../lib/api/types/claudeAccounts";
 // mounts and on reconnect, then kept fresh by `claude-accounts.updated` events.
 let state: ClaudeAccountsState | null = null;
 const listeners = new Set<() => void>();
+let read: "loading" | "ready" | "failed" | "retrying" = "loading";
+let generation = 0;
 let users = 0;
 let stop: (() => void) | null = null;
 
-export function setAccounts(s: ClaudeAccountsState) {
-  state = s;
+function publish(next: typeof read) {
+  read = next;
   for (const l of listeners) l();
+}
+
+export function setAccounts(s: ClaudeAccountsState) {
+  // A pushed update or an action result supersedes any outstanding list read.
+  generation++;
+  state = s;
+  publish("ready");
+}
+
+export function retryAccounts() {
+  if (read === "failed") reloadAccounts();
 }
 
 /** Ask for the list again; check: each added account's sign-in is checked now (after a sign-in). */
 export function reloadAccounts(check = false) {
-  api.claudeAccounts(check).then(setAccounts).catch(() => {});
+  const request = ++generation;
+  publish(read === "failed" || read === "retrying" ? "retrying" : "loading");
+  api.claudeAccounts(check).then(
+    (next) => { if (request === generation) setAccounts(next); },
+    () => { if (request === generation) publish("failed"); },
+  );
 }
 
 function start() {
@@ -31,6 +49,16 @@ function start() {
   stop = () => { off(); offReconnect(); };
 }
 
+function listen(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+/** Read feedback for views already subscribed to the list. */
+export function useAccountsRead() {
+  return useSyncExternalStore(listen, () => read);
+}
+
 /** The Claude accounts list (null until loaded). */
 export function useClaudeAccounts(): ClaudeAccountsState | null {
   useEffect(() => {
@@ -39,10 +67,7 @@ export function useClaudeAccounts(): ClaudeAccountsState | null {
       if (--users === 0) { stop?.(); stop = null; }
     };
   }, []);
-  return useSyncExternalStore(
-    (l) => { listeners.add(l); return () => listeners.delete(l); },
-    () => state,
-  );
+  return useSyncExternalStore(listen, () => state);
 }
 
 // The sign-in sheet for an added account lives with the sign-in strip (always on the page), so closing the usage

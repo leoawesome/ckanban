@@ -64,3 +64,12 @@ for (const label of ["Chat actions", "Add"]) {
     expect(calls).toEqual(["close", "photo"]);
   });
 }
+
+test("More omits an unknown account count and keeps the run count", () => {
+  root = createRoot(host);
+  act(() => root.render(createElement(PhoneMore, {
+    items: [], scheduleFails: 0, connections: 0, accounts: null, runs: 1, warning: null,
+    usage: "Usage details", startUsage: false, bottom: "Theme", onClose() {},
+  })));
+  expect(host.querySelector(".more-usage small")?.textContent).toBe("1 run");
+});

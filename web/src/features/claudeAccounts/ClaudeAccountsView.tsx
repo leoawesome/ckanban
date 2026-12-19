@@ -1,4 +1,4 @@
-import { useState, type Ref } from "react";
+import { useCallback, useRef, useState, type Ref } from "react";
 import { ChevronLeftIcon } from "../../components/icons";
 import { toast } from "../../components/toast";
 import { api } from "../../lib/api";
@@ -7,7 +7,7 @@ import type { ClaudeAccount } from "../../lib/api/types/claudeAccounts";
 import { AvatarFace, useAvatar } from "../avatar/AvatarFace";
 import { DEFAULT_ACCOUNT, accountById, autoSwitchLine, several, switchedText } from "./accountsText";
 import { switchWarning, type PlanRow } from "../usage/planRows";
-import { requestSignIn, setAccounts, useClaudeAccounts } from "./useClaudeAccounts";
+import { requestSignIn, retryAccounts, setAccounts, useAccountsRead, useClaudeAccounts } from "./useClaudeAccounts";
 
 const failed = (e: unknown) => toast((e as Error)?.message || "The board didn't answer. Try again.", { tone: "error" });
 
@@ -33,6 +33,15 @@ function Letters({ label, accounts, value, onPick, disabled }: {
  */
 export function ClaudeAccountsView({ onBack, backRef, rows = [] }: { onBack: () => void; backRef?: Ref<HTMLButtonElement>; rows?: PlanRow[] }) {
   const s = useClaudeAccounts();
+  const read = useAccountsRead();
+  const retry = useRef<HTMLButtonElement | null>(null);
+  const rememberRetry = useCallback((button: HTMLButtonElement | null) => {
+    // When recovery removes a focused Retry, return to the view's Back button.
+    if (!button && retry.current && document.activeElement === retry.current) {
+      retry.current.closest(".acct-view")?.querySelector<HTMLButtonElement>(".plan-back")?.focus();
+    }
+    retry.current = button;
+  }, []);
   const look = useAvatar("claude");
   const [busy, setBusy] = useState(false);
   const many = several(s);
@@ -68,7 +77,16 @@ export function ClaudeAccountsView({ onBack, backRef, rows = [] }: { onBack: () 
         <button type="button" ref={backRef} className="icon-btn plan-back" aria-label="Back to plan usage" onClick={onBack}><ChevronLeftIcon size={16} aria-hidden /></button>
         <h4>Claude accounts</h4>
       </div>
-      {!s && <p className="muted small">Loading…</p>}
+      {read === "failed" || read === "retrying" ? (
+        <div className="acct-srow">
+          <span className="acct-tx" role="status">
+            {read === "retrying" ? "Retrying…" : s ? "Couldn't refresh. Accounts may be out of date." : "Couldn't load Claude accounts."}
+          </span>
+          <span className="acct-fix">
+            <button ref={rememberRetry} type="button" className="btn" aria-disabled={read === "retrying"} onClick={retryAccounts}>Retry</button>
+          </span>
+        </div>
+      ) : !s && <p className="muted small" role="status">Loading…</p>}
       {many && (
         <>
           <div className="acct-srow">
@@ -102,7 +120,8 @@ export function ClaudeAccountsView({ onBack, backRef, rows = [] }: { onBack: () 
           </ul>
         </>
       )}
-      {s && !many && <p className="acct-one">Add a second Claude account to keep tickets running when this one's limit is used up. The board can switch to it by itself.</p>}
+      {s && !list.length && <p className="acct-one">No Claude accounts yet.</p>}
+      {list.length === 1 && <p className="acct-one">Add a second Claude account to keep tickets running when this one's limit is used up. The board can switch to it by itself.</p>}
       {s && (
         <div className="plan-foot">
           <span className="plan-runs" />

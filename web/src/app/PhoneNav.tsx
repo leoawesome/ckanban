@@ -112,7 +112,7 @@ export function MoreSheet({ items, footer, onClose, label = "More", children, on
 type PhoneMoreProps = SheetProps & {
   scheduleFails: number;
   connections: number;
-  accounts: number;
+  accounts: number | null;
   runs: number | null;
   warning: string | null;
   startUsage: boolean;
@@ -133,6 +133,10 @@ export function PhoneMore({ items, footer, onClose, scheduleFails, connections, 
   }, [detail]);
 
   // Only the bottom navigation uses groups. Alerts live in Inbox and keyboard shortcuts are desktop only.
+  const summary = [
+    accounts !== null && `${accounts} account${accounts === 1 ? "" : "s"}`,
+    runs !== null && `${runs} run${runs === 1 ? "" : "s"}`,
+  ].filter(Boolean).join(" · ");
   const destinations = new Map(items.map((item) => [item.label, item]));
   const buttons = (names: string[], tile = false) => names.map((name) => {
     const item = destinations.get(name);
@@ -162,7 +166,7 @@ export function PhoneMore({ items, footer, onClose, scheduleFails, connections, 
               <path d="M5 19v-5m7 5V5m7 14V9" />
             </svg>
             <span className="sheet-label">Plan usage
-              <small>{accounts} account{accounts === 1 ? "" : "s"}{runs !== null && ` · ${runs} run${runs === 1 ? "" : "s"}`}</small>
+              {summary && <small>{summary}</small>}
               {warning && <small className="need-chip">{warning}</small>}
             </span>
             <ChevronRightIcon aria-hidden />

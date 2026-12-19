@@ -13,7 +13,7 @@ import type { ClaudeAccountsState } from "../../lib/api/types/claudeAccounts";
 import { reloadProviders, useProviders } from "../../hooks/useProviders";
 import { AvatarFace, useAvatar } from "../avatar/AvatarFace";
 import { switchedText } from "../claudeAccounts/accountsText";
-import { reloadAccounts, setAccounts, useClaudeAccounts } from "../claudeAccounts/useClaudeAccounts";
+import { reloadAccounts, setAccounts, useAccountsRead, useClaudeAccounts } from "../claudeAccounts/useClaudeAccounts";
 import { cellReset, claudeRows, foldMeters, meterPercent, meterSays, meterText, meterTip, moreUsageAlert, noteText, otherRows, rowChips, runsLine, settleRows, switchWarning, type PlanCell, type PlanRow } from "./planRows";
 import { staleNote, usageError, usageTone } from "./usage";
 
@@ -40,8 +40,13 @@ export function usePlanRows(state: UsageState): { rows: PlanRow[]; accounts: Cla
 
 /** The phone More dot's part: "Claude B is full" when the account in use, Chrome's or another AI is full. */
 export function useUsageSummary(state: UsageState) {
-  const { rows } = usePlanRows(state);
-  return { alert: moreUsageAlert(rows), count: rows.length };
+  const { rows, accounts } = usePlanRows(state);
+  const read = useAccountsRead();
+  // The fallback Claude usage row isn't evidence of an account.
+  const count = accounts && read === "ready"
+    ? accounts.accounts.length + rows.filter(row => row.bot !== "claude").length
+    : null;
+  return { alert: moreUsageAlert(rows), count };
 }
 
 /** Ask for everything again: Claude's usage, the accounts and the other AIs (the refresh button). */
