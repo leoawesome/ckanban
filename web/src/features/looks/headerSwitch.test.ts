@@ -42,6 +42,7 @@ function page(mode: "light" | "dark", look: string): string {
 }
 
 type Measure = {
+  actionsVisible: boolean;
   buttons: { text: string; client: number; scroll: number }[];
   switchW: number; usageW: number; pillW: number;
   topbarScroll: number; topbarClient: number; docScroll: number; docClient: number;
@@ -54,6 +55,11 @@ const MEASURE = `(() => {
   const w = (s) => Math.round(document.querySelector(s).getBoundingClientRect().width);
   const bar = document.querySelector(".topbar");
   return {
+    actionsVisible: [".desktop-only", ".more-btn", ".panel-icon"].every((selector) => {
+      const button = bar.querySelector(selector);
+      const r = button.getBoundingClientRect();
+      return r.width > 0 && r.right <= innerWidth && button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    }),
     buttons: [...document.querySelectorAll(".look-seg button")].map((b) => ({ text: b.textContent, client: b.clientWidth, scroll: b.scrollWidth })),
     switchW: w(".topbar > .look-switch"), usageW: w(".topbar > .usage"), pillW: w(".topbar > .pill"),
     topbarScroll: bar.scrollWidth, topbarClient: bar.clientWidth,
@@ -62,7 +68,8 @@ const MEASURE = `(() => {
       const kids = [...bar.children].filter((e) => e.getBoundingClientRect().width > 0);
       const right = (e) => Math.max(e.getBoundingClientRect().right, ...[...e.querySelectorAll(".plan-meters")].map((m) => m.getBoundingClientRect().right));
       const out = [];
-      for (let i = 1; i < kids.length; i++) if (right(kids[i - 1]) > kids[i].getBoundingClientRect().left + 0.5) out.push(kids[i - 1].className + " / " + kids[i].className);
+      for (let i = 1; i < kids.length; i++) if (kids[i - 1].getBoundingClientRect().bottom > kids[i].getBoundingClientRect().top &&
+        right(kids[i - 1]) > kids[i].getBoundingClientRect().left + 0.5) out.push(kids[i - 1].className + " / " + kids[i].className);
       return out;
     })(),
     tipsWhole: [...document.querySelectorAll(".plan-tip")].filter((_, i, all) => i === 0 || i === all.length - 1).map((t) => {
@@ -108,6 +115,15 @@ async function draw(width: number, height: number, mode: "light" | "dark", look 
 }
 
 describe.skipIf(!chromeBin)("the Board / look switch in a full header", () => {
+  for (const width of [721, 768, 820, 944]) {
+    test(`New ticket, More and panels are reachable at ${width}px`, async () => {
+      const m = await draw(width, 844, "light");
+      expect(m.docScroll).toBeLessThanOrEqual(width);
+      expect(m.actionsVisible).toBe(true);
+      expect(m.overlaps).toEqual([]);
+    });
+  }
+
   for (const [w, h] of [[1024, 768], [1280, 800], [1440, 900]] as const) {
     for (const mode of ["light", "dark"] as const) {
       test(`${w}x${h} ${mode}: Board and Office show whole, nothing scrolls sideways`, async () => {
