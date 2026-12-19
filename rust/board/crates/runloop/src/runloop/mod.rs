@@ -15,7 +15,8 @@ pub mod types;
 pub mod board;
 mod followups;
 mod limits;
-pub(crate) mod accounts;
+#[cfg(test)]
+mod test_board;
 pub mod once;
 pub mod team_pass;
 pub mod done_check;

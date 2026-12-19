@@ -31,8 +31,6 @@ export interface HuddlePreset extends LayerInfo {
   /** That AI's model and effort, in its own names; null: the AI's default. */
   model: string | null;
   effort?: string | null;
-  /** Claude only: the Claude account its helper runs use ("default" = A, "b" = B); null: any with usage left. */
-  account?: string | null;
   /** The plain name on the nameplate ("QA tester"); null: the handle as words. */
   label?: string | null;
   /** One line on what it does, for lists; null: worked out from the prompt. */
@@ -237,9 +235,6 @@ export interface HuddleParticipant {
   provider?: ProviderId | null;
   /** A helper's AI: saved against now, and why they differ (agents only; contracts/api.md "Huddles: a helper's AI"). */
   ai?: SeatAi | null;
-  /** The Claude account this seat's current or last run used (helpers and @main); null off Claude, before the first
-   *  run, or (@main) with one account. */
-  account?: string | null;
   /** Its teammate was deleted while the huddle went on: the seat stays, under the name it had. */
   gone?: boolean;
   /** What it is doing, in a few words ("Reading a.rs", "Found 3 things", "Rests till 16:00"); helpers only. */
@@ -251,8 +246,6 @@ export interface SeatChoice {
   provider: ProviderId;
   model: string | null;
   effort: string | null;
-  /** Claude only: saved = the teammate's account (null: any), now = the one its run uses (null off Claude). */
-  account?: string | null;
 }
 
 /** A helper's AI in a running huddle (the server's `seat_ai::view`). */
@@ -496,8 +489,6 @@ export interface Teammate {
   /** The face the user picked; null: its default look. */
   face: { animal?: string | null; tile?: string | null } | null;
   runsOn: { ai: ProviderId; aiName: string; model: string | null; effort: string | null; modelLabel: string | null };
-  account: string | null;
-  accountName: string | null;
   /** The AI whose own teammate this is, also after a rename; null: one the user added. */
   aiOf: ProviderId | null;
   scope: Level;

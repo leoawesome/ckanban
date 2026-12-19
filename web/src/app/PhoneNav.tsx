@@ -112,19 +112,18 @@ export function MoreSheet({ items, footer, onClose, label = "More", children, on
 type PhoneMoreProps = SheetProps & {
   scheduleFails: number;
   connections: number;
-  accounts: number | null;
+  ais: number | null;
   runs: number | null;
   warning: string | null;
-  startUsage: boolean;
   usage: ReactNode;
   bottom: ReactNode;
 };
 
-export function PhoneMore({ items, footer, onClose, scheduleFails, connections, accounts, runs, warning, startUsage, usage, bottom }: PhoneMoreProps) {
+export function PhoneMore({ items, footer, onClose, scheduleFails, connections, ais, runs, warning, usage, bottom }: PhoneMoreProps) {
   useWantUsage();
-  const [detail, setDetail] = useState(startUsage);
+  const [detail, setDetail] = useState(false);
   const scroll = useRef<HTMLDivElement>(null);
-  const position = useRef<number | null>(startUsage ? 0 : null);
+  const position = useRef<number | null>(null);
   const link = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (!scroll.current || position.current === null) return;
@@ -134,7 +133,7 @@ export function PhoneMore({ items, footer, onClose, scheduleFails, connections, 
 
   // Only the bottom navigation uses groups. Alerts live in Inbox and keyboard shortcuts are desktop only.
   const summary = [
-    accounts !== null && `${accounts} account${accounts === 1 ? "" : "s"}`,
+    ais !== null && `${ais} AI${ais === 1 ? "" : "s"}`,
     runs !== null && `${runs} run${runs === 1 ? "" : "s"}`,
   ].filter(Boolean).join(" · ");
   const destinations = new Map(items.map((item) => [item.label, item]));

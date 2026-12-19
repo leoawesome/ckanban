@@ -95,8 +95,6 @@ pub fn list(teammates: &[Obj], ais: &[AiInfo], profile: Option<&Map<String, Valu
                 "provider": ai,
                 "model": model,
                 "effort": effort,
-                // A teammate added from the gallery runs on any Claude account with usage left.
-                "account": null,
                 "reason": reason,
                 "standIn": stand_in,
                 "standInText": stand_in_text,

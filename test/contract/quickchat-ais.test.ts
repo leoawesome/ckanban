@@ -1,9 +1,6 @@
 // Outside-in contract: quick chats with any teammate and the floating faces (contracts/api.md "Quick chats" and
-// "Floating chats", data-files.md `floating-ais.json`). One Claude for every account: each reply runs on an account with
-// usage left, also when one runs out in the middle of a chat; a teammate pinned to an account stays on it; with none
-// left the chat says until when. Codex chats get full access. The user is the owner's phone (phone.ts).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
 import { readJsonl } from "./files";
@@ -27,22 +24,12 @@ beforeAll(async () => {
   d = await startDaemon({
     // FAKE_TRANSCRIPT: replies are saved in the transcript, so a chat's next reply resumes its conversation.
     env: { FAKE_ENV_KEYS: "CLAUDE_CONFIG_DIR", FAKE_ENV_PREFIXES: "CKANBAN_QUICK_CHAT", FAKE_TRANSCRIPT: "1" },
-    before: ({ home, claudeDir }) => {
+    before: ({ home }) => {
       writeRemoteJson(home, true);
-      // Three Claude accounts: B is out of usage for three hours, C is signed in (its credentials file; the test
-      // daemon never reads the Keychain).
-      setAccounts(home, { b: 3 });
-      for (const id of ["b", "c"]) {
-        mkdirSync(join(home, "claude-accounts", id), { recursive: true });
-        writeFileSync(join(home, "claude-accounts", id, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "x" } }));
-        // History is shared with A's folder, as adding an account on the board links it.
-        mkdirSync(join(claudeDir, "projects"), { recursive: true });
-        symlinkSync(join(claudeDir, "projects"), join(home, "claude-accounts", id, "projects"));
-      }
+      setAccounts(home, { b: 3 }, "c");
     },
   });
   expect((await d.api("POST", "/api/profiles", { name: "AIs", path: d.project })).status).toBe(201);
-  // A teammate on Claude's account C only, and one on Codex.
   for (const t of [{ name: "rex", label: "Rex", prompt: "Check every sum twice.", provider: "claude", model: "opus", account: "c" }, { name: "dot", label: "Dot", prompt: "Draw it.", provider: "codex" }]) {
     expect((await user("POST", `/api/profiles/${SLUG}/huddle-presets`, t)).status).toBe(201);
   }
@@ -61,7 +48,6 @@ const idle = (id: string, n = 1) => until(async () => {
 }, 20_000, `chat ${id} to finish reply ${n}`);
 const chatFiles = () => (existsSync(chatsDir()) ? readdirSync(chatsDir()).filter((f) => /^[a-z0-9]+\.json$/.test(f)) : []);
 
-const configDir = (id: string) => (id === "default" ? d.env.CLAUDE_CONFIG_DIR : join(d.home, "claude-accounts", id));
 const lastRun = (id: string) => runsOf(id).at(-1);
 const conversation = async (id: string) => (await d.api("GET", `${base}/${id}/conversation`)).data.entries as any[];
 
@@ -80,22 +66,22 @@ describe("floating faces", () => {
     expect(existsSync(floatingFile())).toBe(false);
   });
 
-  test("one Claude for every account, the other AIs, then the board's teammates, off at first", async () => {
+  test("one Claude, the other AIs, then the board's teammates, off at first", async () => {
     const ais = await list();
     expect(others(short(ais))).toEqual(["claude", "codex", "teammate:dot-", "teammate:rex-"]);
-    expect(ais[0]).toMatchObject({ id: "claude", kind: "claude", account: null, letter: null, installed: true, canWork: true });
-    expect(ais.find((a) => a.id === "teammate:rex")).toMatchObject({ kind: "claude", teammate: "rex", name: "Rex", does: "Check every sum twice.", account: "c", letter: "C", canWork: true, restsTill: null });
-    expect(ais.find((a) => a.id === "teammate:dot")).toMatchObject({ kind: "codex", teammate: "dot", name: "Dot", account: null });
+    expect(ais[0]).toMatchObject({ id: "claude", kind: "claude", installed: true, canWork: true });
+    expect(ais.find((a) => a.id === "teammate:rex")).toMatchObject({ kind: "claude", teammate: "rex", name: "Rex", does: "Check every sum twice.", canWork: true, restsTill: null });
+    expect(ais.find((a) => a.id === "teammate:dot")).toMatchObject({ kind: "codex", teammate: "dot", name: "Dot" });
     // Without a board: the AIs alone.
     expect(others(short(await list("")))).toEqual(["claude", "codex"]);
     expect(existsSync(floatingFile())).toBe(false);
   });
 
-  test("a file of an older version: Claude sits where its first face was, off only when every account was", async () => {
+  test("a file of an older version: Claude sits where its first face was, old pins are ignored", async () => {
     const A = "claude:default", B = "claude:b", C = "claude:c";
     for (const [off, order, want] of [
       [[A], ["codex", C, "grok", A], ["codex", "claude"]],
-      [[A, B, C], ["codex", B, A, C], ["codex", "claude-"]],
+      [[A, B, C], ["codex", B, A, C], ["codex", "claude"]],
       [["codex", B, C], [B, "codex"], ["claude", "codex-"]],
     ] as const) {
       writeFileSync(floatingFile(), JSON.stringify({ off, order }, null, 2) + "\n");
@@ -103,15 +89,15 @@ describe("floating faces", () => {
     }
   });
 
-  test("the user's PUT saves only the choice, readable for an older version; bad ids are refused; unknown ids stay", async () => {
+  test("the user's PUT saves only the choice, bad ids are refused; unknown ids stay", async () => {
     writeFileSync(floatingFile(), JSON.stringify({ off: ["claude:zz", "new-ai"], order: ["claude:zz", "new-ai"] }, null, 2) + "\n");
     const r = await user("PUT", `/api/floating-ais?profile=${SLUG}`, { off: ["codex"], on: ["teammate:rex"], order: ["teammate:rex", "codex", "claude"] });
     expect(r.status).toBe(200);
     expect(short(r.data.ais).slice(0, 3)).toEqual(["teammate:rex", "codex-", "claude"]);
     const raw = readFileSync(floatingFile(), "utf8");
-    expect(saved().off).toEqual(["codex", "new-ai", "claude:zz"]);
+    expect(saved().off).toEqual(["codex", "new-ai"]);
     expect(saved().on).toEqual(["teammate:rex"]);
-    expect(saved().order).toEqual(["teammate:rex", "codex", "claude", "claude:zz", "claude:default", "claude:b", "claude:c", "new-ai"]);
+    expect(saved().order).toEqual(["teammate:rex", "codex", "claude", "new-ai"]);
     expect(raw).toBe(JSON.stringify(JSON.parse(raw), null, 2) + "\n");
     for (const bad of [{ off: ["openai"] }, { off: "codex" }, { order: ["claude:../../x"] }, { on: ["teammate:../x"] }, [1]]) {
       const b = await user("PUT", "/api/floating-ais", bad);
@@ -120,7 +106,7 @@ describe("floating faces", () => {
     expect(readFileSync(floatingFile(), "utf8")).toBe(raw);
     // A list left out stays; a save for another board (none here) keeps this board's teammates.
     expect((await user("PUT", "/api/floating-ais", { off: ["claude"] })).status).toBe(200);
-    expect(saved().off).toEqual(expect.arrayContaining(["claude", "claude:default", "claude:b", "claude:c"]));
+    expect(saved().off).toEqual(expect.arrayContaining(["claude"]));
     expect(short(await list()).slice(0, 3)).toEqual(["teammate:rex", "codex", "claude-"]);
     expect((await user("PUT", "/api/floating-ais", { off: [] })).status).toBe(200);
     expect(short(await list())).toContain("claude");
@@ -138,14 +124,14 @@ describe("quick chats with any teammate", () => {
     expect(chatFiles()).toEqual([]);
   });
 
-  test("a Claude chat runs on the account new runs use, and says which", async () => {
+  test("a Claude chat runs on the normal sign-in", async () => {
     const r = await user("POST", base, { text: "hello", ai: "claude" });
     expect(r.status).toBe(201);
     expect(r.data).toMatchObject({ face: "claude" });
     onClaude = r.data.id;
     const c = await idle(onClaude);
-    expect(lastRun(onClaude).env.CLAUDE_CONFIG_DIR).toBe(configDir("default"));
-    expect(c.claudeAccount).toEqual({ id: "default", name: "A" });
+    expect(lastRun(onClaude).env.CLAUDE_CONFIG_DIR).toBe(d.env.CLAUDE_CONFIG_DIR);
+    expect(c.claudeAccount).toBeUndefined();
   });
 
   test("chats made on either account are one list, newest first, and their files stay as they were", async () => {
@@ -167,70 +153,44 @@ describe("quick chats with any teammate", () => {
     // A chat of B's goes on although B is out: on the account new runs use.
     expect((await user("POST", `${base}/oldb/messages`, { text: "carry on" })).status).toBe(200);
     await idle("oldb");
-    expect(lastRun("oldb").env.CLAUDE_CONFIG_DIR).toBe(configDir("default"));
+    expect(lastRun("oldb").env.CLAUDE_CONFIG_DIR).toBe(d.env.CLAUDE_CONFIG_DIR);
   });
 
-  test("an account that runs out in the middle of a reply: the same conversation goes on with the next one", async () => {
-    const before = (await d.api("GET", `${base}/${onClaude}`)).data;
-    expect((await user("POST", `${base}/${onClaude}/messages`, { text: "work [limit:7200]" })).status).toBe(200);
-    const c = await idle(onClaude, 3);
-    expect(c).toMatchObject({ sessionId: before.sessionId, error: null, claudeAccount: { id: "c", name: "C" } });
-    const run = lastRun(onClaude);
-    expect(run.env.CLAUDE_CONFIG_DIR).toBe(configDir("c"));
-    expect(run.args).toContain("--resume");
-    // Claude in Chrome only works on Chrome's account.
-    expect(run.args).toContain("--no-chrome");
-    const lines = (await conversation(onClaude)).filter((e) => e.kind === "board" && /goes on with/.test(e.text));
-    expect(lines.map((l) => l.text)).toEqual([expect.stringMatching(/^Claude account A is out of usage until .+\. The chat goes on with Claude account C\.$/)]);
-    // The board knows A is out, so tickets move on too.
-    const accounts = JSON.parse(readFileSync(join(d.home, "claude-accounts.json"), "utf8"));
-    expect([accounts.active, accounts.out.default > Date.now()]).toEqual(["c", true]);
-  });
 
-  test("a teammate's chat uses its words, model and account, and stays on that account", async () => {
-    setAccounts(d.home, {});
+  test("a teammate's chat uses its words and model with the normal sign-in", async () => {
     const r = await user("POST", base, { text: "check this", ai: "teammate:rex" });
     expect(r.status).toBe(201);
     const id = r.data.id;
     expect(r.data).toMatchObject({ face: "teammate:rex", teammate: "rex" });
     const c = await idle(id);
     const run = lastRun(id);
-    expect(run.env.CLAUDE_CONFIG_DIR).toBe(configDir("c"));
+    expect(run.env.CLAUDE_CONFIG_DIR).toBe(d.env.CLAUDE_CONFIG_DIR);
     expect(run.args[run.args.indexOf("--append-system-prompt") + 1]).toContain("Check every sum twice.");
     expect(run.args[run.args.indexOf("--model") + 1]).toBe("opus");
-    expect(c.claudeAccount).toEqual({ id: "c", name: "C" });
+    expect(c.claudeAccount).toBeUndefined();
     expect((await d.api("GET", `${base}?ai=teammate:rex`)).data.map((x: any) => x.id)).toEqual([id]);
-    // C is out: A and B aren't used.
-    setAccounts(d.home, { c: 2 });
-    const m = await user("POST", `${base}/${id}/messages`, { text: "next" });
-    expect(m.status).toBe(409);
-    expect(m.data).toMatchObject({ code: "account-out", ai: "teammate:rex", offer: null });
-    expect(m.data.error).toMatch(/^Rex is resting: Claude account C is out of usage until .+\. Rex works on that account only\.$/);
-    const rex = (await d.api("GET", `/api/floating-ais?profile=${SLUG}`)).data.ais.find((a: any) => a.id === "teammate:rex");
-    expect(rex).toMatchObject({ canWork: false, restsTill: expect.any(String) });
     expect(runsOf(id)).toHaveLength(1);
   });
 
-  test("every account out: a new chat and a message are refused with until when", async () => {
-    setAccounts(d.home, { default: 3, b: 1, c: 2 });
+  test("Claude at its limit: a new chat and a message are refused with until when", async () => {
+    writeFileSync(join(d.home, "usage-last.json"), JSON.stringify({last:{windows:[{percent:100,resetsAt:new Date(Date.now()+3600000).toISOString()}]}}));
     const n = chatFiles().length;
     for (const path of [base, `${base}/${onClaude}/messages`]) {
       const r = await user("POST", path, { text: "hi", ai: "claude" });
       expect(r.status).toBe(409);
       expect(r.data).toMatchObject({ code: "account-out", ai: "claude", offer: null });
-      expect(r.data.error).toMatch(/ is resting: every Claude account is out of usage until .+\.$/);
+      expect(r.data.error).toMatch(/ is resting: it is out of usage until .+\.$/);
       const inH = (Date.parse(r.data.until) - Date.now()) / 3_600_000;
       expect(inH > 0.9 && inH < 1.1).toBe(true);
     }
     expect(chatFiles().length).toBe(n);
-    // The last one runs out in the middle of a reply: the chat keeps the words and what it would go on with.
-    setAccounts(d.home, { default: 3, b: 3 }, "c");
+    rmSync(join(d.home, "usage-last.json"));
     const k = runsOf(onClaude).length;
     expect((await user("POST", `${base}/${onClaude}/messages`, { text: "more [limit:7200]" })).status).toBe(200);
     const c = await idle(onClaude, k + 1);
-    expect(c.error).toMatch(/ is resting: every Claude account is out of usage until /);
+    expect(c.error).toMatch(/ is resting: it is out of usage until /);
     expect(c.accountBlock).toMatchObject({ code: "account-out", error: c.error, unsent: expect.stringContaining('hidden="resume"') });
-    setAccounts(d.home, {});
+    expect(runsOf(onClaude)).toHaveLength(k + 1);
   });
 
   test("renaming a teammate keeps its chats with it; deleting it keeps them readable with the AI it ran on", async () => {

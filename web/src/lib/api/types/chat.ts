@@ -45,8 +45,6 @@ export interface QuickChat {
   face: string;
   /** The plain name of the deleted teammate it was with (it is with that teammate's AI now). */
   goneTeammate?: string;
-  /** The Claude account its last reply ran on (only with several accounts). */
-  claudeAccount?: { id: string; name: string };
   /** A reply that couldn't start or stopped because it rests or is signed out; `unsent` the message that would go on. Cleared by the next message. */
   accountBlock?: (AccountBlock & { unsent: string }) | null;
   /** Key boxes (ask_keys) answered, by entry uuid: the names saved, or self for "I'll do it myself". */

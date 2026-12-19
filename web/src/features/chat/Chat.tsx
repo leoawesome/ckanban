@@ -70,7 +70,7 @@ import { ideaGroups } from "../ideas/ideasText";
 import { ShapeCard } from "./ShapeCard";
 import { shapeWaiting } from "./shapeText";
 import { fromAutomation, fromTicket, heldSteps, labelOutside, layoutTurns, outsideKey, mergeTurnSteps, placeByTime, plainActivity, splitFolded, stepsSummary, type TurnLayout } from "./chatTurns";
-import { AccountLine, DockedLive } from "./ComposerStrip";
+import { DockedLive } from "./ComposerStrip";
 import { dockShown, needsYou } from "./stripRules";
 import { ASKED_IN_WORDS, attentionGoal, REPLY } from "../board/attentionGoal";
 import { gapOf, jumpAfterScroll, stickAfterScroll } from "./chatFollow";
@@ -1590,7 +1590,6 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       {waiting.length > 0 && <WaitingButton items={waiting} onPick={pickWaiting} />}
       {turnBarShown && !turnBar?.inline && turnBar?.render(barForForm ? () => showOpenForm("start") : null)}
       {docked && dockLine && <DockedLive {...dockLine} onTap={toLive} />}
-      <AccountLine slug={slug} ticket={ticket} onError={onError} />
       {waitsFor && <p className="dk-reads" role="status"><ClockIcon size={14} aria-hidden />{waitsFor}</p>}
       <SendRecovery failure={failure} retry={retry} dismiss={dismiss} focus={() => composer.current?.focus()}
         disabled={stopping || images.uploading || images.interrupted} />

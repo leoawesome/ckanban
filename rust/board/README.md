@@ -211,10 +211,7 @@ in Bun's exact format (key order kept), so Bun and Rust read each other's chats.
 - `routes.rs`: in board mode Rust answers every `/api/profiles/:p/chats...` route. User actions use the same caller check
   as the passes routes (`guard::user_only`).
 - `ai.rs`: who a chat is with (`Talk`: `claude`, `codex`, `gemini`, `grok` or `teammate:<handle>`; every Claude chat is
-  Claude's, whichever account its saved `ai` names) and the Claude account of its next reply (`pick_account`: the
-  teammate's own, else the one new runs use, else the next with usage left). `?ai=` filters the kept list in memory by
-  that face. With none left a new chat or a message gets a 409 saying until when, before anything is saved; a limit in
-  the middle of a reply goes on at once on the next account (`after_limit` in `service.rs`). Codex, Gemini and Grok chats
+  Claude's). `?ai=` filters the kept list by that face. A usage limit holds the unsent message. Codex, Gemini and Grok chats
   get a Claude chat's access (`fit_to_ai`). PATCH `{ai}` moves a chat to another teammate or AI, in a fresh
   conversation with the old one kept in `earlierSessions`.
 
@@ -259,7 +256,7 @@ Every AI is an ordinary teammate: a row with `aiOf` (`presets.rs` `ai_of`, `own_
 - `who.rs` (`Who::at_desk`, cached by file stamps): the one answer to "who sits at a ticket's desk"; runs, chats,
   guests and schedules ask it through `TicketWriter::at_desk` or `RunLoop::at_desk`, never on their own. A board that
   isn't moved yet, or whose teammates can't be read, is `Who::waiting`: its older settings are the only truth.
-- `jobs.rs`: who does the alerts and small jobs, and on what AI, account and model (`job_run`); `removal.rs`: the team files'
+- `jobs.rs`: who does the alerts and small jobs, and on what AI and model (`job_run`); `removal.rs`: the team files'
   half of deleting a teammate, as a plan that is done or taken back.
 - `ai_rows.rs`: an AI's row and the board's older keys (`provider`, `model`, `effort`...) kept equal both ways;
   every `profile.json` writer goes through `save_profile_keeping_team` or `save_profile_changes` (`PROFILE_WRITES`).
@@ -506,7 +503,7 @@ once the ticket writes, families and R6's `landing::Git` exist.
   on the ticket, the note to the ticket's AI, `GET .../guests` and `.../guest-options`), `branch.rs` (Branch and the PR box), `followwork.rs`, `handoff.rs` (hand a ticket to another AI: a new chat whose
   first prompt carries a capped summary built from the ticket, the old chat kept in `earlierSessions`; which AIs are
   set up or at their limit; `reseat`, the one path for every change of who sits at a desk), `leaving.rs` (the desks of a
-  teammate being deleted: handed over without starting, started a little later, or taken back), `teammate.rs` (the desk's teammate for a run: its model, effort, account and
+  teammate being deleted: handed over without starting, started a little later, or taken back), `teammate.rs` (the desk's teammate for a run: its model, effort and
   instructions, and the cached "who can work now"), `routes.rs`.
 - The desk (contracts/api.md "The desk"): `seat.rs` (who a name means: a teammate or an AI, and whether it can work
   now), `desk.rs` (`desk/*` routes: carry on, undo, who can carry on, start again at a time, try now),
@@ -568,7 +565,7 @@ What the board learns on its own, Find links, recall, mockups and usage, ported 
 - `plan.rs`: plan % in place of dollars. A background job (`Extras::start_plan`, started from `main.rs`) asks for plan
   usage every 10 min while runs work (30 idle), reads new lines of `~/.claude/projects` transcripts every minute (5
   idle; `LogIndex`, per session and minute, last 8 days) and keeps `plan-windows.json` (5-hour and weekly windows with
-  this Mac's cost per session; parts never overlap, so switching Claude accounts counts each moment once; windows open
+  this Mac's cost per session; parts never overlap, so changing windows counts each moment once; windows open
   tickets use are kept). Every answer the usage cache gets is recorded; request paths read the cached answer only. Tickets, cards, features, huddles and schedules get their % from memory
   (`meter()`); request paths never read transcripts.
 - `routes.rs`: in board mode Rust answers `/api/profiles/:p/learned...`, `POST .../find-links` (the user only; the

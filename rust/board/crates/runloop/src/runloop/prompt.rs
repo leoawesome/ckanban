@@ -30,14 +30,6 @@ pub const BOARD_NOTES: [&str; 9] = [
     "This ticket's chat is still open", "This ticket's Claude session is still open",
 ];
 
-/// "Run on B" on a ticket waiting for Chrome's account (`noChromeRun: {account, at}`, set by the limit route): the
-/// account id the ticket's own runs use from then on, without Claude in Chrome. It lasts until the user taps "Use A
-/// again" (`use_chrome_account`) or that account runs out of usage (`drop_choice_of`). Tasks without one follow their
-/// main ticket's (`RunLoop::no_chrome_choice`).
-pub fn no_chrome_run(t: &Tk) -> Option<String> {
-    t.get("noChromeRun").and_then(|o| o.get("account")).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)
-}
-
 /// A ticket made by a schedule that runs as a teammate (`teammate`, `teammatePrompt`): the teammate's prompt as the
 /// run's instructions. None for every other ticket.
 pub fn teammate_instructions(t: &Tk) -> Option<String> {
@@ -223,7 +215,6 @@ pub fn shared_folder_note(prompt: String) -> String {
         None => crate::git::setup::with_board_text(&prompt, &text, "Shared folder"),
     }
 }
-
 
 /// `workspaceOf(p) === "folder"`.
 pub fn folder_workspace(p: Option<&Map<String, Value>>) -> bool {
@@ -712,12 +703,6 @@ impl RunLoop {
         plan.ids.into_iter().filter(|i| b.board_browsers.get(i).is_some_and(|x| x.sharing == crate::browsers::board_browsers::Sharing::Single)).collect()
     }
 
-    /// The lasting "Run on B" choice a run of `t` follows: its own `noChromeRun`, else (a task) its main ticket's.
-    /// Reads the ticket list (the index), no files.
-    pub fn no_chrome_choice(&self, slug: &str, t: &Tk) -> Option<String> {
-        no_chrome_run(t).or_else(|| if t.main { None } else { self.tickets.main_of(slug, t).filter(|m| m.id != t.id).and_then(|m| no_chrome_run(&m)) })
-    }
-
     /// `chatArgs` + `chatEnv`: what a run of the ticket's chat is, for the provider (no folder, prompt or callbacks
     /// yet): its conversation, model and effort, limits, tool servers, identity (`<board>/<ticket>`, `output_dir`)
     /// and the board's saved keys.
@@ -734,7 +719,7 @@ impl RunLoop {
                 servers.extend(self.browser_servers(&ids, Some(&out), None, &[]));
             }
         }
-        // The teammate at the desk says what the ticket doesn't: model, effort and Claude account.
+        // The teammate at the desk says what the ticket doesn't: model and effort.
         let row = self.desk_row(slug, t, Some(profile), &ai);
         let theirs = |k: &str| row.as_ref().and_then(|r| r.get(k)).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
         // The board's model for main tickets is for its AI's own teammate; another teammate brings its own.
@@ -753,16 +738,6 @@ impl RunLoop {
             ultracode = false;
         }
         let conversation = if resume { Conversation::Resume(session_id.into()) } else { Conversation::New(session_id.into()) };
-        // "Run on B" (`noChromeRun`, the ticket's own or its main ticket's): on the account it names, without Claude
-        // in Chrome, until the user switches back or that account runs out.
-        let once = self.no_chrome_choice(slug, t);
-        // A schedule's "only A" / "only B" (`accountPin`): every run on that account, Claude in Chrome only when it is
-        // Chrome's account. It wins over a "Run on B" choice inherited from the main ticket.
-        let pin = super::ai_wait::account_pin(t).filter(|_| ai == crate::provider::CLAUDE);
-        // Else the account its teammate is pinned to, the same way (`desk_account`: the ticket's own picks win).
-        let pin = pin.or_else(|| row.as_ref().filter(|_| once.is_none() && !ckanban_core::claude_accounts::needs_chrome(&t.json)).and_then(|r| self.row_account(r)));
-        let pin_chrome = pin.as_deref().is_none_or(|p| ckanban_core::claude_accounts::Accounts::load(&self.root).chrome == p);
-        let once = if pin.is_some() { None } else { once };
         let planning_task = t.tool && matches!(t.s("kind"), Some("explore" | "review"))
             && self.tickets.main_of(slug, t).is_some_and(|m| matches!(m.status.as_str(), "planning" | "backlog" | "ready"));
         let system_prompt = if planning_task {
@@ -781,11 +756,8 @@ impl RunLoop {
             identity: Identity { ticket: Some(format!("{slug}/{}", t.id)), output_dir: Some(output_dir.into()), ..Default::default() },
             env: (self.opts.key_env)(slug),
             board: profile.clone(),
-            features: Features { chrome: once.is_none() && pin_chrome && !browsers.is_some_and(|b| b.no_chrome), ultracode, ..Default::default() },
+            features: Features { chrome: !browsers.is_some_and(|b| b.no_chrome), ultracode, ..Default::default() },
             cap_usd: cap,
-            // A run without Claude in Chrome (board browsers only) isn't tied to Chrome's Claude account.
-            needs_chrome: pin.is_none() && once.is_none() && !browsers.is_some_and(|b| b.no_chrome) && ckanban_core::claude_accounts::needs_chrome(&t.json),
-            account: pin.or(once),
             ..Default::default()
         }
     }

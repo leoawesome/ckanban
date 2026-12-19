@@ -11,8 +11,6 @@ export interface TeammateDraft {
   /** The AI and effort (a proposal may name them; the editor fills them otherwise). */
   provider?: string | null;
   effort?: string | null;
-  /** Claude only: the account it runs on (null: any with usage left). */
-  account?: string | null;
   mode: "tagged" | "monitor";
   lead: boolean;
   canEdit: boolean;

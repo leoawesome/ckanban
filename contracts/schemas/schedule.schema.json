@@ -17,10 +17,9 @@
     "skipIfRunning": { "type": "boolean" },
     "quiet": { "type": "boolean", "description": "Missing: false." },
     "model": { "type": ["string", "null"] },
-    "teammate": { "type": ["string", "null"], "description": "Runs on a teammate (its name without @): each fire uses its prompt as the run's instructions and its AI, model and effort; provider, model, effort and account are null then. Missing: no teammate. A teammate that no longer exists: the schedule doesn't fire." },
+    "teammate": { "type": ["string", "null"], "description": "Runs on a teammate (its name without @): each fire uses its prompt as the run's instructions and its AI, model and effort; provider, model and effort are null then. Missing: no teammate. A teammate that no longer exists: the schedule doesn't fire." },
     "provider": { "enum": ["claude", "codex", "gemini", "grok", null], "description": "The AI its tickets run on. Missing or null: the board's AI (today's behaviour). Written only when set: a schedule that never set it keeps its file as it was." },
     "effort": { "type": ["string", "null"], "description": "Effort for its runs (one the AI offers). Missing or null: the AI's default." },
-    "account": { "type": ["string", "null"], "description": "Claude only: the Claude account id (claude-accounts.json, \"default\" is A) every run of its tickets uses, never switched. Missing or null: either account (switches by itself)." },
     "tags": { "type": "array", "items": { "type": "string" } },
     "partOf": { "type": ["string", "null"], "description": "A main ticket's id or one of its groups'." },
     "browsers": {

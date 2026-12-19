@@ -27,7 +27,7 @@ use crate::team::jobs::{JobRun, SMALL};
 pub type SideFn = Arc<dyn Fn(SideCallInput) -> BoxFuture<'static, SideCallResult> + Send + Sync>;
 
 /// The real side caller: each background call runs as the teammate that has its job (`SideCallInput::job`, "small" when
-/// it names none), on that teammate's AI and account (`Team::job_run`). Claude keeps the model the call asks for. Nobody
+/// it names none), on that teammate's AI (`Team::job_run`). Claude keeps the model the call asks for. Nobody
 /// to do it: an error without a call. Without teammates to ask (no `team`, a board that isn't moved yet): Claude, or the
 /// AI the call's board picks for short answers (`helperProvider`) with the board's model and effort for it.
 pub fn side_caller(team: Option<Arc<crate::team::Team>>) -> SideFn {
@@ -47,7 +47,6 @@ pub fn side_caller(team: Option<Arc<crate::team::Team>>) -> SideFn {
                 Err(e) => return SideCallResult::Err { error: e.to_string(), cost_usd: None },
                 Ok((JobRun::Off(why), _)) => return SideCallResult::Err { error: why, cost_usd: None },
                 Ok((JobRun::On(seat), _)) => {
-                    i.account = seat.account;
                     if seat.ai != crate::provider::CLAUDE {
                         i.model = seat.model;
                         i.effort = seat.effort;

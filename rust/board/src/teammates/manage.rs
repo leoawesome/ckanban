@@ -71,7 +71,7 @@ impl Teammates {
             "edit" => {
                 let mut fields = b["settings"].as_object().filter(|m| !m.is_empty()).cloned().ok_or_else(|| refused(400, "Give the settings to change."))?;
                 for k in fields.keys() {
-                    if !matches!(k.as_str(), "label" | "does" | "prompt" | "provider" | "providerPicked" | "model" | "effort" | "account" | "lead" | "mode" | "workspace" | "canEdit" | "gallery") {
+                    if !matches!(k.as_str(), "label" | "does" | "prompt" | "provider" | "providerPicked" | "model" | "effort" | "lead" | "mode" | "workspace" | "canEdit" | "gallery") {
                         return Err(refused(400, format!("Unknown setting {k}")));
                     }
                 }

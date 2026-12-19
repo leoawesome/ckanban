@@ -7,8 +7,6 @@
 //!   is passed over for the default teammate, else the first other one who may do it.
 //! - On Claude a call keeps the model it asks for (Haiku, or Sonnet for the few that had it); on another AI it gets
 //!   that AI's light model, never more than the board's own setting for it (`choice::light`).
-//! - A teammate pinned to a Claude account does its jobs on that one. Out of usage: the call is made and fails there, as
-//!   before. An AI that isn't signed in or installed, or nobody who may do it: the job is off, no call is made.
 //! - "alerts" is one job for all boards, so its teammate is one all boards have. "small" is for all boards too, and a
 //!   board may have its own.
 //! - A board that waits for its move (`Who::waiting`), or has no default teammate yet and nobody picked for the job,
@@ -49,8 +47,6 @@ pub struct JobSeat {
     /// For an AI other than Claude: its light model and effort. Claude's calls name their own.
     pub model: Option<String>,
     pub effort: Option<String>,
-    /// The one Claude account it runs on.
-    pub account: Option<String>,
     /// `{ name, label, face }`, for what the call writes.
     pub card: Value,
 }
@@ -147,7 +143,6 @@ impl Team {
             ai,
             model,
             effort,
-            account: text(&row, "account").filter(|_| ai == CLAUDE).map(str::to_string),
             card: people::card(&row, &people::faces(&self.dir.root)),
         }))
     }

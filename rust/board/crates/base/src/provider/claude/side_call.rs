@@ -66,17 +66,7 @@ impl SideCaller {
         let _ = tokio::fs::create_dir_all(&cwd).await;
         let bin = self.bin.clone().or_else(|| std::env::var("CKANBAN_CLAUDE_BIN").ok()).unwrap_or_else(|| "claude".into());
         let env = self.env.clone().unwrap_or_else(|| {
-            let mut env: Vec<(String, String)> = std::env::vars().map(|(k, v)| if k == "PATH" { (k, claude::path_for_runs(&v)) } else { (k, v) }).collect();
-            // With several Claude accounts, side calls use the active one (they never need Chrome), or the one their
-            // teammate is pinned to while it exists.
-            let root = ckanban_core::DataDir::from_env().root;
-            let accounts = ckanban_core::claude_accounts::Accounts::load(&root);
-            let pinned = i.account.as_deref().filter(|a| accounts.get(a).is_some()).and_then(|a| accounts.run_on(&root, a));
-            if let Some(dir) = pinned.or_else(|| accounts.for_run(&root, false)).and_then(|a| a.dir) {
-                env.retain(|(k, _)| k != "CLAUDE_CONFIG_DIR");
-                env.push(("CLAUDE_CONFIG_DIR".into(), dir.to_string_lossy().into_owned()));
-            }
-            env
+            std::env::vars().map(|(k, v)| if k == "PATH" { (k, claude::path_for_runs(&v)) } else { (k, v) }).collect()
         });
         let mut cmd = tokio::process::Command::new(&bin);
         cmd.args(side_call_args(&i)).current_dir(&cwd).env_clear().envs(helper_env(env));

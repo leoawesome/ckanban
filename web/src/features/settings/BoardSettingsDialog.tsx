@@ -36,14 +36,12 @@ const ICONS: Record<SectionId, ReactNode> = {
   tools: <PlugIcon size={16} />,
 };
 
-export function BoardSettingsDialog({ profile, onClose, onSaved, onDeleted, onManageAccounts, onOpenTeam }: {
+export function BoardSettingsDialog({ profile, onClose, onSaved, onDeleted, onOpenTeam }: {
   profile: Profile;
   onClose: () => void;
   /** Saved: the window stays open and says so; the board reloads its list of boards. */
   onSaved: (p: Profile, starterChanged?: boolean) => void;
   onDeleted: () => void;
-  /** Close and open the header usage panel's account list (Claude accounts are switched there, for every board). */
-  onManageAccounts: () => void;
   /** Close and open this teammate in the Team screen. */
   onOpenTeam?: (name: string) => void;
 }) {
@@ -206,7 +204,7 @@ export function BoardSettingsDialog({ profile, onClose, onSaved, onDeleted, onMa
                   <h3 className="bset-sec-title">{s.name}</h3>
                   <p className="bset-sec-intro">{s.intro}</p>
                   {s.id === "general" && <GeneralSection f={f} ticketCount={ticketCount} onDelete={() => setConfirmDelete(true)} />}
-                  {s.id === "ai" && <AiSection core={core} local={local} onCore={(name) => { f.setErr(null); setCorePick(name); }} starter={starter} onStarter={(name) => { f.setErr(null); setPick(name); }} f={f} team={team} onManageAccounts={() => ask.leave(onManageAccounts)} onOpenTeam={onOpenTeam && ((name) => ask.leave(() => onOpenTeam(name)))} />}
+                  {s.id === "ai" && <AiSection core={core} local={local} onCore={(name) => { f.setErr(null); setCorePick(name); }} starter={starter} onStarter={(name) => { f.setErr(null); setPick(name); }} f={f} team={team} onOpenTeam={onOpenTeam && ((name) => ask.leave(() => onOpenTeam(name)))} />}
                   {s.id === "tasks" && <TasksGroup f={f} team={team} list={list} inUse={inUse} />}
                   {s.id === "work" && <WorkSection f={f} />}
                   {s.id === "checks" && <ChecksSection f={f} slug={profile.slug} shown={active === "checks" && (!phone || phoneOpen)} otherNames={orList(inUse.map((id) => AI_NAMES[id]))} />}

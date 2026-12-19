@@ -359,12 +359,6 @@ pub struct RunSetup {
     /// Keep taking messages this long after the AI goes idle, then end the run (a huddle helper in monitor mode).
     /// 0: end as soon as it is idle with nothing unread.
     pub keep_open_ms: u64,
-    /// The run needs Claude in Chrome (`claude_accounts::needs_chrome`): with several Claude accounts it runs on the
-    /// one Chrome is paired with; every other run uses the active account.
-    pub needs_chrome: bool,
-    /// Run on this Claude account (its id), without Chrome: the lasting "Run on B" choice of a ticket (or its main
-    /// ticket) that waited for Chrome's account. None: `needs_chrome` decides.
-    pub account: Option<String>,
     /// Tool name prefixes the run must not get (Claude: `--disallowedTools`): the claude.ai connector a ckanban
     /// connection on for this run replaces, so the run doesn't get the same service twice.
     pub hide_tools: Vec<String>,

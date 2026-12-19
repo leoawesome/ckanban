@@ -34,7 +34,7 @@ const ALLOWED: [string, string, string][] = [
 
 /**
  * Words from before teammates and desks: the board's AIs are teammates with a name (no bot, helper, host, owner or
- * twin), and one Claude with several accounts (no "Claude A" and "Claude B" as two people). Read in every web/src file:
+ * twin), and one Claude (no "Claude A" and "Claude B" as two people). Read in every web/src file:
  * the text as above, plus every sentence in a .ts file (those hold the screens' texts).
  */
 const OLD_WORDS = /\bbots?\b|\bhelpers?\b|\bhosts?\b|\bowners?\b|\btwins?\b|task models|\bclaude [ab]\b/i;

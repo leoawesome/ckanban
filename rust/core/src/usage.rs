@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 pub const DEFAULT_USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
-pub const KEYCHAIN_SERVICE: &str = "Claude Code-credentials";
+const KEYCHAIN_SERVICE: &str = "Claude Code-credentials";
 pub const RATE_LIMITED: &str = "Anthropic is limiting usage checks";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -190,16 +190,13 @@ pub struct UsageClient {
     pub keychain: bool,
     /// `CLAUDE_CONFIG_DIR`, else `~/.claude`; the file is `.credentials.json` in it.
     pub claude_dir: PathBuf,
-    /// An added account's own Keychain item (`claude_accounts::keychain_service`): only it is read, never A's login.
-    /// None: Claude Code's own item, as before.
-    pub keychain_service: Option<String>,
     http: reqwest::Client,
 }
 
 impl UsageClient {
     pub fn new(url: impl Into<String>, keychain: bool, claude_dir: impl Into<PathBuf>) -> Self {
         let http = reqwest::Client::builder().timeout(REQUEST_TIMEOUT).build().expect("http client");
-        Self { url: url.into(), keychain, claude_dir: claude_dir.into(), keychain_service: None, http }
+        Self { url: url.into(), keychain, claude_dir: claude_dir.into(), http }
     }
 
     pub fn from_env() -> Self {
@@ -210,17 +207,9 @@ impl UsageClient {
         Self::new(url, keychain, claude_dir)
     }
 
-    /// The usage of an added account whose config folder is `dir`: its own Keychain item and credentials file.
-    pub fn for_account(dir: PathBuf) -> Self {
-        let mut c = Self::from_env();
-        c.keychain_service = Some(crate::claude_accounts::keychain_service(&dir));
-        c.claude_dir = dir;
-        c
-    }
-
-    async fn read_keychain(service: &str, account: Option<&str>) -> Option<String> {
+    async fn read_keychain(account: Option<&str>) -> Option<String> {
         let mut cmd = tokio::process::Command::new("security");
-        cmd.args(["find-generic-password", "-s", service]);
+        cmd.args(["find-generic-password", "-s", KEYCHAIN_SERVICE]);
         if let Some(a) = account {
             cmd.args(["-a", a]);
         }
@@ -234,11 +223,10 @@ impl UsageClient {
     pub async fn read_credentials(&self) -> Credentials {
         let mut raws = Vec::new();
         if self.keychain {
-            let service = self.keychain_service.as_deref().unwrap_or(KEYCHAIN_SERVICE);
             if let Some(user) = crate::home::user_name() {
-                raws.push(Self::read_keychain(service, Some(&user)).await);
+                raws.push(Self::read_keychain(Some(&user)).await);
             }
-            raws.push(Self::read_keychain(service, None).await);
+            raws.push(Self::read_keychain(None).await);
         }
         let file = self.claude_dir.join(".credentials.json");
         raws.push(tokio::task::spawn_blocking(move || std::fs::read_to_string(file).ok()).await.ok().flatten());
@@ -327,4 +315,17 @@ mod tests {
         assert_eq!(label("seven_daytime"), "Week · time");
         assert_eq!(label("five_hour_x"), "Week · five hour x");
     }
+}
+
+/// Latest future reset of a full window in the saved Claude usage.
+pub fn full_until(root: &std::path::Path, now: f64) -> Option<f64> {
+    let file = root.join("usage-last.json");
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
+    v.pointer("/last/windows")?
+        .as_array()?
+        .iter()
+        .filter(|w| w.get("percent").and_then(Value::as_f64).is_some_and(|p| p >= 100.0))
+        .filter_map(|w| w.get("resetsAt").and_then(Value::as_str).and_then(crate::time::parse_date))
+        .filter(|r| *r > now)
+        .reduce(f64::max)
 }

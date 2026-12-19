@@ -394,10 +394,10 @@ mod tests {
     /// Take back and Edit while the board decides: the rest ends at this very moment and takes the message along.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_message_is_changed_or_taken_back_only_before_it_is_on_its_way() {
-        let b = super::super::accounts::tests::board();
+        let b = super::super::test_board::board();
         for edit in [false, true] {
             let q = json!([{ "id": "q1", "text": "old words", "at": "2026-12-17T00:00:00.000Z", "state": "held" }]);
-            let id = super::super::accounts::tests::ticket(&b, "Rests", json!({ "queued": q }));
+            let id = super::super::test_board::ticket(&b, "Rests", json!({ "queued": q }));
             let going = b.runs.decide.lock();
             let (runs, i) = (b.runs.clone(), id.clone());
             let click = std::thread::spawn(move || if edit { runs.edit_queued("b", &i, "q1", "new words") } else { runs.discard_queued("b", &i, "q1") }.map(|_| ()).map_err(|e| e.message));

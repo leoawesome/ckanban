@@ -21,7 +21,6 @@ import type { DiskSpace, FreeUp, RestartState, UpdateInstall, VersionInfo } from
 import type { ProviderInfo } from "./types/providers";
 import type { GuestOptions, GuestsView } from "./types/guests";
 import type { ProviderId } from "../models";
-import type { ClaudeAccountsState } from "./types/claudeAccounts";
 import type { ClaudeSignInState } from "./types/claudeSignin";
 import type { AgentInfo, ChatSearch, ClaudeProject, ClaudeSession, HelpCard, HelpKind, QuickChat, SessionEntry, ToolDetail, WorkflowAgentDetail } from "./types/chat";
 import type { FloatingAi } from "./types/floatingAis";
@@ -198,15 +197,7 @@ export const api = {
   freeUp: () => req<FreeUp>("POST", "/api/disk/free-up", {}),
   /** Claude Code's own sign-in on the Mac: the strip's status, and the sheet's start, paste and cancel (user only). */
   claudeSignIn: () => req<ClaudeSignInState>("GET", "/api/claude-signin"),
-  /** account: sign an added Claude account in (none: Claude Code's own, account A). */
-  claudeSignInStart: (account?: string) => req<ClaudeSignInState>("POST", "/api/claude-signin/start", account ? { account } : {}),
-  /** Several Claude accounts: the list (check: ask each added one's sign-in now), and the user's changes. */
-  claudeAccounts: (check = false) => req<ClaudeAccountsState>("GET", `/api/claude-signin/accounts${check ? "?check=1" : ""}`),
-  claudeAccountAdd: () => req<{ added: string; state: ClaudeAccountsState }>("POST", "/api/claude-signin/accounts/add", {}),
-  claudeAccountUse: (id: string) => req<ClaudeAccountsState>("POST", "/api/claude-signin/accounts/active", { id }),
-  claudeAccountChrome: (id: string) => req<ClaudeAccountsState>("POST", "/api/claude-signin/accounts/chrome", { id }),
-  claudeAccountAuto: (on: boolean) => req<ClaudeAccountsState>("POST", "/api/claude-signin/accounts/auto", { on }),
-  claudeAccountRemove: (id: string) => req<ClaudeAccountsState>("POST", "/api/claude-signin/accounts/remove", { id }),
+  claudeSignInStart: () => req<ClaudeSignInState>("POST", "/api/claude-signin/start", {}),
   claudeSignInPaste: (id: number, code: string) => req<ClaudeSignInState>("POST", "/api/claude-signin/paste", { id, code }),
   claudeSignInCancel: (id: number) => req<ClaudeSignInState>("POST", "/api/claude-signin/cancel", { id }),
   bugDraft: (ref: { profile: string; ticketId: string } | null) =>
@@ -477,7 +468,7 @@ export const api = {
     model?: string; effort?: string;
     /** Which AI works it (left out = inherited: the board's for a ticket of its own). */
     provider?: ProviderId;
-    /** Who starts at the desk (its handle): the AI, model, effort and account come with it. */
+    /** Who starts at the desk (its handle): the AI, model and effort come with it. */
     teammate?: string;
   }, signal?: AbortSignal) => req<Ticket>("POST", t(slug), input, signal),
   /** The feature's "Where we are" status (on any ticket of its family). */
@@ -748,11 +739,6 @@ export const api = {
   capContinue: (slug: string, id: string, addUsd: number) => req<Ticket>("POST", `${t(slug, id)}/cap-continue`, { addUsd }),
   limitContinue: (slug: string, id: string) => req<Ticket>("POST", `${t(slug, id)}/limit`, { action: "continue" }),
   /** Usage limit: turn the automatic continue at the reset on or off for this ticket. */
-  /** Claude accounts: run a ticket waiting for Chrome's account now on another account, without Claude in Chrome. */
-  limitRunWithoutChrome: (slug: string, id: string) =>
-    req<{ account: string; ticket: Ticket }>("POST", `${t(slug, id)}/limit`, { action: "run-without-chrome" }),
-  /** "Use A again": back to Chrome's account (clears `noChromeRun`). */
-  limitUseChromeAccount: (slug: string, id: string) => req<Ticket>("POST", `${t(slug, id)}/limit`, { action: "use-chrome-account" }),
   limitAuto: (slug: string, id: string, auto: boolean) => req<Ticket>("POST", `${t(slug, id)}/limit`, { auto }),
   planningCommand: (slug: string, id: string) => req<{ command: string }>("POST", `${t(slug, id)}/planning-command`),
   /** Raw image bytes; the server saves them and returns the URL to put in markdown. */

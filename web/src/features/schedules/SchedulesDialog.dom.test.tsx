@@ -13,7 +13,7 @@ const daily = "0 9 * * *";
 const hourly = "0 * * * *";
 const fields = { name: "Check", title: "Digest", body: "", mode: "auto", skipIfRunning: true,
   tags: [], quiet: false, teammate: null, provider: "claude", model: null, effort: null,
-  account: null, partOf: null, browsers: null };
+  partOf: null, browsers: null };
 const existing = { ...fields, id: "morning", cron: daily, enabled: true,
   body: "Collect notes", quiet: true, tags: ["news"], skipIfRunning: false };
 

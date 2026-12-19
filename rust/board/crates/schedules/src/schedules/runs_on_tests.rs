@@ -1,5 +1,5 @@
-//! A schedule that runs as a teammate or on an AI and account, end to end on a real store: save, fire, the ticket's
-//! fields, the wait for a pinned account and its start, a missing teammate, a rename, and an old file left as it was.
+//! Schedule choices and legacy waits on a real store.
+
 
 use std::sync::Arc;
 
@@ -78,18 +78,6 @@ fn input(extra: Value) -> Obj {
     m
 }
 
-/// Two Claude accounts; B signed in (its own credentials file) and, with `b_out`, at its limit until far ahead.
-fn two_accounts(b: &Board, b_out: Option<f64>) {
-    let mut v = json!({ "accounts": [{ "id": "default", "name": "A" }, { "id": "b", "name": "B" }], "active": "default", "chrome": "default", "home": "default", "auto": true, "out": {} });
-    if let Some(r) = b_out {
-        v["out"]["b"] = json!(r);
-    }
-    std::fs::write(b.d.path().join("claude-accounts.json"), v.to_string()).unwrap();
-    let dir = b.d.path().join("claude-accounts/b");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join(".credentials.json"), "{}").unwrap();
-}
-
 /// Fires schedule `id` now (blocking, as the routes do) and answers its History entry and ticket.
 async fn fire(b: &Board, id: &str) -> (Value, Option<Arc<crate::index::ticket::Tk>>) {
     let (s, id2) = (b.s.clone(), id.to_string());
@@ -108,9 +96,9 @@ fn file(b: &Board, id: &str) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn either_account_fires_as_today_with_no_pin_or_wait() {
+async fn schedule_fires_without_a_pin_or_wait() {
     let b = board();
-    two_accounts(&b, Some(9.9e15));
+    std::fs::write(b.d.path().join("claude-accounts.json"), r#"{"active":"b","out":{"b":9900000000000000}}"#).unwrap();
     let sc = create(&b, json!({ "model": "sonnet" })).await.unwrap();
     for k in ["teammate", "provider", "effort", "account"] {
         assert!(!sc.contains_key(k), "{k} isn't written when unset");
@@ -121,44 +109,10 @@ async fn either_account_fires_as_today_with_no_pin_or_wait() {
     let t = t.unwrap();
     assert_eq!(t.s("model"), Some("sonnet"));
     for k in ["provider", "accountPin", "waitsForAi", "teammate"] {
-        assert!(t.get(k).is_none(), "{k} on an either-account ticket");
+        assert!(t.get(k).is_none(), "{k} on a new ticket");
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn only_b_at_its_limit_makes_the_ticket_wait_then_starts_it_once_b_frees_up() {
-    let b = board();
-    two_accounts(&b, Some(ckanban_core::time::now_ms() + 3_600_000.0));
-    let sc = create(&b, json!({ "account": "b", "model": "opus", "effort": "high" })).await.unwrap();
-    assert_eq!((sc["account"].as_str(), sc.get("provider")), (Some("b"), None));
-    let (e, t) = fire(&b, sc["id"].as_str().unwrap()).await;
-    let note = e["note"].as_str().unwrap();
-    assert!(note.starts_with("Claude account B is at its limit until ") && note.ends_with(", the run waits for it."), "{note}");
-    let t = t.unwrap();
-    assert_eq!((t.s("provider"), t.s("model"), t.s("effort"), t.s("accountPin")), (Some("claude"), Some("opus"), Some("high"), Some("b")));
-    assert_eq!(t.status, "ready");
-    assert_eq!(t.get("waitsForAi").and_then(|w| w.get("account")).and_then(Value::as_str), Some("b"));
-    assert_eq!(t.s("lastActivity"), Some(note.trim_end_matches('.')));
-    // The board's dispatch leaves it while B is out.
-    let (r, id) = (b.runs.clone(), t.id.clone());
-    tokio::task::spawn_blocking(move || {
-        r.dispatch("b");
-        r.limit_tick();
-    })
-    .await
-    .unwrap();
-    let t = b.core.tickets.get("b", &id).unwrap();
-    assert!(t.get("waitsForAi").is_some_and(Value::is_object) && !b.runs.is_running("b", &id) && t.status == "ready");
-    // B resets: the next pass starts it, on B.
-    two_accounts(&b, None);
-    let r = b.runs.clone();
-    tokio::task::spawn_blocking(move || r.limit_tick()).await.unwrap();
-    let t = b.core.tickets.get("b", &id).unwrap();
-    assert!(t.get("waitsForAi").is_none_or(Value::is_null), "the wait is over");
-    assert_ne!(t.status, "ready", "the board started its run");
-    let comments = b.core.tickets.comments("b", &id);
-    assert!(comments.iter().any(|c| c.get("text").and_then(Value::as_str).unwrap_or("").contains("Claude account B can run now: the run starts.")));
-}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn codex_puts_its_ai_and_effort_on_the_ticket() {
@@ -167,9 +121,6 @@ async fn codex_puts_its_ai_and_effort_on_the_ticket() {
     let (_, t) = fire(&b, sc["id"].as_str().unwrap()).await;
     let t = t.unwrap();
     assert_eq!((t.s("provider"), t.s("effort"), t.get("accountPin")), (Some("codex"), Some("high"), None));
-    // An account is Claude's only.
-    let e = create(&b, json!({ "provider": "codex", "account": "default" })).await.unwrap_err();
-    assert_eq!(e, (400, "An account can only be picked for Claude: leave account empty for Codex.".to_string()));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -179,8 +130,7 @@ async fn a_teammate_schedule_runs_as_the_teammate_and_stops_when_it_is_gone() {
     let e = create(&b, json!({ "teammate": "@ghost" })).await.unwrap_err();
     assert_eq!(e.0, 400);
     let sc = create(&b, json!({ "teammate": "@designer", "provider": "gemini", "account": "default", "model": "opus", "skipIfRunning": false })).await.unwrap();
-    // The schedule's own account stays (it wins over the teammate's while the teammate is on Claude).
-    assert_eq!((sc["teammate"].as_str(), sc.get("provider"), sc["account"].as_str(), &sc["model"]), (Some("designer"), None, Some("default"), &Value::Null));
+    assert_eq!((sc["teammate"].as_str(), sc.get("provider"), sc.get("account"), &sc["model"]), (Some("designer"), None, None, &Value::Null));
     let sid = sc["id"].as_str().unwrap().to_string();
     let (_, t) = fire(&b, &sid).await;
     let t = t.unwrap();
@@ -206,25 +156,6 @@ async fn a_teammate_schedule_runs_as_the_teammate_and_stops_when_it_is_gone() {
     let s = b.s.clone();
     let id2 = sid.clone();
     tokio::task::spawn_blocking(move || s.update_schedule("b", &id2, &o(json!({ "enabled": false })), &Value::from("user")).unwrap()).await.unwrap();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_teammate_on_b_runs_on_b_unless_the_schedule_picks_its_own_account() {
-    let b = board();
-    two_accounts(&b, None);
-    b.team.save_preset("b", Some(&json!({ "name": "rev", "prompt": "You review.", "provider": "claude", "account": "b" })), Some(&json!("board"))).unwrap();
-    let either = create(&b, json!({ "teammate": "rev", "skipIfRunning": false })).await.unwrap();
-    let (_, t) = fire(&b, either["id"].as_str().unwrap()).await;
-    assert_eq!(t.unwrap().s("accountPin"), Some("b"));
-    let only_a = create(&b, json!({ "teammate": "rev", "account": "default", "skipIfRunning": false })).await.unwrap();
-    let (_, t) = fire(&b, only_a["id"].as_str().unwrap()).await;
-    assert_eq!(t.unwrap().s("accountPin"), Some("default"));
-    let row = b.s.list_schedule_rows("b").into_iter().find(|r| r["id"] == either["id"]).unwrap();
-    assert_eq!(row["teammateAi"]["account"], "b");
-    // The teammate moved to Codex: no account on its tickets.
-    b.team.save_preset("b", Some(&json!({ "name": "rev", "provider": "codex" })), Some(&json!("board"))).unwrap();
-    let (_, t) = fire(&b, either["id"].as_str().unwrap()).await;
-    assert_eq!(t.unwrap().get("accountPin"), None);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -273,4 +204,21 @@ async fn a_schedule_saved_while_its_teammate_is_deleted_waits_and_is_refused() {
     assert!(t0.elapsed() >= std::time::Duration::from_millis(250), "it waited for the deletion");
     assert_eq!(e.0, 400, "{}", e.1);
     gate.join().unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stale_pin_does_not_hold_a_ready_ticket_or_override_a_user_wait() {
+    let b = board();
+    let sc = create(&b, json!({"provider":"claude"})).await.unwrap();
+    let (_, t) = fire(&b, sc["id"].as_str().unwrap()).await;
+    let id = t.unwrap().id.clone();
+    for user in [true, false] {
+        b.core.tickets.patch("b", &id, o(json!({"status":"ready","accountPin":"b","waitsForAi":{
+            "provider":"claude","account":"b","why":"Old B wait","userSet":user,"resetAt":"2099-01-01T00:00:00Z"
+        }}))).unwrap();
+        let runs = b.runs.clone();
+        tokio::task::spawn_blocking(move || runs.limit_tick()).await.unwrap();
+        let t = b.core.tickets.get("b", &id).unwrap();
+        assert_eq!(t.get("waitsForAi").is_some_and(Value::is_object), user);
+    }
 }

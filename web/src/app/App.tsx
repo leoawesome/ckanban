@@ -51,7 +51,6 @@ import { BoardDownStrip, useBoardDown } from "../features/offline/BoardDownStrip
 import { restartPill } from "../features/update/updateText";
 import type { RestartState, VersionInfo } from "../lib/api/types/disk";
 import { ClaudeSignInStrip } from "../features/claudeSignin/ClaudeSignInStrip";
-import { useSignInRequest } from "../features/claudeAccounts/useClaudeAccounts";
 import { useUsage } from "../hooks/useUsage";
 import { Board, useCollapsedColumns } from "../features/board/Board";
 import { doneNotDrawn, joinsBoard } from "../features/board/donePaging";
@@ -210,8 +209,7 @@ export function App() {
   const [usageRequest, setUsageRequest] = useState<UsageRequest | null>(null);
   // Plan usage and the plan's totals: the header pill, and the More sheet on phones.
   const usage = useUsage();
-  // The More dot also lights when the Claude account in use, Chrome's, or another AI is full (phone only shows it).
-  const { alert: usageAlert, count: accountCount } = useUsageSummary(usage);
+  const { alert: usageAlert, count: aiCount } = useUsageSummary(usage);
   const [boardSwitcher, setBoardSwitcher] = useState(false);
   // Command to type into the Terminal panel (e.g. "claude mcp login x"); n makes repeats count.
   const [panelCommand, setPanelCommand] = useState<{ text: string; n: number } | null>(null);
@@ -333,16 +331,9 @@ export function App() {
   useBackEntry(phone && phoneTab !== "board", () => setPhoneTab("board"), { keep: true });
   const [phoneTeamRequest, setPhoneTeamRequest] = useState<(TeamRequest & { n: number }) | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
-  // Board settings' "Manage accounts" on a phone: the More sheet opens on the Claude accounts view.
-  const [moreAccounts, setMoreAccounts] = useState(false);
   useEffect(() => {
-    if (!moreOpen) setMoreAccounts(false);
-  }, [moreOpen]);
-  // An added Claude account's sign-in sheet opened from the More sheet's usage box: the More sheet steps aside.
-  const accountSignIn = useSignInRequest();
-  useEffect(() => {
-    if (!phone || accountSignIn) setMoreOpen(false);
-  }, [phone, accountSignIn]);
+    if (!phone) setMoreOpen(false);
+  }, [phone]);
   const [phoneAccess, setPhoneAccess] = useState(false);
   // "push": opened from the Get started checklist, on the Phone push setting.
   const [notifications, setNotifications] = useState<boolean | "push">(false);
@@ -1373,9 +1364,9 @@ export function App() {
           moreSays={[teamNews ? teamButtonText(liveHuddles, learnedNew).label : null, usageAlert].filter(Boolean).join("; ") || undefined} />
       )}
       {phone && moreOpen && <PhoneMore items={phoneItems} scheduleFails={scheduleFails} connections={mcpAttention}
-        accounts={accountCount} runs={ticketsLoaded ? running.runs : null} warning={usageAlert} startUsage={moreAccounts}
+        ais={aiCount} runs={ticketsLoaded ? running.runs : null} warning={usageAlert}
         footer={menuFooter} onClose={() => setMoreOpen(false)}
-        usage={<UsageBox start={moreAccounts ? "accounts" : "list"} state={usage} board={!profile ? undefined : !ticketsLoaded ? null : { ...running, queued, awake }} />} bottom={<ThemePicker />} />}
+        usage={<UsageBox state={usage} board={!profile ? undefined : !ticketsLoaded ? null : { ...running, queued, awake }} />} bottom={<ThemePicker />} />}
       {phoneAccess && (
         <PhoneAccessDialog onClose={() => setPhoneAccess(false)}
           onOpenTicket={(board, id) => {
@@ -1529,12 +1520,6 @@ export function App() {
           onClose={() => setProfileDialog(null)}
           // The window stays open and says "Saved"; the board list picks up the new name and settings.
           onSaved={(_, starterChanged) => { if (starterChanged) void reloadMates(); else loadProfiles(); }}
-          onManageAccounts={() => {
-            setProfileDialog(null);
-            // Claude accounts are switched in the header usage panel (the More sheet's usage box on a phone).
-            if (phone) { setMoreAccounts(true); setMoreOpen(true); }
-            else setUsageRequest({ at: Date.now(), view: "accounts" });
-          }}
           onOpenTeam={(name) => { setProfileDialog(null); openPanel("team", { action: "open", name }); }}
           onDeleted={() => {
             setProfileDialog(null);

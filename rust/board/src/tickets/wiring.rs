@@ -142,8 +142,8 @@ impl BoardHooks for Wired {
         r.runs.seat(slug, name).map(|s| s.fields()).map_err(|e| (e.status, e.message))
     }
 
-    fn can_work(&self, ai: &str, account: Option<&str>) -> bool {
-        self.runs.as_ref().is_none_or(|r| r.runs.can_take(ai, account))
+    fn can_work(&self, ai: &str) -> bool {
+        self.runs.as_ref().is_none_or(|r| r.runs.can_take(ai))
     }
 
     fn suggest_parent(&self, slug: &str, id: &str) {

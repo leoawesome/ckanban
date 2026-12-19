@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { ClaudeAccount, ClaudeAccountsState } from "../../lib/api/types/claudeAccounts";
 import type { UsageResult } from "../usage/usage";
 import {
-  accountsLine, deskStepText, handoverNote, everyoneResting, filterMates, handleHint, jobOff, leavesText, newDefault, nobodyCanWork, nowhereText, placeNote, placesNote, placeState,
+  deskStepText, handoverNote, everyoneResting, filterMates, handleHint, jobOff, leavesText, newDefault, nobodyCanWork, nowhereText, placeNote, placesNote, placeState,
   sourceText, startTakers, teamOrder, whereWords, type MateFacts, type PlaceFacts,
 } from "./teamPageText";
 
@@ -101,36 +100,6 @@ test("a job for all boards isn't offered to somebody of one board, nor outside t
   expect(jobOff(one, { kind: "small", scope: "global" })).toContain("Only on this board");
   expect([jobOff(one, { kind: "small", scope: "board" }), jobOff(one, { kind: "schedule", scope: "board" }), jobOff(all, { kind: "alerts", scope: "global" })]).toEqual([undefined, undefined, undefined]);
   expect(jobOff({ scope: "global", outsideJobs: { can: false, why: "Codex can't." } }, { kind: "small", scope: "board" })).toBe("Codex can't.");
-});
-
-describe("the accounts under Runs on", () => {
-  const use = (five: number, week: number): UsageResult => ({
-    windows: [{ key: "five_hour", label: "5-hour", percent: five, resetsAt: null }, { key: "seven_day", label: "Week", percent: week, resetsAt: null }],
-    fetchedAt: "2026-12-17T10:00:00Z",
-  }) as UsageResult;
-  // As the server sends it: A's own use is never in the list, it is GET /api/usage.
-  const a: ClaudeAccount = { id: "default", name: "A", email: null, signedIn: null, usage: null };
-  const b: ClaudeAccount = { id: "b", name: "B", email: null, signedIn: true, usage: use(61, 40) };
-  const state = (over: Partial<ClaudeAccountsState> = {}): ClaudeAccountsState => ({ accounts: [a, b], active: "default", chrome: "default", home: "default", auto: true, ...over });
-
-  test("both accounts show their use, each by name", () => {
-    expect(accountsLine(null, state(), use(23, 12))).toBe("2 accounts: A 23% used, B 61% used. Moves to the other when one runs out.");
-  });
-  test("the pinned account shows its use, A too", () => {
-    expect(accountsLine({ id: "default", name: "A" }, state(), use(23, 12))).toBe("Only A, 23% used");
-    expect(accountsLine({ id: "b", name: "B" }, state(), use(23, 12))).toBe("Only B, 61% used");
-  });
-  test("the fullest limit counts: a spent week is not hidden behind a fresh 5 hours", () => {
-    expect(accountsLine({ id: "default", name: "A" }, state(), use(3, 96))).toBe("Only A, 96% used");
-  });
-  test("no promise to move when switching by itself is off; a signed-out account says so", () => {
-    expect(accountsLine(null, state({ auto: false, accounts: [a, { ...b, signedIn: false }] }), use(23, 12))).toBe("2 accounts: A 23% used, B signed out.");
-  });
-  test("without numbers it names them only; one account says nothing", () => {
-    expect(accountsLine(null, state({ accounts: [a, { ...b, usage: null }] }), null)).toBe("2 accounts: A and B. Moves to the other when one runs out.");
-    expect(accountsLine(null, state({ accounts: [a] }), use(23, 12))).toBeNull();
-    expect(accountsLine(null, null, null)).toBeNull();
-  });
 });
 
 describe("a row of Who takes over", () => {

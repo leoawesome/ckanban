@@ -91,15 +91,12 @@ const NOT_YET: &str = "not in the Rust board yet";
 pub fn answer(hs: &Huddles, r: &Req) -> (u16, Value) {
     // Reads go without the lock (a list of every huddle takes a while); changes one at a time.
     let out = if r.method == "GET" {
-        route(hs, r, &[], &[])
+        route(hs, r, &[])
     } else {
         // Starting a huddle or adding a helper needs the AIs' states, and the first read waits for each AI's probe:
         // read them before the lock, so other huddles don't wait with it.
         let ais = if needs_ais(r) { hs.team.ais() } else { Vec::new() };
-        // Who is left out of a start with only some says why they rest: their Claude accounts, read before the lock too.
-        let start = r.method == "POST" && r.parts.len() == 3;
-        let accts = if start && body(r).is_ok_and(|b| get(&b, "only").is_some_and(|o| !o.is_null())) { hs.people_now().accts } else { Vec::new() };
-        hs.op(|hs| route(hs, r, &ais, &accts))
+        hs.op(|hs| route(hs, r, &ais))
     };
     match out {
         Ok(x) => x,
@@ -120,7 +117,7 @@ fn needs_ais(r: &Req) -> bool {
 }
 
 /// `only` and `waitUntil` of a start (the user's own only).
-fn meeting_start(b: &Value, accts: &[super::seat_account::Acct]) -> Result<super::meeting::MeetingStart, Fail> {
+fn meeting_start(b: &Value) -> Result<super::meeting::MeetingStart, Fail> {
     let only = match get(b, "only") {
         None | Some(Value::Null) => None,
         Some(Value::Array(a)) => Some(a.iter().map(|x| x.as_str().map(str::to_string).ok_or_else(|| Fail::new(400, "only must be a list of names"))).collect::<Result<Vec<_>, _>>()?),
@@ -140,10 +137,10 @@ fn meeting_start(b: &Value, accts: &[super::seat_account::Acct]) -> Result<super
         None | Some(Value::Null) => false,
         Some(v) => v.as_bool().ok_or_else(|| Fail::new(400, "ownerHosts must be true or false"))?,
     };
-    Ok(super::meeting::MeetingStart { owner_hosts, only, wait_until, accts: accts.to_vec() })
+    Ok(super::meeting::MeetingStart { owner_hosts, only, wait_until })
 }
 
-fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo], accts: &[super::seat_account::Acct]) -> Out {
+fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo]) -> Out {
     let slug = r.parts[1].as_str();
     if !hs.team.has_board(slug) {
         return Err(Fail::new(404, format!("board {slug} not found")));
@@ -217,7 +214,7 @@ fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo], accts: 
             let max_c = number(get(&b, "maxCostUsd"));
             // `question` is what the meeting should answer: the huddle's topic.
             let question = get(&b, "question").filter(|q| !q.is_null()).or(get(&b, "topic"));
-            let origin = super::service::Origin { how: meeting_start(&b, accts)?, ..Default::default() };
+            let origin = super::service::Origin { how: meeting_start(&b)?, ..Default::default() };
             let h = hs.create_by(slug, &ticket, roster, max_p, max_c, squad.as_deref(), question, &origin, ais)?;
             return Ok((201, hs.view(slug, &h)));
         }

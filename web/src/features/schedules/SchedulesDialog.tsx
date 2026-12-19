@@ -32,8 +32,8 @@ import { TeammateAvatar } from "../team/Team";
 import { useTeammateGallery } from "../team/useTeammateGallery";
 import { clockTime } from "../usage/limitText";
 import {
-  accountWords, sameWho, teammateRuns, whoHint, whoInput, whoLine, whoOf, whoProblem, whoWarning,
-  type AccountName, type ScheduleWho, type TeammateOption,
+  sameWho, teammateRuns, whoHint, whoInput, whoLine, whoOf, whoProblem, whoWarning,
+  type ScheduleWho, type TeammateOption,
 } from "./scheduleRunsOn";
 import type { RunsOnAi } from "../team/runsOn";
 
@@ -47,31 +47,28 @@ export const CRON_PRESETS: { label: string; cron: string }[] = [
 const FIELD_LABEL: Record<string, string> = {
   name: "name", title: "ticket title", body: "prompt", mode: "mode", cron: "timing", enabled: "on/off", skipIfRunning: "skip setting", tags: "tags",
   quiet: "quiet setting", model: "model", partOf: "where runs go", browsers: "browsers",
-  teammate: "teammate", provider: "AI", effort: "effort", account: "Claude account",
+  teammate: "teammate", provider: "AI", effort: "effort",
 };
 
-/** Who can run a schedule: the board's AIs (with models and efforts), its teammates and Claude's accounts; each null
+/** Who can run a schedule: the board's AIs (with models and efforts), its teammates; each null
  *  while loading (or when its fetch failed: lines then name models by id and the sheet says it is loading). */
 interface WhoData {
   ais: RunsOnAi[] | null;
   teammates: TeammateOption[] | null;
-  accounts: AccountName[] | null;
 }
 
 function useWhoData(slug: string): WhoData {
   const gallery = useTeammateGallery(slug);
   const [teammates, setTeammates] = useState<TeammateOption[] | null>(null);
-  const [accounts, setAccounts] = useState<AccountName[] | null>(null);
   useEffect(() => {
     let live = true;
     // @main is the host ticket's own session, not a teammate a schedule can run as.
     api.huddlePresets(slug).then((p) => live && setTeammates(p.filter((t) => t.name !== "main")), () => {});
-    api.claudeAccounts().then((a) => live && setAccounts(a.accounts.map(({ id, name }) => ({ id, name }))), () => {});
     return () => {
       live = false;
     };
   }, [slug]);
-  return { ais: gallery?.ais ?? null, teammates, accounts };
+  return { ais: gallery?.ais ?? null, teammates };
 }
 
 /** The face of who runs a schedule: the teammate with its AI's badge, or the AI's own. */
@@ -259,10 +256,10 @@ export function SchedulesDialog({ profile, schedules, jobs, jobRead, scheduleRea
             </div>
             <div className={`sched-state ${g}`}>{stateLine(s, g)}</div>
             <div className="muted small sched-meta">
-              {!done && <><span className="sched-who"><WhoFace who={whoOf(s)} teammates={whoData.teammates} />{whoLine(whoOf(s), whoData.ais, whoData.teammates, whoData.accounts)}</span> · </>}
+              {!done && <><span className="sched-who"><WhoFace who={whoOf(s)} teammates={whoData.teammates} />{whoLine(whoOf(s), whoData.ais, whoData.teammates)}</span> · </>}
               {metaLine(s, g)}
             </div>
-            {!done && s.teammateGone && <div className="mcp-msg" role="status">{whoWarning(whoOf(s), whoData.ais, whoData.accounts, { teammateGone: true, clock: clockTime })}</div>}
+            {!done && s.teammateGone && <div className="mcp-msg" role="status">{whoWarning(whoOf(s), whoData.ais, { teammateGone: true, clock: clockTime })}</div>}
             {s.lastError && <div className="mcp-msg">Last run failed to start: {s.lastError}</div>}
             <ModelWarningBanner warning={warn} onSwitch={(model) => act(`model:${s.id}`, () => api.updateSchedule(profile.slug, s.id, { model }))} />
           </div>
@@ -550,7 +547,7 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
   const [skipIfRunning, setSkipIfRunning] = useState(initial?.skipIfRunning ?? true);
   const [tags, setTags] = useState<string[]>(initial?.tags ?? []);
   const [quiet, setQuiet] = useState(initial?.quiet ?? false);
-  /** Who runs it: a teammate, or an AI with its model, effort and (Claude) account. */
+  /** Who runs it: a teammate, or an AI with its model, effort. */
   const [who, setWho] = useState<ScheduleWho>(() => whoOf(initial));
   const [whoOpen, setWhoOpen] = useState(false);
   const model = who.teammate ? "" : who.provider === "claude" ? who.model ?? "" : "";
@@ -697,16 +694,15 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
         return (
           <div className="field">
             <RunsOnCard ais={whoData.ais} value={mate ? teammateRuns(mate) : who} onOpen={() => setWhoOpen(true)}
-              who={{ teammate: who.teammate, account: who.provider === "claude" ? accountWords(who.account, whoData.accounts) : null }}
-              warning={whoWarning(who, whoData.ais, whoData.accounts, { teammateGone: gone, clock: clockTime })} />
-            <span className="muted small">{whoHint(who, whoData.accounts)}</span>
+              who={{ teammate: who.teammate }}
+              warning={whoWarning(who, whoData.ais, { teammateGone: gone, clock: clockTime })} />
+            <span className="muted small">{whoHint(who)}</span>
           </div>
         );
       })()}
       {whoOpen && (
         <RunsOnSheet title="Runs on" ais={whoData.ais} value={who} onClose={() => setWhoOpen(false)}
           teammates={{ list: whoData.teammates, value: who.teammate, note: "The run uses the teammate's instructions too. Change its AI on the Team tab." }}
-          accounts={{ list: whoData.accounts, value: who.account }}
           onDone={(v, more) => {
             const next: ScheduleWho = { ...v, ...more };
             if (!sameWho(next, who)) setWho(next);

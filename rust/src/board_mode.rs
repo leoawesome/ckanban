@@ -1921,10 +1921,9 @@ impl BoardMode {
         signin.set_lists(Arc::new(move || m2.claude_list()), Arc::new(move || cat.kept().map(|v| (*v).clone()).unwrap_or_default()));
         let claude = outside::claude_signin::ClaudeSignIn::new(outside::claude_signin::Options::new(), self.root.clone(), emit.clone());
         // Whether Claude is signed in, for the AI list, the hand-off, the gallery and huddles.
-        self.catalog.set_claude_login(Arc::new(outside::claude_signin::CanRun(claude.clone())));
-        // Each Claude account's sign-in as last checked, for a quick chat pinned to its account.
-        let c2 = claude.clone();
-        self.chats.set_account_signed_in(Arc::new(move |id: &str| c2.accounts.account_signed_in(id)));
+        let login = Arc::new(outside::claude_signin::CanRun(claude.clone()));
+        self.catalog.set_claude_login(login.clone());
+        self.chats.set_claude_login(login);
         let cloudflare = self.cloudflare_setup();
         let o = Arc::new(Outside { mcp: mcp.clone(), signin, phone: phone.clone(), agents, bugs, claude: claude.clone(), cloudflare });
         if self.outside.set(o).is_ok() {
@@ -2233,7 +2232,7 @@ impl BoardMode {
                     return self.error(StatusCode::FORBIDDEN, &guard::refusal("Changing the floating AIs"));
                 }
                 // The board whose teammates are asked for (none: the AIs alone).
-                let faces = crate::floating_ais::of_board(&self.catalog, &self.team, &self.root, query_value(query, "profile")).await;
+                let faces = crate::floating_ais::of_board(&self.catalog, &self.team, query_value(query, "profile")).await;
                 let root = self.root.clone();
                 let v = if put {
                     let b = match read_body(body).await {

@@ -27,6 +27,13 @@ fn parse_obj(text: &str) -> Option<Obj> {
     }
 }
 
+// Older schedules can still name a removed Claude account. Drop it on read, including cached lists.
+fn parse_schedule(text: &str) -> Option<Obj> {
+    let mut schedule = parse_obj(text)?;
+    schedule.shift_remove("account");
+    Some(schedule)
+}
+
 /// `parseJob`: a late job older versions kept "missed" reads as skipped.
 pub fn parse_job(text: &str) -> Option<Obj> {
     let mut j = parse_obj(text)?;
@@ -80,7 +87,7 @@ impl Files {
         let _ = (formats::SCHEDULE, formats::JOB, formats::LOOP, formats::LOOP_STATE);
         Arc::new(Files {
             dir: DataDir::new(root),
-            schedules: Mutex::new(JsonDir::new(o(None, by_created, parse_obj))),
+            schedules: Mutex::new(JsonDir::new(o(None, by_created, parse_schedule))),
             jobs: Mutex::new(JsonDir::new(o(Some(open), by_due, parse_job))),
             loops: Mutex::new(JsonDir::new(o(None, by_created, parse_obj))),
             histories: Digests::new(),
@@ -112,7 +119,7 @@ impl Files {
         self.schedules.lock().list(&self.dir.schedules_dir(slug)).iter().map(|v| (**v).clone()).collect()
     }
     pub fn get_schedule(&self, slug: &str, id: &str) -> Option<Obj> {
-        Self::read(self.dir.schedule(slug, id), parse_obj)
+        Self::read(self.dir.schedule(slug, id), parse_schedule)
     }
     pub fn save_schedule(&self, slug: &str, sch: &Obj) -> Result<(), String> {
         let id = s(sch, "id").to_string();

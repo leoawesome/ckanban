@@ -213,8 +213,8 @@ The upgrade needs an `Origin` equal to the board's own origin (local) or the tai
 | POST | `/api/restart/now` | body ignored; the user only | 200 `{running}`: holds new work and restarts at once (a moment after answering); wins over a quiet wait. Runs cut off carry on after the restart | 403 `{error}` not the user (a run, script or other program) |
 | GET | `/api/claude/projects` | | 200 list of Claude Code projects (`listClaudeProjects`) each with `hasProfile` | |
 | GET | `/api/claude/defaults` | | 200 `claudeDefaults()` plus `versions` (learned model versions) and `versionsSince` (family → when its current version was first seen in a run) | |
-| GET | `/api/providers` | | 200 `ProviderInfo[]`, one per AI in the order claude, codex, gemini, grok: `{id, name, installed, signedIn: boolean \| null, account: null, plan: string \| null, models: {id, label, efforts: string[], default: boolean, defaultEffort?: string \| null}[], capabilities: {contextPanel, rewind, branch, terminal, connections, usageMeter, artifacts, slashCommands, contextTotal, browser, steer}, usage}` (`rewind`: Rewind and Fork from here, Claude and Codex; `branch`: Branch, every AI). Never an email. Claude's `signedIn` is the board's own sign-in check (see "Claude's sign-in") as last seen, read at each request: `false` only when every account Claude could use said it is signed out (the one new runs use; with "switch by itself" on, any other one signed in is enough), `null` while that isn't known (not checked yet, or the last check failed or timed out), which counts as able to run. The hand-off, the teammate gallery and huddle seats use the same state. Setup is probed at start and kept; an answer older than 5 minutes is refreshed in the background (the request gets the kept one), so the route never waits on the tools except before the first probe ends. `usage` is Claude's plan usage as `GET /api/usage` last kept (no request to Anthropic). Codex's is its plan windows as last kept (from its runs' reports, else a background poll of `account/rateLimits/read` every 5 minutes while signed in; never asked on the request): `{kind: "plan", plan, windows: {id: "primary" \| "secondary", label: "5 hour" \| "weekly" \| ..., windowMinutes, usedPercent, resetsAt: ISO \| null, warn: usedPercent >= warnAt, full}[], warnAt: 80, warn, limitReached, limitType: string \| null, checkedAt: ISO, from: "run" \| "poll"}` (a window whose reset has passed shows 0%); signed in with an API key: `{kind: "apiKey", windows: [], ...}`; null when not found, signed out or not asked yet. The dollar cap (`runCapUsd`) never applies to Codex runs; a Codex run that hits its limit waits with `outcome: "limit"` and `limit.resetAt` from its full window (`limit.provider: "codex"`, no `limit.account`), and continues like Claude's. Codex's models and efforts come from its own `model/list` (`ultra` left out), `plan` from its `account/read`; not found: `installed: false` with no models; found but signed out: `signedIn: false`. Gemini (agy over ACP): models from `agy models`, one per model with the efforts its ids carry (`gemini-4-hydrogen` with low..xhigh, default effort high), `plan: null`, `usage` its weekly buckets from `agy usage --json` in Codex's shape (`id` the bucket's id such as "gemini-weekly", `label: "weekly"` (with more than one model group, the group's name first), `windowMinutes: 10080`, `usedPercent` = 100 x (1 - remaining_fraction), `plan: null`, `from: "poll"`, `limitType: null`), polled in the background every 5 minutes (30 when it fails or is signed out) and right away when a run hits the quota, null until the first answer or when signed out; no dollar cap; a run that hits its quota waits with `limit.provider: "gemini"` and the reset agy names ("Resets in 2h30m0s"). Grok (`grok agent stdio` over ACP): signed in from `grok whoami`, models from `grok models` (only Grok's own `grok-*`, each with efforts low..xhigh, default high), `plan: null`, `usage` its monthly window from `grok usage --json` in Codex's shape (`id`/`label` the period, "monthly", `windowMinutes: null`, `usedPercent` as Grok gives it, `plan` Grok's plan name such as "Team", `from: "poll"`), polled like Gemini's; no dollar cap; a run signs in with Grok's cached sign-in (`authenticate`, `cached_token`) and a run that hits its plan limit waits with `limit.provider: "grok"` | |
-| POST | `/api/providers/refresh` | `{}` | 200, the same list after probing every AI again now ("Check again" after installing or signing in); waits for the probe and for a new check of every Claude account's sign-in | |
+| GET | `/api/providers` | | 200 `ProviderInfo[]`, one per AI in the order claude, codex, gemini, grok: `{id, name, installed, signedIn: boolean \| null, account: null, plan: string \| null, models: {id, label, efforts: string[], default: boolean, defaultEffort?: string \| null}[], capabilities: {contextPanel, rewind, branch, terminal, connections, usageMeter, artifacts, slashCommands, contextTotal, browser, steer}, usage}` (`rewind`: Rewind and Fork from here, Claude and Codex; `branch`: Branch, every AI). Never an email. Claude's `signedIn` is the board's own sign-in check (see "Claude's sign-in") as last seen, read at each request: `false` only when Claude Code reports it is signed out, `null` while that isn't known (not checked yet, or the last check failed or timed out), which counts as able to run. The hand-off, the teammate gallery and huddle seats use the same state. Setup is probed at start and kept; an answer older than 5 minutes is refreshed in the background (the request gets the kept one), so the route never waits on the tools except before the first probe ends. `usage` is Claude's plan usage as `GET /api/usage` last kept (no request to Anthropic). Codex's is its plan windows as last kept (from its runs' reports, else a background poll of `account/rateLimits/read` every 5 minutes while signed in; never asked on the request): `{kind: "plan", plan, windows: {id: "primary" \| "secondary", label: "5 hour" \| "weekly" \| ..., windowMinutes, usedPercent, resetsAt: ISO \| null, warn: usedPercent >= warnAt, full}[], warnAt: 80, warn, limitReached, limitType: string \| null, checkedAt: ISO, from: "run" \| "poll"}` (a window whose reset has passed shows 0%); signed in with an API key: `{kind: "apiKey", windows: [], ...}`; null when not found, signed out or not asked yet. The dollar cap (`runCapUsd`) never applies to Codex runs; a Codex run that hits its limit waits with `outcome: "limit"` and `limit.resetAt` from its full window (`limit.provider: "codex"`), and continues like Claude's. Codex's models and efforts come from its own `model/list` (`ultra` left out), `plan` from its `account/read`; not found: `installed: false` with no models; found but signed out: `signedIn: false`. Gemini (agy over ACP): models from `agy models`, one per model with the efforts its ids carry (`gemini-4-hydrogen` with low..xhigh, default effort high), `plan: null`, `usage` its weekly buckets from `agy usage --json` in Codex's shape (`id` the bucket's id such as "gemini-weekly", `label: "weekly"` (with more than one model group, the group's name first), `windowMinutes: 10080`, `usedPercent` = 100 x (1 - remaining_fraction), `plan: null`, `from: "poll"`, `limitType: null`), polled in the background every 5 minutes (30 when it fails or is signed out) and right away when a run hits the quota, null until the first answer or when signed out; no dollar cap; a run that hits its quota waits with `limit.provider: "gemini"` and the reset agy names ("Resets in 2h30m0s"). Grok (`grok agent stdio` over ACP): signed in from `grok whoami`, models from `grok models` (only Grok's own `grok-*`, each with efforts low..xhigh, default high), `plan: null`, `usage` its monthly window from `grok usage --json` in Codex's shape (`id`/`label` the period, "monthly", `windowMinutes: null`, `usedPercent` as Grok gives it, `plan` Grok's plan name such as "Team", `from: "poll"`), polled like Gemini's; no dollar cap; a run signs in with Grok's cached sign-in (`authenticate`, `cached_token`) and a run that hits its plan limit waits with `limit.provider: "grok"` | |
+| POST | `/api/providers/refresh` | `{}` | 200, the same list after probing every AI again now ("Check again" after installing or signing in); waits for the probe and for a new check of Claude Code's sign-in | |
 | POST | `/api/pick-folder` | body ignored | 200 `{path, error?}` from the native folder picker: `path` null on Cancel; `error` (osascript's message) only when the picker couldn't open | |
 | GET | `/api/version-history` | query `path` (absolute) | 200 `{git, repo}`: `git` true when git is installed (else false); `repo` is `repoKind()` (`plain`, `empty`, `local` or `remote`) or null when git is missing or the folder doesn't exist | 400 path missing or not absolute |
 | POST | `/api/version-history` | `{path}` (absolute), or `{path, cancel: true}` | 200 `enableVersionHistory()` result plus `repo`; 202 `{pending: true}` while runs edit that folder in place: the request is saved in `version-history-pending.json` and the board turns it on by itself (same checks again) once the last of them ends, then drops it (a failure is a comment on the newest of those tickets); `cancel: true` drops the request, 200 `{pending: false}`. From the hold until it is on, tickets that would edit that folder in place wait (a direct start is refused with a plain message) | 400 path, 400 git not installed, 404 folder missing, 409 version history is being turned on there right now, 500 git failed |
@@ -583,7 +583,7 @@ data-files.md (`board-browsers.json`, one-time setup); a new install starts with
   board browser joins them in front for every AI (an older saved choice, e.g. a board's WhatsApp browsers plus the
   user's Chromes), so Claude and other AIs get the same board browsers. Only a Claude run that
   keeps its own Chrome (or "Any board browser" with no browser that can start: none yet, or no Google Chrome) has
-  Claude in Chrome; such a run on board browsers only isn't tied to Chrome's Claude account.
+  Claude in Chrome.
 - A run (or huddle helper) gets each of its board browsers' tool servers with a secret
   (`browser-mcp --claim`, plus `--single` for a `single` browser) but holds nothing at its start. Its first browser call holds it (`claim`, which starts
   Chrome hidden if needed); it lets go when the run ends or after 5 minutes with no browser call (its next call holds
@@ -840,25 +840,22 @@ Each bot (`claude`, `you` or a teammate in handle form: lowercase letters, digit
 
 ## Floating chats
 
-Who floats as a chat in the corner of a board: the AIs on this Mac, each as its own teammate (one Claude for every
-Claude account), then the board's other teammates. The user's choice is app wide (every board, browser and phone), from
+Who floats as a chat in the corner of a board: the AIs on this Mac, each as its own teammate,
+then the board's other teammates. The user's choice is app wide (every board, browser and phone), from
 `rust/src/floating_ais.rs` and `ckanban_core::floating_ais`. Nothing is probed on a request: installed and signed in
-come from `/api/providers`' kept probe (only a request before the board's first probe waits for it), each Claude
-account's sign-in from the board's background check, who can work from the board's kept answer, the accounts and the
-teammates from small files.
+come from the kept provider probe and Claude Code's normal sign-in check.
 
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
 | GET | `/api/floating-ais` | query `profile?`: the board whose teammates are listed too (missing or unknown: the AIs alone) | 200 `{ais: FloatingAi[]}` | 403 run, huddle or remote agent header |
 | PUT | `/api/floating-ais` | query `profile?` as GET; `{off?: string[], on?: string[], order?: string[]}`; user only (`userOnly`: the user's own browser on this Mac or their phone) | 200 `{ais}` as GET; event `floating-ais.updated` (no list: each page asks for its own board's) | 403 run, huddle or remote agent header, or not the user; 400 invalid JSON, a body that isn't an object, a list that isn't a list of ids, over 200 ids; 415 not JSON |
 
-`FloatingAi`: `{id, kind, teammate, name, does, account, letter, installed, signedIn, canWork, restsTill, why, floating}`.
+`FloatingAi`: `{id, kind, teammate, name, does, installed, signedIn, canWork, restsTill, why, floating}`.
 - `id`: `claude`, `codex`, `gemini`, `grok`, or `teammate:<handle>`. `kind`: the AI it runs on.
 - `teammate`: its handle, `name` its plain name, `does` its line. An AI the board has no teammate for yet has
   `teammate` and `does` null and the AI's name.
-- `account`, `letter`: the one Claude account it is pinned to and that account's letter; null when it may use any.
 - `installed`: that AI is on this Mac (an AI that isn't is left out; a teammate on it is listed). `signedIn`: true,
-  false or null (not known yet); on Claude true when any account it may use is.
+  false or null (not known yet).
 - `canWork`, `restsTill`, `why`: as in the teammates list: whether it can answer now, else when its usage is back (ISO,
   null when not known) and one plain line.
 - `floating`: an AI floats unless the user switched it off (a new one floats with no step); another teammate only when
@@ -868,17 +865,16 @@ Order: the saved `order` first, then the rest in the default order (claude, code
 handle). Claude sits where the first of `claude` and any `claude:<account id>` is.
 
 A PUT changes only the lists it sends (a list left out or null stays). Ids not listed now (another board's teammates, an
-AI not on this Mac, ids of a newer version) keep their saved choice and place. Ids repeated in a list count once. The
-`claude:<account id>` ids of pages from before one Claude face are taken as that account's old face: a sent `off` switches
-Claude off only when it names every account. A teammate renamed since it was saved is found under its new handle.
+AI not on this Mac, ids of a newer version) keep their saved choice and place. Ids repeated in a list count once.
+A teammate renamed since it was saved is found under its new handle.
 Example answer:
 
 ```json
 {"ais": [
-  {"id": "claude", "kind": "claude", "teammate": "claude", "name": "Claude", "does": "Works your tickets and answers in their chats.", "account": null, "letter": null, "installed": true, "signedIn": true, "canWork": true, "restsTill": null, "why": null, "floating": true},
-  {"id": "teammate:rex", "kind": "claude", "teammate": "rex", "name": "Rex", "does": "Reviews code", "account": "b", "letter": "B", "installed": true, "signedIn": true, "canWork": false, "restsTill": "2026-12-17T17:00:00.000Z", "why": "Claude B is out of usage.", "floating": true},
-  {"id": "codex", "kind": "codex", "teammate": null, "name": "Codex", "does": null, "account": null, "letter": null, "installed": true, "signedIn": true, "canWork": true, "restsTill": null, "why": null, "floating": false},
-  {"id": "teammate:qa-lead", "kind": "codex", "teammate": "qa-lead", "name": "QA lead", "does": "Tries to break every change", "account": null, "letter": null, "installed": true, "signedIn": true, "canWork": true, "restsTill": null, "why": null, "floating": false}
+  {"id": "claude", "kind": "claude", "teammate": "claude", "name": "Claude", "does": "Works your tickets and answers in their chats.", "installed": true, "signedIn": true, "canWork": true, "restsTill": null, "why": null, "floating": true},
+  {"id": "teammate:rex", "kind": "claude", "teammate": "rex", "name": "Rex", "does": "Reviews code", "installed": true, "signedIn": true, "canWork": false, "restsTill": "2026-12-17T17:00:00.000Z", "why": "Claude is out of usage.", "floating": true},
+  {"id": "codex", "kind": "codex", "teammate": null, "name": "Codex", "does": null, "installed": true, "signedIn": true, "canWork": true, "restsTill": null, "why": null, "floating": false},
+  {"id": "teammate:qa-lead", "kind": "codex", "teammate": "qa-lead", "name": "QA lead", "does": "Tries to break every change", "installed": true, "signedIn": true, "canWork": true, "restsTill": null, "why": null, "floating": false}
 ]}
 ```
 
@@ -982,51 +978,8 @@ Example answer:
   Cancel or a new start stop its whole process group. Start, paste and cancel are user only (`userOnly`): a run's or huddle helper's header, the MCP server and the
   CLI are refused. The code goes to the child's stdin only, never to a log, a file or an answer. Event
   `claude-signin.updated` `{state}` (without `url`).
-- Several Claude accounts (`claude_accounts.rs`): `GET /api/claude-signin/accounts` (`?check=1` checks each added
-  account's sign-in now) answers `{accounts: [{id, name, email, signedIn, usage}], active, chrome, home, auto}` at once from memory;
-  `usage` is each added account's own `/api/usage`-shaped answer (null for A, whose usage stays `/api/usage`), refreshed in the background with
-  the same one-a-minute gap, then event `claude-accounts.updated` `{state}`. User only (`userOnly`): `POST
-  .../accounts/add` (the next letter, at most 6; `{added, state}`), `.../active {id}` (new runs use it, and it is `home`), `.../auto {on}` (switch by itself; off keeps the account in use as home; 400 without `on`), `.../chrome
-  {id}` (the account Chrome is paired with), `.../remove {id}` (off the list only; A can't be removed; 404 unknown
-  id). `POST /api/claude-signin/start {account}` signs an added account in, in its own folder (404 unknown).
-  Runs: a ticket run that needs Chrome uses the Chrome account, every other run and side call the active one; an
-  account other than Chrome's runs without `--chrome`. The ticket gets `claudeAccount` `{id, name, chrome, chromeWhy?}`
-  (null with one account). A ticket needs Chrome only when it picked the user's own Chrome itself (`browsers` kind
-  chrome, or the old `chrome`): `chromeWhy: "browser"`. Board browsers (`{"kind":"board"}`) work on any account. A
-  run's Claude in Chrome call (`mcp__claude-in-chrome__*`) writes `usedChrome: true` and `usedChromeAt` on the ticket
-  (only with several accounts), but neither that, a `chrome-...` device in `needs`, a chrome or browser tag nor its
-  title and text keep a ticket on Chrome's account; a ticket with `usedChrome` and no Chrome pick switches like any
-  other from its next run on, and a hand-off to another AI still says it used Claude in Chrome (`uses.chrome:
-  "used"`). A board's default Chrome doesn't count. A whole work run that ended with its result line on Chrome's
-  account without a Chrome call writes `ranWithoutChrome` (the time). Limit waits saved before may still carry the old
-  reasons (`"used"`, `"needs"`, `"tag"`, `"text"`); such a wait carries on with another account at the next
-  limit-watcher pass. A limit wait on Chrome's account copies the reason as `limit.chromeWhy`.
-  Continue on B (Run on B when it waits for Chrome's account): `POST /api/profiles/:slug/tickets/:id/limit {action:
-  "run-without-chrome"}` (user only: 403 from a run) for a ticket waiting on a Claude account's usage limit
-  (`outcome: "limit"` with `limit.account`): a run starts now on the account new runs use when it has usage left, is
-  signed in and isn't the one the ticket waits on, else the first such one in list order, without `--chrome`; 202
-  `{account: name, ticket}`. 409 when the ticket isn't waiting on a Claude usage limit, is running, or no other
-  account has usage left. The choice lasts: the ticket holds
-  `noChromeRun` `{account, at, chrome}` (`chrome`: whether it was a wait for Chrome's account, so the UI says
-  "without Claude in Chrome" only then; older choices lack it; kept on the ticket, so across restarts) and every later run of it (chat replies,
-  automatic continues, continue) runs on that account without `--chrome` and never waits for Chrome's account. A task
-  of a main ticket with no `noChromeRun` of its own follows its main ticket's; a task already waiting for Chrome's
-  account then carries on with that account at the next limit-watcher pass. Note on the tap: "Running on B from now
-  on, without Claude in Chrome. Tap Use A again to switch back." (for a wait not on Chrome's account: "Continuing on B
-  from now on. ...") It ends when the user sends `{action:
-  "use-chrome-account"}` (user only: 403 from a run; 409 when the ticket has no `noChromeRun`; 200 `TicketView`;
-  note "Back on Chrome's account A. ..."; nothing starts, later runs follow the rules above, so the usual limit wait
-  when A is still out), or when that account runs out of usage: a run on it hits its limit (every ticket holding it
-  drops `noChromeRun` with a note, and that run's limit wait is for Chrome's account, `limit.chrome: true`, when the
-  ticket needs Chrome), or it is out when a run starts (dropped before the run). Nothing switches back to A by itself.
-  Switch by itself (`auto`, default on): a run that hits its usage limit marks its account out (`out`); when it was
-  the active one, the next account (list order) not out and whose saved usage isn't full becomes active and event
-  `claude-accounts.switched` `{text}` goes out ("A ran out. New runs use B until A resets at 22:00."). A run that
-  doesn't need Chrome (and whose automatic continue is on) then carries on at once with "continue" in the same
-  session on the active account, with `accountSwap` `{from, to, at}` on the ticket until that run ends; a ticket
-  already waiting on a limit (`limit.account`, `limit.chrome`) carries on the same way at the next limit-watcher pass.
-  Chrome runs keep Chrome's account and wait for its reset. When `home` resets the watcher makes it active again
-  ("A reset. New runs use A again."); when every account was out, the first one to reset is used.
+- Every Claude run inherits Claude Code's normal environment. Old account assignments and switches are ignored.
+  A usage limit waits for its reset. Old sign-in requests naming an account return 400. Browser choices are independent of sign-in.
 - `GET /api/mcp/:name/config` returns the saved settings (env values, headers) to the user only, for the edit form;
   saved key values in it are still masked like every answer.
 - Every non-GET `/api/mcp/...` and `/api/agents/...` request is user only, checked before the route is matched (a run
@@ -1117,39 +1070,28 @@ it). `QuickChatView` adds:
 - `face`: who the chat is with now. A renamed teammate's chats follow it.
 - `goneTeammate`: the plain name of the deleted teammate it was with; it is listed with, and goes on with, the AI that
   teammate ran on.
-- `claudeAccount` `{id, name}`: the Claude account its last reply ran on (only with several accounts).
 
-A chat with a teammate runs with its instructions, model, effort, Claude account and memory. Codex, Gemini and Grok
+A chat with a teammate runs with its instructions, model, effort and memory. Codex, Gemini and Grok
 chats get the same access as a Claude chat (read and change files and run commands in the board's folder, the board's
 connections and keys).
 
-**Claude's account** is picked when each reply starts: the teammate's own when it is pinned to one, else the one new runs
-use, else (with "Switch by itself" on) the next in list order with usage left and signed in. The conversation is the
-same on every account. Claude in Chrome is off on an account that isn't Chrome's. When the account runs out in the middle
-of a reply it is marked out, as by a ticket's run (event `claude-accounts.switched` when new runs move too), and the
-reply goes on at once on the next account. Each change of account is a board line in the conversation (`kind: "board"`,
-uuid `account-<time>`): "Claude A is out of usage until 17:00. The chat goes on with Claude B."
+Claude replies use the normal sign-in. Old account changes remain in conversation history.
 
 PATCH `{ai}` changes who answers next (also while a reply is under way: that one finishes as it was). Another AI or
 teammate starts a fresh conversation at the next reply: the old one is listed in `earlierSessions` (`{sessionId,
 endedAt}`), so the conversation still shows it, followed by a "Fresh chat from here." note. `{title}` renames as before;
 a body with neither `ai` nor `title` clears the title (as before).
 
-`AccountBlock` (409): a new chat or a message (when no reply is under way) while every account the chat may use is out
-of usage (a run hit its limit and it hasn't reset, or its saved usage says a window is full) or signed out (as the
-board's background check last saw it; not checked yet: asked now), or its other AI is:
-
+`AccountBlock` (409) applies when Claude is signed out or the AI's saved usage shows a full window.
 ```json
-{"error": "Claude is resting: every Claude account is out of usage until 17:00.", "code": "account-out", "ai": "claude",
+{"error": "Claude is resting: it is out of usage until 17:00.", "code": "account-out", "ai": "claude",
  "until": "2026-12-16T17:00:00.000Z", "offer": null}
 ```
 
-`code` is `account-out` or `account-signed-out`; `until` when the first account it may use is back (null when not
-known); `error` the words to show ("Rex is resting: Claude C is out of usage until 17:00. Rex works on that account
-only."); `offer` always null (older pages read it).
+`code` is `account-out` or `account-signed-out`. `until` gives the reset time if known. `offer` is null.
 
 A reply that starts without that route check (a key box or Connect box answer's reply, a message queued during a reply,
-one held over a restart) is checked when it starts, and one that hits a limit with no account left stops: the chat keeps
+one held over a restart) is checked when it starts, and one that hits a limit stops: the chat keeps
 `error`, the same words, and `accountBlock`, the same body plus `unsent` (the message that would go on). Both are
 cleared by the next message; sending `unsent` again goes on where it stopped (the board's own messages carry their
 `hidden="resume"` marker).
@@ -1171,48 +1113,36 @@ to be rewound, undone or forked (409, and `blocked` on the rewind and rewind-und
 Prefix `/api/profiles/:slug/schedules`. A request with `x-ckanban-run` whose ticket id matches `t_...` is credited to
 that ticket (`ScheduleEditor`: `{ticketId}`, plus `board` when the run's board, the header's first part, is another
 known board), else to the user. History and `pausedBy` look that ticket up on its own board. Input fields (`ScheduleInput`): `name, title, body, mode, cron,
-enabled, skipIfRunning, tags, quiet, model, teammate, provider, effort, account, partOf, browsers`. The view is `Schedule` plus `summary` (cron in words), `active`,
+enabled, skipIfRunning, tags, quiet, model, teammate, provider, effort, partOf, browsers`. The view is `Schedule` plus `summary` (cron in words), `active`,
 `partOfTitle?`.
 
 **Runs on.** A schedule runs on a teammate or on an AI. `teammate` (a name, `@` optional) sets `provider`, `model` and
-`effort` to null and keeps `account` (the schedule's own "Only A" / "Only B", which wins over the teammate's; null: the
-teammate's account, if it picked one); else
-`provider` (`claude|codex|gemini|grok`, null = the board's AI), `model`, `effort` (null = the AI's default) and, for
-Claude only, `account` (a Claude account id, `default` is A; null = either account, which switches by itself). Each is
+`effort` to null. Otherwise choose `provider` (`claude|codex|gemini|grok`, null uses the board default), `model` and `effort`. Each is
 optional, null or `""` clears it, and missing means today's behaviour; a cleared or unset one isn't written to the file.
 Refusals (400, `{"error"}`): `There is no teammate @x on this board. Pick one from the Team tab, or leave teammate empty
-to pick an AI.`; `"x" is not an AI. Use ...`; `There is no Claude account "z". Use default (A), b (B), or leave account
-empty for either account.`; `An account can only be picked for Claude: leave account empty for Codex.`; a model or
+to pick an AI.`; `"x" is not an AI. Use ...`; a model or
 effort the AI doesn't offer gets the teammate save's words (`Codex has no model "x". Pick one of: ...`, `Codex's
 gpt-6.1-sol offers the efforts low, medium, high; "max" isn't one of them.`). Claude still takes any model id the old
 check took. Picking another `provider` without a `model`/`effort` drops ones the new AI doesn't offer. A teammate is
 checked only when the request sets it, so a schedule whose teammate went away can still be edited or paused.
 
-List rows of a teammate schedule add `teammateAi: {provider, model, effort, account}` (the teammate's AI and Claude
-account now; `account` null when it picked none or isn't on Claude), or
+List rows of a teammate schedule add `teammateAi: {provider, model, effort}` or
 `teammateGone: true` when it no longer exists (no `teammateAi` then).
 
 ```json
 { "id": "q8w3n2xk", "name": "Weekly design check", "model": null, "teammate": "designer", "summary": "...",
   "teammateAi": { "provider": "codex", "model": "gpt-6.3-astra", "effort": "high" } }
-{ "id": "p2m9x0aa", "name": "Inbox", "model": "sonnet", "provider": "claude", "effort": "high", "account": "b" }
+{ "id": "p2m9x0aa", "name": "Inbox", "model": "sonnet", "provider": "claude", "effort": "high" }
 ```
 
 What a fire does with it:
-- The ticket gets `provider`, `model` and `effort` (a teammate's as it is then; an `account` alone makes `provider`
-  `claude`). A teammate ticket also gets `teammate` (the name, for the card's face) and `teammatePrompt`; every run of
+- The ticket gets the current `provider`, `model` and `effort`.
+  A teammate ticket also gets `teammate` (the name, for the card's face) and `teammatePrompt`; every run of
   it gets that prompt as its instructions ("You work this ticket as the teammate @x. Your instructions as @x: ...").
-- `account` set, or (a teammate schedule with none) the teammate is on Claude and picked an account that still
-  exists: the ticket gets `accountPin`. Every run uses that account (Claude in Chrome only when it is Chrome's
-  account); a run cut off by its limit waits for that account's reset and never carries on with another account. The
-  user's "Run on B" tap clears the pin. Other tickets keep switching as before.
-- A pinned account at its limit or signed out, or another AI (`provider` not Claude, a teammate's too) at its limit,
-  signed out or not installed: the ticket is still made, waits in Ready with `waitsForAi`
-  (`{provider, account?, why, limit, resetAt, since}`, `lastActivity` = `why`), and starts once that AI or account can
-  run (checked every 30 s; a limit with a known reset counts as over at that time). It never moves to another AI or
-  account. The `fired` History entry's `note` says which and why, e.g. `Claude B is at its limit until 14:00, the run
-  waits for it.`, `Codex isn't signed in, the run waits.` (after the partOf note when there is one); when it starts, the
-  ticket gets the note `Codex can run now: the run starts.` Claude on either account: today's rule, no wait.
+- An AI at its limit, signed out or missing leaves the ticket in Ready with `waitsForAi`
+  (`{provider, why, limit, resetAt, since}`, `lastActivity` = `why`). The board checks every 30 seconds.
+  History records why it waited. The ticket starts once its AI can run. Old account waits use the normal AI check.
+  A reset time the user set still applies.
 - A teammate that no longer exists: no ticket; an `error` History entry `Didn't run: @x no longer exists` and
   `lastError` with the same words.
 - Renaming a teammate (`POST /huddle-presets/:name/rename`) rewrites `teammate` on every schedule that names it, on the
@@ -1226,7 +1156,7 @@ for a board browser `browsers: There is no board browser "<id>": the Browsers wi
 pick, a run (`x-ckanban-run`) or huddle agent included; the edit is credited in its history as any other.
 A fired ticket gets the list as `browsers` and its first Chrome pick as `chrome` (the old single field), so its runs are
 told to use that Chrome (Claude: "Which Chrome"; Codex, Gemini and Grok: which Chrome it is, that they can't drive it,
-and to say so in their result) and run on the Claude account paired with Chrome. A board's own default Chrome only
+and to say so in their result). A board's own default Chrome only
 says which Chrome a run uses if it needs one: it doesn't make a ticket need Chrome.
 
 | Method | Path | Request | Success | Errors |
@@ -1390,7 +1320,7 @@ then by name.
     "name": "claude", "label": "Momo", "does": "Works your tickets and chats",
     "face": { "animal": "cat", "tile": null },
     "runsOn": { "ai": "claude", "aiName": "Claude", "model": "opus", "effort": "high", "modelLabel": "Claude Opus 5.5" },
-    "account": null, "accountName": null, "aiOf": "claude", "scope": "global", "gallery": null, "isDefault": true,
+    "aiOf": "claude", "scope": "global", "gallery": null, "isDefault": true,
     "canWork": false, "restsTill": "2026-12-17T14:00:00.000Z", "why": "Claude is out of usage.",
     "learned": 2, "jobs": [{ "id": "alerts", "kind": "alerts", "title": "Tells you what needs you", "scope": "global", "off": null }],
     "outsideJobs": { "can": true, "why": null },
@@ -1425,12 +1355,10 @@ then by name.
   (`teammate`, `teammatePrompt`, `teammateAt`) once its first conversation starts. A ticket finds its teammate also
   after a rename (`renamedFrom`): one that got it before (`teammateAt`, else when it was made) keeps the renamed one,
   even when somebody new has the old name.
-- **A run** takes model and effort from the ticket, else that teammate, else the board's settings. A teammate pinned to
-  a Claude account runs on that one and waits for its reset; the ticket's `accountPin`, "Run on B" and a pick of the
-  user's own Chrome win over it.
+- **A run** takes model and effort from the ticket, else that teammate, else the board's settings.
 - **Can work now** (`canWork`, `restsTill`, `why`): one answer for all boards, kept in memory and worked out every 30 s
-  with the limit pass, and at once after an AI was probed again or a sign-in changed. A pinned teammate rests when its
-  account is out; another only when every account is (with "Switch by itself" off: when the one in use is). `restsTill`
+  with the limit pass, and at once after an AI was probed again or a sign-in changed.
+  `restsTill`
   is null when the reset isn't known or it isn't a limit ("Codex isn't signed in.").
 - **Fields on a save** (`POST`/`PUT /huddle-presets`): `label` (at most 40 characters) and `does` (at most 140); null or
   "" clears one. `aiOf` can't be set: the board makes an AI's own teammate, in its one-time move or at the first mention
@@ -1455,12 +1383,12 @@ first, and each teammate's own in its `jobs`. `who` null: nobody does it, and `o
 - **Text from outside**: `alerts` and `small` read emails, issues and chat replies, so a teammate on Codex or Grok can't
   do them: it is never offered (`outsideJobs: {can: false, why}`), `PUT /jobs` refuses it with 409, and one whose AI
   was switched since is passed over. With nobody left who may, the job is off and no AI is asked.
-- **On what**: the teammate's AI and its Claude account. A call on Claude keeps its own model (Haiku, Sonnet for the few
+- **On what**: the teammate's AI. A call on Claude keeps its own model (Haiku, Sonnet for the few
   that had it before); on another AI it gets that AI's light model, never more than the board's own setting for it. Its
   teammate out of usage: the call fails as it does at any limit. Its AI not signed in: the job is off with the reason.
 - **`alerts` off**: the user gets one notification per wait, as with the helper off (`GET /api/helper`: `on` the
   setting, `jobOff` the reason).
-- A schedule given with `PUT /jobs` runs as that teammate, with its model and effort; its own account pick stays.
+- A schedule given with `PUT /jobs` runs as that teammate, with its model and effort.
 - **Who wrote it**: `by: {name, label, face}`, the teammate as it was then, is on messages and the `/api/messages/alerts`
   cards, simplified replies, "Help me understand" cards, lessons and their changes, a suggested main ticket and the
   `find-links` answer. Missing on older ones and when the board's older AI setting wrote it.
@@ -1473,7 +1401,7 @@ first, and each teammate's own in its `jobs`. `who` null: nobody does it, and `o
 
 ```json
 {
-  "name": "nova", "canWork": false, "restsTill": "2026-12-17T14:00:00.000Z", "why": "Claude B is out of usage.",
+  "name": "nova", "canWork": false, "restsTill": "2026-12-17T14:00:00.000Z", "why": "Claude is out of usage.",
   "places": [{ "kind": "desk", "ticketId": "t_20261217_ab12", "huddleId": null, "chatId": null, "title": "Blue footer",
     "state": "rest", "note": null, "step": 2, "steps": 5, "restsTill": "2026-12-17T14:00:00.000Z", "since": "2026-12-17T09:12:00.000Z" }],
   "counts": { "desks": 1, "visiting": 0, "meetings": 0, "tasks": 0, "chats": 0, "needsYou": 0 }
@@ -1593,19 +1521,9 @@ when a legacy review or squad added it, with `addedAt`; null when the user did).
 computed on read, never stored). `role` in a request is ignored and an old file's `role` is dropped. File fields:
 `schemas/huddle-presets.schema.json`.
 
-- **Claude account** (`account`: a Claude account id from `GET /api/claude-signin/accounts`, `"default"` is A, `"b"`
-  is B; null: any account with usage left, as before): every list, the save answer and `list_huddle_presets` give it
-  (null when none was picked; gallery entries are always null). Only with `provider: "claude"`: a save naming one for
-  another AI is 400 "An account can only be picked for Claude: leave account empty for Codex.", and a save that moves
-  the teammate off Claude without naming one drops it. An id the save names must be a known account, else 400 "There is
-  no Claude account \"z\". Use default (A), b (B), or leave account empty for either account." (the schedule's
-  wording). One removed since stays saved until changed; its runs then use any account. `@main` has none. Helper runs
-  use it as "Huddles: a helper's AI" says; a schedule that runs as the teammate pins its tickets to it unless the
-  schedule picks its own account ("Schedules", Runs on). `save_huddle_preset` and `propose_teammate` take `account`
-  too (checked the same way).
 
-- **Can run**: installed, signed in (the kept `/api/providers` probe) and not at its usage limit (Claude: every Claude
-  account out; the others: their plan meters). The same readiness as the hand-off (`RunLoop::ai_states`). **First AI that
+- **Can run**: installed, signed in (the kept `/api/providers` probe) and not at its usage limit.
+  The same readiness as the hand-off (`RunLoop::ai_states`). **First AI that
   can run**: in the order Claude, Codex, Gemini, Grok (`provider::choice::first_can_run`).
 - **Saving** (POST and PUT here, the MCP save tool, squads that make teammates; all through `Team::save_preset`): a
   model must be one its AI lists and an effort one it offers with that model (or with its default model), in that AI's
@@ -1820,8 +1738,6 @@ the running-huddle screen can show "Saved" against "Now" and a status line. The 
     read again. So does one whose Claude run ends because Claude isn't signed in ("Not logged in · Please run /login"),
     even when the sign-in check still says it is: helper seats then count Claude as signed out for a minute (15
     minutes the second time, doubling to 4 hours while it keeps failing), or until the check sees a change or the user signs in on the board.
-  - With several Claude accounts and the one new runs use signed out, a helper's Claude run uses another account that is
-    signed in ("switch by itself" on). Ticket runs don't: they keep to the one new runs use.
   - One note line per change, for example "@qa: Codex hit its usage limit. On Claude Opus for the rest of this
     huddle.", "@qa: Codex hit its usage limit. Waiting for it until 14:20 (you picked Codex for @qa); if nothing else
     is going on meanwhile, it carries on with another AI.", "@qa: Claude hit its usage limit, and no other AI can run.
@@ -1842,34 +1758,13 @@ the running-huddle screen can show "Saved" against "Now" and a status line. The 
   spent"), the huddle stays live with `claudeCapped: true` and one note tags @you ("■ Claude reached the $5.00 budget
   ($5.02 spent); stopped @reviewer. @gptqa run on your plan and carry on. @you: resume it with more budget to bring
   the Claude helpers back."); resume clears it. With no such helper the huddle stops at the cap as before.
-- **Claude account of the teammate** (`huddles/seat_account.rs`, after the AI is settled on Claude): `ai.saved.account`
-  is the teammate's `account` when it joined (null: any). With 2+ accounts, a helper whose teammate picked one runs on
-  it (its config folder as `CLAUDE_CONFIG_DIR`). When that account is out of usage (its saved mark or numbers, or a
-  limit a helper's run on it hit) or not signed in, the hand-picked rule above applies to the account: it waits only
-  when the account is back within 30 minutes and the huddle has something else going on (`state: "waiting"`,
-  `aiState.account` the id, same timer and hold as an AI wait; note "@reviewer: Claude account B hit its usage limit.
-  Waiting for it until 14:20 (you picked account B for @reviewer); if nothing else is going on meanwhile, it carries on
-  with another account.", then "@reviewer: Claude account B can run again. Back on account B."); otherwise it moves to
-  another account with usage left at once and stays there for the rest of the huddle (participant `acctFallback
-  {from, to, toName, reason, since}`, `ai.state: "fallback"`, `ai.line` "Claude account B hit its usage limit. On
-  account A for the rest of this huddle.") with exactly one note "@reviewer: Claude account B hit its usage limit. On
-  account A for the rest of this huddle.". No @you alert. With no other account that can run, the run uses the account
-  the board's other runs use; when every account is out, Claude itself is at its limit and the AI rules above (paused,
-  or another AI) apply. A limit a run on a picked account hits marks only that account (Claude stays able to run on
-  the other). A helper on an account other than Chrome's (`chrome` in the accounts file) gets no Claude in Chrome
-  (`--no-chrome`, and its prompt says so). Helpers whose teammate picked none run on the account the board's other
-  runs use, as before.
-- **Which account each seat used:** every participant in a `HuddleView` has `account`: for a helper the Claude account
-  its current or last run used (null off Claude or before its first run); for @main (kind `ticket-main`) the one the
-  host ticket's last run used (`claudeAccount.id`, null with one account). `ai.now.account` is the helper's `account`
-  while it is on Claude, else null.
 - The run's AI, model and effort are written to the daemon log ("[huddle] board/h_x @qa runs on codex, model
   gpt-6.1-sol, effort high") and to the participant's `runsOn`.
 - **Each helper message keeps its AI:** a message (not a system line) from a seat with a `runsOn` carries `provider`
   and `model` (null: that AI's default model) from it, as they were when it was posted, so the screen's byline ("on
   Claude Opus") is right on any page of the feed. Messages from before this, and from @main and @you, have neither.
 
-`participants[i].ai` (agents only): `{saved: {provider, model, effort, picked, from, account}, now: {provider, model, effort, account},
+`participants[i].ai` (agents only): `{saved: {provider, model, effort, picked, from}, now: {provider, model, effort},
 state: "saved"|"fallback"|"waiting"|"paused", until, reason, line, onPlan, newFromGallery}`. `now` is `runsOn` (before
 the first run: the saved choice); `line` is the status line for the screen (null when on its saved AI);
 `newFromGallery` is true when its teammate was added from the gallery by itself just before it joined (`galleryNew`).
@@ -1935,7 +1830,7 @@ GET /api/profiles/b/tickets/t_1/meeting/options
 - `squads`: every squad, with who fills its seats today (`people`), `purpose` (one plain line: built-in squads have
   their own, others the first sentence of their description) and how many of them can come now (`canCome` of `of`).
   `teammates`: the user's own, to pick by hand. `open`: the ticket's open meeting `{id, waitUntil}` (one at a time).
-- `canCome`: the teammate's own AI (and the Claude account picked for it) can run now. At run time a seat may still
+- `canCome`: the teammate's own AI can run now. At run time a seat may still
   move to another AI as before ("Huddles: a helper's AI"). `restsTill`: when it can come again; null when it can, or
   when nobody knows (`why` says it: "Codex isn't signed in"). `allAt`: when all of them can come; null when they all can
   now or one of them has no known time.
@@ -2110,7 +2005,7 @@ minute ago, or `waitsForAi` in Ready) a message the user sends (typed, a form's 
 `queued` with `state: "held"` (202, nothing starts) and survives a restart. It is read once, when the rest ends:
 the reset (the automatic continue, which then sends the first held message as its prompt with a hidden note to carry
 the cut-off work on, the rest in the same run, and no "continue"), `POST desk/try-now` (also `POST queued/:id`, the
-banner's Continue now), another Claude account with usage left, or someone who carries on (the new one gets them
+banner's Continue now), or someone who carries on (the new one gets them
 after the summary). A held message turns the automatic continue on (`limit.autoFor`: put back when the last one is
 taken back); so does a message of the user's that the cut-off run never read. It is edited (`PATCH queued/:id`) and taken back (`DELETE queued/:id`) like a queued one; a move of the
 card by hand (not to Ready) makes it `unsent`. Any other run that takes the ticket over takes the held messages along;
@@ -2123,8 +2018,7 @@ along; an automation's item waits in `queued` as before.
 is kept with `status: "held"`, `restsTill` (when known) and its words (`fullText` too when longer than 4,000
 characters), survives a restart and the 30-turn cut, and runs once that AI can run again (the limit watcher, every
 30 s). A turn the limit cuts off before it answered or changed a file is held again (`cutOff: true`): it waits for
-the reset its AI named (30 minutes when it named none), whatever the meters say. A guest pinned to a Claude account at
-its limit waits too. At most 3 held per guest (429 past that). `PATCH`/`DELETE`/`POST queued/:turnId` edit, take back and send it now; one that was sent meanwhile is a
+the reset its AI named (30 minutes when it named none), whatever the meters say. At most 3 held per guest (429 past that). `PATCH`/`DELETE`/`POST queued/:turnId` edit, take back and send it now; one that was sent meanwhile is a
 409 (`this message was already sent to @codex`), and one changed before it goes out is sent with its new words. After a
 restart it waits for its `restsTill` until the AI's meter is known again. An AI that isn't installed or signed in still
 fails at once.
@@ -2133,7 +2027,7 @@ fails at once.
 conversation that starts with the summary, the old chat kept in `earlierSessions` (`handoff.fromTeammate`,
 `handoff.toTeammate` when a teammate sat there), also between two teammates on the same AI. The summary names the
 plan's steps and the one it stopped at (`## <who>'s plan`, `[stopped here]`). `teammate`, `teammateAt`
-(now), `teammatePrompt`, `provider`, `model`, `effort` and `accountPin` come from the new one, in the same write; an AI's
+(now), `teammatePrompt`, `provider`, `model`, `effort` come from the new one, in the same write; an AI's
 own teammate leaves only `provider` (the ticket finds it by its AI, also after a rename). `POST /handoff` and a PATCH
 of `provider` hand the ticket to the AI by its own name (its teammate fields cleared; a model or effort the new AI
 takes stays). The old values are kept in `deskUndo` (hidden from views; `desk.undo` shows it) until the user's next
@@ -2143,17 +2037,15 @@ any the new one already read) wait for them again, or, when nobody rested, the u
 from other tickets and the board go out to the one who is back; the new one's chat stays as an earlier session
 `{sessionId, endedAt, provider, undone: true, who}`. Files changed meanwhile stay; the answer names them.
 
-**A ticket's teammate.** `POST /tickets` takes `teammate` (a teammate's name or an AI): its AI, model, effort,
-instructions and Claude account come with it, with `teammateAt` now (a model or effort the body names wins; another `provider` in the body loses to
+**A ticket's teammate.** `POST /tickets` takes `teammate` (a teammate's name or an AI): its AI, model, effort and
+instructions come with it, with `teammateAt` now (a model or effort the body names wins; another `provider` in the body loses to
 the teammate's AI, with any model or effort that AI doesn't know); 404 `There is no teammate
-@x on this board.`. A ticket about to start from Ready while its teammate rests (its AI, or its pinned Claude
-account, at its usage limit) or while no AI is signed in gets `waitsForAi {..., desk: true, nobody?}` and starts by
-itself once it can (Claude on any of its accounts has no meter of its own: its run finds the limit and rests as
-before). A resting teammate the user gives another AI carries on at each desk where it rests, on that AI.
+@x on this board.`. A ticket about to start from Ready while its AI is at its limit or no AI is signed in
+gets `waitsForAi {..., desk: true, nobody?}` and starts once it can. A change of AI also rechecks resting desks.
 
 **Who does tasks.** When a tool ticket is made (`POST /tickets` from a main ticket's run, `follow-up-work`, a feature's
 schedule or automation with nobody picked) a teammate is copied onto it: `teammate`, `teammateAt`, `teammatePrompt`, `provider`,
-`model`, `effort` and, when it is pinned to a Claude account, `accountPin`. A later change at the desk or of the
+`model`, `effort`. A later change at the desk or of the
 teammate leaves tasks that exist. Who, first match wins:
 
 1. the `teammate` of the call (a name or an AI's id): 404 `There is no teammate @x on this board.`, 400 with a `provider`
@@ -2327,6 +2219,7 @@ Run facts the contract tests pin down (`test/contract/runs-*.test.ts`):
   files); `backlog`, `review` and `done` don't. A run ends in `review` with `outcome` from the CKANBAN_RESULT line:
   `done`, `blocked`, `questions` saved as `needs_input`; no line is `done`; a failed run `failed` with the error output
   in `error`; Stop, or a move out of In Progress, `stopped`; the usage limit `limit` (with `limit.resetAt`, `message`).
+  A wait from a removed Claude sign-in omits its old reset time. The board checks normal Claude availability instead. A time the user chose stays in place.
   `questions` on a ticket with a follow-up set whose reply asks nothing (no "?", bold text, tap replies, form or card)
   is saved as `done`: it only waits for someone else (`waiting-outside.test.ts`).
 - The result's `summary` becomes an `ai` comment for `done` and `blocked`; for `questions` the comment is the final
@@ -2371,8 +2264,7 @@ Run facts the contract tests pin down (`test/contract/runs-*.test.ts`):
   lastTurnEndMs, lastChatAt, lastTitle, lastStatus, headAtEnd, turns}`), resumed on its next mention when its AI is the
   same and still has it, else started fresh (one status line says so); a resume the AI no longer has is retried once
   fresh. A second mention of a working guest waits (`queued`) and runs next; a fourth waiting one is refused (429).
-  The guest runs on its AI's own provider (its teammate's model, effort, prompt and Claude
-  account: a guest pinned to an account that is out fails at once with "Claude B is at its limit till 14:00, so ..."), with an Ask pass on this ticket (`CKANBAN_ASK`), for at most 30 minutes. The ticket's AI gets each new answer
+  The guest runs with its teammate's AI, model, effort and prompt, with an Ask pass on this ticket (`CKANBAN_ASK`), for at most 30 minutes. The ticket's AI gets each new answer
   (up to 1500 characters) and the guest's changed files once, as a `<ckanban-context note="Guests">` block with the
   user's next message (a steer, a new run's prompt, or the prompt of a work run), never with a message the board or
   another ticket sends (a huddle's wake, a follow-up). `notePending` turns false when the ticket's AI has read that
@@ -2508,8 +2400,8 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | POST | `/notify` | `{message, urgent?, why?}`; only this ticket's own run | 200 `Notifier.message()` result | 403, 400, `MessageError` |
 | POST | `/cap-continue` | `{addUsd}` | 202 `TicketView` | 403 run header, 400, 409 |
 | POST | `/stall` | `{action: "stop"\|"wait"\|"restart"}` | 200 `TicketView` | 403 run header, 400, 409 |
-| POST | `/limit` | `{action: "continue"}`, `{action: "run-without-chrome"}` (Claude accounts: run on B, lasting), `{action: "use-chrome-account"}` (Use A again: ends it) or `{auto: boolean}` | 202 `TicketView` for continue, 202 `{account, ticket}` for run-without-chrome, 200 `TicketView` for use-chrome-account and auto | 403 run header, 400, 409 |
-| GET | `/desk/options` | | 200 `{who, running, options: [{who, kind: "teammate"\|"ai", ai, aiName, modelLabel, canWork, why, restsTill, knows: "started"\|"worked"\|"visited"\|null, lastHere, visiting, desks, free, sameAi, loses: ["chrome"\|"connections"]}], resting: [{credit, name, restsTill, who: []}], likely, uses: {chrome, connections}}`: who can carry on here and why (knows this desk, at `desks` other open desks, `free`), what each would do without, who rests till when grouped by shared credit (an AI, or one Claude account when several), and the likely one (one who knows the desk, else the board's default teammate, else the first who can; another AI first). Options that can work and know the desk come first | 404 |
+| POST | `/limit` | `{action: "continue"}` or `{auto: boolean}` | 202 `TicketView` for continue, 200 `TicketView` for auto | 403 run header, 400, 409 |
+| GET | `/desk/options` | | 200 `{who, running, options: [{who, kind: "teammate"\|"ai", ai, aiName, modelLabel, canWork, why, restsTill, knows: "started"\|"worked"\|"visited"\|null, lastHere, visiting, desks, free, sameAi, loses: ["chrome"\|"connections"]}], resting: [{credit, name, restsTill, who: []}], likely, uses: {chrome, connections}}`: who can carry on here and why (knows this desk, at `desks` other open desks, `free`), what each would do without, who rests till when grouped by shared credit (one AI), and the likely one (one who knows the desk, else the board's default teammate, else the first who can; another AI first). Options that can work and know the desk come first | 404 |
 | POST | `/desk/settings` | user only, `{who, model, effort, expected?}`. Use a handle without @ or an AI id. The picker sends the opening `expected: {updatedAt, who, ai, sessionRevision, model, effort, ultracode}` (desk handle, effective AI, lowercase SHA-256 hex of the UTF-8 session id or null and raw overrides or null). A mismatch returns 409 without writing. Omit only for legacy callers. Null selects the teammate default. Unsupported inherited effort uses the model’s supported default or first offered effort. Claude edits and Claude teammate switches preserve legacy Ultracode. | 200 `TicketView` directly. No start. Changing teammates with a chat saves a summary and keeps the earlier chat, even on the same AI. Changing just model or effort keeps the current chat. | 400 missing field or incompatible choice, 403, 404 unknown teammate or ticket, 409 running, stopping, stale, linked chat switch or unavailable teammate |
 | POST | `/desk/pause` | user only, `{}` | 202 `TicketView`. Only this run stops. For an In Progress reply waiting for the folder, clears `slotWait` and holds its queued input until Resume. Wait for `running: false` and `outcome: "stopped"` before editing or resuming. | 403, 404, 409 no run or queued folder reply |
 | POST | `/desk/resume` | user only, `{}` | 202 `TicketView`. Continues the stopped ticket with its saved settings and any held messages. A paused or stuck plan stays put. New chat or plan Resume can restart it. | 403, 404, 409 running, changed or not stopped |
@@ -2517,7 +2409,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | POST | `/desk/undo` | user only | 200 `{ticket, undone: {who, from, stopped, files: [{path, how}], moreFiles, message}}` | 403, 409 nothing to undo (`There is nothing to undo at this desk any more.`), or the one before was deleted (`@x was deleted, so it can't come back to this desk.`; `desk.undo` is left out then) |
 | POST | `/desk/wait` | `{at?}` (ISO, still to come); user only | 200 `TicketView`: it starts again by itself at `at` (none: at its known reset), also after the day's automatic continues are used up or were turned off (`limit.userSet` / `waitsForAi.userSet`; due exactly at `at`) | 403, 400 bad or past `at`, or no `at` with an unknown reset, 409 nobody rests here |
 | POST | `/desk/try-now` | user only | 202 `TicketView`: the rest ends now with the first held message (today's Continue now) | 403, 409 |
-| GET | `/handoff` | | 200 `{provider, chat, running, paused, uses: {chrome, connections}, ais: [{id, name, ready, why, atLimit, resetAt, current}]}`: `provider` the ticket's AI, `chat` its chat's AI (null: no chat yet), `paused` waiting at its usage limit, `uses.chrome` why it needs Claude in Chrome (`used`, `browser`, `needs`, `tag`) or null, `uses.connections` it called a claude.ai connector; `ais` Codex first, then Claude, Gemini, Grok: `ready` installed and signed in (the kept `/api/providers` probe; true before the first probe), `why` plain words when not, `atLimit` and `resetAt` (ISO or null) from Codex's, Gemini's and Grok's plan meters, for Claude when every Claude account is out of usage (reset: the first one back), and for the AI whose limit pauses this ticket (`limit.resetAt`) | 404 |
+| GET | `/handoff` | | 200 `{provider, chat, running, paused, uses: {chrome, connections}, ais: [{id, name, ready, why, atLimit, resetAt, current}]}`: `provider` the ticket's AI, `chat` its chat's AI (null: no chat yet), `paused` waiting at its usage limit, `uses.chrome` why it needs Claude in Chrome (`used`, `browser`) or null, `uses.connections` it called a claude.ai connector; `ais` Codex first, then Claude, Gemini, Grok: `ready` installed and signed in (the kept `/api/providers` probe; true before the first probe), `why` plain words when not, `atLimit` and `resetAt` (ISO or null) from Codex's, Gemini's and Grok's plan meters, for Claude when its saved usage has a full window (latest reset among full windows), and for the AI whose limit pauses this ticket (`limit.resetAt`) | 404 |
 | POST | `/handoff` | `{provider}`; user only | 202 `{ticket: TicketView, handoff: {from, to, at, reason, summaryFile, summary, earlier}}`: the hand-off (see "Hand-off to another AI"), then the new AI starts at once with the chat message `Continue the work on this ticket. You take over from Claude: the hand-off summary below says where it stands.` (the usual chat path; the summary goes at the end of its prompt) | 403 run or huddle header; 400 no provider, an unknown AI, the same AI as the chat's, no chat yet (`This ticket has no chat yet: pick Codex in its settings instead.`); 409 running (`Claude is working on this ticket right now: stop it first, then hand it to Codex.`), the AI isn't set up (`Codex isn't installed on this Mac. Set it up in Settings, then hand the ticket over.` / `... isn't signed in. ...`), at its limit (`Codex is at its usage limit until 18:30: pick another AI.`) |
 | POST | `/check-pr` | | 200 `{state, ticket}` | |
 | POST | `/pr/refresh` | `{force?}` | 200 `{pr, ticket}` | `PrError`, 502 |

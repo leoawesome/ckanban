@@ -1,20 +1,11 @@
-// Plan usage at a glance, shared by the header (meters and popup) and the phone More sheet: one row per Claude account
-// (or "Claude" alone), then each other AI that reports plan windows, each with its 5-hour and longer window side by
-// side. The words and rules live in planRows.ts.
-import { useEffect, useRef, useState } from "react";
-import { ChevronRightIcon, RefreshIcon } from "../../components/icons";
-import { toast } from "../../components/toast";
-import { api } from "../../lib/api";
+import { RefreshIcon } from "../../components/icons";
 import { fullTime, timeAgo } from "../../lib/time";
 import { machine } from "../../lib/host";
 import { useNow } from "../../hooks/useNow";
 import type { UsageState } from "../../hooks/useUsage";
-import type { ClaudeAccountsState } from "../../lib/api/types/claudeAccounts";
 import { reloadProviders, useProviders } from "../../hooks/useProviders";
 import { AvatarFace, useAvatar } from "../avatar/AvatarFace";
-import { switchedText } from "../claudeAccounts/accountsText";
-import { reloadAccounts, setAccounts, useAccountsRead, useClaudeAccounts } from "../claudeAccounts/useClaudeAccounts";
-import { cellReset, claudeRows, foldMeters, meterPercent, meterSays, meterText, meterTip, moreUsageAlert, noteText, otherRows, rowChips, runsLine, settleRows, switchWarning, type PlanCell, type PlanRow } from "./planRows";
+import { cellReset, claudeRows, foldMeters, meterPercent, meterSays, meterText, meterTip, moreUsageAlert, noteText, otherRows, rowChips, runsLine, settleRows, type PlanCell, type PlanRow } from "./planRows";
 import { staleNote, usageError, usageTone } from "./usage";
 
 /** What the board's runs line says; null while its tickets load. */
@@ -29,46 +20,33 @@ export interface BoardRuns {
   awake: boolean;
 }
 
-/** Every row: Claude's accounts first, then the other AIs. */
-export function usePlanRows(state: UsageState): { rows: PlanRow[]; accounts: ClaudeAccountsState | null } {
-  const accounts = useClaudeAccounts();
+export function usePlanRows(state: UsageState): { rows: PlanRow[] } {
   const providers = useProviders();
   // Every 30s, so a window whose reset time passes flips to "Reset, updating" without a reload.
   const now = useNow();
-  return { rows: settleRows([...claudeRows(accounts, state.usage, state.plan), ...otherRows(providers, now)], now), accounts };
+  return { rows: settleRows([...claudeRows(state.usage, state.plan), ...otherRows(providers, now)], now) };
 }
 
-/** The phone More dot's part: "Claude B is full" when the account in use, Chrome's or another AI is full. */
 export function useUsageSummary(state: UsageState) {
-  const { rows, accounts } = usePlanRows(state);
-  const read = useAccountsRead();
-  // The fallback Claude usage row isn't evidence of an account.
-  const count = accounts && read === "ready"
-    ? accounts.accounts.length + rows.filter(row => row.bot !== "claude").length
-    : null;
-  return { alert: moreUsageAlert(rows), count };
+  const { rows } = usePlanRows(state);
+  return { alert: moreUsageAlert(rows), count: rows.length };
 }
 
-/** Ask for everything again: Claude's usage, the accounts and the other AIs (the refresh button). */
-export const reloadAll = (state: UsageState) => { state.load(); reloadAccounts(); reloadProviders(); };
+export const reloadAll = (state: UsageState) => { state.load(); reloadProviders(); };
 
-/** The AI's face, with the account letter in the corner when there are several Claude accounts. Decorative. */
 export function RowFace({ row, size }: { row: PlanRow; size: number }) {
   const look = useAvatar(row.bot);
   return (
     <span className="plan-face" aria-hidden>
       <AvatarFace look={look} size={size} />
-      {row.letter && <span className="plan-letter">{row.letter}</span>}
     </span>
   );
 }
 
-/** The header meters: one per row with numbers, the account new runs use outlined, more than 6 folded into "+N". */
 export function UsageMeters({ rows, onOpen, open }: { rows: PlanRow[]; onOpen: () => void; open: boolean }) {
   const now = useNow();
   const { shown, more } = foldMeters(rows);
   if (!shown.length) return null;
-  const several = rows.filter((r) => r.bot === "claude").length > 1;
   const says = `Plan usage: ${shown.map(meterSays).join("; ")}${more ? `; and ${more} more` : ""}`;
   return (
     <div className="plan-meters" role="group" aria-label={says}>
@@ -78,7 +56,7 @@ export function UsageMeters({ rows, onOpen, open }: { rows: PlanRow[]; onOpen: (
         const id = `meter-tip-${r.key.replace(/\W/g, "-")}`;
         return (
           <span key={r.key} className="plan-meter-wrap">
-            <button type="button" className={`plan-meter ${tone}${several && r.inUse ? " on" : ""}`} aria-haspopup="dialog" aria-expanded={open}
+            <button type="button" className={`plan-meter ${tone}`} aria-haspopup="dialog" aria-expanded={open}
               aria-label={meterSays(r)} aria-describedby={id} onClick={onOpen}>
               <RowFace row={r} size={20} />
               {meterText(r)}
@@ -114,8 +92,7 @@ function Cell({ cell, label, now }: { cell: PlanCell | null; label: string; now:
   );
 }
 
-/** One row: face, name, plan and chips, then the two window columns. A Claude account's row switches new runs to it. */
-function Row({ row, now, onUse, busy }: { row: PlanRow; now: number; onUse?: (row: PlanRow) => void; busy: boolean }) {
+function Row({ row, now }: { row: PlanRow; now: number }) {
   const chips = rowChips(row);
   const body = (
     <>
@@ -137,15 +114,7 @@ function Row({ row, now, onUse, busy }: { row: PlanRow; now: number; onUse?: (ro
       </span>
     </>
   );
-  const pick = !!onUse && !!row.accountId && !row.signedOut;
-  const cls = `plan-row${row.inUse ? " on" : ""}${pick && !row.inUse ? " pick" : ""}`;
-  if (!pick) return <li className={cls}><div className="plan-row-body">{body}</div></li>;
-  return (
-    <li className={cls}>
-      <button type="button" className="plan-row-body" aria-pressed={row.inUse} disabled={busy}
-        title={row.inUse ? "New runs use this account" : `Use ${row.letter} for new runs`} onClick={() => onUse!(row)}>{body}</button>
-    </li>
-  );
+  return <li className="plan-row"><div className="plan-row-body">{body}</div></li>;
 }
 
 /** The head: "Plan usage", when it was updated, and the refresh button. */
@@ -163,32 +132,15 @@ export function PlanHead({ state }: { state: UsageState }) {
   );
 }
 
-const failed = (e: unknown) => toast((e as Error)?.message || "The board didn't answer. Try again.", { tone: "error" });
-
-/**
- * The list: the note (only when it has something to say), the stale or error line, the rows and the runs line with
- * "Claude accounts ›". `board`: undefined without a board, null while its tickets load.
- */
-export function PlanList({ state, rows, accounts, board, onAccounts, accountsRef }: {
-  state: UsageState; rows: PlanRow[]; accounts: ClaudeAccountsState | null; board?: BoardRuns | null; onAccounts: () => void;
-  accountsRef?: React.Ref<HTMLButtonElement>;
+export function PlanList({ state, rows, board }: {
+  state: UsageState; rows: PlanRow[]; board?: BoardRuns | null;
 }) {
   const now = useNow();
-  const [busy, setBusy] = useState(false);
   const error = usageError(state.usage);
   const stale = staleNote(state.usage);
-  const note = noteText(rows, accounts, now);
+  const note = noteText(rows, now);
   const claude = rows.filter((r) => r.bot === "claude");
   const others = rows.filter((r) => r.bot !== "claude");
-  const use = (r: PlanRow) => {
-    if (!accounts || !r.accountId || r.accountId === accounts.active || busy) return;
-    const id = r.accountId;
-    setBusy(true);
-    api.claudeAccountUse(id)
-      .then((next) => { setAccounts(next); toast(switchedText(next, id, switchWarning(rows, next, id))); })
-      .catch(failed)
-      .finally(() => setBusy(false));
-  };
   return (
     <>
       {note && <p className="plan-note" role="status">{note}</p>}
@@ -196,21 +148,13 @@ export function PlanList({ state, rows, accounts, board, onAccounts, accountsRef
       {stale && <p className="usage-stale">{stale}</p>}
       {!state.usage && !claude.some((r) => r.short || r.long) && <p className="muted small">Loading…</p>}
       <ul className="plan-rows" aria-label="Plan usage per AI">
-        {claude.map((r) => <Row key={r.key} row={r} now={now} onUse={claude.length > 1 ? use : undefined} busy={busy} />)}
+        {claude.map((r) => <Row key={r.key} row={r} now={now} />)}
         {others.length > 0 && <li className="plan-sep" aria-hidden />}
-        {others.map((r) => <Row key={r.key} row={r} now={now} busy={false} />)}
+        {others.map((r) => <Row key={r.key} row={r} now={now} />)}
       </ul>
       <div className="plan-foot">
         <span className="plan-runs">{board === undefined ? "" : board === null ? "Loading the board…" : runsLine(board, machine())}</span>
-        <button type="button" ref={accountsRef} className="plan-link" onClick={onAccounts}>Claude accounts <ChevronRightIcon size={14} aria-hidden /></button>
       </div>
     </>
   );
-}
-
-/** Moves focus to the element when `on` turns true (the view that just opened). */
-export function useFocusOn<T extends HTMLElement>(on: boolean) {
-  const ref = useRef<T>(null);
-  useEffect(() => { if (on) ref.current?.focus(); }, [on]);
-  return ref;
 }

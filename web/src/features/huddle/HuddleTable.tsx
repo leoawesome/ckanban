@@ -12,8 +12,7 @@ import { participantMood } from "../avatar/avatarMood";
 import { useProviders } from "../../hooks/useProviders";
 import { isForYou, members, participantActivity } from "./huddle";
 import { participantRole } from "./huddleText";
-import { aiName, choiceText, lookFirst, nowChoice, seatAi, seatChoiceText, seatView, sheetText, type AccountLike, type SeatView } from "./runningSeatText";
-import { useClaudeAccounts } from "../claudeAccounts/useClaudeAccounts";
+import { aiName, choiceText, lookFirst, seatAi, seatView, sheetText, type SeatView } from "./runningSeatText";
 
 /** The table's seat cap: past it, the rest fold into a "+N" chair that opens the list. */
 export const TABLE_SEATS = 8;
@@ -36,24 +35,17 @@ export function useWidth(ref: React.RefObject<HTMLElement | null>): number {
   return w;
 }
 
-/** The Claude accounts as the seats name them (account words show only with two or more). */
-export function useSeatAccounts(): AccountLike[] | null {
-  const s = useClaudeAccounts();
-  return useMemo(() => s?.accounts?.map(({ id, name }) => ({ id, name })) ?? null, [s]);
-}
-
 /** Every seat's view: members in roster order (@main, or the host, first). */
 export function useSeats(h: Huddle, messages: HuddleMessage[]): Seat[] {
   const closed = h.status === "closed";
   const since = h.forYouSince ?? 0;
-  const accounts = useSeatAccounts();
   return useMemo(() => {
     const tagging = new Set(closed ? [] : messages.filter((m) => isForYou(m, since)).map((m) => m.from));
     const ps = members(h);
     const head = h.host ?? "main";
     const ordered = [...ps.filter((p) => p.handle === head), ...ps.filter((p) => p.handle !== head)];
-    return ordered.map((p) => ({ p, v: seatView(p, { closed, waitingOnYou: tagging.has(p.handle), accounts }) }));
-  }, [h, messages, closed, since, accounts]);
+    return ordered.map((p) => ({ p, v: seatView(p, { closed, waitingOnYou: tagging.has(p.handle) }) }));
+  }, [h, messages, closed, since]);
 }
 
 /** A seat's face: its look with the AI it runs on now (badge) and its mood (the grey paused face with a clock). */
@@ -62,13 +54,14 @@ export function SeatFace({ p, size, closed }: { p: HuddleParticipant; size: numb
   return <FaceWithAi look={look} ai={seatAi(p)} mood={participantMood(p, closed)} size={size} />;
 }
 
-/** "Codex · Sol" or "Claude · account B · Opus" under a seat (@main: "Claude · account A"); a fallen-back seat says
- *  "now Claude Opus" or "now Claude account A · Opus" (warn). */
-function seatSub(p: HuddleParticipant, providers: ReturnType<typeof useProviders>, accounts: AccountLike[] | null): { text: string; warn: boolean } | null {
-  // "account B" stays on one line when the seat's line wraps.
-  const text = seatChoiceText(p, providers, accounts)?.replace(/account (\S+)/g, "account\u00a0$1");
-  if (!text) return null;
-  return p.ai?.state === "fallback" ? { text: `now ${text.replace(" · ", " ")}`, warn: true } : { text, warn: false };
+/** "Codex · Sol" under a seat; a fallen-back seat says "now Claude Opus" (warn). */
+function seatSub(p: HuddleParticipant, providers: ReturnType<typeof useProviders>): { text: string; warn: boolean } | null {
+  if (p.ai) {
+    const now = choiceText(p.ai.now, providers, true);
+    return p.ai.state === "fallback" ? { text: `now ${now.replace(" · ", " ")}`, warn: true } : { text: now, warn: false };
+  }
+  const ai = seatAi(p);
+  return ai ? { text: aiName(ai), warn: false } : null;
 }
 
 /** The words a screen reader reads for a seat (the face itself is decorative). */
@@ -76,7 +69,7 @@ const seatLabel = (s: Seat, sub: string | null) => `@${s.p.handle}${sub ? `, ${s
 
 function SeatButton({ s, closed, open, onOpen, lead }: { s: Seat; closed: boolean; open: boolean; onOpen: (h: string) => void; lead: boolean }) {
   const providers = useProviders();
-  const sub = seatSub(s.p, providers, useSeatAccounts());
+  const sub = seatSub(s.p, providers);
   return (
     <button className={`hd-seat${open ? " open" : ""}${lead ? " lead" : ""}`} onClick={() => onOpen(s.p.handle)} aria-haspopup="dialog"
       aria-label={seatLabel(s, sub?.text ?? null)} title={participantActivity(s.p, closed)}>
@@ -180,7 +173,6 @@ export function FaceStrip({ h, seats, open, onOpen, speaking = null }: {
   h: Huddle; seats: Seat[]; open: string | null; onOpen: (handle: string) => void; speaking?: string | null;
 }) {
   const closed = h.status === "closed";
-  const accounts = useSeatAccounts();
   return (
     <div className="hd-strip" role="group" aria-label="People at the table">
       {lookFirst(seats.map((s) => ({ ...s, flag: s.v.flag }))).map((s) => {
@@ -188,7 +180,7 @@ export function FaceStrip({ h, seats, open, onOpen, speaking = null }: {
         return (
           <button key={s.p.handle} className={`hd-strip-seat${open === s.p.handle ? " open" : ""}${s.v.flag ? " need" : talk ? " talk" : ""}`}
             onClick={() => onOpen(s.p.handle)} aria-haspopup="dialog"
-            aria-label={stripLabel(s, seatChoiceText(s.p, null, accounts), talk)} title={participantActivity(s.p, closed)}>
+            aria-label={stripLabel(s, seatSub(s.p, null)?.text ?? null, talk)} title={participantActivity(s.p, closed)}>
             <span className="hd-seat-face" aria-hidden>
               <SeatFace p={s.p} size={36} closed={closed} />
               <span className={`hd-strip-dot ${dotOf(s)}`} />
@@ -205,10 +197,10 @@ export function FaceStrip({ h, seats, open, onOpen, speaking = null }: {
 }
 
 /** One line for a seat that needs a look ("Saved: Codex Astra · now: Claude Opus"). */
-function lookLine(s: Seat, providers: ReturnType<typeof useProviders>, accounts: AccountLike[] | null): string {
+function lookLine(s: Seat, providers: ReturnType<typeof useProviders>): string {
   const ai = s.p.ai;
   switch (s.v.flag) {
-    case "fallback": return `Saved: ${choiceText(ai!.saved, providers, true, accounts).replace(" · ", " ")} · now: ${choiceText(nowChoice(s.p) ?? ai!.now, providers, true, accounts).replace(" · ", " ")}`;
+    case "fallback": return `Saved: ${choiceText(ai!.saved, providers, true).replace(" · ", " ")} · now: ${choiceText(ai!.now, providers, true).replace(" · ", " ")}`;
     case "waiting":
     case "paused": return `${ai?.reason ?? "Its AI can't run"} · ${s.v.status}`;
     case "new": return `New · added from the gallery, on ${aiName(ai?.now.provider)}`;
@@ -220,7 +212,6 @@ function lookLine(s: Seat, providers: ReturnType<typeof useProviders>, accounts:
 /** Beside the chat: the seats that need a look. It keeps its place while the huddle runs (none: one quiet line) and hides once closed. */
 export function NeedsLook({ h, seats, open, onOpen }: { h: Huddle; seats: Seat[]; open: string | null; onOpen: (handle: string) => void }) {
   const providers = useProviders();
-  const accounts = useSeatAccounts();
   const closed = h.status === "closed";
   const list = lookFirst(seats.filter((s) => s.v.flag).map((s) => ({ ...s, flag: s.v.flag })));
   if (closed) return null;
@@ -235,7 +226,7 @@ export function NeedsLook({ h, seats, open, onOpen }: { h: Huddle; seats: Seat[]
           <span aria-hidden><SeatFace p={s.p} size={32} closed={closed} /></span>
           <span className="hd-look-text">
             <span className="hd-look-name"><b>@{s.p.handle}</b>{s.v.flag === "new" && <span className="hd-new-chip">new</span>}</span>
-            <small className={s.v.flag === "new" ? "" : s.v.flag === "you" ? "q" : "warn"}>{lookLine(s, providers, accounts)}</small>
+            <small className={s.v.flag === "new" ? "" : s.v.flag === "you" ? "q" : "warn"}>{lookLine(s, providers)}</small>
           </span>
         </button>
       ))}
@@ -255,9 +246,8 @@ export function SeatSheet({ h, p, onClose, onMessage, onOpenTeammate, onWork, on
 }) {
   const providers = useProviders();
   const closed = h.status === "closed";
-  const accounts = useSeatAccounts();
-  const v = seatView(p, { closed, waitingOnYou: false, accounts });
-  const t = sheetText(p, providers, undefined, accounts);
+  const v = seatView(p, { closed, waitingOnYou: false });
+  const t = sheetText(p, providers, undefined);
   const role = p.handle === "main" ? (h.host ? "at the desk" : "runs the huddle") : participantRole(p);
   const teammate = p.kind === "agent" && p.preset && !p.gone ? p.preset : null;
   return (

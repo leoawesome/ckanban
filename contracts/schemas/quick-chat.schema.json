@@ -95,12 +95,12 @@
         "offer": { "type": ["object", "null"], "additionalProperties": true },
         "unsent": { "type": "string" }
       },
-      "description": "A reply that didn't start, or stopped at a limit, because every account the chat may use is out of usage or signed out: the 409 AccountBlock body plus the message that would go on (cleared by the next message). account-gone and a filled offer: older versions."
+      "description": "A reply that didn't start, or stopped at a limit, because the AI is out of usage or signed out: the 409 AccountBlock body plus the message that would go on (cleared by the next message). account-gone and a filled offer: older versions."
     },
     "ai": {
       "type": "string",
       "pattern": "^(claude:[A-Za-z0-9_-]{1,32}|codex|gemini|grok)$",
-      "description": "The AI the chat runs on; missing or claude:<account id>: Claude, on whichever account has usage left."
+      "description": "The AI the chat runs on; missing or claude:<account id>: Claude."
     },
     "teammate": {
       "type": "string",
@@ -119,13 +119,6 @@
       "type": ["string", "null"],
       "description": "The teammate the current conversation is with; another one starts a fresh conversation."
     },
-    "claudeAccount": {
-      "type": "object",
-      "additionalProperties": true,
-      "required": ["id", "name"],
-      "properties": { "id": { "type": "string" }, "name": { "type": "string" } },
-      "description": "The Claude account the last reply ran on (only with several accounts)."
-    },
     "accountSwaps": {
       "type": "array",
       "maxItems": 50,
@@ -135,7 +128,7 @@
         "required": ["at", "text"],
         "properties": { "at": { "type": "string", "format": "date-time" }, "text": { "type": "string" } }
       },
-      "description": "Each change of Claude account, as the line the conversation shows."
+      "description": "Legacy change of Claude account, as the line the conversation shows."
     },
     "provider": {
       "type": [

@@ -76,7 +76,30 @@ fn plain(m: &Map<String, Value>, k: &str) -> String {
 }
 
 impl Tk {
-    pub fn from_json(json: Map<String, Value>, corrupt: bool) -> Tk {
+    pub fn from_json(mut json: Map<String, Value>, corrupt: bool) -> Tk {
+        // Ignore old routing choices without rewriting files or discarding a real wait or Chrome pick.
+        for key in ["accountPin", "claudeAccount", "accountSwap", "noChromeRun", "ranWithoutChrome"] {
+            json.shift_remove(key);
+        }
+        if let Some(Value::Object(limit)) = json.get_mut("limit") {
+            // Only the normal sign-in ("default") still owns its reset. Keep this distinction
+            // through edits to the wait, without retaining the old account id.
+            if limit.get("account").and_then(Value::as_str).is_some_and(|id| !id.is_empty() && id != "default")
+                && limit.get("provider").and_then(Value::as_str).unwrap_or("claude") == "claude"
+            {
+                limit.insert("recheckClaude".into(), Value::Bool(true));
+            }
+            // No current reset is known until the normal sign-in reports a limit.
+            if truthy(limit.get("recheckClaude")) && !truthy(limit.get("userSet")) {
+                limit.shift_remove("resetAt");
+            }
+            for key in ["account", "chrome", "chromeWhy"] {
+                limit.shift_remove(key);
+            }
+        }
+        if let Some(Value::Object(wait)) = json.get_mut("waitsForAi") {
+            wait.shift_remove("account");
+        }
         let order = json.get("order").and_then(Value::as_f64).unwrap_or(f64::NAN);
         let tags = match json.get("tags") {
             Some(Value::Array(a)) => a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect(),
@@ -187,6 +210,23 @@ impl Tk {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_choices_drop_automatic_reset_and_keep_browser() {
+        let t = Tk::parse("t_1", "---\nid: t_1\naccountPin: b\nnoChromeRun: {account: b}\nchrome: work\nlimit: {account: b, chrome: true, resetAt: later, auto: true}\n---\n", "now");
+        assert!(t.get("accountPin").is_none() && t.get("noChromeRun").is_none());
+        assert_eq!(t.s("chrome"), Some("work"));
+        assert_eq!(t.get("limit"), Some(&serde_json::json!({"auto":true,"recheckClaude":true})));
+    }
+
+    #[test]
+    fn keep_real_and_picked_resets() {
+        for fields in ["account: default", "account: b, userSet: true", "account: b, provider: codex", "auto: true"] {
+            let raw = format!("---\nid: t_1\nlimit: {{{fields}, resetAt: later}}\n---\n");
+            let t = Tk::parse("t_1", &raw, "now");
+            assert_eq!(t.get("limit").unwrap()["resetAt"], "later");
+        }
+    }
 
     #[test]
     fn fields_like_bun() {

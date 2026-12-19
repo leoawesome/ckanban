@@ -198,13 +198,9 @@ test("Make ticket carries the chat's answered boxes: the ticket's chat shows the
   expect((await phone(d, "POST", `${base}/${id}/key-cards/tu_keys`, { self: true })).status).toBe(409);
 });
 
-test("a box answer when every Claude account is out starts no run: the chat says until when and keeps what it would have sent", async () => {
+test("a box answer when it is out starts no run: the chat says until when and keeps what it would have sent", async () => {
   const id = await askedChat("answer me later");
-  // After the box showed, both accounts run out of usage; B is signed in.
-  const accounts = { accounts: [{ id: "default", name: "A" }, { id: "b", name: "B" }], active: "default", chrome: "default", home: "default", auto: true, out: { default: Date.now() + 3 * 3_600_000, b: Date.now() + 2 * 3_600_000 } };
-  mkdirSync(join(d.home, "claude-accounts", "b"), { recursive: true });
-  writeFileSync(join(d.home, "claude-accounts", "b", ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "x" } }));
-  writeFileSync(join(d.home, "claude-accounts.json"), JSON.stringify(accounts, null, 2));
+  writeFileSync(join(d.home, "usage-last.json"), JSON.stringify({last:{windows:[{percent:100,resetsAt:new Date(Date.now()+3600000).toISOString()}]}}));
   try {
     const runs = () => readJsonl(argsFile).filter((a: any) => !a.side && !a.args.includes("/context")).length;
     const before = runs();
@@ -213,12 +209,12 @@ test("a box answer when every Claude account is out starts no run: the chat says
       const v = (await d.api("GET", `${base}/${id}`)).data;
       return v && !v.running && v.error ? v : null;
     }, 20_000, "the refusal on the chat");
-    expect(c.error).toMatch(/ is resting: every Claude account is out of usage until .+\.$/);
+    expect(c.error).toMatch(/ is resting: it is out of usage until .+\.$/);
     expect(c.accountBlock).toMatchObject({ error: c.error, code: "account-out", ai: "claude", offer: null });
     expect(typeof c.accountBlock.until).toBe("string");
     expect(c.accountBlock.unsent).toContain('hidden="resume"');
     expect(runs()).toBe(before);
   } finally {
-    rmSync(join(d.home, "claude-accounts.json"), { force: true });
+    rmSync(join(d.home, "usage-last.json"), { force: true });
   }
 });

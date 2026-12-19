@@ -25,7 +25,6 @@ use tokio::sync::watch;
 
 use super::ai::{self, Talk};
 use super::index::{CHAT_PAGE, Chat, ChatIndex};
-use ckanban_core::claude_accounts::{self as claude_accounts, Accounts};
 use crate::team::ai::{RunOn, run_on, saved_for};
 use crate::team::who::Who;
 use super::text::{self, CONTINUE_TEXT, Draft, DraftTracker, MESSAGE_MAX, TITLE_MAX};
@@ -164,6 +163,7 @@ pub struct QuickChats {
     /// board.
     connections: std::sync::OnceLock<Arc<crate::runs::connections::Connections>>,
     team: std::sync::OnceLock<Arc<crate::team::Team>>,
+    claude_login: std::sync::OnceLock<Arc<dyn crate::provider::catalog::ClaudeLogin>>,
     browser_runs: std::sync::OnceLock<Weak<crate::runloop::RunLoop>>,
     chrome_on: std::sync::OnceLock<Arc<dyn Fn(&str) -> bool + Send + Sync>>,
     /// Saves a key box's keys for a board (board mode sets it; the same store as a ticket's key box).
@@ -173,16 +173,8 @@ pub struct QuickChats {
     mask_json: std::sync::OnceLock<crate::tickets::writer::TextMask>,
     /// Key and Connect boxes being answered right now (`slug/id/box`).
     pub(crate) answering: Mutex<HashSet<String>>,
-    /// Whether a Claude account is signed in, as the board's background check last saw it (board mode sets it;
-    /// None from it, or without it: asked now with `claude_accounts::signed_in`).
-    account_signed_in: std::sync::OnceLock<Arc<dyn Fn(&str) -> Option<bool> + Send + Sync>>,
 }
 
-/// The most notes of an account change a chat keeps (the newest).
-const SWAPS_MAX: usize = 50;
-
-/// What the AI gets when its reply was cut off by a usage limit and goes on with another account, or is sent again
-/// after one. Never shown in the chat.
 fn limit_resume() -> String {
     crate::prompts::js::context(
         "Board: carry on after a usage limit",
@@ -191,14 +183,9 @@ fn limit_resume() -> String {
     )
 }
 
-/// What a chat's run on AI `ai` (and Claude `account`) changes in its setup: the model and effort of its teammate
-/// (`on`), else the board's for that AI. Another AI gets the same access a Claude chat has. A Claude chat runs on the
-/// account picked for this reply (Claude in Chrome then only on Chrome's account).
-fn fit_to_ai(setup: &mut RunSetup, profile: &Map<String, Value>, ai: &str, on: Option<&RunOn>, account: Option<String>) {
+fn fit_to_ai(setup: &mut RunSetup, profile: &Map<String, Value>, ai: &str, on: Option<&RunOn>) {
     if ai != crate::provider::CLAUDE {
         (setup.model, setup.effort) = crate::provider::board_model(Some(profile), ai);
-    } else {
-        setup.account = account;
     }
     if let Some(on) = on {
         setup.model = on.model.clone().or(setup.model.take());
@@ -206,13 +193,9 @@ fn fit_to_ai(setup: &mut RunSetup, profile: &Map<String, Value>, ai: &str, on: O
     }
 }
 
-/// How a reply goes round again: in a new conversation after the old one was lost (`healed`), or with another message
-/// (`prompt`) on another account after a usage limit (`swaps` so far).
 #[derive(Clone, Default)]
 struct Again {
     healed: bool,
-    prompt: Option<String>,
-    swaps: usize,
 }
 
 fn key(slug: &str, id: &str) -> String {
@@ -291,13 +274,13 @@ impl QuickChats {
                 key_env: std::sync::OnceLock::new(),
                 connections: std::sync::OnceLock::new(),
                 team: std::sync::OnceLock::new(),
+                claude_login: std::sync::OnceLock::new(),
                 browser_runs: std::sync::OnceLock::new(),
                 chrome_on: std::sync::OnceLock::new(),
                 save_keys: std::sync::OnceLock::new(),
                 mask_text: std::sync::OnceLock::new(),
                 mask_json: std::sync::OnceLock::new(),
                 answering: Mutex::new(HashSet::new()),
-                account_signed_in: std::sync::OnceLock::new(),
             }
         })
     }
@@ -338,19 +321,6 @@ impl QuickChats {
         let _ = self.mask_json.set(mask);
     }
 
-    /// Board mode plugs in what its background check last saw of each Claude account's sign-in.
-    pub fn set_account_signed_in(&self, f: Arc<dyn Fn(&str) -> Option<bool> + Send + Sync>) {
-        let _ = self.account_signed_in.set(f);
-    }
-
-    /// Whether Claude account `id` is signed in: the board's last check, else asked now (a credentials file or the
-    /// Keychain item's presence, a few ms). Blocking.
-    fn account_is_signed_in(&self, id: &str) -> bool {
-        match self.account_signed_in.get().and_then(|f| f(id)) {
-            Some(yes) => yes,
-            None => claude_accounts::signed_in(&self.dir.root, id),
-        }
-    }
 
     /// The board's teammates, from memory. None without a team (tests).
     fn who(&self, slug: &str) -> Option<Arc<Who>> {
@@ -362,21 +332,28 @@ impl QuickChats {
         ai::talk(c, self.who(slug).as_deref())
     }
 
-    /// The Claude account a reply of `talk` starts on now (None for another AI), or why it can't start, as the 409
-    /// answer's body (`ai::block`): every account it may use is out of usage or signed out, or another AI is at its
-    /// limit. Blocking (the small accounts file, and the accounts' saved usage).
-    pub fn ready(&self, talk: &Talk) -> Result<Option<String>, Value> {
+    pub fn set_claude_login(&self, login: Arc<dyn crate::provider::catalog::ClaudeLogin>) {
+        let _ = self.claude_login.set(login);
+    }
+
+    pub fn ready(&self, talk: &Talk) -> Result<(), Value> {
         let now = now_ms();
         let clock = |at: f64| crate::runloop::limit::clock_time(at, now);
         if talk.ai == crate::provider::CLAUDE {
-            let list = Accounts::load(&self.dir.root);
-            return ai::pick_account(talk, &list, &self.dir.root, now, &|id| self.account_is_signed_in(id), &clock).map(Some);
+            if self.claude_login.get().and_then(|login| login.signed_in()) == Some(false) {
+                let error = if talk.face == talk.ai { format!("{} is signed out.", talk.name) } else { format!("{} can't answer now: Claude is signed out.", talk.name) };
+                return Err(ai::block(&talk.face, "account-signed-out", error, None));
+            }
+            return match ckanban_core::usage::full_until(&self.dir.root, now) {
+                Some(t) => Err(self.other_out(talk, Some(t), &clock)),
+                None => Ok(()),
+            };
         }
         // Only a limit with a known reset: not set up or signed out is left to the run, which says what is missing.
-        let till = self.team.get().map(|t| t.work(talk.ai, None)).filter(|w| !w.can).and_then(|w| w.rests_till);
+        let till = self.team.get().map(|t| t.work(talk.ai)).filter(|w| !w.can).and_then(|w| w.rests_till);
         match till.as_deref().and_then(ckanban_core::time::parse_date).filter(|t| *t > now) {
             Some(t) => Err(self.other_out(talk, Some(t), &clock)),
-            None => Ok(None),
+            None => Ok(()),
         }
     }
 
@@ -395,9 +372,8 @@ impl QuickChats {
     }
 
     /// What a chat with `id` (an AI or a teammate's face id) saves: Err 400 for an id the board doesn't know now.
-    /// Blocking (the small accounts file).
     pub fn fields_for(&self, slug: &str, id: &str) -> Result<Map<String, Value>, ChatError> {
-        match ai::fields_for(id, self.who(slug).as_deref(), &Accounts::load(&self.dir.root), &now()) {
+        match ai::fields_for(id, self.who(slug).as_deref(), &now()) {
             Some(f) => Ok(f),
             None => fail(400, format!("unknown AI: {id} (use claude, codex, gemini, grok or teammate:<name> for a teammate on this board)")),
         }
@@ -553,7 +529,7 @@ impl QuickChats {
         let run = self.runs.lock().get(&key(slug, id)).cloned();
         let mut out = Map::new();
         for (k, v) in c {
-            if !["pending", "interrupted", "titleState", "title", "accountSwaps"].contains(&k.as_str()) {
+            if !["pending", "interrupted", "titleState", "title", "accountSwaps", "claudeAccount"].contains(&k.as_str()) {
                 out.insert(k.clone(), v.clone());
             }
         }
@@ -818,16 +794,15 @@ impl QuickChats {
     fn execute(self: Arc<Self>, run: Arc<ActiveChat>, profile: Map<String, Value>, c: Chat, again: Again) -> futures_util::future::BoxFuture<'static, Result<(), String>> {
         Box::pin(async move {
             let (slug, id) = (run.slug.clone(), run.id.clone());
-            let prompt_in = again.prompt.clone().unwrap_or_else(|| run.prompt.clone());
-            // Who it is with, and the Claude account with usage left that answers: picked now, for this reply. None (a
-            // box answer's reply, a queued message, or it ran out after the route's check): no run starts. The chat
+            let prompt_in = run.prompt.clone();
+            // If a queued reply cannot start, the chat
             // keeps the route's 409 words in `error` and the whole answer (and the message not sent) in `accountBlock`.
             let me = self.clone();
             let (sl, cid, c0, unsent) = (slug.clone(), id.clone(), c.clone(), prompt_in.clone());
             let got = tokio::task::spawn_blocking(move || {
                 let talk = me.talk(&sl, &c0);
                 match me.ready(&talk) {
-                    Ok(account) => Some((talk, account)),
+                    Ok(()) => Some(talk),
                     Err(block) => {
                         me.hold(&sl, &cid, block, &unsent);
                         None
@@ -836,7 +811,7 @@ impl QuickChats {
             })
             .await
             .map_err(|e| e.to_string())?;
-            let Some((talk, account)) = got else { return Ok(()) };
+            let Some(talk) = got else { return Ok(()) };
             let ai = talk.ai;
             let mut c = c;
             // A chat whose conversation is on another AI, or with another teammate, than it is with now carries on in a
@@ -897,16 +872,9 @@ impl QuickChats {
             }
             let mut setup = {
                 let me = self.clone();
-                let (sl, p, c0, t, a) = (slug.clone(), profile.clone(), c.clone(), talk.clone(), account.clone());
-                tokio::task::spawn_blocking(move || me.run_setup(&sl, &p, &c0, &t, a, resume)).await.map_err(|e| e.to_string())??
+                let (sl, p, c0, t) = (slug.clone(), profile.clone(), c.clone(), talk.clone());
+                tokio::task::spawn_blocking(move || me.run_setup(&sl, &p, &c0, &t, resume)).await.map_err(|e| e.to_string())??
             };
-            if let Some(a) = account.clone() {
-                let me = self.clone();
-                let (sl, cid) = (slug.clone(), id.clone());
-                if let Ok(Some(next)) = tokio::task::spawn_blocking(move || me.note_account(&sl, &cid, &a)).await {
-                    c = next;
-                }
-            }
             let _team_pass = crate::runloop::team_pass::TeamPass::issue(&mut setup.identity);
             setup.cwd = PathBuf::from(profile.get("path").and_then(Value::as_str).unwrap_or("."));
             // The chat gets the ckanban connections on for its AI and board, under a claim that ends with this reply's run.
@@ -970,7 +938,7 @@ impl QuickChats {
                 let name = tokio::task::spawn_blocking(move || team.map_or_else(|| ai.to_string(), |t| t.who(&sl).name_of_ai(ai))).await.ok();
                 crate::activity::start_by(crate::activity::Kind::Floating, &slug, None, s(&c, "title"), name.as_deref(), Some(&id))
             };
-            // Each attempt (including account retries) owns a fresh grant, never a ticket's.
+            // Each attempt owns a fresh grant, never a ticket's.
             let lease = format!("chat:{slug}/{id}/{}", text::random_uuid());
             let runs = self.browser_runs.get().and_then(Weak::upgrade);
             if let Some(board) = &runs {
@@ -1045,21 +1013,14 @@ impl QuickChats {
                         patch.insert("earlierSessions".into(), list);
                     }
                 }
-                // A usage limit: another account with usage left goes on at once in the same conversation; with none the
-                // chat says until when it rests.
                 let limit = if out2.code != 0 && !handle2.stopped() { pv.limit(&out2.events, &out2.stderr) } else { None };
                 if let Some(hit) = limit {
                     let reset = hit.resets_at_ms.unwrap_or_else(|| crate::runloop::limit::parse_reset(&hit.message, now_ms()));
                     let text = if started { limit_resume() } else { prompt_in.clone() };
-                    let saved = me.patch(&run2.slug, &run2.id, patch)?;
-                    return match me.after_limit(&talk, account.as_deref(), reset) {
-                        Ok(()) if again.swaps < claude_accounts::MAX_ACCOUNTS => Some((saved, Again { prompt: Some(text), swaps: again.swaps + 1, healed: false })),
-                        Ok(()) => None,
-                        Err(block) => {
-                            me.hold(&run2.slug, &run2.id, block, &text);
-                            None
-                        }
-                    };
+                    me.patch(&run2.slug, &run2.id, patch)?;
+                    let block = me.other_out(&talk, Some(reset), &|at| crate::runloop::limit::clock_time(at, now_ms()));
+                    me.hold(&run2.slug, &run2.id, block, &text);
+                    return None;
                 }
                 if out2.code != 0 && !handle2.stopped() {
                     let result = out2.events.iter().rev().find(|e| e.get("type").and_then(Value::as_str) == Some("result"));
@@ -1079,7 +1040,7 @@ impl QuickChats {
                         let fresh = me.continue_lost(&run2.slug, &run2.id, &cur);
                         if let Some(f) = fresh {
                             run2.state.lock().started = false;
-                            return Some((f, Again { healed: true, ..again.clone() }));
+                            return Some((f, Again { healed: true,  }));
                         }
                     }
                     patch.insert("error".into(), Value::String(text::error_line(&error)));
@@ -1091,7 +1052,7 @@ impl QuickChats {
                     && !js::truthy(result.get("is_error"))
                     && let Some(reply) = result["result"].as_str().filter(|v| !v.trim().is_empty())
                 {
-                    me.start_title(&run2.slug, &run2.id, pv, account, reply);
+                    me.start_title(&run2.slug, &run2.id, pv, reply);
                 }
                 None
             })
@@ -1110,7 +1071,7 @@ impl QuickChats {
         })
     }
 
-    /// The reply can't start, or stopped at a limit with no account left: the chat says why and until when
+    /// The reply can't start, or stopped at a limit: the chat says why and until when
     /// (`error`), and keeps the whole answer with the message that would go on (`accountBlock`). Blocking.
     fn hold(&self, slug: &str, id: &str, mut block: Value, unsent: &str) {
         let error = block.get("error").cloned().unwrap_or(Value::Null);
@@ -1118,64 +1079,6 @@ impl QuickChats {
         self.patch(slug, id, obj(json!({ "error": error, "accountBlock": block })));
     }
 
-    /// Saves the account this reply runs on (`claudeAccount`, with several accounts), and a line for the chat when it
-    /// isn't the one before (`accountSwaps`). None: nothing to save. Blocking.
-    fn note_account(&self, slug: &str, id: &str, account: &str) -> Option<Chat> {
-        let list = Accounts::load(&self.dir.root);
-        let now_on = list.get(account).filter(|_| list.list.len() > 1)?;
-        let c = self.get(slug, id)?;
-        // A chat from when each account had its own face ran on that one.
-        let before = match c.get("claudeAccount").and_then(|a| a.get("id")).and_then(Value::as_str) {
-            Some(a) => Some(a.to_string()),
-            None if js::truthy(c.get("started")) && !c.contains_key("teammate") => {
-                Some(s(&c, "ai").and_then(ckanban_core::floating_ais::claude_account).unwrap_or(claude_accounts::DEFAULT_ID).to_string())
-            }
-            None => None,
-        };
-        if before.as_deref() == Some(account) && c.contains_key("claudeAccount") {
-            return None;
-        }
-        let mut patch = obj(json!({ "claudeAccount": { "id": account, "name": now_on.name } }));
-        if let Some(from) = before.filter(|b| b != account) {
-            let at = now_ms();
-            let back = list.out.get(&from).copied().filter(|r| *r > at).or_else(|| claude_accounts::full_until(&self.dir.root, &from, at));
-            let line = ai::swap_line(&list, &from, account, back, &|t| crate::runloop::limit::clock_time(t, at));
-            let mut swaps = c.get("accountSwaps").and_then(Value::as_array).cloned().unwrap_or_default();
-            swaps.push(json!({ "at": iso(at), "text": line }));
-            let old = swaps.len().saturating_sub(SWAPS_MAX);
-            patch.insert("accountSwaps".into(), Value::Array(swaps.split_off(old)));
-        }
-        self.patch(slug, id, patch)
-    }
-
-    /// A reply of `talk` stopped at a usage limit that resets at `reset`: marks its Claude account out, as a ticket's run
-    /// does (new runs move on when "Switch by itself" is on). Ok: another account can go on now. Err: why not (`block`).
-    /// Blocking.
-    fn after_limit(&self, talk: &Talk, account: Option<&str>, reset: f64) -> Result<(), Value> {
-        let now = now_ms();
-        let clock = |at: f64| crate::runloop::limit::clock_time(at, now);
-        let Some(account) = account else { return Err(self.other_out(talk, Some(reset), &clock)) };
-        let root = self.dir.root.clone();
-        let marked = claude_accounts::update(&root, |a| if a.list.len() < 2 { (false, None) } else { (true, Some(a.ran_out(&root, account, reset, now))) });
-        match marked {
-            Ok(Some(switch)) => {
-                if let Some(s) = switch {
-                    let text = crate::runloop::accounts::switch_text(&s, now);
-                    eprintln!("[board] Claude accounts: {text}");
-                    self.bus.emit_json(json!({ "type": "claude-accounts.switched", "text": text }));
-                }
-                let next = self.ready(talk)?;
-                // Never the same account again: it just said it is out.
-                if next.as_deref() != Some(account) {
-                    return Ok(());
-                }
-            }
-            Ok(None) => {}
-            Err(e) => eprintln!("[board] Claude accounts: could not save: {e}"),
-        }
-        let what = if talk.face == crate::provider::CLAUDE { "it is" } else { "Claude is" };
-        Err(ai::block(&talk.face, "account-out", ai::resting(&talk.name, what, Some(reset), &clock), Some(reset)))
-    }
 
     /// One event of a chat's run: drafts, the run log, the activity line. Runs on the run's task: no waiting.
     fn on_event(&self, run: &Arc<ActiveChat>, ev: &Value) {
@@ -1253,7 +1156,7 @@ impl QuickChats {
         if !self.session_exists(&sid) {
             return Ok(None);
         }
-        let setup = self.run_setup(slug, &profile, &c, &talk, None, true)?;
+        let setup = self.run_setup(slug, &profile, &c, &talk, true)?;
         // Claude-only: the Context panel runs Claude's own `/context` with the chat's command line (`Capabilities::context_panel`).
         let args = crate::provider::claude::run_args(&setup);
         let mut env = crate::provider::claude::run_env(&setup);
@@ -1263,8 +1166,8 @@ impl QuickChats {
     }
 
     /// The run a message of the chat starts (`runSetup`), without its folder and message: as the teammate it is with
-    /// (`talk`: its instructions, model and effort), on Claude account `account`. Blocking.
-    fn run_setup(&self, slug: &str, profile: &Map<String, Value>, c: &Map<String, Value>, talk: &Talk, account: Option<String>, resume: bool) -> Result<RunSetup, String> {
+    /// (`talk`: its instructions, model and effort),. Blocking.
+    fn run_setup(&self, slug: &str, profile: &Map<String, Value>, c: &Map<String, Value>, talk: &Talk, resume: bool) -> Result<RunSetup, String> {
         // A chat an older ckanban's Telegram front desk made took outside text: it never runs with a chat's rights.
         if js::truthy(c.get("frontDesk")) {
             return Err(FRONT_DESK_GONE.into());
@@ -1309,7 +1212,7 @@ impl QuickChats {
             features: Features { chrome: self.chrome_on.get().is_none_or(|f| f(slug)), artifacts: crate::provider::artifacts_on(Some(profile)), ultracode: false },
             ..Default::default()
         };
-        fit_to_ai(&mut setup, profile, talk.ai, on.as_ref(), account);
+        fit_to_ai(&mut setup, profile, talk.ai, on.as_ref());
         Ok(setup)
     }
 
@@ -1776,21 +1679,17 @@ mod tests {
     }
 
     #[test]
-    fn a_chat_on_any_ai_gets_full_access_and_a_claude_chat_the_account_picked_for_it() {
+    fn a_chat_on_any_ai_gets_full_access() {
         let profile = json!({ "geminiModel": "gemini-x", "codexModel": "gpt-y", "codexEffort": "low" }).as_object().cloned().unwrap();
         // On Codex: the same access a Claude chat has, on the board's Codex model.
         let mut s = RunSetup::default();
-        fit_to_ai(&mut s, &profile, crate::provider::CODEX, None, None);
+        fit_to_ai(&mut s, &profile, crate::provider::CODEX, None);
         assert!(!s.no_edit && !s.no_commands);
         assert_eq!((s.model.as_deref(), s.effort.as_deref()), (Some("gpt-y"), Some("low")));
-        // On Claude: its own account.
-        let mut s = RunSetup::default();
-        fit_to_ai(&mut s, &profile, crate::provider::CLAUDE, None, Some("b".into()));
-        assert_eq!(s.account.as_deref(), Some("b"));
         // As a teammate: its model, and the board's effort where it has none.
         let mut s = RunSetup::default();
         let on = RunOn { ai: crate::provider::CODEX, model: Some("gpt-z".into()), effort: None };
-        fit_to_ai(&mut s, &profile, crate::provider::CODEX, Some(&on), None);
+        fit_to_ai(&mut s, &profile, crate::provider::CODEX, Some(&on));
         assert_eq!((s.model.as_deref(), s.effort.as_deref()), (Some("gpt-z"), Some("low")));
     }
 
@@ -1805,9 +1704,6 @@ mod tests {
         c.set_team(Arc::new(crate::team::Team::new(dir)));
     }
 
-    fn accounts(dir: &Path, v: Value) {
-        std::fs::write(dir.join(claude_accounts::FILE), v.to_string()).unwrap();
-    }
 
     #[tokio::test]
     async fn chats_of_both_accounts_are_one_list_newest_first_and_a_deleted_teammates_chats_stay() {
@@ -1930,17 +1826,13 @@ mod tests {
         }
     }
 
-    /// A box answer's reply (or a queued message) when every account the chat may use is out: no run starts, and the
-    /// chat keeps the route's 409 answer.
     #[tokio::test]
-    async fn a_box_answer_when_every_account_is_out_starts_no_run_and_says_until_when() {
+    async fn a_box_answer_when_claude_is_out_starts_no_run_and_says_until_when() {
         let dir = tempfile::tempdir().unwrap();
-        let (soon, later) = (now_ms() + 3_600_000.0, now_ms() + 7_200_000.0);
-        let list = json!([{ "id": "default", "name": "A" }, { "id": "b", "name": "B" }]);
-        accounts(dir.path(), json!({ "accounts": list, "active": "default", "out": { "default": later, "b": soon } }));
+        let soon = now_ms() + 3_600_000.0;
+        std::fs::write(dir.path().join("usage-last.json"), json!({"last":{"windows":[{"percent":100,"resetsAt":iso(soon)}]}}).to_string()).unwrap();
         let c = chats(dir.path());
         with_team(dir.path(), &c);
-        c.set_account_signed_in(Arc::new(|_| Some(true)));
         let e = entries();
         chat(&c, "a1", false);
         // Made when A had its own face.
@@ -1950,7 +1842,7 @@ mod tests {
         let got = c.get(SLUG, "a1").unwrap();
         let block = got.get("accountBlock").unwrap_or_else(|| panic!("a run started anyway, error: {:?}", got.get("error")));
         assert_eq!((&block["code"], &block["ai"], &block["until"]), (&json!("account-out"), &json!("claude"), &json!(iso(soon))));
-        assert!(got["error"].as_str().unwrap().starts_with("Momo is resting: every Claude account is out of usage until "), "{}", got["error"]);
+        assert!(got["error"].as_str().unwrap().starts_with("Momo is resting: it is out of usage until "), "{}", got["error"]);
         assert_eq!(got["error"], block["error"]);
         assert!(block["unsent"].as_str().unwrap().contains(r#"hidden="resume""#), "the message not sent");
         // The next message clears it.
@@ -1958,16 +1850,11 @@ mod tests {
         c.send(SLUG, Some("a1"), "again").unwrap();
         let got = c.get(SLUG, "a1").unwrap();
         assert!(got.get("accountBlock").is_none() && got["error"].is_null());
-        // B has usage again: Claude goes on there. Rex works on B only, and rests while B does.
-        accounts(dir.path(), json!({ "accounts": list, "active": "default", "out": { "default": later } }));
+        std::fs::remove_file(dir.path().join("usage-last.json")).unwrap();
         chat(&c, "r1", false);
         c.patch(SLUG, "r1", obj(json!({ "teammate": "rex", "teammateAt": "2026-12-12T00:00:00.000Z" })));
         assert!(c.chat_block(SLUG, &c.get(SLUG, "a1").unwrap()).is_none());
         assert!(c.chat_block(SLUG, &c.get(SLUG, "r1").unwrap()).is_none());
-        accounts(dir.path(), json!({ "accounts": list, "active": "default", "out": { "b": soon } }));
-        assert!(c.chat_block(SLUG, &c.get(SLUG, "a1").unwrap()).is_none());
-        let b = c.chat_block(SLUG, &c.get(SLUG, "r1").unwrap()).expect("pinned to B");
-        assert!(b["error"].as_str().unwrap().ends_with("Rex works on that account only."), "{b}");
     }
 
     #[tokio::test]

@@ -1,6 +1,6 @@
 # Board browsers
 
-A board browser is a Google Chrome the board starts itself, one per set of logins (for example "Fatt Interior WhatsApp" and "Personal WhatsApp"). Each keeps its own saved logins in its own folder, separate from your everyday Chrome, and works whatever Claude account you use. Tasks drive it through the board, not through the Claude in Chrome extension. Set them up in Browsers (in the top bar on a computer, in More on a phone).
+A board browser is a Google Chrome the board starts itself, one per set of logins (for example "Fatt Interior WhatsApp" and "Personal WhatsApp"). Each keeps its own saved logins in its own folder, separate from your everyday Chrome. Tasks drive it through the board, not through the Claude in Chrome extension. Set them up in Browsers (in the top bar on a computer, in More on a phone).
 
 - **Sign in / Open window** opens a normal Chrome window on your Mac. Sign in to the sites the browser is for. You can close the window yourself, or leave it: about 15 minutes after the browser is signed in and nobody uses the window (no tab in front, no new tab or address), the board closes it cleanly and, if Keep running is on, starts it again hidden with the same logins. The logins are saved when Chrome closes. A browser started with a window gets flags that stop Chrome slowing down its pages when the window is covered or minimised.
 - **Hidden while tasks use it.** A task that uses the browser starts it without a window and closes it about 10 minutes after the last task is done.

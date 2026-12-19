@@ -14,8 +14,7 @@
 //! The summary itself is a file in the ticket's folder (`handoff-<n>.md`), so ticket views stay small.
 //!
 //! Which AIs a ticket can go to (`GET .../handoff`): each AI set up (installed and signed in, from the kept
-//! `/api/providers` probe) and at its limit or not (Codex, Gemini and Grok from their kept plan meters; Claude when every
-//! Claude account is out of usage). Nothing here starts a process or reads a transcript.
+//! `/api/providers` probe) and at its limit or not (Codex, Gemini and Grok from their kept plan meters; Claude from its saved usage). Nothing here starts a process or reads a transcript.
 
 use std::sync::Arc;
 
@@ -155,7 +154,7 @@ impl RunLoop {
     }
 
     /// Every AI's state from the probe kept so far, without asking any AI (None: none kept yet). Safe inside the
-    /// board's choice: it reads the kept probe and the Claude accounts' small files.
+    /// board's choice: it reads the kept probe and the saved Claude usage.
     pub fn ai_infos_kept(&self) -> Option<Vec<AiInfo>> {
         let setups = self.catalog.get().and_then(|c| c.kept())?;
         Some(self.infos_from(self.ai_states_from(Some(setups.clone())), Some(setups)))
@@ -221,24 +220,10 @@ impl RunLoop {
         choice::huddle_ai(self.profile(slug).as_ref(), &self.ai_infos())
     }
 
-    /// Claude is at its limit when every Claude account is out of usage; it resets when the first one does. Reads the
-    /// accounts list and each account's saved usage (small files).
     fn claude_limit(&self, now: f64) -> (bool, Option<String>) {
         let root = &self.root;
-        let a = ckanban_core::claude_accounts::Accounts::load(root);
-        if a.list.is_empty() || !a.list.iter().all(|x| a.is_out(root, &x.id, now)) {
-            return (false, None);
-        }
-        let reset = a
-            .list
-            .iter()
-            .filter_map(|x| {
-                let out = a.out.get(&x.id).copied().filter(|r| *r > now);
-                let full = ckanban_core::claude_accounts::full_until(root, &x.id, now);
-                [out, full].into_iter().flatten().reduce(f64::max)
-            })
-            .reduce(f64::min);
-        (true, reset.map(ckanban_core::time::iso))
+        let reset = ckanban_core::usage::full_until(root, now);
+        (reset.is_some(), reset.map(ckanban_core::time::iso))
     }
 
     /// Why the ticket can't go to `to` now (status, words), None when it can. `from`: its chat's AI.
@@ -269,8 +254,7 @@ impl RunLoop {
         let profile = self.profile(slug);
         let current = self.tickets.provider_of(slug, &t, profile.as_ref());
         let chat = conversation_provider(&t.json).map(str::to_string);
-        // The AI whose limit pauses this ticket is at its limit, whatever its meter last said (one Claude account has
-        // no saved "out" mark).
+        // The AI whose limit pauses this ticket is at its limit, whatever its meter last said.
         let paused_on = (t.s("outcome") == Some("limit")).then(|| {
             let l = t.get("limit");
             let ai = l.and_then(|l| l.get("provider")).and_then(Value::as_str).unwrap_or(CLAUDE).to_string();
@@ -299,8 +283,7 @@ impl RunLoop {
             "running": self.is_running(slug, id),
             "paused": t.s("outcome") == Some("limit"),
             "uses": {
-                // A run that called Claude in Chrome doesn't keep the ticket on Chrome's account, but the hand-off still says so.
-                "chrome": ckanban_core::claude_accounts::chrome_why(&t.json).or_else(|| ckanban_core::claude_accounts::used_chrome(&t.json).then_some("used")),
+                "chrome": chrome_why(&t.json).or_else(|| used_chrome(&t.json).then_some("used")),
                 "connections": t.is("usedConnections"),
             },
             "ais": ais,
@@ -533,7 +516,7 @@ impl RunLoop {
         s.push('\n');
         let caps = self.providers.get(to).map(|p| p.capabilities()).unwrap_or_default();
         let mut only = Vec::new();
-        if (ckanban_core::claude_accounts::chrome_why(&t.json).is_some() || ckanban_core::claude_accounts::used_chrome(&t.json)) && !caps.browser {
+        if (chrome_why(&t.json).is_some() || used_chrome(&t.json)) && !caps.browser {
             only.push(format!("{f} used Claude in Chrome on this ticket; you can't. Do what you can without it and say in your result what still needs the browser."));
         }
         if t.is("usedConnections") && !caps.connections {
@@ -731,8 +714,8 @@ impl crate::team::ai::AiSource for RunLoop {
     fn ais(&self) -> Vec<AiInfo> {
         self.ai_infos()
     }
-    fn work(&self, ai: &str, account: Option<&str>) -> crate::team::ai::Work {
-        RunLoop::work(self, ai, account)
+    fn work(&self, ai: &str) -> crate::team::ai::Work {
+        RunLoop::work(self, ai)
     }
 }
 
@@ -808,4 +791,15 @@ mod tests {
         assert_eq!((ok, why.as_deref()), (false, Some("Grok isn't signed in.")));
         assert_eq!(setup_state("claude", Some(&json!({ "installed": true, "signedIn": null }))), (true, None));
     }
+}
+
+pub fn chrome_why(ticket: &serde_json::Map<String, Value>) -> Option<&'static str> {
+    let picks = ticket.get("browsers").and_then(Value::as_array);
+    if picks.into_iter().flatten().any(|p| p.get("kind").and_then(Value::as_str) == Some("chrome")) {
+        return Some("browser");
+    }
+    ticket.get("chrome").and_then(Value::as_str).is_some_and(|c| !c.is_empty()).then_some("browser")
+}
+pub fn used_chrome(ticket: &serde_json::Map<String, Value>) -> bool {
+    ticket.get("usedChrome").is_some_and(|v| !v.is_null() && v != &Value::Bool(false))
 }

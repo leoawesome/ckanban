@@ -120,10 +120,6 @@ pub struct RunSt {
     pub check_changed: bool,
     /// The files a shape check lists (worked out before `finish`, only when the run ends with one: `shape.rs`).
     pub shape_files: Option<Vec<Value>>,
-    /// This attempt could call Claude in Chrome (it has the tools, on Chrome's account or with one account).
-    pub chrome_possible: bool,
-    /// This attempt called a Claude in Chrome tool.
-    pub called_chrome: bool,
     /// When this run's turn began (ms), for a chat guest's "changed this turn" list (`guest.rs`); 0: not yet.
     pub turn_started_ms: f64,
     /// HEAD when this run's turn began (None: a plain folder, or no commit yet).

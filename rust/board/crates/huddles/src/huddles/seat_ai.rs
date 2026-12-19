@@ -196,6 +196,10 @@ pub fn due(p: &Obj, now: f64) -> Option<f64> {
     if !matches!(text(st, "state"), Some("waiting" | "paused")) {
         return None;
     }
+    // Re-evaluate a legacy account wait on the normal provider at restart.
+    if st.get("account").is_some_and(Value::is_string) {
+        return Some(now);
+    }
     let until = text(st, "until").and_then(ckanban_core::time::parse_date);
     Some(until.unwrap_or_else(|| text(st, "since").and_then(ckanban_core::time::parse_date).unwrap_or(now) + RECHECK_MS))
 }
@@ -211,8 +215,7 @@ pub fn now_ai(p: &Obj) -> &str {
 
 /// A usage limit a helper's run hit, as `Agents::limits` keeps it: (the reset shown, the AI counted as out until).
 /// A reset not in the future becomes `MIN_RECHECK_MS` from now (so the seat doesn't rerun on it at once); a
-/// long one is trusted only `RECHECK_MS`, then the AI's own meter decides (one Claude account at its limit doesn't
-/// keep every seat off Claude while another has usage left).
+/// long one is trusted only `RECHECK_MS`, then the AI's own meter decides.
 pub fn limit_hold(reset: f64, now: f64) -> (f64, f64) {
     let reset = if reset > now { reset } else { now + MIN_RECHECK_MS };
     (reset, reset.min(now + RECHECK_MS))
@@ -266,23 +269,16 @@ pub fn view(p: &Obj, ais: Option<&[AiInfo]>, clock: &dyn Fn(f64) -> String) -> V
     let list = ais.unwrap_or(&none);
     let saved = saved_of(p, list);
     let st = state_of(p);
-    // Moved to another Claude account for the rest of the huddle (`seat_account`): a fallback too, on the same AI.
-    let acct_moved = p.get("acctFallback").and_then(Value::as_object).filter(|_| st.is_none());
-    let kind = st.and_then(|s| text(s, "state")).unwrap_or(if acct_moved.is_some() { "fallback" } else { "saved" });
-    let mut now_v = p.get("runsOn").filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({ "provider": saved.provider, "model": saved.model, "effort": text(p, "huddleEffort").or(saved.effort.as_deref()) }));
+    let kind = st.and_then(|s| text(s, "state")).unwrap_or("saved");
+    let now_v = p.get("runsOn").filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({ "provider": saved.provider, "model": saved.model, "effort": text(p, "huddleEffort").or(saved.effort.as_deref()) }));
     let now_ai = now_v.get("provider").and_then(Value::as_str).unwrap_or(saved.provider).to_string();
-    // The Claude account: saved = the teammate's pick (null: any), now = the one its run uses (null off Claude).
-    let saved_account = p.get("savedAi").and_then(|v| v.get("account")).filter(|v| v.is_string()).cloned().unwrap_or(Value::Null);
-    let now_account = if now_ai == CLAUDE { p.get("account").filter(|v| v.is_string()).cloned().unwrap_or(Value::Null) } else { Value::Null };
-    now_v["account"] = now_account;
     let until = st.and_then(|s| text(s, "until")).map(str::to_string);
-    let reason = st.or(acct_moved).and_then(|s| text(s, "reason")).map(str::to_string);
+    let reason = st.and_then(|s| text(s, "reason")).map(str::to_string);
     let at = until.as_deref().and_then(ckanban_core::time::parse_date).map(clock);
     // A meeting that hasn't started (`meeting.rs`): the seat's own AI may be fine.
     let meeting = st.is_some_and(|s| b(s, "meeting"));
     let line = match (kind, reason.as_deref()) {
         ("paused", Some(_)) if meeting => Some(format!("The meeting starts at {}, when everyone can come.", at.clone().unwrap_or_default())),
-        ("fallback", Some(r)) if let Some(f) = acct_moved => Some(format!("{r}. On account {} for the rest of this huddle.", text(f, "toName").or_else(|| text(f, "to")).unwrap_or("?"))),
         ("fallback", Some(r)) => Some(format!("{r}. On {} for the rest of this huddle.", provider_name(&now_ai))),
         ("waiting", Some(r)) => Some(format!("{r}. Waiting for it until {}.", at.clone().unwrap_or_default())),
         ("paused", Some(r)) => Some(match &at {
@@ -291,10 +287,8 @@ pub fn view(p: &Obj, ais: Option<&[AiInfo]>, clock: &dyn Fn(f64) -> String) -> V
         }),
         _ => None,
     };
-    let mut saved_v = saved.to_json();
-    saved_v["account"] = saved_account;
     json!({
-        "saved": saved_v,
+        "saved": saved.to_json(),
         "now": now_v,
         "state": kind,
         "until": until,
@@ -361,7 +355,7 @@ mod tests {
         // A reset seconds away is kept: the seat carries on right then.
         assert_eq!(limit_hold(NOW + 12_000.0, NOW), (NOW + 12_000.0, NOW + 12_000.0));
         // A reset hours away is shown as it is, but the hit itself is trusted only RECHECK_MS: then the AI's own
-        // meter decides (another Claude account may have usage left).
+        // meter decides.
         let (reset, until) = limit_hold(NOW + 2.0 * 3_600_000.0, NOW);
         assert_eq!((reset, until), (NOW + 2.0 * 3_600_000.0, NOW + RECHECK_MS));
     }
@@ -382,6 +376,17 @@ mod tests {
             s = SignedOut::after(Some(&s), 1, at);
             assert!(s.holds(1, at + times * RECHECK_MS - 1.0) && !s.holds(1, at + times * RECHECK_MS));
         }
+    }
+
+    #[test]
+    fn an_old_account_wait_is_due_now_and_uses_claude() {
+        let p = seat(json!({"provider":"claude","account":"b"}), json!({"aiState":{
+            "state":"waiting","account":"b","until":"2099-01-01T00:00:00Z"
+        }}));
+        assert_eq!(due(&p, NOW), Some(NOW));
+        let d = decide(&p, &ctx(&[claude(true, None)], false));
+        assert!(matches!(d.step, Step::Run(on) if on.ai == CLAUDE));
+        assert!(d.state.is_none());
     }
 
     #[test]

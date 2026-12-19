@@ -19,7 +19,6 @@ use serde_json::{Value, json};
 
 use super::agents::Agents;
 use super::model::*;
-use super::seat_account::{self, Acct};
 use super::seat_ai;
 use super::service::{HuddleRunner, Huddles, R};
 use crate::prompts::js;
@@ -36,8 +35,6 @@ pub struct MeetingStart {
     pub only: Option<Vec<String>>,
     /// Start at this time (ms), once everyone has credit.
     pub wait_until: Option<f64>,
-    /// The Claude accounts as they are now (for why someone who is left out rests), read before the huddles lock.
-    pub accts: Vec<Acct>,
 }
 
 /// Furthest ahead a meeting may wait: a weekly limit resets within a week.
@@ -123,10 +120,9 @@ impl Agents {
         }
         let ais = self.ais_now(h).await;
         let seats: Vec<Obj> = participants(h).into_iter().filter(|p| s(p, "kind") == "agent" && s(p, "status") != "stopped").cloned().collect();
-        let accts = if seats.iter().any(|p| seat_account::saved_account(p).is_some()) { self.accounts_now().await } else { Vec::new() };
         let now = ckanban_core::time::now_ms();
         let was = text(h, "waitUntil").and_then(ckanban_core::time::parse_date).unwrap_or(now);
-        let rests: Vec<Rest> = seats.iter().filter_map(|p| seat_rest(p, &ais, &accts)).collect();
+        let rests: Vec<Rest> = seats.iter().filter_map(|p| seat_rest(p, &ais)).collect();
         let next = next_look(was, &rests, now);
         let me = self.arc();
         let (slug, hid) = (slug.to_string(), hid.to_string());
@@ -147,7 +143,7 @@ impl Agents {
             // Only a later start worth saying: a look a minute later keeps the time it shows.
             if until - was > seat_ai::MIN_RECHECK_MS * 2.0 {
                 let _ = h.update(&slug, &hid, |x| hold(x, until, now));
-                let who: Vec<String> = seats.iter().filter(|p| seat_rest(p, &ais, &accts).is_some_and(|r| r.until.is_some())).map(|p| format!("@{}", s(p, "handle"))).collect();
+                let who: Vec<String> = seats.iter().filter(|p| seat_rest(p, &ais).is_some_and(|r| r.until.is_some())).map(|p| format!("@{}", s(p, "handle"))).collect();
                 let at = crate::runloop::limit::clock_time(until, now);
                 let _ = h.system(&slug, &hid, &format!("{} still {} no credit, so the meeting starts at {at} instead.", names(&who), if who.len() == 1 { "has" } else { "have" }), &[]);
             }
@@ -175,28 +171,19 @@ pub struct Rest {
     pub why: String,
 }
 
-/// Whether `ai` (and the Claude `account` a teammate picked) can't run now. None: it can.
-pub fn rest_of(ai: &str, account: Option<&str>, ais: &[AiInfo], accts: &[Acct]) -> Option<Rest> {
+pub fn rest_of(ai: &str, ais: &[AiInfo]) -> Option<Rest> {
     let parse = ckanban_core::time::parse_date;
     let info = ais.iter().find(|a| a.id == ai);
     if !info.is_some_and(AiInfo::can_run) {
         let until = info.filter(|a| a.at_limit).and_then(|a| a.reset_at.as_deref()).and_then(parse);
         return Some(Rest { until, why: seat_ai::why_not(ais, ai) });
     }
-    if ai != CLAUDE || accts.len() < 2 {
-        return None;
-    }
-    let a = accts.iter().find(|a| Some(a.id.as_str()) == account)?;
-    if a.usable() {
-        return None;
-    }
-    let why = if a.out_until.is_some() { format!("Claude account {} hit its usage limit", a.name) } else { format!("Claude account {} isn't signed in", a.name) };
-    Some(Rest { until: a.out_until, why })
+    None
 }
 
-/// `rest_of` a seat's saved AI and account.
-fn seat_rest(p: &Obj, ais: &[AiInfo], accts: &[Acct]) -> Option<Rest> {
-    rest_of(seat_ai::saved_of(p, ais).provider, seat_account::saved_account(p), ais, accts)
+/// `rest_of` a seat's saved AI.
+fn seat_rest(p: &Obj, ais: &[AiInfo]) -> Option<Rest> {
+    rest_of(seat_ai::saved_of(p, ais).provider, ais)
 }
 
 fn rests_till(r: Option<&Rest>) -> Value {
@@ -256,32 +243,16 @@ fn cut(t: &str, max: usize) -> String {
     if js::len16(&t) > max { format!("{}…", js::trim_end(js::slice16(&t, max - 1))) } else { t }
 }
 
-/// The people as they can come now: the AIs' states and the Claude accounts.
+/// The people as they can come now: the AIs' states.
 pub struct Now {
     pub ais: Vec<AiInfo>,
-    pub accts: Vec<Acct>,
-}
-
-/// The Claude accounts from their files: `seats.rs` adds what helpers' runs hit since.
-pub fn accounts_of(root: &Path, limits: &HashMap<String, (f64, f64)>, off: &[String], now: f64) -> Vec<Acct> {
-    use ckanban_core::claude_accounts as ca;
-    let a = ca::Accounts::load(root);
-    a.list
-        .iter()
-        .map(|x| {
-            let marked = a.out.get(&x.id).copied().filter(|r| *r > now);
-            let out = [marked, ca::full_until(root, &x.id, now), limits.get(&x.id).map(|(r, _)| *r)].into_iter().flatten().reduce(f64::max);
-            let signed_in = !off.contains(&x.id) && ca::signed_in(root, &x.id);
-            Acct { id: x.id.clone(), name: x.name.clone(), out_until: out, signed_in }
-        })
-        .collect()
 }
 
 impl Huddles {
-    /// The AIs and accounts now, as helper runs see them. Blocking (the first read waits for each AI's probe): never
+    /// The AIss now, as helper runs see them. Blocking (the first read waits for each AI's probe): never
     /// under the huddles lock.
     pub fn people_now(&self) -> Now {
-        self.runner().people_now().unwrap_or_else(|| Now { ais: self.team.ais(), accts: accounts_of(self.files.root(), &HashMap::new(), &[], ckanban_core::time::now_ms()) })
+        self.runner().people_now().unwrap_or_else(|| Now { ais: self.team.ais() })
     }
 
     /// The seats a roster entry gives, with who fills them, without adding anyone to the board.
@@ -330,13 +301,13 @@ impl Huddles {
         if self.ticket(slug, ticket).is_none() {
             return Err(Fail::new(404, format!("ticket {ticket} not found")));
         }
-        let Now { ais, accts } = self.people_now();
+        let Now { ais } = self.people_now();
         let index = self.files.index(slug);
         let mut newest: Vec<&Obj> = index.iter().map(|h| h.as_ref()).collect();
         newest.sort_by(|a, b| s(b, "createdAt").cmp(s(a, "createdAt")));
         let costs = average_costs(newest.into_iter());
         let rate = crate::extras::plan::meter().and_then(|m| m.usd_to_plan(1.0, ckanban_core::time::now_ms()).pointer("/claude/fiveHour").and_then(Value::as_f64));
-        Ok(self.options_with(slug, ticket, &Now { ais, accts }, &costs, rate))
+        Ok(self.options_with(slug, ticket, &Now { ais }, &costs, rate))
     }
 
     /// `meeting_options` from what was read. `rate`: percent of the 5-hour credit per dollar, None without history.
@@ -345,7 +316,7 @@ impl Huddles {
         // Its share before; Some(None): on Claude with no history; None: its AI has no such credit.
         let share = |p: &Obj| -> Option<Option<f64>> { (seat_ai::saved_of(p, &now.ais).provider == CLAUDE).then(|| costs.get(s(p, "preset")).zip(rate).map(|(c, r)| c * r)) };
         let person = |p: &Obj| -> Value {
-            let rest = seat_rest(p, &now.ais, &now.accts);
+            let rest = seat_rest(p, &now.ais);
             let ai = seat_ai::saved_of(p, &now.ais).provider;
             json!({
                 "handle": p["handle"], "name": text(p, "preset").unwrap_or(s(p, "handle")), "ai": ai, "lead": b(p, "lead"),
@@ -354,7 +325,7 @@ impl Huddles {
             })
         };
         let group = |ps: &[Obj]| -> Value {
-            let rests: Vec<Option<Rest>> = ps.iter().map(|p| seat_rest(p, &now.ais, &now.accts)).collect();
+            let rests: Vec<Option<Rest>> = ps.iter().map(|p| seat_rest(p, &now.ais)).collect();
             let out: Vec<&Rest> = rests.iter().flatten().collect();
             // When all of them can come: only when everyone who rests has a known time.
             let all_at = if !out.is_empty() && out.iter().all(|r| r.until.is_some()) { out.iter().filter_map(|r| r.until).reduce(f64::max) } else { None };
@@ -392,7 +363,7 @@ impl Huddles {
         let mut list = Vec::new();
         let mut who = Vec::new();
         for p in out {
-            let rest = seat_rest(p, &now.ais, &now.accts);
+            let rest = seat_rest(p, &now.ais);
             let handle = s(p, "handle");
             who.push(match rest.as_ref().and_then(|r| r.until) {
                 Some(u) => format!("@{handle} (rests till {})", crate::runloop::limit::clock_time(u, at)),
@@ -837,18 +808,14 @@ mod tests {
     }
 
     #[test]
-    fn who_rests_follows_the_ai_and_the_picked_account() {
+    fn who_rests_follows_the_ai() {
         let mut ais = choice::offline_ais();
         ais[0].ready = true;
         ais[0].why = None;
         let codex = ais.iter_mut().find(|a| a.id == CODEX).unwrap();
         (codex.ready, codex.why, codex.at_limit, codex.reset_at) = (true, None, true, Some(ckanban_core::time::iso(NOW + HOUR)));
-        let acct = |id: &str, out: Option<f64>| Acct { id: id.into(), name: id.to_uppercase(), out_until: out, signed_in: true };
-        let accts = [acct("a", None), acct("b", Some(NOW + 2.0 * HOUR))];
-        assert_eq!(rest_of(CLAUDE, None, &ais, &accts), None);
-        assert_eq!(rest_of(CLAUDE, Some("a"), &ais, &accts), None);
-        assert_eq!(rest_of(CLAUDE, Some("b"), &ais, &accts).unwrap().until, Some(NOW + 2.0 * HOUR));
-        assert_eq!(rest_of(CODEX, None, &ais, &accts).unwrap(), Rest { until: Some(NOW + HOUR), why: "Codex hit its usage limit".into() });
+        assert_eq!(rest_of(CLAUDE, &ais), None);
+        assert_eq!(rest_of(CODEX, &ais).unwrap(), Rest { until: Some(NOW + HOUR), why: "Codex hit its usage limit".into() });
     }
 
     #[test]

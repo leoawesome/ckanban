@@ -31,7 +31,7 @@ const ok = async (m: string, p: string, b?: unknown) => {
 };
 const team = async (s: string) => (await ok("GET", `${P(s)}/teammates`)).teammates as any[];
 const mate = async (s: string, name: string) => (await team(s)).find((t) => t.name === name);
-/** What the Edit sheet sends: no AI, model, effort, account or gallery. */
+/** What the Edit sheet sends: no AI, model, effort or gallery. */
 const sheet = (m: any, scope: string) => ({ label: m.label, does: m.does, prompt: m.prompt, mode: m.mode, lead: m.lead, canEdit: m.canEdit, workspace: "shared", scope });
 
 test("an AI's own teammate named like a gallery entry isn't that entry: a review still gets its reviewer", async () => {

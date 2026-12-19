@@ -93,7 +93,7 @@ fn query_get(q: Option<&str>, key: &str) -> Option<String> {
     })
 }
 
-/// An empty message after trimming: `send` refuses it (400) before any account check.
+/// An empty message after trimming: `send` refuses it (400) before the usage check.
 fn js_trim_empty(text: &str) -> bool {
     crate::sessions::js::trim(text).is_empty()
 }
@@ -177,7 +177,7 @@ impl QuickChats {
                     Ok(f) => f,
                     Err(e) => return from(e),
                 };
-                // Every account it may use is out or signed out: no chat is made, the page says until when.
+                // The AI is out or signed out: no chat is made, the page says until when.
                 if !js_trim_empty(&text)
                     && let Err(block) = me.ready(&me.talk(&slug, &fields))
                 {
@@ -274,7 +274,7 @@ impl QuickChats {
                 let sessions = sessions.clone();
                 let sid = chat.get("sessionId").and_then(Value::as_str).unwrap_or("").to_string();
                 blocking(move || {
-                    // Every account it may use is out or signed out: nothing is sent, the page says until when.
+                    // The AI is out or signed out: nothing is sent, the page says until when.
                     if !js_trim_empty(&text)
                         && let Some(block) = me.chat_block(&slug, &chat)
                     {

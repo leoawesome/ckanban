@@ -1,4 +1,4 @@
-// Outside-in contract: a schedule's "Runs on" (teammate, provider, model, effort, account) over HTTP, and an old
+// Outside-in contract: a schedule's "Runs on" (teammate, provider, model, effort) over HTTP, and an old
 // schedule file the new fields leave untouched. See contracts/api.md "Schedules" (Runs on) and contracts/data-files.md.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -12,7 +12,7 @@ const base = `/api/profiles/${SLUG}/schedules`;
 beforeAll(async () => {
   d = await startDaemon({
     before: ({ home }) => {
-      // Two Claude accounts, so "only B" is a real choice.
+      // Old account list left by an upgrade.
       writeFileSync(join(home, "claude-accounts.json"), JSON.stringify({ accounts: [{ id: "default", name: "A" }, { id: "b", name: "B" }], active: "default", chrome: "default", home: "default", auto: true, out: {} }));
     },
   });
@@ -26,7 +26,7 @@ afterAll(async () => {
 const dir = () => join(d.home, "profiles", SLUG, "schedules");
 const input = (extra: Record<string, unknown>) => ({ name: "Daily", title: "Daily {date}", body: "Look.", cron: "0 9 * * *", enabled: false, ...extra });
 
-test("an AI, model, effort and account round trip, and unset ones stay out of the file", async () => {
+test("an AI, model and effort round trip, and unset ones stay out of the file", async () => {
   const plain = await d.api("POST", base, input({ model: "sonnet" }));
   expect(plain.status).toBe(201);
   const file = JSON.parse(readFileSync(join(dir(), `${plain.data.id}.json`), "utf8"));
@@ -34,23 +34,17 @@ test("an AI, model, effort and account round trip, and unset ones stay out of th
 
   const b = await d.api("POST", base, input({ provider: "claude", model: "opus", effort: "high", account: "b" }));
   expect(b.status).toBe(201);
-  expect(b.data).toMatchObject({ provider: "claude", model: "opus", effort: "high", account: "b" });
+  expect(b.data).toMatchObject({ provider: "claude", model: "opus", effort: "high" });
   const row = (await d.api("GET", base)).data.find((x: any) => x.id === b.data.id);
-  expect(row).toMatchObject({ provider: "claude", effort: "high", account: "b" });
+  expect(row).toMatchObject({ provider: "claude", effort: "high" });
+  expect(row.account).toBeUndefined();
 
-  // Back to either account: the field leaves the file again.
-  const either = await d.api("PATCH", `${base}/${b.data.id}`, { account: null });
-  expect(either.status).toBe(200);
   expect("account" in JSON.parse(readFileSync(join(dir(), `${b.data.id}.json`), "utf8"))).toBe(false);
-  const hist = readFileSync(join(dir(), `${b.data.id}.history.jsonl`), "utf8").trim().split("\n").map((l) => JSON.parse(l));
-  expect(hist.at(-1)).toMatchObject({ kind: "edited", action: "updated", fields: ["account"] });
 });
 
 test("refusals say what is wrong in plain words", async () => {
   const cases: [Record<string, unknown>, string][] = [
     [{ teammate: "@ghost" }, "There is no teammate @ghost on this board. Pick one from the Team tab, or leave teammate empty to pick an AI."],
-    [{ account: "z" }, 'There is no Claude account "z". Use default (A), b (B), or leave account empty for either account.'],
-    [{ provider: "codex", account: "b" }, "An account can only be picked for Claude: leave account empty for Codex."],
   ];
   for (const [extra, error] of cases) {
     const r = await d.api("POST", base, input(extra));
@@ -62,15 +56,14 @@ test("refusals say what is wrong in plain words", async () => {
   expect(bad.data.error).toStartWith('"nope" is not an AI');
 });
 
-test("a teammate schedule nulls the AI fields but keeps its own account, shows the teammate's AI, follows a rename and says when it is gone", async () => {
+test("a teammate schedule nulls the AI fields, shows the teammate's AI, follows a rename and says when it is gone", async () => {
   const p = (path: string) => `/api/profiles/${SLUG}${path}`;
   expect((await d.api("POST", p("/huddle-presets"), { name: "checker", prompt: "You check things.", scope: "board" })).status).toBe(201);
   const s = await d.api("POST", base, input({ teammate: "@checker", provider: "claude", account: "b", model: "opus" }));
   expect(s.status).toBe(201);
   expect(s.data).toMatchObject({ teammate: "checker", model: null });
   expect(s.data.provider ?? null).toBeNull();
-  // The schedule's own account ("Only B") wins over the teammate's.
-  expect(s.data.account).toBe("b");
+  expect(s.data.account ?? null).toBeNull();
   let row = (await d.api("GET", base)).data.find((x: any) => x.id === s.data.id);
   expect(row.teammateAi.provider).toBe("claude");
   expect(row.teammateGone).toBeUndefined();
@@ -90,30 +83,6 @@ test("a teammate schedule nulls the AI fields but keeps its own account, shows t
   const run = await d.api("POST", `${base}/${s.data.id}/run`, {});
   expect(run.status).toBe(200);
   expect(run.data.entry).toMatchObject({ kind: "error", message: "Didn't run: @auditor no longer exists" });
-});
-
-test("a schedule as a teammate pinned to B: Either account runs on B, Only A runs on A", async () => {
-  const p = (path: string) => `/api/profiles/${SLUG}${path}`;
-  const tm = await d.api("POST", p("/huddle-presets"), { name: "onlyb", prompt: "You check things.", provider: "claude", account: "b", scope: "board" });
-  expect(tm.status).toBe(201);
-  expect(tm.data.account).toBe("b");
-  const either = await d.api("POST", base, input({ teammate: "@onlyb" }));
-  expect(either.status).toBe(201);
-  expect(either.data.account ?? null).toBeNull();
-  const row = (await d.api("GET", base)).data.find((x: any) => x.id === either.data.id);
-  expect(row.teammateAi).toMatchObject({ provider: "claude", account: "b" });
-  const onlyA = await d.api("POST", base, input({ teammate: "@onlyb", account: "default" }));
-  expect(onlyA.status).toBe(201);
-  expect(onlyA.data.account).toBe("default");
-  const pinOf = async (id: string) => {
-    const run = await d.api("POST", `${base}/${id}/run`, {});
-    expect(run.status).toBe(200);
-    const t = await d.api("GET", p(`/tickets/${run.data.entry.ticketId}`));
-    expect(t.status).toBe(200);
-    return t.data.accountPin;
-  };
-  expect(await pinOf(either.data.id)).toBe("b");
-  expect(await pinOf(onlyA.data.id)).toBe("default");
 });
 
 test("an old schedule file keeps its bytes (but the edit time) through an edit and gains no new keys", async () => {

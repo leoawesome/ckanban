@@ -6,8 +6,12 @@ import { phone, writeRemoteJson } from "./phone";
 
 test("a separate cheap title survives reload and searches, until the opener is discarded", async () => {
   const title = "Cultivar tomates en el balcón";
-  const d = await startDaemon({ env: { FAKE_TRANSCRIPT: "1", FAKE_UUIDS: "1", FAKE_ARGS_SIDE: "1",
-    FAKE_SIDE_STDIN: "1", FAKE_SIDE_JSON: "1", FAKE_SIDE_TEXT: JSON.stringify({ title }) } });
+  const d = await startDaemon({ env: { FAKE_TRANSCRIPT: "1", FAKE_UUIDS: "1", FAKE_ARGS_SIDE: "1", FAKE_ENV_KEYS: "CLAUDE_CONFIG_DIR",
+    FAKE_SIDE_STDIN: "1", FAKE_SIDE_JSON: "1", FAKE_SIDE_TEXT: JSON.stringify({ title }) },
+    before: ({ home }) => writeFileSync(home + "/claude-accounts.json", JSON.stringify({
+      accounts: [{ id: "default", name: "A" }, { id: "b", name: "B" }], active: "b", chrome: "default",
+    })),
+  });
   try {
     await d.api("POST", "/api/profiles", { name: "Ask", path: d.project });
     writeRemoteJson(d.home, true);
@@ -19,7 +23,8 @@ test("a separate cheap title survives reload and searches, until the opener is d
     const sides = () => readJsonl(d.env.FAKE_ARGS_FILE).filter(r => r.side && r.args.includes("--json-schema"));
     await until(async () => (await get("/" + id)).title === title, 20000, "automatic title");
     expect(sides()).toHaveLength(1);
-    const [{ args, prompt }] = sides();
+    const [{ args, prompt, env }] = sides();
+    expect(env.CLAUDE_CONFIG_DIR).toBe(d.env.CLAUDE_CONFIG_DIR);
     expect(args[args.indexOf("--model") + 1]).toBe("haiku");
     expect(JSON.parse(prompt).opening).toBe(text.slice(0, 2000));
     d.kill();

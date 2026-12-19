@@ -4,7 +4,7 @@ import { AI_NAMES, isProviderId, type ProviderId } from "../../lib/models";
 type Ticket = {
   status: string; outcome: string | null; running?: boolean;
   provider?: ProviderId | null; conversationProvider?: ProviderId | null;
-  limit?: { resetAt: string; auto: boolean; capped?: boolean; provider?: ProviderId } | null;
+  limit?: { resetAt?: string; auto: boolean; capped?: boolean; provider?: ProviderId } | null;
 };
 
 /** "4:00", "16:30" in local time; with the date when it is a day or more away. */
@@ -27,6 +27,7 @@ export function limitLabel(t: Ticket, now = Date.now()): string {
   const ai = limitAi(t);
   const hit = ai === "claude" ? "Limit hit" : `${AI_NAMES[ai]} limit hit`;
   if (!t.limit) return hit;
+  if (!t.limit.resetAt) return t.limit.auto && ai === "claude" ? "Waiting for Claude" : hit;
   const at = clockTime(t.limit.resetAt, now);
   return t.limit.auto ? `${hit} · continues at ${at}` : `${hit} · resets ${at}`;
 }

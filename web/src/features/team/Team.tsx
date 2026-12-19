@@ -19,7 +19,6 @@ import { usePhone } from "../../hooks/usePhone";
 import { useProviders } from "../../hooks/useProviders";
 import { useTeammates } from "../../hooks/useTeammates";
 import { toast } from "../../components/toast";
-import { useClaudeAccounts } from "../claudeAccounts/useClaudeAccounts";
 import { CloseUpDesk } from "../desk/CloseUpDesk";
 import { DeskFace } from "../desk/DeskFace";
 import { deskMate } from "../desk/desk";
@@ -29,7 +28,6 @@ import { SOFTWARE } from "../joining/joinText";
 import { PROVIDERS, type ProviderId } from "../../lib/models";
 import { TeammateEditor, draftFromProposal, type EditorDraft } from "./TeammateEditor";
 import { RunsOnSheet } from "./RunsOnSheet";
-import { teammateAccountHint } from "./runsOn";
 import type { TeammateEditRequest } from "./teammateText";
 import { TeammateList } from "./TeammateList";
 import { TeammatePage } from "./TeammatePage";
@@ -239,8 +237,6 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
   const liveCount = liveHuddleCount(huddles);
   useAllHuddles(view === "squads" && active, meetingHistory?.load);
   const startHint = openTicket ? `Starts on the open ticket “${openTicket.title}”.` : "No ticket open: a new one is made in Planning.";
-  const accountsState = useClaudeAccounts();
-  const accountList = accountsState?.accounts?.map(({ id, name }) => ({ id, name })) ?? null;
 
   const makeDefault = async (m: Teammate, inherit = false) => {
     if (!team) return;
@@ -423,15 +419,14 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
         <RunsOnSheet key={action.id} stackedBack={stacked} title={`What does @${action.mate.name} run on?`} ais={gallery?.ais ?? null} note="It keeps its name, jobs and memory."
           value={{ provider: action.mate.runsOn.ai, model: action.mate.runsOn.model, effort: action.mate.runsOn.effort }} onClose={() => setSheet(null)}
           busy={action.saving} invalid={action.invalid ? "The board or teammate changed. Reopen Runs on to make changes." : undefined}
-          accounts={{ list: accountList, value: action.mate.account, anyLabel: "Any with usage left", label: true, hint: (id) => teammateAccountHint(action.mate.name, id, accountList, accountsState?.chrome) }}
-          onDone={async (v, more) => {
+          onDone={async (v) => {
             if (action.invalid || action.saving || current.current !== action) return;
             const saving = { ...action, saving: true };
             current.current = saving;
             const m = action.mate;
             setSheet(saving);
             try {
-              await api.updateTeammate(action.slug, m.name, { provider: v.provider, model: v.model, effort: v.effort, account: v.provider === "claude" ? more.account : null }, m);
+              await api.updateTeammate(action.slug, m.name, { provider: v.provider, model: v.model, effort: v.effort }, m);
               if (current.current !== saving) return;
               const latest = await api.teammates(action.slug).catch(() => null);
               if (current.current !== saving) return;
@@ -499,5 +494,3 @@ function NobodyCanWork({ count, gallery, onRetry }: { count: number; gallery: Te
     </div>
   );
 }
-
-

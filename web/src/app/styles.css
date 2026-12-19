@@ -1213,8 +1213,6 @@ textarea { resize: vertical; font-size: var(--fs-md); }
 .card-try { margin-top: var(--sp-1); font-size: var(--fs-xs); color: var(--text); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .card-try-label { font-weight: 600; color: var(--accent-text); }
 .card-try.warn { color: var(--warn); font-weight: 600; }
-.card-acct { margin-top: var(--sp-1); font-size: var(--fs-xs); color: var(--muted); }
-.card-acct.swap { padding: var(--sp-1) var(--sp-2); border-radius: var(--r-sm); background: var(--info-soft); color: var(--info); }
 .card-last .who.assistant { color: var(--accent-text); }
 .card-last .who.user { color: var(--text); }
 .card-last .when { opacity: 0.8; }
@@ -2591,12 +2589,6 @@ button.your-turn.go:focus-visible { outline: 2px solid currentColor; outline-off
   .panel-body.details-closed > .panel-details { display: none; }
 }
 
-/* "Running on B" (", without Claude in Chrome" after a Chrome wait) + "Use A again" just above the message box (ComposerStrip.tsx AccountLine). */
-.acct-line { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); font-size: var(--fs-sm); color: var(--muted); background: var(--surface-2); border-radius: var(--r-sm); padding: var(--sp-2) var(--sp-3h); }
-.acct-line > span { flex: 1 1 200px; min-width: 0; }
-.acct-line b { color: var(--text); }
-.acct-line .btn.ghost { color: var(--accent-text); }
-@media (max-width: 720px) { .acct-line .btn { min-height: var(--tap); } }
 .composer-warn { font-size: var(--fs-sm); color: var(--text); background: var(--surface-2); border-radius: var(--r-sm); padding: var(--sp-2h) var(--sp-3h); }
 /* An old ticket chat (cacheNote.ts): a muted line in the box's footer, and one ask when the user presses Send. */
 .old-chat-ask { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; font-size: var(--fs-sm); color: var(--text); background: var(--surface-2); border-radius: var(--r-sm); padding: var(--sp-2h) var(--sp-3h); }
@@ -3043,7 +3035,7 @@ button.badge.job-chip:hover { filter: brightness(0.96); text-decoration: underli
 .mcp-add label.check-row input { width: auto; flex: none; margin: 0; }
 .field-help-tight { margin-top: calc(-1 * var(--sp-2h)); }
 .badge.sched { background: var(--info-soft); color: var(--info); }
-/* A schedule's ticket waiting in Ready for its AI or Claude account: why, in plain words. */
+/* A schedule's ticket waiting in Ready for its AI: why, in plain words. */
 .card-ai-wait { display: flex; align-items: flex-start; gap: var(--sp-2); margin-top: var(--sp-1); font-size: var(--fs-xs); color: var(--warn); }
 .card-ai-wait svg { flex: none; margin-top: var(--sp-1); }
 
@@ -3326,7 +3318,7 @@ button.pill { border: 0; cursor: pointer; font-family: inherit; }
 button.pill:hover { color: var(--text); }
 .pill.err { background: var(--err-soft); color: var(--err); font-weight: 600; white-space: nowrap; }
 .usage-pill { white-space: nowrap; }
-/* The meters: one pill track, a face and the fullest window's % (or "Full") each, the account in use outlined. */
+/* The meters: one pill track, a face and the fullest window's % (or "Full") each. */
 .plan-meters { display: flex; align-items: center; gap: var(--sp-1); padding: var(--sp-1); border-radius: var(--r-pill); background: var(--surface-2); }
 .plan-meter-wrap { position: relative; display: flex; }
 .plan-meter {
@@ -3335,7 +3327,6 @@ button.pill:hover { color: var(--text); }
   font-family: inherit; font-size: var(--fs-xs); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 .plan-meter:hover { background: var(--surface); }
-.plan-meter.on { background: var(--surface); box-shadow: inset 0 0 0 1px var(--accent); }
 .plan-meter.warn { color: var(--warn); }
 .plan-meter.err { color: var(--err); }
 /* The meter's details on hover or focus (the button names them with aria-describedby). */
@@ -3347,18 +3338,12 @@ button.pill:hover { color: var(--text); }
 .plan-tip b { display: block; font-size: var(--fs-sm); }
 .plan-tip span { display: block; font-variant-numeric: tabular-nums; }
 .plan-meter-wrap:hover .plan-tip, .plan-meter-wrap:focus-within .plan-tip { display: block; }
-/* A face with the account letter in its corner. */
 .plan-face { position: relative; flex: none; display: inline-flex; }
-/* Dark mode: a soft light circle behind every AI face (header meters, popup and phone rows, Claude accounts), so the
+/* Dark mode: a soft light circle behind every AI face (header meters, popup and phone rows), so the
    dark tiles (Gemini's navy, a teammate's black) stand out from the dark header and sheet. Light mode has none. */
 [data-theme="dark"] .plan-face { isolation: isolate; }
 [data-theme="dark"] .plan-face::before {
   content: ""; position: absolute; inset: calc(-1 * var(--sp-1)); z-index: -1; border-radius: var(--r-pill); background: var(--muted);
-}
-.plan-letter {
-  position: absolute; right: calc(-1 * var(--sp-2)); bottom: calc(-1 * var(--sp-1)); min-width: 13px; height: 13px; padding: 0 var(--sp-1);
-  display: grid; place-items: center; border-radius: var(--r-pill); border: 1px solid var(--border-strong); background: var(--surface);
-  color: var(--text); font-family: inherit; font-size: var(--fs-2xs); font-weight: 700; line-height: 1;
 }
 .usage-pop {
   position: absolute; left: 0; top: calc(100% + 6px); z-index: var(--z-menu); width: var(--usage-pop-w); max-width: calc(100vw - var(--sp-7));
@@ -3368,7 +3353,7 @@ button.pill:hover { color: var(--text); }
 .plan-head { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-3); }
 .plan-head h4 { margin: 0; font-size: var(--fs-md); }
 .plan-updated { flex: 1; font-size: var(--fs-xs); color: var(--muted); }
-.plan-refresh, .plan-back { width: 28px; height: 28px; }
+.plan-refresh { width: 28px; height: 28px; }
 .plan-refresh:disabled { opacity: 0.5; cursor: default; }
 .plan-note { margin: 0 0 var(--sp-3); padding: var(--sp-3) var(--sp-4); border-radius: var(--r-md); background: var(--warn-soft); color: var(--warn); font-size: var(--fs-sm); }
 .usage-error { margin: 0 0 var(--sp-3); font-size: var(--fs-sm); color: var(--err); }
@@ -3387,19 +3372,12 @@ button.pill:hover { color: var(--text); }
   color: var(--text); text-align: left; font: inherit;
 }
 .plan-cells { display: contents; }
-button.plan-row-body { cursor: pointer; }
-.plan-row.pick button.plan-row-body:hover:not(:disabled), .plan-row.pick button.plan-row-body:active:not(:disabled) { background: var(--surface-2); }
-.plan-row.on .plan-row-body { background: var(--accent-soft); border-color: var(--accent); cursor: default; }
-button.plan-row-body:disabled { cursor: default; }
-button.plan-row-body:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .plan-who { display: flex; align-items: center; gap: var(--sp-3h); min-width: 0; }
 .plan-id { display: flex; flex-direction: column; min-width: 0; }
 .plan-name { font-size: var(--fs-sm); font-weight: 600; }
 .plan-plan { font-size: var(--fs-xs); color: var(--muted); }
 .plan-chips { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-1); }
 .plan-chip { padding: 0 var(--sp-2h); border-radius: var(--r-pill); background: var(--surface-2); color: var(--muted); font-size: var(--fs-2xs); font-weight: 600; white-space: nowrap; }
-.plan-chip.use { background: var(--accent-strong); color: var(--on-accent); }
-.plan-chip.chrome { background: var(--info-soft); color: var(--info); }
 .plan-chip.full { background: var(--err-soft); color: var(--err); }
 .plan-chip.warn { background: var(--warn-soft); color: var(--warn); }
 .plan-cell { display: block; min-width: 0; }
@@ -3412,22 +3390,6 @@ button.plan-row-body:focus-visible { outline: 2px solid var(--accent); outline-o
 .plan-sep { height: 1px; margin: var(--sp-2h) var(--sp-3); background: var(--border); }
 .plan-foot { display: flex; align-items: center; gap: var(--sp-3); margin-top: var(--sp-3); padding-top: var(--sp-3h); border-top: 1px solid var(--border); font-size: var(--fs-xs); color: var(--muted); }
 .plan-runs { flex: 1; min-width: 0; }
-.plan-link {
-  display: inline-flex; align-items: center; gap: var(--sp-1); min-height: 28px; padding: var(--sp-2) var(--sp-2h); border: 0; border-radius: var(--r-sm);
-  background: none; color: var(--accent-text); font: inherit; font-size: var(--fs-sm); font-weight: 600; cursor: pointer; white-space: nowrap;
-}
-.plan-link:hover:not(:disabled) { background: var(--surface-2); }
-.plan-link:disabled { opacity: 0.6; cursor: default; }
-/* The Claude accounts view (claudeAccounts/ClaudeAccountsView.tsx), in place of the list. */
-.acct-srow { display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-3h) var(--sp-2); border-bottom: 1px solid var(--border); }
-label.acct-srow { cursor: pointer; }
-.acct-tx { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: var(--fs-xs); color: var(--muted); }
-.acct-tx b { font-size: var(--fs-sm); font-weight: 600; color: var(--text); }
-.acct-accs { list-style: none; margin: var(--sp-2) 0 0; padding: 0; }
-.acct-acc { display: flex; align-items: center; gap: var(--sp-3h); padding: var(--sp-3) var(--sp-2); }
-.acct-fix { display: flex; gap: var(--sp-3); }
-.acct-one { margin: 0; font-size: var(--fs-sm); color: var(--muted); }
-
 /* branched tickets: the copied conversation is dimmed, a divider marks the branch point */
 .inherited { opacity: 0.55; }
 .inherited:hover, .inherited:focus-within { opacity: 0.85; }
@@ -3897,17 +3859,12 @@ button.ro-card:hover { background: var(--surface-2); }
 .ro-card-warn { font-size: var(--fs-sm); color: var(--warn); }
 .ro-card-sub { font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
 .ro-card.warn .ro-card-sub { color: var(--text); }
-/* A schedule's sheet: "A teammate" above "An AI"; Claude's account choice under its name. */
+/* A schedule's sheet: "A teammate" above "An AI". */
 .ro-section { display: flex; flex-direction: column; gap: var(--sp-2); }
 .ro-section + .ro-section { border-top: 1px solid var(--border); padding-top: var(--sp-4); }
 .ro-mate { min-height: calc(var(--tap) + var(--sp-2)); }
 .ro-mate-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
 .ro-mate-text small { font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
-.ro-acct { margin: 0 var(--sp-3) var(--sp-2); }
-.ro-acct-block { margin: 0 var(--sp-3) var(--sp-3); }
-.ro-acct-block .ro-acct { margin: 0; }
-.ro-acct-hint { margin-top: var(--sp-2); }
-.ro-cols .ro-acct-block { margin: 0 0 var(--sp-4); }
 /* The schedules list: who runs it, with the face, at the start of the muted line. */
 .sched-who { display: inline-flex; align-items: center; gap: var(--sp-2); vertical-align: middle; }
 .tme-runs.open .ro-card { border-color: var(--accent); border-radius: var(--r-md) var(--r-md) 0 0; }
@@ -4705,8 +4662,6 @@ button.hd-pt:active::before { transform: translate(-50%, -50%) scale(0.9); }
 /* Usage limit hit: amber badge, and "Continue now" / auto-continue on the card and in the drawer banner. */
 .badge.limit { background: var(--warn-soft); color: var(--warn); }
 .limit-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2h); margin-top: var(--sp-3); }
-/* "Run on B: this chat keeps running on B…" under "Run on B". */
-.limit-hint { flex-basis: 100%; font-size: var(--fs-xs); color: var(--muted); }
 /* The drawer's banner: one line + its main button; Details opens the explanation and the other choices below. */
 .limit-banner { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2h) var(--sp-4); justify-content: space-between; }
 .banner > span.limit-line { flex: 1 1 200px; min-width: 0; display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3h); }
@@ -5118,7 +5073,7 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   /* More sheet: the separate plan usage list; rows stack (face, name and chips, then the two cells). */
   .usage-box { border: 1px solid var(--border); border-radius: var(--r-md); margin: 0 var(--sp-2) var(--sp-2h); padding: var(--sp-2) var(--sp-4) var(--sp-3h); }
   .usage-box .plan-head { margin-bottom: var(--sp-2); }
-  .usage-box .plan-refresh, .usage-box .plan-back { width: var(--tap); height: var(--tap); }
+  .usage-box .plan-refresh { width: var(--tap); height: var(--tap); }
   .usage-box .plan-rows { gap: var(--sp-3); }
   .usage-box .plan-row-body { grid-template-columns: 1fr 1fr; column-gap: var(--sp-5); row-gap: var(--sp-3); padding: var(--sp-3h) var(--sp-4); border-color: var(--border); }
   .usage-box .plan-who { grid-column: 1 / -1; }
@@ -5126,10 +5081,6 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .usage-box .plan-cell-top { font-size: var(--fs-sm); }
   .usage-box .plan-cell-reset { font-size: var(--fs-xs); }
   .usage-box .plan-foot { flex-direction: column-reverse; align-items: stretch; border-top: 0; padding-top: 0; }
-  .usage-box .plan-link { justify-content: space-between; min-height: var(--tap); padding: 0 var(--sp-4); border-radius: var(--r-md); background: var(--surface-2); color: var(--text); font-size: var(--fs-md); }
-  .usage-box .acct-srow { flex-wrap: wrap; }
-  .usage-box .acct-seg button { min-height: var(--tap); min-width: var(--tap); }
-  .usage-box .acct-fix .btn { min-height: var(--tap); }
 
   /* Shared phone sheets. */
   .sheet-grip { width: 40px; height: 5px; background: color-mix(in srgb, var(--muted) 45%, transparent); }
@@ -5966,7 +5917,7 @@ label.bset-row.disabled { cursor: default; }
 .bset-checks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-3) var(--sp-5); }
 .bset-checks label { display: flex; align-items: center; gap: var(--sp-3); font-size: var(--fs-sm); cursor: pointer; min-width: 0; overflow-wrap: anywhere; }
 .bset-checks input { width: 16px; height: 16px; flex: none; margin: 0; accent-color: var(--accent-strong); }
-/* One card per AI: head (name, sign-in, plan, "New tickets", usage), Claude's accounts, then its rows. */
+/* One card per AI: head (name, sign-in, plan, "New tickets", usage), then its rows. */
 .bset-ai-top { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-4) var(--sp-5); }
 .bset-ai-head { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-3); }
 .bset-ai-head b { font-size: var(--fs-md); }
@@ -5978,13 +5929,6 @@ label.bset-row.disabled { cursor: default; }
 .bset-ai-top + .bset-row, .bset-ai-block + .bset-row { border-top: 1px solid var(--border); }
 .bset-ai-block { border-top: 1px solid var(--border); padding: var(--sp-3h) var(--sp-5) var(--sp-4); }
 .bset-ai-block-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
-.bset-accts { list-style: none; margin: 0; padding: 0; }
-.bset-acct { display: flex; align-items: center; gap: var(--sp-3h); padding: var(--sp-2h) 0; }
-.bset-letter { width: 26px; height: 26px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--surface-2); color: var(--muted); font-size: var(--fs-xs); font-weight: 700; }
-.bset-letter.on { background: var(--accent-strong); color: var(--on-accent); }
-.bset-acct-main { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--sp-1) var(--sp-4); }
-.bset-acct-name { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2h); font-size: var(--fs-sm); font-weight: 600; }
-.bset-acct-warn { grid-column: 1 / -1; font-size: var(--fs-xs); font-weight: 600; color: var(--warn); }
 .bset-ai-note { margin: var(--sp-2) 0 0; font-size: var(--fs-xs); color: var(--muted); }
 .bset-check-err { display: block; padding: 0 var(--sp-2) var(--sp-3); }
 /* Who does tasks: one table; a block per task on a phone (below). */
@@ -6047,8 +5991,6 @@ label.bset-row.disabled { cursor: default; }
   .bset-modal .setup-chip button { min-width: var(--tap); min-height: var(--tap); margin: calc(-1 * var(--sp-3)) calc(-1 * var(--sp-2)) calc(-1 * var(--sp-3)) 0; }
   .bset-ai-head .bset-ai-use { width: 100%; margin-left: 0; }
   .bset-ai-use .usage-bar.bset-bar { flex: 1; width: auto; }
-  .bset-acct-main { grid-template-columns: minmax(0, 1fr); }
-  .bset-acct-name { font-size: var(--fs-md); }
   .bset-ai-line, .bset-ai-note, .bset-ai-use { font-size: var(--fs-sm); }
   .bset-tasks thead { display: none; }
   .bset-tasks, .bset-tasks tbody { display: block; }

@@ -1,10 +1,6 @@
 // Words and counts for the Board settings window (BoardSettingsDialog): its five sections, each section's one-line
 // summary in the side list, the unsaved-change count and the footer's lines. Plain helpers, no React, so tests can
 // import them.
-import type { ClaudeAccountsState } from "../../lib/api/types/claudeAccounts";
-import type { UsageResult } from "../usage/usage";
-import { usageWindows } from "../usage/usage";
-import { clockTime } from "../usage/limitText";
 import { PROVIDERS, TASK_ROWS, type ProviderId, type TaskModels } from "../../lib/models";
 import { rowKey } from "./taskWho";
 
@@ -111,40 +107,4 @@ export function checksSummary(doneCheck: string, cap: number | null | undefined)
 export function toolsSummary(artifacts: boolean, mode: "all" | "none" | "some", picked: number): string {
   const conn = mode === "all" ? "all connectors" : mode === "none" ? "no connectors" : `${picked} connector${picked === 1 ? "" : "s"}`;
   return `Artifacts ${artifacts ? "on" : "off"} · ${conn}`;
-}
-
-// Claude's accounts, shown read only in Claude's card.
-
-/** An account's usage on its row: "5-hour 30% · week 100%" (each window once, no reset: the used-up line says when),
- *  or null without numbers (the shared accountsText line then says why). */
-export function accountWindowsLine(u: UsageResult | null): string | null {
-  const ws = usageWindows(u);
-  const five = ws.find((w) => w.key === "five_hour");
-  const week = ws.find((w) => w.key === "seven_day");
-  const parts = [five && `5-hour ${Math.round(five.percent)}%`, week && `week ${Math.round(week.percent)}%`].filter(Boolean);
-  return parts.length ? parts.join(" · ") : null;
-}
-
-/** Which window ran out, in the used-up line. */
-const usedUpWhat = (key: string, label: string): string =>
-  key === "five_hour" ? "Used up this 5-hour window" : key === "seven_day" ? "Used up this week" : `Used up: ${label.toLowerCase()} limit`;
-
-/** The used-up line under an account whose plan window is full: "Used up this week. Resets 14:00.", or null. With
- *  several full, the one that resets last (runs wait for it). */
-export function accountWarning(u: UsageResult | null, now = Date.now()): string | null {
-  const full = usageWindows(u).filter((w) => w.percent >= 100)
-    .sort((x, y) => (x.resetsAt ?? "").localeCompare(y.resetsAt ?? ""));
-  const w = full.at(-1);
-  if (!w) return null;
-  const what = usedUpWhat(w.key, w.label);
-  return w.resetsAt ? `${what}. Resets ${clockTime(w.resetsAt, now)}.` : `${what}.`;
-}
-
-/** The line under the accounts: whether the board moves new runs by itself, and that accounts are for every board. */
-export function accountsNote(s: ClaudeAccountsState): string {
-  const shared = "Accounts are shared by every board.";
-  if (s.accounts.length < 2) return shared;
-  return s.auto
-    ? `New runs move to another account by themselves when one runs out. ${shared}`
-    : `New runs stay on the account in use (switching by itself is off). ${shared}`;
 }

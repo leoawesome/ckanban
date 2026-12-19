@@ -892,8 +892,6 @@ impl RunLoop {
             mark.extend(self.desk_mark(&slug, &t, prep.provider.id()));
             self.patch_quiet(&slug, &id, mark);
         }
-        // A "Run on B" choice whose account ran out meanwhile is dropped first: the run follows today's rules.
-        let t = self.drop_spent_choice(&slug, &t).unwrap_or(t);
         if chat.as_ref().is_some_and(|c| c.team_chat) {
             add(&mut prep.system_prompt, crate::prompts::rules::CREATE_TEAMMATE.into());
         }
@@ -901,38 +899,6 @@ impl RunLoop {
         if chat.as_ref().is_some_and(|c| c.team_chat) {
             live.lock().team_pass = super::team_pass::TeamPass::issue(&mut setup.identity);
         }
-        // Which Claude account the card names ("Runs on B"); null with one account. Only written when it changed.
-        // `chromeWhy`: why it runs on Chrome's account (`claude_accounts::chrome_why`), copied into a limit wait.
-        let pick = match &setup.account {
-            Some(a) => ckanban_core::claude_accounts::Accounts::load(&self.root).run_on(&self.root, a),
-            None => ckanban_core::claude_accounts::for_run(&self.root, setup.needs_chrome),
-        };
-        // This run could call Claude in Chrome: only then does a whole run without it say the ticket doesn't need it.
-        // Evidence is kept only with several accounts (one-account boards write nothing new).
-        let several = pick.is_some();
-        let chrome_possible = setup.features.chrome && pick.as_ref().is_some_and(|a| a.chrome);
-        let why = if setup.needs_chrome { ckanban_core::claude_accounts::chrome_why(&t.json) } else { None };
-        let account = pick
-            .map(|a| {
-                let mut v = json!({ "id": a.id, "name": a.name, "chrome": setup.needs_chrome && a.chrome });
-                if let Some(w) = why.filter(|_| a.chrome) {
-                    v["chromeWhy"] = json!(w);
-                }
-                v
-            })
-            .unwrap_or(Value::Null);
-        if t.get("claudeAccount").unwrap_or(&Value::Null) != &account {
-            self.patch_quiet(&slug, &id, obj(json!({ "claudeAccount": account })));
-        }
-        // "Run on B" (`noChromeRun`) lasts: it is cleared only by "Use A again" or when that account runs out.
-        {
-            let mut st = run.st.lock();
-            st.chrome_possible = chrome_possible;
-            st.called_chrome = false;
-        }
-        // The first Claude in Chrome call of a ticket is saved as it happens (`usedChrome`): its later runs then
-        // keep Chrome's account. Only the tool's name is looked at, once per tool call block.
-        let mut saw_chrome = !several || t.get("usedChrome").is_some_and(|v| !v.is_null() && v != &Value::Bool(false));
         // The first claude.ai connector call is saved too (`usedConnections`): a hand-off warns that another AI can't.
         let mut saw_connection = t.is("usedConnections");
         let me = self.clone();
@@ -956,10 +922,6 @@ impl RunLoop {
             if ev.get("type").and_then(Value::as_str) != Some("stream_event") {
                 if let Some(w) = chrome_watch.as_mut() {
                     w.feed(ev);
-                }
-                if !saw_chrome && super::accounts::calls_chrome(ev) {
-                    saw_chrome = true;
-                    me.used_chrome(&r);
                 }
                 if !saw_connection && super::handoff::calls_connection(ev) {
                     saw_connection = true;
@@ -1318,9 +1280,6 @@ impl RunLoop {
         base.insert("sessionStarted".into(), Value::Bool(started));
         base.insert("runEndedAt".into(), Value::String(now_iso()));
         // "A ran out. Carrying on with B." shows while the run that carried on goes; its end clears it.
-        if self.get(slug, id).is_some_and(|t| t.get("accountSwap").is_some_and(|v| !v.is_null())) {
-            base.insert("accountSwap".into(), Value::Null);
-        }
         // Which model the run really used (an alias like "sonnet" names a full version only here), and whether Claude
         // said the model it asked for doesn't exist (a retired version): the card warns until the model is changed.
         let (used, gone) = rules::run_model(&out.events);
@@ -1352,12 +1311,6 @@ impl RunLoop {
         if !refine && !quiet {
             base.insert("lastRunAt".into(), Value::String(started_at.to_string()));
             base.insert("runCount".into(), ckanban_core::jsnum::num(prep.run_no));
-            // A whole work run went by without Claude in Chrome: evidence its later runs don't need it.
-            if result.is_some()
-                && let Some((k, v)) = self.ran_without_chrome(run)
-            {
-                base.insert(k, v);
-            }
         }
         let last = pending.map(Value::String).unwrap_or_else(|| self.get(slug, id).and_then(|t| t.get("lastActivity").cloned()).unwrap_or(Value::Null));
         base.insert("lastActivity".into(), last);
@@ -1395,20 +1348,8 @@ impl RunLoop {
         // main ticket's status nudge): ending one "failed" marked a main ticket's plan stuck on a limit.
         let limited = if result.is_some() { None } else { provider.limit(&out.events, if out.code != 0 { &out.stderr } else { "" }) };
         if let Some(m) = limited {
-            // The provider's reset time (Codex: its plan window), else the one in its words (Claude).
-            let reset = m.resets_at_ms.unwrap_or_else(|| super::limit::parse_reset(&m.message, self.now()));
-            let ran_on = self.get(slug, id).and_then(|t| t.get("claudeAccount").and_then(|a| a.get("id")).and_then(Value::as_str).map(str::to_string));
-            // With several Claude accounts and switching by itself on: carry on now on the account new runs use.
-            if !stop_requested
-                && provider.id() == crate::provider::CLAUDE
-                && let Some(text) = self.account_ran_out(slug, id, reset, started)
-            {
-                return Next::Again(text);
-            }
             run.st.lock().limit_hit = true;
-            // A "Run on B" choice that ended here leaves a Chrome ticket waiting for Chrome's account: until it resets.
-            let resets = if provider.id() == crate::provider::CLAUDE { self.chrome_wait_reset(slug, id, ran_on.as_deref()) } else { None };
-            self.limit_hit(slug, id, base, &m.message, resets.or(m.resets_at_ms), provider.id());
+            self.limit_hit(slug, id, base, &m.message, m.resets_at_ms, provider.id());
             return Next::Done;
         }
         if out.code != 0 {

@@ -177,7 +177,7 @@ pub struct NewTicket {
     /// The remote agent that made it (its name), when one did through the board's `/mcp` address.
     pub remote_agent: Option<String>,
     /// Fields a trusted caller writes as they are, after all the others (a schedule's `teammate`, `teammatePrompt`,
-    /// `accountPin`, `waitsForAi`, `lastActivity`); null values are left out. Never filled from a user's request.
+    /// `waitsForAi`, `lastActivity`); null values are left out. Never filled from a user's request.
     pub extra: Option<Map<String, Value>>,
 }
 

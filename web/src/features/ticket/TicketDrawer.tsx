@@ -17,7 +17,6 @@ import { JobChip } from "../schedules/Jobs";
 import { CapActions } from "../../components/CapActions";
 import { capLabel, capWait } from "../usage/capText";
 import { limitLabel } from "../usage/limitText";
-import { chromeWaitText } from "../claudeAccounts/accountsText";
 import { planLive } from "../board/runPlan";
 import { Steps, TicketDesk, type DeskPanel, type ChatNeed } from "./TicketDesk";
 import { StallActions, stallWait } from "../../components/StallActions";
@@ -630,7 +629,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   // The column's help line: only while the ticket waits or is stuck, not while Claude works or once it is finished.
   const colHelp = !resume && !!col && !working && !familyBusy && ticket.status !== "done" && !finished;
   // What the ticket waits on, for the status pill's tooltip (the pill itself only says "Your turn").
-  const attLabel = att ? (att.kind === "limit" ? (chromeWaitText(ticket) ?? limitLabel(ticket)) : att.label) : "";
+  const attLabel = att ? (att.kind === "limit" ? limitLabel(ticket) : att.label) : "";
   // Someone rests here: the desk's bar says that and what to do, so the header and the phone's turn bar don't.
   const restsHere = ticket.desk?.state === "rest" || ticket.desk?.state === "pick";
   // Nor while a meeting looks at the work: there is nothing to check until it answers.

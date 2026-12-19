@@ -50,11 +50,8 @@ fn schedule_line(sc: &Value) -> String {
         let gone = if t(sc, "teammateGone") { " (no longer exists: it doesn't run)".to_string() } else { String::new() };
         let ai = get(sc, "teammateAi").filter(|x| js::truthy(Some(x))).map(runs_on_words).map(|w| format!(" on {w}")).unwrap_or_default();
         bits.push(format!("runs as @{}{gone}{ai}", sh(sc, "teammate")));
-    } else if t(sc, "provider") || t(sc, "effort") || t(sc, "account") {
-        let mut w = runs_on_words(sc);
-        if t(sc, "account") {
-            w.push_str(&format!(", only account {}", sh(sc, "account")));
-        }
+    } else if t(sc, "provider") || t(sc, "effort") {
+        let w = runs_on_words(sc);
         bits.push(format!("runs on {w}"));
     } else if t(sc, "model") {
         bits.push(format!("model {}", sh(sc, "model")));
@@ -175,8 +172,8 @@ fn schedule_input(a: &Value, partial: bool) -> R<Map<String, Value>> {
     if js::has(a, "mode") {
         out.insert("mode".into(), json!(parse_mode(get(a, "mode"))?));
     }
-    // Who runs it: model, then a teammate or an AI with its effort and Claude account ("" clears one).
-    for k in ["model", "teammate", "provider", "effort", "account"] {
+    // Who runs it: model, then a teammate or an AI with its effort ("" clears one).
+    for k in ["model", "teammate", "provider", "effort"] {
         if let Some(m) = get(a, k) {
             let Some(m) = m.as_str() else { return err(format!("{k} must be a string")) };
             let m = js::trim(m);

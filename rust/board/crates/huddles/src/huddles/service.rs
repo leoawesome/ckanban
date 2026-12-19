@@ -144,7 +144,7 @@ pub trait HuddleRunner: Send + Sync {
     fn start_auto(&self, _h: &Huddles, _slug: &str, _host: &str, _input: &AutoInput) -> R<(Obj, String)> {
         fail(503, "The huddle runner is unavailable")
     }
-    /// The AIs and Claude accounts as helper runs see them now (blocking); None: the board's own states.
+    /// The AIs as helper runs see them now (blocking); None: the board's own states.
     fn people_now(&self) -> Option<super::meeting::Now> {
         None
     }
@@ -532,11 +532,6 @@ impl Huddles {
         let runner = self.runner();
         let now_ms = ckanban_core::time::now_ms();
         let clock = |at: f64| crate::runloop::limit::clock_time(at, now_ms);
-        // @main's Claude account: the one the host ticket's last run used (`claudeAccount`, written with 2+ accounts).
-        let host_account = || -> Value {
-            let t = self.ticket(slug, s(h, "hostTicket"));
-            t.and_then(|t| t.get("claudeAccount").and_then(|a| a.get("id")).filter(|v| v.is_string()).cloned()).unwrap_or(Value::Null)
-        };
         let gone = self.gone_names(slug, h);
         let mut ps: Vec<Value> = participants(h)
             .into_iter()
@@ -544,14 +539,18 @@ impl Huddles {
                 let running = self.is_running(slug, h, p);
                 let mut v = p.clone();
                 v.shift_remove("token");
+                v.shift_remove("account");
+                v.shift_remove("acctFallback");
+                for key in ["savedAi", "aiState", "runsOn"] {
+                    if let Some(Value::Object(ai)) = v.get_mut(key) {
+                        ai.shift_remove("account");
+                    }
+                }
                 // Left by the twin reviewers of older huddles; nothing reads them any more.
                 v.shift_remove("twinOf");
                 if s(p, "addedBy") == "second-opinion" {
                     v.shift_remove("addedBy");
                 }
-                // The Claude account this seat's current or last run used (null: not on Claude, or not run yet).
-                let account = if s(p, "kind") == "ticket-main" { host_account() } else { p.get("account").filter(|v| v.is_string()).cloned().unwrap_or(Value::Null) };
-                v.insert("account".into(), account);
                 if s(p, "kind") == "ticket-main" && matches!(s(p, "status"), "idle" | "working") {
                     v.insert("status".into(), Value::from(if running { "working" } else { "idle" }));
                 }
@@ -1068,12 +1067,7 @@ impl Huddles {
                 crate::team::ai::resolve(&mut x, ais);
                 x
             });
-            let saved = super::seat_ai::saved_for(resolved.as_ref(), ais);
-            let mut saved_json = saved.to_json();
-            // The Claude account the teammate picked (null: any with usage left), only while it runs on Claude.
-            let account = resolved.as_ref().filter(|_| saved.provider == crate::provider::CLAUDE).and_then(|x| x.get("account")).and_then(Value::as_str).filter(|a| !a.is_empty());
-            saved_json["account"] = account.map(Value::from).unwrap_or(Value::Null);
-            p.insert("savedAi".into(), saved_json);
+            p.insert("savedAi".into(), super::seat_ai::saved_for(resolved.as_ref(), ais).to_json());
             if preset.is_some_and(|x| super::seat_ai::new_from_gallery(x, ckanban_core::time::now_ms())) {
                 p.insert("galleryNew".into(), true.into());
             }
@@ -1303,7 +1297,7 @@ impl Huddles {
         let left_line = if left.is_empty() {
             None
         } else {
-            let (list, line) = Self::left_out(&left, &super::meeting::Now { ais: ais.to_vec(), accts: how.accts.clone() });
+            let (list, line) = Self::left_out(&left, &super::meeting::Now { ais: ais.to_vec() });
             h.insert("leftOut".into(), list);
             Some(line)
         };

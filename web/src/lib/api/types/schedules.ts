@@ -48,8 +48,6 @@ export interface Schedule {
   model?: string | null;
   /** That AI's effort; null: the AI's default. */
   effort?: string | null;
-  /** Claude only: the account id its runs must use ("default" = A, "b" = B); null: either account (switches by itself). */
-  account?: string | null;
   /** The teammate it names no longer exists, so it doesn't run (list only). */
   teammateGone?: boolean;
   /** The newest run's model: the full version it really used. */
@@ -111,7 +109,7 @@ export interface Job {
 }
 
 export type ScheduleInput = Pick<Schedule, "name" | "title" | "body" | "mode" | "cron" | "skipIfRunning" | "tags" | "quiet" | "model" | "partOf" | "browsers"
-  | "teammate" | "provider" | "effort" | "account">;
+  | "teammate" | "provider" | "effort">;
 
 export type ScheduleTrigger = "schedule" | "missed" | "manual";
 

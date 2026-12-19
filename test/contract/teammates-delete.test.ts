@@ -92,9 +92,9 @@ describe("jobs", () => {
     expect((await ok("GET", `${P("one")}/schedules`)).find((x: any) => x.id === sc.id).runsAs).toBe(before.default);
     const v = await ok("PUT", `${P("one")}/jobs`, { jobs: { small: "helper", alerts: "@helper", [`schedule:${sc.id}`]: "helper" } });
     expect(mate(v, "helper").jobs.map((j: any) => [j.id, j.scope])).toEqual([["alerts", "global"], ["small", "board"], [`schedule:${sc.id}`, "board"]]);
-    // Its own account still wins; the model is the teammate's now.
     const now = (await ok("GET", `${P("one")}/schedules`)).find((x: any) => x.id === sc.id);
-    expect(now).toMatchObject({ teammate: "helper", account: "default", runsAs: "helper" });
+    expect(now).toMatchObject({ teammate: "helper", runsAs: "helper" });
+    expect(now.account).toBeUndefined();
     expect([now.provider ?? null, now.model ?? null]).toEqual([null, null]);
     const two = await team("two");
     expect(two.jobs.map((j: any) => [j.id, j.who])).toEqual([["alerts", "helper"], ["small", two.default]]);

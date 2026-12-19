@@ -33,7 +33,7 @@ impl QuickChats {
             return fail(409, "Send a message first.");
         }
         let talk = self.talk(slug, &c);
-        let account = self.ready(&talk).map_err(|v| ChatError {
+        self.ready(&talk).map_err(|v| ChatError {
             status: 409,
             message: v["error"].as_str().unwrap_or("Your teammate is unavailable.").into(),
         })?;
@@ -49,7 +49,7 @@ impl QuickChats {
             model: s(&profile, "model").map(str::to_owned),
             ..Default::default()
         };
-        fit_to_ai(&mut setup, &profile, talk.ai, on.as_ref(), account);
+        fit_to_ai(&mut setup, &profile, talk.ai, on.as_ref());
         // Old chats can still have a discarded opener in firstMessage. Only trust the
         // surviving transcript or its rewind-aware log, including after a teammate switch.
         let log = crate::sessions::log_chat::LazyLog::new(Some(self.activity_path(slug, id)));
@@ -92,7 +92,6 @@ impl QuickChats {
             ),
             model: setup.model,
             effort: setup.effort,
-            account: setup.account,
             json_schema: Some(
                 json!({"type":"object","properties":{"title":{"type":"string"},"description":{"type":"string"}},"required":["title","description"],"additionalProperties":false}),
             ),

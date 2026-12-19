@@ -128,11 +128,6 @@ pub struct Agents {
     pub(super) limits: Mutex<HashMap<&'static str, (f64, f64)>>,
     /// A helper's Claude run ended because Claude isn't signed in. A Claude run that ends well clears it.
     pub(super) signed_out: Mutex<Option<super::seat_ai::SignedOut>>,
-    /// Usage limits helpers' runs on a picked Claude account hit, by account id (as `limits`, `seat_account`): the
-    /// account counts as out until then, while Claude itself stays able to run on the other one.
-    pub(super) acct_limits: Mutex<HashMap<String, (f64, f64)>>,
-    /// A helper's run on a picked Claude account ended signed out, by account id.
-    pub(super) acct_signed_out: Mutex<HashMap<String, super::seat_ai::SignedOut>>,
     /// The wait and pause timers of held seats, by "<slug>/<huddle>/<handle>" (`seat_ai`).
     pub(super) timers: Mutex<HashMap<String, tokio::task::AbortHandle>>,
 }
@@ -218,8 +213,6 @@ impl Agents {
             session_cache: super::session::SessionCache::default(),
             limits: Mutex::new(HashMap::new()),
             signed_out: Mutex::new(None),
-            acct_limits: Mutex::new(HashMap::new()),
-            acct_signed_out: Mutex::new(HashMap::new()),
             timers: Mutex::new(HashMap::new()),
         })
     }
@@ -467,7 +460,7 @@ impl Agents {
         }
         // The seat's AI first (`seat_ai`): one that waits or pauses makes no copy and starts nothing; the messages this
         // run was given stay unread until it carries on.
-        let Some((on, picked_account)) = self.settle_ai(slug, hid, handle).await? else {
+        let Some(on) = self.settle_ai(slug, hid, handle).await? else {
             let prev = run.st.lock().last_prev;
             if let Some(prev) = prev {
                 let (sl, hi, ha) = (slug.to_string(), hid.to_string(), handle.to_string());
@@ -545,28 +538,7 @@ impl Agents {
             return Ok(());
         }
         let mut servers = self.board.board_tools(slug);
-        // The Claude account this run uses: the one its teammate picked (or moved to, `seat_account`), else as before
-        // (the one new runs use; another signed-in one when that is signed out). `acct`: (its id, Chrome's account).
-        // A helper on an account Chrome isn't paired with gets no Claude in Chrome.
-        let setup_account = if on.ai == crate::provider::CLAUDE { picked_account.clone().or_else(|| self.board.claude_login().and_then(|c| c.account())) } else { None };
-        let acct = if on.ai == crate::provider::CLAUDE {
-            let (root, id) = (self.board.root.clone(), setup_account.clone());
-            tokio::task::spawn_blocking(move || {
-                let a = ckanban_core::claude_accounts::Accounts::load(&root);
-                let id = id.filter(|i| a.get(i).is_some()).unwrap_or_else(|| a.for_run(&root, false).map_or_else(|| a.active.clone(), |r| r.id));
-                let chrome = a.list.len() < 2 || a.chrome == id;
-                (id, chrome)
-            })
-            .await
-            .ok()
-        } else {
-            None
-        };
-        let no_chrome = browsers.as_ref().is_some_and(|b| b.no_chrome) || acct.as_ref().is_some_and(|(_, chrome)| !chrome);
-        // What the people list shows: the account this seat's run uses (null off Claude).
-        if opt_s(&p, "account") != acct.as_ref().map(|(id, _)| id.as_str()) {
-            self.update_p(slug, hid, handle, obj([("account", acct.as_ref().map(|(id, _)| Value::from(id.clone())).unwrap_or(Value::Null))])).await;
-        }
+        let no_chrome = browsers.as_ref().is_some_and(|b| b.no_chrome);
         let system = match browsers.as_ref().and_then(|b| b.note.clone()) {
             Some(note) => format!("{}\n\n{note}", if no_chrome { crate::prompts::rules::without_chrome_rule(&system) } else { system }),
             None => system,
@@ -604,9 +576,6 @@ impl Agents {
             board: profile.clone(),
             features: Features { chrome: !no_chrome, artifacts: crate::provider::artifacts_on(Some(&profile)), ultracode: false },
             keep_open_ms: if keep_open { self.opts.idle_ms } else { 0 },
-            // The teammate's account, else (several Claude accounts and the one new runs use is signed out) one that is
-            // signed in.
-            account: if claude_run { setup_account.clone() } else { None },
             hide_tools: conns.hide_tools,
             ..Default::default()
         };
@@ -801,26 +770,12 @@ impl Agents {
         let signed_out = !stopped && run.st.lock().signed_out;
         if hit.is_some() || signed_out {
             let name = crate::provider::provider_name(on.ai);
-            // A run on a picked account: only that account is out (`seat_account` moves the seat or waits); Claude itself
-            // can still run on the other one.
-            let on_pick = picked_account.clone().filter(|_| claude_run);
             let words = if let Some(hit) = hit {
                 let reset = hit.resets_at_ms.unwrap_or_else(|| crate::runloop::limit::parse_reset(&hit.message, now_ms()));
-                let hold = super::seat_ai::limit_hold(reset, now_ms());
-                match &on_pick {
-                    Some(id) => {
-                        self.acct_limits.lock().insert(id.clone(), hold);
-                    }
-                    None => {
-                        self.limits.lock().insert(on.ai, hold);
-                    }
-                }
+                self.limits.lock().insert(on.ai, super::seat_ai::limit_hold(reset, now_ms()));
                 format!("{name} hit its usage limit")
             } else {
-                match &on_pick {
-                    Some(id) => self.account_signed_out(id),
-                    None => self.claude_signed_out(),
-                }
+                self.claude_signed_out();
                 format!("{name} isn't signed in")
             };
             let prev = {
@@ -844,10 +799,6 @@ impl Agents {
             self.limits.lock().remove(on.ai);
             if claude_run {
                 *self.signed_out.lock() = None;
-            }
-            if let Some(id) = picked_account.as_ref().filter(|_| claude_run) {
-                self.acct_limits.lock().remove(id);
-                self.acct_signed_out.lock().remove(id);
             }
         }
         self.op(move |h| {

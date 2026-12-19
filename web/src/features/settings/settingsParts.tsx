@@ -97,7 +97,7 @@ export function UnitInput({ value, onChange, before, after, placeholder, inputMo
   );
 }
 
-/** Small action in a group's heading (Check again, Detect again, Reset to defaults, Manage accounts). */
+/** Small action in a group's heading (Check again, Detect again, Reset to defaults). */
 export function HeadAction({ onClick, disabled, icon, children }: { onClick: () => void; disabled?: boolean; icon?: ReactNode; children: ReactNode }) {
   return <button type="button" className="bset-link" onClick={onClick} disabled={disabled}>{icon}{children}</button>;
 }

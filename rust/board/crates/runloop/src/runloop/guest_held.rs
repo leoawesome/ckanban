@@ -241,10 +241,10 @@ impl RunLoop {
                     }
                     let till = stub.get("restsTill").and_then(Value::as_str).and_then(ckanban_core::time::parse_date);
                     self.mark_gone(&slug, &t.id, &stub, false, held_line(stub.get("ai").and_then(Value::as_str).unwrap_or_default(), &super::guest::who_name(&pick), till, now));
-                    // What it runs on now: its teammate may have another AI or account since.
-                    let (_, on, _, preset) = self.guest_ai(&slug, &pick, ais, profile.as_ref());
+                    // What it runs on now: its teammate may have another AI since.
+                    let (_, on, _, _) = self.guest_ai(&slug, &pick, ais, profile.as_ref());
                     let same = stub.get("ai").and_then(Value::as_str) == Some(on.ai);
-                    let free = choice::can_run(ais, on.ai) && self.guest_rests(ais, on.ai, preset.as_ref(), now).is_none();
+                    let free = choice::can_run(ais, on.ai);
                     // After a restart another AI's meter says nothing until it is asked: the reset it named still counts.
                     let no_meter = on.ai != crate::provider::CLAUDE && self.providers.get(on.ai).is_some_and(|p| p.usage().is_null());
                     let named = stub.get("restsTill").and_then(Value::as_str).and_then(ckanban_core::time::parse_date).is_some_and(|r| r > now);
@@ -298,9 +298,9 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_message_changed_just_before_it_is_sent_goes_out_with_the_new_words() {
-        let b = super::super::accounts::tests::board();
+        let b = super::super::test_board::board();
         let turn = json!({ "id": "g1", "key": "codex", "kind": "ai", "ai": "codex", "text": "old words", "at": "2026-12-17T00:00:00.000Z", "status": "held" });
-        let id = super::super::accounts::tests::ticket(&b, "Visit", json!({ "guestTurns": [turn] }));
+        let id = super::super::test_board::ticket(&b, "Visit", json!({ "guestTurns": [turn] }));
         // The sender read the message, then the user's change came in.
         let read = b.runs.held_guest_turn("b", &id, "g1").unwrap();
         b.runs.edit_held_guest("b", &id, "g1", "new words").unwrap();

@@ -30,7 +30,7 @@ for (const refreshFirst of [true, false]) test(refreshFirst ? "Undo survives a l
       if (init?.body) writes.push(JSON.parse(String(init.body)));
       return new Promise<Response>(resolve => pending.push(resolve));
     }
-    return Response.json(url.endsWith("/teammates") ? { teammates } : { lines:[], places:[], teammates:{}, templates:{}, saved:[], cleaned:[], watching:[], accounts:[], ais:["claude","codex"].map(id => ({ id, canRun:true, ready:true, efforts:["high"], models:[{ id, label:id, default:true, efforts:["high"] }] })) });
+    return Response.json(url.endsWith("/teammates") ? { teammates } : { lines:[], places:[], teammates:{}, templates:{}, saved:[], cleaned:[], watching:[], ais:["claude","codex"].map(id => ({ id, canRun:true, ready:true, efforts:["high"], models:[{ id, label:id, default:true, efforts:["high"] }] })) });
   }) as typeof fetch;
   const settle = () => Bun.sleep(30);
   const render = async (slug = "sample") => {

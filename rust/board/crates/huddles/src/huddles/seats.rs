@@ -19,7 +19,6 @@ use serde_json::{Map, Value};
 
 use super::agents::{Agents, digest, typed_p};
 use super::model::*;
-use super::seat_account;
 use super::seat_ai::{self, Ctx, Decision, Step};
 use super::service::Huddles;
 use crate::prompts::huddle as hp;
@@ -93,49 +92,12 @@ impl Agents {
         }
     }
 
-    /// A helper's run on a picked Claude account ended because that account isn't signed in: seats count it as signed
-    /// out for a while (`SignedOut`), and the board checks its sign-in now.
-    pub(super) fn account_signed_out(&self, id: &str) {
-        let changes = self.login_changes();
-        let mut m = self.acct_signed_out.lock();
-        let next = seat_ai::SignedOut::after(m.get(id), changes, now_ms());
-        m.insert(id.to_string(), next);
-        drop(m);
-        if let Some(c) = self.board.claude_login() {
-            c.check_soon();
-        }
-    }
-
-    /// Every Claude account as a seat with a picked account sees it now: out of usage (its saved mark or numbers, or a
-    /// limit a helper's run hit) and signed in (its own login; a helper's run that ended signed out). Blocking parts
-    /// (the small accounts file, a Keychain question per account) run on the blocking pool; only asked for a seat
-    /// whose teammate picked an account.
-    pub(super) async fn accounts_now(&self) -> Vec<seat_account::Acct> {
-        let me = self.arc();
-        tokio::task::spawn_blocking(move || me.accounts_blocking()).await.unwrap_or_default()
-    }
-
-    fn accounts_blocking(&self) -> Vec<seat_account::Acct> {
-        let now = now_ms();
-        let limits = {
-            let mut l = self.acct_limits.lock();
-            l.retain(|_, (_, until)| *until > now);
-            l.clone()
-        };
-        let changes = self.login_changes();
-        let off: Vec<String> = self.acct_signed_out.lock().iter().filter(|(_, s)| s.holds(changes, now)).map(|(k, _)| k.clone()).collect();
-        super::meeting::accounts_of(&self.board.root, &limits, &off, now)
-    }
-
-    /// The AIs and accounts for a meeting that isn't there yet (`GET /tickets/:id/meeting/options`). Blocking.
+    /// The AIs for a meeting that isn't there yet (`GET /tickets/:id/meeting/options`). Blocking.
     pub(super) fn people_now_blocking(&self) -> super::meeting::Now {
-        super::meeting::Now { ais: self.with_hits(self.board.ai_infos(), false), accts: self.accounts_blocking() }
+        super::meeting::Now { ais: self.with_hits(self.board.ai_infos(), false) }
     }
 
-    /// Decides the seat's AI now and, on Claude, its account (`seat_account`), and writes what changed; Some(what to
-    /// run on, the Claude account picked for it) when it can run now (None account: the one the board's other runs
-    /// use). A seat that waits or pauses gets its timer.
-    pub(super) async fn settle_ai(&self, slug: &str, hid: &str, handle: &str) -> Result<Option<(seat_ai::RunOn, Option<String>)>, String> {
+    pub(super) async fn settle_ai(&self, slug: &str, hid: &str, handle: &str) -> Result<Option<seat_ai::RunOn>, String> {
         let (h, p) = self.op_read(slug, hid, handle).await.ok_or_else(|| format!("huddle {hid} not found"))?;
         // A meeting that waits until everyone can come: it looks again later, or starts now (which starts every seat).
         if super::meeting::waiting(&h) {
@@ -151,48 +113,12 @@ impl Agents {
             self.op(move |h| !h.others_busy(&sl, &hi, &ha)).await.unwrap_or(false)
         };
         let now = now_ms();
-        let mut d = seat_ai::decide(&p, &Ctx { profile: profile.as_ref(), ais: &ais, now, stalled, clock: &clock });
+        let d = seat_ai::decide(&p, &Ctx { profile: profile.as_ref(), ais: &ais, now, stalled, clock: &clock });
         let saved = seat_ai::saved_of(&p, &ais).provider;
-        // On Claude with an account picked: which account, or a wait for it.
-        let mut account = None;
-        let mut fallback = None;
-        if let Step::Run(on) = &d.step
-            && on.ai == CLAUDE
-            && seat_account::saved_account(&p).is_some()
-        {
-            let list = self.accounts_now().await;
-            let a = seat_account::decide(&p, &list, now, stalled, &clock);
-            if a.was_waiting {
-                // The wait was for the account: the AI's "can run again" line isn't the news.
-                d.back = None;
-            }
-            fallback = a.fallback;
-            match a.step {
-                seat_account::AStep::Run(id) => {
-                    account = id;
-                    if a.note.is_some() {
-                        d.note = a.note;
-                        d.alert = false;
-                    }
-                    if a.back.is_some() {
-                        d.back = a.back;
-                    }
-                }
-                seat_account::AStep::Wait(until) => {
-                    d = Decision { step: Step::Wait(until), state: a.wait_state, note: a.note, alert: false, model_note: d.model_note, back: None };
-                }
-            }
-        }
         let (sl, hi, ha, d2) = (slug.to_string(), hid.to_string(), handle.to_string(), d.clone());
-        self.op(move |h| {
-            if let Some(f) = fallback {
-                let _ = h.update_p(&sl, &hi, &ha, Map::from_iter([("acctFallback".to_string(), f)]));
-            }
-            apply(h, &sl, &hi, &ha, &d2, saved)
-        })
-        .await;
+        self.op(move |h| apply(h, &sl, &hi, &ha, &d2, saved)).await;
         Ok(match d.step {
-            Step::Run(on) => Some((on, account)),
+            Step::Run(on) => Some(on),
             Step::Wait(until) => {
                 self.arm(slug, hid, handle, until, true);
                 None

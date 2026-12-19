@@ -2,7 +2,6 @@
 //! it can work now; and `POST .../teammates/default`. `jobs` and `counts` are empty here (filled by the part that
 //! knows the jobs and the running work).
 
-use ckanban_core::claude_accounts::Accounts;
 use serde_json::{Map, Value, json};
 
 use super::ai::{self, Work};
@@ -54,19 +53,16 @@ pub fn faces(root: &std::path::Path) -> Map<String, Value> {
     v.and_then(|v| v.as_object().cloned()).unwrap_or_default()
 }
 
-fn one(p: &Obj, ais: &[AiInfo], accounts: &Accounts, faces: &Map<String, Value>, work: &Work, default: Option<&str>, learned: usize) -> Value {
+fn one(p: &Obj, ais: &[AiInfo], faces: &Map<String, Value>, work: &Work, default: Option<&str>, learned: usize) -> Value {
     let name = text(p, "name").unwrap_or("");
     let ai = text(p, "provider").and_then(choice::ai_id).unwrap_or(CLAUDE);
     let model = text(p, "model");
-    let account = text(p, "account").filter(|_| ai == CLAUDE);
     json!({
         "name": name,
         "label": label(p),
         "does": does(p),
         "face": face(p, faces),
         "runsOn": { "ai": ai, "aiName": provider_name(ai), "model": model, "effort": text(p, "effort"), "modelLabel": ai::ai_label(ais, ai, model) },
-        "account": account,
-        "accountName": account.and_then(|a| accounts.get(a)).map(|a| format!("Claude account {}", a.name)),
         "aiOf": presets::ai_of(p),
         "scope": text(p, "source"),
         "version": text(p, "updatedAt"),
@@ -105,7 +101,6 @@ impl Team {
             return Ok(json!({ "default": null, "needsFirst": needs_first(&who), "teammates": [] }));
         }
         let ais = self.ais();
-        let accounts = Accounts::load(&self.dir.root);
         let faces = faces(&self.dir.root);
         let mut rows: Vec<Obj> = who.rows.iter().map(|p| {
             let mut row = runs_on(p, &ais);
@@ -118,7 +113,7 @@ impl Team {
             .map(|p| {
                 let name = text(p, "name").unwrap_or("");
                 let learned = self.read_notes(slug, name, Scope::General).len() + self.read_notes(slug, name, Scope::Repo).len();
-                one(p, &ais, &accounts, &faces, &self.work_of(p), default.as_deref(), learned)
+                one(p, &ais, &faces, &self.work_of(p), default.as_deref(), learned)
             })
             .collect();
         Ok(json!({ "default": default, "needsFirst": who.starter().is_none() && needs_first(&who), "teammates": list,
@@ -128,7 +123,7 @@ impl Team {
     /// Whether this teammate can work now, from the board's kept answer (`AiSource::work`).
     pub fn work_of(&self, p: &Obj) -> Work {
         let ai = text(p, "provider").and_then(choice::ai_id).unwrap_or(CLAUDE);
-        self.work(ai, text(p, "account").filter(|_| ai == CLAUDE))
+        self.work(ai)
     }
 }
 

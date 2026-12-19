@@ -538,7 +538,7 @@ impl Writes {
             Some(Value::String(k)) if TICKET_KINDS.contains(&k.as_str()) => Some(k.clone()),
             Some(_) => return Err(bad(format!("kind must be one of {}", TICKET_KINDS.join(", ")))),
         };
-        // `teammate`: who sits at the new ticket's desk. Its AI, model, effort and Claude account come with it; a model or
+        // `teammate`: who sits at the new ticket's desk. Its AI, model and effort come with it; a model or
         // effort the body names still wins, unless it came with another `provider` and the teammate's AI doesn't know it
         // (a named teammate's AI wins over `provider`). A task (tool ticket) always gets somebody, worked out now
         // (`task_who`): the teammate or AI the body names, else the board's "Who does tasks" row, else a copy of whoever

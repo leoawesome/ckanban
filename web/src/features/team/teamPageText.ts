@@ -1,9 +1,6 @@
 // Words and small rules of the Team screen: the list's order, filters and "where" line, a place's words on a teammate's
 // page, and the hand-over's defaults. Pure: no DOM, no React, no api import (the root typecheck reaches it via tests).
 import type { DeskState } from "../desk/desk";
-import type { ClaudeAccountsState } from "../../lib/api/types/claudeAccounts";
-import { accountById, topPercent, usageOf } from "../claudeAccounts/accountsText";
-import type { UsageResult } from "../usage/usage";
 
 /** The parts of a teammate (GET /teammates) these rules read. */
 export interface MateFacts {
@@ -244,24 +241,6 @@ export function deskStepText(i: { status?: string; state?: string; running?: boo
   return i.status === "in_progress" ? "Waiting" : "Not started yet";
 }
 
-/** The Claude accounts under "Runs on", with how full each one's fullest limit is; null with one account and no pin.
- *  `aUsage`: account A's use (GET /api/usage), which the accounts list leaves out. */
-export function accountsLine(pin: { id: string; name: string } | null, s: ClaudeAccountsState | null, aUsage: UsageResult | null): string | null {
-  if (!s?.accounts.length) return null;
-  const detail = (id: string) => {
-    const a = accountById(s, id);
-    if (!a) return null;
-    if (a.signedIn === false) return "signed out";
-    const p = topPercent(usageOf(a, aUsage));
-    return p === null ? null : `${Math.round(p)}% used`;
-  };
-  if (pin) return [`Only ${pin.name}`, detail(pin.id)].filter(Boolean).join(", ");
-  if (s.accounts.length < 2) return null;
-  const each = s.accounts.map((a) => [a.name, detail(a.id)].filter(Boolean).join(" "));
-  const names = s.accounts.some((a) => detail(a.id)) ? each.join(", ") : `${each.slice(0, -1).join(", ")} and ${each.at(-1)}`;
-  const moves = s.auto ? ` Moves to ${s.accounts.length > 2 ? "another" : "the other"} when one runs out.` : "";
-  return `${plural(s.accounts.length, "account")}: ${names}.${moves}`;
-}
 
 /** A job or desk's second line in "Who takes over": what it is, then its board when they are on
  *  more than one (the jobs for every board have none). */

@@ -1,3 +1,4 @@
+import { clockTime } from "../usage/limitText";
 // A teammate's page: the close-up desk, then Right now (every place it is, with Answer where the user is needed), Jobs,
 // Runs on, What it does, Memory, its meetings, and Make default / Delete at the end. Every change opens a sheet that the
 // Team tab owns (TeamSheets.tsx); this page only reads.
@@ -13,10 +14,7 @@ import { DeskEdge } from "../desk/DeskEdge";
 import { DeskFace } from "../desk/DeskFace";
 import { deskMate } from "../desk/desk";
 import { SOFTWARE } from "../joining/joinText";
-import { useClaudeAccounts } from "../claudeAccounts/useClaudeAccounts";
-import type { UsageResult } from "../usage/usage";
-import { clockTime } from "../usage/limitText";
-import { accountsLine, nowhereText, placeNeeds, placeNote, placesNote, placeState, plural, stepText } from "./teamPageText";
+import { nowhereText, placeNeeds, placeNote, placesNote, placeState, plural, stepText } from "./teamPageText";
 
 const clock = (iso: string) => clockTime(iso);
 /** The page asks again where the teammate is this often while it is open (a cheap read from memory on the server). */
@@ -179,24 +177,13 @@ function PlaceRow({ p, mate, phone, now, actions: a }: { p: TeammatePlace; mate:
   );
 }
 
-/** "Claude Code, Opus 5.5, high effort" and its accounts with their use; desktop: Change; phone: the whole row. */
+/** "Claude Code, Opus 5.5, high effort"; desktop: Change; phone: the whole row. */
 function RunsOnLine({ m, phone, onChange }: { m: Teammate; phone: boolean; onChange: () => void }) {
   const saved = useSavedAvatars();
-  const accounts = useClaudeAccounts();
   const r = m.runsOn;
   const model = r.modelLabel && r.modelLabel !== r.aiName ? r.modelLabel.replace(new RegExp(`^${r.aiName} `), "") : null;
   const title = [SOFTWARE[r.ai] ?? r.aiName, model, r.effort && `${r.effort} effort`].filter(Boolean).join(", ");
-  // Account A's use isn't in the accounts list; asked for only when a line about accounts is shown.
-  const shown = r.ai === "claude" && (!!m.account || (accounts?.accounts.length ?? 0) > 1);
-  const [aUsage, setAUsage] = useState<UsageResult | null>(null);
-  useEffect(() => {
-    if (!shown) return;
-    let gone = false;
-    api.usage(false).then((u) => { if (!gone) setAUsage(u); }, () => {});
-    return () => { gone = true; };
-  }, [shown]);
-  let sub = shown ? accountsLine(m.account ? { id: m.account, name: m.accountName ?? m.account } : null, accounts, aUsage) : null;
-  if (!m.canWork && m.why) sub = [m.why.replace(/\.$/, ""), sub].filter(Boolean).join(". ");
+  const sub = !m.canWork && m.why ? m.why : null;
   const face = <DeskFace mate={deskMate(r.ai, { saved })} size={28} ai={false} still />;
   return phone
     ? <Line lead={face} title={title} sub={sub} onClick={onChange} warn={!m.canWork && !m.restsTill} />

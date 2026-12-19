@@ -227,7 +227,7 @@ export const TRY_MISSING = "No way to try this given. Check the work before you 
  * Hidden while the ticket works (its activity line shows then) and where the preview is hidden (Backlog, Done).
  */
 /**
- * A schedule's ticket waiting in Ready for its AI or "only A/B" Claude account: the server's plain reason
+ * A schedule's ticket waiting in Ready for its AI: the server's plain reason
  * ("Codex isn't signed in, the run waits."), else null. lastActivity holds the same words, but the card shows that
  * line only while a run works.
  */

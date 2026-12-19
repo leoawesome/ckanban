@@ -67,7 +67,7 @@ pub fn set_state_of(t: &Map<String, Value>, from: &str, to: &str, which: impl Fn
     ))
 }
 
-/// The ticket waits for its AI or account before its first run (`waitsForAi`, still in Ready).
+/// The ticket waits for its AI before its first run (`waitsForAi`, still in Ready).
 pub fn waits_to_start(t: &Tk) -> bool {
     t.status == "ready" && t.get("waitsForAi").is_some_and(Value::is_object)
 }

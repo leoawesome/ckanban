@@ -1,22 +1,16 @@
-// Board settings → AI and models: who new tickets start with (an AI, while the board has no default teammate), one card per AI (sign-in, plan usage, the model and
-// effort its tickets use when they don't pick their own; Claude's card also lists the Claude accounts, read only, and
-// Ultracode). Every list here comes from PROVIDERS and the server's entries
-// (GET /api/providers): a later AI needs no change.
+// Board settings → AI and models. Each card shows sign-in, usage and the default model and effort.
+// Claude also has Ultracode.
 import { useId, useState } from "react";
 import { api } from "../../lib/api";
 import type { ProviderInfo } from "../../lib/api/types/providers";
 import { EFFORTS, MODELS, modelOptions, PROVIDERS, type ProviderId } from "../../lib/models";
 import { AI_NAMES, aiEfforts, aiModelOptions, defaultAiModel } from "../../lib/aiModels";
 import { providerInfo, setProviders, useProviders, useWantUsage } from "../../hooks/useProviders";
-import { useNow } from "../../hooks/useNow";
 import { Select } from "../../components/Select";
 import { RefreshIcon } from "../../components/icons";
 import { hostKind } from "../../lib/host";
 import { aiState, aiWindows, planName, usageLine, usageWarning } from "./aiSettingsText";
-import { useClaudeAccounts } from "../claudeAccounts/useClaudeAccounts";
-import { topPercent, usageLine as accountUsageLine, usageOf } from "../claudeAccounts/accountsText";
-import { usageTone, type UsageResult } from "../usage/usage";
-import { accountsNote, accountWarning, accountWindowsLine } from "./boardSettingsText";
+import { usageTone } from "../usage/usage";
 import { Group, HeadAction, Row, SwitchRow } from "./settingsParts";
 import type { useBoardTeammates } from "./TasksGroup";
 import { SmallJobsRow, smallJob, type OpenTeam } from "./WhoRows";
@@ -79,8 +73,8 @@ function AiUsage({ info }: { info: ProviderInfo | null }) {
   );
 }
 
-/** A card's head: name, sign-in badge, plan, the "New tickets" tag and (when asked) the usage. */
-function AiHead({ id, info, isDefault, usage = true }: { id: ProviderId; info: ProviderInfo | null; isDefault: boolean; usage?: boolean }) {
+/** A card's head: name, sign-in badge, plan, the "New tickets" tag and the usage. */
+function AiHead({ id, info, isDefault }: { id: ProviderId; info: ProviderInfo | null; isDefault: boolean }) {
   const state = aiState(info, AI_NAMES[id], hostKind() === "mac");
   const plan = aiWindows(info).length ? planName(info) : null;
   const warning = usageWarning(info);
@@ -91,63 +85,24 @@ function AiHead({ id, info, isDefault, usage = true }: { id: ProviderId; info: P
         <span className={`badge ai-state ${state.tone}`}>{state.label}</span>
         {plan && <span className="bset-ai-plan">{plan}</span>}
         {isDefault && <span className="badge plan">New tickets</span>}
-        {usage && <AiUsage info={info} />}
+        <AiUsage info={info} />
       </div>
-      {usage && warning && <span className="ai-warn bset-ai-line">{warning}</span>}
+      {warning && <span className="ai-warn bset-ai-line">{warning}</span>}
       {state.hint && <span className="bset-ai-line muted">{state.hint}</span>}
     </div>
   );
 }
 
-/** Claude's accounts, read only: letter, usage, In use / Chrome tags and the used-up line. Switching is in the usage panel. */
-function ClaudeAccounts({ aUsage, onManage }: { aUsage: UsageResult | null; onManage: () => void }) {
-  const s = useClaudeAccounts();
-  const now = useNow();
-  if (!s) return null;
-  return (
-    <div className="bset-ai-block">
-      <div className="bset-ai-block-head"><span id="bset-acct-h">Accounts</span><HeadAction onClick={onManage}>Manage accounts</HeadAction></div>
-      <ul className="bset-accts" aria-labelledby="bset-acct-h">
-        {s.accounts.map((a) => {
-          const u = usageOf(a, aUsage);
-          const pct = topPercent(u);
-          const on = a.id === s.active;
-          const warn = accountWarning(u, now);
-          return (
-            <li key={a.id} className="bset-acct">
-              <span className={`bset-letter${on ? " on" : ""}`} aria-hidden>{a.name}</span>
-              <span className="bset-acct-main">
-                <span className="bset-acct-name">
-                  Account {a.name}
-                  {on && <span className="badge running">In use</span>}
-                  {a.id === s.chrome && <span className="badge stopped">Chrome</span>}
-                </span>
-                <span className="bset-ai-use">
-                  {pct !== null && <span className="usage-bar bset-bar" aria-hidden><i className={usageTone(pct)} style={{ width: `${Math.min(100, pct)}%` }} /></span>}
-                  {(a.signedIn !== false && accountWindowsLine(u)) || accountUsageLine(a, u, now)}
-                </span>
-                {warn && <span className="bset-acct-warn">{warn}</span>}
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-      <p className="bset-ai-note">{accountsNote(s)}</p>
-    </div>
-  );
-}
-
-export function AiSection({ f, team, core, local, onCore, starter, onStarter, onManageAccounts, onOpenTeam }: {
+export function AiSection({ f, team, core, local, onCore, starter, onStarter, onOpenTeam }: {
   core: string; local: string; onCore: (name: string) => void;
   starter?: string | null; onStarter: (name: string) => void;
-  f: BoardForm; team: ReturnType<typeof useBoardTeammates>; onManageAccounts: () => void;
+  f: BoardForm; team: ReturnType<typeof useBoardTeammates>;
   /** Close the window and open this teammate in Team. */
   onOpenTeam?: OpenTeam;
 }) {
   const small = smallJob(team.list);
   const list = useProviders();
   useWantUsage();
-  const accounts = useClaudeAccounts();
   const mac = hostKind() === "mac";
   const ids = useId();
   const [checking, setChecking] = useState(false);
@@ -234,8 +189,7 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, on
         action={<HeadAction onClick={check} disabled={checking} icon={<RefreshIcon size={12} aria-hidden />}>{checking ? "Checking…" : "Check again"}</HeadAction>}>
         {checkErr && <span className="field-error bset-check-err">{checkErr}</span>}
         <div className={`bset-ai-card${boardAi === "claude" ? " def" : ""}`}>
-          <AiHead id="claude" info={claudeInfo} isDefault={!starter && boardAi === "claude"} usage={!accounts} />
-          {accounts && <ClaudeAccounts aUsage={(claudeInfo?.usage as UsageResult | null) ?? null} onManage={onManageAccounts} />}
+          <AiHead id="claude" info={claudeInfo} isDefault={!starter && boardAi === "claude"} />
           <Row label="Model and effort">
             <div className="bset-pair">
               <Select ariaLabel="Claude model" value={f.model} onChange={f.setModel}

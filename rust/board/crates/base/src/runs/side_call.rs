@@ -32,8 +32,6 @@ pub struct SideCallInput {
     pub board: Option<String>,
     /// The job the call belongs to ("alerts", "small"), whose teammate makes it (`team::jobs`). None: "small".
     pub job: Option<&'static str>,
-    /// The one Claude account it runs on (its teammate's, filled in by `extras::side_caller`). None: the one in use.
-    pub account: Option<String>,
     /// The effort level for an AI other than Claude (filled in from the board's setting for that AI).
     pub effort: Option<String>,
 }

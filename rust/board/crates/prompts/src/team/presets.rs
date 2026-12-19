@@ -10,7 +10,6 @@ use super::layers;
 use crate::prompts::js;
 use crate::provider::PROVIDER_IDS;
 use crate::provider::choice::{AiInfo, ai_id};
-use ckanban_core::claude_accounts::Accounts;
 
 /// Who added a teammate by itself (`addedBy`): an automatic review, or a squad that named a teammate the board lacked.
 /// Missing or null: the user did.
@@ -266,9 +265,6 @@ pub fn preset_from_input(input: Option<&Value>, base: Option<&Obj>) -> Result<Ob
     let added_at = if added_by.is_null() { Value::Null } else { kept("addedAt")? };
     // Left by the old "twin" reviewers. Nothing reads it any more; it is kept as stored so no save drops it.
     let twin_of = kept("twinOf")?.as_str().map(preset_name).filter(|t| !t.is_empty());
-    // The Claude account its runs use (an id from `claude-accounts.json`); none: any with usage left. Checked against
-    // the accounts on save (`ai::settle_account`).
-    let account = kept("account")?.as_str().map(str::to_string).filter(|a| !a.is_empty());
     let label = some_text(kept("label")?.as_str().map(|l| js::trim(l).to_string())).filter(|l| *l != name);
     let does = some_text(kept("does")?.as_str().map(|d| d.split_whitespace().collect::<Vec<_>>().join(" ")));
     for (k, v, max) in [("label", &label, MAX_LABEL), ("does", &does, MAX_DOES)] {
@@ -294,10 +290,6 @@ pub fn preset_from_input(input: Option<&Value>, base: Option<&Obj>) -> Result<Ob
     if let Some(t) = twin_of {
         out.insert("twinOf".into(), Value::from(t));
     }
-    // Only a teammate with an account picked carries it, so other teammates' files stay as they were.
-    if let Some(a) = account {
-        out.insert("account".into(), Value::from(a));
-    }
     // The plain name, the one line for lists and whose own teammate it is: only when set, for the same reason.
     for (k, v) in [("label", label), ("does", does), ("aiOf", ai_of.map(str::to_string))] {
         if let Some(v) = v {
@@ -316,14 +308,12 @@ pub fn input_name(input: Option<&Value>) -> String {
 /// `lower`: the presets under this level, which an edit starts from. `ais`: the AIs as the board sees them now: the
 /// teammate's AI, model and effort are settled and checked against them (`ai::settle`), so a choice its AI would
 /// refuse is never saved.
-/// `accounts`: the Claude accounts, for the teammate's `account` (`ai::settle_account`).
-pub fn save_preset(list: &[Obj], input: Option<&Value>, lower: &[Obj], ais: &[AiInfo], accounts: &Accounts) -> Result<(Vec<Obj>, Obj), String> {
+pub fn save_preset(list: &[Obj], input: Option<&Value>, lower: &[Obj], ais: &[AiInfo]) -> Result<(Vec<Obj>, Obj), String> {
     let name = input_name(input);
     let base = layers::find(list, &name).or_else(|| layers::find(lower, &name));
     let mut preset = preset_from_input(input, base)?;
     let given = jsv::obj_like(input).unwrap_or_default();
     super::ai::settle(&mut preset, base, &given, ais)?;
-    super::ai::settle_account(&mut preset, &given, accounts)?;
     // Only the board says whose own teammate one is: it comes from the saved row or the name, never from the input.
     match base.and_then(ai_of) {
         Some(a) => preset.insert("aiOf".into(), Value::from(a)),
@@ -396,7 +386,7 @@ pub fn clean_presets(v: Option<&Value>) -> Vec<Obj> {
             if !o.get("addedBy").and_then(Value::as_str).is_some_and(|a| ADDED_BY.contains(&a)) {
                 o.remove("addedBy");
             }
-            for k in ["model", "effort", "gallery", "addedAt", "twinOf", "account", "label", "does", "aiOf"] {
+            for k in ["model", "effort", "gallery", "addedAt", "twinOf", "label", "does", "aiOf"] {
                 if o.get(k).is_some_and(|v| !v.is_string()) {
                     o.remove(k);
                 }
@@ -503,9 +493,6 @@ pub fn preset_line(p: &Obj) -> String {
     if jsv::truthy(p.get("effort")) {
         tags.push(format!("effort {}", jsv::js_string(p.get("effort"))));
     }
-    if let Some(a) = p.get("account").and_then(Value::as_str).filter(|a| !a.is_empty() && name != MAIN_PRESET) {
-        tags.push(format!("Claude account {a}"));
-    }
     if let Some(g) = p.get("gallery").and_then(Value::as_str).filter(|g| !g.is_empty() && name != MAIN_PRESET) {
         tags.push(format!("from the gallery's {g}"));
     }
@@ -543,7 +530,7 @@ mod ai_teammate_tests {
     fn saved(list: &[Obj], v: Value) -> (Vec<Obj>, Obj) {
         let mut ais = crate::provider::choice::offline_ais();
         ais.iter_mut().for_each(|a| a.ready = true);
-        save_preset(list, Some(&v), &[], &ais, &Accounts::default()).unwrap()
+        save_preset(list, Some(&v), &[], &ais).unwrap()
     }
 
     #[test]

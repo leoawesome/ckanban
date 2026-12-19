@@ -78,7 +78,7 @@ const RETRY = "That reply stopped with an error. Please try again.";
 
 /**
  * Quick chats share a history dialog across the phone and the desktop floating window.
- * Each teammate has its own chats (`?ai=`, Claude's on every account together); the same chats
+ * Each teammate has its own chats (`?ai=`); the same chats
  * show on both. Each runs on the daemon, so a reply keeps going when the window or page is closed. The caller remounts
  * it (key) when the teammate changes.
  */
@@ -541,7 +541,7 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreating, onCreat
 }) {
   const id = chat?.id ?? null;
   const claude = name;
-  // It rests (every account it may use is out of usage) or is signed out: the board's words, with until when.
+  // It rests or is signed out: the board's words, with until when.
   const [sendBlock, setBlock] = useState<{ text: string; info: AccountBlock } | null>(null);
   // The same saved on the chat (a limit in the middle of a reply, a box answer's reply, a queued message): shown until
   // the next message, with what would go on.

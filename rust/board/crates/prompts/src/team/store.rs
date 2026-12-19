@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ckanban_core::DataDir;
-use ckanban_core::claude_accounts::Accounts;
 use ckanban_core::datafile::{Replace, formats, parse_json, write_json, write_text};
 use parking_lot::{Mutex, RwLock};
 use serde_json::{Value, json};
@@ -135,11 +134,11 @@ impl Team {
         src.map(|s| s.ais()).unwrap_or_else(choice::offline_ais)
     }
 
-    /// Whether a teammate on `ai` (and Claude account `account`) can work now (`AiSource::work`).
-    pub fn work(&self, ai: &str, account: Option<&str>) -> ai::Work {
+    /// Whether a teammate on `ai` can work now (`AiSource::work`).
+    pub fn work(&self, ai: &str) -> ai::Work {
         let src = self.ais.read().clone();
         match src {
-            Some(s) => s.work(ai, account),
+            Some(s) => s.work(ai),
             None => ai::Work::of(choice::offline_ais().iter().find(|a| a.id == ai), ai),
         }
     }
@@ -211,11 +210,8 @@ impl Team {
     /// One teammate as lists show it: its AI settled, the gallery entry it was made from, the first sentence of its
     /// prompt (`about`).
     fn shown(mut p: Obj, ais: &[AiInfo]) -> Obj {
+        p.shift_remove("account");
         ai::resolve(&mut p, ais);
-        // Its Claude account: null (any with usage left) when it picked none.
-        if !p.contains_key("account") {
-            p.insert("account".into(), Value::Null);
-        }
         if jsv::nullish(p.get("gallery"))
             && let Some(g) = gallery::made_from(&p).filter(|_| p.get("name").and_then(Value::as_str) != Some(presets::MAIN_PRESET))
         {
@@ -268,7 +264,7 @@ impl Team {
     /// original rows (including fields from other versions) when appending.
     pub fn create_teammate(&self, slug: &str, input: &Value) -> Result<(bool, Obj), Fail> {
         self.need_board(slug)?;
-        let fields = ["name", "prompt", "provider", "model", "effort", "account", "mode", "lead", "canEdit", "workspace", "does", "label", "gallery"];
+        let fields = ["name", "prompt", "provider", "model", "effort", "mode", "lead", "canEdit", "workspace", "does", "label", "gallery"];
         let given = input.as_object().ok_or_else(|| Fail::new(400, "Expected a teammate."))?;
         let level = Level::of(Some(&input.get("scope").cloned().unwrap_or(json!("board")))).ok_or_else(|| Fail::new(400, "scope must be board or global"))?;
         if let Some(key) = given.keys().find(|k| k.as_str() != "scope" && !fields.contains(&k.as_str())) {
@@ -279,7 +275,7 @@ impl Team {
             return Err(Fail::new(409, format!("@{name} is reserved or built in. Choose another name.")));
         }
         let ais = self.ais();
-        let (_, mut new) = presets::save_preset(&[], Some(input), &[], &ais, &Accounts::load(&self.dir.root)).map_err(|e| Fail::new(400, e))?;
+        let (_, mut new) = presets::save_preset(&[], Some(input), &[], &ais).map_err(|e| Fail::new(400, e))?;
         for key in fields.into_iter().filter(|k| *k != "name") {
             if let Some(value) = given.get(key).filter(|v| !v.is_null()) {
                 let requested = value.as_str().map(|s| Value::from(s.trim())).unwrap_or_else(|| value.clone());
@@ -442,7 +438,7 @@ impl Team {
         let global = self.level_presets(None);
         let board = self.level_presets(Some(slug));
         let lower = layers::lower_levels(presets::builtins(), &global, level);
-        // For all boards from now on: it stays as this board has it (its AI, model, account...), and keeps every old name.
+        // For all boards from now on: it stays as this board has it (its AI, model...), and keeps every old name.
         let start = match layers::find(&board, &presets::input_name(input)).filter(|_| level == Level::Global) {
             Some(own) => {
                 let mut own = own.clone();
@@ -454,7 +450,7 @@ impl Team {
             None => global,
         };
         let (mut list, preset) =
-            presets::save_preset(if level == Level::Global { &start } else { &board }, input, &lower, ais, &Accounts::load(&self.dir.root)).map_err(|e| Fail::new(400, e))?;
+            presets::save_preset(if level == Level::Global { &start } else { &board }, input, &lower, ais).map_err(|e| Fail::new(400, e))?;
         let name = preset["name"].as_str().unwrap_or("").to_string();
         if let Some(ai) = presets::would_become(&preset, None).filter(|_| new) {
             return Err(own_name(&name, ai));
@@ -582,7 +578,7 @@ impl Team {
                     let now = ckanban_core::time::iso(ckanban_core::time::now_ms());
                     let input = gallery::teammate_input(entry, &name, ais, Some(added_by), &now);
                     let lower = layers::lower_levels(presets::builtins(), &global, Level::Board);
-                    let (list, preset) = presets::save_preset(&board, Some(&input), &lower, ais, &Accounts::load(&self.dir.root))
+                    let (list, preset) = presets::save_preset(&board, Some(&input), &lower, ais)
                         .map_err(|e| Fail::new(400, e))?;
                     board = list;
                     if let Some(p) = board.iter_mut().find(|p| p["name"] == name) {

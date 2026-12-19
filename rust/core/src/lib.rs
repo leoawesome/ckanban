@@ -5,7 +5,6 @@
 //! formatted like Bun's `JSON.stringify` output, so a server can send it as is.
 
 pub mod atomic;
-pub mod claude_accounts;
 pub mod datafile;
 pub mod floating_ais;
 pub mod home;

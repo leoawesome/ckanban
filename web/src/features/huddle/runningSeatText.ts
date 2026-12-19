@@ -8,9 +8,7 @@ import { aiModelLabel, defaultAiModel } from "../../lib/aiModels";
 
 // The fields used here, as the API's HuddleParticipant and SeatAi (lib/api/types/huddle.ts) have them. Kept structural so
 // the root type check of this file's test doesn't pull in the browser-only API client.
-export interface SeatChoice { provider: ProviderId; model: string | null; effort: string | null; account?: string | null }
-/** A Claude account as GET /api/claude-signin/accounts names it ("default" is "A"). */
-export interface AccountLike { id: string; name: string }
+export interface SeatChoice { provider: ProviderId; model: string | null; effort: string | null }
 export interface SeatAiLike {
   saved: SeatChoice & { picked: boolean; from: "teammate" | "gallery" };
   now: SeatChoice;
@@ -27,8 +25,6 @@ export interface SeatPerson {
   handle: string; kind: string; status: string; mode: string; preset?: string | null;
   statusReason?: string | null; lastActivity?: string | null; error?: string | null;
   ai?: SeatAiLike | null; provider?: ProviderId | null;
-  /** The Claude account its current or last run used. */
-  account?: string | null;
 }
 type P = SeatPerson;
 type HuddleMessage = { seq: number; from: string; kind: string; text: string; provider?: string; model?: string | null };
@@ -45,45 +41,9 @@ export function modelLabel(provider: ProviderId, model: string | null, providers
   return id ? aiModelLabel(provider, id, info) : null;
 }
 
-/** Account words show only with two or more Claude accounts: "account B" ("default" is A). */
-export function accountWord(id: string | null | undefined, accounts: AccountLike[] | null | undefined): string | null {
-  if (!id || !accounts || accounts.length < 2) return null;
-  return `account ${accounts.find((a) => a.id === id)?.name ?? id}`;
-}
-
-/** "Codex · GPT-6.3 Astra · high", "Claude · account B · Opus · high" (`short`: without the effort; the account only
- *  on Claude and with two or more accounts). */
-export function choiceText(v: SeatChoice, providers: ProviderInfo[] | null, short = false, accounts?: AccountLike[] | null): string {
-  const account = v.provider === "claude" ? accountWord(v.account, accounts) : null;
-  return [aiName(v.provider), account, modelLabel(v.provider, v.model, providers), short ? null : v.effort].filter(Boolean).join(" · ");
-}
-
-/** What a seat runs on now with the account it really used: its run's (`account`), else before its first run the
- *  teammate's pick. A seat moved to another account shows the one it moved to. */
-export function nowChoice(p: Pick<P, "ai" | "account">): SeatChoice | null {
-  const ai = p.ai;
-  if (!ai) return null;
-  const account = ai.now.provider !== "claude" ? null : ai.now.account ?? p.account ?? (ai.state === "saved" ? ai.saved.account ?? null : null);
-  return { ...ai.now, account };
-}
-
-/** A fallback inside Claude: moved to another Claude account (same AI), not to another AI. */
-export const accountMoved = (ai: SeatAiLike | null | undefined): boolean =>
-  !!ai && ai.state === "fallback" && ai.saved.provider === "claude" && ai.now.provider === "claude";
-
-/** Waiting for the teammate's picked Claude account to come back (the server's reason names the account). */
-export const accountWait = (ai: SeatAiLike | null | undefined): boolean =>
-  !!ai && ai.state === "waiting" && ai.saved.provider === "claude" && !!ai.saved.account && /\baccount\b/i.test(ai.reason ?? "");
-
-/** The seat's line under its face: "Claude · account B · Opus" (@main: "Claude · account A"); null when unknown. */
-export function seatChoiceText(p: Pick<P, "ai" | "account" | "provider">, providers: ProviderInfo[] | null, accounts?: AccountLike[] | null, short = true): string | null {
-  const now = nowChoice(p);
-  if (now) return choiceText(now, providers, short, accounts);
-  // @main has no AI of its own in the list; an account there means the host ticket's last run was on Claude.
-  const ai = seatAi(p) ?? (p.account ? "claude" : null);
-  if (!ai) return null;
-  const account = ai === "claude" ? accountWord(p.account, accounts) : null;
-  return [aiName(ai), account].filter(Boolean).join(" · ");
+/** "Codex · GPT-6.3 Astra · high" (`short`: without the effort). */
+export function choiceText(v: SeatChoice, providers: ProviderInfo[] | null, short = false): string {
+  return [aiName(v.provider), modelLabel(v.provider, v.model, providers), short ? null : v.effort].filter(Boolean).join(" · ");
 }
 
 /** Why a seat needs a look; null when nothing does. */
@@ -105,7 +65,7 @@ export interface SeatView {
 export const hhmm = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 
 /** The seat's state in one line. `waitingOnYou`: it tagged @you since the user last looked. */
-export function seatView(p: P, o: { closed: boolean; waitingOnYou: boolean; clock?: (iso: string) => string; accounts?: AccountLike[] | null }): SeatView {
+export function seatView(p: P, o: { closed: boolean; waitingOnYou: boolean; clock?: (iso: string) => string }): SeatView {
   const clock = o.clock ?? hhmm;
   const ai = p.ai ?? null;
   const base = { handle: p.handle, tag: null } as const;
@@ -116,16 +76,13 @@ export function seatView(p: P, o: { closed: boolean; waitingOnYou: boolean; cloc
   }
   if (ai && (ai.state === "waiting" || ai.state === "paused")) {
     const till = ai.until ? clock(ai.until) : null;
-    const waitsFor = (accountWait(ai) && accountWord(ai.saved.account, o.accounts)) || aiName(ai.saved.provider);
-    const status = ai.state === "waiting" ? (till ? `waits for ${waitsFor} till ${till}` : `waits for ${waitsFor}`) : till ? `waits till ${till}` : "paused";
+    const status = ai.state === "waiting" ? (till ? `waits for ${aiName(ai.saved.provider)} till ${till}` : `waits for ${aiName(ai.saved.provider)}`) : till ? `waits till ${till}` : "paused";
     return { ...base, flag: ai.state, status, tone: "warn", short: till ? `till ${till}` : "paused", tag: { kind: "warn", label: "limit" } };
   }
   const fallback = ai?.state === "fallback";
   const flag: SeatFlag | null = fallback ? "fallback" : o.waitingOnYou ? "you" : ai?.newFromGallery ? "new" : null;
   const tag = fallback ? { kind: "warn" as const, label: "limit" } : ai?.newFromGallery ? { kind: "new" as const, label: "new" } : null;
-  // The strip's word is short: a move to another Claude account says only its name ("on A"); the sheet says the rest.
-  const movedTo = accountMoved(ai) ? accountWord(nowChoice(p)?.account, o.accounts)?.replace(/^account /, "") : null;
-  const fbShort = fallback ? `on ${movedTo || aiName(ai!.now.provider)}` : null;
+  const fbShort = fallback ? `on ${aiName(ai!.now.provider)}` : null;
   if (o.waitingOnYou) return { handle: p.handle, flag, status: "waiting on you", tone: "q", short: "for you", tag };
   switch (p.status) {
     case "working": {
@@ -157,31 +114,21 @@ export function lookFirst<T extends { flag: SeatFlag | null }>(seats: T[]): T[] 
 }
 
 /** The face sheet's words: the Saved and Now rows (one "Runs on" row when they match) and why. */
-export function sheetText(p: P, providers: ProviderInfo[] | null, clock: (iso: string) => string = hhmm, accounts?: AccountLike[] | null): {
+export function sheetText(p: P, providers: ProviderInfo[] | null, clock: (iso: string) => string = hhmm): {
   rows: [string, string][]; why: string | null; tone: "warn" | "info" | null; plan: string | null;
 } {
   const ai = p.ai;
   if (!ai) {
-    const now = seatChoiceText(p, providers, accounts);
-    return { rows: now ? [["Runs on", now]] : [], why: null, tone: null, plan: null };
+    const now = seatAi(p);
+    return { rows: now ? [["Runs on", aiName(now)]] : [], why: null, tone: null, plan: null };
   }
-  const saved = choiceText(ai.saved, providers, false, accounts);
-  const now = choiceText(nowChoice(p) ?? ai.now, providers, false, accounts);
+  const saved = choiceText(ai.saved, providers);
+  const now = choiceText(ai.now, providers);
   const savedAi = aiName(ai.saved.provider);
   const who = `@${p.handle}`;
   const plan = ai.onPlan ? `On your ${aiName(ai.now.provider)} plan: it adds nothing to the huddle's budget.` : null;
   const till = ai.until ? clock(ai.until) : null;
   const reason = ai.reason ?? `${savedAi} can't run now`;
-  const savedAcct = accountWord(ai.saved.account, accounts);
-  const nowAcct = accountWord(nowChoice(p)?.account, accounts);
-  if (accountMoved(ai) && savedAcct && nowAcct) {
-    return { rows: [["Saved", saved], ["Now", now]], tone: "warn", plan,
-      why: `${ai.reason ?? `Claude's ${savedAcct} can't run now`}, so ${who} is on ${nowAcct} for the rest of this huddle. Its next huddle starts on ${savedAcct} again.` };
-  }
-  if (accountWait(ai) && savedAcct) {
-    return { rows: [["Saved", saved], ["Waits", till ? `till ${till}` : "until it can run"]], tone: "warn", plan: null,
-      why: `${reason}. You picked ${savedAcct} for ${who}, so it waits${till ? ` till ${till}` : ""}. If nothing else is going on meanwhile, it carries on with another account.` };
-  }
   if (ai.meeting) return { rows: [["Runs on", saved]], why: ai.line, tone: "info", plan: null };
   if (ai.state === "fallback") {
     return { rows: [["Saved", saved], ["Now", now]], tone: "warn", plan,
@@ -196,9 +143,7 @@ export function sheetText(p: P, providers: ProviderInfo[] | null, clock: (iso: s
       why: `${reason}, and no other AI can run, so ${who} waits${till ? ` till ${till}` : ""} and then picks up by itself. Messages to it wait for it.` };
   }
   const from = ai.saved.from === "gallery" ? "the gallery's pick" : ai.saved.picked ? "picked by you" : "its teammate's default";
-  // A teammate on "any account" runs on whichever: the account it got isn't a change from what was saved.
-  const anyAccount = !ai.saved.account && choiceText(ai.saved, providers) === choiceText({ ...ai.now, account: null }, providers);
-  const rows: [string, string][] = saved === now || anyAccount ? [["Runs on", now], ["Chosen", from]] : [["Saved", saved], ["Now", now]];
+  const rows: [string, string][] = saved === now ? [["Runs on", now], ["Chosen", from]] : [["Saved", saved], ["Now", now]];
   if (ai.newFromGallery) {
     return { rows, tone: "info", plan, why: `Added from the gallery for this huddle, on ${aiName(ai.now.provider)}. It's on your team now (this board).` };
   }

@@ -23,7 +23,7 @@ export interface DeskTicket {
   stalled?: { minutes?: number } | null;
   changeSize?: { files: number } | null;
   attention?: { kind: string; label: string } | null;
-  limit?: { resetAt: string; auto: boolean; capped?: boolean } | null;
+  limit?: { resetAt?: string; auto: boolean; capped?: boolean } | null;
 }
 
 /** "16:00", with the date when it is a day or more away; "" when nobody knows. */

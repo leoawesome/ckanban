@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { ClaudeAccountsState } from "../../lib/api/types/claudeAccounts";
-import { accountsNote, accountWarning, accountWindowsLine, aiSummary, boardFields, changes, checksSummary, generalSummary, problemText, SECTIONS, toolsSummary, unsavedText, workSummary, type BoardValues, type FieldMap } from "./boardSettingsText";
+import { aiSummary, boardFields, changes, checksSummary, generalSummary, problemText, SECTIONS, toolsSummary, unsavedText, workSummary, type BoardValues, type FieldMap } from "./boardSettingsText";
 
 describe("unsaved changes", () => {
   const opened: FieldMap = {
@@ -43,44 +42,6 @@ describe("side list summaries", () => {
   });
 });
 
-describe("Claude accounts in the card", () => {
-  const u = (five: number, week: number, resetsAt: string | null) => ({
-    fetchedAt: "2026-12-10T10:00:00Z",
-    windows: [
-      { key: "five_hour", label: "5-hour", percent: five, resetsAt: null },
-      { key: "seven_day", label: "Week", percent: week, resetsAt },
-    ],
-  });
-  test("used-up line only when a window is full", () => {
-    expect(accountWarning(u(30, 50, null))).toBeNull();
-    expect(accountWarning(null)).toBeNull();
-    const at = new Date(2026, 11, 10, 14, 0).toISOString();
-    expect(accountWarning(u(30, 100, at), new Date(2026, 11, 10, 12, 0).getTime())).toBe("Used up this week. Resets 14:00.");
-    expect(accountWarning(u(100, 20, null))).toBe("Used up this 5-hour window.");
-  });
-  test("note under the accounts", () => {
-    const acc = (id: string, name: string) => ({ id, name, email: null, signedIn: true, usage: null });
-    const s: ClaudeAccountsState = { accounts: [acc("default", "A"), acc("b", "B")], active: "b", chrome: "default", home: "default", auto: true };
-    expect(accountsNote(s)).toBe("New runs move to another account by themselves when one runs out. Accounts are shared by every board.");
-    expect(accountsNote({ ...s, auto: false })).toBe("New runs stay on the account in use (switching by itself is off). Accounts are shared by every board.");
-    expect(accountsNote({ ...s, accounts: [acc("default", "A")] })).toBe("Accounts are shared by every board.");
-  });
-});
-
-describe("account rows", () => {
-  const w = (key: string, label: string, percent: number, resetsAt: string | null = null) => ({ key, label, percent, resetsAt });
-  const u = (...windows: ReturnType<typeof w>[]) => ({ fetchedAt: "2026-12-10T10:00:00Z", windows });
-  test("each window once, no reset on the usage line", () => {
-    expect(accountWindowsLine(u(w("five_hour", "5-hour", 30.4), w("seven_day", "Week", 100, "2026-12-14T09:00:00Z")))).toBe("5-hour 30% · week 100%");
-    expect(accountWindowsLine(null)).toBeNull();
-  });
-  test("the used-up line names the window that ran out", () => {
-    const now = new Date(2026, 11, 10, 12, 0).getTime();
-    const at = new Date(2026, 11, 10, 14, 0).toISOString();
-    expect(accountWarning(u(w("five_hour", "5-hour", 30), w("seven_day", "Week", 100, at)), now)).toBe("Used up this week. Resets 14:00.");
-    expect(accountWarning(u(w("five_hour", "5-hour", 100, at), w("seven_day", "Week", 40)), now)).toBe("Used up this 5-hour window. Resets 14:00.");
-  });
-});
 // The form as a board with default task models opens it.
 const opened: BoardValues = {
   name: "app", path: "/tmp/app", keepAwake: true,

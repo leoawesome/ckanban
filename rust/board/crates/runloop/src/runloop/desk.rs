@@ -22,9 +22,9 @@ use crate::tickets::routes::{Reply, Req, Writes, body_obj};
 use crate::tickets::writer::{Refusal, bad, block};
 
 /// The ticket's fields a hand-over changes, put back by Undo.
-const KEPT: [&str; 23] = [
+const KEPT: [&str; 22] = [
     "provider", "conversationProvider", "sessionId", "sessionStarted", "refineStarted", "freshSession", "freshAuto", "freshFromPlanning", "handoffPending", "model", "effort", "ultracode", "teammate",
-    "teammateAt", "teammatePrompt", "accountPin", "status", "outcome", "error", "limit", "waitsForAi", "lastActivity", "runPlan",
+    "teammateAt", "teammatePrompt", "status", "outcome", "error", "limit", "waitsForAi", "lastActivity", "runPlan",
 ];
 /// Changed files named in an Undo's answer.
 const FILES_NAMED: usize = 30;
@@ -187,7 +187,7 @@ impl RunLoop {
         if self.seat(slug, name).map_err(err)? != chosen {
             return Err((409, "The teammate changed. Reload before saving.".into()));
         }
-        // Changing just model and effort keeps the conversation, account and pending summary.
+        // Changing just model and effort keeps the conversation and pending summary.
         let _g = self.decide.lock();
         let now = self.get(slug, id).ok_or_else(|| (404, format!("ticket {id} not found")))?;
         check_opening(&now, &self.seat_of(slug, &now), expected).map_err(err)?;
@@ -325,9 +325,8 @@ impl RunLoop {
         let seats = self.all_seats(team.as_deref());
         let desks = self.desks_of(slug, id, &profile, &people);
         let been = desk::been(&t, &sits.who, &people, self.is_running(slug, id));
-        let several = look.accounts.list.len() > 1;
         let uses = (
-            ckanban_core::claude_accounts::chrome_why(&t.json).is_some() || ckanban_core::claude_accounts::used_chrome(&t.json),
+            super::handoff::chrome_why(&t.json).is_some() || super::handoff::used_chrome(&t.json),
             t.is("usedConnections"),
         );
         let started = been.iter().find(|b| b["kind"] == "desk").and_then(|b| b["who"].as_str()).map(str::to_string);
@@ -336,7 +335,7 @@ impl RunLoop {
         for s in &seats {
             let blocked = self.seat_blocked(slug, s, &look, Some(&t));
             if let Some(b) = blocked.as_ref().filter(|b| b.limit) {
-                let credit = s.credit(several);
+                let credit = s.ai.to_string();
                 let till = b.reset.unwrap_or(0.0);
                 match resting.iter_mut().find(|(c, ..)| *c == credit) {
                     Some(g) => g.2.push(s.who.clone()),

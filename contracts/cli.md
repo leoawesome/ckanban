@@ -777,7 +777,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `propose_branch` | none | card: start a branch ticket from this chat |
 | `propose_delete` | GET `{t}?scope=ids&ids=...`, GET `{p}/jobs?scheduledBy=...` | card: ask the user to delete tickets; the answer lists their waiting jobs |
 | `propose_automation` | none | card: an automation (check script) to save |
-| `propose_teammate` | GET `{p}/teammate-gallery` (checks a given AI, model and effort), POST `{h}/teammates` (hid `current`) | Checks AI, model, effort and account. Proposals use ticket cards or huddle learnings. Quick chat suggests in words and uses the direct tools for approved changes. |
+| `propose_teammate` | GET `{p}/teammate-gallery` (checks a given AI, model and effort), POST `{h}/teammates` (hid `current`) | Checks AI, model, effort. Proposals use ticket cards or huddle learnings. Quick chat suggests in words and uses the direct tools for approved changes. |
 | `propose_squad` | GET `{p}/huddle-presets`, POST `{h}/squads` | propose a huddle squad; waits under Learnings |
 | `propose_huddle` | GET `{t}/{own}`, GET `{p}/huddle-presets`, GET `{p}/huddle-templates` (validation only) | card: propose a huddle to the user |
 | `backup_file` | none (GET `/api/profiles` only outside a run or quick chat) | copy a file into the board's private folder before changing it (a quick chat's: its own board) |
@@ -796,7 +796,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `huddle_hand_in` | POST `{h}/hand-ins` | hand in changes made in your own copy |
 | `huddle_review_changes` | POST `{h}/hand-ins/{id}/accept` or `/reject` | accept or reject a hand-in |
 | `huddle_allow_changes` | POST `{h}/participants/{handle}/allow-changes` | let a helper change files |
-| `list_huddle_presets` | GET `{p}/huddle-presets`, GET `{p}/huddle-templates`, GET `{p}/teammate-gallery` | list the teammates (with AI, model, effort, Claude account and gallery link), the gallery (the AI new ones get and why, who fills each entry), every AI with its models and efforts, and the squads |
+| `list_huddle_presets` | GET `{p}/huddle-presets`, GET `{p}/huddle-templates`, GET `{p}/teammate-gallery` | list the teammates (with AI, model, effort and gallery link), the gallery (the AI new ones get and why, who fills each entry), every AI with its models and efforts, and the squads |
 | `create_teammate` | POST `{p}/teammates/create` | create only, board by default or global when requested |
 | `manage_teammate` | POST `{p}/teammates/manage` | direct user chats on this board, standalone or keyed MCP on the selected board. Changes require an explicit request or clear approval. Use core with global scope for the shared agent and inherit to reset the current board. Avatar with just the handle resets its appearance. Rename moves the face and deletion clears it. |
 | `save_huddle_preset` | POST `{p}/huddle-presets` | With a live chat pass use create_teammate or manage_teammate for approved changes. Legacy saves remain outside runs, proposals use ticket cards or huddle learnings. |
@@ -849,7 +849,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `propose_ticket` | `title`* string, `description`* string, `partOf` string, `oneSession` boolean, `teammate` string | yes |
 | `propose_branch` | `reason` string | yes |
 | `propose_delete` | `ids`* string[], `reason`* string, `cancelJobs` boolean\|array | yes |
-| `propose_teammate` | `name`* string, `prompt`* string, `provider` string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `account` string, `mode` string (tagged\|monitor), `lead` boolean, `canEdit` boolean, `workspace` string (shared\|own), `why`* string | yes |
+| `propose_teammate` | `name`* string, `prompt`* string, `provider` string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `mode` string (tagged\|monitor), `lead` boolean, `canEdit` boolean, `workspace` string (shared\|own), `why`* string | yes |
 | `propose_squad` | `name`* string, `label` string, `description` string, `hostRules` string, `roster`* object[], `rounds` integer\|null, `maxCostUsd` number\|null, `report` string, `why`* string | yes |
 | `list_connections` | `profile` string | yes |
 | `connection_tools` | `name`* string, `profile` string | yes |
@@ -869,15 +869,15 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `propose_huddle` | `roster` object[], `squad` string, `template` string, `topic` string, `reason` string, `maxCostUsd` number | yes |
 | `start_huddle` | `trigger`* string (user), `reason`* string, `squad` string, `template` string, `topic` string, `roster` object[], `maxCostUsd` number, `profile` string |  |
 | `list_huddle_presets` | `profile` string | yes |
-| `create_teammate` | `name`* string, `prompt`* string, `provider` string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `account` string, `mode` string (tagged\|monitor), `lead` boolean, `canEdit` boolean, `workspace` string (shared\|own), `profile` string, `does` string, `label` string, `scope` string (board\|global), `gallery` string |  |
+| `create_teammate` | `name`* string, `prompt`* string, `provider` string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `mode` string (tagged\|monitor), `lead` boolean, `canEdit` boolean, `workspace` string (shared\|own), `profile` string, `does` string, `label` string, `scope` string (board\|global), `gallery` string |  |
 | `manage_teammate` | `action`* string (list\|settings\|gallery\|add_gallery\|first\|edit\|rename\|default\|core\|inherit\|jobs\|now\|handover\|delete\|undo_delete\|memory\|remember\|edit_memory\|forget\|avatar), `name` string, `profile` string, `scope` string (board\|global), `settings` object, `newName` string, `jobs` object, `takers` object, `default` string, `id` string, `line` object, `ai` string, `also` string[], `animal` string, `tile` string |  |
-| `save_huddle_preset` | `name`* string, `prompt`* string, `provider` string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `account` string, `mode` string (tagged\|monitor), `lead` boolean, `canEdit` boolean, `workspace` string (shared\|own), `scope` string (board\|global), `profile` string |  |
+| `save_huddle_preset` | `name`* string, `prompt`* string, `provider` string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `mode` string (tagged\|monitor), `lead` boolean, `canEdit` boolean, `workspace` string (shared\|own), `scope` string (board\|global), `profile` string |  |
 | `delete_huddle_preset` | `name`* string, `scope` string (board\|global), `takers` object, `default` string, `profile` string |  |
 | `read_artifact` | `url`* string | yes |
 | `publish_artifact` | `html`* string, `url` string, `title` string | yes |
 | `list_schedules` | `profile` string | yes |
-| `create_schedule` | `profile` string, `name`* string, `title`* string, `body`* string, `cron`* string, `mode` string (auto\|interview), `enabled` boolean, `skipIfRunning` boolean, `tags` string[], `quiet` boolean, `partOf` string, `model` string, `teammate` string, `provider` string, `effort` string, `account` string, `chrome` string, `browsers` object[] |  |
-| `update_schedule` | `profile` string, `id`* string, `name` string, `title` string, `body` string, `cron` string, `mode` string (auto\|interview), `enabled` boolean, `skipIfRunning` boolean, `tags` string[], `quiet` boolean, `partOf` string, `model` string, `teammate` string, `provider` string, `effort` string, `account` string, `chrome` string, `browsers` object[] |  |
+| `create_schedule` | `profile` string, `name`* string, `title`* string, `body`* string, `cron`* string, `mode` string (auto\|interview), `enabled` boolean, `skipIfRunning` boolean, `tags` string[], `quiet` boolean, `partOf` string, `model` string, `teammate` string, `provider` string, `effort` string, `chrome` string, `browsers` object[] |  |
+| `update_schedule` | `profile` string, `id`* string, `name` string, `title` string, `body` string, `cron` string, `mode` string (auto\|interview), `enabled` boolean, `skipIfRunning` boolean, `tags` string[], `quiet` boolean, `partOf` string, `model` string, `teammate` string, `provider` string, `effort` string, `chrome` string, `browsers` object[] |  |
 | `delete_schedule` | `profile` string, `id`* string, `reason` string |  |
 | `propose_helper_rule` | `text`* string, `reason` string | yes |
 | `run_schedule` | `profile` string, `id`* string |  |

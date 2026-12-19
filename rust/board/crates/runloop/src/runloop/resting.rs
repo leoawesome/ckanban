@@ -4,7 +4,7 @@
 //!
 //! - Held: only what the user sends (typed, a form's answer, an outside chat). Other tickets' messages, a planner's, a
 //!   huddle's wake, a follow-up and an automation's item keep their own rules.
-//! - The rest ends in one place, `go_on`: the reset, try now, another account with usage left, or someone else who
+//! - The rest ends in one place, `go_on`: the reset, try now, or someone else who
 //!   carries on. The first waiting message is then the run's prompt, with a hidden note to carry the cut-off work on
 //!   too; the rest go to the same run. With none waiting it sends "continue", as before.
 //! - Any other run that takes the ticket over (`begin`) takes the waiting messages along; a run cut off by the limit
@@ -19,7 +19,6 @@ use super::limit::CONTINUE_TEXT;
 use super::types::ChatOptions;
 use crate::index::desk;
 use crate::index::ticket::Tk;
-use ckanban_core::claude_accounts::{self as accounts, Accounts};
 
 /// The message that starts the run: `first`, else the user's oldest. None: nothing of the user's waits, so it starts
 /// with "continue" and what others left follows.
@@ -30,25 +29,14 @@ fn pick<'a>(kept: &'a [Map<String, Value>], first: Option<&str>) -> Option<&'a M
 
 impl RunLoop {
     /// The teammate rests now and can't take a message yet. After the reset (and the watcher's minute of slack) it can.
-    pub(super) fn rests_now(&self, slug: &str, t: &Tk) -> bool {
+    pub(super) fn rests_now(&self, _slug: &str, t: &Tk) -> bool {
         if desk::waits_to_start(t) {
             return true;
         }
         if !desk::waits_for_limit(t) {
             return false;
         }
-        desk::due_at(t).is_some_and(|d| self.now() < d) && !self.other_account_can(slug, t)
-    }
-
-    /// The next run wouldn't use the account that ran out: another Claude account is picked for it and has usage left.
-    fn other_account_can(&self, slug: &str, t: &Tk) -> bool {
-        let Some(out) = t.get("limit").and_then(|l| l.get("account")).and_then(Value::as_str) else { return false };
-        if super::ai_wait::account_pin(t).is_some() {
-            return false;
-        }
-        let a = Accounts::load(&self.root);
-        let next = self.no_chrome_choice(slug, t).or_else(|| a.for_run(&self.root, accounts::needs_chrome(&t.json)).map(|x| x.id));
-        next.is_some_and(|n| n != out && a.usable(&self.root, &n, self.now()))
+        desk::due_at(t).is_some_and(|d| self.now() < d)
     }
 
     /// Whether a message sent with `opts` waits for the teammate.
@@ -217,8 +205,7 @@ impl RunLoop {
     }
 
     /// A resting teammate the user gave another AI since: each desk where it rests (at its limit, or waiting to
-    /// start) carries on with it now, through the one hand-off path. Only an AI change counts (a new Claude account
-    /// waits for its own reset as before). Reads the teammate files once per pass, and only while such a desk rests.
+    /// start) carries on with it now, through the one hand-off path. Only an AI change counts. Reads the teammate files once per pass, and only while such a desk rests.
     pub(super) fn moved_teammates_tick(&self) {
         for slug in self.boards() {
             let resting: Vec<Arc<Tk>> = self

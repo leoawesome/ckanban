@@ -6,7 +6,7 @@ const ai = (id: string, over: Partial<FloatingAi> = {}): FloatingAi => {
   const mate = id.startsWith("teammate:");
   return {
     id, kind: mate ? "claude" : (id as FloatingAi["kind"]), teammate: mate ? id.slice(9) : null, name: mate ? "QA lead" : id, does: mate ? "Tries to break it." : null,
-    account: null, letter: null, installed: true, signedIn: true, canWork: true, restsTill: null, why: null, floating: !mate, ...over,
+    installed: true, signedIn: true, canWork: true, restsTill: null, why: null, floating: !mate, ...over,
   };
 };
 const chat = (over: Partial<ChatLike>): ChatLike => ({ id: "c1", face: "claude", running: false, ...over });

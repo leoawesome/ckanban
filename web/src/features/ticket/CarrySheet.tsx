@@ -6,13 +6,11 @@ import { createPortal } from "react-dom";
 import { api, NotStarted, showTicket, type Ticket } from "../../lib/api";
 import type { DeskOption } from "../../lib/api/types/desk";
 import { Modal } from "../../components/Modal";
-import { ContinueOnOther } from "../../components/ContinueOnOther";
 import { WarnIcon } from "../../components/icons";
 import { toast } from "../../components/toast";
 import { ticketProvider } from "../../hooks/useProviders";
 import { useNow } from "../../hooks/useNow";
 import { useSavedAvatars } from "../avatar/AvatarFace";
-import { chromeWaitText, chromeWhyText } from "../claudeAccounts/accountsText";
 import { deskMate } from "../desk/desk";
 import { OptionRow } from "../desk/rows";
 import { allRest, at, backFirst, deskWho, losesLine, optionLine } from "./deskView";
@@ -64,14 +62,12 @@ export function CarrySheet({ slug, ticket, boardAi, onClose }: { slug: string; t
       state={x.canWork ? "plain" : undefined} sub={line(x)} onPick={() => void act(x.who, () => carryOn(slug, ticket, x.who))} />
   );
   const line = (x: DeskOption) => `${optionLine(x, now, who)}${!same && x.loses.length ? `. Can't use ${x.loses.map((l) => (l === "chrome" ? "your Chrome" : "your Connections")).join(" or ")}` : ""}`;
-  const chromeWait = chromeWaitText(ticket), chromeWhy = chromeWhyText(ticket.limit?.chromeWhy);
   const first = allRest(o) ? backFirst(o, who, now) : null;
   if (deskLocked(ticket) || o?.running) return overPage(<Modal title="Who carries on?" onClose={onClose}><p>Pause before switching teammates.</p></Modal>);
   return overPage(
     <Modal title="Who carries on?" className="dk-sheet" focusDialog onClose={onClose}
       subtitle={`They read the ticket, the chat and the changes first. @${who} keeps a seat on the bench.`}>
       <div className="dk-sheet-body">
-        {chromeWait && <p className="dk-note">{chromeWait}.{chromeWhy ? ` ${chromeWhy}` : ""}</p>}
         {lost && <p className="dk-warn"><WarnIcon size={16} /><span>{lost}</span></p>}
         {!o && !error && <p className="muted">Looking who can come…</p>}
         {(err ?? error) && <p className="form-error" role="alert">{err ?? error}</p>}
@@ -82,7 +78,6 @@ export function CarrySheet({ slug, ticket, boardAi, onClose }: { slug: string; t
       <div className="dk-foot">
         {picks && back && <button type="button" className="btn" disabled={!!busy} onClick={() => void act("wait", async () => { showTicket(slug, await api.deskWait(slug, ticket.id)); toast(`@${who} starts again at ${back}.`); })}>Wait, start again at {back}</button>}
         {rests && <button type="button" className="btn ghost" disabled={!!busy} onClick={() => void act("try", async () => { showTicket(slug, await api.deskTryNow(slug, ticket.id)); })} title={`@${who} starts now; it rests again when its credit is still used up`}>Try @{who} now</button>}
-        {rests && ticket.limit && <ContinueOnOther slug={slug} ticket={ticket} onError={setErr} className="btn ghost" />}
         {ticket.limit?.auto && rests && <button type="button" className="btn ghost" disabled={!!busy} onClick={() => void act("auto", () => api.limitAuto(slug, ticket.id, false))}>Don't start by itself</button>}
       </div>
     </Modal>,

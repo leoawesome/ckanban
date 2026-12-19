@@ -18,7 +18,7 @@
 //! - Each guest keeps one conversation per ticket (the huddle helper's shape): resumed when it exists on the same AI,
 //!   else a fresh one with the full context and one status line saying so; a resume the AI no longer has is retried
 //!   once fresh. A guest's conversation is never the ticket's own and never another guest's.
-//! - The run: the teammate's own AI (never the ticket's), model, effort, prompt and Claude account, otherwise a run of the ticket as its own AI gets it (`guest_setup`: the
+//! - The run: the teammate's own AI (never the ticket's), model, effort, and prompt, otherwise a run of the ticket as its own AI gets it (`guest_setup`: the
 //!   same limits in Planning, Backlog and on a main ticket, tool servers, saved keys), board tools through an Ask pass
 //!   on this ticket (`ask_gate`), and `RunSetup.guest` (git's guest hooks: never saves or pushes, `provider::guest`).
 //!   30 minutes at most. A second mention of the same guest waits and runs next (at most `QUEUE_MAX` waiting);
@@ -535,13 +535,12 @@ pub struct GuestRun {
     /// Its Ask pass (`<board>/<ticket>/<secret>`): its board tools read only this ticket.
     pub pass: String,
     pub cap: Option<f64>,
-    pub account: Option<String>,
 }
 
 /// A guest's run (Leo, 2026-12-16): `base`, a run of its ticket as `run_setup` makes it for the ticket's own AI (the
 /// limits of its column, Planning and Backlog, a main ticket's no edits; the board's tool servers, the user's own with
 /// them; the board's saved keys and settings), with the guest's own conversation, prompt, instructions, AI model and
-/// effort, spend cap and account, its Ask pass in place of the ticket's identity (the outputs folder stays, for a run
+/// effort, spend cap, its Ask pass in place of the ticket's identity (the outputs folder stays, for a run
 /// that may write only there), and `guest` set (git's guest hooks, `provider::guest`). Board browsers and Claude in
 /// Chrome stay out (`base` is made without them): they wait in the board's line for a browser, which a guest's pass
 /// can't use.
@@ -555,8 +554,6 @@ pub fn guest_setup(base: RunSetup, g: GuestRun) -> RunSetup {
         effort: g.effort,
         identity: Identity { ask: Some(g.pass), output_dir: base.identity.output_dir.clone(), ..Default::default() },
         cap_usd: g.cap,
-        account: g.account,
-        needs_chrome: false,
         features: Features { chrome: false, ..base.features.clone() },
         guest: true,
         ..base
@@ -852,27 +849,14 @@ impl RunLoop {
         (saved, on, note, preset)
     }
 
-    /// Some(reset, when known): guest `ai` (`preset`: its teammate) is set up but at its usage limit, or the Claude account
-    /// it is pinned to is: its messages wait. None: it can run, or it can't for another reason. Blocking.
-    pub(super) fn guest_rests(&self, ais: &[AiInfo], ai: &str, preset: Option<&Map<String, Value>>, now: f64) -> Option<Option<String>> {
-        if let Some(till) = super::guest_held::rests(ais, ai) {
-            return Some(till);
-        }
-        let account = preset.filter(|_| ais.iter().any(|a| a.id == ai && a.ready)).and_then(|p| self.row_account(p))?;
-        self.account_rests(&account, now).map(|r| Some(ckanban_core::time::iso(r)))
-    }
-
-    /// Why guest `who` on `ai` can't answer now, in words; None when it can. One pinned to a Claude account can't while
-    /// that account is out or signed out, whatever the others are. Blocking.
-    fn guest_cant(&self, ais: &[AiInfo], ai: &'static str, preset: Option<&Map<String, Value>>, now: f64) -> Option<String> {
+    fn guest_cant(&self, ais: &[AiInfo], ai: &'static str, now: f64) -> Option<String> {
         if self.providers.get(ai).is_none() {
             return Some(format!("{} isn't available on this board", provider_name(ai)));
         }
         if !choice::can_run(ais, ai) {
             return Some(cant_run_words(ais, ai, now));
         }
-        let account = preset.and_then(|p| self.row_account(p))?;
-        self.account_words(&account, now)
+        None
     }
 
     /// The user's message to a guest: its turn stub is written first (with the user's line), then the guest runs in
@@ -915,7 +899,7 @@ impl RunLoop {
         }));
         let job = Job { turn: turn.clone(), pick: pick.clone(), text: text.to_string(), at_ms: now };
         // At its usage limit: the message waits for it (`guest_held`).
-        if let Some(till) = self.guest_rests(&ais, on.ai, preset.as_ref(), now)
+        if let Some(till) = super::guest_held::rests(&ais, on.ai)
             && self.providers.get(on.ai).is_some()
         {
             if let Some(e) = self.guest_hold_full(&t, &pick.key) {
@@ -927,7 +911,7 @@ impl RunLoop {
             return Ok(turn);
         }
         // Can't run now: the turn fails at once and nothing starts.
-        if let Some(words) = self.guest_cant(&ais, on.ai, preset.as_ref(), now) {
+        if let Some(words) = self.guest_cant(&ais, on.ai, now) {
             stub.insert("status".into(), "failed".into());
             stub.insert("statusLine".into(), Value::from(format!("{words}, so {who} didn't answer.")));
             stub.insert("endedAt".into(), Value::from(ckanban_core::time::iso(now)));
@@ -1069,16 +1053,15 @@ impl RunLoop {
         };
         let me = self.clone();
         let (sl, p2) = (slug.to_string(), pick.clone());
-        let Ok((profile, ais, (_, on, model_note, preset), gone, rests, cant, pinned)) = tokio::task::spawn_blocking(move || {
+        let Ok((profile, ais, (_, on, model_note, preset), gone, rests, cant)) = tokio::task::spawn_blocking(move || {
             let profile = me.profile(&sl);
             let ais = me.ai_infos();
             let ai = me.guest_ai(&sl, &p2, &ais, profile.as_ref());
             // As `guest_gone`, from this one read of the team.
             let gone = ai.3.is_none() && matches!(p2.who, GuestWho::Teammate(_)) && me.team.get().is_some();
-            let rests = me.guest_rests(&ais, ai.1.ai, ai.3.as_ref(), me.now());
-            let cant = me.guest_cant(&ais, ai.1.ai, ai.3.as_ref(), me.now());
-            let pinned = ai.3.as_ref().and_then(|p| me.row_account(p));
-            (profile, ais, ai, gone, rests, cant, pinned)
+            let rests = super::guest_held::rests(&ais, ai.1.ai);
+            let cant = me.guest_cant(&ais, ai.1.ai, me.now());
+            (profile, ais, ai, gone, rests, cant)
         })
         .await
         else {
@@ -1230,8 +1213,6 @@ impl RunLoop {
         );
         let claude = on.ai == CLAUDE;
         let cap = if claude { super::prompt::run_cap_for(&t, profile.as_ref()) } else { None };
-        // The teammate's own account, else a signed-in one when the one new runs use is signed out.
-        let account = if claude { pinned.or_else(|| self.claude_login().and_then(|c| c.account())) } else { None };
         // The run, once more fresh when the AI no longer has the conversation it was asked to resume.
         let mut attempt = (if resume { Conversation::Resume(session_id.clone()) } else { Conversation::New(session_id.clone()) }, prompt);
         let mut retried = false;
@@ -1263,7 +1244,6 @@ impl RunLoop {
                     effort: on.effort.clone(),
                     pass: pass.clone(),
                     cap,
-                    account: account.clone(),
                 },
             );
             let r = self.clone().guest_run(slug, id, job, &who, provider.clone(), setup, &status).await;
@@ -1600,7 +1580,7 @@ impl RunLoop {
                 };
                 let (on, _) = run_on(ai, &saved, profile.as_ref(), &ais, ai);
                 let info = ais.iter().find(|a| a.id == *ai);
-                let cant = self.guest_cant(&ais, ai, mate, now);
+                let cant = self.guest_cant(&ais, ai, now);
                 json!({
                     "id": ai, "handle": ai, "name": provider_name(ai), "canRun": cant.is_none(),
                     "why": cant,
@@ -1624,7 +1604,7 @@ impl RunLoop {
                 let name = p.get("name").and_then(Value::as_str).unwrap_or("").to_string();
                 let saved = saved_for(Some(&p), &ais);
                 let (on, _) = run_on(saved.provider, &saved, profile.as_ref(), &ais, &name);
-                let cant = self.guest_cant(&ais, on.ai, Some(&p), now);
+                let cant = self.guest_cant(&ais, on.ai, now);
                 json!({
                     "name": name, "handle": name, "ai": on.ai, "aiName": provider_name(on.ai), "model": on.model, "effort": on.effort,
                     "modelLabel": ai_label(&ais, on.ai, on.model.as_deref()), "canRun": cant.is_none(),
@@ -1918,7 +1898,7 @@ mod tests {
     /// the AI there isn't offered as a visitor of itself.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn an_ai_without_a_teammate_sits_at_its_own_desk() {
-        let b = super::super::accounts::tests::board();
+        let b = super::super::test_board::board();
         let rows = json!([{ "name": "dev", "prompt": "You build.", "provider": "claude" }, { "name": "hoot", "prompt": "", "provider": "codex", "aiOf": "codex" }]);
         std::fs::write(b.runs.root.join("profiles/b/huddle-presets.json"), rows.to_string()).unwrap();
         std::fs::write(b.runs.root.join("teammates.json"), json!({ "default": "dev" }).to_string()).unwrap();
@@ -1927,7 +1907,7 @@ mod tests {
         b.core.tickets.set_team(team.clone());
         b.runs.set_team(team);
         let at = |f: Value| {
-            let id = super::super::accounts::tests::ticket(&b, "Desk", f);
+            let id = super::super::test_board::ticket(&b, "Desk", f);
             b.runs.seat_key("b", &b.runs.get("b", &id).unwrap())
         };
         assert_eq!(b.runs.who("b").unwrap().default().map(|r| r["name"].clone()), Some(json!("dev")));
@@ -2010,7 +1990,6 @@ mod tests {
             env: std::collections::BTreeMap::from([("OPENAI_API_KEY".to_string(), "k".to_string())]),
             board: Map::from_iter([("claudeAiConnectors".to_string(), json!({}))]),
             features: Features { chrome: true, ultracode: true, ..Default::default() },
-            needs_chrome: true,
             ..Default::default()
         };
         let g = guest_setup(
@@ -2024,7 +2003,6 @@ mod tests {
                 effort: Some("high".into()),
                 pass: "b/t_1/secret".into(),
                 cap: Some(2.0),
-                account: None,
             },
         );
         assert!(g.guest);
@@ -2035,7 +2013,7 @@ mod tests {
         assert_eq!(g.identity, Identity { ask: Some("b/t_1/secret".into()), output_dir: Some("/o".into()), ..Default::default() });
         assert_eq!((g.conversation, g.prompt.as_deref(), g.instructions.as_deref()), (Some(Conversation::New("g1".into())), Some("Hi"), Some("Guest rules")));
         assert_eq!((g.model.as_deref(), g.effort.as_deref(), g.cap_usd), (Some("gpt-6.2-sol"), Some("high"), Some(2.0)));
-        assert!(!g.features.chrome && g.features.ultracode && !g.needs_chrome);
+        assert!(!g.features.chrome && g.features.ultracode);
     }
 
     #[test]

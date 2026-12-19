@@ -177,9 +177,9 @@ export interface Ticket {
   lastActivity: string | null;
   /** Who sits at the ticket's desk: a teammate's name (no @); the card and header show its face. Missing: its AI. */
   teammate?: string | null;
-  /** It waits in Ready for its AI or pinned Claude account (a schedule's pick, or its teammate rests; `nobody`: no AI
+  /** It waits in Ready for its AI (a schedule's pick, or its teammate rests; `nobody`: no AI
    * is signed in); `why` in plain words; `userSet`: the user picked `resetAt`. */
-  waitsForAi?: { provider: string; account?: string | null; why: string; resetAt?: string | null; since?: string; desk?: boolean; nobody?: boolean; userSet?: boolean } | null;
+  waitsForAi?: { provider: string; why: string; resetAt?: string | null; since?: string; desk?: boolean; nobody?: boolean; userSet?: boolean } | null;
   /** Who works at this desk and in what state (contracts/api.md "The desk"). */
   desk?: Desk;
   /** When lastActivity last changed (the run's latest step). */
@@ -347,19 +347,9 @@ export interface Ticket {
   stalled?: { at: string; minutes: number } | null;
   /** Set with outcome "limit": when it resets and whether the board sends "continue" then. */
   limit?: {
-    resetAt: string; auto: boolean; capped?: boolean; at: string; message: string;
-    /** Several Claude accounts: the account that ran out, whether it is Chrome's because the ticket picked the user's own Chrome, and why ("browser"; older waits may carry the old reasons). */
-    account?: string | null; chrome?: boolean; chromeWhy?: "used" | "browser" | "needs" | "tag" | "text";
+    resetAt?: string; auto: boolean; capped?: boolean; at: string; message: string;
     provider?: ProviderId;
   } | null;
-  /** With several Claude accounts: the one its last run used ("B"); chrome: it needs Chrome, so it stays on Chrome's
-   *  account. Missing or null with one account. */
-  claudeAccount?: { id?: string; name: string; chrome: boolean } | null;
-  /** "Run on B": this chat runs on that account (an id), without Claude in Chrome, until the user picks Chrome's
-   *  account again ("Use A again") or it runs out. Tasks follow their main ticket's. */
-  noChromeRun?: { account: string; at: string; chrome?: boolean } | null;
-  /** The run's account ran out and it carried on with another one (cleared when that run ends). */
-  accountSwap?: { from: string; to: string; at: string } | null;
   /** false: automatic continues after the usage limit are off for this ticket. */
   autoContinue?: boolean;
   /** Per-run spending cap for this ticket: a positive amount, 0 for none; missing/null: the board's. */

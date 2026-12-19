@@ -5,8 +5,8 @@ import { choiceOf, replyLanded } from "./floatingAis";
 
 /**
  * Who can float as a chat on board `slug`, and who does (the choice is app wide; each board has its own teammates). The
- * list is small (the AIs and the board's teammates), so it is kept whole, and asked for again when the choice, an
- * account or a chat's limit changes, when someone's rest is over, and when a list of it opens (`refresh`: the board
+ * list is small (the AIs and the board's teammates), so it is kept whole, and asked for again when the choice, a
+ * sign-in or a chat's limit changes, when someone's rest is over, and when a list of it opens (`refresh`: the board
  * sends no event when a teammate is added or renamed). `save` shows the new choice at once and puts the old one back if
  * the board refuses it.
  */
@@ -28,7 +28,7 @@ export function useFloatingAis(slug: string | null) {
     let soon: ReturnType<typeof setTimeout> | null = null;
     const unsub = subscribe((e) => {
       const limit = e.type === "chat.updated" && !!e.chat?.accountBlock;
-      if (!limit && e.type !== "floating-ais.updated" && e.type !== "claude-accounts.updated" && e.type !== "claude-accounts.switched") return;
+      if (!limit && e.type !== "floating-ais.updated" && e.type !== "claude-signin.updated") return;
       soon ??= setTimeout(() => {
         soon = null;
         refresh();

@@ -466,14 +466,13 @@ test("Board settings saves the default for this board only, with Save", async ()
   const { BoardSettingsDialog } = await import("../settings/BoardSettingsDialog");
   providers("claude", "codex");
   answers["GET /api/plan"] = { plans: { claude: {} } };
-  answers["GET /api/claude-signin/accounts"] = { accounts: [] };
   const path = "/api/profiles/demo/teammates";
   const teammates = [mate("claude", "claude", { isDefault: true }), mate("codex", "codex")];
   answers[`GET ${path}`] = { default: "claude", teammates };
   answers[`POST ${path}/default`] = { default: "codex", teammates };
   await render(createElement(BoardSettingsDialog, {
     profile: { slug: "demo", name: "Demo", path: "/demo" } as import("../../lib/api").Profile,
-    onClose() {}, onSaved() {}, onDeleted() {}, onManageAccounts() {},
+    onClose() {}, onSaved() {}, onDeleted() {},
   }));
   await click(document.querySelector<HTMLElement>('[data-sec="ai"]')!);
   await click(button("Default teammate"));
@@ -604,11 +603,10 @@ async function settings() {
   const { BoardSettingsDialog } = await import("../settings/BoardSettingsDialog");
   providers("claude", "codex");
   answers["GET /api/plan"] = { plans: { claude: {} } };
-  answers["GET /api/claude-signin/accounts"] = { accounts: [] };
   answers[defaultsGet] = choices(null);
   await render(createElement(BoardSettingsDialog, {
     profile: { slug: "demo", name: "Demo", path: "/demo" } as import("../../lib/api").Profile,
-    onClose() {}, onSaved() {}, onDeleted() {}, onManageAccounts() {},
+    onClose() {}, onSaved() {}, onDeleted() {},
   }));
   await click(document.querySelector<HTMLElement>('[data-sec="ai"]')!);
 }
@@ -662,7 +660,6 @@ test("Team Make default and Use core agent refresh the selected teammate after e
   answers["GET /api/profiles/demo/teammate-gallery"] = gallery("claude", ["claude", "codex"]);
   answers["GET /api/profiles/demo/memory"] = { lines: [] };
   answers["GET /api/team-usage"] = { teammates: {}, templates: {} };
-  answers["GET /api/claude-signin/accounts"] = { accounts: [] };
   for (const name of ["claude", "codex"]) answers[`${defaultsGet}/${name}/now`] = { places: [] };
   await render(createElement(TeamTab, { slug: "demo", boardName: "Demo", active: true, openTicket: null, onStartHuddle() {} }));
   await click(button(/codex/i));

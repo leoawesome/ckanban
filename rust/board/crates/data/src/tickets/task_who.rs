@@ -29,7 +29,7 @@ use crate::team::who::Who;
 pub const SAME_REVIEWER: &str = "sameReviewer";
 pub const SAME_REVIEWER_NOTE: &str = "Nobody else could work when this review was made, so the same teammate that built the work reviews it.";
 /// What a ticket keeps of whoever does it, next to `provider`, `model` and `effort`.
-pub const EXTRA: [&str; 5] = ["teammate", "teammateAt", "teammatePrompt", "accountPin", SAME_REVIEWER];
+pub const EXTRA: [&str; 4] = ["teammate", "teammateAt", "teammatePrompt", SAME_REVIEWER];
 /// The kinds that run on the teammate's own model and effort.
 pub const OWN_MODEL_KINDS: [&str; 3] = ["build", "fix", "test"];
 
@@ -53,7 +53,6 @@ struct Doer {
     prompt: Option<String>,
     model: Option<String>,
     effort: Option<String>,
-    account: Option<String>,
     /// The AI's own teammate, or the AI alone.
     own: bool,
     reviewer: bool,
@@ -65,7 +64,7 @@ fn text(m: &Map<String, Value>, k: &str) -> Option<String> {
 
 impl Doer {
     fn of_ai(ai: &'static str) -> Doer {
-        Doer { name: None, ai, prompt: None, model: None, effort: None, account: None, own: true, reviewer: false }
+        Doer { name: None, ai, prompt: None, model: None, effort: None, own: true, reviewer: false }
     }
 
     fn of_row(row: &Map<String, Value>, ai: &'static str) -> Doer {
@@ -77,7 +76,6 @@ impl Doer {
             prompt: own_prompt(row).map(str::to_string),
             model: text(row, "model"),
             effort: text(row, "effort"),
-            account: text(row, "account").filter(|_| ai == CLAUDE),
             own: ai_of(row) == Some(ai),
             reviewer,
         }
@@ -143,7 +141,7 @@ struct Look<'a> {
 
 impl Tickets {
     /// What a new task of `planner`'s family holds from whoever does it: `provider`, `model`, `effort`, `teammate`,
-    /// `teammateAt`, `teammatePrompt`, `accountPin` and `sameReviewer` (only those with a value). 404 for a teammate
+    /// `teammateAt`, `teammatePrompt` and `sameReviewer` (only those with a value). 404 for a teammate
     /// nobody has, 400 for one that runs on another AI than the one asked for. Blocking (the teammate files).
     pub fn task_seat(&self, slug: &str, planner: &Tk, profile: Option<&Map<String, Value>>, ask: TaskAsk) -> Result<Map<String, Value>, Refusal> {
         let who = self.team().map(|t| t.who(slug)).unwrap_or_default();
@@ -180,10 +178,9 @@ impl Tickets {
             desk
         };
         let (model, effort) = task_pick(&doer, ask.kind, profile);
-        let account = doer.account.clone().filter(|a| ckanban_core::claude_accounts::Accounts::load(self.root()).get(a).is_some());
         let mut out = Map::new();
         let at = doer.name.is_some().then(now);
-        let fields = [("provider", Some(doer.ai.to_string())), ("model", model), ("effort", effort), ("teammate", doer.name), ("teammateAt", at), ("teammatePrompt", doer.prompt), ("accountPin", account)];
+        let fields = [("provider", Some(doer.ai.to_string())), ("model", model), ("effort", effort), ("teammate", doer.name), ("teammateAt", at), ("teammatePrompt", doer.prompt)];
         for (k, v) in fields {
             if let Some(v) = v {
                 out.insert(k.into(), v.into());
@@ -224,16 +221,15 @@ impl Tickets {
         mate.or_else(|| text(row, "provider").as_deref().and_then(ai_id).map(|ai| self.ai_doer(l, ai)))
     }
 
-    /// Whoever is at `main`'s desk, as that ticket keeps them: its own instructions, the AI its runs get and no account
-    /// once the user moved it to another one ("Run on B").
+    /// Whoever is at `main`'s desk, as that ticket keeps them: its own instructions, the AI its runs get.
     fn at_the_desk(&self, l: &Look, main: &Tk) -> Doer {
         let ai = ai_id(&self.provider_of(l.slug, main, l.profile)).unwrap_or(CLAUDE);
         let s = |k: &str| text(&main.json, k);
         let seat = self.at_desk(l.slug, main, l.profile, &l.who);
-        let mut d = match seat {
+        match seat {
             // Deleted since: what its ticket kept.
             Some(seat) if seat.row.is_none() => {
-                Doer { name: Some(seat.name), ai, prompt: s("teammatePrompt"), model: s("model"), effort: s("effort"), account: s("accountPin"), own: false, reviewer: false }
+                Doer { name: Some(seat.name), ai, prompt: s("teammatePrompt"), model: s("model"), effort: s("effort"), own: false, reviewer: false }
             }
             Some(seat) => {
                 let mut d = seat.row.map(|r| self.row_of(r)).filter(|d| d.ai == ai).unwrap_or_else(|| self.ai_doer(l, ai));
@@ -243,11 +239,7 @@ impl Tickets {
                 d
             }
             None => self.ai_doer(l, ai),
-        };
-        if main.get("noChromeRun").is_some_and(Value::is_object) {
-            d.account = None;
         }
-        d
     }
 
     /// Who built what a new review looks at: the build and fix tasks it waits for, directly or through other tasks, else
@@ -288,7 +280,7 @@ impl Tickets {
         };
         all.sort_by_key(|d| (place(d), d.ai != desk.ai));
         let hooks = self.hooks();
-        all.into_iter().find(|d| hooks.can_work(d.ai, d.account.as_deref()))
+        all.into_iter().find(|d| hooks.can_work(d.ai))
     }
 }
 

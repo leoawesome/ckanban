@@ -10,7 +10,6 @@ import { CapActions } from "../../components/CapActions";
 import { capWait } from "../usage/capText";
 import { StallActions, stallWait } from "../../components/StallActions";
 import { limitLabel } from "../usage/limitText";
-import { accountSwapText, cardAccountLine, chromeLimitLabel, chromeWaitText } from "../claudeAccounts/accountsText";
 import { DeviceChips } from "../helper/Needs";
 import { SignInPauseChip } from "../browsers/SignInPause";
 import { elapsed, fullTime, plainPreview, timeAgo } from "../../lib/time";
@@ -165,10 +164,7 @@ export function outcomeBadge(t: Ticket, face = true) {
     case "failed": return <span className="badge failed">Failed</span>;
     case "stopped": return <span className="badge stopped">Stopped</span>;
     case "limit": {
-      // A ticket that needs Chrome waits for Chrome's account, whichever account new runs use.
-      // "Waiting for A: it uses your Chrome", with "Waiting for A · starts 4:00" as its tooltip.
-      const chrome = chromeWaitText(t);
-      return <span className="badge limit" title={chromeLimitLabel(t) ?? t.limit?.message ?? t.error ?? limitLabel(t)}>{twoLabels(chrome ?? limitLabel(t), chrome ? `Waiting for ${t.claudeAccount!.name}` : "Limit hit")}</span>;
+      return <span className="badge limit" title={t.limit && !t.limit.resetAt ? limitLabel(t) : t.limit?.message ?? t.error ?? limitLabel(t)}>{twoLabels(limitLabel(t), "Limit hit")}</span>;
     }
     case "done": return t.status === "review" ? <span className="badge ok" title="Ready for review">{twoLabels("Ready for review", "Review")}</span> : null;
     default: return null;
@@ -223,8 +219,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
     : queued && !working ? (held
       ? <span className="badge queued" title="A daemon restart is pending; queued tickets start right after it">Waits for restart</span>
       : <span className="badge queued" title="Starts as soon as nothing else holds it back (another ticket editing the folder, or a restart)">Queued · #{queued}</span>)
-    // "Resting till 16:00" and "Who carries on?" say a limit already; a wait for Chrome's account says more.
-    : ownWorking || (ticket.outcome === "limit" && ticket.desk && !chromeWaitText(ticket)) ? null : outcomeBadge(ticket);
+    : ownWorking || (ticket.outcome === "limit" && ticket.desk) ? null : outcomeBadge(ticket);
   const showActivity = ownWorking && ticket.lastActivity && !quietActivity(ticket.lastActivity);
   // Claude's own "did X, next is Y" line, above the live line; muted once its run is over.
   const note = cardNote(ticket, ownWorking);
@@ -239,7 +234,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   const ai = ticketProvider(ticket);
   const sits = `@${deskWho(ticket, ai)}`;
   const done = ticket.status === "done";
-  // Made by a schedule while its AI or "only A/B" account couldn't run: it waits in Ready, and its card says why.
+  // Made by a schedule while its AI couldn't run: it waits in Ready, and its card says why.
   const aiWait = aiWaitLine(ticket, ownWorking);
   // 📌 Pinned: the dark card at the top of its column (Done unpins it).
   const pinned = !!ticket.pinnedAt && !done;
@@ -352,7 +347,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
     </div>
   ) : null;
   // What it waits for in full, over the word. A main ticket's "with you" steps count as tasks of its own.
-  const attWhy = att?.kind === "limit" ? chromeWaitText(ticket) ?? limitLabel(ticket) : att?.label;
+  const attWhy = att?.kind === "limit" ? limitLabel(ticket) : att?.label;
   const needsDetail = att && desk.state === "needs" && desk.note && (att.kind === "blocked" || att.kind === "questions");
   const rowDesk = taskProgress ? { ...desk, state: "working" as const, word: "Working", note: taskProgress }
     : needsDetail ? { ...desk, note: "" } : desk;
@@ -386,7 +381,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
       {done && followUp}
       {part?.note && <div className="card-shown-note" title={part.note}>{part.note}</div>}
       {via && <div className="card-via" title={`Found in the step “${via}”`}>via {via}</div>}
-      {/* A schedule's ticket waiting in Ready for its AI or pinned Claude account: the server's plain reason. */}
+      {/* A schedule's ticket waiting in Ready for its AI: the server's plain reason. */}
       {aiWait && (
         <div className="card-ai-wait" title={aiWait}><ClockIcon size={12} strokeWidth={1.8} /><span>{aiWait}</span></div>
       )}
@@ -407,10 +402,6 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
 
       {deskShown && <CardDeskLine time={cardTime} onDelivered={onDelivered} ticketId={ticket.id} desk={rowDesk} ai={ai} id={a11yId && `${a11yId}-turn`} title={att ? attWhy : taskProgress ? workingNames.join(", ") : undefined} onPick={limit && !dragging && desk.pick ? () => setPicking(true) : undefined} />}
       {picking && limit && <CarrySheet slug={limit.slug} ticket={ticket} onClose={() => setPicking(false)} />}
-      {/* With several Claude accounts: which one this run uses ("Runs on B", "Uses your Chrome · runs on A"). */}
-      {/* Claude's accounts only: another AI's run isn't on one (the server still notes the board's Claude account). */}
-      {ai !== "claude" ? null : ownWorking && accountSwapText(ticket) ? <div className="card-acct swap">{accountSwapText(ticket)}</div>
-        : ownWorking && cardAccountLine(ticket) && <div className="card-acct">{cardAccountLine(ticket)}</div>}
       {(pill || facts.length > 0 || modelWarn || ticket.scheduleId || ticket.needs?.length || ticket.devices || ticket.signInPause || (!done && followUp) || shape || sameFiles || bigChange || ideas || hasJobs || ticket.terminalOpen || extras.length > 0) && (
         <div className="card-meta" id={a11yId && `${a11yId}-meta`}>
           {pill}

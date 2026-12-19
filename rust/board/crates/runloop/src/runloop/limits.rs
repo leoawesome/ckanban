@@ -10,7 +10,24 @@ use super::limit::{AUTO_CONTINUE_PER_DAY, CONTINUE_DELAY_MS, CONTINUE_TEXT, cloc
 use super::types::ChatOptions;
 use crate::index::desk;
 use crate::index::ticket::Tk;
+use crate::provider::CLAUDE;
 use crate::provider::run::DEFAULT_STALL_MINUTES;
+use crate::runs::js::truthy;
+
+fn due(t: &Tk, now: f64, delay_ms: f64, claude_ready: impl FnOnce() -> bool) -> bool {
+    if !desk::waits_for_limit(t) {
+        return false;
+    }
+    let Some(l) = t.get("limit") else { return false };
+    if !truthy(l.get("auto")) || truthy(l.get("capped")) {
+        return false;
+    }
+    let picked = truthy(l.get("userSet"));
+    if !picked && truthy(l.get("recheckClaude")) && l.get("provider").and_then(Value::as_str).unwrap_or(CLAUDE) == CLAUDE {
+        return claude_ready();
+    }
+    l.get("resetAt").and_then(Value::as_str).map(super::followup::iso_ms).is_some_and(|r| r + if picked { 0.0 } else { delay_ms } <= now)
+}
 
 /// `n.toFixed(2)`.
 pub fn fixed2(n: f64) -> String {
@@ -91,7 +108,7 @@ impl RunLoop {
     }
 
     /// `limitHit`: wait for the reset (`reset_ms` when the provider knows it, else read from its words), then continue
-    /// on its own unless turned off or capped. `provider`: the AI whose limit it is (only Claude's names an account).
+    /// on its own unless turned off or capped. `provider`: the AI whose limit it is.
     pub(super) fn limit_hit(&self, slug: &str, id: &str, base: Map<String, Value>, message: &str, reset_ms: Option<f64>, provider: &str) {
         let Some(t) = self.get(slug, id) else { return };
         let now = self.now();
@@ -104,15 +121,6 @@ impl RunLoop {
         let mut limit = obj(json!({ "resetAt": ckanban_core::time::iso(reset), "auto": auto, "at": ckanban_core::time::iso(now), "message": message }));
         if provider != crate::provider::CLAUDE {
             limit.insert("provider".into(), Value::String(provider.to_string()));
-        }
-        // With several Claude accounts: which one ran out, so the ticket can carry on with another (not Chrome's).
-        if let Some(a) = t.get("claudeAccount").filter(|a| a.get("id").is_some() && provider == crate::provider::CLAUDE) {
-            limit.insert("account".into(), a.get("id").cloned().unwrap_or(Value::Null));
-            limit.insert("chrome".into(), a.get("chrome").cloned().unwrap_or(Value::Bool(false)));
-            // Why it waits for Chrome's account ("used", "browser", "needs", "tag", "text"): the card says so.
-            if let Some(why) = a.get("chromeWhy").filter(|w| w.is_string()) {
-                limit.insert("chromeWhy".into(), why.clone());
-            }
         }
         if capped && !off {
             limit.insert("capped".into(), Value::Bool(true));
@@ -154,12 +162,14 @@ impl RunLoop {
             self.get(slug, id).ok_or_else(|| RunError::other(format!("ticket {id} not found")))?;
         }
         self.snap_for_go_on(slug, id, None);
+        // Read availability outside the decision lock. Recheck the current wait inside it
+        // in case the user picked a later time while the snapshot was taken.
+        let claude_ready = auto && self.work(CLAUDE).can;
         // One decision: Continue now and the automatic continue can't both send "continue".
         let _g = self.decide.lock();
         let t = self.get(slug, id).ok_or_else(|| RunError::other(format!("ticket {id} not found")))?;
         if auto {
-            let waits = t.s("outcome") == Some("limit") && t.get("limit").and_then(|l| l.get("auto")).is_some_and(|a| crate::runs::js::truthy(Some(a)));
-            if !waits || self.is_running(slug, id) {
+            if !due(&t, self.now(), CONTINUE_DELAY_MS, || claude_ready) || self.is_running(slug, id) {
                 return Ok(t);
             }
             let day = day_key(self.now());
@@ -195,68 +205,21 @@ impl RunLoop {
 
     /// `dueContinues`: tickets waiting for a usage limit to reset whose automatic continue is due.
     pub fn due_continues(&self, slug: &str, delay_ms: f64) -> Vec<String> {
-        self.due_waits(slug, delay_ms, None).0
-    }
-
-    /// The tickets whose automatic continue is due, and those that can carry on with the account in use (`to`) now.
-    fn due_waits(&self, slug: &str, delay_ms: f64, to: Option<&ckanban_core::claude_accounts::Accounts>) -> (Vec<String>, Vec<String>) {
         let now = self.now();
-        let list = self.tickets.list(slug);
-        let carry: Vec<String> = match to {
-            Some(to) => list.tickets.iter().filter(|t| Self::carry_due(t, to) && !self.is_running(slug, &t.id) && self.desk_account(slug, t).is_none()).map(|t| t.id.clone()).collect(),
-            None => Vec::new(),
-        };
-        let due = list
+        let mut ready = None;
+        self.tickets
+            .list(slug)
             .tickets
             .iter()
-            .filter(|t| !carry.contains(&t.id))
-            .filter(|t| {
-                let l = t.get("limit");
-                t.s("outcome") == Some("limit")
-                    && l.and_then(|l| l.get("auto")).is_some_and(|a| crate::runs::js::truthy(Some(a)))
-                    && !self.is_running(slug, &t.id)
-                    && t.status != "done"
-                    && l.and_then(|l| l.get("resetAt")).and_then(Value::as_str).map(super::followup::iso_ms).is_some_and(|r| r + if l.is_some_and(|l| crate::runs::js::truthy(l.get("userSet"))) { 0.0 } else { delay_ms } <= now)
-            })
+            .filter(|t| due(t, now, delay_ms, || *ready.get_or_insert_with(|| self.work(CLAUDE).can)) && !self.is_running(slug, &t.id))
             .map(|t| t.id.clone())
-            .collect();
-        (due, carry)
+            .collect()
     }
 
-    /// One pass of the limit watcher (blocking): Claude accounts that reset first, so the continues below use them.
     pub fn limit_tick(&self) {
-        self.accounts_tick();
         self.refresh_work();
-        let to = self.carry_target();
-        // Whether the account in use is signed in: asked once per pass, and only when a ticket could carry on with it.
-        let mut signed_in: Option<bool> = None;
-        // Tickets with a lasting "Run on B" choice (their own or their main ticket's) don't wait for Chrome's account.
-        let accounts = ckanban_core::claude_accounts::Accounts::load(&self.root);
-        let mut usable_cache: std::collections::HashMap<String, bool> = Default::default();
-        let mut usable = |c: &str| *usable_cache.entry(c.to_string()).or_insert_with(|| accounts.list.len() > 1 && accounts.get(c).is_some() && accounts.usable(&self.root, c, self.now()));
         for slug in self.boards() {
-            // One account: no choice to follow, nothing to scan.
-            let follow: Vec<String> = if accounts.list.len() < 2 { Vec::new() } else { self.tickets.list(&slug).tickets.iter().filter(|t| self.choice_due(&slug, t, &mut usable)).map(|t| t.id.clone()).collect() };
-            for id in &follow {
-                self.follow_choice(&slug, id);
-            }
-            let (mut due, carry) = self.due_waits(&slug, CONTINUE_DELAY_MS, to.as_ref());
-            let carry: Vec<String> = carry.into_iter().filter(|id| !follow.contains(id)).collect();
-            due.retain(|id| !follow.contains(id));
-            if let Some(to) = &to
-                && !carry.is_empty()
-            {
-                if *signed_in.get_or_insert_with(|| ckanban_core::claude_accounts::signed_in(&self.root, &to.active)) {
-                    for id in carry {
-                        self.carry_on(&slug, &id, to);
-                    }
-                } else {
-                    // Signed out: they wait for their own account's reset, like every other limit wait.
-                    due = self.due_waits(&slug, CONTINUE_DELAY_MS, None).0;
-                    due.retain(|id| !follow.contains(id));
-                }
-            }
-            for id in due {
+            for id in self.due_continues(&slug, CONTINUE_DELAY_MS) {
                 if let Err(e) = self.continue_after_limit(&slug, &id, true) {
                     eprintln!("ticket {slug}/{id}: automatic continue after the usage limit failed: {e}");
                 }
@@ -266,7 +229,7 @@ impl RunLoop {
         self.guest_holds_tick();
         // Resting teammates the user moved to another AI carry on there.
         self.moved_teammates_tick();
-        // Tickets that wait for their own AI or Claude account before their first run (a schedule's pick).
+        // Tickets that wait for their own AI before their first run (a schedule's pick).
         self.ai_waits_tick();
     }
 
@@ -280,11 +243,49 @@ impl RunLoop {
 mod tests {
     use serde_json::{Map, Value, json};
 
-    use super::super::accounts::tests::{board, ticket};
+    use super::super::test_board::{board, ticket};
     use crate::provider::CLAUDE;
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn saved_weekly_wait_rechecks_normal_claude_at_dispatch() {
+        let b = board();
+        let weekly = ckanban_core::time::iso(b.runs.now() + 6.0 * 86_400_000.0);
+        let session = ckanban_core::time::iso(b.runs.now() + 3_600_000.0);
+        let save = |extra: Value| {
+            let mut limit = json!({"account":"b", "auto":true, "resetAt":weekly});
+            limit.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            ticket(&b, "Waiting", json!({"status":"in_progress", "outcome":"limit", "limit":limit}))
+        };
+        let id = save(json!({}));
+        save(json!({"account":"default"}));
+        save(json!({"account":null}));
+        save(json!({"provider":"codex"}));
+        save(json!({"userSet":true}));
+        save(json!({"auto":false}));
+        save(json!({"auto":false,"capped":true}));
+        save(json!({"capped":true}));
+        // Reopen the saved tickets with a fresh index, just as on startup.
+        let profile = std::fs::read(b.runs.root.join("profiles/b/profile.json")).unwrap();
+        let (_, runs) = super::super::test_board::open(&b.runs.root, serde_json::from_slice(&profile).unwrap());
+        let usage = b.runs.root.join("usage-last.json");
+        std::fs::write(&usage, json!({"last":{"windows":[{"percent":100,"resetsAt":session}]}}).to_string()).unwrap();
+        runs.limit_tick();
+        assert!(runs.due_continues("b", super::CONTINUE_DELAY_MS).is_empty());
+        assert!(runs.get("b", &id).unwrap().get("autoContinued").is_none());
+        std::fs::write(&usage, json!({"last":{"windows":[]}}).to_string()).unwrap();
+        runs.refresh_work();
+        assert_eq!(runs.due_continues("b", super::CONTINUE_DELAY_MS), vec![id.clone()]);
+
+        // A user can change the time between selection and dispatch.
+        let picked = json!({"auto":true, "userSet":true, "resetAt":weekly, "recheckClaude":true});
+        runs.patch("b", &id, super::obj(json!({"limit":picked}))).unwrap();
+        let t = runs.continue_after_limit("b", &id, true).unwrap();
+        assert_eq!(t.get("limit"), Some(&picked));
+        assert!(t.get("autoContinued").is_none());
+    }
+
     /// `limit` and the queue after a run with automatic continue off hits its limit with `queued` unread.
-    fn after_limit(queued: Value) -> (Value, String, super::super::accounts::tests::Board) {
+    fn after_limit(queued: Value) -> (Value, String, super::super::test_board::Board) {
         let b = board();
         let id = ticket(&b, "Footer", json!({ "status": "in_progress", "runCount": 1, "autoContinue": false, "queued": queued }));
         b.runs.limit_hit("b", &id, Map::new(), "You've hit your limit", None, CLAUDE);

@@ -80,7 +80,7 @@ impl Teammates {
         Ok(())
     }
 
-    /// A schedule runs as teammate `name` now; its own account stays.
+    /// A schedule runs as teammate `name` now.
     fn give_schedule(&self, slug: &str, sid: &str, name: &str) -> Result<(), Refused> {
         for _ in 0..3 {
             let s = self.schedules.get_schedule(slug, sid).map_err(|f| refused(f.0, f.1))?;

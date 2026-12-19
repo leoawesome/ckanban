@@ -1,6 +1,6 @@
 # quickchat
 
-Quick chats with any teammate outside a ticket use floating faces and one pop-up window on computers. On phones, the same faces open full-screen chats with Back and a plus menu for photos and files. Claude has one face across accounts. The board picks the account for each reply.
+Quick chats with any teammate outside a ticket use floating faces and one pop-up window on computers. On phones, the same faces open full-screen chats with Back and a plus menu for photos and files.
 
 - `QuickChat.tsx`: `QuickChatPane`, one teammate's chats (the conversation, Past chats, a new chat, the board's words when it rests). Used by the window and full-screen phone chat.
 - `FloatingChats.tsx`: the shared faces at the bottom right (left of an open panel), the "+N" fold, the chat window and where it opens, the chooser.

@@ -26,7 +26,6 @@
         "addedBy": { "enum": ["review", "squad", null], "description": "An automatic review or a squad added it by itself (Team shows New, Added by a review); null: the user did." },
         "addedAt": { "type": ["string", "null"], "description": "ISO time it was added by a review or squad; null otherwise." },
         "galleryPrompt": { "type": "string", "description": "Fingerprint (FNV-1a, 16 hex digits) of the gallery prompt it was saved with, while its prompt is that one word for word. On read, a teammate whose prompt still matches it gets the gallery entry's prompt as this version has it; a save with other words drops it." },
-        "account": { "type": "string", "description": "Claude only: the Claude account its runs use (an id in claude-accounts.json, \"default\" is A). Missing: any account with usage left. Only teammates that picked one have it; a save that moves the teammate off Claude drops it." },
         "twinOf": { "type": "string", "description": "Old marker: an earlier version made this teammate as a \"twin\" of the named one. Not read; the one-time move of older boards (teammates-moved.json) takes it off." },
         "label": { "type": "string", "description": "The plain name shown for it, at most 40 characters. Missing: the handle as words." },
         "does": { "type": "string", "description": "One line: what it does, at most 140 characters. Missing: its gallery entry's line, else its prompt's first sentence." },

@@ -5,8 +5,7 @@
 //!   answer is cached and requests only read the cache. The expiry warnings are only for a Claude account sign-in
 //!   (`authMethod` "claude.ai"): with an API key, a token or a cloud provider runs work without one, so no strip. No
 //!   `claude` at all is its own red strip ("missing").
-//! - The answer also says whether Claude can run at all (`CanRun`, the board's `ClaudeLogin`), with the added accounts'
-//!   (`ClaudeAccounts::settle`): only a clear "signed out" counts; a check that failed or timed out doesn't. While
+//! - Only a clear signed-out answer blocks Claude. While
 //!   Claude is signed out the check runs every minute, so a sign-in in a terminal is seen soon.
 //! - The sign-in: `claude auth login --claudeai` on plain pipes. It prints `visit: <link>` and `Paste code here if
 //!   prompted >`, reads one `CODE#STATE` line, then prints `Login successful.` (exit 0) or `Couldn't log in: ...`
@@ -145,8 +144,6 @@ struct Login {
     started_at: f64,
     stdin: Option<ChildStdin>,
     stop: Option<oneshot::Sender<()>>,
-    /// An added Claude account's folder (`CLAUDE_CONFIG_DIR`); None signs in Claude Code's own (account A).
-    config_dir: Option<PathBuf>,
 }
 
 impl Login {
@@ -168,6 +165,7 @@ pub struct ClaudeSignIn {
     emit: Emit,
     tell: OnceLock<Tell>,
     status: Mutex<Status>,
+    readiness: Mutex<Readiness>,
     login: Mutex<Option<Login>>,
     next: AtomicU64,
     /// Bumped on every change of the sign-in, so `start` and `paste` can wait for the next one.
@@ -177,8 +175,6 @@ pub struct ClaudeSignIn {
     again: AtomicBool,
     /// When the last check was asked for after a run's sign-in error (at most one a minute).
     asked_at: Mutex<f64>,
-    /// Several Claude accounts (`/api/claude-signin/accounts*`).
-    pub accounts: Arc<super::claude_accounts::ClaudeAccounts>,
 }
 
 /// Whether the child goes without the daemon's variable `k`.
@@ -190,7 +186,7 @@ fn dropped(k: &str, login: bool) -> bool {
 /// it) without the markers of a Claude session, which can make Claude take a fake code; the Mac's browser kept shut.
 /// The status check keeps every other `CLAUDE_CODE_*` setting (`CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`...)
 /// so it answers for the runs; the sign-in drops them all.
-pub(super) fn command(bin: &str, args: &[&str]) -> Command {
+fn command(bin: &str, args: &[&str]) -> Command {
     let mut cmd = Command::new(bin);
     cmd.args(args);
     let login = args.get(1) == Some(&"login");
@@ -340,14 +336,13 @@ fn days_left(expires_at: Option<&str>, now: f64) -> Option<f64> {
 impl ClaudeSignIn {
     pub fn new(o: Options, root: PathBuf, emit: Emit) -> Arc<Self> {
         let (changed, _) = watch::channel(0);
-        let accounts = super::claude_accounts::ClaudeAccounts::new(root.clone(), o.bin.clone(), emit.clone());
         Arc::new(ClaudeSignIn {
-            accounts,
             o,
             root,
             emit,
             tell: OnceLock::new(),
             status: Mutex::new(Status::default()),
+            readiness: Mutex::new(Readiness::default()),
             login: Mutex::new(None),
             // From the clock, so a sheet left open across a daemon restart can't match a new sign-in's number.
             next: AtomicU64::new(now_ms() as u64),
@@ -372,7 +367,7 @@ impl ClaudeSignIn {
             tokio::time::sleep(Duration::from_secs(3)).await;
             loop {
                 me.check().await;
-                let out = me.accounts.signed_in() == Some(false);
+                let out = me.readiness.lock().signed_in == Some(false);
                 tokio::time::sleep(if out { me.o.every.min(SIGNED_OUT_EVERY) } else { me.o.every }).await;
             }
         });
@@ -447,10 +442,9 @@ impl ClaudeSignIn {
         (self.emit)(json!({ "type": "claude-signin.updated", "state": self.state(false) }));
     }
 
-    /// "Check again" (Settings): every account's sign-in asked now, and waited for.
+    /// "Check again" (Settings): Claude’s sign-in asked now, and waited for.
     pub async fn check_now(self: &Arc<Self>) {
         let _ = tokio::time::timeout(Duration::from_secs(45), async {
-            self.accounts.check_added(true).await;
             self.check().await;
             // One was running already: it looks once more for this call.
             while self.checking.load(Ordering::SeqCst) {
@@ -458,12 +452,6 @@ impl ClaudeSignIn {
             }
         })
         .await;
-    }
-
-    /// `ClaudeAccounts::settle` off the async threads (small files).
-    async fn settle(&self) {
-        let a = self.accounts.clone();
-        let _ = tokio::task::spawn_blocking(move || a.settle()).await;
     }
 
     /// Runs `claude auth status` once (one at a time) and keeps the answer.
@@ -475,11 +463,20 @@ impl ClaudeSignIn {
         loop {
             self.again.store(false, Ordering::SeqCst);
             let read = self.read_status().await;
-            match &read {
-                Some(Read::Answer { logged_in, expires_at, auth_method }) => self.accounts.set_own(Some(*logged_in), format!("{auth_method:?} {expires_at:?}")),
-                _ => self.accounts.set_own(None, String::new()),
+            {
+                let mut state = self.readiness.lock();
+                state.signed_in = match &read {
+                    Some(Read::Answer { logged_in, expires_at, auth_method }) => {
+                        let answer = (*logged_in, expires_at.clone(), auth_method.clone());
+                        if state.last.as_ref() != Some(&answer) {
+                            state.last = Some(answer);
+                            state.changes += 1;
+                        }
+                        Some(*logged_in)
+                    }
+                    _ => None,
+                };
             }
-            self.settle().await;
             if let Some(read) = read {
                 let checked_at = Some(now_ms());
                 *self.status.lock() = match read {
@@ -489,9 +486,6 @@ impl ClaudeSignIn {
                 self.changed();
                 self.maybe_tell().await;
             }
-            // The added accounts' answers, when they are old (all of them while Claude can't run); none with one account.
-            self.accounts.check_added(self.accounts.signed_in() == Some(false)).await;
-            self.settle().await;
             if !self.again.load(Ordering::SeqCst) {
                 break;
             }
@@ -652,11 +646,11 @@ impl ClaudeSignIn {
     }
 
     /// Starts a new sign-in (the old one is stopped) and answers once its link is known.
-    pub async fn begin(self: &Arc<Self>, config_dir: Option<PathBuf>) -> Value {
+    pub async fn begin(self: &Arc<Self>) -> Value {
         self.stop_current(None);
         let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
         let (stop_tx, stop_rx) = oneshot::channel();
-        *self.login.lock() = Some(Login { id, state: "starting", url: None, error: None, started_at: now_ms(), stdin: None, stop: Some(stop_tx), config_dir });
+        *self.login.lock() = Some(Login { id, state: "starting", url: None, error: None, started_at: now_ms(), stdin: None, stop: Some(stop_tx) });
         self.changed();
         let me = self.clone();
         tokio::spawn(async move { me.run(id, stop_rx).await });
@@ -674,9 +668,6 @@ impl ClaudeSignIn {
 
     async fn run(self: Arc<Self>, id: u64, stop: oneshot::Receiver<()>) {
         let mut cmd = command(&self.o.bin, &["auth", "login", "--claudeai"]);
-        if let Some(dir) = self.login.lock().as_ref().filter(|l| l.id == id).and_then(|l| l.config_dir.clone()) {
-            cmd.env("CLAUDE_CONFIG_DIR", dir);
-        }
         // Its own process group, so a stop takes whatever it started with it.
         cmd.stdin(Stdio::piped()).process_group(0);
         let child = match cmd.spawn() {
@@ -777,17 +768,13 @@ impl ClaudeSignIn {
         }
         let out = ANSI.replace_all(&text.lock(), "").into_owned();
         if code == 0 && out.contains("Login successful") {
-            let added = self.login.lock().as_ref().is_some_and(|l| l.id == id && l.config_dir.is_some());
             self.update(id, |l| {
                 l.state = "done";
                 l.error = None;
                 l.stdin = None;
                 l.stop = None;
             });
-            self.accounts.signed_in_again();
-            if added {
-                self.accounts.check_added(true).await;
-            }
+            self.readiness.lock().changes += 1;
             self.check().await;
         } else if out.contains("Couldn't log in") {
             self.fail(id, REJECTED.into());
@@ -841,25 +828,17 @@ impl ClaudeSignIn {
             return None;
         }
         let sub = c.parts.get(1).map(String::as_str);
-        if sub == Some("accounts") {
-            return Some(self.accounts.answer(c).await);
-        }
         Some(match (c.parts.len(), c.method, sub) {
             (1, "GET", _) => Answer::Json(200, self.state(false)),
             (2, "POST", Some("start")) => {
                 if let Err(a) = (c.user)("Signing Claude in") {
                     return Some(a);
                 }
-                // `{account}`: sign in an added account in its own folder (none: Claude Code's own).
-                let account = super::body_json(c.body).ok().and_then(|b| b.get("account").and_then(Value::as_str).map(str::to_string));
-                let dir = match account.as_deref().filter(|a| *a != ckanban_core::claude_accounts::DEFAULT_ID) {
-                    None => None,
-                    Some(a) => match self.accounts.folder(a) {
-                        Some(d) => Some(d),
-                        None => return Some(Answer::error(404, "No such account")),
-                    },
-                };
-                Answer::Json(200, self.begin(dir).await)
+                // An older tab trying to sign in an extra account must not replace the normal login.
+                if super::body_json(c.body).ok().and_then(|b| b.get("account").cloned()).is_some_and(|a| a.is_string()) {
+                    return Some(Answer::error(400, "Refresh the board to sign in to Claude Code."));
+                }
+                Answer::Json(200, self.begin().await)
             }
             (2, "POST", Some("paste")) => {
                 if let Err(a) = (c.user)("Signing Claude in") {
@@ -893,23 +872,24 @@ impl ClaudeSignIn {
 }
 
 /// The sign-in state the board's AI list reads (`Catalog::set_claude_login`).
+#[derive(Default)]
+struct Readiness {
+    signed_in: Option<bool>,
+    last: Option<(bool, Option<String>, Option<String>)>,
+    changes: u64,
+}
+
 pub struct CanRun(pub Arc<ClaudeSignIn>);
 
 impl ckanban_board::provider::catalog::ClaudeLogin for CanRun {
     fn signed_in(&self) -> Option<bool> {
-        self.0.accounts.signed_in()
-    }
-    fn account(&self) -> Option<String> {
-        self.0.accounts.account()
+        self.0.readiness.lock().signed_in
     }
     fn changes(&self) -> u64 {
-        self.0.accounts.changes()
+        self.0.readiness.lock().changes
     }
     fn check_soon(&self) {
         self.0.check_soon();
-    }
-    fn account_signed_in(&self, id: &str) -> Option<bool> {
-        self.0.accounts.account_signed_in(id)
     }
 }
 
@@ -919,12 +899,12 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     #[tokio::test]
-    async fn only_a_clear_signed_out_counts_and_one_signed_in_account_is_enough() {
+    async fn only_a_clear_signed_out_counts() {
         let d = tmp("can-run");
-        // Each account's answer is a file: A's next to the script, B's in its own folder. "slow" hangs, "bad" breaks.
+        // "slow" hangs, "bad" breaks.
         let script = r#"#!/bin/sh
 [ "$1" = auth ] || exit 1
-case "$CLAUDE_CONFIG_DIR" in "$(dirname "$0")"/*) dir=$CLAUDE_CONFIG_DIR;; *) dir=$(dirname "$0");; esac
+dir=$(dirname "$0")
 s=$(cat "$dir/state" 2>/dev/null)
 case "$s" in
   in) echo '{"loggedIn": true, "authMethod": "claude.ai"}';;
@@ -935,44 +915,28 @@ esac
 "#;
         let o = Options { bin: fake(&d, script), status_timeout: SHORT_TIMEOUT, ..Options::new() };
         let s = ClaudeSignIn::new(o, d.clone(), Arc::new(|_| {}));
-        let set = |who: &str, st: &str| std::fs::write(d.join(who).join("state"), st).unwrap();
+        let set = |st: &str| std::fs::write(d.join("state"), st).unwrap();
         // Nothing checked yet: not known, so Claude counts as able to run.
-        assert_eq!(s.accounts.signed_in(), None);
-        set("", "in");
+        assert_eq!(s.readiness.lock().signed_in, None);
+        set("in");
         s.check_now().await;
-        assert_eq!(s.accounts.signed_in(), Some(true));
-        let before = s.accounts.changes();
+        assert_eq!(s.readiness.lock().signed_in, Some(true));
+        let before = s.readiness.lock().changes;
         for hiccup in ["bad", "slow"] {
-            set("", hiccup);
+            set(hiccup);
             s.check_now().await;
-            assert_eq!(s.accounts.signed_in(), None, "{hiccup}");
+            assert_eq!(s.readiness.lock().signed_in, None, "{hiccup}");
         }
-        assert_eq!(s.accounts.changes(), before, "a failed check is no news");
-        set("", "out");
+        assert_eq!(s.readiness.lock().changes, before, "a failed check is no news");
+        set("out");
         s.check_now().await;
-        assert_eq!(s.accounts.signed_in(), Some(false));
-        assert!(s.accounts.changes() > before);
+        assert_eq!(s.readiness.lock().signed_in, Some(false));
+        assert!(s.readiness.lock().changes > before);
         // A failed check after "signed out": not sure any more.
-        set("", "bad");
+        set("bad");
         s.check_now().await;
-        assert_eq!(s.accounts.signed_in(), None);
+        assert_eq!(s.readiness.lock().signed_in, None);
 
-        // B added, A still the one new runs use, switching by itself on.
-        let b = d.join(ckanban_core::claude_accounts::DIR).join("b");
-        std::fs::create_dir_all(&b).unwrap();
-        let list = |auto: bool| std::fs::write(d.join("claude-accounts.json"), json!({ "accounts": [{ "id": "default", "name": "A" }, { "id": "b", "name": "B" }], "active": "default", "auto": auto }).to_string()).unwrap();
-        list(true);
-        set("", "out");
-        for (st, can, account) in [("in", Some(true), Some("b")), ("bad", None, None), ("out", Some(false), None)] {
-            std::fs::write(b.join("state"), st).unwrap();
-            s.check_now().await;
-            assert_eq!((s.accounts.signed_in(), s.accounts.account().as_deref()), (can, account), "B {st}");
-        }
-        // Switching by itself off: new runs only ever use A.
-        std::fs::write(b.join("state"), "in").unwrap();
-        list(false);
-        s.check_now().await;
-        assert_eq!(s.accounts.signed_in(), Some(false));
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1023,7 +987,7 @@ exit 1
     async fn start_paste_success_and_rejection() {
         let d = tmp("flow");
         let (s, events) = sign(&d, SCRIPT);
-        let v = s.begin(None).await;
+        let v = s.begin().await;
         assert_eq!(v["login"]["state"], "waiting", "{v}");
         assert_eq!(v["login"]["url"], "https://claude.com/cai/oauth/authorize?code=true&state=abc");
         // Without the # the code is refused before it reaches Claude.
@@ -1033,7 +997,7 @@ exit 1
         assert_eq!(v["login"]["state"], "done", "{v}");
         // Nothing the board sent out carries the code.
         assert!(!serde_json::to_string(&*events.lock()).unwrap().contains("good#code"));
-        let v = s.begin(None).await;
+        let v = s.begin().await;
         assert_eq!(v["login"]["state"], "waiting");
         let id = v["login"]["id"].as_u64().unwrap();
         let v = s.paste(id, "bad#code").await.unwrap();
@@ -1048,8 +1012,8 @@ exit 1
         let d = tmp("kill");
         let script = SCRIPT.replace("[ -n \"$CLAUDECODE\" ]", "echo $$ >> \"$(dirname \"$0\")/pids\"\n[ -n \"$CLAUDECODE\" ]");
         let (s, _) = sign(&d, &script);
-        let first = s.begin(None).await["login"]["id"].as_u64().unwrap();
-        let v = s.begin(None).await;
+        let first = s.begin().await["login"]["id"].as_u64().unwrap();
+        let v = s.begin().await;
         let second = v["login"]["id"].as_u64().unwrap();
         assert_eq!(second, first + 1);
         // The first sheet's Cancel and paste leave the newer sign-in alone.
@@ -1073,12 +1037,12 @@ exit 1
     async fn missing_claude_and_odd_output_say_to_use_terminal() {
         let d = tmp("odd");
         let (s, _) = sign(&d, "#!/bin/sh\necho hello\nsleep 30\n");
-        let v = s.begin(None).await;
+        let v = s.begin().await;
         assert_eq!(v["login"]["state"], "failed");
         assert!(v["login"]["error"].as_str().unwrap().contains("claude auth login"));
         let o = Options { bin: d.join("nope").to_string_lossy().into_owned(), ..Options::new() };
         let s = ClaudeSignIn::new(o, d.clone(), Arc::new(|_| {}));
-        let v = s.begin(None).await;
+        let v = s.begin().await;
         assert_eq!(v["login"]["error"], missing());
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -1124,7 +1088,7 @@ exit 1
             log.display()
         );
         let (s, _) = sign(&d, &script);
-        let v = s.begin(None).await;
+        let v = s.begin().await;
         assert_eq!(v["login"]["state"], "waiting", "{v}");
         s.cancel(v["login"]["id"].as_u64().unwrap());
         // BROWSER ran the no-op, and the board's Claude session variables didn't reach the child.
@@ -1138,7 +1102,7 @@ exit 1
         let script = SCRIPT.replace("[ -n \"$CLAUDECODE\" ]", "echo $$ > \"$(dirname \"$0\")/pid\"\n[ -n \"$CLAUDECODE\" ]");
         let o = Options { bin: fake(&d, &script), link_wait: LINK_WAIT, timeout: SHORT_TIMEOUT, ..Options::new() };
         let s = ClaudeSignIn::new(o, d.clone(), Arc::new(|_| {}));
-        s.begin(None).await;
+        s.begin().await;
         // The stop comes 8 s after the start (time for a busy machine to start the script and
         // write its pid); a busy machine may take longer to report it.
         for _ in 0..300 {
@@ -1159,7 +1123,7 @@ exit 1
     async fn a_link_split_across_reads_is_taken_whole() {
         let d = tmp("split");
         let (s, _) = sign(&d, "#!/bin/sh\nprintf 'visit: https://claude.com/cai/oauth/authorize?code=true&st'\nsleep 0.3\nprintf 'ate=whole\\nPaste code here if prompted > '\nread line\n");
-        let v = s.begin(None).await;
+        let v = s.begin().await;
         assert_eq!(v["login"]["url"], "https://claude.com/cai/oauth/authorize?code=true&state=whole", "{v}");
         s.cancel(v["login"]["id"].as_u64().unwrap());
         let _ = std::fs::remove_dir_all(&d);
@@ -1243,7 +1207,7 @@ exit 1
     async fn cancel_a_new_start_and_the_timeout_stop_what_the_sign_in_started() {
         let d = tmp("group");
         let (s, _) = sign(&d, WITH_KID);
-        let v = s.begin(None).await;
+        let v = s.begin().await;
         let kid = std::fs::read_to_string(d.join("kid")).unwrap();
         assert!(alive(&kid));
         // The record of the running sign-in is there while it runs and gone after.
@@ -1257,14 +1221,14 @@ exit 1
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         assert!(!d.join(CHILD_FILE).exists());
-        s.begin(None).await;
+        s.begin().await;
         let kid = std::fs::read_to_string(d.join("kid")).unwrap();
-        let v = s.begin(None).await;
+        let v = s.begin().await;
         assert!(gone(&kid).await, "a new start left {kid}");
         s.cancel(v["login"]["id"].as_u64().unwrap());
         let o = Options { bin: d.join("claude").to_string_lossy().into_owned(), link_wait: LINK_WAIT, timeout: SHORT_TIMEOUT, ..Options::new() };
         let s = ClaudeSignIn::new(o, d.clone(), Arc::new(|_| {}));
-        s.begin(None).await;
+        s.begin().await;
         let kid2 = std::fs::read_to_string(d.join("kid")).unwrap();
         assert!(gone(&kid2).await, "the timeout left {kid2}");
         let _ = std::fs::remove_dir_all(&d);

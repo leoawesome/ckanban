@@ -4,16 +4,11 @@
 //! - `on`: ids of the other teammates the user switched on (they are off at first);
 //! - `order`: ids in the user's order (the ones not in it go after, in the default order).
 //!
-//! An id is `claude` (one face for every Claude account), `codex`, `gemini` or `grok` (each worn by that AI's own
+//! An id is `claude` (one face for Claude), `codex`, `gemini` or `grok` (each worn by that AI's own
 //! teammate), or `teammate:<handle>`. Ids the board doesn't know now stay in the file (an AI, a teammate or a newer
 //! version's id that comes back keeps its choice); the list leaves them out.
 //!
-//! Older versions had one face per Claude account (`claude:<account id>`), and read only those and the other AIs from
-//! `off` and `order`. So both stay readable for them, and their files for this one:
-//! - A file with no `claude` in `order` was last saved by an older version: Claude sits where the first of its faces
-//!   was and is off only when the face of every account on this Mac was.
-//! - A save writes `claude` (an older version skips it) and the accounts' ids next to it. One account's face that was
-//!   off stays off for an older version while Claude is on.
+//! A saved claude:<id> can still identify an old chat. New settings only store claude.
 //!
 //! A small file (at most `MAX_IDS` ids in each list), read whole.
 
@@ -35,10 +30,6 @@ pub const CLAUDE_PREFIX: &str = "claude:";
 /// The prefix of a teammate's id.
 pub const TEAMMATE_PREFIX: &str = "teammate:";
 
-/// The id of Claude account `account`.
-pub fn claude_id(account: &str) -> String {
-    format!("{CLAUDE_PREFIX}{account}")
-}
 
 /// The id of teammate `name`.
 pub fn teammate_id(name: &str) -> String {
@@ -121,8 +112,6 @@ fn sent(body: &Value, key: &str) -> Result<Option<Vec<String>>, String> {
 pub struct Here {
     /// The ids the answer lists.
     pub listed: Vec<String>,
-    /// The ids older versions gave Claude's accounts, in the accounts' order.
-    pub accounts: Vec<String>,
 }
 
 impl Choice {
@@ -149,13 +138,6 @@ impl Choice {
         datafile::write_json(&root.join(FILE), &self.to_json(), formats::FLOATING_AIS)
     }
 
-    /// Claude is off: as this version saved it, else (an older version's file) every account's face is off.
-    fn claude_off(&self, accounts: &[String]) -> bool {
-        if self.order.iter().any(|x| x == CLAUDE) {
-            return self.off.iter().any(|x| x == CLAUDE);
-        }
-        !accounts.is_empty() && accounts.iter().all(|a| self.off.contains(a))
-    }
 
     /// Where `id` is in the saved order; Claude where the first of its faces is.
     fn place(&self, id: &str) -> Option<usize> {
@@ -183,33 +165,22 @@ impl Choice {
         if !body.is_object() {
             return Err("send {\"off\": [...], \"on\": [...], \"order\": [...]}".into());
         }
-        let was_off = self.claude_off(&here.accounts);
+        let was_off = self.off.iter().any(|x| x == CLAUDE);
         let claude_listed = here.listed.iter().any(|x| x == CLAUDE);
         let (mut off, claude_off) = match sent(body, "off")? {
             None => (self.off.clone(), was_off),
             Some(sent) => {
-                // An older page sends the accounts' ids: off when it names them all.
-                let all = || !here.accounts.is_empty() && here.accounts.iter().all(|a| sent.contains(a));
-                let claude_off = if claude_listed { sent.iter().any(|x| x == CLAUDE) || all() } else { was_off };
+                let claude_off = if claude_listed { sent.iter().any(|x| x == CLAUDE) } else { was_off };
                 let mut off: Vec<String> = sent.iter().filter(|id| !is_claude(id) && teammate_of(id).is_none()).cloned().collect();
                 for id in self.off.iter().filter(|id| !here.listed.contains(id) && !is_claude(id)) {
                     push_new(&mut off, id);
                 }
-                // The accounts' own marks, for an older version, unless Claude was just switched on.
-                if claude_off || !was_off {
-                    for id in self.off.iter().filter(|id| claude_account(id).is_some()) {
-                        push_new(&mut off, id);
-                    }
-                }
                 (off, claude_off)
             }
         };
-        off.retain(|x| x != CLAUDE);
+        off.retain(|x| !is_claude(x));
         if claude_off {
             off.insert(0, CLAUDE.to_string());
-            for id in &here.accounts {
-                push_new(&mut off, id);
-            }
         }
         let on = match sent(body, "on")? {
             None => self.on.clone(),
@@ -240,11 +211,7 @@ impl Choice {
                     if order.iter().any(|x| x == CLAUDE) {
                         continue;
                     }
-                    // Claude, with its accounts' ids right behind it for an older version.
                     push_new(&mut order, CLAUDE);
-                    for a in sent.iter().chain(&self.order).chain(&here.accounts).filter(|x| claude_account(x).is_some()) {
-                        push_new(&mut order, a);
-                    }
                 }
                 if !order.iter().any(|x| x == CLAUDE) {
                     order.push(CLAUDE.to_string());
@@ -252,6 +219,7 @@ impl Choice {
                 order
             }
         };
+        order.retain(|x| claude_account(x).is_none());
         off.truncate(MAX_IDS);
         let mut on = on;
         on.truncate(MAX_IDS);
@@ -260,7 +228,7 @@ impl Choice {
     }
 
     /// The faces (`ais`: each with an `id`, in the default order) in the user's order, each with `floating`.
-    pub fn arrange(&self, ais: Vec<Value>, accounts: &[String]) -> Vec<Value> {
+    pub fn arrange(&self, ais: Vec<Value>) -> Vec<Value> {
         let n = self.order.len();
         let mut keyed: Vec<(usize, usize, Value)> = ais
             .into_iter()
@@ -268,7 +236,7 @@ impl Choice {
             .map(|(i, mut a)| {
                 let id = a.get("id").and_then(Value::as_str).unwrap_or("").to_string();
                 let floating = if id == CLAUDE {
-                    !self.claude_off(accounts)
+                    !self.off.iter().any(|x| x == CLAUDE)
                 } else if teammate_of(&id).is_some() {
                     self.on.contains(&id)
                 } else {
@@ -307,19 +275,15 @@ mod tests {
     }
 
     fn here(listed: &[&str]) -> Here {
-        Here { listed: v(listed), accounts: v(&[A, B]) }
+        Here { listed: v(listed) }
     }
 
     /// The list as shown, a "-" after each one that is off.
     fn shown(c: &Choice, ids: &[&str]) -> Vec<String> {
         let ais = ids.iter().map(|id| json!({ "id": id })).collect();
-        c.arrange(ais, &v(&[A, B])).iter().map(|a| format!("{}{}", a["id"].as_str().unwrap(), if a["floating"] == json!(false) { "-" } else { "" })).collect()
+        c.arrange(ais).iter().map(|a| format!("{}{}", a["id"].as_str().unwrap(), if a["floating"] == json!(false) { "-" } else { "" })).collect()
     }
 
-    /// What the version before this one reads of a saved list.
-    fn old_reads(list: &[String]) -> Vec<&str> {
-        list.iter().map(String::as_str).filter(|id| OTHER_AIS.contains(id) || claude_account(id).is_some()).collect()
-    }
 
     #[test]
     fn ids_have_one_shape() {
@@ -338,60 +302,12 @@ mod tests {
     }
 
     #[test]
-    fn claude_takes_the_place_of_its_first_face_and_is_off_only_when_both_were() {
-        let faces = ["claude", "codex", "grok"];
-        for (off, dash) in [(v(&[]), ""), (v(&[A]), ""), (v(&[B]), ""), (v(&[A, B]), "-")] {
-            for (order, want) in [
-                (v(&[]), ["claude", "codex", "grok"]),
-                (v(&["codex", A, "grok", B]), ["codex", "claude", "grok"]),
-                (v(&["codex", B, "grok", A]), ["codex", "claude", "grok"]),
-                (v(&[B, "grok", "codex", A]), ["claude", "grok", "codex"]),
-                (v(&["grok", "codex", A, B]), ["grok", "codex", "claude"]),
-                // Only one of the two was ever ordered.
-                (v(&["grok", B]), ["grok", "claude", "codex"]),
-            ] {
-                let c = Choice { off: off.clone(), on: vec![], order: order.clone() };
-                let want: Vec<String> = want.iter().map(|id| if *id == "claude" { format!("claude{dash}") } else { id.to_string() }).collect();
-                assert_eq!(shown(&c, &faces), want, "off {off:?} order {order:?}");
-                // The first save of anything keeps that, also after a new account came and one went.
-                let next = c.merged(&json!({ "on": ["teammate:qa"] }), &here(&faces)).unwrap();
-                assert_eq!(shown(&next, &faces), want, "saved: off {off:?} order {order:?}");
-                let more = v(&["claude:c", A]);
-                let claude = next.arrange(vec![json!({ "id": "claude" })], &more);
-                assert_eq!(claude[0]["floating"], json!(dash.is_empty()), "other accounts: off {off:?}");
-            }
-        }
+    fn saves_one_claude_and_ignores_old_pins() {
+        let c = Choice::from_json(&json!({"order":[B,A], "off":[B]}));
+        let next = c.merged(&json!({}), &here(&["claude"])).unwrap();
+        assert_eq!(next.order, ["claude"]);
+        assert!(next.off.is_empty());
     }
-
-    #[test]
-    fn an_older_version_reads_what_this_one_saves() {
-        let listed = here(&["claude", "codex", "teammate:qa"]);
-        let c = Choice { off: v(&[B]), on: vec![], order: v(&["codex", B, A]) };
-        // Claude stays on: B's own face stays off there.
-        let next = c.merged(&json!({ "off": ["codex"], "on": ["teammate:qa"], "order": ["teammate:qa", "claude", "codex"] }), &listed).unwrap();
-        assert_eq!(next, Choice { off: v(&["codex", B]), on: v(&["teammate:qa"]), order: v(&["teammate:qa", "claude", B, A, "codex"]) });
-        assert_eq!((old_reads(&next.off), old_reads(&next.order)), (vec!["codex", B], vec![B, A, "codex"]));
-        // Claude off: both faces are off there; on again: both are on.
-        let off = next.merged(&json!({ "off": ["claude"] }), &listed).unwrap();
-        assert_eq!(old_reads(&off.off), [B, A]);
-        assert_eq!(shown(&off, &["claude"]), ["claude-"]);
-        let on = off.merged(&json!({ "off": [] }), &listed).unwrap();
-        assert!(on.off.is_empty());
-        assert_eq!(shown(&on, &["claude"]), ["claude"]);
-        // The older version saved over it: only its own ids are left, and they count again.
-        let back = Choice { off: v(&[A, B]), on: vec![], order: v(&["codex", A, B]) };
-        assert_eq!(shown(&back, &["claude", "codex"]), ["codex", "claude-"]);
-    }
-
-    #[test]
-    fn a_page_that_still_sends_the_accounts_ids_is_understood() {
-        let listed = here(&["claude", "codex"]);
-        let c = Choice::default().merged(&json!({ "off": [A, B], "order": ["codex", B, A] }), &listed).unwrap();
-        assert_eq!(shown(&c, &["claude", "codex"]), ["codex", "claude-"]);
-        let c = c.merged(&json!({ "off": [A] }), &listed).unwrap();
-        assert_eq!(shown(&c, &["claude", "codex"]), ["codex", "claude"]);
-    }
-
     #[test]
     fn reading_keeps_ids_it_doesn_t_know_and_drops_bad_ones_and_repeats() {
         let c = Choice::from_json(&json!({ "off": ["codex", "codex", "openai", 3, "claude:../a"], "order": "grok", "more": 1 }));
@@ -405,13 +321,13 @@ mod tests {
         let saved = Choice { off: v(&["claude:c", "gemini", "grok"]), on: v(&["teammate:other-board", "teammate:qa"]), order: v(&["claude:c", "codex", "teammate:other-board"]) };
         let listed = here(&["claude", "codex", "gemini", "teammate:qa"]);
         let next = saved.merged(&json!({ "off": ["codex"], "on": [], "order": ["gemini", "codex"] }), &listed).unwrap();
-        // gemini is back on and qa off (both listed); grok, the other board's teammate and account C keep theirs.
-        assert_eq!(next.off, ["codex", "grok", "claude:c"]);
+        // gemini is back on and qa off (both listed); grok, the other board's teammate keep theirs.
+        assert_eq!(next.off, ["codex", "grok"]);
         assert_eq!(next.on, ["teammate:other-board"]);
-        assert_eq!(next.order, ["gemini", "codex", "claude", "claude:c", A, B, "teammate:other-board"]);
+        assert_eq!(next.order, ["gemini", "codex", "claude", "teammate:other-board"]);
         // A list left out stays.
         let next2 = next.merged(&json!({ "off": [] }), &listed).unwrap();
-        assert_eq!(next2.off, ["grok", "claude:c"]);
+        assert_eq!(next2.off, ["grok"]);
         assert_eq!((&next2.on, &next2.order), (&next.on, &next.order));
     }
 

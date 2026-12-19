@@ -1,12 +1,8 @@
-// Pure helpers for plan usage at a glance: the header meters, the popup's rows and note, the phone More dot and the
-// reset wording. No React, so tests can import them. One row per Claude account (or "Claude" alone), then one per
-// other AI that reports plan windows (GET /api/providers order). Small fixed lists (a handful of AIs and accounts).
-import type { ClaudeAccountsState } from "../../lib/api/types/claudeAccounts";
+// Pure helpers for plan usage at a glance: the header meters, the popup's rows and note, the phone More dot.
 import type { PlanTotals } from "../../lib/api/types/usage";
 import type { ProviderInfo } from "../../lib/api/types/providers";
 import type { NamedBot } from "../avatar/avatarLook";
 import { aiWindows, planName } from "../settings/aiSettingsText";
-import { DEFAULT_ACCOUNT, several, usageOf } from "../claudeAccounts/accountsText";
 import { usageWindows, type UsageResult, type UsageWindow } from "./usage";
 
 /** One plan window as a row cell or tooltip line. */
@@ -22,19 +18,11 @@ export interface PlanCell {
 }
 
 export interface PlanRow {
-  /** "claude:default", "codex". */
+  /** "claude", "codex". */
   key: string;
   bot: NamedBot;
-  /** "Claude A", "Claude", "Codex". */
   name: string;
-  /** The account letter on the face (several Claude accounts only). */
-  letter: string | null;
   plan: string | null;
-  /** The Claude account's id (rows that switch new runs). */
-  accountId: string | null;
-  inUse: boolean;
-  chrome: boolean;
-  signedOut: boolean;
   /** The 5-hour window and the longer one (week or month); null shows "–". */
   short: PlanCell | null;
   long: PlanCell | null;
@@ -135,29 +123,18 @@ function columns(cells: PlanCell[]): Pick<PlanRow, "short" | "long" | "extra"> {
   return { short, long, extra: cells.filter((c) => c !== short && c !== long) };
 }
 
-/** A's windows, with the 5-hour and week % the board keeps checking (GET /api/plan) when it has them. */
-function aWindows(aUsage: UsageResult | null, plan: PlanTotals | null): UsageWindow[] {
+/** Claude’s windows, with the 5-hour and week % the board keeps checking (GET /api/plan) when it has them. */
+function claudeWindows(usage: UsageResult | null, plan: PlanTotals | null): UsageWindow[] {
   const p = plan?.plans.claude;
-  return usageWindows(aUsage).map((w) => {
+  return usageWindows(usage).map((w) => {
     const kept = w.key === "five_hour" ? p?.fiveHour : w.key === "seven_day" ? p?.week : null;
     return kept && kept.utilization !== null ? { ...w, percent: kept.utilization, resetsAt: kept.resetsAt ?? w.resetsAt } : w;
   });
 }
 
-/** Claude's rows: one per account in letter order, or one "Claude" row with a single account. */
-export function claudeRows(accounts: ClaudeAccountsState | null, aUsage: UsageResult | null, plan: PlanTotals | null): PlanRow[] {
-  if (!several(accounts)) {
-    return [{ key: "claude:default", bot: "claude", name: "Claude", letter: null, plan: null, accountId: null, inUse: false, chrome: false, signedOut: false,
-      ...columns(aWindows(aUsage, plan).map(claudeCell)) }];
-  }
-  return [...accounts.accounts].sort((a, b) => a.name.localeCompare(b.name)).map((a) => {
-    const signedOut = a.signedIn === false && a.id !== DEFAULT_ACCOUNT;
-    const ws = signedOut ? [] : a.id === DEFAULT_ACCOUNT ? aWindows(aUsage, plan) : usageWindows(usageOf(a, aUsage));
-    return {
-      key: `claude:${a.id}`, bot: "claude" as const, name: `Claude ${a.name}`, letter: a.name, plan: null, accountId: a.id,
-      inUse: a.id === accounts.active, chrome: a.id === accounts.chrome, signedOut, ...columns(ws.map(claudeCell)),
-    };
-  });
+export function claudeRows(usage: UsageResult | null, plan: PlanTotals | null): PlanRow[] {
+  return [{ key: "claude", bot: "claude", name: "Claude", plan: null,
+    ...columns(claudeWindows(usage, plan).map(claudeCell)) }];
 }
 
 const BOTS: NamedBot[] = ["codex", "gemini", "grok"];
@@ -169,8 +146,8 @@ export function otherRows(list: ProviderInfo[] | null, now = Date.now()): PlanRo
     // now=0: keep the saved reset times so settleRows marks a passed window "Reset, updating" (aiWindows drops them).
     const ws = aiWindows(info, 0);
     if (!ws.length) return [];
-    return [{ key: info.id, bot: info.id as NamedBot, name: info.name, letter: null, plan: planName(info), accountId: null,
-      inUse: false, chrome: false, signedOut: false, ...columns(ws.map(aiCell)) }];
+    return [{ key: info.id, bot: info.id as NamedBot, name: info.name, plan: planName(info),
+      ...columns(ws.map(aiCell)) }];
   }), now);
 }
 
@@ -198,12 +175,8 @@ function fullCell(r: PlanRow): PlanCell | null {
   return full.reduce((a, b) => ((Date.parse(b.resetsAt ?? "") || 0) > (Date.parse(a.resetsAt ?? "") || 0) ? b : a));
 }
 
-/** The row's chips, in order: "In use", "Chrome", "Week full", "Opus week 85%", "Signed out". */
-export function rowChips(r: PlanRow): { text: string; tone: "use" | "chrome" | "full" | "warn" | "plain" }[] {
-  const chips: { text: string; tone: "use" | "chrome" | "full" | "warn" | "plain" }[] = [];
-  if (r.inUse) chips.push({ text: "In use", tone: "use" });
-  if (r.chrome) chips.push({ text: "Chrome", tone: "chrome" });
-  if (r.signedOut) chips.push({ text: "Signed out", tone: "plain" });
+export function rowChips(r: PlanRow): { text: string; tone: "full" | "warn" }[] {
+  const chips: { text: string; tone: "full" | "warn" }[] = [];
   const full = rowCells(r).filter((c) => c.percent >= 100);
   if (full.length === 1 && (full[0].label === "Week" || full[0].label === "5h")) chips.push({ text: `${full[0].label === "5h" ? "5-hour" : "Week"} full`, tone: "full" });
   else if (full.length) chips.push({ text: "Full", tone: "full" });
@@ -211,23 +184,20 @@ export function rowChips(r: PlanRow): { text: string; tone: "use" | "chrome" | "
   return chips;
 }
 
-/** The tooltip under a meter: name and role, then each window ("Week: 37%, resets Sun 23:00"). */
+/** The tooltip under a meter: name, then each window ("Week: 37%, resets Sun 23:00"). */
 export function meterTip(r: PlanRow, now = Date.now()): { title: string; lines: string[] } {
-  const role = [r.inUse ? "In use for new runs" : null, r.chrome ? "Chrome" : null].filter(Boolean).join(" · ");
   const lines = rowCells(r).map((c) => {
     if (passed(c, now)) return `${c.word[0].toUpperCase()}${c.word.slice(1)}: 0%, reset, updating`;
     const w = resetWords(c.resetsAt, now);
     return `${c.word[0].toUpperCase()}${c.word.slice(1)}: ${Math.round(c.percent)}%${w ? `, ${c.percent >= 100 ? "back" : "resets"} ${w}` : ""}`;
   });
-  if (r.chrome && isFull(r)) lines.push("Chrome tickets wait until it is back.");
-  else if (r.chrome) lines.push("Chrome tickets run here.");
-  return { title: role ? `${r.name} · ${role}` : r.name, lines };
+  return { title: r.name, lines };
 }
 
-/** One meter in words, for the group's aria-label: "Claude B 46%, in use". */
+/** One meter in words, for the group's aria-label: "Claude 46%". */
 export function meterSays(r: PlanRow): string {
   const p = meterPercent(r);
-  return [`${r.name} ${p !== null && p >= 100 ? "full" : `${p ?? 0}%`}`, r.inUse ? "in use" : null, r.chrome ? "Chrome" : null].filter(Boolean).join(", ");
+  return `${r.name} ${p !== null && p >= 100 ? "full" : `${p ?? 0}%`}`;
 }
 
 /** The most meters the header shows; the rest fold into "+N". */
@@ -239,78 +209,12 @@ export function foldMeters(rows: PlanRow[], max = MAX_METERS): { shown: PlanRow[
   return withNumbers.length > max ? { shown: withNumbers.slice(0, max), more: withNumbers.length - max } : { shown: withNumbers, more: 0 };
 }
 
-/** Plain name of a Claude account in sentences: "A", or "Claude" with one account. */
-const who = (r: PlanRow) => r.letter ?? r.name;
-
-/**
- * The account Switch by itself moves new runs to when `active` is full, as the server picks it
- * (`Accounts::ran_out` in rust/core/src/claude_accounts.rs): the next one after it in the server's list order, wrapping
- * round, that has usage left and is signed in. null when none has.
- */
-function nextWithRoom(claude: PlanRow[], accounts: ClaudeAccountsState, active: PlanRow): PlanRow | null {
-  const ids = accounts.accounts.map((a) => a.id);
-  const at = ids.indexOf(active.accountId ?? "");
-  for (let k = 1; k < ids.length; k++) {
-    const r = claude.find((x) => x.accountId === ids[(at + k) % ids.length]);
-    if (r && !isFull(r)) return r;
-  }
-  return null;
-}
-
-/**
- * The popup's note, only when it has something to say: every Claude account full, the account new runs use full, or
- * the home account full while new runs moved to another one. With Switch by itself on, the full account in use says
- * where new runs move instead of asking for a tap. null otherwise.
- */
-export function noteText(rows: PlanRow[], accounts: ClaudeAccountsState | null, now = Date.now()): string | null {
-  const claude = rows.filter((r) => r.bot === "claude" && !r.signedOut && rowCells(r).length > 0);
-  if (!claude.length) return null;
-  const backAt = (r: PlanRow) => fullCell(r)?.resetsAt ?? null;
-  if (claude.every(isFull)) {
-    const first = claude.map(backAt).filter((x): x is string => !!x).sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null;
-    const when = resetWhen(first, now);
-    if (claude.length === 1) {
-      const c = fullCell(claude[0])!;
-      return `${who(claude[0])}'s ${c.word} is used up. Claude tickets wait${when ? ` until ${when}` : ""}.`;
-    }
-    return `Every Claude account is full. Claude tickets wait${when ? ` until ${when}` : ""}.`;
-  }
-  if (!several(accounts)) return null;
-  const home = claude.find((r) => r.accountId === accounts.home);
-  const active = claude.find((r) => r.inUse);
-  if (home && active && home !== active && isFull(home) && !isFull(active)) {
-    const when = resetWhen(backAt(home), now);
-    const until = when ? ` until ${when}, then go back to ${who(home)}` : "";
-    return `${who(home)}'s ${fullCell(home)!.word} is used up. New runs use ${who(active)}${until}.`;
-  }
-  if (active && isFull(active)) {
-    const next = accounts.auto ? nextWithRoom(claude, accounts, active) : null;
-    if (next) return `${who(active)}'s ${fullCell(active)!.word} is used up. New runs move to ${who(next)} by themselves.`;
-    const when = resetWhen(backAt(active), now);
-    return `${who(active)}'s ${fullCell(active)!.word} is used up. New Claude runs wait${when ? ` until ${when}` : ""}: tap another account to switch.`;
-  }
-  return null;
-}
-
-/**
- * The words the switch toast adds when the account just picked (`to`) is full as of `now` (a window at 100% whose
- * reset hasn't passed): what new runs do next, as the server does it. A run on a full account hits its limit at once;
- * with Switch by itself on, `Accounts::ran_out` then moves new runs to the next account with room and the run carries
- * on there, but Chrome tickets stay on Chrome's account. With it off, or no account with room, they wait for the reset.
- * `accounts` is the state after the switch. null when the account isn't full (or has no numbers).
- */
-export function switchWarning(rows: PlanRow[], accounts: ClaudeAccountsState, to: string, now = Date.now()): string | null {
-  const claude = settleRows(rows, now).filter((r) => r.bot === "claude" && !r.signedOut && rowCells(r).length > 0);
-  const picked = claude.find((r) => r.accountId === to);
-  if (!picked || !isFull(picked)) return null;
-  const full = fullCell(picked)!;
-  const when = resetWhen(full.resetsAt, now);
-  const until = when ? ` until ${when}` : "";
-  const head = `${who(picked)}'s ${full.word} is full, so`;
-  const next = accounts.auto ? nextWithRoom(claude, accounts, picked) : null;
-  if (!next) return `${head} Claude tickets wait${until}.`;
-  const chrome = accounts.chrome === to ? ` Chrome tickets wait${until}.` : "";
-  return `${head} new runs move to ${who(next)} by themselves.${chrome}`;
+export function noteText(rows: PlanRow[], now = Date.now()): string | null {
+  const row = rows.find(r => r.bot === "claude");
+  const cell = row && fullCell(row);
+  if (!cell) return null;
+  const when = resetWhen(cell.resetsAt, now);
+  return "Claude's " + cell.word + " is used up. Claude tickets wait" + (when ? " until " + when : "") + ".";
 }
 
 /** What the board's runs line says: "5 tickets working · 6 runs · 2 waiting for the folder · Mac kept awake". */
@@ -323,12 +227,8 @@ export function runsLine(b: { runs: number; slots: number; queued: number; agent
   return parts.join(" · ");
 }
 
-/**
- * The phone More dot: lights when the Claude account new runs use, or Chrome's account, is full, or another signed-in
- * AI is full. `says` is the screen-reader text ("Claude B is full"); null when the dot stays off.
- */
 export function moreUsageAlert(rows: PlanRow[]): string | null {
-  const full = rows.filter((r) => isFull(r) && !r.signedOut && (r.bot !== "claude" || r.inUse || r.chrome || !r.letter));
+  const full = rows.filter(isFull);
   if (!full.length) return null;
   return `${full.map((r) => r.name).join(", ")} ${full.length === 1 ? "is" : "are"} full`;
 }

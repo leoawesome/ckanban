@@ -22,22 +22,12 @@ pub const FRESH_FOR: Duration = Duration::from_secs(5 * 60);
 /// Claude's model aliases as the pickers show them (`MODELS` in `web/src/lib/models.ts`).
 const CLAUDE_MODELS: [&str; 4] = ["opus", "fable", "sonnet", "haiku"];
 
-/// Claude's sign-in as the board's background check last saw it (`outside/claude_accounts.rs` in the server). Every
-/// method answers from memory.
 pub trait ClaudeLogin: Send + Sync {
-    /// Some(false) only when every account Claude could use said it is signed out at its last check; None while that
-    /// isn't known (not checked yet, a check that failed or timed out), which counts as able to run.
     fn signed_in(&self) -> Option<bool>;
-    /// The account (its id) a huddle helper runs on when the one new runs use is signed out and another is signed in.
-    fn account(&self) -> Option<String>;
     /// Counts up when a check sees something else than the one before, and after each sign-in on the board.
     fn changes(&self) -> u64;
     /// A run ended on a sign-in error: check now, in the background (at most once a minute).
     fn check_soon(&self);
-    /// One Claude account's (its id) last clear answer; None while not known.
-    fn account_signed_in(&self, _id: &str) -> Option<bool> {
-        None
-    }
 }
 
 /// The kept answer: one entry per AI, without `usage` (added per request from what is already kept elsewhere).

@@ -16,13 +16,13 @@ const shortcuts = ["Team", "Board settings", "Search", "Files", "Terminal", "Bro
 const names = [...shortcuts, "Schedules", "Connections", "Automations", "Notifications", "Snippets", "Devices",
   "Chat with…", "Choose floating chats…", "Phone access", "Report a bug"];
 
-for (const [scheduleFails, connections, accounts] of [[0, 0, 1], [1, 0, 2], [0, 13, 5], [1, 13, 24]]) {
-  test(`More with ${accounts} accounts, ${scheduleFails} failed schedules and ${connections} connection issues`, () => {
+for (const [scheduleFails, connections, ais] of [[0, 0, 1], [1, 0, 2], [0, 13, 5], [1, 13, 24]]) {
+  test(`More with ${ais} ais, ${scheduleFails} failed schedules and ${connections} connection issues`, () => {
     root = createRoot(host);
     const calls: string[] = [];
     const items = names.map((label) => ({ label, onSelect: () => calls.push(label), badge: label === "Team" ? "1 live new" : null }));
     act(() => root.render(createElement(PhoneMore, {
-      items, scheduleFails, connections, accounts, runs: 1, warning: accounts > 1 ? "Claude B is full" : null,
+      items, scheduleFails, connections, ais, runs: 1, warning: ais > 1 ? "Claude is full" : null,
       usage: "Usage details", startUsage: false, bottom: "Theme", onClose: () => calls.push("close"),
     })));
     const labels = (selector: string) => Array.from(host.querySelectorAll(selector), (el) => el.textContent);
@@ -33,8 +33,8 @@ for (const [scheduleFails, connections, accounts] of [[0, 0, 1], [1, 0, 2], [0, 
     const before = host.textContent!.split("Plan usage")[0];
     expect(before.includes("Schedules")).toBe(!!scheduleFails);
     expect(before.includes("Connections")).toBe(!!connections);
-    expect(host.textContent).toContain(`${accounts} account${accounts === 1 ? "" : "s"} · 1 run`);
-    expect(host.textContent?.includes("Claude B is full")).toBe(accounts > 1);
+    expect(host.textContent).toContain(`${ais} AI${ais === 1 ? "" : "s"} · 1 run`);
+    expect(host.textContent?.includes("Claude is full")).toBe(ais > 1);
     const content = host.querySelector<HTMLElement>(".more-content")!;
     content.scrollTop = 80;
     click(".more-usage");
@@ -65,10 +65,10 @@ for (const label of ["Chat actions", "Add"]) {
   });
 }
 
-test("More omits an unknown account count and keeps the run count", () => {
+test("More omits an unknown AI count and keeps the run count", () => {
   root = createRoot(host);
   act(() => root.render(createElement(PhoneMore, {
-    items: [], scheduleFails: 0, connections: 0, accounts: null, runs: 1, warning: null,
+    items: [], scheduleFails: 0, connections: 0, ais: null, runs: 1, warning: null,
     usage: "Usage details", startUsage: false, bottom: "Theme", onClose() {},
   })));
   expect(host.querySelector(".more-usage small")?.textContent).toBe("1 run");

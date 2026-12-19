@@ -18,3 +18,7 @@ test("another AI's limit names it, from the limit or else the ticket's AI", () =
   expect(limitLabel({ ...base, conversationProvider: "gemini" as const, limit: null })).toBe("Gemini limit hit");
   expect(pausedLine({ resumeAt: null, auto: true }, now, "codex")).toBe("Hit Codex's usage limit");
 });
+
+test("a removed sign-in has no current reset time", () => {
+  expect(limitLabel({ ...base, limit: { auto: true } }, now)).toBe("Waiting for Claude");
+});
