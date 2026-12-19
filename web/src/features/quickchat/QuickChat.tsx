@@ -566,8 +566,8 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreated, onForked
   const scroller = useRef<HTMLDivElement>(null);
   const keepOffset = useRef<number | null>(null);
   const [jump, setJump] = useState<{ fresh: boolean } | null>(null);
-  // Follows new content at the bottom, and stays at the bottom when the log shrinks (the message box grew).
-  const { stickToBottom, lastGap, pressing, noteScroll } = useChatFollow(scroller, () => setJump((j) => (j?.fresh ? j : { fresh: true })));
+  // Follow layout changes, but the jump button itself grows the log. Only message data can mark it fresh.
+  const { stickToBottom, lastGap, pressing, noteScroll } = useChatFollow(scroller, () => {});
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
   const running = !!chat?.running;
@@ -676,6 +676,18 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreated, onForked
 
   const entries = page?.entries ?? [];
   entriesRef.current = entries;
+  const latestEntry = entries.at(-1);
+  const end = (page?.start ?? 0) + entries.length;
+  const previous = useRef({ end, latestEntry, live });
+  useLayoutEffect(() => {
+    const before = previous.current;
+    previous.current = { end, latestEntry, live };
+    const arrived = end > before.end || (end === before.end && latestEntry &&
+      (latestEntry.uuid !== before.latestEntry?.uuid || latestEntry.text !== before.latestEntry?.text));
+    if (!stickToBottom.current && (arrived || (live && live !== before.live))) {
+      setJump({ fresh: true });
+    }
+  }, [end, latestEntry, live]);
   const waitingHandoff = useMemo(() => handoff.filter((h) => !saved(entries, h)), [handoff, entries]);
   useEffect(() => {
     if (waitingHandoff.length !== handoff.length) setHandoff(waitingHandoff);
@@ -701,7 +713,6 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreated, onForked
       el.scrollTop = el.scrollHeight - keepOffset.current;
       keepOffset.current = null;
     } else if (stickToBottom.current && !pressing.current) el.scrollTop = el.scrollHeight;
-    else if (!stickToBottom.current) setJump((j) => (j ? { fresh: true } : j));
     lastGap.current = gapOf(el);
   }, [page, pending, running, live, waitingHandoff]);
 

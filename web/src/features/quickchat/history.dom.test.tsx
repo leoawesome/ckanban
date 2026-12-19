@@ -148,3 +148,32 @@ test("a refresh error shrinking the log is not a new message", async () => {
   await act(async () => scroller.dispatchEvent(new Event("load")));
   expect(log()).not.toContain("New messages");
 });
+
+test("the jump button and composer can grow the gap without a new reply", async () => {
+  await open();
+  await reply("Latest");
+  const scroller = host.querySelector(".chat-log")!;
+  let height = 480;
+  Object.defineProperties(scroller, {
+    scrollHeight: { get: () => host.querySelector(".jump-latest") ? 1212 : 1200 },
+    clientHeight: { get: () => height },
+  });
+  Object.defineProperty(scroller, "scrollTop", { writable: true, value: 720 });
+  act(() => scroller.dispatchEvent(new Event("scroll")));
+  scroller.scrollTop = 180;
+  await act(async () => scroller.dispatchEvent(new Event("scroll")));
+  expect(log()).toContain("Jump to latest");
+  height = 380;
+  await act(async () => scroller.dispatchEvent(new Event("load")));
+  expect(log()).toContain("Jump to latest");
+  reconnect();
+  await reply("Latest");
+  expect(log()).toContain("Jump to latest");
+  reconnect();
+  await act(async () => reads.at(-1)!.resolve(Response.json({ start: 0, entries: [
+    { uuid: "Latest", role: "user", text: "Latest", kind: "text" },
+    { uuid: "reply", role: "assistant", text: "Roses", kind: "text" },
+  ] })));
+  expect(log()).toContain("New messages");
+  expect(scroller.scrollTop).toBe(180);
+});
