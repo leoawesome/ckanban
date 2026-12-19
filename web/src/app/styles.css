@@ -6380,6 +6380,12 @@ label.bset-row.disabled { cursor: default; }
   .form label.board-switch { min-height: var(--tap); align-items: center; }
   .form label.board-switch input { width: 20px; height: 20px; margin: 0; }
 }
+/* Reserve the whole target even with a fine pointer. Keep the coarse-pointer
+   link margins from pulling More options into the sticky footer. */
+@media (max-width: 720px) {
+  select.feature-picker, #new-ticket-title, .tt-edit input.mono { min-height: var(--tap); }
+  .link-btn.more-options { min-height: var(--tap); margin-block: 0; }
+}
 /* Loading: grey placeholders stand in for cards until the board's tickets arrive (no counts, no "empty" texts). */
 .skeleton-card { display: flex; flex-direction: column; gap: var(--sp-3); cursor: default; box-shadow: none; pointer-events: none; }
 .skeleton-card > i, .pill-skeleton {

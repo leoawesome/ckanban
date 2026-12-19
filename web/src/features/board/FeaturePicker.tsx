@@ -13,7 +13,7 @@ export function FeaturePicker({ tickets, value, onChange, maker, ariaLabel }: {
   ariaLabel?: string;
 }) {
   return (
-    <select value={value} onChange={(e) => onChange(e.target.value)} aria-label={ariaLabel}>
+    <select className="feature-picker" value={value} onChange={(e) => onChange(e.target.value)} aria-label={ariaLabel}>
       <option value="">Its own card</option>
       {featureChoices(tickets, value, maker).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
     </select>
