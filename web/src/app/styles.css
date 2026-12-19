@@ -5178,6 +5178,11 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .board > .column > .column-body { padding: var(--sp-4) 0 var(--sp-6); scrollbar-width: none; }
   .board > .column > .column-body::-webkit-scrollbar { display: none; }
   .col-filter-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); padding: 0 var(--sp-1); font-size: var(--fs-sm); color: var(--muted); }
+  /* A short viewport can put the first row beside the floating chat stack. */
+  .app-row:has(.ai-fab) .col-filter-bar {
+    padding-right: calc(var(--ai-face) + max(var(--sp-5), env(safe-area-inset-right)));
+    flex-wrap: wrap;
+  }
   .col-filter-bar .link-btn { min-height: var(--tap); padding: 0 var(--sp-2); font-size: var(--fs-md); }
   .col-empty { display: flex; flex-direction: column; align-items: center; margin-top: calc(var(--sp-7) + var(--sp-6)); padding: 0 var(--sp-7); text-align: center; color: var(--muted); }
   .col-filter-bar + .col-empty { margin-top: calc(var(--sp-7) + var(--sp-5)); }
