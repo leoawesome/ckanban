@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { afterBackSteps, keptLayers, useBackEntry } from "./backEntry";
+import { afterBackSteps, backLayersOpen, keptLayers, useBackEntry } from "./backEntry";
 import { GUARD_MS, GUARD_NOTE, startExitGuard } from "./exitGuard";
 import { anyLayerOpen } from "../lib/layers";
 import { orderBoards } from "../lib/boardOrder";
@@ -88,6 +88,7 @@ import { PanelButtons } from "./PanelButtons";
 import { toast, Toaster } from "../components/toast";
 import { clearArrival, noteServerMove } from "../features/board/arrivals";
 import { AddTeammate } from "../features/joining/AddTeammate";
+import { SetupNavigation, type SetupVisit } from "../features/joining/setupVisit";
 import { FirstTeammate } from "../features/joining/FirstTeammate";
 import { ticketProvider } from "../hooks/useProviders";
 import { useTeammates } from "../hooks/useTeammates";
@@ -278,6 +279,19 @@ export function App() {
     if (pick) setAiSwitchRequest(Date.now());
   };
   const [mcp, setMcp] = useState<McpState | null>(null);
+  const setupVisit = useRef<SetupVisit | null>(null);
+  const leaveSetup = useCallback(() => {
+    const visit = setupVisit.current;
+    if (!visit) return true;
+    const question = visit.busy
+      ? "Saving is still in progress. Switch boards and discard this draft? The request may still succeed."
+      : visit.dirty.current ? "Discard unsaved setup changes and switch boards?" : null;
+    if (question && !window.confirm(question)) return false;
+    setupVisit.current = null;
+    setSetup(null);
+    setAddMate(false);
+    return true;
+  }, []);
   const connectionsDirty = useRef<boolean | null>(null);
   const [connections, setConnections] = useState(false);
   const [schedulesOpen, setSchedulesOpen] = useState(false);
@@ -413,11 +427,21 @@ export function App() {
     if (fromNotif) history.replaceState(history.state, "", location.pathname + location.hash);
     settleMessagesEntry(history, location.hash, null, hashFor(slugRef.current), fromNotif);
     setMsgRoute(messagesRoute(location.hash));
+    // Remember only the last push. On Cancel, replacing its URL alone would leave an
+    // extra Back step above the sheet. Never step back again for a traversal or replace.
+    const navigation = (window as Window & { navigation?: EventTarget }).navigation;
+    let pushedFrom: string | undefined;
+    const trackPush = (event: Event) => {
+      const entry = event as Event & { navigationType: string; from: { url?: string } };
+      pushedFrom = setupVisit.current && entry.navigationType === "push" ? entry.from.url : undefined;
+    };
     const onHash = (e: HashChangeEvent) => {
       const next = parseHash().slug;
-      if (next && next !== slugRef.current && connectionsDirty.current &&
-          !window.confirm("Discard unsaved connection changes and switch boards?")) {
-        history.replaceState(history.state, "", new URL(e.oldURL).hash || hashFor(slugRef.current));
+      if (next && next !== slugRef.current && ((connectionsDirty.current &&
+          !window.confirm("Discard unsaved connection changes and switch boards?")) || !leaveSetup())) {
+        const undoPush = setupVisit.current && pushedFrom && pushedFrom === e.oldURL;
+        history.replaceState(history.state, "", (e.oldURL && new URL(e.oldURL).hash) || hashFor(slugRef.current));
+        if (undoPush) history.back();
         return;
       }
       takeReadFromHash();
@@ -441,13 +465,22 @@ export function App() {
       history.replaceState(null, "", hashFor(h.slug));
       setOpenId(null);
     };
+    // Changing the hash can emit popstate first. It isn't Back on the setup sheet.
+    const beforePop = (event: PopStateEvent) => {
+      const next = parseHash().slug;
+      if (setupVisit.current && backLayersOpen() && next && next !== slugRef.current) event.stopImmediatePropagation();
+    };
+    navigation?.addEventListener("currententrychange", trackPush);
+    window.addEventListener("popstate", beforePop, true);
     window.addEventListener("hashchange", onHash);
     window.addEventListener("popstate", onPop);
     return () => {
+      navigation?.removeEventListener("currententrychange", trackPush);
+      window.removeEventListener("popstate", beforePop, true);
       window.removeEventListener("hashchange", onHash);
       window.removeEventListener("popstate", onPop);
     };
-  }, []);
+  }, [leaveSetup]);
 
   // Installed app (Android's back swipe): Back on the main screen shows a note first; a second Back closes the app.
   useEffect(() => startExitGuard({
@@ -600,12 +633,14 @@ export function App() {
 
   // Board switching (B picker, [ ] prev/next, 1…9) leaves the open ticket: it belongs to the old board.
   const switchBoard = useCallback((to: string) => {
-    if (to === slugRef.current) return;
+    if (to === slugRef.current) return true;
+    if (!leaveSetup()) return false;
     // Switching boards replaces the URL silently, without the recap's hashchange.
     if (history.state?.ckRecap) closeRecap();
     setOpenId(null);
     setSlug(to);
-  }, []);
+    return true;
+  }, [leaveSetup]);
   // Only explicit board picks leave Alerts here. Ticket and chat results set their own destination.
   const pickBoard = useCallback((to: string) => {
     if (!msgRoute) return switchBoard(to);
@@ -738,7 +773,7 @@ export function App() {
   // The Looks list, with New look on this board and its open look tickets.
   // A look ticket this browser started on another board opens there, the Inbox's way.
   const openLookTicketOn = useCallback((board: string, id: string) => {
-    if (board !== slug) switchBoard(board);
+    if (board !== slug && !switchBoard(board)) return;
     openTicket(id, board);
   }, [slug, switchBoard, openTicket]);
   const looks = useLooksList(profile?.slug, tickets, openCard, profile?.name, openLookTicketOn);
@@ -1002,10 +1037,14 @@ export function App() {
   const menuAlert = scheduleFails > 0 || mcpAttention > 0;
   const menuFooter = version && version.version !== "dev" ? `ckanban v${version.version} · by Leo` : "by Leo";
   const {
-    inboxDone, inboxSnooze, inboxSnoozeAll, openFrom,
+    inboxDone, inboxSnooze, inboxSnoozeAll, openFrom: openInboxTicket,
   } = useInboxActions({
     loadInbox, loadTickets, move, openTicket, setError, setInbox, setSlug, setSnoozed, setTickets, slug, slugRef,
   });
+
+  const openFrom = (board: string, id: string) => {
+    if (board === slug || leaveSetup()) openInboxTicket(board, id);
+  };
 
   // The helper's part of the Inbox (helper.ts): its status line, Should have pinged me.
   const inboxHelper: InboxHelper | undefined = helper.status ? {
@@ -1100,6 +1139,7 @@ export function App() {
   ];
 
   return (
+    <SetupNavigation.Provider value={setupVisit}>
     <TicketLinkContext.Provider value={ticketLinks}>
     {/* A phone's Messages pages draw their own header (‹ Board · Messages), so the board's top bar steps aside. */}
     <div ref={appRef} className={`app${phone && msgRoute ? " msg-route" : ""}${phone && phoneTab === "ask" && !msgRoute ? " ask-route" : ""}`}
@@ -1117,7 +1157,7 @@ export function App() {
             className="profile-select"
             ariaLabel="Board"
             value={slug ?? ""}
-            onChange={msgRoute ? pickBoard : setSlug}
+            onChange={msgRoute ? pickBoard : (to) => { if (to === slug || leaveSetup()) setSlug(to); }}
             menuClassName="profile-menu"
             menuMaxHeight={440}
             options={profiles.map((p, i) => ({
@@ -1368,7 +1408,7 @@ export function App() {
         <PhoneAccessDialog onClose={() => setPhoneAccess(false)}
           onOpenTicket={(board, id) => {
             setPhoneAccess(false);
-            if (board !== slug) switchBoard(board);
+            if (board !== slug && !switchBoard(board)) return;
             openTicket(id, board);
           }} />
       )}
@@ -1376,7 +1416,7 @@ export function App() {
         <DevicesDialog board={profile?.slug ?? null} onClose={() => setDevicesOpen(false)}
           onOpenTicket={(board, id) => {
             setDevicesOpen(false);
-            if (board !== slug) switchBoard(board);
+            if (board !== slug && !switchBoard(board)) return;
             openTicket(id, board);
           }} />
       )}
@@ -1431,13 +1471,13 @@ export function App() {
         <CommandBar profiles={profiles ?? []} current={profile?.slug ?? null} tickets={tickets} needYou={perBoard} actions={commandActions}
           onClose={() => setCommandBar(false)} onSwitchBoard={pickBoard}
           onOpenTicket={(board, id) => {
-            if (board !== slug) switchBoard(board);
+            if (board !== slug && !switchBoard(board)) return;
             openTicket(id, board);
           }}
           onOpenChat={(hit, query) => {
             const openIn = hit.openIn ?? hit.ticketId;
+            if (hit.board !== slug && !switchBoard(hit.board)) return;
             requestChatJump({ board: hit.board, ticket: hit.ticketId, openIn, uuid: hit.uuid, query });
-            if (hit.board !== slug) switchBoard(hit.board);
             openTicket(openIn, hit.board);
           }} />
       )}
@@ -1456,7 +1496,7 @@ export function App() {
         <BrowsersDialog onClose={() => setBrowsersOpen(false)}
           onOpenTicket={(board, id) => {
             setBrowsersOpen(false);
-            if (board !== slug) switchBoard(board);
+            if (board !== slug && !switchBoard(board)) return;
             openTicket(id, board);
           }} />
       )}
@@ -1553,7 +1593,7 @@ export function App() {
       {setup && setup.slug === slug && (
         <FirstTeammate slug={setup.slug} step={setup.step} onMade={() => void reloadMates()}
           onStarted={(t) => setTickets((ts) => (ts.some((x) => x.id === t.id) ? ts : [...ts, t]))}
-          onClose={() => { if (mates?.needsFirst) skipSetup(setup.slug); setSetup(null); }} />
+          onClose={(completed) => { if (!completed && mates?.needsFirst) skipSetup(setup.slug); setSetup(null); }} />
       )}
       {addMate && slug && <AddTeammate slug={slug} onClose={() => setAddMate(false)} onJoined={() => void reloadMates()} />}
       <ParallelConfirm />
@@ -1561,6 +1601,7 @@ export function App() {
       <Toaster />
     </div>
     </TicketLinkContext.Provider>
+    </SetupNavigation.Provider>
   );
 }
 

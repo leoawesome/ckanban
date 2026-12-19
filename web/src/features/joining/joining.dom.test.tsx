@@ -12,16 +12,19 @@ afterAll(() => GlobalRegistrator.unregister());
 window.matchMedia = ((q: string) => ({ matches: q.includes("reduced-motion"), media: q, addEventListener() {}, removeEventListener() {} })) as never;
 
 const answers: Record<string, unknown> = {};
+const reads: string[] = [];
 let sent: { method: string; path: string; body: any }[] = [];
 globalThis.fetch = (async (url: string, init?: RequestInit) => {
   const path = String(url).replace(/^https?:\/\/[^/]+/, ""), method = init?.method ?? "GET";
   if (method !== "GET") sent.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : null });
-  const answer = await answers[`${method} ${path}`];
+  if (method === "GET") reads.push("GET " + path);
+  const mock = answers[`${method} ${path}`];
+  const answer = await (typeof mock === "function" ? mock() : mock);
   if (answer instanceof Response) return answer.clone();
-  return new Response(JSON.stringify(answers[`${method} ${path}`] ?? {}), { headers: { "content-type": "application/json" } });
+  return new Response(JSON.stringify(answer ?? {}), { headers: { "content-type": "application/json" } });
 }) as never;
 
-const { act, createElement } = await import("react");
+const { act, createElement, StrictMode } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { FirstTeammate } = await import("./FirstTeammate");
 const { AddTeammate } = await import("./AddTeammate");
@@ -29,7 +32,7 @@ const { WhoStarts } = await import("../board/WhoStarts");
 const { setProviders } = await import("../../hooks/useProviders");
 
 let unmount: (() => void) | null = null;
-afterEach(() => { unmount?.(); unmount = null; document.body.innerHTML = ""; sent = []; for (const k of Object.keys(answers)) delete answers[k]; });
+afterEach(() => { unmount?.(); unmount = null; document.body.innerHTML = ""; sent = []; reads.length = 0; for (const k of Object.keys(answers)) delete answers[k]; });
 const settle = async () => { for (let i = 0; i < 6; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); };
 async function render(el: ReturnType<typeof createElement>) {
   const host = document.createElement("div");
@@ -54,11 +57,184 @@ const type = async (el: HTMLInputElement | HTMLTextAreaElement, v: string) => {
 const words = () => document.body.textContent + [...document.querySelectorAll("*")].map((e) => ["aria-label", "title", "placeholder", "value"].map((a) => e.getAttribute(a) ?? "").join(" ")).join(" ");
 
 const NAMES = { claude: "Claude", codex: "Codex", gemini: "Gemini", grok: "Grok" };
-const ais = (...ready: string[]) => Object.entries(NAMES).map(([id, name]) => ({ id, name, ready: ready.includes(id), canRun: ready.includes(id), why: ready.includes(id) ? null : "Not installed", atLimit: false, resetAt: null, models: [{ id: `${id}-1`, label: `${name} One`, default: true }], efforts: [] }));
+const ais = (...ready: string[]) => Object.entries(NAMES).map(([id, name]) => ({ id, name, ready: ready.includes(id), canRun: ready.includes(id), why: ready.includes(id) ? null : "Not installed", atLimit: false, resetAt: null, models: [{ id: `${id}-1`, label: `${name} One`, default: true, efforts: [] }], efforts: [] }));
 const entry = (name: string, o = {}) => ({ name, prompt: `The ${name} prompt`, about: `Does ${name}`, avatar: null, mode: "tagged", workspace: "shared", lead: false, canEdit: name === "engineer", provider: "claude", model: null, effort: null, standIn: null, have: null, ...o });
 const gallery = (provider: string, ready: string[], entries: unknown[] = []) => ({ default: { provider, model: null, effort: null, reason: "" }, ais: ais(...ready), entries });
 const mate = (name: string, ai: string, o: Partial<Teammate> = {}) => ({ name, label: name[0].toUpperCase() + name.slice(1), does: "", face: null, runsOn: { ai, aiName: ai, model: null, effort: null, modelLabel: ai }, aiOf: ai, isDefault: false, canWork: true, restsTill: null, why: null, learned: 0, ...o }) as unknown as Teammate;
 const providers = (...ready: string[]) => setProviders(Object.entries(NAMES).map(([id, name]) => ({ id, name, installed: ready.includes(id), signedIn: ready.includes(id), models: [], capabilities: {} })) as never);
+
+const listPath = "GET /api/profiles/b/teammates";
+const galleryPath = "GET /api/profiles/b/teammate-gallery";
+const unavailable = () => new Response('{"error":"Unavailable"}', { status: 503 });
+const emptyTeam = { teammates: [], default: null, needsFirst: true };
+const nameField = () => document.querySelector<HTMLInputElement>("input.jn-name")!;
+
+for (const failures of [[listPath], [galleryPath], [listPath, galleryPath]]) {
+  test(`retry only failed reads: ${failures}`, async () => {
+    answers[listPath] = emptyTeam;
+    answers[galleryPath] = gallery("codex", ["codex"]);
+    for (const path of failures) answers[path] = unavailable();
+    await render(createElement(AddTeammate, { slug: "b", onClose() {} }));
+    expect(document.querySelector(".jn-in")!.textContent).toContain("Try again");
+    reads.length = 0;
+    await click(button("Try again"));
+    expect(reads.sort()).toEqual([...failures].sort());
+    expect(document.activeElement === button("Try again")).toBe(true);
+    answers[listPath] = emptyTeam;
+    answers[galleryPath] = gallery("codex", ["codex"]);
+    await click(button("Try again"));
+    expect(nameField()).toBeTruthy();
+    expect(document.activeElement === nameField()).toBe(true);
+    expect(sent).toEqual([]);
+  });
+}
+
+test("a late gallery retry cannot replace another board's choices", async () => {
+  answers[listPath] = emptyTeam;
+  answers[galleryPath] = unavailable();
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  unmount = () => act(() => root.unmount());
+  const show = async (slug: string) => {
+    await act(async () => { root.render(createElement(AddTeammate, { slug, onClose() {} })); });
+    await settle();
+  };
+  await show("b");
+  let finish!: (g: unknown) => void;
+  answers[galleryPath] = new Promise(resolve => { finish = resolve; });
+  const retry = button("Try again");
+  await click(retry);
+  await click(retry);
+  expect(reads.filter(p => p === galleryPath)).toHaveLength(2);
+  expect(document.body.textContent).toContain("Trying again");
+  answers["GET /api/profiles/c/teammates"] = emptyTeam;
+  answers["GET /api/profiles/c/teammate-gallery"] = gallery("claude", ["claude"], [entry("engineer")]);
+  await show("c");
+  await act(async () => finish(gallery("codex", ["codex"])));
+  await settle();
+  expect(nameField().value).toBe("Engineer");
+});
+
+for (const setup of [true, false]) {
+  const open = async () => {
+    let closed = 0;
+    providers("codex", "claude");
+    answers[listPath] = emptyTeam;
+    answers[galleryPath] = gallery("codex", ["codex", "claude"], [entry("engineer")]);
+    const props = { slug: "b", onClose() { closed++; } };
+    await render(setup ? createElement(FirstTeammate, { ...props, onMade() {}, onStarted() {} }) : createElement(AddTeammate, props));
+    return () => closed;
+  };
+  test(`an earlier gallery success arriving last stays ignored (first: ${setup})`, async () => {
+    providers("codex");
+    answers[listPath] = emptyTeam;
+    let finish!: (r: Response) => void;
+    const late = new Promise<Response>(resolve => { finish = resolve; });
+    let calls = 0;
+    answers[galleryPath] = () => ++calls === 1 ? late : unavailable();
+    const props = { slug: "b", onClose() {} };
+    await render(createElement(StrictMode, null, setup
+      ? createElement(FirstTeammate, { ...props, onMade() {}, onStarted() {} }) : createElement(AddTeammate, props)));
+    expect(!!button("Try again")).toBe(true);
+    await act(async () => finish(Response.json(gallery("codex", ["codex"]))));
+    await settle();
+    expect(!!button("Try again")).toBe(true);
+    expect(!!nameField()).toBe(false);
+  });
+  test(`the AI sheet closes first and changing only the AI guards setup (first: ${setup})`, async () => {
+    const closed = await open();
+    await click(button("Change"));
+    await escapeDraft();
+    expect(closed()).toBe(0);
+    expect(button("Discard")).toBeUndefined();
+    await click(button("Change"));
+    const other = [...document.querySelectorAll<HTMLButtonElement>(setup ? ".jn-ai .dk-opt" : ".ro-model")]
+      .find(b => b.textContent?.includes("Claude"))!;
+    await click(other);
+    if (!setup) await click(button("Done"));
+    await escapeDraft();
+    expect(closed()).toBe(0);
+    await click(button("Discard"));
+    expect(closed()).toBe(1);
+  });
+  test(`face and ${setup ? "second teammate" : "role"} guard separately`, async () => {
+    const closed = await open();
+    const original = document.querySelector<HTMLButtonElement>('.jn-faces [aria-checked="true"]')!;
+    await click(document.querySelector<HTMLButtonElement>('.jn-faces [aria-checked="false"]')!);
+    await escapeDraft();
+    expect(closed()).toBe(0);
+    await click(button(/^Cancel/));
+    await click(original);
+    await click(setup ? document.querySelector<HTMLButtonElement>(".jn-door")! : button(/^Someone new/));
+    await escapeDraft();
+    expect(closed()).toBe(0);
+    await click(button(/^Cancel/));
+    await click(setup ? document.querySelector<HTMLButtonElement>(".jn-door")! : button(/^Engineer/));
+    await escapeDraft();
+    expect(closed()).toBe(1);
+  });
+  test(`one delayed Welcome succeeds once (first: ${setup})`, async () => {
+    const closed = await open();
+    const path = "/api/profiles/b/" + (setup ? "teammates/first" : "huddle-presets");
+    let finish!: (result: unknown) => void;
+    answers["POST " + path] = new Promise(resolve => { finish = resolve; });
+    await click(button(/^Welcome/));
+    await click(button(/^Welcome/));
+    await escapeDraft();
+    expect(closed()).toBe(0);
+    expect(sent).toEqual([{ method: "POST", path, body: setup ? { ai: "codex", name: "Codex", also: [] } : {
+      name: "engineer", label: "Engineer", provider: "codex", model: null, effort: null, scope: "global",
+      prompt: "The engineer prompt", gallery: "engineer", mode: "tagged", lead: false, canEdit: true, workspace: "shared",
+    } }]);
+    await act(async () => finish({ default: "codex", teammates: [mate("codex", "codex", { isDefault: true })] }));
+    await settle();
+    expect(closed()).toBe(setup ? 0 : 1);
+    if (setup) expect(button("Go to the board")).toBeTruthy();
+  });
+  test(`name alone guards exit until reverted (first: ${setup})`, async () => {
+    const closed = await open();
+    const field = nameField(), original = field.value;
+    field.focus();
+    await type(field, "Rowan");
+    await escapeDraft();
+    expect(closed()).toBe(0);
+    await click(button(/^Cancel/));
+    expect(document.activeElement === field).toBe(true);
+    expect(field.value).toBe("Rowan");
+    await type(field, original);
+    await escapeDraft();
+    expect(closed()).toBe(1);
+  });
+  test(`protect a pending Welcome and keep failed edits (first: ${setup})`, async () => {
+    const closed = await open();
+    const path = "/api/profiles/b/" + (setup ? "teammates/first" : "huddle-presets");
+    let fail!: (r: Response) => void;
+    answers["POST " + path] = new Promise<Response>(resolve => { fail = resolve; });
+    await type(nameField(), "Rowan");
+    await click(button(/^Welcome Rowan/));
+    await escapeDraft();
+    expect(closed()).toBe(0);
+    expect(button("Discard")).toBeUndefined();
+    expect(nameField().closest("fieldset[disabled][inert]")).toBeTruthy();
+    await click(button(/^Welcome Rowan/));
+    expect(sent.map(r => [r.method, r.path])).toEqual([["POST", path]]);
+    if (setup) expect(sent[0].body).toEqual({ ai: "codex", name: "Rowan", also: [] });
+    if (!setup) answers[listPath] = unavailable();
+    await act(async () => fail(unavailable()));
+    await settle();
+    expect(nameField().value).toBe("Rowan");
+    expect(nameField().closest("fieldset[disabled]")).toBeNull();
+    if (!setup) {
+      answers[listPath] = emptyTeam;
+      await click(button("Try again"));
+      expect(nameField().value).toBe("Rowan");
+      expect(document.body.textContent).toContain("Unavailable");
+    }
+    await escapeDraft();
+    await click(button("Discard"));
+    expect(closed()).toBe(1);
+  });
+}
 
 async function firstDraft() {
   providers("codex");

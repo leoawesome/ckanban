@@ -3,6 +3,9 @@
 // every place that adds a teammate opens it with a board and what to do after: Team, New ticket, an empty list.
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { useSetupVisit } from "./setupVisit";
+import { useSetupGallery } from "./useSetupGallery";
 import { FormError } from "../../components/formParts";
 import { Modal } from "../../components/Modal";
 import { toast } from "../../components/toast";
@@ -10,7 +13,7 @@ import { usePhone } from "../../hooks/usePhone";
 import { useTeammates } from "../../hooks/useTeammates";
 import { api } from "../../lib/api";
 import { reducedMotion } from "../../lib/motion";
-import type { GalleryEntry, TeammateGallery } from "../../lib/api/types/huddle";
+import type { GalleryEntry } from "../../lib/api/types/huddle";
 import { dropLook, saveAvatar, useSavedAvatars } from "../avatar/AvatarFace";
 import { avatarFor, galleryLook, type AvatarLook } from "../avatar/avatarLook";
 import { DeskFace } from "../desk/DeskFace";
@@ -27,21 +30,43 @@ const MAX_DOES = 140;
 /** "Someone new": no gallery entry. */
 const NEW = "";
 
-export function AddTeammate({ slug, onClose, onJoined, onOpen }: {
+type Props = {
   slug: string;
   onClose: () => void;
   /** They joined (or left again with Undo): reload the lists. `name`: the handle, null after Undo. */
   onJoined?: (name: string | null) => void;
   /** Open one who is on the team already. Left out: they are shown but can't be opened. */
   onOpen?: (name: string) => void;
-}) {
+};
+
+export function AddTeammate(props: Props) {
+  return <Setup key={props.slug} {...props} />;
+}
+
+function Setup({ slug, onClose, onJoined, onOpen }: Props) {
   const phone = usePhone();
   const saved = useSavedAvatars();
-  const { mates, reload } = useTeammates(slug);
-  const [gallery, setGallery] = useState<TeammateGallery | null>(null);
+  const { mates, reload, error: listError, retry } = useTeammates(slug);
+  const { gallery, error: galleryError, load } = useSetupGallery(slug);
   const [err, setErr] = useState<string | null>(null);
-  const load = () => api.teammateGallery(slug).then((g) => { setGallery(g); setErr(null); }, (e) => setErr((e as Error).message));
-  useEffect(() => { void load(); }, [slug]);
+  const [retrying, setRetrying] = useState(false);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const form = useRef<HTMLDivElement>(null);
+  const recoverFocus = useRef(false);
+  const loadError = [galleryError, listError].filter(Boolean).join(" ");
+  const tryAgain = async () => {
+    if (retrying) return;
+    recoverFocus.current = true;
+    setRetrying(true);
+    await Promise.all([galleryError && load(), listError && retry()]);
+    setRetrying(false);
+  };
+  useEffect(() => {
+    if (!recoverFocus.current || retrying || (!loadError && !(gallery && mates))) return;
+    recoverFocus.current = false;
+    if (loadError) retryButton.current?.focus();
+    else form.current?.querySelector<HTMLInputElement>("input.jn-name")?.focus();
+  }, [retrying, loadError, gallery, mates]);
 
   const [role, setRole] = useState<string | null>(null);
   const [all, setAll] = useState(false);
@@ -54,6 +79,7 @@ export function AddTeammate({ slug, onClose, onJoined, onOpen }: {
   const [line, setLine] = useState<string | null>(null);
   const [changing, setChanging] = useState(false);
   const [busy, setBusy] = useState(false);
+  const visit = useSetupVisit(busy);
   const ownField = useRef<HTMLTextAreaElement>(null);
   const ownId = useId();
 
@@ -81,6 +107,13 @@ export function AddTeammate({ slug, onClose, onJoined, onOpen }: {
   // It can be added while its AI can't work; the line says so.
   const cant = onAi && !onAi.canRun ? (onAi.atLimit ? (onAi.resetAt ? `Rests till ${clockTime(onAi.resetAt)}.` : "Out of credit now.") : onAi.why) : null;
   const why = runs ? "" : start?.why ?? "";
+
+  const [opening, setOpening] = useState<string | null>(null);
+  // The picker offers animals only. Picking the original one can give it a different tile.
+  const originalFace = faceOf(entry);
+  const dirty = !!own.trim() || name !== was || at !== (short[0]?.name ?? NEW)
+    || face.animal !== originalFace.animal
+    || on?.provider !== first?.provider || on?.model !== first?.model || on?.effort !== first?.effort;
 
   const choose = (e: GalleryEntry | null) => {
     setRole(e?.name ?? NEW);
@@ -110,6 +143,7 @@ export function AddTeammate({ slug, onClose, onJoined, onOpen }: {
       await saveAvatar(handle, face).catch(() => {});
       // Nobody started at new tickets yet: they do.
       if (mates && !mates.default) await api.setDefaultTeammate(slug, handle, "global").catch(() => {});
+      if (!visit.current()) return;
       toast(<><b>@{handle}</b> joined. Call them over with @{handle} on any ticket.</>, {
         tone: "ok",
         // The first one has the new tickets and jobs, and nobody could take them over: no Undo (Team deletes or swaps it later).
@@ -118,6 +152,7 @@ export function AddTeammate({ slug, onClose, onJoined, onOpen }: {
       onJoined?.(handle);
       onClose();
     } catch (e) {
+      if (!visit.current()) return;
       setErr((e as Error).message);
       setBusy(false);
       void reload();
@@ -128,7 +163,7 @@ export function AddTeammate({ slug, onClose, onJoined, onOpen }: {
     if (e?.have) {
       const m = mates?.teammates.find((x) => x.name === e.have!.name);
       return (
-        <button key={e.name} type="button" className="jn-role have" disabled={!onOpen} onClick={() => onOpen?.(e.have!.name)}>
+        <button key={e.name} type="button" className="jn-role have" disabled={!onOpen} onClick={() => dirty ? setOpening(e.have!.name) : onOpen?.(e.have!.name)}>
           <DeskFace mate={{ handle: e.have.name, look: avatarFor(e.have.name, saved) }} size={phone ? 36 : 40} still />
           <span><b>{entryTitle(e.name)}</b><small>On your team as @{e.have.name}{m?.learned ? `, learned ${m.learned}` : ""}</small></span>
         </button>
@@ -161,16 +196,21 @@ export function AddTeammate({ slug, onClose, onJoined, onOpen }: {
 
   // Into the page itself: opened from the Team side panel, it would sit in that panel's layer, under the floating chats.
   return createPortal(
-    <Modal title="Who joins next?" onClose={onClose} className="jn-add" wide focusDialog guard={!busy && !!own.trim()}>
-      <div className="jn jn-join">
+    <Modal dirtyRef={visit.dirtyRef} title="Who joins next?" onClose={() => { if (!busy) onClose(); }} className="jn-add" wide focusDialog guard={!busy && dirty} guardKind="changes">
+      <fieldset disabled={busy} style={{ display: "contents" }} {...(busy && { inert: "" })}>
+      <div className="jn jn-join" ref={form}>
         <JoinStage name={name} look={gallery && mates ? face : null} says={line ?? roleHello(entry?.name ?? null, name)} onPat={setLine}
           plate={gallery && mates ? <NamePlate value={typed ?? was} was={was} onChange={(v) => { setTyped(v === was ? null : v); setLine(null); setErr(null); }} sub={problem ?? does} bad={!!problem} /> : null} />
         <section className="jn-side">
           <div className="jn-in">
-            {!gallery || !mates ? (
-              err ? <div role="alert"><p className="muted">{err}</p><button type="button" className="btn" onClick={() => { void load(); void reload(); }}>Try again</button></div>
-                : <p className="muted" role="status"><span className="spinner" aria-hidden /> One moment…</p>
-            ) : (
+            {loadError && <div role="alert">
+              <p className="muted">{loadError}</p>
+              <button ref={retryButton} type="button" className="btn" disabled={retrying} onClick={() => void tryAgain()}>Try again</button>
+            </div>}
+            {(retrying || (!loadError && (!gallery || !mates))) && (
+              <p className="muted" role="status"><span className="spinner" aria-hidden /> {retrying ? "Trying again…" : "One moment…"}</p>
+            )}
+            {gallery && mates && (
               <>
                 {phone && (
                   <div className="segmented jn-tabs" role="tablist" aria-label="Choose">
@@ -194,6 +234,12 @@ export function AddTeammate({ slug, onClose, onJoined, onOpen }: {
           </div>
         </section>
       </div>
+      </fieldset>
+      {opening && (
+        <ConfirmDialog title="Discard changes?" confirmLabel="Discard" onCancel={() => setOpening(null)} onConfirm={() => onOpen?.(opening)}>
+          Your changes to this teammate will be lost.
+        </ConfirmDialog>
+      )}
       {changing && on && gallery && (
         <RunsOnSheet title={`What does ${name} run on?`} ais={gallery.ais} value={on} note="The name and face you picked will stay."
           onDone={(v) => { setRuns(v); setChanging(false); }} onClose={() => setChanging(false)} />

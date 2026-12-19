@@ -4,6 +4,8 @@
 // that comes the first ticket (FirstTicket), which can be left out. Full screen, on desktop and phone.
 import { useEffect, useRef, useState } from "react";
 import { CheckIcon, DiceIcon } from "../../components/icons";
+import { useSetupVisit } from "./setupVisit";
+import { useSetupGallery } from "./useSetupGallery";
 import { FormError } from "../../components/formParts";
 import { Modal } from "../../components/Modal";
 import { useProviders } from "../../hooks/useProviders";
@@ -22,7 +24,7 @@ import { GetAi, aiHere } from "./GetAi";
 import { AnimalHead, FaceGrid, JoinStage, NamePlate, RunsLine } from "./JoinStage";
 import { firstHello, firstJobs, handleOf, HELLO, nameProblem, SOFTWARE, surpriseLook } from "./joinText";
 
-export function FirstTeammate({ slug, step, onMade, onStarted, onClose }: {
+type Props = {
   slug: string;
   /** Right after the board was made: "3 of 3" in the corner. */
   step?: boolean;
@@ -31,18 +33,19 @@ export function FirstTeammate({ slug, step, onMade, onStarted, onClose }: {
   /** The first ticket started. */
   onStarted: (t: Ticket) => void;
   /** To the board: skipped, looked around first, or done. */
-  onClose: () => void;
-}) {
+  onClose: (completed?: boolean) => void;
+};
+
+export function FirstTeammate(props: Props) {
+  return <Setup key={props.slug} {...props} />;
+}
+
+function Setup({ slug, step, onMade, onStarted, onClose }: Props) {
   const phone = usePhone();
   const saved = useSavedAvatars();
   const providers = useProviders();
-  const [gallery, setGallery] = useState<TeammateGallery | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const load = () => api.teammateGallery(slug).then((g) => { setGallery(g); setLoadError(null); }, (e) => setLoadError((e as Error).message));
-  useEffect(() => {
-    void load();
-    return subscribe((e) => { if (e.type === "claude-signin.updated") void load(); });
-  }, [slug]);
+  const { gallery, error: loadError, load } = useSetupGallery(slug);
+  useEffect(() => subscribe((e) => { if (e.type === "claude-signin.updated") void load(); }), [load]);
 
   const [ai, setAi] = useState<ProviderId | null>(null);
   // null: the AI's own name and face.
@@ -52,13 +55,20 @@ export function FirstTeammate({ slug, step, onMade, onStarted, onClose }: {
   const [line, setLine] = useState<string | null>(null);
   const [changing, setChanging] = useState(false);
   const [busy, setBusy] = useState(false);
+  const visit = useSetupVisit(busy);
   const [err, setErr] = useState<string | null>(null);
   const [made, setMade] = useState<Teammate | null>(null);
 
   const ready = PROVIDERS.filter((id) => gallery?.ais.find((a) => a.id === id)?.ready);
   // The board's own AI first, then the first one signed in. One signed in a moment later never takes the seat.
   const first = gallery && ready.includes(gallery.default.provider) ? gallery.default.provider : ready[0] ?? null;
-  useEffect(() => { if (!ai && first) setAi(first); }, [ai, first]);
+  const initialAi = useRef<ProviderId | null>(null);
+  useEffect(() => {
+    if (!ai && first) {
+      initialAi.current = first;
+      setAi(first);
+    }
+  }, [ai, first]);
   const on = ai ?? first;
 
   const aiName = on ? botName(saved, on) : "";
@@ -83,6 +93,7 @@ export function FirstTeammate({ slug, step, onMade, onStarted, onClose }: {
         await saveAvatar(on, face).catch(() => {});
         if (me.name !== on) await saveAvatar(me.name, face).catch(() => {});
       }
+      if (!visit.current()) return;
       onMade(mates);
       setMade(me);
     } catch (e) {
@@ -94,22 +105,27 @@ export function FirstTeammate({ slug, step, onMade, onStarted, onClose }: {
 
   if (made && face) {
     return (
-      <Modal title={`Give ${made.label} a first ticket`} onClose={() => { if (!busy) onClose(); }} className="jn-full" bare focusDialog>
-        <FirstTicket slug={slug} mate={made} look={face} also={also && second ? second : null} onStarted={onStarted} busy={busy} setBusy={setBusy} />
+      <Modal dirtyRef={visit.dirtyRef} title={`Give ${made.label} a first ticket`} onClose={() => { if (!busy) onClose(true); }} className="jn-full" bare focusDialog>
+        <FirstTicket slug={slug} mate={made} look={face} also={also && second ? second : null} onStarted={(ticket) => { if (visit.current()) onStarted(ticket); }} busy={busy} setBusy={setBusy} />
       </Modal>
     );
   }
   if (!gallery || !on || !face) {
     return (
       <Modal title="Who should sit here?" onClose={onClose} className="jn-full" bare focusDialog>
-        <EmptyDesk loading={!gallery && !loadError} error={loadError} gallery={gallery} onRetry={load} onLook={onClose} step={step} />
+        <EmptyDesk loading={!gallery && !loadError} error={loadError} gallery={gallery} onRetry={load} onLook={() => onClose()} step={step} />
       </Modal>
     );
   }
+  // The picker offers animals only. Picking the original one can give it a different tile.
+  const originalFace = avatarFor(on, saved);
+  const dirty = name !== aiName || on !== (initialAi.current ?? first) || also
+    || face.animal !== originalFace.animal;
   const jobs = firstJobs([on, also ? second : null]);
   const model = startModel(gallery.ais, on, gallery.default);
   return (
-    <Modal title="Meet your first teammate" onClose={onClose} className="jn-full" bare focusDialog>
+    <Modal dirtyRef={visit.dirtyRef} title="Meet your first teammate" guard={!busy && dirty} guardKind="changes" onClose={() => { if (!busy) onClose(); }} className="jn-full" bare focusDialog>
+      <fieldset disabled={busy} style={{ display: "contents" }} {...(busy && { inert: "" })}>
       <div className="jn">
         <JoinStage name={name} look={face} says={says} onPat={setLine}
           plate={<NamePlate value={typed ?? aiName} was={aiName} onChange={(v) => { setTyped(v === aiName ? null : v); setLine(null); setErr(null); }} sub={problem ?? "Your first teammate"} bad={!!problem} />}>
@@ -146,6 +162,7 @@ export function FirstTeammate({ slug, step, onMade, onStarted, onClose }: {
           </div>
         </section>
       </div>
+      </fieldset>
       {changing && (
         <AiSheet name={name} kept={[typed !== null && "name", look && "face"].filter(Boolean).join(" and ")} ais={gallery.ais} providers={providers} value={on}
           onPick={(id) => { setAi(id); if (id !== on) { setAlso(false); setLine(null); } setChanging(false); }} onChecked={load} onClose={() => setChanging(false)} />
