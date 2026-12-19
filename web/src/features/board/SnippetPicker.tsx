@@ -1,11 +1,10 @@
-import { Fragment, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { usePickerPosition } from "../../components/pickerPosition";
+import { Fragment, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { comboAria } from "../../components/SlashPicker";
 import { createPortal } from "react-dom";
 import { useLayer } from "../../lib/layers";
 import { firstLine, listKey, matchSnippets, replaceQuery, snippetQuery } from "./snippetText";
 import { useSnippets } from "./snippets";
-
-const GAP = 6;
 
 /**
  * A row listed before the snippets (the ticket chat's guests: other AIs, then teammates). `insert` replaces the typed
@@ -107,23 +106,12 @@ export function useSnippetPicker({ slug, ref, setValue, lead }: {
     return true;
   };
 
+  const list = usePickerPosition(ref, open, q, on, lead ? "guest" : "snippet");
   let popup: React.ReactNode = null;
   const el = ref.current;
   if (open && el) {
-    const rect = el.getBoundingClientRect();
-    // With guest rows on a narrow screen it takes the whole width (faces and reasons need the room).
-    const wide = !!lead && window.innerWidth < 720;
-    const width = wide ? window.innerWidth - 16 : Math.min(420, window.innerWidth - 16, Math.max(260, rect.width - 24));
-    const style: CSSProperties = { left: wide ? 8 : Math.max(8, Math.min(rect.left + 12, window.innerWidth - width - 8)), width };
-    // Above the textarea when there's room (chat composer sits at the bottom), else below. Above, it never runs past
-    // the top of what is visible (a phone with its keyboard open leaves little room).
-    const top = window.visualViewport?.offsetTop ?? 0;
-    if (rect.top > 260) {
-      style.bottom = window.innerHeight - rect.top + GAP;
-      if (leadRows.length) style.maxHeight = Math.max(160, Math.min(400, rect.top - top - GAP - 8));
-    } else style.top = rect.bottom + GAP;
     popup = createPortal(
-      <div id={listId} className={`snippet-pop${lead ? " guest-pop" : ""}`} role="listbox" aria-label={lead ? "Teammates and snippets" : "Snippets"} style={style} onMouseDown={(e) => e.preventDefault()}>
+      <div ref={list} id={listId} className={`snippet-pop${lead ? " guest-pop" : ""}`} role="listbox" aria-label={lead ? "Teammates and snippets" : "Snippets"} onMouseDown={(e) => e.preventDefault()}>
         {note && <div className="guest-pop-note" role="note">{note}</div>}
         {empty ? (
           <div className="snippet-empty">

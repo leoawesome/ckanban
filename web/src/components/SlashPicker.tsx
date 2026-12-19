@@ -1,10 +1,9 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { usePickerPosition } from "./pickerPosition";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../lib/api";
 import { useLayer } from "../lib/layers";
 import { inlineSlashQuery, insertInlineCommand, matchCommands, SLASH_GROUPS, slashQuery, sourceLabel, type SlashCommand } from "../features/chat/slashText";
-
-const GAP = 6;
 
 /** The textarea's combobox attributes while a picker's list is open (SlashPicker, SnippetPicker). */
 export const comboAria = (listId: string, activeId: string | undefined) => ({
@@ -61,7 +60,6 @@ export function useSlashPicker({ commands, ref, setValue, inline = false }: {
   // Esc closes the picker for this one `/` (chat: until the message no longer starts with "/").
   const dismissed = useRef<number | null>(null);
   const caret = useRef<number | null>(null);
-  const list = useRef<HTMLDivElement>(null);
   const listId = useId();
 
   const matches = query !== null && commands ? matchCommands(commands, query) : [];
@@ -79,11 +77,6 @@ export function useSlashPicker({ commands, ref, setValue, inline = false }: {
     el.setSelectionRange(caret.current, caret.current);
     caret.current = null;
   });
-
-  // Keep the chosen row in view while arrowing through a long list.
-  useLayoutEffect(() => {
-    list.current?.querySelector(".slash-item.on")?.scrollIntoView({ block: "nearest" });
-  }, [active, open]);
 
   const update = () => {
     const el = ref.current;
@@ -131,18 +124,13 @@ export function useSlashPicker({ commands, ref, setValue, inline = false }: {
     return true;
   };
 
+  const list = usePickerPosition(ref, open, q, active, inline ? "inline" : "slash");
   let popup: React.ReactNode = null;
   const el = ref.current;
   if (open && el) {
-    const rect = el.getBoundingClientRect();
-    // Descriptions can sit in a narrow panel: wide enough to read what a skill does anyway.
-    const width = Math.min(560, window.innerWidth - 16, Math.max(inline ? 380 : 300, rect.width - 24));
-    const style: CSSProperties = { left: Math.min(rect.left + 12, window.innerWidth - width - 8), width };
-    if (rect.top > 300) style.bottom = window.innerHeight - rect.top + GAP;
-    else style.top = rect.bottom + GAP;
     let n = 0;
     popup = createPortal(
-      <div ref={list} id={listId} className="snippet-pop slash-pop" role="listbox" aria-label="Slash commands" style={style} onMouseDown={(e) => e.preventDefault()}>
+      <div ref={list} id={listId} className="snippet-pop slash-pop" role="listbox" aria-label="Slash commands" onMouseDown={(e) => e.preventDefault()}>
         {SLASH_GROUPS.map((g) => {
           const items = matches.filter((c) => c.kind === g.kind);
           if (!items.length) return null;
