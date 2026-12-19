@@ -1821,7 +1821,7 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .run-popover { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2h) var(--sp-3h); padding: var(--sp-2h) 0 var(--sp-2); }
 .menu-label .menu-sub { display: block; color: var(--muted); font-size: var(--fs-2xs); font-weight: 400; }
 .head-row2 { min-height: 0; min-width: 0; display: flex; align-items: center; gap: var(--sp-3); padding-top: var(--sp-2h); }
-.ticket-strip { position: relative; min-width: 0; background: var(--surface); overflow: hidden; }
+.ticket-strip { min-width: 0; background: var(--surface); overflow: hidden; }
 .ticket-strip button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 .ticket-strip .tabs {
   position: relative; gap: var(--sp-1); padding: 0 var(--sp-2); box-shadow: none; overscroll-behavior-x: contain;
@@ -1833,16 +1833,10 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .ticket-strip .tabs button::before { content: ""; position: absolute; inset: var(--sp-2) 0; z-index: -1; border-radius: var(--r-sm); }
 .ticket-strip .tabs button.active { color: var(--accent-text); }
 .ticket-strip .tabs button.active::before { inset: auto 0 0; height: 2px; background: var(--text); }
-.ticket-strip .tab-edge {
-  position: absolute; top: 0; z-index: var(--z-raised); width: var(--tap); height: 100%; border: 0; color: var(--muted); cursor: pointer;
-  background: var(--surface-2); box-shadow: var(--shadow-sm);
-}
-.ticket-strip .tab-edge:first-child { left: 0; }
-.ticket-strip .tab-edge:last-child { right: 0; }
 @media (hover: hover) {
-  .ticket-strip .tabs button:not(.active):hover::before, .ticket-strip .tab-edge:hover { background: var(--border); }
+  .ticket-strip .tabs button:not(.active):hover::before { background: var(--border); }
 }
-.ticket-strip .tabs button:active::before, .ticket-strip .tab-edge:active { background: var(--accent-soft); }
+.ticket-strip .tabs button:active::before { background: var(--accent-soft); }
 .ticket-strip button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .head-row2 .tabs .tab-count { margin-left: 0; padding: 0 var(--sp-2); background: var(--border); color: inherit; font-size: var(--fs-xs); font-weight: 600; font-variant-numeric: tabular-nums; }
 .head-row2 .tabs .active .tab-count { background: var(--accent-soft); }

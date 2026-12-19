@@ -37,37 +37,41 @@ test("the visible strip shows only available views, preserves counts and opens t
   expect(document.activeElement).toBe(options[3]);
 });
 
-test("scroll buttons follow overflow without changing the selected view", () => {
+test("overflow scrolls freely without arrow buttons and reveals keyboard selections", () => {
   const pick = mock(() => {});
-  mount(createElement(TicketViews, {
-    tab: "chat", tabs: ["chat", "family", "huddle", "changes", "outputs", "usage"],
-    labels: { ticket: "Ticket", chat: "Chat", family: "Tasks", outputs: "Outputs", changes: "Changes", usage: "Usage", huddle: "Huddle" },
+  const view = (tab: "chat" | "usage") => createElement(TicketViews, {
+    tab, tabs: ["chat", "family", "huddle", "changes", "outputs", "usage"],
+    labels: { ticket: "Ticket", chat: "Chat", family: "Tasks 123/456", outputs: "Outputs 789", changes: "Changes", usage: "Usage", huddle: "Huddle" },
     onPick: pick,
-  }));
+  });
+  mount(view("chat"));
   const strip = document.querySelector<HTMLElement>("[role=tablist]")!;
-  const earlier = document.querySelector<HTMLButtonElement>('[aria-label="Earlier tabs"]')!;
-  const later = document.querySelector<HTMLButtonElement>('[aria-label="Later tabs"]')!;
-  expect(later).toBeTruthy();
-  expect(later.hidden).toBe(true);
+  expect(document.querySelectorAll("button:not([role=tab])")).toHaveLength(0);
   Object.defineProperties(strip, { clientWidth: { value: 300 }, scrollWidth: { value: 420 } });
   // Supply layout and clamped scrolling, which happy-dom does not calculate.
   let left = 0;
   Object.defineProperty(strip, "scrollLeft", { get: () => left, set: n => { left = Math.min(120, Math.max(0, n)); } });
-  for (const arrow of [earlier, later]) Object.defineProperty(arrow, "offsetWidth", { value: 44 });
   Array.from(strip.children).forEach((button, i) => {
     Object.defineProperties(button, { offsetLeft: { value: i * 70 }, offsetWidth: { value: 70 } });
   });
-  strip.dispatchEvent(new Event("scroll"));
-  expect(earlier.hidden).toBe(true);
-  expect(later.hidden).toBe(false);
-  later.click();
-  expect(strip.scrollLeft).toBe(95);
-  later.click();
-  strip.dispatchEvent(new Event("scroll"));
-  expect(earlier.hidden).toBe(false);
-  expect(later.hidden).toBe(true);
-  earlier.click();
-  earlier.click();
-  expect(strip.scrollLeft).toBe(0);
+  for (const position of [120, 20]) {
+    strip.scrollLeft = position;
+    strip.dispatchEvent(new Event("scroll"));
+    act(() => root.render(view("chat")));
+    expect(strip.scrollLeft).toBe(position);
+  }
   expect(pick).not.toHaveBeenCalled();
+
+  for (const [key, tab, index, position] of [
+    ["ArrowLeft", "usage", 5, 120], ["ArrowRight", "chat", 0, 0],
+    ["End", "usage", 5, 120], ["Home", "chat", 0, 0],
+  ] as const) {
+    const selected = strip.querySelector('[aria-selected="true"]')!;
+    act(() => { selected.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); });
+    expect(pick).toHaveBeenLastCalledWith(tab);
+    act(() => root.render(view(tab)));
+    expect(document.activeElement).toBe(strip.children[index]);
+    expect(strip.querySelector('[tabindex="0"]')).toBe(strip.children[index]);
+    expect(strip.scrollLeft).toBe(position);
+  }
 });
