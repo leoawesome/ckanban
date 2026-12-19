@@ -34,7 +34,7 @@ test("downloading, checking and the click itself show progress", () => {
 
 test("installed waits for running work, then restarts", () => {
   const done = install({ state: "installed", version: "0.21.0", changed: true });
-  expect(updateView(ver(), done, quiet(2), local())).toEqual({ kind: "waiting", version: "0.21.0", running: 2 });
+  expect(updateView(ver(), done, quiet(2), local())).toEqual({ kind: "waiting", version: "0.21.0", running: 2, phase: "quiet" });
   expect(updateView(ver(), done, quiet(0), local())).toEqual({ kind: "restarting", version: "0.21.0" });
   expect(updateView(ver(), done, quiet(2), local({ restartAsked: true }))).toEqual({ kind: "restarting", version: "0.21.0" });
 });
@@ -42,8 +42,8 @@ test("installed waits for running work, then restarts", () => {
 test("installed with nothing running spins only when a restart is really wanted", () => {
   const done = install({ state: "installed", version: "0.21.0", changed: true });
   // The restart request got lost: no spinner that never ends.
-  expect(updateView(ver(), done, none, local())).toEqual({ kind: "waiting", version: "0.21.0", running: 0 });
-  expect(waitingText(0)).toBe("Restart the board to start using it.");
+  expect(updateView(ver(), done, none, local())).toEqual({ kind: "waiting", version: "0.21.0", running: 0, phase: null });
+  expect(waitingText({ running: 0, phase: null })).toBe("Restart the board to start using it.");
   expect(updateView(ver(), done, { pending: true, waiting: 0, mode: "holding" }, local())).toEqual({ kind: "restarting", version: "0.21.0" });
 });
 
@@ -78,9 +78,41 @@ test("the restart pill says new work keeps going while it waits", () => {
   expect(restartPill(none, false)).toBeNull();
   expect(restartPill(quiet(2), true)?.text).toBe("Update waiting · 2 running");
   expect(restartPill(quiet(1), false)?.text).toBe("Restart waiting · 1 running");
-  expect(restartPill(quiet(2), false)?.title).toContain("New work keeps starting");
-  expect(restartPill({ pending: true, waiting: 3, mode: "holding" }, false)?.text).toBe("Restarting soon · waiting for 3");
-  expect(restartPill({ pending: true, waiting: 3, mode: "holding" }, false)?.title).toContain("new tickets");
+  expect(restartPill(quiet(2), false)?.title).toContain("New tickets can start");
+  expect(restartPill({ pending: true, waiting: 3, mode: "holding" }, false)?.text).toBe("New tickets wait · 3 running");
+  expect(restartPill({ pending: true, waiting: 3, mode: "holding" }, false)?.title).toContain("New tickets wait");
   // An older daemon without `mode`.
-  expect(restartPill({ pending: true, waiting: 1 }, false)?.text).toBe("Restarting soon · waiting for 1");
+  expect(restartPill({ pending: true, waiting: 1 }, false)?.text).toBe("New tickets wait · 1 running");
+});
+
+test("a second tab sees new tickets wait when a quiet restart starts holding", () => {
+  const done = install({ state: "installed", version: "0.21.0" });
+  for (const waiting of [1, 3]) {
+    const before = updateView(ver(), done, quiet(waiting), local());
+    const hold = updateView(ver(), done, { pending: true, waiting, mode: "holding" }, local());
+    expect(hold).not.toEqual(before);
+    expect(hold).toEqual(updateView(ver(), done, { pending: true, waiting }, local()));
+    if (hold?.kind !== "waiting" || before?.kind !== "waiting") throw Error("Expected waiting notices");
+    expect(waitingText(before)).toContain("New tickets can start");
+    expect(waitingText(hold)).toContain("New tickets wait");
+    expect(waitingText(hold)).toContain("within 2 minutes");
+    expect(waitingText(hold)).not.toContain("can start");
+  }
+  expect(updateView(ver(), done, { pending: true, waiting: 0 }, local())?.kind).toBe("restarting");
+});
+
+test("restart notices agree with the queue and clear after reconnect", () => {
+  const installed = install({ state: "installed", version: "0.21.0" });
+  for (const state of [quiet(1), { pending: true, waiting: 3, mode: "holding" } as const, { pending: true, waiting: 1 }]) {
+    const pill = restartPill(state, false);
+    const banner = updateView(ver(), installed, state, local());
+    if (banner?.kind !== "waiting") throw Error("Expected waiting notice");
+    expect(pill?.title).toContain(waitingText(banner));
+    expect(pill?.title).toContain(state.pending ? "New tickets wait" : "New tickets can start");
+    expect(pill?.title).toContain(state.waiting === 1 ? "1 job is running" : "3 jobs are running");
+    expect(updateView(ver(), installed, state, local({ restartAsked: true }))?.kind).toBe("restarting");
+  }
+  expect(restartPill({ pending: true, waiting: 0 }, false)?.text).toBe("Restarting");
+  expect(restartPill(none, false)).toBeNull();
+  expect(updateView(ver({ updateAvailable: false }), null, none, local())).toBeNull();
 });

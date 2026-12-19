@@ -914,7 +914,7 @@ export function App() {
   const knownTags = useMemo(() => boardTags(tickets), [tickets]);
 
   const updateKey = `update:${version?.latest}`;
-  const pill = restartPill(restart, version?.install.state === "installed");
+  const pill = !boardDown && restartPill(restart, version?.install.state === "installed");
   const pathKey = `path:${missing.join(",")}`;
   const folderKey = `folder:${profile?.slug}`;
   const toggleFilter = (id: FilterId) => setFilters((f) => {

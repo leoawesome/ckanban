@@ -473,7 +473,8 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
 .banner.update-banner { background: var(--surface-2); color: var(--text); }
 .banner.update-banner.wait { background: var(--warn-soft); }
 .banner.update-banner.done { background: var(--ok-soft); }
-.banner.update-banner.fail { background: var(--err-soft); color: var(--err); }
+.banner.update-banner.fail { overflow-wrap: anywhere; background: var(--err-soft); color: var(--err); }
+.banner.update-banner.fail > span:first-child { max-height: 40dvh; overflow-y: auto; }
 .update-banner > .btn { flex: none; }
 .update-line { display: inline-flex; align-items: center; gap: var(--sp-2h); }
 .update-line .spinner { flex: none; }

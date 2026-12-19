@@ -4,7 +4,7 @@ import type { RestartState, UpdateInstall, VersionInfo } from "../../lib/api/typ
 export type UpdateView =
   | { kind: "new"; latest: string; current: string; url: string | null }
   | { kind: "installing"; version: string | null }
-  | { kind: "waiting"; version: string | null; running: number }
+  | { kind: "waiting"; version: string | null; running: number; phase: RestartPhase }
   | { kind: "restarting"; version: string | null }
   | { kind: "restartYourself"; version: string | null }
   | { kind: "done"; version: string }
@@ -42,8 +42,9 @@ export function updateView(v: VersionInfo | null, install: UpdateInstall | null,
     // Run in the foreground: nobody would start it again, so it doesn't restart by itself.
     if (inst.autoRestart === false && !local.restartAsked) return { kind: "restartYourself", version: inst.version };
     // Nothing running and a restart wanted: the quiet restart fires within a moment.
-    if (local.restartAsked || (restart.waiting === 0 && restart.mode)) return { kind: "restarting", version: inst.version };
-    return { kind: "waiting", version: inst.version, running: restart.waiting };
+    const phase = restartPhase(restart);
+    if (local.restartAsked || (restart.waiting === 0 && phase)) return { kind: "restarting", version: inst.version };
+    return { kind: "waiting", version: inst.version, running: restart.waiting, phase };
   }
   if (inst?.state === "failed" && !local.failHidden) {
     return { kind: "failed", reason: inst.error ?? "Something went wrong.", current: v.version };
@@ -60,28 +61,30 @@ export function failReason(reason: string): string {
   return /nothing (was )?changed\.?$/i.test(r) ? r : `${r.replace(/\.?$/, ".")} Nothing was changed.`;
 }
 
-const runs = (n: number) => `${n} running ${n === 1 ? "ticket" : "tickets"}`;
+type RestartPhase = "quiet" | "holding" | null;
 
-/** The waiting line: who it waits for, and that new work keeps starting. */
-export const waitingText = (n: number) =>
-  n === 0 ? "Restart the board to start using it." : `The board restarts when ${n === 1 ? "the running ticket finishes" : `${runs(n)} finish`}. New work keeps starting.`;
+export const restartPhase = (restart: RestartState): RestartPhase =>
+  restart.mode ?? (restart.pending ? "holding" : null);
 
-/**
- * The header pill for a restart (an installed update, or `ckanban restart` on a build from source), with a tooltip
- * that says what really happens. Null: no restart wanted.
- */
-export function restartPill(restart: RestartState, updateInstalled: boolean): { text: string; title: string } | null {
-  const mode = restart.mode ?? (restart.pending ? "holding" : null);
-  if (!mode) return null;
-  const n = restart.waiting;
-  if (mode === "holding") {
-    return {
-      text: `Restarting soon${n > 0 ? ` · waiting for ${n}` : ""}`,
-      title: `The board restarts once ${n === 1 ? "the 1 running ticket finishes" : `the ${n} running tickets finish`}, within 2 minutes; work it cuts off carries on after the restart. Until then new tickets, huddle wakes and Planning interviews wait; your own chat messages are answered as usual.`,
-    };
-  }
+const holdText = "New tickets wait. The board restarts within 2 minutes. Interrupted work resumes afterward.";
+const quietText = "New tickets can start. The board restarts when nothing is running.";
+
+export function waitingText({ phase, running }: { phase: RestartPhase; running: number }) {
+  const count = running === 1 ? "1 job is running." : `${running} jobs are running.`;
+  if (phase === "holding") return `${count} ${holdText}`;
+  if (phase === "quiet") return `${count} ${quietText}`;
+  return "Restart the board to start using it.";
+}
+
+export function restartPill(restart: RestartState, updateInstalled: boolean) {
+  const phase = restartPhase(restart);
+  if (!phase) return null;
+  const running = restart.waiting;
+  if (!running) return { text: "Restarting", title: "The board is restarting." };
   return {
-    text: n === 0 ? "Restarting" : `${updateInstalled ? "Update waiting" : "Restart waiting"} · ${n} running`,
-    title: `${updateInstalled ? "The new version is installed. " : ""}The board restarts by itself the first moment nothing is running. New work keeps starting meanwhile. If it isn't quiet within 6 hours, new work waits and the board restarts within 2 minutes; work it cuts off carries on after the restart.`,
+    text: phase === "holding" ? `New tickets wait · ${running} running` : `${updateInstalled ? "Update" : "Restart"} waiting · ${running} running`,
+    title: waitingText({ phase, running }) + (phase === "holding"
+      ? " Huddle wakes and Planning interviews also wait. Chat replies continue."
+      : " After 6 hours, new tickets wait and the board restarts within 2 minutes."),
   };
 }

@@ -3,7 +3,7 @@ import { CloseIcon } from "../../components/icons";
 import { toast } from "../../components/toast";
 import { api, onReconnect, safeHref } from "../../lib/api";
 import type { RestartState, UpdateInstall, VersionInfo } from "../../lib/api/types/disk";
-import { failReason, updateView, waitingText } from "./updateText";
+import { failReason, restartPhase, updateView, waitingText } from "./updateText";
 
 /** The `at` of the last "You're on vX" this browser has shown: it shows once per update. */
 const SEEN = "ckanban.updateSeen";
@@ -53,7 +53,16 @@ export function UpdateBanner({ version, restart, newHidden, onHideNew, hidden }:
       try { localStorage.setItem(SEEN, just.at); } catch {}
     }
   }, [view?.kind, just]);
-  if (!view || hidden) return null;
+  if (hidden) return null;
+  if (!view) {
+    // A source build has no update banner. On phones the header pill is hidden too.
+    const phase = restartPhase(restart);
+    return phase && (
+      <div className="banner update-banner wait" role="status">
+        <span>{restart.waiting ? waitingText({ phase, running: restart.waiting }) : "The board is restarting."}</span>
+      </div>
+    );
+  }
 
   const start = async () => {
     setAsking(true);
@@ -106,8 +115,11 @@ export function UpdateBanner({ version, restart, newHidden, onHideNew, hidden }:
     case "waiting":
       return (
         <div className="banner update-banner wait has-action" role="status" aria-live="polite">
-          <span><b>{v(view.version)} is installed.</b> {waitingText(view.running)}</span>
-          <button className="btn" title="Restart at once. Running work is cut off and carries on after the restart." onClick={() => void restartNow()}>Restart now</button>
+          <span>
+            <b>{v(view.version)} is installed.</b> {waitingText(view)}{" "}
+            <span id="restart-warning">Restart now interrupts active work{view.phase === "holding" ? "." : ", which resumes afterward."}</span>
+          </span>
+          <button className="btn" aria-describedby="restart-warning" onClick={() => void restartNow()}>Restart now</button>
         </div>
       );
     case "restartYourself":
