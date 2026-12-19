@@ -312,18 +312,25 @@ export const PHONE: Step[] = [
     },
   },
   {
-    step: "Ask tab, open a long quick chat", limitMs: 2500,
-    run: async (c) => {
-      const p = c.page;
+    step: "Teammate icon, open a long quick chat", limitMs: 2500,
+    run: async ({ page }) => {
+      // On a fresh board the icon opens Claude's latest chat (clong in gen-board.ts).
+      const icon = need(await page.rect(`document.querySelector('button.ai-fab[data-ai="claude"]')`), "no Claude icon");
       const t = performance.now();
-      await p.tap(need(await p.rect(NAV("Ask")), "no Ask button"));
-      // The Ask tab shows the chat list, or reopens the last chat; open the long one from the list when shown.
-      const row = `[...document.querySelectorAll('button, a, li, [role=button]')].find(e => /Long quick chat/.test(e.textContent) && e.getBoundingClientRect().height < 200 && e.getBoundingClientRect().height > 0 && !e.closest('header, .topbar'))`;
-      const shown = `document.body.innerText.includes('Done with item 1249')`;
-      need(await p.waitFor(`${row} || ${shown}`, 10_000), "the Ask tab showed neither the chat list nor the chat");
-      if (!(await p.eval<boolean>(shown))) await p.tap(need(await p.rect(row), "no Long quick chat in the list"));
-      const ok = await p.waitFor(shown, 10_000);
-      return { ms: ok === null ? null : performance.now() - t, note: "6,250 entries; tap Ask until its last message shows" };
+      await page.tap(icon);
+      // The ticket transcript has the same ending. Check both the topic and the visible reply in this pane.
+      const ok = await page.waitFor(`(() => {
+        const pane = document.querySelector('.qc-phone');
+        if (pane?.querySelector('.qc-title')?.textContent !== 'Long quick chat') return false;
+        const replies = pane.querySelectorAll('.reply-text');
+        const last = replies[replies.length - 1];
+        if (last?.textContent.trim() !== 'Done with item 1249: the change is on line 12.') return false;
+        const r = last.getBoundingClientRect();
+        return last.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      })()`, 10_000);
+      return { ms: ok === null ? null : performance.now() - t, note: ok === null
+        ? "Long quick chat or its final reply was not visible"
+        : "6,250 entries, Claude tap to final reply" };
     },
   },
 ];
