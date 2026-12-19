@@ -1,8 +1,9 @@
 # offline
 
 The strip under the header while the board (the daemon) doesn't answer this page, over the faded board:
-amber "The board is restarting itself. This page comes back on its own." after a few seconds down, then after about
-5 minutes red "The board couldn't restart itself after 3 tries" with `ckanban fix` and Try again (asks at once).
+an amber connection warning after a few seconds, then after about 5 minutes a red reminder to check the
+connection and the board computer. Try again checks immediately. Suggest `ckanban fix` only if the board
+also fails to open on that computer. Silence alone doesn't tell the page whether the board restarted.
 The page keeps asking quietly and the strip goes when the board answers; the live connection's reconnect refetches.
 
 Whether the board answers is `lib/boardDown.ts` (timings and the check, tested with a fake clock): a request with no

@@ -1,7 +1,7 @@
 // Is the board (the daemon) answering this page? A request that gets no answer at all, or the live connection
 // dropping, makes the page ask GET /api/restart (small, cheap) until it answers. A blip that answers within SHOW_MS
-// shows nothing; past that the page shows "The board is restarting itself", and past GIVE_UP_MS (the watchdog's 3
-// tries are over by then) "The board couldn't restart itself". It keeps asking quietly in both, and the strip goes
+// shows nothing. After SHOW_MS the page reports connection loss and after GIVE_UP_MS it suggests checks.
+// It keeps asking quietly in both states, and the strip goes
 // as soon as an answer comes (the live connection's reconnect then refetches everything).
 // Kept free of DOM and React types so bun tests can drive it with a fake clock.
 
@@ -10,9 +10,9 @@ export type DownState = "up" | "checking" | "down" | "gaveUp";
 
 /** Down this long before the strip shows, so a blip (a quick restart) doesn't flash it. */
 export const SHOW_MS = 4000;
-/** Down this long: the watchdog would have restarted it by now, so say it couldn't. */
+/** After prolonged silence, show connection checks and Try again. */
 export const GIVE_UP_MS = 5 * 60_000;
-/** How often the page asks while down, and once it has given up. */
+/** How often the page asks during brief and prolonged outages. */
 export const PROBE_MS = 2000;
 export const PROBE_SLOW_MS = 10_000;
 /** A request that hangs this long counts as no answer. */

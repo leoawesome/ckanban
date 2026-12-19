@@ -1,7 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { onLost, onReconnect } from "../../lib/api";
 import { boardDown, type DownState } from "../../lib/boardDown";
-import { machine } from "../../lib/host";
 
 /** This page's view of whether the board answers (see lib/boardDown.ts). */
 export function useBoardDown(): DownState {
@@ -18,16 +17,13 @@ export function useBoardDown(): DownState {
   return state;
 }
 
-/**
- * Under the header while the board doesn't answer: amber "restarting itself" (the page comes back on its own), then
- * after about 5 minutes red "couldn't restart itself" with Try again. App fades the board behind it.
- */
+/** Silence tells us how long the page has been waiting, not why the board is unreachable. */
 export function BoardDownStrip({ state }: { state: DownState }) {
   const [trying, setTrying] = useState(false);
   if (state === "down") {
     return (
       <div className="banner down-strip" role="status" aria-live="polite">
-        <span className="update-line"><span className="spinner" aria-hidden />The board is restarting itself. This page comes back on its own.</span>
+        <span className="update-line"><span className="spinner" aria-hidden />Can't reach the board. Retrying automatically.</span>
       </div>
     );
   }
@@ -42,7 +38,7 @@ export function BoardDownStrip({ state }: { state: DownState }) {
   };
   return (
     <div className="banner down-strip fail has-action" role="alert">
-      <span>The board couldn't restart itself after 3 tries. Ask Claude Code to run <code>ckanban fix</code>, or restart your {machine()}.</span>
+      <span>Still can't reach the board. Check your connection and make sure the computer running the board is online. This page will keep checking. If the board won't open on that computer either, run <code>ckanban fix</code> there.</span>
       <button className="btn" disabled={trying} onClick={() => void retry()}>{trying ? "Trying…" : "Try again"}</button>
     </div>
   );

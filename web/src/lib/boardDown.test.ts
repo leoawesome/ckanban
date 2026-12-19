@@ -1,5 +1,5 @@
 // The page's "is the board answering" check (web/src/lib/boardDown.ts): a blip shows nothing, a few seconds down
-// shows "restarting itself", 5 minutes down "couldn't restart", and an answer clears it.
+// shows a connection warning, 5 minutes down adds Try again, and an answer clears it.
 import { expect, test } from "bun:test";
 import { GIVE_UP_MS, PROBE_SLOW_MS, SHOW_MS, createBoardDown, type DownTimers } from "./boardDown";
 
@@ -43,7 +43,7 @@ test("a blip that answers at once shows nothing", async () => {
   expect(t.pending()).toBe(0);
 });
 
-test("down a few seconds shows the restarting strip, and an answer clears it", async () => {
+test("down a few seconds shows the connection warning, and an answer clears it", async () => {
   const t = setup();
   t.down.suspect();
   await t.tick();
