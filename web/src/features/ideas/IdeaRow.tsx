@@ -1,25 +1,24 @@
-import { useDeskName } from "../ticket/DeskName";
 import { useRef, useState } from "react";
 import { api, type Idea, type IdeaCard } from "../../lib/api";
 import { CheckIcon } from "../../components/icons";
-import { checkIdeas } from "./checkIdeas";
 
 /**
  * One idea a run left alone: its title and why, then Check and do it here (a chat message asking this ticket's Claude
  * to judge it and do it if it makes sense), Make a ticket (a new Backlog ticket at once) and Dismiss. Once answered:
- * "Claude is checking this on this ticket", "Made into a ticket" with Open, or "Dismissed". Used by the card's ideas
+ * "Marked for review", "Made into a ticket" with Open, or "Dismissed". Used by the card's ideas
  * chip and the chat's ideas box. `boxBusy`: the box's Check all is sending, so this row's buttons wait.
  */
-export function IdeaRow({ slug, ticketId, idea, card, boxBusy, onOpenTicket, onError }: {
+export function IdeaRow({ slug, ticketId, idea, card, confirmed, onCheck, boxBusy, onOpenTicket, onError }: {
   slug: string;
   ticketId: string;
   idea: Idea;
   card?: IdeaCard;
+  confirmed?: boolean;
+  onCheck: (idea: Idea) => Promise<void>;
   boxBusy?: boolean;
   onOpenTicket?: (id: string) => void;
   onError?: (msg: string) => void;
 }) {
-  const { Who } = useDeskName();
   const [busy, setBusy] = useState<"doing" | "ticket" | "dismissed" | null>(null);
   // Set before the first await, so a double tap within one render sends once.
   const going = useRef(false);
@@ -28,7 +27,7 @@ export function IdeaRow({ slug, ticketId, idea, card, boxBusy, onOpenTicket, onE
     going.current = true;
     setBusy(state);
     try {
-      if (state === "doing") await checkIdeas(slug, ticketId, [idea]);
+      if (state === "doing") await onCheck(idea);
       else await api.answerIdea(slug, ticketId, idea.id, state);
     } catch (e: any) {
       onError?.(e.message);
@@ -50,7 +49,7 @@ export function IdeaRow({ slug, ticketId, idea, card, boxBusy, onOpenTicket, onE
           )}
         </div>
       ) : card?.state === "doing" ? (
-        <div className="idea-done checking">{Who} is checking this on this ticket</div>
+        <div className="idea-done checking">{confirmed ? "Sent for review" : "Marked for review. Delivery unconfirmed. Check this chat for the idea."}</div>
       ) : card?.state === "dismissed" ? (
         <div className="idea-done">Dismissed</div>
       ) : (

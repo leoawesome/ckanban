@@ -26,7 +26,6 @@ import { FixChecksRow } from "../ticket/FixChecks";
 import { bigChangeOf } from "./bigChange";
 import { sameFilesOthers } from "./sameFiles";
 import { IdeasChip } from "../ideas/IdeasChip";
-import { openIdeas } from "../ideas/ideasText";
 import { aiWaitLine, cardFamily, cardNote, folderShareText, folderWaitPill, familyLineText, partChip, cardHuddleLine, HUDDLE_WAIT, waitsForHuddle, HUDDLE_WORKING, huddleLineText, familyWorkingNames, finishMark, foldChips, overCap, previewShown, taskCount, tryLine, signInError, stepAge, stepsShown, stepsText, type FinishMark } from "./cardState";
 import { boardColumnOf } from "./columns";
 import { shapeChip } from "../chat/shapeText";
@@ -261,7 +260,8 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   const [picking, setPicking] = useState(false);
   // What the last run says now behaves differently (or a warning that it named nothing), under its last message.
   // Changes the runs left alone because the ticket didn't ask for them: "N ideas", each one tap from a Backlog ticket.
-  const ideas = !!limit && openIdeas(ticket).length > 0;
+  // Keep pending checks mounted when the last open idea is marked before chat replies.
+  const ideas = !!limit && !!ticket.ideas?.length;
   const tryIt = tryLine(ticket, ownWorking || !!huddleLine, boardColumnOf(ticket));
   // A rough version waits for the user's look (the shape check).
   const shape = shapeChip(ticket, ownWorking || !!huddleLine);
