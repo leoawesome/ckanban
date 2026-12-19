@@ -2369,17 +2369,26 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .live-tab-when.on { color: var(--ok); }
 .live-tab-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 .live-tab-error { color: var(--warn); font-size: var(--fs-xs); }
-.live-tab-body { padding: var(--sp-3) var(--sp-5) var(--sp-5); }
-.live-tab-stage { background: var(--term-bg); border-radius: var(--r-sm); overflow: hidden; display: flex; justify-content: center; }
-.live-tab-full { display: block; max-width: 100%; max-height: 70vh; object-fit: contain; }
-.live-tab-stage .live-tab-empty { position: static; min-height: 200px; color: var(--term-muted); }
+.modal.live-tab-modal { display: flex; flex-direction: column; max-height: 100%; overscroll-behavior: contain; }
+.live-tab-body { display: flex; flex-direction: column; min-height: 0; padding: var(--sp-3) var(--sp-5) var(--sp-5); }
+/* Grow with zoom up to the available height. The image fits both axes of this box at 100%. */
+.live-tab-stage { container-type: size; width: 100%; min-height: 0; max-height: 70dvh; background: var(--term-bg);
+  border-radius: var(--r-sm); overflow: auto; overscroll-behavior: contain; user-select: none; }
+.live-tab-full { display: block; margin: auto; }
+.live-tab-stage:active img { cursor: grabbing !important; }
+.live-tab-zoom { display: flex; flex: none; justify-content: center; align-items: center; gap: var(--sp-3);
+  margin-top: var(--sp-3); font-variant-numeric: tabular-nums; }
+.live-tab-zoom input { width: 45%; height: var(--tap); padding: 0; accent-color: var(--accent); cursor: pointer; }
+.live-tab-zoom .btn { min-height: var(--tap); min-width: var(--tap); }
+.live-tab-stage:has(.live-tab-empty) { height: 200px; }
+.live-tab-stage .live-tab-empty { position: static; color: var(--term-muted); }
 .live-tab-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--sp-3); margin-top: var(--sp-3); font-size: var(--fs-xs); }
 @media (max-width: 720px) {
   .live-tab { margin: var(--sp-3) var(--sp-4) 0; gap: var(--sp-3); }
   .live-tab-thumb { width: var(--live-thumb-w-sm); }
   .live-tab-head .btn { min-height: var(--tap); }
-  .live-tab-full { max-height: 60vh; }
-  .live-tab-body { padding: var(--sp-3) var(--sp-4) calc(var(--sp-4) + env(safe-area-inset-bottom)); }
+  .live-tab-stage { max-height: 60dvh; }
+  .live-tab-body { padding: var(--sp-3) var(--sp-4) var(--sp-4); }
 }
 
 /* A question's photos (QuestionPhotos.tsx): square thumbnails, "+N" on the 4th; a tap opens .photo-modal. */

@@ -3,7 +3,7 @@
 // sheet on phone, a dialog on desktop). It asks the board for a new picture every 3 s (5 s on phone) only while the
 // ticket is open, its run is going and the page is on screen; nothing is asked when nobody looks. Hidden while the run
 // has no tab in a board browser. The picture is the board's (never the AI's) and is never saved.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Modal } from "../../components/Modal";
 import { usePhone } from "../../hooks/usePhone";
 import { api, type LiveTabShot } from "../../lib/api";
@@ -45,12 +45,64 @@ export function LiveTabCard({ slug, ticketId, running }: { slug: string; ticketI
       {big && (
         <Modal title={`Browser: ${name}`} subtitle={<span className="live-tab-url" title={shot.url}>{address}</span>} onClose={() => setBig(false)} wide className="live-tab-modal">
           <div className="live-tab-body">
-            <div className="live-tab-stage">{picture("live-tab-full")}</div>
+            {blank ? <div className="live-tab-stage">{picture("live-tab-full")}</div>
+              : <ZoomPicture src={shot.src} alt={`The task's browser tab: ${shot.title || address}`} />}
             <div className="live-tab-foot">{status}<span className="muted">Refreshes every {every} s while this is open</span></div>
           </div>
         </Modal>
       )}
     </section>
+  );
+}
+
+// Keep the same scroll container across live frames. Only a zoom change moves its centre.
+function ZoomPicture({ src, alt }: { src: string; alt: string }) {
+  const stage = useRef<HTMLDivElement>(null);
+  const [ratio, setRatio] = useState(1);
+  const [zoom, setZoom] = useState(100);
+  const centre = useRef({ x: 0.5, y: 0.5 });
+  const drag = useRef({ x: 0, y: 0 });
+
+  function changeZoom(next: number) {
+    const el = stage.current!;
+    centre.current = {
+      x: (el.scrollLeft + el.clientWidth / 2) / el.scrollWidth,
+      y: (el.scrollTop + el.clientHeight / 2) / el.scrollHeight,
+    };
+    setZoom(next);
+  }
+
+  useLayoutEffect(() => {
+    const el = stage.current!;
+    el.scrollLeft = el.scrollWidth * centre.current.x - el.clientWidth / 2;
+    el.scrollTop = el.scrollHeight * centre.current.y - el.clientHeight / 2;
+  }, [zoom]);
+
+  return (
+    <>
+      <div ref={stage} className="live-tab-stage" tabIndex={0} role="region" aria-label="Browser picture"
+        style={{ aspectRatio: ratio * 100 / zoom }}
+        onPointerDown={e => {
+          if (zoom === 100 || e.pointerType === "touch" || e.button !== 0 || e.target === e.currentTarget) return;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          drag.current = { x: e.clientX + e.currentTarget.scrollLeft, y: e.clientY + e.currentTarget.scrollTop };
+        }}
+        onPointerMove={e => {
+          if (e.pointerType === "touch" || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+          e.currentTarget.scrollLeft = drag.current.x - e.clientX;
+          e.currentTarget.scrollTop = drag.current.y - e.clientY;
+        }}>
+        <img className="live-tab-full" draggable={false} alt={alt} src={src}
+          onLoad={({ currentTarget: img }) => setRatio(img.naturalWidth / img.naturalHeight)}
+          style={{ width: `min(${zoom}cqw, ${zoom * ratio}cqh)`, cursor: zoom > 100 ? "grab" : undefined }} />
+      </div>
+      <div className="live-tab-zoom">
+        <input type="range" aria-label="Zoom" min={100} max={400} step={10} value={zoom}
+          aria-valuetext={`${zoom}%`} onChange={e => changeZoom(e.currentTarget.valueAsNumber)} />
+        <strong>{zoom}%</strong>
+        <button className="btn" type="button" onClick={() => changeZoom(100)}>Fit</button>
+      </div>
+    </>
   );
 }
 
