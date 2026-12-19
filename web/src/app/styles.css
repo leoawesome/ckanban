@@ -6459,6 +6459,9 @@ label.bset-row.disabled { cursor: default; }
 .ft-row:hover { background: var(--surface-2); }
 .ft-row.me { background: var(--info-soft); }
 .ft-row.peeked { outline: 1px solid var(--border); }
+@media (min-width: 721px) {
+  .ft-row.peeked .ft-actions { flex-basis: 100%; flex-wrap: wrap; justify-content: flex-end; }
+}
 .ft-row.group .ft-title { font-weight: 600; }
 .ft-chev { flex: none; width: 14px; border: 0; background: none; padding: 0; color: var(--muted); font-size: var(--fs-2xs); cursor: pointer; line-height: 1.6; }
 .ft-chev.none { cursor: default; }
@@ -6503,12 +6506,10 @@ label.bset-row.disabled { cursor: default; }
   .ft-row { row-gap: 0; }
   .ft-actions { flex-basis: 100%; flex-wrap: wrap; gap: 0 var(--sp-5); padding-left: var(--sp-6); font-size: var(--fs-xs); }
   .ft-actions > * { min-height: 36px; display: inline-flex; align-items: center; margin: 0; }
-  /* Phone menus sit above dialogs. Keep the report opener mounted for focus return. */
-  .family-tab > .menu-sheet:has(~ .modal-overlay .ft-report) { display: none; }
   .ft-report > .btn { min-height: var(--tap); }
-  .ft-peek .ft-peek-btns { flex-wrap: wrap; }
+  .modal .ft-peek { border: none; padding: 0 var(--sp-5) var(--sp-5); }
   .ft-peek .ft-peek-btns .btn { min-height: 44px; }
-  .ft-peek-close { margin-left: auto; }
+  .family-tab .ft-open { min-height: var(--tap); }
 }
 @media (max-width: 380px) { .ft-actions { padding-left: 0; } }
 .ft-cost { margin-left: auto; font-variant-numeric: tabular-nums; }
@@ -6518,9 +6519,9 @@ label.bset-row.disabled { cursor: default; }
 .ft-st.prob { background: var(--err-soft); color: var(--err); }
 .ft-st.you { background: var(--warn-soft); color: var(--warn); }
 .ft-peek { border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-3h) var(--sp-4); }
-.ft-peek h3 { margin: 0 0 var(--sp-2); font-size: var(--fs-sm); }
-.ft-peek-sum { font-size: var(--fs-sm); line-height: 1.5; margin: var(--sp-2) 0; }
-.ft-peek-btns { display: flex; gap: var(--sp-2h); margin-top: var(--sp-3); }
+.ft-peek-close { margin-left: auto; }
+.ft-peek-sum { overflow: auto; max-height: 35dvh; overflow-wrap: anywhere; font-size: var(--fs-sm); line-height: 1.5; margin: var(--sp-2) 0; }
+.ft-peek-btns { display: flex; flex-wrap: wrap; gap: var(--sp-2h); margin-top: var(--sp-3); }
 .ft-report { max-height: 70vh; overflow-y: auto; }
 
 .gather { display: flex; flex-direction: column; gap: var(--sp-3); }

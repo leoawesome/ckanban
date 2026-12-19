@@ -5,7 +5,7 @@ import { PlanLine } from "../board/PlanLine";
 import { PlanSteps } from "../board/PlanSteps";
 import { planLive, progressLine } from "../board/runPlan";
 import { resolveRun, runText } from "../../lib/models";
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, COLUMNS, type FamilyViewRow, type Profile, type Ticket } from "../../lib/api";
 import { childrenByParent, familyOf, runsTasks, familyState, featureRows, featureTasks, groupsOf, groupSummary, hideableCard, MAX_LEVEL, matchWords, newestFirst, settled, STATE_WORDS, shownState, subFeatureState, type FamilyRow, type FamilyState } from "./family";
 import { ChatBot, ClaudeFace } from "../chat/ConvTurn";
@@ -23,7 +23,8 @@ import { StatusBlock, useFeatureStatus } from "../ticket/StatusBlock";
 import { timeAgo } from "../../lib/time";
 import { toast } from "../../components/toast";
 import { Markdown } from "../chat/Transcript";
-import { MenuSheet } from "../../components/MenuSheet";
+import { afterBackSteps } from "../../app/backEntry";
+import { useLayer } from "../../lib/layers";
 import { usePhone } from "../../hooks/usePhone";
 import { usePlanRate } from "../../hooks/usePlanTotals";
 import { planOf, planPct, usdToPlanPct } from "../../lib/plan";
@@ -126,7 +127,7 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
   const stateOf = (t: Ticket): FamilyState => familyState(t, view.get(t.id)?.needsYou ?? (!!t.attention && t.attention.kind !== "review"));
   // Folded: groups whose children are all settled, unless the user opened them (and the one holding the opened ticket).
   const [open, setOpen] = useState<Record<string, boolean>>(saved?.open ?? {});
-  const [preview, setPeek] = useState<{ id: string; offset: number } | null>(null);
+  const [preview, setPeek] = useState<{ id: string; offset: number; button: HTMLButtonElement } | null>(null);
   const peek = preview?.id;
   // Tasks whose plan is unfolded under their row (kept while the tab stays open).
   const [planOpen, setPlanOpen] = useState<Record<string, boolean>>(saved?.planOpen ?? {});
@@ -140,6 +141,23 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
   const peeked = peek ? rows.find((r) => r.ticket.id === peek) : undefined;
   useLayoutEffect(() => setReport(null), [slug, ticket.id, peeked?.ticket.id]);
   const phone = usePhone();
+
+  const result = peek ? view.get(peek) : undefined;
+  const previewBox = useRef<HTMLDivElement>(null);
+  const closePreview = () => {
+    setPeek(null);
+    if (!preview?.button.isConnected) return;
+    const panel = section.current!.parentElement!;
+    panel.scrollTop += offset(preview.button) - preview.offset;
+    preview.button.focus({ preventScroll: true });
+  };
+  useLayer(closePreview, { active: !phone && !!peeked, escapeOnly: true });
+  useLayoutEffect(() => {
+    if (phone || !previewBox.current || !preview?.button.isConnected) return;
+    const panel = section.current!.parentElement!;
+    const overflow = previewBox.current.getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom;
+    panel.scrollTop += Math.min(offset(preview.button), Math.max(0, overflow));
+  }, [preview, phone, result?.summary, result?.report]);
 
   const below = (id: string): Ticket[] => (kids.get(id) ?? []).flatMap((c) => [c.ticket, ...(c.ticket.main ? [] : below(c.ticket.id))]);
   const [acting, setActing] = useState<string | null>(null);
@@ -214,7 +232,6 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
     if (r.depth === 0 || !holds(r, kids) || isOpen(r)) return own;
     return below(r.ticket.id).reduce((n, k) => n + used(k), own);
   };
-  const pv = peeked && view.get(peeked.ticket.id);
   const groupOf = (id: string) => {
     const at = rows.findIndex((r) => r.ticket.id === id);
     return rows.slice(0, at).findLast((r) => r.depth === 1 && r.depth < rows[at].depth)?.ticket.title ?? null;
@@ -249,6 +266,26 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
       open: expanded, planOpen, done: doneIsOpen, shown: doneShown });
     onOpenTicket(id);
   };
+  const summary = preview && peeked && (
+    <div ref={previewBox} className="ft-peek" id={`ft-preview-${peek}`}>
+      <div className="muted small">
+        {[groupOf(peeked.ticket.id), runLabel(peeked.ticket),
+          result?.finishedAt ? `finished ${timeAgo(result.finishedAt)}` : peeked.ticket.running ? "working now" : columnLabel(peeked.ticket.status)].filter(Boolean).join(" · ")}
+      </div>
+      {result?.summary ? <div className="ft-peek-sum"><Markdown text={result.summary} /></div> : <p className="muted small">No result yet.</p>}
+      <div className="ft-peek-btns">
+        {peeked.ticket.id !== ticket.id && <button className="btn small" onClick={() => {
+          const open = () => openTask(peeked.ticket.id, preview.offset);
+          if (!phone) return open();
+          // Save the return position on Tasks after the sheet entry has popped.
+          setPeek(null);
+          afterBackSteps(open);
+        }}>Open ticket</button>}
+        {result?.report && <button className="btn small" onClick={e => { e.currentTarget.focus(); void readReport(peeked.ticket); }}>Read report</button>}
+        {!phone && <button className="btn small ft-peek-close" onClick={closePreview}>Close</button>}
+      </div>
+    </div>
+  );
   const treeRow = (r: FamilyRow<Ticket>) => {
     const t = r.ticket;
     const group = holds(r, kids) && r.depth > 0;
@@ -269,7 +306,14 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
         <span className="ft-face" aria-hidden><ChatBot.Provider value={ticketProvider(t, profile)}><ClaudeFace mood={familyMood(groupState)} size={24} /></ChatBot.Provider></span>
         {/* The title and its line open a short summary of the task (keyboard: Tab, then Enter). */}
         <div className="ft-body">
-        <button type="button" className="ft-open" onClick={(e) => setPeek(peek === t.id ? null : { id: t.id, offset: offset(e.currentTarget) })} aria-expanded={peek === t.id} title={t.title}>
+        <button type="button" className="ft-open" aria-haspopup={phone ? "dialog" : undefined}
+          aria-controls={peek === t.id ? `ft-preview-${t.id}` : undefined}
+          onClick={(e) => {
+            if (peek === t.id) return closePreview();
+            const button = e.currentTarget;
+            button.focus({ preventScroll: true });
+            setPeek({ id: t.id, offset: offset(button), button });
+          }} aria-expanded={peek === t.id} title={t.title}>
           <span className="ft-title">{subRow(r) && <span className="part-chip ft-sub">Sub-feature</span>}{t.title}</span>
           <span className="ft-meta">
             {subRow(r)
@@ -281,6 +325,7 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
             {v && cost(r) > 0 && <span className="ft-cost" title="Share of your 5-hour window">{planPct(cost(r))}</span>}
           </span>
         </button>
+        {!phone && peek === t.id && summary}
         {/* Its plan's line sits outside the title button: it is its own button that unfolds the plan under the row. */}
         {!group && !subRow(r) && <RowPlan t={t} v={v} open={!!planOpen[t.id]} onToggle={() => setPlanOpen((o) => ({ ...o, [t.id]: !o[t.id] }))} />}
         </div>
@@ -354,22 +399,14 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
           <p>It gets its own card, chat and tasks, and stays part of {rows[0]?.ticket.title ?? "this feature"}. This can't be undone from the Tasks tab.</p>
         </ConfirmDialog>
       )}
-      {peeked && (
-        <MenuSheet onClose={() => setPeek(null)}>
-        <div className="ft-peek" role={phone ? "dialog" : undefined} aria-label={phone ? peeked.ticket.title : undefined}>
-          <h3>{peeked.ticket.title}</h3>
-          <div className="muted small">
-            {[groupOf(peeked.ticket.id), runLabel(peeked.ticket),
-              pv?.finishedAt ? `finished ${timeAgo(pv.finishedAt)}` : peeked.ticket.running ? "working now" : columnLabel(peeked.ticket.status)].filter(Boolean).join(" · ")}
-          </div>
-          {pv?.summary ? <div className="ft-peek-sum"><Markdown text={pv.summary} /></div> : <p className="muted small">No result yet.</p>}
-          <div className="ft-peek-btns">
-            {peeked.ticket.id !== ticket.id && <button className="btn small" onClick={() => openTask(peeked.ticket.id, preview!.offset)}>Open ticket</button>}
-            {pv?.report && <button className="btn small" onClick={() => void readReport(peeked.ticket)}>Read report</button>}
-            {phone && <button className="btn small ft-peek-close" onClick={() => setPeek(null)}>Close</button>}
-          </div>
-        </div>
-        </MenuSheet>
+      {phone && peeked && (
+        <Modal title={peeked.ticket.title} onClose={closePreview} onKeys={e => {
+          // On phones Modal starts on the dialog itself, before its first Tab stop.
+          if (e.target !== e.currentTarget || e.key !== "Tab" || !e.shiftKey) return;
+          e.preventDefault();
+          const buttons = e.currentTarget.querySelectorAll("button");
+          buttons[buttons.length - 1]?.focus();
+        }}>{summary}</Modal>
       )}
       {gathering && <GatherDialog slug={slug} top={top} tickets={tickets} onClose={() => setGathering(false)} onError={onError} />}
       {report && peeked && report.id === peeked.ticket.id && (

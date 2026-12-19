@@ -140,3 +140,46 @@ for (const scenario of ["loading", "late success", "late error", "ABA", "board",
     }
   });
 }
+
+for (const phone of [false, true]) {
+  test(phone ? "phone preview owns focus and a Back step" : "desktop preview follows its trigger and closes back to it", async () => {
+    const panel = document.createElement("div");
+    document.body.append(panel);
+    const root = createRoot(panel);
+    const ticket = { id: "root", title: "Project", status: "ready" } as Ticket;
+    const tickets = [ticket, ...["Amber", "Blue"].map(title =>
+      ({ id: title, title, status: "ready", partOf: ticket.id } as Ticket))];
+    history.replaceState({ ckDepth: 1 }, "", "#/b/root?tab=family");
+    const width = window.innerWidth;
+    window.happyDOM.setInnerWidth(phone ? 390 : 1280);
+    try {
+      await act(async () => root.render(<FamilyTab slug="b" profile={{ slug: "b" } as Profile} ticket={ticket}
+        tickets={tickets} planTasks={[]} onError={() => {}} onOpenTicket={() => {}} onAddMore={() => {}} />));
+      const row = panel.querySelector<HTMLButtonElement>('.ft-open[title="Amber"]')!;
+      row.focus();
+      await act(async () => row.click());
+      const preview = panel.querySelector(".ft-peek")!;
+      if (phone) {
+        expect(preview.closest('[aria-modal="true"]')?.contains(document.activeElement)).toBe(true);
+        expect(history.state.ckDepth).toBe(2);
+        const reverse = new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true });
+        document.activeElement!.dispatchEvent(reverse);
+        expect(reverse.defaultPrevented).toBe(true);
+        expect(document.activeElement?.textContent).toBe("Open ticket");
+      } else {
+        expect(row.nextElementSibling === preview).toBe(true);
+        expect(row.getAttribute("aria-controls")).toBe(preview.id);
+        expect(history.state.ckDepth).toBe(1);
+      }
+      const close = panel.querySelector<HTMLButtonElement>(".ft-peek-close, .modal-head button")!;
+      close.focus();
+      await act(async () => close.click());
+      expect(document.activeElement === row).toBe(true);
+      expect(panel.querySelector(".ft-peek")).toBeNull();
+    } finally {
+      act(() => root.unmount());
+      panel.remove();
+      window.happyDOM.setInnerWidth(width);
+    }
+  });
+}
