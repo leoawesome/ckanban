@@ -185,8 +185,29 @@ pub fn parse_procargs(b: &[u8]) -> Option<(String, String)> {
 mod tests {
     use super::*;
 
+    // A sibling test spawning a program briefly gives its child every socket here,
+    // including the caller end. Run each ownership check in its own process.
+    fn isolated_socket_test() -> bool {
+        const KEY: &str = "CKANBAN_SOCKET_TEST";
+        let thread = std::thread::current();
+        let name = thread.name().unwrap();
+        if std::env::var(KEY).as_deref() == Ok(name) {
+            return true;
+        }
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name])
+            .env(KEY, name)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        false
+    }
+
     #[test]
     fn finds_both_ends_of_a_loopback_connection_like_lsof() {
+        if !isolated_socket_test() {
+            return;
+        }
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let c = std::net::TcpStream::connect(l.local_addr().unwrap()).unwrap();
         let (_s, _) = l.accept().unwrap();
@@ -207,6 +228,9 @@ mod tests {
     /// It is not the caller: counted as one, the user's browser was refused, and stayed refused on that connection.
     #[test]
     fn a_program_holding_the_servers_end_is_not_the_caller() {
+        if !isolated_socket_test() {
+            return;
+        }
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let c = std::net::TcpStream::connect(l.local_addr().unwrap()).unwrap();
         let (s, _) = l.accept().unwrap();

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
 import { phone, writeRemoteJson } from "./phone";
-import { Scripts, scriptDir, sessionSaved, settled, view } from "./runs";
+import { Scripts, scriptDir, startedFeature, sessionSaved, settled, view } from "./runs";
 
 const base = "/api/profiles/request";
 const force = "Force restart the board now";
@@ -38,10 +38,13 @@ test("one direct request interrupts active work, resumes it and confirms once", 
   try {
     const id = await setup(d);
     const chat = base + "/tickets/" + id;
-    const work = (await d.api("POST", base + "/tickets", {
-      title: "Working", partOf: id, status: "ready", mode: "auto",
+    const parent = await startedFeature(d, "request");
+    const made = await d.api("POST", base + "/tickets", {
+      title: "Working", partOf: parent, status: "ready", mode: "auto",
       body: "Do " + s.set("cut", [{ waitFile: join(s.dir, "never") }, { summary: "Finished after restart." }]),
-    })).data;
+    });
+    expect(made.status).toBe(201);
+    const work = made.data;
     await until(() => s.runs("cut").length === 1, 60000, "work started");
     const session = (await view(d, "request", work.id)).sessionId;
     await sessionSaved(d, s.runs("cut")[0].cwd, session, 60000);

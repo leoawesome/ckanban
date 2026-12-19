@@ -165,7 +165,12 @@ test("a PATCH of the AI on a ticket paused at its limit waits for Resume before 
 }, 90_000);
 
 test("a Gemini ticket hands off to Grok", async () => {
-  const t = (await d.api("POST", `${P}/tickets`, { title: "Rename the menu", body: "Call it Tools.", provider: "gemini", mode: "auto", status: "ready" })).data;
+  const created = await d.api("POST", `${P}/tickets`, {
+    title: "Rename the menu", body: "## Target design\nUser skipped mockups\nAgreed design: Call it Tools.",
+    provider: "gemini", mode: "auto", status: "ready",
+  });
+  expect(created.status).toBe(201);
+  const t = created.data;
   const done = await until(async () => {
     const x = await ticket(t.id);
     return x.outcome && !x.running ? x : null;

@@ -40,7 +40,9 @@ async function script(d: Daemon, check: boolean): Promise<Step[]> {
   want(await call("board", "POST", "/api/profiles", { name: "Fam", path: d.project }), 201, "board");
 
   // A feature with groups, a round, tickets two levels deep and a sub-feature.
-  const top = await make("top", { title: "The feature", body: "Ship it." });
+  // Model an existing feature in Review. Testing rounds require a started feature,
+  // and this recording covers family writes without launching any work.
+  const top = await make("top", { title: "The feature", body: "Ship it.", status: "review" });
   const g1 = await make("group", { title: "Phase one", kind: "group", partOf: top.id });
   const a = await make("a", { title: "Step a", partOf: g1.id, tags: ["x"] });
   const r1 = await make("round", { title: "whatever", kind: "round", partOf: g1.id });
@@ -120,6 +122,11 @@ async function script(d: Daemon, check: boolean): Promise<Step[]> {
 
   // A new feature that gathers tickets; deleting a feature's top unlinks its family.
   const lone = await make("lone", { title: "Lone" });
+  const refused = await d.api("POST", `${P}/tickets`, { title: "Too early", kind: "round", partOf: lone.id });
+  if (check) {
+    expect(refused.status).toBe(400);
+    expect(refused.data.error).toContain("Still in Planning");
+  }
   const nf = await call("new feature", "POST", `${P}/tickets`, { title: "New feature", main: true, gather: [{ id: lone.id, group: null }, { id: "t_20000101_none" }] });
   want(nf, 201, "new feature");
   want(await call("delete top", "DELETE", T((nf.data as any).id)), 204, "delete top");

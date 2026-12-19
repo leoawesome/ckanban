@@ -5,6 +5,14 @@ import { join } from "node:path";
 import { type Daemon, until } from "./daemon";
 import { readJsonl } from "./files";
 
+/** Start a feature as the owner and wait until its first run releases the folder. */
+export async function startedFeature(d: Daemon, slug: string, title = "Anchor"): Promise<string> {
+  const r = await d.api("POST", `/api/profiles/${slug}/tickets`, { title, body: "", status: "ready", mode: "auto" });
+  if (r.status !== 201 || !r.data.main) throw new Error(`Start feature: ${r.status} ${r.text}`);
+  await settled(d, slug, r.data.id, t => t.status === "review" && t.outcome === "done");
+  return r.data.id;
+}
+
 /** A fake Claude step (see FAKE_SCRIPT_DIR in test/fixtures/fake-claude.ts). */
 export interface Step {
   mode?: string;

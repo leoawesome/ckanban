@@ -148,7 +148,9 @@ describe("a main ticket's tool ticket merges into its copy, then the main ticket
   let tool: any;
 
   test("the main ticket's run creates a tool ticket; it starts from the main copy, commits and merges into it", async () => {
+    const gate = s.gate("tool");
     const toolTag = s.set("tool", [{
+      waitFile: gate.file,
       files: { "feature.txt": "from the tool ticket\n" },
       sh: ["git add feature.txt", "git commit -q -m 'add feature'"],
       calls: [{ method: "POST", path: `${T(SLUG)}/{ticket}/merge-into-main` }, { method: "POST", path: `${T(SLUG)}/{ticket}/merge-into-main` }],
@@ -167,14 +169,20 @@ describe("a main ticket's tool ticket merges into its copy, then the main ticket
     expect(comments(SLUG, tool.id).some((c) => c.text.startsWith(`Tool ticket of ${main.id}`))).toBe(true);
 
     // The board starts the step on its own; it merges once (the second call has nothing new).
-    await until(() => s.out("tool").length === 2, 60_000, "tool run's merge calls");
+    // The merged copy can disappear as soon as the run ends.
+    try {
+      await until(() => s.out("tool").length === 2, 60_000, "tool run's merge calls");
+      const live = await view(d, SLUG, tool.id);
+      expect(live.worktree).toBe(join(dirname(d.project), ".ckanban-worktrees", SLUG, tool.id));
+      expect(s.runs("tool")[0].cwd).toBe(real(live.worktree));
+    } finally {
+      gate.release();
+    }
     const m = await settled(d, SLUG, main.id);
     expect(m.main).toBe(true);
     expect(m.branch).toStartWith(`ck/${main.id}-`);
     const t = await settled(d, SLUG, tool.id, (x) => x.outcome === "done");
     expect(t.branch).toStartWith(`ck/${tool.id}-build-the-feature`);
-    expect(t.worktree).toBe(join(dirname(d.project), ".ckanban-worktrees", SLUG, tool.id));
-    expect(s.runs("tool")[0].cwd).toBe(real(t.worktree));
     // The tool ticket's copy started from the main ticket's branch (the fast-forward merge below needs that).
 
     const [first, second] = s.out("tool");

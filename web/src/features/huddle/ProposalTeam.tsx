@@ -127,8 +127,8 @@ export function ProposalTeam({ children, slug, owner, presets, tickets, hostId, 
   return <>
     <div className="hp-owner">
       <TeammateAvatar name={owner} size={32} />
-      <span className="hp-grow"><b>@{owner}</b> · Ticket owner<small>{hostAt >= 0 ? "Handles decisions and the final report" : "Runs the huddle and reports back"}</small></span>
-      <Select ariaLabel="When the ticket owner replies" value={draft.mainMode ?? byName.get("main")?.mode ?? "monitor"}
+      <span className="hp-grow"><b>@{owner}</b> · On this ticket<small>{hostAt >= 0 ? "Handles decisions and the final report" : "Runs the huddle and reports back"}</small></span>
+      <Select ariaLabel={`When @${owner} replies`} value={draft.mainMode ?? byName.get("main")?.mode ?? "monitor"}
         options={modes} onChange={mainMode => setDraft({ ...draft, mainMode })} />
     </div>
     <div className="hp-bar">
@@ -152,7 +152,7 @@ export function ProposalTeam({ children, slug, owner, presets, tickets, hostId, 
           <TeammateAvatar name={p?.name ?? seat.handle} size={40} ai={seat.now} />
           <button className="hp-grow hp-plain" aria-expanded={visible} onClick={toggle}>
             <b>{name}{count > 1 && ` × ${count}`}</b>{" "}
-            {host && <span className="pill host">{count > 1 ? "First copy hosts" : "Host"}</span>}
+            {host && <span className="pill host">{count > 1 ? "First copy leads" : "Huddle lead"}</span>}
             {temp && <span className="pill lead">Temporary</span>}
             <small>{temp ? "One-time role" : p ? roleText(p) : row.preset}
               {lead && " · Can add teammates"}{edits && " · Changes files in its own copy"}</small>
@@ -172,7 +172,7 @@ export function ProposalTeam({ children, slug, owner, presets, tickets, hostId, 
               <label>Qty <input type="number" min={1} max={count + remaining} value={count} disabled={row.host}
                 onChange={e => patch({ count: Math.max(1, Math.min(count + remaining, Math.round(+e.target.value))) })} /></label>
               {lead && (count === 1 || host) && <button className="btn" aria-pressed={!!host} onClick={() => setDraft({ ...draft,
-                ownerHosts: host || undefined, rows: draft.rows.map(r => ({ ...r, host: r.key === key && !host || undefined })) })}>{host ? "Let owner run it" : "Make host"}</button>}
+                ownerHosts: host || undefined, rows: draft.rows.map(r => ({ ...r, host: r.key === key && !host || undefined })) })}>{host ? `Let @${owner} lead` : "Lead huddle"}</button>}
               <button className="btn ghost" onClick={() => setDraft({ ...draft, rows: draft.rows.filter(r => r.key !== key) })}>Remove</button>
             </div>
             <div className="hp-bar">
@@ -195,7 +195,7 @@ export function ProposalTeam({ children, slug, owner, presets, tickets, hostId, 
     <div className="hp-bar hp-budget">
       <label>Budget $ <input type="number" min={1} value={draft.maxCostUsd} aria-label="Budget in dollars"
         onKeyDown={e => { if (e.key === "Enter") start(); }} onChange={e => setDraft({ ...draft, maxCostUsd: +e.target.value })} /></label>
-      <small className="hp-grow" aria-live="polite">{size} of {DEFAULT_MAX} seats including the owner{pct && ` · ${pct} of a 5-hour window`}</small>
+      <small className="hp-grow" aria-live="polite">{size} of {DEFAULT_MAX} seats including @{owner}{pct && ` · ${pct} of a 5-hour window`}</small>
       {children}
     </div>
     {dialog === "picker" && <Picker {...{ presets, exclude, remaining, gallery, close, add }} />}

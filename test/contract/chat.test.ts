@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
+import { startedFeature } from "./runs";
 import { parseTicketFile, readJsonl } from "./files";
 import { phone, writeRemoteJson } from "./phone";
 
@@ -372,7 +373,7 @@ describe("proposals", () => {
   test("follow-up work from a proposal card on a ticket that ran: a new ticket; a run can't start it", async () => {
     // The user's own new ticket is always a main ticket (main: false changes nothing), and a main ticket's card adds
     // steps itself (400 below); a task of a feature (partOf) gets follow-up work as a new step of that feature.
-    const feature = await newTicket("The feature");
+    const feature = { id: await startedFeature(d, SLUG, "The feature") };
     const t = await newTicket("Already ran", { main: false, partOf: feature.id });
     expect(t.main).toBeFalsy();
     await chat(t.id, "PROPOSE more");

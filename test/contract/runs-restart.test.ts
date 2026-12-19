@@ -5,35 +5,37 @@
 // while runs are going resumes them after its next start: a work run in the same session, a follow-up wake as a
 // follow-up, a main ticket woken again from its saved events. See contracts/api.md (System: /api/restart) and
 // contracts/data-files.md (ticket.md, comments.jsonl).
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
 import { parseTicketFile, readJsonl } from "./files";
-import { events, Scripts, scriptDir, running, sessionSaved, settled, view } from "./runs";
+import { events, Scripts, scriptDir, startedFeature, running, sessionSaved, settled, view } from "./runs";
 
 let d: Daemon;
 let s: Scripts;
 let root: string;
-let anchor: string;
+const anchors = new Map<string, string>();
 const SLUG = "restart";
-const T = `/api/profiles/${SLUG}/tickets`;
 // Waits are long: this file starts, stops and starts the daemon again, which is slow when the whole suite runs at once
 // (load averages of 30+ seen on a busy Mac). Every wait is on a real condition, so a long deadline costs nothing when
 // things go well.
 const WAIT = 120_000;
 
-beforeAll(async () => {
+// A completed child can wake its parent after restart. Keep those runs out of the next count.
+async function setup(backstop = false) {
   root = mkdtempSync(join(tmpdir(), "ck-contract-restart-"));
   s = new Scripts(scriptDir(root));
-  d = await startDaemon({ env: { FAKE_SCRIPT_DIR: s.dir } });
+  d = await startDaemon({ env: { FAKE_SCRIPT_DIR: s.dir, ...(backstop ? { CKANBAN_RESTART_QUIET_MAX_MS: "2000" } : {}) } });
   expect((await d.api("POST", "/api/profiles", { name: "Restart", path: d.project })).status).toBe(201);
   // Tickets made with partOf are not main tickets: their cut-off work runs resume as work runs.
-  anchor = (await d.api("POST", T, { title: "Anchor", body: "" })).data.id;
-}, 60_000);
+  anchors.set(SLUG, await startedFeature(d, SLUG));
+}
 
-afterAll(async () => {
+afterEach(async () => {
+  anchors.clear();
+  slugOf.clear();
   await d?.stop();
   rmSync(root, { recursive: true, force: true });
 }, 30_000);
@@ -47,7 +49,8 @@ const meta = (id: string) => parseTicketFile(readFileSync(join(dir(id), "ticket.
 const comments = (id: string) => readJsonl(join(dir(id), "comments.jsonl"));
 
 async function create(title: string, body: string, status = "ready", main = false, slug = SLUG): Promise<any> {
-  const partOf = main ? {} : { partOf: slug === SLUG ? anchor : (await d.api("POST", `/api/profiles/${slug}/tickets`, { title: "Anchor", body: "" })).data.id };
+  const partOf = main ? {} : { partOf: anchors.get(slug) };
+  if (!main) expect(partOf.partOf).toBeTruthy();
   const r = await d.api("POST", `/api/profiles/${slug}/tickets`, { title, body, status, mode: "auto", ...partOf });
   slugOf.set(r.data.id, slug);
   expect(r.status).toBe(201);
@@ -58,19 +61,18 @@ async function create(title: string, body: string, status = "ready", main = fals
 // A second board with its own folder: on one plain folder, runs that edit wait for each other (folderWait), which
 // would hold a new ticket for a reason other than the restart.
 const QB = "restart-q";
-let qbReady = false;
 async function quietBoard(): Promise<void> {
-  if (qbReady) return;
   const qDir = join(root, "q-project");
   mkdirSync(qDir);
   expect((await d.api("POST", "/api/profiles", { name: QB, path: qDir })).status).toBe(201);
-  qbReady = true;
+  anchors.set(QB, await startedFeature(d, QB));
 }
 const NO_RESTART = { pending: false, waiting: expect.any(Number), mode: null, since: null, holdAt: null };
 const USER_ONLY = "Restart now is for the user only, from the board in a browser: a board run, a check script or another program can't do it. Ask the user to do it in the board.";
 
 describe("POST /api/restart", () => {
   test("waits for a moment with no run active, holding nothing: a new ticket starts meanwhile; requests merge", async () => {
+    await setup();
     await quietBoard();
     const ev = await events(d);
     // Restart now is the user's only (a script or a run gets 403) and nothing changes.
@@ -118,13 +120,12 @@ describe("POST /api/restart", () => {
     expect(meta(fresh.id)).toMatchObject({ status: "review", outcome: "done" });
     expect(s.runs("fresh")).toHaveLength(1);
 
-    // The next test shortens the quiet wait (the backstop) to 2 s.
-    d.env.CKANBAN_RESTART_QUIET_MAX_MS = "2000";
     await d.respawn();
     expect((await d.api("GET", "/api/restart")).data).toEqual(NO_RESTART);
   }, 480_000);
 
   test("backstop: with no quiet moment it holds new work, then exits once the runs end; the next start runs what was held", async () => {
+    await setup(true);
     await quietBoard();
     const ev = await events(d);
     const gate = s.gate("busy2");
@@ -163,12 +164,14 @@ describe("POST /api/restart", () => {
 
 describe("runs cut off by a daemon stop resume after the next start", () => {
   test("a work run, a follow-up wake and a main ticket", async () => {
+    await setup();
     // A work run (not a main ticket), cut while it works: resumed in the same session.
     const work = await create("Cut work", `x ${s.set("cut", [{ waitFile: join(s.dir, "never") }, { summary: "Finished after restart." }])}`);
     // A follow-up wake cut while it works: continued as a follow-up, the card goes back to Review.
     const fuDir = join(root, "fu-project");
     mkdirSync(fuDir);
     expect((await d.api("POST", "/api/profiles", { name: FU, path: fuDir })).status).toBe(201);
+    anchors.set(FU, await startedFeature(d, FU));
     const fu = await create("Cut follow-up", `x ${s.set("fu", [{}, { waitFile: join(s.dir, "never") }, { summary: "Followed up." }])}`, "ready", false, FU);
     // A main ticket cut while it works: woken again from its saved events, never a fresh work run.
     const main = await create("Cut main", `x ${s.set("main", [{ waitFile: join(s.dir, "never") }, { summary: "Main checked." }])}`, "ready", true);

@@ -8,7 +8,7 @@ import { phone, writeRemoteJson } from "./phone";
 test("stale chat and browser edits stay locked through pause until the provider exits", async () => {
   // Hold the fake provider open after SIGTERM so the stopping window is observable.
   const d = await startDaemon({ stubs: { claude: `#!${process.execPath}
-    if (!process.argv.includes("stream-json")) {
+    if (!process.argv.includes("--input-format")) {
       const p = Bun.spawnSync([process.execPath, ${JSON.stringify(FAKE_CLAUDE)}, ...process.argv.slice(2)], { stdout: "inherit" });
       process.exit(p.exitCode);
     }

@@ -36,7 +36,7 @@ const newTicket = async (title: string, extra: Record<string, unknown> = {}) => 
   return r.data;
 };
 /** A request with a raw body (uploads): status, headers and the body as bytes. */
-const raw = async (method: string, path: string, body?: string | Uint8Array, headers: Record<string, string> = {}) => {
+const raw = async (method: string, path: string, body?: string | Uint8Array<ArrayBuffer>, headers: Record<string, string> = {}) => {
   const res = await fetch(d.url + path, { method, body, headers });
   return { status: res.status, headers: res.headers, bytes: new Uint8Array(await res.arrayBuffer()) };
 };

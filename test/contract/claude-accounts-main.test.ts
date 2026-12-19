@@ -45,8 +45,8 @@ async function mainTicket(title: string, name: string, steps: any[]) {
   return m;
 }
 
-/** The main ticket's run adds a task (the family changes during the run), then hits the spend limit. */
-const planThenLimit = (kid: string) => ({ mode: "limit", calls: [{ method: "POST", path: `${P}/tickets`, body: { title: kid, body: s.set(kid, [{ status: "done", summary: "Done." }]) } }] });
+// Planning permits research. Codex can finish it even when the only Claude account is spent.
+const planThenLimit = (kid: string) => ({ mode: "limit", calls: [{ method: "POST", path: `${P}/tickets`, body: { title: kid, kind: "explore", provider: "codex", body: "Research the plan. RESULT-DONE" } }] });
 
 test("one account: the main ticket's run waits for the reset; no turn follows on the spent account, nothing fails", async () => {
   // A second step that would hit the limit again: before the fix the quiet status turn took it and ended "failed".
@@ -58,6 +58,7 @@ test("one account: the main ticket's run waits for the reset; no turn follows on
   }, 30_000, "the main ticket's run to end");
   expect(v.outcome).toBe("limit");
   expect(v.limit).toMatchObject({ auto: true, message: SPEND });
+  expect(s.out("main-one")[0]).toMatchObject({ status: 201, data: { kind: "explore", provider: "codex" } });
   // The task it added runs and ends; the plan waits on the limit instead of going stuck.
   const kid = await until(async () => (await d.api("GET", `${P}/tickets/${m.id}/family`)).data.find((r: any) => r.title === "kid-one" && r.status === "done"), 30_000, "the task to finish");
   expect(kid).toBeTruthy();

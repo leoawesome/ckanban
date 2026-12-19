@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
 import { parseTicketFile, readJsonl } from "./files";
-import { Scripts, scriptDir, running, sessionSaved, settled, view } from "./runs";
+import { Scripts, scriptDir, startedFeature, running, sessionSaved, settled, view } from "./runs";
 
 let d: Daemon;
 let s: Scripts;
@@ -23,7 +23,7 @@ beforeAll(async () => {
   s = new Scripts(scriptDir(root));
   d = await startDaemon({ env: { FAKE_SCRIPT_DIR: s.dir } });
   expect((await d.api("POST", "/api/profiles", { name: "Control", path: d.project })).status).toBe(201);
-  anchor = (await d.api("POST", T, { title: "Anchor", body: "" })).data.id;
+  anchor = await startedFeature(d, SLUG);
 }, 60_000);
 
 afterAll(async () => {

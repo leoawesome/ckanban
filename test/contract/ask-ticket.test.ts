@@ -8,6 +8,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
+import { startedFeature } from "./runs";
 import { readJsonl } from "./files";
 
 let d: Daemon;
@@ -44,7 +45,7 @@ const finished = (id: string) => until(async () => {
 const launches = (): any[] => (existsSync(d.env.FAKE_ARGS_FILE) ? readJsonl(d.env.FAKE_ARGS_FILE) : []);
 
 test("a Codex ticket is answered by a read-only Claude run that may read only that ticket", async () => {
-  const main = await create({ title: "The feature", status: "backlog", main: true });
+  const main = { id: await startedFeature(d, SLUG, "The feature") };
   const other = await create({ title: "Other work", status: "ready", mode: "auto" });
   const codex = await create({ title: "Codex step RESULT-DONE", provider: "codex", model: "gpt-fake-1", effort: "low", status: "ready", mode: "auto", partOf: main.id });
   const [o, c] = [await finished(other.id), await finished(codex.id)];

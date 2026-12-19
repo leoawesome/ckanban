@@ -210,7 +210,7 @@ test("every kind of launch: the command line, folder and environment are as reco
   let tool: any;
   await launch("main ticket resumed; its run makes a tool ticket, whose step runs", async () => {
     const since = Date.now();
-    await chatAndWait(main.id, "Make the step.");
+    expect((await d.api("PATCH", tp(main.id), { status: "ready" })).status).toBe(200);
     const made = await until(() => (existsSync(join(s.dir, "main.out.jsonl")) ? s.out("main")[0] : null), 20_000, "the tool ticket");
     expect(made.status).toBe(201);
     tool = made.data;

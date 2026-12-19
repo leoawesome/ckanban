@@ -249,11 +249,16 @@ async fn stop_kills_a_background_job_whose_shell_is_gone_and_nothing_else() {
     assert!(alive(job));
     // Its shell is gone: launchd is its parent, so Codex's tree doesn't hold it.
     until("the job's shell to exit", || parent_of(job) == 1).await;
+    let mut shared = 0;
+    until("the shared program to start", || {
+        shared = f.log().iter().find_map(|l| l["sharedPid"].as_i64()).unwrap_or(0) as i32;
+        shared > 0 && alive(shared)
+    })
+    .await;
     h.stop();
     h.wait().await;
     until("the background job to be gone", || !alive(job)).await;
     assert!(alive(other_run.id() as i32) && alive(users.id() as i32), "a process of another run or of the user was killed");
-    let shared = f.log().iter().find_map(|l| l["sharedPid"].as_i64()).unwrap() as i32;
     assert!(alive(shared), "a shared program (sccache) was killed");
     unsafe { libc::kill(shared, libc::SIGKILL) };
     let _ = other_run.kill();
