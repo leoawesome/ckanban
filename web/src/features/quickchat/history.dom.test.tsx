@@ -1,0 +1,150 @@
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { afterAll, afterEach, expect, test } from "bun:test";
+import type { Profile } from "../../lib/api";
+
+GlobalRegistrator.register();
+let source: EventSource;
+const originalFetch = globalThis.fetch;
+const originalEvents = globalThis.EventSource;
+Object.assign(globalThis, {
+  IS_REACT_ACT_ENVIRONMENT: true,
+  EventSource: class {
+    constructor() { source = this as unknown as EventSource; }
+    close() {}
+  },
+  fetch: async (url: string) => {
+    if (url.includes("/conversation")) {
+      const request = Promise.withResolvers<Response>();
+      reads.push({ url, ...request });
+      return request.promise;
+    }
+    return Response.json(url.endsWith("/undo") ? {} : { chats: [{ id: chat, title: chat, face: "claude" }], next: null });
+  },
+});
+afterAll(() => {
+  Object.assign(globalThis, { fetch: originalFetch, EventSource: originalEvents });
+  return GlobalRegistrator.unregister();
+});
+const { act, createElement } = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { QuickChatPane } = await import("./QuickChat");
+const host = document.body.appendChild(document.createElement("div"));
+let root: ReturnType<typeof createRoot>;
+let chat = "Alpha";
+const reads: (PromiseWithResolvers<Response> & { url: string })[] = [];
+afterEach(() => {
+  act(() => root.unmount());
+  reads.length = 0;
+  localStorage.clear();
+});
+async function open(slug = "sample", id = "Alpha") {
+  chat = id;
+  root = createRoot(host);
+  await act(async () => root.render(createElement(QuickChatPane, {
+    profile: { slug } as Profile, ai: "claude", ais: null, phone: true,
+    onChoose() {}, onSwitchAi() {}, onOpenTicket() {},
+  })));
+}
+const reconnect = () => act(() => {
+  source.onerror!(new Event("error"));
+  source.onopen!(new Event("open"));
+});
+const fail = (i = -1) => act(async () => reads.at(i)!.reject(new Error("offline")));
+const reply = (text: string, start = 0, i = -1) => act(async () => reads.at(i)!.resolve(Response.json({
+  entries: text ? [{ uuid: text, text, at: new Date().toISOString(), role: "user", kind: "text" }] : [], start,
+})));
+function twice(label: string) {
+  const b = Array.from(host.querySelectorAll("button")).find(b => b.textContent?.includes(label))!;
+  act(() => { b.click(); b.click(); });
+}
+const log = () => host.querySelector(".qc-thread")!.textContent!;
+test("failed first read offers retry, only successful empty reads show guidance", async () => {
+  await open();
+  expect(log()).toContain("Loading the conversation");
+  await fail();
+  expect(log()).not.toContain("No ticket needed");
+  expect(log()).toContain("Couldn't load messages");
+  const count = reads.length;
+  twice("Retry");
+  expect(reads).toHaveLength(count + 1);
+  expect(reads.at(-1)!.url).toEndWith("/sample/chats/Alpha/conversation");
+  await reply("");
+  expect(log()).toContain("No ticket needed");
+});
+test("failed earlier page retries once at the same offset", async () => {
+  await open();
+  await reply("Latest", 1);
+  twice("Load earlier");
+  await fail();
+  expect(log()).toContain("Couldn't load earlier messages");
+  expect(log()).toContain("Latest");
+  twice("Retry");
+  expect(reads.filter(r => r.url.endsWith("/Alpha/conversation?before=1"))).toHaveLength(2);
+  await reply("Oldest");
+  expect(log().match(/Oldest/g)).toHaveLength(1);
+  expect(log()).not.toContain("Retry");
+});
+test("refresh keeps history and ignores reversed successes and failures", async () => {
+  await open();
+  await reply("Latest");
+  reconnect();
+  await fail();
+  expect(log()).toContain("Couldn't refresh messages");
+  expect(log()).toContain("Latest");
+  twice("Retry");
+  reconnect();
+  reconnect();
+  await reply("Newest");
+  await fail(-2);
+  await reply("Stale", 0, -3);
+  expect(log()).toContain("Newest");
+  expect(log()).not.toMatch(/Retry|Stale/);
+});
+test("delayed replies stay with the original chat and board", async () => {
+  await open();
+  const first = reads.length - 1;
+  act(() => root.unmount());
+  await open("sample", "Bravo");
+  const second = reads.length - 1;
+  act(() => root.unmount());
+  await open("other", "Bravo");
+  expect(reads.at(-1)!.url).toEndWith("/other/chats/Bravo/conversation");
+  await reply("Current");
+  await fail(first);
+  await reply("Stale", 0, second);
+  expect(log()).toContain("Current");
+  expect(log()).not.toMatch(/Retry|Stale/);
+});
+test("refresh replacing the first visible entry invalidates a pending earlier page", async () => {
+  await open();
+  await reply("Latest", 1);
+  twice("Load earlier");
+  reconnect();
+  await reply("Replacement", 0);
+  await reply("Obsolete", 0, -2);
+  expect(log()).toContain("Replacement");
+  expect(log()).not.toMatch(/Retry|Obsolete|Load earlier/);
+});
+test("keyboard Retry hands focus back to the composer", async () => {
+  await open();
+  await fail();
+  const button = host.querySelector<HTMLButtonElement>('[aria-label="Retry loading messages"]')!;
+  button.focus();
+  twice("Retry");
+  await reply("Recovered");
+  expect(document.activeElement?.tagName).toBe("TEXTAREA");
+});
+test("a refresh error shrinking the log is not a new message", async () => {
+  await open();
+  await reply("Latest");
+  const scroller = host.querySelector(".chat-log")!;
+  Object.defineProperties(scroller, {
+    scrollHeight: { value: 1200 },
+    clientHeight: { get: () => host.querySelector(".qc-read-error") ? 400 : 480 },
+  });
+  act(() => scroller.dispatchEvent(new Event("scroll")));
+  reconnect();
+  await fail();
+  await act(async () => scroller.dispatchEvent(new Event("load")));
+  expect(log()).not.toContain("New messages");
+});

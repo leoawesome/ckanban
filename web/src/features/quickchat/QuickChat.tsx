@@ -494,6 +494,22 @@ function accountBlock(e: unknown): AccountBlock | null {
 
 const delivered = (entries: SessionEntry[], text: string) => entries.some((e) => e.role === "user" && norm(e.text) === norm(text));
 
+type ConversationPage = { entries: SessionEntry[]; start: number };
+
+function mergeTail(prev: ConversationPage | null, r: ConversationPage): ConversationPage {
+  if (!prev) return { entries: r.entries, start: r.start };
+  // Unchanged entries keep the objects on screen (their blocks aren't drawn again); no change keeps the page.
+  if (r.start <= prev.start) {
+    const entries = keepSame(prev.entries, r.entries);
+    return entries === prev.entries && r.start === prev.start ? prev : { entries, start: r.start };
+  }
+  const idx = prev.entries.findIndex((e) => e.uuid === r.entries[0]?.uuid);
+  if (idx < 0) return { entries: r.entries, start: r.start };
+  const tail = prev.entries.slice(idx);
+  const fresh = keepSame(tail, r.entries);
+  return fresh === tail ? prev : { entries: [...prev.entries.slice(0, idx), ...fresh], start: prev.start };
+}
+
 /** One chat's conversation and message box (chat null: a new chat, made by its first message). */
 function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreated, onForked, onOpenTicket, onNew }: {
   slug: string;
@@ -519,8 +535,25 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreated, onForked
   // the next message, with what would go on.
   const keptBlock = chat?.accountBlock && !chat.running ? { text: chat.accountBlock.unsent, info: chat.accountBlock } : null;
   const block = sendBlock ?? keptBlock;
-  const [page, setPage] = useState<{ entries: SessionEntry[]; start: number } | null>(id ? null : { entries: [], start: 0 });
-  const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const [page, setPage] = useState<ConversationPage | null>(null);
+  // Reads can finish in either order before React commits the previous page.
+  const currentPage = useRef(page);
+  const [tailFailed, setTailFailed] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const retryPending = useRef(false);
+  const earlierSeq = useRef(0);
+  const earlierPending = useRef(false);
+  const [earlier, setEarlier] = useState<"idle" | "loading" | "failed">("idle");
+  const showPage = useCallback((next: typeof page) => {
+    const prev = currentPage.current;
+    if (!next || next.start !== prev?.start || next.entries[0]?.uuid !== prev.entries[0]?.uuid) {
+      ++earlierSeq.current;
+      earlierPending.current = false;
+      setEarlier("idle");
+    }
+    currentPage.current = next;
+    setPage(next);
+  }, []);
   const [pending, setPending] = useState<{ text: string; steer: boolean }[]>([]);
   const [live, setLive] = useState("");
   const liveRef = useRef("");
@@ -569,27 +602,40 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreated, onForked
   const loadTail = useCallback(async () => {
     if (!id) return null;
     const seq = ++tailSeq.current;
-    const r = await api.chatConversation(slug, id);
-    if (seq !== tailSeq.current) return null;
-    setPage((prev) => {
-      if (!prev) return { entries: r.entries, start: r.start };
-      // Unchanged entries keep the objects on screen (their blocks aren't drawn again); no change keeps the page.
-      if (r.start <= prev.start) {
-        const entries = keepSame(prev.entries, r.entries);
-        return entries === prev.entries && r.start === prev.start ? prev : { entries, start: r.start };
+    let r;
+    try {
+      r = await api.chatConversation(slug, id);
+    } catch {
+      if (seq === tailSeq.current) setTailFailed(true);
+      return null;
+    } finally {
+      if (seq === tailSeq.current) {
+        retryPending.current = false;
+        setRetrying(false);
       }
-      const idx = prev.entries.findIndex((e) => e.uuid === r.entries[0]?.uuid);
-      if (idx < 0) return { entries: r.entries, start: r.start };
-      const tail = prev.entries.slice(idx);
-      const fresh = keepSame(tail, r.entries);
-      return fresh === tail ? prev : { entries: [...prev.entries.slice(0, idx), ...fresh], start: prev.start };
-    });
+    }
+    if (seq !== tailSeq.current) return null;
+    setTailFailed(false);
+    showPage(mergeTail(currentPage.current, r));
     return r.entries;
-  }, [slug, id]);
-  useEffect(() => {
-    loadTail().catch(() => setPage((p) => p ?? { entries: [], start: 0 }));
-  }, [loadTail]);
-  useEffect(() => (id ? onReconnect(() => void loadTail().catch(() => {})) : undefined), [id, loadTail]);
+  }, [slug, id, showPage]);
+  const resetHistory = useCallback(() => {
+    showPage(id ? null : { entries: [], start: 0 });
+    setTailFailed(false);
+    retryPending.current = false;
+    setRetrying(false);
+    void loadTail();
+  }, [id, showPage, loadTail]);
+  useLayoutEffect(() => {
+    resetHistory();
+    return () => {
+      ++tailSeq.current;
+      ++earlierSeq.current;
+      if (refreshTimer.current) clearTimeout(refreshTimer.current);
+      refreshTimer.current = null;
+    };
+  }, [resetHistory]);
+  useEffect(() => (id ? onReconnect(() => void loadTail()) : undefined), [id, loadTail]);
   useLayoutEffect(() => autoGrow(composer.current), [draft, phone]);
 
   useEffect(() => subscribe((e) => {
@@ -599,21 +645,21 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreated, onForked
       const finished = e.final || liveRef.current;
       if (finished) setHandoff((hs) => withHandoff(hs, handoffOf(finished, entriesRef.current.length)));
       setLive("");
-      loadTail().catch(() => {});
+      void loadTail();
       return;
     }
     if (refreshTimer.current) return;
     refreshTimer.current = setTimeout(() => {
       refreshTimer.current = null;
-      loadTail().catch(() => {});
+      void loadTail();
     }, 500);
   }), [slug, id, loadTail]);
-  useEffect(() => () => {
-    if (refreshTimer.current) clearTimeout(refreshTimer.current);
-  }, []);
 
+  const wasRunning = useRef(running);
   // The reply ended: pick up the saved copy; a message Claude never read (Stop) can't arrive any more.
   useEffect(() => {
+    const ended = wasRunning.current && !running;
+    wasRunning.current = running;
     endedAt.current = running ? null : Date.now();
     if (running) return;
     setStopping(false);
@@ -622,7 +668,7 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreated, onForked
       setHandoff((hs) => withHandoff(hs, h));
       setLive("");
     }
-    if (!id) return;
+    if (!id || !ended) return;
     loadTail().then((tail) => {
       if (tail) setPending((ps) => ps.filter((p) => !delivered(tail, p.text) && !p.steer));
     }).catch(() => {});
@@ -640,7 +686,7 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreated, onForked
     const timer = setInterval(() => {
       const now = Date.now();
       setHandoff((hs) => (hs.some((h) => expired(h, now, endedAt.current)) ? hs.filter((h) => !expired(h, now, endedAt.current)) : hs));
-      loadTail().catch(() => {});
+      void loadTail();
     }, HANDOFF_RETRY_MS);
     return () => clearInterval(timer);
   }, [handingOff, loadTail]);
@@ -658,6 +704,12 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreated, onForked
     else if (!stickToBottom.current) setJump((j) => (j ? { fresh: true } : j));
     lastGap.current = gapOf(el);
   }, [page, pending, running, live, waitingHandoff]);
+
+  // The banner resizes the log without adding a message.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (el && !stickToBottom.current) lastGap.current = gapOf(el);
+  }, [tailFailed]);
 
   const toBottom = () => {
     const el = scroller.current;
@@ -708,14 +760,21 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreated, onForked
   };
 
   const loadEarlier = async () => {
-    if (!id || !page || page.start === 0) return;
-    setLoadingEarlier(true);
+    if (!id || !page?.start || earlierPending.current || currentPage.current !== page) return;
+    const seq = ++earlierSeq.current;
+    earlierPending.current = true;
+    setEarlier("loading");
     try {
       const r = await api.chatConversation(slug, id, page.start);
+      const current = currentPage.current;
+      if (seq !== earlierSeq.current || !current) return;
       keepOffset.current = scroller.current ? scroller.current.scrollHeight - scroller.current.scrollTop : null;
-      setPage((prev) => ({ entries: [...r.entries, ...(prev?.entries ?? [])], start: r.start }));
+      showPage({ entries: [...r.entries, ...current.entries], start: r.start });
+      setEarlier("idle");
+    } catch {
+      if (seq === earlierSeq.current) setEarlier("failed");
     } finally {
-      setLoadingEarlier(false);
+      if (seq === earlierSeq.current) earlierPending.current = false;
     }
   };
 
@@ -728,8 +787,7 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreated, onForked
     setUndone(null);
     setUndo(r.undo ? undoFromRewind(r, filled, before) : null);
     stickToBottom.current = true;
-    setPage(null);
-    loadTail().catch(() => setPage((p) => p ?? { entries: [], start: 0 }));
+    resetHistory();
     composer.current?.focus();
   };
   const undoRewound = (_r: unknown, line: string) => {
@@ -738,8 +796,7 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreated, onForked
     setUndo(null);
     setUndone(line);
     stickToBottom.current = true;
-    setPage(null);
-    loadTail().catch(() => setPage((p) => p ?? { entries: [], start: 0 }));
+    resetHistory();
   };
   // Fork from here: a new chat that ends before the message, with the message in its box.
   const forkFrom = async (uuid: string) => {
@@ -759,7 +816,7 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreated, onForked
   const counts = useMemo(() => laterCounts(entries), [entries]);
   const onScreen = [...waitingHandoff.map((h) => h.text), entries.findLast((e) => e.role === "assistant" && e.kind === "text")?.text ?? ""];
   const activity = chat?.activity && chat.activity !== "Starting…" && !repeats(chat.activity, onScreen) ? chat.activity : null;
-  const empty = page !== null && !entries.length && !pending.length && !running && !live;
+  const empty = !tailFailed && page !== null && !entries.length && !pending.length && !running && !live;
   // The ring around the avatar of the turn Claude works in.
   useWorkingRing(scroller, running || !!live);
   const closed = !!chat?.ticketId;
@@ -777,11 +834,16 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreated, onForked
           if (gap < 60) setJump(null);
           else if (gap > 240) setJump((j) => j ?? { fresh: false });
         }}>
-        {page === null && <div className="muted"><span className="spinner" /> Loading the conversation…</div>}
+        {page === null && !tailFailed && <div className="muted" role="status"><span className="spinner" /> Loading the conversation…</div>}
         {page && page.start > 0 && (
-          <button className="btn ghost small load-earlier" onClick={loadEarlier} disabled={loadingEarlier}>
-            {loadingEarlier ? "Loading…" : `Load earlier (${page.start} more)`}
-          </button>
+          <div className="load-earlier" role="status">
+            {earlier === "failed" && <span className="small">Couldn't load earlier messages. </span>}
+            <button className="btn ghost small load-earlier" onMouseDown={e => e.preventDefault()}
+              onClick={loadEarlier} disabled={earlier === "loading"}
+              aria-label={earlier === "failed" ? "Retry loading earlier messages" : undefined}>
+              {earlier === "loading" ? "Loading…" : earlier === "failed" ? "Retry" : `Load earlier (${page.start} more)`}
+            </button>
+          </div>
         )}
         {empty && (
           <div className="qc-empty">
@@ -951,6 +1013,20 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreated, onForked
           </button>
         )}
       </div>
+      {tailFailed && (
+        <div className="banner warn inline recovery qc-read-error" role="status">
+          <span>{page ? "Couldn't refresh messages." : "Couldn't load messages."}</span>
+          <button className="btn small" disabled={retrying} onMouseDown={e => e.preventDefault()}
+            aria-label={page ? "Retry refreshing messages" : "Retry loading messages"}
+            onClick={e => {
+              if (retryPending.current) return;
+              if (document.activeElement === e.currentTarget) composer.current?.focus({ preventScroll: true });
+              retryPending.current = true;
+              setRetrying(true);
+              void loadTail();
+            }}>{retrying ? "Retrying…" : "Retry"}</button>
+        </div>
+      )}
       {!closed && undo && !running && (
         <UndoBar info={undo} off={actionsOff} onError={(m) => toast(m, { tone: "error" })} onUndone={undoRewound}
           undo={() => api.chatUndoRewind(slug, id!)} />
