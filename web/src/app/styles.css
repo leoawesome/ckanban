@@ -6660,7 +6660,14 @@ button.fc-chip:hover, button.fc-chip[aria-expanded="true"] { color: var(--text);
 .sp-terminal[hidden] { display: none; }
 /* Files in a narrow panel: the tree, then the picked file (with ‹ back). */
 .files-view [hidden] { display: none !important; }
-.files-view.narrow .file-side { width: auto; flex: 1; border-right: 0; }
+.files-view .tree-row > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 720px), (pointer: coarse) {
+  .files-view .tree-row { min-height: var(--tap); white-space: normal; overflow-wrap: anywhere; }
+  .files-view .file-filter input { min-height: var(--tap); padding-right: calc(var(--tap) + var(--sp-2)); font-size: var(--fs-lg); }
+  .files-view .file-filter .search-clear { width: var(--tap); height: var(--tap); right: var(--sp-3); border-radius: var(--r-sm); background: transparent; }
+  .files-view .file-viewer-head .icon-btn.tiny { width: var(--tap); height: var(--tap); }
+}
+.files-view.narrow .file-side { min-width: 0; width: auto; flex: 1; border-right: 0; }
 .board-back { flex: none; margin-right: var(--sp-1); }
 /* While the floating panel shows, the ticket panel starts under the top bar, so the panel icons stay usable. */
 .drawer-wrap.below-top { top: var(--drawer-top); }

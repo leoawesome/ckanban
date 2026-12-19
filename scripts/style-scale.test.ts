@@ -101,3 +101,16 @@ test("every field is 16px on a phone (iPhone zooms in below that)", () => {
     .map((m) => m[1].trim()).filter((sel) => /\b(input|textarea|select)\b/.test(sel) && !sel.startsWith(":is(input:not("));
   expect(forced).toEqual([]);
 });
+
+test("Files gives phone and touch users full tap targets without enlarging narrow mouse panels", () => {
+  const css = readFileSync(join(WEB, "app", "styles.css"), "utf8");
+  const touch = [...css.matchAll(/@media \(max-width: 720px\), \(pointer: coarse\) \{([^]*?)\n\}/g)]
+    .map(match => match[1]).join("\n");
+  expect(touch).toContain(".files-view .tree-row { min-height: var(--tap);");
+  expect(touch).toMatch(/\.files-view \.file-filter input \{[^}]*padding-right: [^;]*var\(--tap\)/);
+  for (const selector of [".file-filter .search-clear", ".file-viewer-head .icon-btn.tiny"]) {
+    const rule = touch.split(`.files-view ${selector}`)[1]?.split("}")[0] ?? "";
+    expect(rule).toContain("width: var(--tap)");
+    expect(rule).toContain("height: var(--tap)");
+  }
+});
