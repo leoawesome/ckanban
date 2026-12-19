@@ -1,3 +1,5 @@
+import { useBackEntry } from "../../app/backEntry";
+import { usePhone } from "../../hooks/usePhone";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useLayer } from "../../lib/layers";
@@ -27,6 +29,7 @@ export function ChipPopover({ chipClass, chipTitle, chip, label, disabled, gone,
   const menu = useRef<HTMLDivElement>(null);
   const close = () => setOpen(false);
   useLayer(close, { active: open });
+  useBackEntry(usePhone() && open, close);
 
   // Below the chip if it fits, else above, else as high as it fits (it scrolls inside).
   // Placed again when its content grows (a panel that loads its list after it opens).
