@@ -222,8 +222,16 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, ai, ais, o
     };
   }, [phone]);
 
-  const created = (c: QuickChat) => {
-    setChats((cs) => [c, ...(cs ?? []).filter((x) => x.id !== c.id)]);
+  // Pin an implicit New chat before chat.updated can make the new id the default.
+  const creating = () => {
+    if (selected !== undefined) return;
+    setSelected(null);
+    writeSelected(slug, ai, null);
+  };
+  const created = (c: QuickChat, open: boolean) => {
+    // A live update can arrive first and already have newer details.
+    setChats((cs) => cs?.some((x) => x.id === c.id) ? cs : [c, ...(cs ?? [])].sort(newestFirst));
+    if (!open) return;
     setSelected(c.id);
     writeSelected(slug, ai, c.id);
   };
@@ -252,7 +260,7 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, ai, ais, o
     <span className="qc-title">{current?.title ?? "New chat"}</span>
   </button>;
   const thread = (
-    <ChatThread key={`${slug}:${ai}:${threadKey}`} slug={slug} ai={ai} claudeAi={bot === "claude"} name={name} chat={current} phone={phone} onCreated={created}
+    <ChatThread key={`${slug}:${ai}:${threadKey}`} slug={slug} ai={ai} claudeAi={bot === "claude"} name={name} chat={current} phone={phone} onCreating={creating} onCreated={created}
       onForked={(c) => {
         setChats((cs) => [c, ...(cs ?? []).filter((x) => x.id !== c.id)]);
         pick(c.id);
@@ -513,7 +521,7 @@ function mergeTail(prev: ConversationPage | null, r: ConversationPage): Conversa
 }
 
 /** One chat's conversation and message box (chat null: a new chat, made by its first message). */
-function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreated, onForked, onOpenTicket, onNew }: {
+function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreating, onCreated, onForked, onOpenTicket, onNew }: {
   slug: string;
   /** Who a new chat is with (a face id). */
   ai: string;
@@ -523,7 +531,8 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreated, onForked
   name: string;
   chat: QuickChat | null;
   phone: boolean;
-  onCreated: (c: QuickChat) => void;
+  onCreating: () => void;
+  onCreated: (c: QuickChat, open: boolean) => void;
   /** Fork from here made this chat: open it. */
   onForked: (c: QuickChat) => void;
   onOpenTicket: (id: string) => void;
@@ -734,10 +743,16 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreated, onForked
     setJump(null);
   };
 
+  const creatingNow = useRef(false);
   /** Sends the draft, or `given` (Retry) without touching the draft. */
   const send = async (given?: string) => {
     const text = (given ?? draft).trim();
     if (!text || uploadTokens(text).length || sending || images.uploading || images.interrupted) return;
+    if (!id) {
+      if (creatingNow.current) return;
+      creatingNow.current = true;
+      onCreating();
+    }
     images.clearError();
     stickToBottom.current = true;
     // The board's own "carry on" message (a kept block's) never shows as the user's.
@@ -750,7 +765,12 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreated, onForked
     try {
       const origin = { restartEligible: given === undefined };
       const c = id ? await api.chatSend(slug, id, text, origin) : await api.newChat(slug, text, ai, origin);
-      if (!id) onCreated(c);
+      if (!id) {
+        // Picking even the same New chat remounts ChatThread and clears its old ref.
+        const open = !!composer.current && draftRef.current === "";
+        onCreated(c, open);
+        if (!open) setPending((ps) => ps.filter((p) => p.text !== text));
+      }
     } catch (e: any) {
       setPending((ps) => ps.filter((p) => p.text !== text));
       if (given === undefined) setDraft(text);
@@ -760,8 +780,9 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreated, onForked
       else if (b) setBlock({ text, info: b });
       else toast(e.message, { tone: "error" });
     } finally {
+      creatingNow.current = false;
       setSending(false);
-      composer.current?.focus();
+      if (id || document.activeElement === document.body) composer.current?.focus();
     }
   };
 
