@@ -3006,14 +3006,17 @@ textarea.drop-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--
 .job-result { display: flex; flex-direction: column; gap: var(--sp-1); margin-top: var(--sp-1); }
 .job-output pre { color: var(--text); }
 .job-time { display: flex; align-items: center; gap: var(--sp-2h); flex-wrap: wrap; margin: 0 0 var(--sp-3h); }
-.job-time input { width: auto; }
+.job-time label { display: grid; gap: var(--sp-2); min-width: 0; overflow-wrap: anywhere; }
+.job-time input { width: auto; min-width: 0; max-width: 100%; }
+.job-time .form-error { flex-basis: 100%; }
 .job-over-toggle { align-self: flex-start; }
 button.badge.job-chip { border: 0; font: inherit; font-size: var(--fs-2xs); font-weight: 600; cursor: pointer; background: var(--info-soft); color: var(--info); }
 button.badge.job-chip:hover { filter: brightness(0.96); text-decoration: underline; }
 @media (max-width: 720px) {
   .job-row { flex-wrap: wrap; }
   .job-actions { flex-basis: 100%; flex-wrap: wrap; }
-  .job-actions .btn { min-height: var(--tap); }
+  .job-time label { flex-basis: 100%; }
+  .job-time .btn, .job-time input, .job-actions .btn { min-height: var(--tap); }
   .job-does { white-space: normal; overflow-wrap: anywhere; }
 }
 .mcp-add input.mono { font-family: var(--mono); font-size: var(--fs-sm); }

@@ -684,7 +684,7 @@ export const api = {
   jobs: (slug: string) => req<Job[]>("GET", `${jb(slug)}?finishedDays=7`),
   /** The jobs still waiting to run that these tickets (and a main ticket's tool tickets) scheduled: a delete leaves them running. */
   waitingJobs: (slug: string, ids: string[]) => req<Job[]>("GET", `${jb(slug)}?scheduledBy=${ids.map(encodeURIComponent).join(",")}`),
-  /** at: local "YYYY-MM-DDTHH:MM" (this computer's time). */
+  /** at: ISO instant with zone (bare times use the board computer’s zone). */
   updateJob: (slug: string, id: string, patch: { name?: string; at?: string }) => req<Job>("PATCH", jb(slug, id), patch),
   cancelJob: (slug: string, id: string) => req<Job>("POST", `${jb(slug, id)}/cancel`),
   runJobNow: (slug: string, id: string) => req<Job>("POST", `${jb(slug, id)}/run`),

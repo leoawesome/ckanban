@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type Job, commandResult, jobChip, jobDate, jobRelative, jobsToShow, jobWhen, localInput, proposedCancel, upcoming } from "./jobText";
+import { type Job, commandResult, jobChip, jobDate, jobInstant, jobOffset, jobRelative, jobsToShow, jobWhen, localInput, proposedCancel, upcoming } from "./jobText";
 
 const NOW = new Date(2026, 9, 18, 22, 0).getTime(); // Sun 18 Oct 2026 22:00 local
 
@@ -68,4 +68,32 @@ test("proposedCancel: ticked only when Claude named every waiting job", () => {
   expect(proposedCancel(jobs, ["j1", "j2", "j9"])).toBe(true);
   expect(proposedCancel(jobs, ["j1"])).toBe(false);
   expect(proposedCancel([], true)).toBe(false);
+});
+
+
+test("device minutes round trip across midnight, fractional offsets and clock changes", () => {
+  const zone = process.env.TZ;
+  const original = "2030-01-01T01:00:00.000Z";
+  try {
+    process.env.TZ = "UTC";
+    expect(jobInstant(original, "2030-01-01T10:30")).toBe("2030-01-01T10:30:00.000Z");
+    for (const bad of ["", "invalid", "2030-02-30T10:00", "2030-01-01T24:00"]) {
+      expect(jobInstant(original, bad)).toBeNull();
+    }
+    process.env.TZ = "Asia/Kathmandu";
+    expect(jobOffset(original)).toBe("UTC+05:45");
+    expect(jobInstant(original, "2030-01-01T00:15")).toBe("2029-12-31T18:30:00.000Z");
+    process.env.TZ = "America/New_York";
+    expect(jobInstant(original, "2030-03-10T02:30")).toBeNull();
+    const overlap = "2030-11-03T01:30";
+    expect(jobInstant(original, overlap)).toBe("2030-11-03T05:30:00.000Z");
+    for (const hour of [5, 6]) {
+      const exact = `2030-11-03T0${hour}:30:45.123Z`;
+      expect(jobInstant(exact, overlap)).toBe(exact);
+      expect(jobOffset(exact)).toBe(hour === 5 ? "UTC-04:00" : "UTC-05:00");
+    }
+  } finally {
+    if (zone) process.env.TZ = zone;
+    else delete process.env.TZ;
+  }
 });

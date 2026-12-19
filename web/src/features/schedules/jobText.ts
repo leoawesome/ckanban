@@ -95,3 +95,19 @@ export function proposedCancel(jobs: { id: string }[], proposed: true | string[]
   if (!proposed || !jobs.length) return false;
   return proposed === true || jobs.every((j) => proposed.includes(j.id));
 }
+
+/** A repeated hour defaults to its first occurrence for edits. Keep the exact
+ * original instant for the displayed minute, even in the second occurrence. */
+export function jobInstant(original: string, minute: string): string | null {
+  if (minute === localInput(original)) return original;
+  const date = new Date(minute);
+  if (!Number.isFinite(date.getTime())) return null;
+  const iso = date.toISOString();
+  // Local Date construction rolls missing hours and invalid days forward.
+  return localInput(iso) === minute && iso.length === 24 ? iso : null;
+}
+
+export function jobOffset(iso: string): string {
+  const minutes = -new Date(iso).getTimezoneOffset();
+  return `UTC${minutes < 0 ? "-" : "+"}${pad(Math.floor(Math.abs(minutes) / 60))}:${pad(Math.abs(minutes) % 60)}`;
+}

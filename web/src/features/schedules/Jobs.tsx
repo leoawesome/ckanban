@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, type Job, type Ticket } from "../../lib/api";
-import { commandResult, jobChip, jobDate, jobDoes, jobsToShow, jobWhen, localInput, STATE_LABEL } from "./jobText";
+import { commandResult, jobChip, jobDate, jobDoes, jobInstant, jobOffset, jobsToShow, jobWhen, localInput, STATE_LABEL } from "./jobText";
 import { TicketText } from "../../components/TicketText";
 
 const STATE_TONE: Record<Job["state"], string> = {
@@ -78,20 +78,42 @@ function Result({ job, tickets, onOpenTicket }: { job: Job; tickets: Ticket[]; o
   );
 }
 
+function timeDraft(original: string) {
+  const now = Date.now();
+  // Round the instant, not the wall clock, so a suggestion in the second
+  // occurrence of a repeated hour keeps its offset.
+  const initial = Date.parse(original) > now ? original
+    : new Date(Math.floor(now / 60_000) * 60_000 + 3600_000).toISOString();
+  return { original, initial, minute: localInput(initial) };
+}
+
 /** Pick a new time for a job. */
 function ChangeTime({ slug, job, onDone }: { slug: string; job: Job; onDone: () => void }) {
-  const [at, setAt] = useState(() => localInput(job.at > new Date().toISOString() ? job.at : new Date(Date.now() + 3600_000).toISOString()));
+  const [draft, setDraft] = useState(() => timeDraft(job.at));
   const { busy, err, act } = useJobAct();
+  const conflict = draft.original !== job.at;
+  const at = jobInstant(draft.initial, draft.minute);
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (await act("save", () => api.updateJob(slug, job.id, { at }))) onDone();
+    if (!at || busy || conflict) return;
+    if ((draft.initial === job.at && at === job.at) || await act("save", () => api.updateJob(slug, job.id, { at }))) onDone();
   };
   return (
     <form className="job-time" onSubmit={save}>
-      <input type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} aria-label="New time" autoFocus />
-      <button type="submit" className="btn small primary" disabled={!at || !!busy}>{busy ? "Saving…" : "Save"}</button>
-      <button type="button" className="btn small ghost" onClick={onDone}>Cancel</button>
-      {err && <div className="form-error">{err}</div>}
+      <label>
+        <span className="small" aria-live="polite">New time · {zone}{at && ` (${jobOffset(at)})`}</span>
+        <input type="datetime-local" value={draft.minute} required disabled={!!busy} aria-invalid={!at}
+          onChange={(e) => setDraft({ ...draft, minute: e.target.value })} autoFocus />
+      </label>
+      <button type="submit" className="btn small primary" disabled={!at || !!busy || conflict}>{busy ? "Saving…" : "Save"}</button>
+      <button type="button" className="btn small ghost" disabled={!!busy} onClick={onDone}>Cancel</button>
+      {conflict && <>
+        <div className="form-error" role="alert">The scheduled time changed elsewhere. Use the latest time before editing again.</div>
+        <button type="button" className="btn small" disabled={!!busy} onClick={() => setDraft(timeDraft(job.at))}>Use latest time</button>
+      </>}
+      {!at && <div className="form-error" role="alert">Choose a valid date and time in {zone}.</div>}
+      {at && err && <div className="form-error" role="alert">{err}</div>}
     </form>
   );
 }
@@ -123,13 +145,13 @@ export function JobRow({ slug, job, tickets, onOpenTicket, showSource = true }: 
           {!open && job.state !== "running" && <Result job={job} tickets={tickets} onOpenTicket={onOpenTicket} />}
           {err && <div className="form-error">{err}</div>}
         </div>
-        {open && (
+        {open && !editing && (
           <div className="mcp-actions job-actions">
             <button className="btn small" disabled={!!busy} onClick={() => act("run", () => api.runJobNow(slug, job.id))}>
               {busy === "run" ? "Starting…" : "Run now"}
             </button>
-            <button className={`btn small ghost${editing ? " on" : ""}`} aria-pressed={editing} onClick={() => setEditing((e) => !e)}>Change time</button>
-            <button className="btn small ghost danger" disabled={!!busy} onClick={() => act("cancel", () => api.cancelJob(slug, job.id))}>{busy === "cancel" ? "Cancelling…" : "Cancel"}</button>
+            <button className="btn small ghost" disabled={!!busy} onClick={() => setEditing(true)}>Change time</button>
+            <button className="btn small ghost danger" disabled={!!busy} onClick={() => act("cancel", () => api.cancelJob(slug, job.id))}>{busy === "cancel" ? "Cancelling…" : "Cancel job"}</button>
           </div>
         )}
       </div>
