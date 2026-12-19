@@ -1197,6 +1197,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
             }}>
             <p>Sends <b>{ticket.title}</b> to the Backlog of another board. Only the title, description and tags come along; chat and comments stay behind, and it leaves this board.</p>
             <Select ariaLabel="Board to move to" value={moveBoard} onChange={setMoveBoard}
+              className="block move-board" menuClassName="ticket-options"
               options={moveTo.boards.map((b) => ({ value: b.slug, label: b.name }))} />
           </ConfirmDialog>
         )}
