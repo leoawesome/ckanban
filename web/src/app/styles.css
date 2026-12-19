@@ -9097,3 +9097,15 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .modal.hp-picker { display: flex; flex-direction: column; max-height: 90dvh; }
 .hp-picker .hp-dialog { min-height: 0; }
 .hp-picker .hp-dialog > :not(.hp-results) { flex: none; }
+
+.banner.inline.send-recovery > span:first-child {
+  flex: 1 1 40%;
+  min-width: 0;
+  max-height: calc(2 * var(--tap));
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+@media (max-width: 720px) {
+  .send-recovery .btn { min-height: var(--tap); }
+}

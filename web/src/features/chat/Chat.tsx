@@ -1,3 +1,4 @@
+import { SendRecovery } from "./SendRecovery";
 import { deskLocked } from "../ticket/deskLock";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { CarriedOn, DeskEvent, MeetingEvent, UndoneTurn } from "./DeskEvents";
@@ -576,7 +577,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   };
 
   const {
-    asking, old, send, sendFresh, submit,
+    asking, old, send, sendFresh, submit, failure, retry, dismiss,
   } = useChatSend({
     commands, draft: stored, images, onError, running, setDraft: storeDraft, setPending, setUndo, setUndone, slug, stickToBottom,
     stopping, ticket,
@@ -1589,6 +1590,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       {docked && dockLine && <DockedLive {...dockLine} onTap={toLive} />}
       <AccountLine slug={slug} ticket={ticket} onError={onError} />
       {waitsFor && <p className="dk-reads" role="status"><ClockIcon size={14} aria-hidden />{waitsFor}</p>}
+      <SendRecovery failure={failure} retry={retry} dismiss={dismiss} focus={() => composer.current?.focus()}
+        disabled={stopping || images.uploading || images.interrupted} />
       <ChatComposer phone={phone} target={composer} images={images} draft={draft} setDraft={setDraft}
         running={running} stopping={stopping} onStop={stop} onSend={submit} sendOff={stopping}
         extra={plusExtras} hint={<KeyHint keys="/" />} pickers={<>{snippets.popup}{slash.popup}</>}

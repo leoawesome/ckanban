@@ -10,19 +10,27 @@ const { createElement, act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { QuickChatPane } = await import("./QuickChat");
 
-test.each(["Bravo", "new draft", "normal"])("first send resolves after %s", async mode => {
+test.each(["Bravo", "new draft", "normal", "new empty", "new edited", "existing empty", "existing edited"])("quick chat send with %s", async mode => {
+  const existing = mode.startsWith("existing");
+  const timeout = existing || mode === "new empty" || mode === "new edited";
   const key = "ckanban.chat.sample";
   localStorage.clear();
   const at = new Date().toISOString();
   const chat = (id: string) => ({ id, title: id, face: "claude", updatedAt: at, createdAt: at });
   let finish!: () => void;
   let sends = 0;
+  const urls: string[] = [];
+  const bodies: unknown[] = [];
   const original = globalThis.fetch;
   globalThis.fetch = (async (url: string, options: RequestInit = {}) => {
-    if (url.split("?")[0]!.endsWith("/chats")) {
+    if (url.split("?")[0]!.endsWith("/chats") || url.endsWith("/messages")) {
       if (options.method !== "POST") return Response.json({ chats: [chat("Bravo")], next: null });
       sends++;
+      urls.push(url);
+      bodies.push(JSON.parse(String(options.body)));
+      if (timeout && sends === 2) return Response.json(chat("Created"));
       await new Promise<void>(resolve => { finish = resolve; });
+      if (timeout) return Response.json({ error: "offline" }, { status: 504 });
       return { ok: true, json: async () => chat("Created") };
     }
     return Response.json({ entries: [], start: 0 });
@@ -46,9 +54,12 @@ test.each(["Bravo", "new draft", "normal"])("first send resolves after %s", asyn
     }));
     // Wait for the initial chat list and its default pick before starting a send.
     await wait(() => host.querySelector(".qc-title")?.textContent === "Bravo");
-    host.querySelector<HTMLButtonElement>('[aria-label="New chat"]')!.click();
-    await wait(() => host.querySelector(".qc-title")?.textContent === "New chat");
-    type("First");
+    if (!existing) {
+      host.querySelector<HTMLButtonElement>('[aria-label="New chat"]')!.click();
+      await wait(() => host.querySelector(".qc-title")?.textContent === "New chat");
+    }
+    const first = "First ![image](/api/attachments/first.png)";
+    type(first);
     await wait(() => host.querySelector(".composer button[aria-label='Send']:not([disabled])"));
     const send = host.querySelector<HTMLButtonElement>(".composer button[aria-label='Send']")!;
     send.click();
@@ -60,17 +71,28 @@ test.each(["Bravo", "new draft", "normal"])("first send resolves after %s", asyn
       document.querySelector<HTMLButtonElement>(".qc-row")!.click();
       await wait(() => host.querySelector(".qc-title")?.textContent === "Bravo");
     }
-    const draft = mode === "normal" ? "" : "Only here\n![image](/api/attachments/photo.png)";
+    const draft = mode === "normal" || mode.endsWith("empty") ? "" : "Only here\n![image](/api/attachments/photo.png)";
     if (draft) type(draft);
     if (draft) await wait(() => box().value === draft);
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     try { await act(async () => { finish(); }); }
     finally { Reflect.deleteProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT"); }
     if (mode === "normal") await wait(() => localStorage.getItem(key) === "Created");
-    expect(localStorage.getItem(key)).toBe(mode === "normal" ? "Created" : mode === "Bravo" ? "Bravo" : "");
+    if (!existing) expect(localStorage.getItem(key)).toBe(mode === "normal" ? "Created" : mode === "Bravo" ? "Bravo" : "");
     expect(box().value).toBe(draft);
     if (draft) expect(document.activeElement === box()).toBe(true);
-    expect(sends).toBe(1);
+    if (timeout) {
+      expect(sends).toBe(1);
+      expect(host.querySelector(".send-recovery")?.textContent).toContain("Delivery unknown");
+      const retry = host.querySelector<HTMLButtonElement>('[aria-label="Retry failed message"]')!;
+      retry.click();
+      retry.click();
+      await wait(() => !host.contains(retry));
+      expect(box().value).toBe(draft);
+      if (!existing) expect(localStorage.getItem(key)).toBe(draft ? "" : "Created");
+      expect(urls).toEqual(Array(2).fill("/api/profiles/sample/chats" + (existing ? "/Bravo/messages" : "")));
+      expect(bodies).toEqual(Array(2).fill({ text: first, ...(existing ? {} : { ai: "claude" }), typed: true, restartEligible: true, requestId: expect.any(String) }));
+    } else expect(sends).toBe(1);
   } finally {
     root.unmount();
     host.remove();

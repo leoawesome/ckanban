@@ -1,3 +1,4 @@
+import { useSendRecovery, type SendMode } from "./SendRecovery";
 import { uploadTokens } from "../../lib/attachText";
 import { deskLocked } from "../ticket/deskLock";
 import { useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
@@ -40,6 +41,7 @@ export function useChatSend({
   // An old chat re-reads in full: the footer says so, and the first Send asks (Send anyway / Send in a fresh chat).
   const old = oldChat({ cache: ticket.session?.cache, running, freshSession: ticket.freshSession, now: Date.now() });
   const okKey = `${slug}/${ticket.id}`;
+  const recovery = useSendRecovery(okKey, draft);
   const oldUnconfirmed = !!old && oldChatOk.get(okKey) !== old.at;
   const [askOld, setAskOld] = useState(false);
   const asking = askOld && oldUnconfirmed && !!draft.trim();
@@ -57,23 +59,19 @@ export function useChatSend({
     }
     setAskOld(false);
     // An old chat the user confirmed (Send anyway, or Enter again): the server keeps it rather than starting fresh.
-    send(draft, { restartEligible: isTypedDraft(stored), keep: !!old });
+    send(draft, { draft: true, restartEligible: isTypedDraft(stored), keep: !!old });
   };
   const sendingNow = useRef(new Set<string>());
   const sendFresh = () => {
-    if (old) {
-      oldChatOk.delete(okKey);
-      oldChatOk.set(okKey, old.at);
-      capMap(oldChatOk, OLD_CHAT_OK_MAX);
-    }
+    // Starting fresh never grants permission to reuse the expired context.
     setAskOld(false);
-    send(draft, { restartEligible: isTypedDraft(stored), fresh: true });
+    send(draft, { draft: true, restartEligible: isTypedDraft(stored), fresh: true });
   };
 
   /** `draft: false` (a quick reply tap) leaves what the user is typing in the message box alone. */
-  const send = async (text: string, how: SendHow = {}) => {
+  const send = async (text: string, how: SendHow = {}, retry?: typeof recovery.failure) => {
     // A command goes as `/name args`, the way the server queues it and the session shows it.
-    const t = messageCommand(text, commands) ? text.trim().replace(/^(\S+)\s+/, "$1 ") : text.trim();
+    const t = retry ? text : messageCommand(text, commands) ? text.trim().replace(/^(\S+)\s+/, "$1 ") : text.trim();
     if (!t || uploadTokens(t).length || stopping || images.uploading || images.interrupted) return;
     if (deskLocked(ticket) && /^\/(model|effort)\s+\S/i.test(t)) {
       onError("Pause before changing the model or effort.");
@@ -83,31 +81,36 @@ export function useChatSend({
     if (sendingNow.current.has(t)) return;
     sendingNow.current.add(t);
     try {
-      await sendOnce(t, how);
+      await sendOnce(t, how, retry);
     } finally {
       sendingNow.current.delete(t);
     }
   };
-  const sendOnce = async (t: string, { draft: fromBox = true, ...how }: SendHow) => {
+  const sendOnce = async (t: string, { draft: fromBox, ...how }: SendHow, retry?: typeof recovery.failure) => {
+    const mode: SendMode = retry?.mode ?? (fromBox !== false && (typeof stored === "string" || isTypedDraft(stored)) ? how : { ...how, typed: false });
+    const attempt = fromBox || retry ? recovery.start(t, mode, retry) : undefined;
+    if (retry && !attempt) return;
     images.clearError();
     stickToBottom.current = true;
     const steer = running;
     setPending((ps) => [...ps, { text: t, steer }]);
-    if (fromBox) setDraft("");
+    if (fromBox && !retry) setDraft("");
     setUndo(null);
     setUndone(null);
     try {
       // Words the user only tapped (a ready reply) call no visitor, whoever they name.
-      const r = await api.chat(slug, ticket.id, t, fromBox && (typeof stored === "string" || isTypedDraft(stored)) ? how : { ...how, typed: false });
+      const r = await api.chat(slug, ticket.id, t, mode);
+      attempt?.success();
       // Steering or waiting for a slot: the server queue now shows it. A reply it started keeps its plain bubble while the
       // board holds it until Claude reads it. /clear and /model: the board ran them, nothing reaches the session.
       // A message to a chat guest (@codex, @teammate): only the guest gets it, and its turn shows the user's line.
       if (r.guestTurn || (r.queued?.some((q) => q.text === t) && (steer || !r.running)) || messageCommand(t, commands)?.source === "board") setPending((ps) => ps.filter((p) => p.text !== t));
     } catch (e: any) {
       setPending((ps) => ps.filter((p) => p.text !== t));
-      if (fromBox) setDraft(stored);
-      onError(e.message);
+      if (!attempt || attempt.fail(e, () => setDraft(stored))) onError(e.message);
     }
   };
-  return { asking, old, send, sendFresh, submit };
+  const { failure, dismiss } = recovery;
+  const retry = () => failure && send(failure.text, {}, failure);
+  return { failure, dismiss, retry, asking, old, send, sendFresh, submit };
 }

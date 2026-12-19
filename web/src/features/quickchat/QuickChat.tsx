@@ -1,3 +1,4 @@
+import { SendRecovery, useSendRecovery } from "../chat/SendRecovery";
 import { uploadTokens } from "../../lib/attachText";
 import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { gapOf } from "../chat/chatFollow";
@@ -743,16 +744,18 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreating, onCreat
     setJump(null);
   };
 
-  const creatingNow = useRef(false);
+  const recovery = useSendRecovery(uploadKey, draft);
+  const sendingNow = useRef(false);
   /** Sends the draft, or `given` (Retry) without touching the draft. */
-  const send = async (given?: string) => {
+  const send = async (given?: string, retry?: typeof recovery.failure) => {
     const text = (given ?? draft).trim();
     if (!text || uploadTokens(text).length || sending || images.uploading || images.interrupted) return;
-    if (!id) {
-      if (creatingNow.current) return;
-      creatingNow.current = true;
-      onCreating();
-    }
+    if (sendingNow.current || stopping) return;
+    const origin = retry?.mode ?? { restartEligible: given === undefined };
+    const attempt = given === undefined || retry ? recovery.start(text, origin, retry) : undefined;
+    if (retry && !attempt) return;
+    sendingNow.current = true;
+    if (!id) onCreating();
     images.clearError();
     stickToBottom.current = true;
     // The board's own "carry on" message (a kept block's) never shows as the user's.
@@ -763,8 +766,8 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreating, onCreat
     setSending(true);
     setBlock(null);
     try {
-      const origin = { restartEligible: given === undefined };
       const c = id ? await api.chatSend(slug, id, text, origin) : await api.newChat(slug, text, ai, origin);
+      attempt?.success();
       if (!id) {
         // Picking even the same New chat remounts ChatThread and clears its old ref.
         const open = !!composer.current && draftRef.current === "";
@@ -773,16 +776,16 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreating, onCreat
       }
     } catch (e: any) {
       setPending((ps) => ps.filter((p) => p.text !== text));
-      if (given === undefined) setDraft(text);
       const b = accountBlock(e);
+      if (attempt && !attempt.fail(b ? { status: e.status, message: b.error } : e, () => setDraft(draft))) return;
       // Try again on a kept block: it is still there, with the same words.
       if (b && given !== undefined && keptBlock) toast(b.error, { tone: "error" });
       else if (b) setBlock({ text, info: b });
       else toast(e.message, { tone: "error" });
     } finally {
-      creatingNow.current = false;
+      sendingNow.current = false;
       setSending(false);
-      if (id || document.activeElement === document.body) composer.current?.focus();
+      if (document.activeElement === document.body) composer.current?.focus();
     }
   };
 
@@ -1090,6 +1093,9 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreating, onCreat
           {block === sendBlock && <button className="icon-btn" onClick={() => setBlock(null)} aria-label="Dismiss"><CloseIcon size={14} /></button>}
         </div>
       )}
+      {!closed && <SendRecovery failure={recovery.failure} retry={() => send(recovery.failure?.text, recovery.failure)}
+        dismiss={recovery.dismiss} focus={() => composer.current?.focus()}
+        disabled={sending || stopping || images.uploading || images.interrupted} />}
       {!closed && (
         <ChatComposer phone={phone} target={composer} images={images} draft={draft} setDraft={setDraft}
           running={running} stopping={stopping} onStop={stop} onSend={() => send()} sendOff={sending}

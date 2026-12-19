@@ -45,3 +45,110 @@ test("programmatic chat calls default to no restart permission", async () => {
   await api.chatSend("b", "c1", "Force restart");
   expect(sent.slice(start).map(r => r.restartEligible)).toEqual([false, false, false]);
 });
+
+test.each([409, 408, 503, 504].flatMap(status => [false, true].map(edited => ({ status, edited }))))(
+  "expired chat keeps fresh choice after %p", async ({ status, edited }) => {
+  const { useState } = await import("react");
+  const first = "First ![image](/api/attachments/first.png)";
+  const second = edited ? "Second ![image](/api/attachments/second.png)" : "";
+  const at = new Date(0).toISOString();
+  const slug = "sample-" + status + edited;
+  let chat!: ReturnType<typeof useChatSend>;
+  let edit!: (text: string) => void;
+  let value = "";
+  const nothing = () => {};
+  function Host() {
+    const [draft, set] = useState({ typed: first });
+    value = draft.typed;
+    edit = text => set({ typed: text });
+    chat = useChatSend({
+      commands: null, draft, images: { clearError: nothing } as any, onError: nothing, running: false,
+      setDraft: v => set({ typed: typeof v === "string" ? v : "typed" in v ? v.typed : v.suggestion }),
+      setPending: nothing, setUndo: nothing, setUndone: nothing, slug, stickToBottom: { current: true },
+      stopping: false, ticket: { id: "t_sample", session: { cache: { at, ttl: "1h", tokens: 100000 } } } as any,
+    });
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  const original = globalThis.fetch;
+  let finish!: (r: Response) => void;
+  const calls: unknown[] = [];
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    calls.push([url, JSON.parse(String(init.body))]);
+    return new Promise<Response>(resolve => { finish = resolve; });
+  }) as unknown as typeof fetch;
+  try {
+    act(() => root.render(createElement(Host)));
+    act(() => chat.submit());
+    expect(chat.asking).toBe(true);
+    act(() => { chat.sendFresh(); });
+    expect(calls.length).toBe(1);
+    if (edited) act(() => edit(second));
+    for (let i = 0; i < 2; i++) {
+      await act(async () => finish(Response.json({ error: "refused" }, { status: i ? 409 : status })));
+      expect(calls.length).toBe(i + 1);
+      if (status !== 409) expect(chat.failure?.reason).toContain("Delivery unknown");
+      expect(chat.failure?.mode.fresh).toBe(true);
+      expect(value).toBe(second);
+      act(() => { chat.retry(); chat.retry(); });
+      expect(calls.length).toBe(i + 2);
+    }
+    await act(async () => finish(Response.json({})));
+    expect(value).toBe(second);
+    expect(chat.failure).toBeUndefined();
+    act(() => edit("Next"));
+    act(() => chat.submit());
+    expect(chat.asking).toBe(true);
+    expect(calls.length).toBe(3);
+    for (const call of calls) expect(call).toEqual([`/api/profiles/${slug}/tickets/t_sample/chat`,
+      { text: first, typed: true, fresh: true, restartEligible: true, requestId: expect.any(String) }]);
+  } finally {
+    act(() => root.unmount());
+    globalThis.fetch = original;
+  }
+});
+
+test.each(["empty", "edited then erased", "away", "unknown"])("late ticket failure with composer %s", async mode => {
+  const original = globalThis.fetch;
+  let finish!: () => void;
+  let count = 0;
+  globalThis.fetch = (async () => {
+    count++;
+    await new Promise<void>(resolve => { finish = resolve; });
+    if (mode === "unknown") throw new Error("Disconnected");
+    return Response.json({ error: "refused" }, { status: 409 });
+  }) as unknown as typeof fetch;
+  const root = createRoot(document.createElement("div"));
+  const nothing = () => {};
+  let chat!: ReturnType<typeof useChatSend>;
+  const restored: unknown[] = [];
+  function Host({ slug, draft }: { slug: string; draft: string }) {
+    chat = useChatSend({
+      commands: null, draft, images: { clearError: nothing } as any, onError: nothing, running: false,
+      setDraft: v => restored.push(v), setPending: nothing, setUndo: nothing, setUndone: nothing,
+      slug, stickToBottom: { current: true }, stopping: false, ticket: { id: "same" } as any,
+    });
+    return null;
+  }
+  const show = (draft: string, slug = "sample") => act(() => root.render(createElement(Host, { slug, draft })));
+  try {
+    show("First");
+    act(() => chat.submit());
+    show("");
+    if (mode === "edited then erased") { show("Second"); show(""); }
+    if (mode === "away") show("Private", "other");
+    await act(async () => finish());
+    if (mode === "away") {
+      expect(chat.failure).toBeUndefined();
+      show("");
+    }
+    expect(restored).toEqual(mode === "empty" ? ["", "First"] : [""]);
+    expect(chat.failure?.text).toBe(mode === "empty" ? undefined : "First");
+    if (mode === "unknown") expect(chat.failure?.reason).toContain("Delivery unknown");
+    expect(count).toBe(1);
+    act(() => chat.dismiss());
+  } finally {
+    act(() => root.unmount());
+    globalThis.fetch = original;
+  }
+});

@@ -151,13 +151,22 @@ for (const [origin, choice] of [
       await send();
       if (choice !== "normal") await act(async () => Array.from(document.querySelectorAll("button")).find(b => b.textContent === choice)!.click());
       expect(sent[0]).toMatchObject({ text, typed: origin === "legacy", restartEligible: false, ...(choice === "normal" ? {} : choice === "Send anyway" ? { keep: true } : { fresh: true }) });
+      expect(box().value).toBe("");
+      expect(document.querySelector(".send-recovery")?.textContent).toContain("Delivery unknown");
       await send();
-      expect(sent[1]).toMatchObject({ text, typed: origin === "legacy", restartEligible: false });
+      expect(sent).toHaveLength(1);
+      await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Retry failed message"]')!.click());
+      expect(sent[1]).toEqual({ ...sent[0], requestId: expect.any(String) });
       await type(text);
       act(() => root.render(null));
       await act(async () => show());
       expect(box().value).toBe(text);
       await send();
+      if (choice === "Send in a fresh chat") {
+        expect(sent).toHaveLength(2);
+        await act(async () => Array.from(document.querySelectorAll("button")).find(b => b.textContent === "Send anyway")!.click());
+        expect(sent[2].keep).toBe(true);
+      }
       expect(sent[2]).toMatchObject({ text, typed: true, restartEligible: true });
       if (origin === "legacy") {
         act(() => root.render(null));
