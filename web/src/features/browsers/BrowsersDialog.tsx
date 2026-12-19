@@ -209,7 +209,21 @@ function BrowserPage({ browser: b, state, only, chromeInstalled, setState, onOpe
   useEffect(() => setStartUrl(b.startUrl ?? ""), [b.startUrl]);
   // Its copied sites and whether each login still holds: read when the page opens and after an import or copy (its
   // record, marks and own cookie file's end dates; never on a timer).
-  const loadCopied = () => void api.copiedLogins(b.id).then((r) => { setCopied(r.sites); setHealth(r.health ?? {}); }, () => setCopied([]));
+  const [readStatus, setReadStatus] = useState<"loading" | "ready" | "failed">("loading");
+  const latestRead = useRef(0);
+  const sitesHeading = useRef<HTMLHeadingElement>(null);
+  const loadCopied = () => {
+    const read = ++latestRead.current;
+    setReadStatus("loading");
+    void api.copiedLogins(b.id).then((r) => {
+      if (read !== latestRead.current) return;
+      setCopied(r.sites);
+      setHealth(r.health ?? {});
+      setReadStatus("ready");
+    }, () => {
+      if (read === latestRead.current) setReadStatus("failed");
+    });
+  };
   useEffect(loadCopied, [b.id]);
 
   const run = async <T extends BrowsersState>(what: string, fn: () => Promise<T>): Promise<T | null> => {
@@ -340,15 +354,24 @@ function BrowserPage({ browser: b, state, only, chromeInstalled, setState, onOpe
       <SharingChoice name={`${ids}-sharing`} labelledBy={`${ids}-sharing`} value={b.sharing} disabled={!!busy}
         onChange={async (v) => { if (await run("sharing", () => api.updateBoardBrowser(b.id, { sharing: v }))) saved.flash(); }} />
 
-      <h4 className="bw-h">Signed in to</h4>
+      <h4 className="bw-h" ref={sitesHeading} tabIndex={-1}>Signed in to</h4>
+      {readStatus === "loading" && <span className="muted small" role="status"><span className="spinner" /> Loading…</span>}
+      {readStatus === "failed" && (
+        <div className="load-banner err" role="alert">
+          <span>{copied === null ? "Couldn't load imported sign-ins." : "Couldn't refresh sign-ins. This list may be out of date."}</span>
+          <button type="button" className="btn small" onClick={() => {
+            sitesHeading.current?.focus({ preventScroll: true });
+            loadCopied();
+          }}>Retry</button>
+        </div>
+      )}
       {copied !== null && outRows.length > 0 && (
         <div className="bw-out-banner" role="status">
           <strong>{outRows.length === 1 ? "1 site is signed out" : `${outRows.length} sites are signed out`}</strong>
           <span className="small">{outRows.length === 1 ? "Its login ended." : "Their logins ended."} Copy {outRows.length === 1 ? "it" : "them"} again or sign in below.</span>
         </div>
       )}
-      {copied === null ? <span className="muted small"><span className="spinner" /> Loading…</span>
-        : rows.length ? (
+      {rows.length ? (
           <ul className="bw-signed" aria-label="Signed in to">
             {rows.map((r) => (
               <li key={r.site}>
@@ -369,7 +392,7 @@ function BrowserPage({ browser: b, state, only, chromeInstalled, setState, onOpe
               </li>
             ))}
           </ul>
-        ) : <span className="muted small">No sign-ins yet. Sign in to sites in its window, or import them from a Chrome profile.</span>}
+        ) : readStatus === "ready" && <span className="muted small">No sign-ins yet. Sign in to sites in its window, or import them from a Chrome profile.</span>}
       {copyOut.length > 1 && (
         <button className="btn bw-copy-all" disabled={!chromeInstalled || !!busy || !!redo} onClick={() => void copyAgain(copyOut, "all")}>
           {redo === "all" ? "Copying…" : "Copy all signed-out sites again"}
