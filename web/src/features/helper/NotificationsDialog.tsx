@@ -1,11 +1,12 @@
 import { LoadState, SavedNote, useSavedFlash } from "../../components/formParts";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type ChannelState, type NotifyKind, type NotifyPatch, type NotifyState } from "../../lib/api";
 import { helperApi, setHelperStatus, spendLine, useHelper, type FeedbackLine } from "./helper";
 import { useAlertsMate, AlertsMateFace } from "./AlertsMate";
 import { HelperStatusLine, PracticeAlert } from "../chat/Messages";
 import { PhoneBar } from "../schedules/AutomationsDialog";
 import { ChevronRightIcon } from "../../components/icons";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Modal } from "../../components/Modal";
 import { PUSH_CHANGED } from "./push";
 import { PushSection } from "./PushSection";
@@ -163,6 +164,17 @@ export function NotificationsDialog({ profile, onClose, onOpenTeam, start }: {
   const open = (id: Pane) => { setPane(id); setPhoneOpen(true); };
   const detail = phone && phoneOpen && !!cur;
 
+  // Feedback belongs to the user across boards and changes of watcher.
+  const preference = usePreference(!!state && cur?.id === "knows" && (!phone || detail));
+  const [discard, setDiscard] = useState<(() => void) | null>(null);
+  // The footer may finish saving a URL after another preference edit.
+  const dirty = useRef(false);
+  dirty.current = !!preference.draft.text.trim();
+  const exit = (action: () => void) => {
+    if (dirty.current) setDiscard(() => action);
+    else action();
+  };
+
   const body = state && cur && (() => {
     switch (cur.id) {
       case "helper":
@@ -177,7 +189,7 @@ export function NotificationsDialog({ profile, onClose, onOpenTeam, start }: {
               <Switch on={state.helper} label="Watch my alerts" onChange={(on) => void save({ helper: on })} />
             </div>
             <HelperStatusLine status={status} reach={false} />
-            {name && onOpenTeam && <div><button type="button" className="link-btn small" onClick={() => onOpenTeam(name)}>Change who watches in Team</button></div>}
+            {name && onOpenTeam && <div><button type="button" className="link-btn small" onClick={() => exit(() => onOpenTeam(name))}>Change who watches in Team</button></div>}
             <div className="hs-warn small">Alerts need this {machine()} on and awake. A closed lid means no alerts.</div>
             {status?.on && (
               <div className="ch-head hs-sep hs-stack">
@@ -242,7 +254,7 @@ export function NotificationsDialog({ profile, onClose, onOpenTeam, start }: {
       case "sounds":
         return <SoundsSection onSaved={saved.flash} />;
       case "knows":
-        return <KnowsSection />;
+        return <KnowsSection {...preference} />;
       case "more":
         return (
           <section className="hs-card hs-more">
@@ -282,8 +294,8 @@ export function NotificationsDialog({ profile, onClose, onOpenTeam, start }: {
   );
   const errorLine = error && <div className="form-error notify-err" role="alert">{error}</div>;
 
-  return (
-    <Modal title={detail ? cur.title : "Notifications"} onClose={onClose} focusDialog wide className="auto-modal notify-modal" bare={detail}>
+  const modal = (
+    <Modal title={detail ? cur.title : "Notifications"} onClose={() => exit(onClose)} focusDialog wide className="auto-modal notify-modal" bare={detail}>
       {!state && <LoadState error={error} onRetry={load} />}
       {state && (
         <form className="auto-wrap helper-settings" onSubmit={(e) => { e.preventDefault(); void saveUrl(); }}>
@@ -323,7 +335,7 @@ export function NotificationsDialog({ profile, onClose, onOpenTeam, start }: {
                   {error ? <span className="auto-foot-note err">{error}</span>
                     : <span className="auto-foot-note">Changes save as you make them. <SavedNote shown={saved.shown} /></span>}
                   {testButton}
-                  <button type="button" className="btn ghost" disabled={busy === "save"} onClick={async () => { if (await saveUrl()) onClose(); }}>Close</button>
+                  <button type="button" className="btn ghost" disabled={busy === "save"} onClick={async () => { if (await saveUrl()) exit(onClose); }}>Close</button>
                 </div>
               )}
             </div>
@@ -331,6 +343,16 @@ export function NotificationsDialog({ profile, onClose, onOpenTeam, start }: {
         </form>
       )}
     </Modal>
+  );
+  return (
+    <>
+      {modal}
+      {discard && (
+        <ConfirmDialog title="Discard draft?" confirmLabel="Discard" backEntry={false} onCancel={() => setDiscard(null)} onConfirm={discard}>
+          <p>{preference.adding ? "Closing won’t cancel the save. Any unsent edits will be lost." : "Your unsent preference will be lost."}</p>
+        </ConfirmDialog>
+      )}
+    </>
   );
 }
 
@@ -392,48 +414,69 @@ function NightSection() {
   );
 }
 
-/** "What @scout knows about you": the lines whoever watches the alerts reads (yours only), each with Remove, plus Add. */
-function KnowsSection() {
+function usePreference(visible: boolean) {
   const [lines, setLines] = useState<FeedbackLine[] | null>(null);
-  const [text, setText] = useState("");
+  const [draft, setDraft] = useState({ text: "" });
   const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState<"add" | "remove" | null>(null);
+  const writing = useRef(false);
+  const generation = useRef(0);
   const { status } = useHelper();
-  const { who } = useAlertsMate();
+
   useEffect(() => {
-    helperApi.feedback().then((r) => setLines(r.lines), (e) => setError(e.message));
-  }, [status]);
-  const add = async () => {
-    const t = text.trim();
-    if (!t) return;
+    if (!visible) return;
+    const read = ++generation.current;
+    helperApi.feedback().then(
+      (r) => { if (read === generation.current) setLines(r.lines); },
+      (e) => { if (read === generation.current && !writing.current) setError(e.message); },
+    );
+  }, [visible, status]);
+
+  const write = async (id?: string) => {
+    const text = draft.text.trim();
+    if (writing.current || (id === undefined && !text)) return;
+    writing.current = true;
+    setPending(id === undefined ? "add" : "remove");
     setError(null);
     try {
-      setLines((await helperApi.addFeedback(t)).lines);
-      setText("");
+      const result = await (id === undefined ? helperApi.addFeedback(text) : helperApi.removeFeedback(id));
+      // Older snapshots must not roll back this write, even after switching panes.
+      generation.current++;
+      setLines(result.lines);
+      // Each edit creates a distinct revision, even if the user retypes the same words.
+      if (id === undefined) setDraft(current => current === draft ? { text: "" } : current);
     } catch (e) {
       setError((e as Error).message);
+    } finally {
+      writing.current = false;
+      setPending(null);
     }
   };
-  const remove = async (id: string) => {
-    setError(null);
-    try {
-      setLines((await helperApi.removeFeedback(id)).lines);
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  };
+  return { lines, draft, setDraft, error, pending, adding: pending === "add", write };
+}
+
+function KnowsSection({ lines, draft, setDraft, error, pending, adding, write }: ReturnType<typeof usePreference>) {
+  const { who } = useAlertsMate();
+  const input = useRef<HTMLInputElement>(null);
   return (
     <section className="hs-card ch-list">
       {lines?.length === 0 && <div className="ch-row muted small">Nothing yet. Add lasting preferences {who} should always follow, like "Pricing questions are always urgent." Not for one-off requests.</div>}
       {lines?.map((l) => (
         <div key={l.id} className="ch-row ch-head">
           <span className="grow small">{l.text}</span>
-          <button type="button" className="btn small ghost" onClick={() => void remove(l.id)}>Remove</button>
+          <button type="button" className="btn small ghost" disabled={!!pending} onClick={() => void write(l.id)}>Remove</button>
         </div>
       ))}
       <div className="ch-row ch-head">
-        <input className="grow" value={text} onChange={(e) => setText(e.target.value)} placeholder="A lasting preference, like: never wake me for docs" maxLength={300}
-          aria-label={`Add something ${who} should know`} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void add(); } }} />
-        <button type="button" className="btn small primary" disabled={!text.trim()} onClick={() => void add()}>Add</button>
+        <input className="grow" ref={input} value={draft.text} onChange={(e) => setDraft({ text: e.target.value })} placeholder="A lasting preference, like: never wake me for docs" maxLength={300}
+          aria-label={`Add something ${who} should know`} onKeyDown={(e) => {
+            if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+            e.preventDefault();
+            if (!e.repeat) void write();
+          }} />
+        <button type="button" className="btn small primary" disabled={!!pending || !draft.text.trim()}
+          onKeyDown={(e) => { if (e.key === "Enter" && e.repeat) e.preventDefault(); }}
+          onClick={() => { input.current?.focus(); void write(); }}>{adding ? "Adding…" : "Add"}</button>
       </div>
       {error && <div className="form-error small" role="alert">{error}</div>}
     </section>
