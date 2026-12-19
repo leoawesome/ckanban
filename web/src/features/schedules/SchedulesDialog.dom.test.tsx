@@ -1,0 +1,163 @@
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { afterAll, expect, test } from "bun:test";
+
+GlobalRegistrator.register({ url: "http://localhost:4000/" });
+Object.assign(globalThis, { EventSource: class { close() {} } });
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+afterAll(() => GlobalRegistrator.unregister());
+const { act, createElement } = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { SchedulesDialog } = await import("./SchedulesDialog");
+
+const daily = "0 9 * * *";
+const hourly = "0 * * * *";
+const fields = { name: "Check", title: "Digest", body: "", mode: "auto", skipIfRunning: true,
+  tags: [], quiet: false, teammate: null, provider: "claude", model: null, effort: null,
+  account: null, partOf: null, browsers: null };
+const existing = { ...fields, id: "morning", cron: daily, enabled: true,
+  body: "Collect notes", quiet: true, tags: ["news"], skipIfRunning: false };
+
+for (const edit of [false, true]) {
+  for (const delayed of [false, true]) test(`${delayed ? "lock edits during save" : "only save the current preview"} on ${edit ? "edit" : "create"}`, async () => {
+    const original = globalThis.fetch;
+    const writes: [string, string, { cron: string }][] = [];
+    let finish: (r: Response) => void;
+    const previews: { expr: string; reply: (r: Response) => void }[] = [];
+    globalThis.fetch = (async (path: string, init: RequestInit) => {
+      const url = new URL(path, location.href);
+      if (url.pathname === "/api/cron/preview") {
+        return new Promise<Response>(reply => previews.push({ expr: url.searchParams.get("expr")!, reply }));
+      }
+      if (init?.method && init.method !== "GET") {
+        writes.push([init.method, url.pathname, JSON.parse(String(init.body))]);
+        if (delayed) return new Promise<Response>(resolve => { finish = resolve; });
+        return writes.length === 1 ? Response.json({ error: "Save failed" }, { status: 500 }) : Response.json({});
+      }
+      throw new Error("Offline");
+    }) as typeof fetch;
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    const loaded = { failed: false, retrying: false, retry() {} };
+    const render = (slug: string) => act(async () => root.render(createElement(SchedulesDialog, {
+      profile: { slug, name: slug } as any, schedules: [existing as any], tickets: [], jobs: [],
+      jobRead: loaded, scheduleRead: loaded,
+      jobFilter: null, onJobFilter() {}, onOpenTicket() {}, onClose() {},
+    })));
+    const click = (label: string) => act(async () => {
+      Array.from(document.querySelectorAll("button")).find(b => b.textContent?.trim() === label)!.click();
+    });
+    const type = (selector: string, value: string) => act(async () => {
+      const input = document.querySelector(selector)!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const submit = (twice = false) => act(async () => {
+      const send = () =>
+        document.querySelector("form.mcp-add")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      send();
+      if (twice) send();
+    });
+    const save = () => document.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    const debounce = () => act(async () => { await Bun.sleep(240); });
+    const reply = (index: number, expr: string, summary: string | null) => act(async () => {
+      expect(previews[index].expr).toBe(expr);
+      previews[index].reply(summary === null ? new Response(null, { status: 503 })
+        : Response.json({ valid: !!summary, summary, next: [], error: summary ? null : "Bad timing" }));
+    });
+    const openFilledForm = async () => {
+      await click(edit ? "Edit" : "New schedule");
+      if (!edit) {
+        await type('[placeholder="Nightly dependency audit"]', "Check");
+        await type('[placeholder="Dependency audit {date}"]', "Digest");
+      }
+    };
+    try {
+      await render("fern");
+      await openFilledForm();
+      await debounce();
+      await reply(0, daily, "Daily at nine");
+      expect(save().disabled).toBe(false);
+      if (delayed) {
+        const timing = () => document.querySelector<HTMLInputElement>('input.mono')!;
+        await submit(true);
+        await click("Hourly");
+        await debounce();
+        if (previews.length > 1) await reply(1, hourly, "Every hour");
+        const displayed = timing().value;
+        await act(async () => finish(Response.json({})));
+        expect(document.querySelector("form.mcp-add")).toBeNull();
+        expect(writes.map(w => w[2].cron)).toEqual([daily]);
+        expect(displayed).toBe(daily);
+
+        await openFilledForm();
+        await debounce();
+        await reply(1, daily, "Daily at nine");
+        await submit();
+        expect(timing().closest("fieldset[disabled][inert]")).toBeTruthy();
+        expect(save().textContent).toContain("Saving");
+        await submit();
+        await act(async () => finish(Response.json({ error: "Save failed" }, { status: 500 })));
+        expect(timing().closest("fieldset[disabled]")).toBeNull();
+        expect(timing().value).toBe(daily);
+        expect(document.body.textContent).toContain("Save failed");
+        await click("Hourly");
+        await submit();
+        expect(writes).toHaveLength(2);
+        await debounce();
+        await reply(2, hourly, "Every hour");
+        await submit();
+        await click("Close");
+        await click(edit ? "New schedule" : "Edit");
+        await act(async () => finish(Response.json({})));
+        expect(timing().value).toBe(daily);
+        expect(writes.map(w => w[2].cron)).toEqual([daily, daily, hourly]);
+        expect(writes[2]).toEqual([writes[0][0], writes[0][1], { ...writes[0][2], cron: hourly }]);
+        return;
+      }
+      await click("Hourly");
+      expect(document.body.textContent).not.toContain("Daily at nine");
+      expect(save().disabled).toBe(true);
+      await submit();
+      await debounce();
+      await reply(1, hourly, null);
+      await submit();
+      expect(writes).toHaveLength(0);
+      await click("Retry");
+      await debounce();
+      await click("Daily 09:00");
+      await click("Hourly");
+      const timing = '[aria-label="Timing line"]';
+      await type(timing, " ");
+      await submit();
+      await type(timing, "bad");
+      await debounce();
+      await reply(3, "bad", "");
+      await submit();
+      expect(document.body.textContent).toContain("Bad timing");
+      await type(timing, "  " + hourly + " ");
+      expect(document.body.textContent).not.toContain("Bad timing");
+      await debounce();
+      await reply(4, hourly, "Every hour");
+      await reply(2, hourly, null);
+      expect(document.body.textContent).toContain("Every hour");
+      expect(writes).toHaveLength(0);
+      await submit(true);
+      expect(writes).toHaveLength(1);
+      expect(document.body.textContent).toContain("Save failed");
+      await submit();
+      const { id, enabled, ...other } = existing;
+      const expected = [edit ? "PATCH" : "POST", "/api/profiles/fern/schedules" + (edit ? "/morning" : ""),
+        { ...(edit ? other : fields), cron: hourly }];
+      expect(writes).toEqual([expected, expected]);
+      await click(edit ? "Edit" : "New schedule");
+      await debounce();
+      await render("pine");
+      await reply(5, daily, "Fern only");
+      expect(document.body.textContent).not.toContain("Fern only");
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      globalThis.fetch = original;
+    }
+  });
+}

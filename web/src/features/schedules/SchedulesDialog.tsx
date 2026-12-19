@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   api, type CronPreview, type Job, type ScheduleTrigger, type Outcome, type Profile, type Schedule, type ScheduleHistoryItem, type ScheduleInput, type Status,
   type Ticket, type TicketMode,
@@ -152,7 +152,9 @@ export function SchedulesDialog({ profile, schedules, jobs, jobRead, scheduleRea
   onOpenTicket: (id: string) => void;
   onClose: () => void;
 }) {
-  const [editing, setEditing] = useState<Schedule | "new" | null>(null);
+  const [form, setForm] = useState<{ slug: string; target: Schedule | "new" } | null>(null);
+  const editing = form?.slug === profile.slug ? form.target : null;
+  if (form && !editing) setForm(null);
   const [historyOf, setHistoryOf] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Schedule | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -169,9 +171,9 @@ export function SchedulesDialog({ profile, schedules, jobs, jobRead, scheduleRea
   useNow();
   /** The open form has unsaved edits: closing it or the window asks first. */
   const [formDirty, setFormDirty] = useState(false);
-  const ask = useDiscardAsk(formDirty);
-  const closeForm = () => ask.leave(() => { setEditing(null); setFormDirty(false); });
-  const openForm = (s: Schedule | "new") => { setFormDirty(false); setEditing(s); };
+  const ask = useDiscardAsk(!!editing && formDirty);
+  const closeForm = () => ask.leave(() => { setForm(null); setFormDirty(false); });
+  const openForm = (s: Schedule | "new") => { setFormDirty(false); setForm({ slug: profile.slug, target: s }); };
   // Phone: Back from the form's own screen goes to the list first.
   useBackEntry(phone && !!editing, closeForm);
 
@@ -314,7 +316,7 @@ export function SchedulesDialog({ profile, schedules, jobs, jobRead, scheduleRea
         <div className={phone ? "auto-scroll sched-form-scroll" : undefined}>
           <ScheduleForm key={editingSchedule?.id ?? "new"} slug={profile.slug} initial={editingSchedule ?? undefined} knownTags={boardTags(tickets)} tickets={tickets}
             browserState={browserState} boardPicks={ownPicks(profile)} whoData={whoData}
-            onDirty={setFormDirty} onCancel={closeForm} onDone={() => { setFormDirty(false); setEditing(null); }} />
+            onDirty={setFormDirty} onCancel={closeForm} onDone={() => setForm(current => current === form ? null : current)} />
         </div>
         {ask.dialog}
       </Modal>
@@ -555,45 +557,62 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
   const [partOf, setPartOf] = useState(initial?.partOf ?? "");
   /** Its own browser pick (copied onto every ticket it creates, only from the board's browsers), or the board's (or feature's) choice. */
   const [browsers, setBrowsers] = useState(() => choiceDraft(initial?.browsers, true));
-  const [preview, setPreview] = useState<CronPreview | null>(null);
+  const timingRef = useRef<HTMLInputElement>(null);
+  const saving = useRef(false);
+  const expr = cron.trim();
+  const [attempt, setAttempt] = useState(0);
+  // Even returning to the same expression after an edit needs a fresh result.
+  const request = useMemo(() => ({ expr, attempt }), [expr, attempt]);
+  const [result, setResult] = useState<{ request: typeof request; preview: CronPreview | null }>();
+  const current = result?.request === request ? result : undefined;
+  const preview = current?.preview;
+  const failed = preview === null;
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   /** The timing field was left once: only then does its error show (not while typing). */
   const [cronTouched, setCronTouched] = useState(false);
   const formNow = JSON.stringify([name, title, body, mode, cron, skipIfRunning, tags, quiet, who, partOf, browsers]);
   const [formOpened] = useState(formNow);
-  useEffect(() => { onDirty(formNow !== formOpened); }, [formNow]);
+  // Once sent, leaving the form cannot discard the request. Restore the guard on failure.
+  useEffect(() => { onDirty(!busy && formNow !== formOpened); }, [busy, formNow]);
+  const saveStatus = useRef<HTMLSpanElement>(null);
+  useEffect(() => { if (busy) saveStatus.current?.focus(); }, [busy]);
 
   useEffect(() => {
-    const expr = cron.trim();
-    if (!expr) {
-      setPreview({ valid: false, error: "Pick a time above, or type a line like 0 9 * * 1 (Mondays at 09:00).", summary: null, next: [] });
-      return;
-    }
+    if (!request.expr) return;
     let live = true;
     const timer = setTimeout(() => {
-      api.cronPreview(expr).then((p) => live && setPreview(p)).catch(() => {});
+      api.cronPreview(request.expr).then(
+        preview => { if (live) setResult({ request, preview }); },
+        () => { if (live) setResult({ request, preview: null }); },
+      );
     }, 200);
     return () => {
       live = false;
       clearTimeout(timer);
     };
-  }, [cron]);
+  }, [request]);
 
   const preset = custom ? null : CRON_PRESETS.find((p) => p.cron === cron.trim()) ?? null;
-  const cronBad = preview?.valid === false;
+  const cronBad = !expr || preview?.valid === false;
   const showCronError = cronBad && (cronTouched || !!preset);
   const browserProblem = browserState ? choiceProblem(browsers, boardAllowed(browserState, boardPicks), browserState) : null;
-  const blocker = !name.trim() ? "Give it a name to save." : !title.trim() ? "Add the ticket title to save." : cronBad ? "Fix the timing to save."
+  const blocker = !name.trim() ? "Give it a name to save." : !title.trim() ? "Add the ticket title to save."
+    : cronBad ? "Fix the timing to save."
+    : failed ? "Retry the timing check to save."
+    : !preview?.valid ? "Checking timing…"
     : browserProblem ? `Browsers: ${browserProblem}`
     : who.teammate && whoData.teammates && !whoData.teammates.some((t) => t.name === who.teammate) ? `@${who.teammate} no longer exists: pick who runs it.`
     : whoProblem(who, whoData.ais) ? `Runs on: ${whoProblem(who, whoData.ais)}` : null;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving.current) return;
     if (blocker) { setCronTouched(true); return; }
-    const input: ScheduleInput = { name: name.trim(), title: title.trim(), body, mode, cron: cron.trim(), skipIfRunning, tags, quiet, ...whoInput(who), partOf: partOf || null,
+    const input: ScheduleInput = { name: name.trim(), title: title.trim(), body, mode, cron: expr, skipIfRunning, tags, quiet, ...whoInput(who), partOf: partOf || null,
       browsers: browserState ? choicePicks(browsers, browserState) : choicePicks(browsers) };
+    saving.current = true;
+    setWhoOpen(false);
     setBusy(true);
     setErr(null);
     try {
@@ -601,6 +620,7 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
       else await api.createSchedule(slug, input);
       onDone();
     } catch (e: any) {
+      saving.current = false;
       setErr(e.message);
       setBusy(false);
     }
@@ -608,6 +628,8 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
 
   return (
     <form className="mcp-add" onSubmit={submit}>
+      {/* Native controls and custom pickers lock together. Keep the exit outside. */}
+      <fieldset disabled={busy} style={{ display: "contents" }} {...(busy && { inert: "" })}>
       <div className="row two">
         <label>
           <span>Name<span className="req" aria-hidden>*</span></span>
@@ -628,20 +650,29 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
         <div className="field-label">When</div>
         <div className="segmented sched-presets" role="radiogroup" aria-label="Schedule preset">
           {CRON_PRESETS.map((p) => (
-            <button key={p.cron} type="button" role="radio" aria-checked={preset?.cron === p.cron} className={preset?.cron === p.cron ? "on" : ""}
+            <button key={p.cron} disabled={busy} type="button" role="radio" aria-checked={preset?.cron === p.cron} className={preset?.cron === p.cron ? "on" : ""}
               onClick={() => { setCron(p.cron); setCustom(false); }}>
               {p.label}
             </button>
           ))}
           <button type="button" role="radio" aria-checked={!preset} className={!preset ? "on" : ""} onClick={() => setCustom(true)}>Custom</button>
         </div>
-        <input className="mono" value={cron} onChange={(e) => { setCron(e.target.value); setCustom(false); }} onBlur={() => setCronTouched(true)}
+        <input ref={timingRef} className="mono" value={cron} onChange={(e) => { setCron(e.target.value); setCustom(false); }} onBlur={() => setCronTouched(true)}
           placeholder="min hour day-of-month month day-of-week" aria-label="Timing line" spellCheck={false} autoCapitalize="off" autoCorrect="off"
           aria-invalid={showCronError || undefined} aria-describedby={`${ids}-cron-help`} />
-        {preview?.valid && <span id={`${ids}-cron-help`} className="muted small">{preview.summary}. Next: {preview.next.map(when).join(" · ")}</span>}
-        {preview && !preview.valid && (showCronError
-          ? <span id={`${ids}-cron-help`} className="field-error" role="alert">{cron.trim() ? `This timing line doesn't work: ${preview.error}. Pick a time above, or type a line like 0 9 * * 1.` : preview.error}</span>
-          : <span id={`${ids}-cron-help`} className="muted small">Five parts: minute, hour, day of month, month, day of week.</span>)}
+        <span id={`${ids}-cron-help`} role="status" className={failed || showCronError ? "field-error" : "muted small"}>
+          {failed ? "Couldn’t check this timing."
+            : showCronError ? expr
+              ? `This timing line doesn't work: ${preview?.error}. Pick a time above, or type a line like 0 9 * * 1.`
+              : "Pick a time above, or type a line like 0 9 * * 1 (Mondays at 09:00)."
+            : cronBad ? "Five parts: minute, hour, day of month, month, day of week."
+            : preview?.valid ? <>{preview.summary}. Next: {preview.next.map(when).join(" · ")}</>
+            : "Checking timing…"}
+        </span>
+        {failed && <button type="button" className="btn" onClick={() => {
+          timingRef.current?.focus();
+          setAttempt(n => n + 1);
+        }}>Retry</button>}
       </div>
       <div className="field">
         <ModeToggle value={mode} onChange={setMode} />
@@ -709,10 +740,12 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
         <input type="checkbox" checked={skipIfRunning} onChange={(e) => setSkipIfRunning(e.target.checked)} />
         Skip a run while the previous one is still queued or running, or rests at a usage limit
       </label>
+      </fieldset>
       <FormError>{err}</FormError>
       <div className="form-actions">
+        {busy && <span ref={saveStatus} tabIndex={-1} role="status" className="why-off sched-why">Saving continues if you close this form.</span>}
         {blocker && !busy && <span className="why-off sched-why">{blocker}</span>}
-        <button type="button" className="btn ghost" onClick={onCancel}>Cancel</button>
+        <button type="button" className="btn ghost" onClick={onCancel}>{busy ? "Close" : "Cancel"}</button>
         <button type="submit" className="btn primary" disabled={busy || !!blocker} title={blocker ?? undefined}>
           {busy ? "Saving…" : initial ? "Save" : "Create schedule"}
         </button>
