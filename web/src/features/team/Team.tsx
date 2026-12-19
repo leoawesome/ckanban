@@ -115,6 +115,12 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
   const [refresh, setRefresh] = useState(0);
   const phone = usePhone();
   const [phoneOpen, setPhoneOpen] = useState(false);
+  const [listBoard, setListBoard] = useState(slug);
+  if (listBoard !== slug) {
+    setListBoard(slug);
+    setSelected(null);
+    setPhoneOpen(false);
+  }
   // A narrow Team panel (a side panel on a desktop) works like the phone: the list, then the teammate on its own.
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const [narrow, setNarrow] = useState(false);
@@ -257,7 +263,8 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
           </div>
         ) : (
           <div className={`tp-team${stacked ? " stacked" : ""}`}>
-            {!showPage && <TeammateList mates={mates} selected={stacked ? null : proposal ? null : cur?.name ?? null} onPick={pick} onAdd={addTeammate} />}
+            <TeammateList key={slug} mates={mates} hidden={showPage} selected={proposal ? null : cur?.name ?? null}
+              onPick={pick} onAdd={addTeammate} />
             {(!stacked || showPage) && (
               <div className="tp-side">
                 {stacked && <PhoneBar title="Team" onBack={back} />}

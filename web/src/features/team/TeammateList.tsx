@@ -1,6 +1,6 @@
 // The Teammates tab's one list: default first, then A to Z. All, Busy and Resting; Find from 13 teammates; the odd
 // states (everyone resting, only one teammate). Rows are the desk kit's TeammateRow; words come from teamPageText.ts.
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { Teammate } from "../../lib/api";
 import { PlusIcon } from "../../components/icons";
 import { useSavedAvatars } from "../avatar/AvatarFace";
@@ -11,9 +11,9 @@ import { everyoneResting, filterMates, FIND_FROM, isBusy, isResting, teamOrder, 
 
 const clock = (iso: string) => clockTime(iso);
 
-export function TeammateList({ mates, selected, onPick, onAdd }: {
+export function TeammateList({ mates, hidden, selected, onPick, onAdd }: {
   mates: Teammate[];
-  /** The one whose page is open beside the list (desktop); null on a phone. */
+  hidden: boolean;
   selected: string | null;
   onPick: (name: string) => void;
   onAdd: () => void;
@@ -21,13 +21,25 @@ export function TeammateList({ mates, selected, onPick, onAdd }: {
   const saved = useSavedAvatars();
   const [filter, setFilter] = useState<Filter>("all");
   const [q, setQ] = useState("");
+  // Keep the scroll container intact. Only return focus when leaving stacked detail.
+  const list = useRef<HTMLDivElement>(null);
+  const returnTo = useRef<HTMLDivElement>(null);
+  const wasHidden = useRef(false);
+  useLayoutEffect(() => {
+    if (wasHidden.current && !hidden) {
+      const row = returnTo.current?.querySelector("button");
+      if (row) row.focus({ preventScroll: true });
+      else (list.current?.querySelector("input") ?? list.current?.querySelector("button"))?.focus();
+    }
+    wasHidden.current = hidden;
+  }, [hidden]);
   const all = teamOrder(mates);
   const n = all.length;
   const shown = filterMates(all, filter, n >= FIND_FROM ? q : "");
   const resting = everyoneResting(all, clock);
   const counts: [Filter, string][] = [["all", `All ${n}`], ["busy", `Busy ${all.filter(isBusy).length}`], ["rest", `Resting ${all.filter(isResting).length}`]];
   return (
-    <div className="tp-list">
+    <div className="tp-list" hidden={hidden} ref={list}>
       {n > 1 && (
         <div className="tp-fil" role="group" aria-label="Show">
           {counts.map(([k, t]) => <button key={k} type="button" aria-pressed={filter === k} onClick={() => setFilter(k)}>{t}</button>)}
@@ -44,7 +56,7 @@ export function TeammateList({ mates, selected, onPick, onAdd }: {
         {shown.map((m) => {
           const w = whereWords(m, clock);
           return (
-            <div role="listitem" key={m.name}>
+            <div role="listitem" key={m.name} ref={selected === m.name ? returnTo : null}>
               <TeammateRow mate={deskMate(m.name, { ai: m.runsOn.ai, name: m.label, saved })} state={w.state} does={m.does} where={w.where} quiet={w.quiet}
                 needs={w.needs} isDefault={m.isDefault} selected={selected === m.name} onClick={() => onPick(m.name)} />
             </div>
