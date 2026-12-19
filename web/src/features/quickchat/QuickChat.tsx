@@ -6,6 +6,7 @@ import { api, DEFAULT_CHAT_AI, onReconnect, subscribe, type AccountBlock, type C
 import { ChatComposer } from "../chat/ChatComposer";
 import { autoGrow } from "../../lib/autoGrow";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { chatDraftKey, restoreDraft, unassignedDraft } from "./chatDraft";
 import { browserStore, draftKey, save } from "../../lib/drafts";
 import { FeatureChoice, useFeatureChoice } from "../board/FeatureChoice";
 import { Modal } from "../../components/Modal";
@@ -560,7 +561,8 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreated, onForked
   liveRef.current = live;
   const [handoff, setHandoff] = useState<Handoff[]>([]);
   const entriesRef = useRef<SessionEntry[]>([]);
-  const [draft, setDraft] = usePersistentState(draftKey(slug, `chat-${id ?? "new"}`), () => "", (v) => !v.trim(), (v) => typeof v === "string");
+  const [draft, setDraft] = usePersistentState(chatDraftKey(slug, id, ai), () => "", (v) => !v.trim(), (v) => typeof v === "string");
+  const [unassigned, setUnassigned] = useState(() => id ? null : unassignedDraft(browserStore(), slug));
   const images = useImagePaste(setDraft);
   const composer = useRef<HTMLTextAreaElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -859,6 +861,19 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreated, onForked
         {empty && (
           <div className="qc-empty">
             <p><b>Ask {claude} about this folder.</b> No ticket needed. {claude} can read and change files and run commands here, and knows this board.</p>
+            {!id && unassigned && !draft && !sending && <>
+              <p>An older draft has no recipient. You can review it here before sending.</p>
+              <button className="btn" style={{ minHeight: "var(--tap)", whiteSpace: "normal", overflowWrap: "anywhere" }}
+                onClick={() => {
+                  if (!restoreDraft(browserStore(), slug, ai, unassigned)) {
+                    toast("Couldn’t restore the draft. Reopen the chat and try again.", { tone: "error" });
+                    return;
+                  }
+                  setUnassigned(null);
+                  setDraft(unassigned);
+                  composer.current?.focus();
+                }}>Restore draft for {claude}</button>
+            </>}
             <p className="muted small">Open History to return to a chat. Choose Make ticket in Chat actions to review a draft.</p>
           </div>
         )}
