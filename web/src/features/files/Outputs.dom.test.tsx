@@ -1,0 +1,158 @@
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { afterAll, afterEach, beforeEach, expect, mock, test } from "bun:test";
+import type { OutputFile, Ticket } from "../../lib/api";
+
+GlobalRegistrator.register({ url: "http://localhost:4000/" });
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+afterAll(() => GlobalRegistrator.unregister());
+
+const lists: PromiseWithResolvers<OutputFile[]>[] = [];
+const reads: PromiseWithResolvers<string>[] = [];
+let refresh: () => void;
+let resize: (width: number) => void;
+globalThis.ResizeObserver = class {
+  constructor(fn: Function) { resize = width => fn([{ contentRect: { width } }]); }
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+function request<T>(queue: PromiseWithResolvers<T>[]) {
+  const next = Promise.withResolvers<T>();
+  queue.push(next);
+  return next.promise;
+}
+const actual = await import("../../lib/api/index");
+mock.module("../../lib/api", () => ({
+  ...actual,
+  api: { ...actual.api, outputs: () => request(lists), outputText: () => request(reads) },
+  subscribe(fn: Function) {
+    refresh = () => fn({ type: "session.updated", profile: "red", id: "one" });
+    return () => {};
+  },
+}));
+const { act, createElement, Profiler } = await import("react");
+const { createRoot } = await import("react-dom/client");
+mock.module("./PdfView", () => ({ PdfView: () => null }));
+const { Outputs } = await import("./Outputs");
+let root: ReturnType<typeof createRoot>;
+let count = 0;
+const body = () => document.querySelector(".output-body")?.textContent;
+const commits: string[] = [];
+function render(slug = "red", id = "one", focus?: string) {
+  return act(async () => {
+    root.render(createElement(Profiler, { id, onRender: () => { commits.push(body() ?? ""); } },
+      createElement(Outputs, { slug, ticket: { id } as Ticket, focus, onCount: n => { count = n; } })));
+  });
+}
+const files = ["amber.txt", "blue.txt"].map(name => ({ name, size: 6, updatedAt: "2026-01-01T00:00:00Z" }));
+const click = (selector: string) => act(async () => { document.querySelector<HTMLButtonElement>(selector)!.click(); });
+const pick = (name: string) => click('.output-file[title^="' + name + '"]');
+function settle<T>(r: PromiseWithResolvers<T>, value: T | Error) {
+  return act(async () => { if (value instanceof Error) r.reject(value); else r.resolve(value); });
+}
+beforeEach(() => { root = createRoot(document.body.appendChild(document.createElement("div"))); });
+afterEach(() => {
+  act(() => root.unmount());
+  document.body.replaceChildren();
+  lists.length = reads.length = commits.length = count = 0;
+});
+
+for (const late of ["old", new Error("old")]) {
+  test("Blue survives late Amber " + late, async () => {
+    await render();
+    await settle(lists[0], files);
+    await pick("blue");
+    await settle(reads[1], "Blue");
+    await settle(reads[0], late);
+    expect(body()).toBe("Blue");
+  });
+}
+
+test("no commit flashes old text under another name", async () => {
+  await render();
+  await settle(lists[0], files);
+  await settle(reads[0], "Amber");
+  commits.length = 0;
+  await pick("blue");
+  expect(commits[0]).toBe("Loading…");
+});
+
+test("Amber to Blue to Amber keeps the newest error", async () => {
+  await render();
+  await settle(lists[0], files);
+  await pick("blue");
+  await pick("amber");
+  await settle(reads[2], new Error("offline"));
+  await settle(reads[0], "old");
+  expect(body()).toBe("Could not load: offline");
+});
+
+test("only newest refresh changes files and count", async () => {
+  await render();
+  refresh();
+  refresh();
+  await settle(lists[2], []);
+  await settle(lists[1], files);
+  await settle(lists[0], new Error("late"));
+  expect(count).toBe(0);
+  expect(document.body.textContent).toContain("No output files yet");
+});
+
+test("old list failure cannot replace empty results", async () => {
+  await render();
+  refresh();
+  await settle(lists[1], []);
+  await settle(lists[0], new Error("late"));
+  expect(document.body.textContent).toContain("No output files yet");
+});
+
+test("refresh ignores text from a prior revision", async () => {
+  await render();
+  await settle(lists[0], files);
+  refresh();
+  await settle(lists[1], [{ ...files[0], updatedAt: "2026-01-02T00:00:00Z" }]);
+  await settle(reads[1], "new");
+  await settle(reads[0], "old");
+  expect(body()).toBe("new");
+});
+
+for (const [slug, id] of [["green", "one"], ["red", "two"]]) {
+  test("same filename after switching to " + slug + id, async () => {
+    await render();
+    await settle(lists[0], files);
+    refresh();
+    await render(slug, id);
+    expect(count).toBe(0);
+    await settle(lists[2], files);
+    await settle(reads.at(-1)!, "new");
+    await settle(reads[0], "old");
+    await settle(lists[1], []);
+    expect(count).toBe(2);
+    expect(body()).toBe("new");
+  });
+}
+
+test("reopening after dismissal starts a fresh read", async () => {
+  await render();
+  await settle(lists[0], files);
+  await act(async () => resize(390));
+  await pick("amber");
+  const pending = reads.at(-1)!;
+  await click(".output-back");
+  await settle(pending, "old");
+  expect(body()).toBeUndefined();
+  await pick("amber");
+  expect(body()).toBe("Loading…");
+  await settle(reads.at(-1)!, "new");
+  expect(body()).toBe("new");
+});
+
+test("missing named file after list retry never falls back to Amber", async () => {
+  await render("red", "one", "lost.txt");
+  await settle(lists[0], new Error("offline"));
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("offline");
+  await click(".load-error button");
+  await settle(lists[1], files);
+  expect(body()).toContain("lost.txt");
+  expect(reads).toHaveLength(0);
+});

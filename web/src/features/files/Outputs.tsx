@@ -1,5 +1,5 @@
 import { useDeskName } from "../ticket/DeskName";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, copy, isArtifactLink, safeHref, subscribe, type OutputFile, type Ticket, type TicketLink } from "../../lib/api";
 import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, CopyIcon, ExternalIcon, FileCodeIcon, FileIcon, FileImageIcon, FileTextIcon, LinkIcon } from "../../components/icons";
@@ -183,7 +183,7 @@ function Links({ links }: { links: TicketLink[] }) {
  * Deliverables Claude saved in the ticket's outputs folder; markdown is rendered, images, HTML and PDFs previewed, other text shown raw.
  * The ticket's artifacts and share links sit above them.
  */
-export function Outputs({ slug, ticket, onCount, focus, onOpenFile, from = null, onBackToChat }: {
+interface OutputsProps {
   slug: string;
   ticket: Ticket;
   onCount?: (n: number) => void;
@@ -195,12 +195,18 @@ export function Outputs({ slug, ticket, onCount, focus, onOpenFile, from = null,
   from?: FormPreview | null;
   /** Back to the Chat tab (closing a reader opened from a form). */
   onBackToChat?: () => void;
-}) {
+}
+
+export function Outputs(props: OutputsProps) {
+  return <TicketOutputs key={JSON.stringify([props.slug, props.ticket.id])} {...props} />;
+}
+
+function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, onBackToChat }: OutputsProps) {
   const { Who } = useDeskName();
   const ticketId = ticket.id;
   const [files, setFiles] = useState<OutputFile[] | null>(null);
   const [open, setOpen] = useState<string | null>(focus ?? null);
-  const [text, setText] = useState<string | null>(null);
+  const listRequest = useRef(0);
   const [error, setError] = useState<string | null>(null);
   // Folders the user flipped from their default (open in a short list, shut in a long one).
   const [flipped, setFlipped] = useState<Set<string>>(() => new Set());
@@ -224,7 +230,23 @@ export function Outputs({ slug, ticket, onCount, focus, onOpenFile, from = null,
     return () => ro.disconnect();
   }, [box]);
 
-  const load = () => api.outputs(slug, ticketId).then((fs) => {
+  useLayoutEffect(() => {
+    onCount?.(0);
+    return () => { listRequest.current++; };
+  }, []);
+
+  const load = async () => {
+    const request = ++listRequest.current;
+    let fs: OutputFile[];
+    try {
+      fs = await api.outputs(slug, ticketId);
+    } catch (e) {
+      if (request !== listRequest.current) return;
+      setError(e instanceof Error ? e.message : String(e));
+      setFiles((f) => f ?? []);
+      return;
+    }
+    if (request !== listRequest.current) return;
     setError(null);
     setFiles(fs);
     onCount?.(fs.length);
@@ -233,10 +255,7 @@ export function Outputs({ slug, ticket, onCount, focus, onOpenFile, from = null,
       ?? (asked.current ? findOutput(names, asked.current) ?? asked.current : null)
       ?? featuredFiles(fs).find((f) => REPORT.test(baseName(f.name)))?.name
       ?? fs.slice().sort((a, b) => depthOf(a.name) - depthOf(b.name)).find((f) => MARKDOWN.test(f.name))?.name ?? fs[0]?.name ?? null);
-  }).catch((e) => {
-    setError(e.message);
-    setFiles((f) => f ?? []);
-  });
+  };
 
   useEffect(() => { load(); }, [slug, ticketId]);
   useEffect(() => subscribe((e) => {
@@ -248,11 +267,18 @@ export function Outputs({ slug, ticket, onCount, focus, onOpenFile, from = null,
   // Asked for by name but not in the folder: the reader says so.
   const missing = !!open && !!files && !current;
   const kind = !open ? null : missing ? "missing" : IMAGE.test(open) ? "image" : PDF.test(open) ? "pdf" : BINARY.test(open) ? "binary" : HTML.test(open) ? "html" : "text";
+  // Match during render so neither the reader nor Share can see the previous file for one frame.
+  const path = current && (!narrow || reading) && (kind === "text" || kind === "html") ? open : null;
+  const request = useMemo(() => path ? { path, revision: current?.updatedAt } : null, [path, current?.updatedAt]);
+  const [result, setResult] = useState<{ request: NonNullable<typeof request>; text: string } | null>(null);
+  const text = result && result.request === request ? result.text : null;
   useEffect(() => {
-    setText(null);
-    if (!open || (kind !== "text" && kind !== "html")) return;
-    api.outputText(slug, ticketId, open).then(setText).catch((e) => setText(`Could not load: ${e.message}`));
-  }, [slug, ticketId, open, kind, current?.updatedAt]);
+    if (!request) return;
+    let active = true;
+    const finish = (text: string) => { if (active) setResult({ request, text }); };
+    api.outputText(slug, ticketId, request.path).then(finish, (e) => finish(`Could not load: ${e.message}`));
+    return () => { active = false; };
+  }, [slug, ticketId, request]);
 
   const needle = filter.trim().toLowerCase();
   const shown = useMemo(() => (files && needle ? files.filter((f) => f.name.toLowerCase().includes(needle)) : files ?? []), [files, needle]);
