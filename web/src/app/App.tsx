@@ -148,9 +148,13 @@ export function App() {
   const [health, setHealth] = useState<Health | null>(null);
   // The one panel floating over the board on computers (SidePanels.tsx): Team, Terminal or Files; its width is kept per board.
   const panels = usePanels(slug);
-  const [openId, setOpenId] = useState<string | null>(parseHash().ticket);
+  const [selectedId, setOpenId] = useState<string | null>(parseHash().ticket);
   // The Messages pages (#/~messages, #/~messages/<id>): shown in place of the board, under the same top bar.
   const [msgRoute, setMsgRoute] = useState(() => messagesRoute(location.hash));
+  // A notification can cover an existing ticket. Its history entry restores the ticket on Back.
+  const openId = msgRoute ? null : selectedId;
+  // Keep the current reminder note in memory across a trip to its ticket.
+  const reminderDraft = useRef({ id: "", text: "" });
   const helper = useHelper();
   // Urgent alerts still waiting on the user: the bell's number (helper.ts keeps the server's `alerts ?? unread`).
   const alerts = helper.unread;
@@ -1240,7 +1244,7 @@ export function App() {
       {!msgRoute && profile && <h1 className="sr-only">{profile.name}</h1>}
       {msgRoute ? (
         msgRoute.id
-          ? <MessagePage key={msgRoute.id} id={msgRoute.id} onBack={(alert) => { if (backFromMessage(history, hashFor(slug), alert) === "replace") hashMoved(); }} onOpenTicket={openFrom} />
+          ? <MessagePage draft={reminderDraft} key={msgRoute.id} id={msgRoute.id} onBack={(alert) => { if (backFromMessage(history, hashFor(slug), alert) === "replace") hashMoved(); }} onOpenTicket={openFrom} />
           : <AlertsPage backText={phone && phoneTab !== "board" ? PHONE_TAB_NAMES[phoneTab] : "Board"} onBack={() => { if (backToBoard(history, hashFor(slug)) === "replace") hashMoved(); }} onSetupPush={() => setNotifications(true)} />
       ) : profiles === null ? (
         <div className="empty"><span className="spinner" /> Loading boards…</div>

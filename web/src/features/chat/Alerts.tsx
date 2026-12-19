@@ -1,5 +1,6 @@
+import { rememberAlertControl, useAlertReturn } from "./useAlertReturn";
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
-import { alertMeta, alertTarget, handledWord, isSignInCard, hashMoved, helperApi, messageHash, setUnread, useHelper, waitedFor, whenLine } from "../helper/helper";
+import { MESSAGES_HASH, alertMeta, alertTarget, handledWord, isSignInCard, hashMoved, helperApi, messageHash, setUnread, useHelper, waitedFor, whenLine } from "../helper/helper";
 import type { AlertCard, AlertsView, HandledAlert } from "../../lib/api";
 import { CheckIcon } from "../../components/icons";
 import { AlertsMateFace } from "../helper/AlertsMate";
@@ -79,6 +80,7 @@ export function AlertsPage({ onBack, onSetupPush, backText = "Board" }: { onBack
   const phone = usePhone();
   const now = useNow();
   const { view, error, load } = useAlertsView();
+  useAlertReturn(!!view || !!error);
 
   const waiting = view?.waiting ?? [];
   const handled = view?.handled ?? [];
@@ -146,7 +148,10 @@ function WaitingCard({ card: c, now, onDone, fromInbox, onNavigate }: { card: Al
   const open = () => {
     // Several tickets, or its one ticket is gone: Details lists what it was about.
     if (several || !c.board || !c.ticketId) openDetails(c.id, fromInbox);
-    else location.hash = alertTarget(c, ticketHash, { read: true });
+    else {
+      if (location.hash === MESSAGES_HASH) rememberAlertControl(c.id);
+      location.hash = alertTarget(c, ticketHash, { read: true });
+    }
     onNavigate?.();
   };
   const details = () => { openDetails(c.id, fromInbox); onNavigate?.(); };
@@ -171,13 +176,13 @@ function WaitingCard({ card: c, now, onDone, fromInbox, onNavigate }: { card: Al
         {signInCard ? (
           <>
             {!sign.gone && <button className="btn" disabled={off || !signIn} onClick={() => void sign.openWindow()}>{sign.busy === "window" ? "Opening…" : "Open window"}</button>}
-            <button className={`btn${sign.gone ? " primary alert-open" : ""}`} onClick={open}>Open task</button>
+            <button className={`btn${sign.gone ? " primary alert-open" : ""}`} data-alert-control={c.id} onClick={open}>Open task</button>
             {!sign.gone && <button className="btn primary alert-open" disabled={off || !signIn} onClick={() => void sign.carryOn()}>{sign.busy === "carry" ? "Carrying on…" : "Signed in, carry on"}</button>}
           </>
         ) : solo ? (
           <button className="btn primary alert-open" disabled={off} onClick={() => void stop("got-it")}>{busy === "got-it" ? "Stopping…" : "Stop reminders"}</button>
         ) : (
-          <button className="btn primary alert-open" onClick={open}>{several ? "Open tickets" : "Open ticket"}</button>
+          <button className="btn primary alert-open" data-alert-control={c.id} onClick={open}>{several ? "Open tickets" : "Open ticket"}</button>
         )}
         <CardMenu disabled={off} onStop={solo ? undefined : () => void stop("got-it")} onNotUrgent={() => void stop("not-urgent")} onDetails={details} />
       </div>
@@ -191,12 +196,13 @@ function HandledRow({ row: h, now }: { row: HandledAlert; now: number }) {
   const details = href === messageHash(h.id);
   const sub = `${handledWord(h.how, h.practice)} · ${whenLine(h.at, now)}`;
   const onClick = (e: ReactMouseEvent) => {
-    if (!details || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+    if (!details) return rememberAlertControl(h.id);
     e.preventDefault();
     openDetails(h.id);
   };
   return (
-    <a href={href} className="alert-row" onClick={onClick} aria-label={`${h.oneLine}. ${sub}`}>
+    <a href={href} data-alert-control={h.id} className="alert-row" onClick={onClick} aria-label={`${h.oneLine}. ${sub}`}>
       <span className="alert-row-ic" aria-hidden><CheckIcon size={12} /></span>
       <span className="alert-row-mid">
         <span className="alert-row-t">{h.practice && <span className="msg-badge b-urgent alert-practice">Practice</span>}{h.oneLine}</span>

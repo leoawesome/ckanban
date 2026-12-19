@@ -1,3 +1,4 @@
+import { rememberAlertControl, useAlertReturn } from "./useAlertReturn";
 import { useEffect, useRef, useState } from "react";
 import {
   anyItemOpen, asksNight, clock, dayLabel, helperApi, itemStateKey, itemStateLabel, levelLabel, levelTone, nightQuestion, openedLine,
@@ -47,9 +48,13 @@ export function HelperStatusLine({ status, reach = true, compact, total, bare }:
 const TELL_HINT = "For lasting preferences it should always follow, not one-off requests.";
 
 /** "Tell @scout": a line for "What @scout knows about you" (read at the next look). */
-export function TellHelper({ hint = TELL_HINT, multiline }: { hint?: string; multiline?: boolean }) {
+export function TellHelper({ hint = TELL_HINT, multiline, initial = "", onDraft }: { hint?: string; multiline?: boolean; initial?: string; onDraft?: (text: string) => void }) {
   const { who, Who } = useAlertsMate();
-  const [text, setText] = useState("");
+  const [text, setValue] = useState(initial);
+  const setText = (value: string) => {
+    setValue(value);
+    onDraft?.(value);
+  };
   const [busy, setBusy] = useState(false);
   const save = async () => {
     const t = text.trim();
@@ -94,7 +99,7 @@ const isAlertMessage = (m: Message) => m.level === "urgent" || m.level === "remi
  * about one ticket; Signed in, carry on, Open window, Open task and ⋯ for a sign-in alert; Stop reminders and Not urgent
  * for one with nothing else to tap. Opening the page only marks the message read.
  */
-export function MessagePage({ id, onBack, onOpenTicket }: { id: string; onBack: (alert: boolean) => void; onOpenTicket: (board: string, ticketId: string) => void }) {
+export function MessagePage({ id, draft, onBack, onOpenTicket }: { id: string; draft: React.MutableRefObject<{ id: string; text: string }>; onBack: (alert: boolean) => void; onOpenTicket: (board: string, ticketId: string) => void }) {
   const { status } = useHelper();
   const [m, setM] = useState<Message | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -104,6 +109,7 @@ export function MessagePage({ id, onBack, onOpenTicket }: { id: string; onBack: 
   // Swipe right to go back (phone).
   const pageRef = useRef<HTMLElement>(null);
   // Back goes to Alerts for an alert, to the board for any other message (a gone or loading one counts as an alert).
+  useAlertReturn(!!m || !!error);
   const isAlert = !m || isAlertMessage(m);
   const back = () => onBack(isAlert);
   const swipe = useSwipeBack(pageRef, back);
@@ -165,7 +171,10 @@ export function MessagePage({ id, onBack, onOpenTicket }: { id: string; onBack: 
   const plain = text.startsWith(m.oneLine) ? text.slice(m.oneLine.length).trim() : text;
   const body = opened ? asOpenedHistory(plain) : plain;
   const view = m.level === "summary" ? m.summary ?? null : null;
-  const open = (r: SummaryRow) => onOpenTicket(r.board, r.ticketId);
+  const open = (r: Pick<SummaryRow, "board" | "ticketId">, key = itemStateKey(r)) => {
+    rememberAlertControl(key);
+    onOpenTicket(r.board, r.ticketId);
+  };
   const boards = [...new Set(m.items.map((i) => i.boardName))];
   const off = !!busy || !!sign.busy;
   // An alert about one ticket (still there): Open ticket is its main button, Stop reminders goes in ⋯.
@@ -214,7 +223,7 @@ export function MessagePage({ id, onBack, onOpenTicket }: { id: string; onBack: 
                     <div className="muted small">{i.boardName}{line ? ` · ${line}` : ""}</div>
                     {state && <div className={`small msg-item-state s-${st!.state}`}>{state}</div>}
                   </div>
-                  {st?.state !== "removed" && <button className="btn primary small" onClick={() => onOpenTicket(i.board, i.ticketId)}>Open</button>}
+                  {st?.state !== "removed" && <button className="btn primary small" data-alert-control={itemStateKey(i)} onClick={() => open(i)}>Open</button>}
                 </div>
               );
             })}
@@ -235,7 +244,7 @@ export function MessagePage({ id, onBack, onOpenTicket }: { id: string; onBack: 
         )}
         {m.level === "hello" && <PracticeAlert />}
         {status && asksNight(m, status.nightOptIn) && <NightQuestion night={status.night} />}
-        <TellHelper multiline />
+        <TellHelper multiline initial={draft.current.id === id ? draft.current.text : ""} onDraft={(text) => { draft.current = { id, text }; }} />
         {alert && m.tapped && (
           <div className="msg-actions">
             <p className="msg-done small" role="status">{done ?? (m.practice ? "That stopped the reminder. Real alerts work the same way." : `You tapped ${tapWord(m.tapped.how)}: no more reminders for this.`)}</p>
@@ -250,13 +259,13 @@ export function MessagePage({ id, onBack, onOpenTicket }: { id: string; onBack: 
                 {!sign.gone && <button className="btn primary big" disabled={off} onClick={() => void sign.carryOn()}>{sign.busy === "carry" ? "Carrying on…" : "Signed in, carry on"}</button>}
                 <div className="msg-actions-row">
                   {!sign.gone && <button className="btn big" disabled={off} onClick={() => void sign.openWindow()}>{sign.busy === "window" ? "Opening…" : "Open window"}</button>}
-                  <button className={`btn big${sign.gone ? " primary" : ""}`} onClick={() => onOpenTicket(signItem.board, signItem.ticketId)}>Open task</button>
+                  <button className={`btn big${sign.gone ? " primary" : ""}`} data-alert-control="primary" onClick={() => open(signItem, "primary")}>Open task</button>
                   <CardMenu disabled={off} onStop={() => void stop("got-it")} onNotUrgent={() => void stop("not-urgent")} />
                 </div>
               </>
             ) : oneTicket ? (
               <div className="msg-actions-row">
-                <button className="btn primary big" onClick={() => onOpenTicket(oneTicket.board, oneTicket.ticketId)}>Open ticket</button>
+                <button className="btn primary big" data-alert-control="primary" onClick={() => open(oneTicket, "primary")}>Open ticket</button>
                 <CardMenu disabled={off} onStop={() => void stop("got-it")} onNotUrgent={() => void stop("not-urgent")} />
               </div>
             ) : (
@@ -343,7 +352,7 @@ function SummaryBody({ view, states, onOpen }: { view: SummaryView; states?: Rec
               <div className="msg-sum-label">{r.label}</div>
               {state && <div className={`small msg-item-state s-${st!.state}`}>{state}</div>}
             </div>
-            {st?.state !== "removed" && <button className="btn primary small" onClick={() => onOpen(r)} aria-label={`Open ${r.title}`}>Open</button>}
+            {st?.state !== "removed" && <button className="btn primary small" data-alert-control={itemStateKey(r)} onClick={() => onOpen(r)} aria-label={`Open ${r.title}`}>Open</button>}
           </div>
         );
       })}
