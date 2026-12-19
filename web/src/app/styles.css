@@ -7159,6 +7159,8 @@ button.composer-old:hover { color: var(--text); }
 }
 .jump-latest { flex: none; }
 @media (max-width: 720px) {
+  /* Cancel the button's height and the phone chat row gap so the reader stays in place when it appears. */
+  .jump-latest { min-width: var(--tap); height: var(--tap); margin-top: calc(-1 * (var(--tap) + var(--sp-3h))); }
   /* The PR card's top line wraps at phone width instead of squeezing "Pull request" and the base branch. */
   .panel-ticket .pr-head { flex-wrap: wrap; row-gap: var(--sp-1); }
   .panel-ticket .pr-head .pr-label { white-space: nowrap; }
