@@ -344,3 +344,103 @@ for (const width of [390, 1280]) {
     expect(find(".drawer-wrap.leaving")).toBeTruthy();
   });
 }
+
+async function newDraft(close: () => void, submit: () => Promise<void>, key = "first") {
+  const { NewTicketDialog } = await import("../board/NewTicketDialog");
+  await act(async () => root.render(createElement(NewTicketDialog, {
+    key, slug: profile.slug, mates: null, onClose: close, onCreate: submit, onSetup() {}, onAddMate() {},
+  })));
+}
+
+test("pending creation locks the submitted draft and ignores Close", async () => {
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  let closes = 0;
+  await newDraft(() => closes++, () => new Promise(() => {}));
+  type("#new-ticket-note", "First");
+  await click(".new-ticket-actions .ghost");
+  await click('.new-ticket-modal [aria-label="Close"]');
+  expect(closes).toBe(0);
+  expect(find<HTMLTextAreaElement>("#new-ticket-note").readOnly).toBe(true);
+});
+
+test("a late creation cannot close a replacement draft", async () => {
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  let finish!: () => void;
+  let closes = 0;
+  const close = () => closes++;
+  // App owns the board update and navigation after creation.
+  await newDraft(close, async (_input?: unknown, signal?: AbortSignal) => {
+    await new Promise<void>(resolve => { finish = resolve; });
+    if (!signal?.aborted) close();
+  });
+  type("#new-ticket-note", "First");
+  await click(".new-ticket-actions .ghost");
+  await newDraft(close, async () => {}, "second");
+  type("#new-ticket-note", "Separate draft");
+  await act(async () => finish());
+  expect(closes).toBe(0);
+  expect(find<HTMLTextAreaElement>("#new-ticket-note").value).toBe("Separate draft");
+});
+
+test("pending description saves once and displays only the confirmed body", async () => {
+  await mount(1280);
+  await click(".details-desc .section-head .btn");
+  const original = globalThis.fetch;
+  let finish!: (response: Response) => void;
+  const reply = new Promise<Response>(resolve => { finish = resolve; });
+  globalThis.fetch = (async (url, init) => {
+    if (init?.method !== "PATCH") return original(url, init);
+    writes.push([url, JSON.parse(String(init.body))]);
+    return reply;
+  }) as typeof fetch;
+  try {
+    type(".desc-edit textarea", "Submitted");
+    await click(".desc-edit .primary");
+    await click(".desc-edit .primary");
+    expect(writes).toEqual([["/api/profiles/sample/tickets/sample", { body: "Submitted", expectedBody: "Original" }]]);
+    expect(find<HTMLTextAreaElement>(".desc-edit textarea").readOnly).toBe(true);
+    await act(async () => finish(Response.json({ ...ticket, body: "Confirmed" })));
+    expect(find(".body-view").textContent).toContain("Confirmed");
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("the initial drawer read cannot replace an active edit", async () => {
+  const original = globalThis.fetch;
+  let finish!: (response: Response) => void;
+  const reply = new Promise<Response>(resolve => { finish = resolve; });
+  let first = true;
+  globalThis.fetch = (async (url, init) => {
+    if (first && String(url).endsWith("/tickets/sample")) {
+      first = false;
+      return reply;
+    }
+    return original(url, init);
+  }) as typeof fetch;
+  try {
+    await mount(1280);
+    await click(".details-desc .section-head .btn");
+    type(".desc-edit textarea", "My edit");
+    await act(async () => finish(Response.json(ticket)));
+    expect(find<HTMLTextAreaElement>(".desc-edit textarea").value).toBe("My edit");
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("a lost create reply retains the draft and waits for an explicit retry", async () => {
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  const submit = mock(async () => { throw new Error("Lost reply."); });
+  await newDraft(() => {}, submit);
+  type("#new-ticket-note", "Title\nDetails");
+  await click(".new-ticket-actions .ghost");
+  expect(submit).toHaveBeenCalledTimes(1);
+  expect(find(".form-error").textContent).toContain("Check the board");
+  const note = find<HTMLTextAreaElement>("#new-ticket-note");
+  expect(document.activeElement === note).toBe(true);
+  expect(note.readOnly).toBe(false);
+  expect(note.value).toBe("Title\nDetails");
+  await click(".new-ticket-actions .ghost");
+  expect(submit).toHaveBeenCalledTimes(2);
+});

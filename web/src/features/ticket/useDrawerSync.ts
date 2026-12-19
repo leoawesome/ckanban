@@ -1,4 +1,4 @@
-import { useEffect, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { useEffect, useLayoutEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { api, safeHref, subscribe, type ClaudeSession, type Ticket } from "../../lib/api";
 import { recentOutputs } from "../files/outputsOnce";
 
@@ -19,9 +19,20 @@ export function useDrawerSync({
   const links = (ticket.links ?? []).filter((l) => safeHref(l.url));
   const loadOutputs = () => recentOutputs(slug, ticket.id).then((o) => setOutputCount(o.length)).catch(() => {});
 
+  // Once editing starts, its fresh read and any later save own the description.
+  const initialBody = useRef(true);
+  useLayoutEffect(() => {
+    if (editing) initialBody.current = false;
+  }, [editing]);
   useEffect(() => {
     loadOutputs();
-    api.ticket(slug, ticket.id).then((t) => { setBody(t.body); setBaseBody(t.body); setTitle(t.title); }).catch(() => {});
+    api.ticket(slug, ticket.id).then((t) => {
+      if (initialBody.current) {
+        setBody(t.body);
+        setBaseBody(t.body);
+      }
+      setTitle(t.title);
+    }).catch(() => {});
   }, [slug, ticket.id]);
 
   useEffect(() => {

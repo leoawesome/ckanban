@@ -1905,6 +1905,10 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .desc-scroll .body-view .md h1, .desc-scroll .body-view .md h2 { font-size: var(--fs-md); margin: var(--sp-3h) 0 var(--sp-2); }
 .desc-edit { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-1) var(--sp-5) var(--sp-5); }
 .desc-edit .form-actions { flex: none; }
+/* Keep the saving message legible while the action is disabled. */
+:is(.desc-edit, .new-ticket-modal):has(.desc-editor textarea[readonly]) .form-actions .btn.primary:disabled {
+  opacity: 1; background: var(--surface-2); border-color: var(--border); color: var(--text);
+}
 .panel-body.details-closed { grid-template-columns: 0px minmax(0, 1fr); }
 .panel-body.details-closed > .panel-details { border-right: 0; visibility: hidden; }
 .sidebar-resize {

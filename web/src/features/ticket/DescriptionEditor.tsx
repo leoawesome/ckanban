@@ -18,10 +18,11 @@ export function useDescriptionCommands(slug: string, ticketId?: string): SlashCo
  * The markdown description box of new tickets, the ticket panel and schedules: `@` inserts a snippet,
  * `/` picks a skill (just text: Claude reads it like the rest), images paste, drop or pick in. One look everywhere.
  */
-export function DescriptionEditor({ slug, ticketId, value, setValue, images, inputRef, rows = 8, placeholder, ariaLabel, autoFocus, fill, onKeyDown, note }: {
+export function DescriptionEditor({ slug, ticketId, value, setValue, images, inputRef, rows = 8, placeholder, ariaLabel, autoFocus, fill, onKeyDown, note, readOnly }: {
   slug: string;
   /** The ticket's own skills (its worktree); without one, the board folder's. */
   ticketId?: string;
+  readOnly?: boolean;
   value: string;
   setValue: (v: string) => void;
   images?: ReturnType<typeof useImagePaste>;
@@ -48,20 +49,25 @@ export function DescriptionEditor({ slug, ticketId, value, setValue, images, inp
   // Keep the textarea focused (and the caret where it was) while a button is pressed.
   const keepFocus = (e: React.MouseEvent) => e.preventDefault();
 
+  const chips = images && <AttachmentChips text={note?.attachments ?? value} images={images} />;
   return (
     <>
     <div className={`desc-editor${fill ? " fill" : ""}${images?.dragOver ? " drop-target" : ""}`}>
-      <textarea id={note ? "new-ticket-note" : undefined} aria-required={note ? true : undefined} ref={inputRef} rows={rows} value={value} onChange={(e) => setValue(e.target.value)} autoFocus={autoFocus} aria-label={ariaLabel}
-        placeholder={placeholder ?? "Context, what done looks like, links…"} {...images?.handlers}
-        {...(slash.aria ?? snippets.aria ?? {})}
-        onSelect={() => { snippets.handlers.onSelect(); slash.handlers.onSelect(); }}
+      <textarea id={note ? "new-ticket-note" : undefined} aria-required={note ? true : undefined} ref={inputRef} rows={rows} value={value} readOnly={readOnly} onChange={(e) => { if (!readOnly) setValue(e.target.value); }} autoFocus={autoFocus} aria-label={ariaLabel}
+        placeholder={placeholder ?? "Context, what done looks like, links…"} {...(readOnly ? {
+          onDrop: (e: React.DragEvent) => e.preventDefault(),
+          onPaste: (e: React.ClipboardEvent) => e.preventDefault(),
+        } : images?.handlers)}
+        {...(!readOnly && (slash.aria ?? snippets.aria ?? {}))}
+        onSelect={() => { if (readOnly) return; snippets.handlers.onSelect(); slash.handlers.onSelect(); }}
         onBlur={() => { snippets.handlers.onBlur(); slash.handlers.onBlur(); }}
         onKeyDown={(e) => {
+          if (readOnly) return;
           if (snippets.onKeyDown(e) || slash.onKeyDown(e)) return;
           onKeyDown?.(e);
         }} />
-      {images && <AttachmentChips text={note?.attachments ?? value} images={images} />}
-      {note ? (
+      {readOnly ? <div {...{ inert: "" }} style={{ display: "contents" }}>{chips}</div> : chips}
+      {readOnly ? null : note ? (
         <div className="desc-editor-foot note-tools">
           {images && <ImagePickButton split images={images} target={inputRef} />}
           {note.settings}
@@ -84,8 +90,8 @@ export function DescriptionEditor({ slug, ticketId, value, setValue, images, inp
           {images && <ImagePickButton images={images} target={inputRef} className="desc-editor-pick" />}
         </div>
       )}
-      {snippets.popup}
-      {slash.popup}
+      {!readOnly && snippets.popup}
+      {!readOnly && slash.popup}
     </div>
     {images?.error && <span className="form-error">{images.error}</span>}
     </>

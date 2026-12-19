@@ -1490,7 +1490,7 @@ export function App() {
         );
       })()}
       {findLinksOpen && profile && <FindLinksDialog slug={profile.slug} tickets={tickets} onClose={() => setFindLinksOpen(false)} />}
-      {open && profile && <TicketDrawer key={open.id} profile={profile} ticket={open} tickets={tickets} onOpenTicket={openTicket} onClose={closeTicket} moveTo={moveTo}
+      {open && profile && <TicketDrawer key={profile.slug + "/" + open.id} profile={profile} ticket={open} tickets={tickets} onOpenTicket={openTicket} onClose={closeTicket} moveTo={moveTo}
         jobs={jobs ?? []} onOpenJobs={openSchedules}
         nav={{ prev: prevId, next: nextId, go: stepTicket, afterDone }} slideIn={!stepped.current}
         onWidth={setTicketWidth} top={panelOpen ? topbarBottom : undefined}
@@ -1529,15 +1529,17 @@ export function App() {
         />
       )}
       {newTicket && profile && (
-        <NewTicketDialog
+        <NewTicketDialog key={"new-ticket:" + profile.slug}
           slug={profile.slug}
           profile={profile}
           mates={mates}
           onAddMate={() => setAddMate(true)}
           onSetup={openSetup}
           onClose={() => setNewTicket(false)}
-          onCreate={async (input) => {
-            const t = await api.createTicket(profile.slug, input);
+          onCreate={async (input, signal) => {
+            const t = await api.createTicket(profile.slug, input, signal);
+            if (signal.aborted || slugRef.current !== profile.slug) return;
+            if (!t?.id) throw new Error("Missing ticket confirmation.");
             setTickets((ts) => (ts.some((x) => x.id === t.id) ? ts : [...ts, t]));
             setNewTicket(false);
             // Planning starts the interview immediately: open the ticket so the questions are in view.

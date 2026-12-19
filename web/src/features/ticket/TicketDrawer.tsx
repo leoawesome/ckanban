@@ -1,3 +1,4 @@
+import { useDraftSave } from "../../hooks/useDraftSave";
 import { LiveTabCard } from "./LiveTabCard";
 import { useKeyboardFit } from "../../lib/sheet";
 import { hashIsTicket, readTabLink } from "./tabLink";
@@ -151,6 +152,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const images = useImagePaste(setBody);
   const descCommands = useDescriptionCommands(slug, ticket.id);
   const bodyInput = useRef<HTMLTextAreaElement>(null);
+  const description = useDraftSave(bodyInput, "Check the ticket before trying again.");
   // Body the current edit started from; the server rejects the save if the file changed meanwhile.
   const [baseBody, setBaseBody] = useState(ticket.body);
   const phone = usePhone();
@@ -277,7 +279,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   }, [closeNow]);
   const dirtyDescription = editing && body !== baseBody;
   const [discard, setDiscard] = useState<"drawer" | "editor" | null>(null);
-  const onClose = () => dirtyDescription ? setDiscard("drawer") : leaveDrawer();
+  const onClose = () => description.busy ? undefined : dirtyDescription ? setDiscard("drawer") : leaveDrawer();
   // base: the board's ⌘K, ⌘B, N, ? and B may open their dialogs over the panel.
   const isTopLayer = useLayer(onClose, { skipInInputs: true, base: true });
   useFocusTrap(panelRef, true);
@@ -444,7 +446,11 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
       onError(`Title not saved: ${e.message}`);
     }
   };
+  const openingEdit = useRef(false);
   const startEdit = async () => {
+    if (editing || openingEdit.current) return;
+    openingEdit.current = true;
+    description.clearError();
     try {
       const fresh = await api.ticket(slug, ticket.id);
       setBody(fresh.body);
@@ -452,14 +458,20 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     } catch {}
     setShowDetails(false);
     setBriefOpen(true);
+    openingEdit.current = false;
     setEditing(true);
   };
   const saveBody = () => {
-    if (images.uploading) return;
+    if (images.uploading || description.busy) return;
     if (body === baseBody) return setEditing(false);
-    api.updateTicket(slug, ticket.id, { body, expectedBody: baseBody })
-      .then((t) => { setBaseBody(t.body); setEditing(false); })
-      .catch((e) => onError(e.message));
+    void description.save(async signal => {
+      const saved = await api.updateTicket(slug, ticket.id, { body, expectedBody: baseBody }, signal);
+      if (signal.aborted) return;
+      if (saved?.id !== ticket.id || typeof saved.body !== "string") throw new Error("Missing description confirmation.");
+      setBody(saved.body);
+      setBaseBody(saved.body);
+      setEditing(false);
+    });
   };
   // Marked Done: on to the next ticket of the column the ticket is in now (in the board's current order, not the column
   // the panel opened in), with prev/next starting over from there, or back to the board after that column's last one,
@@ -737,7 +749,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
             </button>}
             {briefFolded ? null : editing ? (
               <div className="desc-edit">
-                <DescriptionEditor slug={slug} ticketId={ticket.id} value={body} setValue={setBody} images={images} inputRef={bodyInput} autoFocus fill
+                <DescriptionEditor readOnly={description.busy} ariaLabel="Description" slug={slug} ticketId={ticket.id} value={body} setValue={setBody} images={images} inputRef={bodyInput} autoFocus fill
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.shiftKey) saveBody();
                     else if (e.key === "Escape" && !e.nativeEvent.isComposing) {
@@ -746,9 +758,10 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                       else escapeEdit();
                     }
                   }} />
+                {description.error && <div className="form-error" role="alert">{description.error}</div>}
                 <div className="form-actions">
-                  <button className="btn ghost" onClick={cancelEdit} title="Cancel (Esc)">Cancel<KeyHint keys="Esc" /></button>
-                  <button className="btn primary" disabled={images.uploading} onClick={saveBody} title={`Save (${MOD}Enter)`}>{images.uploading ? "Uploading…" : "Save"}<KeyHint keys="⌘↵" /></button>
+                  <button className="btn ghost" disabled={description.busy} onClick={cancelEdit} title="Cancel (Esc)">Cancel<KeyHint keys="Esc" /></button>
+                  <button className="btn primary" disabled={description.busy || images.uploading} onClick={saveBody} title={`Save (${MOD}Enter)`}><span aria-live="polite">{description.busy ? "Saving…" : images.uploading ? "Uploading…" : "Save"}</span><KeyHint keys="⌘↵" /></button>
                 </div>
               </div>
             ) : (
@@ -1075,7 +1088,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
           renderDetails={phone && sheet ? (desk) => (
             <TicketSheet face={face} menu={menu} footer={footer} editing={editing} teammate={teammate} title={title || ticket.title} focusMove={sheet === "move"}
               // An edited description asks before the sheet closes (Esc, ×, swipe, Back); closing drops the edit.
-              guard={dirtyDescription} onClose={() => { if (phone && editing) cancelEdit(); setSheet(null); }}
+              guard={!description.busy && dirtyDescription} onClose={() => { if (description.busy) return; if (phone && editing) cancelEdit(); setSheet(null); }}
               desk={<>
                 {notices}
                 {desk}

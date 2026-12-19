@@ -31,7 +31,7 @@ export async function req<T>(method: string, url: string, body?: unknown, signal
   const data = await r.json().catch(() => ({}));
   // The daemon asks first (409 + confirm): resend with the user's yes, or stop with nothing started.
   if (r.status === 409 && askConfirm && body && typeof body === "object") {
-    const asked = await askAndResend(data, body, askConfirm, (again) => req<T>(method, url, again));
+    const asked = await askAndResend(data, body, askConfirm, (again) => req<T>(method, url, again, signal));
     if (asked) return asked.value;
   }
   if (!r.ok) {

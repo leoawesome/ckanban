@@ -467,7 +467,7 @@ export const api = {
     provider?: ProviderId;
     /** Who starts at the desk (its handle): the AI, model, effort and account come with it. */
     teammate?: string;
-  }) => req<Ticket>("POST", t(slug), input),
+  }, signal?: AbortSignal) => req<Ticket>("POST", t(slug), input, signal),
   /** The feature's "Where we are" status (on any ticket of its family). */
   featureStatus: (slug: string, id: string) => req<FeatureStatus>("GET", `${t(slug, id)}/status`),
   /** "Add a note": saved in the status; the main chat gets it at its next turn. */
@@ -480,8 +480,8 @@ export const api = {
       "POST", `${t(slug, id)}/gather`, { tickets, newGroup }),
   plan: (slug: string, id: string, action: "start" | "pause" | "resume" | "done") =>
     req<Ticket>("POST", `${t(slug, id)}/plan`, { action }),
-  updateTicket: (slug: string, id: string, patch: Partial<Pick<Ticket, "title" | "body" | "status" | "order" | "mode" | "notice" | "needs" | "tags" | "suggestedTags" | "runCapUsd" | "model" | "effort" | "provider" | "ultracode" | "chrome" | "browsers">> & { expectedBody?: string; pinned?: boolean; skipDoneCheck?: boolean; shapeCheck?: boolean; freshChat?: boolean; oneSession?: true }) =>
-    req<Ticket>("PATCH", t(slug, id), patch),
+  updateTicket: (slug: string, id: string, patch: Partial<Pick<Ticket, "title" | "body" | "status" | "order" | "mode" | "notice" | "needs" | "tags" | "suggestedTags" | "runCapUsd" | "model" | "effort" | "provider" | "ultracode" | "chrome" | "browsers">> & { expectedBody?: string; pinned?: boolean; skipDoneCheck?: boolean; shapeCheck?: boolean; freshChat?: boolean; oneSession?: true }, signal?: AbortSignal) =>
+    req<Ticket>("PATCH", t(slug, id), patch, signal),
   /** cancelJobs: ids of the waiting jobs the user chose to cancel with it (left out: every job stays scheduled). */
   deleteTicket: (slug: string, id: string, cancelJobs?: string[]) =>
     req<void | { cancelledJobs: Job[] }>("DELETE", `${t(slug, id)}${cancelJobs?.length ? `?cancelJobs=${cancelJobs.map(encodeURIComponent).join(",")}` : ""}`),

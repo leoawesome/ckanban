@@ -1,3 +1,4 @@
+import { useDraftSave } from "../../hooks/useDraftSave";
 import { useLayoutEffect, useRef, useState } from "react";
 import { type Profile, type Status, type TicketMode } from "../../lib/api";
 import { splitNote } from "./newTicketText";
@@ -36,14 +37,12 @@ export function NewTicketDialog({ slug, profile, mates, onAddMate, onSetup, onCl
   /** Nobody has been picked yet: setup's first teammate, over this form. */
   onSetup: () => void;
   onClose: () => void;
-  onCreate: (input: { title: string; body: string; status: Status; mode?: TicketMode; model?: string; effort?: string; teammate?: string }) => Promise<void>;
+  onCreate: (input: { title: string; body: string; status: Status; mode?: TicketMode; model?: string; effort?: string; teammate?: string }, signal: AbortSignal) => Promise<void>;
 }) {
   const [mode, setMode] = useState<TicketMode>("interview");
   const [note, setNote] = useState("");
   const [attachments, setAttachments] = useState("");
   const { title, body } = splitNote(note, attachments);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
   // Model and effort for this ticket ("" = whoever starts uses their own). Not remembered.
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("");
@@ -55,6 +54,8 @@ export function NewTicketDialog({ slug, profile, mates, onAddMate, onSetup, onCl
   const picked = list.find((m) => m.name === pickedName) ?? first;
   const images = useImagePaste(setAttachments, "separate");
   const noteRef = useRef<HTMLTextAreaElement>(null);
+
+  const { busy, error, save } = useDraftSave(noteRef, "The ticket may exist. Check the board before trying again.");
 
   // Start: an interview goes to Planning (questions now), "Just do it" goes to Ready (runs when a slot is free). While
   // nobody can work, the ticket waits in Ready and starts by itself: Planning doesn't wait, it would fail.
@@ -80,67 +81,64 @@ export function NewTicketDialog({ slug, profile, mates, onAddMate, onSetup, onCl
   useLayoutEffect(() => autoGrow(noteRef.current, 10), [note]);
 
   const disabled = busy || !title || images.uploading;
-  const submit = async (status: Status) => {
+  const submit = (status: Status) => {
     if (disabled) return;
-    setBusy(true);
-    try {
-      await onCreate({
-        title, body, status, mode,
-        ...(model ? { model } : {}),
-        ...(effort ? { effort } : {}),
-        ...(picked && (pickedName === picked.name || picked !== boardStarter(list, profile?.provider)) ? { teammate: picked.name } : {}),
-      });
-    } catch (e: any) {
-      setErr(e.message);
-      setBusy(false);
-    }
+    void save(signal => onCreate({
+      title, body, status, mode,
+      ...(model ? { model } : {}),
+      ...(effort ? { effort } : {}),
+      ...(picked && (pickedName === picked.name || picked !== boardStarter(list, profile?.provider)) ? { teammate: picked.name } : {}),
+    }, signal));
   };
 
   return (
-    <Modal title="New ticket" className="new-ticket-modal" onClose={onClose} guard={!busy && (!!note.trim() || !!attachments || images.uploading)}
+    <Modal title="New ticket" className="new-ticket-modal" onClose={() => { if (!busy) onClose(); }} guard={!busy && (!!note.trim() || !!attachments || images.uploading)}
       onKeys={(e) => {
         const k = newTicketKey(e.nativeEvent);
         if (!k) return;
         e.preventDefault();
+        if (busy) return;
         if (k === "start") submit(startStatus);
         else if (k === "create") submit("backlog");
         else if (k === "mode") setMode((m) => (m === "interview" ? "auto" : "interview"));
       }}>
       <form className="form" onSubmit={(e) => e.preventDefault()}>
         <label className="muted small" htmlFor="new-ticket-note">The first line is your title. Add details below it.</label>
-        <DescriptionEditor slug={slug} value={note} setValue={setNote} images={images} inputRef={noteRef}
+        <DescriptionEditor readOnly={busy} slug={slug} value={note} setValue={setNote} images={images} inputRef={noteRef}
           rows={4} autoFocus placeholder="What needs doing?"
           note={{ attachments, settings: (
             <button type="button" className="icon-btn" aria-label="Model and effort" title="Model and effort"
               aria-expanded={more} onClick={() => setMore((v) => !v)}><SlidersIcon size={16} /></button>
           ) }} />
-        {more && (
-          <div className="new-ticket-run-panel">
-            <div>
-              <span className="field-label">Model</span>
-              <Select ariaLabel="Model for this ticket" value={model} onChange={setModel}
-                menuClassName="new-ticket-run-menu"
-                options={[{ value: "", label: boardModel ? aiModelLabel(ai, boardModel, aiInfo) : "Default", hint: "Use default" },
-                  ...aiModelOptions(ai, aiInfo, model)]} />
+        <fieldset disabled={busy} key={String(busy)} style={{ display: "contents" }} {...(busy && { inert: "" })}>
+          {more && (
+            <div className="new-ticket-run-panel">
+              <div>
+                <span className="field-label">Model</span>
+                <Select ariaLabel="Model for this ticket" value={model} onChange={setModel}
+                  menuClassName="new-ticket-run-menu"
+                  options={[{ value: "", label: boardModel ? aiModelLabel(ai, boardModel, aiInfo) : "Default", hint: "Use default" },
+                    ...aiModelOptions(ai, aiInfo, model)]} />
+              </div>
+              <div>
+                <span className="field-label">Effort</span>
+                <Select ariaLabel="Effort for this ticket" value={effort} onChange={setEffort} renderValue={option => option?.label ?? effortLabel(effort)}
+                  menuClassName="new-ticket-run-menu"
+                  options={[{ value: "", label: boardEffort ? effortLabel(boardEffort) : "Default", hint: "Use default" },
+                    ...aiEfforts(ai, aiInfo, model || boardModel).map((e) => ({ value: e, label: effortLabel(e) }))]} />
+              </div>
             </div>
-            <div>
-              <span className="field-label">Effort</span>
-              <Select ariaLabel="Effort for this ticket" value={effort} onChange={setEffort} renderValue={option => option?.label ?? effortLabel(effort)}
-                menuClassName="new-ticket-run-menu"
-                options={[{ value: "", label: boardEffort ? effortLabel(boardEffort) : "Default", hint: "Use default" },
-                  ...aiEfforts(ai, aiInfo, model || boardModel).map((e) => ({ value: e, label: effortLabel(e) }))]} />
-            </div>
-          </div>
-        )}
-        {mates && <WhoStarts mates={mates} boardAi={profile?.provider} picked={picked} asks={asks} onPick={pick} onAdd={onAddMate} onSetup={onSetup} />}
-        <ModeToggle compact value={mode} onChange={setMode} keyHint="⌘I" ai={who} />
-        <FormError>{err}</FormError>
+          )}
+          {mates && <WhoStarts mates={mates} boardAi={profile?.provider} picked={picked} asks={asks} onPick={pick} onAdd={onAddMate} onSetup={onSetup} />}
+          <ModeToggle compact value={mode} onChange={setMode} keyHint="⌘I" ai={who} />
+        </fieldset>
+        <FormError>{error}</FormError>
         {/* One main button and a quiet "Save for later". */}
         <div className="form-actions new-ticket-actions">
           <button type="button" className="btn ghost" disabled={disabled} onClick={() => submit("backlog")} title={`Put it in Backlog; nothing runs until you start it (${MOD}S)`}>Save for later<KeyHint keys="⌘S" /></button>
           <button type="button" className="btn primary icon-label" onClick={() => submit(startStatus)} disabled={disabled}
             title={asks ? `Goes to Planning: ${who} asks the questions now` : canStart ? "Goes to In Progress, or waits its turn if every slot is busy" : "Waits in Ready and starts by itself"}>
-            <span aria-live="polite">{images.uploading ? "Uploading…" : busy ? "Creating…" : mates && !picked ? "Create, waits for a teammate" : startLabel(picked, (iso) => clockTime(iso), asks)}</span>
+            <span aria-live="polite">{images.uploading ? "Uploading…" : busy ? "Saving…" : mates && !picked ? "Create, waits for a teammate" : startLabel(picked, (iso) => clockTime(iso), asks)}</span>
             <KeyHint keys="⌘↵" />
           </button>
         </div>
