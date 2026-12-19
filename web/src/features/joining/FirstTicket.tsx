@@ -1,6 +1,7 @@
 // "Give Claude a first ticket": right after the first teammate sat down. Three ideas and a field; it can be left out.
 // Started: its card, and the way to the board.
 import { useId, useState } from "react";
+import { ModalCancel, useFormDirty, useModalClose } from "../../components/Modal";
 import { FormError } from "../../components/formParts";
 import { api, type Ticket } from "../../lib/api";
 import type { Teammate } from "../../lib/api/types/huddle";
@@ -13,22 +14,24 @@ import { clockTime } from "../usage/limitText";
 import { AnimalHead, JoinStage, NamePlate } from "./JoinStage";
 import { FIRST_IDEAS, ideaBody } from "./joinText";
 
-export function FirstTicket({ slug, mate, look, also, onStarted, onDone }: {
+export function FirstTicket({ slug, mate, look, also, onStarted, busy, setBusy }: {
   slug: string;
   mate: Teammate;
   look: AvatarLook;
   /** The second AI that joined too: it stays in the picture. */
   also: ProviderId | null;
   onStarted: (t: Ticket) => void;
-  onDone: () => void;
+  busy: boolean;
+  setBusy: (busy: boolean) => void;
 }) {
+  const close = useModalClose();
   const saved = useSavedAvatars();
   const fieldId = useId();
   const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [ticket, setTicket] = useState<Ticket | null>(null);
   const [line, setLine] = useState<string | null>(null);
+  useFormDirty(!ticket && !busy && !!text.trim());
   const till = !mate.canWork && mate.restsTill ? clockTime(mate.restsTill) : null;
   const start = async () => {
     const title = text.trim();
@@ -42,6 +45,7 @@ export function FirstTicket({ slug, mate, look, also, onStarted, onDone }: {
       onStarted(t);
     } catch (e) {
       setErr((e as Error).message);
+    } finally {
       setBusy(false);
     }
   };
@@ -67,7 +71,7 @@ export function FirstTicket({ slug, mate, look, also, onStarted, onDone }: {
                 <DeskEdge size="thin" still kind={mate.canWork ? "working" : "resting"} steps={1} />
               </div>
             </div>
-            <div className="jn-foot"><button type="button" className="btn primary" autoFocus onClick={onDone}>Go to the board</button></div>
+            <div className="jn-foot"><button type="button" className="btn primary" autoFocus onClick={close}>Go to the board</button></div>
           </>
         ) : (
           <form className="jn-form" onSubmit={(e) => { e.preventDefault(); void start(); }}>
@@ -77,17 +81,17 @@ export function FirstTicket({ slug, mate, look, also, onStarted, onDone }: {
                 <p className="muted">Pick one or write your own.</p>
               </div>
               <div className="jn-ideas" role="group" aria-label="Ideas">
-                {FIRST_IDEAS.map(({ title }) => <button key={title} type="button" className="btn" aria-pressed={text === title} onClick={() => setText(title)}>{title}</button>)}
+                {FIRST_IDEAS.map(({ title }) => <button key={title} disabled={busy} type="button" className="btn" aria-pressed={text === title} onClick={() => setText(title)}>{title}</button>)}
               </div>
               <div className="jn-field">
                 <label htmlFor={fieldId}>What should be done?</label>
-                <input id={fieldId} value={text} maxLength={300} placeholder="Fix the typo on the start page" onChange={(e) => setText(e.target.value)} />
+                <input id={fieldId} disabled={busy} value={text} maxLength={300} placeholder="Fix the typo on the start page" onChange={(e) => setText(e.target.value)} />
               </div>
               <FormError>{err}</FormError>
             </div>
             <div className="jn-foot">
               <button type="submit" className="btn primary" disabled={busy || !text.trim()}>{busy ? "Starting…" : "Start"}</button>
-              <button type="button" className="btn ghost" onClick={onDone}>Go to the board</button>
+              <ModalCancel label="Go to the board" disabled={busy} />
             </div>
           </form>
         )}

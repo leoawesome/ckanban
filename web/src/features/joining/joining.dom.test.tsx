@@ -16,7 +16,7 @@ let sent: { method: string; path: string; body: any }[] = [];
 globalThis.fetch = (async (url: string, init?: RequestInit) => {
   const path = String(url).replace(/^https?:\/\/[^/]+/, ""), method = init?.method ?? "GET";
   if (method !== "GET") sent.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : null });
-  const answer = answers[`${method} ${path}`];
+  const answer = await answers[`${method} ${path}`];
   if (answer instanceof Response) return answer.clone();
   return new Response(JSON.stringify(answers[`${method} ${path}`] ?? {}), { headers: { "content-type": "application/json" } });
 }) as never;
@@ -59,6 +59,69 @@ const entry = (name: string, o = {}) => ({ name, prompt: `The ${name} prompt`, a
 const gallery = (provider: string, ready: string[], entries: unknown[] = []) => ({ default: { provider, model: null, effort: null, reason: "" }, ais: ais(...ready), entries });
 const mate = (name: string, ai: string, o: Partial<Teammate> = {}) => ({ name, label: name[0].toUpperCase() + name.slice(1), does: "", face: null, runsOn: { ai, aiName: ai, model: null, effort: null, modelLabel: ai }, aiOf: ai, isDefault: false, canWork: true, restsTill: null, why: null, learned: 0, ...o }) as unknown as Teammate;
 const providers = (...ready: string[]) => setProviders(Object.entries(NAMES).map(([id, name]) => ({ id, name, installed: ready.includes(id), signedIn: ready.includes(id), models: [], capabilities: {} })) as never);
+
+async function firstDraft() {
+  providers("codex");
+  answers["GET /api/profiles/b/teammate-gallery"] = gallery("codex", ["codex"]);
+  answers["POST /api/profiles/b/teammates/first"] = { default: "codex", needsFirst: false, teammates: [mate("codex", "codex", { isDefault: true })] };
+  let closes = 0;
+  await render(createElement(FirstTeammate, { slug: "b", onMade() {}, onStarted() {}, onClose() { closes++; } }));
+  await click(button("Welcome Codex"));
+  return { field: document.querySelector<HTMLInputElement>(".jn-field input")!, closes: () => closes };
+}
+
+async function escapeDraft() {
+  await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+}
+
+test("first draft survives Escape and cancel, then explicit discard closes once", async () => {
+  const { field, closes } = await firstDraft();
+  field.focus();
+  await type(field, "  Review this  ");
+  await escapeDraft();
+  expect(closes()).toBe(0);
+  await click(button(/^Cancel/));
+  expect(document.activeElement === field).toBe(true);
+  expect(field.value).toBe("  Review this  ");
+  await click(button("Go to the board"));
+  expect(closes()).toBe(0);
+  await click(button("Discard"));
+  expect(closes()).toBe(1);
+  expect(sent.some(r => r.path.endsWith("/tickets"))).toBe(false);
+});
+
+test("first draft protects a picked idea until cleared", async () => {
+  const { field, closes } = await firstDraft();
+  await click(button("Find one small thing to fix, and fix it"));
+  await click(button("Go to the board"));
+  expect(closes()).toBe(0);
+  await click(button(/^Cancel/));
+  await type(field, "   ");
+  await click(button("Go to the board"));
+  expect(closes()).toBe(1);
+});
+
+test("first draft waits for a single start and restores protection on failure", async () => {
+  const { field, closes } = await firstDraft();
+  let fail!: (response: Response) => void;
+  answers["POST /api/profiles/b/tickets"] = new Promise<Response>(resolve => { fail = resolve; });
+  await type(field, "  Retry me ");
+  await click(button("Start"));
+  await escapeDraft();
+  await click(button("Go to the board"));
+  expect(closes()).toBe(0);
+  expect(button("Discard")).toBeUndefined();
+  expect(field.disabled).toBe(true);
+  await act(async () => { field.form!.dispatchEvent(new Event("submit", { bubbles: true })); });
+  expect(sent.filter(r => r.path.endsWith("/tickets"))).toHaveLength(1);
+  await act(async () => { fail(new Response('{"error":"Try later"}', { status: 400 })); });
+  await settle();
+  expect(field.value).toBe("  Retry me ");
+  expect(field.disabled).toBe(false);
+  await escapeDraft();
+  expect(button("Discard")).toBeDefined();
+  expect(closes()).toBe(0);
+});
 
 test("setup with only Codex: filled in, one tap makes it, then a first ticket; Claude is named nowhere", async () => {
   providers("codex");

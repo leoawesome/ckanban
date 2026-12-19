@@ -94,8 +94,8 @@ export function FirstTeammate({ slug, step, onMade, onStarted, onClose }: {
 
   if (made && face) {
     return (
-      <Modal title={`Give ${made.label} a first ticket`} onClose={onClose} className="jn-full" bare focusDialog>
-        <FirstTicket slug={slug} mate={made} look={face} also={also && second ? second : null} onStarted={onStarted} onDone={onClose} />
+      <Modal title={`Give ${made.label} a first ticket`} onClose={() => { if (!busy) onClose(); }} className="jn-full" bare focusDialog>
+        <FirstTicket slug={slug} mate={made} look={face} also={also && second ? second : null} onStarted={onStarted} busy={busy} setBusy={setBusy} />
       </Modal>
     );
   }
