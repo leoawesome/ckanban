@@ -97,11 +97,17 @@ export function FilesView({ slug, ticket = null, refreshSignal, narrow = false }
       .catch((e) => setDirs((m) => new Map(m).set(path, { error: e.message })));
   }, [slug, ticket]);
 
+  // Refresh can read the same path twice, so compare requests by order.
+  const latestRead = useRef(0);
   const openFile = useCallback((path: string) => {
+    const request = ++latestRead.current;
     setSelected(path);
     setFile("loading");
     setCopied(false);
-    api.file(slug, path, ticket).then(setFile).catch((e) => setFile({ error: e.message }));
+    api.file(slug, path, ticket).then(
+      (result) => { if (request === latestRead.current) setFile(result); },
+      (e) => { if (request === latestRead.current) setFile({ error: e.message }); },
+    );
   }, [slug, ticket]);
 
   // Initial load, and Refresh: reload the root and every open folder, and the open file.
