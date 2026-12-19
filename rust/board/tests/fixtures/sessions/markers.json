@@ -741,13 +741,7 @@
             "hostRules": ""
           },
           "why": "w",
-          "newTeammates": [
-            {
-              "index": 0,
-              "name": "a",
-              "role": "a"
-            }
-          ]
+          "newTeammates": []
         }
       }
     },
@@ -921,28 +915,7 @@
             "hostRules": ""
           },
           "why": "w",
-          "newTeammates": [
-            {
-              "index": 0,
-              "name": "a",
-              "role": "a"
-            },
-            {
-              "index": 1,
-              "name": "b",
-              "role": "b"
-            },
-            {
-              "index": 2,
-              "name": "c",
-              "role": "c"
-            },
-            {
-              "index": 3,
-              "name": "d",
-              "role": "d"
-            }
-          ]
+          "newTeammates": []
         }
       }
     },
@@ -3530,13 +3503,7 @@
               "hostRules": ""
             },
             "why": "w",
-            "newTeammates": [
-              {
-                "index": 0,
-                "name": "a",
-                "role": "a"
-              }
-            ]
+            "newTeammates": []
           }
         }
       }

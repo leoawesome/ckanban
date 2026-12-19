@@ -293,7 +293,7 @@ fn proposal_error(a: &Value) -> Option<String> {
         return Some("partOf must be a ticket id, or \"none\" to take the ticket out of its family".into());
     }
     if get(a, "teammate").is_some_and(|v| !v.is_string()) {
-        return Some("teammate must be a teammate's name".into());
+        return Some("teammate must be a saved bot ID".into());
     }
     title_error(get(a, "title"), "").or_else(|| (!is_text(get(a, "description"))).then(|| "description is required".to_string()))
 }

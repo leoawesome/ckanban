@@ -379,7 +379,9 @@ impl Teammates {
     }
 
     /// At start: what a stop cut off is finished or taken back, and desks that still wait to go on do.
-    pub fn finish(&self) {
+    /// A completed rollback also leaves the team ready for its first bot snapshot.
+    pub fn finish(&self) -> bool {
+        let mut ready = true;
         let _g = self.busy.lock();
         for mut r in self.records() {
             let name = text(&r, "name").to_string();
@@ -388,20 +390,26 @@ impl Teammates {
                     Ok(()) => {
                         r["state"] = DONE.into();
                         if let Err(e) = self.write_record(&r) {
+                            ready = false;
                             eprintln!("[teammates] {}", text(&e.body, "error"));
+                        } else {
+                            eprintln!("[teammates] @{name} is deleted: the board had stopped halfway");
                         }
-                        eprintln!("[teammates] @{name} is deleted: the board had stopped halfway");
                     }
                     Err(e) => {
                         eprintln!("[teammates] deleting @{name} can't be finished, so it is taken back: {}", text(&e.body, "error"));
                         if let Err(e) = self.take_back(&mut r) {
+                            ready = false;
                             eprintln!("[teammates] that failed too, tried again at the next start: {}", text(&e.body, "error"));
                         }
                     }
                 },
                 UNDOING => match self.take_back(&mut r) {
                     Ok(_) => eprintln!("[teammates] @{name} is back: the board had stopped halfway"),
-                    Err(e) => eprintln!("[teammates] @{name} isn't back yet, tried again at the next start: {}", text(&e.body, "error")),
+                    Err(e) => {
+                        ready = false;
+                        eprintln!("[teammates] @{name} isn't back yet, tried again at the next start: {}", text(&e.body, "error"));
+                    }
                 },
                 _ => {}
             }
@@ -412,6 +420,7 @@ impl Teammates {
         self.look_at_alerts();
         // A carry on the stop cut off before the new one started.
         self.runs.start_held();
+        ready
     }
 
     /// Daily: removes deletions of more than 30 days ago for good (`delete` false: only says so). What they learned goes

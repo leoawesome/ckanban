@@ -1,3 +1,4 @@
+import { useOwnerName } from "../../hooks/botNames";
 import { SendRecovery } from "./SendRecovery";
 import { deskLocked } from "../ticket/deskLock";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
@@ -174,7 +175,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const ai = useProvider(ticket, { provider: boardAi });
   const caps = ai.capabilities;
   // Who the chat's words name: whoever sits at the desk.
-  const claude = `@${deskWho(ticket, ai.id)}`;
+  const botName = useOwnerName();
+  const claude = `@${botName(deskWho(ticket, ai.id))}`;
   /** The AI's own name, for what that AI can't do. */
   const aiName = useBotName(ai.id);
   const [page, setPage] = useState<{ entries: SessionEntry[]; start: number } | null>(null);
@@ -212,7 +214,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const commands = useSlashCommands(slug, ticket.id);
   const simpler = useSimpler(slug, ticket.id, claude);
   // Who sits at this ticket's desk, and (while the box is in use) who else the message could go to.
-  const sits = deskWho(ticket, ai.id);
+  const sits = botName(deskWho(ticket, ai.id));
   const [boxFocus, setBoxFocus] = useState(false);
   const boxOn = boxFocus || !!draft.trim();
   const { options: deskOptions } = useDeskOptions(slug, ticket, boxOn);
@@ -222,7 +224,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     snippets.handlers.onSelect();
     slash.handlers.onSelect();
   });
-  const callers: Reach[] = [{ who: sits }, ...(deskOptions?.options ?? []).map((o) => ({ who: o.who, ai: o.kind === "ai" ? o.ai : null }))];
+  const callers: Reach[] = [{ who: sits }, ...(deskOptions?.options ?? []).map((o) => ({ who: botName(o.who), ai: o.kind === "ai" ? o.ai : null }))];
   /** Turns the box to someone, with the cursor at its end. */
   const aimBox = (h: string) => {
     setDraft((d) => aim(d, h, sits, [...callers, { who: h }]));
@@ -1303,7 +1305,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const wait = draftWait(draft, sits, restsHere ? ticket.desk?.restsTill : null, deskOptions?.options ?? [], callers);
   const waitsFor = wait ? `@${wait.who} reads this at ${clockAt(wait.at)}` : null;
   // The box's own words for the desk's state, unless it shapes a plan, steers a run or stands beside an open form.
-  const nowView = deskView(ticket, ai.id, { phone, now: Date.now(), need: asks });
+  const nowView = deskView(ticket, ai.id, { phone, now: Date.now(), need: asks, handle: botName });
   // Who the box talks to, by its handle (a teammate, or the AI itself).
   const sitter = nowView.who ? `@${nowView.who}` : claude;
   const boxSays = refine || (running && caps.steer) || (formWaiting && !running && !restsHere) ? null : boxWords(nowView, ticket.desk, phone, Date.now());

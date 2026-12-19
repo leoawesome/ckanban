@@ -72,6 +72,6 @@
     "claudeAiConnectors": { "type": ["string", "array"], "items": { "type": "string" }, "description": "\"all\", \"none\" or a list of connector names. Missing: all." },
     "mainModel": { "type": ["string", "null"] },
     "freshChatTokens": { "type": ["number", "null"] },
-    "taskModels": { "type": ["object", "null"], "additionalProperties": true, "description": "\"Who does tasks\", per ticket kind: {model, effort, provider?, teammate?} (web/src/lib/models.ts TaskModels; api.md \"Who does tasks\"). teammate: who does that kind, with the AI it ran on when saved as provider. provider alone (older rows): that AI's own teammate. Neither: whoever does the task, model and effort in Claude's names. An empty model or effort: the usual one." }
+    "taskModels": { "type": ["object", "null"], "additionalProperties": true, "description": "Task kind to model, effort and optional saved bot ID in teammate. Provider alone must identify an available bot. The provider next to a bot records the Agent at save." }
   }
 }

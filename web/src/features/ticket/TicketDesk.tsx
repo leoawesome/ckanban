@@ -1,3 +1,4 @@
+import { useOwnerName } from "../../hooks/botNames";
 // Routine activity lives in the title sheet. Requests stay visible above the conversation.
 import { deskLocked } from "./deskLock";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -78,8 +79,9 @@ export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket,
   const open = round && round.status !== "closed" ? round : null;
   const inside = open ? seatsIn(open) : [];
   const far = open ? open.progress ?? { done: inside.filter((s) => s.done).length, total: inside.length } : null;
+  const botName = useOwnerName();
   const v: DeskView = deskView(ticket, ai, {
-    phone, now, options, need: need && need.found === null ? need : null, found: need?.found ?? null,
+    phone, now, options, handle: botName, need: need && need.found === null ? need : null, found: need?.found ?? null,
     meeting: far && far.total > 0 ? { ...far, waitUntil: open!.waitUntil } : null,
   });
   const likely = v.likely;
@@ -117,7 +119,7 @@ export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket,
     case "pick": {
       if (deskLocked(ticket)) break;
       const else_ = <button type="button" className="btn" disabled={busy} onClick={() => setSheet("carry")}>{likely ? "Someone else" : "Pick who"}</button>;
-      const go = likely && <button type="button" className="btn primary" disabled={busy} onClick={() => void carry(likely.who)}>{busy ? "Sits down…" : `Let @${likely.who} carry on`}</button>;
+      const go = likely && <button type="button" className="btn primary" disabled={busy} onClick={() => void carry(likely.who)}>{busy ? "Sits down…" : `Let @${botName(likely.who)} carry on`}</button>;
       if (phone) more = <>{go}{else_}</>;
       else actions = <>{else_}{go}</>;
       break;
@@ -161,7 +163,7 @@ export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket,
   // The phone header already announces replies. Keep the full desk in ticket details.
   const phoneReply = phone && d?.state === "need" && ticket.attention?.kind === "reply" && !need && ticket.outcome !== "failed";
   const urgent = rests || (v.state === "needs" && !phoneReply) || v.act === "signin" || !!huddle?.forYou;
-  const mate = v.who ? deskMate(v.who, { ai, saved }) : null;
+  const mate = v.who ? { ...deskMate(settings.who, { ai, saved }), handle: v.who } : null;
   const strip = hideFormPrompt && v.act === "answer" ? null : (
     <DeskStrip seated={motion.seated}
       mate={mate} state={v.state} edge={v.edge}

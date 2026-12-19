@@ -1,3 +1,4 @@
+import { useOwnerName } from "../../hooks/botNames";
 import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { api, showTicket, type Profile, type Ticket } from "../../lib/api";
@@ -68,6 +69,7 @@ type SwitchProps = {
 };
 
 export function RunSheet(props: SwitchProps) {
+  const botName = useOwnerName();
   const { locked, pausing, settings, onClose, onPause } = props;
   const [error, setError] = useState("");
   if (!locked) return <Picker {...props} />;
@@ -75,7 +77,7 @@ export function RunSheet(props: SwitchProps) {
     <div className="run-rows">
       <div className="dk-here">
         <DeskFace mate={deskMate(settings.who, settings)} size={48} />
-        <div><b>@{settings.who}</b><span className="muted">{settings.effective.text}</span></div>
+        <div><b>@{botName(settings.who)}</b><span className="muted">{settings.effective.text}</span></div>
       </div>
       <p role="status">{pausing ? "Waiting for work to pause…" : onPause
         ? "Pause this run before changing the teammate, model or effort."
@@ -99,6 +101,7 @@ function sameDesk(a: Ticket, b: Ticket, profile: Profile) {
 }
 
 function Picker({ profile, ticket, settings, onClose }: SwitchProps) {
+  const botName = useOwnerName();
   const { providers, saved, list } = settings;
   const { options, error } = useDeskOptions(profile.slug, ticket, true);
   // Live ticket updates must not advance the revision behind an open draft.
@@ -114,8 +117,6 @@ function Picker({ profile, ticket, settings, onClose }: SwitchProps) {
   const [savedOnly, setSavedOnly] = useState(false);
   const [failure, setFailure] = useState("");
   const choices = new Map(list.map(m => [m.name, m.runsOn.ai]));
-  for (const p of providers ?? []) if (p.installed && !list.some(m => m.aiOf === p.id)) choices.set(p.id, p.id);
-  for (const o of options?.options ?? []) if (o.ai && !choices.has(o.who)) choices.set(o.who, o.ai);
   choices.set(settings.who, settings.ai);
   const ai = choices.get(who) ?? settings.ai;
   const mate = list.find(m => m.name === who);
@@ -177,7 +178,7 @@ function Picker({ profile, ticket, settings, onClose }: SwitchProps) {
         {[...choices].map(([name, id]) => <button key={name} type="button" aria-pressed={who === name} disabled={!!busy || savedOnly || locked}
           onClick={() => { setFailure(""); pick(name); }}>
           <DeskFace mate={deskMate(name, { ai: id, saved })} size={40} ai={false} still />
-          <span>@{name}</span>
+          <span>@{botName(name)}</span>
           {name === settings.who && <small>Current</small>}
           {who === name && <CheckIcon size={16} aria-hidden />}
         </button>)}
@@ -195,8 +196,8 @@ function Picker({ profile, ticket, settings, onClose }: SwitchProps) {
         </div>
         <button className="btn ghost" disabled={!draft.model && !draft.effort} onClick={() => edit(defaults)}>Use teammate defaults</button>
       </>}
-      {changed && aiFixed(ticket) && <p>The earlier chat stays available. @{who} gets the saved plan and a summary.</p>}
-      {option?.loses.length ? <p className="dk-warn">{losesLine(option)}</p> : null}
+      {changed && aiFixed(ticket) && <p>The earlier chat stays available. @{botName(who)} gets the saved plan and a summary.</p>}
+      {option?.loses.length ? <p className="dk-warn">{losesLine(option, botName)}</p> : null}
       {unavailable && <p role="alert">{mate?.why || option?.why || "This AI is unavailable."}</p>}
       {(failure || error || locked || (!busy && stale)) && <p role="alert">{failure || error || (locked ? "Pause before changing settings." : "The ticket changed. Reopen Switch to refresh.")}</p>}
       {!savedOnly && <p className="muted">{canResume(ticket) ? "Save for later keeps work paused." : "Save for later won’t start work."}</p>}
@@ -206,7 +207,7 @@ function Picker({ profile, ticket, settings, onClose }: SwitchProps) {
       {!savedOnly && <div className="ticket-save">
         <button className={start ? "btn" : "btn primary"} disabled={disabled} onClick={() => save(false)}>{busy === "save" ? "Saving…" : "Save for later"}</button>
         {start && <button className="btn primary" disabled={startDisabled} onClick={() => save(true)}>
-          {busy === "start" ? "Starting…" : changed ? `Switch and start with @${who}` : `Resume with @${who}`}
+          {busy === "start" ? "Starting…" : changed ? `Switch and start with @${botName(who)}` : `Resume with @${botName(who)}`}
         </button>}
       </div>}
       <button className="btn ghost" disabled={!!busy} onClick={onClose}>Cancel</button>

@@ -16,6 +16,7 @@ pub mod registry;
 pub mod run;
 pub mod terminal;
 pub mod side_run;
+pub mod routines;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -483,6 +484,8 @@ pub struct ModelChoice {
 pub trait Provider: Send + Sync {
     /// "claude".
     fn id(&self) -> &'static str;
+    /// Executable for a verified tool-free routine transport. Other providers fail closed.
+    fn routine_program(&self) -> Option<String> { None }
     /// Which provider-only board features it has.
     fn capabilities(&self) -> Capabilities;
 

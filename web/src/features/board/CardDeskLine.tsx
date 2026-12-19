@@ -1,5 +1,6 @@
 // A card shows only the seated teammate. The words and progress come from cardDesk.
 import { type ReactNode, useMemo } from "react";
+import { useOwnerName } from "../../hooks/botNames";
 import { useSavedAvatars } from "../avatar/AvatarFace";
 import { deskMate } from "../desk/desk";
 import { Letter } from "../desk/DeskRoom";
@@ -18,9 +19,10 @@ interface Props {
 }
 
 function CardSeat({ desk: d, ai }: Props) {
+  const name = useOwnerName();
   const saved = useSavedAvatars();
-  const mate = useMemo(() => d.who ? deskMate(d.who, { ai, saved }) : null, [d.who, ai, saved]);
-  return mate ? <span className="card-face" role="img" title={`@${d.who}`} aria-label={`@${d.who}`}>
+  const mate = useMemo(() => d.who ? { ...deskMate(d.who, { ai, saved }), handle: name(d.who) } : null, [d.who, ai, saved, name]);
+  return mate ? <span className="card-face" role="img" title={`@${mate.handle}`} aria-label={`@${mate.handle}`}>
     <DeskFace size={28} mate={mate} state={d.state} still={d.state !== "working"} />
   </span> : <EmptySeat size={24} />;
 }

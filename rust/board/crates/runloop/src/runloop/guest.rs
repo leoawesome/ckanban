@@ -785,6 +785,9 @@ impl RunLoop {
     /// `at_desk` names the board's default) the AI's own.
     pub(super) fn seat_key(&self, slug: &str, t: &Tk) -> String {
         let ai = self.tickets.provider_of(slug, t, self.profile(slug).as_ref());
+        if let Some(n) = t.s("teammate").filter(|n| crate::team::memory::personal_id(n)) {
+            return n.into();
+        }
         let row = self.at_desk(slug, t).and_then(|d| d.row).filter(|r| ts_of(r, "provider") == Some(ai.as_str()));
         match row {
             Some(r) if crate::team::presets::ai_of(&r).is_none() => ts_of(&r, "name").map(str::to_string).unwrap_or(ai),
@@ -807,6 +810,22 @@ impl RunLoop {
             return None;
         }
         let who = self.who(slug);
+        if let Some(w) = who.as_ref().filter(|w| w.personal) {
+            let ids: Vec<_> = names
+                .iter()
+                .filter_map(|n| {
+                    w.rows
+                        .iter()
+                        .find(|r| r.get("handle").is_some_and(|h| h == n) || r.get("name").is_some_and(|h| h == n))?
+                        .get("name")?
+                        .as_str()
+                        .map(str::to_owned)
+                })
+                .collect();
+            let mut p = pick_guest(&ids, &self.seat_key(slug, t), |_| Some(Mate::Own))?;
+            p.handle = w.choice(&p.key)?.get("handle")?.as_str()?.into();
+            return Some(p);
+        }
         // The gallery's teammates can be asked too before they are added.
         let needs_team = names.iter().any(|n| choice::ai_id(n).is_none() && n != crate::team::presets::MAIN_PRESET && who.as_ref().is_none_or(|w| w.get(n).is_none()));
         let presets = if needs_team { self.team.get().map(|t| t.presets(slug)) } else { None };
@@ -818,6 +837,9 @@ impl RunLoop {
 
     /// The teammate `name` with its AI settled, also under the name it has now when it was renamed, or None.
     fn teammate_of(&self, slug: &str, name: &str) -> Option<Map<String, Value>> {
+        if let Some(w) = self.who(slug).filter(|w| w.personal) {
+            return w.named(name, "").cloned();
+        }
         let all = self.team.get()?.resolved_presets(slug);
         let by = |n: &str| all.iter().find(|p| p.get("name").and_then(Value::as_str) == Some(n)).cloned();
         by(name).or_else(|| by(self.who(slug)?.named(name, "")?.get("name")?.as_str()?))
@@ -834,14 +856,21 @@ impl RunLoop {
     }
 
     /// What `pick` is saved with and runs on now.
-    pub(super) fn guest_ai(&self, slug: &str, pick: &Pick, ais: &[AiInfo], profile: Option<&Map<String, Value>>) -> (Saved, RunOn, Option<String>, Option<Map<String, Value>>) {
+    pub(super) fn guest_ai(
+        &self,
+        slug: &str,
+        pick: &Pick,
+        ais: &[AiInfo],
+        profile: Option<&Map<String, Value>>,
+        bound: Option<&Value>,
+    ) -> (Saved, RunOn, Option<String>, Option<Map<String, Value>>) {
         let (saved, preset) = match &pick.who {
             GuestWho::Ai(ai) => match self.who(slug).and_then(|w| w.of_ai(ai).cloned()) {
                 Some(p) => (saved_for(Some(&p), ais), Some(p)),
                 None => (Saved { provider: ai, model: None, effort: None, picked: true, from: "gallery" }, None),
             },
             GuestWho::Teammate(n) => {
-                let p = self.teammate_of(slug, n);
+                let p = bound.and_then(Value::as_object).cloned().or_else(|| self.teammate_of(slug, n));
                 (saved_for(p.as_ref(), ais), p)
             }
         };
@@ -870,18 +899,20 @@ impl RunLoop {
         // An AI asked for the first time, or whose teammate was deleted, has its teammate from now on. Only one that is
         // set up: a mention of another answers why it can't, and leaves nothing behind.
         if let (GuestWho::Ai(ai), Some(team)) = (&pick.who, self.team.get())
+            && !team.personal_enabled()
             && ais.iter().any(|a| a.id == *ai && a.ready)
             && let Err(e) = team.ensure_ai(slug, ai)
         {
             eprintln!("[team] {slug}: no teammate for {ai} yet: {}", e.message);
         }
-        let (_, on, _, preset) = self.guest_ai(slug, &pick, &ais, profile.as_ref());
+        let (_, on, _, preset) = self.guest_ai(slug, &pick, &ais, profile.as_ref(), t.get("guests").and_then(|g| g.get(&pick.key)?.get("botSeat")));
         let who = who_name(&pick);
         let turn = new_turn_id(now);
         let read_only = read_only_why(&t);
         let mut stub = obj(json!({
             "id": turn,
             "key": pick.key,
+            "botSeat":preset.as_ref().filter(|p|p.contains_key("botId")),
             "kind": if matches!(pick.who, GuestWho::Ai(_)) { "ai" } else { "teammate" },
             "ai": on.ai,
             "model": on.model,
@@ -941,11 +972,15 @@ impl RunLoop {
             }
             return Err(e);
         }
+        let activity = self.team.get().and_then(|team| team.activity.start(&job.pick.key));
         slot.current = Some(turn.clone());
         drop(jobs);
         let me = self.arc();
         let (s, i) = (slug.to_string(), id.to_string());
-        self.rt.spawn(async move { me.guest_worker(s, i, full, job).await });
+        self.rt.spawn(async move {
+            let _activity = activity;
+            me.guest_worker(s, i, full, job).await
+        });
         Ok(turn)
     }
 
@@ -988,11 +1023,15 @@ impl RunLoop {
             slot.queue.push_back(job);
             return Ok(());
         }
+        let activity = self.team.get().and_then(|team| team.activity.start(&job.pick.key));
         slot.current = Some(job.turn.clone());
         drop(jobs);
         let me = self.arc();
         let (s, i) = (slug.to_string(), id.to_string());
-        self.rt.spawn(async move { me.guest_worker(s, i, full, job).await });
+        self.rt.spawn(async move {
+            let _activity = activity;
+            me.guest_worker(s, i, full, job).await
+        });
         Ok(())
     }
 
@@ -1052,11 +1091,12 @@ impl RunLoop {
             }
         };
         let me = self.clone();
+        let bound = t.get("guestTurns").and_then(Value::as_array).and_then(|turns| turns.iter().find(|v| v["id"] == job.turn)?.get("botSeat")).cloned();
         let (sl, p2) = (slug.to_string(), pick.clone());
         let Ok((profile, ais, (_, on, model_note, preset), gone, rests, cant)) = tokio::task::spawn_blocking(move || {
             let profile = me.profile(&sl);
             let ais = me.ai_infos();
-            let ai = me.guest_ai(&sl, &p2, &ais, profile.as_ref());
+            let ai = me.guest_ai(&sl, &p2, &ais, profile.as_ref(), bound.as_ref());
             // As `guest_gone`, from this one read of the team.
             let gone = ai.3.is_none() && matches!(p2.who, GuestWho::Teammate(_)) && me.team.get().is_some();
             let rests = super::guest_held::rests(&ais, ai.1.ai);
@@ -1182,6 +1222,7 @@ impl RunLoop {
         let (avoid_json, avoid_more) = files_json(&avoided.clone().unwrap_or_default().into_iter().map(|p| (p, "changed")).collect::<Vec<_>>());
         let kind = if matches!(pick.who, GuestWho::Ai(_)) { "ai" } else { "teammate" };
         let desk_patch = obj(json!({
+            "botSeat":preset.as_ref().filter(|p|p.contains_key("botId")),
             "kind": kind,
             "ai": on.ai,
             "teammate": match &pick.who { GuestWho::Teammate(n) => Value::from(n.clone()), _ => Value::Null },
@@ -1571,7 +1612,7 @@ impl RunLoop {
         let seat = self.seat_key(slug, &t);
         let ai_list: Vec<Value> = crate::provider::PROVIDER_IDS
             .iter()
-            .filter(|ai| **ai != seat)
+            .filter(|ai| **ai != seat && !who.as_ref().is_some_and(|w| w.personal))
             .map(|ai| {
                 let mate = who.as_ref().and_then(|w| w.of_ai(ai));
                 let saved = match mate {
@@ -1592,7 +1633,7 @@ impl RunLoop {
         let teammates: Vec<Value> = self
             .team
             .get()
-            .map(|tm| tm.resolved_presets(slug))
+            .map(|tm| if let Some(w)=who.as_ref().filter(|w|w.personal){w.rows.clone()}else{tm.resolved_presets(slug)})
             .unwrap_or_default()
             .into_iter()
             .filter(|p| {
@@ -1606,7 +1647,7 @@ impl RunLoop {
                 let (on, _) = run_on(saved.provider, &saved, profile.as_ref(), &ais, &name);
                 let cant = self.guest_cant(&ais, on.ai, now);
                 json!({
-                    "name": name, "handle": name, "ai": on.ai, "aiName": provider_name(on.ai), "model": on.model, "effort": on.effort,
+                    "name": name, "handle": p.get("handle").and_then(Value::as_str).unwrap_or(&name), "ai": on.ai, "aiName": provider_name(on.ai), "model": on.model, "effort": on.effort,
                     "modelLabel": ai_label(&ais, on.ai, on.model.as_deref()), "canRun": cant.is_none(),
                     "why": cant,
                     "about": p.get("about").cloned().unwrap_or(Value::Null), "avatar": p.get("avatar").cloned().unwrap_or(Value::Null),

@@ -2,7 +2,7 @@
 // list. Pure, tested in meetingText.test.ts.
 import { clockTime } from "../usage/limitText";
 
-interface Person { handle: string; canCome: boolean; restsTill: string | null }
+interface Person { botId?: string; role?: string; name?: string; handle: string; canCome: boolean; restsTill: string | null }
 /** A squad, or the teammates picked by hand, as the sheet counts it. */
 export interface Group { people: Person[]; of: number; canCome: number; allAt: string | null; credit: { fiveHourPct: number } | null; creditNow: { fiveHourPct: number } | null }
 

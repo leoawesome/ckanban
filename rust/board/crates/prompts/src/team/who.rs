@@ -45,6 +45,12 @@ pub struct Seat<'a> {
 pub struct Who {
     /// The user's teammates on this board (all boards' and its own, merged), as saved.
     pub rows: Vec<Obj>,
+    pub personal: bool,
+    /// Immutable upgrade identities, including hidden bots. Never inferred from current settings.
+    pub origins: std::collections::BTreeMap<String, String>,
+    pub archive: Vec<Obj>,
+    pub bot_error: Option<String>,
+    pub unresolved_default: bool,
     default: Option<String>,
     // Only new work follows the core. Old desks and jobs still resolve their original defaults.
     pub core_agent: Option<String>,
@@ -79,7 +85,7 @@ impl Who {
         let core_agent = text(global, "coreAgent").filter(has).map(str::to_owned);
         let board_override = text(profile, "coreOverride").filter(has).map(str::to_owned);
         let core_revision = global.and_then(|g| g.get("coreRevision")?.as_u64()).unwrap_or_default();
-        Who { rows, default, jobs, core_agent, board_override, core_revision, waiting: false }
+        Who { rows, default, jobs, core_agent, board_override, core_revision, ..Default::default() }
     }
 
     /// A board whose older settings are still the only truth: the one-time move hasn't done it (yet), or its teammates
@@ -91,6 +97,12 @@ impl Who {
 
     /// A new ticket must save this seat, even if it matches the legacy board AI.
     pub fn starter(&self) -> Option<&str> {
+        if self.unresolved_default {
+            return None;
+        }
+        if self.personal {
+            return self.board_override.as_deref().or(self.core_agent.as_deref());
+        }
         let core = self.core_agent.as_deref()?;
         Some(self.board_override.as_deref().unwrap_or(core))
     }
@@ -99,14 +111,29 @@ impl Who {
         self.waiting
     }
 
+    pub fn choice(&self, id: &str) -> Option<&Obj> {
+        self.rows.iter().find(|r| name_of(r) == id)
+    }
+    pub fn for_agent(&self, ai: &str) -> Option<&Obj> {
+        let matches = |r: &&Obj| text(Some(r), "provider") == Some(ai);
+        let mut found = self.rows.iter().filter(matches);
+        let first = found.next()?;
+        if found.next().is_none() { Some(first) } else { self.starter().and_then(|n| self.choice(n)).filter(matches) }
+    }
+    pub(super) fn replace_jobs(&mut self, global: Option<&Obj>, board: Option<&Obj>) {
+        self.jobs = Who::new(vec![], global, board).jobs;
+    }
+    pub fn has_job(&self, job: &str) -> bool {
+        self.jobs.get(job).is_some_and(Value::is_string)
+    }
     pub fn get(&self, name: &str) -> Option<&Obj> {
-        self.rows.iter().find(|r| name_of(r) == name)
+        self.rows.iter().chain(&self.archive).find(|r| name_of(r) == name)
     }
 
     /// The teammate that is AI `ai`'s own (`aiOf`), also after a rename; a board's own version before the one for all
     /// boards.
     pub fn of_ai(&self, ai: &str) -> Option<&Obj> {
-        of_ai(&self.rows, ai)
+        of_ai(if self.personal { &self.archive } else { &self.rows }, ai)
     }
 
     /// The handle of AI `ai`'s own teammate, else the AI's id: whose memory a chat with that AI gets.
@@ -127,7 +154,7 @@ impl Who {
 
     /// Whether teammates do `job` here: somebody was picked for it or there is a default. Else the board's older setting.
     pub fn staffs(&self, job: &str) -> bool {
-        self.default().is_some() || self.saved_job(job).is_some()
+        self.personal || self.default().is_some() || self.saved_job(job).is_some()
     }
 
     /// The saved teammate for `job`, else the default.
@@ -142,7 +169,8 @@ impl Who {
     pub fn named(&self, name: &str, since: &str) -> Option<&Obj> {
         let own = |r: &Obj| r.get("source").and_then(Value::as_str) == Some("board");
         let exact = self.get(name);
-        let was: Vec<(&str, &Obj)> = self.rows.iter().flat_map(|r| presets::renamed_from(r).filter(|(n, _)| *n == name).map(move |(_, at)| (at, r))).collect();
+        let was: Vec<(&str, &Obj)> =
+            self.rows.iter().chain(&self.archive).flat_map(|r| presets::renamed_from(r).filter(|(n, _)| *n == name).map(move |(_, at)| (at, r))).collect();
         let then = was.iter().filter(|(at, r)| !since.is_empty() && since < *at && (own(r) || !exact.is_some_and(own))).min_by_key(|(at, _)| *at);
         then.map(|(_, r)| *r).or(exact).or_else(|| was.iter().max_by_key(|(at, _)| *at).map(|(_, r)| *r))
     }
@@ -154,6 +182,9 @@ impl Who {
             let at = text(Some(t), "teammateAt").or_else(|| text(Some(t), "createdAt")).unwrap_or("");
             let row = self.named(n, at);
             return Some(Seat { name: row.map(name_of).unwrap_or(n).to_string(), row });
+        }
+        if self.personal && ai.is_some() {
+            return self.of_ai(ai?).map(|r| Seat { name: name_of(r).into(), row: Some(r) });
         }
         let row = ai.and_then(|a| self.of_ai(a)).or_else(|| self.default())?;
         Some(Seat { name: name_of(row).to_string(), row: Some(row) })

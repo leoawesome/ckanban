@@ -840,6 +840,12 @@ Each bot (`claude`, `you` or a teammate in handle form: lowercase letters, digit
 
 ## Floating chats
 
+With personal bots enabled, a known board lists only eligible saved bots. An upgraded bot inherits
+the position and enabled state of its original Agent shortcut until its own ID appears in the saved
+order. An empty `on` list then keeps all those shortcuts off. New bots start off.
+
+The older interface works as follows.
+
 Who floats as a chat in the corner of a board: the AIs on this Mac, each as its own teammate,
 then the board's other teammates. The user's choice is app wide (every board, browser and phone), from
 `rust/src/floating_ais.rs` and `ckanban_core::floating_ais`. Nothing is probed on a request: installed and signed in
@@ -1022,6 +1028,12 @@ main ticket its family, a chat answering the user's typed message any ticket on 
 `<id> is out of reach: ...`; a run of another board answering no typed message is 403 too.
 
 ## Quick chats
+
+With personal bots enabled, use `teammate:<botId>` for new chats and explicit switches. Omitting the
+face on creation selects the saved starter. Older Agent chats appear under the bot with that immutable
+upgrade origin, even after a rename or Agent change. Only the history filter changes. The archived
+execution settings and each board’s files stay in place. A missing teammate never falls back to a
+different bot in that list.
 
 Prefix `/api/profiles/:slug/chats`. "User only" here is the `userOnly` check. A route with `:cid` answers
 `404 chat not found` first for an unknown chat. `QuickChatView` is in quickchat.ts. A huddle helper
@@ -1283,7 +1295,8 @@ Prefix `/api/profiles/:slug`. Writes here refuse `x-ckanban-run` and `x-ckanban-
 | POST | `/teammates/undo-delete` | `{id}` (from `deleted`), or `{name}`: its newest deletion | 200 the new `GET /teammates` answer plus `restored: {id, name, label, desksKept: [{board, ticketId, title, who}]}` | 403, 400 neither, 404 nothing to undo, 409 the name is taken again |
 | GET | `/teammate-gallery` | | 200 `{default, ais, entries}` (below) | 404 board |
 | POST | `/teammate-gallery/:name` | `{scope?}` or no body | 201 `{teammate, scope, where}`: the teammate made from entry `:name` | 403 run/huddle header, 404 no such entry (`main` included), 400 bad scope |
-| GET | `/huddle-templates` | | 200 the squads; each roster seat has a computed `fill` (see "Squads: seats name teammates") | |
+| GET | `/huddle-roles` | | 200 available bots and roles (Personal bot seats and squads) | 409 unavailable store |
+| GET | `/huddle-templates` | | 200 squads with resolved seats or `unavailable:true` | |
 | POST | `/huddle-templates` | template fields plus `scope?` | 201 | 403, `HuddleError` |
 | PUT | `/huddle-templates/:name` | same | 200 | 403, `HuddleError` |
 | DELETE | `/huddle-templates/:name` | query `scope?` | 200 `{reset, templates}` | 403, 404 not at this level, 409 a built-in |
@@ -1525,7 +1538,7 @@ computed on read, never stored). `role` in a request is ignored and an old file'
 - **Can run**: installed, signed in (the kept `/api/providers` probe) and not at its usage limit.
   The same readiness as the hand-off (`RunLoop::ai_states`). **First AI that
   can run**: in the order Claude, Codex, Gemini, Grok (`provider::choice::first_can_run`).
-- **Saving** (POST and PUT here, the MCP save tool, squads that make teammates; all through `Team::save_preset`): a
+- **Saving** (POST and PUT here and the MCP save tool through `Team::save_preset`): a
   model must be one its AI lists and an effort one it offers with that model (or with its default model), in that AI's
   own names; otherwise 400 with a plain message ("Codex has no model \"opus\". Pick one of: ...") and nothing is
   written. A teammate saved with no AI gets the gallery's (below). A save that names another AI than the teammate had and
@@ -1585,40 +1598,33 @@ suffix: `designer-2`, `designer-3`. The reply says where it went for the Undo to
   "scope": "board", "where": "this board" }
 ```
 
-### Squads: seats name teammates
+### Personal bot seats and squads
 
-A squad's roster names teammates only: `preset` is a teammate name or a gallery entry, plus how the seat joins
-(`handle`, `count`, `focus`, `mode`, `lead`, `host`, `canEdit`, `workspace`, `prompt`). No model, AI or effort per
-seat: each teammate runs on its own. An old seat `model` is dropped when a squad is saved and ignored when a huddle
-starts (start_huddle, propose_huddle, propose_squad and huddle_add_participant accept it and do nothing with it).
-`teammate` (optional) pins the teammate that fills the seat.
+Under `/api/profiles/:slug`, GET `/huddle-roles` returns
+`{bots:[{botId,name,label}],roles:[{roleId,label}],defaultBotId:string|null}`.
+Roles are effective on this board, including built-ins and migrated custom roles. The catalogue never includes private pages or instructions.
+For POST `/huddles`, meeting starts, proposals and templates, send one roster entry per checked role.
+For POST `/huddles/:hid/participants`, send one entry as the body.
+Use `{botId,roleId}`, `{botId,role,prompt}` for one custom job, or `{botId}` for the bot alone.
+`role` is a public label. `prompt` is explicitly reusable. Put ticket-specific instructions in `focus`.
+The optional fields are `handle,count,mode,lead,host,canEdit,workspace,focus,huddleEffort`.
+A role never supplies any of these settings. The bot supplies the Agent. Claude Code uses its normal sign-in.
+Missing roles or bots return 409. Conflicting roles return 400. Never retry with the role removed.
 
-Who fills a seat (`Team::fill_roster`, `team/seats.rs`), when a huddle starts or a participant is added:
-1. the `teammate` pin, when the user still has that teammate;
-2. a gallery entry (e.g. `designer`): the user's teammate made from it (`gallery` link, or its own name when it has
-   none); with several, the one edited last (`updatedAt`, stamped by every save and rename);
-3. any other name: the user's teammate of that name.
-A gallery entry the board has no teammate for is **added from the gallery** first: saved to this board with the
-gallery's AI rule (Claude when it can run, else the first AI that can) and that AI's default model and effort,
-`gallery: <entry>`, `addedBy: "squad"`. The huddle gets one system line per AI, e.g. `Added @reviewer, @qa and
-@qa-lead from the gallery, on Codex.`, and the host ticket one note with the same words plus where it went. The
-participant's `preset` is the teammate that fills the seat and its handle comes from that name unless the seat gives
-a `handle`. A seat with a role and a prompt and no teammate is a one-off seat (it runs on the gallery's AI); a
-`Reviewer:` name that is neither a teammate nor a gallery entry runs as such a one-off seat of that role.
+Each expanded agent participant has `botId,preset,role,handle,sessionId,status,running,gone,ai` and optional `roleId`.
+`preset` is the bot's display handle at start. The local handle is unique within the room.
+Use the actual handle for @mentions, participant routes, session reads, hand-ins and `only`.
+Repeated Pip rows yield pip, pip-1, pip-2, pip-3. A count of four yields pip-1 through pip-4.
+An exact handle wins over a bot name. Selection keeps suffixes. Meeting options include botId and nullable roleId.
+The saved participant has its own token and frozen prompt. Neither appears in the room view.
+A participant restart resumes its own session with the same role. The host ticket and invited tickets keep their own chats.
 
-`GET /huddle-templates` adds `fill` to every seat, for the start form:
-
-```json
-{ "preset": "designer",
-  "fill": { "state": "teammate", "teammate": "pixel", "inPlaceOf": "designer", "choices": ["pixel", "designer"] } }
-```
-
-`state`: `teammate` (filled by `teammate`), `gallery` (added from the gallery at start; `gallery` names the entry),
-`missing` (no teammate or entry of that name; a start refuses it) or `one-off`. `inPlaceOf`: the gallery entry when a
-teammate of another name fills it ("in place of Designer"), else null. `choices`: the user's teammates made from that
-entry, edited last first. **Swap**: the start form sends the squad's roster back in `POST /huddles` (`squad` plus
-`roster`) with `teammate` set on the swapped seat; the squad itself is unchanged. `fill` is never saved (it is
-dropped from a squad PUT or POST).
+POST `/huddles/:hid/generic-squad` returns `{setup,proposal:{squad,why,newTeammates:[]},error:null,costUsd:0}`
+without an Agent call. Use setup directly in the editor. Only helper seats are copied.
+GET `/huddle-templates` converts old presets to bot and role references on read. Unavailable rows keep their original fields
+plus `unavailable:true`. Show them for repair. PUT/POST and POST `/squads` store explicit IDs, custom roles,
+handles and room settings. They omit focus, effort, ticket text and personal context. They never install teammates.
+Historical combined prompts stay in the old room. Re-enter any custom instructions when saving such a room.
 
 ## Huddles
 
@@ -1709,16 +1715,14 @@ the running-huddle screen can show "Saved" against "Now" and a status line. The 
 `huddles/seats.rs` before every helper run):
 - On a user start, `ownerHosts: true` turns off automatic assignment of the first squad lead. An explicit row
   `host: true` still wins. An explicit host or `lead: true` defaults to monitor unless the row specifies a mode.
-  A lead inherited from a teammate keeps its saved mode even when automatically appointed.
+  Set lead and mode explicitly on the seat.
 - Each creation roster row can include `huddleEffort`, a string offered by the resolved teammate or one-off
   model (400 for an invalid value). Omit it for normal effort. Every copy uses it for this huddle only, alongside
   optional `role` and `focus` instructions. Squads discard it on save. On a model change or fallback the helper
   uses the closest available effort, or the AI default if none fits. `ai.now` reflects the override and `ai.saved`
   keeps the original settings.
-- **Saved** (`ai.saved`, the participant's `savedAi`, set when it joins): the teammate's `provider`, `model`, `effort`
-  and `providerPicked` (`from: "teammate"`; seats name teammates only, so a roster entry's own model is ignored); a
-  one-off seat gets the gallery's AI (Claude when it can run, else the first AI that can), its model and effort left
-  to the board (`from: "gallery"`). A model or
+- **Saved** (`ai.saved`, the participant's `savedAi`, set when it joins) comes from the selected bot.
+  A model or
   effort left empty is the board's for that AI (Claude: the board's `model`; Codex: `codexModel`/`codexEffort`...).
   Claude helpers get their effort too (`--effort`).
 - **A saved model the AI no longer lists** runs on that AI's default model, with one note: "@qa: Codex no longer lists
@@ -2496,3 +2500,113 @@ Prefix `/api/profiles/:slug/tickets/:id`.
   sends `x-ckanban-run` never gets the confirm 409.
 - On the phone access listener the user-only check passes for any caller with the tailnet Host and the owner's login;
   both are in `remote.json`, so a local program can pose as the user while phone access is on (t_20261115_v0ip).
+
+### Personal bot homes
+
+Owner browser or phone only. POST JSON under `/api/profiles/:slug/bot-homes`. Send {} for reads.
+The URL supplies the board. Use the permanent id, never the handle or Agent.
+Responses are 200, errors are {error} (403 for caller, 409 for changed revisions or access, 400 for invalid input).
+
+* POST the base path for {revision,bots,default}. POST /create {revision,profile} returns {id,revision}.
+  Profile is {name,label,does,agent}. Agent is {provider,model,effort}, the last two nullable.
+* /:id returns {id,revision,profile,access,snapshot,chat,activity}. Edit the global profile. Access shows this
+  board's effective {agent,connections,unavailable,localRoutineReason,outsideRoutineReason}, with connection ids
+  and null for no known restriction. Runtime sign-in, limits and isolation checks still apply.
+* /:id/preview {revision,profile} returns {revision,profile,from,to} with both access objects.
+  /:id/save {revision,profile,confirm} takes that entire preview as confirm for Agent changes. Returns
+  {id,revision}. Refresh after success or a conflict. Existing runs and explicit assignments keep their settings.
+* Snapshot is {botId,board,soul,memory,boardSoul,boardMemory,cutoff}. Each page is {revision,text}.
+  /:id/edit and /:id/forget take {page,revision,text} with the resulting whole page (64,000 bytes max).
+  /:id/history {page,before?} returns {changes:[{revision,text,at,kind}],next}, ten newest first, opaque next
+  or null. /:id/undo {page,revision,target} reverses a change by its resulting revision within the last 20
+  changes, preserving later independent appended lines. Overlapping edits fail. Writes return the new page.
+  Manual changes and Undo move the source cutoff forward. Forget keeps history available for deliberate Undo.
+* /:id/message {text} returns a quick chat view or {accountBlock}. Chat in profile is null before first send.
+  A preflight block leaves the draft unsent. After acceptance the exact question stays in history even if
+  the Agent stops, fails or reaches a limit. Its assistant slot has incomplete:true until success. When idle,
+  retry the latest unfinished question with /:id/message {retry:chat.homeRetry} using the matching entry.retry.
+  This starts a fresh session with the currently selected Agent. A stale token returns 409. Sending a new
+  question instead keeps the previous incomplete pair in history and retires its retry token.
+  Wait for activity.idle before sending again. Activity.cursor counts successful home exchanges on this board.
+  The Memory cursor is the one-based completion number (zero initially), independent of display positions.
+  Each completed file keeps the original sourceMs across attempts. Incomplete pairs never enter handover or upkeep.
+  Use the owner's GET /api/profiles/:slug/chats/:chatId/conversation?before=N&limit=N for {entries,start,total}
+  (up to 40 messages, use start as next before). Ordinary Stop and connection cards work. Changing the home
+  Agent goes through the profile. Homes stay out of the Ask list and cannot be converted, forked or rewound.
+  A switch uses a fresh provider conversation on the next turn, carrying up to three recent exchanges
+  on this board since cutoff, 800 characters per side. Each turn receives up to 8000 characters per page.
+
+## Personal bot assignment
+
+These rules take precedence over the older teammate rules while the personal registry is enabled. Paths below are relative to `/api/profiles/:slug`. The same bot ID works across boards on this Mac. Only chats and settings authorized by the existing routes may change Team.
+
+* `GET teammates` returns `{teammates,default,defaultProblem,coreAgent,coreRevision,boardOverride,needsFirst,legacyOwners,jobs}`. Only `teammates` may be picked. The default comes first. Search `label`, `handle` and `does` locally. `name` and `botId` both hold the permanent 32-character lowercase hex ID. Use `handle` for @mentions. `runsOn.{ai,model,effort}` describes the board's effective choice. `canWork`, `restsTill` and `why` show availability. Keep resting bots visible. Filter default choices by `eligibleDefault` and alerts and small jobs by `outsideJobs.can`. Display `defaultProblem` when set. Never select the first result in place of a stale default.
+* A fresh installation starts empty with `needsFirst:true`. Use `POST teammates/first` with `{ai,name?}` to choose one, then add others explicitly. An upgrade offers Codex and Claude. An intentionally emptied list stays empty. Show Add bot in either case. Use the bot home create and preview/save flow above for the full profile. The flat equivalent for approved creation is `POST teammates/create` with `{scope:"global",name,provider,label?,does?,model?,effort?,revision?}`. The response is 201 with `{created:true,teammate:{name,botId,handle,...}}`. A gallery role is a separate object.
+* `POST teammates/manage` accepts `{action:"edit",scope:"global",name:botId,revision:coreRevision,settings:{handle?,label?,does?,provider?,model?,effort?}}`. Agent fields may only repeat the saved global values. A provider, model or effort change (including clearing a setting) rejects the entire edit with 409, including through `manage_teammate`. The owner must use `POST bot-homes/:id/preview` and send the current result as `confirm` to `POST bot-homes/:id/save`. A connection change can invalidate confirmation even at the same revision. Use the same envelope with action `rename` and `newName`, or `hide` or `restore`. These return Team. Hiding keeps all assignments. For ID display on historical rows use `legacyOwners[]` with `name,label,hidden`. A historical name has hidden=false. Only hidden=true entries support restore. A saved owner absent from both lists needs a new choice. Never match a label to an owner.
+* `POST teammates/default` takes `{scope:"core"|"board"|"inherit",name:botId,expected:{coreRevision,boardOverride,default}}`. Omit name for inherit. Core accepts `boardOverride` as a second optional ID or null. Use `PUT jobs` with `{scope,jobs:{alerts:botId,small:botId}}`. Existing jobs keep their saved owners. The outside-text restriction still applies. An unavailable or missing explicit owner stops the affected job.
+* Pass `teammate:botId` to ticket creation, task creation, schedule creation and taskModels rows. Desk carry takes `who:botId`. Ordinary chats take `ai:"teammate:<botId>"`. Linked conversations keep their Agent. A provider alone selects the only matching bot or a matching default. An ambiguous or missing match requires an explicit choice. An unpinned named schedule resolves its Agent on every fire. A pinned schedule stops on a conflict. A schedule may keep its existing archived name during an edit. A missing owner or pin blocks a fire before a ticket is saved.
+* Read the response's `error` for refusals. 400 covers malformed fields, an invalid schedule or taskModels pick, or assigning a bot to an already linked session. 403 keeps the existing access checks. 404 covers an unknown ticket or task owner. 409 covers a changed revision, duplicate profile, stale default, ambiguous Agent, unavailable job or missing task setting. Reload before retrying a stale pick. Schedules also expose `teammateGone`, `lastError` and the fire history. No action should retry without the user's chosen owner.
+
+### Personal bot routines
+
+Use the same permanent id in Team and Schedules. POST JSON to
+`/api/profiles/:slug/bot-homes/:id/routines`. Owner browser, phone or standalone local owner process only.
+On POST `bot-homes/create`, optional `routines:{look:{enabled,cadence},memory:{enabled,cadence}}` beside
+profile sets either or both before publication. All fields optional. Defaults are both enabled, look
+`4h` (weekdays 08,12,16,20), memory `daily` (03). Other local choices are `2h` (08 through 20 on weekdays),
+`morning` (08 weekdays) and memory `weekly` (Monday 03). One local wall slot survives a repeated hour.
+Sleep coalesces missed checks into one. Changing settings skips catch-up. Memory waits for this bot to be idle across all boards.
+Ticket runs, guest visits, quick chats, home replies and each active huddle seat count by permanent bot ID.
+Other bots can keep working. Run now returns 400 with `Wait until idle` while this bot works.
+If activity or notes change during a draft, the board gets an error in history, keeps its cursor and
+discards the draft. A deferred due slot stays eligible on the next idle tick.
+
+* Send {} to view. Response `{revision,hasChat,access,sources,look,memory,suggestions}`. Settings and running
+  state are shared. Chat eligibility, access (as in the profile), history and suggestions belong to this board.
+  Each job returns `{enabled,cadence,next,slot?,running,last,history}`. Next is ISO with offset or null when
+  paused or awaiting first completed chat. Slot is the last reserved local date and time. Last and history
+  are null until recorded. History holds the latest 20 rows, newest first, with `at,finished?,manual?,slot?,
+  agent?:{provider,model,effort},sources?:string[],usage?:{model,cost_usd,tokens},count?,target?,error?`.
+  Times are ISO. Count is saved suggestions or facts. A null cost or token count was unavailable.
+  Interrupted Look around checks report zero saved suggestions and an error. History includes measured
+  usage once when recoverable. If the call may have run but usage is unknown, the error says so and
+  usage is absent. Interrupted slots do not automatically repeat.
+* Send `{action:"check"}` for the view plus `modes:{look,memory,outside}`. Each value is null on
+  success or a reason. This probes the selected program without sending content. Actual runs recheck isolation.
+* Send `{action:"set",revision,job:"look"|"memory",settings:{enabled?,cadence?}}`. Use this endpoint's revision.
+  Send `{action:"run",job}` to queue the enabled job, current board first, then other boards with a home chat.
+  Poll view while running. Set, run and dismiss return the view. Errors use {error}, 400 invalid, paused, busy
+  or no chat, 403 access, 409 changed. Check last.error after execution. No automatic Agent substitution.
+* `sources:{look:string[],memory:["home"],connections:string[],details}`. Look lists usable local IDs
+  (`board`, `project`). Connections lists usable connection IDs. Details and `look.history[].details`
+  are arrays of `{kind:"local"|"connection",id,available:boolean,error:string|null}`. Match connection
+  names by ID. View checks local access and includes the last read error. Only Run or the timer reads
+  outside services. Check `access.localRoutineReason`, `outsideRoutineReason`, `unavailable` and modes too.
+  Claude accepts outside material. Codex requires confirmed isolation with local input only.
+* Look uses up to 12 visible open cards from recent saves and the ends of board order, and the latest
+  local commit when HEAD matches a commit entry in the local log. Plain folders still get board updates.
+  For a GitHub origin, up to four permitted GitHub MCP connections with automation access can supply
+  open reviews requested from the signed-in user. One page of five per connection, read-only
+  `search_pull_requests` only. No sign-in or new scopes. Items expire after five days of inactivity.
+* At most five pending suggestions per bot. Each is `{key,action,reason,board,source,revision,reference}`.
+  Reference is `{label,expiresAt,ticket?,commit?,connection?,url?}` with Unix milliseconds for expiry.
+  Open ticket IDs on this board only. For a project commit show its full hash and optional GitHub URL.
+  Review links use the checked GitHub pull request URL. Render the label as text. A later run drops
+  removed or changed evidence. A full list still checks for stale items and skips generation while
+  full. Returned suggestions without room remain eligible on the next check. Saved results, empty
+  answers and dismissals suppress repeats across restarts. Every suggestion requires current access
+  to all connections that supplied its generation input, even when it cites a local card. This applies
+  to both the list and draft creation. Independent local results remain available.
+  `{action:"dismiss",key}` removes that suggestion. `{action:"draft",key}` returns
+  `{profile,teammate,title,body,source,reference}` for editable New ticket. Only the user submits.
+  Neither action creates or starts work.
+* Upkeep uses up to 20 completed owner turns or 40,000 characters per board since its cursor and cutoff.
+  A turn that exceeds the remaining space waits intact for the next batch. Privacy, role and
+  outside-content rules apply to whole messages. A single turn over 40,000 Unicode scalar values
+  stays in chat and is skipped in full. The run lists skipped completion numbers in memory.last.error
+  and history, even when later messages yield additions. Failed drafts leave the cursor unchanged.
+  Only boardMemory gets additions. For target use home /history and /undo above with page boardMemory,
+  current page revision and target from the run. Refresh after manual edits. No shared learner writes.
+
+Standalone `ckanban ticket routines ID '[JSON object]'` (omit the final argument to view) and MCP
+`bot_routines` (same body plus id and optional profile) use this endpoint. Board runs cannot operate it.

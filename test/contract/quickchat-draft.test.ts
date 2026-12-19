@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { startDaemon, until } from "./daemon";
+import { until } from "./daemon";
+import { startLegacyDaemon as startDaemon } from "./legacy-team";
 import { parseTicketFile, readJsonl } from "./files";
 import { phone, writeRemoteJson } from "./phone";
 

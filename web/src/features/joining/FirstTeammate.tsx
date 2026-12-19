@@ -1,6 +1,5 @@
 // Setup's last step: the first teammate sits down at the desk. Everything is filled in from the AI that is signed in, so
-// one tap on "Welcome Claude" is enough; the name, the face and the AI can be changed first. Another AI that is signed in
-// looks in from the side and joins only when tapped. No AI signed in: the desk is empty, with the ways to sign in. After
+// one tap on "Welcome Claude" is enough; the name, the face and the AI can be changed first. No AI signed in: the desk is empty, with the ways to sign in. After
 // that comes the first ticket (FirstTicket), which can be left out. Full screen, on desktop and phone.
 import { useEffect, useRef, useState } from "react";
 import { CheckIcon, DiceIcon } from "../../components/icons";
@@ -21,7 +20,7 @@ import { deskMate } from "../desk/desk";
 import { AiSheet, startModel } from "./AiSheet";
 import { FirstTicket } from "./FirstTicket";
 import { GetAi, aiHere } from "./GetAi";
-import { AnimalHead, FaceGrid, JoinStage, NamePlate, RunsLine } from "./JoinStage";
+import { FaceGrid, JoinStage, NamePlate, RunsLine } from "./JoinStage";
 import { firstHello, firstJobs, handleOf, HELLO, nameProblem, SOFTWARE, surpriseLook } from "./joinText";
 
 type Props = {
@@ -51,7 +50,6 @@ function Setup({ slug, step, onMade, onStarted, onClose }: Props) {
   // null: the AI's own name and face.
   const [typed, setTyped] = useState<string | null>(null);
   const [look, setLook] = useState<AvatarLook | null>(null);
-  const [also, setAlso] = useState(false);
   const [line, setLine] = useState<string | null>(null);
   const [changing, setChanging] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -74,9 +72,8 @@ function Setup({ slug, step, onMade, onStarted, onClose }: Props) {
   const aiName = on ? botName(saved, on) : "";
   const name = typed?.trim().replace(/\s+/g, " ") || aiName;
   const face = look ?? (on && avatarFor(on, saved));
-  const second = ready.find((id) => id !== on) ?? null;
   const handle = handleOf(name) || on || "";
-  const problem = on && nameProblem(handle, also && second ? [second] : [], on);
+  const problem = on && nameProblem(handle, [], on);
   const says = line ?? firstHello(name);
 
   const pickFace = (l: AvatarLook) => { setLook(l); setLine(HELLO[l.animal]); };
@@ -85,13 +82,13 @@ function Setup({ slug, step, onMade, onStarted, onClose }: Props) {
     setBusy(true);
     setErr(null);
     try {
-      const mates = await api.firstTeammate(slug, { ai: on, name, also: also && second ? [second] : [] });
-      const me = mates.teammates.find((m) => m.isDefault) ?? mates.teammates[0];
-      // Its face under its name, and under the AI's id for the places that still show the AI.
+      const mates = await api.firstTeammate(slug, { ai: on, name, also: [] });
+      const me = mates.teammates.find((m) => m.isDefault);
+      if (!me) throw new Error("No default bot was saved.");
+      // A saved bot owns its face even when other bots use the same Agent.
       const own = AI_LOOKS[on];
       if (me.name !== on || face.animal !== own.animal || face.tile !== own.tile) {
-        await saveAvatar(on, face).catch(() => {});
-        if (me.name !== on) await saveAvatar(me.name, face).catch(() => {});
+        await saveAvatar(me.name, face).catch(() => {});
       }
       if (!visit.current()) return;
       onMade(mates);
@@ -106,7 +103,7 @@ function Setup({ slug, step, onMade, onStarted, onClose }: Props) {
   if (made && face) {
     return (
       <Modal dirtyRef={visit.dirtyRef} title={`Give ${made.label} a first ticket`} onClose={() => { if (!busy) onClose(true); }} className="jn-full" bare focusDialog>
-        <FirstTicket slug={slug} mate={made} look={face} also={also && second ? second : null} onStarted={(ticket) => { if (visit.current()) onStarted(ticket); }} busy={busy} setBusy={setBusy} />
+        <FirstTicket slug={slug} mate={made} look={face} onStarted={(ticket) => { if (visit.current()) onStarted(ticket); }} busy={busy} setBusy={setBusy} />
       </Modal>
     );
   }
@@ -119,9 +116,9 @@ function Setup({ slug, step, onMade, onStarted, onClose }: Props) {
   }
   // The picker offers animals only. Picking the original one can give it a different tile.
   const originalFace = avatarFor(on, saved);
-  const dirty = name !== aiName || on !== (initialAi.current ?? first) || also
+  const dirty = name !== aiName || on !== (initialAi.current ?? first)
     || face.animal !== originalFace.animal;
-  const jobs = firstJobs([on, also ? second : null]);
+  const jobs = firstJobs([on]);
   const model = startModel(gallery.ais, on, gallery.default);
   return (
     <Modal dirtyRef={visit.dirtyRef} title="Meet your first teammate" guard={!busy && dirty} guardKind="changes" onClose={() => { if (!busy) onClose(); }} className="jn-full" bare focusDialog>
@@ -131,12 +128,6 @@ function Setup({ slug, step, onMade, onStarted, onClose }: Props) {
           plate={<NamePlate value={typed ?? aiName} was={aiName} onChange={(v) => { setTyped(v === aiName ? null : v); setLine(null); setErr(null); }} sub={problem ?? "Your first teammate"} bad={!!problem} />}>
           {step && <span className="jn-step">3 of 3</span>}
           <button type="button" className="btn jn-surprise" onClick={() => pickFace(surpriseLook(face))}><DiceIcon />Surprise me</button>
-          {second && (
-            <button type="button" className={`jn-door${also ? " in" : ""}`} aria-pressed={also} aria-label={`${SOFTWARE[second]} is signed in too. Add ${botName(saved, second)} as a teammate.`} onClick={() => setAlso((v) => !v)}>
-              <span className="jn-door-says">{also ? "Thanks!" : phone ? `${botName(saved, second)} here!` : `${botName(saved, second)} here. Room for me too?`}</span>
-              <span className="jn-door-face"><AnimalHead animal={avatarFor(second, saved).animal} /></span>
-            </button>
-          )}
         </JoinStage>
         <section className="jn-side">
           <div className="jn-in">
@@ -157,7 +148,7 @@ function Setup({ slug, step, onMade, onStarted, onClose }: Props) {
           </div>
           <div className="jn-foot">
             <button type="button" className="btn primary" autoFocus disabled={busy || !!problem} onClick={() => void welcome()}>
-              {busy && <span className="spinner" aria-hidden />}Welcome {name}{also && second && !problem ? ` and ${botName(saved, second)}` : ""}
+              {busy && <span className="spinner" aria-hidden />}Welcome {name}
             </button>
           </div>
         </section>
@@ -165,7 +156,7 @@ function Setup({ slug, step, onMade, onStarted, onClose }: Props) {
       </fieldset>
       {changing && (
         <AiSheet name={name} kept={[typed !== null && "name", look && "face"].filter(Boolean).join(" and ")} ais={gallery.ais} providers={providers} value={on}
-          onPick={(id) => { setAi(id); if (id !== on) { setAlso(false); setLine(null); } setChanging(false); }} onChecked={load} onClose={() => setChanging(false)} />
+          onPick={(id) => { setAi(id); if (id !== on) { setLine(null); } setChanging(false); }} onChecked={load} onClose={() => setChanging(false)} />
       )}
     </Modal>
   );

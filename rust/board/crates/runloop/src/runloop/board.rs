@@ -418,6 +418,12 @@ impl RunLoop {
     pub fn run_provider(&self, slug: &str, id: &str) -> Result<Arc<dyn Provider>, String> {
         let Some(t) = self.get(slug, id) else { return Ok(self.provider.clone()) };
         let profile = self.profile(slug);
+        if let Some(w) = self.who(slug).filter(|w| w.personal) {
+            let owner = self.tickets.at_desk(slug, &t, profile.as_ref(), &w).and_then(|s| s.row);
+            if owner.is_none() && (t.s("teammate").is_some() || crate::provider::conversation_provider(&t.json).is_none()) {
+                return Err("The owner is missing. Choose a saved bot.".into());
+            }
+        }
         self.providers.for_run(&self.tickets.provider_of(slug, &t, profile.as_ref()))
     }
 
@@ -841,6 +847,13 @@ impl RunLoop {
                 return Some(reason);
             }
         }
+        let activity = ticket.as_ref().and_then(|t| {
+            let team = self.team.get()?;
+            if let Some(id) = t.s("teammate").filter(|id| crate::team::memory::personal_id(id)) {
+                return team.activity.start(id);
+            }
+            team.activity.start(&self.at_desk(slug, t)?.name)
+        });
         let no_edit = ticket.is_some_and(|t| t.main);
         // Version history is being turned on for the folder this run would edit in place: not now (dispatch and
         // queued replies wait through `folder_busy`; this catches the direct starts).
@@ -877,6 +890,7 @@ impl RunLoop {
         let me = self.arc();
         let r = run.clone();
         self.rt.spawn(async move {
+            let _activity = activity;
             let out = tokio::spawn(me.clone().execute(r.clone())).await;
             if let Err(e) = out {
                 eprintln!("[board] run {}/{} crashed: {e}", r.slug, r.id);

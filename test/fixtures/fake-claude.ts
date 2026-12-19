@@ -351,6 +351,8 @@ if (step) {
 
 // The real CLI when the account's spend limit is hit: a synthetic API-error message, an is_error result, exit 1.
 if (mode === "limit") {
+  const partial = process.env.FAKE_LIMIT_PARTIAL;
+  if (partial) emit({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: partial }] } });
   // FAKE_LIMIT_RESET_IN_S=<n> (or a step's limitResetInS): the limit resets n seconds from now ("resets |<epoch seconds>").
   const resetIn = step?.limitResetInS ?? limitToken ?? process.env.FAKE_LIMIT_RESET_IN_S;
   const text = resetIn !== undefined && resetIn !== "" ? `You've hit your session limit · resets |${Math.floor(Date.now() / 1000) + Number(resetIn)}` : process.env.FAKE_LIMIT_TEXT ?? "You've hit your individual spend limit · run /usage-credits to raise it, or visit claude.ai/admin-settings/usage · your session limit resets 4am (Asia/Kuala_Lumpur)";

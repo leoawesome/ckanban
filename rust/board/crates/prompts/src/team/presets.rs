@@ -125,6 +125,10 @@ pub fn is_builtin(name: &str) -> bool {
 }
 
 /// `presetName`: "QA Lead" -> "qa-lead" (lowercase letters, digits and dashes, at most 24).
+pub fn assignment_id(s: &str) -> String {
+    if s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()) { s.to_owned() } else { preset_name(s) }
+}
+
 pub fn preset_name(s: &str) -> String {
     let lower = s.to_lowercase();
     let mut out = String::new();

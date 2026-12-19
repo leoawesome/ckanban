@@ -5,7 +5,8 @@
 // The fake Claude (FAKE_TRANSCRIPT=1) thinks, runs `ls src` and posts "@main found it" in every turn, and writes
 // that to its transcript under the test's CLAUDE_CONFIG_DIR, like the real CLI.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { type Daemon, startDaemon, until } from "./daemon";
+import { startRoomDaemon } from "./huddle-bots";
+import { type Daemon, until } from "./daemon";
 
 let d: Daemon;
 const SLUG = "agents";
@@ -13,7 +14,7 @@ const base = `/api/profiles/${SLUG}`;
 const RUN = "x-ckanban-run";
 
 beforeAll(async () => {
-  d = await startDaemon({ env: { FAKE_TRANSCRIPT: "1" } });
+  d = await startRoomDaemon({ env: { FAKE_TRANSCRIPT: "1" } });
   expect((await d.api("POST", "/api/profiles", { name: "Agents", path: d.project })).status).toBe(201);
 }, 60_000);
 

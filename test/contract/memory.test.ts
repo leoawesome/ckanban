@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
+import { fixtureBot } from "./huddle-bots";
 import { readJsonl } from "./files";
 import { phone, writeRemoteJson } from "./phone";
 import { MANY_USER_REQUESTS_MS, asUser } from "./user-browser";
@@ -80,7 +81,14 @@ describe("which lines reach which run", () => {
 
   test("a meeting seat: its teammate's own, without the lines for when the user is there", async () => {
     const t = (await d.api("POST", `${base}/tickets`, { title: "Host", body: "Host." })).data;
-    const h = await d.api("POST", `${base}/huddles`, { ticketId: t.id, roster: [{ preset: "reviewer", provider: "claude" }, { role: "Checker", prompt: "ONEOFF-SEAT check it." }] });
+    await until(() => existsSync(join(d.home, "bots-v1/active/index.json")), 45000, "upgraded registry");
+    const reviewer = fixtureBot(d, "review-bot", {provider:"claude"});
+    const checker = fixtureBot(d, "check-bot", {provider:"claude"});
+    writeFileSync(join(d.home, "bots-v1/active", reviewer, "memory.json"), JSON.stringify({revision:1,text:OWN.reviewer}));
+    const h = await d.api("POST", `${base}/huddles`, { ticketId: t.id, roster: [
+      { botId: reviewer, roleId: "reviewer" },
+      { botId: checker, role: "Checker", prompt: "ONEOFF-SEAT check it." }
+    ] });
     expect(h.status).toBe(201);
     // A seat's lines are in its instructions, which every turn of it gets.
     const seat = (word: string) => until(async () => launches().find((l) => told(l).includes(word) && told(l).includes(h.data.id)), 30_000, `the seat ${word}`);

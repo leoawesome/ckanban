@@ -164,6 +164,9 @@ export type SquadCardRef = { ticketId: string; uuid: string } | { huddleId: stri
 
 /** One line of a huddle roster (src/huddle/huddle-roster.ts): `count` participants from a preset or a free-form role. */
 export interface RosterEntry {
+  botId?: string;
+  roleId?: string;
+  unavailable?: boolean;
   /** Creation only. Omit to use the saved effort. */
   huddleEffort?: string;
   preset?: string;
@@ -200,6 +203,9 @@ export type HuddleMode = "tagged" | "monitor";
 
 /** A huddle participant as the daemon shows it (src/huddle/huddle.ts ParticipantView). */
 export interface HuddleParticipant {
+  botId?: string;
+  roleId?: string;
+
   handle: string;
   role: string;
   preset: string | null;
@@ -404,6 +410,9 @@ export interface MeetingResult {
 export interface CreditShare { fiveHourPct: number; estimate: true }
 
 export interface MeetingPerson {
+  botId?: string;
+  roleId?: string;
+  role?: string;
   handle: string;
   name: string;
   ai: ProviderId;
@@ -416,6 +425,7 @@ export interface MeetingPerson {
 }
 
 export interface MeetingSquad {
+  unavailable?: boolean;
   name: string;
   label: string;
   /** What it is good for, in one plain line. */
@@ -478,9 +488,12 @@ export interface HuddleMessage {
 
 /** One teammate from GET /teammates: who it is, what it runs on and whether it can work now. */
 export interface Teammate {
+  botId?: string;
+  handle?: string;
+  eligibleDefault?: boolean;
   editTarget?: string;
   version?: string | null;
-  /** The @handle. */
+  /** Permanent ID for saved bots. */
   name: string;
   /** The plain name on the nameplate. */
   label: string;
@@ -519,6 +532,8 @@ export interface PlaceCounts { desks: number; visiting: number; meetings: number
 
 /** GET /api/profiles/:slug/teammates: the board's teammates, the default one first. */
 export interface Teammates {
+  defaultProblem?: string | null;
+  legacyOwners?: { name: string; label: string; hidden: boolean }[];
   coreAgent?: string | null;
   coreRevision?: number;
   boardOverride?: string | null;
@@ -625,4 +640,10 @@ export interface MemoryView {
   teammates?: { name: string; learned: number }[];
   cap: number;
   maxLength: number;
+}
+
+export interface HuddleRoles {
+  bots: { botId: string; name: string; label: string }[];
+  roles: { roleId: string; label: string }[];
+  defaultBotId: string | null;
 }

@@ -444,6 +444,12 @@ impl Client {
     }
 
     // Teammates, squads and starting huddles (P3: propose_*, start_huddle, huddle_add_participant, presets).
+    pub async fn routines(&self,slug:&str,id:&str,input:&Value) -> R<Value> {
+        self.req("POST",&format!("{}/bot-homes/{}/routines",Self::p(slug),enc(id)),Some(input),vec![]).await
+    }
+    pub async fn bots(&self, slug: &str) -> R<Value> {
+        self.get(&format!("{}/teammates", Self::p(slug)), vec![]).await
+    }
     pub async fn list_huddle_presets(&self, slug: &str) -> R<Value> {
         self.get(&Self::hp(slug, None), vec![]).await
     }
@@ -460,6 +466,9 @@ impl Client {
     }
     pub async fn teammate_gallery(&self, slug: &str) -> R<Value> {
         self.get(&format!("{}/teammate-gallery", Self::p(slug)), vec![]).await
+    }
+    pub async fn huddle_roles(&self, slug: &str) -> R<Value> {
+        self.get(&format!("{}/huddle-roles", Self::p(slug)), vec![]).await
     }
     pub async fn list_huddle_templates(&self, slug: &str) -> R<Value> {
         self.get(&format!("{}/huddle-templates", Self::p(slug)), vec![]).await

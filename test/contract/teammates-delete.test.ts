@@ -1,3 +1,4 @@
+import { startLegacyDaemon as startDaemon } from "./legacy-team";
 // Outside-in contract: a teammate's jobs, where it is right now, and deleting it with a hand-over (contracts/api.md
 // "One list of teammates"; contracts/data-files.md teammates-deleted/). Two boards that share a teammate, one with its
 // own; refused while anything needs somebody; stopped halfway; undone; the older route and the MCP tool.
@@ -5,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Daemon, startDaemon, until } from "./daemon";
+import { type Daemon, until } from "./daemon";
 import { Scripts, scriptDir, settled, view } from "./runs";
 import { startMcp } from "./mcp";
 import { schemaProblems } from "./schema";
@@ -23,6 +24,12 @@ function oldBoard(home: string, project: string, slug: string, more: object = {}
 }
 
 let d: Daemon;
+// Old squads still refer to names. New squad saves require permanent IDs.
+function oldSquad({ scope, ...squad }: { scope: string; name: string; label?: string; roster: object[] }) {
+  const file = join(scope === "global" ? d.home : join(d.home, "profiles/one"), "huddle-templates.json");
+  const rows = existsSync(file) ? read(file) : [];
+  write(file, [...rows.filter((r: any) => r.name !== squad.name), squad]);
+}
 beforeAll(async () => {
   d = await startDaemon({
     env: { FAKE_SCRIPT_DIR: s.dir, FAKE_TRANSCRIPT: "1", CKANBAN_TICK_MS: "300", CKANBAN_TEST_FAIL_DELETED_MARK: "lastwrite" },
@@ -135,8 +142,8 @@ describe("deleting", () => {
     const sc = await schedule("two", { teammate: "parter" });
     const own = await ticket("one", { title: "Waits in Backlog", teammate: "parter" });
     const w = await working("two", "parter", "parts");
-    await ok("POST", `${P("one")}/huddle-templates`, { name: "pair", roster: [{ preset: "parter" }, { preset: "helper", lead: true }], scope: "global" }, 201);
-    await ok("POST", `${P("one")}/huddle-templates`, { name: "alone", roster: [{ preset: "parter" }], scope: "board" }, 201);
+    oldSquad({ name: "pair", roster: [{ preset: "parter" }, { preset: "helper", lead: true }], scope: "global" });
+    oldSquad({ name: "alone", roster: [{ preset: "parter" }], scope: "board" });
     await ok("POST", `${P("one")}/memory/parter`, { text: "Parter knows the footer is blue." }, 201);
     const h = await handover("one", "parter");
     expect(h).toMatchObject({ name: "parter", label: "Parter", scope: "global", canDelete: true, why: null, default: null, leaves: { meetings: [], visits: [] } });
@@ -243,7 +250,7 @@ describe("deleting", () => {
     const names = async () => (await squad())?.map((x: any) => x.preset);
     const gone = async (name: string) => { const r = await del("one", name, { takers: suggested(await handover("one", name)) }); expect(r.status).toBe(200); return r.data.deleted.id as string; };
     const back = async (id: string) => expect((await undo("one", id)).status).toBe(200);
-    await ok("POST", `${P("one")}/huddle-templates`, { name: "trio", roster, scope: "global" }, 201);
+    oldSquad({ name: "trio", roster, scope: "global" });
     for (const [first, second] of [["sqa", "sqb"], ["sqb", "sqa"], ["sqc", "sqb"]]) {
       for (const turned of [false, true]) {
         const ids = [await gone(first), await gone(second)];
@@ -264,16 +271,16 @@ describe("deleting", () => {
     expect(await squad()).toEqual(roster);
     // Changed by the user in between: the new seat and the words stay, the two come back around them.
     const a = await gone("sqa"), b = await gone("sqb");
-    await ok("POST", `${P("one")}/huddle-templates`, { name: "trio", label: "My trio", roster: [{ preset: "sqc" }, { preset: "sqd" }], scope: "global" }, 201);
+    oldSquad({ name: "trio", label: "My trio", roster: [{ preset: "sqc" }, { preset: "sqd" }], scope: "global" });
     await back(a);
     await back(b);
     expect(await squad()).toEqual([roster[0], roster[1], { preset: "sqc" }, { preset: "sqd" }]);
     expect(read(join(d.home, "huddle-templates.json")).find((q: any) => q.name === "trio").label).toBe("My trio");
     // A new one under the name, made after the old one had gone: it stays, whoever comes back first.
     for (const turned of [false, true]) {
-      await ok("POST", `${P("one")}/huddle-templates`, { name: "old", roster: [{ preset: "sqa" }, { preset: "sqb" }], scope: "global" }, 201);
+      oldSquad({ name: "old", roster: [{ preset: "sqa" }, { preset: "sqb" }], scope: "global" });
       const ids = [await gone("sqa"), await gone("sqb")];
-      await ok("POST", `${P("one")}/huddle-templates`, { name: "old", roster: [{ preset: "sqc" }, { preset: "sqd" }], scope: "global" }, 201);
+      oldSquad({ name: "old", roster: [{ preset: "sqc" }, { preset: "sqd" }], scope: "global" });
       for (const id of turned ? ids.reverse() : ids) await back(id);
       expect(read(join(d.home, "huddle-templates.json")).find((q: any) => q.name === "old").roster).toEqual([{ preset: "sqc" }, { preset: "sqd" }]);
       await ok("DELETE", `${P("one")}/huddle-templates/old?scope=global`);
@@ -318,12 +325,12 @@ describe("deleting", () => {
 
   test("a squad the user changes while a deletion stops a desk: the deletion is refused and the change stays", async () => {
     for (const n of ["duoa", "duob"]) await add("three", n);
-    await ok("POST", `${P("three")}/huddle-templates`, { name: "duo", roster: [{ preset: "duoa" }, { preset: "duob" }], scope: "global" }, 201);
+    oldSquad({ name: "duo", roster: [{ preset: "duoa" }, { preset: "duob" }], scope: "global" });
     const w = await working("three", "duoa", "stopped-for-it");
     const takers = suggested(await handover("three", "duoa"));
     const going = del("three", "duoa", { takers });
     await Bun.sleep(30);
-    await ok("POST", `${P("three")}/huddle-templates`, { name: "duo", roster: [{ preset: "duob" }], scope: "global" }, 201);
+    oldSquad({ name: "duo", roster: [{ preset: "duob" }], scope: "global" });
     const r = await going;
     // Saved too late or too early to be in between says nothing here: then the deletion goes through.
     if (r.status === 409) expect(mate(await team("three"), "duoa")).toBeDefined();
@@ -334,15 +341,38 @@ describe("deleting", () => {
   test("what it still does: a running meeting, one set for later and its visits", async () => {
     await add("three", "stays");
     await add("three", "sleepy", { provider: "codex" });
-    const meet = async (title: string, more: object = {}) => (await ok("POST", `${P("three")}/huddles`, { ticketId: (await ticket("three", { title })).id, roster: [{ preset: "stays" }], ...more }, 201)).id;
+    // Use the current writer for the room envelope, then restore the
+    // pre-upgrade participant shape before reopening the two meetings.
+    const index = join(d.home, "bots-v1/active/index.json");
+    const enable = (enabled: boolean) => write(index, { ...read(index), enabled, revision: read(index).revision + 1 });
+    enable(true);
+    const botId = (await team("three")).teammates.find((r: any) => r.runsOn.ai === "claude").botId;
+    const meet = async (title: string, more: object = {}) => (await ok("POST", `${P("three")}/huddles`, { ticketId: (await ticket("three", { title })).id, roster: [{ botId, handle: "stays" }], ...more }, 201)).id;
     const now = await meet("Meets now");
-    const later = await meet("Meets later", { waitUntil: new Date(Date.now() + 8000).toISOString() });
+    const later = await meet("Meets later", { waitUntil: new Date(Date.now() + 12000).toISOString() });
+    d.kill();
+    await d.exited();
+    for (const id of [now, later]) {
+      const file = join(d.home, "profiles/three/huddles", id + ".json");
+      const room = read(file);
+      const seat = room.participants.find((p: any) => p.handle === "stays");
+      delete seat.botId;
+      seat.preset = "stays";
+      write(file, room);
+    }
+    enable(false);
+    await d.respawn();
     const visited = await ticket("three", { title: "Visited" });
     const turns = async (id: string) => (await view(d, "three", id)).guestTurns;
     await d.api("POST", `${P("three")}/tickets/${visited.id}/chat`, { text: "@sleepy SLOW one" });
     await d.api("POST", `${P("three")}/tickets/${visited.id}/chat`, { text: "@sleepy two" });
     expect((await turns(visited.id)).map((x: any) => x.status)).toEqual(["working", "queued"]);
-    expect((await handover("three", "stays")).leaves).toMatchObject({ meetings: [{ huddleId: now }, { huddleId: later }], visits: [] });
+    // After restart equally idle meetings can come back in either file order.
+    const leaves = (await handover("three", "stays")).leaves;
+    expect(leaves.visits).toEqual([]);
+    expect(leaves.meetings.map((m: any) => [m.title, m.huddleId]).sort()).toEqual([
+      ["Meets later", later], ["Meets now", now],
+    ]);
     expect((await handover("three", "sleepy")).leaves.visits).toEqual([expect.objectContaining({ ticketId: visited.id, answers: true, unanswered: 1 })]);
     const gone: Record<string, string> = {};
     for (const n of ["stays", "sleepy"]) {

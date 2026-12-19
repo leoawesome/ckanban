@@ -30,35 +30,36 @@ export function WhoStarts({ mates, boardAi, only, picked, asks, onPick, onAdd, o
   const saved = useSavedAvatars();
   const [all, setAll] = useState(false);
   const list = only ? mates.teammates.filter(only) : mates.teammates;
-  if (!list.length || !picked) {
+  if (!list.length) {
     return (
       <div className="who-starts">
         <span className="field-label">Who starts at the desk</span>
         <button type="button" className="who-empty" onClick={mates.needsFirst ? onSetup : onAdd}>
           <EmptySeat size={40} />
-          <span><b>Nobody here yet</b><small>{mates.needsFirst ? "Meet your first teammate. The ticket waits for them." : "Add a teammate. The ticket waits for them."}</small></span>
+          <span><b>Nobody here yet</b><small>{mates.needsFirst ? "Meet your first teammate." : "Add a bot to start a ticket."}</small></span>
         </button>
       </div>
     );
   }
-  const face = (m: Teammate) => ({ ...deskMate(m.name, { ai: m.runsOn.ai, name: m.label, saved }), state: m.canWork ? "plain" as const : "resting" as const });
+  const face = (m: Teammate) => ({ ...deskMate(m.name, { ai: m.runsOn.ai, name: m.label, saved }), handle: m.handle ?? m.name, state: m.canWork ? "plain" as const : "resting" as const });
   const row = faceRow(list, startsFirst(list, boardAi), phone ? ROW_PHONE : ROW_DESKTOP);
   // Keep a teammate picked through search visible, even when their usual slot is off the row.
-  const visible = row.shown.includes(picked) ? row.shown : [...row.shown.slice(0, -1), picked];
-  const says = startSentence(list, picked, clock, asks);
+  const visible = !picked || row.shown.includes(picked) ? row.shown : [...row.shown.slice(0, -1), picked];
+  const says = picked && startSentence(list, picked, clock, asks);
   return (
     <div className="who-starts">
-      <FaceRow compact label="Who starts at the desk" mates={visible.map(face)} picked={picked.name} onPick={(h) => { const m = list.find((x) => x.name === h); if (m) onPick(m); }}
-        more={row.all ? { label: "All", onClick: () => setAll(true) } : list.length === 1 && !only ? { label: "Add", onClick: onAdd } : undefined} />
-      <p className={picked.canWork ? "sr-only" : "who-says"} role="status">{everyoneRests(list) && "Everyone is resting. "}<b>{says.who}</b>{says.rest}</p>
-      {all && <EveryoneSheet list={list} picked={picked} face={face} onPick={(m) => { onPick(m); setAll(false); }} onClose={() => setAll(false)} />}
+      <FaceRow compact label="Who starts at the desk" mates={visible.map(face)} picked={picked?.handle ?? picked?.name ?? ""} onPick={(h) => { const m = list.find((x) => (x.handle ?? x.name) === h); if (m) onPick(m); }}
+        more={row.all ? { label: "All", onClick: () => setAll(true) } : !only ? { label: "Add", onClick: onAdd } : undefined} />
+      {picked && says ? <p className={picked.canWork ? "sr-only" : "who-says"} role="status">{everyoneRests(list) && "Everyone is resting. "}<b>{says.who}</b>{says.rest}</p> : <p className="who-says" role="status">{mates.defaultProblem ?? "Choose a bot for this ticket."}</p>}
+      {all && <EveryoneSheet onAdd={only ? undefined : onAdd} list={list} picked={picked} face={face} onPick={(m) => { onPick(m); setAll(false); }} onClose={() => setAll(false)} />}
     </div>
   );
 }
 
-function EveryoneSheet({ list, picked, face, onPick, onClose }: {
+function EveryoneSheet({ onAdd, list, picked, face, onPick, onClose }: {
+  onAdd?: () => void;
   list: Teammate[];
-  picked: Teammate;
+  picked: Teammate | null;
   face: (m: Teammate) => ReturnType<typeof deskMate>;
   onPick: (m: Teammate) => void;
   onClose: () => void;
@@ -72,10 +73,11 @@ function EveryoneSheet({ list, picked, face, onPick, onClose }: {
         <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a teammate" aria-label="Find a teammate" autoComplete="off" />
         <div className="who-list">
           {found.map((m) => (
-            <TeammateRow key={m.name} mate={face(m)} state={m.canWork ? "plain" : "resting"} does={m.does} where={restsText(m, clock)} quiet isDefault={m.isDefault} selected={m.name === picked.name} onClick={() => onPick(m)} />
+            <TeammateRow key={m.name} mate={face(m)} state={m.canWork ? "plain" : "resting"} does={m.does} where={restsText(m, clock)} quiet isDefault={m.isDefault} selected={m.name === picked?.name} onClick={() => onPick(m)} />
           ))}
           {!found.length && <p className="muted" role="status">No teammate matches “{q.trim()}”.</p>}
         </div>
+        {onAdd && <button type="button" className="btn" onClick={() => { onClose(); onAdd(); }}>Add bot</button>}
       </div>
     </Modal>
   );

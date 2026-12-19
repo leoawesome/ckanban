@@ -10,7 +10,9 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Daemon, CLI_CMD, FAKE_CLAUDE, startDaemon, until } from "./daemon";
+import { type Daemon, CLI_CMD, FAKE_CLAUDE, until } from "./daemon";
+import { fixtureBot } from "./huddle-bots";
+import { rollBackTeam, startLegacyDaemon as startDaemon } from "./legacy-team";
 import { readJsonl } from "./files";
 
 const SLUG = "guests";
@@ -419,29 +421,39 @@ describe("the note waits for the user's message", () => {
 
   test("a huddle's wake doesn't take it", async () => {
     expect((await d.api("POST", `${P}/teammate-gallery/reviewer`, {})).status).toBe(201);
-    const f = await create({ title: "Host feature" });
-    const t = await create({ title: "Host", status: "review", partOf: f.id });
-    rmSync(out, { force: true });
-    writeFileSync(calls, JSON.stringify([{ method: "POST", path: `${P}/huddles/auto`, headers: { "x-ckanban-run": `${SLUG}/${t.id}` }, body: { reason: "x", trigger: "user", roster: [{ preset: "reviewer" }] } }]));
-    await say(t.id, "GUESTCALLS start a huddle now");
-    const o = await until(() => (existsSync(out) ? (readJsonl(out)[0] as any) : null), 30_000, "the huddle's start");
-    writeFileSync(calls, "[]");
-    expect(o.status).toBe(201);
-    const hid = JSON.parse(o.text).huddle.id;
-    const idle = () => until(async () => !(await ticket(t.id)).running, 30_000, "the run's end");
-    await idle();
-    await until(async () => (await d.api("GET", `${P}/huddles/${hid}`)).data && !(await ticket(t.id)).running, 30_000, "the huddle");
-    const v = await say(t.id, "@codex look");
-    await settled(t.id, v.guestTurn);
-    const n = runs(t.id).length;
-    expect((await d.api("POST", `${P}/huddles/${hid}/messages`, { text: "@main report is in" })).status).toBe(201);
-    const wake = await until(() => runs(t.id).slice(n).find((r) => JSON.stringify(r.prompt).includes("report is in")), 30_000, "the wake");
-    expect(hasNote(wake)).toBe(false);
-    await idle();
-    expect(await pending(t.id)).toBe(true);
-    await say(t.id, "my next message");
-    const user = await until(() => runs(t.id).slice(n).find((r) => JSON.stringify(r.prompt).includes("my next message")), 30_000, "the user's run");
-    expect(hasNote(user)).toBe(true);
+    // This meeting needs a real saved host and a separate visitor.
+    fixtureBot(d, "codex", {provider:"codex"});
+    const botId = fixtureBot(d, "reader", {provider:"claude"});
+    const index = join(d.home, "bots-v1/active/index.json");
+    const list = JSON.parse(readFileSync(index, "utf8"));
+    writeFileSync(index, JSON.stringify({...list, enabled:true, revision:list.revision+1, routing:{core:botId,boards:{},hidden:[]}}));
+    try {
+      const f = await create({ title: "Host feature" });
+      const t = await create({ title: "Host", status: "review", partOf: f.id });
+      rmSync(out, { force: true });
+      writeFileSync(calls, JSON.stringify([{ method: "POST", path: `${P}/huddles/auto`, headers: { "x-ckanban-run": `${SLUG}/${t.id}` }, body: { reason: "x", trigger: "user", roster: [{ botId, roleId: "reviewer" }] } }]));
+      await say(t.id, "GUESTCALLS start a huddle now");
+      const o = await until(() => (existsSync(out) ? (readJsonl(out)[0] as any) : null), 30_000, "the huddle's start");
+      writeFileSync(calls, "[]");
+      expect(o.status).toBe(201);
+      const hid = JSON.parse(o.text).huddle.id;
+      const idle = () => until(async () => !(await ticket(t.id)).running, 30_000, "the run's end");
+      await idle();
+      await until(async () => (await d.api("GET", `${P}/huddles/${hid}`)).data && !(await ticket(t.id)).running, 30_000, "the huddle");
+      const v = await say(t.id, "@codex look");
+      await settled(t.id, v.guestTurn);
+      const n = runs(t.id).length;
+      expect((await d.api("POST", `${P}/huddles/${hid}/messages`, { text: "@main report is in" })).status).toBe(201);
+      const wake = await until(() => runs(t.id).slice(n).find((r) => JSON.stringify(r.prompt).includes("report is in")), 30_000, "the wake");
+      expect(hasNote(wake)).toBe(false);
+      await idle();
+      expect(await pending(t.id)).toBe(true);
+      await say(t.id, "my next message");
+      const user = await until(() => runs(t.id).slice(n).find((r) => JSON.stringify(r.prompt).includes("my next message")), 30_000, "the user's run");
+      expect(hasNote(user)).toBe(true);
+    } finally {
+      await rollBackTeam(d);
+    }
   }, 120_000);
 
   test("a run that dies before its AI read the prompt keeps it for the next one", async () => {

@@ -5,7 +5,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Daemon, startDaemon, until } from "./daemon";
+import { type Daemon, until } from "./daemon";
+import { startAgentDaemon as startDaemon } from "./huddle-bots";
 import { Scripts, scriptDir, settled } from "./runs";
 
 let d: Daemon;

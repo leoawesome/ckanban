@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { expect, test } from "bun:test";
-import { FAKE_CLAUDE, startDaemon, until } from "./daemon";
+import { FAKE_CLAUDE, until } from "./daemon";
+import { fixtureBot, startAgentDaemon as startDaemon } from "./huddle-bots";
 import { readJsonl } from "./files";
 import { phone, writeRemoteJson } from "./phone";
 
@@ -38,7 +39,7 @@ test("a separate cheap title survives reload and searches, until the opener is d
     expect((await post("/" + id + "/rewind", { uuid })).status).toBe(200);
     expect((await get("?q=suffix311")).chats).toHaveLength(0);
     expect((await get("/" + id)).title).toBe("New chat");
-    const codex = (await post("", { ai: "codex", text: "Inspect the garden" })).data;
+    const codex = (await post("", { ai: "teammate:" + fixtureBot(d, "codex"), text: "Inspect the garden" })).data;
     const starts = () => readJsonl(d.env.FAKE_CODEX_LOG).filter(r => r.method === "thread/start");
     await until(() => starts().length >= 2, 20000, "Codex title");
     expect(starts()[0].params.model).not.toBe("gpt-6-luna");
@@ -98,7 +99,7 @@ for (const mode of ["fail", "slow"]) test(`fresh Codex never receives the ${mode
     }
     await until(async () => !(await chat()).running, 10000, "Claude finished");
     if (mode === "fail") expect((await chat()).error).toBeTruthy();
-    expect((await phone(d, "PATCH", path, { ai: "codex" })).status).toBe(200);
+    expect((await phone(d, "PATCH", path, { ai: "teammate:" + fixtureBot(d, "codex") })).status).toBe(200);
     await phone(d, "POST", path + "/messages", { text: "Bake rye bread" });
     await until(async () => !(await chat()).running, 10000, "Codex finished");
     expect((await chat()).error).toBeFalsy();

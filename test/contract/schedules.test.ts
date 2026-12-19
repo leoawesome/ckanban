@@ -3,7 +3,8 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Daemon, startDaemon } from "./daemon";
+import { type Daemon } from "./daemon";
+import { startLegacyDaemon as startDaemon } from "./legacy-team";
 import { readJsonl } from "./files";
 import { asUser } from "./user-browser";
 

@@ -1,3 +1,4 @@
+import { useOwnerName } from "../../hooks/botNames";
 // "Who carries on?": everyone who could take this desk over, the likely one first, each with how it knows the ticket or
 // why it can't come now. One tap sits them down. Opened from the desk's bar, its sheet, and "Pick" on a board card (over
 // the board, without opening the ticket).
@@ -26,6 +27,7 @@ export async function carryOn(slug: string, ticket: Ticket, who: string): Promis
 
 export function CarrySheet({ slug, ticket, boardAi, onClose }: { slug: string; ticket: Ticket; boardAi?: Ticket["provider"]; onClose: () => void }) {
   const ai = ticketProvider(ticket, { provider: boardAi });
+  const botName = useOwnerName();
   const who = deskWho(ticket, ai);
   const now = useNow(true);
   const saved = useSavedAvatars();
@@ -56,17 +58,17 @@ export function CarrySheet({ slug, ticket, boardAi, onClose }: { slug: string; t
   // One warning when nobody can do it; else each row says its own.
   const able = list.filter((x) => x.canWork);
   const same = able.length > 0 && able.every((x) => x.loses.join() === able[0].loses.join() && x.loses.length > 0);
-  const lost = same ? losesLine(able[0])?.replace(`@${able[0].who} can't`, able.length === 1 ? `@${able[0].who} can't` : "They can't") : null;
+  const lost = same ? losesLine(able[0], botName)?.replace(`@${botName(able[0].who)} can't`, able.length === 1 ? `@${botName(able[0].who)} can't` : "They can't") : null;
   const row = (x: DeskOption) => (
-    <OptionRow key={x.who} mate={deskMate(x.who, { ai: x.ai, saved })} off={x.canWork && !busy ? undefined : x.canWork ? (busy === x.who ? "Sits down…" : line(x)) : optionLine(x, now, who)}
+    <OptionRow key={x.who} mate={{ ...deskMate(x.who, { ai: x.ai, saved }), handle: botName(x.who) }} off={x.canWork && !busy ? undefined : x.canWork ? (busy === x.who ? "Sits down…" : line(x)) : optionLine(x, now, who)}
       state={x.canWork ? "plain" : undefined} sub={line(x)} onPick={() => void act(x.who, () => carryOn(slug, ticket, x.who))} />
   );
   const line = (x: DeskOption) => `${optionLine(x, now, who)}${!same && x.loses.length ? `. Can't use ${x.loses.map((l) => (l === "chrome" ? "your Chrome" : "your Connections")).join(" or ")}` : ""}`;
-  const first = allRest(o) ? backFirst(o, who, now) : null;
+  const first = allRest(o) ? backFirst(o, who, now, botName) : null;
   if (deskLocked(ticket) || o?.running) return overPage(<Modal title="Who carries on?" onClose={onClose}><p>Pause before switching teammates.</p></Modal>);
   return overPage(
     <Modal title="Who carries on?" className="dk-sheet" focusDialog onClose={onClose}
-      subtitle={`They read the ticket, the chat and the changes first. @${who} keeps a seat on the bench.`}>
+      subtitle={`They read the ticket, the chat and the changes first. @${botName(who)} keeps a seat on the bench.`}>
       <div className="dk-sheet-body">
         {lost && <p className="dk-warn"><WarnIcon size={16} /><span>{lost}</span></p>}
         {!o && !error && <p className="muted">Looking who can come…</p>}
@@ -76,8 +78,8 @@ export function CarrySheet({ slug, ticket, boardAi, onClose }: { slug: string; t
         {o && !list.length && <p className="muted">There is nobody else at this board yet. Add a teammate in Team.</p>}
       </div>
       <div className="dk-foot">
-        {picks && back && <button type="button" className="btn" disabled={!!busy} onClick={() => void act("wait", async () => { showTicket(slug, await api.deskWait(slug, ticket.id)); toast(`@${who} starts again at ${back}.`); })}>Wait, start again at {back}</button>}
-        {rests && <button type="button" className="btn ghost" disabled={!!busy} onClick={() => void act("try", async () => { showTicket(slug, await api.deskTryNow(slug, ticket.id)); })} title={`@${who} starts now; it rests again when its credit is still used up`}>Try @{who} now</button>}
+        {picks && back && <button type="button" className="btn" disabled={!!busy} onClick={() => void act("wait", async () => { showTicket(slug, await api.deskWait(slug, ticket.id)); toast(`@${botName(who)} starts again at ${back}.`); })}>Wait, start again at {back}</button>}
+        {rests && <button type="button" className="btn ghost" disabled={!!busy} onClick={() => void act("try", async () => { showTicket(slug, await api.deskTryNow(slug, ticket.id)); })} title={`@${botName(who)} starts now; it rests again when its credit is still used up`}>Try @{who} now</button>}
         {ticket.limit?.auto && rests && <button type="button" className="btn ghost" disabled={!!busy} onClick={() => void act("auto", () => api.limitAuto(slug, ticket.id, false))}>Don't start by itself</button>}
       </div>
     </Modal>,

@@ -99,5 +99,5 @@ export function usualPick(kind: TicketKind, ai: ProviderId, mate: BoardTeammate 
 /** Who new tickets on this board start with: what a copy usually is. */
 export function usualMate(list: BoardTeammates | null, boardAi: ProviderId): BoardTeammate | null {
   const d = list?.teammates.find((m) => m.name === list.default);
-  return d?.runsOn.ai === boardAi ? d : ownOf(list, boardAi);
+  return d?.botId ? d : d?.runsOn.ai === boardAi ? d : ownOf(list, boardAi);
 }

@@ -556,7 +556,28 @@ impl Writes {
         let own_ai = provider_param(&b)?;
         // Resolve before model validation. A linked chat or a planned task already has its own seat.
         let defaults = team.as_ref().filter(|_| named.is_none() && own_ai.is_none() && planner.is_none() && !truthy(b.get("sessionId"))).map(|t| t.who(slug));
-        let named = named.or_else(|| defaults.as_ref()?.starter());
+        let roster = team.as_ref().map(|t| t.who(slug));
+        let named = if let Some(w) = roster.as_ref().filter(|w| w.personal && planner.is_none()) {
+            if truthy(b.get("sessionId")) {
+                if named.is_some() || own_ai.as_deref().is_some_and(|p| p != "claude") {
+                    return Err(bad("A linked Claude conversation keeps its owner"));
+                }
+                None
+            } else {
+                let id = match (named, own_ai.as_deref()) {
+                    (Some(n), _) => n.trim().trim_start_matches('@'),
+                    (_, Some(a)) => w.for_agent(a).and_then(|r| r.get("name")?.as_str()).ok_or_else(|| (409, "Choose a saved bot for this Agent".into()))?,
+                    _ => w.starter().ok_or_else(|| (409, "Choose a saved bot in Team".into()))?,
+                };
+                let r = w.choice(id).ok_or_else(|| (404, "Choose an available bot".into()))?;
+                if own_ai.as_deref().is_some_and(|a| r["provider"] != a) {
+                    return Err((409, "The bot changed Agent. Reload Team.".into()));
+                }
+                Some(id)
+            }
+        } else {
+            named.or_else(|| defaults.as_ref()?.starter())
+        };
         let profile = self.profile(slug);
         let seat = match (&planner, named) {
             (Some(pl), _) => {
@@ -989,7 +1010,19 @@ impl Writes {
                 if target.s("teammate").is_some() && self.tickets.provider_of(slug, &target, profile.as_ref()) != next {
                     patch.extend(super::task_who::EXTRA.iter().filter(|k| target.json.contains_key(**k)).map(|k| (k.to_string(), Value::Null)));
                 }
-                patch.insert("provider".into(), asked.map(Value::String).unwrap_or(Value::Null));
+                if let Some(w) = self.tickets.team().map(|t| t.who(slug)).filter(|w| w.personal) {
+                    if self.tickets.provider_of(slug, &target, profile.as_ref()) != next || asked.is_none() {
+                        let id = if asked.is_none() { w.starter() } else { w.for_agent(&next).and_then(|r| r.get("name")?.as_str()) }
+                            .ok_or_else(|| (409, "Choose a saved bot".into()))?;
+                        let fields = self.hooks().seat_fields(slug, id)?;
+                        if conversation_provider(&target.json).is_some_and(|a| fields["provider"] != a) {
+                            return Err((409, "Use handoff to change Agent".into()));
+                        }
+                        patch.extend(fields);
+                    }
+                } else {
+                    patch.insert("provider".into(), asked.map(Value::String).unwrap_or(Value::Null));
+                }
             }
             ai = Some(next);
         }

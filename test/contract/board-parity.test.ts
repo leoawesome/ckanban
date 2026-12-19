@@ -7,7 +7,8 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { DAEMON_CMD, type Daemon, startDaemon, until } from "./daemon";
+import { DAEMON_CMD, type Daemon, until } from "./daemon";
+import { startLegacyDaemon as startDaemon } from "./legacy-team";
 import { dropRunTemp, Golden } from "./golden";
 import { Scripts, scriptDir, settled } from "./runs";
 

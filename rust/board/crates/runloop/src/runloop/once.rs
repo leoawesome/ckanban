@@ -600,6 +600,7 @@ impl RunLoop {
         let with_user = chat.is_some() || !matches!(&role, Some(RunRole::Tool(r)) if !r.with_you());
         let seat = self.at_desk(slug, &t).map(|s| s.name).or_else(|| t.s("teammate").map(str::to_string));
         let teammate = crate::team::memory::whose(seat.as_deref(), provider.id());
+        let personal = seat.as_deref().filter(|n| crate::team::memory::personal_id(n));
         let recall = match (wants_recall, self.recall.get()) {
             (true, Some(f)) => f(slug, &t.json, with_user, &teammate),
             _ => String::new(),
@@ -609,7 +610,7 @@ impl RunLoop {
         // sent as written unless it carries the fresh-chat context anyway.
         let chat_memory = match &chat {
             Some(c) if resume.is_none() && !session.existed && (!c.raw || fresh_chat) && (!wants_recall || matches!(&role, Some(RunRole::Tool(_)))) => {
-                crate::prompts::chat::memory_block(&crate::team::memory::for_run(&ckanban_core::DataDir::new(self.root.clone()), slug, Some(&teammate), with_user))
+                crate::prompts::chat::memory_block(&crate::team::memory::for_run(&ckanban_core::DataDir::new(self.root.clone()), slug, personal.is_none().then_some(teammate.as_str()), with_user))
             }
             _ => String::new(),
         };
@@ -763,6 +764,17 @@ impl RunLoop {
                 None => note,
             });
         };
+        if let Some(id) = personal {
+            let store = crate::team::bots::Store::new(&self.root);
+            if let Ok(notes) = store.snapshot(id, slug) {
+                let block = crate::prompts::chat::memory_block(&notes.context_for(with_user));
+                if prompt.trim_start().starts_with('/') {
+                    add(&mut system_prompt, block);
+                } else {
+                    prompt.push_str(&format!("\n\n{block}"));
+                }
+            }
+        }
         if !refine && let Some(b) = &self.browsers {
             // A board browser's device (named as its id) only when the board's list has it: a run never hears of others.
             let allowed = b.allowed(slug);
@@ -2002,6 +2014,24 @@ mod one_session_prompt_tests {
         // The main ticket gets everything.
         let (prompt, _) = prompt_of(&runs, &main, None, false).await;
         assert!(prompt.contains("RECALL with_user=true"), "{prompt}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn personal_ticket_refreshes_notes_on_resume() {
+        use crate::team::bots::{Store, Page};
+        let (d, core, runs) = board();
+        let store = Store::new(d.path());
+        store.initialize().unwrap();
+        let id = store.list(Some("b")).unwrap().bots[0].id.clone();
+        let rev = store.get(&id, Page::Soul).unwrap().revision;
+        store.update(&id, Page::Soul, rev, "Speak quietly".into()).unwrap();
+        store.update(&id, Page::BoardMemory("elsewhere"), 0, "Other project".into()).unwrap();
+        let ticket = make(&core, json!({"status":"review","teammate":id,"runCount":1}));
+        let (first, _) = prompt_of(&runs, &ticket, Some(act("Hi")), false).await;
+        assert!(first.contains("Speak quietly") && !first.contains("Other project"), "{first}");
+        store.update(&id, Page::Soul, rev+1, "Use short words".into()).unwrap();
+        let (next, _) = prompt_of(&runs, &ticket, Some(act("Again")), true).await;
+        assert!(next.contains("Use short words") && !next.contains("Speak quietly"), "{next}");
     }
 
     /// A run gets the memory of the ticket's teammate, else of the AI that works it. A chat message that starts a new

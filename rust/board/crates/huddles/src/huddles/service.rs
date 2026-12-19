@@ -459,7 +459,7 @@ impl Huddles {
                 if !b(b0, "canEdit") {
                     p.insert("canEdit".into(), false.into());
                 }
-                for k in ["kind", "copy", "worktree", "branch"] {
+                for k in ["kind", "copy", "worktree", "branch", "botId", "preset", "role", "roleId", "prompt", "savedAi", "sessionId", "token", "workspace"] {
                     match b0.get(k) {
                         Some(v) => {
                             p.insert(k.into(), v.clone());
@@ -539,6 +539,7 @@ impl Huddles {
                 let running = self.is_running(slug, h, p);
                 let mut v = p.clone();
                 v.shift_remove("token");
+                v.shift_remove("prompt");
                 v.shift_remove("account");
                 v.shift_remove("acctFallback");
                 for key in ["savedAi", "aiState", "runsOn"] {
@@ -557,7 +558,7 @@ impl Huddles {
                 v.insert("running".into(), running.into());
                 if s(p, "kind") == "agent" {
                     v.insert("ai".into(), super::seat_ai::view(p, None, &clock));
-                    let is_gone = gone.as_ref().map_or(b(p, "gone"), |g| opt_s(p, "preset").is_some_and(|n| g.iter().any(|x| x == n)));
+                    let is_gone = gone.as_ref().map_or(b(p, "gone"), |g| opt_s(p, "botId").or_else(|| opt_s(p, "preset")).is_some_and(|n| g.iter().any(|x| x == n)));
                     v.insert("gone".into(), is_gone.into());
                     let doing = if s(h, "status") == "closed" { Value::Null } else { super::meeting::doing(p, &msgs, self.working(slug, h, p), now_ms) };
                     v.insert("doing".into(), doing);
@@ -980,40 +981,6 @@ impl Huddles {
         self.team.presets(slug)
     }
 
-    /// One line in the huddle and one in the host ticket's notes for the teammates a start added from the gallery:
-    /// "Added @qa-lead from the gallery, on Codex."
-    fn note_added(&self, slug: &str, hid: &str, host_id: &str, added: &[Obj]) {
-        if added.is_empty() {
-            return;
-        }
-        let mut groups: Vec<(String, Vec<String>)> = Vec::new();
-        for t in added {
-            let ai = crate::provider::provider_name(opt_s(t, "provider").unwrap_or(crate::provider::CLAUDE)).to_string();
-            let who = format!("@{}", s(t, "name"));
-            match groups.iter_mut().find(|(a, _)| *a == ai) {
-                Some((_, w)) => w.push(who),
-                None => groups.push((ai, vec![who])),
-            }
-        }
-        let line = groups
-            .iter()
-            .map(|(ai, w)| {
-                let names = match w.split_last() {
-                    Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
-                    _ => w.join(""),
-                };
-                format!("Added {names} from the gallery, on {ai}.")
-            })
-            .collect::<Vec<_>>()
-            .join(" ");
-        if let Err(e) = self.system(slug, hid, &line, &[]) {
-            eprintln!("[huddle] {slug}/{hid}: {}", e.message);
-        }
-        if let Some(t) = self.tickets.read().clone() {
-            t.note(slug, host_id, &format!("{line} The board had no teammate of that name, so huddle {hid} added it to this board (the Team tab shows it)."));
-        }
-    }
-
     /// `expand`: participants made from one roster entry, with handles not in `taken`.
     pub(super) fn expand(&self, e: &Obj, taken: &[String], presets: &[Obj], grant: bool, read_only: bool, ais: &[crate::provider::choice::AiInfo]) -> Vec<Obj> {
         let t = |k: &str| e.get(k).and_then(Value::as_str).map(js::trim).filter(|x| !x.is_empty());
@@ -1025,7 +992,7 @@ impl Huddles {
         let mut out = Vec::new();
         let mut n = 1;
         for _ in 0..count {
-            let mut handle = base.clone();
+            let mut handle = t("allocated").unwrap_or(&base).to_string();
             if count > 1 || used.contains(&handle) {
                 while used.contains(&format!("{base}-{n}")) {
                     n += 1;
@@ -1049,19 +1016,21 @@ impl Huddles {
                 }
             });
             let role = t("role").map(str::to_string).or(pstr("role").filter(|r| !r.is_empty())).unwrap_or_else(|| base.clone());
-            let prompt: Vec<String> = [pstr("prompt"), t("prompt").map(str::to_string)].into_iter().flatten().filter(|x| !x.is_empty()).collect();
-            let prompt = if prompt.is_empty() { format!("Help with the ticket as {}.", jsv::js_string(e.get("role"))) } else { prompt.join("\n\n") };
+            let prompt = t("prompt").unwrap_or_default();
             let mut p = Map::new();
             p.insert("handle".into(), handle.into());
             p.insert("role".into(), role.into());
             p.insert("preset".into(), t("preset").map(Value::from).unwrap_or(Value::Null));
+            for key in ["botId", "roleId"] {
+                if let Some(v) = e.get(key) { p.insert(key.into(), v.clone()); }
+            }
             p.insert("prompt".into(), prompt.into());
             if let Some(fc) = t("focus") {
                 p.insert("focus".into(), fc.into());
             }
             // Seats name teammates only: the model is the teammate's (an old seat model is ignored).
             p.insert("model".into(), pstr("model").filter(|m| !m.is_empty()).map(Value::from).unwrap_or(Value::Null));
-            // The AI, model and effort it runs on: the teammate's, else (a one-off seat) the gallery's AI.
+            // The AI, model and effort it runs on: the selected bot’s settings.
             let resolved = preset.map(|x| {
                 let mut x = x.clone();
                 crate::team::ai::resolve(&mut x, ais);
@@ -1160,8 +1129,14 @@ impl Huddles {
         if how.only.is_some() && how.wait_until.is_some() {
             return fail(400, "pass only (start now with these people) or waitUntil (start when everyone can come), not both");
         }
+        if let Some(err) = roster::roster_error(Some(&Value::Array(roster_in.clone())), if how.only.is_some() { 32 } else { max as usize }, None) {
+            return fail(400, err);
+        }
+        let catalogue = self.team.room_catalogue(slug)?;
+        let presets = catalogue.agents();
+        roster_in = roster_in.iter().map(|e| catalogue.resolve(e)).collect::<R<_>>()?;
         if let Some(only) = &how.only {
-            (roster_in, left) = self.split_roster(slug, roster_in, only, ais)?;
+            (roster_in, left) = self.split_roster(roster_in, only, &presets, ais)?;
         }
         let tpl_cost = tpl.as_ref().and_then(|t| opt_f(t, "maxCostUsd"));
         let max_cost_usd = max_cost.or(tpl_cost).unwrap_or(DEFAULT_MAX_COST_USD);
@@ -1181,19 +1156,15 @@ impl Huddles {
         if let Some(open) = self.files.open(slug).iter().find(|h| s(h, "hostTicket") == host_id && !beside(h)) {
             return fail(409, format!("ticket {host_id} already has an open huddle ({}); close it first", s(open, "id")));
         }
-        let names: Vec<String> = self.preset_map(slug).iter().map(|p| s(p, "name").to_string()).collect();
-        if let Some(err) = roster::roster_error(Some(&Value::Array(roster_in.clone())), max as usize, Some(&names)) {
-            return fail(400, err);
+        if 1.0 + roster_in.iter().map(|e| e.get("count").and_then(Value::as_f64).unwrap_or(1.0)).sum::<f64>() > max {
+            return fail(400, "Too many participants");
         }
         let topic = templates::topic_input(topic).map_err(|e| Fail::new(400, e))?;
-        let added_by = if origin.auto.is_some() { "review" } else { "squad" };
-        let (roster_in, added, presets) = self.team.fill_roster(slug, &roster_in, added_by, ais, |rows, snapshot| {
-            self.check_efforts(slug, rows, snapshot, ais)
-        })?;
+        self.check_efforts(slug, &roster_in, &presets, ais)?;
         let at = now();
         let host_rules = tpl.as_ref().map(|t| js::trim(s(t, "hostRules")).to_string()).filter(|x| !x.is_empty());
         let brief_topic = topic.clone().or_else(|| host_rules.as_ref().map(|_| ticket_topic(&host.title, &host.body)));
-        let main = presets.iter().find(|p| s(p, "name") == presets::MAIN_PRESET).cloned().unwrap_or_default();
+        let main = self.preset_map(slug).iter().find(|p| s(p, "name") == presets::MAIN_PRESET).cloned().unwrap_or_default();
         let id = format!("h_{}", new_id());
         let mut h = Map::new();
         for (k, v) in [
@@ -1332,7 +1303,6 @@ impl Huddles {
             ),
             &[],
         )?;
-        self.note_added(slug, &id, host_id, &added);
         if let Some(line) = left_line {
             self.system(slug, &id, &line, &[])?;
         }
@@ -1461,11 +1431,15 @@ impl Huddles {
     pub fn set_status(&self, slug: &str, hid: &str, by: &Obj, status: &Value, reason: Option<&str>, lessons: Option<&Value>) -> R<Obj> {
         let h = self.get(slug, hid)?;
         Self::assert_open(&h)?;
-        let proposed = Self::check_lessons(by, status, lessons)?;
+        let mut proposed = Self::check_lessons(by, status, lessons)?;
         Self::check_status(by, status, reason)?;
         let st = status.as_str().unwrap_or("");
         let handle = s(by, "handle").to_string();
         let p = participant(&h, &handle).cloned().unwrap_or_default();
+        // Role-derived lessons (even paraphrases) cannot be promoted after repeated rooms.
+        if !s(&p, "prompt").is_empty() || p.contains_key("focus") || s(&p, "role") != s(&p, "preset") {
+            proposed.clear();
+        }
         if s(&p, "status") == "stopped" {
             return fail(409, format!("@{handle} was stopped by the user"));
         }
@@ -1509,7 +1483,13 @@ impl Huddles {
     /// Lessons go to the board's pile (R12's learner), aimed at the agent's own role when it has one.
     fn add_learnings(&self, slug: &str, hid: &str, p: &Obj, lessons: &[Value]) {
         let names: Vec<String> = self.preset_map(slug).iter().map(|x| s(x, "name").to_string()).collect();
-        let target = opt_s(p, "preset").filter(|x| *x != presets::MAIN_PRESET && names.iter().any(|n| n == x)).unwrap_or(notes::ALL_ROLES).to_string();
+        let target = if let Some(id) = opt_s(p, "botId") {
+            if !self.team.room_catalogue(slug).is_ok_and(|c| c.bots.select(id).is_ok()) { return; }
+            id.to_owned()
+        } else {
+            let Some(name) = opt_s(p, "preset").filter(|x| *x != presets::MAIN_PRESET && names.iter().any(|n| n == x)) else { return };
+            name.to_owned()
+        };
         let learn = self.learn.read().clone();
         if let (Some(l), Ok(h)) = (learn, self.get(slug, hid)) {
             l(slug, &h, p, &target, lessons);
@@ -2016,9 +1996,7 @@ impl Huddles {
         if !can_manage(&h, by) {
             return fail(403, "only a lead or @main can add participants; ask them (or the user) in the huddle");
         }
-        let presets = self.preset_map(slug);
-        let names: Vec<String> = presets.iter().map(|p| s(p, "name").to_string()).collect();
-        if let Some(err) = roster::roster_entry_error(e, "", Some(&names)) {
+        if let Some(err) = roster::roster_entry_error(e, "", None) {
             return fail(400, err);
         }
         let entry = e.as_object().cloned().unwrap_or_default();
@@ -2036,9 +2014,9 @@ impl Huddles {
                 ),
             );
         }
-        // The seat runs as the user's teammate that fills it; one the board lacks is added from the gallery first.
-        let (filled, new, presets) = self.team.fill_roster(slug, &[Value::Object(entry)], if is_auto(&h) { "review" } else { "squad" }, ais, |_, _| Ok(()))?;
-        let mut entry = filled.into_iter().next().and_then(|v| v.as_object().cloned()).unwrap_or_default();
+        let catalogue = self.team.room_catalogue(slug)?;
+        let presets = catalogue.agents();
+        let mut entry = catalogue.resolve(e)?.as_object().cloned().unwrap_or_default();
         entry.shift_remove("host");
         let planning = self.ticket(slug, s(&h, "hostTicket")).is_some_and(|t| t.status == "planning");
         let added = self.expand(&entry, &Self::handles(&h), &presets, s(by, "kind") == "human", planning, ais);
@@ -2053,11 +2031,10 @@ impl Huddles {
         })?;
         let who = added
             .iter()
-            .map(|p| format!("@{} ({}{})", s(p, "handle"), s(p, "role"), opt_s(p, "focus").map(|fc| format!(": {fc}")).unwrap_or_default()))
+            .map(|p| format!("@{} ({})", s(p, "handle"), s(p, "role")))
             .collect::<Vec<_>>()
             .join(", ");
         self.system(slug, hid, &format!("@{} added {who}.", s(by, "handle")), &[])?;
-        self.note_added(slug, hid, s(&h, "hostTicket"), &new);
         if wait.is_some() {
             self.runner().recheck_held(self, slug, hid);
         } else if s(&h, "status") == "live" {
@@ -2470,7 +2447,7 @@ impl Huddles {
             let p = participant(&h, s(&l, "from")).cloned();
             let name = presets::preset_name(s(&l, "role"));
             let Some(p) = p.filter(|_| !name.is_empty()) else { return fail(400, format!("can't make a role from \"{}\"", s(&l, "role"))) };
-            let input = json!({ "name": name, "role": s(&l, "role"), "prompt": s(&p, "prompt"), "model": p.get("model"), "mode": p.get("mode"),
+            let input = json!({ "name": name, "role": s(&l, "role"), "prompt": format!("Help as {}.", s(&l,"role")), "model": p.get("model"), "mode": p.get("mode"),
                 "workspace": p.get("workspace"), "lead": false, "canEdit": p.get("canEdit") });
             self.team.create_lesson_role(slug, &input)?;
             role = name;
@@ -2730,7 +2707,7 @@ impl Huddles {
                 x.insert("cancelledAt".into(), now().into());
             }
             for p in list_mut(x, "participants").iter_mut().filter_map(Value::as_object_mut) {
-                if opt_s(p, "preset").is_some_and(|n| gone.iter().any(|g| g == n)) {
+                if opt_s(p, "botId").or_else(|| opt_s(p, "preset")).is_some_and(|n| gone.iter().any(|g| g == n)) {
                     p.insert("gone".into(), true.into());
                 }
                 if s(p, "kind") == "agent" && s(p, "status") == "working" {

@@ -210,6 +210,8 @@ struct BoardState {
 }
 
 pub struct Index {
+    // Only explicit edits enter this queue. Rebuilding the index costs nothing extra per ticket.
+    edits: Mutex<HashMap<String, Vec<String>>>,
     root: PathBuf,
     /// Parsed ticket files by path, with the stamp they were parsed at. Corrupt files aren't kept (Bun reads them each time).
     cache: Mutex<HashMap<PathBuf, (Stamp, Arc<Tk>)>>,
@@ -226,6 +228,7 @@ pub struct Index {
 impl Index {
     pub fn new(root: &Path) -> Arc<Index> {
         Arc::new(Index {
+            edits: Mutex::default(),
             root: root.to_path_buf(),
             cache: Mutex::new(HashMap::new()),
             boards: RwLock::new(HashMap::new()),
@@ -234,6 +237,26 @@ impl Index {
             loaded: Condvar::new(),
             team: Default::default(),
         })
+    }
+
+    fn note_edit(&self, slug: &str, id: &str) {
+        let mut edits = self.edits.lock();
+        let ids = edits.entry(slug.into()).or_default();
+        ids.retain(|x| x != id);
+        ids.insert(0, id.into());
+        ids.truncate(32);
+    }
+
+    /// Bounded even on the first tick. Sample both ends of board order until edits arrive.
+    pub fn activity_cards(&self, slug: &str, pending: &[String]) -> Vec<Arc<Tk>> {
+        let Some(list) = self.peek(slug) else { return vec![] };
+        let ids = self.edits.lock().get(slug).cloned().unwrap_or_default();
+        let mut seen = HashSet::new();
+        pending.iter().take(5).chain(ids.iter()).filter_map(|id| list.get(id))
+            .chain(list.tickets.iter().take(16))
+            .chain(list.tickets.iter().rev().take(16))
+            .filter(|t| t.on_board() && !t.tool && t.status != "done" && !t.is("private") && seen.insert(&t.id))
+            .take(12).cloned().collect()
     }
 
     pub fn set_team(&self, team: Arc<crate::team::Team>) {
@@ -342,6 +365,7 @@ impl Index {
         let t = self.read_file(&file, id, st)?;
         // A ticket we knew changed outside: the listing must show it now, not at the next re-check.
         if known || self.peek(slug).is_some_and(|l| l.get(id).is_some_and(|x| !Arc::ptr_eq(x, &t))) {
+            self.note_edit(slug, id);
             self.refresh(slug);
         }
         Some(t)
@@ -482,6 +506,7 @@ impl Index {
     /// stamp and the listing gets the ticket in its place (`placeTicket`), without reading the other files. `t` None:
     /// the ticket's folder was removed. Called with the board's write lock held, so listings follow file order.
     pub fn saved(&self, slug: &str, id: &str, t: Option<Arc<Tk>>) -> Arc<BoardList> {
+        self.note_edit(slug, id);
         let file = self.ticket_dir(slug, id).join("ticket.md");
         match &t {
             Some(t) => match std::fs::metadata(&file) {
@@ -513,6 +538,7 @@ impl Index {
 
     /// Forgets a board's listing (its folder was deleted).
     pub fn forget(&self, slug: &str) {
+        self.edits.lock().remove(slug);
         self.boards.write().remove(slug);
         let dir = self.root.join("profiles").join(slug);
         self.cache.lock().retain(|p, _| !p.starts_with(&dir));
@@ -537,6 +563,20 @@ mod tests {
         let d = root.join("profiles").join(slug).join("tickets").join(id);
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join("ticket.md"), format!("---\nid: {id}\ntitle: T {id}\nstatus: backlog\n{extra}---\nbody\n")).unwrap();
+    }
+
+    #[test]
+    fn bounded_activity_on_large_board() {
+        let d = tempfile::tempdir().unwrap();
+        let ix = Index::new(d.path());
+        let card = |i: usize| Arc::new(Tk::parse(&format!("t_{i}"), &format!("---\nid: t_{i}\ntitle: Card\nstatus: backlog\norder: {i}\n---\n"), "2026-12-19T00:00:00Z"));
+        let list = ix.install("b", (0..10000).map(card).collect(), None, 0);
+        assert_eq!(list.tickets.len(), 10000);
+        assert_eq!(ix.activity_cards("b", &[]).len(), 12);
+        assert!(!ix.activity_cards("b", &[]).iter().any(|t| t.id == "t_8765"));
+        assert_eq!(ix.activity_cards("b", &["t_8765".into()])[0].id, "t_8765");
+        ix.saved("b", "t_8765", Some(card(8765)));
+        assert!(ix.activity_cards("b", &[]).iter().any(|t| t.id == "t_8765"));
     }
 
     #[test]

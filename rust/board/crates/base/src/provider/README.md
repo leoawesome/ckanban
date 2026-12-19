@@ -277,3 +277,28 @@ History (`grok/history.rs`): `~/.grok/agent-host/projects/<folder slug>/agent-tr
 from `sessions/<id>/meta.json` (never a walk; `scan` is empty); it keeps no tool outputs. Tests: `grok/tests.rs` (real
 capture in `grok/fixtures/`), `crates/ais/tests/all/acp_fake.rs` with the same fake started as `grok`; contract daemons get it as
 `grok` on PATH.
+
+### Bot routines
+
+Use `provider::routines::Worker { providers, agent }` with the daemon's Providers
+and an Agent with the bot's exact provider id, resolved model and optional effort.
+Call `available(kind, memory)` asynchronously for each source class. This probes the local transport,
+not sign-in or plan limits. Handle `Failure::Unavailable(reason)` separately from invalid batches,
+invalid replies, provider failures and the 90 second deadline. Both calls return `Reply { result, usage }`.
+Keep usage on failures too. Codex reports total tokens when available and Claude reports dollars.
+
+* Claude uses the existing side-call flags with no tools or MCP, disabled hooks and a fresh temporary
+  folder. It inherits Claude Code's normal sign-in. Codex requires an affirmative isolatedDynamicTools response on an
+  ephemeral thread with no environments before sending data. Outside content remains barred on
+  Codex and Grok. Agy's ACP read permissions and Grok's command permissions cannot guarantee isolation.
+* Pass one board and at most 20 unique Source IDs and 40,000 characters per batch. Keep IDs stable
+  and change revision on edits. Exclude role prompts. Mark external or mixed excerpts Outside.
+  `look_around(board, sources)` returns zero to five actions with reasons and exact source references.
+  Scope dismissal keys to the bot. Each key covers board, source ID and normalized action.
+* `memory(notes, sources)` accepts only new eligible OwnerChat excerpts after the saved cursor and
+  forget cutoff. Filter at collection time. Supply only this board's current notes (40,000 bytes),
+  revision, outside flag and protected manual or forgotten phrases (500 maximum, 4,000 bytes each,
+  80,000 bytes total). Protected phrases are local filters. Matching ignores punctuation and case,
+  not paraphrases. The draft contains up to ten verbatim additions, never replacements or deletes.
+  Recheck bot, board, source revisions, notes revision and forgotten facts atomically before saving.
+  Keep additions board-specific. The worker never advances cursors, saves notes or starts work.

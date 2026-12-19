@@ -58,7 +58,7 @@ impl RunLoop {
     /// The board's teammates with its default one, from memory. None without a team (tests) or before the board has
     /// its first teammate.
     pub fn who(&self, slug: &str) -> Option<Arc<Who>> {
-        self.team.get().map(|t| t.who(slug)).filter(|w| !w.rows.is_empty())
+        self.team.get().map(|t| t.who(slug)).filter(|w| w.personal || !w.rows.is_empty())
     }
 
     /// Who sits at ticket `t`'s desk (`Tickets::at_desk`). None: the board has no teammates yet. For a list of
@@ -89,8 +89,12 @@ impl RunLoop {
     /// when the desk's runs on another AI (the ticket was handed over) or is gone.
     pub(super) fn desk_row(&self, slug: &str, t: &Tk, profile: Option<&Map<String, Value>>, ai: &str) -> Option<Map<String, Value>> {
         let who = self.who(slug)?;
+        // The ticket already captured this bot's settings.
+        if who.personal && t.s("teammate").is_some_and(crate::team::memory::personal_id) {
+            return None;
+        }
         let seat = self.tickets.at_desk(slug, t, profile, &who).and_then(|s| s.row).map(|r| self.settled(r)).filter(|r| on_ai(r, ai));
-        seat.or_else(|| who.of_ai(ai).cloned())
+        seat.or_else(|| (!who.personal).then(|| who.of_ai(ai).cloned()).flatten())
     }
 
     /// The run instructions of the teammate at `t`'s desk: who it is, then the prompt saved on the ticket, else its row's

@@ -7,7 +7,7 @@ use regex::Regex;
 
 pub struct Command {
     pub text: String,
-    pub ai: String,
+    pub ai: Option<String>,
     id: String,
     conditional: Option<bool>,
 }
@@ -25,7 +25,7 @@ impl Command {
         let conditional = found.name("unsupported").is_none().then_some(found.name("supported").is_some());
         Some(Self {
             text: text.into(),
-            ai: body["ai"].as_str().unwrap_or("claude").into(),
+            ai: body["ai"].as_str().map(str::to_owned),
             id: body["requestId"].as_str().unwrap_or_default().into(),
             conditional,
         })

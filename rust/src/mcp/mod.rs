@@ -726,8 +726,8 @@ mod tests {
     #[test]
     fn tools_json_is_complete() {
         let list: Vec<Value> = serde_json::from_str(&format!("[{}]", tools_list())).unwrap();
-        assert_eq!(list.len(), 75);
-        assert_eq!(flags().len(), 75);
+        assert_eq!(list.len(), 77);
+        assert_eq!(flags().len(), 77);
         for t in &list {
             assert!(flags().contains_key(t["name"].as_str().unwrap()));
         }

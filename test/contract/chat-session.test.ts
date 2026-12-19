@@ -6,7 +6,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Daemon, startDaemon, until } from "./daemon";
+import { type Daemon, until } from "./daemon";
+import { startLegacyDaemon as startDaemon } from "./legacy-team";
 import { phone, writeRemoteJson } from "./phone";
 
 let d: Daemon;

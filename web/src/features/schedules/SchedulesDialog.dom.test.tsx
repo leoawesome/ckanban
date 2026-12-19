@@ -25,6 +25,9 @@ for (const edit of [false, true]) {
     const previews: { expr: string; reply: (r: Response) => void }[] = [];
     globalThis.fetch = (async (path: string, init: RequestInit) => {
       const url = new URL(path, location.href);
+      if (url.pathname.endsWith("/teammates")) return Response.json({ teammates: [
+        { name: "a".repeat(32), handle: "pip", runsOn: { ai: "claude" }, isDefault: true },
+      ] });
       if (url.pathname === "/api/cron/preview") {
         return new Promise<Response>(reply => previews.push({ expr: url.searchParams.get("expr")!, reply }));
       }
@@ -145,9 +148,9 @@ for (const edit of [false, true]) {
       expect(writes).toHaveLength(1);
       expect(document.body.textContent).toContain("Save failed");
       await submit();
-      const { id, enabled, ...other } = existing;
+      const { id, enabled, provider, model, effort, teammate, ...other } = existing;
       const expected = [edit ? "PATCH" : "POST", "/api/profiles/fern/schedules" + (edit ? "/morning" : ""),
-        { ...(edit ? other : fields), cron: hourly }];
+        { ...(edit ? other : { ...fields, teammate: "a".repeat(32), provider: null }), cron: hourly }];
       expect(writes).toEqual([expected, expected]);
       await click(edit ? "Edit" : "New schedule");
       await debounce();

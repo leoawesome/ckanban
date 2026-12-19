@@ -28,7 +28,7 @@ export function useFloatingAis(slug: string | null) {
     let soon: ReturnType<typeof setTimeout> | null = null;
     const unsub = subscribe((e) => {
       const limit = e.type === "chat.updated" && !!e.chat?.accountBlock;
-      if (!limit && e.type !== "floating-ais.updated" && e.type !== "claude-signin.updated") return;
+      if (!limit && e.type !== "core-agent.updated" && e.type !== "profile.updated" && e.type !== "floating-ais.updated" && e.type !== "claude-signin.updated") return;
       soon ??= setTimeout(() => {
         soon = null;
         refresh();

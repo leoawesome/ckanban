@@ -313,9 +313,13 @@ export const PHONE: Step[] = [
   },
   {
     step: "Teammate icon, open a long quick chat", limitMs: 2500,
-    run: async ({ page }) => {
-      // On a fresh board the icon opens Claude's latest chat (clong in gen-board.ts).
-      const icon = need(await page.rect(`document.querySelector('button.ai-fab[data-ai="claude"]')`), "no Claude icon");
+    run: async ({ page, api, slug }) => {
+      // gen-board upgrades the stock Claude identity. Resolve its generated ID without loading any chats.
+      const { teammates } = await api(`/api/profiles/${slug}/teammates`);
+      const matches = teammates.filter((m: { handle: string }) => m.handle === "claude");
+      const id = matches.length === 1 && matches[0].botId;
+      if (!/^[a-f0-9]{32}$/.test(id)) throw new Error("missing unique saved Claude fixture");
+      const icon = need(await page.rect(`document.querySelector('button.ai-fab[data-ai="teammate:${id}"]')`), "no saved Claude icon");
       const t = performance.now();
       await page.tap(icon);
       // The ticket transcript has the same ending. Check both the topic and the visible reply in this pane.

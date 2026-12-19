@@ -78,3 +78,15 @@ test("the search looks at the handle, the nameplate and what they do", () => {
   expect(findMates(list, " ")).toHaveLength(2);
   expect(findMates(list, "zzz")).toHaveLength(0);
 });
+
+test("bot identities survive shared Agents, renames and switches without a substitute", () => {
+  const runsOn = { ai: "codex" } as Teammate["runsOn"];
+  const pip = m("a".repeat(32), { handle: "pip", label: "Pip", runsOn, isDefault: true });
+  const fox = m("b".repeat(32), { handle: "fox", runsOn });
+  expect(findMates([pip, fox], "@fox")).toEqual([fox]);
+  expect(startsFirst([fox])).toBeNull();
+  const renamed = { ...pip, handle: "owl", runsOn: { ...runsOn, ai: "claude" as const } };
+  expect(startsFirst([fox, renamed])?.name).toBe(pip.name);
+  expect(startLabel(renamed, clock, false)).toBe("Start with @owl");
+  expect(findMates([renamed], pip.name)).toEqual([]);
+});

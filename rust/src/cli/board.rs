@@ -12,6 +12,26 @@ use super::http::{Client, enc, form};
 use super::text;
 use super::{TICKET_USAGE, out};
 
+/// Preserve caller attribution and let the same HTTP routes enforce start and lead rights.
+pub fn huddle(argv: &[String], c: &Client) -> R<()> {
+    let usage = "usage: ckanban huddle <board> roles | start '<json>' | add <room> '<json>'";
+    let slug = argv.first().ok_or(usage)?;
+    let base = format!("/api/profiles/{}", enc(slug));
+    let (method, path, raw) = match argv.get(1).map(String::as_str) {
+        Some("roles") if argv.len() == 2 => ("GET", format!("{base}/huddle-roles"), None),
+        Some("start") if argv.len() == 3 => ("POST", format!("{base}/huddles"), argv.get(2)),
+        Some("add") if argv.len() == 4 => ("POST", format!("{base}/huddles/{}/participants",enc(&argv[2])), argv.get(3)),
+        _ => return Err(usage.into()),
+    };
+    let body = raw.map(|v|serde_json::from_str::<Value>(v)).transpose().map_err(|e|e.to_string())?;
+    let mut headers = vec![];
+    for (key,header) in [(RUN_ENV,"x-ckanban-run"),("CKANBAN_HUDDLE_AGENT","x-ckanban-huddle-agent")] {
+        if let Some(v) = env(key) { headers.push((header,v)); }
+    }
+    out(&pretty(&c.req(method,&path,body.as_ref(),&headers,false)?));
+    Ok(())
+}
+
 const RUN_ENV: &str = "CKANBAN_TICKET";
 const STATUSES: [&str; 6] = ["backlog", "planning", "ready", "in_progress", "review", "done"];
 /// Comments `ticket show` prints at a time (`COMMENTS_PAGE`).
@@ -287,7 +307,8 @@ pub fn ticket(argv: &[String], c: &Client) -> R<()> {
     if ask_pass().is_some() && action != "show" {
         return Err(GUEST_READS.into());
     }
-    const KNOWN: [&str; 13] = ["list", "show", "create", "update", "move", "chat", "comment", "stop", "delete", "report-bug", "setup", "take-device", "release-device"];
+    const KNOWN: [&str; 15] =
+        ["routines", "bots", "list", "show", "create", "update", "move", "chat", "comment", "stop", "delete", "report-bug", "setup", "take-device", "release-device"];
     if !KNOWN.contains(&action) {
         return Err(format!("usage:\n{TICKET_USAGE}"));
     }
@@ -298,12 +319,22 @@ pub fn ticket(argv: &[String], c: &Client) -> R<()> {
             let names: Vec<String> = p.positional.iter().skip(1).filter(|s| !s.is_empty()).cloned().collect();
             return devices(action, &p, names, c);
         }
-        "list" | "show" => {}
+        "bots" | "list" | "show" => {}
         _ => assert_can_change()?,
     }
     let slug = board(c, &p, None)?;
 
     match action {
+        "routines" => {
+            let bot=id.ok_or("Expected bot ID")?;
+            let input:Value=serde_json::from_str(p.pos(2).unwrap_or("{}")).map_err(|e|e.to_string())?;
+            let v=c.req("POST",&format!("/api/profiles/{}/bot-homes/{}/routines",enc(&slug),enc(bot)),Some(&input),&[],false)?;
+            out(&pretty(&v));
+        }
+        "bots" => {
+            let bots = c.req("GET", &format!("/api/profiles/{}/teammates", enc(&slug)), None, &[], false)?;
+            out(&pretty(&bots));
+        }
         "list" => {
             // Tool tickets have no card: listed only with --include-tool. The board filters and pages.
             let status_raw = p.str("status");
@@ -394,6 +425,12 @@ pub fn ticket(argv: &[String], c: &Client) -> R<()> {
             }
             if let Some(g) = tags_flag(&p).filter(|g| !g.is_empty()) {
                 input.insert("tags".into(), json!(g));
+            }
+            if let Some(id) = p.str("teammate") {
+                if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err("--teammate needs a saved bot ID".into());
+                }
+                input.insert("teammate".into(), json!(id));
             }
             if let Some(ai) = provider_flag(&p)?.filter(|v| !v.is_null()) {
                 input.insert("provider".into(), ai);

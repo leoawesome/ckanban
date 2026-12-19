@@ -34,8 +34,9 @@ export interface PageActions {
   onStartMeeting: () => void;
 }
 
-export function TeammatePage({ slug, mate: m, only, boardJobs, shared, usage, refresh, actions: a }: {
+export function TeammatePage({ profile, slug, mate: m, only, boardJobs, shared, usage, refresh, actions: a }: {
   slug: string;
+  profile?: ReactNode;
   mate: Teammate;
   /** The board's only teammate: it can't be deleted. */
   only: boolean;
@@ -68,15 +69,15 @@ export function TeammatePage({ slug, mate: m, only, boardJobs, shared, usage, re
 
   return (
     <div className="tp-page">
-      <CloseUpDesk mate={mate} state={resting ? "resting" : "plain"} height={phone ? 150 : 208} />
+      {!profile && <CloseUpDesk mate={mate} state={resting ? "resting" : "plain"} height={phone ? 150 : 208} />}
       <div className="tp-in">
-        <div className="tp-hd">
+        {profile || <div className="tp-hd">
           <div className="tp-grow">
-            <h3 className="tp-title">@{m.name}{m.isDefault && <>{" "}<span className="dk-tag">Default</span></>}</h3>
+            <h3 className="tp-title">@{m.handle ?? m.name}{m.isDefault && <>{" "}<span className="dk-tag">Default</span></>}</h3>
             <p className="tp-muted">{doesLine}</p>
           </div>
           <button type="button" className="btn" onClick={a.onEdit}>Edit</button>
-        </div>
+        </div>}
 
         <Section title="Right now">
           {places === null ? <p className="tp-muted">Looking…</p> : places.length ? (
@@ -95,7 +96,7 @@ export function TeammatePage({ slug, mate: m, only, boardJobs, shared, usage, re
           </Section>
         )}
 
-        <Section title="Runs on">
+        {!profile && <><Section title="Runs on">
           <RunsOnLine m={m} phone={phone} onChange={a.onRunsOn} />
         </Section>
 
@@ -109,8 +110,9 @@ export function TeammatePage({ slug, mate: m, only, boardJobs, shared, usage, re
           <Line title={shared === null ? "Knows what every teammate knows" : `Knows ${plural(shared, "shared thing")}`} sub="Every teammate gets these" onClick={a.onShared} />
         </Section>
 
+        </>}
         <Section title="Meetings">
-          {usage?.recent.length ? usage.recent.slice(0, 5).map((r) => {
+          {usage?.recent.some(r => !profile || r.board === slug) ? usage.recent.filter(r => !profile || r.board === slug).slice(0, 5).map((r) => {
             const here = r.board === slug;
             return (
               <Line key={`${r.board}/${r.huddle}`} title={r.title ?? r.ticket}
@@ -118,15 +120,15 @@ export function TeammatePage({ slug, mate: m, only, boardJobs, shared, usage, re
                 onClick={here && a.onOpenHuddle ? () => a.onOpenHuddle!(r.ticket, r.huddle) : undefined} />
             );
           }) : <p className="tp-quiet">Not in a meeting yet.</p>}
-          <div className="tp-act"><button type="button" className="btn" onClick={a.onStartMeeting}>Start a meeting with @{m.name}</button></div>
+          <div className="tp-act"><button type="button" className="btn" onClick={a.onStartMeeting}>Start a meeting with @{m.handle ?? m.name}</button></div>
         </Section>
 
         <div className="tp-tail">
           {a.onInherit && <button type="button" className="tp-link" onClick={a.onInherit}>Use core agent</button>}
-          {only ? <p className="tp-muted">@{m.name} is your only teammate, so it can't be deleted.</p> : (
+          {only ? <p className="tp-muted">@{m.handle ?? m.name} is your only teammate, so it can't be deleted.</p> : (
             <>
               {!m.isDefault && <button type="button" className="tp-link" onClick={a.onMakeDefault}>Make default</button>}
-              <button type="button" className="tp-link del" onClick={a.onDelete}>Delete @{m.name}</button>
+              <button type="button" className="tp-link del" onClick={a.onDelete}>Delete @{m.handle ?? m.name}</button>
             </>
           )}
         </div>

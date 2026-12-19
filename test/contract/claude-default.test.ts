@@ -1,6 +1,6 @@
 // Regression coverage for upgrades with a second Claude folder and stale assignments.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
@@ -13,10 +13,32 @@ const s = new Scripts(scriptDir(mkdtempSync(join(tmpdir(), "ck-contract-accounts
 const SLUG = "accounts";
 const CHROME_PICK = { kind: "chrome", id: "dev-work-1" };
 
+const held = "t_20261101_hold";
+const resetAt = "2099-01-01T00:00:00.000Z";
+const sessionId = "12345678-1234-4234-8234-123456789abc";
 beforeAll(async () => {
   d = await startDaemon({
     env: { FAKE_ENV_KEYS: "CLAUDE_CONFIG_DIR", FAKE_ENV_PREFIXES: "CKANBAN_TICKET", FAKE_SCRIPT_DIR: s.dir },
-    before: ({ home }) => {
+    before: ({ home, project }) => {
+      const profile = join(home, "profiles", SLUG);
+      mkdirSync(join(profile, "schedules"), {recursive:true});
+      const createdAt = new Date().toISOString();
+      writeFileSync(join(profile,"profile.json"), JSON.stringify({name:"Accounts",slug:SLUG,path:project,createdAt,baseBranch:""}));
+      writeFileSync(join(profile,"huddle-presets.json"), JSON.stringify([{name:"reader",provider:"claude",model:"opus",account:"b",prompt:"Read the notes."}]));
+      writeFileSync(join(profile,"schedules","read0001.json"), JSON.stringify({
+        id:"read0001", name:"Read", title:"Read", body:"Notes", cron:"0 9 * * *", enabled:false, mode:"auto",
+        teammate:"reader", browsers:[CHROME_PICK], account:"b", createdAt
+      }));
+      const dir = join(profile, "tickets", held);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "ticket.md"), [
+        "---", `id: ${held}`, "title: Waiting", "status: ready", "mode: auto", "order: 1",
+        `createdAt: "${createdAt}"`, `updatedAt: "${createdAt}"`, "teammate: reader",
+        "provider: claude", "conversationProvider: claude", `sessionId: ${sessionId}`, "accountPin: b",
+        `browsers: ${JSON.stringify([CHROME_PICK])}`,
+        `waitsForAi: ${JSON.stringify({provider:"claude",account:"b",why:"Wait",userSet:true,resetAt})}`,
+        "---", "Keep my place.", "",
+      ].join("\n"));
       writeRemoteJson(home, true);
       writeFileSync(join(home, "claude-accounts.json"), JSON.stringify({
         accounts: [{id: "default", name: "A"}, {id: "b", name: "B"}], active: "b", chrome: "b", auto: true, out: {}
@@ -26,7 +48,10 @@ beforeAll(async () => {
       writeFileSync(join(home, "browsers.json"), JSON.stringify(chromes, null, 2));
     },
   });
-  expect((await d.api("POST", "/api/profiles", { name: "Accounts", path: d.project })).status).toBe(201);
+  await until(() => existsSync(join(d.home,"bots-v1/active/index.json")),45000,"upgraded");
+  const people = (await d.api("GET", `/api/profiles/${SLUG}/teammates`)).data;
+  const name = people.teammates.find((x:any) => x.runsOn.ai === "claude").botId;
+  expect((await d.api("POST", `/api/profiles/${SLUG}/teammates/default`, {name,scope:"board"})).status).toBe(200);
   await until(async () => (await d.api("GET", "/api/board-browsers")).data.boardBrowsers.length === 1, 15_000, "the one-time browser setup");
   expect((await phone(d, "PATCH", "/api/board-browsers", { ownChrome: true })).status).toBe(200);
   expect((await phone(d, "PATCH", `/api/profiles/${SLUG}`, { browsers: [{ kind: "ask" }, CHROME_PICK] })).status).toBe(200);
@@ -81,17 +106,27 @@ test("a usage limit keeps the Chrome pick and waits without a second launch", as
 }, 45000);
 
 test("an old B schedule and its saved B teammate run on normal Claude with Chrome", async () => {
-  const profile = join(d.home, "profiles", SLUG);
-  const presets = join(profile, "huddle-presets.json");
-  const rows = existsSync(presets) ? JSON.parse(readFileSync(presets, "utf8")) : [];
-  rows.push({name:"reader", provider:"claude", model:"opus", account:"b", prompt:"Read the notes."});
-  writeFileSync(presets, JSON.stringify(rows));
+  const checkWait = async () => {
+    const ticket = await view(d, SLUG, held);
+    expect(ticket).toMatchObject({
+      teammate: "reader", status: "ready", sessionId, conversationProvider: "claude", browsers: [CHROME_PICK],
+      waitsForAi: { provider: "claude", userSet: true, resetAt },
+    });
+    expect(ticket.accountPin).toBeUndefined();
+    expect(ticket.waitsForAi.account).toBeUndefined();
+    expect(runsOf(held)).toHaveLength(0);
+  };
+  await checkWait();
+  d.kill();
+  await d.exited();
+  await d.respawn();
+  await checkWait();
+  expect(saved().active).toBe("b");
   const base = `/api/profiles/${SLUG}/schedules`;
-  const sc = await d.api("POST", base, {name:"Read", title:"Read", body:"Notes", cron:"0 9 * * *", enabled:false, teammate:"reader", browsers:[CHROME_PICK]});
-  expect(sc.status).toBe(201);
-  const file = join(profile, "schedules", sc.data.id + ".json");
-  writeFileSync(file, JSON.stringify({...JSON.parse(readFileSync(file,"utf8")), account:"b"}));
-  const fired = await d.api("POST", `${base}/${sc.data.id}/run`, {});
+  const old = (await d.api("GET",base)).data.find((x:any) => x.id === "read0001");
+  expect(old).toMatchObject({teammate:"reader",enabled:false,browsers:[CHROME_PICK]});
+  expect(old.account).toBeUndefined();
+  const fired = await d.api("POST", `${base}/read0001/run`, {});
   expect(fired.data.entry.kind).toBe("fired");
   const id = fired.data.entry.ticketId;
   const call = await until(() => runOf(id), 30000, "scheduled ticket");

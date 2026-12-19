@@ -54,7 +54,7 @@ pub fn handle(s: &str) -> String {
 pub fn check(input: &Obj, base: Option<&Obj>, model: Option<String>, ais: &[AiInfo], teammates: &[String]) -> Result<RunsOn, String> {
     let touched = |k: &str| input.contains_key(k);
     if let Some(tm) = field(input, base, "teammate").map(|t| handle(&t)).filter(|t| !t.is_empty()) {
-        if touched("teammate") && !teammates.iter().any(|n| *n == tm) {
+        if touched("teammate") && base.and_then(|b| b.get("teammate")?.as_str()) != Some(tm.as_str()) && !teammates.iter().any(|n| *n == tm) {
             return Err(format!("There is no teammate @{tm} on this board. Pick one from the Team tab, or leave teammate empty to pick an AI."));
         }
         return Ok(RunsOn { teammate: Some(tm), ..Default::default() });
@@ -135,6 +135,7 @@ pub fn worker(s: &Obj, who: &Who) -> Option<Worker> {
     }
     match text("provider").and_then(choice::ai_id) {
         Some(ai) => who.of_ai(ai).map(|p| Worker { name: name(p), named: true }),
+        None if who.personal => who.default().map(name).map(|name| Worker { name, named: false }),
         None => who.starter().map(str::to_owned).or_else(|| who.default().map(name)).map(|name| Worker { name, named: false }),
     }
 }

@@ -112,6 +112,8 @@ fn reset_of(events: &[Value]) -> Option<f64> {
 }
 
 impl Provider for CodexProvider {
+    fn routine_program(&self) -> Option<String> { self.program() }
+
     fn id(&self) -> &'static str {
         super::CODEX
     }
@@ -315,3 +317,6 @@ mod tests {
         assert!(p.contains("/opt/homebrew/bin"));
     }
 }
+
+#[cfg(test)]
+mod routines;

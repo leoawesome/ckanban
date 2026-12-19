@@ -157,19 +157,22 @@ for (const setup of [true, false]) {
     await click(button("Discard"));
     expect(closed()).toBe(1);
   });
-  test(`face and ${setup ? "second teammate" : "role"} guard separately`, async () => {
+  test(`face and ${setup ? "name" : "role"} guard separately`, async () => {
     const closed = await open();
+    const originalName = document.querySelector<HTMLInputElement>("input.jn-name")?.value ?? "";
     const original = document.querySelector<HTMLButtonElement>('.jn-faces [aria-checked="true"]')!;
     await click(document.querySelector<HTMLButtonElement>('.jn-faces [aria-checked="false"]')!);
     await escapeDraft();
     expect(closed()).toBe(0);
     await click(button(/^Cancel/));
     await click(original);
-    await click(setup ? document.querySelector<HTMLButtonElement>(".jn-door")! : button(/^Someone new/));
+    if (setup) await type(document.querySelector<HTMLInputElement>("input.jn-name")!, "Fern");
+    else await click(button(/^Someone new/));
     await escapeDraft();
     expect(closed()).toBe(0);
     await click(button(/^Cancel/));
-    await click(setup ? document.querySelector<HTMLButtonElement>(".jn-door")! : button(/^Engineer/));
+    if (setup) await type(document.querySelector<HTMLInputElement>("input.jn-name")!, originalName);
+    else await click(button(/^Engineer/));
     await escapeDraft();
     expect(closed()).toBe(1);
   });
@@ -322,7 +325,7 @@ test("setup with only Codex: filled in, one tap makes it, then a first ticket; C
   expect(done).toBe(1);
 });
 
-test("setup with two AIs: the second one joins only when tapped; a name that can't be used says so", async () => {
+test("setup with two AIs: only the chosen bot joins; a name that can't be used says so", async () => {
   providers("claude", "codex");
   answers["GET /api/profiles/b/teammate-gallery"] = gallery("claude", ["claude", "codex"]);
   answers["POST /api/profiles/b/teammates/first"] = { default: "rusty", needsFirst: false, teammates: [mate("rusty", "claude", { isDefault: true }), mate("codex", "codex")] };
@@ -334,9 +337,9 @@ test("setup with two AIs: the second one joins only when tapped; a name that can
   expect(document.body.textContent).toContain("@gemini is kept for Gemini");
   expect(button("Welcome Gemini").disabled).toBe(true);
   await type(name, "Rusty");
-  await click(button(/^Codex is signed in too/));
-  await click(button("Welcome Rusty and Codex"));
-  expect(sent[0].body).toEqual({ ai: "claude", name: "Rusty", also: ["codex"] });
+  expect(document.querySelector(".jn-door")).toBeNull();
+  await click(button("Welcome Rusty"));
+  expect(sent[0].body).toEqual({ ai: "claude", name: "Rusty", also: [] });
 });
 
 test("setup with nobody signed in: the free desk, the ways to sign in, and a look around first", async () => {
@@ -693,4 +696,23 @@ test("Settings keeps both picks available for retry after a failed combined save
   expect(sent).toHaveLength(2);
   expect(sent[1]).toEqual(sent[0]);
   expect(button("Save").disabled).toBe(true);
+});
+
+test("saved bots on one Agent use distinct IDs and a missing default requires an explicit pick", async () => {
+  const { NewTicketDialog } = await import("../board/NewTicketDialog");
+  providers("codex");
+  const pip = "a".repeat(32), jay = "b".repeat(32);
+  const teammates = [mate(pip, "codex", { botId: pip, handle: "pip" }), mate(jay, "codex", { botId: jay, handle: "jay" })];
+  const created: string[] = [];
+  await render(createElement(NewTicketDialog, {
+    slug: "demo", mates: { default: null, defaultProblem: "Pick a bot", teammates }, onClose() {}, onAddMate() {}, onSetup() {},
+    async onCreate(input) { created.push(input.teammate!); },
+  }));
+  await type(document.querySelector<HTMLInputElement>("#new-ticket-title")!, "Proof");
+  expect(button(/^Save for later/).disabled).toBe(true);
+  expect(words()).toContain("Pick a bot");
+  expect(words()).not.toContain(pip);
+  await click(button(/@jay$/));
+  await click(button(/^Save for later/));
+  expect(created).toEqual([jay]);
 });

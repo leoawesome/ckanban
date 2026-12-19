@@ -2,7 +2,10 @@ import type { ProviderId } from "../../models";
 
 /** One row of `GET /api/profiles/:slug/teammates` (contracts/api.md "One list of teammates"), the parts the page uses. */
 export interface BoardTeammate {
-  /** Without the @. */
+  botId?: string;
+  handle?: string;
+  eligibleDefault?: boolean;
+  /** Permanent ID for saved bots. */
   name: string;
   /** Its plain name ("Claude", "QA lead"). */
   label: string;
@@ -20,6 +23,8 @@ export interface BoardTeammate {
 
 /** `default`: who new tickets start with; null before the board has teammates. */
 export interface BoardTeammates {
+  defaultProblem?: string | null;
+  legacyOwners?: { name: string; label: string; hidden: boolean }[];
   coreAgent?: string | null;
   coreRevision?: number;
   boardOverride?: string | null;

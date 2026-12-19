@@ -24,7 +24,7 @@ use super::service::{HuddleRunner, Huddles, R};
 use crate::prompts::js;
 use crate::provider::choice::AiInfo;
 use crate::provider::CLAUDE;
-use crate::team::{Fail, seats as squad_seats, templates};
+use crate::team::{Fail, templates};
 
 /// How the user's own start goes in (`Origin::how`): with these people now, or at a time.
 #[derive(Clone, Debug, Default)]
@@ -255,38 +255,29 @@ impl Huddles {
         self.runner().people_now().unwrap_or_else(|| Now { ais: self.team.ais() })
     }
 
-    /// The seats a roster entry gives, with who fills them, without adding anyone to the board.
-    fn seats_of(&self, entry: &Value, own: &[Obj], presets: &[Obj], taken: &[String], ais: &[AiInfo]) -> Vec<Obj> {
-        let mut e = entry.as_object().cloned().unwrap_or_default();
-        let pick = e.shift_remove("teammate");
-        if let Some(seat) = text(&e, "preset").map(str::to_string)
-            && let squad_seats::Fill::Teammate(t) = squad_seats::fill(own, &seat, pick.as_ref().and_then(Value::as_str))
-        {
-            // The handle stays the seat's (as `Team::fill_roster` leaves it): a filling teammate sits under its name.
-            e.insert("preset".into(), t.into());
-        }
-        self.expand(&e, taken, presets, true, true, ais)
-    }
-
-    /// Splits a roster by `only`: the entries that go in, and the seats left out. A name matches a seat by its handle,
-    /// its teammate or the seat's own name in the squad.
-    pub(super) fn split_roster(&self, slug: &str, roster: Vec<Value>, only: &[String], ais: &[AiInfo]) -> R<(Vec<Value>, Vec<Obj>)> {
+    // Allocate before filtering. A handle has precedence over a shared name.
+    pub(super) fn split_roster(&self, roster: Vec<Value>, only: &[String], presets: &[Obj], ais: &[AiInfo]) -> R<(Vec<Value>, Vec<Obj>)> {
         let want: Vec<String> = only.iter().map(|n| n.trim().trim_start_matches('@').to_lowercase()).filter(|n| !n.is_empty()).collect();
         if want.is_empty() {
             return Err(Fail::new(400, "only must name at least one person who goes in"));
         }
-        let (own, presets) = (self.team.own_teammates(slug), self.preset_map(slug));
         let (mut inside, mut out, mut taken, mut found) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let mut expanded = vec![];
         for e in roster {
-            let seats = self.seats_of(&e, &own, &presets, &taken, ais);
-            taken.extend(seats.iter().map(|p| s(p, "handle").to_string()));
-            let asked = e.get("preset").and_then(Value::as_str).unwrap_or("").to_lowercase();
-            let is = |p: &Obj, n: &str| s(p, "handle") == n || s(p, "preset") == n || asked == n;
-            let hit: Vec<&String> = want.iter().filter(|n| seats.iter().any(|p| is(p, n))).collect();
+            for p in self.expand(e.as_object().unwrap(), &taken, presets, true, true, ais) {
+                taken.push(s(&p, "handle").to_string());
+                expanded.push((e.clone(), p));
+            }
+        }
+        for (mut e, p) in expanded {
+            let handle = s(&p, "handle");
+            let hit: Vec<_> = want.iter().filter(|n| handle == n.as_str() || (!taken.contains(n) && (s(&p, "preset") == n.as_str() || s(&p, "botId") == n.as_str()))).cloned().collect();
             if hit.is_empty() {
-                out.extend(seats);
+                out.push(p);
             } else {
-                found.extend(hit.into_iter().cloned());
+                found.extend(hit);
+                e["count"] = json!(1);
+                e["allocated"] = json!(handle);
                 inside.push(e);
             }
         }
@@ -312,14 +303,19 @@ impl Huddles {
 
     /// `meeting_options` from what was read. `rate`: percent of the 5-hour credit per dollar, None without history.
     pub fn options_with(&self, slug: &str, ticket: &str, now: &Now, costs: &HashMap<String, f64>, rate: Option<f64>) -> Value {
-        let (own, presets) = (self.team.own_teammates(slug), self.preset_map(slug));
+        let catalogue = self.team.room_catalogue(slug).ok();
+        let presets = catalogue.as_ref().map(|c| c.agents()).unwrap_or_default();
+        let seats = |e: &Value, taken: &[String]| {
+            let row = catalogue.as_ref()?.resolve(e).ok()?;
+            Some(self.expand(row.as_object()?, taken, &presets, true, true, &now.ais))
+        };
         // Its share before; Some(None): on Claude with no history; None: its AI has no such credit.
         let share = |p: &Obj| -> Option<Option<f64>> { (seat_ai::saved_of(p, &now.ais).provider == CLAUDE).then(|| costs.get(s(p, "preset")).zip(rate).map(|(c, r)| c * r)) };
         let person = |p: &Obj| -> Value {
             let rest = seat_rest(p, &now.ais);
             let ai = seat_ai::saved_of(p, &now.ais).provider;
             json!({
-                "handle": p["handle"], "name": text(p, "preset").unwrap_or(s(p, "handle")), "ai": ai, "lead": b(p, "lead"),
+                "botId": p.get("botId"), "roleId": p.get("roleId"), "role": p.get("role"), "handle": p["handle"], "name": text(p, "preset").unwrap_or(s(p, "handle")), "ai": ai, "lead": b(p, "lead"),
                 "canCome": rest.is_none(), "restsTill": rests_till(rest.as_ref()), "why": rest.as_ref().map(|r| r.why.clone()),
                 "credit": share(p).map(|x| credit(&[x])).unwrap_or(Value::Null),
             })
@@ -343,7 +339,7 @@ impl Huddles {
                 let mut taken: Vec<String> = Vec::new();
                 let mut ps: Vec<Obj> = Vec::new();
                 for e in t.get("roster").and_then(Value::as_array).into_iter().flatten() {
-                    let seats = self.seats_of(e, &own, &presets, &taken, &now.ais);
+                    let Some(seats) = seats(e, &taken) else { return json!({"name": t["name"], "label": t["label"], "purpose":purpose(t), "unavailable":true,"people":[],"of":0,"canCome":0}); };
                     taken.extend(seats.iter().map(|p| s(p, "handle").to_string()));
                     ps.extend(seats);
                 }
@@ -352,7 +348,7 @@ impl Huddles {
                 v
             })
             .collect();
-        let all: Vec<Obj> = own.iter().flat_map(|t| self.seats_of(&json!({ "preset": t["name"] }), &own, &presets, &[], &now.ais)).collect();
+        let all: Vec<Obj> = presets.iter().flat_map(|t| seats(&json!({"botId":t["botId"]}), &[]).unwrap_or_default()).collect();
         let open = self.files.open(slug).iter().rev().find(|h| s(h, "hostTicket") == ticket).map(|h| json!({ "id": s(h, "id"), "waitUntil": text(h, "waitUntil") }));
         json!({ "ticketId": ticket, "squads": squads, "teammates": all.iter().map(person).collect::<Vec<_>>(), "open": open })
     }
@@ -408,7 +404,15 @@ impl Huddles {
         }
         // The user's own only: the gallery still has the one a deleted teammate was made from.
         let have: Vec<String> = self.team.own_teammates(slug).iter().map(|p| s(p, "name").to_string()).collect();
-        Some(participants(h).into_iter().filter(|p| s(p, "kind") == "agent").filter_map(|p| text(p, "preset")).filter(|n| !have.iter().any(|x| x == n)).map(str::to_string).collect())
+        let bots = self.team.room_catalogue(slug).ok();
+        Some(participants(h).into_iter().filter_map(|p| {
+            if s(p, "kind") != "agent" { return None; }
+            if let Some(id) = text(p, "botId") {
+                return (!bots.as_ref().is_some_and(|c| c.bots.select(id).is_ok())).then(||id.to_owned());
+            }
+            let name = text(p, "preset")?;
+            (!have.iter().any(|x|x == name)).then(||name.to_owned())
+        }).collect())
     }
 
     /// A teammate was renamed (on `boards`; None inside: every board): seats of open meetings name it by its new name,
@@ -420,9 +424,9 @@ impl Huddles {
         super::service::spawn_blocking(move || {
             me.op(|me| {
                 for slug in &boards {
-                    for h in me.files.open(slug).iter().filter(|h| participants(h).iter().any(|p| text(p, "preset") == Some(old.as_str()))) {
+                    for h in me.files.open(slug).iter().filter(|h| participants(h).iter().any(|p| !p.contains_key("botId") && text(p, "preset") == Some(old.as_str()))) {
                         let _ = me.update(slug, s(h, "id"), |x| {
-                            for p in list_mut(x, "participants").iter_mut().filter_map(Value::as_object_mut).filter(|p| text(p, "preset") == Some(old.as_str())) {
+                            for p in list_mut(x, "participants").iter_mut().filter_map(Value::as_object_mut).filter(|p| !p.contains_key("botId") && text(p, "preset") == Some(old.as_str())) {
                                 p.insert("preset".into(), new.clone().into());
                             }
                         });

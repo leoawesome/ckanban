@@ -4,7 +4,8 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Daemon, startDaemon, until } from "./daemon";
+import { type Daemon, until } from "./daemon";
+import { defaultId, startRoomDaemon as startDaemon } from "./huddle-bots";
 import { phone, writeRemoteJson } from "./phone";
 import { Scripts, scriptDir, startedFeature, sessionSaved, settled, view } from "./runs";
 
@@ -83,7 +84,7 @@ test("a live huddle elsewhere blocks and consumes the condition, stopped allows 
     await d.api("POST", "/api/profiles", { name: "Other", path: folder });
     const host = (await d.api("POST", other + "/tickets", { title: "Discussion", body: "" })).data.id;
     await d.api("POST", other + "/huddle-presets", { name: "reader", prompt: "Read.", provider: "claude" });
-    const h = await d.api("POST", other + "/huddles", { ticketId: host, roster: [{ preset: "reader" }], topic: "Check" });
+    const h = await d.api("POST", other + "/huddles", { ticketId: host, roster: [{ botId: defaultId, role: "Reader", prompt: "Read." }], topic: "Check" });
     expect(h.status).toBe(201);
     const body = command(conditional);
     const blocked = await ui(d, path, body);
@@ -102,7 +103,7 @@ test("a live huddle elsewhere blocks and consumes the condition, stopped allows 
     expect((await state(d)).mode).toBeNull();
     const request = command(conditional);
     const quick = await ui(d, base + "/chats", request);
-    expect(quick.status).toBe(201);
+    expect(quick.status, quick.text).toBe(201);
     await replace(d);
     const chat = base + "/chats/" + quick.data.id;
     await confirmed(d, chat);

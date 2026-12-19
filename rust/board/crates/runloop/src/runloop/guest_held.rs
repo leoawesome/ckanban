@@ -242,7 +242,7 @@ impl RunLoop {
                     let till = stub.get("restsTill").and_then(Value::as_str).and_then(ckanban_core::time::parse_date);
                     self.mark_gone(&slug, &t.id, &stub, false, held_line(stub.get("ai").and_then(Value::as_str).unwrap_or_default(), &super::guest::who_name(&pick), till, now));
                     // What it runs on now: its teammate may have another AI since.
-                    let (_, on, _, _) = self.guest_ai(&slug, &pick, ais, profile.as_ref());
+                    let (_, on, _, _) = self.guest_ai(&slug, &pick, ais, profile.as_ref(), stub.get("botSeat"));
                     let same = stub.get("ai").and_then(Value::as_str) == Some(on.ai);
                     let free = choice::can_run(ais, on.ai);
                     // After a restart another AI's meter says nothing until it is asked: the reset it named still counts.

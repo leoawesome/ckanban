@@ -73,13 +73,17 @@ pub fn outside_refusal(ai: &str) -> Option<String> {
     Some(format!("This job reads text from outside, and {name} {why}. So nobody on {name} can do it."))
 }
 
-const NOBODY: &str = "Nobody on this board can do this job: it reads text from outside, which a teammate on Codex or Grok can't. Add a teammate on Claude or Gemini.";
+const NOBODY: &str = "Choose a saved bot on Claude or Gemini for this job. Its owner is missing or cannot read text from outside.";
 
 /// The teammate that does `job`, its AI settled on `ais`: the saved one, else the default, else the first other one that
 /// is set up (then any), in the AIs' usual order; each only if it may. None: nobody may.
 fn does_job(who: &Who, job: &str, ais: &[AiInfo]) -> Option<Obj> {
     let settled = |r: &Obj| runs_on(r, ais);
     let may = |r: &Obj| outside_refusal(ai_of_row(r)).is_none();
+    if who.personal {
+        let row = if who.has_job(job) { who.saved_job(job) } else { who.starter().and_then(|id| who.choice(id)) };
+        return row.map(settled).filter(may);
+    }
     let first = who.saved_job(job).into_iter().chain(who.default()).map(settled).find(may);
     first.or_else(|| {
         let ready = |r: &Obj| ais.iter().any(|a| a.id == ai_of_row(r) && a.ready);
@@ -92,6 +96,9 @@ impl Team {
     /// The teammates all boards have with their default and jobs; None before the one-time move, with files that can't
     /// be read, or before there is a default or somebody picked for `job`.
     fn who_everywhere(&self, job: &str) -> Option<Who> {
+        if let Some(w) = self.personal_who(None) {
+            return Some(w);
+        }
         read_object_strict(&self.dir.root.join(MOVED_FILE)).ok()??;
         let rows = layers::merge_layers(&[], &self.level_presets(None), &[]);
         let who = Who::new(rows, read_global(&self.dir.root).as_ref(), None);
@@ -158,14 +165,18 @@ impl Team {
         if who.is_waiting() {
             return Err(Fail::new(409, WAITING));
         }
-        let name = presets::preset_name(name);
-        let Some(row) = who.get(&name) else { return Err(Fail::new(404, format!("no teammate \"{name}\" on this board"))) };
+        let name = presets::assignment_id(name);
+        let Some(row) = who.choice(&name) else { return Err(Fail::new(404, format!("no teammate \"{name}\" on this board"))) };
         let shared = text(row, "source") == Some("global") || text(row, "base") == Some("global");
         if level == Level::Global && !shared {
             return Err(Fail::new(400, format!("@{name} is only on this board, so it can't do a job for all boards")));
         }
         // For all boards: as all boards have it, not this board's own version.
-        let row = if level == Level::Global { layers::find(&self.level_presets(None), &name).cloned().unwrap_or_else(|| row.clone()) } else { row.clone() };
+        let row = if !who.personal && level == Level::Global {
+            layers::find(&self.level_presets(None), &name).cloned().unwrap_or_else(|| row.clone())
+        } else {
+            row.clone()
+        };
         let row = runs_on(&row, &self.ais());
         match outside_refusal(ai_of_row(&row)).filter(|_| job == ALERTS || job == SMALL) {
             Some(why) => Err(Fail::new(409, format!("@{name} can't do it. {why}"))),
@@ -177,6 +188,7 @@ impl Team {
     /// (`mirror`).
     pub fn set_job(&self, slug: &str, job: &str, name: &str, level: Level) -> Result<(), Fail> {
         let level = if job == ALERTS { Level::Global } else { level };
+        let _guard = self.naming();
         let row = self.may_do(slug, name, job, level)?;
         self.put_job(slug, job, &row, level)?;
         if level == Level::Global && job == SMALL {

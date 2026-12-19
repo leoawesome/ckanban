@@ -5,6 +5,7 @@ import type { DeskState } from "../desk/desk";
 /** The parts of a teammate (GET /teammates) these rules read. */
 export interface MateFacts {
   name: string;
+  handle?: string;
   label?: string;
   does?: string;
   isDefault: boolean;
@@ -31,8 +32,8 @@ export const FIND_FROM = 13;
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** Default first, then A to Z by handle, so nobody moves around. */
-export const teamOrder = <T extends Pick<MateFacts, "name" | "isDefault">>(list: T[]): T[] =>
-  [...list].sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || a.name.localeCompare(b.name));
+export const teamOrder = <T extends Pick<MateFacts, "name" | "handle" | "isDefault">>(list: T[]): T[] =>
+  [...list].sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || (a.handle ?? a.name).localeCompare(b.handle ?? b.name));
 
 const placeCount = (m: MateFacts) => {
   const c = m.counts;
@@ -47,7 +48,7 @@ export const isResting = (m: MateFacts) => !m.canWork;
 export function filterMates<T extends MateFacts>(list: T[], filter: Filter, q: string): T[] {
   const s = q.trim().toLowerCase().replace(/^@/, "");
   return list.filter((m) => (filter === "busy" ? isBusy(m) : filter === "rest" ? isResting(m) : true)
-    && (!s || [m.name, m.label ?? "", m.does ?? ""].some((x) => x.toLowerCase().includes(s))));
+    && (!s || [m.handle ?? m.name, m.label ?? "", m.does ?? ""].some((x) => x.toLowerCase().includes(s))));
 }
 
 /** "16:00" (today) or "Tue 16:00". `clock` formats a time of day; `now` for tests. */
@@ -180,7 +181,7 @@ export function placesNote(places: Pick<PlaceFacts, "kind">[]): string | null {
 /** What the Right now section says when it is somewhere nowhere. */
 export function nowhereText(m: MateFacts, clock: (iso: string) => string, now = Date.now()): string {
   if (!m.canWork) return restText(m, clock, now);
-  return m.jobs?.length ? "On no desk. Its jobs run by themselves." : `Free. Ask it over with @${m.name} on any ticket.`;
+  return m.jobs?.length ? "On no desk. Its jobs run by themselves." : `Free. Ask it over with @${m.handle ?? m.name} on any ticket.`;
 }
 
 /** The taker each hand-over key starts with: the one picked, else the new default the user just chose (the sheet says

@@ -1,0 +1,158 @@
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { afterAll, expect, test } from "bun:test";
+GlobalRegistrator.register({ width: 390, height: 844 });
+afterAll(() => GlobalRegistrator.unregister());
+const { createRoot } = await import("react-dom/client");
+const { flushSync } = await import("react-dom");
+const { BotEditor, BotProfile } = await import("./BotProfile");
+const { ScheduleRoutines } = await import("./BotRoutines");
+const { BotNavigation } = await import("./botHome");
+
+async function until<T>(read: () => T | null | undefined | false) {
+  for (let i = 0; i < 80; i++) {
+    const result = read();
+    if (result) return result;
+    await Bun.sleep(5);
+  }
+  throw Error(document.body.innerText);
+}
+
+test("Both routines start enabled and can be changed independently", async () => {
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  try {
+    flushSync(() => root.render(<BotEditor slug="red" ais={[]} saved={() => {}} onClose={() => {}} />));
+    const checks = [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+    expect(checks.map((c) => c.checked)).toEqual([true, true]);
+    checks[1].click();
+    expect(checks.map((c) => c.checked)).toEqual([true, false]);
+  } finally {
+    root.unmount();
+  }
+});
+
+test("Team and Schedules share the routine revision and open only an editable draft on this board", async () => {
+  const original = globalThis.fetch;
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  const requests: { path: string; body: any }[] = [];
+  const agent = { provider: "claude", effort: null, model: null };
+  const profile = { name: "pip", label: "Pip", agent, does: "" };
+  const page = { text: "", revision: 0 };
+  const home = {
+    profile,
+    snapshot: { soul: page, memory: page, boardSoul: page, boardMemory: page },
+    access: { agent, connections: [] },
+    activity: { idle: true, cursor: 0 },
+    revision: 17,
+  };
+  const suggestion = {
+    board: "red",
+    key: "a",
+    action: "Review change",
+    reason: "Layout updated",
+    source: "project",
+    reference: { label: "Fix filters" },
+  };
+  const view = {
+    revision: 3,
+    look: { enabled: true, cadence: "4h" },
+    memory: { enabled: true, cadence: "daily" },
+    sources: { details: [] },
+    suggestions: [suggestion, { ...suggestion, board: "blue", action: "Private" }],
+  };
+  let draft = "";
+  globalThis.fetch = (async (path: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    requests.push({ path, body });
+    if (body.action === "set") {
+      view.revision++;
+      Object.assign(view.look, body.settings);
+    }
+    if (body.action === "draft")
+      return Response.json({ profile: "red", teammate: "bot1", title: suggestion.action, body: suggestion.reason });
+    return Response.json(path.endsWith("/routines") ? view : home);
+  }) as any;
+  const toggles = () => [...document.querySelectorAll<HTMLButtonElement>('[role="switch"][aria-label="Look around"]')];
+  try {
+    root.render(
+      <BotNavigation.Provider
+        value={{
+          draft: (d) => {
+            draft = d.title;
+          },
+          schedules() {},
+          connections() {},
+        }}
+      >
+        <BotProfile slug="red" id="bot1" ais={[]} refreshTeam={() => {}} />
+        <ScheduleRoutines slug="red" bots={[{ value: "bot1", label: "Pip" }]} initial="bot1" />
+      </BotNavigation.Provider>,
+    );
+    await until(() => toggles().length === 2);
+    expect(document.body.innerText).not.toContain("Private");
+    expect(document.body.innerText).toContain("Fix filters");
+    toggles()[1].click();
+    await until(() => toggles().every((b) => b.getAttribute("aria-checked") === "false"));
+    expect(requests.find((r) => r.body.action === "set")?.body).toEqual({
+      action: "set",
+      revision: 3,
+      job: "look",
+      settings: { enabled: false },
+    });
+    expect(draft).toBe("");
+    [...document.querySelectorAll("button")].find((b) => b.textContent === "Open in New ticket")!.click();
+    await until(() => draft);
+    expect(draft).toBe("Review change");
+    expect(requests.every((r) => r.path.startsWith("/api/profiles/red/bot-homes/bot1"))).toBe(true);
+  } finally {
+    root.unmount();
+    globalThis.fetch = original;
+  }
+});
+
+test("home retry sends only the saved token and replaces the incomplete status", async () => {
+  const original = globalThis.fetch;
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  const agent = { provider: "claude", effort: null, model: null };
+  const page = { text: "", revision: 0 };
+  const requests: unknown[] = [];
+  const source = globalThis.EventSource;
+  globalThis.EventSource = class extends EventTarget { close() {} } as any;
+  globalThis.fetch = (async (path: string, init: RequestInit) => {
+    if (path.endsWith("/message")) {
+      requests.push(JSON.parse(String(init.body)));
+      return Response.json({});
+    }
+    const complete = requests.length > 0;
+    if (path.includes("/conversation")) return Response.json({
+      start: 0,
+      entries: [
+        { role: "user", text: "Original question", uuid: "1" },
+        { role: "assistant", uuid: "2", ...(complete ? { text: "Finished reply" }
+          : { text: "Reply incomplete.", incomplete: true, retry: "attempt" }) },
+      ],
+    });
+    if (path.endsWith("/routines")) return Response.json({ look: {}, memory: {}, sources: { details: [] }, suggestions: [] });
+    return Response.json({
+      profile: { name: "pip", label: "Pip", agent, does: "" },
+      snapshot: { soul: page, memory: page, boardSoul: page, boardMemory: page },
+      access: { agent, connections: [] },
+      activity: { idle: true, cursor: Number(complete) },
+      chat: { id: "homebot1", homeRetry: complete ? undefined : "attempt" },
+    });
+  }) as any;
+  const button = (label: string) => [...document.querySelectorAll("button")].find((b) => b.textContent === label);
+  try {
+    root.render(<BotProfile slug="red" id="bot1" ais={[]} refreshTeam={() => {}} />);
+    (await until(() => button("Chat"))).click();
+    (await until(() => button("Retry last question with Claude"))).click();
+    await until(() => document.body.innerText.includes("Finished reply"));
+    expect(requests).toEqual([{ retry: "attempt" }]);
+    expect(document.body.innerText.match(/Original question/g)).toHaveLength(1);
+    expect(document.body.innerText).not.toContain("Reply incomplete");
+    expect(button("Retry last question with Claude")).toBeUndefined();
+  } finally {
+    root.unmount();
+    globalThis.EventSource = source;
+    globalThis.fetch = original;
+  }
+});

@@ -109,6 +109,7 @@ pub struct Schedules {
     ticking: AtomicBool,
     /// Jobs left running by the last board were looked at (`recover`, before the first job tick).
     jobs_recovered: AtomicBool,
+    pub routines: std::sync::OnceLock<Arc<dyn Fn() + Send + Sync>>,
     shim: Mutex<Option<PathBuf>>,
 }
 
@@ -174,6 +175,7 @@ impl Schedules {
             grants: Mutex::new(HashMap::new()),
             ticking: AtomicBool::new(false),
             jobs_recovered: AtomicBool::new(false),
+            routines: Default::default(),
             shim: Mutex::new(None),
         });
         // A pending restart waits for running commands, so it doesn't cut them off.
@@ -197,6 +199,10 @@ impl Schedules {
     /// `set_team`. A few small files.
     pub fn teammates(&self, slug: &str) -> Vec<Obj> {
         let Some(t) = self.team.get() else { return Vec::new() };
+        let w = t.who(slug);
+        if w.personal {
+            return w.rows.iter().chain(&w.archive).cloned().collect();
+        }
         t.teammates(slug).into_iter().filter(|p| p.get("name").and_then(Value::as_str).is_some_and(|n| n != "main")).collect()
     }
 
@@ -375,7 +381,7 @@ impl Schedules {
         };
         // The jobs tick looks at what the last board left running first (`recover`).
         let tasks = vec![
-            every("scheduler", tick.unwrap_or(30_000), |s| s.tick_schedules()),
+            every("scheduler", tick.unwrap_or(30_000), |s| { s.tick_schedules(); if let Some(f) = s.routines.get() { f(); } }),
             every("jobs", tick.unwrap_or(30_000), |s| s.tick_jobs()),
             every("automations", tick.unwrap_or(60_000), |s| s.tick_loops()),
         ];

@@ -475,6 +475,19 @@ impl Tickets {
     /// Schedules take Team::naming before the fire lock. Never take it again under that lock.
     pub fn create_under_naming(&self, slug: &str, input: Map<String, Value>) -> Result<Arc<Tk>, Refusal> {
         let mut input = input;
+        if let Some(w) = self.team().map(|t| t.who(slug)).filter(|w| w.personal)
+            && !truthy(input.get("scheduleId"))
+            && !truthy(input.get(EXTRA_FIELDS).and_then(|v| v.get("teammate")))
+        {
+            let id = match input.get("provider").and_then(Value::as_str) {
+                Some(a) => w.for_agent(a).and_then(|r| r.get("name")?.as_str()),
+                None => w.starter(),
+            }
+            .ok_or_else(|| (409, "Choose a saved bot".into()))?;
+            let mut seat = self.hooks().seat_fields(slug, id)?;
+            seat.retain(|_, v| !v.is_null());
+            super::task_who::put_seat(&mut input, seat);
+        }
         if !truthy(input.get("tool")) && !truthy(input.get("provider")) && !truthy(input.get(EXTRA_FIELDS).and_then(|v| v.get("teammate")))
             && let Some(team) = self.team()
             && let Some(name) = team.who(slug).starter()
@@ -925,7 +938,15 @@ impl Tickets {
         }
         match t.s("provider").filter(|p| crate::provider::known_provider(p)) {
             Some(own) => own.to_string(),
-            None => self.inherited_provider(slug, t, profile),
+            None => {
+                if let Some(w) = self.team().map(|t| t.who(slug)).filter(|w| w.personal)
+                    && let Some(r) = self.at_desk(slug, t, profile, &w).and_then(|s| s.row)
+                    && let Some(p) = self.runs_on(r)
+                {
+                    return p.into();
+                }
+                self.inherited_provider(slug, t, profile)
+            }
         }
     }
 
@@ -938,7 +959,7 @@ impl Tickets {
             return None;
         }
         let who = team.who(slug);
-        if who.is_waiting() || who.default().is_some() {
+        if who.personal || who.is_waiting() || who.default().is_some() {
             return None;
         }
         let ais = team.ais();

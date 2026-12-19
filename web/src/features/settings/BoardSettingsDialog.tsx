@@ -1,3 +1,4 @@
+import { botNames } from "../../hooks/botNames";
 // Board settings for an existing board: a window over the board (Modal, the Automations frame) with the six sections
 // in a side list, each with a one-line summary, and the open section on the right. One Save at the bottom covers the
 // whole window. Phone: full screen, the section list first; a tap opens that section on its own screen with a back
@@ -157,7 +158,7 @@ export function BoardSettingsDialog({ profile, onClose, onSaved, onDeleted, onOp
   const inUse = aisInUse(list, f);
   const summary: Record<SectionId, string> = {
     general: generalSummary(f.name, f.keepAwake, machine()),
-    ai: aiSummary(starter ? `@${starter}` : AI_NAMES[f.boardAi], 1 + aiCards(list, f).length),
+    ai: aiSummary(starter ? `@${botNames(team.list)(starter)}` : AI_NAMES[f.boardAi], 1 + aiCards(list, f).length),
     tasks: "Teammates, models and effort",
     work: workSummary(f.shownWorkspace === "folder", f.folderTurns, f.setupCommand),
     checks: checksSummary(f.doneCheck, f.cap),

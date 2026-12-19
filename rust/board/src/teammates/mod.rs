@@ -152,6 +152,9 @@ impl Teammates {
     }
 
     fn run(self: &Arc<Self>, slug: &str, ask: &Ask, call: &Call, agent: Option<&str>) -> Result<Value, Refused> {
+        if matches!(ask, Ask::Delete(_) | Ask::UndoDelete | Ask::Handover(_)) && self.team.personal_enabled() {
+            return Err(refused(409, "Use hide or restore to keep existing work."));
+        }
         match ask {
             Ask::Manage => self.manage(slug, &body(call)?, agent),
             Ask::List => self.list(slug),
@@ -205,7 +208,7 @@ impl Teammates {
 
     /// `GET teammates/:name/now`.
     fn now_of(&self, slug: &str, name: &str) -> Result<Value, Refused> {
-        let name = crate::team::presets::preset_name(name);
+        let name = crate::team::presets::assignment_id(name);
         let who = self.team.who(slug);
         let Some(row) = who.get(&name) else { return Err(refused(404, format!("no teammate \"{name}\" on this board"))) };
         let work = self.team.work_of(&crate::team::ai_rows::runs_on(row, &self.team.ais()));

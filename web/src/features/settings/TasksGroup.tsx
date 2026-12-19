@@ -1,3 +1,4 @@
+import { botNames } from "../../hooks/botNames";
 // Board settings → Who does tasks: the main ticket's model, then one row per kind of task with who does
 // it (a copy of whoever is at the desk, or a teammate), its model and its effort. On a phone each row is a block
 // (styles.css .bset-tasks). What a row means and saves: taskWho.ts.
@@ -61,6 +62,7 @@ export function TasksGroup({ f, team, list, inUse }: { f: BoardForm; team: Retur
     <DeskFace mate={deskMate(handle, { ai, saved })} state={resting ? "resting" : "plain"} size={FACE} still />;
   const who = (icon: ReactNode, name: string) => <span className="bset-who">{icon}<span className="bset-who-n">{name}</span></span>;
 
+  const handle = botNames(mates);
   const options = (w: TaskWho, review: boolean): SelectOption<string>[] => [
     review
       ? { value: COPY, label: who(<span className="bset-who-any" aria-hidden="true"><TeamIcon size={14} /></span>, "Another teammate than the builder"), hint: "A reviewer first. If nobody else can work: a copy of whoever is at the desk" }
@@ -68,17 +70,17 @@ export function TasksGroup({ f, team, list, inUse }: { f: BoardForm; team: Retur
     ...(mates?.teammates ?? []).map((m, i) => {
       const info = infoOf(m.runsOn.ai);
       // Its plain name only where it says more than the handle ("Momo"), its AI only where that isn't the handle.
-      const plain = m.label.toLowerCase().replace(/[^a-z0-9]+/g, "-") === m.name ? "" : m.label;
+      const plain = m.label.toLowerCase().replace(/[^a-z0-9]+/g, "-") === handle(m.name) ? "" : m.label;
       const runs = m.aiOf === m.name ? "" : `${plain ? "runs" : "Runs"} on ${m.runsOn.aiName}`;
       const hint = cant(m, info, now) ?? ([plain, runs].filter(Boolean).join(" · ") || undefined);
       return {
-        value: m.name, label: who(face(m.name, m.runsOn.ai, rests(m)), `@${m.name}`), hint,
+        value: m.name, label: who(face(m.name, m.runsOn.ai, rests(m)), `@${handle(m.name)}`), hint,
         disabled: m.name !== w.value && !aiUsable(m.runsOn.ai, info), dividerBefore: i === 0,
       };
     }),
-    ...loneAis(ais, w, mates).map(({ value, ai }) => ({ value, label: who(face(ai, ai), AI_NAMES[ai]), disabled: value !== w.value && !aiUsable(ai, infoOf(ai)) })),
+    ...loneAis(ais, w, mates).filter(o => o.value === w.value).map(({ value, ai }) => ({ value, label: who(face(ai, ai), AI_NAMES[ai]), disabled: true })),
     // Saved, but the list doesn't have it: still loading, or deleted since.
-    ...(w.value && !w.mate && !w.value.startsWith("ai:") ? [{ value: w.value, label: who(face(w.value, w.ai), `@${w.value}`), hint: w.gone ? "No longer on this board" : undefined }] : []),
+    ...(w.value && !w.mate && !w.value.startsWith("ai:") ? [{ value: w.value, label: who(face(w.value, w.ai), `@${handle(w.value)}`), disabled: true, hint: w.gone ? "No longer on this board" : undefined }] : []),
   ];
 
   return (
@@ -109,7 +111,7 @@ export function TasksGroup({ f, team, list, inUse }: { f: BoardForm; team: Retur
             const review = kind === "review";
             // What an open model or effort comes to: this row's teammate, else whoever new tickets start with.
             const mate = w.value === COPY ? copyMate : w.mate;
-            const ai = w.ai ?? f.boardAi;
+            const ai = w.ai ?? copyMate?.runsOn.ai ?? f.boardAi;
             const info = infoOf(ai);
             const usual = usualPick(kind, ai, mate, ai === "claude" ? null : f.aiDefaults[ai as OtherAi]);
             const model = usual.model ?? defaultAiModel(info);
@@ -119,7 +121,7 @@ export function TasksGroup({ f, team, list, inUse }: { f: BoardForm; team: Retur
             const open = w.value === COPY && (ownModelKind(kind) || review) ? (review ? "Usual" : "Its own") : null;
             const forWho = open && AI_NAMES[ai];
             const listAi = w.ai ?? "claude";
-            const note = w.gone ? `Gone: ${w.ai ? AI_NAMES[w.ai] : "the default teammate"} does it` : w.mate ? cant(w.mate, infoOf(w.mate.runsOn.ai), now) : null;
+            const note = w.gone ? "Unavailable. Choose a bot for new tasks." : w.mate ? cant(w.mate, infoOf(w.mate.runsOn.ai), now) : null;
             return (
               <tr key={kind}>
                 <td className="bset-task-name"><b>{label}</b><small>{what}</small></td>

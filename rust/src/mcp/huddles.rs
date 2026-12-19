@@ -31,6 +31,11 @@ pub async fn run(name: &str, a: &Value, cx: &Ctx) -> Option<R<String>> {
         "propose_huddle" => propose_huddle(a, cx).await,
         "start_huddle" => start_huddle(a, cx).await,
         "create_teammate" | "manage_teammate" => teammate_action(name == "manage_teammate", a, cx).await,
+        "bot_routines" => async {
+            let slug=cx.slug(a).await?;
+            Ok(cx.client.routines(&slug,req_str(a,"id")?,a).await?.to_string())
+        }.await,
+        "list_bots" => list_bots(a, cx).await,
         "list_huddle_presets" => list_huddle_presets(a, cx).await,
         "save_huddle_preset" => save_huddle_preset(a, cx).await,
         "propose_teammate" => propose_teammate(a, cx).await,
@@ -681,14 +686,6 @@ fn gallery_text(g: &Value) -> String {
     let d = get(g, "default").cloned().unwrap_or(Value::Null);
     let ai = s(&d, "provider").unwrap_or("claude");
     let new_on = runs_on(ai, s(&d, "model"), s(&d, "effort"));
-    let entries = arr(g, "entries")
-        .iter()
-        .map(|e| {
-            let have = get(e, "have").filter(|h| !h.is_null()).map(|h| format!(" (the user's @{} fills it)", sh(h, "name"))).unwrap_or_default();
-            format!("- {}: {}{have}", sh(e, "name"), sh(e, "about"))
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
     let ais = ais_of(g)
         .iter()
         .map(|i| {
@@ -713,17 +710,17 @@ fn gallery_text(g: &Value) -> String {
         .collect::<Vec<_>>()
         .join("\n");
     format!(
-        "\n\nGallery (built-in teammates; a roster or squad may name them: a teammate the user made from one fills its seat, and the board adds one it doesn't have when the huddle starts). New ones run on {new_on} {}:\n{entries}\n\nAIs on this board (provider, model and effort for save_huddle_preset and propose_teammate, in each AI's own names):\n{ais}",
+        "\n\nGallery defaults for new teammates: {new_on} {}\n\nAIs on this board (provider, model and effort for save_huddle_preset and propose_teammate, in each AI's own names):\n{ais}",
         sh(&d, "reason")
     )
 }
 
 async fn list_huddle_presets(a: &Value, cx: &Ctx) -> R<String> {
     let slug = cx.slug(a).await?;
-    let (ps, ts, g) = tokio::join!(cx.client.list_huddle_presets(&slug), cx.client.list_huddle_templates(&slug), cx.client.teammate_gallery(&slug));
+    let (ps, ts, g) = tokio::join!(cx.client.huddle_roles(&slug), cx.client.list_huddle_templates(&slug), cx.client.teammate_gallery(&slug));
     let ps = ps?;
     let ts = ts.ok().and_then(|t| t.as_array().cloned()).unwrap_or_default();
-    let lines = ps.as_array().map(|l| l.iter().map(|p| presets::preset_line(&obj(p))).collect::<Vec<_>>().join("\n")).unwrap_or_default();
+    let lines = format!("Use one row per session with botId and optionally one roleId. Repeat botId for separate roles.\n{ps}");
     let squads = if ts.is_empty() {
         String::new()
     } else {
@@ -737,6 +734,18 @@ async fn list_huddle_presets(a: &Value, cx: &Ctx) -> R<String> {
         Err(_) => format!("\n\nGallery (built-in teammates; a roster may name them too): {}", gallery_names().join(", ")),
     };
     Ok(format!("Teammates (huddle presets) on board {slug}:\n{lines}{shelf}{squads}"))
+}
+
+async fn list_bots(a: &Value, cx: &Ctx) -> R<String> {
+    let slug = cx.slug(a).await?;
+    let team = cx.client.bots(&slug).await?;
+    let rows: Vec<_> = team["teammates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|r| json!({"id":r["botId"],"handle":r["handle"],"label":r["label"],"does":r["does"],"runsOn":r["runsOn"],"canWork":r["canWork"],"why":r["why"]}))
+        .collect();
+    Ok(json!({"default":team["default"],"bots":rows}).to_string())
 }
 
 async fn teammate_action(manage: bool, a: &Value, cx: &Ctx) -> R<String> {
@@ -755,7 +764,7 @@ async fn teammate_action(manage: bool, a: &Value, cx: &Ctx) -> R<String> {
     if manage { return Ok(result.to_string()); }
     let verb = if result["created"] == true { "Created" } else { "Reused" };
     let p = &result["teammate"];
-    let name = sh(p, "name");
+    let name = if p["handle"].is_string() { sh(p, "handle") } else { sh(p, "name") };
     let place = if p["source"] == "global" { "on all boards".to_string() } else { format!("on board {slug}") };
     Ok(format!("{verb} @{name} {place}. Tag @{name} in chat. Settings: {p}"))
 }

@@ -230,6 +230,7 @@ export const api = {
   /** Finished tickets matching the board search (text and/or tags). */
   searchDone: (slug: string, q: string, tags: string[]) => req<TicketPage>("GET",
     `${t(slug)}?scope=search&q=${encodeURIComponent(q)}${tags.length ? `&tags=${tags.map(encodeURIComponent).join(",")}` : ""}`),
+  huddleRoles: (slug: string) => req<import("./types/huddle").HuddleRoles>("GET", `/api/profiles/${encodeURIComponent(slug)}/huddle-roles`),
   huddlePresets: (slug: string) => req<HuddlePreset[]>("GET", `/api/profiles/${encodeURIComponent(slug)}/huddle-presets`),
   /** scope: global (every board) or this board. */
   saveHuddlePreset: (slug: string, p: Partial<Omit<HuddlePreset, keyof LayerInfo>> & { name: string }, scope: Level) =>

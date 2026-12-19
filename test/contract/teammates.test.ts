@@ -1,9 +1,10 @@
+import { rollBackTeam, startLegacyDaemon } from "./legacy-team";
 // Outside-in contract: every AI is an ordinary teammate (contracts/api.md "One list of teammates", contracts/data-files.md
 // teammates.json and teammates-moved.json). An older data folder gets its AIs' own teammates once at start, without any
 // board changing model or AI: cut off halfway, started again and again, with a damaged board file, with one board that
 // has its own model, and on a Mac where only Codex is signed in. Runs, guests and the older settings use the teammates.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
@@ -35,6 +36,7 @@ function oldFolder(home: string, project: string) {
   write(join(home, "avatars.json"), { claude: { animal: "cat", name: "Momo" } });
 }
 
+const botsFile = (d: Daemon) => join(d.home, "bots-v1", "active", "index.json");
 const MARK = "teammates-moved.json";
 const moved = (d: Daemon, left = 0) => until(() => existsSync(join(d.home, MARK)) && read(join(d.home, MARK)).left.length === left, 45_000, "the move").catch((e) => {
   throw new Error(`${e.message}\n${d.log().split("\n").filter((l) => /teammate|board .* keeps/.test(l)).join("\n")}`);
@@ -69,7 +71,7 @@ describe("an older data folder", () => {
   let d: Daemon;
   let before: Record<string, string>;
   beforeAll(async () => {
-    d = await startDaemon({ before: ({ home, project }) => { oldFolder(home, project); before = touched(home); } });
+    d = await startLegacyDaemon({ before: ({ home, project }) => { oldFolder(home, project); before = touched(home); } });
     await moved(d);
   }, 90_000);
   afterAll(async () => { await d?.stop(); }, 30_000);
@@ -105,11 +107,15 @@ describe("an older data folder", () => {
   }, 60_000);
 
   test("started again, and after a stop halfway, it ends the same", async () => {
+    await until(() => existsSync(botsFile(d)), 45_000, "personal bots");
+    const bots = read(botsFile(d));
+    expect(bots.bots.map((b: any) => b.origin)).toEqual(["codex", "claude"]);
     const done = touched(d.home);
     await restart(d);
     await d.respawn();
     await Bun.sleep(1500);
     expect(touched(d.home)).toEqual(done);
+    expect(read(botsFile(d))).toEqual(bots);
     // As if the board had stopped before delta's own version, the settings and the default: the next start does the rest.
     await restart(d);
     for (const f of [MARK, "teammates.json", join("profiles", "delta", "huddle-presets.json")]) rmSync(join(d.home, f));
@@ -216,7 +222,7 @@ describe("the user's own teammates at the desk", () => {
   let d: Daemon;
   const own = (name: string, more: object) => ({ name, prompt: `I am ${name}.`, provider: "claude", model: "sonnet", effort: "low", providerPicked: true, gallery: null, mode: "tagged", workspace: "shared", lead: false, canEdit: false, addedBy: null, addedAt: null, ...more });
   beforeAll(async () => {
-    d = await startDaemon({
+    d = await startLegacyDaemon({
       env: { FAKE_ENV_PREFIXES: "CKANBAN_TICKET" },
       before: ({ home, project }) => {
         for (const b of ["ren", "old", "new", "main", "late", "sub"]) board(home, project, b, { model: "opus", effort: "high" });
@@ -314,6 +320,7 @@ test("a board with a damaged file waits, the others move, and it follows once it
     write(join(d.home, "profiles", "alpha", "huddle-presets.json"), []);
     await d.respawn();
     await moved(d);
+    await rollBackTeam(d);
     expect(mate(await people(d, "alpha"), "codex")).toMatchObject({ isDefault: true, runsOn: { model: "gpt-6.1-sol", effort: "high" } });
   } finally {
     await d.stop();
@@ -324,7 +331,7 @@ test("only Codex signed in: Codex is the default, and Claude has no teammate", a
   const dir = mkdtempSync(join(tmpdir(), "ck-contract-solo-"));
   const out = join(dir, "signed-out.json");
   write(out, { signedOut: true });
-  const d = await startDaemon({
+  const d = await startLegacyDaemon({
     env: { FAKE_AGY_STATE: out, FAKE_GROK_STATE: out },
     before: ({ home, project, claudeDir }) => { board(home, project, "solo"); write(join(claudeDir, ".fake-auth"), "out"); },
   });
@@ -347,11 +354,13 @@ test("a new data folder has no teammates, says so cleanly, and stays as it is", 
     expect(read(join(d.home, MARK))).toMatchObject({ teammates: 0, boards: 0, left: [] });
     expect((await d.api("POST", "/api/profiles", { name: "Fresh", path: d.project })).status).toBe(201);
     // Nobody does the jobs yet: the board's older settings do.
-    const none = { default: null, needsFirst: true, teammates: [], jobs: ["alerts", "small"].map((id) => expect.objectContaining({ id, who: null, off: null })) };
+    const none = { defaultProblem: null, default: null, coreRevision: 1, coreAgent: null, boardOverride: null, legacyOwners: [], needsFirst: true, teammates: [], jobs: ["alerts", "small"].map((id) => expect.objectContaining({ id, who: null, off: expect.stringContaining("text from outside") })) };
     expect(await people(d, "fresh")).toEqual(none);
+    expect(read(botsFile(d))).toMatchObject({ upgraded: false, bots: [] });
     await restart(d);
     await d.respawn();
     expect(await people(d, "fresh")).toEqual(none);
+    expect(read(botsFile(d))).toMatchObject({ upgraded: false, bots: [] });
     expect((await d.api("GET", "/api/profiles/nope/teammates")).status).toBe(404);
   } finally {
     await d.stop();
@@ -364,7 +373,7 @@ test("setup on a plain folder with only Codex: a ticket before setup and the fir
   write(out, { signedOut: true });
   mkdirSync(plain);
   writeFileSync(join(plain, "notes.txt"), "hello\n");
-  const d = await startDaemon({ env: { FAKE_AGY_STATE: out, FAKE_GROK_STATE: out }, before: ({ claudeDir }) => write(join(claudeDir, ".fake-auth"), "out") });
+  const d = await startLegacyDaemon({ env: { FAKE_AGY_STATE: out, FAKE_GROK_STATE: out }, before: ({ claudeDir }) => write(join(claudeDir, ".fake-auth"), "out") });
   try {
     expect((await d.api("POST", "/api/profiles", { name: "Plain", path: plain })).status).toBe(201);
     const B = "/api/profiles/plain";
@@ -394,7 +403,7 @@ test("setup on a plain folder with only Codex: a ticket before setup and the fir
 }, 120_000);
 
 test("core changes affect only future tickets, including after resetting a board override", async () => {
-  const d = await startDaemon({ before: ({ home, project }) => oldFolder(home, project) });
+  const d = await startLegacyDaemon({ before: ({ home, project }) => oldFolder(home, project) });
   try {
     await moved(d);
     const pick = async (scope: string, name: string) => {
@@ -426,6 +435,103 @@ test("core changes affect only future tickets, including after resetting a board
       expect(now.teammate).toBe(t.teammate);
     }
   } finally {
+    await d.stop();
+  }
+}, 90_000);
+
+for (const state of ["doing", "undoing"]) {
+  test(`first bot snapshot waits for teammate recovery (${state})`, async () => {
+    const undo = state === "undoing";
+    const pending = (home: string) => join(home, "teammates-deleted");
+    const d = await startDaemon({
+      env: undo ? {} : { CKANBAN_TEST_FAIL_DELETED_MARK: "editor" },
+      before: ({ home, project }) => {
+        board(home, project, "red", { teammateJobs: { small: undo ? "fox" : "editor" } });
+        write(join(home, MARK), { left: [] });
+        const row = { name: "editor", prompt: "Review it.", provider: "claude" };
+        write(join(home, "huddle-presets.json"), [
+          { name: "fox", aiOf: "codex", provider: "codex", account: "home" },
+          { name: "claude", aiOf: "claude", provider: "claude" },
+          ...(undo ? [] : [row]),
+        ]);
+        mkdirSync(join(home, "huddle-notes"));
+        write(join(home, "huddle-notes/fox.md"), "Private note");
+        mkdirSync(pending(home));
+        write(join(pending(home), "cut.json"), {
+          id: "cut", at: new Date().toISOString(), state, applied: undo, board: "red", level: "global", name: "editor",
+          plan: { rows: [{ board: null, row }], picks: [{ board: "red", key: "small", was: "editor", now: "fox" }], squads: [] },
+          desks: [], schedules: [],
+        });
+        if (undo) chmodSync(pending(home), 0o555);
+      },
+    });
+    const record = join(pending(d.home), "cut.json");
+    const active = join(d.home, "bots-v1/active");
+    const owner = () => read(join(active, "backup/profiles/red/profile.json")).teammateJobs.small;
+    try {
+      // Either publication or an explicit deferral ends this startup attempt.
+      await until(() => existsSync(botsFile(d)) || d.log().includes("bot setup deferred"), 45_000, "bot setup decision");
+      expect(d.log()).toContain(undo ? "isn't back yet" : "CKANBAN_TEST_FAIL_DELETED_MARK");
+      const interrupted = read(record);
+      expect(interrupted.state).toBe(state);
+      expect(existsSync(botsFile(d)) ? { owner: owner(), bots: read(botsFile(d)).bots } : null).toBeNull();
+      await restart(d);
+      chmodSync(pending(d.home), 0o755);
+      delete d.env.CKANBAN_TEST_FAIL_DELETED_MARK;
+      await d.respawn();
+      await until(() => existsSync(botsFile(d)), 45_000, "recovered bot setup");
+      if (undo) expect(existsSync(record)).toBe(false);
+      else expect(read(record).state).toBe("done");
+      expect(owner()).toBe(undo ? "editor" : "fox");
+      const index = read(botsFile(d));
+      expect(index.bots.map((b: any) => b.origin)).toEqual(["codex", "claude"]);
+      const [fox, claude] = index.bots;
+      expect(fox.id).not.toBe(claude.id);
+      expect(fox.profile.agent).not.toHaveProperty("account");
+      expect(read(join(active, "backup/huddle-presets.json")).find((r: any) => r.name === "fox").account).toBe("home");
+      const note = join(active, fox.id, "memory.json");
+      expect(read(note).text).toBe("Private note");
+      await restart(d);
+      const edited = { revision: 2, text: "Edited later" };
+      write(note, edited);
+      // A later failed recovery must leave the active generation alone.
+      write(record, { ...interrupted, state: "undoing" });
+      chmodSync(pending(d.home), 0o555);
+      await d.respawn();
+      await until(() => d.log().split("bot setup deferred").length === 3, 45_000, "second deferral with active store");
+      expect(read(botsFile(d))).toEqual(index);
+      expect(read(note)).toEqual(edited);
+    } finally {
+      chmodSync(pending(d.home), 0o755);
+      await d.stop();
+    }
+  }, 150_000);
+}
+
+test("a deletion successfully rolled back at startup allows the first bot snapshot", async () => {
+  const d = await startDaemon({
+    before: ({ home, project }) => {
+      board(home, project, "red");
+      write(join(home, MARK), { left: [] });
+      const red = join(home, "profiles/red");
+      const row = { name: "editor", prompt: "Review it.", provider: "claude" };
+      write(join(red, "huddle-presets.json"), [row]);
+      mkdirSync(join(home, "teammates-deleted"));
+      write(join(home, "teammates-deleted/cut.json"), {
+        id: "cut", at: new Date().toISOString(), state: "doing", board: "red", level: "board", name: "editor",
+        plan: { rows: [{ board: "red", row }], picks: [], squads: [] }, desks: [], schedules: [],
+      });
+      // Removing the row fails. Rollback can keep it and retire the record.
+      chmodSync(red, 0o555);
+    },
+  });
+  try {
+    await until(() => existsSync(botsFile(d)) || d.log().includes("bot setup deferred"), 45_000, "bot setup after rollback");
+    expect(d.log()).toContain("deleting @editor can't be finished");
+    expect(existsSync(join(d.home, "teammates-deleted/cut.json"))).toBe(false);
+    expect(read(join(d.home, "bots-v1/active/backup/profiles/red/huddle-presets.json"))[0].name).toBe("editor");
+  } finally {
+    chmodSync(join(d.home, "profiles/red"), 0o755);
     await d.stop();
   }
 }, 90_000);

@@ -102,6 +102,11 @@ fn roster_entry_error(e: &Value, at: &str) -> Option<String> {
         return Some(format!("{at}each entry must be an object"));
     }
     let f = |k: &str| get(e, k);
+    if ["roles", "roleIds", "prompts"].iter().any(|k| f(k).is_some())
+        || (f("roleId").is_some() && (!is_text(f("botId")) || !is_text(f("roleId")) || f("preset").is_some() || is_text(f("prompt"))))
+    {
+        return Some(format!("{at}choose one bot and role per seat"));
+    }
     if f("preset").is_some() && !is_text(f("preset")) {
         return Some(format!("{at}preset must be a preset name"));
     }
@@ -110,7 +115,7 @@ fn roster_entry_error(e: &Value, at: &str) -> Option<String> {
             "{at}\"{MAIN_PRESET}\" is the coordinator's preset (the host ticket's session joins as @main by itself)"
         ));
     }
-    if f("preset").is_none() && !is_text(f("role")) {
+    if f("preset").is_none() && !is_text(f("botId")) && !is_text(f("roleId")) && !is_text(f("role")) {
         return Some(format!("{at}give a preset or a role"));
     }
     if f("role").is_some() && !is_text(f("role")) {
@@ -356,13 +361,6 @@ fn template_from_input(input: &Value) -> Res<Obj> {
     Ok(out)
 }
 
-/// The teammate name a person with no preset is saved as: its handle, else its role (squad.ts teammateNameFor).
-fn teammate_name_for(e: &Value) -> String {
-    let handle = str_trim(get(e, "handle"));
-    let n = preset_name(if handle.is_empty() { str_trim(get(e, "role")) } else { handle });
-    if ["you", "all", "system", "current", "main"].contains(&n.as_str()) { format!("{n}-role") } else { n }
-}
-
 /// The squad card from propose_squad's input (`{squad, why, newTeammates}`), or None for input Bun would refuse.
 pub fn parse_squad_proposal(input: &Value) -> Option<Value> {
     if !is_object(input) {
@@ -373,19 +371,7 @@ pub fn parse_squad_proposal(input: &Value) -> Option<Value> {
     if why.is_empty() || js::len16(why) > WHY_MAX {
         return None;
     }
-    let roster = squad.get("roster").and_then(Value::as_array).cloned().unwrap_or_default();
-    let new_teammates: Vec<Value> = roster
-        .iter()
-        .enumerate()
-        .filter(|(_, e)| !is_text(get(e, "preset")))
-        .map(|(index, e)| {
-            let mut t = Obj::new();
-            t.insert("index".into(), index.into());
-            t.insert("name".into(), teammate_name_for(e).into());
-            t.insert("role".into(), str_trim(get(e, "role")).into());
-            Value::Object(t)
-        })
-        .collect();
+    let new_teammates: Vec<Value> = vec![];
     let mut out = Obj::new();
     out.insert("squad".into(), Value::Object(squad));
     out.insert("why".into(), why.into());

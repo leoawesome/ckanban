@@ -1,13 +1,9 @@
-import { useEffect, useState, type KeyboardEvent } from "react";
+import { useEffect, useState } from "react";
 import { api, type Huddle, type HuddleMode, type HuddlePreset, type HuddleTemplate, type RosterEntry, type Ticket } from "../../lib/api";
-import { CloseIcon } from "../../components/icons";
 import { Select } from "../../components/Select";
 import { TOPIC_MAX } from "../team/squadText";
-import { aboutPct } from "../../lib/plan";
 import { usePlanRate } from "../../hooks/usePlanTotals";
-import { applyProposedTemplate, applyTemplate, DEFAULT_MAX, draftError, draftSize, budgetText, handleBase, rosterDraft, rowHandle, rowKey as key, MODE_LABEL, type Draft } from "./huddleText";
-
-const MAX_COUNT = 8;
+import { applyProposedTemplate, applyTemplate, DEFAULT_MAX, draftError, draftSize, budgetText, rosterDraft, rowHandle, MODE_LABEL, type Draft } from "./huddleText";
 
 export type RosterRow = RosterEntry & { key: string };
 export type RosterDraft = Draft<RosterEntry, HuddleMode>;
@@ -111,151 +107,7 @@ export function TopicBox({ value, onChange, filled, disabled }: { value: string;
   );
 }
 
-const MODE_OPTIONS = [
+export const MODE_OPTIONS = [
   { value: "tagged" as const, label: MODE_LABEL.tagged, hint: "sleeps until someone @mentions it" },
   { value: "monitor" as const, label: MODE_LABEL.monitor, hint: "gets every message" },
 ];
-
-/** Roster table: role, count, mode and focus per line; add and remove roles; invite tickets. */
-export function RosterEditor({ presets, draft, setDraft, tickets, hostId, max = DEFAULT_MAX, onEnter, disabled, hideMain, pickHost, noFocus }: {
-  presets: HuddlePreset[] | null;
-  draft: RosterDraft;
-  setDraft: (d: RosterDraft) => void;
-  /** The board's tickets (to invite). */
-  tickets: Ticket[];
-  hostId: string;
-  max?: number;
-  /** Enter in a text field (starts the huddle). */
-  onEnter?: () => void;
-  disabled?: boolean;
-  /** Adding to a running huddle: no @main line, no participant count. */
-  hideMain?: boolean;
-  /** With hideMain, still let a lead be made the host (the squad editor). */
-  pickHost?: boolean;
-  /** No focus column (the squad editor has a focus box per person below). */
-  noFocus?: boolean;
-}) {
-  const rate = usePlanRate();
-  const byName = new Map((presets ?? []).map((p) => [p.name, p]));
-  const main = byName.get("main");
-  const setRow = (k: string, patch: Partial<RosterEntry>) => setDraft({ ...draft, rows: draft.rows.map((r) => (r.key === k ? { ...r, ...patch } : r)) });
-  const size = draftSize(draft);
-  const enter = (e: KeyboardEvent) => {
-    if (e.key === "Enter" && !e.nativeEvent.isComposing && onEnter) {
-      e.preventDefault();
-      onEnter();
-    }
-  };
-  const addRole = (name: string) => {
-    const row: RosterRow = name === "__custom" ? { key: key(), role: "", count: 1 } : { key: key(), preset: name, count: 1 };
-    setDraft({ ...draft, rows: [...draft.rows, row] });
-  };
-  const invitable = tickets.filter((t) => t.id !== hostId && !draft.invites.includes(t.id));
-  const hosted = draft.rows.some((r) => r.host);
-  // One host per huddle: picking a row clears the others; picking it again clears it.
-  const setHost = (k: string) => setDraft({ ...draft, rows: draft.rows.map((r) => ({ ...r, host: r.key === k ? !r.host || undefined : undefined })) });
-  return (
-    <div className="roster">
-      <table className="roster-table">
-        <thead>
-          <tr><th>Role</th><th>#</th><th>Mode</th>{!noFocus && <th>Focus</th>}<th aria-label="Remove" /></tr>
-        </thead>
-        <tbody>
-          {!hideMain && <tr>
-            <td>
-              <b>@main</b> <span className="pill lead">{hosted ? "at the desk" : "in charge"}</span>
-              <div className="roster-desc">who sits at this desk · {hosted ? "asked for decisions and the final report" : "only one who edits code"}</div>
-            </td>
-            <td className="roster-num">1</td>
-            <td>
-              <Select ariaLabel="When the one at the desk wakes" className="roster-select" value={draft.mainMode ?? main?.mode ?? "tagged"} options={MODE_OPTIONS}
-                onChange={(v) => setDraft({ ...draft, mainMode: v })} />
-            </td>
-            {!noFocus && <td className="roster-desc">Fixes what the team reports</td>}
-            <td />
-          </tr>}
-          {draft.rows.map((r) => {
-            const p = r.preset ? byName.get(r.preset) : undefined;
-            const lead = r.host || (r.lead ?? p?.lead);
-            const edits = r.canEdit ?? p?.canEdit ?? (r.workspace ?? p?.workspace) === "own";
-            const count = r.count ?? 1;
-            const handle = rowHandle(r);
-            return (
-              <tr key={r.key}>
-                <td>
-                  {r.preset ? (
-                    <b>@{handle}{count > 1 && <span className="muted">-1…{count}</span>}</b>
-                  ) : (
-                    <input className="roster-role" value={r.role ?? ""} placeholder="Role, e.g. Accessibility tester" disabled={disabled} autoFocus={!r.role}
-                      onChange={(e) => setRow(r.key, { role: e.target.value })} onKeyDown={enter} aria-label="Role" />
-                  )}
-                  {lead && !r.host && <> <span className="pill lead">lead</span></>}
-                  {(!hideMain || pickHost) && count === 1 && (lead || r.host) && (
-                    <> <button type="button" className={`pill ${r.host ? "host" : "host-off"}`} disabled={disabled} aria-pressed={!!r.host}
-                      title={r.host ? "Runs the huddle. Click to let the one at the desk run it." : "Let this teammate run the huddle: the one at the desk is only asked for decisions and the final report"}
-                      onClick={() => setHost(r.key)}>{r.host ? "runs it" : "let it run it"}</button></>
-                  )}
-                  <div className="roster-desc">
-                    {r.preset ? (p?.about || `@${r.preset}`) : "custom role"}
-                    {lead ? " · can add teammates" : ""}
-                    {edits ? " · changes files (own copy)" : ""}
-                  </div>
-                </td>
-                <td>
-                  <input className="roster-count" type="number" min={1} max={MAX_COUNT} value={count} disabled={disabled} aria-label="How many"
-                    onChange={(e) => setRow(r.key, { count: Math.max(1, Math.min(MAX_COUNT, Math.round(Number(e.target.value) || 1))) })} onKeyDown={enter} />
-                </td>
-                <td>
-                  <Select ariaLabel="Mode" className="roster-select" value={r.mode ?? p?.mode ?? "tagged"} options={MODE_OPTIONS}
-                    onChange={(v) => setRow(r.key, { mode: v })} />
-                </td>
-                {!noFocus && <td>
-                  <input className="roster-focus" value={r.focus ?? ""} placeholder="What to look at" disabled={disabled} aria-label="Focus"
-                    onChange={(e) => setRow(r.key, { focus: e.target.value })} onKeyDown={enter} />
-                </td>}
-                <td>
-                  <button className="icon-btn tiny" aria-label={`Remove ${handle}`} title="Remove" disabled={disabled}
-                    onClick={() => setDraft({ ...draft, rows: draft.rows.filter((x) => x.key !== r.key) })}><CloseIcon size={12} /></button>
-                </td>
-              </tr>
-            );
-          })}
-          {draft.invites.map((id) => {
-            const t = tickets.find((x) => x.id === id);
-            return (
-              <tr key={id}>
-                <td colSpan={noFocus ? 3 : 4}>
-                  <b>Ticket</b> {t?.title ?? id}
-                  <div className="roster-desc">invited: whoever sits there joins as @{handleBase(`${t?.planKey || t?.title.split(/\s+/)[0] || "ticket"}-main`)}</div>
-                </td>
-                <td>
-                  <button className="icon-btn tiny" aria-label="Remove invite" title="Remove" disabled={disabled}
-                    onClick={() => setDraft({ ...draft, invites: draft.invites.filter((x) => x !== id) })}><CloseIcon size={12} /></button>
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-      <div className="roster-foot">
-        {!hideMain && <span className={size > max ? "roster-over" : undefined}>{size} participant{size === 1 ? "" : "s"} · max {max}</span>}
-        {!hideMain && (
-          <label className="roster-budget" title="The huddle stops once its runs have used this much (set in dollars); the leads are warned at 80%">
-            · budget $<input type="number" min={1} step={1} value={draft.maxCostUsd} disabled={disabled} aria-label="Budget in dollars"
-              onChange={(e) => setDraft({ ...draft, maxCostUsd: Number(e.target.value) })} onKeyDown={enter} />
-            {aboutPct(draft.maxCostUsd, rate) && <span className="muted"> {aboutPct(draft.maxCostUsd, rate)} of a 5-hour window</span>}
-          </label>
-        )}
-        <Select ariaLabel="Add a role" className="roster-add" value={"" as string} renderValue={() => "+ Role"}
-          options={[...(presets ?? []).filter((p) => p.name !== "main").map((p) => ({ value: p.name, label: `@${p.name}`, hint: p.about || undefined })),
-            { value: "__custom", label: "Custom role…" }]}
-          onChange={addRole} />
-        {invitable.length > 0 && (
-          <Select ariaLabel="Invite a ticket" className="roster-add" value={"" as string} renderValue={() => "+ Invite ticket"} menuMaxHeight={260}
-            options={invitable.map((t) => ({ value: t.id, label: t.title, hint: t.id }))}
-            onChange={(id) => setDraft({ ...draft, invites: [...draft.invites, id] })} />
-        )}
-      </div>
-    </div>
-  );
-}

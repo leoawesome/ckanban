@@ -305,6 +305,18 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
     if let Some(v) = b.get("taskModels") {
         let who = w.tickets.team().map(|t| t.who(slug)).unwrap_or_default();
         let mate = |n: &str| w.tickets.task_mate(&who, n);
+        if who.personal
+            && let Some(rows) = v.as_object()
+        {
+            for (kind, row) in rows {
+                if row.get("teammate").is_none_or(Value::is_null)
+                    && row.get("provider").and_then(Value::as_str).is_some_and(|a| !a.is_empty() && who.for_agent(a).is_none())
+                    && profile.get("taskModels").and_then(|r| r.get(kind)) != Some(row)
+                {
+                    return Err(bad(format!("Choose a saved bot for {kind}")));
+                }
+            }
+        }
         let picked = parse_task_models(v, profile.get("taskModels"), &mate).map_err(bad)?;
         if &picked != profile.get("taskModels").unwrap_or(&Value::Null) && not_user() {
             return Err((403, "only the user can change who does tasks".into()));

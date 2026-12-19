@@ -194,6 +194,16 @@ huddle-presets.json.bak-<date>    # a copy before the move to one list of teamma
 teammates.json
 teammates.json.bak-<date>         # the same, when there was one
 teammates-moved.json
+.bots-pending-*/**              # unpublished upgrade after a hard stop
+bots-v1/active/index.json
+bots-v1/active/backup/**
+bots-v1/active/<id>/soul.json
+bots-v1/active/<id>/memory.json
+bots-v1/active/<id>/routines.lock
+bots-v1/active/<id>/routine.lease
+bots-v1/active/<id>/routines.json
+bots-v1/active/<id>/boards/<slug>/soul.json
+bots-v1/active/<id>/boards/<slug>/memory.json
 teammates-kept.json
 huddle-templates.json
 huddle-notes/<role>.md
@@ -830,6 +840,61 @@ chat.
   from its `runsOn`); saved keys masked. Read incrementally from the last byte offset; a shorter file is read again
   in full; a missing `mentions` reads as `[]`. CORE.
 
+## Core: personal bots on this Mac
+
+Use `ckanban_board::team::bots::Store::new(root)` on a blocking worker. The root is the daemon's data folder.
+Only trusted personal callers may edit the registry or see private pages. Derive the board from the authorized
+request or job. Never accept a path, an arbitrary other board, a role or a handle as authority to read memory.
+These files are local to one OS user. There is no new login, connection or external API.
+
+### Startup and recovery
+
+- On a new installation `moving::mark_new_folder` initializes an empty list before the first board can be created.
+  An existing installation with boards or team settings upgrades to Codex and Claude once. A saved empty list
+  stays empty. Changing a setting, signing in, starting a job or restarting cannot add a bot.
+- After deletion recovery and a completed legacy teammate move, `Store::initialize` runs on the blocking pool.
+  It streams the board directories and copies team settings and Markdown notes one file at a time to
+  `.bots-pending-*/active/backup`. The root contains teammates.json, huddle-presets.json and huddle-notes when
+  present. Board copies under profiles/<slug> use profile.json in place of teammates.json. Each scope.json
+  contains the archived rows, settings and execution overrides. Copies include shared notes for recovery only.
+  The original files and all assignments remain in place. No ticket, schedule, log or chat walk is needed.
+- The upgrade imports only unambiguous current AI handles. Custom namesakes, old aliases and unmatched notes
+  stay in the backup. A renamed AI follows aiOf. An existing custom name gets no AI's notes. A synthetic AI
+  uses a free name. A board override stays on that board. A missing, unreadable or conflicting source causes
+  an error when required. The worker compares sources with the backup again before publication.
+- The final directory rename to `bots-v1` publishes everything together. An interrupted attempt leaves at
+  most an ignored private staging folder. Retry with initialize. Concurrent publishers keep the first complete
+  directory. An existing incomplete or unsupported store fails closed. Repair that copy before retrying.
+  Keep legacy writers quiescent at cutover. A legacy edit after the final comparison stays in the old files.
+- `status()` returns the registry revision and enabled flag. For rollback before new work, call
+  `enable(revision, false)`. This blocks new selections and preserves IDs, documents and legacy owner reads.
+  Resume with the current revision and true. Never restore whole backups over newer work. Once IDs are in
+  use retain the ID reader and pause new assignments during recovery. Older binaries cannot interpret an ID.
+
+### Files and callers
+
+- `bots-v1/active/index.json` holds version 1, revision, enabled, upgraded and the personal bot settings list.
+  Each entry has a random 32-character lowercase hex id, optional original aiOf in origin, and profile
+  {name, label, does, agent}. Agent uses the existing provider, model and effort fields. Resolve
+  availability and connections using the existing catalog at execution. Never replace a missing pin silently.
+- Read `list(None)` to edit shared settings. Only an explicit `put(revision, None, profile, ais)`
+  creates a bot after setup. Supply Some(id) to edit one. Names and agents can change. Use
+  `list(Some(slug))` for choices and `Roster::select(id)` before assigning. Original board agent settings
+  apply while using the original agent. The upgrade default maps coreAgent with coreOverride, otherwise
+  defaultTeammate, global default or board AI. An archived or unknown explicit default gives no selection.
+  Save new defaults and assignments by ID. Leave existing pins, sessions, prompts and execution snapshots intact.
+- For pre-upgrade assignments use `owner(slug, name, teammateAt or createdAt, provider)`. It resolves archived
+  rows including dated aliases and board precedence. Pass neither name nor provider only for inherited work.
+  Report None as unresolved. Use `original_id` on a resolved row to find a migrated bot. Custom owners remain
+  legacy only. Jobs and alerts keep their original settings. `roles(slug)` gives built-in, global and board
+  prompts with labels, excluding AI rows. Keep each role within its huddle session.
+- The private home is `active/<id>/`. soul.json and memory.json each hold {revision, text}, also under
+  boards/<slug>/ for scoped pages. Use `get` and `update` with Page::Soul, Memory, BoardSoul or BoardMemory.
+  A missing page starts at revision zero. Use board Soul when present and read only general and current board
+  Memory. Never fall back to a name. Registry and page writes check revisions separately, prepare a private
+  temporary file, then check the old file identity under its lock and rename. First writes use exclusive
+  publication. On conflict reload before applying an edit. Do not write these files in place.
+
 ## Core: board knowledge (global and per board)
 
 | Path | Format | Writer | Outside edits |
@@ -1026,3 +1091,19 @@ Written by the daemon but not under `root`, listed so a port knows they exist:
   [{ path, change }] (first 100), kept?, done?, undoneAt?, redoneAt? }] }`, the last 20 runs, written atomically.
 - Claude session transcripts: `$CLAUDE_CONFIG_DIR/projects/...` (default `~/.claude`), written only by fork and rewind.
 - The launchd job: `~/Library/LaunchAgents/<label>.plist` (`launchd.ts`, `ckanban install`).
+
+#### Personal page history and home turns
+
+In bots-v1/active/<id>, each page keeps revision and text plus previous (random key in the sibling
+<page>.history directory), kind, at and cutoff (Unix milliseconds). The atomically replaced page publishes
+the history link. Ignore unreachable files. pages.lock serializes final draft checks and page publication.
+The bot generation changes on Agent edits even when the owner switches back before sending another message.
+
+profiles/<slug>/chats/home<id>.json keeps the active session, homeBot (settings captured at send), homeStamp
+(profile generation and page revisions), homeSourceMs and homeTurns. Completed messages are private files
+in home<id>.turns/<n>.json (1-based user, assistant, at, sourceMs, provider). Read only through homeTurns.
+The same id on another board has a different session and different turn files.
+
+### Assignment after personal bot activation
+
+`bots-v1/active/index.json` also stores `routing` with `core` (optional ID), `boards` (slug to ID or null to clear a migrated override) and `hidden` (IDs). Missing routing uses migrated defaults. The same revision guards edits and defaults. No assignment operation rewrites a historical handle. Ticket, schedule, guest, quick chat, taskModels and job teammate keys accept bot IDs. Ticket provider/model/effort capture the selected settings. Old account pins are historical only. Original preset rows stay in the backup. Ordinary chats and guest turns keep their selected settings in `botSeat`. The original names and AI-only assignments resolve against the backup scopes, including rename dates. Rollback tests use the disabled index before any ID assignments.

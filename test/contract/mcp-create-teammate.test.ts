@@ -1,6 +1,7 @@
+import { startLegacyDaemon as startDaemon } from "./legacy-team";
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { startDaemon, until } from "./daemon";
+import { until } from "./daemon";
 import { phone, writeRemoteJson } from "./phone";
 import { readJsonl } from "./files";
 import { startMcp, type Mcp } from "./mcp";

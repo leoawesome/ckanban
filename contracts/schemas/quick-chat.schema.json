@@ -99,12 +99,13 @@
     },
     "ai": {
       "type": "string",
-      "pattern": "^(claude:[A-Za-z0-9_-]{1,32}|codex|gemini|grok)$",
-      "description": "The AI the chat runs on; missing or claude:<account id>: Claude."
+      "pattern": "^(claude|claude:[A-Za-z0-9_-]{1,32}|codex|gemini|grok)$",
+      "description": "The AI the chat runs on; claude, missing or claude:<account id>: Claude."
     },
+    "botSeat": { "type": "object", "additionalProperties": true, "description": "The selected bot ID and execution settings at the start of this chat." },
     "teammate": {
       "type": "string",
-      "description": "The handle of the teammate the chat is with, when that isn't an AI's own."
+      "description": "The saved bot ID or a historical teammate handle."
     },
     "teammateAt": {
       "type": "string",
@@ -136,12 +137,13 @@
         "null"
       ],
       "enum": [
+        "claude",
         "codex",
         "gemini",
         "grok",
         null
       ],
-      "description": "The AI the chat's current conversation is on; missing or null for Claude. A reply on another AI starts a fresh conversation and sets it."
+      "description": "The AI the chat's current conversation is on; Claude can also be missing or null. A reply on another AI starts a fresh conversation and sets it."
     },
     "pending": {
       "type": "array",

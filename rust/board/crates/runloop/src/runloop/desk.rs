@@ -144,7 +144,8 @@ impl RunLoop {
         let old = self.seat_of(slug, t);
         let expected = b.get("expected");
         check_opening(t, &old, expected).map_err(err)?;
-        let chosen = self.seat(slug, name).map_err(err)?;
+        let keep = name == old.who && self.who(slug).is_some_and(|w| w.personal);
+        let chosen = if keep { old.clone() } else { self.seat(slug, name).map_err(err)? };
         let mut seat = chosen.clone();
         crate::tickets::routes::check_model_effort(b, seat.ai)?;
         let change = old.who != seat.who || old.ai != seat.ai;
@@ -184,7 +185,7 @@ impl RunLoop {
         }
         let team = self.team.get();
         let _n = team.map(|t| t.naming());
-        if self.seat(slug, name).map_err(err)? != chosen {
+        if !keep && self.seat(slug, name).map_err(err)? != chosen {
             return Err((409, "The teammate changed. Reload before saving.".into()));
         }
         // Changing just model and effort keeps the conversation and pending summary.
@@ -421,6 +422,9 @@ impl RunLoop {
     fn all_seats(&self, who: Option<&Who>) -> Vec<Seat> {
         let rows = who.map(|w| w.rows.as_slice()).unwrap_or_default();
         let mut out: Vec<Seat> = rows.iter().filter_map(|r| Seat::of_row(&self.settled(r))).collect();
+        if who.is_some_and(|w| w.personal) {
+            return out;
+        }
         for ai in PROVIDER_IDS {
             if !rows.iter().any(|r| ai_of(r) == Some(ai)) && !out.iter().any(|s| s.who == ai) {
                 out.push(Seat::of_ai(ai));

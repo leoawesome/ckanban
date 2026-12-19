@@ -254,11 +254,11 @@ impl Choice {
 static WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// A PUT of the user's choice (`Choice::merged`), saved: one at a time in this process, so two saves never lose one.
-/// `now`: as in `Choice::renamed`. Err((400, why)) for bad input, Err((500, why)) when it can't be saved. Blocking,
+/// `project` resolves legacy identities before merging even a partial save. Err((400, why)) for bad input, Err((500, why)) when it can't be saved. Blocking,
 /// short.
-pub fn put(root: &Path, body: &Value, here: &Here, now: impl Fn(&str) -> Option<String>) -> Result<Choice, (u16, String)> {
+pub fn put(root: &Path, body: &Value, here: &Here, project: impl FnOnce(Choice) -> Choice) -> Result<Choice, (u16, String)> {
     let _g = WRITE.lock().unwrap_or_else(|e| e.into_inner());
-    let next = Choice::load(root).renamed(now).merged(body, here).map_err(|e| (400, e))?;
+    let next = project(Choice::load(root)).merged(body, here).map_err(|e| (400, e))?;
     next.save(root).map_err(|e| (500, format!("Could not save the floating AIs: {e}")))?;
     Ok(next)
 }

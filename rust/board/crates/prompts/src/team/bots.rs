@@ -1,0 +1,398 @@
+//! Machine-local personal bots. Blocking filesystem API. See contracts/data-files.md.
+//! The daemon supplies the authorized board and validates user access before calling.
+//! A historical handle never authorizes a private read.
+use super::{ai, ai_rows, jsv::Obj, layers, presets, who::Who};
+use crate::provider::choice::{AiInfo, ai_id};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
+use std::{
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+};
+use tempfile::NamedTempFile;
+
+#[cfg(test)]
+#[path = "bot_tests.rs"]
+mod tests;
+#[path = "bot_upgrade.rs"]
+mod upgrade;
+#[path = "assignment.rs"]
+mod assignment;
+
+fn bad(s: impl Into<String>) -> io::Error {
+    io::Error::other(s.into())
+}
+fn token() -> io::Result<String> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).map_err(|_| bad("Cannot generate a bot ID"))?;
+    Ok(format!("{:032x}", u128::from_le_bytes(bytes)))
+}
+fn key(s: &str) -> io::Result<&str> {
+    if s.is_empty() || !s.bytes().all(|b| (b.is_ascii_lowercase() || b.is_ascii_digit()) || matches!(b, b'-' | b'_')) {
+        return Err(bad("Invalid board or bot key"));
+    }
+    Ok(s)
+}
+fn read<T: DeserializeOwned>(path: &Path) -> io::Result<T> {
+    Ok(serde_json::from_slice(&fs::read(path)?)?)
+}
+fn save<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
+    ckanban_core::datafile::write_text(path, &serde_json::to_vec(value)?, ckanban_core::datafile::Replace::Atomic, true)
+}
+
+// Prepare bytes outside the lock. Only the inode check and atomic publish are serialized.
+// All writers replace files, so keeping the old descriptor open prevents inode reuse.
+fn replace<T: Serialize>(path: &Path, old: Option<&fs::File>, value: &T) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let dir = path.parent().unwrap();
+    fs::create_dir_all(dir)?;
+    let mut next = NamedTempFile::new_in(dir)?;
+    next.write_all(&serde_json::to_vec(value)?)?;
+    next.as_file().sync_all()?;
+    if let Some(old) = old {
+        old.lock()?;
+        if old.metadata()?.ino() != fs::metadata(path)?.ino() {
+            return Err(bad("Changed meanwhile. Reload and retry"));
+        }
+        next.persist(path)?;
+    } else {
+        next.persist_noclobber(path)?;
+    }
+    Ok(())
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Agent {
+    pub provider: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Profile {
+    pub name: String,
+    pub label: String,
+    pub does: String,
+    pub agent: Agent,
+}
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Bot {
+    pub id: String,
+    pub profile: Profile,
+    #[serde(default)]
+    pub generation: u64,
+    // Only the upgrade sets this. Agent changes never change the history mapping.
+    origin: Option<String>,
+}
+#[derive(Serialize, Deserialize)]
+struct Index {
+    #[serde(default)]
+    routing: assignment::Routing,
+    version: u32,
+    revision: u64,
+    enabled: bool,
+    upgraded: bool,
+    bots: Vec<Bot>,
+}
+#[derive(Serialize, Deserialize, Default)]
+struct Scope {
+    rows: Vec<Obj>,
+    settings: Obj,
+    // Original aiOf -> board's execution settings.
+    overrides: std::collections::BTreeMap<String, Agent>,
+}
+#[derive(Debug)]
+pub struct Roster {
+    pub revision: u64,
+    pub upgraded: bool,
+    pub bots: Vec<Bot>,
+    pub default: Option<String>,
+}
+impl Roster {
+    pub fn select(&self, id: &str) -> io::Result<&Bot> {
+        self.bots.iter().find(|b| b.id == id).ok_or_else(|| bad("Choose an available bot"))
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
+pub struct Document {
+    pub revision: u64,
+    pub text: String,
+}
+#[derive(Clone,Copy)]
+pub enum Page<'a> {
+    Soul,
+    Memory,
+    BoardMemory(&'a str),
+    BoardSoul(&'a str),
+}
+pub struct Role {
+    pub name: String,
+    pub label: Option<String>,
+    pub prompt: String,
+}
+
+#[derive(Clone)]
+pub struct Store(PathBuf);
+impl Store {
+    pub fn new(root: &Path) -> Self {
+        Self(root.join("bots-v1"))
+    }
+    fn path(&self) -> PathBuf {
+        self.0.join("active")
+    }
+    fn index(&self) -> io::Result<(fs::File, Index)> {
+        let mut f = fs::File::open(self.path().join("index.json"))?;
+        let index: Index = serde_json::from_reader(&mut f)?;
+        if index.version != 1 || index.revision == 0 {
+            return Err(bad("Unknown bot store version"));
+        }
+        let mut ids = std::collections::HashSet::new();
+        let mut names = std::collections::HashSet::new();
+        for b in &index.bots {
+            if b.id.len() != 32
+                || !b.id.bytes().all(|c| c.is_ascii_hexdigit())
+                || !ids.insert(&b.id)
+                || !names.insert(key(&b.profile.name)?)
+                || ai_id(&b.profile.agent.provider).is_none()
+                || !self.path().join(&b.id).is_dir()
+            {
+                return Err(bad("Incomplete bot store"));
+            }
+        }
+        Ok((f, index))
+    }
+    /// Prevent a rename, hide or Agent change between final validation and publication.
+    pub fn guard_revision(&self, revision:u64)->io::Result<fs::File>{
+        use std::os::unix::fs::MetadataExt;
+        let (file,index)=self.index()?;
+        file.lock_shared()?;
+        if !index.enabled || index.revision!=revision ||
+            file.metadata()?.ino()!=fs::metadata(self.path().join("index.json"))?.ino() {
+            return Err(bad("Bot settings changed"));
+        }
+        Ok(file)
+    }
+    fn current(&self) -> io::Result<Index> {
+        let (_, i) = self.index()?;
+        if !i.enabled {
+            return Err(bad("Personal bots are disabled"));
+        }
+        Ok(i)
+    }
+    fn scope(&self, board: Option<&str>) -> io::Result<Scope> {
+        let mut path = self.path().join("backup");
+        if let Some(slug) = board {
+            path = path.join("profiles").join(key(slug)?);
+            if !path.try_exists()? {
+                return Ok(Scope::default());
+            }
+        }
+        read(&path.join("scope.json"))
+    }
+    fn history(&self, slug: &str) -> io::Result<Who> {
+        let g = self.scope(None)?;
+        let b = self.scope(Some(slug))?;
+        Ok(Who::new(layers::merge_layers(&[], &g.rows, &b.rows), Some(&g.settings), Some(&b.settings)))
+    }
+    /// Old desks only. Missing owners stay missing, including explicit provider-only assignments.
+    pub fn owner(&self, slug: &str, name: Option<&str>, since: &str, provider: Option<&str>) -> io::Result<Option<Obj>> {
+        self.index()?;
+        let w = self.history(slug)?;
+        Ok(match (name, provider) {
+            (Some(n), _) => w.named(n, since),
+            (_, Some(a)) => w.of_ai(a),
+            _ => w.default(),
+        }
+        .cloned())
+    }
+    /// Bind only an original AI row returned by owner(), never a reused name
+    /// or a custom role running on the same provider.
+    pub fn original_id(&self, row: &Obj) -> io::Result<Option<String>> {
+        let Some(a) = presets::ai_of(row) else { return Ok(None) };
+        Ok(self.index()?.1.bots.into_iter().find(|b| b.origin.as_deref() == Some(a)).map(|b| b.id))
+    }
+    pub fn roles(&self, slug: &str) -> io::Result<Vec<Role>> {
+        self.current()?;
+        let rows = layers::merge_layers(presets::builtins(), &self.scope(None)?.rows, &self.scope(Some(slug))?.rows);
+        Ok(rows
+            .iter()
+            .filter(|r| presets::ai_of(r).is_none())
+            .filter_map(|r| {
+                Some(Role {
+                    name: r.get("name")?.as_str()?.into(),
+                    label: r.get("label").and_then(Value::as_str).map(str::to_owned),
+                    prompt: presets::own_prompt(r)?.into(),
+                })
+            })
+            .collect())
+    }
+    /// None reads the shared profile for editing. A board reads effective execution settings.
+    pub fn list(&self, slug: Option<&str>) -> io::Result<Roster> {
+        let i = self.current()?;
+        let g = self.scope(None)?;
+        let b = match slug {
+            Some(_) => self.scope(slug)?,
+            None => Scope::default(),
+        };
+        Ok(Self::project(i, slug, &g, &b, false))
+    }
+    fn default_id(i: &Index, slug: Option<&str>, g: &Scope, b: &Scope) -> Option<String> {
+        // A stored null explicitly clears an inherited migration override.
+        let local = slug.and_then(|s| i.routing.boards.get(s));
+        if let Some(Some(n)) = local {
+            return Some(n.clone());
+        }
+        let shared = |k: &str| g.settings.get(k).and_then(Value::as_str);
+        let board = |k: &str| b.settings.get(k).and_then(Value::as_str);
+        let local_name = if local.is_some() {
+            None
+        } else if shared("coreAgent").is_some() {
+            board("coreOverride")
+        } else {
+            board("defaultTeammate")
+        };
+        if local_name.is_none() && i.routing.core.is_some() {
+            return i.routing.core.clone();
+        }
+        let empty = Scope::default();
+        let b = if local.is_some() { &empty } else { b };
+        let w = Who::new(layers::merge_layers(&[], &g.rows, &b.rows), Some(&g.settings), Some(&b.settings));
+        let name = local_name.or_else(|| shared("coreAgent")).or_else(|| shared("default"));
+        let row = match name {
+            Some(n) => w.get(n),
+            None => w.default(),
+        }?;
+        let a = presets::ai_of(row)?;
+        i.bots.iter().find(|x| x.origin.as_deref() == Some(a)).map(|x| x.id.clone())
+    }
+    fn project(mut i: Index, slug: Option<&str>, g: &Scope, b: &Scope, all: bool) -> Roster {
+        let default = Self::default_id(&i, slug, g, b);
+        if !all {
+            i.bots.retain(|b| !i.routing.hidden.contains(&b.id))
+        }
+        for bot in &mut i.bots {
+            if let Some(origin) = &bot.origin {
+                if bot.profile.agent.provider == *origin {
+                    if let Some(agent) = b.overrides.get(origin) {
+                        bot.profile.agent = agent.clone()
+                    }
+                }
+            }
+        }
+        Roster {
+            revision: i.revision,
+            upgraded: i.upgraded,
+            bots: i.bots,
+            default,
+        }
+    }
+    pub fn effective(&self,id:&str,slug:&str,agent:&Agent)->io::Result<Agent>{
+        let i=self.current()?;
+        let bot=i.bots.iter().find(|b|b.id==id).ok_or_else(||bad("Unknown bot"))?;
+        if bot.origin.as_ref()==Some(&agent.provider) {
+            if let Some(a)=self.scope(Some(slug))?.overrides.remove(&agent.provider){return Ok(a)}
+        }
+        Ok(agent.clone())
+    }
+    fn change(&self, revision: u64, f: impl FnOnce(&mut Index) -> io::Result<()>) -> io::Result<()> {
+        let (old, mut i) = self.index()?;
+        if revision != i.revision {
+            return Err(bad("Bot list changed"));
+        }
+        f(&mut i)?;
+        i.revision = i.revision.checked_add(1).ok_or_else(|| bad("Invalid revision"))?;
+        replace(&self.path().join("index.json"), Some(&old), &i)
+    }
+    /// Reversible routing switch. Does not restore stale settings or overwrite any work.
+    pub fn enable(&self, revision: u64, enabled: bool) -> io::Result<()> {
+        self.change(revision, |i| {
+            i.enabled = enabled;
+            Ok(())
+        })
+    }
+    pub fn status(&self) -> io::Result<(u64, bool)> {
+        let (_, i) = self.index()?;
+        Ok((i.revision, i.enabled))
+    }
+    /// None explicitly creates one bot. An edit must name a current ID.
+    pub fn put(&self, revision: u64, id: Option<&str>, p: Profile, ais: &[AiInfo]) -> io::Result<String> {
+        self.put_configured(revision,id,p,ais,None)
+    }
+    pub fn put_configured(&self, revision:u64, id:Option<&str>, mut p:Profile, ais:&[AiInfo], routines:Option<&Value>) -> io::Result<String> {
+        let id_out = match id {
+            Some(id) => id.to_owned(),
+            None => token()?,
+        };
+        self.change(revision, |i| {
+            if !i.enabled
+                || p.name.is_empty()
+                || p.name.len() > 24
+                || presets::preset_name(&p.name) != p.name
+                || presets::is_reserved(&p.name)
+                || p.label.trim().is_empty()
+                || p.label.chars().count() > presets::MAX_LABEL
+                || p.does.chars().count() > presets::MAX_DOES
+                || ai_id(&p.agent.provider).is_none()
+                || i.bots.iter().any(|b| b.profile.name == p.name && b.id != id_out)
+            {
+                return Err(bad("Invalid or duplicate bot profile"));
+            }
+            if i.bots.is_empty() {
+                i.routing.core = Some(id_out.clone());
+            }
+            let existing = i.bots.iter_mut().find(|b| b.id == id_out);
+            if id.is_some() != existing.is_some() {
+                return Err(bad("Unknown bot ID"));
+            }
+            let base = existing
+                .as_ref()
+                .map(|b| serde_json::to_value(&b.profile.agent).unwrap().as_object().unwrap().clone());
+            let mut row = serde_json::to_value(&p.agent)?.as_object().unwrap().clone();
+            let mut given = row.clone();
+            given.retain(|k, v| base.as_ref().and_then(|m| m.get(k)) != Some(v));
+            if !given.is_empty() {
+                ai::settle(&mut row, base.as_ref(), &given, ais).map_err(bad)?;
+                p.agent = serde_json::from_value(Value::Object(row))?;
+            }
+            if let Some(b) = existing {
+                if b.profile.agent != p.agent { b.generation = revision; }
+                b.profile = p
+            } else {
+                fs::create_dir(self.path().join(&id_out))?;
+                if let Some(state) = routines {
+                    replace(&self.path().join(&id_out).join("routines.json"), None, state)?;
+                }
+                i.bots.push(Bot {
+                    id: id_out.clone(),
+                    profile: p,
+                    origin: None,
+                    generation: revision,
+                });
+            }
+            Ok(())
+        })?;
+        Ok(id_out)
+    }
+    fn file(&self, id: &str, page: Page) -> io::Result<PathBuf> {
+        let i = self.current()?;
+        if !i.bots.iter().any(|b| b.id == id) {
+            return Err(bad("Unknown bot ID"));
+        }
+        Ok(self.path().join(id).join(match page {
+            Page::Soul => "soul.json".into(),
+            Page::Memory => "memory.json".into(),
+            Page::BoardMemory(s) => format!("boards/{}/memory.json", key(s)?),
+            Page::BoardSoul(s) => format!("boards/{}/soul.json", key(s)?),
+        }))
+    }
+    pub fn get(&self, id: &str, page: Page) -> io::Result<Document> {
+        let path = self.file(id, page)?;
+        if path.try_exists()? { read(&path) } else { Ok(Document::default()) }
+    }
+    pub fn update(&self, id: &str, page: Page, revision: u64, text: String) -> io::Result<Document> {
+        self.edit(id,page,revision,text,false)
+    }
+}
+#[path="bot_pages.rs"]
+mod pages;
+pub use pages::*;

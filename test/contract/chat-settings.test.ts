@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { FAKE_CLAUDE, startDaemon, until } from "./daemon";
+import { FAKE_CLAUDE, until } from "./daemon";
+import { startRoomDaemon as startDaemon } from "./huddle-bots";
 import { parseTicketFile } from "./files";
 import { phone, writeRemoteJson } from "./phone";
 

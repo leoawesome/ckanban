@@ -8,7 +8,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Daemon, startDaemon } from "./daemon";
+import { type Daemon } from "./daemon";
+import { startAgentDaemon as startDaemon } from "./huddle-bots";
 import { Scripts, scriptDir, settled, sh, view } from "./runs";
 
 let d: Daemon;

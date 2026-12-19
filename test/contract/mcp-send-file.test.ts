@@ -5,7 +5,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Daemon, startDaemon } from "./daemon";
+import { type Daemon } from "./daemon";
+import { startRoomDaemon as startDaemon } from "./huddle-bots";
 import { type Mcp, startMcp } from "./mcp";
 
 const SLUG = "sendfile";

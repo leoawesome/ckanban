@@ -65,7 +65,7 @@ function seatSub(p: HuddleParticipant, providers: ReturnType<typeof useProviders
 }
 
 /** The words a screen reader reads for a seat (the face itself is decorative). */
-const seatLabel = (s: Seat, sub: string | null) => `@${s.p.handle}${sub ? `, ${sub}` : ""}: ${s.v.status}. Open details`;
+const seatLabel = (s: Seat, sub: string | null) => `@${s.p.handle}${s.p.botId ? " · " + s.p.role : ""}${sub ? `, ${sub}` : ""}: ${s.v.status}. Open details`;
 
 function SeatButton({ s, closed, open, onOpen, lead }: { s: Seat; closed: boolean; open: boolean; onOpen: (h: string) => void; lead: boolean }) {
   const providers = useProviders();
@@ -186,7 +186,8 @@ export function FaceStrip({ h, seats, open, onOpen, speaking = null }: {
               <span className={`hd-strip-dot ${dotOf(s)}`} />
             </span>
             <span className="hd-strip-text">
-              <b>@{s.p.handle}</b>
+              <b>@{s.p.handle}{s.p.botId && " · " + s.p.role}</b>
+              {s.p.botId && <small>{aiName(s.p.ai?.now.provider)} · Session {h.participants.filter(p => p.kind === "agent").findIndex(p => p.handle === s.p.handle) + 1}</small>}
               <small className={s.v.tone}>{talk ? "speaking · " : ""}{s.v.status}</small>
             </span>
           </button>
@@ -225,7 +226,7 @@ export function NeedsLook({ h, seats, open, onOpen }: { h: Huddle; seats: Seat[]
         <button key={s.p.handle} className={`hd-look-row${open === s.p.handle ? " open" : ""}`} onClick={() => onOpen(s.p.handle)} aria-haspopup="dialog">
           <span aria-hidden><SeatFace p={s.p} size={32} closed={closed} /></span>
           <span className="hd-look-text">
-            <span className="hd-look-name"><b>@{s.p.handle}</b>{s.v.flag === "new" && <span className="hd-new-chip">new</span>}</span>
+            <span className="hd-look-name"><b>@{s.p.handle}{s.p.botId && " · " + s.p.role}</b>{s.v.flag === "new" && <span className="hd-new-chip">new</span>}</span>
             <small className={s.v.flag === "new" ? "" : s.v.flag === "you" ? "q" : "warn"}>{lookLine(s, providers)}</small>
           </span>
         </button>
@@ -249,7 +250,7 @@ export function SeatSheet({ h, p, onClose, onMessage, onOpenTeammate, onWork, on
   const v = seatView(p, { closed, waitingOnYou: false });
   const t = sheetText(p, providers, undefined);
   const role = p.handle === "main" ? (h.host ? "at the desk" : "runs the huddle") : participantRole(p);
-  const teammate = p.kind === "agent" && p.preset && !p.gone ? p.preset : null;
+  const teammate = p.kind === "agent" && p.preset && !p.gone ? p.botId ?? p.preset : null;
   return (
     <Modal title={`@${p.handle}`} subtitle={[role, v.status].filter(Boolean).join(" · ")} onClose={onClose} className="hd-face-sheet">
       <div className="hd-fs">

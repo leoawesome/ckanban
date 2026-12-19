@@ -1,0 +1,304 @@
+use super::*;
+use serde_json::json;
+fn profile(name: &str, a: &str) -> Profile {
+    Profile {
+        name: name.into(),
+        label: name.into(),
+        does: String::new(),
+        agent: Agent {
+            provider: a.into(),
+            model: None,
+            effort: None,
+        },
+    }
+}
+fn put(s: &Store, r: u64, id: Option<&str>, p: Profile) -> io::Result<String> {
+    s.put(r, id, p, &[])
+}
+
+#[test]
+fn fresh_empty_and_corrupt_are_distinct() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let s = Store::new(root);
+    assert!(s.list(None).is_err());
+    s.initialize()?;
+    assert!(!s.list(None)?.upgraded);
+    save(&root.join("profiles/red/profile.json"), &json!({"provider":"gemini"}))?;
+    save(&root.join("huddle-presets.json"), &json!([{"aiOf":"grok","name":"grok"}]))?;
+    save(&root.join("avatars.json"), &json!({"grok":{"name":"Grok"}}))?;
+    s.initialize()?;
+    assert!(s.list(Some("red"))?.bots.is_empty());
+    let old: Agent = serde_json::from_value(json!({"provider":"claude","account":"gone"}))?;
+    assert!(serde_json::to_value(old)?.get("account").is_none());
+    let id = put(&s, 1, None, profile("pip", "gemini"))?;
+    assert!(put(&s, 2, None, profile("pip", "grok")).is_err());
+    assert!(put(&s, 2, Some("unknown"), profile("new", "grok")).is_err());
+    assert!(s.get("../", Page::Soul).is_err());
+    assert!(s.get(&id, Page::BoardMemory("../")).is_err());
+    s.initialize()?;
+    assert_eq!(s.list(None)?.bots.len(), 1);
+    let file = s.path().join("index.json");
+    for bytes in ["{", r#"{"version":42,"bots":[],"enabled":true,"revision":1,"upgraded":true}"#] {
+        fs::write(&file, bytes)?;
+        assert!(s.initialize().is_err());
+        assert_eq!(fs::read_to_string(&file)?, bytes);
+    }
+    fs::remove_file(file)?;
+    assert!(s.initialize().is_err());
+    Ok(())
+}
+
+#[test]
+fn two_boards_crash_replay_recovery_and_user_edit() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let red = root.join("profiles/red");
+    let blue = root.join("profiles/blue");
+    let s = Store::new(root);
+    let files = [
+        (
+            root.join("teammates.json"),
+            json!({"coreAgent":"fox","default":"fox","jobs":{"alerts":"editor","small":"agy"}}),
+        ),
+        (
+            root.join(PRESETS),
+            json!([
+                {"name":"fox","aiOf":"codex","provider":"codex","label":"Fox","model":"m1","effort":"high","prompt":"personal","renamedFrom":[{"name":"codex","at":"2026"}]},
+                {"name":"claude","aiOf":"claude","provider":"claude","account":"home"},
+                {"name":"agy","aiOf":"gemini","provider":"gemini"},
+                {"name":"editor","prompt":"global edit"},{"name":"codex","prompt":"role"}
+            ]),
+        ),
+        (
+            red.join("profile.json"),
+            json!({"slug":"red","coreOverride":"claude","teammateJobs":{"small":"editor"}}),
+        ),
+        (blue.join("profile.json"), json!({"slug":"blue"})),
+        (
+            red.join(PRESETS),
+            json!([
+            {"name":"fox","aiOf":"codex","provider":"codex","model":"m2","effort":"low","prompt":"red only"},
+            {"name":"claude","aiOf":"claude","provider":"claude","account":"away"},
+            {"name":"editor","prompt":"local edit"}]),
+        ),
+        (
+            red.join("schedules/a.json"),
+            json!({"id":"a","teammate":"editor","enabled":false,"account":"home"}),
+        ),
+        (red.join("schedules/b.json"), json!({"id":"b","teammate":"gone","done":true})),
+        (
+            red.join("tickets/a/ticket.md"),
+            json!({"teammate":"agy","status":"running","accountPin":"home","sessionId":"x"}),
+        ),
+        (blue.join("tickets/b/ticket.md"), json!({"teammate":"fox","status":"queued"})),
+        (root.join("floating-ais.json"), json!({"off":[],"order":["teammate:editor"]})),
+    ];
+    for (path, v) in &files {
+        save(path, v)?
+    }
+    for (dir, n, t) in [
+        (root, "fox", "one"),
+        (&red, "fox", "two"),
+        (&blue, "fox", "three"),
+        (root, "editor", "four"),
+        (root, "codex", "five"),
+        (root, "_all", "shared"),
+    ] {
+        fs::create_dir_all(dir.join("huddle-notes"))?;
+        fs::write(dir.join(format!("huddle-notes/{n}.md")), t)?;
+    }
+    for stop in ["red", "backed up", "imported", "ready"] {
+        assert!(s.stage(|step| if step == stop { Err(bad("simulated loss")) } else { Ok(()) }).is_err());
+        assert!(s.list(None).is_err());
+    }
+    s.initialize()?;
+    let r = s.list(Some("red"))?;
+    let b = s.list(Some("blue"))?;
+    assert!(r.upgraded);
+    assert_eq!((r.bots.len(), b.bots.len()), (2, 2));
+    let id = &r.bots[0].id;
+    assert_eq!(b.default.as_ref(), Some(id));
+    assert_eq!(r.default.as_ref(), Some(&r.bots[1].id));
+    assert_eq!(r.select(id)?.profile.agent.model.as_deref(), Some("m2"));
+    assert_eq!(b.select(id)?.profile.agent.model.as_deref(), Some("m1"));
+    for list in [&r, &b] { assert!(serde_json::to_value(&list.bots[1].profile.agent)?.get("account").is_none()); }
+    for (page, expected) in [
+        (Page::Soul, "personal"),
+        (Page::BoardSoul("red"), "red only"),
+        (Page::BoardSoul("blue"), ""),
+        (Page::Memory, "one"),
+        (Page::BoardMemory("red"), "two"),
+        (Page::BoardMemory("blue"), "three"),
+    ] {
+        assert!(s.get(id, page)?.text == expected);
+    }
+    for (slug, prompt) in [("red", "local edit"), ("blue", "global edit")] {
+        let roles = s.roles(slug)?;
+        assert!(roles.iter().any(|r| r.name == "editor" && r.prompt == prompt));
+        assert!(!roles.iter().any(|r| r.name == "fox"));
+    }
+    assert_eq!(s.owner("red", Some("editor"), "", None)?.unwrap()["prompt"], "local edit");
+    assert_eq!(s.owner("blue", Some("codex"), "2025", None)?.unwrap()["name"], "fox");
+    assert_eq!(s.owner("blue", Some("codex"), "2027", None)?.unwrap()["name"], "codex");
+    assert_eq!(s.owner("blue", None, "", Some("gemini"))?.unwrap()["name"], "agy");
+    assert_eq!(s.original_id(&s.owner("blue", Some("codex"), "2025", None)?.unwrap())?.as_ref(), Some(id));
+    assert!(s.original_id(&s.owner("blue", Some("codex"), "2027", None)?.unwrap())?.is_none());
+    assert!(s.owner("red", Some("gone"), "", Some("claude"))?.is_none());
+    assert!(s.owner("red", None, "", Some("grok"))?.is_none());
+    let s = Store::new(root);
+    s.initialize()?;
+    s.enable(1, false)?;
+    assert!(s.list(None).is_err());
+    assert!(s.owner("red", Some("editor"), "", None)?.is_some());
+    s.initialize()?;
+    assert_eq!(s.status()?, (2, false));
+    s.enable(2, true)?;
+    assert_eq!(put(&s, 3, Some(id), profile("pip", "claude"))?, *id);
+    assert!(s.list(Some("red"))?.select(id)?.profile.agent.model.is_none());
+    let other = put(&s, 4, None, profile("fox", "grok"))?;
+    assert!(s.get(&other, Page::Memory)?.text.is_empty());
+    let editor = put(&s, 5, None, profile("editor", "gemini"))?;
+    assert!(s.get(&editor, Page::Memory)?.text.is_empty());
+    assert!(s.enable(3, false).is_err());
+    s.update(id, Page::Memory, 1, "new".into())?;
+    assert!(s.update(id, Page::Memory, 1, "stale".into()).is_err());
+    let s = Store::new(root);
+    s.initialize()?;
+    assert_eq!(s.list(None)?.select(id)?.profile.name, "pip");
+    assert!(s.get(id, Page::Memory)?.text == "new");
+    assert!(s.get(id, Page::BoardMemory("red"))?.text == "two");
+    for (path, v) in files {
+        assert_eq!(fs::read(path)?, serde_json::to_vec(&v)?)
+    }
+    Ok(())
+}
+const PRESETS: &str = "huddle-presets.json";
+
+#[test]
+fn races_publish_once_and_reject_stale_changes() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let s = Store::new(tmp.path());
+    save(&tmp.path().join(PRESETS), &json!([{"name":"codex","prompt":"custom"}]))?;
+    std::thread::scope(|scope| {
+        let jobs: Vec<_> = (0..4)
+            .map(|_| {
+                scope.spawn(|| {
+                    s.initialize().unwrap();
+                    s.list(None).unwrap().bots
+                })
+            })
+            .collect();
+        for j in jobs {
+            assert_eq!(j.join().unwrap(), s.list(None).unwrap().bots)
+        }
+    });
+    let list = s.list(None)?;
+    assert_eq!(list.bots[0].profile.name, "codex-2");
+    let id = &list.bots[0].id;
+    for revision in 0..2 {
+        std::thread::scope(|scope| {
+            let jobs: Vec<_> = (0..4).map(|_| scope.spawn(|| s.update(id, Page::Soul, revision, token()?))).collect();
+            assert_eq!(jobs.into_iter().filter_map(|j| j.join().unwrap().ok()).count(), 1);
+        });
+    }
+    std::thread::scope(|scope| {
+        let jobs: Vec<_> = (0..4).map(|_| scope.spawn(|| put(&s, 1, Some(id), profile("foo", "codex")))).collect();
+        assert_eq!(jobs.into_iter().filter_map(|j| j.join().unwrap().ok()).count(), 1);
+    });
+    Ok(())
+}
+
+#[test]
+fn changed_sources_and_reused_alias_are_private() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let s = Store::new(root);
+    save(&root.join(PRESETS), &json!([{"name":"fox","aiOf":"codex","provider":"codex"}]))?;
+    let changed=s.stage(|step|{
+        if step=="ready"{
+            save(&root.join(PRESETS),&json!([{"name":"pip","aiOf":"codex","provider":"codex","renamedFrom":[{"name":"fox","at":"2026"}]},{"name":"fox","aiOf":"claude","provider":"claude"}]))?;
+            fs::create_dir(root.join("huddle-notes"))?;
+            fs::write(root.join("huddle-notes/fox.md"),"ambiguous")?;
+        }
+        Ok(())
+    });
+    assert!(changed.is_err());
+    s.initialize()?;
+    for b in s.list(None)?.bots {
+        assert!(s.get(&b.id, Page::Memory)?.text.is_empty())
+    }
+    assert!(s.path().join("backup/huddle-notes/fox.md").exists());
+    Ok(())
+}
+
+#[test]
+fn assignment_uses_ids_even_after_rename() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let s = Store::new(tmp.path());
+    s.initialize()?;
+    let id = put(&s, 1, None, profile("pip", "claude"))?;
+    assert_eq!(s.list(None)?.default, Some(id.clone()));
+    put(&s, 2, Some(&id), profile("fox", "codex"))?;
+    put(&s, 3, None, profile("pip", "claude"))?;
+    assert_eq!(s.list(Some("red"))?.select(&id)?.profile.name, "fox");
+    Ok(())
+}
+
+#[test]
+fn scoped_pages_selective_undo_and_stale_draft() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let store = Store::new(tmp.path());
+    store.initialize()?;
+    let id = put(&store, 1, None, profile("pip", "codex"))?;
+    let red = Page::BoardMemory("red");
+    store.update(&id, red, 0, "red only".into())?;
+    let snapshot = store.snapshot(&id, "red")?;
+    store.update(&id, Page::Memory, 0, "mint tea".into())?;
+    assert!(
+        store
+            .append_draft(&id, "red", &snapshot, snapshot.cutoff + 1, "stale")
+            .is_err()
+    );
+    let snapshot = store.snapshot(&id, "red")?;
+    assert!(
+        store
+            .append_draft(&id, "red", &snapshot, snapshot.cutoff, "old")
+            .is_err()
+    );
+    store.append_draft(&id, "red", &snapshot, snapshot.cutoff + 1, "one")?;
+    let snapshot = store.snapshot(&id, "red")?;
+    store.append_draft(&id, "red", &snapshot, snapshot.cutoff + 1, "two")?;
+    assert_eq!(store.undo(&id, red, 3, 2)?.text, "red only\ntwo");
+    assert_eq!(
+        store.page_history(&id, red, None)?["changes"][1]["text"],
+        "red only\none\ntwo"
+    );
+    assert!(store.undo(&id, red, 3, 2).is_err());
+    let dir = ckanban_core::DataDir::new(tmp.path());
+    let blue = super::super::memory::for_run(&dir, "blue", Some(&id), true);
+    assert!(blue.contains("mint tea") && !blue.contains("red only"));
+    assert!(super::super::memory::for_run(&dir, "red", Some(&id), true).contains("red only"));
+    assert!(store.page_history(&id, red, Some("../blue")).is_err());
+    Ok(())
+}
+
+#[test]
+fn personal_unattended_respects_imported_replies_only() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let store = Store::new(tmp.path());
+    store.initialize()?;
+    let id = put(&store, 1, None, profile("pip", "codex"))?;
+    store.update(
+        &id,
+        Page::Memory,
+        0,
+        "My preference\n- Ask me <!-- by you, for runs with you -->".into(),
+    )?;
+    let dir = ckanban_core::DataDir::new(tmp.path());
+    let unattended = super::super::memory::for_run(&dir, "red", Some(&id), false);
+    assert!(unattended.contains("My preference"));
+    assert!(!unattended.contains("Ask me"));
+    assert!(super::super::memory::for_run(&dir, "red", Some(&id), true).contains("Ask me"));
+    Ok(())
+}

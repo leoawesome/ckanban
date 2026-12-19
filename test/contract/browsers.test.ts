@@ -7,7 +7,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Daemon, startDaemon, until } from "./daemon";
+import { type Daemon, until } from "./daemon";
+import { startAgentDaemon as startDaemon } from "./huddle-bots";
 import { asUser, MANY_USER_REQUESTS_MS } from "./user-browser";
 
 let d: Daemon;

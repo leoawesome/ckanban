@@ -96,8 +96,15 @@ impl Team {
             let _w = super::store::WRITES.lock();
             (self.who(slug), self.level_presets(None))
         };
-        let default = who.starter().or_else(|| who.default().and_then(|p| text(p, "name"))).map(str::to_string);
-        if who.rows.is_empty() {
+        if let Some(e) = &who.bot_error {
+            return Err(Fail::new(409, e.clone()));
+        }
+        let default = if who.personal {
+            who.starter().map(str::to_owned)
+        } else {
+            who.starter().or_else(|| who.default().and_then(|p| text(p, "name"))).map(str::to_string)
+        };
+        if !who.personal && who.rows.is_empty() {
             return Ok(json!({ "default": null, "needsFirst": needs_first(&who), "teammates": [] }));
         }
         let ais = self.ais();
@@ -107,15 +114,33 @@ impl Team {
             row.insert("editTarget".into(), Self::edit_target(slug, p, &global).into());
             row
         }).collect();
-        rows.sort_by_key(|p| (text(p, "name") != default.as_deref(), text(p, "name").unwrap_or("").to_string()));
+        rows.sort_by_key(|p| (text(p, "name") != default.as_deref(), text(p,"handle").or_else(||text(p, "name")).unwrap_or("").to_string()));
         let list: Vec<Value> = rows
             .iter()
             .map(|p| {
                 let name = text(p, "name").unwrap_or("");
-                let learned = self.read_notes(slug, name, Scope::General).len() + self.read_notes(slug, name, Scope::Repo).len();
-                one(p, &ais, &faces, &self.work_of(p), default.as_deref(), learned)
+                let learned = if who.personal { 0 } else { self.read_notes(slug, name, Scope::General).len() + self.read_notes(slug, name, Scope::Repo).len() };
+                let mut out = one(p, &ais, &faces, &self.work_of(p), default.as_deref(), learned);
+                if who.personal {
+                    out["botId"] = name.into();
+                    out["handle"] = p["handle"].clone();
+                    out["eligibleDefault"] = json!(out["canWork"] == true || !out["restsTill"].is_null());
+                }
+                out
             })
             .collect();
+        if who.personal {
+            let legacy: Vec<_> = who.archive.iter().map(|r| json!({"name":r.get("name"),"label":label(r),"hidden":r.contains_key("botId")})).collect();
+            let why = match default.as_deref().and_then(|n| list.iter().find(|r| r["botId"] == n)) {
+                Some(r) if r["eligibleDefault"] == true => Value::Null,
+                Some(r) => r["why"].clone(),
+                None if who.core_revision > 1 || !list.is_empty() => json!("Choose an available bot in Team"),
+                _ => Value::Null,
+            };
+            return Ok(
+                json!({"defaultProblem":why,"default":default,"coreAgent":who.core_agent,"boardOverride":who.board_override,"coreRevision":who.core_revision,"needsFirst":who.core_revision==1 && who.archive.is_empty() && list.is_empty(),"teammates":list,"legacyOwners":legacy}),
+            );
+        }
         Ok(json!({ "default": default, "needsFirst": who.starter().is_none() && needs_first(&who), "teammates": list,
             "coreAgent": who.core_agent, "coreRevision": who.core_revision, "boardOverride": who.board_override }))
     }

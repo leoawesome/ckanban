@@ -25,7 +25,8 @@ function effortLabel(value: string) {
   return value === "xhigh" ? "Extra high" : value.charAt(0).toUpperCase() + value.slice(1);
 }
 
-export function NewTicketDialog({ slug, profile, mates, onAddMate, onSetup, onClose, onCreate }: {
+export function NewTicketDialog({ initial, slug, profile, mates, onAddMate, onSetup, onClose, onCreate }: {
+  initial?: { title: string; body: string; teammate: string };
   slug: string;
   /** The board: its model, Main ticket model and effort (and its AI with each other AI's model and effort) are what
    *  "Board default" means here. */
@@ -40,8 +41,8 @@ export function NewTicketDialog({ slug, profile, mates, onAddMate, onSetup, onCl
   onCreate: (input: { title: string; body: string; status: Status; mode?: TicketMode; model?: string; effort?: string; teammate?: string }, signal: AbortSignal) => Promise<void>;
 }) {
   const [mode, setMode] = useState<TicketMode>("interview");
-  const [subject, setSubject] = useState("");
-  const [note, setNote] = useState("");
+  const [subject, setSubject] = useState(initial?.title ?? "");
+  const [note, setNote] = useState(initial?.body ?? "");
   const [attachments, setAttachments] = useState("");
   const title = subject.trim();
   // Model and effort for this ticket ("" = whoever starts uses their own). Not remembered.
@@ -49,10 +50,15 @@ export function NewTicketDialog({ slug, profile, mates, onAddMate, onSetup, onCl
   const [effort, setEffort] = useState("");
   const [more, setMore] = useState(false);
   const providers = useProviders();
-  const [pickedName, setPickedName] = useState<string | null>(null);
+  const [pickedName, setPickedName] = useState<string | null>(initial?.teammate ?? null);
   const list = mates?.teammates ?? [];
   const first = startsFirst(list, profile?.provider);
-  const picked = list.find((m) => m.name === pickedName) ?? first;
+  const picked = pickedName ? list.find((m) => m.name === pickedName) ?? null : first;
+  // A bot may switch Agents while this form is open. Pins belong to the old Agent.
+  useLayoutEffect(() => {
+    setModel("");
+    setEffort("");
+  }, [picked?.name, picked?.runsOn.ai]);
   const images = useImagePaste(setAttachments, "separate");
   const noteRef = useRef<HTMLTextAreaElement>(null);
 
@@ -65,7 +71,7 @@ export function NewTicketDialog({ slug, profile, mates, onAddMate, onSetup, onCl
   const startStatus: Status = asks ? "planning" : "ready";
   const ai: ProviderId = picked?.runsOn.ai ?? ticketProvider(null, profile);
   const aiInfo = providerInfo(providers, ai);
-  const who = picked ? `@${picked.name}` : "The board";
+  const who = picked ? `@${picked.handle ?? picked.name}` : "The board";
   // A named teammate’s model wins even when they are the default. The AI’s own model comes after mainModel.
   const namedModel = picked?.aiOf ? null : picked?.runsOn.model;
   const boardModel = namedModel || (ai === "claude" ? profile?.mainModel : null) || picked?.runsOn.model
@@ -75,20 +81,18 @@ export function NewTicketDialog({ slug, profile, mates, onAddMate, onSetup, onCl
   const pick = (m: Teammate) => {
     if (m.name === picked?.name) return;
     setPickedName(m.name);
-    // Model names differ per AI: another teammate starts at their own.
-    setModel("");
-    setEffort("");
+
   };
   useLayoutEffect(() => autoGrow(noteRef.current, 10), [note]);
 
-  const disabled = busy || !title || images.uploading;
+  const disabled = busy || !picked || !title || images.uploading;
   const submit = (status: Status) => {
     if (disabled) return;
     void save(signal => onCreate({
       title, body: ticketBody(note, attachments), status, mode,
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
-      ...(picked && (pickedName === picked.name || picked !== boardStarter(list, profile?.provider)) ? { teammate: picked.name } : {}),
+      ...(picked && (picked.botId || pickedName === picked.name || picked !== boardStarter(list, profile?.provider)) ? { teammate: picked.name } : {}),
     }, signal));
   };
 
@@ -150,7 +154,7 @@ export function NewTicketDialog({ slug, profile, mates, onAddMate, onSetup, onCl
           <button type="button" className="btn ghost" disabled={disabled} onClick={() => submit("backlog")} title={`Put it in Backlog; nothing runs until you start it (${MOD}S)`}>Save for later<KeyHint keys="⌘S" /></button>
           <button type="button" className="btn primary icon-label" onClick={() => submit(startStatus)} disabled={disabled}
             title={asks ? `Goes to Planning: ${who} asks the questions now` : canStart ? "Goes to In Progress, or waits its turn if every slot is busy" : "Waits in Ready and starts by itself"}>
-            <span aria-live="polite">{images.uploading ? "Uploading…" : busy ? "Saving…" : mates && !picked ? "Create, waits for a teammate" : startLabel(picked, (iso) => clockTime(iso), asks)}</span>
+            <span aria-live="polite">{images.uploading ? "Uploading…" : busy ? "Saving…" : mates && !picked ? "Choose a bot" : startLabel(picked, (iso) => clockTime(iso), asks)}</span>
             <KeyHint keys="⌘↵" />
           </button>
         </div>

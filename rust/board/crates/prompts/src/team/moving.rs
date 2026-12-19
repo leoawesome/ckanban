@@ -206,11 +206,12 @@ fn name_of(r: &Obj) -> String {
 }
 
 /// A data folder with no board and no teammate yet: marked as moved right away, before its first board can be made, so
-/// a board made there never counts as an old one. Blocking, two look-ups and at most one small write.
+/// a board made there never counts as an old one. Initialize both empty lists before the first board can race setup.
 pub fn mark_new_folder(team: &Team) -> Result<(), String> {
     let new = !team.dir.root.join(MOVED_FILE).exists() && !team.dir.profiles_dir().exists() && !team.level_file(None, PRESETS).exists();
     if new {
         move_boards(team, &InUse { ready: Vec::new(), tickets: &|_| HashSet::new() }, &mut |_| true)?;
+        super::bots::Store::new(&team.dir.root).initialize().map_err(|e| e.to_string())?;
     }
     Ok(())
 }

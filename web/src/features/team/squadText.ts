@@ -6,6 +6,8 @@ type Level = "global" | "board";
 
 /** A roster entry as a squad holds it (RosterEntry in api.ts). */
 export interface SquadPerson {
+  botId?: string;
+  roleId?: string;
   preset?: string;
   role?: string;
   handle?: string;
@@ -40,7 +42,7 @@ export function ticketTopicText(t: { title: string; body?: string | null }): str
 
 /** A person's @handle in a squad: its handle, its teammate, else its role as a name ("Accessibility tester" → accessibility-tester). */
 export function personHandle(e: SquadPerson): string {
-  return e.handle?.trim() || e.preset || (e.role ?? "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "helper";
+  return e.handle?.trim() || e.preset || e.roleId || (e.role ?? "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "helper";
 }
 
 /** How a person takes part, as its chip says it: every person shows one, so the card tells who only joins when mentioned. */
@@ -70,7 +72,7 @@ export function personChips(roster: SquadPerson[], newTeammates: { index: number
   return roster.map((e, i) => {
     const name = proposed.get(i);
     const handle = e.preset ? personHandle(e) : name ?? personHandle(e);
-    const isNew = !e.preset && (teammates ? !teammates.has(name ?? handle) : proposed.has(i));
+    const isNew = !e.botId && !e.preset && (teammates ? !teammates.has(name ?? handle) : proposed.has(i));
     const count = e.count && e.count > 1 ? `×${e.count}` : "";
     const mode = e.mode ?? (e.preset ? presetMode(e.preset) : undefined) ?? "tagged";
     const extra = [count, personModeLabel(mode)].filter(Boolean).join(" · ");

@@ -32,14 +32,41 @@ impl Teammates {
         // An omitted scope never authorizes a change to all boards.
         let level = level.or(Some("board"));
         let dir = self.team.data_dir();
-        match text("action")? {
+        let action = text("action")?;
+        if self.team.personal_enabled() {
+            match action {
+                "settings" => return self.team.who(slug).choice(name()?).cloned().map(Value::Object).ok_or_else(|| refused(404, "Choose a saved bot")),
+                "rename" | "edit" | "hide" | "restore" => {
+                    if scope != Some(Level::Global) {
+                        return Err(refused(400, "Bot changes require global scope"));
+                    }
+                    let revision = b["revision"].as_u64().ok_or_else(|| refused(400, "revision is required"))?;
+                    if matches!(action, "hide" | "restore") {
+                        self.team.hide_bot(slug, name()?, action == "hide", revision)?;
+                    } else {
+                        let mut fields = if action == "rename" { json!({"handle":text("newName")?}) } else { b["settings"].clone() };
+                        if !fields.is_object() {
+                            return Err(refused(400, "settings is required"));
+                        }
+                        fields["revision"] = revision.into();
+                        self.team.save_bot(slug, Some(name()?), &fields, false)?;
+                    }
+                    self.core.bus.emit_json(json!({"type":"core-agent.updated"}));
+                    self.look_at_alerts();
+                    return self.list(slug);
+                }
+                "delete" | "undo_delete" | "handover" => return Err(refused(409, "Use hide or restore to keep existing work.")),
+                _ => {}
+            }
+        }
+        match action {
             "list" => self.list(slug),
             "settings" => self.team.own_teammates(slug).into_iter().find(|t| t["name"] == name().unwrap_or_default())
                 .map(Value::Object).ok_or_else(|| refused(404, "No saved teammate with this handle.")),
             "avatar" => {
                 let _busy = self.busy.lock();
                 let who = name()?;
-                if who == "you" || !self.team.own_teammates(slug).iter().any(|r| r["name"] == who) {
+                if who == "you" || self.team.who(slug).choice(who).is_none() {
                     return Err(refused(404, "Choose a saved teammate."));
                 }
                 let _guard = files::AVATAR_WRITES.lock().unwrap_or_else(|e| e.into_inner());

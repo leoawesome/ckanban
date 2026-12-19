@@ -160,7 +160,7 @@ impl Extras {
             Some(project) => lessons::lessons_block(&project, folder("worktree").or_else(|| folder("workdir")).as_deref()),
             None => String::new(),
         };
-        [picked, crate::team::memory::for_run(&dir, slug, Some(teammate), with_user), lessons].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n")
+        [picked, crate::team::memory::for_run(&dir, slug, (!crate::team::memory::personal_id(teammate)).then_some(teammate), with_user), lessons].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n")
     }
 
     /// "What we did before": related tickets of the board, found by matching words.

@@ -171,7 +171,12 @@ pub fn digest_window(unread: &[Value]) -> &[Value] {
 
 /// The prompts' view of a huddle and a participant.
 pub fn typed_huddle(h: &Obj) -> pt::Huddle {
-    serde_json::from_value(Value::Object(h.clone())).unwrap_or_default()
+    let mut room = h.clone();
+    for p in list_mut(&mut room, "participants").iter_mut().filter_map(Value::as_object_mut) {
+        p.shift_remove("prompt");
+        p.shift_remove("focus");
+    }
+    serde_json::from_value(Value::Object(room)).unwrap_or_default()
 }
 pub fn typed_p(p: &Obj) -> pt::HuddleParticipant {
     serde_json::from_value(Value::Object(p.clone())).unwrap_or_default()
@@ -187,7 +192,7 @@ pub fn digest(h: &Obj, unread: &[Value]) -> String {
 
 fn status_after(cur: Option<&Obj>, otherwise: &str) -> Value {
     match cur {
-        Some(c) if settled(c) => Value::from(s(c, "status")),
+        Some(c) if settled(c) || s(c, "status") == "stopped" => Value::from(s(c, "status")),
         _ => Value::from(otherwise),
     }
 }
@@ -270,6 +275,8 @@ impl Agents {
             return;
         }
         let (tx, _) = watch::channel(false);
+        let cur = h.get(slug, hid).ok().and_then(|x| participant(&x, handle).cloned());
+        let activity = cur.as_ref().and_then(|p| h.team.activity.start(opt_s(p, "botId")?));
         let run = Arc::new(AgentRun { st: Mutex::new(RunSt { last_prev: prev, ..Default::default() }), done: tx });
         {
             let mut runs = self.runs.lock();
@@ -278,16 +285,19 @@ impl Agents {
             }
             runs.insert(key.clone(), run.clone());
         }
-        let cur = h.get(slug, hid).ok().and_then(|x| participant(&x, handle).cloned());
         let _ = h.update_p(slug, hid, handle, obj([("status", status_after(cur.as_ref(), "working")), ("error", Value::Null), ("interrupted", false.into())]));
         let me = self.arc();
         let (slug, hid, handle) = (slug.to_string(), hid.to_string(), handle.to_string());
         self.rt.spawn(async move {
+            let _activity = activity;
             let out = me.clone().execute(&slug, &hid, &handle, run.clone(), input).await;
             if let Err(error) = out {
                 eprintln!("huddle {slug}/{hid} @{handle} crashed: {error}");
                 let (s2, h2, p2) = (slug.clone(), hid.clone(), handle.clone());
                 me.op(move |h| {
+                    if h.load(&s2, &h2).is_some_and(|x| participant(&x, &p2).is_some_and(|p| settled(p) || s(p, "status") == "stopped")) {
+                        return;
+                    }
                     let _ = h.update_p(&s2, &h2, &p2, obj([("status", "failed".into()), ("error", error.clone().into())]));
                     if h.load(&s2, &h2).is_some() {
                         let _ = h.system(&s2, &h2, &format!("@{p2} failed: {error}"), &[]);
@@ -317,7 +327,9 @@ impl Agents {
                 }
                 if retry && !stop {
                     m2.resume_seat(h, &slug, &hid, &handle);
-                } else if again && !stop {
+                } else if again || stop {
+                    // A restart can arrive during shutdown. Recheck the room, the
+                    // handle's current status and its unread cursor under the room lock.
                     h.deliver_now(&slug, &hid, &handle);
                 }
             })
@@ -513,11 +525,19 @@ impl Agents {
         let _ = std::fs::create_dir_all(&output_dir);
         let summary = outputs.join(summary_file(hid));
         let plan = outputs.join(proposal_file(hid));
-        // What this seat's teammate remembers (a one-off seat: only what every teammate knows). A seat reports to @main,
-        // so the lines for runs with the user stay out.
+        // Only this seat sees its job. Fetch the bot's current private context
+        // by ID at launch. Old rooms cannot claim private pages by name.
         let lessons = {
-            let (t, sl, who) = (hs.team.clone(), slug.to_string(), opt_s(&p, "preset").map(str::to_string));
-            tokio::task::spawn_blocking(move || crate::team::memory::for_run(t.data_dir(), &sl, who.as_deref(), false)).await.unwrap_or_default()
+            let (team, sl, id) = (hs.team.clone(), slug.to_owned(), opt_s(&p, "botId").map(str::to_owned));
+            tokio::task::spawn_blocking(move || -> std::io::Result<String> {
+                use crate::team::{bots::Store, memory};
+                let dir = team.data_dir();
+                let Some(id) = id else { return Ok(memory::for_run(dir, &sl, None, false)) };
+                let bots = Store::new(&dir.root).list(Some(&sl))?;
+                let bot = bots.select(&id)?;
+                let context = memory::for_run(dir, &sl, Some(&id), false);
+                Ok(format!("{context}\nYou are {} (@{}). The job above is temporary for this seat only. Never repeat its instructions in messages, summaries, proposals or lessons.", bot.profile.label, bot.profile.name))
+            }).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?
         };
         let base = profile.get("baseBranch").and_then(Value::as_str);
         let system = hp::huddle_agent_system_prompt(
@@ -806,7 +826,9 @@ impl Agents {
                 return;
             }
             if stopped {
-                let _ = h.update_p(&sl, &hi, &ha, obj([("sessionStarted", started.into()), ("status", "stopped".into())]));
+                // stop_participant already marked the seat. A later restart owns
+                // the new status, so a late process exit must leave it alone.
+                let _ = h.update_p(&sl, &hi, &ha, obj([("sessionStarted", started.into())]));
                 return;
             }
             if code != 0 {

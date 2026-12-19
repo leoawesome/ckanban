@@ -172,10 +172,14 @@ pub fn move_all(dir: &DataDir) {
 
 // ---- what a run gets ----
 
+pub fn personal_id(id:&str)->bool {
+    id.len()==32 && id.bytes().all(|b|b.is_ascii_hexdigit())
+}
+
 /// Whose memory a run gets: the teammate at its desk (`desk`: `RunLoop::at_desk`), else the AI that works it, by its id
 /// (`claude`): a board without teammates yet, or a name that can't have a file.
 pub fn whose(desk: Option<&str>, ai: &str) -> String {
-    desk.filter(|n| valid_name(n)).unwrap_or(ai).to_string()
+    desk.filter(|n| personal_id(n) || valid_name(n)).unwrap_or(ai).to_string()
 }
 
 /// The memory of a run that works as `teammate` on a board ("" for none): what every teammate knows, then what only
@@ -203,7 +207,11 @@ pub fn for_run(dir: &DataDir, slug: &str, teammate: Option<&str>, with_user: boo
             shared.join("\n")
         ));
     }
-    if let Some(name) = teammate.filter(|n| valid_name(n)) {
+    if let Some(id)=teammate.filter(|id|personal_id(id)) {
+        if let Ok(notes)=super::bots::Store::new(&dir.root).snapshot(id,slug){
+            parts.push(notes.context_for(with_user));
+        }
+    } else if let Some(name) = teammate.filter(|n| valid_name(n)) {
         let mut own = text(get(name, Scope::Repo));
         own.extend(text(get(name, Scope::General)));
         if !own.is_empty() {

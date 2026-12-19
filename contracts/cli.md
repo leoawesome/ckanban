@@ -258,7 +258,9 @@ stdout: `VERSION` alone, e.g. `0.18.1`. From source it prints `dev` (the build d
                        Open work (not Done) newest first, 100 at a time; --status done pages
                        through Done, --query finds tickets by words in any column (at most 100)
   ckanban ticket show <id> [--comments-before <n>]
-  ckanban ticket create --title <t> [--body <md> | --body-file <f>] [--status <s>] [--mode interview|auto] [--needs <r1,r2>] [--tags <t1,t2>] [--provider claude|codex|gemini|grok]
+  ckanban ticket routines ID [JSON]   View or change bot routines
+  ckanban ticket bots   List saved bot IDs and availability
+  ckanban ticket create --title <t> [--body <md> | --body-file <f>] [--status <s>] [--mode interview|auto] [--needs <r1,r2>] [--tags <t1,t2>] [--teammate <bot-id>] [--provider claude|codex|gemini|grok]
   ckanban ticket update <id> [--title <t>] [--body <md> | --body-file <f>] [--status <s>] [--mode <m>] [--needs <r1,r2>] [--tags <t1,t2>] [--show-on-board true|false] [--provider claude|codex|gemini|grok|default]
   ckanban ticket move <id> <status>
   ckanban ticket chat <id> <message>
@@ -468,7 +470,11 @@ Comments (the last 50; 3 earlier not shown: ckanban ticket show t_20261115_cot1 
 
   (The `at` value is printed as the daemon sends it; the code doesn't reformat it. The example's ISO form is an assumption about the daemon's comment format.)
 
-### `ckanban ticket create --title <t> [--body <md> | --body-file <f>] [--status <s>] [--mode interview|auto] [--needs <r1,r2>] [--tags <t1,t2>] [--provider claude|codex|gemini|grok]`
+### `ckanban ticket bots`
+
+Prints the Team response as JSON. Use a botId from teammates as the value of --teammate. An explicit provider must match the saved Agent.
+
+### `ckanban ticket create --title <t> [--body <md> | --body-file <f>] [--status <s>] [--mode interview|auto] [--needs <r1,r2>] [--tags <t1,t2>] [--teammate <bot-id>] [--provider claude|codex|gemini|grok]`
 
 - Title: `--title`, else the positional args after `create` joined by spaces (so `ticket create Fix the login` works). Trimmed. Empty: error `usage: ckanban ticket create --title <t> [--body <md>]`.
 - Route: `POST /api/profiles/<slug>/tickets` body `{ title, body (default ""), status (default "backlog"), mode (default "interview"), needs? (only when non-empty), tags? (only when non-empty) }`. No `x-ckanban-run` (the CLI refuses inside runs anyway).
@@ -796,15 +802,17 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `huddle_hand_in` | POST `{h}/hand-ins` | hand in changes made in your own copy |
 | `huddle_review_changes` | POST `{h}/hand-ins/{id}/accept` or `/reject` | accept or reject a hand-in |
 | `huddle_allow_changes` | POST `{h}/participants/{handle}/allow-changes` | let a helper change files |
+| `bot_routines` | POST `{p}/bot-homes/{id}/routines` | Owner views or manages background routines |
+| `list_bots` | GET `{p}/teammates` | Saved bot IDs for tickets, tasks and schedules, with current Agent and availability |
 | `list_huddle_presets` | GET `{p}/huddle-presets`, GET `{p}/huddle-templates`, GET `{p}/teammate-gallery` | list the teammates (with AI, model, effort and gallery link), the gallery (the AI new ones get and why, who fills each entry), every AI with its models and efforts, and the squads |
-| `create_teammate` | POST `{p}/teammates/create` | create only, board by default or global when requested |
+| `create_teammate` | POST `{p}/teammates/create` | create a shared bot with explicit approval |
 | `manage_teammate` | POST `{p}/teammates/manage` | direct user chats on this board, standalone or keyed MCP on the selected board. Changes require an explicit request or clear approval. Use core with global scope for the shared agent and inherit to reset the current board. Avatar with just the handle resets its appearance. Rename moves the face and deletion clears it. |
 | `save_huddle_preset` | POST `{p}/huddle-presets` | With a live chat pass use create_teammate or manage_teammate for approved changes. Legacy saves remain outside runs, proposals use ticket cards or huddle learnings. |
 | `delete_huddle_preset` | GET `{p}/teammates/{name}/handover`, POST `{p}/teammates/{name}/delete` | delete a teammate; while a job or desk of it has nobody, or it is the default, it changes nothing and lists each with who can take it, to answer in `takers` (and `default`); in a floating chat nothing is sent and it answers "Nothing was deleted: ..." pointing the user to the Team tab |
 | `read_artifact` | none (local Claude Code helper session) | read a claude.ai artifact's HTML |
 | `publish_artifact` | none (writes the page under `CKANBAN_OUTPUT_DIR`, local helper session) | publish an HTML page as a claude.ai artifact |
 
-75 tools in total (the table above lists every one). Huddle, huddle preset, schedule run and job calls carry `x-ckanban-source: mcp` plus `x-ckanban-run` / `x-ckanban-huddle-agent` when set; most other changing calls carry `x-ckanban-run` when in a run.
+77 tools in total (the table above lists every one). Huddle, huddle preset, schedule run and job calls carry `x-ckanban-source: mcp` plus `x-ckanban-run` / `x-ckanban-huddle-agent` when set; most other changing calls carry `x-ckanban-run` when in a run.
 
 ### Tool arguments (`tools/list`)
 
@@ -861,16 +869,18 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `huddle_read` | `since` integer, `huddle` string, `profile` string | yes |
 | `huddle_brief` | `text`* string, `huddle` string, `profile` string |  |
 | `huddle_mode` | `mode`* string (tagged\|monitor), `huddle` string, `profile` string |  |
-| `huddle_add_participant` | `preset` string, `role` string, `count` integer, `focus`* string, `mode` string (tagged\|monitor), `workspace` string (shared\|own), `lead` boolean, `host` boolean, `canEdit` boolean, `prompt` string, `handle` string, `huddle` string, `profile` string |  |
+| `huddle_add_participant` | `preset` string, `role` string, `count` integer, `focus` string, `mode` string (tagged\|monitor), `workspace` string (shared\|own), `lead` boolean, `host` boolean, `canEdit` boolean, `prompt` string, `handle` string, `huddle` string, `profile` string, `botId` string, `roleId` string |  |
 | `huddle_findings` | `action`* string (add\|resolve\|list), `text` string, `id` string, `huddle` string, `profile` string |  |
 | `huddle_hand_in` | `summary`* string, `huddle` string, `profile` string |  |
 | `huddle_review_changes` | `id`* string, `accept`* boolean, `reason` string, `huddle` string, `profile` string |  |
 | `huddle_allow_changes` | `handle`* string, `huddle` string, `profile` string |  |
 | `propose_huddle` | `roster` object[], `squad` string, `template` string, `topic` string, `reason` string, `maxCostUsd` number | yes |
 | `start_huddle` | `trigger`* string (user), `reason`* string, `squad` string, `template` string, `topic` string, `roster` object[], `maxCostUsd` number, `profile` string |  |
+| `bot_routines` | `profile` string, `id`* string, `action` string (view\|check\|set\|run\|dismiss\|draft), `job` string (look\|memory), `key` string, `revision` integer, `settings` object |  |
+| `list_bots` | `profile` string |  |
 | `list_huddle_presets` | `profile` string | yes |
-| `create_teammate` | `name`* string, `prompt`* string, `provider` string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `mode` string (tagged\|monitor), `lead` boolean, `canEdit` boolean, `workspace` string (shared\|own), `profile` string, `does` string, `label` string, `scope` string (board\|global), `gallery` string |  |
-| `manage_teammate` | `action`* string (list\|settings\|gallery\|add_gallery\|first\|edit\|rename\|default\|core\|inherit\|jobs\|now\|handover\|delete\|undo_delete\|memory\|remember\|edit_memory\|forget\|avatar), `name` string, `profile` string, `scope` string (board\|global), `settings` object, `newName` string, `jobs` object, `takers` object, `default` string, `id` string, `line` object, `ai` string, `also` string[], `animal` string, `tile` string |  |
+| `create_teammate` | `name`* string, `provider`* string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `profile` string, `does` string, `label` string, `scope`* string (global) |  |
+| `manage_teammate` | `action`* string (list\|settings\|gallery\|add_gallery\|first\|edit\|rename\|default\|core\|inherit\|jobs\|now\|memory\|remember\|edit_memory\|forget\|avatar\|hide\|restore), `name` string, `profile` string, `scope` string (board\|global), `settings` object, `newName` string, `jobs` object, `id` string, `line` object, `ai` string, `animal` string, `tile` string, `revision` integer |  |
 | `save_huddle_preset` | `name`* string, `prompt`* string, `provider` string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `mode` string (tagged\|monitor), `lead` boolean, `canEdit` boolean, `workspace` string (shared\|own), `scope` string (board\|global), `profile` string |  |
 | `delete_huddle_preset` | `name`* string, `scope` string (board\|global), `takers` object, `default` string, `profile` string |  |
 | `read_artifact` | `url`* string | yes |
@@ -893,3 +903,10 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 - Request and response body shapes beyond what is quoted (see `src/cli/client.ts` interfaces such as `TicketInfo`, `ScheduleInfo`, `JobInfo`, `HuddleInfo`) and each MCP tool's descriptions, nested argument shapes and text output (see the group files in `src/mcp/`).
 - The Tailscale command lines (`src/integrations/remote.ts`).
 - Daemon HTTP routes the CLI and MCP don't call.
+
+## Huddle seats
+
+`ckanban huddle <board> roles` prints the catalogue JSON.
+`ckanban huddle <board> start '<json>'` sends the user start body with ticketId and roster or squad.
+`ckanban huddle <board> add <room> '<json>'` sends a single roster row. Caller and lead checks match HTTP.
+The MCP tools use the same rows. Get IDs from list_huddle_presets and repeat botId for separate roleIds.

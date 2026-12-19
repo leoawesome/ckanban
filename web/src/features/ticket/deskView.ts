@@ -67,6 +67,7 @@ export interface DeskView {
 
 /** What only the open ticket knows. */
 export interface DeskSeen {
+  handle?: (id: string) => string;
   phone: boolean;
   now: number;
   /** Null while loading (and where nobody asked). */
@@ -96,18 +97,18 @@ export const allRest = (o: DeskOptions | null | undefined): boolean => !!o && ot
 export const onlyOne = (o: DeskOptions | null | undefined): boolean => !!o && others(o).length === 0;
 
 /** "@codex is back first, at 15:30.": the first back, when it isn't who sits here. */
-export function backFirst(o: DeskOptions | null | undefined, who: string, now: number): string | null {
+export function backFirst(o: DeskOptions | null | undefined, who: string, now: number, handle = (id: string) => id): string | null {
   const first = o?.resting.find((r) => r.restsTill);
   if (!first || !at(first.restsTill, now) || first.who.includes(who)) return null;
-  return `@${first.who[0]} is back first, at ${at(first.restsTill, now)}.`;
+  return `@${handle(first.who[0])} is back first, at ${at(first.restsTill, now)}.`;
 }
 
 /** "This ticket used your Chrome. @codex can't, so those steps wait for you or get skipped." Null when nothing is lost. */
-export function losesLine(o: DeskOption | null | undefined): string | null {
+export function losesLine(o: DeskOption | null | undefined, handle = (id: string) => id): string | null {
   if (!o?.loses.length) return null;
   const chrome = o.loses.includes("chrome"), conn = o.loses.includes("connections");
   const what = chrome && conn ? "your Chrome and your Connections" : chrome ? "your Chrome" : "your Connections";
-  return `This ticket used ${what}. @${o.who} can't, so those steps wait for you or get skipped.`;
+  return `This ticket used ${what}. @${handle(o.who)} can't, so those steps wait for you or get skipped.`;
 }
 
 /** Amber states other than a plain question: what happened, then what it waits for. */
@@ -126,7 +127,8 @@ const firstLine = (s: string | null | undefined) => cut((s ?? "").trim().split("
 export function deskView(t: DeskTicket, ai: string, seen: DeskSeen): DeskView {
   const { phone, now, options: o, meeting: m } = seen;
   const d: Desk = t.desk ?? { who: ai, state: t.running ? "working" : "idle" };
-  const who = deskWho(t, ai);
+  const owner = deskWho(t, ai);
+  const who = seen.handle?.(owner) ?? owner;
   const working = d.state === "working";
   const s = deskSteps(t, working);
   const edge = (kind: EdgeKind) => ({ steps: s.steps, done: s.done, kind });
@@ -157,7 +159,7 @@ export function deskView(t: DeskTicket, ai: string, seen: DeskSeen): DeskView {
   if (d.state === "rest" || d.state === "pick") {
     const picks = d.state === "pick";
     if (allRest(o)) {
-      const first = backFirst(o, who, now);
+      const first = backFirst(o, owner, now, seen.handle);
       const own = !back ? `@${who} waits for credit` : picks ? `@${who} rests${till(d.restsTill, now)}` : phone ? `@${who} carries on${back && ` at ${back}`}` : `@${who} carries on by itself${back && ` at ${back}`}`;
       return { ...view(picks ? "choose" : "resting", "Everyone is resting", phone ? own : `${own}.${first ? ` ${first}` : ""}`, picks ? "needs" : "resting", null) };
     }
@@ -167,7 +169,7 @@ export function deskView(t: DeskTicket, ai: string, seen: DeskSeen): DeskView {
     }
     const why = t.limit?.capped ? " and already came back 3 times today" : "";
     const likely = o?.options.find((x) => x.who === o.likely) ?? null;
-    return { ...view("choose", onlyOne(o) ? `@${who} is resting` : "Who carries on?", `@${who} rests${till(d.restsTill, now)}${phone ? "" : why}`, "needs", onlyOne(o) ? "add" : "pick"), likely, warn: losesLine(likely) };
+    return { ...view("choose", onlyOne(o) ? `@${who} is resting` : "Who carries on?", `@${who} rests${till(d.restsTill, now)}${phone ? "" : why}`, "needs", onlyOne(o) ? "add" : "pick"), likely, warn: losesLine(likely, seen.handle) };
   }
   if (seen.found && d.state !== "need") return view("needs", `@${who} needs your answer`, `The meeting found ${seen.found} ${seen.found === 1 ? "thing" : "things"}`, "needs", "answer");
   if (d.state === "back") return view("needs", `@${who} needs your answer`, "The meeting asks you something", "needs", "answer");

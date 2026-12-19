@@ -87,6 +87,10 @@ impl RunLoop {
         if name.is_empty() || name == crate::team::presets::MAIN_PRESET {
             return None;
         }
+        if let Some(w) = who.filter(|w| w.personal) {
+            let r = w.choice(&name)?;
+            return Seat::of_row(r);
+        }
         let ai = choice::ai_id(&name);
         let row = who.and_then(|w| w.get(&name).or_else(|| w.of_ai(ai?)));
         row.and_then(|r| Seat::of_row(&self.settled(r))).or_else(|| ai.map(Seat::of_ai))

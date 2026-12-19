@@ -199,7 +199,9 @@ impl Schedules {
         let runs_on = {
             let ai_touched = ["provider", "model", "effort"].iter().any(|k| input.contains_key(*k));
             let ais = if ai_touched { self.d.runs.ai_infos() } else { Vec::new() };
-            let names: Vec<String> = if js::truthy(input.get("teammate")) {
+            let names: Vec<String> = if let Some(w) = self.team.get().map(|t| t.who(slug)).filter(|w| w.personal) {
+                w.rows.iter().filter_map(|r| r.get("name")?.as_str().map(str::to_owned)).collect()
+            } else if js::truthy(input.get("teammate")) {
                 self.teammates(slug).iter().filter_map(|p| p.get("name").and_then(Value::as_str).map(str::to_string)).collect()
             } else {
                 Vec::new()
@@ -242,6 +244,26 @@ impl Schedules {
         out.insert("tags".into(), tags);
         out.insert("quiet".into(), flag("quiet", false));
         runs_on::put(&mut out, &runs_on);
+        if let Some(old) = base.filter(|b| b.get("teammate").is_some_and(Value::is_string) && b.get("teammate") == out.get("teammate")) {
+            for k in ["provider", "model", "effort"] {
+                if let Some(v) = old.get(k).filter(|v| v.is_string()) {
+                    out.insert(k.into(), v.clone());
+                }
+            }
+        }
+        if let Some(w) = self.team.get().map(|t| t.who(slug)).filter(|w| w.personal)
+            && runs_on.teammate.is_none()
+            && (base.is_none()
+                || ["teammate", "provider"].iter().any(|k| out.get(*k).and_then(Value::as_str) != base.unwrap().get(*k).and_then(Value::as_str)))
+        {
+            let agent = runs_on.provider.as_deref();
+            let r = match agent {
+                Some(a) => w.for_agent(a),
+                None => w.starter().and_then(|n| w.choice(n)),
+            }
+            .ok_or_else(|| fail(409, "Choose a saved bot for this schedule"))?;
+            out.insert("teammate".into(), r["name"].clone());
+        }
         out.insert("partOf".into(), part_of);
         out.insert("browsers".into(), browsers);
         Ok(out)
@@ -542,11 +564,24 @@ impl Schedules {
         }
         // Who runs it (`runs_on`): a teammate as it is now, else the schedule's AI, model and effort.
         let mut extra = Obj::new();
-        let (provider, model, effort) = match s.get("teammate").and_then(Value::as_str).filter(|t| !t.is_empty()) {
+        let w = self.team.get().map(|t| t.who(slug));
+        let personal = w.as_ref().is_some_and(|w| w.personal);
+        let named = s.get("teammate").and_then(Value::as_str).filter(|t| !t.is_empty());
+        let inherited = w.as_ref().filter(|w| w.personal && named.is_none()).and_then(|w| runs_on::worker(s, w));
+        if personal && named.is_none() && inherited.is_none() {
+            return Err("Didn't run: choose a saved bot".into());
+        }
+        let (provider, model, effort) = match named.or_else(|| inherited.as_ref().map(|x| x.name.as_str())) {
             Some(tm) => {
                 let team = self.teammates(slug);
                 let p = runs_on::find(&team, tm).ok_or_else(|| format!("Didn't run: @{tm} no longer exists"))?;
                 let (provider, model, effort) = runs_on::teammate_ai(p);
+                let field = |k: &str| s.get(k).and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_owned);
+                if personal && field("provider").is_some_and(|v| v != provider) {
+                    return Err("Didn't run: the bot changed Agent. Check the schedule pin.".into());
+                }
+                let model = field("model").or(model);
+                let effort = field("effort").or(effort);
                 extra.insert("teammate".into(), tm.into());
                 extra.insert("teammatePrompt".into(), crate::team::presets::own_prompt(p).map(Value::from).unwrap_or(Value::Null));
                 (Some(provider), model, effort)

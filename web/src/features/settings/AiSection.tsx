@@ -1,6 +1,7 @@
+import { botNames } from "../../hooks/botNames";
 // Board settings → AI and models. Each card shows sign-in, usage and the default model and effort.
 // Claude also has Ultracode.
-import { useId, useState } from "react";
+import { useState } from "react";
 import { api } from "../../lib/api";
 import type { ProviderInfo } from "../../lib/api/types/providers";
 import { EFFORTS, MODELS, modelOptions, PROVIDERS, type ProviderId } from "../../lib/models";
@@ -104,7 +105,6 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, on
   const list = useProviders();
   useWantUsage();
   const mac = hostKind() === "mac";
-  const ids = useId();
   const [checking, setChecking] = useState(false);
   const [checkErr, setCheckErr] = useState<string | null>(null);
   const check = async () => {
@@ -119,10 +119,14 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, on
     }
   };
   const { boardAi, aiDefaults } = f;
+  const handle = botNames(team.list);
   const cards = aiCards(list, f);
+  const defaults = team.list?.teammates.filter(m => m.eligibleDefault !== false) ?? [];
+  const canInherit = defaults.some(m => m.name === core && m.shared);
+  const defaultChoices = (shared: boolean) => defaults.filter(m => !shared || m.shared)
+    .map(m => ({ value: m.name, label: `@${handle(m.name)}`, hint: m.why || m.runsOn.aiName }));
   // The board's default AI: Claude, then every AI on this computer (and the board's own pick, even when it isn't).
   const choices = PROVIDERS.filter((p) => p === "claude" || p === "codex" || !!providerInfo(list, p)?.installed || p === boardAi);
-  const blocked = choices.filter((p) => p !== boardAi && !aiUsable(p, providerInfo(list, p)));
   const setDefaults = (id: OtherAi, patch: Partial<{ model: string; effort: string }>) => f.setAiDefaults({ ...aiDefaults, [id]: { ...aiDefaults[id], ...patch } });
   const claudeInfo = providerInfo(list, "claude");
   // A helper pick lists the same AIs (and its own pick); an AI that can't run now is shown but can't be picked.
@@ -143,53 +147,32 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, on
             Ask remembers your last pick until you change the core agent.
             {!team.list.coreAgent && <><br />Your first choice replaces existing board defaults for new work.</>}</>}>
             <Row label="Core agent">
-              <Select ariaLabel="Core agent" value={core} onChange={onCore}
+              <Select ariaLabel="Core agent" value={core} onChange={onCore} renderValue={option => option?.label ?? `@${handle(core)} (unavailable)`}
                 options={[
                   ...(!team.list.coreAgent ? [{ value: "", label: "Choose a teammate" }] : []),
-                  ...team.list.teammates.filter((m) => m.shared).map((m) => ({ value: m.name, label: `@${m.name}`, hint: m.why || m.runsOn.aiName })),
+                  ...defaultChoices(true),
                 ]} />
             </Row>
           </Group>
           <Group title="This board only" foot={<>Existing tickets keep their teammates.
-            {starter && <div aria-live="polite">{f.name} will use @{starter}.</div>}</>}>
+            {starter && <div aria-live="polite">{f.name} will use @{handle(starter)}.</div>}</>}>
             <Row label="Default teammate">
-              <Select ariaLabel="Default teammate" value={local} onChange={onStarter}
+              <Select ariaLabel="Default teammate" value={local} onChange={onStarter} renderValue={option => option?.label ?? `@${handle(local)} (unavailable)`}
                 options={[
-                  ...(core ? [{ value: "", label: `Use core agent (@${core})` }] : !team.list.default ? [{ value: "", label: "Use the board AI" }] : []),
-                  ...team.list.teammates.map((m) => ({ value: m.name, label: `@${m.name}`, hint: m.why || m.runsOn.aiName })),
+                  ...(core ? [{ value: "", label: `Use core agent (@${handle(core)})`, disabled: !canInherit }] : !team.list.default ? [{ value: "", label: "Choose a bot" }] : []),
+                  ...defaultChoices(false),
                 ]} />
             </Row>
           </Group>
         </>
       )}
-      {!starter && (team.list || team.failed) && (
-        <Group title="New tickets use">
-          <div className="bset-row stack">
-            <div className="segmented bset-seg wide" role="radiogroup" aria-label="New tickets use" aria-describedby={`${ids}-ai-help`}>
-              {choices.map((p) => {
-                const info = providerInfo(list, p);
-                const off = p !== boardAi && !aiUsable(p, info);
-                return (
-                  <button key={p} type="button" role="radio" aria-checked={boardAi === p} className={boardAi === p ? "on" : ""} disabled={off}
-                    title={off ? aiState(info, AI_NAMES[p], mac).label : undefined} onClick={() => f.setBoardAi(p)}>
-                    {info?.name ?? AI_NAMES[p]}
-                  </button>
-                );
-              })}
-            </div>
-            <span id={`${ids}-ai-help`} className="bset-row-help">
-              A ticket keeps its AI once its chat starts.
-              {blocked.map((p) => <span key={p} className="bset-why">{AI_NAMES[p]} can't be picked now: {aiState(providerInfo(list, p), AI_NAMES[p], mac).label.toLowerCase()}.</span>)}
-            </span>
-          </div>
-        </Group>
-      )}
+      {team.list?.defaultProblem && <p role="status">{team.list.defaultProblem}</p>}
 
       <Group title="Your AIs" plain foot="Used by teammates on that AI that have no model of their own. Changes apply from the next run."
         action={<HeadAction onClick={check} disabled={checking} icon={<RefreshIcon size={12} aria-hidden />}>{checking ? "Checking…" : "Check again"}</HeadAction>}>
         {checkErr && <span className="field-error bset-check-err">{checkErr}</span>}
         <div className={`bset-ai-card${boardAi === "claude" ? " def" : ""}`}>
-          <AiHead id="claude" info={claudeInfo} isDefault={!starter && boardAi === "claude"} />
+          <AiHead id="claude" info={claudeInfo} isDefault={false} />
           <Row label="Model and effort">
             <div className="bset-pair">
               <Select ariaLabel="Claude model" value={f.model} onChange={f.setModel}
@@ -212,7 +195,7 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, on
           const defLabel = info?.models.find((m) => m.id === def)?.label ?? def;
           return (
             <div key={id} className={`bset-ai-card${boardAi === id ? " def" : ""}`}>
-              <AiHead id={id} info={info} isDefault={!starter && boardAi === id} />
+              <AiHead id={id} info={info} isDefault={false} />
               <Row label="Model and effort">
                 <div className="bset-pair">
                   <Select ariaLabel={`${name} model`} value={v.model} onChange={(m) => setDefaults(id, { model: m })}
@@ -233,7 +216,7 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, on
         <Row label={MEETING_LABEL} help="If that AI can't work, the first one that can takes its place.">
           <Select ariaLabel={MEETING_LABEL} value={f.helperAis.huddleProvider} onChange={(p) => f.setHelperAis({ ...f.helperAis, huddleProvider: p })} options={helperOptions("huddleProvider")} />
         </Row>
-        {small ? <SmallJobsRow job={small} onOpenTeam={onOpenTeam} fallback={team.list?.default ?? null} /> : (team.list || team.failed) && (
+        {small ? <SmallJobsRow job={small} onOpenTeam={onOpenTeam} fallback={team.list?.default ?? null} /> : team.list && !("legacyOwners" in team.list) && (
           <Row label={SMALL_LABEL}>
             <Select ariaLabel={SMALL_LABEL} value={f.helperAis.helperProvider} onChange={(p) => f.setHelperAis({ ...f.helperAis, helperProvider: p })} options={helperOptions("helperProvider")} />
           </Row>

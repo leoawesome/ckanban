@@ -53,13 +53,26 @@ fn of_ai(ai: &'static str, who: Option<&Who>) -> Talk {
 }
 
 /// The teammate chat `c` is with, followed through renames; None: it is with an AI's own, or its teammate is gone.
-fn mate<'a>(c: &Map<String, Value>, who: Option<&'a Who>) -> Option<&'a Map<String, Value>> {
+fn mate<'a>(c: &'a Map<String, Value>, who: Option<&'a Who>) -> Option<&'a Map<String, Value>> {
     let since = text(c, "teammateAt").or_else(|| text(c, "createdAt")).unwrap_or("");
-    who?.named(text(c, "teammate")?, since)
+    c.get("botSeat").and_then(Value::as_object).or_else(|| who?.named(text(c, "teammate")?, since))
 }
 
 /// The face chat `c` shows under. Reads nothing: asked for every chat of a list.
 pub fn face_of(c: &Map<String, Value>, who: Option<&Who>) -> String {
+    // Project only the history filter. talk() still uses the saved seat or archived execution settings.
+    if let Some(w) = who.filter(|w| w.personal) {
+        let origin = if let Some(row) = mate(c, who) {
+            let Some(ai) = ai_of(row) else { return teammate_id(text(row, "name").unwrap_or("")) };
+            ai
+        } else if let Some(name) = text(c, "teammate") {
+            return teammate_id(name);
+        } else {
+            let id = text(c, "ai").unwrap_or(CLAUDE);
+            if is_claude(id) { CLAUDE } else { id }
+        };
+        return w.origins.get(origin).map_or_else(|| origin.to_owned(), |id| teammate_id(id));
+    }
     match mate(c, who) {
         Some(r) => ai_of(r).map_or_else(|| teammate_id(text(r, "name").unwrap_or("")), str::to_string),
         None => ai_kind(text(c, "ai")).to_string(),
@@ -93,6 +106,16 @@ pub fn talk(c: &Map<String, Value>, who: Option<&Who>) -> Talk {
 /// the board doesn't know that id now.
 pub fn fields_for(id: &str, who: Option<&Who>, now: &str) -> Option<Map<String, Value>> {
     let mut out = Map::new();
+    if let Some(w) = who.filter(|w| w.personal) {
+        let row = w.choice(teammate_of(id)?)?;
+        let n = text(row, "name")?;
+        out.insert("botSeat".into(), json!(row));
+        out.insert("ai".into(), json!(row_ai(row)));
+        out.insert("teammate".into(), json!(n));
+        out.insert("teammateAt".into(), json!(now));
+        out.insert("teammateLabel".into(), json!(label(row)));
+        return Some(out);
+    }
     if id == CLAUDE {
         return Some(out);
     }
@@ -114,7 +137,7 @@ pub fn fields_for(id: &str, who: Option<&Who>, now: &str) -> Option<Map<String, 
 }
 
 /// The fields `fields_for` sets.
-pub const TALK_FIELDS: [&str; 4] = ["ai", "teammate", "teammateAt", "teammateLabel"];
+pub const TALK_FIELDS: [&str; 5] = ["botSeat", "ai", "teammate", "teammateAt", "teammateLabel"];
 
 /// A blocked reply with the optional time its AI can run again.
 pub fn block(face: &str, code: &str, error: String, until: Option<f64>) -> Value {
@@ -143,6 +166,26 @@ mod tests {
             o(json!({ "name": "dev", "provider": "codex", "source": "board" })),
         ];
         Who::new(rows, None, None)
+    }
+
+    #[test]
+    fn original_face_does_not_switch_execution_or_capture_a_namesake() {
+        let mut w = who();
+        w.personal = true;
+        w.archive = std::mem::take(&mut w.rows);
+        w.origins.insert("claude".into(), "original".into());
+        w.rows.push(o(json!({"name":"original","provider":"codex"})));
+        w.rows.push(o(json!({"name":"other","handle":"rex","provider":"claude"})));
+        for chat in [json!({}), json!({"ai":"claude:b"}), json!({"teammate":"claude"})] {
+            let c = o(chat);
+            assert_eq!(face_of(&c, Some(&w)), "teammate:original");
+            let t = talk(&c, Some(&w));
+            assert_eq!(t.ai, CLAUDE);
+            assert_eq!(t.name, "Momo");
+        }
+        assert_eq!(face_of(&o(json!({"teammate":"rex"})), Some(&w)), "teammate:rex");
+        assert!(fields_for("claude", Some(&w), "now").is_none());
+        assert_eq!(fields_for("teammate:original", Some(&w), "now").unwrap()["ai"], "codex");
     }
 
     #[test]

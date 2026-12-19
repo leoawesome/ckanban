@@ -3,8 +3,7 @@
 //! that run's participant (its token for agents), anything else is the user (@you). Stop, resume, close and stopping
 //! one participant are the user's alone.
 //!
-//! Auto huddles (`POST /huddles/auto`) and a participant's own session go to the `HuddleRunner` (R11c). Not here yet,
-//! answered 503 so nothing reaches a satellite that has no huddles: "Save as squad…" (`generic-squad`, a side call).
+//! Auto huddles (`POST /huddles/auto`) and a participant's own session go to the `HuddleRunner` (R11c).
 //!
 //! Calls block (file reads and writes): the server runs `answer` on the blocking pool.
 
@@ -79,13 +78,28 @@ fn qnum(q: &str, k: &str) -> Option<f64> {
     v.trim().parse::<f64>().ok().filter(|x| x.is_finite())
 }
 
+// Reject a verbatim role echo before writing any shared text. Done lessons
+// are handled separately by set_status and never forwarded for a role seat.
+fn quotes_job(v: &Value, job: &str) -> bool {
+    match v {
+        Value::String(text) => text.contains(job),
+        Value::Array(a) => a.iter().any(|item| quotes_job(item, job)),
+        Value::Object(o) => o.iter().any(|(key, value)| {
+            matches!(key.as_str(), "text" | "summary" | "reason" | "name" | "role" | "label" | "prompt" | "focus" | "description" | "why" | "hostRules" | "report" | "roster")
+                && quotes_job(value, job)
+        }),
+        _ => false,
+    }
+}
+
 fn no_token(p: &Obj) -> Value {
     let mut p = p.clone();
     p.shift_remove("token");
+    p.shift_remove("prompt");
     Value::Object(p)
 }
 
-const NOT_YET: &str = "not in the Rust board yet";
+
 
 /// The answer: (status, JSON); errors as `{ error }`.
 pub fn answer(hs: &Huddles, r: &Req) -> (u16, Value) {
@@ -225,6 +239,14 @@ fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo]) -> Out 
     let at = |i: usize| rest.get(i).map(String::as_str);
     let (action, handle, sub, part, part_id) = (at(1), at(2), at(3), at(4), at(5));
     let view = |hs: &Huddles| -> Result<Value, Fail> { Ok(hs.view(slug, &hs.get(slug, &hid)?)) };
+    let submission = || -> Result<Value, Fail> {
+        let v = body(r)?;
+        let job = s(&me, "prompt").trim();
+        if s(&me, "kind") == "agent" && !job.is_empty() && quotes_job(&v, job) {
+            return Err(Fail::new(400, "Keep the temporary role instructions private. Share the result instead."));
+        }
+        Ok(v)
+    };
     if action.is_none() && m == "GET" {
         let page = hs.messages(slug, &hid, qnum(r.query, "before"), qnum(r.query, "since"), qnum(r.query, "limit"))?;
         let mut out = Map::new();
@@ -240,7 +262,7 @@ fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo]) -> Out 
         return Ok((200, Value::Object(out)));
     }
     if m == "POST" && action == Some("messages") && handle.is_none() {
-        let b = body(r)?;
+        let b = submission()?;
         let kind = if get(&b, "kind").and_then(Value::as_str) == Some("finding") { "finding" } else { "message" };
         let status = get(&b, "status").filter(|v| jsv::truthy(Some(v))).map(|st| (st.clone(), text_of(&b, "reason"), get(&b, "lessons").cloned()));
         let src = match r.source.as_deref() {
@@ -256,32 +278,32 @@ fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo]) -> Out 
         return Ok((201, Value::Object(msg)));
     }
     if m == "PUT" && action == Some("brief") && handle.is_none() {
-        let b = body(r)?;
+        let b = submission()?;
         let text = get(&b, "text").filter(|v| !v.is_null()).map(|v| jsv::js_string(Some(v))).unwrap_or_default();
         let h = hs.set_brief(slug, &hid, &me, &text)?;
         return Ok((200, hs.view(slug, &h)));
     }
     if m == "POST" && action == Some("status") && handle.is_none() {
-        let b = body(r)?;
+        let b = submission()?;
         let st = get(&b, "status").cloned().unwrap_or(Value::Null);
         let p = hs.set_status(slug, &hid, &me, &st, text_of(&b, "reason").as_deref(), get(&b, "lessons"))?;
         return Ok((200, no_token(&p)));
     }
     if m == "POST" && action == Some("close-request") && handle.is_none() {
-        let b = body(r)?;
+        let b = submission()?;
         let h = hs.request_close(slug, &hid, &me, &text_of(&b, "reason").unwrap_or_default())?;
         return Ok((200, hs.view(slug, &h)));
     }
     if action == Some("participants") {
         if m == "POST" && handle.is_none() {
-            let b = body(r)?;
+            let b = submission()?;
             let e = if b.is_null() { json!({}) } else { b };
             let added = hs.add_participants(slug, &hid, &me, &e, ais)?;
             return Ok((201, json!({ "added": added.iter().map(no_token).collect::<Vec<_>>(), "huddle": view(hs)? })));
         }
         if let Some(handle) = handle {
             if m == "PATCH" && sub.is_none() {
-                let b = body(r)?;
+                let b = submission()?;
                 hs.set_mode(slug, &hid, &me, handle, get(&b, "mode"))?;
                 return Ok((200, view(hs)?));
             }
@@ -320,7 +342,7 @@ fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo]) -> Out 
         let out = match a {
             "stop" => hs.stop_all(slug, &hid)?,
             "resume" => {
-                let b = body(r)?;
+                let b = submission()?;
                 let add = match get(&b, "addBudgetUsd") {
                     None | Some(Value::Null) => 0.0,
                     v => number(v).unwrap_or(f64::NAN),
@@ -334,22 +356,34 @@ fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo]) -> Out 
     }
     if m == "POST" && action == Some("seen") && handle.is_none() {
         user_only("mark the huddle seen")?;
-        let b = body(r)?;
+        let b = submission()?;
         let seq = number(get(&b, "seq")).or(Some(f64::NAN));
         let h = hs.mark_seen(slug, &hid, seq)?;
         return Ok((200, hs.view(slug, &h)));
     }
     if m == "POST" && action == Some("teammates") && handle.is_none() {
-        let b = body(r)?;
+        let b = submission()?;
         return Ok((201, Value::Object(hs.propose_teammate(slug, &hid, &me, &b)?)));
     }
     if m == "POST" && action == Some("squads") && handle.is_none() {
-        let b = body(r)?;
+        let b = submission()?;
         return Ok((201, Value::Object(hs.propose_squad(slug, &hid, &me, &b)?)));
     }
     if m == "POST" && action == Some("generic-squad") && handle.is_none() {
         user_only("make a squad from a huddle")?;
-        return Err(Fail::new(503, format!("\"Save as squad…\" is {NOT_YET}")));
+        use crate::team::squad;
+        let templates = hs.team.templates(slug);
+        let template = templates.iter().find(|t| s(t,"name") == s(&h,"template"));
+        // Historical combined prompts may include private instructions. Keep
+        // the named job, and require the user to re-enter any old free text.
+        let mut room = h.clone();
+        for p in room.get_mut("participants").and_then(Value::as_array_mut).into_iter().flatten().filter_map(Value::as_object_mut) {
+            p.shift_remove("focus");
+            if !p.contains_key("botId") { p.shift_remove("prompt"); }
+        }
+        let setup = squad::squad_setup(&Value::Object(room), &hs.team.presets(slug), template);
+        let proposal = json!({"squad":setup,"why":"Reuse these roles on another ticket.","newTeammates":[]});
+        return Ok((200,json!({"proposal":proposal,"setup":setup,"error":null,"costUsd":0})));
     }
     if action == Some("learnings")
         && let Some(id) = handle
@@ -381,7 +415,7 @@ fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo]) -> Out 
         }
     }
     if m == "POST" && action == Some("invite") && handle.is_none() {
-        let b = body(r)?;
+        let b = submission()?;
         let ticket = match get(&b, "ticketId") {
             None | Some(Value::Null) => String::new(),
             Some(v) => jsv::js_string(Some(v)),
@@ -393,7 +427,7 @@ fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo]) -> Out 
         return Ok((201, no_token(&p)));
     }
     if m == "POST" && action == Some("hand-ins") && handle.is_none() {
-        let b = body(r)?;
+        let b = submission()?;
         return Ok((201, hs.hand_in(slug, &hid, &me, &text_of(&b, "summary").unwrap_or_default())?));
     }
     if m == "POST"
@@ -402,7 +436,7 @@ fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo]) -> Out 
         && matches!(sub, Some("accept" | "reject"))
         && part.is_none()
     {
-        let b = body(r)?;
+        let b = submission()?;
         return Ok((200, hs.review_hand_in(slug, &hid, &me, id, sub == Some("accept"), &text_of(&b, "reason").unwrap_or_default())?));
     }
     if m == "POST"
@@ -415,7 +449,7 @@ fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo]) -> Out 
         return Ok((200, no_token(&p)));
     }
     if m == "POST" && action == Some("findings") && handle.is_none() {
-        let b = body(r)?;
+        let b = submission()?;
         let act = match get(&b, "action").and_then(Value::as_str) {
             Some("add") => "add",
             Some("resolve") => "resolve",

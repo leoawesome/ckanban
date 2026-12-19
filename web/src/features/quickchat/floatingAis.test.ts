@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { FloatingAi } from "../../lib/api/types/floatingAis";
-import { type ChatLike, askFace, aiLine, aiName, cantLine, chatPlace, choiceOf, faceId, faceMate, facesFit, faceState, firstAi, foldFaces, kindOfId, moveItem, replyLanded, withFloating } from "./floatingAis";
+import { type ChatLike, chatBots, askFace, aiLine, aiName, cantLine, chatPlace, choiceOf, faceId, faceMate, facesFit, faceState, firstAi, foldFaces, kindOfId, moveItem, replyLanded, withFloating } from "./floatingAis";
 
 const ai = (id: string, over: Partial<FloatingAi> = {}): FloatingAi => {
   const mate = id.startsWith("teammate:");
@@ -126,4 +126,11 @@ test("Ask remembers manual switches until a new core revision, including a retur
   expect(askFace(faces, "1|codex", 3, "claude")).toBe("claude");
   expect(askFace(faces, "3|teammate:gone", 3, "codex")).toBe("codex");
   expect(askFace(faces, "3|teammate:qa", 3, "codex")).toBe("teammate:qa");
+});
+
+test("chat choices keep distinct saved bots and drop raw Agents and archived faces", () => {
+  const pip = ai("teammate:pip"), jay = ai("teammate:jay");
+  const list = [ai("claude"), pip, ai("teammate:archived"), jay];
+  expect(chatBots(list, [{ name: "pip" }, { name: "jay" }])).toEqual([pip, jay]);
+  expect(chatBots(list, [])).toEqual([]);
 });

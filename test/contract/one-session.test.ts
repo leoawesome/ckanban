@@ -9,7 +9,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Daemon, startDaemon, until } from "./daemon";
+import { type Daemon, until } from "./daemon";
+import { startRoomDaemon as startDaemon } from "./huddle-bots";
 import { parseTicketFile, readJsonl } from "./files";
 import { Scripts, scriptDir, settled, view } from "./runs";
 

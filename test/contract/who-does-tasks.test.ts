@@ -1,3 +1,4 @@
+import { startLegacyDaemon as startDaemon } from "./legacy-team";
 // Outside-in contract: who does tasks (contracts/api.md "Who does tasks"). When a task is made it gets a copy of whoever
 // is at the main ticket's desk, or the teammate the plan or the board's setting names; reviews go to somebody who didn't
 // build the work; lookups, groups and rounds stay on their light model; what a board saved before keeps its effect.
@@ -5,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Daemon, startDaemon, until } from "./daemon";
+import { type Daemon, until } from "./daemon";
 import { parseTicketFile } from "./files";
 import { Scripts, scriptDir, settled, view } from "./runs";
 import { schemaProblems } from "./schema";

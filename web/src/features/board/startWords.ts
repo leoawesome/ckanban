@@ -7,11 +7,11 @@ export const ROW_DESKTOP = 6, ROW_PHONE = 4;
 
 /** Match Who::new: the saved default, else the board AI’s own teammate (Claude when unset). */
 export const boardStarter = (mates: Teammate[], boardAi?: ProviderId | null): Teammate | null =>
-  mates.find((m) => m.isDefault) ?? mates.find((m) => m.aiOf === (boardAi ?? "claude")) ?? null;
+  mates.find((m) => m.isDefault) ?? (mates.some(m => m.botId || m.handle) ? null : mates.find((m) => m.aiOf === (boardAi ?? "claude")) ?? null);
 
-/** A first face is still a ticket-specific choice when the board has no default. */
+/** Only pre-registry boards used the first face when there was no default. */
 export const startsFirst = (mates: Teammate[], boardAi?: ProviderId | null): Teammate | null =>
-  boardStarter(mates, boardAi) ?? mates[0] ?? null;
+  boardStarter(mates, boardAi) ?? (mates.some(m => m.botId || m.handle) ? null : mates[0] ?? null);
 
 /** Keep the starting default fixed. A choice from All is named below the row without moving any face. */
 export function faceRow(mates: Teammate[], first: Teammate | null, max: number): { shown: Teammate[]; all: boolean } {
@@ -29,7 +29,7 @@ export interface Sentence { who: string; rest: string }
  * `asks`: the ticket starts with questions ("Interview me first").
  */
 export function startSentence(mates: Teammate[], m: Teammate, clock: (iso: string) => string, asks = false): Sentence {
-  const who = `@${m.name}`;
+  const who = `@${m.handle ?? m.name}`;
   const at = (x: Teammate) => (x.restsTill ? ` at ${clock(x.restsTill)}` : "");
   if (m.canWork) {
     const now = asks ? " asks first, then does the work." : " starts now.";
@@ -42,7 +42,7 @@ export function startSentence(mates: Teammate[], m: Teammate, clock: (iso: strin
   const soonest = mates.filter((x) => x.restsTill).sort((a, b) => Date.parse(a.restsTill!) - Date.parse(b.restsTill!))[0];
   return Date.parse(soonest.restsTill!) >= Date.parse(m.restsTill)
     ? { who, rest: ` is back first,${at(m)}, and starts by itself.` }
-    : { who, rest: ` starts by itself${at(m)}. @${soonest.name} is back first,${at(soonest)}.` };
+    : { who, rest: ` starts by itself${at(m)}. @${soonest.handle ?? soonest.name} is back first,${at(soonest)}.` };
 }
 /** "Everyone is resting." goes before the sentence when nobody can work now and all of them come back by themselves. */
 export const everyoneRests = (mates: Teammate[]): boolean => mates.length > 1 && mates.every((m) => !m.canWork && !!m.restsTill);
@@ -50,14 +50,14 @@ export const everyoneRests = (mates: Teammate[]): boolean => mates.length > 1 &&
 /** The main button: what it does. */
 export const startLabel = (m: Teammate | null, clock: (iso: string) => string, asks: boolean): string => {
   if (!m) return "Create and start";
-  if (m.canWork) return asks ? `Ask @${m.name}` : `Start with @${m.name}`;
-  return m.restsTill ? `@${m.name} starts at ${clock(m.restsTill)}` : `Wait for @${m.name}`;
+  if (m.canWork) return asks ? `Ask @${m.handle ?? m.name}` : `Start with @${m.handle ?? m.name}`;
+  return m.restsTill ? `@${m.handle ?? m.name} starts at ${clock(m.restsTill)}` : `Wait for @${m.handle ?? m.name}`;
 };
 
 /** The search in "All": the name, the nameplate and what it does. */
 export function findMates(mates: Teammate[], q: string): Teammate[] {
   const words = q.trim().replace(/^@/, "").toLowerCase();
-  return words ? mates.filter((m) => `${m.name} ${m.label} ${m.does}`.toLowerCase().includes(words)) : mates;
+  return words ? mates.filter((m) => `${m.handle ?? m.name} ${m.label} ${m.does}`.toLowerCase().includes(words)) : mates;
 }
 
 /** Where it is in the "All" list: when it is back, or why it can't work. */

@@ -1,9 +1,10 @@
+import { startLegacyDaemon as startDaemon } from "./legacy-team";
 // Outside-in contract: a schedule's "Runs on" (teammate, provider, model, effort) over HTTP, and an old
 // schedule file the new fields leave untouched. See contracts/api.md "Schedules" (Runs on) and contracts/data-files.md.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Daemon, startDaemon } from "./daemon";
+import { type Daemon } from "./daemon";
 
 let d: Daemon;
 const SLUG = "runson";

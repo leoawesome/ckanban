@@ -2,7 +2,8 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { type Daemon, startDaemon } from "./daemon";
+import { startLegacyDaemon as startDaemon } from "./legacy-team";
+import { type Daemon } from "./daemon";
 
 let d: Daemon;
 const ui = { "x-ckanban-source": "ui" };

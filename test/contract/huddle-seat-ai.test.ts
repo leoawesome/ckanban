@@ -13,7 +13,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Daemon, startDaemon, until } from "./daemon";
+import { fixtureBot, startRoomDaemon } from "./huddle-bots";
+import { type Daemon, until } from "./daemon";
 import { readJsonl } from "./files";
 
 const SLUG = "seats";
@@ -26,6 +27,7 @@ async function board(d: Daemon) {
 async function teammate(d: Daemon, body: Record<string, unknown>) {
   const r = await d.api("POST", `${base}/huddle-presets`, { prompt: "Check the work.", ...body });
   expect(r.status).toBeLessThan(300);
+  fixtureBot(d,String(body.name),body);
   return r.data;
 }
 
@@ -51,7 +53,7 @@ const notes = (d: Daemon, hid: string, part: string) => messages(d, hid).filter(
 describe("every AI working", () => {
   let d: Daemon;
   beforeAll(async () => {
-    d = await startDaemon({ env: { FAKE_ENV_KEYS: "CKANBAN_HUDDLE_AGENT,CLAUDE_CONFIG_DIR" },
+    d = await startRoomDaemon({ env: { FAKE_ENV_KEYS: "CKANBAN_HUDDLE_AGENT,CLAUDE_CONFIG_DIR" },
       before: ({home}) => writeFileSync(join(home,"claude-accounts.json"), JSON.stringify({accounts:[{id:"default",name:"A"},{id:"b",name:"B"}],active:"b"})) });
     await board(d);
   }, 60_000);
@@ -61,14 +63,14 @@ describe("every AI working", () => {
 
   test("owner can host a squad while a lead remains", async () => {
     await teammate(d, { name: "organizer", provider: "codex", lead: true, mode: "tagged" });
-    const roster = [{ preset: "organizer" }];
+    const roster = [{ botId: fixtureBot(d,"organizer"), lead:true }];
     const template = "organized";
     expect((await d.api("POST", `${base}/huddle-templates`, { name: template, roster })).status).toBe(201);
     for (const [row, ownerHosts, host, mode] of [
-      [{}, undefined, "organizer", "tagged"],
+      [{mode:"tagged"}, undefined, "organizer", "tagged"],
       [{ host: true }, undefined, "organizer", "monitor"],
       [{ host: true, mode: "tagged" }, undefined, "organizer", "tagged"],
-      [{}, true, null, "tagged"],
+      [{mode:"tagged"}, true, null, "tagged"],
     ] as const) {
       const h = await huddle(d, "Squad host", [{ ...roster[0], ...row }], { template, ownerHosts, waitUntil: new Date(Date.now() + 3600000).toISOString() });
       expect(h.host ?? null).toBe(host);
@@ -81,7 +83,7 @@ describe("every AI working", () => {
     const edit = (model: string) => teammate(d, { name: "racer", provider: "codex", model });
     await edit("gpt-fake-1");
     const t = (await d.api("POST", `${base}/tickets`, { title: "Concurrent edit" })).data;
-    const roster = [{ preset: "designer" }, { preset: "racer", huddleEffort: "high" }];
+    const roster: Array<Record<string, string>> = [{ preset: "designer" }, { botId: fixtureBot(d,"racer"), huddleEffort: "high" }];
     const start = () => d.api("POST", `${base}/huddles`, { ticketId: t.id, roster, waitUntil: new Date(Date.now() + 3600000).toISOString() });
     const [r] = await Promise.all([start(), edit("gpt-fake-mini")]);
     if (r.status === 201) {
@@ -104,7 +106,7 @@ describe("every AI working", () => {
   test("a Codex helper runs on its GPT model at its effort; a Claude helper gets its effort", async () => {
     await teammate(d, { name: "gptqa", provider: "codex", model: "gpt-fake-1", effort: "high" });
     await teammate(d, { name: "opusrev", account: "b", provider: "claude", model: "opus", effort: "max" });
-    const h = await huddle(d, "Mixed AIs", [{ preset: "gptqa" }, { preset: "opusrev" }]);
+    const h = await huddle(d, "Mixed AIs", [{ botId: fixtureBot(d,"gptqa") }, { botId: fixtureBot(d,"opusrev") }]);
     const codex = (await until(() => {
       const log = readJsonl(d.env.FAKE_CODEX_LOG) as any[];
       const start = log.find((l) => l.method === "thread/start" && l.params.model === "gpt-fake-1");
@@ -149,8 +151,8 @@ describe("every AI working", () => {
       return [call.prompt, ...call.args].join(" ");
     };
     const h = await huddle(d, "Temporary settings", [
-      { preset: "auditor", count: 2, role: "Phone reviewer", focus: "Inspect tap targets.", huddleEffort: "max" },
-      { preset: "auditor", handle: "other" },
+      { botId: fixtureBot(d,"auditor"), count: 2, role: "Phone reviewer", prompt:"Check the work.", focus: "Inspect tap targets.", huddleEffort: "max" },
+      { botId: fixtureBot(d,"auditor"), handle: "other" },
     ]);
     for (const handle of ["auditor-1", "auditor-2"]) {
       const prompt = await run(h.id, handle, "max");
@@ -159,9 +161,9 @@ describe("every AI working", () => {
       expect(prompt).toContain("Check the work.");
       expect((await seat(d, h.id, handle)).ai).toMatchObject({ saved: { effort: "low" }, now: { effort: "max" } });
     }
-    expect(await run(h.id, "other", "low")).toContain("You are @other (other)");
+    expect(await run(h.id, "other", "low")).toContain("You are @other (auditor)");
     expect((await d.api("POST", `${base}/huddles/${h.id}/close`, {})).status).toBe(200);
-    const next = await huddle(d, "Ordinary settings", [{ preset: "auditor" }]);
+    const next = await huddle(d, "Ordinary settings", [{ botId: fixtureBot(d,"auditor") }]);
     const normal = await run(next.id, "auditor", "low");
     expect(normal).not.toContain("Phone reviewer");
     expect(normal).not.toContain("Inspect tap targets.");
@@ -173,19 +175,19 @@ describe("every AI working", () => {
     await teammate(d, { name: "validator", provider: "codex", model: "gpt-fake-mini" });
     const t = (await d.api("POST", `${base}/tickets`, { title: "Invalid effort" })).data;
     for (const huddleEffort of ["high", "", null, 1]) {
-      const roster = [{ preset: "reviewer", teammate: "validator", huddleEffort }];
+      const roster = [{ preset: "reviewer", botId:fixtureBot(d,"validator"), huddleEffort }];
       const r = await d.api("POST", `${base}/huddles`, { ticketId: t.id, roster });
       expect(r.status).toBe(400);
       expect(JSON.stringify(r.data)).toContain("huddleEffort");
     }
-    const roster = [{ preset: "validator", huddleEffort: "low" }];
+    const roster = [{ botId: fixtureBot(d,"validator"), huddleEffort: "low" }];
     const saved = await d.api("POST", `${base}/huddle-templates`, { name: "checking", roster });
     expect(saved.status).toBe(201);
     expect(saved.data.roster[0]).not.toHaveProperty("huddleEffort");
   }, 30_000);
 
   test("the dollar cap stops the Claude helper only; the Codex one carries on on the user's plan", async () => {
-    const h = await huddle(d, "Cap host", [{ preset: "gptqa" }, { preset: "reviewer" }], { maxCostUsd: 0.005 });
+    const h = await huddle(d, "Cap host", [{ botId: fixtureBot(d,"gptqa") }, { preset: "reviewer" }], { maxCostUsd: 0.005 });
     // The Claude helper's first turn reports $0.01: over the $0.005 cap.
     const capped = await until(async () => {
       const x = await view(d, h.id);
@@ -215,7 +217,7 @@ describe("AIs at their usage limits", () => {
     // Gemini and Grok are signed out here, so Claude and Codex are the AIs that can run.
     const out = join(dir, "signed-out.json");
     writeFileSync(out, JSON.stringify({ signedOut: true }));
-    d = await startDaemon({
+    d = await startRoomDaemon({
       env: { FAKE_LIMIT_AGENT: "pauser", FAKE_LIMIT_ONCE_FILE: join(dir, "once"), FAKE_LIMIT_RESET_IN_S: "12", FAKE_AGY_STATE: out, FAKE_GROK_STATE: out },
     });
     await board(d);
@@ -224,17 +226,17 @@ describe("AIs at their usage limits", () => {
     await d?.stop();
   }, 30_000);
 
-  test("Codex at its limit with a gallery-default seat: on Claude for the rest of the huddle, one note, no alert", async () => {
+  test("Codex at its limit with a saved bot: on Claude for the rest of the huddle, one alert", async () => {
     await teammate(d, { name: "codexer", provider: "codex", providerPicked: false });
-    const h = await huddle(d, "LIMIT reached on Codex", [{ preset: "codexer" }]);
+    const h = await huddle(d, "LIMIT reached on Codex", [{ botId: fixtureBot(d,"codexer") }]);
     const p = await until(async () => {
       const x = await seat(d, h.id, "codexer");
       return x?.ai?.state === "fallback" && x.provider === "claude" ? x : null;
     }, 40_000, "the fallback to Claude");
-    expect(p.ai).toMatchObject({ saved: { provider: "codex", picked: false }, now: { provider: "claude" }, state: "fallback", reason: "Codex hit its usage limit", onPlan: false });
+    expect(p.ai).toMatchObject({ saved: { provider: "codex", picked: true }, now: { provider: "claude" }, state: "fallback", reason: "Codex hit its usage limit", onPlan: false });
     expect(p.ai.line).toBe("Codex hit its usage limit. On Claude for the rest of this huddle.");
     const note = await until(() => notes(d, h.id, "@codexer: Codex hit its usage limit. On Claude")[0], 10_000, "the fallback note");
-    expect(note.mentions).toEqual([]);
+    expect(note.mentions).toEqual(["you"]);
     // It answers on Claude; still one note.
     await until(async () => ((await seat(d, h.id, "codexer")).status === "idle" ? true : null), 30_000, "codexer idle on Claude");
     expect(notes(d, h.id, "Codex hit its usage limit").length).toBe(1);
@@ -245,7 +247,7 @@ describe("AIs at their usage limits", () => {
 
   test("a hand-picked Codex seat whose reset is over 30 minutes away falls back at once, with one alert", async () => {
     await teammate(d, { name: "picky", provider: "codex" });
-    const h = await huddle(d, "Picked by hand", [{ preset: "picky" }]);
+    const h = await huddle(d, "Picked by hand", [{ botId: fixtureBot(d,"picky") }]);
     const p = await until(async () => {
       const x = await seat(d, h.id, "picky");
       return x?.ai?.state === "fallback" ? x : null;
@@ -266,7 +268,7 @@ describe("AIs at their usage limits", () => {
   test("every AI at its limit: the host pauses, @main collects, messages wait, and it wakes after the reset", async () => {
     // Codex is still at its limit (2 hours); @pauser's first Claude turn hits Claude's, back in 12 seconds.
     await teammate(d, { name: "pauser", provider: "claude", providerPicked: false });
-    const h = await huddle(d, "Everything out", [{ preset: "pauser", host: true }]);
+    const h = await huddle(d, "Everything out", [{ botId: fixtureBot(d,"pauser"), host: true }]);
     const paused = await until(async () => {
       const x = await seat(d, h.id, "pauser");
       return x?.status === "paused" ? x : null;
@@ -304,7 +306,7 @@ describe("Claude's budget added back", () => {
     const dir = mkdtempSync(join(tmpdir(), "ck-seat-resume-"));
     const out = join(dir, "signed-out.json");
     writeFileSync(out, JSON.stringify({ signedOut: true }));
-    d = await startDaemon({ env: { FAKE_AGY_STATE: out, FAKE_GROK_STATE: out } });
+    d = await startRoomDaemon({ env: { FAKE_AGY_STATE: out, FAKE_GROK_STATE: out } });
     await board(d);
   }, 60_000);
   afterAll(async () => {
@@ -313,7 +315,7 @@ describe("Claude's budget added back", () => {
 
   test("a seat paused while Claude's budget was spent carries on on Claude once budget is added", async () => {
     await teammate(d, { name: "cxr", provider: "codex", providerPicked: false });
-    const h = await huddle(d, "Plain host", [{ preset: "cxr" }, { preset: "reviewer" }], { maxCostUsd: 0.005 });
+    const h = await huddle(d, "Plain host", [{ botId: fixtureBot(d,"cxr") }, { preset: "reviewer" }], { maxCostUsd: 0.005 });
     await until(async () => ((await view(d, h.id)).claudeCapped ? true : null), 40_000, "claude capped");
     await until(async () => ((await seat(d, h.id, "cxr")).status === "idle" ? true : null), 40_000, "cxr idle");
     // Codex hits its limit (2 hours) while Claude's budget is spent: no AI can run, so it pauses.
@@ -347,7 +349,7 @@ describe("Claude installed but signed out", () => {
   let d: Daemon;
   const s = signInEnv("out");
   beforeAll(async () => {
-    d = await startDaemon({ env: s.env });
+    d = await startRoomDaemon({ env: s.env });
     await board(d);
     await until(async () => ((await signIn(d)).loggedIn === false ? true : null), 30_000, "the sign-in check");
   }, 60_000);
@@ -360,13 +362,14 @@ describe("Claude installed but signed out", () => {
     const g = await gallery(d);
     expect(g.ais.find((a: any) => a.id === "claude")).toMatchObject({ canRun: false, ready: false, why: "Claude isn't signed in." });
     expect(g.default).toMatchObject({ provider: "codex", reason: "because this board only has Codex" });
+    fixtureBot(d, "on-codex", { provider: "codex" });
     const t = (await d.api("POST", `${base}/tickets`, { title: "Hand me over", body: "x", provider: "codex" })).data;
     const o = (await d.api("GET", `${base}/tickets/${t.id}/handoff`)).data;
     expect(o.ais.find((a: any) => a.id === "claude")).toMatchObject({ ready: false, why: "Claude isn't signed in." });
 
     // A gallery teammate starts on Codex, one saved on Claude falls back to it, and no Claude run starts.
     await teammate(d, { name: "onclaude", provider: "claude", providerPicked: false });
-    const h = await huddle(d, "Only Codex works", [{ preset: "reviewer" }, { preset: "onclaude" }]);
+    const h = await huddle(d, "Only Codex works", [{ botId:fixtureBot(d,"on-codex"), roleId:"reviewer",handle:"reviewer" }, { botId: fixtureBot(d,"onclaude") }]);
     const p = await until(async () => {
       const [a, b] = [await seat(d, h.id, "reviewer"), await seat(d, h.id, "onclaude")];
       return a?.status === "idle" && b?.status === "idle" ? { a, b } : null;
@@ -400,7 +403,7 @@ describe("Claude says it is signed in, but its runs end signed out", () => {
   let d: Daemon;
   const s = signInEnv("ok");
   beforeAll(async () => {
-    d = await startDaemon({ env: { ...s.env, FAKE_SIGNED_OUT_AGENT: "locked" } });
+    d = await startRoomDaemon({ env: { ...s.env, FAKE_SIGNED_OUT_AGENT: "locked" } });
     await board(d);
   }, 60_000);
   afterAll(async () => {
@@ -410,7 +413,7 @@ describe("Claude says it is signed in, but its runs end signed out", () => {
   test("the helper goes on on Codex with one note, and Claude isn't tried again and again", async () => {
     // A monitor: its Claude run would stay open after the error, so the board has to end it.
     await teammate(d, { name: "locked", provider: "claude", providerPicked: false, mode: "monitor" });
-    const h = await huddle(d, "Sign-in gone", [{ preset: "locked" }]);
+    const h = await huddle(d, "Sign-in gone", [{ botId: fixtureBot(d,"locked"), mode:"monitor" }]);
     const p = await until(async () => {
       const x = await seat(d, h.id, "locked");
       return x?.ai?.state === "fallback" && x.provider === "codex" && x.status === "idle" ? x : null;
@@ -419,7 +422,7 @@ describe("Claude says it is signed in, but its runs end signed out", () => {
     expect((await d.api("POST", `${base}/huddles/${h.id}/messages`, { text: "@locked once more" })).status).toBe(201);
     await until(() => (readJsonl(d.env.FAKE_CODEX_LOG) as any[]).some((l) => /^turn\//.test(l.method ?? "") && JSON.stringify(l.params).includes("@locked once more")) || null, 30_000, "the next turn on Codex");
     expect(claudeRuns(d, h.id, "locked/").length).toBe(1);
-    expect(messages(d, h.id).filter((m) => m.kind === "system" && m.text.includes("signed in")).map((m) => m.text)).toEqual([expect.stringMatching(/^@locked: Claude isn't signed in\. On Codex.* for the rest of this huddle\.$/)]);
+    expect(messages(d, h.id).filter((m) => m.kind === "system" && m.text.includes("signed in")).map((m) => m.text)).toEqual([expect.stringMatching(/^@locked: Claude isn't signed in\. On Codex.* for the rest of this huddle\. @you: heads-up, you picked Claude for @locked by hand\.$/)]);
     expect((await d.api("POST", `${base}/huddles/${h.id}/close`, {})).status).toBe(200);
   }, 90_000);
 });
@@ -429,7 +432,7 @@ describe("several Claude accounts", () => {
   const s = signInEnv("out");
   beforeAll(async () => {
     // Account A (Claude Code's own, the one new runs use) is signed out; B is signed in.
-    d = await startDaemon({
+    d = await startRoomDaemon({
       env: s.env,
       before: ({ home }) => {
         mkdirSync(join(home, "claude-accounts", "b"), { recursive: true });

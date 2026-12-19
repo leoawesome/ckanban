@@ -1,0 +1,347 @@
+import { phone, writeRemoteJson } from "./phone";
+import { startMcp } from "./mcp";
+import { expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type Daemon, startDaemon, until } from "./daemon";
+import { readJsonl, parseTicketFile } from "./files";
+import { Scripts, scriptDir, view } from "./runs";
+import { schemaProblems } from "./schema";
+
+const p = "/api/profiles/red";
+const write = (path: string, x: unknown) => writeFileSync(path, JSON.stringify(x));
+
+async function switchAgent(d: Daemon, id: string, provider: string, name?: string) {
+  writeRemoteJson(d.home, true);
+  const post = async (path = "", body = {}) => {
+    const r = await phone(d, "POST", p + "/bot-homes/" + id + path, body);
+    expect(r.status, r.text).toBe(200);
+    return r.data;
+  };
+  const { revision, profile } = await post();
+  const change = { revision, profile: { ...profile, name: name ?? profile.name, agent: { provider, model: null, effort: null } } };
+  const confirm = await post("/preview", change);
+  await post("/save", { ...change, confirm });
+}
+
+test("fresh setup, cross-board edits, task creation, restart, paused manual fire and empty Team", async () => {
+  const root = mkdtempSync(join(tmpdir(), "bot-task-"));
+  const scripts = new Scripts(scriptDir(root));
+  const d = await startDaemon({ env: { FAKE_SCRIPT_DIR: scripts.dir, CKANBAN_TICK_MS: "350" } });
+  const get = async (path: string) => (await d.api("GET", path)).data;
+  const people = () => get(p + "/teammates");
+  const post = async (path: string, fields: object) => {
+    const r = await d.api("POST", p + path, fields);
+    if (r.status >= 300) throw Error(path + JSON.stringify(r.data));
+    return r.data;
+  };
+  const meta = (id: string) => parseTicketFile(readFileSync(join(d.home, "profiles/red/tickets", id, "ticket.md"), "utf8")).meta;
+  try {
+    await until(() => existsSync(join(d.home, "bots-v1/active/index.json")), 30000, "fresh store");
+    for (const name of ["red", "blue"]) {
+      const path = join(d.project, name);
+      mkdirSync(path);
+      expect((await d.api("POST", "/api/profiles", { name, path })).status).toBe(201);
+    }
+    expect(await people()).toMatchObject({ needsFirst: true, teammates: [] });
+    const first = await post("/teammates/first", { ai: "claude", name: "Pip" });
+    const id = first.default;
+    expect(id).toMatch(/^[0-9a-f]{32}$/);
+    expect((await get("/api/profiles/blue/teammates")).default).toBe(id);
+    const made = await post("/tickets", { title: "Saved", mode: "auto" });
+    expect(meta(made.id)).toMatchObject({ teammate: id, provider: "claude" });
+    const schedule = await post("/schedules", { name: "Daily", title: "Daily", body: "Check", enabled: false, cron: "0 9 * * *", teammate: id });
+    const manage = async (action: string, name: string, more = {}) =>
+      post("/teammates/manage", { action, scope: "global", name, revision: (await people()).coreRevision, ...more });
+    const gate = scripts.gate("main");
+    const main = await post("/tickets", { title: "Main", body: scripts.set("main", [{ waitFile: gate.file }]), mode: "auto" });
+    try {
+      await d.api("PATCH", p + "/tickets/" + main.id, { status: "ready" });
+      await until(async () => (await view(d, "red", main.id)).status === "in_progress", 20000, "main started");
+      const task = (teammate: string) =>
+        d.api("POST", p + "/tickets", { title: "Build", body: "Work", kind: "build", teammate }, { "x-ckanban-run": "red/" + main.id });
+      expect((await task("claude")).status).toBe(404);
+      expect((await task(id)).data).toMatchObject({ teammate: id, provider: "claude" });
+    } finally {
+      gate.release();
+    }
+    await manage("rename", id, { newName: "fox" });
+    await switchAgent(d, id, "codex");
+    const added = (await post("/teammates/create", { name: "pip", provider: "claude", scope: "global" })).teammate.name;
+    expect(added).not.toBe(id);
+    expect((await get("/api/profiles/blue/teammates")).teammates.map((r: any) => r.botId)).toContain(added);
+    expect(await post("/tickets", { title: "New" })).toMatchObject({ teammate: id, provider: "codex" });
+    expect(await post("/tickets", { title: "Pinned", provider: "claude" })).toMatchObject({ teammate: added });
+    expect((await d.api("POST", p + "/tickets", { title: "Wrong", teammate: "pip" })).status).toBe(404);
+    await manage("hide", id);
+    expect((await d.api("PATCH", p + "/schedules/" + schedule.id, { name: "Later", teammate: id })).data).toMatchObject({
+      enabled: false,
+      teammate: id,
+    });
+    expect((await d.api("POST", p + "/tickets", { title: "Hidden", teammate: id })).status).toBe(404);
+    d.kill();
+    await d.respawn();
+    expect(await view(d, "red", made.id)).toMatchObject({ teammate: id, provider: "claude" });
+    expect(schemaProblems("ticket.schema.json", { ...meta(made.id), body: "" }, made.id)).toEqual([]);
+    // A queued desk stays on its original Agent, even after hiding it and restarting.
+    expect((await d.api("PATCH", p + "/tickets/" + made.id, { status: "ready" })).status).toBe(200);
+    await until(async () => (await view(d, "red", made.id)).outcome, 30000, "saved ticket completed");
+    expect(meta(made.id)).toMatchObject({ teammate: id, conversationProvider: "claude" });
+    const fire = await post("/schedules/" + schedule.id + "/run", {});
+    expect(fire.entry.kind).toBe("fired");
+    expect(meta(fire.entry.ticketId)).toMatchObject({ teammate: id, provider: "codex" });
+    await manage("hide", added);
+    expect(await people()).toMatchObject({ needsFirst: false, teammates: [] });
+    expect((await d.api("POST", p + "/teammates/first", { ai: "claude" })).status).toBe(409);
+    await manage("restore", id);
+    expect((await people()).teammates[0].handle).toBe("fox");
+  } finally {
+    await d.stop();
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 90000);
+
+test("upgrade retains old names, settings and queued owners without offering them", async () => {
+  const d = await startDaemon({
+    env: { CKANBAN_TICK_MS: "300" },
+    before: ({ home, project }) => {
+      const path = join(home, "profiles/red");
+      mkdirSync(join(path, "tickets"), { recursive: true });
+      mkdirSync(join(path, "schedules"));
+      write(join(path, "profile.json"), { name: "Red", slug: "red", path: project, baseBranch: "", createdAt: new Date().toISOString() });
+      for (const [id, owner] of [
+        ["t_20261101_old1", "teammate: editor\nprovider: claude\nteammatePrompt: First words"],
+        ["t_20261101_old2", "provider: claude"],
+        ["t_20261101_old3", ""],
+      ]) {
+        const dir = join(path, "tickets", id);
+        mkdirSync(dir);
+        writeFileSync(
+          join(dir, "ticket.md"),
+          `---\nid: ${id}\ntitle: ${id}\nstatus: backlog\nmode: auto\norder: 1\ncreatedAt: "2026-11-01T00:00:00.000Z"\nupdatedAt: "2026-11-01T00:00:00.000Z"\n${owner}\n---\nDo it.\n`,
+        );
+      }
+      write(join(home, "huddle-presets.json"), [
+        { name: "editor", label: "Editor", provider: "claude", providerPicked: true, prompt: "Edit only", model: "sonnet", effort: "high" },
+      ]);
+      for (const [id, teammate, enabled] of [
+        ["due00one", "editor", true],
+        ["off00one", "editor", false],
+        ["gone0one", "gone", false],
+      ] as const) {
+        write(join(path, "schedules", id + ".json"), {
+          id,
+          teammate,
+          enabled,
+          title: id,
+          name: id,
+          body: "Work",
+          cron: "0 9 * * *",
+          mode: "auto",
+          createdAt: new Date().toISOString(),
+          nextRunAt: new Date(Date.now() - 2000).toISOString(),
+        });
+      }
+    },
+  });
+  try {
+    await until(() => existsSync(join(d.home, "bots-v1/active/index.json")), 45000, "upgraded");
+    const team = (await d.api("GET", p + "/teammates")).data;
+    expect(team.teammates.map((r: any) => r.runsOn.ai).sort()).toEqual(["claude", "codex"]);
+    const schedules = async () => (await d.api("GET", p + "/schedules")).data;
+    await until(async () => (await schedules()).find((s: any) => s.id === "due00one")?.lastFiredAt, 20000, "due");
+    expect((await schedules()).find((s: any) => s.id === "off00one").lastFiredAt).toBeFalsy();
+    const run = async (id: string) => (await d.api("POST", p + "/schedules/" + id + "/run", {})).data.entry;
+    const entry = await run("off00one");
+    expect(entry.kind).toBe("fired");
+    const old = () => view(d, "red", entry.ticketId);
+    await until(async () => (await old()).outcome, 30000, "old owner completed");
+    expect(await old()).toMatchObject({ teammate: "editor", provider: "claude", model: "sonnet", effort: "high" });
+    const claude = team.teammates.find((r: any) => r.runsOn.ai === "claude").botId;
+    await switchAgent(d, claude, "codex");
+    for (const id of ["t_20261101_old1", "t_20261101_old2", "t_20261101_old3"]) {
+      expect((await d.api("PATCH", p + "/tickets/" + id, { status: "ready" })).status).toBe(200);
+      await until(async () => (await view(d, "red", id)).outcome, 30000, id);
+      expect((await view(d, "red", id)).conversationProvider).toBe("claude");
+    }
+    expect(JSON.stringify(readJsonl(d.env.FAKE_ARGS_FILE))).toContain("First words");
+    expect((await run("gone0one")).kind).not.toBe("fired");
+    expect((await d.api("POST", p + "/tickets", { title: "Stale", teammate: "editor" })).status).toBe(404);
+  } finally {
+    await d.stop();
+  }
+}, 100000);
+
+test("CLI and MCP pick saved IDs, board defaults and alerts reject stale or restricted choices", async () => {
+  const d = await startDaemon();
+  try {
+    await until(() => existsSync(join(d.home, "bots-v1/active/index.json")), 30000, "bot list");
+    await d.api("POST", "/api/profiles", { name: "Red", path: d.project });
+    const first = (await d.api("POST", p + "/teammates/first", { ai: "claude" })).data;
+    const bot = first.default;
+    const m = await startMcp(d);
+    try {
+      expect((await m.call("list_bots", {})).text).toContain(bot);
+      const created = await m.call("create_teammate", { name: "writer", scope: "global", provider: "codex" });
+      expect(created.text).toContain("Created @writer");
+      const list = JSON.parse((await m.call("list_bots", {})).text);
+      const writer = list.bots.find((r: any) => r.handle === "writer").id;
+      const refused = await m.call("manage_teammate", {
+        action: "edit", scope: "global", name: writer, revision: (await d.api("GET", p + "/teammates")).data.coreRevision,
+        settings: { provider: "claude" },
+      });
+      expect(refused.text).toContain("preview");
+      expect((await d.api("PUT", p + "/jobs", { jobs: { alerts: writer } })).status).toBe(409);
+      expect((await d.api("PUT", p + "/jobs", { jobs: { alerts: bot, small: bot } })).status).toBe(200);
+      expect((await d.api("POST", p + "/teammates/default", { name: writer, scope: "board" })).data.default).toBe(writer);
+      const old = { coreRevision: first.coreRevision, boardOverride: null, default: bot };
+      expect((await d.api("POST", p + "/teammates/default", { name: bot, scope: "core", expected: old })).status).toBe(409);
+      const cli = await d.cli(["ticket", "bots", "--profile", "red"]);
+      expect(cli.stdout).toContain(writer);
+      const made = await d.cli(["ticket", "create", "--profile", "red", "--title", "Check", "--teammate", bot, "--json"]);
+      expect(JSON.parse(made.stdout)).toMatchObject({ teammate: bot, provider: "claude" });
+      expect((await m.call("create_ticket", { title: "Check two", body: "Check", teammate: writer })).isError).toBe(false);
+      writeRemoteJson(d.home, true);
+      const chat = await phone(d, "POST", p + "/chats", { ai: "teammate:" + bot, text: "Hello" });
+      expect(chat.status).toBe(201);
+      expect((await phone(d, "POST", p + "/chats", { ai: "teammate:writer", text: "Hello" })).status).toBe(400);
+      expect((await d.api("POST", p + "/tickets", { title: "Invalid link", sessionId: "abc", teammate: writer })).status).toBe(400);
+    } finally {
+      await m.close();
+    }
+  } finally {
+    await d.stop();
+  }
+}, 60000);
+
+test("mentions and task settings use the saved identity and keep a visitor's original session", async () => {
+  const d = await startDaemon({ env: { FAKE_TRANSCRIPT: "1" } });
+  try {
+    await until(() => existsSync(join(d.home, "bots-v1/active/index.json")), 30000, "fresh");
+    await d.api("POST", "/api/profiles", { name: "Red", path: d.project });
+    const owner = (await d.api("POST", p + "/teammates/first", { ai: "claude", name: "Pip" })).data.default;
+    const visitor = (await d.api("POST", p + "/teammates/create", { name: "jay", provider: "codex", scope: "global" })).data.teammate.name;
+    const task = (teammate: string) => d.api("PATCH", p, { taskModels: { test: { model: "", effort: "", teammate } } });
+    expect((await task("jay")).status).toBe(400);
+    expect((await task(visitor)).data.taskModels.test).toMatchObject({ teammate: visitor, provider: "codex" });
+    const card = (await d.api("POST", p + "/tickets", { title: "Ask", status: "review", body: "Look." })).data;
+    expect(card.teammate).toBe(owner);
+    const path = p + "/tickets/" + card.id;
+    const options = (await d.api("GET", path + "/guest-options")).data;
+    expect(options.ais).toEqual([]);
+    expect(options.teammates.map((x: any) => x.handle)).toEqual(["jay"]);
+    const ask = async (text: string) => {
+      const msg = await d.api("POST", path + "/chat", { text });
+      expect(msg.data.guestTurn).toBeTruthy();
+      return until(
+        async () => {
+          const turn = (await d.api("GET", path + "/guests")).data.turns.find((v: any) => v.id === msg.data.guestTurn);
+          return turn && ["done", "failed"].includes(turn.status) ? turn : null;
+        },
+        30000,
+        "guest",
+      );
+    };
+    expect(await ask("@jay hello")).toMatchObject({ key: visitor, ai: "codex", status: "done" });
+    const rev = (await d.api("GET", p + "/teammates")).data.coreRevision;
+    const edit = { name: visitor, action: "edit", settings: { handle: "fox" }, scope: "global", revision: rev };
+    await switchAgent(d, visitor, "claude", "fox");
+    expect((await d.api("POST", p + "/teammates/manage", edit)).status).toBe(409);
+    d.kill();
+    await d.respawn();
+    expect(await ask("@fox continue")).toMatchObject({ key: visitor, ai: "codex", status: "done", resumed: true });
+    expect((await d.api("POST", p + "/tickets", { title: "Current", teammate: visitor })).data).toMatchObject({
+      provider: "claude",
+      teammate: visitor,
+    });
+  } finally {
+    await d.stop();
+  }
+}, 90000);
+
+test("Team edits cannot switch a saved Agent without the current profile preview", async () => {
+  const d = await startDaemon({ before: ({ home }) => writeRemoteJson(home, true) });
+  try {
+    await until(() => existsSync(join(d.home, "bots-v1/active/index.json")), 30000, "bot list");
+    await d.api("POST", "/api/profiles", { name: "Red", path: d.project });
+    const id = (await d.api("POST", p + "/teammates/first", { ai: "claude" })).data.default;
+    const home = (path = "", body = {}) => phone(d, "POST", p + "/bot-homes/" + id + path, body);
+    const { revision, profile } = (await home()).data;
+    const edit = (settings: object) => d.api("POST", p + "/teammates/manage", {
+      action: "edit", scope: "global", name: id, revision, settings: { handle: "fox", label: "Fox", does: "Help", ...settings },
+    });
+    for (const change of [{ provider: "codex" }, { model: "sonnet" }, { effort: "high" }]) {
+      const result = await edit(change);
+      expect(result.status).toBe(409);
+      expect(result.text).toContain("preview");
+      expect((await home()).data).toMatchObject({ revision, profile });
+    }
+    const proposed = { ...profile, agent: { ...profile.agent, model: "sonnet", effort: "high" } };
+    const change = { revision, profile: proposed };
+    expect((await home("/save", change)).status).toBe(409);
+    expect((await home()).data).toMatchObject({ revision, profile });
+    expect((await edit(profile.agent)).status).toBe(200);
+    expect((await home()).data).toMatchObject({
+      revision: revision + 1, profile: { name: "fox", label: "Fox", does: "Help", agent: profile.agent },
+    });
+  } finally {
+    await d.stop();
+  }
+}, 60000);
+
+test("upgraded shortcuts and old chats stay with the original bot", async () => {
+  const d = await startDaemon({
+    before: ({ home, project }) => {
+      const path = join(home, "profiles/red");
+      mkdirSync(join(path, "chats"), { recursive: true });
+      const now = new Date().toISOString();
+      write(join(path, "profile.json"), { name: "Red", slug: "red", path: project, createdAt: now });
+      const blue = join(home, "profiles/blue");
+      mkdirSync(join(blue, "chats"), { recursive: true });
+      mkdirSync(join(project, "blue"));
+      write(join(blue, "profile.json"), { name: "Blue", slug: "blue", path: join(project, "blue"), createdAt: now });
+      write(join(blue, "chats/cblue.json"), { id: "cblue", firstMessage: "private", createdAt: now, updatedAt: now });
+      write(join(home, "floating-ais.json"), { off: ["claude"], order: ["codex", "claude"] });
+      for (const [id, fields] of [["cold", {}], ["cgone", { teammate: "gone" }], ["cother", { ai: "codex" }]] as const) {
+        write(join(path, "chats", id + ".json"), { id, firstMessage: id, createdAt: now, updatedAt: now, ...fields });
+      }
+    },
+  });
+  try {
+    await until(() => existsSync(join(d.home, "bots-v1/active/index.json")), 45000, "upgraded");
+    const people = async () => (await d.api("GET", p + "/teammates")).data;
+    const team = await people();
+    const id = (ai: string) => team.teammates.find((r: any) => r.runsOn.ai === ai).botId;
+    const a = "teammate:" + id("claude"), b = "teammate:" + id("codex");
+    const url = "/api/floating-ais?profile=red";
+    const shortcuts = async (board = "red") => (await d.api("GET", "/api/floating-ais?profile=" + board)).data.ais.map((r: any) => [r.id, r.floating]);
+    const history = async (face: string, board = "red") => (await d.api("GET", "/api/profiles/" + board + "/chats?limit=10&ai=" + encodeURIComponent(face))).data.chats.map((c: any) => c.id);
+    expect(await history(a)).toEqual(["cold"]);
+    expect(await shortcuts()).toEqual([[b, true], [a, false]]);
+    expect(await history(b)).toEqual(["cother"]);
+    writeRemoteJson(d.home, true);
+    const save = async (body: object) => expect((await phone(d, "PUT", url, body)).status).toBe(200);
+    await save({ on: [] });
+    expect(await shortcuts("blue")).toEqual([[b, false], [a, false]]);
+    await save({ on: [], order: [a, b], off: [] });
+    expect(await shortcuts()).toEqual([[a, false], [b, false]]);
+    await save({ on: [a] });
+    await switchAgent(d, id("claude"), "codex", "fox");
+    d.kill();
+    await d.respawn();
+    expect(await shortcuts()).toEqual([[a, true], [b, false]]);
+    expect(await history(a)).toEqual(["cold"]);
+    expect(await history(b)).toEqual(["cother"]);
+    expect(await history(a, "blue")).toEqual(["cblue"]);
+    expect(await shortcuts("blue")).toEqual([[a, true], [b, false]]);
+    expect((await phone(d, "POST", p + "/chats", { ai: "codex", text: "No raw agent" })).status).toBe(400);
+    expect((await d.api("POST", p + "/teammates/manage", { action: "hide", scope: "global", name: id("claude"), revision: (await people()).coreRevision })).status).toBe(200);
+    expect(await shortcuts()).toEqual([[b, false]]);
+    expect((await phone(d, "POST", p + "/chats", { ai: a, text: "Hidden" })).status).toBe(400);
+    expect(await history(b)).toEqual(["cother"]);
+    expect(await history(a)).toEqual(["cold"]);
+  } finally {
+    await d.stop();
+  }
+}, 90000);

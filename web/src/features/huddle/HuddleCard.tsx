@@ -1,8 +1,9 @@
+import { useCatalogue, rosterProblem, sessionName } from "./BotRoster";
 import { useEffect, useState } from "react";
 import { api, type Huddle, type RosterEntry, type Ticket } from "../../lib/api";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { formKey } from "../../lib/drafts";
-import { budgetText, rosterNames } from "./huddleText";
+import { budgetText } from "./huddleText";
 import { usePlanRate } from "../../hooks/usePlanTotals";
 import { applyProposedTemplate, draftError, rosterDraft, SquadPicker, startFromDraft, usePresets, useTemplates, type RosterDraft } from "./HuddleRoster";
 import { ProposalTeam } from "./ProposalTeam";
@@ -56,7 +57,8 @@ export function HuddleCard({ owner, slug, ticket, tickets, uuid, at, roster, rea
   const [dismissed, setDismissed] = usePersistentState(formKey(slug, ticket.id, `huddle-${uuid}`), () => false, (v) => !v, (v) => typeof v === "boolean");
   const started = !!huddle && huddle.createdAt >= at;
   const otherOpen = !!huddle && !started && huddle.status !== "closed";
-  const err = draftError(draft);
+  const { value: data, failed } = useCatalogue(slug);
+  const err = failed ? "Couldn’t load the bots. Reload to try again." : draftError(draft) ?? rosterProblem(draft, data);
   // Started: what the huddle actually got; otherwise what Claude proposed.
   const budget = started ? huddle!.maxCostUsd : maxCostUsd;
   const rate = usePlanRate();
@@ -96,7 +98,7 @@ export function HuddleCard({ owner, slug, ticket, tickets, uuid, at, roster, rea
     );
   }
   // Who would join (the draft: Claude's roster, or its squad's once loaded, plus any edits).
-  const who = draft.rows.length ? rosterNames(draft.rows) : template ? `squad ${template}` : "no one yet";
+  const who = draft.rows.length ? draft.rows.map(r => sessionName(r, data) + ((r.count ?? 1) > 1 ? " ×" + r.count : "")).join(", ") : template ? `squad ${template}` : "no one yet";
   const words = <><b>{started ? "Review started" : "Proposed review"}:</b> a few teammates check the work together · {who}
     {started ? (budget != null ? ` · budget ${budgetText(budget, rate)}` : "") : ` · up to ${budgetText(old ? budget ?? draft.maxCostUsd : draft.maxCostUsd, rate)}`}</>;
   const note = started || old ? null : otherOpen ? "This ticket already has an open huddle. Only one runs at a time." : err;
@@ -118,7 +120,7 @@ export function HuddleCard({ owner, slug, ticket, tickets, uuid, at, roster, rea
           <textarea rows={2} maxLength={TOPIC_MAX} value={topicText} onChange={e => setTopicText(e.target.value)} />
         </label>
         <SquadPicker templates={templates} draft={draft} setDraft={setDraft} disabled={busy} />
-        <ProposalTeam {...{ slug, owner, tickets, draft, setDraft, start }} hostId={ticket.id} presets={presets ?? []}>
+        <ProposalTeam {...{ slug, owner, tickets, draft, setDraft, start, data }} hostId={ticket.id} presets={presets ?? []}>
           {note && <small>{note}</small>}
           {otherOpen && <button className="btn" onClick={onOpen}>Open current</button>}
           <button className="btn primary" onClick={otherOpen ? () => setConfirmSwap(true) : start} disabled={busy || !!err || presets === null}>

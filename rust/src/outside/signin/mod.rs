@@ -20,6 +20,7 @@ pub mod connections;
 pub mod http;
 pub mod moving;
 pub mod oauth;
+mod reviews;
 pub mod runs;
 pub mod shape;
 
@@ -395,6 +396,10 @@ impl SignIn {
         c.set_offer(Arc::new(move |claims, board, ai, key| match me.upgrade() {
             Some(s) => s.offer(claims, board, ai, key),
             None => Default::default(),
+        }));
+        let me = Arc::downgrade(self);
+        let _ = c.reviews.set(Arc::new(move |board, id, repo| {
+            me.upgrade().ok_or("Connections unavailable")?.reviews(board, id, repo)
         }));
         let _ = self.claims.set(c);
     }

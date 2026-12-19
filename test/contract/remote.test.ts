@@ -8,7 +8,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Daemon, startDaemon } from "./daemon";
+import { type Daemon } from "./daemon";
+import { startAgentDaemon as startDaemon } from "./huddle-bots";
 import { PHONE_HOST, PHONE_LOGIN, phone, writeRemoteJson } from "./phone";
 
 let d: Daemon;

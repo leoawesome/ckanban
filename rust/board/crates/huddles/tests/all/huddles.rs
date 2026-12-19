@@ -33,6 +33,9 @@ fn board() -> Board {
     let profile = json!({ "name": "B", "slug": "b", "path": project, "createdAt": "2026-11-01T00:00:00.000Z" });
     fs::write(root.join("profiles/b/profile.json"), profile.to_string()).unwrap();
     let tickets = Tickets::new(Index::new(&root), Arc::new(Bus::new()), Arc::new(StandIn), Arc::new(|s: &str| s.to_string()));
+    fs::write(root.join("teammates.json"), r#"{"coreAgent":"codex"}"#).unwrap();
+    fs::write(root.join("huddle-presets.json"), r#"[{"name":"codex","aiOf":"codex","provider":"codex","model":"gpt-6.1-sol","effort":"medium"}]"#).unwrap();
+    ckanban_board_huddles::team::bots::Store::new(&root).initialize().unwrap();
     let team = Arc::new(Team::new(&root));
     let hs = Huddles::new(&root, team.clone());
     hs.attach(tickets.clone(), Arc::new(StandIn));
@@ -293,8 +296,8 @@ fn reads_while_changing_never_look_like_an_outside_edit() {
         r.join().unwrap();
     }
     assert!(!messages(&b, &hid).iter().any(|m| m["text"].as_str().unwrap().contains("edited outside")));
-    // The start line, the gallery line for the @reviewer it added, and the 60 messages.
-    assert_eq!(on_disk(&b, &hid)["seq"], 62);
+    // The start line and the 60 messages. Starting a room adds nobody to Team.
+    assert_eq!(on_disk(&b, &hid)["seq"], 61);
 }
 
 #[test]

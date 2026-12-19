@@ -223,13 +223,20 @@ impl Team {
             self.level_file(Some(slug), "profile.json"),
             self.dir.root.join(MOVED_FILE),
         ];
-        let now = who::stamps(&files);
+        let mut now = who::stamps(&files);
+        now.extend(who::stamps(&[self.dir.root.join("bots-v1/active/index.json")]));
         if let Some((at, w)) = self.kept_who.lock().get(slug)
             && *at == now
         {
             return w.clone();
         }
-        let w = Arc::new(if self.settings_only(slug, &files) { Who::waiting(self.own_teammates(slug)) } else { self.who_saved(slug) });
+        let w = Arc::new(if let Some(w) = self.personal_who(Some(slug)) {
+            w
+        } else if self.settings_only(slug, &files) {
+            Who::waiting(self.own_teammates(slug))
+        } else {
+            self.who_saved(slug)
+        });
         self.kept_who.lock().insert(slug.to_string(), (now, w.clone()));
         w
     }
@@ -302,6 +309,9 @@ impl Team {
     /// the one for all boards when it has none), another default AI makes that AI's teammate the default, another AI for
     /// short answers takes the small jobs. Nothing before the board has a default teammate.
     pub fn board_settings_changed(&self, slug: &str, before: &Map<String, Value>, after: &Map<String, Value>) -> Result<(), Fail> {
+        if self.personal_enabled() {
+            return Ok(());
+        }
         // The one-time move holds this lock from its first read to its marker: a change made meanwhile comes after it.
         let waiting = {
             let _w = WRITES.lock();
@@ -402,6 +412,9 @@ impl Team {
     /// Serialize with the last removal check, rename and other picks. The profile lock is
     /// last. Validate both rows before writing either file and notify only after both succeed.
     pub(super) fn save_defaults(&self, slug: &str, scope: &str, name: &str, local: Option<&Value>, expected: Option<&Value>) -> Result<(), Fail> {
+        if self.personal_enabled() {
+            return self.bot_default(slug, scope, name, local, expected);
+        }
         let _n = self.naming_closed();
         let _w = WRITES.lock();
         if !self.has_board(slug) {
@@ -473,6 +486,10 @@ impl Team {
     /// Makes `name` the default teammate: on this board, or (`Level::Global`) on every board without its own pick. The
     /// board's AI setting follows, so new tickets run on that teammate's AI.
     pub fn set_default(&self, slug: &str, name: &str, level: Level) -> Result<Arc<Who>, Fail> {
+        if self.personal_enabled() {
+            self.save_defaults(slug, level.name(), name, None, None)?;
+            return Ok(self.who(slug));
+        }
         if level == Level::Board {
             self.save_defaults(slug, "board", name, None, None)?;
             return Ok(self.who(slug));
@@ -552,6 +569,9 @@ impl Team {
     /// teammate, the board's AI from its default teammate (an older one without an AI leaves it). Only what differs, and
     /// nothing on a board that waits for its move or whose teammates can't be read.
     pub fn mirror(&self, slug: &str) -> Result<(), Fail> {
+        if self.personal_enabled() {
+            return Ok(());
+        }
         self.mirror_on(slug, &[])
     }
 
@@ -601,6 +621,9 @@ impl Team {
     /// The user gave an AI another name in the older Team tab (`PUT /api/avatars/codex/name`): its teammate's plain
     /// name follows, at every level that has one.
     pub fn ai_renamed(&self, ai: &str) -> Result<(), Fail> {
+        if self.personal_enabled() {
+            return Ok(());
+        }
         let label = shown_name(&self.dir.root, ai);
         let _w = WRITES.lock();
         let mut levels: Vec<Option<String>> = vec![None];

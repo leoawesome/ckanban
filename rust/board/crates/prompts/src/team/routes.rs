@@ -53,7 +53,7 @@ fn err(status: u16, msg: &str) -> Answer {
 pub fn claims(method: &str, parts: &[String]) -> bool {
     parts.len() >= 3
         && parts[0] == "profiles"
-        && (matches!(parts[2].as_str(), "huddle-presets" | "huddle-templates" | "huddle-notes" | "memory" | "teammate-gallery") || claims_teammates(method, &parts[2..]) || (parts[2] == "squads" && parts.len() == 3 && method == "POST"))
+        && (matches!(parts[2].as_str(), "huddle-roles" | "huddle-presets" | "huddle-templates" | "huddle-notes" | "memory" | "teammate-gallery") || claims_teammates(method, &parts[2..]) || (parts[2] == "squads" && parts.len() == 3 && method == "POST"))
 }
 
 /// `GET teammates`, `POST teammates/default` and `POST teammates/first`; the rest under `teammates/` belongs to other parts of the board.
@@ -107,6 +107,7 @@ pub fn answer(team: &Team, call: &Call) -> Answer {
                 Err(f) => fail(f),
             };
         }
+        "huddle-roles" if p.len() == 3 && m == "GET" => done(200, team.room_catalogue(slug).map(|c| c.view())),
         "huddle-presets" => {
             // The AIs' own teammates (`aiOf`) are in `GET /teammates`; the screens and tools that read this list show
             // the AIs by themselves already.

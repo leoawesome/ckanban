@@ -12,7 +12,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Daemon, startDaemon, until } from "./daemon";
+import { type Daemon, until } from "./daemon";
+import { startRoomDaemon as startDaemon } from "./huddle-bots";
 
 import { phone, writeRemoteJson } from "./phone";
 

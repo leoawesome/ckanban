@@ -10,7 +10,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { type Daemon, startDaemon, until } from "./daemon";
+import { defaultId, startRoomDaemon } from "./huddle-bots";
+import { type Daemon, until } from "./daemon";
 import YAML from "yaml";
 import { parseTicketFile, readJsonl } from "./files";
 
@@ -21,7 +22,7 @@ const RUN = "x-ckanban-run";
 const AGENT = "x-ckanban-huddle-agent";
 
 beforeAll(async () => {
-  d = await startDaemon();
+  d = await startRoomDaemon();
   expect((await d.api("POST", "/api/profiles", { name: "Team", path: d.project })).status).toBe(201);
 }, 60_000);
 
@@ -44,7 +45,7 @@ describe("huddle room", () => {
   test("brief, status, add participants, mode, stop and restart one, invite, seen, close-request", async () => {
     const t = await newTicket("Room host");
     const other = await newTicket("Api side");
-    const h = (await d.api("POST", `${base}/huddles`, { ticketId: t.id, roster: [{ preset: "reviewer" }], maxParticipants: 4 })).data;
+    const h = (await d.api("POST", `${base}/huddles`, { ticketId: t.id, roster: [{ botId:defaultId,handle:"reviewer" }], maxParticipants: 4 })).data;
     expect(h.maxParticipants).toBe(4);
     await settled(h.id);
     const reviewer = agentHeaders(h.id, t.id, "reviewer");
@@ -86,7 +87,7 @@ describe("huddle room", () => {
     expect(added.data.added).toEqual([expect.objectContaining({ handle: "qa", role: "qa", focus: "the form", kind: "agent", mode: "monitor" })]);
     expect(added.text).not.toContain("token");
     expect(added.data.huddle.participants.map((p: any) => p.handle)).toEqual(["you", "main", "reviewer", "qa"]);
-    expect(messages(h.id).some((m: any) => m.text === "@you added @qa (qa: the form).")).toBe(true);
+    expect(messages(h.id).some((m: any) => m.text === "@you added @qa (qa).")).toBe(true);
     // Room for 4 non-human participants: main, reviewer, qa and one more.
     expect((await d.api("POST", `${base}/huddles/${h.id}/participants`, { preset: "security", count: 2 })).status).toBe(409);
 
@@ -211,7 +212,6 @@ describe("huddle room", () => {
     expect(saved.status).toBe(200);
     expect(saved.data).toMatchObject({ id: "l1", status: "saved", target: "phone-walker" });
     // Saved as a teammate with its own AI (the gallery's), no label.
-    // (The board file also holds the teammates earlier huddles here added from the gallery.)
     const savedFile = readJson(join(d.home, "profiles", SLUG, "huddle-presets.json")).filter((p: any) => p.name === "phone-walker");
     expect(savedFile).toEqual([
       expect.objectContaining({ name: "phone-walker", prompt: "Walk the app on a phone.", mode: "tagged", workspace: "shared", lead: false, canEdit: false, providerPicked: false, gallery: null }),
@@ -288,13 +288,13 @@ describe("team", () => {
     const r = await d.api("GET", "/api/team-usage");
     expect(r.status).toBe(200);
     expect(Object.keys(r.data).sort()).toEqual(["teammates", "templates"]);
-    const breaker = r.data.teammates.breaker;
-    expect(breaker).toMatchObject({ huddles: 1, lastUsed: expect.any(String) });
+    const breaker = r.data.teammates.pip;
+    expect(breaker).toMatchObject({ huddles: 3, lastUsed: expect.any(String) });
     expect(breaker.recent[0]).toMatchObject({ board: SLUG, huddle: h.id, ticket: t.id, title: "Usage host" });
     expect(r.data.templates["usage-squad"]).toMatchObject({ huddles: 1 });
     expect(r.data.templates["usage-squad"].recent[0]).toMatchObject({ huddle: h.id, ticket: t.id });
     // Reviewer took part in the room and learning huddles above.
-    expect(r.data.teammates.reviewer.huddles).toBeGreaterThanOrEqual(2);
+    expect(r.data.teammates.pip.huddles).toBeGreaterThanOrEqual(2);
     await d.api("POST", `${base}/huddles/${h.id}/close`, {});
   }, 60_000);
 });
@@ -306,7 +306,7 @@ describe("huddle start tool", () => {
   beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), "ck-contract-auto-"));
     writeFileSync(join(dir, "calls.json"), "[]");
-    a = await startDaemon({
+    a = await startRoomDaemon({
       fakeMode: "call",
       env: { FAKE_CALLS_FILE: join(dir, "calls.json"), FAKE_CALL_OUT: join(dir, "out.jsonl"), FAKE_CALL_MATCH: "HUDDLECALL" },
     });

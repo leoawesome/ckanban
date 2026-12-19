@@ -60,7 +60,7 @@ export function MeetingSheet({ slug, ticketId, onStarted, onLook, onMore, onClos
     try {
       const some = group.canCome < group.of;
       const h = await api.startMeeting(slug, ticketId, {
-        ...(squad ? { template: squad.name } : { roster: group.people.map((p) => ({ preset: p.handle })) }),
+        ...(squad ? { template: squad.name } : { roster: group.people.map((p) => (p.botId ? { botId: p.botId } : { preset: p.handle })) }),
         ...(question.trim() ? { question: question.trim() } : {}),
         ...(wait ? { waitUntil: group.allAt! } : some ? { only: group.people.filter((p) => p.canCome).map((p) => p.handle) } : {}),
       });
@@ -94,7 +94,7 @@ export function MeetingSheet({ slug, ticketId, onStarted, onLook, onMore, onClos
         {o && (
           <RadioGroup label="Who comes in">
             {o.squads.map((s) => (
-              <OptionRow key={s.name} picked={pick === s.name} title={s.label} sub={s.purpose} onPick={() => setPick(s.name)}
+              <OptionRow key={s.name} picked={pick === s.name} title={s.label} sub={s.unavailable ? "Unavailable. Edit this squad in Team." : s.purpose} onPick={() => setPick(s.name)}
                 right={<FaceStack mates={s.people.map((p) => deskMate(p.handle, { ai: p.ai, saved }))} size={28} max={FACES} still label={s.people.map((p) => `@${p.handle}`).join(", ")} />} />
             ))}
             {o.teammates.length > 0 && <OptionRow picked={pick === ""} title="Pick teammates" sub="One or more, yourself" onPick={() => setPick("")} right={null} />}
@@ -112,6 +112,7 @@ export function MeetingSheet({ slug, ticketId, onStarted, onLook, onMore, onClos
           </div>
         )}
         {o && pick === "" && hand.length >= HAND_MAX && <p className="dk-note" role="status">{`${HAND_MAX} is the most that fit in one meeting.`}</p>}
+        {group && group.of > 0 && <p className="dk-note">{group.of} session{group.of === 1 ? "" : "s"} · {group.people.map(p => "@" + p.handle + (p.role && p.role !== p.name ? " · " + p.role : "")).join(", ")}. Each session uses its agent’s plan.</p>}
         <button type="button" className="link-btn dk-more-form" onClick={go(() => onMore(squad?.name))}>Change who does what, or the spending limit</button>
       </div>
       <div className="dk-foot">

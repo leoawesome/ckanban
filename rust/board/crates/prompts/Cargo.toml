@@ -16,7 +16,8 @@ regex.workspace = true
 url.workspace = true
 chrono.workspace = true
 notify.workspace = true
+getrandom.workspace = true
+tempfile.workspace = true
 
 [dev-dependencies]
 sha1.workspace = true
-tempfile.workspace = true

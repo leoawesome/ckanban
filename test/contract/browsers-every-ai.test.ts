@@ -6,7 +6,8 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Daemon, startDaemon, until } from "./daemon";
+import { type Daemon, until } from "./daemon";
+import { defaultId, fixtureBot, startAgentDaemon as startDaemon } from "./huddle-bots";
 import { readJsonl } from "./files";
 import { asUser, MANY_USER_REQUESTS_MS } from "./user-browser";
 
@@ -104,7 +105,7 @@ for (const ai of ["claude", "codex", "gemini", "grok"]) {
     const shop = "shop-whatsapp";
     const select = async (browsers: unknown[]) => expect((await user("PATCH", `/api/profiles/${SLUG}`, { browsers })).status).toBe(200);
     await select([{ kind: "board", id: shop, note: "Customers" }]);
-    const r = await user("POST", base, { text: "hi", ai });
+    const r = await user("POST", base, { text: "hi", ai: "teammate:" + (ai === "claude" ? defaultId : fixtureBot(d, ai)) });
     expect(r.status).toBe(201);
     const id = r.data.id;
     for (const [i, name] of [shop, "everyday"].entries()) {
@@ -130,7 +131,7 @@ for (const ai of ["claude", "codex", "gemini", "grok"]) {
 
 test("a personal Chrome alone gives Codex no fallback browser", async () => {
   expect((await user("PATCH", `/api/profiles/${SLUG}`, { browsers: [{ kind: "chrome", id: "dev-work-1" }] })).status).toBe(200);
-  const { data: { id } } = await user("POST", base, { text: "hi", ai: "codex" });
+  const { data: { id } } = await user("POST", base, { text: "hi", ai: "teammate:" + fixtureBot(d, "codex") });
   await idle(id);
   const run = launches("codex", id)[0]!;
   expect(browserKeys(run.servers)).toEqual([]);
@@ -142,7 +143,7 @@ for (const fakeMode of ["slow", "fail"]) {
     const board = await startDaemon({ fakeMode });
     try {
       expect((await board.api("POST", "/api/profiles", { name: "Every AI", path: board.project })).status).toBe(201);
-      const started = await asUser(board.url, "POST", base, { ai: "claude", text: "hi" });
+      const started = await asUser(board.url, "POST", base, { ai: "teammate:" + defaultId, text: "hi" });
       expect(started.status).toBe(201);
       const path = `${base}/${started.data.id}`;
       const args = await until(() => rows(board.env.FAKE_ARGS_FILE).find(c => !c.side && c.args.includes("--mcp-config"))?.args ?? null, 30000, "Claude launch");
@@ -168,7 +169,7 @@ test("Claude quick chat requires opt-in even when the board only lists personal 
   expect((await user("PATCH", `/api/profiles/${SLUG}`, { browsers: [{ kind: "chrome", id: "dev-work-1" }] })).status).toBe(200);
   for (const ownChrome of [true, false]) {
     expect((await user("PATCH", "/api/board-browsers", { ownChrome })).status).toBe(200);
-    const { data: { id } } = await user("POST", base, { text: "hi", ai: "claude" });
+    const { data: { id } } = await user("POST", base, { text: "hi", ai: "teammate:" + defaultId });
     await idle(id);
     const run = launches("claude", id)[0]!;
     expect(browserKeys(run.servers)).toEqual([]);

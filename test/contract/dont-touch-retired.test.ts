@@ -7,7 +7,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import YAML from "yaml";
-import { type Daemon, startDaemon } from "./daemon";
+import { type Daemon } from "./daemon";
+import { startAgentDaemon as startDaemon } from "./huddle-bots";
 import { parseTicketFile } from "./files";
 import { Scripts, scriptDir, settled } from "./runs";
 

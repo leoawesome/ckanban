@@ -1,6 +1,7 @@
+import { BotRoster, rosterProblem, useCatalogue } from "./BotRoster";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import {
-  api, type HandIn, type Huddle, type HuddleLearning, type HuddleMessage, type HuddleMode, type HuddleParticipant, type HuddlePreset, type Level, type SquadDraft,
+  api, type HandIn, type Huddle, type HuddleLearning, type HuddleMessage, type HuddleMode, type HuddleParticipant, type HuddlePreset, type Level,
   type SquadProposal, type TeammateProposal, type Ticket,
 } from "../../lib/api";
 import { Modal } from "../../components/Modal";
@@ -12,7 +13,7 @@ import {
   type HuddleState,
   huddleIdle, keepHuddleOpen, keptOpenAt, useHuddleIdleTick,
 } from "./huddle";
-import { DEFAULT_MAX, draftError, RosterEditor, rosterDraft, usePresets, type RosterDraft } from "./HuddleRoster";
+import { draftError, rosterDraft, usePresets, type RosterDraft } from "./HuddleRoster";
 import { StartHuddle } from "./HuddleStart";
 import { autoGrow } from "../../lib/autoGrow";
 import { reducedMotion } from "../../lib/motion";
@@ -163,6 +164,9 @@ export function HuddlePanel({ slug, ticket, tickets, state, onError, onOpenChat,
   // Starting a new huddle after the last one closed (the earlier rounds stay a click away).
   const [fresh, setFresh] = useState(false);
   const h = state.huddle;
+  // Board and desk requests carry Date.now(). A room created since then
+  // already consumed the request, including when reopening the Huddle tab.
+  if (seed && state.latest && Date.parse(state.latest.createdAt) >= seed.n) seed = null;
   useEffect(() => setFresh(false), [h?.id]);
   // The current huddle is closed: Start huddle from the Team tab starts a new one.
   useEffect(() => {
@@ -266,7 +270,7 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
   const side = useSideWidth(body);
   // Only proposed teammates and squads wait here: lessons go to the board's pile and show in Team, Learned once they come back.
   const learnings = (h.learnings ?? []).filter((l) => l.status !== "discarded" && (!!l.teammate || !!l.squad));
-  // "Save as squad…": Claude writes this huddle up as a generic squad, shown as a squad card in a dialog.
+  // "Save as squad…": Open only the reusable setup returned by the server.
   const [savingSquad, setSavingSquad] = useState(false);
   const squadable = members(h).some((p) => p.kind === "agent");
   const pending = learnings.filter((l) => l.status === "pending");
@@ -663,96 +667,24 @@ function SquadLearning({ slug, huddle: h, l, squad, presets, onError, onOpenTeam
 
 const SAVE_SQUAD_TIP = "The board writes this huddle up as a squad (its people, their focus, how it was run, the budget) that you can start on any ticket. Nothing is saved until you choose.";
 
-/** The huddle's setup as it is, for the editor when Claude couldn't write the squad and the daemon sent none. */
-function setupOf(h: Huddle): SquadDraft {
-  const roster = members(h).filter((p) => p.kind === "agent").map((p) => ({
-    ...(p.preset ? { preset: p.preset } : { role: p.role }), handle: p.handle, focus: p.focus || undefined, mode: p.mode,
-    ...(h.host === p.handle ? { host: true } : {}),
-  }));
-  return { name: "", label: "", description: "", roster, rounds: null, maxCostUsd: h.maxCostUsd ?? null, report: "", hostRules: h.hostRules ?? "" };
-}
-
-type SquadStep =
-  | { kind: "writing" }
-  | { kind: "failed"; error: string; setup: SquadDraft }
-  | { kind: "card"; proposal: SquadProposal }
-  | { kind: "saved"; label: string; scope: Level; teammates: { created: string[]; reused: string[] } };
-
-/**
- * "Save as squad…": one call has Claude write the huddle up as a generic squad ("Writing the squad…"), then the squad
- * card. On failure: the error, Retry, and Open the editor (filled in with the huddle's setup as it was).
- */
 function SaveAsSquad({ slug, huddle: h, onClose, onOpenTeam }: { slug: string; huddle: Huddle; onClose: () => void; onOpenTeam?: (r: TeamRequest) => void }) {
-  const [step, setStep] = useState<SquadStep>({ kind: "writing" });
-  const [err, setErr] = useState<string | null>(null);
-  const [savedN, setSavedN] = useState(0);
-  const presets = usePresets(slug, savedN);
-  const live = useRef(true);
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
   useEffect(() => {
-    live.current = true;
-    return () => { live.current = false; };
-  }, []);
-  const write = () => {
-    setErr(null);
-    setStep({ kind: "writing" });
-    api.genericSquad(slug, h.id).then(
-      (r) => live.current && setStep(r.proposal ? { kind: "card", proposal: r.proposal } : { kind: "failed", error: r.error ?? "No squad came out of it.", setup: r.setup }),
-      (e) => live.current && setStep({ kind: "failed", error: (e as Error).message, setup: setupOf(h) }),
-    );
-  };
-  useEffect(write, [h.id]);
-  const { busy, save, confirm } = useSquadSave(slug, undefined, (out, scope) => {
-    setSavedN((n) => n + 1);
-    setStep({ kind: "saved", label: out.squad.label, scope, teammates: out.teammates });
-  }, setErr);
-  const openEditor = (draft: SquadDraft) => {
-    onClose();
-    onOpenTeam?.({ action: "squad", draft });
-  };
-  return (
-    <Modal title="Save as squad" onClose={onClose}>
-      <div className="form save-squad">
-        {step.kind === "writing" && (
-          <div className="save-squad-writing">
-            <div><span className="spinner" /> <b>Writing the squad…</b></div>
-            <p className="muted small">The board turns this huddle into a squad you can start on any ticket: its people and their focus, how it was run, and the budget, without this ticket's details. It takes up to a few minutes. Nothing is saved until you choose.</p>
-          </div>
-        )}
-        {step.kind === "failed" && (
-          <>
-            <div className="banner error inline" role="alert">{step.error}</div>
-            <p className="muted small">Try again, or open the squad editor filled in with this huddle's setup as it was and make it general yourself.</p>
-            <div className="form-actions">
-              <span className="spacer" />
-              {onOpenTeam && <button className="btn small" onClick={() => openEditor(step.setup)}>Open the editor</button>}
-              <button className="btn small primary" onClick={write}>Retry</button>
-            </div>
-          </>
-        )}
-        {step.kind === "card" && (
-          <>
-            {err && <div className="banner error inline" role="alert">{err}</div>}
-            <SquadCardView proposal={step.proposal} presets={presets} kicker="Squad from this huddle" busy={busy}
-              onSave={(scope) => { setErr(null); save(step.proposal.squad, scope); }}
-              onEdit={onOpenTeam && (() => openEditor(step.proposal.squad))}
-              onDismiss={onClose} />
-          </>
-        )}
-        {step.kind === "saved" && (
-          <>
-            <SquadSavedView label={step.label} scope={step.scope} teammates={step.teammates}
-              onOpenTeam={onOpenTeam && (() => { onClose(); onOpenTeam({ action: "squads" }); })} />
-            <p className="muted small">Start it on any ticket: Huddle tab, pick the squad, check the topic, Start.</p>
-            <div className="form-actions"><span className="spacer" /><button className="btn small" onClick={onClose}>Done</button></div>
-          </>
-        )}
-        {confirm}
-      </div>
-    </Modal>
-  );
+    let active = true;
+    api.genericSquad(slug, h.id).then(({ setup }) => {
+      if (!active) return;
+      if (!onOpenTeam) return setError("Open Team to edit this squad.");
+      onClose();
+      onOpenTeam({ action: "squad", draft: setup });
+    }, e => active && setError(e.message));
+    return () => { active = false; };
+  }, [slug, h.id, retry]);
+  return <Modal title="Save as squad" onClose={onClose}>
+    {error ? <><p role="alert">{error}</p><button className="btn" onClick={() => { setError(""); setRetry(retry + 1); }}>Retry</button></> : "Loading sessions…"}
+  </Modal>;
 }
 
-/** A teammate an agent proposed (propose_teammate): saved for all boards (scope general) or this board (repo), as in a chat card. */
 function TeammateLearning({ slug, huddle: h, l, teammate, presets, onError, onOpenTeam }: {
   slug: string; huddle: Huddle; l: HuddleLearning; teammate: TeammateProposal; presets: HuddlePreset[] | null; onError: (m: string) => void;
   onOpenTeam?: (r: TeamRequest) => void;
@@ -1338,7 +1270,7 @@ function Roster({ slug, huddle: h, onError, viewing, onView, onFold }: {
                 aria-label={`${viewing === p.handle ? "Close" : "Open"} @${p.handle}'s work`} title={`@${p.handle}${role ? ` · ${role}` : ""}: ${activity}`} />
             )}
             <div className="hd-p-name">
-              <b>@{p.handle}</b>{!human && <span className="hd-p-role"> · {st === "idle" ? "waiting" : st}</span>}
+              <b>@{p.handle}{p.botId && role && " · " + role}</b>{!human && <span className="hd-p-role"> · {st === "idle" ? "waiting" : st}</span>}
               {restartable && (
                 <button className="link-btn hd-redo" title={h.status === "live" ? `Restart @${p.handle}: it wakes now with what it hasn't read` : `Restart @${p.handle} when the huddle resumes`}
                   onClick={() => api.restartHuddleParticipant(slug, h.id, p.handle).catch(fail)}>restart</button>
@@ -1439,19 +1371,24 @@ function Findings({ slug, huddle: h, handles, onError }: { slug: string; huddle:
 }
 
 /** + Add teammate: one roster line added to the live huddle. */
-function AddAgent({ slug, huddle: h, preset = "qa", onDone, onError }: { slug: string; huddle: Huddle; preset?: string; onDone: () => void; onError: (m: string) => void }) {
-  const presets = usePresets(slug);
-  const [draft, setDraft] = useState<RosterDraft>(() => rosterDraft([{ preset }]));
+function AddAgent({ slug, huddle: h, preset, onDone, onError }: { slug: string; huddle: Huddle; preset?: string; onDone: () => void; onError: (m: string) => void }) {
+  const { value: data } = useCatalogue(slug);
+  const [draft, setDraft] = useState<RosterDraft>(() => rosterDraft([]));
+  useEffect(() => {
+    if (data && preset) setDraft(rosterDraft([{ botId: data.bots.find(b => b.name === preset || b.botId === preset)?.botId ?? preset }]));
+  }, [data, preset]);
   const [busy, setBusy] = useState(false);
   const room = h.maxParticipants - members(h).length;
   const size = draft.rows.reduce((n, r) => n + (r.count ?? 1), 0);
-  const err = !draft.rows.length ? "Pick a role." : draft.rows.some((r) => !r.preset && !r.role?.trim()) ? "Name the custom role."
-    : size > room ? `Room for ${room} more (max ${h.maxParticipants}).` : null;
+  const err = size > room ? `Room for ${room} more (max ${h.maxParticipants}).` : draftError(draft, room + 1) ?? rosterProblem(draft, data);
   const add = async () => {
     if (busy || err) return;
     setBusy(true);
     try {
-      for (const { key: _k, ...e } of draft.rows) await api.addHuddleParticipants(slug, h.id, { ...e, focus: e.focus?.trim() || undefined });
+      for (const { key, ...e } of draft.rows) {
+        await api.addHuddleParticipants(slug, h.id, { ...e, focus: e.focus?.trim() || undefined });
+        setDraft(d => ({ ...d, rows: d.rows.filter(r => r.key !== key) }));
+      }
       onDone();
     } catch (e) {
       onError((e as Error).message);
@@ -1461,7 +1398,7 @@ function AddAgent({ slug, huddle: h, preset = "qa", onDone, onError }: { slug: s
   };
   return (
     <div className="huddle-add">
-      <RosterEditor presets={presets} draft={draft} setDraft={setDraft} tickets={[]} hostId={h.hostTicket} max={DEFAULT_MAX} onEnter={add} disabled={busy} hideMain />
+      <BotRoster data={data} draft={draft} setDraft={setDraft} live disabled={busy} />
       <div className="huddle-card-actions">
         <span className="muted small">{err ?? (h.status === "live" ? "They start right away." : "They start when you resume the huddle.")}</span>
         <span className="spacer" />

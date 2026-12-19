@@ -1,8 +1,5 @@
-//! Squads (`src/huddle/squad.ts`): what the user and Claude call huddle templates. A squad card (propose_squad, or
-//! "Save as squad…") saves the squad and each person with no preset as a teammate at the same scope; a teammate of
-//! that name that already exists is used as is (`squad_save_plan`). Plain helpers.
+//! Reusable squad cards. Saving a job never creates a teammate.
 
-use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use ckanban_core::datafile::{Layout, parse_json, to_text};
@@ -10,7 +7,7 @@ use regex::Regex;
 use serde_json::Value;
 
 use super::jsv::{self, Obj, clip};
-use super::presets::{MAIN_PRESET, preset_from_input, preset_name};
+use super::presets::{MAIN_PRESET, preset_name};
 use super::templates::template_from_input;
 use crate::prompts::js;
 
@@ -42,28 +39,12 @@ pub fn teammate_name_for(e: &Obj) -> String {
     if !n.is_empty() && TAKEN.contains(&n.as_str()) { format!("{n}-role") } else { n }
 }
 
-/// `withNewTeammates`: the card for a checked squad, marking the people with no preset.
+/// Keep the legacy card field, always empty.
 pub fn with_new_teammates(squad: &Obj, why: &str) -> Obj {
-    let roster = squad.get("roster").and_then(Value::as_array).cloned().unwrap_or_default();
-    let fresh: Vec<Value> = roster
-        .iter()
-        .enumerate()
-        .filter_map(|(index, e)| {
-            let e = e.as_object().cloned().unwrap_or_default();
-            if !trimmed(&e, "preset").is_empty() {
-                return None;
-            }
-            let mut o = Obj::new();
-            o.insert("index".into(), jsv::number(index as f64));
-            o.insert("name".into(), Value::from(teammate_name_for(&e)));
-            o.insert("role".into(), Value::from(trimmed(&e, "role")));
-            Some(Value::Object(o))
-        })
-        .collect();
     let mut out = Obj::new();
     out.insert("squad".into(), Value::Object(squad.clone()));
     out.insert("why".into(), Value::from(why));
-    out.insert("newTeammates".into(), Value::Array(fresh));
+    out.insert("newTeammates".into(), Value::Array(vec![]));
     out
 }
 
@@ -92,83 +73,18 @@ pub fn parse_squad_proposal(input: Option<&Value>) -> Option<Obj> {
 /// How saving a squad goes, worked out before anything is written.
 #[derive(Clone, Debug)]
 pub struct SavePlan {
-    /// The squad with every person who had no preset pointed at its teammate.
+    /// The reusable rows, with no side effects.
     pub squad: Obj,
-    /// The teammates to make.
+    /// Kept empty for older clients.
     pub create: Vec<Obj>,
-    /// Existing teammates used as they are.
+    /// Older clients used this for automatic name matches.
     pub reused: Vec<String>,
 }
 
-/// `squadSavePlan`. `presets`: the teammates every board the squad reaches has (for all boards: built-in and global
-/// only); `taken`: every teammate name at any level (None: `presets`), so a new teammate never takes the name of one
-/// this board has. The error is Bun's message.
-pub fn squad_save_plan(input: Option<&Value>, presets: &[String], taken: Option<&[String]>) -> Result<SavePlan, String> {
-    let draft = template_from_input(input, None, Some(presets))?;
-    let mut create: Vec<Obj> = Vec::new();
-    let mut reused: Vec<String> = Vec::new();
-    let used: HashSet<&str> = taken.unwrap_or(presets).iter().map(String::as_str).collect();
-    let mut roster: Vec<Value> = Vec::new();
-    for e in draft["roster"].as_array().cloned().unwrap_or_default() {
-        let e = e.as_object().cloned().unwrap_or_default();
-        if !trimmed(&e, "preset").is_empty() {
-            roster.push(Value::Object(e));
-            continue;
-        }
-        let base = teammate_name_for(&e);
-        if base.is_empty() {
-            let role = jsv::or(e.get("role"), None).map(|r| jsv::js_string(Some(r))).unwrap_or_default();
-            return Err(format!("can't make a teammate name from \"{role}\"; give the person a handle"));
-        }
-        let mut rest = e.clone();
-        rest.shift_remove("role");
-        rest.shift_remove("prompt");
-        let label = Some(trimmed(&e, "role")).filter(|s| !s.is_empty()).unwrap_or(&base).to_string();
-        let job = Some(trimmed(&e, "prompt")).filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(|| format!("Help with the ticket as {label}."));
-        let mut name = base.clone();
-        if presets.contains(&name) {
-            // An existing teammate is used as is: its own prompt and label, never this person's.
-            if !reused.contains(&name) {
-                reused.push(name.clone());
-            }
-        } else {
-            // The same person twice (same role and prompt) shares one new teammate; anyone else gets a free name.
-            let same = create.iter().any(|p| p["name"] == name.as_str() && p["prompt"] == job.as_str());
-            if !same {
-                let mut n = 2;
-                while used.contains(name.as_str()) || create.iter().any(|p| p["name"] == name.as_str()) {
-                    name = format!("{base}-{n}");
-                    n += 1;
-                }
-                let mut p = Obj::new();
-                p.insert("name".into(), Value::from(name.clone()));
-                p.insert("prompt".into(), Value::from(job.clone()));
-                // No model from the seat: squads name teammates only, and a new teammate gets its AI on save.
-                if jsv::truthy(e.get("mode")) {
-                    p.insert("mode".into(), e["mode"].clone());
-                }
-                if jsv::truthy(e.get("workspace")) {
-                    p.insert("workspace".into(), e["workspace"].clone());
-                }
-                if let Some(c) = e.get("canEdit") {
-                    p.insert("canEdit".into(), c.clone());
-                }
-                p.insert("lead".into(), Value::Bool(jsv::truthy(e.get("lead"))));
-                create.push(preset_from_input(Some(&Value::Object(p)), None)?);
-            }
-        }
-        // The handle stays, so the squad's people keep the names its host rules and focus use.
-        let handle = Some(trimmed(&rest, "handle")).filter(|s| !s.is_empty()).unwrap_or(&name).to_string();
-        rest.insert("preset".into(), Value::from(name));
-        rest.insert("handle".into(), Value::from(handle));
-        roster.push(Value::Object(rest));
-    }
-    let mut next = draft.clone();
-    next.insert("roster".into(), Value::Array(roster));
-    let mut known: Vec<String> = presets.to_vec();
-    known.extend(create.iter().map(|p| p["name"].as_str().unwrap_or("").to_string()));
-    let squad = template_from_input(Some(&Value::Object(next)), None, Some(&known))?;
-    Ok(SavePlan { squad, create, reused })
+/// Compatibility shape for old callers. Resolution is read-only in room::Catalogue.
+pub fn squad_save_plan(input: Option<&Value>, presets: &[String], _taken: Option<&[String]>) -> Result<SavePlan, String> {
+    let squad = template_from_input(input, None, Some(presets))?;
+    Ok(SavePlan { squad, create: vec![], reused: vec![] })
 }
 
 /// A participant's own prompt, without its preset's (the preset is kept by name).
@@ -201,6 +117,17 @@ pub fn squad_setup(h: &Value, presets: &[Obj], template: Option<&Obj>) -> Obj {
         })
         .map(|p| {
             let get = |k: &str| jsv::field(Some(p), k);
+            if get("botId").is_some() {
+                let mut row = Obj::new();
+                for k in ["botId", "roleId", "role", "handle", "mode", "workspace", "canEdit", "lead"] {
+                    if let Some(v) = get(k) { row.insert(k.into(),v.clone()); }
+                }
+                if get("roleId").is_none() && jsv::is_text(get("prompt")) {
+                    row.insert("prompt".into(),p["prompt"].clone());
+                }
+                if host.as_ref() == get("handle") { row.insert("host".into(),true.into()); }
+                return Value::Object(row);
+            }
             let preset = if jsv::truthy(get("preset")) {
                 let name = jsv::js_string(get("preset"));
                 presets.iter().rev().find(|x| x.get("name").and_then(Value::as_str) == Some(name.as_str()))

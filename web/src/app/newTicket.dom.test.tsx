@@ -25,6 +25,9 @@ for (const pending of [false, true]) test("Back under New ticket preserves " + (
   globalThis.fetch = (async (path: string, init?: RequestInit) => {
     const url = new URL(path, location.href).pathname;
     if (url === "/api/profiles") return Response.json(["east", "west"].map(slug => ({ slug, name: slug, path: "/" + slug })));
+    if (url.endsWith("/teammates")) return Response.json({ default: "a".repeat(32), teammates: [
+      { name: "a".repeat(32), botId: "a".repeat(32), handle: "pip", label: "Pip", runsOn: { ai: "claude" }, canWork: true, isDefault: true },
+    ] });
     if (url === "/api/attachments") return Response.json({ url: attachment });
     if (url === "/api/profiles/east/tickets" && init?.method === "POST")
       return new Promise<Response>(reply => posts.push({ input: JSON.parse(String(init.body)), reply }));
@@ -76,7 +79,7 @@ for (const pending of [false, true]) test("Back under New ticket preserves " + (
     save().click();
     await wait(() => posts.length === (pending ? 2 : 1));
     for (const post of posts) expect(post.input).toEqual({
-      title: "First", body: "Details\n[plan.txt](" + attachment + ")", status: "backlog", mode: "auto",
+      teammate: "a".repeat(32), title: "First", body: "Details\n[plan.txt](" + attachment + ")", status: "backlog", mode: "auto",
     });
     posts.at(-1)!.reply(Response.json({ ...ticket, id: "t_new", title: "First" }));
     await wait(() => !get("#new-ticket-note") && !!get('.card-title[title="First"]'));

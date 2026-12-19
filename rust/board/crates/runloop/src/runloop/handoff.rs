@@ -264,6 +264,7 @@ impl RunLoop {
         let ais: Vec<Value> = self
             .ai_states()
             .into_iter()
+            .filter(|s| self.who(slug).is_none_or(|w| !w.personal || w.for_agent(s.id).is_some()))
             .map(|mut s| {
                 if let Some((ai, reset)) = &paused_on
                     && ai == s.id
@@ -302,6 +303,17 @@ impl RunLoop {
             return Err(RunError { status, message: msg });
         }
         let ai = choice::ai_id(to).unwrap_or(CLAUDE);
+        if let Some(w) = self.who(slug).filter(|w| w.personal) {
+            let n = w
+                .for_agent(ai)
+                .and_then(|r| r.get("name")?.as_str())
+                .ok_or_else(|| RunError { status: 409, message: "Choose a saved bot for this Agent".into() })?;
+            let seat = self.seat(slug, n)?;
+            if let Some(e) = self.visits_now(slug, id, &seat) {
+                return Err(e);
+            }
+            return self.reseat_checked(slug, &t0, &seat, start, Some((&seat, None)));
+        }
         // Model names belong to one AI ("opus" means nothing to Codex): one the new AI doesn't know goes back to its default.
         let seat = Seat {
             model: t0.s("model").filter(|m| crate::tickets::norm::valid_model_for(to, m)).map(str::to_string),

@@ -1,9 +1,10 @@
+import { startLegacyDaemon as startDaemon } from "./legacy-team";
 // Outside-in contract: what saving, renaming and going back to an older version leave of a teammate (contracts/api.md
 // "One list of teammates", contracts/data-files.md teammates-kept.json), and who may change it.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Daemon, startDaemon, until } from "./daemon";
+import { type Daemon, until } from "./daemon";
 import { schemaProblems } from "./schema";
 
 const P = (s: string) => `/api/profiles/${s}`;
@@ -34,12 +35,12 @@ const mate = async (s: string, name: string) => (await team(s)).find((t) => t.na
 /** What the Edit sheet sends: no AI, model, effort or gallery. */
 const sheet = (m: any, scope: string) => ({ label: m.label, does: m.does, prompt: m.prompt, mode: m.mode, lead: m.lead, canEdit: m.canEdit, workspace: "shared", scope });
 
-test("an AI's own teammate named like a gallery entry isn't that entry: a review still gets its reviewer", async () => {
+test("an AI's own teammate named like a gallery entry isn't that entry: an unbound role stays unavailable in rollback", async () => {
   await ok("POST", `${P("b")}/huddle-presets/claude/rename`, { name: "reviewer", scope: "global" });
   const squads = await ok("GET", `${P("b")}/huddle-templates`);
   const seats = squads.flatMap((q: any) => q.roster).filter((r: any) => r.preset === "reviewer");
   expect(seats.length).toBeGreaterThan(0);
-  for (const r of seats) expect(r.fill).toMatchObject({ state: "gallery", gallery: "reviewer" });
+  for (const r of seats) expect(r).toMatchObject({ preset: "reviewer", unavailable: true });
   await ok("POST", `${P("b")}/huddle-presets/reviewer/rename`, { name: "claude", scope: "global" });
 });
 

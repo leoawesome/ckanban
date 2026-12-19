@@ -8,7 +8,7 @@ use std::time::Duration;
 const TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Clone)]
-pub struct Http(reqwest::Client);
+pub struct Http(reqwest::Client, Option<usize>);
 
 pub struct Reply {
     pub status: u16,
@@ -33,7 +33,12 @@ impl Default for Http {
 impl Http {
     pub fn new() -> Self {
         let client = reqwest::Client::builder().timeout(TIMEOUT).build().expect("http client");
-        Http(client)
+        Http(client, None)
+    }
+
+    pub fn for_reviews() -> Result<Self, reqwest::Error> {
+        let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build()?;
+        Ok(Http(client, Some(512 * 1024)))
     }
 
     /// One request; Err is the network error's text (fetch's rejection).
@@ -46,10 +51,19 @@ impl Http {
         if let Some(b) = body {
             req = req.body(b);
         }
-        let res = req.send().await.map_err(|e| without_url(&e))?;
+        let mut res = req.send().await.map_err(|e| without_url(&e))?;
         let status = res.status().as_u16();
         let headers = res.headers().clone();
-        let bytes = res.bytes().await.map_err(|e| without_url(&e))?;
+        let bytes = if let Some(limit) = self.1 {
+            let mut buf = Vec::new();
+            while let Some(chunk) = res.chunk().await.map_err(|e| without_url(&e))? {
+                if chunk.len() > limit - buf.len() { return Err("Reply too large".into()); }
+                buf.extend_from_slice(&chunk);
+            }
+            bytes::Bytes::from(buf)
+        } else {
+            res.bytes().await.map_err(|e| without_url(&e))?
+        };
         Ok(Reply { status, headers, text: String::from_utf8_lossy(&bytes).into_owned() })
     }
 }

@@ -1,3 +1,4 @@
+import { useOwnerName } from "../../hooks/botNames";
 import { useDraftSave } from "../../hooks/useDraftSave";
 import { LiveTabCard } from "./LiveTabCard";
 import { useKeyboardFit } from "../../lib/sheet";
@@ -130,7 +131,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const ai = useProvider(ticket, profile);
   const aiName = useBotName(ai.id);
   /** Who the panel's words name: whoever sits at the desk. */
-  const sits = deskWho(ticket, ai.id), claude = `@${sits}`;
+  const sits = useOwnerName()(deskWho(ticket, ai.id)), claude = `@${sits}`;
   const otherAi = ai.id === "claude" ? null : aiName;
   const settings = useTicketSettings(profile, ticket);
   // Errors from actions in this ticket show here, next to what failed, not in the page's top strip.
@@ -900,7 +901,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const colLabel = STATUS_MENU.find((c) => c.id === boardColumnOf(ticket))?.label ?? col?.label ?? ticket.status;
   const activity = ps.label;
   const titleLine = <span className="ticket-title-line"><b className="pw-title">{title || ticket.title}</b><ChevronDownIcon size={14} aria-hidden /></span>;
-  const face = ticket.desk?.state === "empty" ? <EmptySeat size={28} /> : <DeskFace mate={deskMate(sits, { ai: ai.id, saved: settings.saved })} size={28} ai={false}
+  const face = ticket.desk?.state === "empty" ? <EmptySeat size={28} /> : <DeskFace mate={{ ...deskMate(settings.who, { ai: ai.id, saved: settings.saved }), handle: sits }} size={28} ai={false}
                 state={deskView(ticket, ai.id, { phone, now: Date.now(), need: need?.found === null ? need : null, found: need?.found }).state} />;
   const who = <span className="ticket-teammate">{teammate}</span>;
   const phoneWho = (

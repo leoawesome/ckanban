@@ -1,11 +1,11 @@
+import { BotRoster, rosterProblem, sessionName, useCatalogue } from "./BotRoster";
 import { useEffect, useState, type KeyboardEvent } from "react";
 import { api, type HuddlePreset, type HuddleTemplate, type Level, type SquadCardRef, type SquadDraft, type TeamUsage } from "../../lib/api";
-import { RosterEditor, rosterDraft, templateRules, type RosterDraft } from "./HuddleRoster";
+import { draftError, rosterDraft, templateRules, type RosterDraft } from "./HuddleRoster";
 import { DEFAULT_BUDGET } from "./huddleText";
 import { aboutPct } from "../../lib/plan";
 import { usePlanRate } from "../../hooks/usePlanTotals";
 import { useSquadSave } from "../team/SquadCard";
-import { personHandle } from "../team/squadText";
 import { resetTitle, usageText } from "../team/teamText";
 import { Modal } from "../../components/Modal";
 import { PlusIcon } from "../../components/icons";
@@ -23,7 +23,7 @@ const noSubmit = (e: KeyboardEvent) => {
 const toDraft = (t: SquadDraft | null): Draft => ({
   name: t?.name ?? "", label: t?.label ?? "", description: t?.description ?? "",
   rounds: t?.rounds ? String(t.rounds) : "", budget: String(t?.maxCostUsd ?? DEFAULT_BUDGET), report: t?.report ?? "", hostRules: t?.hostRules ?? "",
-  roster: rosterDraft(t?.roster ?? [{ preset: "reviewer" }]),
+  roster: rosterDraft(t?.roster ?? []),
 });
 
 const fromDraft = (d: Draft): SquadDraft => ({
@@ -35,7 +35,7 @@ const fromDraft = (d: Draft): SquadDraft => ({
 
 type Editing = {
   draft: Draft; isNew: boolean; scope: Level; current: HuddleTemplate | null;
-  /** Opened from a squad card or "Save as squad…": saved like the card (people with no teammate become teammates). */
+  /** Opened from a squad card or "Save as squad…": saved like the card. */
   fromCard: boolean;
   card?: SquadCardRef;
 };
@@ -67,6 +67,7 @@ export function TeamSquads({ slug, squads, loading, filtered, presets, usage, st
   const saved = useSavedAvatars();
   const rate = usePlanRate();
   const [busy, setBusy] = useState(false);
+  const { value: data } = useCatalogue(slug);
   const cardSave = useSquadSave(slug, editing?.card, () => { setEditing(null); onChanged(); }, (m) => onError(m));
 
   const edit = (t: HuddleTemplate | null) => {
@@ -120,7 +121,7 @@ export function TeamSquads({ slug, squads, loading, filtered, presets, usage, st
     return (
       <div className="tm-pane tm-edit tt-edit form" onKeyDown={noSubmit}>
         <div className="tm-head"><h3>{title}</h3></div>
-        {editing.fromCard && <p className="muted small tt-edit-note">People with no teammate of their name are saved as new teammates with the squad.</p>}
+        {editing.fromCard && <p className="muted small tt-edit-note">Save these sessions for another ticket. Ticket focus stays in this room.</p>}
         <div className="row two">
           <label>
             Name
@@ -156,20 +157,10 @@ export function TeamSquads({ slug, squads, loading, filtered, presets, usage, st
           <textarea rows={2} value={draft.report} onChange={(e) => set({ report: e.target.value })}
             placeholder="How teammates report, e.g. one finding per line: [MUST|SHOULD|COULD] file:line - problem - fix. Report to @facilitator." />
         </label>
-        <div className="hp-roster">
-          <span className="small">People</span>
-          <RosterEditor presets={presets} draft={draft.roster} setDraft={(roster) => set({ roster })} tickets={[]} hostId="" hideMain pickHost noFocus disabled={working} />
-        </div>
-        <div className="tt-focus">
-          <span className="small">Each person's focus</span>
-          {draft.roster.rows.map((r) => (
-            <label key={r.key} className="tt-focus-row">
-              <span className="mono">@{personHandle(r)}</span>
-              <textarea rows={2} value={r.focus ?? ""} placeholder="What this person looks at, in any ticket" disabled={working}
-                onChange={(e) => set({ roster: { ...draft.roster, rows: draft.roster.rows.map((x) => (x.key === r.key ? { ...x, focus: e.target.value } : x)) } })} />
-            </label>
-          ))}
-        </div>
+        {editing.fromCard && draft.roster.rows.some(r => !r.botId) &&
+          <p role="status">Older sessions may contain private text. Enter custom instructions again using Custom role. The original room stays unchanged.</p>}
+        <BotRoster data={data} draft={draft.roster} setDraft={roster => set({ roster })} squad disabled={working} />
+        {(draftError(draft.roster) || rosterProblem(draft.roster, data)) && <p role="status">{draftError(draft.roster) || rosterProblem(draft.roster, data)}</p>}
         <div className="tm-scope">
           <span className="small">Use on</span>
           <div className="segmented" role="radiogroup" aria-label="Use on">
@@ -183,7 +174,7 @@ export function TeamSquads({ slug, squads, loading, filtered, presets, usage, st
           <div className="spacer" />
           <button type="button" className="btn ghost small" onClick={() => { setEditing(null); onError(null); }}>Cancel</button>
           <button type="button" className="btn primary small" onClick={save}
-            disabled={working || !draft.name.trim() || !draft.roster.rows.length || draft.roster.rows.some((r) => !r.preset && !r.role?.trim())}>
+            disabled={working || !draft.name.trim() || !!draftError(draft.roster) || !!rosterProblem(draft.roster, data)}>
             {working ? "Saving…" : isNew ? "Save squad" : "Save changes"}
           </button>
         </div>
@@ -201,7 +192,7 @@ export function TeamSquads({ slug, squads, loading, filtered, presets, usage, st
       {squads.map((t) => (
         <button key={t.name} type="button" className="tp-ln" onClick={() => setOpened(t.name)}>
           <span className="tp-ln-n"><span className="tp-ln-t">{t.label}</span>{t.description && <small className="tp-clamp2">{t.description}</small>}</span>
-          <FaceStack mates={t.roster.map((e) => deskMate(e.preset ?? e.handle ?? e.role ?? "agent", { saved }))} size={28} max={6} still label={`${t.roster.length} in it`} />
+          <FaceStack mates={t.roster.map((e) => deskMate(data?.bots.find(b => b.botId === e.botId)?.name ?? e.preset ?? e.handle ?? e.role ?? "agent", { saved }))} size={28} max={6} still label={`${t.roster.length} in it`} />
         </button>
       ))}
       <div className="tp-act"><button type="button" className="btn" onClick={() => edit(null)}><PlusIcon size={16} /> New squad</button></div>
@@ -210,13 +201,13 @@ export function TeamSquads({ slug, squads, loading, filtered, presets, usage, st
           {open.description && <p className="tp-sub">{open.description}</p>}
           <p className="tp-grp">Who is in it</p>
           {open.roster.map((e, i) => {
-            const who = e.preset ?? e.handle ?? e.role ?? "agent";
+            const who = data?.bots.find(b => b.botId === e.botId)?.name ?? e.preset ?? e.handle ?? e.role ?? "agent";
             const p = presets?.find((x) => x.name === who);
             return (
               <div key={i} className="tp-ln">
                 <DeskFace mate={deskMate(who, { ai: p?.provider ?? null, saved })} size={40} still />
-                <span className="tp-ln-n"><span className="tp-ln-t">@{e.handle ?? who}{e.count && e.count > 1 ? ` ×${e.count}` : ""}{e.host ? " (runs it)" : ""}</span>
-                  {(e.focus || p?.about) && <small>{e.focus || p?.about}</small>}</span>
+                <span className="tp-ln-n"><span className="tp-ln-t">{sessionName(e, data)}{e.unavailable && " · Unavailable"}{e.count && e.count > 1 ? ` ×${e.count}` : ""}{e.host ? " (runs it)" : ""}</span>
+                  {(e.prompt || e.focus || p?.about) && <small>{e.prompt || e.focus || p?.about}</small>}</span>
               </div>
             );
           })}

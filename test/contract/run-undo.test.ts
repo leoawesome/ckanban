@@ -7,7 +7,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { type Daemon, startDaemon } from "./daemon";
+import { type Daemon } from "./daemon";
+import { startAgentDaemon as startDaemon } from "./huddle-bots";
 import { phone, writeRemoteJson } from "./phone";
 import { running, Scripts, scriptDir, settled, sh, type Step } from "./runs";
 

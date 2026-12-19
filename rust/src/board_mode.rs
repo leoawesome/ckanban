@@ -91,6 +91,7 @@ pub struct BoardMode {
     pub team: Arc<Team>,
     /// Who does which job, where each one is, and deleting one with a hand-over.
     mates: Arc<teammates::Teammates>,
+    teammates_recovered: tokio::sync::watch::Receiver<bool>,
     /// Huddle rooms (R11a).
     pub huddles: Arc<Huddles>,
     /// What runs for the huddles (R11c).
@@ -216,6 +217,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     // Quick chats (R8): replies a stop cut off are continued and held messages sent (`quickChats.recover`); at the
     // stop, replies in progress are marked for the next start.
     let chats = QuickChats::new(root, core.bus.clone(), QuickChatOptions::from_env());
+    chats.set_team(team.clone());
     let c = chats.clone();
     let _ = tokio::task::spawn_blocking(move || c.recover()).await;
     let c = chats.clone();
@@ -346,6 +348,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         satellite: core.services.satellite.clone(),
         opts,
     });
+    runs.set_team(team.clone());
     late_runs.set(runs.clone());
     let _ = ops.runs.set(runs.clone());
     runs.set_ops(ops.clone());
@@ -452,7 +455,6 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     chats.set_keys(Arc::new(move |slug: &str| passes::board_key_env(&chat_key_root, slug)), save_keys.clone());
     chats.set_browser_runs(&runs);
     chats.set_connections(connections.clone());
-    chats.set_team(team.clone());
     // A board's quick chats get Claude in Chrome only when its browser list has one of the user's own Chromes.
     let chat_browsers = browsers.clone();
     chats.set_chrome_allowed(Arc::new(move |slug: &str| chat_browsers.allowed(slug).any_own_chrome()));
@@ -508,13 +510,12 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     git::sweep_after_recover(&core, landing.clone());
     // After recover(): a missed run's ticket must not be mistaken for an interrupted one. Only this owner of the
     // board fires schedules, jobs and automations (the satellite starts none of its timers).
+    let _ = schedules.routines.set(chats.routine_timer(core.index.clone()));
     let stop = schedules.start();
     core.on_stop("schedules", stop);
     team.set_ticket_cards(Arc::new(ckanban_board::tickets::wiring::SquadCards { tickets: core.tickets.clone() }));
     // Teammates and the gallery: which AI can run, and each AI's models and efforts, from the hand-off's readiness.
     team.set_ais(runs.clone());
-    // Chat guests: a ticket chat message naming a teammate (@reviewer) asks it.
-    runs.set_team(team.clone());
     // R12: the learner watches tickets settle; new tickets get a parent suggestion.
     let extras = ckanban_board::extras::Extras::new(&core, ckanban_board::extras::side_caller(Some(team.clone())));
     extras.start();
@@ -657,10 +658,12 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     let mates = teammates::Teammates::new(core.clone(), team.clone(), runs.clone(), schedules.clone());
     let hc = helper.core.clone();
     mates.on_alerts_job(Arc::new(move |by, off| hc.set_alerts_job(by, off)));
-    start_teammates(&core, &mates);
+    let (recovered, teammates_recovered) = tokio::sync::watch::channel(false);
+    start_teammates(&core, &mates, recovered);
     Ok(Arc::new(BoardMode {
         core,
         mates,
+        teammates_recovered,
         team,
         huddles,
         agents,
@@ -704,11 +707,13 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
 
 /// The teammates' own timers: a deletion the last stop cut off is finished first; who tells the user what needs them is
 /// looked at again every 15 seconds (an AI signed in or out, a teammate edited); deletions of over 30 days ago go daily.
-fn start_teammates(core: &Arc<Core>, mates: &Arc<teammates::Teammates>) {
+fn start_teammates(core: &Arc<Core>, mates: &Arc<teammates::Teammates>, recovered: tokio::sync::watch::Sender<bool>) {
     let m = mates.clone();
     let task = tokio::spawn(async move {
         let f = m.clone();
-        let _ = tokio::task::spawn_blocking(move || f.finish()).await;
+        let ready = tokio::task::spawn_blocking(move || f.finish()).await.unwrap_or(false);
+        let _ = recovered.send(ready);
+        drop(recovered);
         let mut tick = tokio::time::interval(Duration::from_secs(15));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut cleaned: Option<std::time::Instant> = None;
@@ -1064,7 +1069,14 @@ impl BoardMode {
         let remote_port = self.remote_port;
         let indirect = h.get(write_routes::SOURCE_HEADER).is_none_or(|source| source != "ui")
             || h.contains_key("x-ckanban-quick-chat") || h.contains_key(write_routes::AGENT_HEADER);
+        if method == "GET" && chat_routes::parts_of(&path).is_some_and(|p|p[2]=="chats" && p.get(3).is_some_and(|id|id.starts_with("home") && id.len()==36))
+            && !guard::user_reads(via,h,peer_port,remote_port).await {
+            return Ok(self.error(StatusCode::FORBIDDEN, &guard::refusal("Private home chat")));
+        }
+        let routine = chat_routes::parts_of(&path).is_some_and(|p| p.len()==5 && p[2]=="bot-homes" && p[4]=="routines");
         let user: UserCheck = match via {
+            Listener::Local if routine && !headers.contains_key(QUICK_CHAT_HEADER) && !headers.contains_key(write_routes::AGENT_HEADER) =>
+                Box::new(move || Box::pin(async move { guard::from_user(via,&headers,peer_port,remote_port).await })),
             Listener::Remote => Box::new(move || Box::pin(async move { guard::phone_user(&headers, peer_port, remote_port).await })),
             Listener::Cloudflare => Box::new(move || Box::pin(async move { guard::cloudflare_user(&headers, peer_port).await })),
             Listener::Local => Box::new(move || Box::pin(async move { guard::user_only(&headers, peer_port).await })),
@@ -1086,7 +1098,7 @@ impl BoardMode {
         };
         if method == "POST"
             && let Some(parts) = chat_routes::parts_of(&path)
-            && (parts.len() == 3 || (parts.len() == 5 && parts[4] == "messages"))
+            && parts[2] == "chats" && (parts.len() == 3 || (parts.len() == 5 && parts[4] == "messages"))
             && let Some(command) = body.as_ref().ok().and_then(Option::as_ref).and_then(crate::chat_restart::Command::parse)
         {
             if indirect || !user().await { return Ok(self.error(StatusCode::FORBIDDEN, &guard::refusal("Restart now"))); }
@@ -1096,7 +1108,7 @@ impl BoardMode {
                 let id = parts.get(3).map(String::as_str);
                 if !crate::chat_restart::component(slug) { return Err((400, "Invalid board".into())); }
                 let view = command.execute(&root, &huddles, &runs, exit, || {
-                    let view = chats.board_command(slug, id, &command.text, &command.ai).map_err(|e| (e.status, e.message))?;
+                    let view = chats.board_command(slug, id, &command.text, command.ai.as_deref()).map_err(|e| (e.status, e.message))?;
                     let cid = view["id"].as_str().ok_or((500, "Missing chat".to_string()))?;
                     let path = chats.chats_dir(slug).join(format!("{cid}.restarts.json"));
                     Ok((path, view))
@@ -1953,11 +1965,29 @@ impl BoardMode {
     /// Older boards get their AIs' own teammates once (`team::moving`), in the background: after the ticket lists are
     /// in memory and the AIs were looked at, so nothing waits for it.
     fn move_to_teammates(&self) {
-        use ckanban_board::team::moving;
+        use ckanban_board::team::{bots::Store, moving};
+        let mut recovered = self.teammates_recovered.clone();
+        let initialize = |root: PathBuf| async move {
+            if let Err(e) = tokio::task::spawn_blocking(move || {
+                if moving::done(&root) {
+                    if let Err(e) = Store::new(&root).initialize() {
+                        eprintln!("ckanban-rs: personal bots unavailable until next start: {e}");
+                    }
+                }
+            }).await {
+                eprintln!("ckanban-rs: personal bot setup failed: {e}");
+            }
+        };
         let (root, team, runs, index, catalog) = (self.root.clone(), self.team.clone(), self.runs.clone(), self.core.index.clone(), self.catalog.clone());
         tokio::spawn(async move {
+            // Never freeze a partial handover into the one-time snapshot.
+            if recovered.changed().await.is_err() || !*recovered.borrow() {
+                eprintln!("ckanban-rs: personal bot setup deferred until next start: teammate recovery unfinished");
+                return;
+            }
             let r = root.clone();
             if tokio::task::spawn_blocking(move || moving::done(&r)).await.unwrap_or(true) {
+                initialize(root).await;
                 return;
             }
             // Whether Claude is signed in is asked at start too; a check that takes longer counts as signed in, as it
@@ -1988,6 +2018,7 @@ impl BoardMode {
                 Ok(Err(e)) => eprintln!("ckanban-rs: the teammates weren't set up, tried again at the next start: {e}"),
                 Err(e) => eprintln!("ckanban-rs: the teammates weren't set up, tried again at the next start: {e}"),
             }
+            initialize(root).await;
         });
     }
 
@@ -2243,7 +2274,7 @@ impl BoardMode {
                         Err(e) => return self.error(StatusCode::PAYLOAD_TOO_LARGE, &e),
                     };
                     let saved = tokio::task::spawn_blocking(move || {
-                        let r = ckanban_core::floating_ais::put(&root, &b, &faces.here, |n| faces.renamed(n));
+                        let r = ckanban_core::floating_ais::put(&root, &b, &faces.here, |choice| faces.choice(choice));
                         r.map(|c| faces.answer(c))
                     });
                     match saved.await {

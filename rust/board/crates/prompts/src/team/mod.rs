@@ -21,6 +21,8 @@
 pub use ckanban_board_base::team::jsv;
 pub mod ai;
 pub mod ai_rows;
+pub mod bot_activity;
+pub mod bots;
 pub mod first;
 pub mod gallery;
 pub mod handed_on;
@@ -35,6 +37,7 @@ pub mod plan_review;
 pub mod presets;
 pub mod removal;
 pub mod proposal;
+pub mod room;
 pub mod roster;
 pub mod routes;
 pub mod seats;

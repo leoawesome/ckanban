@@ -44,6 +44,23 @@ pub fn roster_entry_error(e: &Value, at: &str, presets: Option<&[String]>) -> Op
         Value::Array(_) => Default::default(),
         _ => return Some(format!("{at}each entry must be an object")),
     };
+    if m.contains_key("roles") || m.contains_key("roleIds") || m.contains_key("prompts") {
+        return Some(format!("{at}use one roster entry per role"));
+    }
+    if let Some(id) = m.get("botId") {
+        if !id.as_str().is_some_and(|s| s.len() == 32 && s.bytes().all(|c| c.is_ascii_hexdigit())) {
+            return Some(format!("{at}invalid botId"));
+        }
+        if m.contains_key("teammate") {
+            return Some(format!("{at}choose a single bot"));
+        }
+    }
+    if m.contains_key("roleId") && !m.contains_key("botId") {
+        return Some(format!("{at}choose a bot for this role"));
+    }
+    if m.contains_key("roleId") && (!jsv::is_text(m.get("roleId")) || m.contains_key("preset") || jsv::is_text(m.get("prompt"))) {
+        return Some(format!("{at}choose a single roleId or a custom prompt"));
+    }
     let preset = m.get("preset");
     if preset.is_some() && !jsv::is_text(preset) {
         return Some(format!("{at}preset must be a preset name"));
@@ -64,7 +81,7 @@ pub fn roster_entry_error(e: &Value, at: &str, presets: Option<&[String]>) -> Op
         }
     }
     let role = m.get("role");
-    if preset.is_none() && !jsv::is_text(role) {
+    if preset.is_none() && !m.contains_key("botId") && !m.contains_key("roleId") && !jsv::is_text(role) {
         return Some(format!("{at}give a preset or a role"));
     }
     if role.is_some() && !jsv::is_text(role) {
@@ -134,4 +151,14 @@ pub fn roster_error(roster: Option<&Value>, max: usize, presets: Option<&[String
         return Some(format!("that is {} participants with @main, over the limit of {max}", js::num(total)));
     }
     None
+}
+
+#[test]
+fn each_bot_seat_accepts_only_one_role() {
+    use serde_json::json;
+    let id = "a".repeat(32);
+    assert!(roster_entry_error(&json!({"botId":id,"roleId":"editor"}),"",None).is_none());
+    for bad in [json!({"botId":id,"roleId":"editor","prompt":"second"}),json!({"botId":id,"role":"QA","roles":["one","two"]}),json!({"botId":id,"roleId":{"provider":"other"}})] {
+        assert!(roster_entry_error(&bad,"",None).is_some());
+    }
 }

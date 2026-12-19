@@ -22,11 +22,38 @@ pub const CHAT_PAGE: f64 = 50.0;
 
 type StatKey = (u128, u64);
 
+#[cfg(test)]
+thread_local! { static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
 #[derive(Default)]
 struct Board {
     dir_key: Option<StatKey>,
     files: HashMap<String, (StatKey, Chat)>,
+    homes: HashMap<String, (StatKey, Chat)>,
+    writes: u64,
     sorted: Option<Arc<Vec<Chat>>>,
+}
+
+impl Board {
+    fn entry(&self, id: &str) -> Option<&(StatKey, Chat)> {
+        self.files.get(id).or_else(|| self.homes.get(id))
+    }
+
+    // A record lives in exactly one map. Only changes to Ask invalidate its order.
+    fn update(&mut self, id: String, record: Option<(StatKey, Chat)>) {
+        if self.files.remove(&id).is_some() {
+            self.sorted = None;
+        }
+        self.homes.remove(&id);
+        if let Some(entry) = record {
+            if entry.1.contains_key("botId") {
+                self.homes.insert(id, entry);
+            } else {
+                self.files.insert(id, entry);
+                self.sorted = None;
+            }
+        }
+    }
 }
 
 fn stat_key(path: &Path) -> Option<StatKey> {
@@ -78,11 +105,14 @@ impl ChatIndex {
     pub fn all(&self, slug: &str) -> Arc<Vec<Chat>> {
         let dir = (self.dir)(slug);
         let dir_key = stat_key(&dir);
+        let writes;
         {
             let mut g = self.boards.lock();
             let b = g.entry(slug.to_string()).or_default();
+            writes = b.writes;
             let Some(key) = dir_key else {
                 b.files.clear();
+                b.homes.clear();
                 b.dir_key = None;
                 let empty = Arc::new(Vec::new());
                 b.sorted = Some(empty.clone());
@@ -98,27 +128,40 @@ impl ChatIndex {
             .unwrap_or_default();
         names.retain(|f| f.strip_suffix(".json").is_some_and(|id| !id.is_empty() && id.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())));
         let mut present = HashSet::new();
+        let mut last_writes = writes;
         for f in names {
             let id = f[..f.len() - 5].to_string();
-            let key = stat_key(&dir.join(&f));
-            let mut g = self.boards.lock();
-            let b = g.entry(slug.to_string()).or_default();
             present.insert(id.clone());
-            if key.is_some() && b.files.get(&id).map(|e| e.0) == key {
-                continue;
-            }
-            match key.and_then(|k| (self.parse)(slug, &id).map(|c| (k, c))) {
-                Some(e) => {
-                    b.files.insert(id, e);
+            let path = dir.join(&f);
+            let key = stat_key(&path);
+            let prior = {
+                let g = self.boards.lock();
+                let b = &g[slug];
+                let prior = b.entry(&id).map(|e| e.0);
+                if key.is_some() && prior == key {
+                    last_writes = b.writes;
+                    continue;
                 }
-                None => {
-                    b.files.remove(&id);
-                }
+                prior
+            };
+            let record = key.and_then(|k| (self.parse)(slug, &id).map(|c| (k, c)));
+            let mut g = self.boards.lock();
+            let b = g.get_mut(slug).unwrap();
+            // Parsing runs unlocked. A concurrent save or delete wins.
+            // Re-stat only the file overlapping a write, never the rest of the walk.
+            if b.entry(&id).map(|e| e.0) == prior && (last_writes == b.writes || stat_key(&path) == key) {
+                b.update(id, record);
             }
-            b.sorted = None;
+            last_writes = b.writes;
         }
         let mut g = self.boards.lock();
-        let b = g.entry(slug.to_string()).or_default();
+        let b = g.get_mut(slug).unwrap();
+        if writes != b.writes {
+            // The directory snapshot may omit a newly written chat.
+            b.dir_key = None;
+            return b.sorted.get_or_insert_with(|| sort(&b.files)).clone();
+        }
+        b.homes.retain(|id, _| present.contains(id));
         let before = b.files.len();
         b.files.retain(|id, _| present.contains(id));
         if b.files.len() != before {
@@ -127,6 +170,25 @@ impl ChatIndex {
         // The folder's key from before the walk: a save during it changes the folder again, so the next list looks.
         b.dir_key = dir_key;
         b.sorted.get_or_insert_with(|| sort(&b.files)).clone()
+    }
+
+    /// Startup only. Private homes need recovery too, but never appear in Ask.
+    pub(super) fn interrupted_homes(&self, slug: &str) -> Vec<Chat> {
+        let boards = self.boards.lock();
+        let Some(b) = boards.get(slug) else { return Vec::new() };
+        b.homes.values().filter_map(|(_, c)| {
+            #[cfg(test)]
+            VISITS.set(VISITS.get() + 1);
+            (c.contains_key("interrupted") || c.contains_key("pending")).then(|| c.clone())
+        }).collect()
+    }
+
+    /// Called under the writer lock before claiming work from a startup snapshot.
+    pub(super) fn current(&self, slug: &str, id: &str) -> Option<Chat> {
+        let key = stat_key(&(self.dir)(slug).join(format!("{id}.json")))?;
+        let boards = self.boards.lock();
+        let (saved, chat) = boards.get(slug)?.entry(id)?;
+        (*saved == key).then(|| chat.clone())
     }
 
     /// A page of chats newest first: the first `limit`, or the `limit` after the chat `before` names (`cursor_of`).
@@ -166,7 +228,7 @@ impl ChatIndex {
 
     /// After the board saved or deleted a chat itself (chat None): the index takes it without walking the folder
     /// again. `write` does the change; the folder's key before and after tell whether anything else changed in it.
-    pub fn wrote<T>(&self, slug: &str, id: &str, write: impl FnOnce() -> T, chat: Option<Chat>) -> T {
+    pub fn wrote<T>(&self, slug: &str, id: &str, write: impl FnOnce() -> std::io::Result<T>, chat: Option<Chat>) -> std::io::Result<T> {
         let dir = (self.dir)(slug);
         let mut g = self.boards.lock();
         let Some(b) = g.get_mut(slug) else {
@@ -174,19 +236,12 @@ impl ChatIndex {
             return write();
         };
         let before = stat_key(&dir);
-        let out = write();
+        let out = write()?;
         let key = chat.as_ref().and_then(|_| stat_key(&dir.join(format!("{id}.json"))));
-        match (chat, key) {
-            (Some(c), Some(k)) => {
-                b.files.insert(id.to_string(), (k, c));
-            }
-            _ => {
-                b.files.remove(id);
-            }
-        }
-        b.sorted = None;
+        b.writes += 1;
+        b.update(id.to_string(), key.zip(chat));
         b.dir_key = if before.is_some() && before == b.dir_key { stat_key(&dir) } else { None };
-        out
+        Ok(out)
     }
 }
 
@@ -262,14 +317,85 @@ mod tests {
         let (parses, idx) = index(d.path());
         idx.all("b");
         let n = chat("z9", "2026-01-05T00:00:00.000Z", "2026-01-05T00:00:00.000Z");
-        idx.wrote("b", "z9", || write(&dir, &n), Some(n.clone()));
+        idx.wrote("b", "z9", || { write(&dir, &n); Ok(()) }, Some(n.clone())).unwrap();
         assert_eq!(ids(&idx.all("b")), ["z9", "a1"]);
-        idx.wrote("b", "a1", || std::fs::remove_file(dir.join("a1.json")).unwrap(), None);
+        idx.wrote("b", "a1", || std::fs::remove_file(dir.join("a1.json")), None).unwrap();
         assert_eq!(ids(&idx.all("b")), ["z9"]);
         assert_eq!(parses.load(std::sync::atomic::Ordering::SeqCst), 1);
         // A file written by someone else is found by the next walk.
         std::thread::sleep(std::time::Duration::from_millis(20));
         write(&dir, &chat("m5", "2026-01-04T00:00:00.000Z", "2026-01-04T00:00:00.000Z"));
         assert_eq!(ids(&idx.all("b")), ["z9", "m5"]);
+    }
+
+    #[test]
+    fn recovery_only_visits_homes_and_keeps_ask_pages() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("red");
+        for n in 0..4000 {
+            write(&dir, &chat(&format!("a{n}"), "1", "1"));
+        }
+        let home = |id: &str, state: Value| {
+            let mut c = state.as_object().unwrap().clone();
+            c.insert("id".into(), json!(id));
+            c.insert("botId".into(), json!(&id[4..]));
+            Arc::new(c)
+        };
+        let pip = home("homepip", json!({"pending":["red"]}));
+        let sam = home("homesam", json!({"interrupted":{}}));
+        write(&dir, &pip);
+        write(&dir, &sam);
+        write(&dir, &home("homedone", json!({})));
+        write(&d.path().join("blue"), &home("homepip", json!({"interrupted":{"prompt":"blue"}})));
+        let (parses, idx) = index(d.path());
+        let ask = idx.all("red");
+        assert_eq!(ask.len(), 4000);
+        assert!(ask.iter().all(|c| !c.contains_key("botId")));
+        assert!(idx.all("blue").is_empty());
+        VISITS.set(0);
+        assert_eq!(idx.interrupted_homes("red").len(), 2);
+        assert_eq!(idx.interrupted_homes("blue")[0]["interrupted"]["prompt"], "blue");
+        assert_eq!(VISITS.get(), 4);
+        let done = home("homepip", json!({}));
+        idx.wrote("red", "homepip", || { write(&dir, &done); Ok(()) }, Some(done.clone())).unwrap();
+        idx.wrote("red", "homesam", || std::fs::remove_file(dir.join("homesam.json")), None).unwrap();
+        assert!(idx.interrupted_homes("red").is_empty());
+        assert!(Arc::ptr_eq(&ask, &idx.all("red")));
+        assert_eq!(parses.load(std::sync::atomic::Ordering::SeqCst), 4004);
+        assert_eq!(ids(&idx.interrupted_homes("blue")), ["homepip"]);
+    }
+
+    #[test]
+    fn home_save_during_recovery_beats_stale_parse() {
+        use std::sync::mpsc::channel;
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("red");
+        let record = |msg: &str| Arc::new(json!({"id":"homepip","botId":"pip","pending":[msg]}).as_object().unwrap().clone());
+        let old = record("old");
+        write(&dir, &old);
+        let (entered, ready) = channel();
+        let (resume, wait) = channel();
+        let wait = Mutex::new(wait);
+        let root = d.path().to_owned();
+        let idx = ChatIndex::new(move |slug| root.join(slug), Box::new(move |_, _| {
+            entered.send(()).unwrap();
+            wait.lock().recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+            Some(old.clone())
+        }));
+        let newer = record("new prompt");
+        std::thread::scope(|scope| {
+            let walk = scope.spawn(|| idx.all("red"));
+            ready.recv().unwrap();
+            idx.wrote("red", "homepip", || { write(&dir, &newer); Ok(()) }, Some(newer.clone())).unwrap();
+            resume.send(()).unwrap();
+            assert!(walk.join().unwrap().is_empty());
+        });
+        assert_eq!(idx.interrupted_homes("red"), [newer.clone()]);
+        assert!(idx.wrote("red", "homepip", || Err::<(), _>(std::io::Error::other("full")), None).is_err());
+        assert_eq!(idx.current("red", "homepip"), Some(newer));
+        std::fs::remove_file(dir.join("homepip.json")).unwrap();
+        assert!(idx.current("red", "homepip").is_none());
+        assert!(idx.all("red").is_empty());
+        assert!(idx.interrupted_homes("red").is_empty());
     }
 }

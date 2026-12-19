@@ -12,6 +12,7 @@ import { phone, writeRemoteJson } from "./phone";
 import { asUser, MANY_USER_REQUESTS_MS } from "./user-browser";
 
 let d: Daemon;
+let codexBot: string;
 const SLUG = "conns";
 const OTHER = "conns-other";
 const ID = "conn0001";
@@ -65,6 +66,11 @@ beforeAll(async () => {
   });
   expect((await d.api("POST", "/api/profiles", { name: "Conns", path: d.project })).status).toBe(201);
   expect((await d.api("POST", "/api/profiles", { name: "Conns other", path: mkdtempSync(join(tmpdir(), "ck-conns-other-")) })).status).toBe(201);
+  const team = `/api/profiles/${SLUG}/teammates`;
+  const first = await d.api("POST", team + "/first", { ai: "claude", name: "Pip" });
+  expect(first.data.default, JSON.stringify(first.data)).toBeTruthy();
+  const second = await d.api("POST", team + "/create", { name: "jay", provider: "codex", scope: "global" });
+  codexBot = second.data.teammate.name;
 }, 60_000);
 
 afterAll(async () => {
@@ -192,13 +198,13 @@ test("a run reaches the connection through its claim, and only while it is on fo
 }, MANY_USER_REQUESTS_MS);
 
 test("a Codex run gets no server for a connection that is off for Codex, and one when it is on", async () => {
-  const off = (await d.api("POST", `/api/profiles/${SLUG}/tickets`, { title: "Codex off RESULT-DONE", body: "x", provider: "codex", model: "gpt-fake-1", effort: "low" })).data.id as string;
+  const off = (await d.api("POST", `/api/profiles/${SLUG}/tickets`, { title: "Codex off RESULT-DONE", body: "x", teammate: codexBot, provider: "codex", model: "gpt-fake-1", effort: "low" })).data.id as string;
   expect((await d.api("POST", `${T(off)}/chat`, { text: "go" })).status).toBe(202);
   const start = await until(() => (readJsonl(d.env.FAKE_CODEX_LOG) as any[]).find((l) => l.method === "thread/start" && l.params.config?.mcp_servers?.ckanban?.env?.CKANBAN_TICKET === `${SLUG}/${off}`) ?? null, 30_000, "the first Codex run");
   expect(Object.keys(start.params.config.mcp_servers)).not.toContain("notes");
 
   expect((await user("PATCH", `/api/connections/${ID}`, { ais: { codex: true } })).status).toBe(200);
-  const on = (await d.api("POST", `/api/profiles/${SLUG}/tickets`, { title: "Codex on RESULT-DONE", body: "x", provider: "codex", model: "gpt-fake-1", effort: "low" })).data.id as string;
+  const on = (await d.api("POST", `/api/profiles/${SLUG}/tickets`, { title: "Codex on RESULT-DONE", body: "x", teammate: codexBot, provider: "codex", model: "gpt-fake-1", effort: "low" })).data.id as string;
   expect((await d.api("POST", `${T(on)}/chat`, { text: "go" })).status).toBe(202);
   const start2 = await until(() => (readJsonl(d.env.FAKE_CODEX_LOG) as any[]).find((l) => l.method === "thread/start" && l.params.config?.mcp_servers?.ckanban?.env?.CKANBAN_TICKET === `${SLUG}/${on}`) ?? null, 30_000, "the second Codex run");
   const notes = start2.params.config.mcp_servers.notes;

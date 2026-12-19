@@ -7,7 +7,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { type Daemon, startDaemon, until } from "./daemon";
+import { fixtureBot, startRoomDaemon } from "./huddle-bots";
+import { type Daemon, until } from "./daemon";
 import YAML from "yaml";
 import { parseTicketFile, readJsonl } from "./files";
 
@@ -29,7 +30,10 @@ function asSeat(d: Daemon, h: any, handle: string, method: string, path: string,
   const { token } = seat(readJson(huddleFile(d, h.id)), handle);
   return d.api(method, `${base}/huddles/${h.id}${path}`, body, { [RUN]: `${SLUG}/${h.hostTicket}`, [AGENT]: `${h.id}/${handle}/${token}` });
 }
-const teammate = async (d: Daemon, name: string, provider: string) => expect((await d.api("POST", `${base}/huddle-presets`, { name, prompt: "Check the work.", provider })).status).toBeLessThan(300);
+const teammate = async (d: Daemon, name: string, provider: string) => {
+  fixtureBot(d,name,{provider});
+  expect((await d.api("POST", `${base}/huddle-presets`, { name, prompt: "Check the work.", provider })).status).toBeLessThan(300);
+};
 const inMs = (ms: number) => new Date(Date.now() + ms).toISOString();
 
 describe("calling a meeting", () => {
@@ -37,7 +41,7 @@ describe("calling a meeting", () => {
   beforeAll(async () => {
     const out = join(mkdtempSync(join(tmpdir(), "ck-meet-")), "signed-out.json");
     writeFileSync(out, JSON.stringify({ signedOut: true }));
-    d = await startDaemon({ env: { FAKE_AGY_STATE: out, FAKE_GROK_STATE: out, FAKE_ENV_KEYS: "CKANBAN_HUDDLE_AGENT" } });
+    d = await startRoomDaemon({ env: { FAKE_AGY_STATE: out, FAKE_GROK_STATE: out, FAKE_ENV_KEYS: "CKANBAN_HUDDLE_AGENT" } });
     expect((await d.api("POST", "/api/profiles", { name: "Meet", path: d.project })).status).toBe(201);
     await teammate(d, "reader", "claude");
     await teammate(d, "checker", "claude");
@@ -58,8 +62,8 @@ describe("calling a meeting", () => {
     expect(quick.purpose.length).toBeGreaterThan(10);
     expect(quick.of).toBe(quick.people.length);
     expect(quick.canCome).toBe(quick.people.filter((p: any) => p.canCome).length);
-    expect(r.data.teammates.map((p: any) => p.name).sort()).toEqual(["checker", "gpt", "reader"]);
-    expect(r.data.teammates.find((p: any) => p.name === "reader")).toEqual({ handle: "reader", name: "reader", ai: "claude", lead: false, canCome: true, restsTill: null, why: null, credit: null });
+    expect(r.data.teammates.map((p: any) => p.name).sort()).toEqual(["checker", "gpt", "pip", "reader"]);
+    expect(r.data.teammates.find((p: any) => p.name === "reader")).toEqual({ botId:fixtureBot(d,"reader"),role:"reader",roleId:null,handle: "reader", name: "reader", ai: "claude", lead: false, canCome: true, restsTill: null, why: null, credit: null });
     // Looking adds no teammate and starts nothing.
     expect(readJson(join(d.home, "profiles", SLUG, "huddle-presets.json")).map((p: any) => p.name).sort()).toEqual(["checker", "gpt", "reader"]);
     expect((await options(d, "t_20200101_none")).status).toBe(404);
@@ -69,7 +73,7 @@ describe("calling a meeting", () => {
   test("who rests till when: an AI at its limit; start with some names who was left out", async () => {
     // Codex hits its limit in a turn that says LIMIT, resetting in 2 hours.
     const a = await ticket(d, "LIMIT reached on Codex");
-    const ha = (await d.api("POST", `${base}/huddles`, { ticketId: a.id, roster: [{ preset: "gpt" }] })).data;
+    const ha = (await d.api("POST", `${base}/huddles`, { ticketId: a.id, roster: [{ botId: fixtureBot(d,"gpt") }] })).data;
     await until(async () => (["fallback", "paused", "waiting"].includes(seat((await get(d, ha.id)).huddle, "gpt").ai.state) ? true : null), 40_000, "Codex at its limit");
     await close(d, ha.id);
 
@@ -78,7 +82,7 @@ describe("calling a meeting", () => {
     expect(gpt).toMatchObject({ ai: "codex", canCome: false, credit: null, why: "Codex hit its usage limit" });
     expect(Date.parse(gpt.restsTill)).toBeGreaterThan(Date.now() + 3_600_000);
 
-    const roster = [{ preset: "reader" }, { preset: "checker" }, { preset: "gpt" }];
+    const roster = [{ botId: fixtureBot(d,"reader") }, { botId: fixtureBot(d,"checker") }, { botId: fixtureBot(d,"gpt") }];
     expect((await d.api("POST", `${base}/huddles`, { ticketId: t.id, roster, only: ["nobody"] })).status).toBe(400);
     expect((await d.api("POST", `${base}/huddles`, { ticketId: t.id, roster, only: [] })).status).toBe(400);
     expect((await d.api("POST", `${base}/huddles`, { ticketId: t.id, roster, only: ["reader"], waitUntil: inMs(5000) })).status).toBe(400);
@@ -95,7 +99,7 @@ describe("calling a meeting", () => {
 
   test("progress, what each one is doing, the merged list with both names, and a deleted teammate stays as gone", async () => {
     const t = await ticket(d, "Review the list");
-    const h = (await d.api("POST", `${base}/huddles`, { ticketId: t.id, roster: [{ preset: "reader" }, { preset: "checker" }] })).data;
+    const h = (await d.api("POST", `${base}/huddles`, { ticketId: t.id, roster: [{ botId: fixtureBot(d,"reader") }, { botId: fixtureBot(d,"checker") }] })).data;
     expect(h.progress).toMatchObject({ done: 0, total: 2 });
     const bug = "[MUST] src/a.ts:3 - going back skips page 2 - reset the page first";
     expect((await asSeat(d, h, "reader", "POST", "/messages", { text: `@main\n1. ${bug}\n2. [COULD] src/b.ts:9 - the name is unclear`, status: "done" })).status).toBe(201);
@@ -107,6 +111,7 @@ describe("calling a meeting", () => {
     expect(seat(half.huddle, "reader").doing).toBe("Found 2 things");
     expect(half.result).toBeNull();
     // Deleted while the meeting goes on: it stays, marked gone, and what it found stays.
+    fixtureBot(d,"reader",null);
     expect((await d.api("DELETE", `${base}/huddle-presets/reader?scope=board`)).status).toBe(200);
     expect(seat((await get(d, h.id)).huddle, "reader")).toMatchObject({ gone: true, status: "done" });
     expect(seat((await get(d, h.id)).huddle, "checker").gone).toBe(false);
@@ -128,20 +133,20 @@ describe("calling a meeting", () => {
     await teammate(d, "reader", "claude");
   }, 90_000);
 
-  test("a deleted teammate that came from the gallery is marked gone too, also after the end", async () => {
+  test("a gallery role never creates a teammate or marks its real bot gone", async () => {
     const t = await ticket(d, "From the gallery");
-    const h = (await d.api("POST", `${base}/huddles`, { ticketId: t.id, roster: [{ preset: "designer" }, { preset: "checker" }] })).data;
+    const h = (await d.api("POST", `${base}/huddles`, { ticketId: t.id, roster: [{ preset: "designer" }, { botId: fixtureBot(d,"checker") }] })).data;
     expect(seat((await get(d, h.id)).huddle, "designer").gone).toBe(false);
-    expect((await d.api("DELETE", `${base}/huddle-presets/designer?scope=board`)).status).toBe(200);
+    expect((await d.api("DELETE", `${base}/huddle-presets/designer?scope=board`)).status).toBe(409);
     const at = (await get(d, h.id)).huddle;
-    expect([seat(at, "designer").gone, seat(at, "checker").gone]).toEqual([true, false]);
+    expect([seat(at, "designer").gone, seat(at, "checker").gone]).toEqual([false, false]);
     expect((await close(d, h.id)).status).toBe(200);
-    expect(seat((await get(d, h.id)).huddle, "designer").gone).toBe(true);
+    expect(seat((await get(d, h.id)).huddle, "designer").gone).toBe(false);
   }, 60_000);
 
   test("waits for everyone: shown, cancelled before it starts, and started by itself after a board restart", async () => {
     const t = await ticket(d, "Wait for all");
-    const roster = [{ preset: "reader" }, { preset: "checker" }];
+    const roster = [{ botId: fixtureBot(d,"reader") }, { botId: fixtureBot(d,"checker") }];
     expect((await d.api("POST", `${base}/huddles`, { ticketId: t.id, roster, waitUntil: "soon" })).status).toBe(400);
     /** The helpers' runs of one huddle. */
     const runs = (hid: string) => (readJsonl(d.env.FAKE_ARGS_FILE) as any[]).filter((l) => (l.env?.CKANBAN_HUDDLE_AGENT ?? "").startsWith(`${hid}/`)).length;
@@ -180,11 +185,11 @@ describe("calling a meeting", () => {
     // After the restart above the board learns Codex's limit again from its next turn.
     if (gpt.canCome) {
       const a = await ticket(d, "LIMIT again");
-      const ha = (await d.api("POST", `${base}/huddles`, { ticketId: a.id, roster: [{ preset: "gpt" }] })).data;
+      const ha = (await d.api("POST", `${base}/huddles`, { ticketId: a.id, roster: [{ botId: fixtureBot(d,"gpt") }] })).data;
       await until(async () => ((await options(d, t.id)).data.teammates.find((p: any) => p.name === "gpt").canCome ? null : true), 40_000, "Codex at its limit");
       await close(d, ha.id);
     }
-    const h = (await d.api("POST", `${base}/huddles`, { ticketId: t.id, roster: [{ preset: "gpt" }, { preset: "reader" }], waitUntil: inMs(1500) })).data;
+    const h = (await d.api("POST", `${base}/huddles`, { ticketId: t.id, roster: [{ botId: fixtureBot(d,"gpt") }, { botId: fixtureBot(d,"reader") }], waitUntil: inMs(1500) })).data;
     const later = await until(async () => {
       const g = (await get(d, h.id)).huddle;
       return g.waitUntil && Date.parse(g.waitUntil) > Date.now() + 3_600_000 ? g : null;
@@ -197,7 +202,7 @@ describe("calling a meeting", () => {
 describe("old meetings with a twin", () => {
   let d: Daemon;
   beforeAll(async () => {
-    d = await startDaemon();
+    d = await startRoomDaemon();
     expect((await d.api("POST", "/api/profiles", { name: "Meet", path: d.project })).status).toBe(201);
     await teammate(d, "reviewer", "claude");
     await teammate(d, "reviewer-codex", "codex");
@@ -209,7 +214,7 @@ describe("old meetings with a twin", () => {
   test("a closed and an open one still read; the saved switch, the marker and the old route do nothing", async () => {
     const make = async (title: string) => {
       const t = await ticket(d, title);
-      return (await d.api("POST", `${base}/huddles`, { ticketId: t.id, roster: [{ preset: "reviewer" }, { preset: "reviewer-codex" }] })).data;
+      return (await d.api("POST", `${base}/huddles`, { ticketId: t.id, roster: [{ preset: "reviewer" }, { botId: fixtureBot(d,"reviewer-codex") }] })).data;
     };
     const shut = await make("Old closed");
     const open = await make("Old open");
@@ -236,7 +241,7 @@ describe("old meetings with a twin", () => {
     const g = await get(d, shut.id);
     expect(g.huddle.status).toBe("closed");
     const old = seat(g.huddle, "reviewer-codex");
-    expect(old).toMatchObject({ kind: "agent", preset: "reviewer-codex" });
+    expect(old).toMatchObject({ kind: "agent", preset:"reviewer-codex" });
     for (const k of ["twinOf", "twin", "addedBy"]) expect(old[k]).toBeUndefined();
     expect(g.result.items).toEqual([
       { n: 1, level: "must", text: "The guard is open", by: ["reviewer", "reviewer-codex"] },
@@ -263,7 +268,7 @@ describe("legacy reviews after restart and manual plan reviews", () => {
   beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), "ck-meet-auto-"));
     writeFileSync(join(dir, "calls.json"), "[]");
-    d = await startDaemon({ fakeMode: "call", env: { FAKE_CALLS_FILE: join(dir, "calls.json"), FAKE_CALL_OUT: join(dir, "out.jsonl"), FAKE_CALL_MATCH: CALLS, FAKE_HEARD_FILE: join(dir, "heard.jsonl") } });
+    d = await startRoomDaemon({ fakeMode: "call", env: { FAKE_CALLS_FILE: join(dir, "calls.json"), FAKE_CALL_OUT: join(dir, "out.jsonl"), FAKE_CALL_MATCH: CALLS, FAKE_HEARD_FILE: join(dir, "heard.jsonl") } });
     expect((await d.api("POST", "/api/profiles", { name: "Meet", path: d.project })).status).toBe(201);
     // A board that had the old switch on.
     expect((await d.api("PATCH", base, { twinReviewers: true })).status).toBe(200);

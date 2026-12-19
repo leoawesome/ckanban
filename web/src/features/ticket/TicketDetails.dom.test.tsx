@@ -350,7 +350,11 @@ for (const width of [390, 1280]) {
 async function newDraft(close: () => void, submit: () => Promise<void>, key = "first") {
   const { NewTicketDialog } = await import("../board/NewTicketDialog");
   await act(async () => root.render(createElement(NewTicketDialog, {
-    key, slug: profile.slug, mates: null, onClose: close, onCreate: submit, onSetup() {}, onAddMate() {},
+    key, slug: profile.slug, mates: { default: "a".repeat(32), teammates: [{
+      name: "a".repeat(32), botId: "a".repeat(32), handle: "pip", label: "Pip", does: "", face: null, aiOf: null,
+      runsOn: { ai: "claude", aiName: "Claude", model: null, effort: null, modelLabel: null },
+      scope: "global", gallery: null, canWork: true, isDefault: true, why: null, restsTill: null, learned: 0,
+    }] }, onClose: close, onCreate: submit, onSetup() {}, onAddMate() {},
   })));
 }
 

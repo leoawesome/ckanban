@@ -1,3 +1,4 @@
+import { useOwnerName } from "../../hooks/botNames";
 import { Fragment, memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { newestArtifact, safeHref, waitsForSlot, type Job, type SessionMessage, type Ticket } from "../../lib/api";
 import { digestPreview } from "../huddle/huddleText";
@@ -232,7 +233,8 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   // The ticket's AI (its chat's once there is one): its name labels the last message and the note, its face is drawn
   // (ChatBot below). A ticket that hasn't picked one yet shows Claude, as before.
   const ai = ticketProvider(ticket);
-  const sits = `@${deskWho(ticket, ai)}`;
+  const handle = useOwnerName()(deskWho(ticket, ai));
+  const sits = `@${handle}`;
   const done = ticket.status === "done";
   // Made by a schedule while its AI couldn't run: it waits in Ready, and its card says why.
   const aiWait = aiWaitLine(ticket, ownWorking);

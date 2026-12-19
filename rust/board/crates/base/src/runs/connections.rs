@@ -35,8 +35,13 @@ pub struct RunConnections {
 /// list file). It mints the claim itself with `claims.grant`.
 pub type Offer = Arc<dyn Fn(&Connections, &str, &str, &str) -> RunConnections + Send + Sync>;
 
+/// Fixed read prepared by the daemon. Dropping it (a preview) never contacts the service.
+pub type ReviewRead = std::pin::Pin<Box<dyn std::future::Future<Output=Result<Value, &'static str>> + Send>>;
+pub type Reviews = Arc<dyn Fn(&str, &str, &str) -> Result<(String, ReviewRead), &'static str> + Send + Sync>;
+
 #[derive(Default)]
 pub struct Connections {
+    pub reviews: OnceLock<Reviews>,
     /// Per run key: (secret, claim).
     claims: Mutex<HashMap<String, (String, Claim)>>,
     offer: OnceLock<Offer>,
@@ -51,6 +56,14 @@ fn new_secret() -> String {
 impl Connections {
     pub fn new() -> Arc<Connections> {
         Arc::new(Connections::default())
+    }
+
+    /// Run the same offer against a disposable claim registry. No usable pass escapes.
+    pub fn preview_ids(&self, board:&str, ai:&str)->Vec<String>{
+        let scratch=Self::default();
+        if let Some(offer)=self.offer.get(){offer(&scratch,board,ai,"preview");}
+        let ids=scratch.claims.lock().remove("preview").map(|(_,c)|c.ids).unwrap_or_default();
+        ids
     }
 
     /// The server plugs its offer in once (the sign-ins start after the run loop). Before that runs get none.
@@ -145,6 +158,21 @@ mod tests {
         assert!(c.check(&s).is_none());
         assert!(c.check(&other).is_some());
         assert_eq!(c.live(), 1);
+    }
+
+    #[test]
+    fn routine_preview_rechecks_offer_and_board() {
+        let c = Connections::new();
+        c.set_offer(Arc::new(|claims, board, ai, key| {
+            if ai == "claude" && board == "red" {
+                claims.grant(key, board, ai, &["allowed".to_string()]);
+            }
+            RunConnections::default()
+        }));
+        assert!(c.preview_ids("red", "codex").is_empty());
+        assert!(c.preview_ids("blue", "claude").is_empty());
+        assert_eq!(c.preview_ids("red", "claude"), ["allowed"]);
+        assert_eq!(c.live(), 0);
     }
 
     #[test]

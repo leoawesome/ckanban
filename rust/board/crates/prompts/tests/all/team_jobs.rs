@@ -93,6 +93,7 @@ fn a_job_runs_on_its_teammate_s_ai_with_a_light_model() {
     assert_eq!((s.name.as_str(), s.ai, s.model.as_deref(), s.effort.as_deref()), ("gem", "gemini", Some("gemini-4-flash"), Some("low")));
     assert_eq!(w.seat(Some("b"), "small").name, "claude", "only board a's");
     w.team.set_job("a", "alerts", "nova", Level::Board).unwrap();
+    assert_eq!(w.seat(None, "alerts").ai, "claude", "obsolete pin has no effect");
     let s = w.seat(None, "alerts");
     assert_eq!((s.name.as_str(), &s.card["name"]), ("nova", &json!("nova")), "alerts is one for all boards");
 }

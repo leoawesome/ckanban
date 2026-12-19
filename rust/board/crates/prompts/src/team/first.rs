@@ -62,6 +62,13 @@ impl Team {
         if ai_id(&handle).is_some_and(|other| other != ai) {
             return Err(Fail::new(409, format!("@{handle} is the name of another AI's teammate; pick another name")));
         }
+        if self.personal_enabled() {
+            if !also.is_empty() {
+                return Err(Fail::new(400, "Add other bots separately"));
+            }
+            self.save_bot(slug, None, &serde_json::json!({"name":handle,"label":label,"provider":ai}), true)?;
+            return Ok(());
+        }
         // It was mentioned before setup, or an earlier try stopped halfway: that one gets the name.
         let there = {
             let _w = WRITES.lock();

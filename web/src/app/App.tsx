@@ -1,3 +1,6 @@
+import { BotEditor } from "../features/team/BotProfile";
+import { BotNavigation, type Draft as BotDraft } from "../features/team/botHome";
+import { BotNames, botNames } from "../hooks/botNames";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { afterBackSteps, backLayersOpen, keptLayers, useBackEntry } from "./backEntry";
 import { GUARD_MS, GUARD_NOTE, startExitGuard } from "./exitGuard";
@@ -38,9 +41,10 @@ import { ShipMoment } from "../features/ship/ShipMoment";
 import { markLeaving } from "../features/ship/shipFx";
 import { QuickChatPane } from "../features/quickchat/QuickChat";
 import { FloatingChats } from "../features/quickchat/FloatingChats";
-import { FloatChooser } from "../features/quickchat/AiPick";
+import { Modal } from "../components/Modal";
+import { ChatFace, FloatChooser } from "../features/quickchat/AiPick";
 import { useFloatingAis, useReplyDots } from "../features/quickchat/useFloatingAis";
-import { aiName, askFace, cantLine } from "../features/quickchat/floatingAis";
+import { aiName, askFace, cantLine, chatBots } from "../features/quickchat/floatingAis";
 import { useSavedAvatars } from "../features/avatar/AvatarFace";
 import { usePhone } from "../hooks/usePhone";
 import { StatusPill, UsageBox, type UsageRequest } from "../features/usage/UsagePill";
@@ -176,6 +180,9 @@ export function App() {
   const inboxTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [profileDialog, setProfileDialog] = useState<"new" | "edit" | null>(null);
   const [newTicket, setNewTicket] = useState(false);
+  const [botDraft, setBotDraft] = useState<BotDraft>();
+  const [routineBot, setRoutineBot] = useState<string>();
+  useEffect(() => { if (!newTicket) setBotDraft(undefined); }, [newTicket]);
   // Setup's first teammate: open by itself on a board that has nobody yet, once per page and board; the Get started card
   // and New ticket open it again. It stays open over its own first ticket, so it is kept apart from `needsFirst`.
   const { mates, reload: reloadMates } = useTeammates(slug);
@@ -236,12 +243,15 @@ export function App() {
     openPanel(id, id === "team" && learnedNew ? { action: "learned" } : undefined);
   };
   // Who floats as a chat (app wide), the chat window open on a computer, who the phone chat talks to.
-  const floatingAis = useFloatingAis(slug);
+  const floating = useFloatingAis(slug);
+  const availableChats = useMemo(() => chatBots(floating.ais, mates?.teammates), [floating.ais, mates]);
+  const floatingAis = { ...floating, ais: availableChats };
   const [aiOpen, setAiOpen] = useState<string | null>(null);
+  const [chooseChat, setChooseChat] = useState(false);
   const [aiChooser, setAiChooser] = useState(false);
   useEffect(() => {
-    if (aiOpen || aiChooser) floatingAis.refresh();
-  }, [aiOpen, aiChooser]);
+    if (aiOpen || aiChooser || chooseChat) floatingAis.refresh();
+  }, [aiOpen, aiChooser, chooseChat]);
   // The window of a teammate this board doesn't have (another board opened, or it was deleted or renamed) closes.
   useEffect(() => {
     if (aiOpen?.startsWith("teammate:") && floatingAis.ais && !floatingAis.ais.some((a) => a.id === aiOpen)) setAiOpen(null);
@@ -251,9 +261,10 @@ export function App() {
   const [askPick, setAskPick] = useState(() => {
     try { return localStorage.getItem(ASK_AI_KEY) ?? ""; } catch { return ""; }
   });
+  const names = useMemo(() => botNames(mates), [mates]);
   const revision = mates?.coreRevision ?? 0;
   const starter = mates?.teammates.find((m) => m.isDefault);
-  const askAi = askFace(floatingAis.ais, askPick, revision, starter && (starter.aiOf ?? `teammate:${starter.name}`));
+  const askAi = !availableChats ? "" : askFace(availableChats, askPick, revision, starter ? `teammate:${starter.name}` : "");
   // Like the desktop window, an open phone chat stays put when settings change elsewhere.
   const [phoneChat, setPhoneChat] = useState<{ slug: typeof slug; id: string } | null>(null);
   const pickAskAi = (id: string) => {
@@ -264,6 +275,10 @@ export function App() {
   };
   const openAiChat = (aiId?: string, pick?: boolean) => {
     const id = aiId ?? askAi;
+    if (!id || (pick && phoneRef.current)) {
+      setChooseChat(true);
+      return;
+    }
     if (aiId) pickAskAi(aiId);
     if (phoneRef.current) {
       setPhoneChat({ slug, id });
@@ -290,6 +305,7 @@ export function App() {
   const connectionsDirty = useRef<boolean | null>(null);
   const [connections, setConnections] = useState(false);
   const [schedulesOpen, setSchedulesOpen] = useState(false);
+  useEffect(() => { if (!schedulesOpen) setRoutineBot(undefined); }, [schedulesOpen]);
   // One-time scheduled jobs (Schedules → Upcoming, the chip on the ticket that scheduled them); jobFilter: one ticket's only.
   const [jobFilter, setJobFilter] = useState<string | null>(null);
   const openSchedules = useCallback((ticketId: string | null = null) => {
@@ -1111,6 +1127,12 @@ export function App() {
   ];
 
   return (
+    <BotNavigation.Provider value={{
+      draft: d => { if (d.profile === slugRef.current) { setSchedulesOpen(false); setBotDraft(d); void reloadMates(); setNewTicket(true); } },
+      connections: () => { setSchedulesOpen(false); setConnections(true); },
+      schedules: id => { setRoutineBot(id); openSchedules(); },
+    }}>
+    <BotNames.Provider value={names}>
     <SetupNavigation.Provider value={setupVisit}>
     <TicketLinkContext.Provider value={ticketLinks}>
     {/* A phone's Messages pages draw their own header (‹ Board · Messages), so the board's top bar steps aside. */}
@@ -1276,7 +1298,7 @@ export function App() {
         </div>
       ) : (
         phone && phoneTab === "ask" ? (
-          <QuickChatPane key={`${profile.slug}:${phoneAi}`} profile={profile} phone onOpenTicket={(id) => openTicket(id)} onBack={() => setPhoneTab("board")}
+          !phoneAi || !availableChats?.some(a => a.id === phoneAi) ? <button className="btn" onClick={() => setChooseChat(true)}>Choose a bot</button> : <QuickChatPane key={`${profile.slug}:${phoneAi}`} profile={profile} phone onOpenTicket={(id) => openTicket(id)} onBack={() => setPhoneTab("board")}
             ai={phoneAi} ais={floatingAis.ais} onSwitchAi={pickAskAi} onChoose={() => setAiChooser(true)} />
         ) : phone && phoneTab === "inbox" ? (
           <InboxPage {...inboxProps} onSetupPush={() => setNotifications(true)} />
@@ -1410,6 +1432,20 @@ export function App() {
             else setAiOpen(null);
           }} onChooser={setAiChooser} onSave={floatingAis.save} onOpenTicket={(id) => openTicket(id)} />
       )}
+      {chooseChat && <Modal title="Chat with" onClose={() => setChooseChat(false)}>
+        {availableChats?.map(a => (
+          <button key={a.id} className="menu-item ai-menu-row" onClick={() => { setChooseChat(false); openAiChat(a.id); }}>
+            <ChatFace ai={a} size={32} />
+            <span className="ai-row-text"><b>{a.name}</b><small>{cantLine(a) || names(a.teammate ?? a.id)}</small></span>
+          </button>
+        ))}
+        {!availableChats && <p role="status">Loading bots…</p>}
+        {availableChats?.length === 0 && <button className="btn" onClick={() => {
+          setChooseChat(false);
+          if (mates?.needsFirst) openSetup();
+          else setAddMate(true);
+        }}>Add bot</button>}
+      </Modal>}
       {phone && aiChooser && floatingAis.ais && (
         <FloatChooser ais={floatingAis.ais} phone onSave={floatingAis.save} onClose={() => setAiChooser(false)} />
       )}
@@ -1445,7 +1481,7 @@ export function App() {
           }} />
       )}
       {schedulesOpen && profile && (
-        <SchedulesDialog key={profile.slug} profile={profile} jobRead={jobRead} scheduleRead={scheduleRead} schedules={schedules} jobs={jobs} jobFilter={jobFilter} onJobFilter={setJobFilter} tickets={tickets} onClose={() => setSchedulesOpen(false)}
+        <SchedulesDialog routineBot={routineBot} key={profile.slug} profile={profile} jobRead={jobRead} scheduleRead={scheduleRead} schedules={schedules} jobs={jobs} jobFilter={jobFilter} onJobFilter={setJobFilter} tickets={tickets} onClose={() => setSchedulesOpen(false)}
           onOpenTicket={(id) => { setSchedulesOpen(false); openTicket(id); }} />
       )}
       {automationsOpen && profile && (
@@ -1529,7 +1565,7 @@ export function App() {
         />
       )}
       {newTicket && profile && (
-        <NewTicketDialog key={"new-ticket:" + profile.slug}
+        <NewTicketDialog initial={botDraft?.profile === profile.slug ? botDraft : undefined} key={"new-ticket:" + profile.slug}
           slug={profile.slug}
           profile={profile}
           mates={mates}
@@ -1552,13 +1588,17 @@ export function App() {
           onStarted={(t) => setTickets((ts) => (ts.some((x) => x.id === t.id) ? ts : [...ts, t]))}
           onClose={(completed) => { if (!completed && mates?.needsFirst) skipSetup(setup.slug); setSetup(null); }} />
       )}
-      {addMate && slug && <AddTeammate slug={slug} onClose={() => setAddMate(false)} onJoined={() => void reloadMates()} />}
+      {addMate && slug && (mates?.coreRevision != null
+        ? <BotEditor key={slug} slug={slug} ais={null} onClose={() => setAddMate(false)} saved={() => { setAddMate(false); void reloadMates(); }} />
+        : <AddTeammate slug={slug} onClose={() => setAddMate(false)} onJoined={() => void reloadMates()} />)}
       <ParallelConfirm />
       <AvatarEditorHost slug={slug} />
       <Toaster />
     </div>
     </TicketLinkContext.Provider>
     </SetupNavigation.Provider>
+    </BotNames.Provider>
+    </BotNavigation.Provider>
   );
 }
 

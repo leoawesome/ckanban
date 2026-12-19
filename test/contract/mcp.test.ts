@@ -6,7 +6,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { type Daemon, startDaemon, until } from "./daemon";
+import { defaultId, fixtureBot } from "./huddle-bots";
+import { type Daemon, until } from "./daemon";
+import { startRoomDaemon as startDaemon } from "./huddle-bots";
 import { type Mcp, startMcp } from "./mcp";
 
 const SLUG = "mcp";
@@ -511,8 +513,8 @@ describe("huddles group", () => {
   test("presets: list, save, delete; a run is told to propose instead", async () => {
     const list = await user.call("list_huddle_presets");
     expect(list.text).toStartWith(`Teammates (huddle presets) on board ${SLUG}:`);
-    // @main and the user's own teammates; built-ins are gallery entries now.
-    expect(list.text).toContain("- main: Coordinate the huddle");
+    expect(list.text).toContain('"roleId":"reviewer"');
+    expect(list.text).not.toContain("Coordinate the huddle");
     expect(list.text.split("\n\nGallery")[0]).not.toContain("- reviewer:");
 
     const saved = await user.call("save_huddle_preset", { name: "contract-role", prompt: "Check the contract." });
@@ -544,9 +546,8 @@ describe("huddles group", () => {
     expect((await d.api("GET", `${P}/huddle-presets`)).data.find((p: any) => p.name === "codex-helper")).toMatchObject({ provider: "codex", model: "gpt-fake-1", effort: "high", providerPicked: true });
 
     const list = (await user.call("list_huddle_presets")).text;
-    expect(list).toContain("- codex-helper: Check on Codex. (tagged, reads only, Codex, model gpt-fake-1, effort high; this board only)");
-    expect(list).toContain("\n\nGallery (built-in teammates;");
-    expect(list).toContain("- qa-lead: ");
+    expect(list).not.toContain("Check on Codex.");
+    expect(list).toContain('"roleId":"qa-lead"');
     expect(list).toContain("- Codex (codex): can run. Models: gpt-fake-1 (default) [low, medium, high]; gpt-fake-mini [low]");
 
     // A run proposes one instead; a model its AI doesn't have is refused there too, before any card shows.
@@ -563,8 +564,9 @@ describe("huddles group", () => {
   });
 
   test("read, post, findings and brief in a huddle the user started", async () => {
+    const id = fixtureBot(d,"helper",{provider:"claude"});
     const t = await newTicket("Huddle host");
-    const h = await d.api("POST", `${P}/huddles`, { ticketId: t, roster: [{ preset: "reviewer" }] });
+    const h = await d.api("POST", `${P}/huddles`, { ticketId: t, roster: [{ botId:id,roleId:"reviewer",handle:"reviewer" }] });
     expect(h.status).toBe(201);
     const huddle = h.data.id;
 
@@ -585,7 +587,7 @@ describe("huddles group", () => {
     expect((await user.call("huddle_hand_in", { huddle, summary: "x" })).text).toBe("only teammates hand in changes; yours are in the ticket's folder already");
     expect((await user.call("huddle_review_changes", { huddle, id: "reviewer", accept: true })).text).toBe(`no hand-in reviewer in huddle ${huddle}`);
 
-    const added = await user.call("huddle_add_participant", { huddle, preset: "reviewer", focus: "a second look" });
+    const added = await user.call("huddle_add_participant", { huddle, botId:id, roleId:"reviewer",handle:"reviewer", focus: "a second look" });
     expect(added.text).toBe("Added @reviewer-1 (reviewer, tagged); they start now. 3/8 participants.");
     expect((await user.call("huddle_allow_changes", { huddle, handle: "reviewer-1" })).text).toBe("@reviewer-1 can change files now; it was tagged and works in its own copy of the folder from its next turn.");
     const people = (await d.api("GET", `${P}/huddles/${huddle}?limit=1`)).data.huddle.participants;
@@ -648,7 +650,7 @@ describe("schedules group", () => {
     expect(listed).toMatchObject({ name: "Nightly", title: "Nightly {date}", body: "Check.", cron: "0 3 * * *", enabled: true });
     expect((await user.call("list_schedules")).text).toContain(id);
 
-    expect((await user.call("update_schedule", { id, enabled: false })).text).toBe(`Updated: ${id}  [paused]  Nightly: Every day at 03:00 (0 3 * * *)`);
+    expect((await user.call("update_schedule", { id, enabled: false })).text).toBe(`Updated: ${id}  [paused]  Nightly: Every day at 03:00 (0 3 * * *); runs as @${defaultId}`);
     expect((await d.api("GET", `${P}/schedules`)).data.find((s: any) => s.id === id).enabled).toBe(false);
 
     const hist = await user.call("schedule_history", { id });

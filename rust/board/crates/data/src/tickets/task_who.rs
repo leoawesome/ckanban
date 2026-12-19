@@ -139,6 +139,13 @@ struct Look<'a> {
     who: Arc<Who>,
 }
 
+fn who_missing(w: &Who, row: Option<&Map<String, Value>>) -> bool {
+    w.personal
+        && row.is_some_and(|r| match text(r, "teammate") {
+            Some(n) => w.choice(&n).is_none(),
+            None => text(r, "provider").is_some_and(|a| w.for_agent(&a).is_none()),
+        })
+}
 impl Tickets {
     /// What a new task of `planner`'s family holds from whoever does it: `provider`, `model`, `effort`, `teammate`,
     /// `teammateAt`, `teammatePrompt` and `sameReviewer` (only those with a value). 404 for a teammate
@@ -147,8 +154,16 @@ impl Tickets {
         let who = self.team().map(|t| t.who(slug)).unwrap_or_default();
         let l = Look { slug, profile, who };
         let main = self.main_of(slug, planner);
-        let desk = self.at_the_desk(&l, main.as_deref().unwrap_or(planner));
+        let parent = main.as_deref().unwrap_or(planner);
+        let desk = if l.who.personal {
+            parent.s("teammate").and_then(|n| l.who.choice(n)).map(|r| self.row_of(r)).unwrap_or_else(|| self.at_the_desk(&l, parent))
+        } else {
+            self.at_the_desk(&l, parent)
+        };
         let row = ask.kind.and_then(|k| profile.and_then(|p| p.get("taskModels")).and_then(|v| v.get(k))).and_then(Value::as_object);
+        if who_missing(&l.who, row) && ask.teammate.is_none() && ask.provider.is_none() {
+            return Err((409, "Choose a saved bot in task settings".into()));
+        }
         let set = row.and_then(|r| self.row_doer(&l, r));
         let named = |v: Option<&str>| v.map(|n| n.trim().trim_start_matches('@').to_lowercase()).filter(|n| !n.is_empty());
         let asked_ai = ask.provider.and_then(ai_id);
@@ -176,6 +191,13 @@ impl Tickets {
             }
         } else {
             desk
+        };
+        let doer = if l.who.personal {
+            let r = if ask.teammate.is_none() && asked_ai.is_some() { l.who.for_agent(doer.ai) } else { l.who.choice(doer.key()) };
+            let selected = self.row_of(r.ok_or_else(|| (409, "Choose a saved bot for this task".into()))?);
+            selected
+        } else {
+            doer
         };
         let (model, effort) = task_pick(&doer, ask.kind, profile);
         let mut out = Map::new();
@@ -205,12 +227,18 @@ impl Tickets {
 
     /// AI `ai` by its own name: its own teammate, or the AI alone.
     fn ai_doer(&self, l: &Look, ai: &'static str) -> Doer {
+        if l.who.personal {
+            return l.who.for_agent(ai).map(|r| self.row_of(r)).unwrap_or_else(|| Doer::of_ai(ai));
+        }
         l.who.of_ai(ai).map(|r| self.row_of(r)).filter(|d| d.ai == ai).unwrap_or_else(|| Doer::of_ai(ai))
     }
 
     fn named_doer(&self, l: &Look, name: &str) -> Option<Doer> {
         if name == MAIN_PRESET {
             return None;
+        }
+        if l.who.personal {
+            return l.who.choice(name).map(|r| self.row_of(r));
         }
         l.who.get(name).map(|r| self.row_of(r)).or_else(|| ai_id(name).map(|ai| self.ai_doer(l, ai)))
     }
@@ -271,7 +299,10 @@ impl Tickets {
     /// the desk, the AIs' own teammates and the others, each time the desk's AI before another. `only`: on that AI.
     fn reviewer(&self, l: &Look, built: &HashSet<String>, desk: &Doer, only: Option<&str>) -> Option<Doer> {
         let rows = l.who.rows.iter().map(|r| self.row_of(r)).filter(|d| d.key() != desk.key() && d.key() != MAIN_PRESET);
-        let mut all: Vec<Doer> = std::iter::once(desk.clone()).chain(rows).filter(|d| !built.contains(d.key()) && only.is_none_or(|ai| d.ai == ai)).collect();
+        let mut all: Vec<Doer> = std::iter::once(desk.clone())
+            .chain(rows)
+            .filter(|d| (!l.who.personal || l.who.choice(d.key()).is_some()) && !built.contains(d.key()) && only.is_none_or(|ai| d.ai == ai))
+            .collect();
         let place = |d: &Doer| match d {
             d if d.reviewer => 0,
             d if d.key() == desk.key() => 1,

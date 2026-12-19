@@ -59,7 +59,7 @@ impl Teammates {
         let mut give: Vec<(String, String)> = Vec::new();
         let _g = self.busy.lock();
         for (id, to) in want {
-            let Some(name) = to.as_str().map(|n| crate::team::presets::preset_name(n.trim().trim_start_matches('@'))).filter(|n| !n.is_empty()) else {
+            let Some(name) = to.as_str().map(|n| crate::team::presets::assignment_id(n.trim().trim_start_matches('@'))).filter(|n| !n.is_empty()) else {
                 return Err(refused(400, format!("{id}: say which teammate")));
             };
             if id != ALERTS && id != SMALL {

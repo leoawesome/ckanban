@@ -16,7 +16,7 @@ export function MateRow({ mate, label, help, onOpenTeam }: { mate: BoardTeammate
   const on = [...new Set([AI_NAMES[r.ai] ?? r.aiName, r.modelLabel])].filter(Boolean).join(" · ");
   return (
     <Row label={<span className="bset-mate"><DeskFace mate={deskMate(mate.name, { ai: r.ai, saved })} size={36} still />
-      <span className="bset-mate-t"><b>{label ? `${label}: @${mate.name}` : `@${mate.name}`}</b><small>{on}</small></span></span>} help={help}>
+      <span className="bset-mate-t"><b>{label ? `${label}: @${mate.handle ?? mate.name}` : `@${mate.handle ?? mate.name}`}</b><small>{on}</small></span></span>} help={help}>
       {onOpenTeam && <HeadAction onClick={() => onOpenTeam(mate.name)}>Change in Team</HeadAction>}
     </Row>
   );

@@ -27,12 +27,15 @@
       "type": "object",
       "additionalProperties": true,
       "anyOf": [
+        { "required": ["botId"] },
         { "required": ["preset"] },
         { "required": ["role"] }
       ],
       "properties": {
-        "preset": { "type": "string", "minLength": 1, "description": "Teammate name or gallery entry; never \"main\". A gallery entry is filled by the user's teammate made from it (the one edited last), or added from the gallery when a huddle starts." },
-        "teammate": { "type": "string", "minLength": 1, "description": "Pins the teammate that fills this seat (the start form's swap); one the user no longer has is ignored." },
+        "botId": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+        "roleId": { "type": "string", "minLength": 1 },
+        "preset": { "type": "string", "minLength": 1, "description": "Historical role or original bot." },
+        "teammate": { "type": "string", "minLength": 1, "description": "Historical pin." },
         "role": { "type": "string", "minLength": 1 },
         "count": { "type": "integer", "minimum": 1, "maximum": 8 },
         "focus": { "type": ["string", "null"] },
@@ -42,7 +45,7 @@
         "canEdit": { "type": "boolean" },
         "handle": { "type": ["string", "null"], "description": "Handle, or handle prefix when count > 1; not a reserved handle (main, you, all, system, current)." },
         "host": { "type": "boolean", "description": "Runs the huddle instead of @main; count must be 1." },
-        "prompt": { "type": ["string", "null"], "description": "Extra instructions on top of the preset's." }
+        "prompt": { "type": ["string", "null"], "description": "One custom job instead of roleId." }
       }
     }
   }

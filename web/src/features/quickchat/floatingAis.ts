@@ -8,6 +8,13 @@ import { clockTime } from "../usage/limitText";
 /** What these rules read of a quick chat (its full type pulls in code only a browser has). */
 export interface ChatLike { id: string; face: string; running: boolean }
 
+/** The floating settings endpoint also returns raw Agents. Only saved identities can start chats. */
+export function chatBots(ais: FloatingAi[] | null, mates?: { name: string }[]) {
+  if (!mates || !ais) return null;
+  const ids = new Set(mates.map(m => `teammate:${m.name}`));
+  return ais.filter(a => ids.has(a.id));
+}
+
 /** A face id kept in this browser before every Claude account shared one face (`claude:b`) as it is now. */
 export const faceId = (id: string): string => (id.startsWith("claude:") ? DEFAULT_CHAT_AI : id);
 

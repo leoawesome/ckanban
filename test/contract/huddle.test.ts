@@ -9,7 +9,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Daemon, startDaemon, until } from "./daemon";
+import { defaultId, startRoomDaemon } from "./huddle-bots";
+import { type Daemon, until } from "./daemon";
 import { readJsonl } from "./files";
 
 let d: Daemon;
@@ -19,7 +20,7 @@ const RUN = "x-ckanban-run";
 const AGENT = "x-ckanban-huddle-agent";
 
 beforeAll(async () => {
-  d = await startDaemon();
+  d = await startRoomDaemon();
   expect((await d.api("POST", "/api/profiles", { name: "Huddle", path: d.project })).status).toBe(201);
 }, 60_000);
 
@@ -168,7 +169,7 @@ describe("teammates (huddle presets)", () => {
 });
 
 describe("squads (huddle templates)", () => {
-  test("save, change and delete a squad; POST /squads makes its teammates and refuses a taken name", async () => {
+  test("save, change and delete a squad; POST /squads leaves Team unchanged and refuses a taken name", async () => {
     const list = await d.api("GET", `${base}/huddle-templates`);
     expect(list.status).toBe(200);
     expect(Array.isArray(list.data)).toBe(true);
@@ -176,7 +177,7 @@ describe("squads (huddle templates)", () => {
 
     const made = await d.api("POST", `${base}/huddle-templates`, { name: "Pair", roster: [{ preset: "reviewer" }], maxCostUsd: 5 });
     expect(made.status).toBe(201);
-    const pair = { name: "pair", label: "Pair", description: "", roster: [{ preset: "reviewer" }], rounds: null, maxCostUsd: 5, report: "", hostRules: "" };
+    const pair = { name: "pair", label: "Pair", description: "", roster: [{ botId: defaultId, roleId:"reviewer", handle:"reviewer", role:"reviewer", mode:"tagged" }], rounds: null, maxCostUsd: 5, report: "", hostRules: "" };
     expect(made.data).toEqual({ ...pair, source: "board", base: null, builtin: false });
     const text = readFileSync(boardFile("huddle-templates.json"), "utf8");
     expect(text).toBe(JSON.stringify([pair], null, 2) + "\n");
@@ -189,19 +190,19 @@ describe("squads (huddle templates)", () => {
     expect((await d.api("POST", `${base}/huddle-templates`, { name: "x", roster: [{ preset: "no-such-teammate" }] })).status).toBe(400);
     expect((await d.api("POST", `${base}/huddle-templates`, pair, { [AGENT]: "h_x/qa/tok" })).status).toBe(403);
 
-    // POST /squads: people with no teammate become teammates at the same scope.
+    // POST /squads: custom jobs stay in the squad.
     const squad = { name: "walk-squad", roster: [{ handle: "walker", role: "Walker", prompt: "Walk." }] };
     const saved = await d.api("POST", `${base}/squads`, { squad, scope: "board" });
     expect(saved.status).toBe(201);
-    expect(saved.data.teammates).toEqual({ created: ["walker"], reused: [] });
-    expect(saved.data.squad).toMatchObject({ name: "walk-squad", roster: [{ handle: "walker", preset: "walker" }] });
-    expect(readJson(boardFile("huddle-presets.json")).find((p: any) => p.name === "walker")).toMatchObject({ prompt: "Walk." });
+    expect(saved.data.teammates).toEqual({ created: [], reused: [] });
+    expect(saved.data.squad).toMatchObject({ name: "walk-squad", roster: [{ handle: "walker", botId: defaultId, role: "Walker", prompt: "Walk." }] });
+    expect(readJson(boardFile("huddle-presets.json")).find((p: any) => p.name === "walker")).toBeUndefined();
     expect(readJson(boardFile("huddle-templates.json")).some((t: any) => t.name === "walk-squad")).toBe(true);
     const again = await d.api("POST", `${base}/squads`, { squad, scope: "board" });
     expect(again.status).toBe(409);
     const replaced = await d.api("POST", `${base}/squads`, { squad: { ...squad, description: "v2" }, scope: "board", replace: true });
     expect(replaced.status).toBe(201);
-    expect(replaced.data.teammates).toEqual({ created: [], reused: ["walker"] });
+    expect(replaced.data.teammates).toEqual({ created: [], reused: [] });
     expect(replaced.data.squad.description).toBe("v2");
     expect((await d.api("POST", `${base}/squads`, { squad, card: { nope: 1 } })).status).toBe(400);
     expect((await d.api("POST", `${base}/squads`, { squad, replace: true, card: { ticketId: "t_missing", uuid: "u1" } })).status).toBe(404);
@@ -212,7 +213,7 @@ describe("squads (huddle templates)", () => {
     const carded = await d.api("POST", `${base}/squads`, { squad, replace: true, card: { ticketId: t.id, uuid: "tu_9" } });
     expect(carded.status).toBe(201);
     const after = (await d.api("GET", `${base}/tickets/${t.id}`)).data;
-    expect(after.squadCards.tu_9).toMatchObject({ state: "saved", name: "walk-squad", scope: "board", teammates: { created: [], reused: ["walker"] } });
+    expect(after.squadCards.tu_9).toMatchObject({ state: "saved", name: "walk-squad", scope: "board", teammates: { created: [], reused: [] } });
 
     const del = await d.api("DELETE", `${base}/huddle-templates/pair`);
     expect(del.status).toBe(200);

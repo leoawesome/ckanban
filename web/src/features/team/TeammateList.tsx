@@ -67,14 +67,15 @@ export function TeammateList({ mates, hidden, editing, selected, onPick, onAdd }
           const w = whereWords(m, clock);
           return (
             <div role="listitem" key={m.name} ref={selected === m.name ? returnTo : null}>
-              <TeammateRow mate={deskMate(m.name, { ai: m.runsOn.ai, name: m.label, saved })} state={w.state} does={m.does} where={w.where} quiet={w.quiet}
+              <TeammateRow mate={{ ...deskMate(m.name, { ai: m.runsOn.ai, name: m.label, saved }), handle: m.handle ?? m.name }} state={w.state} does={m.botId ? m.runsOn.aiName : m.does} where={w.where} quiet={w.quiet}
                 needs={w.needs} isDefault={m.isDefault} selected={selected === m.name} onClick={() => { pickedIndex.current = index; onPick(m.name); }} />
             </div>
           );
         })}
         {!shown.length && <p className="tp-muted tp-pad">{q.trim() ? `No teammate matches “${q.trim()}”.` : "No teammate here right now."}</p>}
       </div>
-      {n === 1 && (
+      {all[0]?.botId && <p className="tp-pad tp-muted">Available on every board on this Mac. Project notes stay with each board.</p>}
+      {n === 1 && !all[0]?.botId && (
         <div className="tp-pad tp-one">
           <p className="tp-muted">One teammate is enough. A second one on another AI can carry on when @{all[0].name} rests.</p>
           <button type="button" className="btn" onClick={onAdd}><PlusIcon size={16} /> Add a teammate</button>

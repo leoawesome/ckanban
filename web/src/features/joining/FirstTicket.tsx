@@ -5,27 +5,22 @@ import { ModalCancel, useFormDirty, useModalClose } from "../../components/Modal
 import { FormError } from "../../components/formParts";
 import { api, type Ticket } from "../../lib/api";
 import type { Teammate } from "../../lib/api/types/huddle";
-import type { ProviderId } from "../../lib/models";
-import { avatarFor, type AvatarLook } from "../avatar/avatarLook";
-import { useSavedAvatars } from "../avatar/AvatarFace";
+import { type AvatarLook } from "../avatar/avatarLook";
 import { DeskEdge } from "../desk/DeskEdge";
 import { DeskFace } from "../desk/DeskFace";
 import { clockTime } from "../usage/limitText";
-import { AnimalHead, JoinStage, NamePlate } from "./JoinStage";
+import { JoinStage, NamePlate } from "./JoinStage";
 import { FIRST_IDEAS, ideaBody } from "./joinText";
 
-export function FirstTicket({ slug, mate, look, also, onStarted, busy, setBusy }: {
+export function FirstTicket({ slug, mate, look, onStarted, busy, setBusy }: {
   slug: string;
   mate: Teammate;
   look: AvatarLook;
-  /** The second AI that joined too: it stays in the picture. */
-  also: ProviderId | null;
   onStarted: (t: Ticket) => void;
   busy: boolean;
   setBusy: (busy: boolean) => void;
 }) {
   const close = useModalClose();
-  const saved = useSavedAvatars();
   const fieldId = useId();
   const [text, setText] = useState("");
   const [err, setErr] = useState<string | null>(null);
@@ -52,9 +47,8 @@ export function FirstTicket({ slug, mate, look, also, onStarted, busy, setBusy }
   const says = line ?? (ticket ? (mate.canWork ? "On it. I'll tell you when it's done." : "I'm on it as soon as I'm back.") : "Thank you! What should I do first?");
   return (
     <div className={`jn${ticket ? "" : " jn-ask"}`}>
-      <JoinStage name={mate.label} look={look} says={says} onPat={setLine} working={!!ticket && mate.canWork} plate={<NamePlate value={mate.label} sub={`@${mate.name}`} readOnly />}>
+      <JoinStage name={mate.label} look={look} says={says} onPat={setLine} working={!!ticket && mate.canWork} plate={<NamePlate value={mate.label} sub={`@${mate.handle ?? mate.name}`} readOnly />}>
         <span className="jn-step">All set</span>
-        {also && <span className="jn-door in" aria-hidden="true"><span className="jn-door-face"><AnimalHead animal={avatarFor(also, saved).animal} /></span></span>}
       </JoinStage>
       <section className="jn-side">
         {ticket ? (
@@ -67,7 +61,7 @@ export function FirstTicket({ slug, mate, look, also, onStarted, busy, setBusy }
               <div className="jn-card">
                 <b>{ticket.title}</b>
                 <span><DeskFace mate={{ handle: mate.name, look }} state={mate.canWork ? "working" : "resting"} size={24} still />
-                  <span><b>@{mate.name}</b> {mate.canWork ? "is working, just started" : till ? `is resting, starts at ${till}` : "starts by itself once it can"}</span></span>
+                  <span><b>@{mate.handle ?? mate.name}</b> {mate.canWork ? "is working, just started" : till ? `is resting, starts at ${till}` : "starts by itself once it can"}</span></span>
                 <DeskEdge size="thin" still kind={mate.canWork ? "working" : "resting"} steps={1} />
               </div>
             </div>

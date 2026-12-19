@@ -1,3 +1,4 @@
+import { ScheduleRoutines } from "../team/BotRoutines";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   api, type CronPreview, type Job, type ScheduleTrigger, type Outcome, type Profile, type Schedule, type ScheduleHistoryItem, type ScheduleInput, type Status,
@@ -27,12 +28,14 @@ import { ModelWarningBanner, ModelWarningChip } from "../ticket/ModelWarning";
 import { allowedText, boardAllowed, BrowserChoice, choiceDraft, choicePicks, choiceProblem, ownPicks, picksText, realPicks, useBrowsers } from "../browsers/BrowserChoice";
 import type { BrowserPick, BrowsersState } from "../../lib/api";
 import { TicketText } from "../../components/TicketText";
-import { RunsOnCard, RunsOnSheet } from "../team/RunsOnSheet";
+import { Select } from "../../components/Select";
+import { useTeammates } from "../../hooks/useTeammates";
+import { botNames } from "../../hooks/botNames";
 import { TeammateAvatar } from "../team/Team";
 import { useTeammateGallery } from "../team/useTeammateGallery";
 import { clockTime } from "../usage/limitText";
 import {
-  sameWho, teammateRuns, whoHint, whoInput, whoLine, whoOf, whoProblem, whoWarning,
+  teammateRuns, whoInput, whoLine, whoOf, whoProblem, whoWarning,
   type ScheduleWho, type TeammateOption,
 } from "./scheduleRunsOn";
 import type { RunsOnAi } from "../team/runsOn";
@@ -53,22 +56,28 @@ const FIELD_LABEL: Record<string, string> = {
 /** Who can run a schedule: the board's AIs (with models and efforts), its teammates; each null
  *  while loading (or when its fetch failed: lines then name models by id and the sheet says it is loading). */
 interface WhoData {
+  bots: { value: string; label: string }[];
   ais: RunsOnAi[] | null;
   teammates: TeammateOption[] | null;
+  handle: (id: string) => string;
+  problem?: string | null;
+  starter?: string;
 }
 
 function useWhoData(slug: string): WhoData {
   const gallery = useTeammateGallery(slug);
-  const [teammates, setTeammates] = useState<TeammateOption[] | null>(null);
-  useEffect(() => {
-    let live = true;
-    // @main is the host ticket's own session, not a teammate a schedule can run as.
-    api.huddlePresets(slug).then((p) => live && setTeammates(p.filter((t) => t.name !== "main")), () => {});
-    return () => {
-      live = false;
-    };
-  }, [slug]);
-  return { ais: gallery?.ais ?? null, teammates };
+  const { mates, error } = useTeammates(slug);
+  const teammates = mates?.teammates.map(m => ({
+    name: m.name, provider: m.runsOn.ai, model: m.runsOn.model, effort: m.runsOn.effort,
+    about: m.why || m.runsOn.aiName,
+  })) ?? null;
+  return { bots: mates?.teammates.flatMap(m => m.botId ? [{ value: m.botId, label: m.label }] : []) ?? [], ais: gallery?.ais ?? null, teammates, handle: botNames(mates), problem: error || mates?.defaultProblem,
+    starter: mates?.teammates.find(m => m.isDefault)?.name };
+}
+
+function ownerLine(w: ScheduleWho, data: WhoData) {
+  const line = whoLine(w, data.ais, data.teammates);
+  return w.teammate ? line.replace(w.teammate, data.handle(w.teammate)) : line;
 }
 
 /** The face of who runs a schedule: the teammate with its AI's badge, or the AI's own. */
@@ -137,7 +146,8 @@ function ListFeedback({ name, read, loaded }: { name: string; read: ListRead; lo
  * Upcoming one-time jobs (jobFilter: only those one ticket scheduled), then the board's recurring ticket templates:
  * each cron tick creates a ticket that runs right away.
  */
-export function SchedulesDialog({ profile, schedules, jobs, jobRead, scheduleRead, jobFilter, onJobFilter, tickets, onOpenTicket, onClose }: {
+export function SchedulesDialog({ routineBot, profile, schedules, jobs, jobRead, scheduleRead, jobFilter, onJobFilter, tickets, onOpenTicket, onClose }: {
+  routineBot?: string;
   profile: Profile;
   schedules: Schedule[] | null;
   jobs: Job[] | null;
@@ -256,10 +266,10 @@ export function SchedulesDialog({ profile, schedules, jobs, jobRead, scheduleRea
             </div>
             <div className={`sched-state ${g}`}>{stateLine(s, g)}</div>
             <div className="muted small sched-meta">
-              {!done && <><span className="sched-who"><WhoFace who={whoOf(s)} teammates={whoData.teammates} />{whoLine(whoOf(s), whoData.ais, whoData.teammates)}</span> · </>}
+              {!done && <><span className="sched-who"><WhoFace who={whoOf(s)} teammates={whoData.teammates} />{ownerLine(whoOf(s), whoData)}</span> · </>}
               {metaLine(s, g)}
             </div>
-            {!done && s.teammateGone && <div className="mcp-msg" role="status">{whoWarning(whoOf(s), whoData.ais, { teammateGone: true, clock: clockTime })}</div>}
+            {!done && s.teammateGone && <div className="mcp-msg" role="status">{whoWarning({ ...whoOf(s), teammate: s.teammate && whoData.handle(s.teammate) || null }, whoData.ais, { teammateGone: true, clock: clockTime })}</div>}
             {s.lastError && <div className="mcp-msg">Last run failed to start: {s.lastError}</div>}
             <ModelWarningBanner warning={warn} onSwitch={(model) => act(`model:${s.id}`, () => api.updateSchedule(profile.slug, s.id, { model }))} />
           </div>
@@ -327,6 +337,7 @@ export function SchedulesDialog({ profile, schedules, jobs, jobRead, scheduleRea
   return (
     <Modal title={`Schedules · ${profile.name}`} onClose={onClose} wide className={phone ? "sched-modal" : undefined}>
       <div className="form mcp">
+        {!jobFilter && <ScheduleRoutines slug={profile.slug} bots={whoData.bots} initial={routineBot} />}
         <section className="sched-group">
           <h3 id="schedule-Upcoming" tabIndex={-1} className="sched-heading">Upcoming</h3>
           <span className="muted small">Runs once, at the set time.</span>
@@ -548,8 +559,11 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
   const [tags, setTags] = useState<string[]>(initial?.tags ?? []);
   const [quiet, setQuiet] = useState(initial?.quiet ?? false);
   /** Who runs it: a teammate, or an AI with its model, effort. */
-  const [who, setWho] = useState<ScheduleWho>(() => whoOf(initial));
-  const [whoOpen, setWhoOpen] = useState(false);
+  const [picked, setPicked] = useState<string | null>(null);
+  const selected = picked ?? (initial ? null : whoData.starter);
+  const [modelEdit, setModelEdit] = useState<string>();
+  const who = selected ? whoOf({ teammate: selected }) : whoOf(initial);
+  if (!selected && modelEdit) who.model = modelEdit;
   const model = who.teammate ? "" : who.provider === "claude" ? who.model ?? "" : "";
   const [partOf, setPartOf] = useState(initial?.partOf ?? "");
   /** Its own browser pick (copied onto every ticket it creates, only from the board's browsers), or the board's (or feature's) choice. */
@@ -568,7 +582,7 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
   const [busy, setBusy] = useState(false);
   /** The timing field was left once: only then does its error show (not while typing). */
   const [cronTouched, setCronTouched] = useState(false);
-  const formNow = JSON.stringify([name, title, body, mode, cron, skipIfRunning, tags, quiet, who, partOf, browsers]);
+  const formNow = JSON.stringify([name, title, body, mode, cron, skipIfRunning, tags, quiet, picked, modelEdit, partOf, browsers]);
   const [formOpened] = useState(formNow);
   // Once sent, leaving the form cannot discard the request. Restore the guard on failure.
   useEffect(() => { onDirty(!busy && formNow !== formOpened); }, [busy, formNow]);
@@ -599,17 +613,18 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
     : failed ? "Retry the timing check to save."
     : !preview?.valid ? "Checking timing…"
     : browserProblem ? `Browsers: ${browserProblem}`
-    : who.teammate && whoData.teammates && !whoData.teammates.some((t) => t.name === who.teammate) ? `@${who.teammate} no longer exists: pick who runs it.`
+    : !initial && !who.teammate ? whoData.problem || "Choose a bot for this schedule."
+    : selected && !whoData.teammates?.some(t => t.name === selected) ? "Choose an available bot."
+    : initial && !selected && !modelEdit ? null
     : whoProblem(who, whoData.ais) ? `Runs on: ${whoProblem(who, whoData.ais)}` : null;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (saving.current) return;
     if (blocker) { setCronTouched(true); return; }
-    const input: ScheduleInput = { name: name.trim(), title: title.trim(), body, mode, cron: expr, skipIfRunning, tags, quiet, ...whoInput(who), partOf: partOf || null,
+    const input: ScheduleInput = { name: name.trim(), title: title.trim(), body, mode, cron: expr, skipIfRunning, tags, quiet, ...(!initial || picked ? whoInput(who) : { model: modelEdit }), partOf: partOf || null,
       browsers: browserState ? choicePicks(browsers, browserState) : choicePicks(browsers) };
     saving.current = true;
-    setWhoOpen(false);
     setBusy(true);
     setErr(null);
     try {
@@ -688,28 +703,17 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
         <input type="checkbox" checked={quiet} onChange={(e) => setQuiet(e.target.checked)} />
         Quiet when nothing needs me: a run that finds nothing leaves no ticket, only a line in History
       </label>
-      {(() => {
-        const mate = who.teammate ? whoData.teammates?.find((t) => t.name === who.teammate) : null;
-        const gone = !!who.teammate && (!!whoData.teammates ? !mate : !!initial?.teammateGone && initial.teammate === who.teammate);
-        return (
-          <div className="field">
-            <RunsOnCard ais={whoData.ais} value={mate ? teammateRuns(mate) : who} onOpen={() => setWhoOpen(true)}
-              who={{ teammate: who.teammate }}
-              warning={whoWarning(who, whoData.ais, { teammateGone: gone, clock: clockTime })} />
-            <span className="muted small">{whoHint(who)}</span>
-          </div>
-        );
-      })()}
-      {whoOpen && (
-        <RunsOnSheet title="Runs on" ais={whoData.ais} value={who} onClose={() => setWhoOpen(false)}
-          teammates={{ list: whoData.teammates, value: who.teammate, note: "The run uses the teammate's instructions too. Change its AI on the Team tab." }}
-          onDone={(v, more) => {
-            const next: ScheduleWho = { ...v, ...more };
-            if (!sameWho(next, who)) setWho(next);
-            setWhoOpen(false);
-          }} />
-      )}
-      <ModelWarningBanner warning={modelWarning(model, initial?.model === model ? initial?.modelGone : null)} onSwitch={async (m) => setWho((w) => ({ ...w, model: m }))} />
+      <div className="field">
+        <span className="field-label">Runs on</span>
+        <Select ariaLabel="Runs on" value={who.teammate ?? ""} onChange={id => setPicked(id === initial?.teammate ? null : id)}
+          options={[
+            ...(!whoData.teammates?.some(t => t.name === who.teammate)
+              ? [{ value: who.teammate ?? "", label: initial ? ownerLine(who, whoData) : "Choose a bot", disabled: true }] : []),
+            ...(whoData.teammates ?? []).map(t => ({ value: t.name, label: `@${whoData.handle(t.name)}`, hint: t.about })),
+          ]} />
+        <span className="muted small">{who.teammate ? ownerLine(who, whoData) : initial ? "Keeps this schedule’s saved settings." : whoData.problem || "Choose a bot in Team."}</span>
+      </div>
+      <ModelWarningBanner warning={modelWarning(model, initial?.model === model ? initial?.modelGone : null)} onSwitch={async (m) => setModelEdit(m)} />
       <label>
         Where each run goes
         <FeaturePicker tickets={tickets} value={partOf} onChange={setPartOf} maker="schedule" />

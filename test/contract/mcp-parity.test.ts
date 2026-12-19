@@ -4,7 +4,8 @@
 // first (ids and times it makes differently masked). The first one's answers must be Bun's, recorded in
 // golden/mcp-parity.json (golden.ts) while both ran side by side before P4.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { type Daemon, startDaemon } from "./daemon";
+import { type Daemon } from "./daemon";
+import { startRoomDaemon as startDaemon } from "./huddle-bots";
 import { Golden, runMasker } from "./golden";
 import { MCP_CMD, type Mcp, startMcp } from "./mcp";
 

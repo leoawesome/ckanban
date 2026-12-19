@@ -52,7 +52,7 @@ fn faces(team: &Team, slug: Option<&str>, kept: &[Value], login: Option<bool>) -
         })
     };
     let ais = std::iter::once(CLAUDE).chain(OTHER_AIS).filter(|ai| installed(ai));
-    let mut list: Vec<Value> = ais.map(|ai| one(ai.to_string(), ai, who.as_ref().and_then(|w| w.of_ai(ai)))).collect();
+    let mut list: Vec<Value> = ais.filter(|_| !who.as_ref().is_some_and(|w| w.personal)).map(|ai| one(ai.to_string(), ai, who.as_ref().and_then(|w| w.of_ai(ai)))).collect();
     if let Some(w) = &who {
         let infos = team.ais();
         let mut rows: Vec<_> = w.rows.iter().filter(|r| ai_of(r).is_none() && text(r, "name").is_some_and(|n| n != MAIN_PRESET)).map(|r| runs_on(r, &infos)).collect();
@@ -80,9 +80,30 @@ impl Faces {
         self.who.as_ref()?.named(name, "").and_then(|r| text(r, "name")).filter(|n| *n != name).map(str::to_string)
     }
 
+    /// Project the old defaults once. An explicit position for a saved bot means
+    /// the chooser already saved it, even when the entire on list was cleared.
+    pub fn choice(&self, mut choice: Choice) -> Choice {
+        let Some(w) = self.who.as_ref().filter(|w| w.personal) else {
+            return choice.renamed(|n| self.renamed(n));
+        };
+        for origin in [CLAUDE, "codex"] {
+            let Some(id) = w.origins.get(origin) else { continue };
+            let face = teammate_id(id);
+            if choice.order.contains(&face) {
+                continue;
+            }
+            if !choice.off.iter().any(|x| x == origin) && !choice.on.contains(&face) {
+                choice.on.push(face.clone());
+            }
+            let at = choice.order.iter().position(|x| x == origin || (origin == CLAUDE && ckanban_core::floating_ais::is_claude(x)));
+            choice.order.insert(at.unwrap_or(choice.order.len()), face);
+        }
+        choice
+    }
+
     /// The answer: `{ais}` in the user's order, each with `floating`.
     pub fn answer(self, choice: Choice) -> Value {
-        let choice = choice.renamed(|n| self.renamed(n));
+        let choice = self.choice(choice);
         json!({ "ais": choice.arrange(self.list) })
     }
 }

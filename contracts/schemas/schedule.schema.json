@@ -17,7 +17,7 @@
     "skipIfRunning": { "type": "boolean" },
     "quiet": { "type": "boolean", "description": "Missing: false." },
     "model": { "type": ["string", "null"] },
-    "teammate": { "type": ["string", "null"], "description": "Runs on a teammate (its name without @): each fire uses its prompt as the run's instructions and its AI, model and effort; provider, model and effort are null then. Missing: no teammate. A teammate that no longer exists: the schedule doesn't fire." },
+    "teammate": { "type": ["string", "null"], "description": "Saved bot ID for new schedules, historical handle on older ones. Follow the Agent at fire unless pinned. A missing owner blocks a fire." },
     "provider": { "enum": ["claude", "codex", "gemini", "grok", null], "description": "The AI its tickets run on. Missing or null: the board's AI (today's behaviour). Written only when set: a schedule that never set it keeps its file as it was." },
     "effort": { "type": ["string", "null"], "description": "Effort for its runs (one the AI offers). Missing or null: the AI's default." },
     "tags": { "type": "array", "items": { "type": "string" } },

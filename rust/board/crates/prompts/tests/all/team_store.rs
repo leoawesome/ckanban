@@ -27,42 +27,23 @@ fn read(p: &Path) -> Value {
     serde_json::from_str(&fs::read_to_string(p).unwrap()).unwrap()
 }
 
-/// The file's text without each teammate's `updatedAt` line (the save stamps the time; a squad seat naming a gallery
-/// entry picks the teammate edited last).
-fn without_saved_at(text: &str) -> String {
-    let mut out = String::new();
-    for l in text.split_inclusive('\n') {
-        if l.trim_start().starts_with("\"updatedAt\": \"20") {
-            // The line before it ends with a comma it no longer needs.
-            if out.ends_with(",\n") {
-                out.truncate(out.len() - 2);
-                out.push('\n');
-            }
-            continue;
-        }
-        out.push_str(l);
-    }
-    out
-}
-
 #[test]
-fn squads_make_teammates_refuse_a_taken_name_and_wait_for_their_cards() {
+fn squads_use_saved_bots_refuse_a_taken_name_and_wait_for_their_cards() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     board(root, "b");
     let team = Team::new(root);
-    let squad = json!({ "name": "walk-squad", "roster": [{ "handle": "walker", "role": "Walker", "prompt": "Walk." }] });
+    let bots = ckanban_board_prompts::team::bots::Store::new(root);
+    bots.initialize().unwrap();
+    let id = bots.list(Some("b")).unwrap().bots[0].id.clone();
+    let squad = json!({ "name": "walk-squad", "roster": [{ "botId": id, "handle": "walker", "role": "Walker", "prompt": "Walk." }] });
 
     let (s, v) = call(&team, "POST", "profiles/b/squads", json!({ "squad": squad, "scope": "board" }), false);
     assert_eq!(s, 201, "{v}");
-    assert_eq!(v["teammates"], json!({ "created": ["walker"], "reused": [] }));
-    assert_eq!(v["squad"]["roster"], json!([{ "handle": "walker", "preset": "walker" }]));
+    assert_eq!(v["teammates"], json!({ "created": [], "reused": [] }));
+    assert_eq!(v["squad"]["roster"], squad["roster"]);
     assert_eq!(v["squad"]["source"], "board");
-    let presets = without_saved_at(&fs::read_to_string(root.join("profiles/b/huddle-presets.json")).unwrap());
-    assert_eq!(
-        presets,
-        "[\n  {\n    \"name\": \"walker\",\n    \"prompt\": \"Walk.\",\n    \"provider\": \"claude\",\n    \"model\": null,\n    \"effort\": null,\n    \"providerPicked\": false,\n    \"gallery\": null,\n    \"mode\": \"tagged\",\n    \"workspace\": \"shared\",\n    \"lead\": false,\n    \"canEdit\": false,\n    \"addedBy\": null,\n    \"addedAt\": null\n  }\n]\n"
-    );
+    assert!(!root.join("profiles/b/huddle-presets.json").exists());
     assert!(read(&root.join("profiles/b/huddle-templates.json"))[0]["name"] == "walk-squad");
 
     let (s, v) = call(&team, "POST", "profiles/b/squads", json!({ "squad": squad }), false);
@@ -70,7 +51,7 @@ fn squads_make_teammates_refuse_a_taken_name_and_wait_for_their_cards() {
     assert!(v["error"].as_str().unwrap().starts_with("a squad named \"walk-squad\" already exists (Walk squad)"));
     let (s, v) = call(&team, "POST", "profiles/b/squads", json!({ "squad": { "name": "walk-squad", "description": "v2", "roster": squad["roster"] }, "replace": true }), false);
     assert_eq!(s, 201);
-    assert_eq!(v["teammates"], json!({ "created": [], "reused": ["walker"] }));
+    assert_eq!(v["teammates"], json!({ "created": [], "reused": [] }));
     assert_eq!(v["squad"]["description"], "v2");
 
     assert_eq!(call(&team, "POST", "profiles/b/squads", json!({ "squad": squad, "card": { "nope": 1 } }), false).0, 400);
@@ -87,13 +68,13 @@ fn squads_make_teammates_refuse_a_taken_name_and_wait_for_their_cards() {
     fs::create_dir_all(&tdir).unwrap();
     fs::write(tdir.join("ticket.md"), "---\nid: t_20261101_ab12\n---\n").unwrap();
     let before = fs::read_to_string(root.join("profiles/b/huddle-templates.json")).unwrap();
-    let carded = json!({ "squad": { "name": "other", "roster": [{ "role": "Talker" }] }, "card": { "ticketId": "t_20261101_ab12", "uuid": "tu_9" } });
+    let carded = json!({ "squad": { "name": "other", "roster": [{ "botId": id, "role": "Talker" }] }, "card": { "ticketId": "t_20261101_ab12", "uuid": "tu_9" } });
     let (s, v) = call(&team, "POST", "profiles/b/squads", carded.clone(), false);
     assert_eq!(s, 503, "{v}");
     let learn = json!({ "squad": squad, "replace": true, "card": { "huddleId": "h_x", "learningId": "l1" } });
     assert_eq!(call(&team, "POST", "profiles/b/squads", learn.clone(), false).0, 503);
     assert_eq!(fs::read_to_string(root.join("profiles/b/huddle-templates.json")).unwrap(), before);
-    assert!(!read(&root.join("profiles/b/huddle-presets.json")).to_string().contains("talker"));
+    assert!(!root.join("profiles/b/huddle-presets.json").exists());
 
     // With them in, the cards are marked saved.
     #[derive(Default)]
@@ -130,7 +111,7 @@ fn squads_make_teammates_refuse_a_taken_name_and_wait_for_their_cards() {
     assert_eq!(seen[0][3]["state"], "saved");
     assert_eq!(seen[0][3]["name"], "other");
     assert_eq!(seen[0][3]["scope"], "board");
-    assert_eq!(seen[0][3]["teammates"], json!({ "created": ["talker"], "reused": [] }));
+    assert_eq!(seen[0][3]["teammates"], json!({ "created": [], "reused": [] }));
     assert!(seen[0][3]["at"].as_str().unwrap().ends_with('Z'));
     assert_eq!(seen[1], json!(["b", "h_x", "l1", "walk-squad", "repo"]));
 }
@@ -367,8 +348,9 @@ fn renaming_a_teammate_updates_the_squads_that_name_it() {
     save("pixel", "board");
     save("wide", "global");
     let squad = |slug: &str, name: &str, roster: Value, scope: &str| {
-        let (s, v) = call(&team, "POST", &format!("profiles/{slug}/huddle-templates"), json!({ "name": name, "roster": roster, "scope": scope }), false);
-        assert_eq!(s, 201, "{v}");
+        // Existing squads on disk still refer to the old teammate by name.
+        let dir = if scope == "global" { root.to_owned() } else { root.join("profiles").join(slug) };
+        fs::write(dir.join("huddle-templates.json"), json!([{ "name": name, "roster": roster }]).to_string()).unwrap();
     };
     squad("b", "looks", json!([{ "preset": "designer", "teammate": "pixel" }, { "preset": "pixel", "handle": "px" }, { "preset": "qa" }]), "board");
     squad("b", "all-hands", json!([{ "preset": "wide" }]), "global");
@@ -398,11 +380,11 @@ fn renaming_a_teammate_updates_the_squads_that_name_it() {
     assert_eq!(call(&team, "POST", "profiles/b/huddle-presets/nobody/rename", json!({ "name": "x" }), false).0, 404);
     assert_eq!(call(&team, "POST", "profiles/b/huddle-presets/brush/rename", json!({}), false).0, 400);
 
-    // The squads list shows who fills each seat.
+    // Without a registry the old seat stays visible, with its updated name and no inferred bot.
     let (_, list) = call(&team, "GET", "profiles/b/huddle-templates", Value::Null, false);
     let looks = list.as_array().unwrap().iter().find(|t| t["name"] == "looks").unwrap();
-    assert_eq!(looks["roster"][0]["fill"], json!({ "state": "teammate", "teammate": "brush", "inPlaceOf": "designer", "choices": [] }));
-    assert_eq!(looks["roster"][2]["fill"]["state"], "gallery");
+    assert_eq!(looks["roster"][0], json!({ "preset": "designer", "teammate": "brush", "unavailable": true }));
+    assert_eq!(looks["roster"][2], json!({ "preset": "qa", "unavailable": true }));
 }
 
 #[test]

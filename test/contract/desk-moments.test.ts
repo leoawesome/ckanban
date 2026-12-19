@@ -5,7 +5,8 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Daemon, startDaemon, until } from "./daemon";
+import { type Daemon, until } from "./daemon";
+import { startLegacyDaemon as startDaemon } from "./legacy-team";
 import { readJsonl } from "./files";
 import { Scripts, type Step, scriptDir, settled, view } from "./runs";
 

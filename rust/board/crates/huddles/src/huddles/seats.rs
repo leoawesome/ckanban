@@ -378,7 +378,8 @@ mod tests {
         );
         let team = Arc::new(Team::new(&root));
         team.set_ais(Arc::new(Ready));
-        team.save_preset("b", Some(&json!({ "name": "picky", "prompt": "Check.", "provider": "codex", "providerPicked": true })), Some(&json!("board"))).unwrap();
+        std::fs::write(root.join("huddle-presets.json"), r#"[{"name":"picky","aiOf":"codex","provider":"codex"},{"name":"solo","aiOf":"claude","provider":"claude"}]"#).unwrap();
+        crate::team::bots::Store::new(&root).initialize().unwrap();
         let hs = Huddles::new(&root, team);
         hs.attach(tickets.clone(), Arc::new(crate::api::StandIn));
         Board { _d: d, root, tickets, hs }
@@ -427,7 +428,7 @@ mod tests {
     #[test]
     fn a_claude_only_seat_whose_runs_end_signed_out_says_so_once_across_retries() {
         let b = board();
-        b.hs.team.save_preset("b", Some(&json!({ "name": "solo", "prompt": "Check.", "provider": "claude", "providerPicked": false })), Some(&json!("board"))).unwrap();
+
         let mut m = Map::new();
         m.insert("title".into(), "Signed out".into());
         m.insert("body".into(), "Host.".into());

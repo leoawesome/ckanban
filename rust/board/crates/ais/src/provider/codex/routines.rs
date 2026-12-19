@@ -1,0 +1,71 @@
+use super::CodexProvider;
+use crate::provider::{CODEX, Providers, routines::*};
+use std::{os::unix::fs::PermissionsExt, sync::Arc};
+
+#[tokio::test]
+async fn isolated_thread_before_any_source() {
+    let d = tempfile::tempdir().unwrap();
+    let bin = d.path().join("codex");
+    for isolated in [false, true] {
+        let program = r#"#!/bin/sh
+set -eu
+dir=$(dirname "$0")
+test "$1" = app-server
+read -r init
+echo '{"id":1,"result":{}}'
+read -r ready
+read -r start
+echo "$start" >"$dir/start"
+echo '{"id":2,"result":{"isolatedDynamicTools":ISOLATED,"thread":{"id":"abc","ephemeral":true,"model":"test","environments":[]}}}'
+read -r turn
+echo "$turn" >"$dir/turn"
+echo '{"id":3,"result":{}}'
+echo '{"method":"thread/tokenUsage/updated","params":{"threadId":"abc","tokenUsage":{"total":{"totalTokens":15}}}}'
+echo '{"method":"item/completed","params":{"threadId":"abc","item":{"type":"agentMessage","text":"[{\"source\":\"a\",\"fact\":\"Private fact\"}]"}}}'
+echo '{"method":"turn/completed","params":{"threadId":"abc","turn":{"status":"completed"}}}'
+"#.replace("ISOLATED", if isolated {"true"}else{"false"});
+        std::fs::write(&bin, program).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let p = Providers::with(vec![Arc::new(CodexProvider::new(bin.to_str().unwrap()))]);
+        let w = Worker {
+            providers: &p,
+            agent: Agent {
+                provider: CODEX,
+                model: "test",
+                effort: Some("low"),
+            },
+        };
+        assert!(matches!(w.available(Kind::Outside, false).await, Err(Failure::Unavailable(_))));
+        assert_eq!(d.path().join("start").exists(), isolated);
+        let source = Source {
+            board: "b".into(),
+            kind: Kind::OwnerChat,
+            id: "a".into(),
+            revision: "2".into(),
+            text: "Private fact".into(),
+        };
+        let r = w
+            .memory(
+                Notes {
+                    outside: false,
+                    board: "b",
+                    revision: "3",
+                    text: "",
+                    protected: &[],
+                },
+                &[source],
+            )
+            .await;
+        let start = std::fs::read_to_string(d.path().join("start")).unwrap();
+        assert!(start.contains("\"isolatedDynamicTools\":true") && start.contains("\"dynamicTools\":[]") && !start.contains("Private"));
+        if isolated {
+            assert_eq!(r.result.unwrap().additions[0].fact, "Private fact");
+            assert_eq!(r.usage.tokens, Some(15));
+            let turn = std::fs::read_to_string(d.path().join("turn")).unwrap();
+            assert!(turn.contains("Private fact") && turn.contains("\"effort\":\"low\""));
+        } else {
+            assert!(matches!(r.result, Err(Failure::Unavailable(_))));
+            assert!(!d.path().join("turn").exists());
+        }
+    }
+}

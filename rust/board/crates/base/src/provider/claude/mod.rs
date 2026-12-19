@@ -157,6 +157,8 @@ fn ty(e: &Value) -> Option<&str> {
 }
 
 impl Provider for ClaudeProvider {
+    fn routine_program(&self) -> Option<String> { Some(self.bin.clone()) }
+
     fn id(&self) -> &'static str {
         "claude"
     }

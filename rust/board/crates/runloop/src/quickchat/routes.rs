@@ -63,7 +63,7 @@ fn from(e: ChatError) -> Reply {
 /// The route parts after `/api` (decoded), when this is a quick chat route: `profiles`, slug, `chats`, ...
 pub fn parts_of(path: &str) -> Option<Vec<String>> {
     let raw: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
-    if raw.len() < 4 || raw[0] != "api" || raw[1] != "profiles" || raw[3] != "chats" {
+    if raw.len() < 4 || raw[0] != "api" || raw[1] != "profiles" || !matches!(raw[3],"chats"|"bot-homes") {
         return None;
     }
     let mut out = Vec::with_capacity(raw.len() - 1);
@@ -125,6 +125,18 @@ impl QuickChats {
         let Some(parts) = parts_of(&req.path) else { return err(400, "bad path") };
         let m = req.method.as_str();
         let slug = parts[1].clone();
+        if parts[2]=="bot-homes" {
+            if !user().await {return err(403,refusal("Bot profiles"))}
+            let me=self.clone();
+            return blocking(move || {
+                let body=match req.body {Ok(Some(b))=>b,_=>return err(400,"Expected JSON")};
+                if req.method!="POST" || !slug.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b,b'-'|b'_')) || slug.is_empty() || me.profile(&slug).is_none(){return err(404,"Unknown board or method")}
+                match me.bot_request(&slug,&parts[3..],body){
+                    Ok(v)=>reply(200,v),
+                    Err(e)=>err(if e.to_string().contains("changed"){409}else{400},e.to_string())
+                }
+            }).await.unwrap_or_else(||err(500,"Bot request failed"));
+        }
         let me = self.clone();
         let s1 = slug.clone();
         if !blocking(move || me.profile(&s1).is_some()).await.unwrap_or(false) {
@@ -173,7 +185,7 @@ impl QuickChats {
             let me = self.clone();
             let text = text_of(&b);
             return blocking(move || {
-                let fields = match me.fields_for(&slug, ai.as_deref().unwrap_or(crate::provider::CLAUDE)) {
+                let fields = match me.new_chat_fields(&slug, ai.as_deref()) {
                     Ok(f) => f,
                     Err(e) => return from(e),
                 };
@@ -196,6 +208,17 @@ impl QuickChats {
         let (s1, c1) = (slug.clone(), cid.clone());
         let Some(Some(chat)) = blocking(move || me.get(&s1, &c1)).await else { return err(404, "chat not found") };
         let sub = parts.get(4).map(String::as_str);
+        if chat.contains_key("botId") {
+            if matches!(sub,Some("ticket"|"ticket-draft"|"fork"|"rewind"|"rewind-undo")) || m=="DELETE" || (m=="PATCH" && req.body.as_ref().ok().and_then(Option::as_ref).is_some_and(|b|b.get("ai").is_some())){
+                return err(409,"Keep the home chat with its bot. Change Agent in the profile.")
+            }
+            if sub==Some("conversation") && m=="GET" {
+                let before=query_get(q,"before").and_then(|x|x.parse().ok());
+                let limit=query_get(q,"limit").and_then(|x|x.parse().ok()).unwrap_or(20);
+                let me=self.clone();
+                return blocking(move || me.home_conversation(&slug,&cid,&chat,before,limit).map_or_else(|e|err(500,e.to_string()),|v|reply(200,v))).await.unwrap_or_else(||err(500,"Chat read failed"))
+            }
+        }
         match (parts.len(), sub, m) {
             (4, _, "GET") => reply(200, self.view(&slug, &chat)),
             // The Context panel: how much of Claude's memory the chat fills (GET cached, POST checks now).

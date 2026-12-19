@@ -94,6 +94,8 @@
       "required": ["handle", "role", "preset", "prompt", "model", "mode", "lead", "canEdit", "workspace", "sessionId", "status", "kind", "cursor", "joinedAt"],
       "properties": {
         "handle": { "type": "string", "minLength": 1, "description": "Unique in the huddle, used in @mentions: main, you, reviewer, qa-1." },
+        "botId": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+        "roleId": { "type": "string" },
         "role": { "type": "string" },
         "preset": { "type": ["string", "null"] },
         "prompt": { "type": "string", "description": "Empty for @you and invited ticket mains." },

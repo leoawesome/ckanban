@@ -1,3 +1,4 @@
+import { BotEditor, BotProfile } from "./BotProfile";
 // The Team tab: three tabs, Teammates, Squads and Memory. Teammates is one list (TeammateList.tsx) and a teammate's page
 // (TeammatePage.tsx) side by side on a desktop, the list then the page on a phone or in a narrow panel. Every change
 // goes through a sheet (TeamSheets.tsx, MemoryTab.tsx, RunsOnSheet.tsx). Squads lists who is invited to a meeting and
@@ -244,7 +245,7 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
     try {
       const saved = await api.setDefaultTeammate(slug, m.name, inherit ? "inherit" : "board", team);
       await reloadMates();
-      toast(`@${saved.default} starts at every new desk now`, { tone: "ok" });
+      toast(`@${mates.find(row => row.name === saved.default)?.handle ?? saved.default} starts at every new desk now`, { tone: "ok" });
     } catch (e) {
       await reloadMates();
       toast((e as Error).message, { tone: "error" });
@@ -290,11 +291,12 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
     });
   };
 
+  const bots = team?.coreRevision != null || !!team?.legacyOwners || mates.some(m => m.botId);
   const tabs = (
     <div className="tp-tabs" role="tablist" aria-label="Team">
       {([["teammates", "Teammates"], ["squads", "Squads"], ["memory", "Memory"]] as const).map(([id, label]) => (
         <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => ask.leave(() => { setView(id); setErr(null); setProposal(null); setPhoneOpen(false); })}>
-          {label}
+          {bots && id === "teammates" ? "Your bots" : label}
           {id === "squads" && liveCount > 0 && <span className="tab-count ok">{liveCount} live</span>}
           {id === "memory" && !!learned?.newCount && <span className="tab-count">{learned.newCount} new</span>}
         </button>
@@ -302,16 +304,16 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
     </div>
   );
   const showPage = view === "teammates" && stacked && phoneOpen;
-  const nobody = team && nobodyCanWork(team.teammates);
+  const nobody = !bots && team && nobodyCanWork(team.teammates);
 
   return (
     <div className="team tp" ref={setRoot}>
       {!showPage && (
         <div className={`tp-top${stacked ? " stacked" : ""}`}>
-          {phone ? <div className="tp-top-row"><b className="tp-name">Team</b><button type="button" className="icon-btn tp-add" onClick={addTeammate} aria-label="Add a teammate"><PlusIcon size={20} /></button></div>
+          {phone ? <div className="tp-top-row"><b className="tp-name">Team</b><button type="button" className="icon-btn tp-add" onClick={addTeammate} aria-label={bots ? "Add bot" : "Add a teammate"}><PlusIcon size={20} /></button></div>
             : null}
-          {stacked && !phone ? <div className="tp-top-row">{tabs}<button type="button" className="icon-btn tp-add" onClick={addTeammate} aria-label="Add a teammate"><PlusIcon size={20} /></button></div> : tabs}
-          {!stacked && <><span className="spacer" />{err && <span className="team-err" role="alert" title={err}>{err}</span>}<button type="button" className="btn primary" onClick={addTeammate}>Add a teammate</button></>}
+          {stacked && !phone ? <div className="tp-top-row">{tabs}<button type="button" className="icon-btn tp-add" onClick={addTeammate} aria-label={bots ? "Add bot" : "Add a teammate"}><PlusIcon size={20} /></button></div> : tabs}
+          {!stacked && <><span className="spacer" />{err && <span className="team-err" role="alert" title={err}>{err}</span>}<button type="button" className="btn primary" onClick={addTeammate}>{bots ? "Add bot" : "Add a teammate"}</button></>}
         </div>
       )}
       {stacked && err && !showPage && <p className="team-err tp-pad-s" role="alert">{err}</p>}
@@ -322,7 +324,7 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
         : !mates.length ? (
           <div className="tp-empty">
             <CloseUpDesk mate={null} height={176} plate={<span className="tp-muted">Nobody here yet</span>} />
-            <div className="tp-pad"><p className="tp-muted">No teammates on this board yet.</p><button type="button" className="btn primary" onClick={addTeammate}>Add a teammate</button></div>
+            <div className="tp-pad"><p className="tp-muted">No teammates on this board yet.</p><button type="button" className="btn primary" onClick={addTeammate}>{bots ? "Add bot" : "Add a teammate"}</button></div>
           </div>
         ) : (
           <div className={`tp-team${stacked ? " stacked" : ""}`}>
@@ -347,7 +349,7 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
                     <div className="tme-cancel"><button type="button" className="btn ghost small" onClick={() => ask.leave(() => { setProposal(null); setProposalDirty(false); })}>Cancel</button></div>
                   </TeammateEditor>
                 ) : cur ? (
-                  <TeammatePage key={cur.name} slug={slug} mate={cur} only={mates.length === 1} boardJobs={team.jobs ?? []} shared={memory.view?.lines.length ?? null}
+                  <TeammatePage profile={cur.botId ? <BotProfile key={slug + "/" + cur.botId} slug={slug} id={cur.botId} ais={gallery?.ais ?? null} refreshTeam={() => void reloadMates()} /> : null} key={cur.name} slug={slug} mate={cur} only={mates.length === 1} boardJobs={team.jobs ?? []} shared={memory.view?.lines.length ?? null}
                     usage={usage?.teammates[cur.name]} refresh={refresh}
                     actions={{
                       onEdit: () => setSheet({ kind: "edit", slug, mate: cur }),
@@ -388,7 +390,9 @@ export function TeamTab({ slug, boardName, active, openTicket, request, onStartH
       )}
 
       {ask.dialog}
-      {adding && (
+      {adding && bots && <BotEditor key={slug} slug={slug} ais={gallery?.ais ?? null} onClose={() => setAdding(false)}
+        saved={(id) => { setAdding(false); void reloadMates(); loadGallery(); openMate(id); }} />}
+      {adding && team && !bots && (
         <AddTeammate slug={slug} onClose={() => setAdding(false)} onJoined={(name) => { void reloadMates(); loadPresets(); loadGallery(); if (name) { setAdding(false); openMate(name); } }}
           onOpen={(name) => { setAdding(false); openMate(name); }} />
       )}

@@ -156,7 +156,7 @@ pub struct People {
 
 impl People {
     pub fn of(team: Option<Arc<Team>>, slug: &str) -> People {
-        let who = team.as_ref().map(|t| t.who(slug)).filter(|w| !w.rows.is_empty());
+        let who = team.as_ref().map(|t| t.who(slug)).filter(|w| w.personal || !w.rows.is_empty());
         People { who, team, ..Default::default() }
     }
 

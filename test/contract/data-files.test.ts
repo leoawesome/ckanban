@@ -9,7 +9,8 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Daemon, startDaemon, until } from "./daemon";
+import { type Daemon, until } from "./daemon";
+import { startAgentDaemon as startDaemon } from "./huddle-bots";
 import { PHONE_ADDRESS } from "./phone";
 import { documentedPaths, filesUnder, parseTicketFile, pathRegex, readJsonl } from "./files";
 import { schemaProblems } from "./schema";
