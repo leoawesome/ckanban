@@ -72,11 +72,18 @@ function CodeView({ file, scroller }: { file: FileContent; scroller: React.RefOb
   );
 }
 
+type FilesProps = { slug: string; ticket?: string | null; refreshSignal: number; narrow?: boolean; phonePanel?: boolean };
+
 /**
  * Read-only tree of the board folder, or with `ticket` of that ticket's copy of it (gitignored entries hidden), with a
  * file viewer. `narrow`: the tree above the file instead of beside it (the side panel column).
  */
-export function FilesView({ slug, ticket = null, refreshSignal, narrow = false, phonePanel = false }: { slug: string; ticket?: string | null; refreshSignal: number; narrow?: boolean; phonePanel?: boolean }) {
+export function FilesView(props: FilesProps) {
+  // Even returning to the same board or ticket starts a fresh visit.
+  return <FilesVisit key={JSON.stringify([props.slug, props.ticket])} {...props} />;
+}
+
+function FilesVisit({ slug, ticket = null, refreshSignal, narrow = false, phonePanel = false }: FilesProps) {
   const [dirs, setDirs] = useState<Map<string, Dir>>(new Map());
   // Entries a capped folder didn't send (the server sends at most 2,000 per folder).
   const [more, setMore] = useState<Map<string, number>>(new Map());
@@ -102,14 +109,25 @@ export function FilesView({ slug, ticket = null, refreshSignal, narrow = false, 
   useBackEntry(phonePreview, backToFiles);
   useLayer(backToFiles, { active: phonePreview });
 
+  // Root and expanded folders refresh independently, sometimes more than once.
+  const pending = useRef(new Map<string, symbol>());
   const load = useCallback((path: string) => {
+    const request = Symbol();
+    pending.current.set(path, request);
     setDirs((m) => new Map(m).set(path, "loading"));
-    api.files(slug, path, ticket)
-      .then((r) => {
+    api.files(slug, path, ticket).then(
+      (r) => {
+        if (pending.current.get(path) !== request) return;
+        pending.current.delete(path);
         setDirs((m) => new Map(m).set(path, r.entries));
         setMore((m) => new Map(m).set(path, r.more ?? 0));
-      })
-      .catch((e) => setDirs((m) => new Map(m).set(path, { error: e.message })));
+      },
+      (e) => {
+        if (pending.current.get(path) !== request) return;
+        pending.current.delete(path);
+        setDirs((m) => new Map(m).set(path, { error: e.message }));
+      },
+    );
   }, [slug, ticket]);
 
   // Refresh can read the same path twice, so compare requests by order.

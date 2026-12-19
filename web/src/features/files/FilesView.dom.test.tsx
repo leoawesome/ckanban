@@ -11,13 +11,21 @@ const reads: ReturnType<typeof read>[] = [];
 function read(path: string) {
   return { path, ...Promise.withResolvers<FileContent>() };
 }
+type Listing = { entries: { path: string; name: string; type: string }[]; more?: number };
+const folders: { target: [string, string, string | null]; result: PromiseWithResolvers<Listing> }[] = [];
+let deferFolders = false;
 const openFile = mock(async () => ({ ok: true }));
 const copy = mock(async () => {});
 mock.module("../../lib/api", () => ({
   copy,
   api: {
     openFile,
-    files: async () => ({ entries: [draft, approved].map(path => ({ path, name: path, type: "file" })) }),
+    files: async (...target: [string, string, string | null]) => {
+      if (!deferFolders) return { entries: [draft, approved].map(path => ({ path, name: path, type: "file" })) };
+      const result = Promise.withResolvers<Listing>();
+      folders.push({ target, result });
+      return result.promise;
+    },
     file: (_slug: string, path: string) => {
       const request = read(path);
       reads.push(request);
@@ -33,6 +41,8 @@ afterEach(() => {
   act(() => root.unmount());
   document.body.replaceChildren();
   reads.length = 0;
+  folders.length = 0;
+  deferFolders = false;
   copy.mockClear();
   openFile.mockClear();
 });
@@ -103,3 +113,74 @@ for (const phonePanel of [false, true]) {
     expect(document.activeElement === row).toBe(true);
   });
 }
+
+function directoryView() {
+  deferFolders = true;
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  return (refreshSignal: number, slug = "sample", ticket: string | null = null) =>
+    act(async () => root.render(createElement(FilesView, { slug, ticket, refreshSignal })));
+}
+
+function listing(index: number, names: string[], more = 0, type = "file") {
+  const { target: [, parent], result } = folders[index];
+  return act(async () => result.resolve({
+    entries: names.map(name => ({ name, path: parent ? parent + "/" + name : name, type })), more,
+  }));
+}
+
+test("repeated root refresh keeps the latest rows, count and error until retry", async () => {
+  const render = directoryView();
+  await render(0);
+  await render(1);
+  await render(2);
+  await listing(2, ["Current"], 7);
+  await listing(0, ["Old"], 88);
+  expect(document.body.textContent).toContain("Current");
+  expect(document.body.textContent).toContain("7 more files");
+  await act(async () => folders[1].result.reject(new Error("late")));
+  expect(document.body.textContent).toContain("Current");
+  await render(3);
+  await render(4);
+  await act(async () => folders[4].result.reject(new Error("Offline")));
+  await listing(3, ["Old"]);
+  expect(document.body.textContent).toContain("Offline");
+  await render(5);
+  await listing(5, ["Recovered"]);
+  expect(document.body.textContent).toContain("Recovered");
+  expect(document.body.textContent).not.toContain("more files");
+  expect(folders.map(f => f.target)).toEqual(Array(6).fill(["sample", "", null]));
+});
+
+test("refresh tracks each expanded folder independently across collapse and reopen", async () => {
+  const render = directoryView();
+  const toggle = (name: string) => act(async () => document.querySelector<HTMLButtonElement>(`[data-path="${name}"]`)!.click());
+  await render(0, "b", "t");
+  await listing(0, ["A", "B"], 0, "dir");
+  await toggle("A");
+  await toggle("B");
+  await render(1, "b", "t");
+  await listing(3, ["A", "B"], 0, "dir");
+  await toggle("A");
+  await listing(5, ["Second"], 3);
+  await listing(1, ["Stale"]);
+  await toggle("A");
+  expect(document.body.textContent).toContain("Loading…");
+  await listing(4, ["First"], 2);
+  await act(async () => folders[2].result.reject(new Error("late")));
+  expect(folders.map(f => f.target)).toEqual(["", "A", "B", "", "A", "B"].map(p => ["b", p, "t"]));
+  for (const label of ["First", "Second", "2 more files", "3 more files"]) expect(document.body.textContent).toContain(label);
+});
+
+test("a new board or ticket visit starts with its own root even with an unchanged refresh signal", async () => {
+  const render = directoryView();
+  await render(0, "a", "one");
+  await render(0, "a", "two");
+  await render(0, "b", "two");
+  await render(0, "a", "two");
+  expect(folders.map(f => f.target)).toEqual([["a", "", "one"], ["a", "", "two"], ["b", "", "two"], ["a", "", "two"]]);
+  await listing(3, ["Current"]);
+  await listing(1, ["Old"]);
+  await listing(0, ["Older"]);
+  await act(async () => folders[2].result.reject(new Error("late")));
+  expect(document.body.textContent).toContain("Current");
+});
