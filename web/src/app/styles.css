@@ -5073,7 +5073,7 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   /* 16px in the cap field, so iPhone doesn't zoom in when it gets focus. */
   .menu-sheet .cap-input input { width: 136px; font-size: var(--fs-lg); padding: var(--sp-2h) var(--sp-3); }
   .menu-sheet .select-item { align-items: center; white-space: normal; padding: var(--sp-3) var(--sp-4) var(--sp-3) var(--sp-3); }
-  /* More sheet: the plan usage list above the items; rows stack (face, name and chips, then the two cells). */
+  /* More sheet: the separate plan usage list; rows stack (face, name and chips, then the two cells). */
   .usage-box { border: 1px solid var(--border); border-radius: var(--r-md); margin: 0 var(--sp-2) var(--sp-2h); padding: var(--sp-2) var(--sp-4) var(--sp-3h); }
   .usage-box .plan-head { margin-bottom: var(--sp-2); }
   .usage-box .plan-refresh, .usage-box .plan-back { width: var(--tap); height: var(--tap); }
@@ -5089,16 +5089,38 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .usage-box .acct-seg button { min-height: var(--tap); min-width: var(--tap); }
   .usage-box .acct-fix .btn { min-height: var(--tap); }
 
-  /* More sheet: a title row with Close, one icon column, rarely used items folded under "More tools". */
+  /* Shared phone sheets. */
   .sheet-grip { width: 40px; height: 5px; background: color-mix(in srgb, var(--muted) 45%, transparent); }
   .sheet-head { display: flex; align-items: center; padding: 0 var(--sp-1) var(--sp-2) var(--sp-4); }
   .sheet-title { flex: 1; font-weight: 700; font-size: var(--fs-md); }
   .sheet-close { width: var(--tap); height: var(--tap); }
   .sheet-item { min-height: 44px; padding: var(--sp-3h) var(--sp-4); }
   .sheet-icon { width: 18px; flex: none; display: inline-flex; justify-content: center; color: var(--muted); }
-  .sheet-fold { border-top: 1px solid var(--border); border-radius: 0; margin-top: var(--sp-2); }
-  .sheet-fold .sheet-label { flex: none; }
-  .sheet-fold-names { flex: 1; min-width: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* Keep the grip and Close outside the scrolling list, including on long usage pages. */
+  .phone-more { height: 80dvh; overflow: hidden; }
+  .phone-more .sheet-head { border-bottom: 1px solid var(--border); }
+  .more-content { overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-4) var(--sp-3); }
+  .more-content h3 { margin: var(--sp-5) var(--sp-2) var(--sp-2h); color: var(--muted); font-size: var(--fs-sm); }
+  .more-content .sheet-item { width: 100%; gap: var(--sp-3); padding: var(--sp-3) var(--sp-2); min-height: var(--tap); border-radius: 0; border-bottom: 1px solid var(--border); }
+  .more-content .sheet-item > svg { color: var(--muted); flex: none; }
+  .more-content .sheet-label { overflow-wrap: anywhere; }
+  .more-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3); }
+  .more-grid .sheet-item, .more-content .more-usage { background: var(--bg); border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-3h); font-size: var(--fs-md); font-weight: 600; }
+  .more-grid .sheet-item { min-height: calc(var(--tap) + var(--sp-3)); flex-wrap: wrap; }
+  .more-grid .sheet-label { flex: auto; }
+  .more-grid .tab-counts { flex-wrap: wrap; }
+  .more-grid .tab-count { margin: 0; }
+  .more-content .more-usage { margin-top: var(--sp-4); }
+  .more-usage small { display: block; font-size: var(--fs-xs); }
+  .more-usage small:first-child { color: var(--muted); font-weight: 400; }
+  .more-usage .need-chip { margin-top: var(--sp-2); width: fit-content; }
+  .phone-more .sheet-item:is(:hover, :active) { background: var(--accent-soft); }
+  .phone-more button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .phone-more .theme-seg { flex-wrap: wrap; }
+  .phone-more .theme-opt { padding-inline: var(--sp-2); }
+  .phone-more .usage-box { border: 0; margin: 0; padding: 0; }
+  .phone-more .plan-head h4 { display: none; }
 
   /* Board: the top bar 🔍 opens the search and filter panel under the top bar (field + Done, the chips, then search
      everywhere); a dot on 🔍 while a search or filter is on and the panel is closed. */

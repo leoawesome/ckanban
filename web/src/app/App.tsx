@@ -30,7 +30,7 @@ import { AlertsBell } from "../features/helper/AlertsBell";
 import { startPushClient } from "../features/helper/push";
 import { PushPrompt } from "../features/helper/PushPrompt";
 import { PhoneAccessDialog } from "../features/settings/PhoneAccessDialog";
-import { MoreSheet, PHONE_TAB_NAMES, PhoneNav, type PhoneTab } from "./PhoneNav";
+import { PhoneMore, PHONE_TAB_NAMES, PhoneNav, type PhoneTab } from "./PhoneNav";
 import { useAppBadge } from "../features/helper/appBadge";
 import { useBoardSounds } from "../features/helper/useBoardSounds";
 import { useShipEvents } from "../features/ship/useShipEvents";
@@ -47,7 +47,7 @@ import { aiName, askFace, cantLine } from "../features/quickchat/floatingAis";
 import { useSavedAvatars } from "../features/avatar/AvatarFace";
 import { usePhone } from "../hooks/usePhone";
 import { StatusPill, UsageBox, type UsageRequest } from "../features/usage/UsagePill";
-import { useUsageAlert } from "../features/usage/PlanUsage";
+import { useUsageSummary } from "../features/usage/PlanUsage";
 import { LowDiskBanner } from "../features/disk/LowDiskBanner";
 import { UpdateBanner } from "../features/update/UpdateBanner";
 import { BoardDownStrip, useBoardDown } from "../features/offline/BoardDownStrip";
@@ -208,7 +208,7 @@ export function App() {
   // Plan usage and the plan's totals: the header pill, and the More sheet on phones.
   const usage = useUsage();
   // The More dot also lights when the Claude account in use, Chrome's, or another AI is full (phone only shows it).
-  const usageAlert = useUsageAlert(usage);
+  const { alert: usageAlert, count: accountCount } = useUsageSummary(usage);
   const [boardSwitcher, setBoardSwitcher] = useState(false);
   // Command to type into the Terminal panel (e.g. "claude mcp login x"); n makes repeats count.
   const [panelCommand, setPanelCommand] = useState<{ text: string; n: number } | null>(null);
@@ -331,8 +331,8 @@ export function App() {
   // An added Claude account's sign-in sheet opened from the More sheet's usage box: the More sheet steps aside.
   const accountSignIn = useSignInRequest();
   useEffect(() => {
-    if (accountSignIn) setMoreOpen(false);
-  }, [accountSignIn]);
+    if (!phone || accountSignIn) setMoreOpen(false);
+  }, [phone, accountSignIn]);
   const [phoneAccess, setPhoneAccess] = useState(false);
   // "push": opened from the Get started checklist, on the Phone push setting.
   const [notifications, setNotifications] = useState<boolean | "push">(false);
@@ -955,11 +955,9 @@ export function App() {
   // Search). Find links is only in action search (⌘K or the phone's search button): it starts a Claude scan when opened.
   const browsersTitle = "Add board browsers, sign in, and pick which browsers each board uses";
   const browsersItem: MenuItem = { label: "Browsers", icon: <GlobeIcon />, onSelect: () => setBrowsersOpen(true), title: browsersTitle };
-  // The phone's More sheet: Search and the everyday items first; the rest fold under "More tools" (Connections stays out
-  // while it needs you). Keyboard shortcuts don't apply on a phone, and Alerts are on the phone's Inbox tab.
-  const PHONE_MAIN = ["Notifications", "Schedules", "Automations", "Board settings"];
   const teamNews = liveHuddles > 0 || learnedNew > 0;
-  const phoneMain: MenuItem[] = [
+  const phoneItems: MenuItem[] = [
+    ...menuItems,
     // Team has no tab of its own on a phone: it is the sheet's first item, with the chips the desktop Team button has.
     ...(profile ? [{
       label: "Team", icon: <TeamIcon />, onSelect: () => showPhoneTab("team"), title: "Teammates, squads, huddles and lessons",
@@ -970,16 +968,10 @@ export function App() {
         </span>
       ) : null,
     }] : []),
-    // Terminal and Files right after Team, as in the panels mockup (one at a time, full screen).
-    ...toolItems,
     { label: "Search", icon: <SearchIcon />, onSelect: () => setCommandBar(true), title: "Find tickets on every board, actions and boards" },
     browsersItem,
     ...(profile ? [{ label: "Looks", icon: <LooksIcon />, onSelect: looks.openList, title: "Other ways to draw this board" }] : []),
-    ...PHONE_MAIN.flatMap((l) => menuItems.filter((i) => i.label === l)),
-    ...(mcpAttention > 0 ? menuItems.filter((i) => i.label === "Connections") : []),
-  ].map((i) => ({ ...i, separator: false }));
-  const phoneRare = menuItems.filter((i) => !phoneMain.some((m) => m.label === i.label) && i.label !== "Keyboard shortcuts" && i.label !== "Alerts")
-    .map((i) => ({ ...i, separator: false }));
+  ];
   const menuAlert = scheduleFails > 0 || mcpAttention > 0;
   const menuFooter = version && version.version !== "dev" ? `ckanban v${version.version} · by Leo` : "by Leo";
   const {
@@ -1333,8 +1325,10 @@ export function App() {
           moreSays={[teamNews ? teamButtonText(liveHuddles, learnedNew).label : null, usageAlert].filter(Boolean).join("; ") || undefined} />
       )}
       {looks.dialog}
-      {moreOpen && <MoreSheet items={phoneMain} rare={phoneRare} footer={menuFooter} onClose={() => setMoreOpen(false)}
-        top={<UsageBox start={moreAccounts ? "accounts" : "list"} state={usage} board={!profile ? undefined : !ticketsLoaded ? null : { ...running, queued, awake }} />} bottom={<ThemePicker />} />}
+      {phone && moreOpen && <PhoneMore items={phoneItems} scheduleFails={scheduleFails} connections={mcpAttention}
+        accounts={accountCount} runs={ticketsLoaded ? running.runs : null} warning={usageAlert} startUsage={moreAccounts}
+        footer={menuFooter} onClose={() => setMoreOpen(false)}
+        usage={<UsageBox start={moreAccounts ? "accounts" : "list"} state={usage} board={!profile ? undefined : !ticketsLoaded ? null : { ...running, queued, awake }} />} bottom={<ThemePicker />} />}
       {phoneAccess && (
         <PhoneAccessDialog onClose={() => setPhoneAccess(false)}
           onOpenTicket={(board, id) => {

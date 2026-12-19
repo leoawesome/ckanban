@@ -115,7 +115,6 @@ function PopList({ state, rows, accounts, board, views }: {
 export function UsageBox({ state, board, start }: { state: UsageState; board?: BoardRuns | null; start?: UsageView }) {
   const { rows, accounts } = usePlanRows(state);
   const views = useViews(start);
-  useWantUsage();
   return (
     <div className="usage-box">
       {views.view === "list" ? (

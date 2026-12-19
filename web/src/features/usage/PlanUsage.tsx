@@ -39,8 +39,9 @@ export function usePlanRows(state: UsageState): { rows: PlanRow[]; accounts: Cla
 }
 
 /** The phone More dot's part: "Claude B is full" when the account in use, Chrome's or another AI is full. */
-export function useUsageAlert(state: UsageState): string | null {
-  return moreUsageAlert(usePlanRows(state).rows);
+export function useUsageSummary(state: UsageState) {
+  const { rows } = usePlanRows(state);
+  return { alert: moreUsageAlert(rows), count: rows.length };
 }
 
 /** Ask for everything again: Claude's usage, the accounts and the other AIs (the refresh button). */
