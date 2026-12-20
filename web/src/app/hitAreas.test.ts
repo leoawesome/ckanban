@@ -60,3 +60,10 @@ test("the tile header's plus keeps a full phone tap without growing the header o
   expect(ring).toMatch(/width: var\(--tap\); height: var\(--tap\)/);
   expect(rules.some(rule => !rule.split("{")[0].includes("::after") && rule.includes("position: relative"))).toBe(true);
 });
+
+for (const selector of [".changes-back", ".output-back"]) {
+  test(`${selector} goes back to the file list from a full phone tap without relying on pointer type`, () => {
+    const rules = phone(css).split("}").filter(rule => rule.split("{")[0].split(",").some(s => s.trim() === selector));
+    expect(rules.some(rule => rule.includes("min-height: var(--tap)"))).toBe(true);
+  });
+}

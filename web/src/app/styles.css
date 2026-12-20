@@ -3547,6 +3547,10 @@ button.device-ticket { min-height: var(--sp-6); }
   position: sticky; left: 0; display: inline-flex; align-items: center; gap: var(--sp-1); min-height: 40px; padding: 0 var(--sp-3h); border: 0; background: none;
   color: var(--accent-text); font: inherit; font-size: var(--fs-md); font-weight: 600; cursor: pointer;
 }
+/* Back to the file list from Changes or Outputs: a full phone tap for any pointer, so a tap near the edge doesn't hit the heading. */
+@media (max-width: 720px) {
+  .changes-back, .output-back { min-height: var(--tap); }
+}
 /* Text whose detail opens on hover and on a tap (TapTip.tsx). */
 .tap-tip { position: relative; display: inline-flex; min-width: 0; }
 .tap-tip-btn {
