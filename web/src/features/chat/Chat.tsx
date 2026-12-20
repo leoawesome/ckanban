@@ -71,7 +71,7 @@ import { IdeasCard } from "../ideas/IdeasCard";
 import { ideaGroups } from "../ideas/ideasText";
 import { ShapeCard } from "./ShapeCard";
 import { shapeWaiting } from "./shapeText";
-import { fromAutomation, fromTicket, labelOutside, layoutTurns, outsideKey, placeByTime, plainActivity, splitFolded, stepsSummary, type TurnLayout } from "./chatTurns";
+import { fromAutomation, fromTicket, labelOutside, chatTimeline, outsideKey, placeByTime, plainActivity, splitFolded, stepsSummary, type TurnLayout } from "./chatTurns";
 import { DockedLive } from "./ComposerStrip";
 import { dockShown, needsYou } from "./stripRules";
 import { ASKED_IN_WORDS, attentionGoal, REPLY } from "../board/attentionGoal";
@@ -950,7 +950,11 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // A branched ticket: a divider marks where the copied conversation ends.
   const bp = ticket.branchPoint ?? undefined;
   const branchedFrom = ticket.branchedFrom ? tickets.find((t) => t.id === ticket.branchedFrom) : undefined;
-  const blocks = group(entries, bp?.at);
+  const grouped = group(entries, bp?.at);
+  const streaming = !!live || waitingHandoff.length > 0;
+  const { blocks, layout, deferSteps, liveStarts } = chatTimeline(grouped, speaker,
+    b => b.kind === "entry" && b.e.role === "assistant" && b.e.kind === "text" && !b.e.commandOutput && !!replyText(b.e.text),
+    streaming, b => before(b.kind === "entry" ? b.e : b.items[0], bp?.at));
   // Divider before the first block after the branch point (after all of them while nothing new was said yet).
   const firstNew = bp ? blocks.findIndex((b) => !before(b.kind === "entry" ? b.e : b.items[0], bp.at)) : -1;
   const dividerAt = !bp || page === null || page.start > 0 && firstNew === 0 ? -1 : firstNew < 0 ? blocks.length : firstNew;
@@ -1084,18 +1088,13 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     if (block) el.scrollIntoView({ block, behavior: reducedMotion() ? "auto" : "smooth" });
     setTimeout(() => el.classList.remove("attn-flash"), 2200);
   };
-  // Turns: avatar and name line on the first row of each; time dividers after long pauses.
-  const layout = layoutTurns(blocks.map((b) => {
-    const reply = b.kind === "entry" && b.e.role === "assistant" && b.e.kind === "text" && !b.e.commandOutput && !!replyText(b.e.text);
-    return { speaker: speaker(b), at: blockAt(b), reply };
-  }));
   const newestReply = layout.findLastIndex((_, i) => {
     const b = blocks[i];
     return b.kind === "entry" && b.e.role === "assistant" && b.e.kind === "text" && !b.e.commandOutput && !!replyText(b.e.text);
   });
   // Rows after the saved conversation (sent messages, the reply being written, the working row) continue Claude's turn
   // only when Claude spoke last.
-  let tail = blocks.length ? speaker(blocks[blocks.length - 1]) : "";
+  let tail = !liveStarts && blocks.length ? speaker(blocks[blocks.length - 1]) : "";
   const tailStart = () => {
     const start = tail !== "claude";
     tail = "claude";
@@ -1107,7 +1106,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // saved conversation (sent after Stop, sent again from unsent, or held for Claude's next step) makes those steps an
   // earlier reply's: the working row then shows under that message.
   const { stepsLive, workingRow } = liveProgress({
-    running, streaming: !!live || waitingHandoff.length > 0, lastBlock: blocks.at(-1)?.kind,
+    running, streaming, lastBlock: grouped.at(-1)?.kind,
     userAfter: userAfterSaved(pending, queued, entries), waitingOn: !!ticket.waitingOn?.length, stalled: !!stalled,
   });
   // The ring around the avatar of the turn Claude works in.
@@ -1311,6 +1310,37 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       ? [{ label: old.phoneLine, icon: <ClockIcon />, title: `${old.title} Tap to see what fills ${claude}'s memory.`, onSelect: () => setContextLocal(Date.now()) }]
       : []),
   ];
+  const drawRow = (b: Block, i: number) => {
+    const first = b.kind === "entry" ? b.e : b.items[0];
+    const old = before(first, bp?.at);
+    const author = authorOf(first.at ?? "", authors);
+    const newest = b.kind === "tools" ? i === blocks.length - 1 : i === newestReply;
+    return (
+      <Fragment key={first.uuid}>
+        {helpAt.get(i)?.map((c) => <HelpCardView key={c.id} card={c} />)}
+        {notesAt.get(i)?.map((nt) => <StatusNoteView key={nt.at} text={nt.text} />)}
+        {taskResults(i)}
+        {undoCards(i)}
+        {checkView(i)}
+        {tryView(i)}
+        {ideasView(i)}
+        {shapeView(i)}
+        {sideView(i)}
+        {guestView(i)}
+        {meetingView(i)}
+        {i === dividerAt && divider}
+        {layout[i].divider && <TimeDivider label={layout[i].divider!} />}
+        {/* Drawn again only when its deps change (see blockDeps). */}
+        {!merged.has(first) && <ChatTeammate.Provider value={author ? { handle: author, name: "@" + botName(author) } : null}><MemoBlock deps={blockDeps(b, old, layout[i], newest)} render={() => renderBlock(b, old, layout[i], newest)} /></ChatTeammate.Provider>}
+        {i === newestReply && quickShown.length > 0 && (
+          <Turn start={false} avatar={null} className="no-av">
+            <QuickReplies key={quickEntry!.uuid} replies={quickShown} onTap={(t) => send(t, { draft: false })} onEdit={editQuick} />
+          </Turn>
+        )}
+      </Fragment>
+    );
+  };
+
   return (
     <ChatTeammate.Provider value={ownerId ? { handle: ownerId, name: claude } : null}>
     <div className="chat ticket-chat">
@@ -1367,36 +1397,9 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           </div>
         )}
         {blocks.map((b, i) => {
-          const first = b.kind === "entry" ? b.e : b.items[0];
-          const old = before(first, bp?.at);
-          const author = authorOf(first.at ?? "", authors);
-          const newest = b.kind === "tools" ? i === blocks.length - 1 : i === newestReply;
-          return (
-            <Fragment key={first.uuid}>
-              {helpAt.get(i)?.map((c) => <HelpCardView key={c.id} card={c} />)}
-              {notesAt.get(i)?.map((nt) => <StatusNoteView key={nt.at} text={nt.text} />)}
-              {taskResults(i)}
-              {undoCards(i)}
-              {checkView(i)}
-              {tryView(i)}
-              {ideasView(i)}
-              {shapeView(i)}
-              {sideView(i)}
-              {guestView(i)}
-              {meetingView(i)}
-              {i === dividerAt && divider}
-              {layout[i].divider && <TimeDivider label={layout[i].divider!} />}
-              {/* Drawn again only when its deps change (see blockDeps). */}
-              {!merged.has(first) && <ChatTeammate.Provider value={author ? { handle: author, name: "@" + botName(author) } : null}><MemoBlock deps={blockDeps(b, old, layout[i], newest)} render={() => renderBlock(b, old, layout[i], newest)} /></ChatTeammate.Provider>}
-              {i === newestReply && quickShown.length > 0 && (
-                <Turn start={false} avatar={null} className="no-av">
-                  <QuickReplies key={quickEntry!.uuid} replies={quickShown} onTap={(t) => send(t, { draft: false })} onEdit={editQuick} />
-                </Turn>
-              )}
-            </Fragment>
-          );
-        })}
-        {dividerAt === blocks.length && divider}
+          if (deferSteps && i === blocks.length - 1) return null;
+          return drawRow(b, i);
+        })}        {dividerAt === blocks.length && divider}
         {helpAt.get(blocks.length)?.map((c) => <HelpCardView key={c.id} card={c} />)}
         {notesAt.get(blocks.length)?.map((nt) => <StatusNoteView key={nt.at} text={nt.text} />)}
         {taskResults(blocks.length)}
@@ -1444,6 +1447,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
             </div>
           </Turn>
         )}
+        {deferSteps && drawRow(blocks.at(-1)!, blocks.length - 1)}
         <ReplyAnnouncer live={!!live} />
         {running && !live && !!ticket.waitingOn?.length && <WaitingCard tasks={ticket.waitingOn} />}
         <SignInPauseBanner slug={slug} ticket={ticket} onError={onError} place="chat" />

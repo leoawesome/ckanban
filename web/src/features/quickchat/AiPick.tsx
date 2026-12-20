@@ -27,14 +27,12 @@ function usePopover(open: boolean, close: () => void, root: React.RefObject<HTML
 }
 
 /**
- * The chat window's header button: the teammate's face, name and a line under it; a click lists everyone to talk to
+ * The chat window's header button: the teammate's face and name; a click lists everyone to talk to
  * instead (floating or not), and "Choose who floats…".
  */
-export function AiSwitch({ ai, ais, sub, onSwitch, onChoose, request }: {
+export function AiSwitch({ ai, ais, onSwitch, onChoose, request }: {
   ai: FloatingAi | null;
   ais: FloatingAi[] | null;
-  /** The line under the name (the open chat's title, else what it does). */
-  sub: string;
   onSwitch: (id: string) => void;
   onChoose: () => void;
   /** Opens the list when it changes (⋯ "Chat with…"). */
@@ -52,7 +50,7 @@ export function AiSwitch({ ai, ais, sub, onSwitch, onChoose, request }: {
   useEffect(() => {
     if (open) requestAnimationFrame(() => (menu.current?.querySelector<HTMLElement>("[aria-checked=true]") ?? menu.current?.querySelector<HTMLElement>("[role^=menuitem]"))?.focus());
   }, [open]);
-  const name = ai ? aiName(ai, saved) : "";
+  const name = ai ? aiName(ai, saved) : "Previous chat";
   const onKey = (e: React.KeyboardEvent) => {
     const list = [...(menu.current?.querySelectorAll<HTMLElement>("[role^=menuitem]") ?? [])];
     const at = list.indexOf(document.activeElement as HTMLElement);
@@ -67,7 +65,6 @@ export function AiSwitch({ ai, ais, sub, onSwitch, onChoose, request }: {
         {ai && <ChatFace ai={ai} size={30} />}
         <span className="ai-who-text">
           <b>{name}</b>
-          <small>{sub}</small>
         </span>
         <ChevronDownIcon size={12} aria-hidden />
       </button>

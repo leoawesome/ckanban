@@ -1,3 +1,9 @@
+import type { SessionEntry } from "../../lib/api/types/chat";
+
+/** tools: a run of tool calls folded into one line; agents: a run of subagent rows. */
+export type Block = { kind: "entry"; e: SessionEntry; index: number } | { kind: "tools"; items: SessionEntry[] } | { kind: "agents"; items: SessionEntry[] }
+  | { kind: "workflows"; items: SessionEntry[] };
+
 // How the chat groups messages into turns and where time dividers go (kept DOM-free so tests can import it).
 
 /** A new avatar and name line after this long a pause, even when the same speaker goes on. */
@@ -6,7 +12,7 @@ export const GROUP_GAP_MS = 10 * 60_000;
 export const DIVIDER_GAP_MS = 60 * 60_000;
 
 /** One row of the timeline: who said it ("claude", "user", "board", "peer:<ticket>"...), when, and whether it is a reply Claude wrote. */
-export interface TurnItem { speaker: string; at: string; reply?: boolean }
+export interface TurnItem { speaker: string; at: string; reply?: boolean; face?: string | null; history?: boolean }
 
 /**
  * start: the first row of a turn (shows the avatar and name line). lastReply: the turn's last reply (its actions row
@@ -26,7 +32,7 @@ export function layoutTurns(items: TurnItem[], now = Date.now()): TurnLayout[] {
     const gap = Number.isFinite(t) && Number.isFinite(p) ? t - p : 0;
     const dayChange = Number.isFinite(t) && (!prev || (Number.isFinite(p) && dayKey(t) !== dayKey(p)));
     const divider = Number.isFinite(t) && (dayChange && !!prev || gap >= DIVIDER_GAP_MS) ? dividerLabel(it.at, now) : null;
-    const start = !prev || prev.speaker !== it.speaker || gap >= GROUP_GAP_MS || !!divider;
+    const start = !prev || prev.speaker !== it.speaker || prev.face !== it.face || prev.history !== it.history || gap >= GROUP_GAP_MS || !!divider;
     if (start) lastReply = -1;
     out.push({ start, lastReply: false, divider });
     if (it.reply) {
@@ -181,25 +187,41 @@ export function stepsSummary(items: { text: string; error?: true }[], live: "ste
   return { text: own && own !== "Working" ? own : plainActivity(activity) ?? own ?? "Working", step: `step ${n}`, failed };
 }
 
-/**
- * Ask AI only: one steps line per turn: every group of steps in a turn (start[i]: block i starts a turn) merges into one group,
- * placed after the turn's last block, so a reply reads text first and "Did 14 steps" once at its end. merge builds the
- * merged group from the turn's groups, in order. Other blocks keep their order.
- */
-export function mergeTurnSteps<B extends { kind: string }>(blocks: readonly B[], start: readonly boolean[], merge: (groups: B[]) => B): B[] {
-  const out: B[] = [];
-  let groups: B[] = [];
-  const flush = () => {
-    if (groups.length) out.push(groups.length === 1 ? groups[0] : merge(groups));
-    groups = [];
-  };
-  blocks.forEach((b, i) => {
-    if (start[i]) flush();
-    if (b.kind === "tools") groups.push(b);
-    else out.push(b);
-  });
-  flush();
-  return out;
+/** Both chats lay out one loaded page. Preserve turn boundaries from chronological order,
+ * even when moving steps to the end would change the time between adjacent messages. */
+export function chatTimeline<B extends Block>(source: B[], who: (b: B) => string, isReply: (b: B) => boolean,
+  streaming: boolean, history?: (b: B) => boolean) {
+  const turns = layoutTurns(source.map(b => {
+    const e = b.kind === "entry" ? b.e : b.items.at(-1)!;
+    return { speaker: who(b), face: e.chatFace ?? null, history: history?.(b), at: e.at };
+  }));
+  const blocks: B[] = [];
+  const layout: TurnLayout[] = [];
+  for (let i = 0; i < source.length;) {
+    const first = turns[i];
+    const start = blocks.length;
+    let steps: B | undefined;
+    do {
+      const b = source[i++];
+      if (b.kind === "tools") {
+        if (steps?.kind === "tools") {
+          for (const item of b.items) steps.items.push(item);
+        } else steps = { ...b, items: [...b.items] };
+      } else blocks.push(b);
+    } while (i < source.length && !turns[i].start);
+    if (steps) blocks.push(steps);
+    let lastReply = -1;
+    for (let j = start; j < blocks.length; j++) {
+      layout.push({ start: j === start, divider: j === start ? first.divider : null, lastReply: false });
+      if (isReply(blocks[j])) lastReply = j;
+    }
+    if (lastReply >= 0) layout[lastReply].lastReply = !(streaming && i === source.length);
+  }
+  const deferSteps = streaming && blocks.at(-1)?.kind === "tools";
+  // When steps were the only saved row, the incoming reply now starts this turn.
+  const liveStarts = deferSteps && layout[layout.length - 1].start;
+  if (liveStarts) layout[layout.length - 1].start = false;
+  return { blocks, layout, deferSteps, liveStarts };
 }
 
 /** A message another ticket's Claude sent, as the board labels it (src/runs/session.ts fromTicketText): its sender and text. */

@@ -2178,6 +2178,11 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
   /* Shown on hover or focus (the space stays, so nothing jumps); always on the newest reply. */
   .reply-actions { opacity: 0; transition: opacity var(--dur-fast); }
   .turn:hover .reply-actions, .reply-actions:focus-within, .reply-actions.newest, .reply-actions.active { opacity: 1; }
+  /* Keep earlier actions keyboard accessible without reserving an empty row between replies. */
+  .chat-log .reply-actions:not(.last-of-turn):not(.active) {
+    position: absolute; right: 0; top: 100%; z-index: 1; background: var(--surface); border-radius: var(--r-sm);
+  }
+  .chat-log .turn:not(:hover) .reply-actions:not(.last-of-turn):not(.active):not(:focus-within) { opacity: 0; pointer-events: none; }
   /* A reply right above a key or connect box keeps no hidden row: it left an empty gap over the box (as on a phone,
      where only a turn's last reply has the row). */
   .turn:has(+ .turn:not(.start) > .turn-body > .keys-box) .reply-actions:not(.newest):not(.active) { display: none; }
@@ -4989,8 +4994,13 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
 .ai-who:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ai-who > svg { color: var(--muted); flex: none; }
 .ai-who-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.ai-who-text b { font-size: var(--fs-md); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ai-who-text small { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ai-who-text b { font-size: var(--fs-md); font-weight: 600; overflow-wrap: anywhere; }
+.qc-phone .ai-who { min-height: var(--tap); gap: var(--sp-2); }
+.qc-phone .ai-menu { max-width: calc(100vw - var(--tap) - var(--sp-7)); }
+.qc-phone .qc-nav { min-width: var(--tap); }
+.ai-chat.slim .qc-nav { min-width: 34px; padding: 0; }
+.ai-chat.slim .qc-nav-label { display: none; }
+.ai-chat.slim .ai-who { gap: var(--sp-2); padding-inline: var(--sp-1); }
 .ai-menu { position: absolute; top: calc(100% + var(--sp-2)); left: 0; right: auto; width: 300px; z-index: var(--z-menu); }
 .ai-menu-head { padding: var(--sp-2h) var(--sp-3h) var(--sp-2); font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
 .ai-menu-check { width: 16px; flex: none; color: var(--accent-text); display: inline-grid; place-items: center; }
@@ -9284,12 +9294,6 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
   overflow-x: hidden; overflow-y: auto; padding: var(--sp-2) var(--sp-6) var(--sp-5);
 }
 .app:has(.ai-fab) .board.bento { padding-right: calc(var(--ai-face) + var(--sp-5) + var(--sp-5)); }
-/* The chat window open: the tiles step left of it and the third stack goes under the first two. */
-.app:has(.ai-chat) .board.bento {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  padding-right: calc(var(--ai-chat-w) + var(--ai-face) + var(--sp-5) + var(--sp-5) + var(--sp-5));
-}
-.app:has(.ai-chat) .bento-stack:last-child { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
 .bento-stack { display: flex; flex-direction: column; gap: var(--sp-4); min-width: 0; }
 .board.bento .column {
   --tile-c: var(--muted); position: relative; flex: none; min-width: 0; min-height: 0; border-radius: var(--r-bubble);

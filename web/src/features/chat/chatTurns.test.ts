@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { dividerLabel, labelOutside, layoutTurns, outsideKey, mergeTurnSteps, placeByTime, plainActivity, splitFolded, plainAction, plainStep, shortStep, stepsSummary, wakeLabel } from "./chatTurns";
+import { dividerLabel, labelOutside, layoutTurns, outsideKey, chatTimeline, type Block, placeByTime, plainActivity, splitFolded, plainAction, plainStep, shortStep, stepsSummary, wakeLabel } from "./chatTurns";
 
 const at = (min: number) => new Date(Date.UTC(2026, 9, 25, 6, 0) + min * 60_000).toISOString();
 const NOW = Date.UTC(2026, 9, 25, 8, 0);
@@ -114,23 +114,21 @@ test("plainActivity: the server's live line in the same plain words; sentences a
   for (const t of ["Running ls", "claude-in-chrome: computer"]) expect(plainActivity(t)).not.toMatch(/\bls\b|claude-in-chrome/);
 });
 
-test("mergeTurnSteps: one steps group per turn, after the turn's last block, steps in order", () => {
-  type B = { kind: string; id: string; items?: string[] };
-  const blocks: B[] = [
-    { kind: "entry", id: "u1" },
-    { kind: "tools", id: "t1", items: ["a", "b"] },
-    { kind: "entry", id: "r1" },
-    { kind: "tools", id: "t2", items: ["c"] },
-    { kind: "entry", id: "r2" },
-    { kind: "entry", id: "u2" },
-    { kind: "tools", id: "t3", items: ["d"] },
-  ];
-  const start = [true, true, false, false, false, true, true];
-  const merged = mergeTurnSteps(blocks, start, (gs) => ({ kind: "tools", id: gs[0].id, items: gs.flatMap((g) => g.items!) }));
-  expect(merged.map((b) => b.id)).toEqual(["u1", "r1", "r2", "t1", "u2", "t3"]);
-  expect(merged[3].items).toEqual(["a", "b", "c"]);
-  // Nothing to merge: the same blocks.
-  expect(mergeTurnSteps(blocks.slice(0, 3), [true, true, false], () => { throw new Error("no merge"); }).map((b) => b.id)).toEqual(["u1", "r1", "t1"]);
+test("chatTimeline keeps steps in order below the replies of their own turn", () => {
+  const entry = (text: string, role = "assistant") => ({ text, role, at: "2026-12-20T10:00:00Z" });
+  const source = [
+    { kind: "entry", e: entry("u1", "user") },
+    { kind: "tools", items: [entry("a"), entry("b")] },
+    { kind: "entry", e: entry("r1") },
+    { kind: "tools", items: [entry("c")] },
+    { kind: "entry", e: entry("r2") },
+    { kind: "entry", e: entry("u2", "user") },
+    { kind: "tools", items: [entry("d")] },
+  ] as Block[];
+  const { blocks, layout } = chatTimeline(source, b => b.kind === "entry" ? b.e.role : "assistant",
+    b => b.kind === "entry" && b.e.role === "assistant", false);
+  expect(blocks.map(b => b.kind === "entry" ? b.e.text : b.items.map(e => e.text))).toEqual(["u1", "r1", "r2", ["a", "b", "c"], "u2", ["d"]]);
+  expect(layout.map(l => l.lastReply)).toEqual([false, false, true, false, false, false]);
 });
 
 test("shortStep: a file tool's path becomes its file name; other steps stay as they are", () => {

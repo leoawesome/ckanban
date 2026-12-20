@@ -34,9 +34,9 @@ import { KeysBox } from "../connections/KeysBox";
 import { ConnectBox } from "../connections/ConnectBox";
 import { useSavedAvatars } from "../avatar/AvatarFace";
 import { AiSwitch } from "./AiPick";
-import { aiLine, aiName, kindOfId } from "./floatingAis";
+import { aiName, kindOfId } from "./floatingAis";
 import { ChatTeammate, ClaudeFace, ErrorTurn, ReplyActions, ReplyAnnouncer, StepsLine, TimeDivider, Turn, WorkingRow, useWorkingRing } from "../chat/ConvTurn";
-import { layoutTurns, mergeTurnSteps, type TurnLayout } from "../chat/chatTurns";
+import { chatTimeline, type TurnLayout } from "../chat/chatTurns";
 import { keepSame, laterCounts, MemoBlock } from "../chat/chatMemo";
 import { useChatSimpler } from "../ticket/Simpler";
 import { replyText, simplifiable } from "../ticket/simplifyText";
@@ -255,9 +255,10 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, backLabel 
     ] : []),
   ];
   const nav = <>
-    <button className="qc-nav" onClick={history} aria-haspopup="dialog"><ClockIcon size={16} aria-hidden />History</button>
+    <AiSwitch ai={info} ais={ais} onSwitch={onSwitchAi} onChoose={onChoose} request={switchRequest} />
+    <button className="qc-nav" onClick={history} aria-label="History" title="History" aria-haspopup="dialog"><ClockIcon size={16} aria-hidden /><span className={big ? "qc-nav-label" : "sr-only"}>History</span></button>
     <button className="qc-nav" onClick={newChat} aria-label="New chat" title={`New chat (${isMac ? "⌘⇧O" : "Ctrl+Shift+O"})`}>
-      <PlusIcon size={16} aria-hidden />New
+      <PlusIcon size={16} aria-hidden /><span className={big ? "qc-nav-label" : "sr-only"}>New</span>
     </button>
   </>;
   const topic = <button className="qc-title-btn" onClick={history} aria-haspopup="dialog" title="Show chat history">
@@ -342,7 +343,6 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, backLabel 
     <ChatTeammate.Provider value={orphan ? null : mate}>
       <div className="qc qc-float" ref={root} tabIndex={-1}>
         <div className="qc-float-head">
-          <AiSwitch ai={info} ais={ais} sub={info ? aiLine(info) : "New chat"} onSwitch={onSwitchAi} onChoose={onChoose} request={switchRequest} />
           {nav}
           <HeaderMenu label="Chat actions" theme={false} items={actions} />
           <button className="icon-btn qc-hbtn" onClick={onBig} aria-pressed={!!big} aria-label={big ? "Smaller window" : "Bigger window"} title={big ? "Smaller window" : "Bigger window"}>
@@ -504,7 +504,7 @@ function group(entries: SessionEntry[], showBox: (e: SessionEntry) => boolean): 
   entries.forEach((e, index) => {
     if (e.kind === "tool" || e.kind === "agent" || e.kind === "workflow") {
       const prev = out.at(-1);
-      if (prev?.kind === "tools") prev.items.push(e);
+      if (prev?.kind === "tools" && prev.items[0].chatFace === e.chatFace) prev.items.push(e);
       else out.push({ kind: "tools", items: [e] });
     } else if (e.text || e.kind === "board" || showBox(e)) out.push({ kind: "entry", e, index });
   });
@@ -982,13 +982,10 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
           const grouped = group(entries, showBox);
           const isReply = (b: Block) => b.kind === "entry" && b.e.role === "assistant" && !b.e.commandOutput && !!replyText(b.e.text);
           const who = (b: Block) => b.kind !== "entry" ? "claude" : b.e.kind === "board" ? "board" : b.e.role === "user" ? "user" : b.e.commandOutput ? "command" : "claude";
-          // A group of steps counts from its last step: a turn's steps merge into one line after its replies.
-          const at = (b: Block) => (b.kind === "entry" ? b.e.at : b.items.at(-1)!.at);
-          const starts = layoutTurns(grouped.map((b) => ({ speaker: who(b), at: at(b) }))).map((l) => l.start);
-          const blocks = mergeTurnSteps(grouped, starts, (gs): Block => ({ kind: "tools", items: gs.flatMap((g) => (g.kind === "entry" ? [] : g.items)) }));
-          const layout = layoutTurns(blocks.map((b) => ({ speaker: who(b), at: at(b), reply: isReply(b) })));
+          const streaming = !!live || waitingHandoff.length > 0;
+          const { blocks, layout, deferSteps, liveStarts } = chatTimeline(grouped, who, isReply, streaming);
           const { stepsLive, workingRow } = liveProgress({
-            running, streaming: !!live, lastBlock: grouped.at(-1)?.kind, turnSteps: blocks.at(-1)?.kind === "tools",
+            running, streaming, lastBlock: grouped.at(-1)?.kind, turnSteps: blocks.at(-1)?.kind === "tools",
             userAfter: false, waitingOn: false, stalled: false,
           });
           const liveActivity = stopping ? "Stopping…" : activity;
@@ -1003,7 +1000,7 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
           ) ? speakers.get(recipient)?.name : undefined;
           // The reply being written and the working row continue Claude's turn when Claude spoke last.
           const last = blocks.at(-1);
-          let tail = last && who(last) === "claude" && !pending.some(p => !p.steer) ? faceOf(last) : null;
+          let tail = !liveStarts && last && who(last) === "claude" && !pending.some(p => !p.steer) ? faceOf(last) : null;
           const tailStart = (face?: string) => {
             const start = tail !== face;
             tail = face;
@@ -1087,23 +1084,25 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
               </Fragment>
             );
           };
+          const rows = blocks.map((b, i) => {
+            const l = layout[i];
+            const lastTools = b.kind === "tools" && i === blocks.length - 1 ? stepsLive : false;
+            // Its "3m ago": the text, not the clock, so old messages aren't drawn again every 30 seconds.
+            const at = (b.kind === "tools" ? b.items[0] : b.e).at;
+            const speaker = speakers.get(faceOf(b) ?? "") ?? null;
+            const base = [slug, id, speaker, at ? timeAgo(at) : "", l.start, l.lastReply, l.divider, i === newest];
+            // What the block shows that can change besides its entries: it is drawn again only then.
+            const deps = b.kind === "tools" ? [...base, running, lastTools, lastTools ? liveActivity : null, ...b.items]
+              : b.e.role === "user" ? [...base, b.e, actionsOff, chat?.title, closed, counts.textAfter[b.index], i === lastUser, seenBy]
+              : [...base, b.e, simpler.sig(b.e.uuid), ...(b.e.keys || b.e.connect ? [showBox(b.e), chat?.keyCards?.[b.e.uuid], chat?.connectCards?.[b.e.uuid], counts.lastKeys > b.index, counts.lastConnect > b.index] : [])];
+            return <MemoBlock key={b.kind === "tools" ? b.items[0].uuid : b.e.uuid} deps={deps} render={() => (
+              <ChatTeammate.Provider value={speaker}>{drawBlock(b, i, l)}</ChatTeammate.Provider>
+            )} />;
+          });
+          const summary = deferSteps ? rows.pop() : null;
           return (
             <>
-              {blocks.map((b, i) => {
-                const l = layout[i];
-                const lastTools = b.kind === "tools" && i === blocks.length - 1 ? stepsLive : false;
-                // Its "3m ago": the text, not the clock, so old messages aren't drawn again every 30 seconds.
-                const at = (b.kind === "tools" ? b.items[0] : b.e).at;
-                const speaker = speakers.get(faceOf(b) ?? "") ?? null;
-                const base = [slug, id, speaker, at ? timeAgo(at) : "", l.start, l.lastReply, l.divider, i === newest];
-                // What the block shows that can change besides its entries: it is drawn again only then.
-                const deps = b.kind === "tools" ? [...base, running, lastTools, lastTools ? liveActivity : null, ...b.items]
-                  : b.e.role === "user" ? [...base, b.e, actionsOff, chat?.title, closed, counts.textAfter[b.index], i === lastUser, seenBy]
-                  : [...base, b.e, simpler.sig(b.e.uuid), ...(b.e.keys || b.e.connect ? [showBox(b.e), chat?.keyCards?.[b.e.uuid], chat?.connectCards?.[b.e.uuid], counts.lastKeys > b.index, counts.lastConnect > b.index] : [])];
-                return <MemoBlock key={b.kind === "tools" ? b.items[0].uuid : b.e.uuid} deps={deps} render={() => (
-                  <ChatTeammate.Provider value={speaker}>{drawBlock(b, i, l)}</ChatTeammate.Provider>
-                )} />;
-              })}
+              {rows}
               {pending.filter((p) => !p.steer).map((p, i) => (
                 <UserMessage key={i} text={p.text} sending off={null} onError={() => {}}><Markdown text={p.text} /></UserMessage>
               ))}
@@ -1122,6 +1121,7 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
                     </Turn>
                   </ChatTeammate.Provider>
                 )}
+                {summary}
                 <ReplyAnnouncer live={!!live} />
                 {workingRow && <WorkingRow start={tailStart(liveFace)} startedAt={replyStartedAt} activity={liveActivity} />}
               </ChatTeammate.Provider>

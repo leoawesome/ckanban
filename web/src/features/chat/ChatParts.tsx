@@ -4,7 +4,8 @@ import { type SessionEntry, type Ticket } from "../../lib/api";
 import { CopyIcon, DownloadIcon, FileTextIcon, MoreIcon } from "../../components/icons";
 import { MoreSheet } from "../../app/PhoneNav";
 import { replyText } from "../ticket/simplifyText";
-import { wakeLabel } from "./chatTurns";
+export type { Block } from "./chatTurns";
+import { type Block, wakeLabel } from "./chatTurns";
 import { commandNote, messageCommand, type SlashCommand } from "./slashText";
 import { norm } from "../../lib/pendingBubbles";
 import { baseName, dirName } from "../../lib/share";
@@ -67,10 +68,6 @@ export function WakeNote({ entry: e, old }: { entry: SessionEntry; old: boolean 
     </details>
   );
 }
-
-/** tools: a run of tool calls folded into one line; agents: a run of subagent rows. */
-export type Block = { kind: "entry"; e: SessionEntry; index: number } | { kind: "tools"; items: SessionEntry[] } | { kind: "agents"; items: SessionEntry[] }
-  | { kind: "workflows"; items: SessionEntry[] };
 
 /** Who a block is from, for grouping rows into turns. */
 export function speaker(b: Block): string {

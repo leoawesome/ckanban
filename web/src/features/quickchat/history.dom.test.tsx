@@ -230,3 +230,26 @@ test("recovered and legacy replies never borrow the new owner's name or receipt"
     expect(host.querySelector(".me-receipt")?.textContent.trim()).toBe(name ? "Seen by " + name : undefined);
   }
 });
+
+test("phone header keeps the teammate visible alongside labelled actions", async () => {
+  await open();
+  expect(host.querySelector(".qc-head .ai-who b")?.textContent).toContain("Pip");
+  expect(host.querySelector('.qc-head [aria-label="History"]')).toBeTruthy();
+  expect(host.querySelector('.qc-head [aria-label="New chat"]')).toBeTruthy();
+});
+
+test("opening a floating chat never changes board columns", async () => {
+  const css = await Bun.file(new URL("../../app/styles.css", import.meta.url)).text();
+  expect(css.match(/:has\(\.ai-chat\) \.bento-stack|:has\(\.ai-chat\) \.board/g)).toBeNull();
+});
+
+test("phone chat shows a single expandable summary below consecutive replies", async () => {
+  await open();
+  const entries = ["Checking", "Read", "Edit", "Ready", "Verify"].map((text, i) => ({
+    uuid: String(i), at: "2026-12-20T10:00:00Z", chatFace: "teammate:pip", role: "assistant",
+    kind: i === 0 || i === 3 ? "text" : "tool", text,
+  }));
+  await act(async () => reads.at(-1)!.resolve(Response.json({ entries, start: 0 })));
+  expect(Array.from(host.querySelectorAll(".reply-text, details.steps-line .steps-text"), el => el.textContent?.trim()))
+    .toEqual(["Checking", "Ready", "Did 3 steps"]);
+});
