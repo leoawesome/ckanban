@@ -24,3 +24,19 @@ test("ticket drafts fit whole lines above a keyboard that leaves the layout view
     }
   }
 });
+
+test("a draft in the floating chat window grows by the window's height, not the screen's", async () => {
+  const { growRoom } = await import("./autoGrow");
+  const saved = Object.getOwnPropertyDescriptor(globalThis, "window");
+  try {
+    Object.defineProperty(globalThis, "window", { value: { innerHeight: 390 }, configurable: true, writable: true });
+    const inChat = { closest: (s: string) => s === ".ai-chat" ? { clientHeight: 216 } : null } as unknown as HTMLElement;
+    const loose = { closest: () => null } as unknown as HTMLElement;
+    expect(growRoom(inChat)).toBe(216);
+    expect(growRoom(loose)).toBe(390);
+    expect(growRoom(null)).toBe(390);
+  } finally {
+    if (saved) Object.defineProperty(globalThis, "window", saved);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
+});

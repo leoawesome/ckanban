@@ -4956,7 +4956,8 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   position: fixed; z-index: var(--z-ai-float); bottom: var(--ai-chat-bottom, var(--sp-5)); right: var(--sp-5); width: var(--ai-chat-w);
   height: min(var(--ai-chat-h), calc(100vh - var(--ai-chat-top) - var(--ai-chat-bottom, var(--sp-5)) + var(--sp-5)));
   display: flex; flex-direction: column; overflow: hidden; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md);
-  box-shadow: var(--shadow-panel); animation: fade-in var(--dur-fast) var(--ease-out); transition: right var(--dur-base) var(--ease-out);
+  /* clip, not hidden: focusing Send can't scroll the window and push its top controls out of view. */
+  overflow: clip; box-shadow: var(--shadow-panel); animation: fade-in var(--dur-fast) var(--ease-out); transition: right var(--dur-base) var(--ease-out);
 }
 .ai-chat.slim .composer:focus-within .composer-keys { display: none; }
 .ai-chat.big { height: calc(100vh - var(--ai-chat-top) - var(--ai-chat-bottom, var(--sp-5)) + var(--sp-5)); }
@@ -5529,8 +5530,10 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
 
 /* Notifications dialog (NotificationsDialog.tsx) */
 .notify-form p { margin: 0; }
-.notify-kinds { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3) var(--sp-4); }
-.notify-kinds label.board-switch { font-weight: 500; }
+/* Each event is one label 40px tall (a full tap on touch), rows touching, so a low click can't toggle the next one. */
+.notify-kinds { display: grid; grid-template-columns: 1fr 1fr; column-gap: var(--sp-4); row-gap: 0; }
+.notify-kinds label.board-switch { font-weight: 500; min-height: var(--tap-desk); align-items: center; }
+@media (pointer: coarse) { .notify-kinds label.board-switch { min-height: var(--tap); } }
 @media (max-width: 640px) { .notify-kinds { grid-template-columns: 1fr; } }
 /* Ticket Usage tab: what its huddles' helpers spent, inside the pay-as-you-go fold. */
 .usage-teammates { margin: var(--sp-3h) 0; padding: var(--sp-3) var(--sp-3h); border: 1px solid var(--border); border-radius: var(--r-sm); font-size: var(--fs-sm); }
@@ -6778,7 +6781,7 @@ button.fc-chip:hover, button.fc-chip[aria-expanded="true"] { color: var(--text);
 .sp-terminal[hidden] { display: none; }
 /* Files in a narrow panel: the tree, then the picked file (with ‹ back). */
 .files-view [hidden] { display: none !important; }
-.files-view .tree-row { min-height: var(--sp-6); }
+.files-view .tree-row { min-height: var(--tap-desk); }
 .files-view .tree-row > span:last-child { overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 720px), (pointer: coarse) {
   .files-view .tree-row { min-height: var(--tap); white-space: normal; overflow-wrap: anywhere; }
@@ -9328,11 +9331,10 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 
 /* Desktop top bar: brand, board picker, search, Inbox, Alerts, Terminal, Files, Browsers and ⋯. */
 .silver-header .brand { font-size: var(--fs-lg); }
-.topbar-btn { position: relative; }
-/* Inbox and Alerts look 26px but take a 40px click (an invisible square round them, the header stays light). */
-.topbar-btn::before { content: ""; position: absolute; left: 50%; top: 50%; width: var(--tap-desk); height: var(--tap-desk); transform: translate(-50%, -50%); }
+/* Inbox and Alerts each hold a 40px square in the row, so a click near their shared edge opens the one it is on. */
+.topbar-btn { position: relative; width: var(--tap-desk); height: var(--tap-desk); }
 .topbar-count {
-  position: absolute; top: calc(-1 * var(--sp-1)); right: calc(-1 * var(--sp-1)); min-width: 18px; padding: 0 var(--sp-2); border-radius: var(--r-pill);
+  position: absolute; top: 0; right: 0; min-width: 18px; padding: 0 var(--sp-2); border-radius: var(--r-pill);
   background: var(--accent-strong); color: var(--on-accent); font-size: var(--fs-2xs); font-weight: 700; line-height: 18px; text-align: center;
 }
 .topbar-count.urgent { background: var(--badge); color: var(--on-badge); }
@@ -9435,4 +9437,19 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
   .mcp-actions .btn, .conn-actions .btn { min-height: var(--tap); min-width: var(--tap); }
   .mcp-actions .btn::after, .conn-actions .btn::after { display: none; }
   .mcp-target-row .icon-btn.mcp-copy { min-height: var(--tap); }
+}
+
+/* Short screens (a phone or small window on its side): the board column is the one scroller, so banners such as the
+   notifications notice scroll away with the board and the tiles grow with their cards instead of scrolling inside it. */
+@media (max-height: 480px) {
+  .app-col:has(> .board.bento) { overflow-y: auto; overscroll-behavior: contain; }
+  .app-col > .board.bento { flex: none; overflow: visible; }
+  .app .app-col > .board.bento .column-body { max-height: none; overflow: visible; }
+  /* The phone bar sits after the board in the same column: it stays pinned at the bottom while the board scrolls. */
+  .app-col:has(> .board.bento) > .phone-nav { position: sticky; bottom: 0; z-index: var(--z-raised); }
+}
+/* Short screens: the open chat window may also use the dock's strip (it covers the dock only while open; minimise
+   brings it back), so a draft, Send and a few lines of the conversation all fit. */
+@media (max-height: 480px) {
+  .app:has(.dock) { --chat-floor: var(--sp-3); }
 }

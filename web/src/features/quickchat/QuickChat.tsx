@@ -6,7 +6,7 @@ import { useChatFollow } from "../../hooks/useChatFollow";
 import { ContextChip } from "../chat/ContextPanel";
 import { api, DEFAULT_CHAT_AI, onReconnect, subscribe, type AccountBlock, type ChatTicketDraft, type FloatingAi, type Profile, type QuickChat, type RewindResult, type SessionEntry, type Ticket } from "../../lib/api";
 import { ChatComposer } from "../chat/ChatComposer";
-import { autoGrow } from "../../lib/autoGrow";
+import { autoGrow, growRoom } from "../../lib/autoGrow";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { chatDraftKey, restoreDraft, unassignedDraft } from "./chatDraft";
 import { browserStore, draftKey, save } from "../../lib/drafts";
@@ -651,7 +651,7 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreating, onCreat
     };
   }, [resetHistory]);
   useEffect(() => (id ? onReconnect(() => void loadTail()) : undefined), [id, loadTail]);
-  useLayoutEffect(() => autoGrow(composer.current), [draft, phone]);
+  useLayoutEffect(() => autoGrow(composer.current, 8, growRoom(composer.current)), [draft, phone]);
 
   useEffect(() => subscribe((e) => {
     if (!id || (e.type !== "chat.draft" && e.type !== "chat.activity" && e.type !== "chat.updated") || e.profile !== slug || e.id !== id) return;

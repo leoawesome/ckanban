@@ -12,3 +12,9 @@ export function autoGrow(el: HTMLTextAreaElement | null, lines = 8, viewportHeig
   el.style.height = `${Math.min(el.scrollHeight, max) + border}px`;
   el.style.overflowY = el.scrollHeight > max + 1 ? "auto" : "hidden";
 }
+
+/** The height a draft may take 30% of: the floating chat window's when the box sits in one (a short window on a
+ *  phone on its side would otherwise grow the draft past it and push Send out), else the screen's. */
+export function growRoom(el: HTMLElement | null): number {
+  return el?.closest<HTMLElement>(".ai-chat")?.clientHeight || window.innerHeight;
+}

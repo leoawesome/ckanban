@@ -14,8 +14,11 @@ test("search options and the field itself accept phone taps", () => {
 test("routine history gives each phone row its own tap height", () => {
   expect(phone(routines)).toMatch(/\.routine-link \{[^}]*min-height: var\(--tap\)/);
 });
-test("file rows have a desktop minimum before rounding", () => {
-  expect(css).toMatch(/\.files-view \.tree-row \{ min-height: var\(--sp-6\)/);
+test("file rows take a 40px desktop click so a low click can't open the next file", () => {
+  expect(css).toMatch(/\.files-view \.tree-row \{ min-height: var\(--tap-desk\)/);
+});
+test("file rows take a full tap on touch and phone widths", () => {
+  expect(css).toMatch(/@media \(max-width: 720px\), \(pointer: coarse\) \{\s*\.files-view \.tree-row \{ min-height: var\(--tap\)/);
 });
 test("the following chat turn cannot cover the avatar target", () => {
   expect(phone(css)).toMatch(/\.chat-log \.turn-av-btn \{[^}]*z-index: var\(--z-raised\)/);
@@ -120,7 +123,22 @@ test("the night and come-back switches sit in one label a full tap tall", () => 
   expect(rulesFor(css, ".helper-settings .ch-switch-row").some(rule => rule.includes("min-height: var(--tap)"))).toBe(true);
 });
 
-test("desktop Inbox and Alerts take a 40px click without growing", () => {
-  const ring = rulesFor(css, ".topbar-btn::before")[0] ?? "";
-  expect(ring).toMatch(/width: var\(--tap-desk\); height: var\(--tap-desk\)/);
+test("desktop Inbox and Alerts each reserve 40px in the layout, so their click areas can't overlap", () => {
+  const base = rulesFor(css, ".topbar-btn").join("}");
+  expect(base).toMatch(/width: var\(--tap-desk\); height: var\(--tap-desk\)/);
+  // An invisible ring wider than the button would reach into its neighbour.
+  expect(rulesFor(css, ".topbar-btn::before")).toHaveLength(0);
+});
+
+test("notification event rows are one 40px label on desktop and a full tap on touch", () => {
+  expect(rulesFor(desktop, ".notify-kinds label.board-switch").some(rule => rule.includes("min-height: var(--tap-desk)"))).toBe(true);
+  const coarse = Array.from(css.matchAll(/@media \(pointer: coarse\) \{((?:[^{}]|\{[^{}]*\})*)\}/g), m => m[1]).join("\n");
+  expect(rulesFor(coarse, ".notify-kinds label.board-switch").some(rule => rule.includes("min-height: var(--tap)"))).toBe(true);
+  // Rows touch, so the gap between them can't swallow a click either.
+  expect(rulesFor(desktop, ".notify-kinds").some(rule => rule.includes("row-gap: 0"))).toBe(true);
+});
+
+test("Changes line rows are a full tap tall on touch and phone widths", () => {
+  expect(css).toMatch(/@media \(max-width: 720px\), \(pointer: coarse\) \{\s*\.diff-table \{ --comment-size: var\(--tap\); \}/);
+  expect(rulesFor(css, ".diff-table .dl:has(.add-cmt) td").some(rule => rule.includes("line-height: var(--comment-size)"))).toBe(true);
 });

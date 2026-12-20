@@ -290,7 +290,7 @@ function FileLabel({ label }: { label: string }) {
   );
 }
 
-function FileDiff({ file, narrow = false, comments, setComments, sent, running, onMark, onRemoveSent }: {
+export function FileDiff({ file, narrow = false, comments, setComments, sent, running, onMark, onRemoveSent }: {
   file: DiffFile;
   /** Phone or side column: no old line numbers, a slim gutter, long lines wrap. */
   narrow?: boolean;
@@ -329,6 +329,7 @@ function FileDiff({ file, narrow = false, comments, setComments, sent, running, 
 
   const editor = (
     <div className="cbox editing">
+      <div className="cbox-who">Comment on line {editing?.line}</div>
       <textarea autoFocus value={editing?.text ?? ""} placeholder={`What should ${who} change on line ${editing?.line}?`} aria-label={`Comment on line ${editing?.line}`}
         onChange={(e) => setEditing((ed) => ed && { ...ed, text: e.target.value })}
         onKeyDown={(e) => {
