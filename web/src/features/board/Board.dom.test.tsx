@@ -102,3 +102,18 @@ for (const status of ["in_progress", "done"] as const) {
     expect(card.querySelector(".tag-chip")).toBeNull();
   });
 }
+
+test("Done says 20+ today while every loaded card finished today and more pages wait", () => {
+  localStorage.setItem("ckanban.collapsedColumns", "[]");
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  const now = new Date().toISOString();
+  const tickets = Array.from({ length: 20 }, (_, i) => ({ status: "done", order: i, id: `d${i}`, title: `d${i}`, body: "", createdAt: now, updatedAt: now } as Ticket));
+  function Paged({ more }: { more: number }) {
+    const { setColumnCollapsed, ...columns } = useCollapsedColumns();
+    return createElement(Board, { ...columns, tickets, onOpen() {}, onAdd() {}, onMove() {}, onCollapse: setColumnCollapsed, done: { more, loading: false, loadMore() {} } });
+  }
+  flushSync(() => root!.render(createElement(Paged, { more: 4 })));
+  expect(document.querySelector(".col-done .tile-hint")?.textContent).toBe("20+ today");
+  flushSync(() => root!.render(createElement(Paged, { more: 0 })));
+  expect(document.querySelector(".col-done .tile-hint")?.textContent).toBe("20 today");
+});

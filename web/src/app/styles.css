@@ -9230,6 +9230,9 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .app:has(.dock) .app-row { margin-bottom: var(--dock-room); }
 /* The open chat window sits above the dock's strip too (the faces stay on the dock's line). */
 .app:has(.dock) { --chat-floor: var(--dock-room); }
+/* With Files, Terminal or Team open, the panel and the faces left of it stop above the dock line, so on a narrow window
+   neither covers a dock tile (nor the dock a file). */
+.app:has(.dock):has(.side-panels:not([hidden])) :is(.side-panels, .ai-stack) { bottom: var(--dock-room); }
 .board.bento {
   display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.35fr) minmax(0, 1fr); align-items: start; gap: var(--sp-4);
   overflow-x: hidden; overflow-y: auto; padding: var(--sp-2) var(--sp-6) var(--sp-5);

@@ -333,7 +333,9 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
   );
   const today = id === "done" && !unknown ? tickets.filter((t) => t.updatedAt >= todayStart()).length : 0;
   const small = id === "in_progress" ? (queue.length ? `+${queue.length} queued` : "working now")
-    : id === "done" ? (today ? `${today} today` : "Finished") : TILE_HINT[id];
+    // Only loaded Done cards are known: while every one of them finished today and more pages wait, the true number may be
+    // higher, so say "20+ today" rather than undercount.
+    : id === "done" ? (today ? `${today}${today === tickets.length && more > 0 ? "+" : ""} today` : "Finished") : TILE_HINT[id];
   const dragging = !!dragId;
   const drop = dragging && (
     <div className={`tile-drop${id === "review" ? " no-drop" : ""}`} aria-hidden>
