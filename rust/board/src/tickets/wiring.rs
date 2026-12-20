@@ -428,12 +428,13 @@ impl crate::git::ops::BoardOps for TicketOps {
     fn holds_review(&self, slug: &str, id: &str) -> bool {
         self.families.get().is_none_or(|f| f.holds_review(slug, id))
     }
-    fn chat(&self, slug: &str, id: &str, text: &str) -> BoxFuture<'_, Result<Value, String>> {
+    fn chat(&self, slug: &str, id: &str, text: &str, peer: bool) -> BoxFuture<'_, Result<Value, String>> {
         let runs = self.runs.get().cloned();
         let (slug, id, text) = (slug.to_string(), id.to_string(), text.to_string());
         Box::pin(async move {
             let Some(r) = runs else { return Err(super::hooks::NOT_YET.to_string()) };
-            tokio::task::spawn_blocking(move || r.chat(&slug, &id, &text, Default::default()).map(|t| Value::Object(t.json.clone())).map_err(|e| e.message))
+            let opts = crate::runloop::types::ChatOptions { peer, ..Default::default() };
+            tokio::task::spawn_blocking(move || r.chat(&slug, &id, &text, opts).map(|t| Value::Object(t.json.clone())).map_err(|e| e.message))
                 .await
                 .map_err(|e| e.to_string())?
         })

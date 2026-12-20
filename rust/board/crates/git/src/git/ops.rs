@@ -43,7 +43,7 @@ pub trait BoardOps: Send + Sync {
     /// The card still needs the user (`waitsOnUser`, an open huddle, `holdsReview`): a merged PR keeps it in Review.
     fn holds_review(&self, slug: &str, id: &str) -> bool;
     /// `board.chat(slug, id, text)` from the board itself; the ticket after it.
-    fn chat(&self, slug: &str, id: &str, text: &str) -> BoxFuture<'_, Result<Value, Failure>>;
+    fn chat(&self, slug: &str, id: &str, text: &str, peer: bool) -> BoxFuture<'_, Result<Value, Failure>>;
     /// A Claude session file exists for this id (`sessionExists`).
     fn session_exists(&self, session_id: &str) -> bool;
     /// `land_milestone`'s record: the milestone in the feature's status file, `statusAt`, and its comment.
@@ -93,7 +93,7 @@ pub mod mem {
         pub order: Mutex<Vec<(String, String)>>,
         pub comments: Mutex<Vec<(String, String, String, String)>>,
         pub events: Mutex<Vec<(String, String, String)>>,
-        pub chats: Mutex<Vec<(String, String, String)>>,
+        pub chats: Mutex<Vec<(String, String, String, bool)>>,
         pub moves: Mutex<Vec<(String, String, String)>>,
         pub milestones: Mutex<Vec<(String, String, String, String)>>,
         pub running: Mutex<Vec<String>>,
@@ -219,8 +219,8 @@ pub mod mem {
         fn holds_review(&self, _: &str, id: &str) -> bool {
             self.holds.lock().iter().any(|r| r == id)
         }
-        fn chat(&self, slug: &str, id: &str, text: &str) -> BoxFuture<'_, Result<Value, Failure>> {
-            self.chats.lock().push((slug.into(), id.into(), text.into()));
+        fn chat(&self, slug: &str, id: &str, text: &str, peer: bool) -> BoxFuture<'_, Result<Value, Failure>> {
+            self.chats.lock().push((slug.into(), id.into(), text.into(), peer));
             let t = self.ticket(slug, id).ok_or_else(|| "not found".to_string());
             Box::pin(async move { t })
         }

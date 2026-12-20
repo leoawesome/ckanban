@@ -80,7 +80,7 @@ impl BoardOps for FileOps {
     fn holds_review(&self, _: &str, _: &str) -> bool {
         true
     }
-    fn chat(&self, _: &str, _: &str, _: &str) -> BoxFuture<'_, Result<Value, Failure>> {
+    fn chat(&self, _: &str, _: &str, _: &str, _: bool) -> BoxFuture<'_, Result<Value, Failure>> {
         Box::pin(async { Err(NO_WRITES.to_string()) })
     }
     fn session_exists(&self, _: &str) -> bool {
