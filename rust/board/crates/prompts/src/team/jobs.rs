@@ -2,9 +2,7 @@
 //! "small" (lessons from corrections, simpler words, explanations, related tickets), and who runs each background
 //! call (`Team::job_run`, asked by `extras::side_caller`). Schedules are jobs too; they keep their teammate themselves.
 //!
-//! - Both read text from outside (emails, issues, chat replies), so a teammate on Codex or Grok can't do them
-//!   (`NO_OUTSIDE_TEXT`, a safety rule): it is never offered, and one named for a job anyway (its AI was switched since)
-//!   is passed over for the default teammate, else the first other one who may do it.
+//! - Codex alerts use an isolated thread. General small jobs still require a provider safe for outside text.
 //! - On Claude a call keeps the model it asks for (Haiku, or Sonnet for the few that had it); on another AI it gets
 //!   that AI's light model, never more than the board's own setting for it (`choice::light`).
 //! - "alerts" is one job for all boards, so its teammate is one all boards have. "small" is for all boards too, and a
@@ -64,6 +62,13 @@ pub fn ai_of_row(p: &Obj) -> &'static str {
 }
 
 /// Why a teammate on `ai` can't do the jobs that read text from outside; None when it may.
+pub fn job_refusal(job: &str, ai: &str) -> Option<String> {
+    if job == ALERTS && ai == crate::provider::CODEX {
+        return None;
+    }
+    outside_refusal(ai)
+}
+
 pub fn outside_refusal(ai: &str) -> Option<String> {
     if !NO_OUTSIDE_TEXT.contains(&ai) {
         return None;
@@ -79,12 +84,17 @@ const NOBODY: &str = "Choose a saved bot on Claude or Gemini for this job. Its o
 /// is set up (then any), in the AIs' usual order; each only if it may. None: nobody may.
 fn does_job(who: &Who, job: &str, ais: &[AiInfo]) -> Option<Obj> {
     let settled = |r: &Obj| runs_on(r, ais);
+    // Only an assigned watcher may use the isolated Codex path. Keep automatic choices unchanged.
     let may = |r: &Obj| outside_refusal(ai_of_row(r)).is_none();
+    if let Some(row) = who.saved_job(job).map(settled).filter(|r| job_refusal(job, ai_of_row(r)).is_none()) {
+        return Some(row);
+    }
     if who.personal {
-        let row = if who.has_job(job) { who.saved_job(job) } else { who.starter().and_then(|id| who.choice(id)) };
+        if who.has_job(job) { return None; }
+        let row = who.starter().and_then(|id| who.choice(id));
         return row.map(settled).filter(may);
     }
-    let first = who.saved_job(job).into_iter().chain(who.default()).map(settled).find(may);
+    let first = who.default().map(settled).filter(may);
     first.or_else(|| {
         let ready = |r: &Obj| ais.iter().any(|a| a.id == ai_of_row(r) && a.ready);
         let order = |r: &Obj| PROVIDER_IDS.iter().position(|p| *p == ai_of_row(r));
@@ -131,7 +141,9 @@ impl Team {
                 None => return JobRun::Settings,
             },
         };
-        let Some(row) = row else { return JobRun::Off(NOBODY.into()) };
+        let Some(row) = row else {
+            return JobRun::Off(if job == ALERTS { "Choose a teammate on Claude, Codex or Gemini to watch alerts." } else { NOBODY }.into());
+        };
         let ai = ai_of_row(&row);
         let info = ais.iter().find(|a| a.id == ai);
         if let Some(i) = info.filter(|i| !i.ready) {
@@ -143,7 +155,12 @@ impl Team {
         } else {
             let profile = slug.and_then(|s| self.dir.work_profile(s).map(|p| p.record.0));
             let (m, e) = board_model(profile.as_ref(), ai);
-            choice::light(info, m.as_deref(), e.as_deref())
+            let (model, effort) = choice::light(info, m.as_deref(), e.as_deref());
+            if job == ALERTS && ai == crate::provider::CODEX {
+                (model.or_else(|| info?.default_model().or_else(|| info?.models.first()).map(|m| m.id.clone())), effort)
+            } else {
+                (model, effort)
+            }
         };
         JobRun::On(Box::new(JobSeat {
             name: name_of(&row).to_string(),
@@ -178,7 +195,7 @@ impl Team {
             row.clone()
         };
         let row = runs_on(&row, &self.ais());
-        match outside_refusal(ai_of_row(&row)).filter(|_| job == ALERTS || job == SMALL) {
+        match job_refusal(job, ai_of_row(&row)).filter(|_| job == ALERTS || job == SMALL) {
             Some(why) => Err(Fail::new(409, format!("@{name} can't do it. {why}"))),
             None => Ok(row),
         }

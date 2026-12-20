@@ -99,6 +99,10 @@ test("a job for all boards isn't offered to somebody of one board, nor outside t
   expect(jobOff(one, { kind: "alerts", scope: "global" })).toBe("Only on this board, and this job is for all boards");
   expect(jobOff(one, { kind: "small", scope: "global" })).toContain("Only on this board");
   expect([jobOff(one, { kind: "small", scope: "board" }), jobOff(one, { kind: "schedule", scope: "board" }), jobOff(all, { kind: "alerts", scope: "global" })]).toEqual([undefined, undefined, undefined]);
+  const codex = { scope: "global", outsideJobs: { can: false, alerts: true, why: "Small jobs unavailable" } };
+  expect(jobOff(codex, { kind: "alerts", scope: "global" })).toBeUndefined();
+  expect(jobOff(codex, { kind: "small", scope: "global" })).toBe("Small jobs unavailable");
+  expect(jobOff({ ...codex, scope: "board" }, { kind: "alerts", scope: "global" })).toContain("Only on this board");
   expect(jobOff({ scope: "global", outsideJobs: { can: false, why: "Codex can't." } }, { kind: "small", scope: "board" })).toBe("Codex can't.");
 });
 

@@ -192,8 +192,10 @@ impl Teammates {
             t["jobs"] = jobs.iter().filter(|(w, _)| w.as_deref() == Some(name.as_str())).map(|(_, j)| Value::Object(j.clone())).collect();
             t["counts"] = now::counts(&places, &name);
             t["outsideJobs"] = json!({ "can": true, "why": null });
-            if let Some(why) = outside_refusal(t["runsOn"]["ai"].as_str().unwrap_or("")) {
-                t["outsideJobs"] = json!({ "can": false, "why": why });
+            let ai = t["runsOn"]["ai"].as_str().unwrap_or("");
+            let alerts = crate::team::jobs::job_refusal(ALERTS, ai).is_none();
+            if let Some(why) = outside_refusal(ai) {
+                t["outsideJobs"] = json!({ "can": false, "why": why, "alerts": alerts });
             }
         }
         v["jobs"] = jobs

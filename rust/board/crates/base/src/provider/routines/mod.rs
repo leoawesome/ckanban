@@ -3,6 +3,7 @@
 //! new owner messages after its cursor and forget cutoff. Recheck every revision
 //! and tombstone before applying a draft. Never apply additions to general notes.
 mod transport;
+pub use transport::codex_alert;
 use super::{CLAUDE, CODEX, GEMINI, GROK, NO_OUTSIDE_TEXT, Providers};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;

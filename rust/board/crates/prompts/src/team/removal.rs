@@ -13,7 +13,7 @@ use ckanban_core::datafile::{formats, write_json};
 use serde_json::{Map, Value, json};
 
 use super::ai_rows::{WAITING, read_list_strict, runs_on};
-use super::jobs::{ALERTS, SMALL, outside_refusal};
+use super::jobs::{ALERTS, SMALL, job_refusal};
 use super::jsv::Obj;
 use super::layers::{self, Level};
 use super::presets::{self, MAIN_PRESET};
@@ -168,7 +168,7 @@ impl Team {
         let mut out: Vec<(bool, String)> = rows
             .iter()
             .filter(|r| name_of(r) != t.name && name_of(r) != MAIN_PRESET)
-            .filter(|r| job.is_none() || outside_refusal(ai(r)).is_none())
+            .filter(|r| job.is_none_or(|j| job_refusal(j, ai(r)).is_none()))
             .map(|r| (default.as_deref() != Some(name_of(r)), name_of(r).to_string()))
             .collect();
         out.sort();

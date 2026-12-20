@@ -99,15 +99,15 @@ fn a_job_runs_on_its_teammate_s_ai_with_a_light_model() {
 }
 
 #[test]
-fn nobody_on_codex_or_grok_reads_text_from_outside() {
+fn codex_cannot_take_general_small_jobs() {
     let w = world(&["claude", "codex", "gemini"]);
-    for (job, level) in [("small", Level::Board), ("small", Level::Global), ("alerts", Level::Global)] {
+    for (job, level) in [("small", Level::Board), ("small", Level::Global)] {
         let e = w.team.set_job("a", job, "hoot", level).unwrap_err();
         assert!(e.status == 409 && e.message.contains("text from outside") && e.message.contains("Codex"), "{}", e.message);
     }
     // Named anyway (its AI was switched since, or the file was edited): passed over for the default.
     write(&w.at("teammates.json"), json!({ "default": "claude", "jobs": { "alerts": "hoot", "small": "hoot" } }));
-    assert_eq!((w.seat(None, "alerts").name, w.seat(Some("a"), "small").name), ("claude".into(), "claude".into()));
+    assert_eq!((w.seat(None, "alerts").name, w.seat(Some("a"), "small").name), ("hoot".into(), "claude".into()));
     // The default can't either: the first other one that is set up.
     write(&w.at("teammates.json"), json!({ "default": "hoot", "jobs": {} }));
     assert_eq!(w.seat(Some("a"), "small").ai, "claude");
@@ -125,7 +125,9 @@ fn a_job_is_off_with_the_reason_when_nobody_can_do_it() {
     write(&w.at("huddle-presets.json"), json!([{ "name": "hoot", "prompt": "Help.", "provider": "codex", "aiOf": "codex" }]));
     write(&w.at("profiles/b/huddle-presets.json"), json!([]));
     write(&w.at("teammates.json"), json!({ "default": "hoot", "jobs": { "alerts": "hoot", "small": "hoot" } }));
-    for (slug, job) in [(Some("a"), "small"), (None, "alerts")] {
+    assert_eq!(w.seat(None, "alerts").ai, "codex");
+    {
+        let (slug, job) = (Some("a"), "small");
         let JobRun::Off(why) = w.run(slug, job) else { panic!("not off") };
         assert!(why.contains("text from outside"), "{why}");
         assert_eq!(w.team.job_of(slug, job), None);
@@ -234,4 +236,12 @@ fn a_board_s_own_version_only_goes_back_and_the_last_one_is_known() {
     write(&w.at("teammates.json"), json!({ "default": "lone", "jobs": {} }));
     let t = w.team.delete_target("a", "lone", None, false).unwrap();
     assert_eq!(w.team.holds(&t).last_on, ["a"], "b has its own @nova");
+}
+
+#[test]
+fn codex_can_take_alerts_without_taking_small_jobs() {
+    let w = world(&["claude", "codex"]);
+    w.team.set_job("a", "alerts", "hoot", Level::Global).unwrap();
+    assert_eq!(w.seat(None, "alerts").ai, "codex");
+    assert!(w.team.set_job("a", "small", "hoot", Level::Global).is_err());
 }

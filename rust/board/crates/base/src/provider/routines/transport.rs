@@ -45,22 +45,9 @@ pub(super) async fn call(w: &Worker<'_>, outside: bool, input: Input<'_>, usage:
         return Err(Unavailable("Choose a model and effort supported by this Agent."));
     }
     let p = w.providers.get(a.provider).ok_or(Unavailable("Agent is not registered."))?;
-    let (dir, bin) = tokio::task::spawn_blocking(move || {
-        let bin = p
-            .routine_program()
-            .ok_or(Unavailable("Agent has no available tool-free program."))?;
-        Ok::<_, Failure>((tempfile::tempdir()?, bin))
-    })
-    .await
-    .map_err(|_| Provider)??;
-    let mut cmd = Command::new(bin);
-    cmd.kill_on_drop(true)
-        .current_dir(dir.path())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+    let (dir, mut cmd) = isolated_command(p).await?;
     if a.provider == CODEX {
-        return codex(cmd, a, input, usage).await;
+        return codex(cmd, a, SYSTEM, input, usage).await;
     }
     cmd.env_clear().envs(helper_env(std::env::vars())).env(
         "PATH",
@@ -138,7 +125,49 @@ pub(super) async fn call(w: &Worker<'_>, outside: bool, input: Input<'_>, usage:
     }
 }
 
-async fn codex(mut cmd: Command, a: &Agent<'_>, input: Input<'_>, usage: &mut Usage) -> Result<String, Failure> {
+async fn isolated_command(p: std::sync::Arc<dyn super::super::Provider>) -> Result<(tempfile::TempDir, Command), Failure> {
+    let (dir, bin) = tokio::task::spawn_blocking(move || {
+        let bin = p
+            .routine_program()
+            .ok_or(Unavailable("Agent has no available tool-free program."))?;
+        Ok::<_, Failure>((tempfile::tempdir()?, bin))
+    })
+    .await
+    .map_err(|_| Provider)??;
+    let mut cmd = Command::new(bin);
+    cmd.kill_on_drop(true)
+        .current_dir(dir.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    Ok((dir, cmd))
+}
+
+/// Keep alert data out of thread/start until the server proves it has no tools.
+pub async fn codex_alert(providers: &Providers, i: SideCallInput) -> SideCallResult {
+    let fail = |why: &str| SideCallResult::Err { error: why.into(), cost_usd: None };
+    let Some(p) = providers.get(CODEX) else { return fail("Codex is unavailable.") };
+    let Some(model) = i.model.as_deref().filter(|m| !m.is_empty()) else { return fail("No Codex model is available.") };
+    let agent = Agent { provider: CODEX, model, effort: i.effort.as_deref() };
+    let Some(schema) = i.json_schema else { return fail("Missing alert format.") };
+    let Ok(data) = serde_json::from_str::<Value>(&i.prompt) else { return fail("Invalid alert data.") };
+    let task = format!("Return only one JSON object matching this schema: {schema}");
+    let run = async {
+        let (_dir, cmd) = isolated_command(p).await?;
+        codex(cmd, &agent, &i.system, Some((&task, data)), &mut Usage::default()).await
+    };
+    match tokio::time::timeout(std::time::Duration::from_millis(i.timeout_ms.unwrap_or(90_000)), run).await {
+        Ok(Ok(text)) => match super::super::side_run::json_in(&text) {
+            Some(text) => SideCallResult::Ok { text, cost_usd: 0.0, model: model.into(), by: None },
+            None => fail("Codex returned an invalid alert decision."),
+        },
+        Ok(Err(Unavailable(why))) => fail(why),
+        Ok(Err(_)) => fail("Codex could not check alerts."),
+        Err(_) => fail("Codex took too long to check alerts."),
+    }
+}
+
+async fn codex(mut cmd: Command, a: &Agent<'_>, system: &str, input: Input<'_>, usage: &mut Usage) -> Result<String, Failure> {
     let mut child = cmd.arg("app-server").spawn().map_err(|_| Unavailable("Codex is unavailable."))?;
     let mut stdin = child.stdin.take().ok_or(Provider)?;
     let mut lines = BufReader::new(child.stdout.take().ok_or(Provider)?.take(2 * 1024 * 1024)).lines();
@@ -165,7 +194,7 @@ async fn codex(mut cmd: Command, a: &Agent<'_>, input: Input<'_>, usage: &mut Us
                     send(&mut stdin, json!({"method":"initialized","params":{}})).await?;
                     send(&mut stdin,json!({"id":2,"method":"thread/start","params":{
  "model":a.model,"allowProviderModelFallback":false,"ephemeral":true,"isolatedDynamicTools":true,"dynamicTools":[],"environments":[],
- "baseInstructions":SYSTEM,"developerInstructions":input.as_ref().map(|i|i.0).unwrap_or("Check availability only.")
+ "baseInstructions":system,"developerInstructions":input.as_ref().map(|i|i.0).unwrap_or("Check availability only.")
  }})).await?;
                 }
                 2 => {

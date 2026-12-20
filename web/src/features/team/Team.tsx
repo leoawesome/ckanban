@@ -461,7 +461,7 @@ export function TeamTab({ onMemoryChange, onDirty, slug, boardName, active, open
             await api.setJobs(slug, { [sheet.job.id]: name }, sheet.job.kind === "small" ? (sheet.job.scope === "global" ? "global" : undefined) : undefined);
             setSheet(null);
             await reloadMates();
-            toast(`@${name} does “${sheet.job.title}” now`, { tone: "ok" });
+            toast(`@${mates.find(m => m.name === name)?.handle ?? name} does “${sheet.job.title}” now`, { tone: "ok" });
           }} />
       )}
       {sheet && sheet.kind === "learned" && (

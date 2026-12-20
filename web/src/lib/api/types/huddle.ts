@@ -527,7 +527,7 @@ export interface Teammate {
   /** Where it is right now, counted by kind ("Right now"). */
   counts?: PlaceCounts;
   /** Whether it may do jobs that read text from outside (alerts, small jobs), and why not. */
-  outsideJobs?: { can: boolean; why: string | null };
+  outsideJobs?: { alerts?: boolean; can: boolean; why: string | null };
 }
 
 export interface PlaceCounts { desks: number; visiting: number; meetings: number; tasks: number; chats?: number; needsYou: number }

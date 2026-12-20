@@ -37,6 +37,21 @@ echo '{"method":"turn/completed","params":{"threadId":"abc","turn":{"status":"co
         };
         assert!(matches!(w.available(Kind::Outside, false).await, Err(Failure::Unavailable(_))));
         assert_eq!(d.path().join("start").exists(), isolated);
+        let alert = codex_alert(&p, crate::runs::side_call::SideCallInput {
+            model: Some("test".into()), system: "Decide alerts".into(),
+            prompt: r#"{"question":"Private question"}"#.into(),
+            json_schema: Some(serde_json::json!({"type":"object"})),
+            ..Default::default()
+        }).await;
+        let start = std::fs::read_to_string(d.path().join("start")).unwrap();
+        assert!(start.contains("Decide alerts") && !start.contains("Private question"));
+        if isolated {
+            assert!(matches!(alert, crate::runs::side_call::SideCallResult::Ok { .. }));
+            assert!(std::fs::read_to_string(d.path().join("turn")).unwrap().contains("Private question"));
+        } else {
+            assert!(matches!(alert, crate::runs::side_call::SideCallResult::Err { .. }));
+            assert!(!d.path().join("turn").exists());
+        }
         let source = Source {
             board: "b".into(),
             kind: Kind::OwnerChat,

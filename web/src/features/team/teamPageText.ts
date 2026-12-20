@@ -19,9 +19,9 @@ export interface MateFacts {
 export type Filter = "all" | "busy" | "rest";
 
 /** Why `m` can't do this job, as the server says it (`may_do`); undefined: it can. Every job but a schedule reads text from outside. */
-export function jobOff(m: { scope?: string; outsideJobs?: { can: boolean; why: string | null } }, job: { kind: string; scope: string }): string | undefined {
+export function jobOff(m: { scope?: string; outsideJobs?: { alerts?: boolean; can: boolean; why: string | null } }, job: { kind: string; scope: string }): string | undefined {
   if (job.kind === "schedule") return undefined;
-  if (m.outsideJobs && !m.outsideJobs.can) return m.outsideJobs.why ?? "Can't do this job";
+  if (m.outsideJobs && !m.outsideJobs.can && !(job.kind === "alerts" && m.outsideJobs.alerts)) return m.outsideJobs.why ?? "Can't do this job";
   if (m.scope === "board" && (job.kind === "alerts" || job.scope === "global")) return "Only on this board, and this job is for all boards";
   return undefined;
 }

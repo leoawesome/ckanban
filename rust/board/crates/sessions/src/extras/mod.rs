@@ -61,6 +61,9 @@ pub fn side_caller(team: Option<Arc<crate::team::Team>>) -> SideFn {
                     (ai, None)
                 }
             };
+            if job == crate::team::jobs::ALERTS && ai == crate::provider::CODEX {
+                return crate::provider::routines::codex_alert(&providers, i).await.by(by);
+            }
             let provider = providers.get(ai).unwrap_or_else(|| providers.claude());
             provider.side_call(i).await.by(by)
         })
