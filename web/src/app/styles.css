@@ -8766,7 +8766,7 @@ button.jn-door:is(:hover, :focus-visible) .jn-door-face { transform: translateX(
 .tp-side { flex: 1; min-width: 0; overflow: auto; overscroll-behavior: contain; display: flex; flex-direction: column; }
 .tp-single { flex: 1; min-height: 0; overflow: auto; padding-bottom: var(--sp-7); }
 .tp-fil { display: flex; gap: var(--sp-5); padding: var(--sp-3) var(--sp-5) 0; border-bottom: 1px solid var(--border); }
-.tp-fil button { min-height: var(--tap); padding: 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); font-size: var(--fs-sm); font-weight: 500; font-variant-numeric: tabular-nums; cursor: pointer; touch-action: manipulation; }
+.tp-fil button { min-height: var(--tap); min-width: var(--tap); padding: 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); font-size: var(--fs-sm); font-weight: 500; font-variant-numeric: tabular-nums; cursor: pointer; touch-action: manipulation; }
 .tp-fil button[aria-pressed="true"] { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
 .tp-find { padding: var(--sp-3) var(--sp-5); }
 .tp-field { width: 100%; min-height: var(--tap); padding: var(--sp-3) var(--sp-3h); border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--surface); color: var(--text); font: inherit; font-size: var(--fs-md); }
@@ -8886,7 +8886,6 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
 }
 @media (pointer: coarse) {
   .tp-tabs button, .tp-link { min-height: var(--tap); }
-  .tp-fil button { min-width: var(--tap); }
 }
 /* A narrow side (a tablet at 834px, the panel at its smallest two-column width): headings go above, as on a phone. */
 .tp-side { container: tp-side / inline-size; }

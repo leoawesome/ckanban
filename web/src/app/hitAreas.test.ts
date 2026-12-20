@@ -48,3 +48,8 @@ test("schedule checkbox labels reserve a full desktop click before the phone ove
   const rows = css.split("}").filter(rule => rule.includes(".sched-form-modal label.check-row"));
   expect(rows[0]).toContain("min-height: var(--sp-6)");
 });
+
+test("team bot filters keep a full tap width without relying on pointer type", () => {
+  const base = css.split("}").find(rule => rule.split("{")[0].trim() === ".tp-fil button");
+  expect(base).toContain("min-width: var(--tap)");
+});
