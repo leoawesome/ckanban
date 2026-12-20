@@ -304,10 +304,16 @@ describe("legacy reviews after restart and manual plan reviews", () => {
   }, 90_000);
 
   /** Seed a room as saved by an older daemon, including the case of a scheduled meeting on the same host. */
-  async function waitingForReview(title: string, first?: (t: any) => Promise<unknown>) {
+  async function waitingForReview(title: string, { scheduledMeeting = false } = {}) {
     const t = await ticket(d, title, "Fix it.");
-    await first?.(t);
-    const host = first ? await ticket(d, "Temporary host") : t;
+    let later;
+    if (scheduledMeeting) {
+      // Keep the meeting parked while the reviewer starts on a different ticket.
+      const r = await d.api("POST", `${base}/huddles`, { ticketId: t.id, roster: [{ role: "Checker", prompt: "Check it." }], waitUntil: inMs(3_600_000) });
+      expect(r.status).toBe(201);
+      later = r.data;
+    }
+    const host = scheduledMeeting ? await ticket(d, "Temporary host") : t;
     const r = await d.api("POST", `${base}/huddles`, { ticketId: host.id, roster: [{ role: "Security", prompt: "Check the guard." }] });
     expect(r.status).toBe(201);
     const h = r.data;
@@ -319,9 +325,21 @@ describe("legacy reviews after restart and manual plan reviews", () => {
     seat(room, "main").ticketId = t.id;
     writeFileSync(file, JSON.stringify({ ...room, hostTicket: t.id, auto: { reason: "Guard changed" } }));
     seedReview(t.id, h.id);
+    if (later) {
+      // Start the countdown only once both rooms share a host. Restart uses each paused seat's own timer.
+      const meetingFile = huddleFile(d, later.id);
+      const meeting = readJson(meetingFile);
+      expect(meeting.waitUntil).toBe(later.waitUntil);
+      later.waitUntil = inMs(8000);
+      meeting.waitUntil = later.waitUntil;
+      for (const p of meeting.participants) {
+        if (p.aiState?.meeting) p.aiState.until = later.waitUntil;
+      }
+      writeFileSync(meetingFile, JSON.stringify(meeting));
+    }
     await d.respawn();
     await idle(t.id);
-    return { t, h: (await get(d, h.id)).huddle };
+    return { t, h: (await get(d, h.id)).huddle, later };
   }
   /** The ticket's run is over and it waits for its review. */
   const idle = (id: string) =>
@@ -370,12 +388,7 @@ describe("legacy reviews after restart and manual plan reviews", () => {
   }, 120_000);
 
   test("a meeting the user set for later doesn't block the review: it waits until the review is over, then starts", async () => {
-    let later: any;
-    const { t, h } = await waitingForReview("Fix it before the meeting", async (x) => {
-      const r = await d.api("POST", `${base}/huddles`, { ticketId: x.id, roster: [{ role: "Checker", prompt: "Check it." }], waitUntil: inMs(8000) });
-      expect(r.status).toBe(201);
-      later = r.data;
-    });
+    const { t, h, later } = await waitingForReview("Fix it before the meeting", { scheduledMeeting: true });
     expect((await options(d, t.id)).data.open.id).toBe(h.id);
     // Its time comes while the review goes on.
     await Bun.sleep(Math.max(0, Date.parse(later.waitUntil) + 4000 - Date.now()));
