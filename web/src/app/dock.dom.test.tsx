@@ -1,0 +1,49 @@
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { afterAll, expect, mock, test } from "bun:test";
+
+GlobalRegistrator.register({ url: "http://localhost:4000/#/east" });
+afterAll(() => GlobalRegistrator.unregister());
+Object.assign(globalThis, { EventSource: class { addEventListener() {} close() {} } });
+mock.module("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({ default: "/pdf.worker.js" }));
+const { createElement } = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { App } = await import("./App");
+
+test("the dock counts only visible Need me cards and follows the selected Team tab", async () => {
+  const original = globalThis.fetch;
+  const ticket = { id: "t_one", title: "Opal", status: "review", tags: [], createdAt: new Date().toISOString(), body: "" };
+  globalThis.fetch = (async (path: string) => {
+    const url = new URL(path, location.href).pathname;
+    if (url.endsWith("/schedules")) return Response.json({ failures: 101 });
+    if (url === "/api/profiles") return Response.json([{ slug: "east", name: "east", path: "/east" }]);
+    if (url.endsWith("/tickets")) return Response.json({ tickets: [ticket, { ...ticket, id: "t_hidden", tool: true }], doneTotal: 0 });
+    return new Promise(() => {});
+  }) as unknown as typeof fetch;
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  const get = (s: string) => document.querySelector<HTMLElement>(s);
+  async function wait(s: string) {
+    for (let i = 0; i < 150 && !get(s); i++) await Bun.sleep(10);
+    expect(get(s)).toBeTruthy();
+  }
+  try {
+    root.render(createElement(App));
+    await wait(".dock-board .dock-badge");
+    get(".dock-memory")!.click();
+    await wait('.tp-tabs [aria-selected=true]:last-child');
+    const current = () => [...document.querySelectorAll(".dock [aria-current]")].map(b => b.getAttribute("aria-label"));
+    expect(current()).toEqual(["Memory"]);
+    get(".tp-tabs button:first-child")!.click();
+    await wait(".dock-team.on");
+    get(".tp-tabs button:last-child")!.click();
+    await wait(".dock-memory.on");
+    expect(get(".dock-board .dock-badge")?.textContent).toBe("1");
+    expect(get(".dock-board .dock-tip")?.textContent).toBe("Board · 1 ticket needs you");
+    expect(get(".dock-schedules .dock-badge")?.textContent).toBe("99+");
+    const explanation = "101 schedules had an error on the last run";
+    expect(get(".dock-schedules .dock-tip")?.textContent).toBe("Schedules · " + explanation);
+    expect(get(".dock-schedules")?.getAttribute("aria-label")).toBe("Schedules, " + explanation);
+  } finally {
+    root.unmount();
+    globalThis.fetch = original;
+  }
+});

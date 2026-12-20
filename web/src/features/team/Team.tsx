@@ -66,11 +66,12 @@ type Sheet =
   | { kind: "edit"; slug: string; mate: Teammate; lost?: boolean; rename?: { name: string; target?: string } } | { kind: "job"; job: TeammateJob } | { kind: "learned"; name: string }
   | { kind: "delete" | "runs"; id: number; slug: string; mate: Teammate; roster: Teammate[]; invalid?: boolean; saving?: boolean };
 
-export function TeamTab({ onDirty, slug, boardName, active, openTicket, request, onStartHuddle, onOpenHuddle, onOpenTicket, huddles = [], meetingHistory }: {
+export function TeamTab({ onMemoryChange, onDirty, slug, boardName, active, openTicket, request, onStartHuddle, onOpenHuddle, onOpenTicket, huddles = [], meetingHistory }: {
   slug: string;
   boardName: string;
   /** The tab is visible: lists refresh each time it is shown again. */
   active: boolean;
+  onMemoryChange?: (open: boolean) => void;
   /** The ticket open in the drawer: Start a meeting goes there (else to a new ticket in Planning). */
   openTicket: { id: string; title: string } | null;
   /** `n` changes for each request. */
@@ -89,6 +90,11 @@ export function TeamTab({ onDirty, slug, boardName, active, openTicket, request,
     try { return viewOf(localStorage.getItem(VIEW_KEY)); } catch { return "teammates"; }
   });
   useEffect(() => { try { localStorage.setItem(VIEW_KEY, view); } catch {} }, [view]);
+  useLayoutEffect(() => {
+    if (!active || view !== "memory" || !onMemoryChange) return;
+    onMemoryChange(true);
+    return () => onMemoryChange(false);
+  }, [active, view, onMemoryChange]);
   const { mates: team, reload, error: ownersError, retry: retryOwners } = useTeammates(active ? slug : null);
   const mates = useMemo(() => teamOrder(team?.teammates ?? []), [team]);
   const [presets, setPresets] = useState<HuddlePreset[] | null>(null);

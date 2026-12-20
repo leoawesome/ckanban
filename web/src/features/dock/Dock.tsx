@@ -19,8 +19,7 @@ const ICONS: Record<DockPlace["id"], () => ReactNode> = {
 
 /**
  * The desktop dock (phones use the labelled bottom bar): one soft tile per place, a separator, then New ticket in the
- * lime accent. Hover or focus shows the name; the Board tile carries the red count of cards that need you. The board
- * keeps room under itself for the dock (styles.css --dock-room), so it never covers a tile.
+ * lime accent. Hover or focus explains the red counts. The last card scrolls above the dock.
  */
 export function Dock({ places, onNew }: { places: DockPlace[]; onNew?: () => void }) {
   return (
@@ -30,7 +29,7 @@ export function Dock({ places, onNew }: { places: DockPlace[]; onNew?: () => voi
           aria-label={p.says ? `${p.label}, ${p.says}` : p.label} onClick={() => p.onSelect()}>
           {ICONS[p.id]()}
           {!!p.badge && <span className="dock-badge" aria-hidden>{p.badge > 99 ? "99+" : p.badge}</span>}
-          <span className="dock-tip" aria-hidden>{p.label}{p.keys && <kbd>{p.keys}</kbd>}</span>
+          <span className="dock-tip" aria-hidden>{p.label}{!!p.badge && p.says && ` · ${p.says}`}{p.keys && <kbd>{p.keys}</kbd>}</span>
         </button>
       ))}
       {onNew && <>

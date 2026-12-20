@@ -27,6 +27,7 @@ export interface PanelsProps {
   command: { text: string; n: number } | null;
   onCommandSent: () => void;
   /** What the Team shows (the new-teammate editor, the huddles…); `n` changes for each new request. */
+  onMemoryChange?: (open: boolean) => void;
   teamRequest: { team: TeamRequest; n: number } | null;
   huddles: Huddle[];
   meetingHistory: MeetingHistory;
@@ -275,7 +276,7 @@ function PanelBody({ id, props, visible, extra, phonePanel }: {
   if (id === "files") return <FilesView key={slug} slug={slug} ticket={null} refreshSignal={extra.refresh} phonePanel={phonePanel} narrow />;
   const request = extra.team && (!props.teamRequest || extra.team.n > props.teamRequest.n) ? extra.team : props.teamRequest;
   return (
-    <SheetsInPage.Provider value><TeamTab key={slug} slug={slug} boardName={profile.name} active={visible} openTicket={ticket ? { id: ticket.id, title: ticket.title } : null}
+    <SheetsInPage.Provider value><TeamTab onMemoryChange={props.onMemoryChange} key={slug} slug={slug} boardName={profile.name} active={visible} openTicket={ticket ? { id: ticket.id, title: ticket.title } : null}
       onOpenHuddle={props.onOpenHuddle} onOpenTicket={props.onOpenTicket} request={request ? { ...request.team, n: request.n } : null}
       onStartHuddle={props.onStartHuddle} huddles={props.huddles} meetingHistory={props.meetingHistory} /></SheetsInPage.Provider>
   );

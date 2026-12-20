@@ -9271,8 +9271,9 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
    Five tiles on the page background: Need me and In progress tinted (amber, blue), Planning, Backlog and Done plain
    with only their count coloured. Tiles size to their cards; the board keeps room for the dock, the chat faces and the
    open chat window, so none of them covers a tile. */
-/* Desktop: everything under the top bar ends above the dock's strip, so the dock never sits over a tile or a page. */
-.app:has(.dock) .app-row { margin-bottom: var(--dock-room); }
+/* Let the board scroll behind the dock. Other pages still need room for fixed controls. */
+.app:has(.dock) .app-row:not(:has(.board.bento)) { margin-bottom: var(--dock-room); }
+.app:has(.dock) .board.bento { padding-bottom: var(--dock-room); scroll-padding-bottom: var(--dock-room); }
 /* The open chat window sits above the dock's strip too (the faces stay on the dock's line). */
 .app:has(.dock) { --chat-floor: var(--dock-room); }
 /* With Files, Terminal or Team open, the panel and the faces left of it stop above the dock line, so on a narrow window
@@ -9479,7 +9480,7 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 /* Short screens, the other pages (Schedules, Automations, Board settings, Connections, Team): the same one scroller.
    Notices scroll away, and each page's title, tabs and filters scroll with its list and detail, so the content always
    gets the height. Board settings keeps its footer (Save) pinned just above the phone bar; --phone-nav-h is the bar's
-   measured height (PhoneNav.tsx), 0 on computers, where the column already ends above the dock. */
+   measured height (PhoneNav.tsx), 0 on computers, where the board handles dock spacing. */
 @media (max-height: 480px) {
   .app-col:has(> :is(.routine-page, .settings-page, .phone-team)) {
     overflow-y: auto; overscroll-behavior: contain;

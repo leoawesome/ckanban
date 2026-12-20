@@ -237,7 +237,7 @@ test("the dock names activity and failures, the ⋯ menu flags Connections, and 
   };
   try {
     root.render(createElement(App));
-    expect((await find('.dock [aria-label="Schedules, 1 failed"] .dock-badge')).textContent).toBe("1");
+    expect((await find('.dock [aria-label="Schedules, 1 schedule had an error on the last run"] .dock-badge')).textContent).toBe("1");
     await find('.dock [aria-label="Team, 3 new lessons"]');
     document.querySelector<HTMLButtonElement>('.silver-header .header-menu .more-btn')!.click();
     expect((await find(".menu-item .need-chip")).textContent).toBe("1 to fix");

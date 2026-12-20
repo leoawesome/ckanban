@@ -22,3 +22,8 @@ test("a dragged card's drop label sticks to the visible top of a tall tile", () 
 test("on short screens, bringing a search match into view keeps it above the pinned phone bar", () => {
   expect(css).toMatch(/\.app-col:has\(> \.board\.bento\) \{[^}]*scroll-padding-bottom: /);
 });
+
+test("the board scrolls clear of the floating dock without a reserved strip", () => {
+  expect(rule(css, ".app:has(.dock) .app-row")).toHaveLength(0);
+  expect(rule(css, ".app:has(.dock) .board.bento").some(r => r.includes("padding-bottom: var(--dock-room)"))).toBe(true);
+});

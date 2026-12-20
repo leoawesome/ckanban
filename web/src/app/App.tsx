@@ -37,7 +37,6 @@ import { PhoneAccessDialog } from "../features/settings/PhoneAccessDialog";
 import { MoreSheet, PhoneTools, PHONE_TAB_NAMES, PhoneNav, type PhoneTab } from "./PhoneNav";
 import { PanelButtons } from "./PanelButtons";
 import { Dock } from "../features/dock/Dock";
-import { needsMe } from "../features/board/columns";
 import { useAppBadge } from "../features/helper/appBadge";
 import { useBoardSounds } from "../features/helper/useBoardSounds";
 import { useShipEvents } from "../features/ship/useShipEvents";
@@ -226,6 +225,7 @@ export function App() {
   const [panelCommand, setPanelCommand] = useState<{ board: string; text: string; n: number } | null>(null);
   // The panel to put the keyboard in, and what the Team panel should show; n makes repeats count.
   const [panelFocus, setPanelFocus] = useState<{ id: PanelId; n: number } | null>(null);
+  const [memoryOpen, setMemoryOpen] = useState(false);
   const [teamRequest, setTeamRequest] = useState<{ team: TeamRequest; n: number } | null>(null);
   // Phones show the panel full screen instead (PhonePanels), or null.
   const [phonePanel, setPhonePanel] = useState<PanelId | null>(null);
@@ -864,7 +864,7 @@ export function App() {
   /** What the side column and the phone's panel screen show: they follow the open ticket. */
   const panelProps = (p: Profile) => ({
     profile: p, pty: health?.pty ?? true, panels, ticket: open, focus: panelFocus,
-    command: panelCommand?.board === slug ? panelCommand : null, onCommandSent: () => setPanelCommand(null), teamRequest, huddles, meetingHistory,
+    command: panelCommand?.board === slug ? panelCommand : null, onCommandSent: () => setPanelCommand(null), teamRequest, onMemoryChange: setMemoryOpen, huddles, meetingHistory,
     // On a phone the panel covers the ticket: showing a ticket from it goes back to the board first (the panel stays open).
     onOpenHuddle: (id: string, huddleId?: string) => { setPhonePanel(null); openHuddle(id, huddleId); },
     onOpenTicket: (id: string) => { setPhonePanel(null); openTicket(id); },
@@ -1216,7 +1216,8 @@ export function App() {
   const active = panels.state.open;
   const total = alerts + inbox.length;
   // The dock's red count: cards in this board's Need me.
-  const needMe = tickets.filter(needsMe).length;
+  const needMe = useMemo(() => visibleTickets.filter(t => boardColumnOf(t) === "review").length, [visibleTickets]);
+  const teamOpen = active === "team" || phoneTab === "team";
   const compactSearch = phone && !msgRoute && phoneSearch && phoneTab === "board";
   return (
     <BotNavigation.Provider value={{
@@ -1401,7 +1402,7 @@ export function App() {
         ) : phoneTab === "team" ? (
           <main className="phone-team">
             <Suspense fallback={<div className="empty"><span className="spinner" /> Loading Team…</div>}>
-              <PhoneTeam onDirty={setSettingsDirty} key={profile.slug} slug={profile.slug} boardName={profile.name} active openTicket={null} request={phoneTeamRequest}
+              <PhoneTeam onMemoryChange={setMemoryOpen} onDirty={setSettingsDirty} key={profile.slug} slug={profile.slug} boardName={profile.name} active openTicket={null} request={phoneTeamRequest}
                 onOpenHuddle={(id, huddleId) => openHuddle(id, huddleId, true)} onOpenTicket={(id) => openTicket(id, slug, true)} onStartHuddle={(seed) => void startHuddle(seed)} huddles={huddles} meetingHistory={meetingHistory} />
             </Suspense>
           </main>
@@ -1494,13 +1495,13 @@ export function App() {
       {profile && !phone && (
         <Dock onNew={() => setNewTicket(true)} places={[
           { id: "board", label: "Board", on: !routine && !active && !msgRoute && phoneTab === "board" && !schedulesOpen && !automationsOpen && !connections,
-            onSelect: () => showPhoneTab("board"), badge: needMe, says: needMe ? `${needMe} ${needMe === 1 ? "needs" : "need"} you` : undefined },
-          { id: "schedules", label: "Schedules", on: schedulesOpen, onSelect: openSchedules,
-            badge: scheduleFails || undefined, says: scheduleFails ? `${scheduleFails} failed` : undefined },
-          { id: "team", label: teamButtonText(liveHuddles, learnedNew).label.replace(/,.*/, ""), on: active === "team" || phoneTab === "team", onSelect: () => togglePanelIcon("team"),
+            onSelect: () => showPhoneTab("board"), badge: needMe, says: needMe ? `${needMe} ${needMe === 1 ? "ticket needs" : "tickets need"} you` : undefined },
+          { id: "schedules", label: "Schedules", on: schedulesOpen && !teamOpen, onSelect: openSchedules,
+            badge: scheduleFails || undefined, says: scheduleFails ? `${scheduleFails} ${scheduleFails === 1 ? "schedule" : "schedules"} had an error on the last run` : undefined },
+          { id: "team", label: teamButtonText(liveHuddles, learnedNew).label.replace(/,.*/, ""), on: teamOpen && !memoryOpen, onSelect: () => togglePanelIcon("team"),
             says: teamNews ? teamButtonText(liveHuddles, learnedNew).label.replace(/^Team, /, "") : undefined },
-          { id: "memory", label: "Memory", on: false, onSelect: () => openPanel("team", { action: "learned" }) },
-          { id: "settings", label: "Board settings", on: phoneTab === "settings", onSelect: () => showPhoneTab("settings") },
+          { id: "memory", label: "Memory", on: teamOpen && memoryOpen, onSelect: () => openPanel("team", { action: "learned" }) },
+          { id: "settings", label: "Board settings", on: phoneTab === "settings" && !teamOpen, onSelect: () => showPhoneTab("settings") },
         ]} />
       )}
       {/* Phones: the faces float over the board only (not over a ticket, a chat or another page); a tap opens that chat full screen. */}
