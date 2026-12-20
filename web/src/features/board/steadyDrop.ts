@@ -1,0 +1,52 @@
+export type Spot = { x: number; y: number };
+/** A drop spot: the tile it belongs to, plus whatever the caller keeps with it (null: nothing under the pointer). */
+export type Aim = { tile: string | null } | null;
+
+/** How far a finger must move to count as moving: a resting finger trembles a few pixels. */
+export const STILL_PX = 10;
+
+/**
+ * Keeps a drag's target on the tile the user aimed at. While a card is dragged the board can scroll under a still
+ * finger (edge auto-scroll), sliding another tile under it: that tile must not take the drop (a Done drop became a
+ * queued run). A change of tile counts only once the finger itself moves; cards inside one tile follow the scroll, and
+ * keyboard drags (no pointer) are left alone.
+ */
+export class SteadyDrop<A extends Aim = Aim> {
+  /** The target the drop goes to. */
+  private held: A | null = null;
+  /** What is under the pointer now. */
+  private current: A | null = null;
+  private pointer: Spot | null = null;
+  /** Where the finger was when the board first scrolled under it; null once it moved on. */
+  private scrolledAt: Spot | null = null;
+
+  move(p: Spot) {
+    this.pointer = p;
+    if (this.scrolledAt && Math.hypot(p.x - this.scrolledAt.x, p.y - this.scrolledAt.y) >= STILL_PX) {
+      // The finger moved: what is under it now is what it aims at.
+      this.scrolledAt = null;
+      this.held = this.current;
+    }
+  }
+
+  /** The pointer's last spot on screen (null in a keyboard drag). */
+  get at(): Spot | null {
+    return this.pointer;
+  }
+
+  scroll() {
+    if (this.pointer) this.scrolledAt ??= this.pointer;
+  }
+
+  over(aim: A | null) {
+    this.current = aim;
+    const slid = this.scrolledAt && this.held && (aim?.tile ?? null) !== this.held.tile;
+    if (!slid) this.held = aim;
+  }
+
+  /** The target for the drop, given what dnd-kit reports under the pointer at release. */
+  drop(aim: A | null): A | null {
+    this.over(aim);
+    return this.held;
+  }
+}

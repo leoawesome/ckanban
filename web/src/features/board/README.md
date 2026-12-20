@@ -11,3 +11,5 @@ Each seated teammate has a 28px round face with a state mark, a visible handle a
 "N lines to review" opens its panel through `ChipPopover.tsx` (a popover on a computer, a bottom sheet on a phone).
 
 Components are PascalCase `.tsx`, the rest camelCase. Unit tests sit next to their source (`*.test.ts`).
+
+Dragging keeps the drop on the tile the user aimed at (`steadyDrop.ts`): a tile the board scrolled under a still finger doesn't take it until the finger moves, and on phones edge scrolling pauses while the finger is on the small tiles.

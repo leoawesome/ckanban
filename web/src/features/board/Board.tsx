@@ -1,7 +1,7 @@
 import type { BadgeReader } from "../schedules/jobBadges";
 import {
   closestCenter, DndContext, pointerWithin, DragOverlay, KeyboardSensor, PointerSensor, rectIntersection, useDroppable, useSensor, useSensors,
-  type CollisionDetection, type DragEndEvent, type DragStartEvent, type KeyboardCoordinateGetter,
+  type CollisionDetection, type DragEndEvent, type DragOverEvent, type DragStartEvent, type Over, type KeyboardCoordinateGetter,
 } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -18,6 +18,7 @@ import { usePhone } from "../../hooks/usePhone";
 import { toast } from "../../components/toast";
 import { useCardWindow, WINDOW_MIN } from "../../hooks/useCardWindow";
 import { snapLeaving } from "../ship/shipFx";
+import { SteadyDrop } from "./steadyDrop";
 
 const COLLAPSED_KEY = "ckanban.collapsedColumns";
 
@@ -484,6 +485,15 @@ const KEYBOARD_OPTIONS = {
 const ACCESSIBILITY = { screenReaderInstructions: { draggable: CARD_HELP } };
 // Tiles scroll by themselves while a card is dragged near their top or bottom edge.
 const AUTO_SCROLL = { threshold: { x: 0, y: 0.15 }, acceleration: 12 };
+/** A drop spot with the tile it belongs to, for keeping the drop on the tile the user aimed at (steadyDrop.ts). */
+type DropAim = { tile: string | null; over: Over };
+const aimOf = (over: Over | null): DropAim | null =>
+  over ? { over, tile: (over.data.current as { column?: string } | undefined)?.column ?? (isTile(over.id) ? String(over.id) : null) } : null;
+/** Is the spot on the phone's small tiles (Planning, Backlog, Done)? */
+const onMinis = (p: { x: number; y: number }) => {
+  const r = document.querySelector(".board .bento-minis")?.getBoundingClientRect();
+  return !!r && p.x >= r.left && p.x <= r.right && p.y >= r.top && p.y <= r.bottom;
+};
 
 export function Board({ tickets, loading = false, onOpen, onMove, onAdd, filtered = false, restartPending = false, slug, jobs, onOpenJobs, via, collapsed, temporary, setTemporary, onCollapse: setColumnCollapsed, filter, onPin, done, backlogTop }: Props) {
   // The latest onPin and onMove, so the cards' context doesn't change on every render.
@@ -559,11 +569,47 @@ export function Board({ tickets, loading = false, onOpen, onMove, onAdd, filtere
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [byColumn]);
 
-  const onDragStart = (e: DragStartEvent) => setDragId(String(e.active.id));
+  // The drop goes to the tile the user aimed at, not one the board scrolled under a still finger (steadyDrop.ts).
+  const steady = useRef<SteadyDrop<DropAim> | null>(null);
+  const unwatch = useRef<(() => void) | null>(null);
+  const phoneRef = useRef(phone);
+  phoneRef.current = phone;
+  // Phones: no edge scrolling while the finger is on the small tiles, so the one under it stays put for the drop.
+  const autoScroll = useMemo(() => ({
+    ...AUTO_SCROLL,
+    canScroll: () => {
+      const at = steady.current?.at;
+      return !(phoneRef.current && at && onMinis(at));
+    },
+  }), []);
+  const endDrag = () => {
+    unwatch.current?.();
+    unwatch.current = null;
+    setDragId(null);
+  };
+  useEffect(() => () => unwatch.current?.(), []);
+  const onDragStart = (e: DragStartEvent) => {
+    unwatch.current?.();
+    const s = (steady.current = new SteadyDrop<DropAim>());
+    const start = e.activatorEvent as Partial<PointerEvent>;
+    if (typeof start.clientX === "number" && typeof start.clientY === "number") s.move({ x: start.clientX, y: start.clientY });
+    const move = (ev: PointerEvent) => s.move({ x: ev.clientX, y: ev.clientY });
+    const scroll = () => s.scroll();
+    window.addEventListener("pointermove", move, { passive: true });
+    document.addEventListener("scroll", scroll, { capture: true, passive: true });
+    unwatch.current = () => {
+      window.removeEventListener("pointermove", move);
+      document.removeEventListener("scroll", scroll, { capture: true });
+    };
+    setDragId(String(e.active.id));
+  };
+  const onDragOver = (e: DragOverEvent) => steady.current?.over(aimOf(e.over));
 
   const onDragEnd = (e: DragEndEvent) => {
-    setDragId(null);
-    const { active, over } = e;
+    endDrag();
+    const { active } = e;
+    const over = steady.current ? steady.current.drop(aimOf(e.over))?.over : e.over;
+    steady.current = null;
     if (!over) return;
     const ticket = tickets.find((t) => t.id === active.id);
     if (!ticket) return;
@@ -698,8 +744,8 @@ export function Board({ tickets, loading = false, onOpen, onMove, onAdd, filtere
   };
 
   return (
-    <DndContext accessibility={ACCESSIBILITY} sensors={sensors} collisionDetection={collision} autoScroll={AUTO_SCROLL}
-      onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setDragId(null)}>
+    <DndContext accessibility={ACCESSIBILITY} sensors={sensors} collisionDetection={collision} autoScroll={autoScroll}
+      onDragStart={onDragStart} onDragOver={onDragOver} onDragEnd={onDragEnd} onDragCancel={endDrag}>
       <main className={`board bento${fadeIn ? " fade-in" : ""}${dragId ? " dragging" : ""}`}>
         {phone ? <>
           {columnOf("review")}
