@@ -1,17 +1,17 @@
 import { expect, test } from "bun:test";
 import { modelLabel, resolveRun, runText } from "./models";
 
-const board = { model: "opus", mainModel: "sonnet", effort: "medium", ultracode: false };
+const board = { model: "opus", effort: "medium", ultracode: false };
 
 test("a ticket's own model and effort win", () => {
   expect(resolveRun({ model: "haiku", effort: "high", main: true }, board)).toEqual({ model: "haiku", effort: "high", ultracode: false });
 });
 
-test("a main ticket without its own model uses the board's Main ticket model", () => {
-  expect(resolveRun({ main: true }, board)).toEqual({ model: "sonnet", effort: "medium", ultracode: false });
+test("a main ticket without its own model uses the board's, like any ticket (no main ticket model)", () => {
+  expect(resolveRun({ main: true }, { ...board, mainModel: "sonnet" } as typeof board)).toEqual({ model: "opus", effort: "medium", ultracode: false });
 });
 
-test("a tool ticket shows its kind's model (written on it when made), else the board's, never the Main ticket model", () => {
+test("a tool ticket shows the model written on it when made, else the board's", () => {
   expect(resolveRun({ model: "opus", effort: "medium" }, { ...board, model: "haiku" }).model).toBe("opus");
   expect(resolveRun({}, board)).toEqual({ model: "opus", effort: "medium", ultracode: false });
 });
@@ -60,13 +60,13 @@ test("mixed providers use their own defaults independently, even with partial ov
   expect(runText(resolveRun({ provider: "gemini" }, p))).toBe("Default model · high");
   expect(runText(resolveRun({ ...c, model: "custom" }, p, null, models))).toBe("custom · default effort");
   expect(runText(resolveRun(c, board, null, [models[1]]))).toBe("Default model · default effort");
-  expect(resolveRun({ provider: "claude", main: true }, p)).toEqual({ model: "sonnet", effort: "medium", ultracode: true });
+  expect(resolveRun({ provider: "claude", main: true }, p)).toEqual({ model: "opus", effort: "medium", ultracode: true });
 });
 
-test("a teammate fills only missing settings and a custom Claude model beats mainModel", () => {
+test("a teammate fills only missing settings, its own model before the board's", () => {
   const mate = { model: "haiku", effort: "high", custom: true };
   expect(resolveRun({ main: true }, board, null, [], mate).model).toBe("haiku");
-  expect(resolveRun({ main: true }, board, null, [], { ...mate, custom: false }).model).toBe("sonnet");
+  expect(resolveRun({ main: true }, board, null, [], { ...mate, custom: false }).model).toBe("haiku");
   expect(resolveRun({ provider: "codex", model: astra.id }, board, null, [astra], { ...mate, model: "other" }))
     .toEqual({ model: astra.id, effort: "high", ultracode: false });
 });

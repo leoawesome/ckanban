@@ -11,11 +11,10 @@ use ckanban_core::record::JsonRecord;
 use serde_json::{Map, Value, json};
 
 use super::files::{drop_snippet_scope, js_string};
-use super::norm::{EFFORTS, KIND_DEFAULTS, TICKET_KINDS, effort_help, effort_help_for, model_help, model_help_for, slugify, valid_effort, valid_effort_for, valid_model, valid_model_for};
+use super::norm::{TICKET_KINDS, effort_help, effort_help_for, model_help, model_help_for, slugify, valid_effort, valid_effort_for, valid_model, valid_model_for};
 use crate::provider::{CLAUDE, known_provider, provider_help, provider_name};
 use crate::tickets::norm::{OTHER_AIS, provider_setting_keys};
 use super::routes::{Reply, Req, Writes, cap_value, user_only_refusal};
-use super::task_who::OWN_MODEL_KINDS;
 use super::writer::{Refusal, bad, block, now};
 use crate::git::{repo, setup};
 use crate::index::text::js_trim;
@@ -179,18 +178,20 @@ fn ai_settings(b: &Map<String, Value>) -> Result<Map<String, Value>, Refusal> {
     Ok(out)
 }
 
-/// "Who does tasks" (`taskModels`): null clears; else kind → {model, effort, provider?, teammate?}, only overrides kept.
-/// - No `teammate` or `provider`: whoever does the task, with model and effort in Claude's names ("" for one of them:
-///   the usual one). The kinds that run on the teammate's own model keep a row that says today's default too.
-/// - `provider` (older pages): that AI's own teammate. Another AI than Claude holds that AI's names, "" for the board's.
-/// - `teammate`: one of the board's, or an AI's id; saved with the AI it runs on, so an older version reads the row.
+/// "Who does tasks" (`taskModels`): null clears; else kind → {teammate?, effortStep?}, only overrides kept.
+/// - `teammate`: one of the board's, or an AI's id; saved with the AI it runs on as `provider`, so an older version
+///   reads the row. Missing: whoever is at the ticket's desk ("Follow the ticket").
+/// - `provider` alone (older pages): that AI's own teammate.
+/// - `effortStep`: -1 (one effort step below the teammate's), 1 (one above) or 0/missing (the teammate's).
+/// - `model` and `effort` (older pages and rows): taken and dropped, saved as "" so an older version reads "the usual".
+/// - `copy: true` with nothing else: a board row that says "Follow the ticket" while all boards name someone.
 ///
 /// A row the board already had (`saved`) is kept as it is, also when its teammate was deleted since.
-fn parse_task_models(v: &Value, saved: Option<&Value>, explicit: bool, mate: &dyn Fn(&str) -> Option<(String, &'static str)>) -> Result<Value, String> {
+fn parse_task_models(v: &Value, saved: Option<&Value>, mate: &dyn Fn(&str) -> Option<(String, &'static str)>) -> Result<Value, String> {
     if v.is_null() {
         return Ok(Value::Null);
     }
-    let Value::Object(m) = v else { return Err("taskModels must be an object of task kind → { model, effort }, or null".into()) };
+    let Value::Object(m) = v else { return Err("taskModels must be an object of task kind → { teammate, effortStep }, or null".into()) };
     let mut out = Map::new();
     for (kind, pick) in m {
         if !TICKET_KINDS.contains(&kind.as_str()) {
@@ -203,56 +204,47 @@ fn parse_task_models(v: &Value, saved: Option<&Value>, explicit: bool, mate: &dy
             out.insert(kind.clone(), pick.clone());
             continue;
         }
-        let model = pick.get("model");
-        let effort = pick.get("effort");
         let some = |k: &str| pick.get(k).and_then(Value::as_str).map(str::trim).filter(|p| !p.is_empty());
+        // A teammate deleted since stays when the page sends its row back with only another effort step.
+        let was = saved.and_then(|s| s.get(kind));
+        let kept = |n: &str| {
+            let text = |k: &str| was.and_then(|r| r.get(k)).and_then(Value::as_str);
+            (text("teammate") == Some(n)).then(|| (n.to_string(), text("provider").and_then(crate::provider::choice::ai_id).unwrap_or(CLAUDE)))
+        };
         let who = match some("teammate") {
-            Some(n) => Some(mate(n).ok_or_else(|| format!("taskModels.{kind}: there is no teammate @{} on this board.", n.trim_start_matches('@')))?),
+            Some(n) => Some(mate(n).or_else(|| kept(n)).ok_or_else(|| format!("taskModels.{kind}: there is no teammate @{} on this board.", n.trim_start_matches('@')))?),
             None => None,
         };
         let provider = who.as_ref().map(|w| w.1).or(some("provider"));
+        if let Some(ai) = provider
+            && !known_provider(ai)
+        {
+            return Err(format!("taskModels.{kind}: \"{ai}\" is not an AI. Use {}.", provider_help()));
+        }
+        let step = match pick.get("effortStep") {
+            None | Some(Value::Null) => 0,
+            Some(v) => match v.as_i64() {
+                Some(s @ -1..=1) => s,
+                _ => return Err(format!("taskModels.{kind}: effortStep must be -1 (lower), 0 (the teammate's) or 1 (higher).")),
+            },
+        };
+        let mut row = json!({ "model": "", "effort": "" });
         if let Some(ai) = provider {
-            if !known_provider(ai) {
-                return Err(format!("taskModels.{kind}: \"{ai}\" is not an AI. Use {}.", provider_help()));
-            }
-            if ai != CLAUDE || who.is_some() {
-                let text = |v: Option<&Value>| v.and_then(Value::as_str).unwrap_or("").to_string();
-                let (model, effort) = (text(model), text(effort));
-                let name = provider_name(ai);
-                if !(model.is_empty() || valid_model_for(ai, &model)) {
-                    return Err(format!("taskModels.{kind}: \"{model}\" is not a {name} model. Use {}.", model_help_for(ai)));
-                }
-                if !(effort.is_empty() || valid_effort_for(ai, &effort)) {
-                    return Err(format!("taskModels.{kind}: \"{effort}\" is not a {name} effort level. Use {}.", effort_help_for(ai)));
-                }
-                let mut row = json!({ "provider": ai, "model": model, "effort": effort });
-                if let Some((name, _)) = who {
-                    row["teammate"] = name.into();
-                }
-                out.insert(kind.clone(), row);
+            row["provider"] = ai.into();
+        }
+        if let Some((name, _)) = who {
+            row["teammate"] = name.into();
+        }
+        if step != 0 {
+            row["effortStep"] = step.into();
+        }
+        if provider.is_none() && step == 0 {
+            if pick.get("copy") != Some(&Value::Bool(true)) {
                 continue;
             }
+            row["copy"] = true.into();
         }
-        let empty = |v: Option<&Value>| v.and_then(Value::as_str) == Some("");
-        if empty(model) && empty(effort) && provider.is_none() {
-            if pick.get("copy") == Some(&Value::Bool(true)) {
-                out.insert(kind.clone(), json!({"model":"","effort":"","copy":true}));
-            }
-            continue;
-        }
-        if !empty(model) && !model.and_then(Value::as_str).is_some_and(valid_model) {
-            return Err(format!("taskModels.{kind}: \"{}\" is not a model name. Use {}.", js_string(model, "undefined"), model_help()));
-        }
-        if !empty(effort) && !effort.and_then(Value::as_str).is_some_and(valid_effort) {
-            return Err(format!("taskModels.{kind}: \"{}\" is not an effort level. Use {}.", js_string(effort, "undefined"), EFFORTS.join(", ")));
-        }
-        let (model, effort) = (model.and_then(Value::as_str).unwrap_or(""), effort.and_then(Value::as_str).unwrap_or(""));
-        let d = KIND_DEFAULTS.iter().find(|(k, _, _)| k == kind).map(|(_, m, e)| (*m, *e)).unwrap_or(("", ""));
-        if let Some(ai) = provider {
-            out.insert(kind.clone(), json!({ "provider": ai, "model": model, "effort": effort }));
-        } else if explicit || model != d.0 || effort != d.1 || OWN_MODEL_KINDS.contains(&kind.as_str()) {
-            out.insert(kind.clone(), json!({ "model": model, "effort": effort }));
-        }
+        out.insert(kind.clone(), row);
     }
     Ok(if out.is_empty() { Value::Null } else { Value::Object(out) })
 }
@@ -380,10 +372,7 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
                 }
             }
         }
-        // Legacy full replacements historically omitted redundant built-ins.
-        // Once Team supplies rows, even those values can be board exceptions.
-        let explicit = shared || merged.is_some() || data.team_defaults().0.contains_key("taskModels");
-        let picked = parse_task_models(v, profile.get("taskModels"), explicit, &mate).map_err(bad)?;
+        let picked = parse_task_models(v, profile.get("taskModels"), &mate).map_err(bad)?;
         if &picked != profile.get("taskModels").unwrap_or(&Value::Null) && not_user() {
             return Err((403, "only the user can change who does tasks".into()));
         }

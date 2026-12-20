@@ -29,10 +29,8 @@ const level = (e?: string | null) => e === "ultracode" ? "xhigh" : e;
 
 function values(profile: Profile, ticket: Ticket, ai: ProviderId, mate: Teammate | undefined, draft: Draft, providers: ReturnType<typeof useProviders>) {
   const info = providerInfo(providers, ai);
-  // Match run_setup and New ticket. A named teammate brings their model even on a main ticket.
-  const namedModel = mate?.aiOf ? null : mate?.runsOn.model;
-  const mainModel = ticket.main && ai === "claude" ? profile.mainModel : null;
-  const baseModel = namedModel || mainModel || mate?.runsOn.model
+  // Match run_setup and New ticket: the teammate's own model, else the board's for its AI.
+  const baseModel = mate?.runsOn.model
     || (ai === "claude" ? profile.model : boardAiModel(profile, ai)) || defaultAiModel(info);
   const model = draft.model || baseModel;
   const efforts = aiEfforts(ai, info, model);

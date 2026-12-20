@@ -2058,27 +2058,28 @@ teammate leaves tasks that exist. Who, first match wins:
 1. the `teammate` of the call (a name or an AI's id): 404 `There is no teammate @x on this board.`, 400 with a `provider`
    it doesn't run on. A `provider` alone: the board's row or whoever is at the desk when on that AI, else its own teammate;
 2. the board's `taskModels[kind]`: its `teammate` (one that is gone: its AI's own), or the own teammate of its `provider`;
-3. `kind: "review"`: another teammate than who built the work (the `build` and `fix` tasks it waits for, also through
-   other tasks; none: whoever is at the desk) that can work now, a reviewer (made from the gallery's, or named
-   `reviewer`, `reviewer-*`) first, then whoever is at the desk, the AIs' own, the others; with a saved model or effort for reviews
-   only those on the desk's AI. Nobody else can: step 4, `sameReviewer: true`, a note on the ticket, and its report
-   starts its checks with "Reviewed by the same teammate that built it: no other teammate could work.";
-4. whoever is at the main ticket's desk now.
+3. whoever is at the main ticket's desk now ("Follow the ticket"), for every kind, reviews too: the teammate that built
+   the work may review it, in a new session. A ticket made with a teammate picked counts; after a desk hand-off new tasks
+   go to the new teammate.
 
-Model and effort, each: the call's; else the row's, on the AI it was saved for; else for `design`, `build`, `fix` and `test` the
-teammate's own (Claude's own teammate: only where lighter than the usual); else the usual: Claude `explore` and `with_you`
-sonnet medium, `design`, `build`, `fix` and `test` opus medium, `review` fable high, `group` and `round` sonnet low; another AI
-the board's setting for it (`codexModel`, `codexEffort`...), else none. A task whose teammate rests waits as a desk does (`waitsForAi.desk`). Setting
-`provider` to another AI on a task without a conversation takes the teammate off it.
+Model and effort: always the teammate's own, else the board's setting for its AI (`model`/`effort` for Claude,
+`codexModel`, `codexEffort`...), else none (the AI's own default when the run starts). There is no fixed model per kind.
+The row's `effortStep` (-1 or 1) moves the effort one step along the levels that AI offers with that model, stopping at
+the ends; with no effort set it steps from the model's default effort, else Claude Code's `effortLevel`, else `medium`.
+A `model` or `effort` in a tool ticket's `POST /tickets` body is dropped: a main ticket names a teammate instead. A task
+whose teammate rests waits as a desk does (`waitsForAi.desk`). Setting `provider` to another AI on a task without a
+conversation takes the teammate off it. `sameReviewer` on tickets made before this is kept and unused.
 
-`PATCH /api/profiles/:slug` `taskModels`: kind → `{model, effort, provider?, teammate?}`, null clears. `teammate` must
-exist (400) and is saved with its AI as `provider`, so an older version reads the row; `model` and `effort` are checked
-against that AI. `""` picks the usual value. Use `{model:"", effort:"", copy:true}` for a board copy even when Team
-names someone. Removing the board row restores inheritance. Global legacy renames also update Team rows.
+`PATCH /api/profiles/:slug` `taskModels`: kind → `{teammate?, effortStep?}`, null clears. `teammate` must exist (400)
+and is saved with its AI as `provider`, so an older version reads the row. `effortStep` must be -1, 0 or 1 (400
+otherwise; 0 is not saved). `model` and `effort` (older pages) are accepted and saved as `""`; a saved row that still
+holds them loads as it is and they count for nothing. A row that says nothing is dropped; use
+`{model:"", effort:"", copy:true}` for a board row that follows the ticket even when all boards name someone. Removing
+the board row restores inheritance. Global legacy renames also update Team rows. The board's `mainModel` is still
+accepted and kept but unused: a main ticket runs on its desk teammate's own model, else the board's.
 Send `expectedTaskModels` beside `taskModels` (inside `teamDefaults` for Team), with the map as opened or last
 saved, or null if empty. Only changed kinds are applied. Conflicting changes return 409. Use the returned map
-as the next baseline. Without this field the map is replaced as before. Explicit built-ins persist except for
-legacy board replacements without Team task rows, which still omit redundant values outside Design, Build, Fix and Test.
+as the next baseline. Without this field the map is replaced as before.
 
 **The board's helpers.** The board settings `huddleProvider` and `helperProvider` pick the AI
 of its huddle helpers and its short helper answers (side calls); each is an AI id or
@@ -2136,8 +2137,8 @@ Notes:
   parent is eligible. The prompts recommend this by default. The API still requires the explicit flag.
   From the user it goes with `status: "ready"` (else 400; a proposal card's start sends
   it): when that move starts the work from Planning or Backlog, before the status is written the ticket gets
-  `main: false`, `plan`, `statusAt`, `startSha` and `oneSessionAsked` cleared, the board's `mainModel` and `effort`
-  written when it has no `model`/`effort` of its own, `oneSessionStart: true`, and the chat note "This ticket will
+  `main: false`, `plan`, `statusAt`, `startSha` and `oneSessionAsked` cleared, the board's `effort`
+  written when it has no `effort` of its own, `oneSessionStart: true`, and the chat note "This ticket will
   run in one session without separate tasks." If refused (it has tasks, isn't a main
   ticket, is a sub-feature), a "Couldn't run it as one session: …" note is written and the move goes on. A move that
   doesn't start the work from Planning or Backlog switches nothing and writes "Couldn't run it as one session: it
@@ -2624,7 +2625,7 @@ Standalone `ckanban ticket routines ID '[JSON object]'` (omit the final argument
 
 GET `/api/profiles/:slug?teamDefaults=1` returns the raw `board`, `shared` choices from
 `team-defaults.json` and the global `small` job assignment. PATCH the profile with
-`{teamDefaults: {model, effort, mainModel, codexModel, codexEffort, …, taskModels}}`
+`{teamDefaults: {model, effort, codexModel, codexEffort, …, taskModels}}` (`mainModel` is accepted, unused)
 to change shared model fields or replace the shared task map. These changes require a user request.
 Board fields take precedence when nonempty. Task rows override by kind, with
 `{copy:true,model:"",effort:""}` for an explicit ordinary desk selection. Remove the

@@ -556,7 +556,8 @@ for (const explicit of [false, true]) {
   });
 }
 
-for (const scenario of ["untouched", "reset", "override", "main model", "default AI", "named default"] as const) {
+// "old main model": a board saved before main tickets lost their own model; the saved value counts for nothing.
+for (const scenario of ["untouched", "reset", "override", "old main model", "default AI", "named default"] as const) {
   test(`New ticket keeps the displayed Claude teammate and settings: ${scenario}`, async () => {
     const { NewTicketDialog } = await import("../board/NewTicketDialog");
     answers["GET /api/profiles/demo/commands"] = [];
@@ -569,7 +570,7 @@ for (const scenario of ["untouched", "reset", "override", "main model", "default
     const mates = { default: teammates.find(m => m.isDefault)?.name ?? null, needsFirst: false, teammates };
     const saved: { teammate?: string; model?: string; effort?: string }[] = [];
     await render(createElement(NewTicketDialog, {
-      slug: "demo", mates, profile: scenario === "main model" || mates.default ? { mainModel: "haiku" } : {},
+      slug: "demo", mates, profile: scenario === "old main model" || mates.default ? { mainModel: "haiku" } as never : {},
       onClose() {}, onAddMate() {}, onSetup() {}, async onCreate(input) { saved.push(input); },
     }));
     await type(document.querySelector<HTMLInputElement>("#new-ticket-title")!, "Test");
@@ -584,7 +585,7 @@ for (const scenario of ["untouched", "reset", "override", "main model", "default
       if (scenario === "reset") await chooseDefaults();
     }
     const explicit = scenario === "override";
-    expect(values()[0]).toMatch(explicit ? /^Sonnet/ : own.isDefault ? /^Haiku/ : /^Opus/);
+    expect(values()[0]).toMatch(explicit ? /^Sonnet/ : own.isDefault ? /^Default/ : /^Opus/);
     expect(values()[1]).toBe(explicit ? "Low" : own.isDefault ? "Default" : "High");
     await click(button(/^Save for later/));
     expect(saved[0].teammate).toBe(mates.default ? undefined : "ink");
@@ -626,6 +627,12 @@ async function choose(field: string, value: string) {
   await click(button(field));
   await click([...document.querySelectorAll<HTMLElement>('[role="option"]')].find(el => el.textContent?.includes(value))!);
 }
+/** Who does tasks: tap the task's line, pick who in its sheet, then Done. */
+async function pickWho(task: string, who: string) {
+  await click(button(new RegExp(`^${task}:`)));
+  await click([...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(el => el.textContent?.startsWith(who))!);
+  await click(button("Done"));
+}
 const legacy = { coreRevision: 0, default: "codex", boardOverride: null };
 const inherited = { coreRevision: 1, default: "claude", boardOverride: null };
 const overridden = { coreRevision: 1, default: "codex", boardOverride: "codex" };
@@ -641,19 +648,19 @@ test("Team saves the shared starter without setting a board exception", async ()
   expect(button("Save").disabled).toBe(true);
 });
 
-test("Board settings overrides the starter and can return to the Team default", async () => {
+test("Board settings overrides the starter and can return to the all-boards default", async () => {
   await settings(false, "claude");
-  expect(button("Default teammate").textContent).toContain("Team default");
+  expect(button("Default teammate").textContent).toContain("Same as all boards");
   await choose("Default teammate", "@codex");
   answers[defaultsPost] = choices("claude", "codex");
   await click(button("Save"));
   expect(sent[0].body).toEqual({ name: "codex", scope: "board", expected: inherited });
   expect(button("Default teammate").textContent).toContain("@codex");
-  await choose("Default teammate", "Team default");
+  await choose("Default teammate", "Same as all boards");
   answers[defaultsPost] = choices("claude");
   await click(button("Save"));
   expect(sent[1].body).toEqual({ name: "", scope: "inherit", expected: overridden });
-  expect(button("Default teammate").textContent).toContain("Team default");
+  expect(button("Default teammate").textContent).toContain("Same as all boards");
   expect(button("Save").disabled).toBe(true);
 });
 
@@ -739,14 +746,14 @@ test("saved bots on one Agent use distinct IDs and a missing default requires an
 
 test("pending Team save guards scope, preserves rejection and retries only the starter", async () => {
   await settings(true);
-  await choose("Who does: Design", "@claude");
+  await pickWho("Design", "@claude");
   await choose("Default teammate", "@claude");
   let finish!: (answer: Response) => void;
   answers[defaultsPost] = new Promise(resolve => { finish = resolve; });
   await click(button("Save"));
   expect(sent).toHaveLength(2);
-  await choose("Defaults for", "Demo");
-  expect(button("Defaults for").textContent).toContain("All boards");
+  await choose("Settings for", "This board");
+  expect(button("Settings for").textContent).toContain("All boards");
   await click(button(/Cancel|Keep editing|Stay/));
   await act(async () => finish(unavailable()));
   await settle();
@@ -774,7 +781,7 @@ test("pending board save keeps fields inert until delayed success", async () => 
 
 test("board uses merged rows for retry after partial save", async () => {
   await settings(false, "claude");
-  await choose("Who does: Design", "@claude");
+  await pickWho("Design", "@claude");
   await choose("Default teammate", "@codex");
   const row = { provider: "claude", teammate: "claude", model: "", effort: "" };
   const taskModels = { design: row, build: row };
@@ -783,8 +790,8 @@ test("board uses merged rows for retry after partial save", async () => {
   await click(button("Save"));
   expect(sent[0].body).toEqual({ taskModels: { design: row }, expectedTaskModels: null });
   expect(words()).toContain("Board settings saved. Default teammate could not be saved.");
-  expect(button("Who does: Build").textContent).toContain("@claude");
-  await choose("Who does: Build", "@codex");
+  expect(button(/^Build:/).textContent).toContain("@claude");
+  await pickWho("Build", "@codex");
   answers[defaultsPost] = choices("claude", "codex");
   await click(button("Save"));
   expect(sent[2].body.expectedTaskModels).toEqual(taskModels);

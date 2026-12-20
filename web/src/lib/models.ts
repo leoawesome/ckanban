@@ -19,31 +19,22 @@ export const AI_NAMES: Record<ProviderId, string> = { claude: "Claude", codex: "
 export const isProviderId = (v: unknown): v is ProviderId => typeof v === "string" && (PROVIDERS as string[]).includes(v);
 
 export interface ModelPick {
+  /** Older rows only: a model or effort saved per kind. Saved as "" now and read as the teammate's own. */
   model: string;
   effort: string;
-  /** A "Who does tasks" row: the AI its model and effort are for; missing or "": Claude's names, for whoever does the
-   *  task. Alone (older rows) it picks that AI's own teammate. */
+  /** The AI the row's teammate runs on, saved so an older version reads the row. Alone (older rows) it picks that AI's
+   *  own teammate. */
   provider?: ProviderId | "";
-  /** Who does this kind of task; missing: a copy of whoever is at the desk. */
+  /** Who does this kind of task; missing: whoever is at the ticket's desk ("Follow the ticket"). */
   teammate?: string;
+  /** One effort step below (-1) or above (1) the teammate's own; missing: the teammate's. */
+  effortStep?: -1 | 1;
+  /** A board row that says "Follow the ticket" while all boards name someone. */
+  copy?: boolean;
 }
 
-/** Board setting "Who does tasks" (contracts/api.md): only the kinds the user changed; "" for a model or effort: the usual one. */
+/** Board setting "Who does tasks" (contracts/api.md): only the kinds the user changed. */
 export type TaskModels = Partial<Record<TicketKind, ModelPick>>;
-
-/** Claude's usual model and effort per kind of task. Design, build, fix and test run on their teammate's own instead (Claude's
- *  own teammate: these, or its own where lighter). The server's `KIND_DEFAULTS` says the same. */
-export const KIND_DEFAULTS: Record<TicketKind, { model: string; effort: string }> = {
-  explore: { model: "sonnet", effort: "medium" },
-  design: { model: "opus", effort: "medium" },
-  build: { model: "opus", effort: "medium" },
-  fix: { model: "opus", effort: "medium" },
-  test: { model: "opus", effort: "medium" },
-  review: { model: "fable", effort: "high" },
-  with_you: { model: "sonnet", effort: "medium" },
-  group: { model: "sonnet", effort: "low" },
-  round: { model: "sonnet", effort: "low" },
-};
 
 /** The rows of the "Who does tasks" table, one per kind. */
 export const TASK_ROWS: { kind: TicketKind; label: string; what: string }[] = [
@@ -133,10 +124,10 @@ export interface RunPick {
 }
 
 /** Mirror runloop/prompt.rs. The desk teammate fills missing fields before board defaults.
- * Claude's main model wins over its built-in teammate, but not a custom teammate. */
+ * Main tickets have no model of their own kind: the desk teammate's own model decides. */
 export function resolveRun(
   t: { provider?: ProviderId | null; model?: string | null; effort?: string | null; ultracode?: boolean | null; main?: boolean | null },
-  p: ({ model?: string | null; mainModel?: string | null; effort?: string | null; ultracode?: boolean | null }
+  p: ({ model?: string | null; effort?: string | null; ultracode?: boolean | null }
     & Partial<Record<`${Exclude<ProviderId, "claude">}${"Model" | "Effort"}`, string | null>>) | null | undefined,
   claude?: { model?: string | null; effort?: string | null } | null,
   models?: ProviderModel[],
@@ -151,7 +142,7 @@ export function resolveRun(
   const level = (e: string | null | undefined) => (e === "ultracode" ? "xhigh" : e || null);
   const legacy = (e: string | null | undefined) => (e === "ultracode" ? true : undefined);
   return {
-    model: t.model || (mate?.custom && mate.model) || (t.main && p?.mainModel) || mate?.model || p?.model || claude?.model || null,
+    model: t.model || mate?.model || p?.model || claude?.model || null,
     effort: level(t.effort) ?? level(mate?.effort) ?? level(p?.effort) ?? level(claude?.effort),
     ultracode: t.ultracode ?? legacy(t.effort) ?? p?.ultracode ?? legacy(p?.effort) ?? false,
   };

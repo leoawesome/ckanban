@@ -10,7 +10,7 @@ import { api, type Profile, type RepoKind, type SetupDetection, type Workspace }
 import { capInputText, parseCap } from "../usage/capText";
 import { HELPER_PICKS, NO_OUTSIDE_TEXT, OTHER_AIS, type AiDefaults, type HelperAis, type HelperKey } from "./AiSection";
 import { boardFields, changes, type FieldProblem } from "./boardSettingsText";
-import { setPick, setWho } from "./taskWho";
+import { meaningful, setStep, setWho, type EffortStep } from "./taskWho";
 import type { BoardTeammates } from "../../lib/api/types/teammates";
 
 /** Under the folder field when Browse… couldn't open the Mac's folder chooser. */
@@ -32,9 +32,9 @@ export function useBoardForm(profile: Profile | null, inherited?: TaskModels | n
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [model, setModel] = useState(profile?.model ?? "");
-  const [mainModel, setMainModel] = useState(profile?.mainModel ?? "");
   // Who does tasks: the rows as saved, changed one at a time (taskWho.ts), so a row nobody touched is sent as it was.
-  const [tasks, setTasks] = useState<TaskModels>(() => profile?.taskModels ?? {});
+  // Rows that say nothing (an older row with only a model or effort) are left out, so the all-boards row shows.
+  const [tasks, setTasks] = useState<TaskModels>(() => meaningful(profile?.taskModels ?? {}));
   const tasksDefault = !Object.keys(tasks).length;
   // An edit starts from the visible row. Only that kind becomes a board exception.
   const editTask = (kind: TicketKind, edit: (rows: TaskModels) => TaskModels) => setTasks(t => {
@@ -43,7 +43,7 @@ export function useBoardForm(profile: Profile | null, inherited?: TaskModels | n
     return next[kind] ? next : { ...next, [kind]: { model: "", effort: "", copy: true } };
   });
   const setTaskWho = (kind: TicketKind, value: string, list: BoardTeammates | null) => editTask(kind, t => setWho(t, kind, value, list));
-  const setTaskPick = (kind: TicketKind, patch: Partial<{ model: string; effort: string }>, list: BoardTeammates | null) => editTask(kind, t => setPick(t, kind, patch, list));
+  const setTaskStep = (kind: TicketKind, step: EffortStep, list: BoardTeammates | null) => editTask(kind, t => setStep(t, kind, step, list));
   const resetTask = (kind: TicketKind) => setTasks(({ [kind]: _, ...rest }) => rest);
   const resetTasks = () => setTasks({});
   // The board's AI settings: its default AI and, per other AI, the model and effort its tickets use without their own.
@@ -85,6 +85,8 @@ export function useBoardForm(profile: Profile | null, inherited?: TaskModels | n
   const reviewError = /^\d+$/.test(reviewText.trim()) && reviewLimit <= 1_000_000 ? null : "Lines from 0 (off) to 1000000";
   /** The Claude model Claude Code uses by itself (~/.claude/settings.json), for "Claude default (opus)". */
   const [claudeModel, setClaudeModel] = useState<string | null>(null);
+  /** Claude Code's own effort setting, where a task's effort step starts when nothing else names one. */
+  const [claudeEffort, setClaudeEffort] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   // Set when the Mac's folder chooser couldn't open (not on Cancel): the page asks for a typed path instead.
   const [pickErr, setPickErr] = useState(false);
@@ -106,6 +108,7 @@ export function useBoardForm(profile: Profile | null, inherited?: TaskModels | n
     api.claudeDefaults().then((d) => {
       setLearnedVersions(d.versions);
       setClaudeModel(d.model);
+      setClaudeEffort(d.effort ?? null);
     }).catch(() => {});
   }, []);
 
@@ -155,7 +158,7 @@ export function useBoardForm(profile: Profile | null, inherited?: TaskModels | n
   /** Board settings' save: every field, as the one-column form sent it. */
   const updateBody = (p: Profile): Partial<Profile> => ({
     name, path, model: model || null, effort: effort || null, ultracode, keepAwake, folderTurns, runCapUsd: cap || null, artifacts, stallMinutes, workspace,
-    mainModel: mainModel || null, taskModels: tasksDefault ? null : tasks,
+    taskModels: tasksDefault ? null : tasks,
     // Sent only when changed: Team changes these too (the default teammate, who does small jobs) while this is open.
     ...(boardAi !== (p.provider ?? "claude") ? { provider: boardAi === "claude" ? null : boardAi } : {}),
     ...Object.fromEntries(HELPER_PICKS.filter((key) => helperAis[key] !== (p[key] ?? "claude")).map((key) => [key, helperAis[key] === "claude" ? null : helperAis[key]])),
@@ -182,7 +185,7 @@ export function useBoardForm(profile: Profile | null, inherited?: TaskModels | n
   ];
 
   const fieldsFor = (tasks: TaskModels) => boardFields({
-    name, path, keepAwake, boardAi, model, effort, ultracode, mainModel, aiDefaults, helperAis, tasks, workspace, folderTurns,
+    name, path, keepAwake, boardAi, model, effort, ultracode, aiDefaults, helperAis, tasks, workspace, folderTurns,
     copyFiles: copyFilesNow, setupCommand, cleanupCommand, detected, doneCheck, reviewText, capText, stallText,
     freshText, artifacts,
   });
@@ -192,8 +195,8 @@ export function useBoardForm(profile: Profile | null, inherited?: TaskModels | n
   /** After a save: what is in the form now is what is saved. A file typed but not added was saved (copyFilesNow), so
    *  it moves into the list as a chip. */
   const markSaved = (savedTasks: TaskModels) => {
-    setTasks(savedTasks);
-    setOpened(fieldsFor(savedTasks));
+    setTasks(meaningful(savedTasks));
+    setOpened(fieldsFor(meaningful(savedTasks)));
     if (newFile.trim()) addFile();
   };
   /** Changes whenever any setting in the form changes (Board settings clears a save error then). */
@@ -202,8 +205,8 @@ export function useBoardForm(profile: Profile | null, inherited?: TaskModels | n
 
   return {
     isNew, name, typeName, nameTouched, path, choose, browse, picking, pickErr, saving, setSaving, err, setErr,
-    model, setModel, effort, setEffort, ultracode, setUltracode, claudeModel, mainModel, setMainModel,
-    tasks, tasksDefault, setTaskWho, setTaskPick, resetTasks, resetTask,
+    model, setModel, effort, setEffort, ultracode, setUltracode, claudeModel, claudeEffort,
+    tasks, tasksDefault, setTaskWho, setTaskStep, resetTasks, resetTask,
     boardAi, setBoardAi, aiDefaults, setAiDefaults, helperAis, setHelperAis,
     freshText, setFreshText, freshError, keepAwake, setKeepAwake, folderTurns, setFolderTurns,
     capText, setCapText, cap, capError, artifacts, setArtifacts,

@@ -6040,27 +6040,49 @@ label.bset-row.disabled { cursor: default; }
 .bset-ai-block-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
 .bset-ai-note { margin: var(--sp-2) 0 0; font-size: var(--fs-xs); color: var(--muted); }
 .bset-check-err { display: block; padding: 0 var(--sp-2) var(--sp-3); }
-/* Who does tasks: one table; a block per task on a phone (below). */
-.bset-tasks { width: 100%; border-collapse: collapse; table-layout: fixed; }
-.bset-tasks th { padding: var(--sp-3h) var(--sp-3) var(--sp-2h); border-bottom: 1px solid var(--border); text-align: left; font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
-.bset-tasks td { padding: var(--sp-3); border-top: 1px solid var(--border); vertical-align: middle; }
-.bset-tasks tbody tr:first-child td { border-top: 0; }
-.bset-tasks :is(th, td):first-child { width: 26%; padding-left: var(--sp-5); }
-.bset-tasks :is(th, td):nth-child(2) { width: 34%; }
-.bset-tasks :is(th, td):last-child { width: 18%; padding-right: var(--sp-5); }
-.bset-tasks tr.main-row td { background: color-mix(in srgb, var(--surface-2) 50%, transparent); }
-.bset-task-name b { display: block; font-size: var(--fs-sm); }
-.bset-task-name small { display: block; font-size: var(--fs-xs); color: var(--muted); }
-.bset-tasks .select { display: block; width: 100%; }
-/* A long pick ("Same as the board's") wraps in its cell instead of being cut off. */
-.bset-tasks .select-value { white-space: normal; overflow-wrap: anywhere; text-align: left; }
-.bset-cell-note { font-size: var(--fs-sm); color: var(--muted); }
-/* A choice of who: the face (or a mark for "a copy", "another teammate"), then the name. */
-.bset-who { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
-.bset-who-n { min-width: 0; overflow-wrap: anywhere; }
-.bset-who-any { display: grid; place-items: center; flex: none; width: var(--sp-6); height: var(--sp-6); border-radius: 50%; background: var(--surface-2); color: var(--muted); }
-.bset-who-note { display: block; margin: var(--sp-1) 0 0 calc(var(--sp-6) + var(--sp-3)); font-size: var(--fs-xs); color: var(--warn); }
-.bset-who-menu .select-hint { margin-left: calc(var(--sp-6) + var(--sp-3)); font-family: inherit; }
+/* Who does tasks: one tappable line per task (TasksGroup.tsx): its name, then the face and who does it, the model and
+   effort on a second line. A phone stacks the name over who (below). The sheet's picks reuse the same face and text. */
+.bset-tw-intro { margin: 0; padding: var(--sp-4) var(--sp-5) 0; font-size: var(--fs-sm); color: var(--muted); }
+.bset-tw-list { list-style: none; margin: 0; padding: var(--sp-3) 0 0; }
+.bset-tw-list li + li { border-top: 1px solid var(--border); }
+.bset-tw-row { display: flex; align-items: center; gap: var(--sp-4); width: 100%; min-height: var(--tap); padding: var(--sp-3h) var(--sp-5); border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: background var(--dur-fast) var(--ease-out); }
+.bset-tw-row:hover { background: var(--surface-2); }
+.bset-tw-row:active { background: color-mix(in srgb, var(--surface-2) 70%, var(--border)); }
+.bset-tw-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.bset-tw-name { flex: 0 0 34%; min-width: 0; }
+.bset-tw-name b { display: block; font-size: var(--fs-sm); }
+.bset-tw-name small { display: block; font-size: var(--fs-xs); color: var(--muted); }
+.bset-tw-who { flex: 1; display: flex; align-items: center; gap: var(--sp-3h); min-width: 0; }
+.bset-tw-t { display: block; min-width: 0; }
+.bset-tw-n { display: block; font-size: var(--fs-sm); font-weight: 600; overflow-wrap: anywhere; }
+.bset-tw-t small { display: block; font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
+.bset-tw-t small.bset-tw-warn { color: var(--warn); }
+.bset-tw-who.set .bset-tw-n { color: var(--accent-text); }
+.bset-tw-chev { flex: none; color: var(--muted); }
+.bset-tw-face { position: relative; flex: none; display: inline-grid; }
+.bset-tw-blank { display: block; width: var(--sp-7); height: var(--sp-7); border-radius: 50%; background: var(--surface-2); }
+/* "Follow the ticket": a small mark on the face of whoever is at the desk now. */
+.bset-tw-badge { position: absolute; right: calc(-1 * var(--sp-2)); bottom: calc(-1 * var(--sp-2)); display: grid; place-items: center; width: var(--sp-5); height: var(--sp-5); border: 1px solid var(--border); border-radius: 50%; background: var(--surface); color: var(--muted); }
+.bset-tw-body { padding: var(--sp-3) var(--sp-5) var(--sp-5); }
+.bset-tw-lab { margin: var(--sp-4) 0 var(--sp-2h); font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
+.bset-tw-lab:first-child { margin-top: 0; }
+.bset-tw-picks { display: flex; flex-direction: column; gap: var(--sp-2h); }
+.bset-tw-pick { display: flex; align-items: center; gap: var(--sp-3h); min-height: var(--tap); padding: var(--sp-2h) var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out); }
+.bset-tw-pick:hover:not(:disabled) { background: var(--surface-2); }
+.bset-tw-pick.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.bset-tw-pick:disabled { cursor: not-allowed; opacity: 0.6; }
+.bset-tw-steps { display: flex; width: 100%; }
+.bset-tw-steps button { flex: 1; min-height: var(--tap-desk); }
+/* A narrow box (Team's side panel on a desktop): the name over who, as on a phone. */
+.bset-tw-list { container-type: inline-size; }
+@container (max-width: 520px) {
+  .bset-tw-row { flex-wrap: wrap; gap: var(--sp-2h) var(--sp-3); padding: var(--sp-4) var(--sp-5); }
+  .bset-tw-name { flex: 1 1 calc(100% - var(--sp-7)); }
+  .bset-tw-chev { order: 2; }
+  .bset-tw-who { order: 3; flex: 1 1 100%; }
+}
+.bset-tw-hint { margin: var(--sp-2h) 0 0; font-size: var(--fs-xs); color: var(--muted); }
+.bset-tw-done { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-3); margin-top: var(--sp-5); }
 .bset-tasks-err { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-5); border-bottom: 1px solid var(--border); }
 .bset-foot { flex: none; display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5) var(--sp-4) var(--sp-6); border-top: 1px solid var(--border); background: var(--surface); }
 /* Keep scrolling rows and fixed footers clear of the full floating chat stack. */
@@ -6107,18 +6129,15 @@ label.bset-row.disabled { cursor: default; }
   .bset-ai-head .bset-ai-use { width: 100%; margin-left: 0; }
   .bset-ai-use .usage-bar.bset-bar { flex: 1; width: auto; }
   .bset-ai-line, .bset-ai-note, .bset-ai-use { font-size: var(--fs-sm); }
-  .bset-tasks thead { display: none; }
-  .bset-tasks, .bset-tasks tbody { display: block; }
-  .bset-tasks tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border-top: 1px solid var(--border); }
-  .bset-tasks tbody tr:first-child { border-top: 0; }
-  .bset-tasks tr.main-row { background: color-mix(in srgb, var(--surface-2) 50%, transparent); }
-  .bset-tasks tr > td:nth-child(n) { display: block; width: auto; padding: 0; border: 0; background: none; }
-  .bset-tasks tr > td:is(.bset-task-name, .bset-task-who) { grid-column: 1 / -1; }
-  .bset-tasks tr > td.note-only { display: none; }
-  .bset-tasks tr.main-row > td[data-l] { grid-column: 1 / -1; }
-  .bset-tasks td[data-l]::before { content: attr(data-l); display: block; margin-bottom: var(--sp-2); font-size: var(--fs-xs); color: var(--muted); }
-  .bset-task-name b { font-size: var(--fs-lg); }
-  .bset-task-name small { font-size: var(--fs-sm); }
+  .bset-tw-row { flex-wrap: wrap; gap: var(--sp-2h) var(--sp-3); padding: var(--sp-4) var(--sp-5); }
+  .bset-tw-name { flex: 1 1 calc(100% - var(--sp-7)); }
+  .bset-tw-name b { font-size: var(--fs-md); }
+  .bset-tw-name small, .bset-tw-n, .bset-tw-intro { font-size: var(--fs-sm); }
+  .bset-tw-chev { order: 2; }
+  .bset-tw-who { order: 3; flex: 1 1 100%; }
+  .bset-tw-t small { font-size: var(--fs-sm); }
+  .bset-tw-steps button { min-height: var(--tap); }
+  .bset-tw-done .btn.primary { flex: 1; min-height: var(--tap); }
   .bset-foot { padding: var(--sp-3h) var(--sp-5) max(var(--sp-5), env(safe-area-inset-bottom)); }
   .bset-foot .btn.primary { padding: 0 var(--sp-7); }
   .bset-foot-note { font-size: var(--fs-sm); }

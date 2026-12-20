@@ -30,7 +30,7 @@ export function NewTicketDialog({ initial, slug, profile, mates, onAddMate, onSe
   slug: string;
   /** The board: its model, Main ticket model and effort (and its AI with each other AI's model and effort) are what
    *  "Board default" means here. */
-  profile?: Pick<Profile, "model" | "mainModel" | "effort" | "provider" | "codexModel" | "codexEffort" | "geminiModel" | "geminiEffort" | "grokModel" | "grokEffort"> | null;
+  profile?: Pick<Profile, "model" | "effort" | "provider" | "codexModel" | "codexEffort" | "geminiModel" | "geminiEffort" | "grokModel" | "grokEffort"> | null;
   /** Who can start at the desk (null: not known, the board's default does). */
   mates: Teammates | null;
   /** "Who joins next?" over this form. */
@@ -72,9 +72,8 @@ export function NewTicketDialog({ initial, slug, profile, mates, onAddMate, onSe
   const ai: ProviderId = picked?.runsOn.ai ?? ticketProvider(null, profile);
   const aiInfo = providerInfo(providers, ai);
   const who = picked ? `@${picked.handle ?? picked.name}` : "The board";
-  // A named teammate’s model wins even when they are the default. The AI’s own model comes after mainModel.
-  const namedModel = picked?.aiOf ? null : picked?.runsOn.model;
-  const boardModel = namedModel || (ai === "claude" ? profile?.mainModel : null) || picked?.runsOn.model
+  // The teammate's own model, else the board's for its AI.
+  const boardModel = picked?.runsOn.model
     || (ai === "claude" ? profile?.model || null : boardAiModel(profile, ai) || defaultAiModel(aiInfo));
   const boardEffort = picked?.runsOn.effort || (ai === "claude" ? (profile?.effort === "ultracode" ? "xhigh" : profile?.effort) || null
     : boardAiEffort(profile, ai) || aiInfo?.models.find((m) => m.id === (model || boardModel))?.defaultEffort || null);

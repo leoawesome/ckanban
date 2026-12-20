@@ -19,18 +19,6 @@ pub const TICKET_KINDS: [&str; 9] = ["explore", "design", "build", "test", "revi
 /// A planner restarts a child at most this often (`MAX_RETRIES`).
 pub const MAX_RETRIES: f64 = 3.0;
 
-/// `KIND_DEFAULTS`: the kinds with their default model and effort, in Bun's order.
-pub const KIND_DEFAULTS: [(&str, &str, &str); 9] = [
-    ("explore", "sonnet", "medium"),
-    ("design", "opus", "medium"),
-    ("build", "opus", "medium"),
-    ("fix", "opus", "medium"),
-    ("test", "opus", "medium"),
-    ("review", "fable", "high"),
-    ("with_you", "sonnet", "medium"),
-    ("group", "sonnet", "low"),
-    ("round", "sonnet", "low"),
-];
 
 const MODEL_ALIASES: [&str; 5] = ["fable", "opus", "sonnet", "haiku", "opusplan"];
 // Claude's efforts and `provider_setting_keys` are in ckanban-board-base (`provider/catalog.rs`), which uses them.
@@ -60,17 +48,6 @@ pub fn valid_effort(name: &str) -> bool {
     EFFORTS.contains(&name)
 }
 
-/// `kindDefaults(kind, profile)`: a tool ticket's model and effort from its kind (the board's `taskModels` override,
-/// else the default). None for no kind or an unknown one. Claude's names: a row that picks another AI is left out
-/// here (see `kind_row`).
-pub fn kind_defaults(kind: Option<&str>, task_models: Option<&Value>) -> Option<(String, String)> {
-    let kind = kind.filter(|k| !k.is_empty())?;
-    let (_, model, effort) = KIND_DEFAULTS.iter().find(|(k, _, _)| *k == kind)?;
-    let o = task_models.and_then(|v| v.get(kind)).filter(|o| row_provider(o).is_none_or(|p| p == crate::provider::CLAUDE));
-    let text = |k: &str| o.and_then(|o| o.get(k)).and_then(Value::as_str).filter(|s| !s.is_empty());
-    Some((text("model").unwrap_or(model).to_string(), text("effort").unwrap_or(effort).to_string()))
-}
-
 /// A `taskModels` row's AI (`provider`), None when it is empty ("same as the ticket").
 fn row_provider(row: &Value) -> Option<&str> {
     row.get("provider").and_then(Value::as_str).filter(|p| !p.is_empty())
@@ -81,22 +58,6 @@ pub fn kind_provider<'a>(kind: Option<&str>, task_models: Option<&'a Value>) -> 
     let kind = kind.filter(|k| !k.is_empty())?;
     task_models.and_then(|v| v.get(kind)).and_then(row_provider)
 }
-
-/// A new tool ticket's model and effort once its AI is known: Claude's from `kind_defaults`; another AI's from its
-/// kind's row when the row picks that AI, else the board's setting for it (Codex: `codexModel`, `codexEffort`; None
-/// leaves it to the AI's own default).
-pub fn kind_pick(provider: &str, kind: Option<&str>, profile: Option<&serde_json::Map<String, Value>>) -> (Option<String>, Option<String>) {
-    let task_models = profile.and_then(|p| p.get("taskModels"));
-    if provider == crate::provider::CLAUDE {
-        return kind_defaults(kind, task_models).map(|(m, e)| (Some(m), Some(e))).unwrap_or((None, None));
-    }
-    let row = kind.and_then(|k| task_models.and_then(|v| v.get(k))).filter(|o| row_provider(o) == Some(provider));
-    let text = |o: Option<&Value>, k: &str| o.and_then(|o| o.get(k)).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
-    let board = profile.map(|p| Value::Object(p.clone()));
-    let (bm, be) = provider_setting_keys(provider);
-    (text(row, "model").or_else(|| text(board.as_ref(), bm)), text(row, "effort").or_else(|| text(board.as_ref(), be)))
-}
-
 
 /// Every other AI than Claude, with its board settings for model and effort (`provider_setting_keys`).
 pub const OTHER_AIS: [&str; 3] = [crate::provider::CODEX, crate::provider::GEMINI, crate::provider::GROK];
@@ -325,32 +286,18 @@ mod tests {
     fn models_and_kinds() {
         assert!(valid_model("opus") && valid_model("Opus[1m]") && valid_model("claude-opus-5-5"));
         assert!(!valid_model("gpt") && !valid_model("claude-"));
-        assert_eq!(kind_defaults(Some("review"), None), Some(("fable".into(), "high".into())));
-        let o = json!({ "build": { "model": "sonnet", "effort": "low" } });
-        assert_eq!(kind_defaults(Some("build"), Some(&o)), Some(("sonnet".into(), "low".into())));
-        assert_eq!(kind_defaults(Some("nope"), None), None);
     }
 
     #[test]
     fn task_rows_pick_an_ai_and_its_names() {
         let rows = json!({ "review": { "provider": "codex", "model": "gpt-6.2-sol", "effort": "high" }, "build": { "model": "sonnet", "effort": "low" } });
-        let profile = json!({ "taskModels": rows, "codexModel": "gpt-6-luna", "codexEffort": "low" });
-        let p = profile.as_object();
-        // A row that picks Codex is not Claude's override.
-        assert_eq!(kind_defaults(Some("review"), Some(&rows)), Some(("fable".into(), "high".into())));
         assert_eq!(kind_provider(Some("review"), Some(&rows)), Some("codex"));
         assert_eq!(kind_provider(Some("build"), Some(&rows)), None);
-        assert_eq!(kind_pick("codex", Some("review"), p), (Some("gpt-6.2-sol".into()), Some("high".into())));
-        // A Codex ticket of a kind whose row is Claude's gets the board's Codex settings.
-        assert_eq!(kind_pick("codex", Some("build"), p), (Some("gpt-6-luna".into()), Some("low".into())));
-        assert_eq!(kind_pick("codex", Some("build"), None), (None, None));
-        assert_eq!(kind_pick("claude", Some("build"), p), (Some("sonnet".into()), Some("low".into())));
         assert!(valid_model_for("codex", "gpt-6.2-sol") && !valid_model_for("codex", "opus") && !valid_model_for("codex", "claude-opus-5-5"));
         assert!(!valid_model_for("claude", "gpt-6.2-sol"));
         assert!(valid_effort_for("codex", "ultra") && !valid_effort_for("claude", "ultra"));
         assert!(valid_model_for("gemini", "gemini-4-hydrogen") && !valid_model_for("gemini", "opus"));
         assert!(valid_effort_for("gemini", "xhigh") && !valid_effort_for("gemini", "max"));
         assert_eq!(provider_setting_keys("gemini"), ("geminiModel", "geminiEffort"));
-        assert_eq!(kind_pick("gemini", Some("build"), Some(&json!({ "geminiModel": "gemini-4-hydrogen", "geminiEffort": "low" }).as_object().unwrap().clone())), (Some("gemini-4-hydrogen".into()), Some("low".into())));
     }
 }

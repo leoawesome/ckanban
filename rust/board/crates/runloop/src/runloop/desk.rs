@@ -163,7 +163,7 @@ impl RunLoop {
             let profile = self.profile(slug);
             let (mk, ek) = crate::tickets::norm::provider_setting_keys(seat.ai);
             let board = |k: &str| profile.as_ref()?.get(k)?.as_str().filter(|s| !s.is_empty());
-            let model = seat.model.as_deref().or_else(|| (t.main && seat.ai == crate::provider::CLAUDE).then(|| board("mainModel")).flatten()).or(seat.own_model.as_deref()).or_else(|| board(mk));
+            let model = seat.model.as_deref().or(seat.own_model.as_deref()).or_else(|| board(mk));
             let who = self.who(slug);
             let own_effort = who.as_ref().and_then(|w| w.of_ai(seat.ai)).and_then(|r| r.get("effort")).and_then(Value::as_str).filter(|e| seat.teammate.is_none() && !e.is_empty());
             let effort = seat.effort.as_deref().or(own_effort).or_else(|| board(ek));

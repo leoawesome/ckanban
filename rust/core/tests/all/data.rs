@@ -257,3 +257,21 @@ fn real_board_round_trip() {
     }
     assert!(r.differ.is_empty());
 }
+
+/// An old board row that only names a model or effort (saved before "Who does tasks" picked teammates) says nothing
+/// now: the All-boards row for that kind still applies. A row that names a teammate, an AI, an effort step or
+/// `copy: true` is the board's own and wins.
+#[test]
+fn an_old_model_only_board_row_does_not_hide_the_all_boards_row() {
+    let home = std::env::temp_dir().join(format!("ckrs-work-{}", ckanban_core::atomic::new_id()));
+    let board = home.join("profiles").join("b");
+    std::fs::create_dir_all(&board).unwrap();
+    std::fs::write(home.join("team-defaults.json"), r#"{"taskModels":{"review":{"teammate":"rev","provider":"claude","model":"","effort":""},"build":{"teammate":"rev","provider":"claude","model":"","effort":""},"fix":{"teammate":"rev","provider":"claude","model":"","effort":""}}}"#).unwrap();
+    std::fs::write(board.join("profile.json"), r#"{"name":"b","slug":"b","path":"/x","taskModels":{"review":{"model":"opus","effort":"high"},"build":{"model":"","effort":"","copy":true},"fix":{"model":"","effort":"","effortStep":1}}}"#).unwrap();
+    let p = ckanban_core::DataDir::new(home.clone()).work_profile("b").unwrap();
+    let rows = &p.record.0["taskModels"];
+    assert_eq!(rows["review"]["teammate"], "rev", "{rows}");
+    assert_eq!(rows["build"]["copy"], true);
+    assert_eq!(rows["fix"]["effortStep"], 1);
+    let _ = std::fs::remove_dir_all(home);
+}

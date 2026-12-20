@@ -87,16 +87,16 @@ afterEach(() => {
   response = initial;
 });
 
-test("main Claude model follows the built-in teammate across the menu and picker", async () => {
+test("a main ticket runs on its desk teammate's own model across the menu and picker (no main ticket model)", async () => {
   await render(initial);
   await click(".more-btn");
   expect(el(".run-settings-item").textContent).toContain("Sonnet · high");
   await render({ ...initial, main: true, teammate: "ink" });
   expect(el(".run-settings-item").textContent).toContain("Opus · low");
   await render({ ...initial, main: true });
-  expect(el(".run-settings-item").textContent).toContain("Haiku · high");
+  expect(el(".run-settings-item").textContent).toContain("Sonnet · high");
   await click(".run-settings-item");
-  expect(el(".run-sheet .select-trigger").textContent).toContain("Haiku");
+  expect(el(".run-sheet .select-trigger").textContent).toContain("Sonnet");
   await click("@ink");
   expect(el(".run-sheet .select-trigger").textContent).toContain("Opus");
   await click("@sam");
@@ -105,16 +105,16 @@ test("main Claude model follows the built-in teammate across the menu and picker
   expect(el("[role=listbox]").textContent).not.toContain("low");
   await click("high");
   await click("@claude");
-  expect(el(".run-sheet .select-trigger").textContent).toContain("Haiku");
+  expect(el(".run-sheet .select-trigger").textContent).toContain("Sonnet");
 });
 
-test("reset previews the main model and saves inheritance after a ticket override", async () => {
+test("reset previews the teammate's model and saves inheritance after a ticket override", async () => {
   await render({ ...initial, main: true, model: "opus", effort: "low" });
   await click(".more-btn");
   expect(el(".run-settings-item").textContent).toContain("Opus · low");
   await openSwitch();
   await click("Use teammate defaults");
-  expect(el(".run-sheet .select-trigger").textContent).toContain("Haiku");
+  expect(el(".run-sheet .select-trigger").textContent).toContain("Sonnet");
   expect(el(".run-row + .run-row .select-trigger").textContent).toContain("high");
   await click("Save for later");
   expect(calls).toEqual([[prefix + "settings", { who: "claude", model: null, effort: null, expected: { ...expected, model: "opus", effort: "low" } }]]);

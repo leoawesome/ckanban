@@ -1,7 +1,8 @@
 import { startLegacyDaemon as startDaemon } from "./legacy-team";
-// Outside-in contract: who does tasks (contracts/api.md "Who does tasks"). When a task is made it gets a copy of whoever
-// is at the main ticket's desk, or the teammate the plan or the board's setting names; reviews go to somebody who didn't
-// build the work; lookups, groups and rounds stay on their light model; what a board saved before keeps its effect.
+// Outside-in contract: who does tasks (contracts/api.md "Who does tasks"). When a task is made it gets whoever is at the
+// main ticket's desk ("Follow the ticket"), or the teammate the plan or the board's setting names, reviews included. It
+// runs on that teammate's own model and effort, moved one step when the row says so; an old row's model or effort counts
+// for nothing, and a model or effort the main ticket names is dropped.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -85,24 +86,33 @@ describe("a board with every AI", () => {
     rmSync(root, { recursive: true, force: true });
   }, 30_000);
 
-  test("no settings: today's models, and the review goes to somebody else who can work", async () => {
-    expect(await w.table("plain")).toEqual({
-      explore: "claude claude sonnet medium", design: "claude claude opus medium", build: "claude claude opus medium", fix: "claude claude opus medium", test: "claude claude opus medium",
-      review: "codex codex - -", with_you: "claude claude sonnet medium", group: "claude claude sonnet low", round: "claude claude sonnet low",
-    });
+  test("no settings: every kind, reviews too, goes to whoever is at the desk on its own model", async () => {
+    expect(await w.table("plain")).toEqual(Object.fromEntries(KINDS.map((k) => [k, "claude claude - -"])));
   }, 60_000);
 
-  test("only a model for reviews: they keep it on the same AI, and Claude on opus high builds on no more than before", async () => {
-    const rows = await w.table("leo");
-    expect(rows).toMatchObject({ explore: "claude claude sonnet medium", design: "claude claude opus medium", build: "claude claude opus medium", review: "claude claude opus high" });
-    // Saved again with a reviewer on Claude: the review is the reviewer's, on the saved model.
+  test("an old row with a model loads and counts as the teammate's; a step moves the effort one level", async () => {
     const { d, P } = w;
+    expect((await d.api("GET", P("leo"))).data.taskModels).toEqual(REVIEW_OPUS);
+    expect(await w.table("leo")).toEqual(Object.fromEntries(KINDS.map((k) => [k, "claude claude opus high"])));
+    // A reviewer on the board gets nothing special: a review follows the ticket like every other kind.
     expect((await d.api("POST", `${P("leo")}/huddle-presets`, { name: "reviewer", prompt: "Review it.", provider: "claude", model: "fable", scope: "board" })).status).toBeLessThan(300);
-    expect((await w.table("leo")).review).toBe("reviewer claude opus high");
-  }, 90_000);
+    expect((await w.table("leo")).review).toBe("claude claude opus high");
+    const saved = await d.api("PATCH", P("leo"), { taskModels: { review: { effortStep: 1 } } });
+    expect(saved.data.taskModels).toEqual({ review: { model: "", effort: "", effortStep: 1 } });
+    try {
+      expect(await w.table("leo")).toMatchObject({ review: "claude claude opus xhigh", build: "claude claude opus high" });
+      // No effort anywhere: the step starts from the AI's default (medium when nothing names one).
+      expect((await d.api("PATCH", P("plain"), { taskModels: { review: { effortStep: 1 }, group: { effortStep: -1 } } })).status).toBe(200);
+      expect(await w.table("plain")).toMatchObject({ review: "claude claude - high", group: "claude claude - low", build: "claude claude - -" });
+      expect((await d.api("PATCH", P("plain"), { taskModels: { review: { effortStep: 2 } } })).data.error).toContain("effortStep must be");
+    } finally {
+      await d.api("PATCH", P("leo"), { taskModels: null });
+      await d.api("PATCH", P("plain"), { taskModels: null });
+    }
+  }, 120_000);
 
-  test("older rows keep their exact effect", async () => {
-    expect(await w.table("rows")).toMatchObject({ test: "codex codex gpt-6-luna low", build: "claude claude sonnet low", fix: "claude claude opus high", explore: "claude claude sonnet medium" });
+  test("older rows: an AI alone means its own teammate, a model or effort counts for nothing", async () => {
+    expect(await w.table("rows")).toMatchObject({ test: "codex codex gpt-6-luna low", build: "claude claude - -", fix: "claude claude - -", explore: "claude claude - -" });
   }, 60_000);
 
   test("a copy of whoever is at the desk: name, instructions, AI, model and effort; a later change there leaves it", async () => {
@@ -110,10 +120,12 @@ describe("a board with every AI", () => {
     const m = await w.main("alone", { teammate: "painter" });
     const build = (await m.task("Build it", { kind: "build", planKey: "b" })).data;
     expect(build).toMatchObject({ teammate: "painter", teammatePrompt: "You are painter.", provider: "claude", model: "fable", effort: "xhigh", desk: { who: "painter" } });
-    expect((await m.task("Look", { kind: "explore" })).data).toMatchObject({ teammate: "painter", model: "sonnet", effort: "medium" });
-    expect((await m.task("Own words win", { kind: "build", model: "haiku" })).data).toMatchObject({ teammate: "painter", model: "haiku", effort: "xhigh" });
+    expect((await m.task("Look", { kind: "explore" })).data).toMatchObject({ teammate: "painter", model: "fable", effort: "xhigh" });
+    // A main ticket names a teammate, not a model or effort: those are dropped.
+    expect((await m.task("Own words dropped", { kind: "build", model: "haiku", effort: "low" })).data).toMatchObject({ teammate: "painter", model: "fable", effort: "xhigh" });
+    // The teammate that built the work may review it.
     const review = (await m.task("Review it", { kind: "review", dependsOn: ["b"] })).data;
-    expect(review).toMatchObject({ teammate: "reviewer", model: "fable", effort: "high" });
+    expect(review).toMatchObject({ teammate: "painter", model: "fable", effort: "xhigh" });
     expect(review.sameReviewer ?? null).toBeNull();
     m.free();
     // A task's result may wake the main ticket again in between: refused while it runs.
@@ -141,9 +153,9 @@ describe("a board with every AI", () => {
   test("Team defaults stay separate from board exceptions and new tasks read both", async () => {
     const { d, P, meta, s } = w;
     const get = async (slug: string) => (await d.api("GET", P(slug) + "?teamDefaults=1")).data;
-    const row = { teammate: "claude", model: "haiku", effort: "low" };
+    const row = { teammate: "claude", effortStep: -1 };
     const shared = (teamDefaults: object) => d.api("PATCH", P("alone"), { teamDefaults });
-    const local = { ...row, teammate: "painter", model: "sonnet" };
+    const local = { teammate: "painter", effortStep: 1 };
     expect((await shared({ taskModels: { design: local } })).status).toBe(400);
     const before = (await get("leo")).board;
     try {
@@ -156,15 +168,15 @@ describe("a board with every AI", () => {
       const m = await w.main("alone");
       try {
         const first = await m.task("Local", { kind: "design" });
-        expect(first.data).toMatchObject(local);
+        expect(first.data).toMatchObject({ teammate: "painter", model: "fable", effort: "max" });
         expect((await save(null)).status).toBe(200);
         const inherited = await m.task("Shared", { kind: "design", body: s.set("inherit", [{}]) });
-        expect(inherited.data).toMatchObject(row);
-        expect(meta("alone", first.data.id)).toMatchObject(local);
+        expect(inherited.data).toMatchObject({ teammate: "claude", effort: "low" });
+        expect(meta("alone", first.data.id)).toMatchObject({ teammate: "painter", model: "fable", effort: "max" });
         await settled(d, "alone", inherited.data.id, t => t.status === "done");
         const [run] = s.runs("inherit");
-        expect(run.args[run.args.indexOf("--model") + 1]).toBe("haiku");
-        expect((await m.task("Just build", { kind: "build" })).data).toMatchObject({ kind: "build", model: "opus" });
+        expect(run.args[run.args.indexOf("--effort") + 1]).toBe("low");
+        expect((await m.task("Just build", { kind: "build" })).data).toMatchObject({ kind: "build", teammate: "claude" });
       } finally { m.free(); }
     } finally {
       await shared({ taskModels: null, model: null, codexEffort: null });
@@ -174,17 +186,17 @@ describe("a board with every AI", () => {
 
   test("a saved Design assignment reaches the running teammate", async () => {
     const { d, P, s, meta } = w;
-    const row = { teammate: "painter", model: "sonnet", effort: "high" };
+    const row = { teammate: "painter", effortStep: -1 };
     const saved = await d.api("PATCH", P("alone"), { taskModels: { design: row } });
-    expect(saved.data.taskModels.design).toEqual({ ...row, provider: "claude" });
+    expect(saved.data.taskModels.design).toEqual({ ...row, model: "", effort: "", provider: "claude" });
     const m = await w.main("alone");
     try {
       const task = await m.task("Draw the layout", { kind: "design", body: s.set("sketch", [{}]) });
       expect(task.status).toBe(201);
-      expect(meta("alone", task.data.id)).toMatchObject({ ...row, kind: "design", tool: true, teammatePrompt: "You are painter." });
+      expect(meta("alone", task.data.id)).toMatchObject({ teammate: "painter", model: "fable", effort: "high", kind: "design", tool: true, teammatePrompt: "You are painter." });
       await settled(d, "alone", task.data.id, t => t.status === "done");
       const [run] = s.runs("sketch");
-      expect(run.args[run.args.indexOf("--model") + 1]).toBe("sonnet");
+      expect(run.args[run.args.indexOf("--model") + 1]).toBe("fable");
       expect(run.args[run.args.indexOf("--effort") + 1]).toBe("high");
       expect(run.args.join(" ") + run.prompt).toContain("You are painter.");
     } finally {
@@ -197,23 +209,27 @@ describe("a board with every AI", () => {
     const { d, P } = w;
     const set = (taskModels: object) => d.api("PATCH", P("alone"), { taskModels });
     const r = await set({ test: { teammate: "@painter", model: "", effort: "low" }, build: { model: "opus", effort: "medium" }, explore: { model: "", effort: "" } });
-    expect(r.data.taskModels).toEqual({ test: { provider: "claude", model: "", effort: "low", teammate: "painter" }, build: { model: "opus", effort: "medium" } });
+    // An older page's model and effort are taken and dropped.
+    expect(r.data.taskModels).toEqual({ test: { provider: "claude", model: "", effort: "", teammate: "painter" } });
     expect((await set({ test: { teammate: "ghost", model: "", effort: "" } })).data.error).toContain("there is no teammate @ghost");
-    expect((await set({ test: { teammate: "codex", model: "opus", effort: "" } })).data.error).toContain("is not a Codex model");
-    expect((await w.table("alone")).test).toBe("painter claude fable low");
+    expect((await w.table("alone")).test).toBe("painter claude fable xhigh");
     expect((await d.api("POST", `${P("alone")}/huddle-presets/painter/rename`, { name: "brush", scope: "board" })).status).toBe(200);
     const rows = (await d.api("GET", P("alone"))).data.taskModels;
     expect(rows.test.teammate).toBe("brush");
-    expect((await w.table("alone")).test).toBe("brush claude fable low");
+    expect((await w.table("alone")).test).toBe("brush claude fable xhigh");
     // Supply a replacement for every remaining desk.
     const desks = (await d.api("GET", `${P("alone")}/teammates/brush/handover?scope=board`)).data.desks as { key: string }[];
     const takers = Object.fromEntries(desks.map((x) => [x.key, "claude"]));
     const deleted = await d.api("POST", `${P("alone")}/teammates/brush/delete`, { takers, scope: "board" });
     expect(deleted.status, deleted.data.error).toBe(200);
-    expect((await w.table("alone")).test).toBe("claude claude opus low");
+    expect((await w.table("alone")).test).toBe("claude claude - -");
     // The page sends every row back on each save: one whose teammate is gone doesn't stop it.
     expect((await d.api("PATCH", P("alone"), { name: "Alone", taskModels: rows })).status).toBe(200);
-    expect((await set({ ...rows, test: null })).data.taskModels).toEqual({ build: { model: "opus", effort: "medium" } });
+    // Only its effort step changed: the gone teammate's name stays.
+    const stepped = await set({ ...rows, test: { ...rows.test, effortStep: 1 } });
+    expect([stepped.status, stepped.data.taskModels?.test?.teammate, stepped.data.taskModels?.test?.effortStep]).toEqual([200, "brush", 1]);
+    expect((await set(rows)).status).toBe(200);
+    expect((await set({ ...rows, test: null })).data.taskModels ?? null).toBeNull();
   }, 120_000);
 
   test("another AI picked for a task that hasn't started takes the teammate away", async () => {
@@ -242,12 +258,14 @@ describe("a board with every AI", () => {
     const at = `${P("alone")}/tickets/${t.id}/follow-up-work`;
     expect((await d.api("POST", at, { title: "More", body: "x", teammate: "ghost" })).status).toBe(404);
     expect((await d.api("POST", at, { title: "More", body: "x", teammate: "reviewer" })).data).toMatchObject({ kind: "build", tool: true, teammate: "reviewer" });
-    expect((await d.api("POST", at, { title: "Even more", body: "x" })).data).toMatchObject({ kind: "build", tool: true, teammate: "claude", model: "opus", effort: "medium" });
+    const more = (await d.api("POST", at, { title: "Even more", body: "x" })).data;
+    expect(more).toMatchObject({ kind: "build", tool: true, teammate: "claude" });
+    expect([more.model ?? null, more.effort ?? null]).toEqual([null, null]);
   }, 60_000);
 });
 
 // On a daemon of its own: any other Codex run would report its usage as low again.
-test("a task whose teammate is out of usage waits for it; one named on another AI starts; a review goes to somebody who can work", async () => {
+test("a task whose teammate is out of usage waits for it; one named on another AI starts; a review follows the desk", async () => {
   const root = mkdtempSync(join(tmpdir(), "ck-contract-who-limit-"));
   const w = await start(root, (home, project) => board(home, project, "plain"));
   const { d, s } = w;
@@ -261,8 +279,8 @@ test("a task whose teammate is out of usage waits for it; one named on another A
     const goes = (await m.task("Claude goes", { kind: "build", teammate: "claude", body: `x ${s.set("goes", [{ summary: "Built." }])}` })).data;
     await until(() => s.runs("goes").length || null, 20_000, "its run");
     expect(goes.provider).toBe("claude");
-    // And a review isn't given to somebody who rests.
-    expect((await m.task("Review", { kind: "review" })).data.provider).not.toBe("codex");
+    // A review follows the desk like any task.
+    expect((await m.task("Review", { kind: "review" })).data).toMatchObject({ teammate: "claude", provider: "claude" });
     m.free();
   } finally {
     await d.stop();
@@ -270,7 +288,7 @@ test("a task whose teammate is out of usage waits for it; one named on another A
   }
 }, 120_000);
 
-test("only Codex: it does every task on its own settings, and a review says the same teammate built it", async () => {
+test("only Codex: it does every task on its own settings, reviews too, with no special note", async () => {
   const root = mkdtempSync(join(tmpdir(), "ck-contract-who-solo-"));
   const out = join(root, "signed-out.json");
   write(out, { signedOut: true });
@@ -282,13 +300,8 @@ test("only Codex: it does every task on its own settings, and a review says the 
     const m = await w.main("plain");
     for (const kind of KINDS) {
       const t = (await m.task(`A ${kind}`, { kind })).data;
-      expect([kind, t.teammate, t.provider, t.model, t.effort ?? null, t.sameReviewer ?? null]).toEqual([kind, "codex", "codex", "gpt-6-luna", null, kind === "review" ? true : null]);
-      if (kind === "review") {
-        expect((await w.d.api("GET", `${w.P("plain")}/tickets/${t.id}/comments`)).text).toContain("the same teammate that built the work reviews it");
-        expect(schemaProblems("ticket.schema.json", { ...w.meta("plain", t.id), body: "x" }, t.id)).toEqual([]);
-        const log = () => readFileSync(w.d.env.FAKE_CODEX_LOG, "utf8");
-        await until(() => log().includes("Reviewed by the same teammate that built it") || null, 30_000, "the review's prompt");
-      }
+      expect([kind, t.teammate, t.provider, t.model, t.effort ?? null, t.sameReviewer ?? null]).toEqual([kind, "codex", "codex", "gpt-6-luna", null, null]);
+      if (kind === "review") expect((await w.d.api("GET", `${w.P("plain")}/tickets/${t.id}/comments`)).text).not.toContain("the same teammate that built the work reviews it");
     }
     m.free();
   } finally {
@@ -340,9 +353,9 @@ describe("saved choices", () => {
   };
   const read = async (slug = "plain") => (await w.d.api("GET", w.P(slug) + "?teamDefaults=1")).data;
   const named = { teammate: "artist", model: "haiku", effort: "low" };
-  test("explicit built-ins replace shared assignees until reset", async () => {
+  test("a board's own rows replace shared assignees until reset", async () => {
     expect((await save(true, { explore: named, review: named, design: named })).status).toBe(200);
-    const local = { explore: { model: "sonnet", effort: "medium" }, review: { model: "fable", effort: "high" }, design: { copy: true, model: "", effort: "" } };
+    const local = { explore: { copy: true, model: "", effort: "" }, review: { model: "", effort: "", effortStep: 1 }, design: { copy: true, model: "", effort: "" } };
     expect((await save(false, local)).status).toBe(200);
     expect((await read()).board.taskModels).toEqual(local);
     const m = await w.main("plain");
@@ -350,16 +363,16 @@ describe("saved choices", () => {
       for (const kind of ["explore", "review", "design"] as const) {
         const t = (await m.task(kind, { kind })).data;
         expect(t.teammate).not.toBe("artist");
-        if (kind !== "design") expect(t).toMatchObject(local[kind]);
+        expect(t.teammate).toBe("claude");
       }
       expect((await save(false, null)).status).toBe(200);
-      expect((await m.task("Inherited", { kind: "explore" })).data).toMatchObject(named);
+      expect((await m.task("Inherited", { kind: "explore" })).data).toMatchObject({ teammate: "artist" });
     } finally { m.free(); }
   }, 60_000);
 
   for (const shared of [false, true]) test(`independent edits and resets merge, competing edits conflict, shared=${shared}`, async () => {
-    const design = { model: "haiku", effort: "low" };
-    const build = { model: "sonnet", effort: "high" };
+    const design = { model: "", effort: "", effortStep: -1 };
+    const build = { model: "", effort: "", effortStep: 1 };
     const rows = async () => (await read())[shared ? "shared" : "board"].taskModels;
     await save(shared, null);
     expect((await save(shared, { design }, null)).status).toBe(200);

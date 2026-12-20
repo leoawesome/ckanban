@@ -97,7 +97,8 @@ impl DataDir {
         JsonRecord::read(&self.root.join("team-defaults.json")).ok().flatten().unwrap_or_else(|| JsonRecord(Default::default()))
     }
 
-    /// Runtime only. Editors and writers always read the unmerged profile.
+    /// Runtime only. Editors and writers always read the unmerged profile. A board's "Who does tasks" row replaces the
+    /// All-boards row of its kind only when it says something (`task_row_counts`).
     pub fn work_profile(&self, slug: &str) -> Option<Profile> {
         let mut profile = self.profile(slug)?;
         let local = &mut profile.record.0;
@@ -105,7 +106,7 @@ impl DataDir {
             if key == "taskModels" {
                 if let Some(rows) = value.as_object_mut() {
                     if let Some(overrides) = local.get(&key).and_then(|v| v.as_object()) {
-                        rows.extend(overrides.clone());
+                        rows.extend(overrides.iter().filter(|(_, row)| task_row_counts(row)).map(|(k, v)| (k.clone(), v.clone())));
                     }
                     local.insert(key, value);
                 }
@@ -155,5 +156,22 @@ impl Profile {
     pub fn save(&self, dir: &DataDir) -> io::Result<()> {
         let slug = self.slug().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "profile without slug"))?;
         self.record.write_pretty(&dir.profile_dir(slug).join("profile.json"))
+    }
+}
+
+/// Whether a "Who does tasks" row (`taskModels[kind]`) says something: a teammate, an AI, an effort step of -1 or 1, or
+/// `copy: true`. An older row that only holds a model or effort says nothing now (a task runs on its teammate's own).
+pub fn task_row_counts(row: &serde_json::Value) -> bool {
+    let text = |k: &str| row.get(k).and_then(serde_json::Value::as_str).is_some_and(|s| !s.trim().is_empty());
+    text("teammate") || text("provider") || task_row_step(row) != 0 || row.get("copy") == Some(&serde_json::Value::Bool(true))
+}
+
+/// A "Who does tasks" row's effort step: exactly -1 or 1, anything else 0 (the teammate's).
+pub fn task_row_step(row: &serde_json::Value) -> i64 {
+    // As a number, so 1.0 reads as on the page.
+    match row.get("effortStep").and_then(serde_json::Value::as_f64) {
+        Some(s) if s == -1.0 => -1,
+        Some(s) if s == 1.0 => 1,
+        _ => 0,
     }
 }

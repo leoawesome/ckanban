@@ -39,7 +39,7 @@ export const unordered = (xs: string[]) => [...xs].sort();
 /** The form's values, as the unsaved count compares them (boardFields). */
 export interface BoardValues {
   name: string; path: string; keepAwake: boolean;
-  boardAi: ProviderId; model: string; effort: string; ultracode: boolean; mainModel: string; aiDefaults: Record<string, { model: string; effort: string }>; tasks: TaskModels;
+  boardAi: ProviderId; model: string; effort: string; ultracode: boolean; aiDefaults: Record<string, { model: string; effort: string }>; tasks: TaskModels;
   /** The AIs for meetings and small jobs (huddleProvider, helperProvider). */ helperAis: Record<string, ProviderId>;
   workspace: string; folderTurns: boolean; copyFiles: string[]; setupCommand: string; cleanupCommand: string; /** Detect again's result (SetupDetection), compared as a whole. */ detected: unknown;
   doneCheck: string; reviewText: string; capText: string; stallText: string; freshText: string;
@@ -52,7 +52,7 @@ export function boardFields(v: BoardValues): FieldMap {
   const at = (section: SectionId, value: unknown) => ({ section, value });
   return {
     name: at("general", v.name), path: at("general", v.path), keepAwake: at("general", v.keepAwake),
-    provider: at("ai", v.boardAi), model: at("ai", v.model), effort: at("ai", v.effort), ultracode: at("ai", v.ultracode), mainModel: at("tasks", v.mainModel),
+    provider: at("ai", v.boardAi), model: at("ai", v.model), effort: at("ai", v.effort), ultracode: at("ai", v.ultracode),
     ...Object.fromEntries(PROVIDERS.filter((id) => id !== "claude").flatMap((id) => [[`${id}Model`, at("ai", v.aiDefaults[id].model)], [`${id}Effort`, at("ai", v.aiDefaults[id].effort)]])),
     ...Object.fromEntries(Object.entries(v.helperAis).map(([k, p]) => [k, at("ai", p)])),
     // One change per kind of task, however many of its teammate, model and effort differ.

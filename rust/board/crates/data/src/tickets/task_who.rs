@@ -3,35 +3,30 @@
 //!
 //! 1. The teammate the plan or the call names; an AI it names means the one at work who runs on it, else that AI's own.
 //! 2. The board's row for the kind: its `teammate`, or (older rows) the own teammate of its `provider`.
-//! 3. A review nobody is named for: another teammate than the one who built it that can work now, a reviewer first.
-//!    Nobody else can: the copy below, marked `sameReviewer` so its report says so.
-//! 4. A copy of whoever is at the main ticket's desk now.
+//! 3. Whoever is at the main ticket's desk now ("Follow the ticket"). Reviews too: the teammate that built the work may
+//!    review it, in a new session.
 //!
-//! Model and effort (`task_pick`): what the board saved for the kind, else for designing, building, fixing and testing the
-//! teammate's own, else what that AI used for the kind before teammates did tasks (`kind_pick`). An AI's own teammate
-//! is everyone's default, so its own model and effort only count where they are lighter than that: by default no task
-//! costs more than it did.
+//! Model and effort (`task_pick`): always the teammate's own, else the board's for its AI. The row's `effortStep` (-1 or
+//! 1) moves the effort one step along that AI's levels, stopping at the ends; with no effort set it steps from the AI's
+//! default. A model or effort an older row saved counts for nothing.
 
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
 
-use super::norm::{kind_pick, valid_effort_for, valid_model_for};
-use super::writer::{EXTRA_FIELDS, Refusal, Tickets, bad, children_of, now, resolve_deps};
+use super::writer::{EXTRA_FIELDS, Refusal, Tickets, bad, now};
 use crate::index::ticket::Tk;
-use crate::provider::choice::ai_id;
+use crate::provider::catalog::provider_setting_keys;
+use crate::provider::choice::{AiInfo, ai_id, closest_effort, effort_names};
 use crate::provider::{CLAUDE, provider_name};
 use crate::team::presets::{MAIN_PRESET, ai_of, own_prompt};
 use crate::team::who::Who;
 
-/// The ticket field of a review whose reviewer also built the work: its run says so in its report.
-pub const SAME_REVIEWER: &str = "sameReviewer";
-pub const SAME_REVIEWER_NOTE: &str = "Nobody else could work when this review was made, so the same teammate that built the work reviews it.";
-/// What a ticket keeps of whoever does it, next to `provider`, `model` and `effort`.
-pub const EXTRA: [&str; 4] = ["teammate", "teammateAt", "teammatePrompt", SAME_REVIEWER];
-/// The kinds that run on the teammate's own model and effort.
-pub const OWN_MODEL_KINDS: [&str; 4] = ["design", "build", "fix", "test"];
+/// What a ticket keeps of whoever does it, next to `provider`, `model` and `effort`. `sameReviewer` stays for tasks
+/// made before reviews could go to the builder: nothing reads it.
+pub const EXTRA: [&str; 4] = ["teammate", "teammateAt", "teammatePrompt", "sameReviewer"];
+/// The effort a task steps from when neither its teammate, the board nor the AI names one.
+pub const FALLBACK_EFFORT: &str = "medium";
 
 /// What a new task asks for.
 #[derive(Debug, Clone, Copy, Default)]
@@ -40,8 +35,6 @@ pub struct TaskAsk<'a> {
     /// A teammate's name or an AI's id, with or without "@".
     pub teammate: Option<&'a str>,
     pub provider: Option<&'a str>,
-    /// The sibling tasks (ids or plan keys) it waits for: a review looks there for who built the work.
-    pub depends_on: &'a [String],
 }
 
 /// Somebody who can do a task.
@@ -55,7 +48,6 @@ struct Doer {
     effort: Option<String>,
     /// The AI's own teammate, or the AI alone.
     own: bool,
-    reviewer: bool,
 }
 
 fn text(m: &Map<String, Value>, k: &str) -> Option<String> {
@@ -64,21 +56,11 @@ fn text(m: &Map<String, Value>, k: &str) -> Option<String> {
 
 impl Doer {
     fn of_ai(ai: &'static str) -> Doer {
-        Doer { name: None, ai, prompt: None, model: None, effort: None, own: true, reviewer: false }
+        Doer { name: None, ai, prompt: None, model: None, effort: None, own: true }
     }
 
     fn of_row(row: &Map<String, Value>, ai: &'static str) -> Doer {
-        let name = text(row, "name");
-        let reviewer = text(row, "gallery").as_deref() == Some("reviewer") || name.as_deref().is_some_and(|n| n == "reviewer" || n.starts_with("reviewer-"));
-        Doer {
-            name,
-            ai,
-            prompt: own_prompt(row).map(str::to_string),
-            model: text(row, "model"),
-            effort: text(row, "effort"),
-            own: ai_of(row) == Some(ai),
-            reviewer,
-        }
+        Doer { name: text(row, "name"), ai, prompt: own_prompt(row).map(str::to_string), model: text(row, "model"), effort: text(row, "effort"), own: ai_of(row) == Some(ai) }
     }
 
     fn key(&self) -> &str {
@@ -86,50 +68,36 @@ impl Doer {
     }
 }
 
-/// Claude's models from light to heavy; None: not one the board knows.
-fn weight(model: &str) -> Option<usize> {
-    let m = model.to_lowercase();
-    // "opus[1m]" and "opusplan" weigh as much as opus.
-    ["haiku", "sonnet", "opus", "fable"].iter().position(|f| m.contains(f))
+/// A row's effort step: -1 (Lower), 1 (Higher) or 0 (the teammate's). Anything else reads as 0, as on the page.
+pub fn effort_step(row: Option<&Map<String, Value>>) -> i64 {
+    row.map(|r| ckanban_core::home::task_row_step(&Value::Object(r.clone()))).unwrap_or(0)
 }
 
-fn effort_weight(effort: &str) -> Option<usize> {
-    ["low", "medium", "high", "xhigh", "max"].iter().position(|e| *e == effort)
+/// `effort` moved `step` along the levels `ai` offers with `model`, stopping at the ends. No effort: the model's default
+/// effort, else `default()` (Claude Code's own setting), else `FALLBACK_EFFORT`. Step 0 leaves `effort` as it is.
+pub fn stepped(ai: &str, model: Option<&str>, effort: Option<String>, step: i64, info: Option<&AiInfo>, default: impl FnOnce() -> Option<String>) -> Option<String> {
+    if step == 0 {
+        return effort;
+    }
+    let levels: Vec<String> = info.map(|i| i.efforts(model)).filter(|l| !l.is_empty()).unwrap_or_else(|| effort_names(ai).iter().map(|e| e.to_string()).collect());
+    let listed = info.and_then(|i| model.and_then(|m| i.model(m)).or_else(|| i.default_model()));
+    let base = effort.or_else(|| listed.and_then(|m| m.default_effort.clone())).or_else(default).unwrap_or_else(|| FALLBACK_EFFORT.into());
+    let at = levels.iter().position(|e| *e == base).or_else(|| {
+        let near = closest_effort(Some(&base), &levels)?;
+        levels.iter().position(|e| *e == near)
+    })?;
+    let to = (at as i64 + step).clamp(0, levels.len() as i64 - 1) as usize;
+    Some(levels[to].clone())
 }
 
-/// `own` where it is lighter than `usual`, else `usual`.
-fn lighter(own: Option<String>, usual: Option<String>, weigh: impl Fn(&str) -> Option<usize>) -> Option<String> {
-    let light = matches!((own.as_deref().and_then(&weigh), usual.as_deref().and_then(&weigh)), (Some(a), Some(b)) if a < b);
-    if light { own } else { usual }
-}
-
-/// The task's model and effort when its maker names none (see the top).
-fn task_pick(d: &Doer, kind: Option<&str>, profile: Option<&Map<String, Value>>) -> (Option<String>, Option<String>) {
-    let Some(kind) = kind else {
-        // No kind: an AI's own teammate says it when the run starts, as at any desk.
-        return if d.own { (None, None) } else { (d.model.clone(), d.effort.clone()) };
-    };
-    let row = profile.and_then(|p| p.get("taskModels")).and_then(|v| v.get(kind)).and_then(Value::as_object);
-    // A row without an AI holds Claude's names.
-    let row = row.filter(|r| text(r, "provider").as_deref().unwrap_or(CLAUDE) == d.ai);
-    let saved = (
-        row.and_then(|r| text(r, "model")).filter(|m| valid_model_for(d.ai, m)),
-        row.and_then(|r| text(r, "effort")).filter(|e| valid_effort_for(d.ai, e)),
-    );
-    let mut plain = profile.cloned().unwrap_or_default();
-    plain.shift_remove("taskModels");
-    let usual = kind_pick(d.ai, Some(kind), Some(&plain));
-    let (model, effort) = if !OWN_MODEL_KINDS.contains(&kind) {
-        usual
-    } else if !d.own {
-        (d.model.clone().or(usual.0), d.effort.clone().or(usual.1))
-    } else if d.ai == CLAUDE {
-        (lighter(d.model.clone(), usual.0, weight), lighter(d.effort.clone(), usual.1, effort_weight))
-    } else {
-        // The same value twice: the board keeps another AI's settings equal to its own teammate's.
-        (usual.0.or(d.model.clone()), usual.1.or(d.effort.clone()))
-    };
-    (saved.0.or(model), saved.1.or(effort))
+/// The task's model and effort: the teammate's own, else the board's for its AI, the effort moved by `step`.
+fn task_pick(d: &Doer, step: i64, profile: Option<&Map<String, Value>>, info: Option<&AiInfo>, default: impl FnOnce() -> Option<String>) -> (Option<String>, Option<String>) {
+    let (mk, ek) = provider_setting_keys(d.ai);
+    let board = |k: &str| profile.and_then(|p| text(p, k));
+    let model = d.model.clone().or_else(|| board(mk));
+    let effort = d.effort.clone().or_else(|| board(ek));
+    let effort = stepped(d.ai, model.as_deref(), effort, step, info, default);
+    (model, effort)
 }
 
 /// What the choices share, read once.
@@ -148,8 +116,8 @@ fn who_missing(w: &Who, row: Option<&Map<String, Value>>) -> bool {
 }
 impl Tickets {
     /// What a new task of `planner`'s family holds from whoever does it: `provider`, `model`, `effort`, `teammate`,
-    /// `teammateAt`, `teammatePrompt` and `sameReviewer` (only those with a value). 404 for a teammate
-    /// nobody has, 400 for one that runs on another AI than the one asked for. Blocking (the teammate files).
+    /// `teammateAt` and `teammatePrompt` (only those with a value). 404 for a teammate nobody has, 400 for one that runs
+    /// on another AI than the one asked for. Blocking (the teammate files, the AIs' model lists).
     pub fn task_seat(&self, slug: &str, planner: &Tk, profile: Option<&Map<String, Value>>, ask: TaskAsk) -> Result<Map<String, Value>, Refusal> {
         let who = self.team().map(|t| t.who(slug)).unwrap_or_default();
         let l = Look { slug, profile, who };
@@ -167,7 +135,6 @@ impl Tickets {
         let set = row.and_then(|r| self.row_doer(&l, r));
         let named = |v: Option<&str>| v.map(|n| n.trim().trim_start_matches('@').to_lowercase()).filter(|n| !n.is_empty());
         let asked_ai = ask.provider.and_then(ai_id);
-        let mut same = false;
         let doer = if let Some(n) = named(ask.teammate) {
             let d = self.named_doer(&l, &n).ok_or_else(|| (404, format!("There is no teammate @{n} on this board.")))?;
             if asked_ai.is_some_and(|ai| ai != d.ai) {
@@ -176,30 +143,20 @@ impl Tickets {
             d
         } else if let Some(ai) = asked_ai {
             set.into_iter().chain([desk]).find(|d| d.ai == ai).unwrap_or_else(|| self.ai_doer(&l, ai))
-        } else if let Some(d) = set {
-            d
-        } else if ask.kind == Some("review") {
-            // A model or effort saved for reviews stays on the AI it was saved for.
-            let only = row.map(|_| desk.ai);
-            let built = self.builders(&l, planner, ask.depends_on, &desk);
-            match self.reviewer(&l, &built, &desk, only) {
-                Some(d) => d,
-                None => {
-                    same = built.contains(desk.key());
-                    desk
-                }
-            }
         } else {
-            desk
+            set.unwrap_or(desk)
         };
         let doer = if l.who.personal {
             let r = if ask.teammate.is_none() && asked_ai.is_some() { l.who.for_agent(doer.ai) } else { l.who.choice(doer.key()) };
-            let selected = self.row_of(r.ok_or_else(|| (409, "Choose a saved bot for this task".into()))?);
-            selected
+            self.row_of(r.ok_or_else(|| (409, "Choose a saved bot for this task".into()))?)
         } else {
             doer
         };
-        let (model, effort) = task_pick(&doer, ask.kind, profile);
+        // The row's step counts for whoever does the task, also one the call names.
+        let step = effort_step(row);
+        let ais = if step != 0 { self.team().map(|t| t.ais()).unwrap_or_default() } else { Vec::new() };
+        let claude_effort = || if doer.ai == CLAUDE { crate::provider::claude::install::claude_defaults(&Default::default()).1 } else { None };
+        let (model, effort) = task_pick(&doer, step, profile, ais.iter().find(|a| a.id == doer.ai), claude_effort);
         let mut out = Map::new();
         let at = doer.name.is_some().then(now);
         let fields = [("provider", Some(doer.ai.to_string())), ("model", model), ("effort", effort), ("teammate", doer.name), ("teammateAt", at), ("teammatePrompt", doer.prompt)];
@@ -207,9 +164,6 @@ impl Tickets {
             if let Some(v) = v {
                 out.insert(k.into(), v.into());
             }
-        }
-        if same {
-            out.insert(SAME_REVIEWER.into(), true.into());
         }
         Ok(out)
     }
@@ -257,7 +211,7 @@ impl Tickets {
         match seat {
             // Deleted since: what its ticket kept.
             Some(seat) if seat.row.is_none() => {
-                Doer { name: Some(seat.name), ai, prompt: s("teammatePrompt"), model: s("model"), effort: s("effort"), own: false, reviewer: false }
+                Doer { name: Some(seat.name), ai, prompt: s("teammatePrompt"), model: s("model"), effort: s("effort"), own: false }
             }
             Some(seat) => {
                 let mut d = seat.row.map(|r| self.row_of(r)).filter(|d| d.ai == ai).unwrap_or_else(|| self.ai_doer(l, ai));
@@ -268,50 +222,6 @@ impl Tickets {
             }
             None => self.ai_doer(l, ai),
         }
-    }
-
-    /// Who built what a new review looks at: the build and fix tasks it waits for, directly or through other tasks, else
-    /// whoever is at the desk.
-    fn builders(&self, l: &Look, planner: &Tk, deps: &[String], desk: &Doer) -> HashSet<String> {
-        let list = self.list(l.slug);
-        let kids: Vec<Arc<Tk>> = children_of(&list, &planner.id).into_iter().cloned().collect();
-        let is = |t: &Tk, r: &String| t.id == *r || t.s("planKey") == Some(r.as_str());
-        let mut todo: Vec<Arc<Tk>> = kids.iter().filter(|k| deps.iter().any(|r| is(k, r))).cloned().collect();
-        let mut seen = HashSet::new();
-        let mut out = HashSet::new();
-        while let Some(t) = todo.pop() {
-            if !seen.insert(t.id.clone()) {
-                continue;
-            }
-            if matches!(t.s("kind"), Some("build" | "fix")) {
-                let seat = self.at_desk(l.slug, &t, l.profile, &l.who).map(|s| s.name);
-                out.insert(seat.unwrap_or_else(|| self.provider_of(l.slug, &t, l.profile)));
-            }
-            todo.extend(resolve_deps(&t, &kids).0);
-        }
-        if out.is_empty() {
-            out.insert(desk.key().to_string());
-        }
-        out
-    }
-
-    /// Who reviews when nobody is named: not one who built it, able to work now; a reviewer first, then whoever is at
-    /// the desk, the AIs' own teammates and the others, each time the desk's AI before another. `only`: on that AI.
-    fn reviewer(&self, l: &Look, built: &HashSet<String>, desk: &Doer, only: Option<&str>) -> Option<Doer> {
-        let rows = l.who.rows.iter().map(|r| self.row_of(r)).filter(|d| d.key() != desk.key() && d.key() != MAIN_PRESET);
-        let mut all: Vec<Doer> = std::iter::once(desk.clone())
-            .chain(rows)
-            .filter(|d| (!l.who.personal || l.who.choice(d.key()).is_some()) && !built.contains(d.key()) && only.is_none_or(|ai| d.ai == ai))
-            .collect();
-        let place = |d: &Doer| match d {
-            d if d.reviewer => 0,
-            d if d.key() == desk.key() => 1,
-            d if d.own => 2,
-            _ => 3,
-        };
-        all.sort_by_key(|d| (place(d), d.ai != desk.ai));
-        let hooks = self.hooks();
-        all.into_iter().find(|d| hooks.can_work(d.ai))
     }
 }
 
@@ -330,14 +240,15 @@ pub fn put_seat(input: &mut Map<String, Value>, seat: Map<String, Value>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::provider::ModelChoice;
     use serde_json::json;
 
-    fn doer(own: bool, ai: &'static str, model: Option<&str>, effort: Option<&str>) -> Doer {
-        Doer { name: Some("x".into()), model: model.map(str::to_string), effort: effort.map(str::to_string), own, ..Doer::of_ai(ai) }
+    fn doer(ai: &'static str, model: Option<&str>, effort: Option<&str>) -> Doer {
+        Doer { name: Some("x".into()), model: model.map(str::to_string), effort: effort.map(str::to_string), own: false, ..Doer::of_ai(ai) }
     }
 
-    fn pick(d: &Doer, kind: &str, profile: Value) -> (String, String) {
-        let (m, e) = task_pick(d, Some(kind), profile.as_object());
+    fn pick(d: &Doer, step: i64, profile: Value, info: Option<&AiInfo>) -> (String, String) {
+        let (m, e) = task_pick(d, step, profile.as_object(), info, || None);
         (m.unwrap_or("-".into()), e.unwrap_or("-".into()))
     }
 
@@ -345,32 +256,47 @@ mod tests {
         assert_eq!((v.0.as_str(), v.1.as_str()), (m, e));
     }
 
-    #[test]
-    fn building_runs_on_the_teammate_s_own_and_lookups_stay_light() {
-        let painter = doer(false, "claude", Some("fable"), Some("xhigh"));
-        is(pick(&painter, "build", json!({})), "fable", "xhigh");
-        is(pick(&painter, "explore", json!({})), "sonnet", "medium");
-        is(pick(&painter, "round", json!({})), "sonnet", "low");
-        is(pick(&painter, "review", json!({})), "fable", "high");
-        is(pick(&doer(false, "claude", Some("sonnet"), None), "test", json!({})), "sonnet", "medium");
-        is(pick(&doer(false, "codex", Some("gpt-6.1-sol"), Some("ultra")), "explore", json!({ "codexModel": "gpt-6-luna" })), "gpt-6-luna", "-");
+    fn codex() -> AiInfo {
+        let m = |id: &str, efforts: &[&str], default: bool, de: Option<&str>| ModelChoice { id: id.into(), label: id.into(), efforts: efforts.iter().map(|e| e.to_string()).collect(), default, default_effort: de.map(String::from) };
+        AiInfo { id: crate::provider::CODEX, ready: true, why: None, at_limit: false, reset_at: None, models: vec![m("gpt-6.1-sol", &["low", "medium", "high", "xhigh"], true, Some("medium")), m("gpt-6.1-mini", &["low", "medium"], false, None)] }
     }
 
     #[test]
-    fn an_ai_s_own_teammate_never_makes_a_task_dearer_by_default() {
-        for (m, e) in [(None, None), (Some("fable"), Some("max")), (Some("opus[1m]"), Some("high")), (Some("claude-something-9"), None)] {
-            is(pick(&doer(true, "claude", m, e), "build", json!({})), "opus", "medium");
-        }
-        is(pick(&doer(true, "claude", Some("sonnet"), Some("low")), "fix", json!({})), "sonnet", "low");
-        is(pick(&doer(true, "codex", Some("gpt-6-luna"), None), "build", json!({ "codexModel": "gpt-6-luna" })), "gpt-6-luna", "-");
+    fn every_kind_runs_on_the_teammate_s_own_model_and_effort() {
+        // No fixed model per kind any more: what the teammate has, else the board's for its AI.
+        is(pick(&doer("claude", Some("fable"), Some("xhigh")), 0, json!({}), None), "fable", "xhigh");
+        is(pick(&doer("claude", None, None), 0, json!({ "model": "opus", "effort": "high" }), None), "opus", "high");
+        is(pick(&doer("claude", None, None), 0, json!({}), None), "-", "-");
+        is(pick(&doer("codex", None, None), 0, json!({ "codexModel": "gpt-6.1-sol" }), None), "gpt-6.1-sol", "-");
     }
 
     #[test]
-    fn a_saved_row_wins_on_the_ai_it_was_saved_for() {
-        let rows = json!({ "taskModels": { "review": { "model": "opus", "effort": "high" }, "build": { "model": "opus", "effort": "" }, "test": { "provider": "codex", "model": "", "effort": "high" } }, "codexModel": "gpt-6-luna" });
-        is(pick(&doer(false, "claude", Some("fable"), Some("max")), "review", rows.clone()), "opus", "high");
-        is(pick(&doer(false, "claude", Some("fable"), Some("max")), "build", rows.clone()), "opus", "max");
-        is(pick(&doer(true, "codex", None, None), "review", rows.clone()), "gpt-6-luna", "-");
-        is(pick(&doer(true, "codex", None, None), "test", rows), "gpt-6-luna", "high");
+    fn a_step_moves_the_effort_one_level_and_stops_at_the_ends() {
+        let mate = doer("claude", Some("opus"), Some("high"));
+        is(pick(&mate, 1, json!({}), None), "opus", "xhigh");
+        is(pick(&mate, -1, json!({}), None), "opus", "medium");
+        is(pick(&doer("claude", None, Some("max")), 1, json!({}), None), "-", "max");
+        is(pick(&doer("claude", None, Some("low")), -1, json!({}), None), "-", "low");
+        // No effort anywhere: from Claude Code's own setting, else medium.
+        assert_eq!(task_pick(&doer("claude", None, None), 1, None, None, || Some("low".into())).1.as_deref(), Some("medium"));
+        assert_eq!(task_pick(&doer("claude", None, None), 1, None, None, || None).1.as_deref(), Some("high"));
+        // Another AI steps through its own levels for the model, from that model's default effort.
+        let info = codex();
+        is(pick(&doer("codex", Some("gpt-6.1-sol"), None), 1, json!({}), Some(&info)), "gpt-6.1-sol", "high");
+        is(pick(&doer("codex", Some("gpt-6.1-mini"), Some("medium")), 1, json!({}), Some(&info)), "gpt-6.1-mini", "medium");
+        is(pick(&doer("codex", None, Some("low")), -1, json!({}), Some(&info)), "-", "low");
+    }
+
+    #[test]
+    fn a_row_s_step_reads_only_minus_one_or_one() {
+        let row = |v: Value| effort_step(v.as_object());
+        assert_eq!(row(json!({ "effortStep": 1 })), 1);
+        assert_eq!(row(json!({ "effortStep": -1 })), -1);
+        assert_eq!(row(json!({ "effortStep": 2 })), 0);
+        assert_eq!(row(json!({ "effortStep": 1.0 })), 1);
+        assert_eq!(row(json!({ "effortStep": "up" })), 0);
+        // An old row with a model and effort: the teammate's.
+        assert_eq!(row(json!({ "model": "fable", "effort": "high" })), 0);
+        assert_eq!(effort_step(None), 0);
     }
 }

@@ -1,103 +1,104 @@
-// "Who does tasks" in Board settings (TasksGroup.tsx): who a saved row means, what changing it saves, and what a task
-// runs on when the row leaves the model or effort open. The server decides the same way when a task is made
-// (contracts/api.md "Who does tasks"). Plain helpers, no React.
+// "Who does tasks" in Board settings and Team (TasksGroup.tsx): who a saved row means, what changing it saves, and the
+// model and effort a task will run on. Each row is "Follow the ticket" (whoever is at the ticket's desk when the task is
+// made) or a teammate, plus an effort step: one lower, the teammate's, or one higher. The model is always the teammate's
+// own. The server decides the same way when a task is made (contracts/api.md "Who does tasks"). Plain helpers, no React.
 import type { BoardTeammate, BoardTeammates } from "../../lib/api/types/teammates";
 import type { TicketKind } from "../family/family";
-import { EFFORTS, isProviderId, KIND_DEFAULTS, type ModelPick, type ProviderId, type TaskModels } from "../../lib/models";
+import { isProviderId, type ModelPick, type ProviderId, type TaskModels } from "../../lib/models";
 
-/** The first choice: a copy of whoever is at the desk (for a review: somebody who didn't build it). */
-export const COPY = "";
-/** An AI without a teammate of its own on this board (a new data folder, or the list didn't load). */
-const aiValue = (ai: ProviderId) => `ai:${ai}`;
+/** The first choice: whoever is at the ticket's desk when the task is made. */
+export const FOLLOW = "";
+/** The effort a step starts from when neither the teammate, the board nor the AI names one (the server's `FALLBACK_EFFORT`). */
+export const FALLBACK_EFFORT = "medium";
 
-/** Who a row means. `value`: its choice in the list. `ai`: the AI its tasks run on; null: whoever does the task. */
+export type EffortStep = -1 | 0 | 1;
+export const STEPS: { step: EffortStep; label: string }[] = [
+  { step: -1, label: "Lower" },
+  { step: 0, label: "Teammate's" },
+  { step: 1, label: "Higher" },
+];
+
+/** Who a row means. `value`: FOLLOW or a teammate's name. `mate`: that teammate, when the board has it. */
 export interface TaskWho {
   value: string;
-  ai: ProviderId | null;
   mate: BoardTeammate | null;
   /** The saved teammate's name when the board no longer has it. */
   gone: string | null;
 }
 
-const ownOf = (list: BoardTeammates | null, ai: ProviderId) => list?.teammates.find((m) => m.aiOf === ai) ?? null;
+/** An AI's own teammate: the one made for it, else the first that runs on it. */
+const ownOf = (list: BoardTeammates | null, ai: ProviderId) =>
+  list?.teammates.find((m) => m.aiOf === ai) ?? list?.teammates.find((m) => m.runsOn.ai === ai) ?? null;
 
-/** `list` null: not loaded yet (a saved name is then taken as it is). */
+/** `list` null: not loaded yet (a saved name is then taken as it is). An older row that names only an AI means that
+ *  AI's own teammate. */
 export function rowWho(row: ModelPick | undefined, list: BoardTeammates | null): TaskWho {
-  const ai = isProviderId(row?.provider) ? row.provider : null;
   if (row?.teammate) {
     const mate = list?.teammates.find((m) => m.name === row.teammate) ?? null;
-    return { value: row.teammate, ai: mate?.runsOn.ai ?? ai, mate, gone: list && !mate ? row.teammate : null };
+    return { value: row.teammate, mate, gone: list && !mate ? row.teammate : null };
   }
-  if (!ai) return { value: COPY, ai: null, mate: null, gone: null };
-  const mate = ownOf(list, ai);
-  return { value: mate?.name ?? aiValue(ai), ai, mate, gone: null };
+  if (isProviderId(row?.provider)) {
+    const mate = ownOf(list, row.provider);
+    if (mate) return { value: mate.name, mate, gone: null };
+  }
+  return { value: FOLLOW, mate: null, gone: null };
 }
 
-/** The AIs to offer by themselves: the ones of `ais` nobody on the board stands for, and the row's own. */
-export function loneAis(ais: ProviderId[], who: TaskWho, list: BoardTeammates | null): { value: string; ai: ProviderId }[] {
-  return ais.filter((ai) => !ownOf(list, ai) || who.value === aiValue(ai)).map((ai) => ({ value: aiValue(ai), ai }));
-}
+/** The row's effort step; an old row's model or effort counts as the teammate's (0). */
+export const rowStep = (row: ModelPick | undefined): EffortStep => {
+  const s = row?.effortStep;
+  return s === -1 || s === 1 ? s : 0;
+};
 
-/** What the row holds for its AI: a model saved while its teammate ran on another AI no longer counts. */
-export function rowPick(row: ModelPick | undefined, who: TaskWho): { model: string; effort: string } {
-  const counts = !!row && (row.provider || "claude") === (who.ai ?? "claude");
-  return counts ? { model: row.model ?? "", effort: row.effort ?? "" } : { model: "", effort: "" };
-}
+/** Whether a row says something: a teammate, an AI, an effort step or `copy`. An older row with only a model or effort
+ *  says nothing now, so the all-boards row of its kind shows through (the server's `task_row_counts`). */
+export const rowCounts = (row: ModelPick | undefined): boolean =>
+  !!row && (!!row.teammate?.trim() || !!row.provider || rowStep(row) !== 0 || row.copy === true);
+
+/** `tasks` without the rows that say nothing. */
+export const meaningful = (tasks: TaskModels): TaskModels =>
+  Object.fromEntries(Object.entries(tasks).filter(([, row]) => rowCounts(row))) as TaskModels;
 
 /** `tasks` with this row, or without it when it says nothing. */
-function put(tasks: TaskModels, kind: TicketKind, row: ModelPick): TaskModels {
+function put(tasks: TaskModels, kind: TicketKind, who: string, step: EffortStep, list: BoardTeammates | null): TaskModels {
   const { [kind]: _, ...rest } = tasks;
-  return row.provider || row.teammate || row.model || row.effort ? { ...rest, [kind]: row } : rest;
+  if (!who && !step) return rest;
+  const row: ModelPick = { model: "", effort: "" };
+  if (who) {
+    const mate = list?.teammates.find((m) => m.name === who);
+    row.teammate = who;
+    if (mate) row.provider = mate.runsOn.ai;
+  }
+  if (step) row.effortStep = step;
+  return { ...rest, [kind]: row };
 }
 
-/** Another choice of who: a model and effort picked for the same AI stay. */
+/** Another choice of who; the effort step stays. */
 export function setWho(tasks: TaskModels, kind: TicketKind, value: string, list: BoardTeammates | null): TaskModels {
   const was = rowWho(tasks[kind], list);
   if (was.value === value) return tasks;
-  const ai = value.startsWith("ai:") ? value.slice(3) : null;
-  const mate = list?.teammates.find((m) => m.name === value);
-  const row: ModelPick = { model: "", effort: "" };
-  if (isProviderId(ai)) row.provider = ai;
-  else if (mate) Object.assign(row, { provider: mate.runsOn.ai, teammate: mate.name });
-  const keep = (was.ai ?? "claude") === (row.provider || "claude") ? rowPick(tasks[kind], was) : {};
-  return put(tasks, kind, { ...row, ...keep });
+  return put(tasks, kind, value, rowStep(tasks[kind]), list);
 }
 
-export function setPick(tasks: TaskModels, kind: TicketKind, patch: Partial<{ model: string; effort: string }>, list: BoardTeammates | null): TaskModels {
-  const row = tasks[kind];
-  const who = rowWho(row, list);
-  return put(tasks, kind, { ...row, ...(who.ai ? { provider: who.ai } : {}), ...rowPick(row, who), ...patch });
+/** Another effort step; who stays. */
+export function setStep(tasks: TaskModels, kind: TicketKind, step: EffortStep, list: BoardTeammates | null): TaskModels {
+  if (rowStep(tasks[kind]) === step) return tasks;
+  return put(tasks, kind, rowWho(tasks[kind], list).value, step, list);
 }
 
 /** A row as the unsaved count compares it: the same keys in the same order; null: nothing picked. */
-export const rowKey = (p: ModelPick | undefined) => (p ? { teammate: p.teammate ?? "", provider: p.provider ?? "", model: p.model, effort: p.effort } : null);
+export const rowKey = (p: ModelPick | undefined) => (p ? { teammate: rowWho(p, null).value, provider: p.teammate ? "" : p.provider ?? "", step: rowStep(p) } : null);
 
-/** The kinds that run on their teammate's own model and effort (the server's `OWN_MODEL_KINDS`). */
-export const ownModelKind = (kind: TicketKind): boolean => kind === "design" || kind === "build" || kind === "fix" || kind === "test";
-
-const family = (m: string) => ["haiku", "sonnet", "opus", "fable"].findIndex((f) => m.toLowerCase().includes(f));
-/** `own` where it is lighter than `usual` (the order of `at`, -1: unknown). */
-const lighter = (own: string | null, usual: string, at: (v: string) => number) => (own && at(own) >= 0 && at(own) < at(usual) ? own : usual);
-
-/**
- * What `mate` (or the AI alone) runs a kind of task on when the row says nothing: ids in that AI's names, null where
- * the AI's own default decides. `board`: the board's model and effort for an AI other than Claude.
- */
-export function usualPick(kind: TicketKind, ai: ProviderId, mate: BoardTeammate | null, board: { model: string; effort: string } | null): { model: string | null; effort: string | null } {
-  const own = ownModelKind(kind);
-  const mine = { model: (own && mate?.runsOn.model) || null, effort: (own && mate?.runsOn.effort) || null };
-  const usual = ai === "claude" ? KIND_DEFAULTS[kind] : { model: board?.model || null, effort: board?.effort || null };
-  if (mate && !mate.aiOf) return { model: mine.model ?? usual.model, effort: mine.effort ?? usual.effort };
-  if (ai === "claude") {
-    // Claude's own teammate does most tasks, so its own settings count only where they cost less.
-    const d = KIND_DEFAULTS[kind];
-    return { model: lighter(mine.model, d.model, family), effort: lighter(mine.effort, d.effort, (e) => EFFORTS.indexOf(e)) };
-  }
-  return { model: usual.model ?? mine.model, effort: usual.effort ?? mine.effort };
+/** `base` moved `step` along `levels`, stopping at the ends; a base not in the list counts from the middle-most level. */
+export function stepEffort(levels: string[], base: string, step: EffortStep): string {
+  if (!levels.length || !step) return base;
+  const at = levels.indexOf(base);
+  const from = at >= 0 ? at : Math.max(0, levels.indexOf(FALLBACK_EFFORT));
+  return levels[Math.min(levels.length - 1, Math.max(0, from + step))];
 }
 
-/** Who new tickets on this board start with: what a copy usually is. */
-export function usualMate(list: BoardTeammates | null, boardAi: ProviderId): BoardTeammate | null {
+/** Who new tickets on this board start with: whom "Follow the ticket" means for a new ticket. */
+export function followMate(list: BoardTeammates | null, boardAi: ProviderId): BoardTeammate | null {
   const d = list?.teammates.find((m) => m.name === list.default);
-  return d?.botId ? d : d?.runsOn.ai === boardAi ? d : ownOf(list, boardAi);
+  return d ?? ownOf(list, boardAi);
 }

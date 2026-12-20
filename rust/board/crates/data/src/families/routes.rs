@@ -248,10 +248,10 @@ fn family(f: &Families, slug: &str, id: &str) -> Result<Reply, Refusal> {
     json_ok(Value::Array(rows))
 }
 
-/// `resolveRun`'s model and effort: the ticket's, else the board's (a main ticket's own model first).
+/// `resolveRun`'s model and effort: the ticket's, else the board's.
 fn resolve_run(t: &crate::index::ticket::Tk, p: &Map<String, Value>) -> (Value, Value) {
     let text = |v: Option<&Value>| v.and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
-    let model = text(t.get("model")).or_else(|| if t.main { text(p.get("mainModel")) } else { None }).or_else(|| text(p.get("model")));
+    let model = text(t.get("model")).or_else(|| text(p.get("model")));
     let level = |v: Option<&Value>| text(v).map(|e| if e == "ultracode" { "xhigh".to_string() } else { e });
     let effort = level(t.get("effort")).or_else(|| level(p.get("effort")));
     (model.map(Value::from).unwrap_or(Value::Null), effort.map(Value::from).unwrap_or(Value::Null))

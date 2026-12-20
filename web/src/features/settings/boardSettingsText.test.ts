@@ -42,7 +42,7 @@ describe("side list summaries", () => {
 // The form as a board with default task models opens it.
 const opened: BoardValues = {
   name: "app", path: "/tmp/app", keepAwake: true,
-  boardAi: "claude", model: "", effort: "", ultracode: false, mainModel: "",
+  boardAi: "claude", model: "", effort: "", ultracode: false,
   helperAis: { huddleProvider: "claude", helperProvider: "claude" },
   aiDefaults: { codex: { model: "", effort: "" }, gemini: { model: "", effort: "" }, grok: { model: "", effort: "" } },
   tasks: { review: { model: "opus", effort: "high" } },
@@ -54,9 +54,8 @@ const opened: BoardValues = {
 const count = (now: Partial<BoardValues>) => changes(boardFields(opened), boardFields({ ...opened, ...now }));
 
 describe("unsaved count", () => {
-  test("Who does tasks follows AI and models and owns the main ticket model", () => {
+  test("Who does tasks follows AI and models", () => {
     expect(SECTIONS.map(s => s.id)).toEqual(["general", "ai", "tasks", "work", "checks"]);
-    expect(count({ mainModel: "opus" })).toEqual({ count: 1, sections: ["tasks"] });
     expect(count({ model: "opus", tasks: {} })).toEqual({ count: 2, sections: ["ai", "tasks"] });
   });
 
@@ -68,8 +67,9 @@ describe("unsaved count", () => {
     expect(count({ tasks: { review: { provider: "", effort: "high", model: "opus" } } }).count).toBe(0);
   });
 
-  test("who, model and effort of one kind are one change in Who does tasks; a reset row too", () => {
-    expect(count({ tasks: { review: { teammate: "hoot", provider: "codex", model: "", effort: "low" } } })).toEqual({ count: 1, sections: ["tasks"] });
+  test("who and effort step of one kind are one change in Who does tasks; a reset row too", () => {
+    expect(count({ tasks: { review: { teammate: "hoot", provider: "codex", model: "", effort: "", effortStep: 1 } } })).toEqual({ count: 1, sections: ["tasks"] });
+    expect(count({ tasks: { review: { model: "", effort: "", effortStep: -1 } } })).toEqual({ count: 1, sections: ["tasks"] });
     expect(count({ tasks: {} })).toEqual({ count: 1, sections: ["tasks"] });
   });
 

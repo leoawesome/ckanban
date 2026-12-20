@@ -44,9 +44,10 @@ export function TeamDefaults({ slug, reload, onDirty }: { slug: string; reload: 
   useEffect(() => { api.profiles().then(setBoards).catch(e => setBoardError(e.message)); }, []);
   useEffect(() => { onDirty(dirty); return () => onDirty(false); }, [dirty, onDirty]);
   return <>
-    <div className="bset-scope"><b>Defaults</b>
-      <Select ariaLabel="Defaults for" value={scope} onChange={v => ask.leave(() => { setDirty(false); setScope(v); })}
-        options={[{ value: "", label: "All boards" }, ...boards.map(p => ({ value: p.slug, label: p.name }))]} />
+    <div className="bset-scope"><b>Settings for</b>
+      <Select ariaLabel="Settings for" value={scope} onChange={v => ask.leave(() => { setDirty(false); setScope(v); })}
+        options={[{ value: slug, label: "This board" }, { value: "", label: "All boards" },
+          ...boards.filter(p => p.slug !== slug).map(p => ({ value: p.slug, label: p.name }))]} />
     </div>
     {boardError && <p role="alert">{boardError}</p>}
     <SettingsPage key={scope} slug={scope || slug} shared={!scope} onDirty={setDirty} reload={reload} />
@@ -195,8 +196,9 @@ function Editor({ data, page }: { data: Defaults; page: BoardProps | TeamProps }
               <WorkSection f={f} />
               <ChecksSection f={f} slug={profile.slug} shown otherNames={orList(inUse.map((id) => AI_NAMES[id]))} />
             </>}
-            <h3 className="bset-heading">{shared ? "All boards" : `Only ${board.name}`}</h3>
-            <p className="bset-sec-intro">{shared ? "New boards inherit these choices. Existing board exceptions stay in place." : "Choose Team default to follow changes in Team. Existing tickets keep their teammates."}</p>
+            <h3 className="bset-heading">{shared ? "Settings for all boards" : embedded ? `Settings for ${board.name}` : "Settings for this board"}</h3>
+            <p className="bset-sec-intro">{shared ? "Every board uses these unless it has its own. Existing tickets keep their teammates."
+              : "A choice that says Same as all boards follows changes made for all boards. Existing tickets keep their teammates."}</p>
             <AiSection shared={shared} defaults={data.shared} small={small} setSmall={setSmall} sharedSmall={data.small}
               core={core} local={local} onCore={setCorePick} starter={starter} onStarter={setPick} f={f} team={scopedTeam} embedded={embedded} />
             <TasksGroup f={f} team={scopedTeam} list={list} inUse={inUse} defaults={shared ? undefined : data.shared} />

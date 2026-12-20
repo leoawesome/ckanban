@@ -70,8 +70,8 @@
     "stallMinutes": { "type": "number", "description": "0: off. Missing: 20." },
     "workspace": { "enum": ["worktree", "folder"], "description": "Missing: worktree." },
     "claudeAiConnectors": { "type": ["string", "array"], "items": { "type": "string" }, "description": "\"all\", \"none\" or a list of connector names. Missing: all." },
-    "mainModel": { "type": ["string", "null"] },
+    "mainModel": { "type": ["string", "null"], "description": "Older setting, kept and unused: a main ticket runs on its desk teammate's own model." },
     "freshChatTokens": { "type": ["number", "null"] },
-    "taskModels": { "type": ["object", "null"], "additionalProperties": true, "description": "Task kind to model, effort and optional saved bot ID in teammate. Provider alone must identify an available bot. The provider next to a bot records the Agent at save." }
+    "taskModels": { "type": ["object", "null"], "additionalProperties": true, "description": "Task kind to {teammate?, effortStep?} (api.md \"Who does tasks\"): the saved bot ID in teammate (missing: follow the ticket) and an effort step of -1 or 1. Provider alone must identify an available bot; the provider next to a bot records the Agent at save. model and effort are older fields, saved as empty and unused." }
   }
 }

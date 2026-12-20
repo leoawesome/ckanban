@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { BoardTeammate, BoardTeammates } from "../../lib/api/types/teammates";
 import { TASK_ROWS, type ProviderId, type TaskModels } from "../../lib/models";
 import { TICKET_KINDS } from "../family/family";
-import { COPY, loneAis, rowPick, rowWho, setPick, setWho, usualMate, usualPick } from "./taskWho";
+import { FOLLOW, followMate, meaningful, rowCounts, rowKey, rowStep, rowWho, setStep, setWho, stepEffort } from "./taskWho";
 
 const mate = (name: string, ai: ProviderId, aiOf: ProviderId | null, model: string | null = null, effort: string | null = null): BoardTeammate => ({
   name, label: name, does: null, runsOn: { ai, aiName: ai, model, effort, modelLabel: null }, aiOf, isDefault: false, canWork: true, restsTill: null, why: null,
@@ -18,75 +18,71 @@ test("one row per kind of task", () => {
 
 describe("who a saved row means", () => {
   const who = (row: TaskModels["build"], l: BoardTeammates | null = list) => { const { mate: m, ...w } = rowWho(row, l); return { ...w, mate: m?.name ?? null }; };
-  test("nothing, or only a model: a copy", () => {
-    expect(who(undefined)).toEqual({ value: COPY, ai: null, mate: null, gone: null });
-    expect(who({ model: "opus", effort: "high" }).value).toBe(COPY);
-    expect(who({ provider: "", model: "opus", effort: "high" }).value).toBe(COPY);
+  test("nothing, or an old row with only a model: follow the ticket, at the teammate's effort", () => {
+    expect(who(undefined)).toEqual({ value: FOLLOW, mate: null, gone: null });
+    const old = { model: "fable", effort: "high" };
+    expect(who(old).value).toBe(FOLLOW);
+    expect(rowStep(old)).toBe(0);
+    expect(who({ provider: "", model: "opus", effort: "high" }).value).toBe(FOLLOW);
   });
-  test("an older row with only an AI: that AI's own teammate, or the AI alone", () => {
-    expect(who({ provider: "codex", model: "", effort: "" })).toEqual({ value: "codex", ai: "codex", mate: "codex", gone: null });
-    expect(who({ provider: "grok", model: "", effort: "" })).toEqual({ value: "ai:grok", ai: "grok", mate: null, gone: null });
+  test("an older row with only an AI: that AI's own teammate; none: follow the ticket", () => {
+    expect(who({ provider: "codex", model: "", effort: "" })).toEqual({ value: "codex", mate: "codex", gone: null });
+    expect(who({ provider: "grok", model: "", effort: "" }).value).toBe(FOLLOW);
   });
-  test("a teammate: on the AI it has now; deleted: said so, but not while the list loads", () => {
-    expect(who({ provider: "claude", teammate: "hoot", model: "opus", effort: "" })).toMatchObject({ value: "hoot", ai: "codex", mate: "hoot" });
+  test("a teammate; deleted: said so, but not while the list loads", () => {
+    expect(who({ provider: "claude", teammate: "hoot", model: "opus", effort: "" })).toMatchObject({ value: "hoot", mate: "hoot" });
     const row = { provider: "codex" as const, teammate: "ghost", model: "", effort: "" };
-    expect(who(row)).toEqual({ value: "ghost", ai: "codex", mate: null, gone: "ghost" });
+    expect(who(row)).toEqual({ value: "ghost", mate: null, gone: "ghost" });
     expect(who(row, null).gone).toBeNull();
   });
-  test("the AIs alone are only offered where no teammate stands for them", () => {
-    expect(loneAis(["claude", "codex", "grok"], rowWho(undefined, list), list)).toEqual([{ value: "ai:grok", ai: "grok" }]);
-    expect(loneAis(["claude"], rowWho(undefined, null), null)).toEqual([{ value: "ai:claude", ai: "claude" }]);
+  test("an effort step is -1 or 1; anything else is the teammate's", () => {
+    expect(rowStep({ model: "", effort: "", effortStep: 1 })).toBe(1);
+    expect(rowStep({ model: "", effort: "", effortStep: 7 as any })).toBe(0);
   });
+});
+
+test("an old row with only a model or effort says nothing, so the all-boards row shows through", () => {
+  expect(rowCounts({ model: "opus", effort: "high" })).toBe(false);
+  expect(rowCounts({ model: "", effort: "", copy: true })).toBe(true);
+  expect(rowCounts({ model: "", effort: "", effortStep: -1 })).toBe(true);
+  expect(rowCounts({ model: "", effort: "", teammate: "qa" })).toBe(true);
+  expect(meaningful({ review: { model: "opus", effort: "high" }, build: { model: "", effort: "", provider: "codex" } })).toEqual({ build: { model: "", effort: "", provider: "codex" } });
 });
 
 describe("what a change saves", () => {
-  const leo: TaskModels = { review: { model: "opus", effort: "high" } };
-  test("other rows stay as they were, and the same choice changes nothing", () => {
-    const next = setWho(leo, "fix", "hoot", list);
-    expect(next.review).toBe(leo.review);
-    expect(next.fix).toEqual({ provider: "codex", teammate: "hoot", model: "", effort: "" });
-    expect(setWho(leo, "review", COPY, list)).toBe(leo);
+  test("a teammate is saved with its AI; the step stays; an old model and effort go", () => {
+    const tasks: TaskModels = { review: { model: "fable", effort: "high", effortStep: 1 } };
+    expect(setWho(tasks, "review", "hoot", list).review).toEqual({ model: "", effort: "", teammate: "hoot", provider: "codex", effortStep: 1 });
+    expect(setWho(tasks, "review", FOLLOW, list)).toBe(tasks);
   });
-  test("a model stays with a teammate on the same AI and goes with one on another", () => {
-    expect(setWho(leo, "review", "qa", list).review).toEqual({ provider: "claude", teammate: "qa", model: "opus", effort: "high" });
-    expect(setWho(leo, "review", "hoot", list).review).toEqual({ provider: "codex", teammate: "hoot", model: "", effort: "" });
-    expect(setWho(setWho(leo, "review", "qa", list), "review", COPY, list)).toEqual(leo);
+  test("follow the ticket at the teammate's effort removes the row", () => {
+    const tasks = setWho({}, "build", "qa", list);
+    expect(setWho(tasks, "build", FOLLOW, list)).toEqual({});
+    expect(setStep({}, "build", 1, list)).toEqual({ build: { model: "", effort: "", effortStep: 1 } });
+    expect(setStep(setStep({}, "build", 1, list), "build", 0, list)).toEqual({});
   });
-  test("back to a copy with nothing picked drops the row", () => {
-    expect(setWho(setWho({}, "build", "hoot", list), "build", COPY, list)).toEqual({});
-    expect(setPick({ build: { model: "opus", effort: "" } }, "build", { model: "" }, list)).toEqual({});
-  });
-  test("an AI without a teammate, and a model on a copy", () => {
-    expect(setWho({}, "test", "ai:grok", list)).toEqual({ test: { provider: "grok", model: "", effort: "" } });
-    expect(setPick({}, "test", { effort: "low" }, list)).toEqual({ test: { model: "", effort: "low" } });
-  });
-  test("a model saved while the teammate ran on another AI no longer counts", () => {
-    const row = { provider: "claude" as const, teammate: "hoot", model: "opus", effort: "max" };
-    expect(rowPick(row, rowWho(row, list))).toEqual({ model: "", effort: "" });
-    expect(setPick({ fix: row }, "fix", { model: "gpt-9" }, list).fix).toEqual({ provider: "codex", teammate: "hoot", model: "gpt-9", effort: "" });
+  test("an old row and its cleaned copy compare equal", () => {
+    expect(rowKey({ model: "fable", effort: "high" })).toEqual(rowKey({ model: "", effort: "" }));
+    expect(rowKey({ model: "", effort: "", effortStep: -1 })).not.toEqual(rowKey({ model: "", effort: "" }));
   });
 });
 
-// The same cases as the server's unit tests (tickets/task_who.rs).
-describe("what an open row runs on", () => {
-  test("Claude's own teammate only where it is lighter", () => {
-    expect(usualPick("build", "claude", claude, null)).toEqual({ model: "opus", effort: "low" });
-    expect(usualPick("review", "claude", claude, null)).toEqual({ model: "fable", effort: "high" });
-    expect(usualPick("test", "claude", null, null)).toEqual({ model: "opus", effort: "medium" });
+describe("the effort a row runs at", () => {
+  const levels = ["low", "medium", "high", "xhigh", "max"];
+  test("one step along the AI's levels, stopping at the ends", () => {
+    expect(stepEffort(levels, "high", 1)).toBe("xhigh");
+    expect(stepEffort(levels, "high", -1)).toBe("medium");
+    expect(stepEffort(levels, "max", 1)).toBe("max");
+    expect(stepEffort(levels, "low", -1)).toBe("low");
+    expect(stepEffort(levels, "high", 0)).toBe("high");
   });
-  test("a teammate of your own builds on its model and looks things up on the usual one", () => {
-    expect(usualPick("design", "claude", qa, null)).toEqual({ model: "fable", effort: "max" });
-    expect(usualPick("build", "claude", qa, null)).toEqual({ model: "fable", effort: "max" });
-    expect(usualPick("explore", "claude", qa, null)).toEqual({ model: "sonnet", effort: "medium" });
-    expect(usualPick("fix", "codex", hoot, { model: "gpt-0", effort: "low" })).toEqual({ model: "gpt-2", effort: "low" });
-    expect(usualPick("group", "codex", hoot, { model: "gpt-0", effort: "" })).toEqual({ model: "gpt-0", effort: null });
+  test("a level the AI doesn't list steps from medium", () => {
+    expect(stepEffort(["low", "medium", "high"], "ultra", 1)).toBe("high");
   });
-  test("another AI's own teammate: the board's settings for it first", () => {
-    expect(usualPick("build", "codex", codex, { model: "gpt-0", effort: "" })).toEqual({ model: "gpt-0", effort: "high" });
-  });
-  test("a copy is usually who new tickets start with", () => {
-    expect(usualMate({ ...list, default: "qa" }, "claude")).toBe(qa);
-    expect(usualMate(list, "codex")).toBe(codex);
-    expect(usualMate(null, "claude")).toBeNull();
-  });
+});
+
+test("follow the ticket means who new tickets start with, else the board AI's own", () => {
+  expect(followMate({ ...list, default: "qa" }, "claude")).toBe(qa);
+  expect(followMate({ ...list, default: null }, "codex")).toBe(codex);
+  expect(followMate(null, "claude")).toBeNull();
 });

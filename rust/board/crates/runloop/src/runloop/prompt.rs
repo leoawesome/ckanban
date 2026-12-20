@@ -318,7 +318,7 @@ impl RunLoop {
             "goal": goal, "statusPath": status_path, "depReports": [], "mainBranch": if in_place { Value::Null } else { ts(&main, "branch").map(Value::from).unwrap_or(Value::Null) },
             "outputDir": out.to_string_lossy(), "withYou": (t.kind.as_deref() == Some("with_you")).then_some(true),
             "folderCopy": !in_place && repo == "plain" && !t.is("workdir") && t.is(crate::git::folder_copy::FOLDER_CLONE),
-            "landOnMain": crate::prompts::deps::land_on_main(&t.body), "sameReviewer": t.is(crate::tickets::task_who::SAME_REVIEWER),
+            "landOnMain": crate::prompts::deps::land_on_main(&t.body),
         });
         let mut role: ToolRole = serde_json::from_value(v).ok()?;
         role.dep_reports = dep_reports;
@@ -722,14 +722,14 @@ impl RunLoop {
         // The teammate at the desk says what the ticket doesn't: model and effort.
         let row = self.desk_row(slug, t, Some(profile), &ai);
         let theirs = |k: &str| row.as_ref().and_then(|r| r.get(k)).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
-        // The board's model for main tickets is for its AI's own teammate; another teammate brings its own.
+        // Another teammate than an AI's own brings its own model.
         let named = theirs("model").filter(|_| row.as_ref().is_some_and(|r| crate::team::presets::ai_of(r).is_none()));
         if ts(t, "effort").is_none() {
             effort = theirs("effort").or(effort);
         }
-        let mut model = ts(t, "model").map(str::to_string).or(named).or_else(|| if t.main { profile.get("mainModel").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string) } else { None }).or_else(|| theirs("model")).or_else(|| profile.get("model").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string));
+        let mut model = ts(t, "model").map(str::to_string).or(named).or_else(|| theirs("model")).or_else(|| profile.get("model").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string));
         // Another AI than Claude: the ticket's own names, else the board's setting for that AI (Codex: `codexModel`,
-        // `codexEffort`); Claude's board model, main ticket model and ultracode don't apply to it.
+        // `codexEffort`); Claude's board model and ultracode don't apply to it.
         if ai != crate::provider::CLAUDE {
             let (mk, ek) = crate::tickets::norm::provider_setting_keys(&ai);
             let text = |k: &str| profile.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);

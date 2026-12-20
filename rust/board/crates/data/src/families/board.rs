@@ -159,8 +159,8 @@ pub fn one_session_refusal(list: &BoardList, t: &Tk) -> Option<String> {
 }
 
 /// What a main ticket becomes when it runs as one session: plain, without its plan, status time or start point, and
-/// marked so its next work run gets the plain first-run prompt. It keeps the model and effort its session used (a
-/// main ticket's run uses the board's `mainModel`): written onto the ticket only when it has none of its own.
+/// marked so its next work run gets the plain first-run prompt. It keeps the board's effort its session used, written
+/// onto the ticket only when it has none of its own.
 pub fn one_session_patch(t: &Tk, profile: Option<&Map<String, Value>>) -> Map<String, Value> {
     let text = |v: Option<&Value>| v.and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
     let mut p = Map::new();
@@ -169,11 +169,6 @@ pub fn one_session_patch(t: &Tk, profile: Option<&Map<String, Value>>) -> Map<St
         p.insert(k.into(), Value::Null);
     }
     p.insert("oneSessionStart".into(), true.into());
-    if text(t.get("model")).is_none()
-        && let Some(m) = profile.and_then(|p| text(p.get("mainModel")))
-    {
-        p.insert("model".into(), m.into());
-    }
     if text(t.get("effort")).is_none()
         && let Some(e) = profile.and_then(|p| text(p.get("effort")))
     {
@@ -2073,7 +2068,7 @@ mod one_session_tests {
     }
 
     #[test]
-    fn a_main_ticket_with_no_tasks_turns_plain_and_keeps_the_main_model_and_effort() {
+    fn a_main_ticket_with_no_tasks_turns_plain_keeps_the_board_effort_and_ignores_an_old_main_model() {
         let (_d, core, f) = setup(json!({ "mainModel": "opus", "model": "sonnet", "effort": "high" }));
         let id = make(&core, "Small", json!({ "main": true, "status": "in_progress", "plan": { "state": "running" }, "statusAt": "2026-12-04T00:00:00.000Z", "startSha": "abc", "sessionId": "s-1", "worktree": "/tmp/w", "branch": "ck/x" }));
         let t = f.make_one_session("b", &id).unwrap();
@@ -2081,7 +2076,8 @@ mod one_session_tests {
         for k in ["plan", "statusAt", "startSha"] {
             assert!(!t.is(k), "{k} is cleared");
         }
-        assert_eq!(t.s("model"), Some("opus"));
+        // The old main ticket model counts for nothing: its run takes the desk teammate's, else the board's.
+        assert_eq!(t.s("model"), None);
         assert_eq!(t.s("effort"), Some("high"));
         assert!(t.is("oneSessionStart"));
         // Same session and the same copy of the project.

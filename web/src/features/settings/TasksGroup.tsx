@@ -1,27 +1,28 @@
+// Board settings and Team → Who does tasks: one tappable line per kind of task with the face of who does it ("Follow the
+// ticket" or a teammate) and the model and effort it will run on. Tapping a line opens a sheet (Modal.tsx, a bottom
+// sheet on a phone) with Who and an effort step (Lower / Teammate's / Higher). What a row means and saves: taskWho.ts.
+import { useCallback, useEffect, useState } from "react";
 import { botNames } from "../../hooks/botNames";
-// Board settings → Who does tasks: the main ticket's model, then one row per kind of task with who does
-// it (a copy of whoever is at the desk, or a teammate), its model and its effort. On a phone each row is a block
-// (styles.css .bset-tasks). What a row means and saves: taskWho.ts.
-import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api, type Profile } from "../../lib/api";
 import type { ProviderInfo } from "../../lib/api/types/providers";
 import type { BoardTeammate, BoardTeammates } from "../../lib/api/types/teammates";
-import { EFFORTS, modelOptions, pickerLabel, PROVIDERS, TASK_ROWS, type ProviderId } from "../../lib/models";
-import { AI_NAMES, aiEfforts, aiModelLabel, aiModelOptions, defaultAiModel } from "../../lib/aiModels";
+import { pickerLabel, TASK_ROWS, type ProviderId } from "../../lib/models";
+import type { TicketKind } from "../family/family";
+import { AI_NAMES, aiEfforts, aiModelLabel, defaultAiModel } from "../../lib/aiModels";
 import { providerInfo } from "../../hooks/useProviders";
 import { useNow } from "../../hooks/useNow";
-import { Select, type SelectOption } from "../../components/Select";
-import { CopyIcon, TeamIcon } from "../../components/icons";
+import { Modal } from "../../components/Modal";
+import { ChevronRightIcon, RefreshIcon } from "../../components/icons";
 import { useSavedAvatars } from "../avatar/AvatarFace";
 import { DeskFace } from "../desk/DeskFace";
 import { deskMate } from "../desk/desk";
 import { cantLine, rests } from "../quickchat/floatingAis";
-import { aiUsable, orList, type OtherAi } from "./AiSection";
-import { COPY, loneAis, ownModelKind, rowPick, rowWho, usualMate, usualPick, type TaskWho } from "./taskWho";
+import { aiUsable, type OtherAi } from "./AiSection";
+import { FALLBACK_EFFORT, FOLLOW, followMate, rowStep, rowWho, STEPS, stepEffort, type EffortStep } from "./taskWho";
 import { Group, HeadAction } from "./settingsParts";
 import type { BoardForm } from "./useBoardForm";
 
-const FACE = 24;
+const FACE = 32;
 
 /** The board's teammates; null while they load. `failed`: they couldn't be read. */
 export function useBoardTeammates(slug: string) {
@@ -49,104 +50,116 @@ function cant(m: BoardTeammate, info: ProviderInfo | null, now: number): string 
   return line && line[0].toUpperCase() + line.slice(1);
 }
 
-export function TasksGroup({ f, team, list, inUse, defaults }: { defaults?: Partial<Profile>; f: BoardForm; team: ReturnType<typeof useBoardTeammates>; list: ProviderInfo[] | null; inUse: OtherAi[] }) {
+export function TasksGroup({ f, team, list, defaults }: { defaults?: Partial<Profile>; f: BoardForm; team: ReturnType<typeof useBoardTeammates>; list: ProviderInfo[] | null; inUse: OtherAi[] }) {
   const { list: mates, failed, load } = team;
   const saved = useSavedAvatars();
   const now = useNow();
+  const [open, setOpen] = useState<TicketKind | null>(null);
   const infoOf = (ai: ProviderId) => providerInfo(list, ai);
-  const ais = PROVIDERS.filter((id) => id === "claude" || inUse.includes(id as OtherAi));
-  const others = orList(inUse.map((id) => AI_NAMES[id]));
-  const copyMate = usualMate(mates, f.boardAi);
-
-  const face = (handle: string, ai: ProviderId | null, resting = false) =>
-    <DeskFace mate={deskMate(handle, { ai, saved })} state={resting ? "resting" : "plain"} size={FACE} still />;
-  const who = (icon: ReactNode, name: string) => <span className="bset-who">{icon}<span className="bset-who-n">{name}</span></span>;
-
   const handle = botNames(mates);
-  const options = (w: TaskWho, review: boolean): SelectOption<string>[] => [
-    review
-      ? { value: COPY, label: who(<span className="bset-who-any" aria-hidden="true"><TeamIcon size={14} /></span>, "Another teammate than the builder"), hint: "A reviewer first. If nobody else can work: a copy of whoever is at the desk" }
-      : { value: COPY, label: who(<span className="bset-who-any" aria-hidden="true"><CopyIcon size={14} /></span>, "A copy of whoever is at the desk") },
-    ...(mates?.teammates ?? []).map((m, i) => {
-      const info = infoOf(m.runsOn.ai);
-      // Its plain name only where it says more than the handle ("Momo"), its AI only where that isn't the handle.
-      const plain = m.label.toLowerCase().replace(/[^a-z0-9]+/g, "-") === handle(m.name) ? "" : m.label;
-      const runs = m.aiOf === m.name ? "" : `${plain ? "runs" : "Runs"} on ${m.runsOn.aiName}`;
-      const hint = cant(m, info, now) ?? ([plain, runs].filter(Boolean).join(" · ") || undefined);
-      return {
-        value: m.name, label: who(face(m.name, m.runsOn.ai, rests(m)), `@${handle(m.name)}`), hint,
-        disabled: m.name !== w.value && !aiUsable(m.runsOn.ai, info), dividerBefore: i === 0,
-      };
-    }),
-    ...loneAis(ais, w, mates).filter(o => o.value === w.value).map(({ value, ai }) => ({ value, label: who(face(ai, ai), AI_NAMES[ai]), disabled: true })),
-    // Saved, but the list doesn't have it: still loading, or deleted since.
-    ...(w.value && !w.mate && !w.value.startsWith("ai:") ? [{ value: w.value, label: who(face(w.value, w.ai), `@${handle(w.value)}`), disabled: true, hint: w.gone ? "No longer on this board" : undefined }] : []),
-  ];
+  const follow = followMate(mates, f.boardAi);
+
+  const face = (m: BoardTeammate | null, size: number, following = false) => (
+    <span className={`bset-tw-face${following ? " follow" : ""}`} aria-hidden="true">
+      {m ? <DeskFace mate={deskMate(m.name, { ai: m.runsOn.ai, saved })} state={rests(m) ? "resting" : "plain"} size={size} still />
+        : <span className="bset-tw-blank" />}
+      {following && <span className="bset-tw-badge"><RefreshIcon size={12} /></span>}
+    </span>
+  );
+
+  /** "Claude Opus 5.5 · high": the model and effort `m` runs a task on, its effort moved `step`. */
+  const runs = (m: BoardTeammate, step: EffortStep): string => {
+    const ai = m.runsOn.ai;
+    const info = infoOf(ai);
+    const board = ai === "claude" ? { model: f.model, effort: f.effort } : f.aiDefaults[ai as OtherAi];
+    const model = m.runsOn.model || board?.model || defaultAiModel(info);
+    const modelName = m.runsOn.modelLabel || (model ? (ai === "claude" ? pickerLabel(model) : aiModelLabel(ai, model, info)) : AI_NAMES[ai]);
+    const base = m.runsOn.effort || board?.effort || info?.models.find((x) => x.id === model)?.defaultEffort
+      || (ai === "claude" ? f.claudeEffort : null) || FALLBACK_EFFORT;
+    const effort = stepEffort(aiEfforts(ai, info, model), base, step);
+    return `${modelName} · ${effort}${step < 0 ? " (lower)" : step > 0 ? " (higher)" : ""}`;
+  };
+
+  const rowOf = (kind: TicketKind) => f.tasks[kind] ?? defaults?.taskModels?.[kind];
+  const name = (m: BoardTeammate) => `@${handle(m.name)}`;
 
   return (
     <Group title="Who does tasks"
-      action={<HeadAction onClick={f.resetTasks} disabled={f.tasksDefault}>{defaults ? "Use Team for all tasks" : "Reset tasks"}</HeadAction>}
-      foot={<>
-        A task gets a copy of its teammate when it is made, so later changes leave it alone. It waits while its teammate
-        rests. What the main ticket picks for one task still wins.
-        {inUse.length > 0 && ` On rows that copy whoever is at the desk, the models are for Claude: another AI uses its model from AI and models. The dollar cap doesn't apply to ${others} tasks.`}
-      </>}>
+      action={<HeadAction onClick={f.resetTasks} disabled={f.tasksDefault}>{defaults ? "Use all-boards settings" : "Reset tasks"}</HeadAction>}
+      foot={<>Want a different model for a kind of task? Add a teammate for it in Team, for example a reviewer on Opus. A task keeps
+        who it got when it was made, and waits while that teammate rests.</>}>
+      <p className="bset-tw-intro">Each task goes to a teammate, on that teammate's own model. Tap a task to change it.</p>
       {failed && <div className="bset-tasks-err"><span className="field-error">Couldn't load the teammates.</span><HeadAction onClick={load}>Try again</HeadAction></div>}
-      <table className="bset-tasks">
-        <thead><tr><th>Task</th><th>Who</th><th>Model</th><th>Effort</th></tr></thead>
-        <tbody>
-          <tr className="main-row">
-            <td className="bset-task-name"><b>Main ticket</b><small>The ticket you talk to</small></td>
-            <td className="note-only"><span className="bset-cell-note">Whoever is at the desk</span></td>
-            <td className="bset-task-model" data-l="Model">
-              <Select ariaLabel="Main ticket model" className="roster-select" value={f.mainModel} onChange={f.setMainModel}
-                options={[{ value: "", label: defaults?.mainModel ? `Team default (${defaults.mainModel})` : "Use provider model" }, ...modelOptions(f.mainModel)]} />
-            </td>
-            <td className="note-only"><span className="bset-cell-note">Board's</span></td>
-          </tr>
-          {TASK_ROWS.map(({ kind, label, what }) => {
-            const row = f.tasks[kind] ?? defaults?.taskModels?.[kind];
-            const w = rowWho(row, mates);
-            const pick = rowPick(row, w);
-            const review = kind === "review";
-            // What an open model or effort comes to: this row's teammate, else whoever new tickets start with.
-            const mate = w.value === COPY ? copyMate : w.mate;
-            const ai = w.ai ?? copyMate?.runsOn.ai ?? f.boardAi;
-            const info = infoOf(ai);
-            const usual = usualPick(kind, ai, mate, ai === "claude" ? null : f.aiDefaults[ai as OtherAi]);
-            const model = usual.model ?? defaultAiModel(info);
-            const effort = usual.effort ?? info?.models.find((m) => m.id === (pick.model || model))?.defaultEffort ?? null;
-            const modelName = model && (ai === "claude" ? pickerLabel(model) : aiModelLabel(ai, model, info));
-            // A copy's model depends on who is at the desk, a review's on who can do it: no promise in the closed box.
-            const open = w.value === COPY && (ownModelKind(kind) || review) ? (review ? "Usual" : "Its own") : null;
-            const forWho = open && AI_NAMES[ai];
-            const listAi = w.ai ?? "claude";
-            const note = w.gone ? "Unavailable. Choose a bot for new tasks." : w.mate ? cant(w.mate, infoOf(w.mate.runsOn.ai), now) : null;
-            return (
-              <tr key={kind}>
-                <td className="bset-task-name"><b>{label}</b><small>{what}</small>
-                  {defaults && (f.tasks[kind] ? <HeadAction onClick={() => f.resetTask(kind)}>Use Team default</HeadAction> : <small>Team default</small>)}</td>
-                <td className="bset-task-who">
-                  <Select ariaLabel={`Who does: ${label}`} className="roster-select" menuClassName="bset-who-menu" value={w.value} onChange={(v) => f.setTaskWho(kind, v, mates)}
-                    options={options(w, review)}
-                    renderValue={(o) => <>{o?.label}{note && <small className="bset-who-note">{note}</small>}</>} />
-                </td>
-                <td className="bset-task-model" data-l="Model">
-                  <Select ariaLabel={`${label} model`} className="roster-select" value={pick.model} onChange={(v) => f.setTaskPick(kind, { model: v }, mates)}
-                    options={[{ value: "", label: open ?? "Usual", hint: modelName ? (forWho ? `${forWho}: ${modelName}` : modelName) : undefined }, ...aiModelOptions(listAi, infoOf(listAi), pick.model || null)]}
-                    renderValue={(o) => (o?.value === "" ? open ?? modelName ?? o.label : o?.label)} />
-                </td>
-                <td className="bset-task-effort" data-l="Effort">
-                  <Select ariaLabel={`${label} effort`} className="roster-select" value={pick.effort} onChange={(v) => f.setTaskPick(kind, { effort: v }, mates)}
-                    options={[{ value: "", label: open ?? "Usual", hint: effort ? (forWho ? `${forWho}: ${effort}` : effort) : undefined },
-                      ...(listAi === "claude" ? EFFORTS : aiEfforts(listAi, infoOf(listAi), pick.model || model)).map((e) => ({ value: e, label: e }))]}
-                    renderValue={(o) => (o?.value === "" ? open ?? effort ?? o.label : o?.label)} />
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+      <ul className="bset-tw-list">
+        {TASK_ROWS.map(({ kind, label, what }) => {
+          const row = rowOf(kind);
+          const w = rowWho(row, mates);
+          const step = rowStep(row);
+          const m = w.value === FOLLOW ? follow : w.mate;
+          const inherited = !!defaults && !f.tasks[kind];
+          const title = w.value === FOLLOW ? "Follow the ticket" : w.mate ? name(w.mate) : `@${handle(w.value)}`;
+          const line = w.gone ? "No longer on this board. Pick someone else."
+            : !m ? (mates ? "Nobody yet" : "Loading…")
+            : w.value === FOLLOW ? `now ${name(m)} for new tickets · ${runs(m, step)}` : runs(m, step);
+          const note = w.mate && cant(w.mate, infoOf(w.mate.runsOn.ai), now);
+          return (
+            <li key={kind}>
+              <button type="button" className="bset-tw-row" onClick={() => setOpen(kind)} aria-haspopup="dialog"
+                aria-label={`${label}: ${title}, ${line}${inherited ? ", same as all boards" : ""}`}>
+                <span className="bset-tw-name"><b>{label}</b><small>{inherited ? "Same as all boards" : what}</small></span>
+                <span className={`bset-tw-who${w.value === FOLLOW ? "" : " set"}`}>
+                  {face(m, FACE, w.value === FOLLOW)}
+                  <span className="bset-tw-t"><span className="bset-tw-n">{title}</span><small>{line}</small>
+                    {note && <small className="bset-tw-warn">{note}</small>}</span>
+                </span>
+                <ChevronRightIcon size={16} className="icon bset-tw-chev" aria-hidden />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {open && (() => {
+        const { label } = TASK_ROWS.find((r) => r.kind === open)!;
+        const row = rowOf(open);
+        const w = rowWho(row, mates);
+        const step = rowStep(row);
+        const own = !!defaults && !!f.tasks[open];
+        const picks: { value: string; m: BoardTeammate | null; title: string; hint: string; disabled?: boolean }[] = [
+          { value: FOLLOW, m: follow, title: "Follow the ticket", hint: follow ? `Whoever is at the desk, now ${name(follow)} for new tickets` : "Whoever is at the desk" },
+          ...(mates?.teammates ?? []).map((m) => ({
+            value: m.name, m, title: name(m),
+            hint: cant(m, infoOf(m.runsOn.ai), now) ?? runs(m, 0),
+            disabled: m.name !== w.value && !aiUsable(m.runsOn.ai, infoOf(m.runsOn.ai)),
+          })),
+          ...(w.value && !w.mate ? [{ value: w.value, m: null, title: `@${handle(w.value)}`, hint: w.gone ? "No longer on this board" : "Loading…", disabled: true }] : []),
+        ];
+        return (
+          <Modal title={label} onClose={() => setOpen(null)} className="bset-tw-sheet"><div className="bset-tw-body">
+            <div className="bset-tw-lab" id="bset-tw-who">Who</div>
+            <div className="bset-tw-picks" role="radiogroup" aria-labelledby="bset-tw-who">
+              {picks.map((p) => (
+                <button key={p.value || "follow"} type="button" role="radio" aria-checked={w.value === p.value} disabled={p.disabled}
+                  className={`bset-tw-pick${w.value === p.value ? " on" : ""}`} onClick={() => f.setTaskWho(open, p.value, mates)}>
+                  {face(p.m, FACE, p.value === FOLLOW)}
+                  <span className="bset-tw-t"><span className="bset-tw-n">{p.title}</span><small>{p.hint}</small></span>
+                </button>
+              ))}
+            </div>
+            <div className="bset-tw-lab" id="bset-tw-eff">Effort</div>
+            <div className="segmented bset-seg wide bset-tw-steps" role="radiogroup" aria-labelledby="bset-tw-eff">
+              {STEPS.map((s) => (
+                <button key={s.step} type="button" role="radio" aria-checked={step === s.step} className={step === s.step ? "on" : ""}
+                  onClick={() => f.setTaskStep(open, s.step, mates)}>{s.label}</button>
+              ))}
+            </div>
+            <p className="bset-tw-hint">One step below or above the teammate's own effort, so it keeps following the teammate.</p>
+            <div className="bset-tw-done">
+              {own && <HeadAction onClick={() => f.resetTask(open)}>Same as all boards</HeadAction>}
+              <button type="button" className="btn primary" onClick={() => setOpen(null)}>Done</button>
+            </div>
+          </div></Modal>
+        );
+      })()}
     </Group>
   );
 }

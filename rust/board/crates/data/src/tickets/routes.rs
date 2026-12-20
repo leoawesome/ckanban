@@ -528,6 +528,11 @@ impl Writes {
             mode = "auto".into();
         }
         let tool = planner.is_some();
+        // A task runs on its teammate's own model and effort ("Who does tasks"): a main ticket names a teammate instead.
+        if tool {
+            b.remove("model");
+            b.remove("effort");
+        }
         if let Some(pid) = &parent_id
             && self.tickets.get(slug, pid).is_none()
         {
@@ -581,7 +586,7 @@ impl Writes {
         let profile = self.profile(slug);
         let seat = match (&planner, named) {
             (Some(pl), _) => {
-                let ask = super::task_who::TaskAsk { kind: kind.as_deref(), teammate: named, provider: own_ai.as_deref(), depends_on: depends_on.as_deref().unwrap_or_default() };
+                let ask = super::task_who::TaskAsk { kind: kind.as_deref(), teammate: named, provider: own_ai.as_deref() };
                 Some(self.tickets.task_seat(slug, pl, profile.as_ref(), ask)?)
             }
             (None, Some(n)) => Some(self.hooks().seat_fields(slug, n)?),
@@ -708,9 +713,6 @@ impl Writes {
         let tid = t.id.clone();
         if let Some(pl) = &planner {
             self.tickets.note(slug, &tid, &format!("Tool ticket of {} (\"{}\").", pl.id, pl.title));
-            if t.is(super::task_who::SAME_REVIEWER) {
-                self.tickets.note(slug, &tid, super::task_who::SAME_REVIEWER_NOTE);
-            }
         }
         let mut plan_paused = false;
         if let Some(pl) = &planner {

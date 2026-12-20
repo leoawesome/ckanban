@@ -121,7 +121,7 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, sh
   const { boardAi, aiDefaults } = f;
   const handle = botNames(team.list);
   const cards = OTHER_AIS;
-  const inherit = (value: string | null | undefined, fallback: string) => shared ? fallback : `Team default (${value || fallback})`;
+  const inherit = (value: string | null | undefined, fallback: string) => shared ? fallback : `Same as all boards (${value || fallback})`;
   const eligible = team.list?.teammates.filter(m => m.eligibleDefault !== false) ?? [];
   const canInherit = eligible.some(m => m.name === core && m.shared);
   const defaultChoices = (shared: boolean) => eligible.filter(m => !shared || m.shared)
@@ -147,7 +147,7 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, sh
           <Select ariaLabel="Default teammate" value={shared ? core : local} onChange={shared ? onCore : onStarter}
             renderValue={option => option?.label ?? `@${handle(shared ? core : local)} (unavailable)`}
             options={[
-              ...(!shared && core ? [{ value: "", label: `Team default (@${handle(core)})`, disabled: !canInherit }] :
+              ...(!shared && core ? [{ value: "", label: `Same as all boards (@${handle(core)})`, disabled: !canInherit }] :
                 !starter ? [{ value: "", label: "Choose a teammate" }] : []),
               ...defaultChoices(shared),
             ]} />

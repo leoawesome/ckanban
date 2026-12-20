@@ -207,8 +207,6 @@ pub struct ToolRole {
     pub folder_copy: bool,
     /// Its description has a `## Land on main` section: a fix after the feature went live, landing its own commits.
     pub land_on_main: bool,
-    /// A review by the teammate that built the work (`sameReviewer`): its report says so.
-    pub same_reviewer: bool,
 }
 
 impl ToolRole {
