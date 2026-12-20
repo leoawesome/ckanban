@@ -24,8 +24,8 @@ function board(home: string, project: string, slug: string, more: Record<string,
 }
 
 /** alpha: Codex with its own model and a twin; beta and gamma: as they come; delta: Claude on its own model. */
-function oldFolder(home: string, project: string) {
-  board(home, project, "alpha", { provider: "codex", codexModel: "gpt-6.1-sol", codexEffort: "high", helperProvider: "gemini" });
+function oldFolder(home: string, project: string, alphaSetup = {}) {
+  board(home, project, "alpha", { provider: "codex", codexModel: "gpt-6.1-sol", codexEffort: "high", helperProvider: "gemini", ...alphaSetup });
   board(home, project, "beta");
   board(home, project, "gamma");
   board(home, project, "delta", { model: "opus", effort: "high" });
@@ -71,7 +71,13 @@ describe("an older data folder", () => {
   let d: Daemon;
   let before: Record<string, string>;
   beforeAll(async () => {
-    d = await startLegacyDaemon({ before: ({ home, project }) => { oldFolder(home, project); before = touched(home); } });
+    d = await startLegacyDaemon({ before: ({ home, project }) => {
+      // The interrupted restart restores alpha's backup. Give it setup up front so detection
+      // doesn't generate a new timestamp when that backup is restored.
+      const setup = { copyFiles: [], setupCommand: "" };
+      oldFolder(home, project, { ...setup, setupDetected: { at: AT, ...setup, setupFrom: [] } });
+      before = touched(home);
+    } });
     await moved(d);
   }, 90_000);
   afterAll(async () => { await d?.stop(); }, 30_000);
@@ -110,10 +116,14 @@ describe("an older data folder", () => {
     await until(() => existsSync(botsFile(d)), 45_000, "personal bots");
     const bots = read(botsFile(d));
     expect(bots).toMatchObject({ enabled: false, bots: [] });
+    // Folder detection runs independently of the teammate move and the bot registry.
+    await until(() => ["alpha", "beta", "gamma", "delta"].every((slug) =>
+      read(join(d.home, "profiles", slug, "profile.json")).setupDetected?.at
+    ), 45_000, "folder setup on all four boards");
     const done = touched(d.home);
     await restart(d);
     await d.respawn();
-    await Bun.sleep(1500);
+    await moved(d);
     expect(touched(d.home)).toEqual(done);
     expect(read(botsFile(d))).toEqual(bots);
     // As if the board had stopped before delta's own version, the settings and the default: the next start does the rest.
