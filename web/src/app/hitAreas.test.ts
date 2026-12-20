@@ -53,3 +53,10 @@ test("team bot filters keep a full tap width without relying on pointer type", (
   const base = css.split("}").find(rule => rule.split("{")[0].trim() === ".tp-fil button");
   expect(base).toContain("min-width: var(--tap)");
 });
+
+test("the tile header's plus keeps a full phone tap without growing the header or relying on pointer type", () => {
+  const rules = phone(css).split("}").filter(rule => rule.split("{")[0].includes(".tile-head > .icon-btn"));
+  const ring = rules.find(rule => rule.split("{")[0].includes("::after"));
+  expect(ring).toMatch(/width: var\(--tap\); height: var\(--tap\)/);
+  expect(rules.some(rule => !rule.split("{")[0].includes("::after") && rule.includes("position: relative"))).toBe(true);
+});
