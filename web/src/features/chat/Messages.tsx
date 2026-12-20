@@ -30,7 +30,9 @@ export function HelperStatusLine({ status, reach = true, compact, total, bare }:
 }) {
   if (!status) return null;
   const red = status.problem || status.paused;
-  const line = bare ? watchLineBare(status.line) : total === undefined ? status.line : watchLineWithTotal(status.line, total);
+  const raw = bare ? watchLineBare(status.line) : total === undefined ? status.line : watchLineWithTotal(status.line, total);
+  const { name, Who } = alertsMateWords(status.by);
+  const line = name && raw.startsWith(`@${name} `) ? Who + raw.slice(name.length + 1) : raw;
   return (
     <div className={`helper-status-wrap${compact ? " compact" : ""}`}>
       <div className={`helper-status${red ? " red" : status.on ? "" : " off"}`} role="status">

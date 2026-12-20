@@ -205,7 +205,7 @@ export function JobSheet({ job, mates, onPick, onClose }: { job: TeammateJob; ma
       {job.note && <p className="tp-sub">{job.note}</p>}
       <RadioGroup label="Who does it" className="tp-opts">
         {mates.map((m) => (
-          <OptionRow key={m.name} mate={deskMate(m.name, { ai: m.runsOn.ai, saved })} state={m.canWork ? "plain" : "resting"} picked={m.name === now}
+          <OptionRow key={m.name} mate={{ ...deskMate(m.name, { ai: m.runsOn.ai, saved }), handle: m.handle ?? m.name }} state={m.canWork ? "plain" : "resting"} picked={m.name === now}
             sub={restsWords(m) ?? m.does} off={busy ? undefined : jobOff(m, job)}
             onPick={() => void pick(m.name)} />
         ))}

@@ -91,3 +91,28 @@ for (const name of ["layer","stale","legacy"]) test("reviewed removal " + name, 
     expect(done).toEqual([{ id:"both", name }]);
   } else expect(document.querySelector(".btn.danger")).toBeNull();
 });
+
+test("the job picker shows handles and assigns by permanent ID", async () => {
+  const { JobSheet } = await import("./TeamSheets");
+  const name = "a".repeat(32);
+  const mate = { name, handle: "claude", label: "Claude", canWork: true, runsOn: { ai: "claude" } } as import("../../lib/api").Teammate;
+  let picked = "";
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => { root!.render(createElement(JobSheet, {
+    job: { id: "alerts", kind: "alerts", title: "Alerts", scope: "global", off: null },
+    mates: [mate], onPick: async id => { picked = id; }, onClose: () => {},
+  })); });
+  const row = document.querySelector<HTMLElement>('[role="radio"]')!;
+  expect(row.textContent).toContain("@claude");
+  await act(async () => row.click());
+  expect(picked).toBe(name);
+});
+
+test("alert status shows the watcher label while keeping the Inbox count", async () => {
+  const { HelperStatusLine } = await import("../chat/Messages");
+  const name = "a".repeat(32);
+  const status = { on: true, by: { name, label: "QA lead" }, line: `@${name} is watching, checked 0:05, 13 wait on you` } as import("../helper/helper").HelperStatus;
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => { root!.render(createElement(HelperStatusLine, { status, total: 10 })); });
+  expect(document.body.textContent).toContain("@QA lead is watching, checked 0:05 · 10 need you on all boards");
+});
