@@ -27,13 +27,14 @@ Names are the CSS variables. Contrast is measured against the token in the "on" 
 
 | Token | Light | Dark | Use | Contrast check |
 |---|---|---|---|---|
-| `--bg` | `#ffffff` | `#18181b` | Page, board background, dark chat background | |
-| `--surface` | `#ffffff` | `#202023` | Cards, dialogs, panels, menus, top bar | |
-| `--surface-2` | `#f5f5f6` | `#2c2c30` | Columns, hover fills, done cards, inline code, banners | |
-| `--border` | `#e9e9ec` | `#39393e` | Dividers and card edges only (decorative, no 3:1 needed) | 1.33 / 1.34 on surface |
-| `--border-strong` **new** | `#85858d` | `#808088` | Outline of anything you type in or toggle: inputs, selects, checkboxes, switch track off, segmented controls | 3.53 / 3.33 on surface, 3.24 / 3.72 on bg |
-| `--text` | `#222225` | `#f4f4f5` | Body text, titles | 16.7 / 13.2 on surface |
-| `--muted` **changed (light)** | `#616169` (was `#6b6862`) | `#b0b0b8` | Secondary text, labels, timestamps, placeholders | light 4.90 on accent-soft (was 4.47, fail), 5.19 on surface-2; dark 4.74 on accent-soft |
+| `--bg` | `#f6f7f9` | `#0d1118` | Page, board background (the bento tiles sit on it), chat background | |
+| `--surface` | `#ffffff` | `#161b25` | Bento tiles, dialogs, panels, menus, top bar | |
+| `--row` **new** (2026-12-20) | `#ffffff` | `#1f2535` | A card row on a bento tile: lighter than the tile in dark mode so rows lift off it | text 17.7 / 13.5 on it |
+| `--surface-2` | `#eef0f4` | `#222939` | Hover fills, inline code, banners, fields | |
+| `--border` | `#e3e6ec` | `#2a3142` | Dividers and card edges only (decorative, no 3:1 needed) | 1.33 / 1.34 on surface |
+| `--border-strong` | `#7a8194` | `#7d869b` | Outline of anything you type in or toggle: inputs, selects, checkboxes, switch track off, segmented controls | 3.53 / 3.33 on surface, 3.24 / 3.72 on bg |
+| `--text` | `#121826` (orca navy ink) | `#eef1f6` | Body text, titles | 17.7 / 15.2 on surface |
+| `--muted` | `#545c6e` | `#a7afc0` | Secondary text, labels, timestamps, placeholders | light 4.90 on accent-soft (was 4.47, fail), 5.19 on surface-2; dark 4.74 on accent-soft |
 | `--chat-bg` | `var(--bg)` | `var(--bg)` | Behind the messages in every chat (ticket chat, quick chats) | |
 | `--them-bubble` | `var(--surface)` | `var(--surface)` | Claude's reply bubbles and the typing bubble, cards in the chat | |
 | `--me-bubble` | `var(--accent-strong)` | `var(--accent-strong)` | The user's own chat bubble (filled brand orange) | |
@@ -68,22 +69,26 @@ Wood for the desk every ticket has (`features/desk`), and the amber of "you must
 
 | Token | Light | Dark | Use | Contrast check |
 |---|---|---|---|---|
-| `--accent` | `#27272a` | `#e4e4e7` | Focus ring, active tab underline, borders, drop target, decoration. **Never text** | 3.57 on bg, 3.90 on surface (non-text 3:1 passes) |
-| `--accent-strong` | `#222225` | `#f4f4f5` | Filled primary button, filled badges | `--on-accent` on it: 5.21 / 6.21 |
-| `--accent-text` | `#222225` | `#f4f4f5` | Orange text and links styled as brand | 5.88 on surface, 4.74 on accent-soft, 5.02 on surface-2 |
-| `--on-accent` | `#ffffff` | `#18181b` | Text and icons on `--accent-strong` | |
-| `--accent-soft` | `#eaeaed` | `#38383e` | Selected chip, drop column, "on" states, dark user bubble | |
+| `--accent` | `#121826` | `#e6e9f0` | Focus ring, active tab underline, borders, drop target, decoration. **Never text** | 3.57 on bg, 3.90 on surface (non-text 3:1 passes) |
+| `--accent-strong` | `#121826` | `#eef1f6` | Filled primary button, filled badges, the logo tile | `--on-accent` on it: 17.7 / 16.7 |
+| `--accent-text` | `#121826` | `#eef1f6` | Emphasized text and links styled as brand | 5.88 on surface, 4.74 on accent-soft, 5.02 on surface-2 |
+| `--on-accent` | `#ffffff` | `#0d1118` | Text and icons on `--accent-strong` | |
+| `--accent-soft` | `#e6e9f0` | `#283044` |
+| `--lime`, `--on-lime` **new** (2026-12-20) | `#c6f24e`, `#121826` | same | The one bright pop: only the New ticket button (dock tile, phone top bar) and the dock's selected dot, always with ink on it. **Never text, never on white without an edge** | ink on lime 13.7; lime tile edge `--border-strong` 3.9 on the light dock | Selected chip, drop column, "on" states, dark user bubble | |
 
 ### Status (each has a text colour and a soft fill; text on its own fill passes 4.5:1)
 
 | Token | Light | Dark | Use | On surface / on own soft fill |
 |---|---|---|---|---|
-| `--ok`, `--ok-soft`, `--on-ok` | `#2a7046`, `#dff0e5`, `#fff` | `#6cc28e`, `#1f3327`, `#1a1917` | Done, passed, live | 5.99 / 5.06 (light), 7.29 / 6.24 (dark) |
-| `--warn`, `--warn-soft`, `--on-warn` | `#8a5900`, `#fbefd5`, `#fff` | `#e2b04a`, `#3a3020`, `#1a1917` | Needs you, waiting; `--on-warn` is text on a `--warn` fill (the phone Inbox's Snooze swipe, 5.98 light / 8.8 dark) | 5.98 / 5.25, 7.89 / 6.49 |
-| `--err`, `--err-soft` | `#b3261e`, `#fbe2df` | `#f08378`, `#3d2320` | Failed, destructive | 6.54 / 5.31, 6.15 / 5.63 |
-| `--info`, `--info-soft` | `#2b5fb8`, `#e1eafb` | `#86aef0`, `#222d40` | Running, links | 6.12 / 5.06, 6.98 / 6.15 |
+| `--ok`, `--ok-soft`, `--on-ok` | `#17784a`, `#e2f3e9`, `#fff` | `#62d39c`, `#16301f`, `#0d1118` | Done, passed, live; the Done tile's count | 5.49 on surface (light), 9.29 (dark) |
+| `--warn`, `--warn-soft`, `--on-warn` | `#955200`, `#fcefdc`, `#fff` | `#ffc062`, `#36290f`, `#0d1118` | Needs you, waiting; `--on-warn` is text on a `--warn` fill (the phone Inbox's Snooze swipe, 5.98 light / 8.8 dark) | 6.03 / 5.31, 10.65 / 8.76 |
+| `--err`, `--err-soft` | `#b3261e`, `#fbe2df` | `#ff8f86`, `#3d2320` | Failed, destructive | 6.54 / 5.31, 6.15 / 5.63 |
+| `--info`, `--info-soft` | `#2353cc`, `#e4ecfc` | `#8fb2ff`, `#1b2745` | Running, links; the In progress tile | 6.60 on surface, 8.20 (dark) |
+| `--plan` **new** (2026-12-20) | `#6a3db5` | `#c8a8ff` | The Planning tile's count, the Planning kind chip | 7.12 / 8.62 on surface |
+| `--badge`, `--on-badge` **new** (2026-12-20) | `#c0262d`, `#ffffff` | same | Red count badges (the dock's Need-you count, urgent Inbox count) | 5.90 |
+| `--tile-mix` **new** (2026-12-20) | `9%` | `8%` | How much of its status colour a tinted tile (Need me amber, In progress blue) takes | text 15.5 / 13.0 on the tints; counts 5.3+ |
 | `--star` | `#a67800` | `#e8b23a` | Star icon only (non-text) | 3.96 / 8.13 |
-| `--st-running`, `--st-review`, `--st-planning`, `--st-done` | `var(--info)`, `var(--warn)`, `var(--accent-text)`, `var(--ok)` | same | Ticket status colours: column title dots, running card edge, run timer, command bar status. Aliases, so their contrast is the token they point at | as `--info` / `--warn` / `--accent-text` / `--ok` |
+| `--st-running`, `--st-review`, `--st-planning`, `--st-done` | `var(--info)`, `var(--warn)`, `var(--plan)`, `var(--ok)` | same | Ticket status colours: column title dots, running card edge, run timer, command bar status. Aliases, so their contrast is the token they point at | as `--info` / `--warn` / `--accent-text` / `--ok` |
 
 ### Chat teammates **new** (2026-12-07)
 
@@ -319,12 +324,12 @@ Small numbers (0 to 7) only order parts inside one component (a resize handle ov
 - Touch targets at least **44x44px**: phone and touch rules use `var(--tap)`, never a typed 40px. Links inside prose get vertical padding so the hit area is 44px tall; small text links and icons (`.link-btn`, `.mini-link`, `.ws-act`, `.info-tip`, chat notes) get an invisible `::after` hit area, 24px on desktop and `--tap` on phone.
 - At least 8px between neighbouring targets.
 - Every field 16px text (iPhone zooms in below that).
-- No sideways scroll at 375-390px; columns show one at a time.
+- No sideways scroll at 375-390px; the board stacks its tiles (Need me, In progress, then three count tiles).
 - Fixed bars respect `env(safe-area-inset-*)`; scroll content gets padding so nothing hides behind the bottom nav or the message box.
 - `100dvh`, never `100vh`.
-- Bottom nav: 5 items, icon plus label, label 12px, active item in `--accent-text` with a filled icon.
+- Bottom nav: 5 items (Board, Ask, Team, Tools, More), icon plus label, label 12px, active item in `--accent-text` with a filled icon. No floating chat faces on phone: chats open from Ask.
 - No hover-only controls: anything revealed on hover on desktop is always shown on phone.
-- Phone top bar: board picker, then Inbox (inbox icon, `--warn` count badge, only while something needs you or is snoozed), Alerts bell, search, New ticket; each 44px, fits at 375px with a long board name.
+- Phone top bar: board picker, then search, Inbox (count badge, `--badge` red while an urgent alert waits), Alerts bell, New ticket (lime); each 44px, fits at 375px with a long board name.
 - Swipe gestures (sheet close, Inbox rows on touch screens) always have a visible button too. Row swipes (`SwipeRow.tsx`): sideways only (`touch-action: pan-y`), act past 110px, spring back below it with `--dur-base`, a coloured layer (`--ok` right, `--warn` left) says what letting go does.
 - `touch-action: manipulation` on buttons and cards.
 
@@ -384,6 +389,16 @@ Small numbers (0 to 7) only order parts inside one component (a resize handle ov
 - **"Product Demo + Features" landing pattern and GSAP scroll reveal**: this is an app, not a landing page.
 - **Removing all shadows (pure flat)**: the three-step shadow scale tells resting cards from menus from dialogs and is cheap; kept.
 
-## Silver shell
+## Orca bento shell (2026-12-20, replaces Silver)
 
-The rail uses `--rail` (#fafafa light, #1c1c1f dark), `--rail-width` (196px) or `--rail-slim` (64px), and `--nav-height` (40px). Header minimums are `--shell-height` (78px) and `--shell-phone` (64px). Use the system font, medium labels and semibold selection on accent-soft. Silver replaces the original warm palette and its historical contrast measurements. Use text and icons to distinguish neutral activity states. Error messages retain red. Pages fill .app-col with .silver-page and keep their own scrolling inside it.
+Orca: deep navy ink (`--text` #121826, dark page #0d1118) on a cool white page, with one lime pop. Status colours are back: amber needs you, blue working, green done, red errors, purple planning counts.
+
+- **Board** (`features/board/Board.tsx`): five tiles on `--bg`, corners `--r-bubble`, a 1px border, no shadow. Need me (amber) and In progress (blue) are tinted with `color-mix(… var(--tile-mix), var(--surface))`; Planning, Backlog and Done are plain `--surface` with only their count coloured. Desktop: three stacks (Need me + Backlog, In progress, Planning + Done) that size to their cards; a tile scrolls inside itself past `min(640px, 72vh)`. With the chat window open the third stack moves under the first two. Phone: Need me and In progress full width, then Planning, Backlog and Done as three count tiles (44px+ buttons) that open their list under the row; the page is the only scroller.
+- **Tile head**: big count (`--fs-2xl`, 700, tabular numbers, status colour), name (`--fs-lg`, 700), a short `--muted` hint ("+2 queued", "5 today").
+- **Need me** is a view, not a status (`columns.ts needsMe`): every Review card plus every card with attention (Planning questions, failed, stopped, blocked, limit, stalled runs), blocking ones first. Each card has a kind chip on the line under its title and one button (`needMe.ts`: Mark done, Answer questions, See what went wrong…). It takes no drops. A card that leaves by itself leaves a dashed "moved to Planning" trace for 2.5s.
+- **Done** shows its count, its 3 newest cards and "See all N"; open, it loads pages of 20. It never loads every Done ticket.
+- **Rows**: cards use `--row`, `--r-md`, `--sp-4` padding and `--shadow-sm`: three depth levels only (page, tile, row).
+- **Drag**: every tile shows a big dashed label of what a drop does ("Move to Planning · A teammate asks you its questions first"); Need me says "Not a drop spot". Tiles auto-scroll near their edges. M (move) and the phone Move to list still work.
+- **Dock** (desktop, `features/dock/Dock.tsx`, prefix `.dock-`): a frosted bar (`--dock-bg`, `--shadow-pop`) at the bottom centre: Board (with the red `--badge` Need-me count), Schedules, Team, Memory, Board settings, a separator, then New ticket in `--lime`. Tiles are `--dock-tile` (48px) with soft gradients (`--dock-*-a`/`-b`, about 15% less saturated than the mockup) and `--on-lime` ink icons (5.6:1 or more on every stop). The selected place gets a lime dot with an ink edge. Hover lifts 4px; reduced motion turns it off. Everything under the top bar ends `--dock-room` above the bottom, and the open chat window sits above that strip (`--chat-floor`), so the dock, the faces and the chat never cover a tile.
+- **Top bar** (desktop): logo and "ckanban", board picker, status pill, search, Inbox, Alerts, Terminal, Files, Browsers and ⋯ (Automations, Connections, Notifications, Snippets, Devices, Phone access, theme and the rest). Minimum height `--shell-height` (78px), phone `--shell-phone` (64px).
+- The logo is flat: an `--accent-strong` tile with `--on-accent` squares. No gradient logo.

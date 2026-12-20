@@ -173,7 +173,7 @@ test("pause keeps all switches locked until idle, resume is separate for either 
   await click('.run-sheet [aria-label="Close"]');
   expect(document.body.textContent).toContain("Resume");
   await render({ ...initial, status: "review", outcome: "done" });
-  expect(el(".status-pill").textContent).toBe("Review");
+  expect(el(".status-pill").textContent).toBe("Need me");
   expect(document.body.textContent).not.toContain("Resume");
   await render({ ...initial, status: "review", outcome: "stopped" });
   expect(el(".status-pill").textContent).toBe("Paused");

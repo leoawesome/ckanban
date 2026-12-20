@@ -100,10 +100,12 @@ interface CardCtx {
   limit?: { slug: string; onError: (msg: string) => void }; jobs?: BadgeReader; onOpenJobs?: (ticketId: string) => void; via?: Map<string, string>;
   /** 📌 Pin (true) or unpin a ticket: the card's pin button. */
   onPin?: (id: string, on: boolean) => void;
+  /** Need me's Mark done button: move the ticket to the top of Done. */
+  onDone?: (id: string) => void;
 }
 
 /** What a screen reader says on every card, after its title and status (also how to move between cards). */
-const CARD_HELP = "Arrow keys or J and K move between cards in a column, H and L between columns. Enter opens the ticket. " +
+const CARD_HELP = "Arrow keys or J and K move between cards in a tile, H and L between tiles. Enter opens the ticket. " +
   "Tab reaches the card's buttons, and Escape comes back to the card. To move the card, press Space, then the arrow keys, then Space to drop it or Escape to cancel.";
 
 /**
@@ -111,10 +113,12 @@ const CARD_HELP = "Arrow keys or J and K move between cards in a column, H and L
  * One Tab stop per card: Tab enters its chips only once the card has focus (cardTabs.ts). Screen readers hear the
  * title as its name and the status lines plus CARD_HELP as its description.
  */
-const SortableCard = memo(function SortableCard({ ticket, onOpen, queued, held, ctx }: { ticket: Ticket; onOpen: (id: string) => void; queued?: number; held?: boolean; ctx: CardCtx }) {
+const SortableCard = memo(function SortableCard({ ticket, onOpen, queued, held, ctx, need = false }: { ticket: Ticket; onOpen: (id: string) => void; queued?: number; held?: boolean; ctx: CardCtx; need?: boolean }) {
+  const column = boardColumnOf(ticket);
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: ticket.id,
-    data: { status: ticket.status },
+    // column: the tile it shows in (Need me holds cards of other statuses), for the drop rules (Board onDragEnd).
+    data: { status: ticket.status, column },
     // A list item, not a button: the card holds its own buttons and links (pin, follow-up, job chip), which a button
     // would flatten for screen readers. Space picks it up and Enter opens it as before (aria-roledescription "card").
     attributes: { role: "listitem" },
@@ -123,7 +127,6 @@ const SortableCard = memo(function SortableCard({ ticket, onOpen, queued, held, 
   const node = useRef<HTMLDivElement | null>(null);
   useCardTabs(node);
   const a11y = useId();
-  const column = boardColumnOf(ticket);
   useLayoutEffect(() => {
     playMove(ticket.id, node.current?.querySelector<HTMLElement>(":scope > .card") ?? null);
   }, [ticket.id, column]);
@@ -138,6 +141,8 @@ const SortableCard = memo(function SortableCard({ ticket, onOpen, queued, held, 
   const open = useCallback(() => onOpen(id), [onOpen, id]);
   const ctxPin = ctx.onPin;
   const pin = useMemo(() => ctxPin && ((on: boolean) => ctxPin(id, on)), [ctxPin, id]);
+  const ctxDone = ctx.onDone;
+  const act = useMemo(() => (need ? { open, done: ctxDone ? () => ctxDone(id) : undefined } : undefined), [need, open, ctxDone, id]);
   return (
     <div
       ref={(n) => { setNodeRef(n); node.current = n; }}
@@ -160,7 +165,7 @@ const SortableCard = memo(function SortableCard({ ticket, onOpen, queued, held, 
     >
       <Card a11yId={a11y} ticket={ticket} onClick={open} queued={queued} held={held}
         limit={ctx.limit} jobs={ctx.jobs} onOpenJobs={ctx.onOpenJobs} via={ctx.via?.get(ticket.id)} onOpenTicket={onOpen}
-        onPin={pin} />
+        onPin={pin} need={act} />
     </div>
   );
 });
@@ -178,17 +183,17 @@ const EMPTY_HINT: Record<Status, string> = {
   planning: "Drop a card here and a teammate asks its questions first",
   ready: "Drop a card here and a teammate starts working on it",
   in_progress: "Drop a card here and a teammate starts working on it (queued if all slots are busy)",
-  review: "Finished work lands here for you to check",
+  review: "Nothing needs you. Cards come here when a teammate does.",
   done: "Nothing finished yet",
 };
 
-/** A phone's empty columns: what the column is for, in phone words (desktop keeps EMPTY_HINT). */
+/** A phone's empty tiles: what the tile is for, in phone words (desktop keeps EMPTY_HINT). */
 const PHONE_EMPTY: Record<Status, { title: string; text?: string }> = {
   backlog: { title: "No parked ideas", text: "Save ideas here for later. Nothing runs until you start one." },
   planning: { title: "Nothing in planning", text: "A teammate asks you its questions about a ticket here before it starts." },
   ready: { title: "Nothing running", text: "Started tickets run here while a teammate works on them." },
   in_progress: { title: "Nothing running", text: "Started tickets run here while a teammate works on them." },
-  review: { title: "Nothing to check", text: "Finished work lands here for you to check." },
+  review: { title: "Nothing needs you", text: "Cards come here when a teammate needs an answer, a check or a hand." },
   done: { title: "Nothing finished yet" },
 };
 const PHONE_EMPTY_ICON: Record<Status, ReactNode> = {
@@ -196,13 +201,36 @@ const PHONE_EMPTY_ICON: Record<Status, ReactNode> = {
   review: <CheckIcon size={20} />, done: <CheckIcon size={20} />,
 };
 
-/** Placeholder cards per column while the board loads (Backlog, Planning, In Progress, Review, Done). */
+/** What dropping a dragged card on each tile does (the big drop labels while dragging). */
+const DROP_SAYS: Record<Status, string> = {
+  backlog: "Park it. Nothing runs.",
+  planning: "A teammate asks you its questions first",
+  ready: "A teammate starts the work",
+  in_progress: "A teammate starts the work, or queues it",
+  review: "Cards come here when a teammate needs you",
+  done: "Finished",
+};
+
+/** The small words beside a tile's count. */
+const TILE_HINT: Partial<Record<Status, string>> = {
+  backlog: "Nothing runs",
+  planning: "talking with you",
+  review: "answer, check or unblock",
+};
+
+/** Placeholder cards per column while the board loads (Backlog, Planning, In Progress, Need me, Done). */
 const PLACEHOLDERS: Record<Status, number> = { backlog: 3, planning: 2, ready: 0, in_progress: 2, review: 2, done: 3 };
 const CLAUDE_TAG = "A teammate starts by itself when a card is here";
+/** Done's newest cards shown while the tile is folded ("See all" opens the paged list). */
+export const DONE_PEEK = 3;
+/** How long a card that left Need me on its own leaves its "moved to Planning" trace. */
+const TRACE_MS = 2500;
+/** The three small tiles a phone shows as counts under Need me and In progress; a tap opens one's list. */
+const PHONE_MINIS: Status[] = ["planning", "backlog", "done"];
 
 /**
- * The end of Done's loaded cards: once it scrolls into view (the column open, on a phone its tab shown), the next page
- * loads. It is watched again after each page, so a short page that still shows it loads the next one too.
+ * The end of Done's loaded cards: once it scrolls into view (the tile open), the next page loads (20 a page,
+ * donePaging.ts). It is watched again after each page, so a short page that still shows it loads the next one too.
  */
 function MoreDone({ paging, loaded }: { paging: DonePaging; loaded: number }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -226,8 +254,13 @@ function MoreDone({ paging, loaded }: { paging: DonePaging; loaded: number }) {
 }
 
 const NO_QUEUE: Ticket[] = [];
+/** A local day's start, for Done's "N today". */
+const todayStart = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.toISOString(); };
 
-function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = false, onOpen, onAdd, collapsed, onCollapse, filtered, incomplete, loading, ctx, phone = false, done, match, dragId = null, top }: {
+/** A card that left Need me on its own (answered): its faded "moved to Planning" line, for TRACE_MS. */
+interface Trace { id: string; title: string; to: Status }
+
+function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = false, onOpen, onAdd, collapsed, onCollapse, filtered, incomplete, loading, ctx, phone = false, done, match, dragId = null, top, traces }: {
   id: Status; label: string; hint: string; claude: boolean; tickets: Ticket[]; loading: boolean;
   /** In Progress only: tickets waiting their turn on the folder, in start order. */
   queue?: Ticket[];
@@ -239,14 +272,17 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
   done?: DonePaging;
   /** Phones while filtering: the column's count before the filter, and Clear filters. */
   match?: { total: number; clear: () => void };
-  /** The card being dragged: a windowed column keeps it drawn. */
+  /** The card being dragged: a windowed column keeps it drawn, and every tile shows its drop label. */
   dragId?: string | null;
   /** Drawn at the top of the list, above the cards. */
   top?: ReactNode;
+  /** Need me only: cards that just left it on their own. */
+  traces?: Trace[];
 }) {
-  const { setNodeRef, isOver } = useDroppable({ id: `col:${id}`, data: { status: id } });
+  // Need me takes no drops: it is a view of what waits on you, with no status to give a card.
+  const { setNodeRef, isOver } = useDroppable({ id: `col:${id}`, data: { status: id, column: id }, disabled: id === "review" });
   const all = [...tickets, ...queue];
-  const needYou = all.filter((t) => t.attention).length;
+  const needYou = id === "review" ? 0 : all.filter((t) => t.attention).length;
   // Done counts the cards it hasn't loaded yet too.
   const more = done?.more ?? 0;
   const count = all.length + more;
@@ -254,16 +290,27 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
   const countLabel = needYou > 0 ? `${total}, ${needYou} ${needYou === 1 ? "needs" : "need"} you` : total;
   // Only Backlog has its own +: elsewhere N and New ticket add one.
   const canAdd = id === "backlog";
-  const shown = tickets;
-  // A long Done column draws only the cards in view (useCardWindow.ts); the others stay short and draw every card.
+  // Folded Done peeks at its newest cards; the rest load page by page once "See all" opens it.
+  const peek = id === "done" && collapsed;
+  const shown = peek ? tickets.slice(0, DONE_PEEK) : tickets;
+  // Folded Done with no card loaded asks for its first page once (20 cards), so it can show its newest few; the rest
+  // load only from "See all". Thousands of Done tickets never load at once.
+  const asked = useRef(false);
+  const loadFirst = done?.loadMore;
+  const needFirst = peek && !loading && !filtered && tickets.length === 0 && more > 0 && !done?.loading;
+  useEffect(() => {
+    if (!needFirst || asked.current || !loadFirst) return;
+    asked.current = true;
+    loadFirst();
+  }, [needFirst, loadFirst]);
+  // A long Done list draws only the cards in view (useCardWindow.ts); a phone's tiles grow with the page instead.
   const bodyRef = useRef<HTMLDivElement | null>(null);
   // Filtering can shrink a long list and clamp its scroll position before clear.
   const unfilteredTop = useRef(0);
   useLayoutEffect(() => {
     if (!filtered && bodyRef.current) bodyRef.current.scrollTop = unfilteredTop.current;
   }, [filtered]);
-  const bodyNode = useCallback((n: HTMLDivElement | null) => { setNodeRef(n); bodyRef.current = n; }, [setNodeRef]);
-  const windowed = id === "done" && !collapsed && !loading && shown.length > WINDOW_MIN;
+  const windowed = id === "done" && !collapsed && !loading && !phone && shown.length > WINDOW_MIN;
   const shownIds = useSameArray(useMemo(() => shown.map((t) => t.id), [shown]));
   const win = useCardWindow(bodyRef, shownIds, windowed, dragId);
   const drawn = windowed ? shown.slice(win.start, win.end) : shown;
@@ -278,38 +325,53 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
     if (grew && !reducedMotion()) countRef.current?.animate?.([{ transform: "scale(1)" }, { transform: "scale(1.15)" }, { transform: "scale(1)" }], { duration: 200, easing: "ease-out" });
   }, [count]);
   const unknown = loading || (incomplete && id === "done" && !count);
-  const countBadge = unknown ? null : <span ref={countRef} data-ship-count={id === "done" || undefined} className={`count${needYou > 0 ? " needs-you" : ""}`} role="img" title={countLabel} aria-label={countLabel}>{count}{needYou > 0 && !collapsed && " ?"}</span>;
-  if (collapsed) {
-    // Narrow strip: still a drop target; click to expand.
+  const countBadge = (
+    <span ref={countRef} data-ship-count={id === "done" || undefined} className={`count tile-count${needYou > 0 ? " needs-you" : ""}`} role="img"
+      title={unknown ? undefined : countLabel} aria-label={unknown ? `${label}, loading` : countLabel}>
+      {unknown ? "·" : count}{!unknown && needYou > 0 && " ?"}
+    </span>
+  );
+  const today = id === "done" && !unknown ? tickets.filter((t) => t.updatedAt >= todayStart()).length : 0;
+  const small = id === "in_progress" ? (queue.length ? `+${queue.length} queued` : "working now")
+    : id === "done" ? (today ? `${today} today` : "Finished") : TILE_HINT[id];
+  const dragging = !!dragId;
+  const drop = dragging && (
+    <div className={`tile-drop${id === "review" ? " no-drop" : ""}`} aria-hidden>
+      <b>{id === "review" ? "Not a drop spot" : `Move to ${label}`}</b><span>{DROP_SAYS[id]}</span>
+    </div>
+  );
+  if (collapsed && !peek) {
+    // Folded tile: its count and name in one row, still a drop target; click to open.
     return (
-      <section ref={setNodeRef} className={`column collapsed col-${id} ${claude ? "claude-zone" : ""} ${isOver ? "over" : ""}`}>
+      <section ref={setNodeRef} className={`column tile collapsed col-${id} ${claude ? "claude-zone" : ""} ${isOver ? "over" : ""}${dragging ? " drag-on" : ""}`}>
         <button className="column-strip" onClick={() => onCollapse(false)} title={`Expand ${label}`} aria-label={unknown ? `Expand ${label}` : `Expand ${label}, ${countLabel}`}>
           {countBadge}
           <span className="column-strip-title">{label}</span>
         </button>
+        {drop}
       </section>
     );
   }
   return (
-    <section className={`column col-${id} ${claude ? "claude-zone" : ""} ${isOver ? "over" : ""}`} aria-label={label} aria-busy={loading || undefined}>
-      {/* A phone has no column head: its tab row names the column, its count, the ✦ and Backlog's +. */}
-      {!phone && (
-      <header className="column-head">
-        {/* The column's hint is the title's tooltip (a phone has no title here: a tap on its column chip shows it). */}
-        <h2 className="column-title" title={claude ? `${hint}. ${CLAUDE_TAG}` : hint}>{label}</h2>
-        {/* One badge: total count, with a question mark while tickets wait on you. */}
+    <section ref={setNodeRef} className={`column tile col-${id} ${claude ? "claude-zone" : ""} ${isOver ? "over" : ""}${peek ? " collapsed peek" : ""}${dragging ? " drag-on" : ""}`}
+      aria-label={label} aria-busy={loading || undefined}>
+      <header className="column-head tile-head">
         {countBadge}
+        {/* The column's hint is the title's tooltip. */}
+        <h2 className="column-title" title={claude ? `${hint}. ${CLAUDE_TAG}` : hint}>{label}</h2>
+        {small && <small className="tile-hint">{small}</small>}
         <span className="spacer" />
-        <button className="icon-btn tiny column-collapse" title={`Collapse ${label}`} aria-label={`Collapse ${label}`} onClick={() => onCollapse(true)}>
-          <CollapseIcon />
-        </button>
+        {!phone && !peek && (
+          <button className="icon-btn tiny column-collapse" title={`Collapse ${label}`} aria-label={`Collapse ${label}`} onClick={() => onCollapse(true)}>
+            <CollapseIcon />
+          </button>
+        )}
         {canAdd ? (
           <button className="icon-btn" title={`Add to ${label}`} aria-label={`Add ticket to ${label}`} onClick={() => onAdd(id)}><PlusIcon /></button>
         ) : null}
       </header>
-      )}
       <SortableContext items={sortIds} strategy={verticalListSortingStrategy}>
-        <div ref={bodyNode} onScroll={filtered ? undefined : (e) => { unfilteredTop.current = e.currentTarget.scrollTop; }}
+        <div ref={bodyRef} onScroll={filtered ? undefined : (e) => { unfilteredTop.current = e.currentTarget.scrollTop; }}
           className={windowed ? "column-body windowed" : "column-body"} role="list" aria-label={`${label} tickets`}>
           {match && !loading && (
             <div className="col-filter-bar">
@@ -321,15 +383,23 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
           {loading && Array.from({ length: PLACEHOLDERS[id] }, (_, i) => <div key={i} className="card skeleton-card" aria-hidden><i /><i /><i /></div>)}
           {win.top > 0 && <div className="card-spacer" aria-hidden style={{ height: win.top, flex: "none" }} />}
           {drawn.map((t) => (
-            <SortableCard key={t.id} ticket={t} onOpen={onOpen} ctx={ctx} />
+            <SortableCard key={t.id} ticket={t} onOpen={onOpen} ctx={ctx} need={id === "review"} />
           ))}
           {win.bottom > 0 && <div className="card-spacer" aria-hidden style={{ height: win.bottom, flex: "none" }} />}
+          {traces?.map((t) => (
+            <div key={t.id} className="need-trace" role="status">
+              <span className="need-trace-title">{t.title}</span> moved to {BOARD_COLUMNS.find((c) => c.id === t.to)?.label ?? t.to}
+            </div>
+          ))}
           {queue.length > 0 && <div className="queue-sep" title="These start in this order as the folder frees up">Queued</div>}
           {queue.map((t, i) => (
             <SortableCard key={t.id} ticket={t} onOpen={onOpen} queued={i + 1} held={held} ctx={ctx} />
           ))}
-          {!loading && done && more > 0 && <MoreDone paging={done} loaded={tickets.length} />}
-          {!loading && !incomplete && count === 0 && phone && (
+          {peek && !loading && count > shown.length && (
+            <button className="link-btn tile-more" onClick={() => onCollapse(false)}>See all {count}</button>
+          )}
+          {!peek && !loading && done && more > 0 && <MoreDone paging={done} loaded={tickets.length} />}
+          {!loading && !incomplete && count === 0 && !traces?.length && phone && (
             <div className="col-empty">
               {filtered ? <div className="col-empty-title">No matching tickets</div> : <>
                 <div className="col-empty-icon" aria-hidden>{PHONE_EMPTY_ICON[id]}</div>
@@ -339,32 +409,51 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
               </>}
             </div>
           )}
-          {!loading && !incomplete && count === 0 && !phone && (
+          {!loading && !incomplete && count === 0 && !traces?.length && !phone && (
             <div className={claude ? "column-drop-hint" : "column-empty"}>{filtered ? "No matching tickets" : EMPTY_HINT[id]}</div>
           )}
         </div>
       </SortableContext>
+      {drop}
     </section>
   );
 }
 
-// Keyboard: ←/→ jump to the next column (top of its list), ↑/↓ move within the column.
+/**
+ * A phone's small tile (Planning, Backlog, Done): its count and name as one button that opens its list under the row.
+ * While a card is dragged it is the tile's drop spot (`mini:` id, so it doesn't clash with the open list's tile).
+ */
+function MiniTile({ id, label, count, unknown, needYou, open, onPick, dragging }: {
+  id: Status; label: string; count: number; unknown: boolean; needYou: boolean; open: boolean; onPick: () => void; dragging: boolean;
+}) {
+  const { setNodeRef, isOver } = useDroppable({ id: `mini:${id}`, data: { status: id, column: id } });
+  return (
+    <button ref={setNodeRef} className={`bento-mini col-${id}${open ? " on" : ""}${isOver ? " over" : ""}${dragging ? " drag-on" : ""}`} aria-pressed={open}
+      aria-label={`${label}${unknown ? "" : `, ${count}`}${needYou ? ", needs you" : ""}`} onClick={onPick}>
+      <span className="tile-count" data-ship-count={id === "done" || undefined} aria-hidden>{unknown ? "·" : count}</span>
+      <span className="bento-mini-label" aria-hidden>{dragging ? `Move to ${label}` : label}</span>
+    </button>
+  );
+}
+
+// Keyboard: ←/→ jump to the next tile (top of its list), ↑/↓ move within the tile.
 const keyboardCoordinates: KeyboardCoordinateGetter = (event, args) => {
   if (event.code !== "ArrowLeft" && event.code !== "ArrowRight") return sortableKeyboardCoordinates(event, args);
   const rect = args.context.collisionRect;
   if (!rect) return undefined;
-  const cols = [...document.querySelectorAll<HTMLElement>(".board > .column")].map((c) => c.getBoundingClientRect());
-  const mid = rect.left + rect.width / 2;
-  const at = cols.findIndex((c) => mid >= c.left && mid <= c.right);
+  const cols = [...document.querySelectorAll<HTMLElement>(".board .column")].map((c) => c.getBoundingClientRect());
+  const mid = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  const at = cols.findIndex((c) => mid.x >= c.left && mid.x <= c.right && mid.y >= c.top && mid.y <= c.bottom);
   const next = cols[at + (event.code === "ArrowRight" ? 1 : -1)];
   if (at < 0 || !next) return undefined;
   event.preventDefault();
   return { x: next.left + (next.width - rect.width) / 2, y: next.top + 70 };
 };
 
-// Prefer whatever is under the pointer (a card beats its column); fall back to nearest card.
+const isTile = (id: unknown) => /^(col|mini):/.test(String(id));
+// Prefer whatever is under the pointer (a card beats its tile); fall back to nearest card.
 const collision: CollisionDetection = (args) => {
-  // Keyboard drags have no pointer: take what the moved card overlaps most (a card, else the column).
+  // Keyboard drags have no pointer: take what the moved card overlaps most (a card, else the tile).
   if (!args.pointerCoordinates) {
     const overlap = rectIntersection(args);
     if (overlap.length) return [overlap[0]];
@@ -372,17 +461,14 @@ const collision: CollisionDetection = (args) => {
   }
   const hits = pointerWithin(args);
   if (hits.length) {
-    const card = hits.find((h) => !String(h.id).startsWith("col:"));
+    const card = hits.find((h) => !isTile(h.id));
     return [card ?? hits[0]];
   }
   return closestCenter(args);
 };
 
-/**
- * Phones: the shown column and each column's scroll, kept while the Board tab is closed (Now, Ask or Team unmount it),
- * so coming back lands where the user left. Per board; only this tab's memory, nothing is saved.
- */
-const phoneSpot: { slug?: string; col: number; scroll: number[] } = { col: 0, scroll: [] };
+/** Phones: the small tile left open, kept while the Board tab is closed (Ask or Team unmount it). Per board, this tab only. */
+const phoneSpot: { slug?: string; open: Status | null } = { open: null };
 
 const POINTER_PHONE = { activationConstraint: { delay: 300, tolerance: 8 } };
 const POINTER_DESKTOP = { activationConstraint: { distance: 5 } };
@@ -391,15 +477,28 @@ const KEYBOARD_OPTIONS = {
   keyboardCodes: { start: ["Space"], cancel: ["Escape"], end: ["Space"] },
 };
 const ACCESSIBILITY = { screenReaderInstructions: { draggable: CARD_HELP } };
+// Tiles scroll by themselves while a card is dragged near their top or bottom edge.
+const AUTO_SCROLL = { threshold: { x: 0, y: 0.15 }, acceleration: 12 };
 
-export function Board({ tickets, ai = "claude", loading = false, onOpen, onMove, onAdd, filtered = false, restartPending = false, slug, jobs, onOpenJobs, via, collapsed, temporary, setTemporary, onCollapse: setColumnCollapsed, filter, onPin, done, backlogTop }: Props) {
-  // The latest onPin, so the cards' context doesn't change on every render.
+export function Board({ tickets, loading = false, onOpen, onMove, onAdd, filtered = false, restartPending = false, slug, jobs, onOpenJobs, via, collapsed, temporary, setTemporary, onCollapse: setColumnCollapsed, filter, onPin, done, backlogTop }: Props) {
+  // The latest onPin and onMove, so the cards' context doesn't change on every render.
   const pinRef = useRef(onPin);
   pinRef.current = onPin;
   const canPin = !!onPin;
+  // Columns whose cards didn't change keep their list (columns.ts), so their cards and drag lists stay as they were.
+  const lastGroups = useRef<Map<Status, Ticket[]> | null>(null);
+  const byColumn = useMemo(() => (lastGroups.current = regroupByColumn(tickets, lastGroups.current)), [tickets]);
+  const doneRef = useRef<(id: string) => void>();
+  doneRef.current = (id: string) => {
+    const t = tickets.find((x) => x.id === id);
+    if (!t) return;
+    const order = dropOrder(t, "done", (byColumn.get("done") ?? []).filter((x) => x.id !== id), 0);
+    if (order !== null) onMove(id, "done", order);
+  };
   const ctx = useMemo(() => ({
     limit: slug ? { slug, onError: (msg: string) => toast(msg, { tone: "error" }) } : undefined, jobs, onOpenJobs, via,
     onPin: canPin ? (id: string, on: boolean) => pinRef.current?.(id, on) : undefined,
+    onDone: (id: string) => doneRef.current?.(id),
   }), [slug, jobs, onOpenJobs, via, canPin]);
   const phone = usePhone();
   // Options kept the same object between draws: new ones would give dnd-kit new sensors, and every card would redraw.
@@ -410,9 +509,6 @@ export function Board({ tickets, ai = "claude", loading = false, onOpen, onMove,
     useSensor(KeyboardSensor, KEYBOARD_OPTIONS),
   );
   const [dragId, setDragId] = useState<string | null>(null);
-  // Columns whose cards didn't change keep their list (columns.ts), so their cards and drag lists stay as they were.
-  const lastGroups = useRef<Map<Status, Ticket[]> | null>(null);
-  const byColumn = useMemo(() => (lastGroups.current = regroupByColumn(tickets, lastGroups.current)), [tickets]);
   // While filtering on a phone: each column's count before the filter (In Progress with its queue, Done with its unloaded cards).
   const allTickets = filter?.all;
   const totals = useMemo(() => {
@@ -433,6 +529,31 @@ export function Board({ tickets, ai = "claude", loading = false, onOpen, onMove,
     wasLoading.current = loading;
   }, [loading]);
 
+  // A card that leaves Need me by itself (answered, so it goes back to Planning) leaves a short trace, so it doesn't
+  // vanish from under the pointer. Cards the user dragged out leave none.
+  const lastColumn = useRef<Map<string, Status> | null>(null);
+  const dropped = useRef<string | null>(null);
+  const [traces, setTraces] = useState<Trace[]>([]);
+  useEffect(() => {
+    const now = new Map<string, Status>();
+    for (const [col, list] of byColumn) for (const t of list) now.set(t.id, col === "ready" ? "in_progress" : col);
+    const prev = lastColumn.current;
+    lastColumn.current = now;
+    if (!prev || loading) return;
+    const left: Trace[] = [];
+    for (const [id, col] of prev) {
+      const to = now.get(id);
+      if (col !== "review" || !to || to === "review" || to === "done" || id === dropped.current) continue;
+      left.push({ id, to, title: tickets.find((t) => t.id === id)?.title ?? "" });
+    }
+    dropped.current = null;
+    if (!left.length) return;
+    setTraces((ts) => [...ts.filter((t) => !left.some((l) => l.id === t.id)), ...left]);
+    const timer = setTimeout(() => setTraces((ts) => ts.filter((t) => !left.includes(t))), TRACE_MS);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [byColumn]);
+
   const onDragStart = (e: DragStartEvent) => setDragId(String(e.active.id));
 
   const onDragEnd = (e: DragEndEvent) => {
@@ -441,14 +562,19 @@ export function Board({ tickets, ai = "claude", loading = false, onOpen, onMove,
     if (!over) return;
     const ticket = tickets.find((t) => t.id === active.id);
     if (!ticket) return;
-    let targetStatus = (over.data.current?.status as Status | undefined) ?? ticket.status;
+    const data = over.data.current as { status?: Status; column?: Status } | undefined;
+    // Need me takes no drops (its cards have other statuses; there is no status to give one).
+    if (data?.column === "review") return;
+    let targetStatus = data?.status ?? ticket.status;
+    // A card shown in another tile than its status (a busy feature in In Progress): the tile wins.
+    if (data?.column && data.column !== targetStatus && targetStatus !== "ready") targetStatus = data.column;
     // Only Claude puts a ticket in progress: a card dropped on In Progress joins the queue
     // (at the front when dropped on a running card, else at the end) and starts when a slot is free.
     const queueDrop = targetStatus === "in_progress" && ticket.status !== "in_progress";
     if (queueDrop) targetStatus = "ready";
     const list = (byColumn.get(targetStatus) ?? []).filter((t) => t.id !== ticket.id);
-    let index = queueDrop && !String(over.id).startsWith("col:") ? 0 : list.length;
-    if (!queueDrop && !String(over.id).startsWith("col:")) {
+    let index = queueDrop && !isTile(over.id) ? 0 : list.length;
+    if (!queueDrop && !isTile(over.id)) {
       const overIndex = list.findIndex((t) => t.id === over.id);
       if (overIndex >= 0) {
         const originalList = byColumn.get(targetStatus) ?? [];
@@ -461,63 +587,24 @@ export function Board({ tickets, ai = "claude", loading = false, onOpen, onMove,
     const order = dropOrder(ticket, targetStatus, list, index);
     if (order === null) return;
     if (targetStatus === ticket.status && order === ticket.order) return;
+    dropped.current = ticket.id;
     onMove(ticket.id, targetStatus, order);
   };
 
   const dragging = tickets.find((t) => t.id === dragId);
 
-  // Phones show one column at a time (scroll snap): the chips jump to a column and follow the swipe.
-  const boardRef = useRef<HTMLElement>(null);
+  // Phones: Planning, Backlog and Done are small count tiles; one of them can be open under the row.
   const remembered = phone && phoneSpot.slug === slug;
-  const [shownCol, setShownCol] = useState(remembered ? phoneSpot.col : 0);
-  const origin = useRef<number | null>(null);
+  const [phoneOpen, setPhoneOpen] = useState<Status | null>(remembered ? phoneSpot.open : null);
   useEffect(() => {
-    if (phone) Object.assign(phoneSpot, { slug, col: origin.current ?? shownCol });
-  }, [phone, slug, shownCol]);
-  useLayoutEffect(() => {
-    const el = boardRef.current;
-    if (!phone || !el) return;
-    const bodies = () => [...el.querySelectorAll<HTMLElement>(":scope > .column .column-body")];
-    if (remembered) {
-      const col = el.querySelectorAll<HTMLElement>(":scope > .column")[phoneSpot.col];
-      if (col) el.scrollLeft += col.getBoundingClientRect().left - el.getBoundingClientRect().left - (parseFloat(getComputedStyle(el).paddingLeft) || 0);
-      bodies().forEach((b, i) => { b.scrollTop = phoneSpot.scroll[i] ?? 0; });
-    }
-    // Runs before the tab's DOM goes away, so the scroll positions are still readable.
-    return () => { phoneSpot.scroll = bodies().map((b) => b.scrollTop); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phone, slug]);
-  // A phone has no column title: a tap on the shown column's chip says what the column is for, another tap hides it.
-  const [hintOpen, setHintOpen] = useState(false);
-  useEffect(() => setHintOpen(false), [shownCol]);
-  // A settled search gets one chance to move. An empty first draw can still get late Done hits.
+    if (phone) Object.assign(phoneSpot, { slug, open: phoneOpen });
+  }, [phone, slug, phoneOpen]);
+
+  // A search whose matches are all in folded tiles opens the first of them until the search is cleared (desktop: a
+  // folded tile; phone: a small tile). A settled search gets one chance; the user's own folding or picking wins.
   const key = filter?.key;
   const handled = useRef<string>();
-  const expectedLeft = useRef<number>();
-  const manual = () => {
-    handled.current = key;
-    origin.current = null;
-  };
-  const onBoardScroll = () => {
-    const el = boardRef.current;
-    if (!el) return;
-    if (key && Math.abs(el.scrollLeft - (expectedLeft.current ?? 0)) > 1) manual();
-    expectedLeft.current = el.scrollLeft;
-    if (!phone) return;
-    const left = el.getBoundingClientRect().left;
-    const dist = [...el.querySelectorAll<HTMLElement>(":scope > .column")].map((c) => Math.abs(c.getBoundingClientRect().left - left));
-    setShownCol(dist.indexOf(Math.min(...dist)));
-  };
-  const jumpTo = useCallback((i: number, instant = false) => {
-    const el = boardRef.current;
-    const col = el?.querySelectorAll<HTMLElement>(":scope > .column")[i];
-    if (!el || !col) return;
-    const pad = parseFloat(getComputedStyle(el).paddingLeft) || 0;
-    el.scrollTo({ left: el.scrollLeft + col.getBoundingClientRect().left - el.getBoundingClientRect().left - pad, behavior: instant || reducedMotion() ? "auto" : "smooth" });
-    expectedLeft.current = el.scrollLeft;
-    setShownCol(i);
-  }, []);
-
+  const phoneOrigin = useRef<Status | null | undefined>(undefined);
   const lastCollapsed = useRef(collapsed);
   const [settled, setSettled] = useState<string>();
   useLayoutEffect(() => {
@@ -528,89 +615,81 @@ export function Board({ tickets, ai = "claude", loading = false, onOpen, onMove,
     return () => clearTimeout(timer);
   }, [key, phone]);
   useLayoutEffect(() => () => {
-    origin.current = null;
+    phoneOrigin.current = undefined;
     setTemporary(null);
   }, [phone, slug, setTemporary]);
-
+  const pickMini = (id: Status) => {
+    handled.current = key;
+    phoneOrigin.current = undefined;
+    setPhoneOpen((o) => (o === id ? null : id));
+  };
   useLayoutEffect(() => {
-    const el = boardRef.current;
-    if (!el) return;
-    // Both the column controls and the command bar update the saved set.
+    // Both the tile controls and the command bar update the saved set.
     if (lastCollapsed.current !== collapsed) {
       lastCollapsed.current = collapsed;
-      manual();
+      handled.current = key;
     }
     if (!key) {
       if (temporary) setTemporary(null);
-      if (origin.current !== null) {
-        if (phone) jumpTo(origin.current, true);
-        else el.scrollLeft = origin.current;
-        origin.current = null;
+      if (phoneOrigin.current !== undefined) {
+        setPhoneOpen(phoneOrigin.current);
+        phoneOrigin.current = undefined;
       }
       return;
     }
     if (loading || key !== settled || handled.current === key) return;
-    const columns = el.querySelectorAll<HTMLElement>(":scope > .column");
-    const bounds = el.getBoundingClientRect();
-    const hits = BOARD_COLUMNS.map(({ id }) => !!byColumn.get(id)?.length ||
-      (id === "in_progress" && !!byColumn.get("ready")?.length));
+    const hits = BOARD_COLUMNS.map(({ id }) => !!byColumn.get(id)?.length || (id === "in_progress" && !!byColumn.get("ready")?.length));
     const first = hits.indexOf(true);
     if (first < 0) return;
-    const visible = hits.some((hit, i) => {
-      if (!hit) return false;
-      if (phone) return i === shownCol;
-      if (columns[i].classList.contains("collapsed")) return false;
-      const rect = columns[i].getBoundingClientRect();
-      return rect.left >= bounds.left && rect.right <= bounds.right;
-    });
+    const shownTile = (id: Status) => (phone ? !PHONE_MINIS.includes(id) || phoneOpen === id : !collapsed.has(id) || temporary === id);
+    const visible = BOARD_COLUMNS.some(({ id }, i) => hits[i] && shownTile(id));
     if (!visible) {
-      origin.current ??= phone ? shownCol : el.scrollLeft;
-      if (phone) jumpTo(first, true);
-      else if (columns[first].classList.contains("collapsed")) {
-        // Measure again after the strip expands, before paint.
-        setTemporary(BOARD_COLUMNS[first].id);
-        return;
+      const id = BOARD_COLUMNS[first].id;
+      if (phone) {
+        if (phoneOrigin.current === undefined) phoneOrigin.current = phoneOpen;
+        setPhoneOpen(id);
       } else {
-        const rect = columns[first].getBoundingClientRect();
-        el.scrollLeft += rect.left < bounds.left ? rect.left - bounds.left : rect.right - bounds.right;
-        expectedLeft.current = el.scrollLeft;
+        setTemporary(id);
+        return;
       }
     }
     handled.current = key;
-  }, [key, settled, loading, byColumn, phone, shownCol, collapsed, temporary, setTemporary, jumpTo]);
+  }, [key, settled, loading, byColumn, phone, phoneOpen, collapsed, temporary, setTemporary]);
+
+  const columnOf = (id: Status) => {
+    const c = BOARD_COLUMNS.find((x) => x.id === id)!;
+    return (
+      <Column key={c.id} {...c} tickets={byColumn.get(c.id) ?? []} queue={c.id === "in_progress" ? byColumn.get("ready") : undefined} held={restartPending} onOpen={onOpen} onAdd={onAdd} filtered={filtered} incomplete={filter?.incomplete} loading={loading} ctx={ctx} phone={phone}
+        done={c.id === "done" ? done : undefined} dragId={dragId} top={c.id === "backlog" ? backlogTop : undefined}
+        traces={c.id === "review" ? traces : undefined}
+        match={phone && filter && totals ? { total: totals(c.id), clear: filter.clear } : undefined}
+        collapsed={!phone && collapsed.has(c.id) && !(filter && temporary === c.id)} onCollapse={(v) => setColumnCollapsed(c.id, v)} />
+    );
+  };
+  const mini = (id: Status) => {
+    const c = BOARD_COLUMNS.find((x) => x.id === id)!;
+    const list = byColumn.get(id) ?? [];
+    const n = list.length + (id === "done" ? done?.more ?? 0 : 0);
+    return (
+      <MiniTile key={id} id={id} label={c.label} count={n} unknown={loading || (!!filter?.incomplete && id === "done" && !n)}
+        needYou={list.some((t) => t.attention)} open={phoneOpen === id} onPick={() => pickMini(id)} dragging={!!dragId} />
+    );
+  };
 
   return (
-    <DndContext accessibility={ACCESSIBILITY} sensors={sensors} collisionDetection={collision} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setDragId(null)}>
-      {phone && (
-        // Five equal tabs that all fit: the count on top (a question mark when one needs you), the name under it.
-        <nav className="col-jump" aria-label="Columns">
-          {BOARD_COLUMNS.map((c, i) => {
-            const list = [...(byColumn.get(c.id) ?? []), ...(c.id === "in_progress" ? byColumn.get("ready") ?? [] : [])];
-            const n = list.length + (c.id === "done" ? done?.more ?? 0 : 0);
-            const unknown = loading || (filter?.incomplete && c.id === "done" && !n);
-            const needYou = list.some((t) => t.attention);
-            return (
-              <button key={c.id} data-col={c.id} className={`col-tab${i === shownCol ? " on" : ""}`} aria-current={i === shownCol || undefined} title={c.hint}
-                aria-label={`${c.label}${unknown ? "" : `, ${n}`}${needYou ? ", needs you" : ""}${c.claude ? `, work starts here` : ""}`}
-                aria-expanded={i === shownCol ? hintOpen : undefined} onClick={() => { manual(); if (i === shownCol) setHintOpen((v) => !v); else jumpTo(i); }}>
-                <span className="col-tab-count" aria-hidden>
-                  {unknown ? "·" : n}
-                  {needYou && <span className="col-tab-you">?</span>}
-                </span>
-                <span className="col-tab-label" aria-hidden>{c.label}</span>
-              </button>
-            );
-          })}
-        </nav>
-      )}
-      {phone && hintOpen && <p className="col-jump-hint" role="status">{BOARD_COLUMNS[shownCol]?.hint}</p>}
-      <main className={`board${fadeIn ? " fade-in" : ""}`} ref={boardRef} onScroll={onBoardScroll}>
-        {BOARD_COLUMNS.map((c) => (
-          <Column key={c.id} {...c} tickets={byColumn.get(c.id) ?? []} queue={c.id === "in_progress" ? byColumn.get("ready") : undefined} held={restartPending} onOpen={onOpen} onAdd={onAdd} filtered={filtered} incomplete={filter?.incomplete} loading={loading} ctx={ctx} phone={phone}
-            done={c.id === "done" ? done : undefined} dragId={dragId} top={c.id === "backlog" ? backlogTop : undefined}
-            match={phone && filter && totals ? { total: totals(c.id), clear: filter.clear } : undefined}
-            collapsed={!phone && collapsed.has(c.id) && !(filter && temporary === c.id)} onCollapse={(v) => setColumnCollapsed(c.id, v)} />
-        ))}
+    <DndContext accessibility={ACCESSIBILITY} sensors={sensors} collisionDetection={collision} autoScroll={AUTO_SCROLL}
+      onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setDragId(null)}>
+      <main className={`board bento${fadeIn ? " fade-in" : ""}${dragId ? " dragging" : ""}`}>
+        {phone ? <>
+          {columnOf("review")}
+          {columnOf("in_progress")}
+          <div className="bento-minis" role="group" aria-label="More tiles">{PHONE_MINIS.map(mini)}</div>
+          {phoneOpen && columnOf(phoneOpen)}
+        </> : <>
+          <div className="bento-stack">{columnOf("review")}{columnOf("backlog")}</div>
+          <div className="bento-stack wide">{columnOf("in_progress")}</div>
+          <div className="bento-stack">{columnOf("planning")}{columnOf("done")}</div>
+        </>}
       </main>
       <DragOverlay>{dragging ? <Card ticket={dragging} dragging /> : null}</DragOverlay>
     </DndContext>

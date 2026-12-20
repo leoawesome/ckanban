@@ -21,7 +21,7 @@ export function hashFor(slug: string | null, ticket?: string | null): string {
 
 /** Cards on screen, per expanded column, in board order. */
 export function cardGrid(): HTMLElement[][] {
-  return [...document.querySelectorAll<HTMLElement>(".board > .column:not(.collapsed)")]
+  return [...document.querySelectorAll<HTMLElement>(".board .column")]
     .map((c) => [...c.querySelectorAll<HTMLElement>(".column-body > .sortable-card")]);
 }
 

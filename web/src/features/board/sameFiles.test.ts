@@ -16,7 +16,7 @@ describe("same files warning", () => {
     expect(sameFilesTitle(1)).toBe("Also being changed by another ticket");
     expect(sameFilesTitle(2)).toBe("Also being changed by 2 other tickets");
     expect(columnName("in_progress")).toBe("In Progress");
-    expect(columnName("review")).toBe("Review");
+    expect(columnName("review")).toBe("Need me");
     expect(moreFilesText(0)).toBeNull();
     expect(moreFilesText(4)).toBe("and 4 more");
   });

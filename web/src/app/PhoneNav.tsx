@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useWantUsage } from "../hooks/useProviders";
 import type { MenuItem } from "./HeaderMenu";
-import { PanelsIcon, TeamIcon, BoardIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, InboxIcon, MoreIcon } from "../components/icons";
+import { PanelsIcon, TeamIcon, BoardIcon, ChatIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, MoreIcon } from "../components/icons";
 import { useBackEntry } from "./backEntry";
 import { useFocusTrap, useLayer } from "../lib/layers";
 import { useBackdropClose, useSwipeClose } from "../lib/sheet";
@@ -22,16 +22,15 @@ export function inboxTabSays(alerts: number, tickets: number): string | undefine
 }
 
 /**
- * Board and global pages, board tools and the More sheet.
+ * The phone's bottom bar: five labelled places (Board, Ask, Team, Tools, More). Inbox, Alerts, search and New ticket
+ * sit in the top bar; the chats open from Ask (phones have no floating faces).
  */
-export function PhoneNav({ tab, onTab, alerts, inbox, onTools, onMore, toolsAlert, toolsNews, teamNews }: {
+export function PhoneNav({ tab, onTab, onTools, onMore, toolsAlert, toolsNews, teamNews, askNews }: {
   /** The tab showing; null while Alerts or a message page covers them (none is marked current). */
   tab: PhoneTab | null;
   onTab: (t: PhoneTab) => void;
-  /** Urgent alerts waiting on the user. */
-  alerts: number;
-  /** Tickets that need the user, on every board. */
-  inbox: number;
+  /** A chat has a reply the user hasn't seen. */
+  askNews?: boolean;
   onTools: () => void;
   onMore: () => void;
   toolsAlert: boolean;
@@ -46,13 +45,10 @@ export function PhoneNav({ tab, onTab, alerts, inbox, onTools, onMore, toolsAler
       <span className="pn-label">{label}</span>
     </button>
   );
-  const total = alerts + inbox;
   return (
     <nav className="phone-nav" aria-label="Sections">
       {item("Board", <BoardIcon size={20} />, tab === "board", () => onTab("board"))}
-      {item("Inbox", <InboxIcon size={20} />, tab === "inbox", () => onTab("inbox"),
-        total > 0 && <span className={`pn-badge${alerts > 0 ? " urgent" : ""}`}>{total > 99 ? "99+" : total}</span>,
-        inboxTabSays(alerts, inbox))}
+      {item("Ask", <ChatIcon size={20} />, tab === "ask", () => onTab("ask"), askNews && <span className="pn-dot" />, askNews ? "a new reply" : undefined)}
       {item("Team", <TeamIcon size={20} />, tab === "team", () => onTab("team"), teamNews && <span className="pn-dot" />, teamNews)}
       {item("Tools", <PanelsIcon size={20} />, false, onTools, toolsAlert && <span className="pn-dot" />, toolsAlert ? toolsNews ?? "something needs attention" : undefined)}
       {item("More", <MoreIcon size={20} />, false, onMore)}

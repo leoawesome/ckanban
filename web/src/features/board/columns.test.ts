@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Status } from "./columns";
-import { boardColumnOf, columnHint, columnNeighbours, columnOrder, dropOrder, groupByColumn, menuPick, nextInColumn, regroupByColumn, STATUS_MENU } from "./columns";
+import { boardColumnOf, COLUMNS, columnHint, columnNeighbours, columnOrder, dropOrder, groupByColumn, menuPick, nextInColumn, regroupByColumn, STATUS_MENU } from "./columns";
 import { opensNewTab } from "../../lib/links";
 
 const tk = (id: string, status: Status, order: number, extra: { slotWait?: { at: string }; pinnedAt?: string | null } = {}) => ({ id, status, order, ...extra });
@@ -22,7 +22,7 @@ test("boardColumnOf puts queued tickets under In Progress", () => {
 });
 
 test("the status menu has no Queued entry; picking In Progress queues a ticket that isn't there yet", () => {
-  expect(STATUS_MENU.map((c) => c.label)).toEqual(["Backlog", "Planning", "In Progress", "Review", "Done"]);
+  expect(STATUS_MENU.map((c) => c.label)).toEqual(["Backlog", "Planning", "In Progress", "Need me", "Done"]);
   expect(STATUS_MENU.find((c) => c.id === "in_progress")!.hint).toBe("Your teammate starts the work now, or as soon as a slot is free");
   expect(menuPick(tk("b", "backlog", 0), "in_progress")).toBe("ready");
   expect(menuPick(tk("q", "ready", 0), "in_progress")).toBe("ready");
@@ -137,4 +137,22 @@ test("column hints say your teammate, or whoever sits at the ticket", () => {
   expect(planning).toStartWith("Your teammate interviews you");
   expect(columnHint(planning, "@rex")).toBe(planning.replace("Your teammate", "@rex"));
   expect(columnHint("Talk it through with your teammate first", "@hoot")).toBe("Talk it through with @hoot first");
+});
+
+test("Need me holds every card that waits on the user, blocking ones first", () => {
+  const at = (kind: string, since: string) => ({ kind, since });
+  const ts = [
+    { id: "rev", status: "review" as const, order: 1, attention: at("review", "2026-12-20T03:00:00Z") },
+    { id: "ask", status: "planning" as const, order: 2, attention: at("questions", "2026-12-20T01:00:00Z") },
+    { id: "fail", status: "in_progress" as const, order: 3, attention: at("failed", "2026-12-20T02:00:00Z") },
+    { id: "run", status: "in_progress" as const, order: 4, running: true, attention: at("huddle", "2026-12-20T02:00:00Z") },
+    { id: "plan", status: "planning" as const, order: 5 },
+    { id: "fin", status: "done" as const, order: 6, attention: at("review", "2026-12-20T02:00:00Z") },
+  ];
+  const g = groupByColumn(ts);
+  expect(g.get("review")!.map((t) => t.id)).toEqual(["fail", "ask", "rev"]);
+  expect(g.get("in_progress")!.map((t) => t.id)).toEqual(["run"]);
+  expect(g.get("planning")!.map((t) => t.id)).toEqual(["plan"]);
+  expect(boardColumnOf(ts[1])).toBe("review");
+  expect(COLUMNS.find((c) => c.id === "review")!.label).toBe("Need me");
 });

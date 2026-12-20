@@ -48,7 +48,7 @@ export function tokenMs(name: string, fallback: number): number {
 export function doneTarget(): { fly: HTMLElement | null; count: HTMLElement | null } {
   const tab = document.querySelector<HTMLElement>('.col-jump .col-tab[data-col="done"]');
   if (tab && tab.offsetParent) return { fly: tab, count: tab.querySelector<HTMLElement>(".col-tab-count") };
-  const count = document.querySelector<HTMLElement>(".board > .column.col-done [data-ship-count]");
+  const count = document.querySelector<HTMLElement>(".board .col-done [data-ship-count]");
   return { fly: count, count };
 }
 

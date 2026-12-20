@@ -9,6 +9,13 @@ const { createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { App } = await import("./App");
 
+/** Opens the top bar's ⋯ menu and picks an item (Automations, Connections and the rest live there on computers). */
+async function menuPick(label: string) {
+  document.querySelector<HTMLButtonElement>('.silver-header .header-menu .more-btn')!.click();
+  for (let i = 0; i < 100 && ![...document.querySelectorAll(".menu-item")].some((b) => b.textContent?.includes(label)); i++) await Bun.sleep(10);
+  [...document.querySelectorAll<HTMLButtonElement>(".menu-item")].find((b) => b.querySelector(".menu-label")?.textContent === label)!.click();
+}
+
 test("Done search keeps partial results and retries without reporting a false zero", async () => {
   const at = new Date().toISOString();
   const local = { id: "t_one", title: "Opal", status: "backlog", tags: ["gem"], createdAt: at, updatedAt: at, body: "" };
@@ -89,13 +96,13 @@ test("Done search keeps partial results and retries without reporting a false ze
     expect(has("No matching tickets")).toBe(true);
     document.querySelector<HTMLButtonElement>('[aria-label="Schedules"]')!.click();
     await wait(() => !!document.querySelector(".routine-page"));
-    document.querySelector<HTMLButtonElement>('[aria-label="Automations"]')!.click();
+    await menuPick("Automations");
     await wait(() => document.querySelector(".routine-page h2")?.textContent === "Automations");
-    document.querySelector<HTMLButtonElement>('[aria-label="Connections"]')!.click();
+    await menuPick("Connections");
     await wait(() => !!document.querySelector(".cx-modal"));
     expect(document.querySelector(".app-col .cx-modal")).toBeTruthy();
     expect(document.querySelector(".routine-page")).toBeNull();
-    document.querySelector<HTMLButtonElement>('.silver-link[aria-label="Board"]')!.click();
+    document.querySelector<HTMLButtonElement>('.dock-board')!.click();
     await wait(() => !!document.querySelector(".search input") && !document.querySelector(".routine-page"));
     window.happyDOM.setInnerWidth(390);
     await wait(() => !!document.querySelector(".phone-nav"));
@@ -119,7 +126,7 @@ test("Connections stays available before the first board is created", async () =
     root.render(createElement(App));
     for (let i = 0; i < 100 && !document.body.textContent?.includes("No boards yet"); i++) await Bun.sleep(10);
     expect(document.body.textContent).toContain("No boards yet");
-    document.querySelector<HTMLButtonElement>('.silver-link[aria-label="Connections"]')!.click();
+    await menuPick("Connections");
     await Bun.sleep(20);
     expect(!!document.querySelector(".app-col .cx-modal")).toBe(true);
   } finally {
@@ -152,7 +159,8 @@ test("phone chat Back keeps the current routine and list position", async () => 
     window.happyDOM.setInnerWidth(390);
     await find(".phone-nav");
     list.scrollTop = 250;
-    (await find(".ai-fab")).click();
+    // Phones have no floating faces: the chats open from the Ask tab.
+    (await find(".pn-item:nth-child(2)")).click();
     (await find('.ask-route [aria-label="Back to Schedules"]')).click();
     await find(".app:not(.ask-route)");
     expect(document.querySelector(".routine-list")?.scrollTop).toBe(250);
@@ -163,7 +171,7 @@ test("phone chat Back keeps the current routine and list position", async () => 
   }
 });
 
-test("Silver names activity and failures in both rail sizes and Team once on phones", async () => {
+test("the dock names activity and failures, the ⋯ menu flags Connections, and Team shows once on phones", async () => {
   window.happyDOM.setInnerWidth(1280);
   const original = globalThis.fetch;
   globalThis.fetch = (async (path: string) => {
@@ -184,12 +192,10 @@ test("Silver names activity and failures in both rail sizes and Team once on pho
   };
   try {
     root.render(createElement(App));
-    for (const badge of ["1 failed", "! 1"]) {
-      expect((await find('[aria-label="Schedules, 1 failed"] small')).textContent).toBe(badge);
-      await find('[aria-label="Connections, 1 connection needs attention"]');
-      await find('[aria-label="Team, 3 new lessons"]');
-      if (badge === "1 failed") { (await find('[aria-label="Collapse sidebar"]')).click(); await find(".silver-rail.slim"); }
-    }
+    expect((await find('.dock [aria-label="Schedules, 1 failed"] .dock-badge')).textContent).toBe("1");
+    await find('.dock [aria-label="Team, 3 new lessons"]');
+    document.querySelector<HTMLButtonElement>('.silver-header .header-menu .more-btn')!.click();
+    expect((await find(".menu-item .need-chip")).textContent).toBe("1 to fix");
     window.happyDOM.setInnerWidth(390);
     expect((await find(".pn-item:nth-child(3)")).getAttribute("aria-label")).toBe("Team, 3 new lessons");
   } finally {

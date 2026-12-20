@@ -67,7 +67,7 @@ async function visit(first: boolean, run: (ctx: {
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   try {
     root.render(createElement(App));
-    await wait(() => !!get('[title="New ticket (N)"]') && !!board());
+    await wait(() => !!get('.dock-new') && !!board());
     if (!first) await openFromTicket();
     await wait(() => !!name());
     await run({ accept() { accepted = true; }, prompts, writes, reads, finish(ok) {
@@ -81,7 +81,7 @@ async function visit(first: boolean, run: (ctx: {
   }
 }
 async function openFromTicket() {
-  if (!get(".new-ticket-modal")) get('[title="New ticket (N)"]')!.click();
+  if (!get(".new-ticket-modal")) get('.dock-new')!.click();
   await wait(() => !!get(".who-empty"));
   get(".who-empty")!.click();
 }

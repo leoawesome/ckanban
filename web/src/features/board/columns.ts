@@ -1,7 +1,24 @@
 export type Status = "backlog" | "planning" | "ready" | "in_progress" | "review" | "done";
 
 /** The ticket fields that place a card on the board (kept apart from api.ts so tests can load this file). */
-interface Placed { id: string; status: Status; order: number; pinnedAt?: string | null; slotWait?: { at: string } | null; running?: boolean; main?: boolean; familyWorking?: number; stepsRunning?: number }
+interface Placed {
+  id: string; status: Status; order: number; pinnedAt?: string | null; slotWait?: { at: string } | null; running?: boolean; main?: boolean; familyWorking?: number; stepsRunning?: number;
+  /** Why it waits on the user (server-computed, api.ts Attention): its card shows in Need me. */
+  attention?: { kind: string; since: string } | null;
+}
+
+/** Kinds that stop the AI until the user acts: they lead Need me (inboxOrder.ts WAITING_KINDS, kept in step). */
+const BLOCKING = new Set(["questions", "blocked", "proposal", "failed", "stalled", "limit", "huddle"]);
+
+/**
+ * Need me (status `review`'s column) is a view, not a status: every Review card, and every card that waits on the
+ * user whatever its status (Planning asking questions, a stopped, failed, blocked, stalled or limit run). Done cards never show there,
+ * and a card whose own run is working stays where it works.
+ */
+export const needsMe = (t: Placed): boolean => t.status === "review" || (!!t.attention && t.status !== "done" && !t.running);
+
+/** Whether this card in Need me blocks the AI (it leads the column) rather than waits to be checked. */
+export const blocksAi = (t: Placed): boolean => !!t.attention && BLOCKING.has(t.attention.kind);
 
 /**
  * A main ticket shows In progress while any ticket of its family works (its steps and tickets the user added) and it
@@ -18,7 +35,7 @@ export const COLUMNS: { id: Status; label: string; hint: string; claude: boolean
   { id: "planning", label: "Planning", hint: "Your teammate interviews you and shapes the ticket", claude: true },
   { id: "ready", label: "Queued", hint: "Your teammate starts the work on its own right away", claude: true },
   { id: "in_progress", label: "In Progress", hint: "Your teammate is working, or queued until the folder is free", claude: true },
-  { id: "review", label: "Review", hint: "Your turn: check the result", claude: false },
+  { id: "review", label: "Need me", hint: "Your turn: answer, check or unblock", claude: false },
   { id: "done", label: "Done", hint: "Finished", claude: false },
 ];
 
@@ -37,8 +54,8 @@ export function waitsForSlot(t: Placed): boolean {
 export function groupByColumn<T extends Placed>(tickets: T[]): Map<Status, T[]> {
   const m = new Map<Status, T[]>(COLUMNS.map((c) => [c.id, []]));
   // Replies waiting for a slot sit in the queue, first in line (oldest first), like the server starts them.
-  for (const t of tickets) m.get(waitsForSlot(t) ? "ready" : familyBusy(t) ? "in_progress" : t.status)?.push(t);
-  for (const list of m.values()) list.sort(byPlace);
+  for (const t of tickets) m.get(placeOf(t))?.push(t);
+  for (const [id, list] of m) list.sort(id === "review" ? byNeed : byPlace);
   return m;
 }
 
@@ -57,6 +74,18 @@ export function regroupByColumn<T extends Placed>(tickets: T[], prev: Map<Status
     }
   }
   return next;
+}
+
+/** The column list a ticket joins: the queue, Need me, In Progress for a busy feature, else its status. */
+const placeOf = (t: Placed): Status => (waitsForSlot(t) ? "ready" : needsMe(t) ? "review" : familyBusy(t) ? "in_progress" : t.status);
+
+/** Need me's order: pinned first, then cards that block the AI, then cards to check; newest wait first in each. */
+function byNeed(a: Placed, b: Placed): number {
+  if (a.pinnedAt || b.pinnedAt) return byPlace(a, b);
+  const block = Number(blocksAi(b)) - Number(blocksAi(a));
+  if (block) return block;
+  const since = (b.attention?.since ?? "").localeCompare(a.attention?.since ?? "");
+  return since || a.order - b.order;
 }
 
 /** 📌 Pinned cards first in every column (newest pin first), then replies waiting for a slot (oldest first), then `order`. */
@@ -96,7 +125,10 @@ const shownIn = <T extends Placed>(byColumn: Map<Status, T[]>, id: Status): T[] 
   id === "in_progress" ? [...(byColumn.get("in_progress") ?? []), ...(byColumn.get("ready") ?? [])] : byColumn.get(id) ?? [];
 
 /** The board column a ticket's card sits in: queued tickets and replies waiting for a slot show under In Progress. */
-export const boardColumnOf = (t: Placed): Status => (waitsForSlot(t) || t.status === "ready" || familyBusy(t) ? "in_progress" : t.status);
+export const boardColumnOf = (t: Placed): Status => {
+  const at = placeOf(t);
+  return at === "ready" ? "in_progress" : at;
+};
 
 /** Ids of the tickets in one board column, top to bottom. */
 export const columnOrder = (tickets: Placed[], column: Status): string[] => shownIn(groupByColumn(tickets), column).map((t) => t.id);

@@ -30,6 +30,7 @@ import { TagChip } from "./Tags";
 import { IdeasChip } from "../ideas/IdeasChip";
 import { aiWaitLine, cardFamily, cardNote, folderShareText, folderWaitPill, familyLineText, partChip, cardHuddleLine, HUDDLE_WAIT, waitsForHuddle, HUDDLE_WORKING, huddleLineText, familyWorkingNames, finishMark, foldChips, overCap, previewShown, taskCount, tryLine, signInError, stepAge, stepsShown, stepsText, type FinishMark } from "./cardState";
 import { boardColumnOf } from "./columns";
+import { needAction, needKind } from "./needMe";
 import { shapeChip } from "../chat/shapeText";
 import { usePhone } from "../../hooks/usePhone";
 import { ChatBot, ClaudeFace } from "../chat/ConvTurn";
@@ -180,6 +181,24 @@ function lastWho(m: SessionMessage, claude: string): string {
   return m.role === "user" ? "You" : claude;
 }
 
+/**
+ * A Need me card's second line: its kind ("Planning", "Review", "Failed") and its one button. The button only presses
+ * itself: its click, pointer and keys don't reach the card (no open, no drag).
+ */
+function NeedRow({ ticket, need }: { ticket: Ticket; need: { open: () => void; done?: () => void } }) {
+  const kind = needKind(ticket);
+  const act = needAction(ticket);
+  const run = act.done && need.done ? need.done : need.open;
+  const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
+  return (
+    <div className="card-need">
+      <span className={`need-kind ${kind.tone}`}>{kind.text}</span>
+      <button className={`btn small need-act${act.done ? "" : " primary"}`} onPointerDown={stop} onKeyDown={stop}
+        onClick={(e) => { e.stopPropagation(); clearArrival(ticket.id); run(); }}>{act.label}</button>
+    </div>
+  );
+}
+
 export function cardOwnWorking(ticket: Ticket) {
   return (ticket.status === "in_progress" && !waitsForSlot(ticket) && !waitsForHuddle(ticket)) || !!ticket.running;
 }
@@ -191,7 +210,9 @@ export function cardOwnWorking(ticket: Ticket) {
  * run's Stop / Keep waiting / Restart.
  */
 /** One board card. Memoised: a live update redraws only the cards whose ticket (or props) changed. */
-export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queued, held, limit, jobs, onOpenJobs, via, onPin, onOpenTicket }: {
+export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queued, held, limit, jobs, onOpenJobs, via, onPin, onOpenTicket, need }: {
+  /** In Need me: the kind chip under the title and the card's one button (open: Answer/Open, done: Mark done). */
+  need?: { open: () => void; done?: () => void };
   /** Board cards: id prefix of the title (`-title`) and status lines (`-turn`, `-line`, `-meta`) the card is labelled by. */
   a11yId?: string;
   ticket: Ticket; onClick?: () => void; dragging?: boolean; queued?: number; held?: boolean;
@@ -377,6 +398,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
         {arrival.isNew && <span className="arrived-dot" role="img" aria-label="New here" title="A teammate moved this card here" />}
         {ticket.title}
       </div>
+      {need && !dragging && <NeedRow ticket={ticket} need={need} />}
       {!!ticket.tags?.length && (
         <div className="card-tags">
           {ticket.tags.map(name => <TagChip key={name} name={name} />)}

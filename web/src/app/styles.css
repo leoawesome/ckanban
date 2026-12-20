@@ -5,46 +5,70 @@
 
 /* Colours, light theme. The second selector re-themes a pinned card on a dark board (it shows as a light card). */
 :root, :root[data-theme="dark"] .card.is-pinned {
-  --rail: #fafafa;
-  --rail-width: 196px;
-  --rail-slim: 64px;
   --shell-height: 78px;
   --shell-phone: 64px;
   --nav-height: 40px;
-  --bg: #ffffff;
+  /* Orca: deep navy ink on a cool white page, white tiles, one lime pop (New ticket, the dock's selected dot). */
+  --bg: #f6f7f9;
   /* The black avatar tile's edge: none on light pages, faint on dark ones (AvatarFrame.tsx). */
   --av-dark-edge: transparent;
   /* The cream avatar tile's warm edge (AvatarFrame.tsx): light here, darker on dark pages, so the circle reads on both. */
   --av-cream-edge: #e6d3b8;
   --surface: #ffffff;
-  --surface-2: #f5f5f6;
+  --surface-2: #eef0f4;
+  /* A card row inside a bento tile (lighter than the tile in dark mode, so rows lift off it). */
+  --row: #ffffff;
   /* --border: dividers and card edges. --border-strong: the outline of anything you type in or toggle (3:1). */
-  --border: #e9e9ec;
-  --border-strong: #85858d;
-  --text: #222225;
-  --muted: #616169;
-  /* Silver. --accent: borders, rings, decoration (never text). --accent-strong: filled buttons and badges
+  --border: #e3e6ec;
+  --border-strong: #7a8194;
+  --text: #121826;
+  --muted: #545c6e;
+  /* Navy ink. --accent: borders, rings, decoration (never text). --accent-strong: filled buttons and badges
      (with --on-accent text on top). --accent-text: emphasized text. Each pair passes 4.5:1. */
-  --accent: #27272a;
-  --accent-strong: #222225;
-  --accent-text: #222225;
+  --accent: #121826;
+  --accent-strong: #121826;
+  --accent-text: #121826;
   --on-accent: #ffffff;
-  --accent-soft: #eaeaed;
-  --ok: #414148;
+  --accent-soft: #e6e9f0;
+  /* The one bright pop: only New ticket and the dock's selected dot, always with --on-lime (ink) on it. Never text. */
+  --lime: #c6f24e;
+  --on-lime: #121826;
+  /* Status colours (text on white and on their tint, 4.5:1 or more): green done, amber needs you, blue working, red errors. */
+  --ok: #17784a;
   --on-ok: #ffffff;
-  --ok-soft: #eaeaed;
-  --warn: #484850;
+  --ok-soft: #e2f3e9;
+  --warn: #955200;
   --on-warn: #ffffff;
-  --warn-soft: #eaeaed;
+  --warn-soft: #fcefdc;
   --err: #b3261e;
   --err-soft: #fbe2df;
-  --info: #35353b;
-  --info-soft: #eaeaed;
-  /* One colour per ticket state, the same on board cards, column dots and search (A13). */
+  --info: #2353cc;
+  --info-soft: #e4ecfc;
+  --plan: #6a3db5;
+  /* Red count badge (the dock's Need-you count): white on it is 5.9:1 in both themes. */
+  --badge: #c0262d;
+  --on-badge: #ffffff;
+  /* One colour per ticket state, the same on board cards, tile counts and search (A13). */
   --st-running: var(--info);
   --st-review: var(--warn);
-  --st-planning: var(--accent-text);
+  --st-planning: var(--plan);
   --st-done: var(--ok);
+  /* How strongly a tinted bento tile (Need you, In progress) takes its colour. */
+  --tile-mix: 9%;
+  /* The desktop dock (features/dock): frosted bar, and one soft gradient per place. Icons on them are --on-lime ink
+     (5.6:1 or more on every stop, both themes). */
+  --dock-bg: rgba(255, 255, 255, 0.82);
+  --dock-board-a: #86c7ef;
+  --dock-board-b: #6a8ff0;
+  --dock-sched-a: #ffbd85;
+  --dock-sched-b: #f2875c;
+  --dock-team-a: #8edcad;
+  --dock-team-b: #4cb47f;
+  --dock-mem-a: #d3b6f5;
+  --dock-mem-b: #a27fe6;
+  --dock-set-a: #d2d0dc;
+  --dock-set-b: #9c99ae;
+  --dock-shine: rgba(255, 255, 255, 0.35);
   --star: #a67800;
   /* Behind dialogs, sheets and confirms; the soft one behind the desktop ticket panel and task sheet. */
   --scrim: rgba(20, 18, 15, 0.42);
@@ -81,36 +105,39 @@
    "System" follows prefers-color-scheme there, so the dark tokens live in one place. The second selector re-themes a
    pinned card on a light board (it shows as a dark card). */
 :root[data-theme="dark"], :root:not([data-theme="dark"]) .card.is-pinned {
-  --rail: #1c1c1f;
-  --bg: #18181b;
+  --bg: #0d1118;
   --av-dark-edge: #4a4742;
   --av-cream-edge: #5a4c3c;
-  --surface: #202023;
-  --surface-2: #2c2c30;
-  --border: #39393e;
-  --border-strong: #808088;
-  --text: #f4f4f5;
-  --muted: #b0b0b8;
-  --accent: #e4e4e7;
-  --accent-strong: #f4f4f5;
-  --accent-text: #f4f4f5;
-  --on-accent: #18181b;
-  --accent-soft: #38383e;
-  --ok: #d4d4d8;
-  --on-ok: #18181b;
-  --ok-soft: #323236;
-  --warn: #d4d4d8;
-  --on-warn: #18181b;
-  --warn-soft: #323236;
-  --err: #f08378;
+  --surface: #161b25;
+  --surface-2: #222939;
+  --row: #1f2535;
+  --border: #2a3142;
+  --border-strong: #7d869b;
+  --text: #eef1f6;
+  --muted: #a7afc0;
+  --accent: #e6e9f0;
+  --accent-strong: #eef1f6;
+  --accent-text: #eef1f6;
+  --on-accent: #0d1118;
+  --accent-soft: #283044;
+  --ok: #62d39c;
+  --on-ok: #0d1118;
+  --ok-soft: #16301f;
+  --warn: #ffc062;
+  --on-warn: #0d1118;
+  --warn-soft: #36290f;
+  --err: #ff8f86;
   --err-soft: #3d2320;
-  --info: #e4e4e7;
-  --info-soft: #323236;
-  /* One colour per ticket state, the same on board cards, column dots and search (A13). */
+  --info: #8fb2ff;
+  --info-soft: #1b2745;
+  --plan: #c8a8ff;
   --st-running: var(--info);
   --st-review: var(--warn);
-  --st-planning: var(--accent-text);
+  --st-planning: var(--plan);
   --st-done: var(--ok);
+  --tile-mix: 8%;
+  --dock-bg: rgba(22, 27, 37, 0.85);
+  --dock-shine: transparent;
   --star: #e8b23a;
   --scrim: rgba(0, 0, 0, 0.55);
   --scrim-soft: rgba(0, 0, 0, 0.35);
@@ -138,17 +165,16 @@
 /* macOS "Increase contrast" (and similar settings): stronger grey text, borders and chip fills. */
 @media (prefers-contrast: more) {
   :root, :root[data-theme="dark"] .card.is-pinned {
-    --muted: #55524c;
-    --border: #b9b5aa;
-    --border-strong: #6f6b63;
-    --accent-text: #8f3f22;
+    --muted: #3f4656;
+    --border: #aab1c0;
+    --border-strong: #5d6577;
     --ok-soft: #cbe7d5;
     --warn-soft: #f6e2b5;
   }
   :root[data-theme="dark"], :root:not([data-theme="dark"]) .card.is-pinned {
-    --muted: #bcb9b0;
-    --border: #5a5750;
-    --border-strong: #8f8b82;
+    --muted: #c3cad8;
+    --border: #4a5368;
+    --border-strong: #959db0;
     --ok-soft: #173022;
     --warn-soft: #3a2c10;
   }
@@ -248,6 +274,9 @@
   /* The floating AI chats (FloatingChats.tsx): a face, the chat window and its bigger width, and the room kept above
      the window (the top bar and the gaps). */
   --ai-face: 52px;
+  /* A dock tile (features/dock): the board keeps --dock-room under itself for the dock. */
+  --dock-tile: 48px;
+  --dock-room: calc(var(--dock-tile) + var(--sp-7) + var(--sp-5));
   --ai-chat-w: 400px;
   --ai-chat-h: 620px;
   --ai-chat-big-w: 680px;
@@ -6002,12 +6031,6 @@ label.bset-row.disabled { cursor: default; }
 .bset-foot { flex: none; display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5) var(--sp-4) var(--sp-6); border-top: 1px solid var(--border); background: var(--surface); }
 /* Keep scrolling rows and fixed footers clear of the full floating chat stack. */
 @media (min-width: 721px) {
-  /* Keep both Done controls clear of the faces. Tighter gutters keep five columns visible at 1280px. */
-  .app-row:has(.ai-fab) main.board {
-    margin-right: calc(var(--ai-face) + var(--sp-3));
-    padding-inline: var(--sp-3);
-    gap: var(--sp-2h);
-  }
   .app-row:has(.ai-fab) .app-col:has(> :is(.settings-page, .phone-team, .routine-page, .phone-inbox, .messages-page)) {
     padding-right: calc(var(--sp-5) + var(--ai-face) + var(--sp-3));
   }
@@ -9153,31 +9176,6 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .bset-scope > * { min-width: 0; }
 /* Silver navigation. Keep overlays in viewport coordinates. */
 .silver-page { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: auto; }
-.app:has(> .silver-rail) { padding-left: var(--rail-width); }
-.app:has(> .silver-rail.slim) { padding-left: var(--rail-slim); }
-.silver-rail {
-  position: fixed; inset: 0 auto 0 0; width: var(--rail-width); display: flex; flex-direction: column;
-  padding: var(--sp-4); background: var(--rail); border-right: 1px solid var(--border);
-}
-.silver-rail .brand { min-height: var(--tap); font-size: var(--fs-xl); padding: 0 var(--sp-2); margin-bottom: var(--sp-4); }
-.silver-rail .brand button { margin-left: auto; }
-.silver-links { flex: 1; overflow: auto; min-height: 0; }
-.silver-rail hr { margin: var(--sp-4) var(--sp-3); border: none; border-top: 1px solid var(--border); }
-.silver-link, .silver-rail .more-btn {
-  display: flex; align-items: center; justify-content: flex-start; gap: var(--sp-3h); min-height: var(--nav-height);
-  background: none; color: var(--muted); width: 100%; padding: 0 var(--sp-3h); font-size: var(--fs-sm);
-  border: none; border-radius: var(--r-md); text-align: left; font-weight: 500; cursor: pointer;
-}
-.silver-link:hover, .silver-rail .more-btn:hover { background: var(--surface-2); color: var(--text); }
-.silver-link[aria-current], .silver-rail .more-btn[aria-expanded=true] { background: var(--accent-soft); color: var(--text); font-weight: 600; }
-.silver-link small { margin-left: auto; background: var(--accent-strong); color: var(--on-accent); padding: 0 var(--sp-2h); border-radius: var(--r-pill); }
-.silver-rail .profile-select { width: 100%; margin-bottom: var(--sp-3); }
-.silver-rail .select-trigger { width: 100%; min-height: var(--tap); border-color: var(--border); font-weight: 600; }
-.silver-rail .header-menu-list { inset: auto auto 0 100%; }
-.silver-rail.slim { width: var(--rail-slim); }
-.slim .silver-link, .slim .more-btn { justify-content: center; padding: 0; position: relative; }
-.slim .silver-link span, .slim .more-btn span, .slim .brand > :not(button) { display: none; }
-.slim .silver-link small { position: absolute; right: 0; top: 0; font-size: var(--fs-2xs); }
 .silver-header { min-height: var(--shell-height); padding-inline: var(--sp-6); border: 0; }
 .silver-header strong { font-size: var(--fs-xl); font-weight: 600; }
 .silver-crumb { min-width: var(--sp-6); min-height: var(--sp-7); color: var(--muted); max-width: 20%; flex-shrink: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -9186,14 +9184,8 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .silver-header .search.has-tags { overflow-x: auto; flex-wrap: nowrap; }
 .silver-header .search.has-tags input { min-width: var(--shell-height); }
 .silver-results { display: flex; align-items: center; gap: var(--sp-3); padding-inline: var(--sp-5); color: var(--muted); }
-.silver-header button:active, .silver-link:active, .btn:enabled:active, .pn-item:active { opacity: .75; }
-:is(.silver-rail,.silver-header,.phone-nav) :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-@media (max-height: 805px) {
-  .silver-rail { padding-block: var(--sp-2); }
-  .silver-rail .brand { margin-bottom: var(--sp-2); }
-  .silver-rail hr { margin: var(--sp-3); }
-  .silver-link, .silver-rail .more-btn { min-height: calc(var(--nav-height) - var(--sp-2)); }
-}
+.silver-header button:active, .btn:enabled:active, .pn-item:active { opacity: .75; }
+:is(.silver-header,.phone-nav,.dock) :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 @media (min-width: 721px) {
   .phone-inbox { width: min(100%, 780px); margin-inline: auto; }
   .phone-inbox-title { display: none; }
@@ -9213,7 +9205,6 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
   .silver-header .search-kbd { display: none; }
   .silver-results button, .board-search-done { min-height: var(--tap); }
 }
-.silver-rail .logo g, .silver-header .logo g { fill: var(--on-accent); }
 .silver-header[hidden] { display: none; }
 .settings-page { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
 .settings-page h2 { margin: var(--sp-4) var(--sp-5) 0; font-size: var(--fs-lg); }
@@ -9229,4 +9220,172 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
     min-height: var(--tap);
     min-width: var(--tap);
   }
+}
+
+/* ============ Orca bento board (features/board/Board.tsx, features/dock/Dock.tsx; MASTER.md "Orca bento shell") ============
+   Five tiles on the page background: Need me and In progress tinted (amber, blue), Planning, Backlog and Done plain
+   with only their count coloured. Tiles size to their cards; the board keeps room for the dock, the chat faces and the
+   open chat window, so none of them covers a tile. */
+/* Desktop: everything under the top bar ends above the dock's strip, so the dock never sits over a tile or a page. */
+.app:has(.dock) .app-row { margin-bottom: var(--dock-room); }
+/* The open chat window sits above the dock's strip too (the faces stay on the dock's line). */
+.app:has(.dock) { --chat-floor: var(--dock-room); }
+.board.bento {
+  display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.35fr) minmax(0, 1fr); align-items: start; gap: var(--sp-4);
+  overflow-x: hidden; overflow-y: auto; padding: var(--sp-2) var(--sp-6) var(--sp-5);
+}
+.app:has(.ai-fab) .board.bento { padding-right: calc(var(--ai-face) + var(--sp-5) + var(--sp-5)); }
+/* The chat window open: the tiles step left of it and the third stack goes under the first two. */
+.app:has(.ai-chat) .board.bento {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  padding-right: calc(var(--ai-chat-w) + var(--ai-face) + var(--sp-5) + var(--sp-5) + var(--sp-5));
+}
+.app:has(.ai-chat) .bento-stack:last-child { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+.bento-stack { display: flex; flex-direction: column; gap: var(--sp-4); min-width: 0; }
+.board.bento .column {
+  --tile-c: var(--muted); position: relative; flex: none; min-width: 0; min-height: 0; border-radius: var(--r-bubble);
+  background: var(--surface); border: 1px solid var(--border);
+}
+.board.bento .col-review { --tile-c: var(--warn); --arrive: var(--warn); background: color-mix(in srgb, var(--warn) var(--tile-mix), var(--surface)); border-color: color-mix(in srgb, var(--warn) 22%, var(--border)); }
+.board.bento .col-in_progress { --tile-c: var(--info); --arrive: var(--info); background: color-mix(in srgb, var(--info) var(--tile-mix), var(--surface)); border-color: color-mix(in srgb, var(--info) 22%, var(--border)); }
+.board.bento .col-planning { --tile-c: var(--plan); }
+.board.bento .col-done { --tile-c: var(--ok); }
+.board.bento .column.over { border-color: var(--tile-c); }
+.board.bento .column-title::before { display: none; }
+.tile-head { display: flex; align-items: baseline; gap: var(--sp-3); min-height: 0; padding: var(--sp-4) var(--sp-4) var(--sp-3) var(--sp-5); }
+.tile-head .column-title { font-size: var(--fs-lg); font-weight: 700; }
+.tile-head > .icon-btn { align-self: center; }
+.board.bento .tile-count, .board.bento .column-head .count.tile-count {
+  display: inline-block; padding: 0; background: none; border-radius: 0; font-size: var(--fs-2xl); font-weight: 700; line-height: 1;
+  letter-spacing: -0.03em; color: var(--tile-c); font-variant-numeric: tabular-nums;
+}
+.board.bento .tile-count.needs-you::before { display: none; }
+.tile-hint { color: var(--muted); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.board.bento .column-body { flex: none; max-height: min(640px, 72vh); overflow-y: auto; padding: 0 var(--sp-3) var(--sp-3); gap: var(--sp-3); min-height: 0; }
+.board.bento .column.peek .column-body { max-height: none; overflow: visible; }
+.tile-more { align-self: flex-start; min-height: var(--tap); padding: 0 var(--sp-3); color: var(--tile-c); font-weight: 600; }
+/* A folded tile: its count and name in one row. */
+.board.bento .column.collapsed:not(.peek) .column-strip {
+  flex-direction: row; justify-content: flex-start; align-items: baseline; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); min-height: var(--tap); border-radius: var(--r-bubble);
+}
+.board.bento .column-strip-title { writing-mode: horizontal-tb; font-size: var(--fs-lg); }
+/* Cards on the tiles: one row surface, one small shadow (three depth levels: page, tile, row). */
+.board.bento .card { background: var(--row); padding: var(--sp-4); border-radius: var(--r-md); }
+.board.bento .sortable-card { border-radius: var(--r-md); }
+@media (hover: hover) { .board.bento .card:not(.dragging):hover { transform: translateY(-1px); } }
+/* Need me: the kind chip and the one button on the line under the title (the title keeps its full width). */
+.card-need { display: flex; align-items: center; gap: var(--sp-3); margin-top: var(--sp-2h); }
+.need-kind { font-size: var(--fs-2xs); font-weight: 600; padding: 0 var(--sp-3); border-radius: var(--r-pill); line-height: 1.7; }
+.need-kind.check, .need-kind.ask { background: var(--warn-soft); color: var(--warn); }
+.need-kind.plan { background: color-mix(in srgb, var(--plan) 14%, var(--surface)); color: var(--plan); }
+.need-kind.stop { background: var(--err-soft); color: var(--err); }
+.btn.need-act { margin-left: auto; min-height: 36px; padding: 0 var(--sp-4); border-radius: var(--r-pill); }
+.need-trace {
+  padding: var(--sp-3) var(--sp-4); border: 1px dashed var(--border-strong); border-radius: var(--r-md); color: var(--muted); font-size: var(--fs-sm);
+  animation: trace-out 2.5s var(--ease-out) forwards;
+}
+.need-trace-title { color: var(--text); font-weight: 600; }
+@keyframes trace-out { 0%, 70% { opacity: 1; } to { opacity: 0; } }
+/* While a card is dragged: every tile shows a big label of what a drop there does; Need me says it takes none. */
+.tile-drop {
+  position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: var(--sp-2);
+  border-radius: inherit; border: 2px dashed var(--tile-c); background: color-mix(in srgb, var(--surface) 93%, transparent);
+  text-align: center; padding: var(--sp-7) var(--sp-4) var(--sp-4); pointer-events: none; color: var(--text);
+}
+.tile-drop b { font-size: var(--fs-lg); }
+.tile-drop span { font-size: var(--fs-sm); color: var(--muted); }
+.column.over .tile-drop { background: color-mix(in srgb, var(--tile-c) 16%, var(--surface)); border-style: solid; }
+.tile-drop.no-drop { border-color: var(--border-strong); background: color-mix(in srgb, var(--surface-2) 88%, transparent); }
+.board.bento.dragging .column { min-height: 120px; }
+
+/* Desktop top bar: brand, board picker, search, Inbox, Alerts, Terminal, Files, Browsers and ⋯. */
+.silver-header .brand { font-size: var(--fs-lg); }
+.topbar-btn { position: relative; }
+.topbar-count {
+  position: absolute; top: calc(-1 * var(--sp-1)); right: calc(-1 * var(--sp-1)); min-width: 18px; padding: 0 var(--sp-2); border-radius: var(--r-pill);
+  background: var(--accent-strong); color: var(--on-accent); font-size: var(--fs-2xs); font-weight: 700; line-height: 18px; text-align: center;
+}
+.topbar-count.urgent { background: var(--badge); color: var(--on-badge); }
+
+/* The dock (desktop): a frosted bar at the bottom centre with one soft tile per place, then New ticket in lime. */
+.dock {
+  position: fixed; left: 50%; bottom: var(--sp-5); transform: translateX(-50%); z-index: var(--z-panel);
+  display: flex; align-items: center; gap: var(--sp-3h); padding: var(--sp-3h) var(--sp-4);
+  background: var(--dock-bg); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+  border: 1px solid var(--border); border-radius: var(--r-bubble); box-shadow: var(--shadow-pop);
+}
+.dock-item {
+  position: relative; width: var(--dock-tile); height: var(--dock-tile); display: grid; place-items: center; border: 0; padding: 0; cursor: pointer;
+  border-radius: var(--r-md); color: var(--on-lime); background: linear-gradient(135deg, var(--g-a), var(--g-b));
+  box-shadow: inset 0 1px 0 var(--dock-shine); transition: transform var(--dur-fast) var(--ease-out);
+}
+.dock-board { --g-a: var(--dock-board-a); --g-b: var(--dock-board-b); }
+.dock-schedules { --g-a: var(--dock-sched-a); --g-b: var(--dock-sched-b); }
+.dock-team { --g-a: var(--dock-team-a); --g-b: var(--dock-team-b); }
+.dock-memory { --g-a: var(--dock-mem-a); --g-b: var(--dock-mem-b); }
+.dock-settings { --g-a: var(--dock-set-a); --g-b: var(--dock-set-b); }
+.dock-new { --g-a: var(--lime); --g-b: var(--lime); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.dock-item svg { width: 22px; height: 22px; }
+@media (hover: hover) { .dock-item:hover { transform: translateY(-4px) scale(1.08); } }
+.dock-item:active { transform: scale(0.95); }
+.dock-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+/* The place showing: a lime dot with an ink edge under its tile (the edge keeps it 3:1 on the light dock). */
+.dock-item.on::after {
+  content: ""; position: absolute; bottom: calc(-1 * var(--sp-3)); left: calc(50% - 3px); width: 6px; height: 6px; border-radius: 50%;
+  background: var(--lime); box-shadow: 0 0 0 1.5px var(--text);
+}
+.dock-badge {
+  position: absolute; top: calc(-1 * var(--sp-2h)); right: calc(-1 * var(--sp-2h)); min-width: 20px; padding: 0 var(--sp-2h); border-radius: var(--r-pill);
+  background: var(--badge); color: var(--on-badge); font-size: var(--fs-2xs); font-weight: 700; line-height: 20px; text-align: center; box-shadow: 0 0 0 2px var(--surface);
+}
+.dock-sep { width: 1px; height: 36px; background: var(--border); }
+.dock-tip {
+  position: absolute; bottom: calc(100% + var(--sp-3h)); left: 50%; transform: translateX(-50%); z-index: var(--z-tip); pointer-events: none;
+  display: inline-flex; gap: var(--sp-2h); align-items: center; padding: var(--sp-2) var(--sp-3); border-radius: var(--r-sm);
+  background: var(--text); color: var(--surface); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; opacity: 0; visibility: hidden;
+  transition: opacity var(--dur-fast) var(--ease-out), visibility 0s linear var(--dur-fast);
+}
+.dock-tip kbd { font: inherit; opacity: 0.7; }
+.dock-item:is(:hover, :focus-visible) .dock-tip { opacity: 1; visibility: visible; transition-delay: var(--dur-base); }
+/* The faces sit on the dock's line at the right, so they cover no tile either. */
+.app:has(.dock) .ai-stack { bottom: var(--sp-5); }
+@media (prefers-reduced-motion: reduce) {
+  .dock-item, .dock-tip, .board.bento .card { transition: none; }
+  .dock-item:hover, .board.bento .card:hover { transform: none; }
+  .need-trace { animation: none; }
+}
+
+/* Phone (≤720px): Need me and In progress full width, then Planning, Backlog and Done as three count tiles; a tap
+   opens one's list under them. The page is the only scroller; tiles grow with their cards. */
+@media (max-width: 720px) {
+  .board.bento {
+    display: flex; flex-direction: column; align-items: stretch; gap: var(--sp-3h); overflow-x: hidden; overflow-y: auto;
+    padding: var(--sp-3) max(var(--sp-4), env(safe-area-inset-right)) var(--sp-6) max(var(--sp-4), env(safe-area-inset-left));
+  }
+  .app:has(.ai-fab) .board.bento { padding-right: max(var(--sp-4), env(safe-area-inset-right)); }
+  .board.bento .column { flex: none; width: 100%; }
+  .app .board.bento > .column > .column-body { max-height: none; overflow: visible; padding-bottom: var(--sp-3); }
+  .board.bento .tile-head .column-title { display: block; }
+  .tile-head { padding: var(--sp-4) var(--sp-4) var(--sp-3); }
+  .bento-minis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-3h); }
+  .bento-mini {
+    --tile-c: var(--muted); display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-1); min-height: 72px; padding: var(--sp-3) var(--sp-4);
+    border: 1px solid var(--border); border-radius: var(--r-bubble); background: var(--surface); color: var(--text); cursor: pointer; text-align: left;
+  }
+  .bento-mini.col-planning { --tile-c: var(--plan); }
+  .bento-mini.col-done { --tile-c: var(--ok); }
+  .bento-mini .tile-count { font-size: var(--fs-2xl); font-weight: 700; line-height: 1; color: var(--tile-c); font-variant-numeric: tabular-nums; }
+  .bento-mini-label { font-size: var(--fs-sm); font-weight: 600; }
+  .bento-mini.on { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); }
+  .bento-mini.drag-on { border-style: dashed; border-color: var(--tile-c); }
+  .bento-mini.over { background: color-mix(in srgb, var(--tile-c) 14%, var(--surface)); }
+  .card-need .btn.need-act { min-height: var(--tap); padding: 0 var(--sp-5); font-size: var(--fs-md); }
+  .need-kind { font-size: var(--fs-xs); }
+  .tile-more { font-size: var(--fs-md); }
+  /* Top bar: logo, board, search, Inbox, Alerts and New ticket, each a full tap. */
+  .topbar-icon { position: relative; width: var(--tap); height: var(--tap); }
+  .topbar-icon .pn-badge { position: absolute; top: calc(-1 * var(--sp-1)); right: calc(-1 * var(--sp-1)); background: var(--accent-strong); color: var(--on-accent); font-size: var(--fs-2xs); font-weight: 700; border-radius: var(--r-pill); padding: 0 var(--sp-2); line-height: 16px; }
+  .topbar-icon .pn-badge.urgent { background: var(--badge); color: var(--on-badge); }
+  .topbar .btn.new-ticket-btn { background: var(--lime); color: var(--on-lime); border-color: transparent; }
+  .pn-item { font-size: var(--fs-xs); min-height: 52px; }
 }

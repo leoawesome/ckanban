@@ -31,7 +31,7 @@ test("Inbox only claims empty after success and keeps rows on refresh failure", 
     for (let i = 0; i < 100 && !ready(); i++) await Bun.sleep(10);
     expect(!!ready()).toBe(true);
   };
-  const tab = () => document.querySelector<HTMLButtonElement>(".pn-item:nth-child(2)");
+  const tab = () => [...document.querySelectorAll<HTMLButtonElement>(".topbar-icon")].find((b) => b.getAttribute("aria-label")?.startsWith("Inbox"));
   const retry = () => document.querySelector<HTMLButtonElement>(".inbox-notice button");
   const content = () => document.querySelector(".phone-inbox")?.textContent ?? "";
   const fail = () => requests.shift()!(new Response("", { status: 503 }));

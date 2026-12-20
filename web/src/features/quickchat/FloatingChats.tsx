@@ -188,7 +188,7 @@ export function FloatingChats({ profile, phone, ais, open, fresh, chooser, switc
         {[...shown].reverse().map(face)}
       </div>
       {open && (
-        <div className={`ai-chat${big ? " big" : ""}${place.width < HINT_W ? " slim" : ""}`} role="dialog" aria-label="Chat" style={{ right: place.right, width: place.width, "--ai-chat-bottom": `${place.bottom}px` } as CSSProperties}
+        <div className={`ai-chat${big ? " big" : ""}${place.width < HINT_W ? " slim" : ""}`} role="dialog" aria-label="Chat" style={{ right: place.right, width: place.width, "--ai-chat-bottom": `max(${place.bottom}px, var(--chat-floor, 0px))` } as CSSProperties}
           onKeyDown={(e) => {
             if (e.key === "Escape" && !e.defaultPrevented && !e.nativeEvent.isComposing) {
               e.preventDefault();

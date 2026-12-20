@@ -34,7 +34,10 @@ import { OPEN_BROWSERS_EVENT } from "../features/browsers/BrowserChoice";
 import { startPushClient } from "../features/helper/push";
 import { PushPrompt } from "../features/helper/PushPrompt";
 import { PhoneAccessDialog } from "../features/settings/PhoneAccessDialog";
-import { MoreSheet, PhoneTools, PHONE_TAB_NAMES, PhoneNav, type PhoneTab } from "./PhoneNav";
+import { inboxTabSays, MoreSheet, PhoneTools, PHONE_TAB_NAMES, PhoneNav, type PhoneTab } from "./PhoneNav";
+import { PanelButtons } from "./PanelButtons";
+import { Dock } from "../features/dock/Dock";
+import { needsMe } from "../features/board/columns";
 import { useAppBadge } from "../features/helper/appBadge";
 import { useBoardSounds } from "../features/helper/useBoardSounds";
 import { useShipEvents } from "../features/ship/useShipEvents";
@@ -213,7 +216,6 @@ export function App() {
   const [bugReport, setBugReport] = useState(false);
   // ⌘K command bar and usage popover.
   const [commandBar, setCommandBar] = useState(false);
-  const [slim, setSlim] = useState(false);
   const [sheet, setSheet] = useState<"Tools" | "Settings" | null>(null);
   const [usageRequest, setUsageRequest] = useState<UsageRequest | null>(null);
   // Plan usage and the plan's totals: the header pill, and the More sheet on phones.
@@ -1067,7 +1069,8 @@ export function App() {
   const toolMenu = tools.flatMap(name => phoneItems.filter(it => it.label === name));
   const phoneMore = ["Browsers", "Search", "Settings", "Notifications", "Chat with…", "Choose floating chats…", "Keyboard shortcuts", "Report a bug"]
     .flatMap(name => phoneItems.filter(it => it.label === name));
-  const moreItems = menuItems.filter(it => !settingsNames.includes(it.label) && !tools.includes(it.label) && it.label !== "Notifications");
+  // The desktop top bar's ⋯: everything without its own button (the dock, Inbox, Alerts, Terminal, Files, Browsers).
+  const desktopMore = menuItems.filter(it => !["Terminal", "Files", "Schedules", "Alerts", "Board settings"].includes(it.label));
   const menuFooter = version && version.version !== "dev" ? `ckanban v${version.version} · by Leo` : "by Leo";
   const {
     inboxDone, inboxSnooze, inboxSnoozeAll, openFrom: openInboxTicket,
@@ -1211,21 +1214,9 @@ export function App() {
   ) : null;
   const inboxOpen = phoneTab === "inbox" && !msgRoute;
   const active = panels.state.open;
-  const nav = (name: string, current = false, panel?: PanelId) => {
-    const item = phoneItems.find(it => it.label === name);
-    if (!item) return null;
-    const count = name === "Schedules" ? scheduleFails || schedules?.enabled :
-      name === "Connections" ? mcpAttention : panel === "team" ? liveHuddles || (learnedNew ? "New" : null) : null;
-    const schedule = name === "Schedules" && count ? `${count} ${scheduleFails ? "failed" : "active"}` : null;
-    const label = panel === "team" ? teamButtonText(liveHuddles, learnedNew).label
-      : schedule ? `Schedules, ${schedule}` : name === "Connections" && count ? `Connections, ${connectionStatus}` : name;
-    return <button className="silver-link" aria-label={label} title={schedule ?? item.title ?? name}
-      aria-current={current ? "page" : undefined} data-panel-btn={panel}
-      onClick={panel && panel !== "team" ? () => togglePanelIcon(panel) : item.onSelect}>
-      {item.icon}<span>{name}</span>{!!count && <small>{schedule ? slim ? `${scheduleFails ? "!" : "▶"} ${count}` : schedule : count}</small>}
-    </button>;
-  };
   const total = alerts + inbox.length;
+  // The dock's red count: cards in this board's Need me.
+  const needMe = tickets.filter(needsMe).length;
   const compactSearch = phone && !msgRoute && phoneSearch && phoneTab === "board";
   return (
     <BotNavigation.Provider value={{
@@ -1241,38 +1232,11 @@ export function App() {
       style={{ "--right-cover": `${rightCover}px` } as CSSProperties}>
       {discard.dialog}
       <HintLegend />
-      {!phone && <nav className={`silver-rail${slim ? " slim" : ""}`} aria-label="Sections">
-        <div className="brand"><Logo /><span>ckanban</span>
-          <button className="icon-btn" aria-label={slim ? "Expand sidebar" : "Collapse sidebar"} onClick={() => setSlim(!slim)}><PanelsIcon /></button>
-        </div>
-        <div className="silver-links">
-          {profile && <button className="silver-link" aria-current={!routine && inboxOpen && !active ? "page" : undefined}
-            aria-label={total ? `Inbox, ${total} waiting` : "Inbox"} title="Inbox (I)" onClick={() => showPhoneTab("inbox")}>
-            <InboxIcon /><span>Inbox</span>{!!total && <small>{total}</small>}
-          </button>}
-          {nav("Team", active === "team" || phoneTab === "team", "team")}
-          {nav("Browsers", browsersOpen)}
-          <hr />
-          {slim && profile ? <button className="silver-link" title={profile.name} aria-label="Switch board" onClick={() => setBoardSwitcher(true)}><Logo /></button> : boardPicker}
-          {profile && <button className="silver-link" aria-current={!routine && !active && !msgRoute && phoneTab === "board" ? "page" : undefined}
-            title="Board" aria-label="Board" onClick={() => showPhoneTab("board")}><BoardIcon /><span>Board</span></button>}
-          {nav("Schedules", schedulesOpen)}
-          {nav("Automations", automationsOpen)}
-          <hr />
-          {nav("Terminal", active === "terminal", "terminal")}
-          {nav("Files", active === "files", "files")}
-          {nav("Connections", connections)}
-          {nav("Board settings", phoneTab === "settings" || profileDialog === "edit")}
-        </div>
-        <hr />
-        {nav("Notifications", !!notifications)}
-        <HeaderMenu label="Settings" icon={<><GearIcon /><span>Settings</span></>} items={settingsItems} />
-        <HeaderMenu icon={<><MoreIcon /><span>More</span></>} items={moreItems} theme={false} footer={menuFooter} />
-      </nav>}
       <header hidden={!!routine && !msgRoute} className={`topbar silver-header${compactSearch ? " searching" : ""}`} ref={topbarRef}>
-        {phone ? <><Logo />{boardPicker}</> : profile && <>
-          <button className="link-btn silver-crumb" onClick={() => setBoardSwitcher(true)}>{profile.name}</button>
-          <span className="muted">/</span><strong>{msgRoute ? "Alerts" : PHONE_TAB_NAMES[phoneTab]}</strong>
+        {phone ? <><Logo />{boardPicker}</> : <>
+          <span className="brand"><Logo /><span>ckanban</span></span>
+          {boardPicker}
+          {profile && (msgRoute || phoneTab !== "board") && <><span className="muted" aria-hidden>/</span><strong>{msgRoute ? "Alerts" : PHONE_TAB_NAMES[phoneTab]}</strong></>}
         </>}
         <div className="spacer" />
         <StatusPill state={usage} openRequest={usageRequest}
@@ -1313,13 +1277,28 @@ export function App() {
           ) : (
             <button className="btn ghost phone-only topbar-icon" aria-label="Search tickets and actions" onClick={() => setCommandBar(true)}><SearchIcon size={20} /></button>
           )}
-          {profile && <button className="btn primary phone-only topbar-icon" aria-label="New ticket" onClick={() => setNewTicket(true)}><PlusIcon size={20} /></button>}
-        </>}
-        {profile && (
-          <button className={`btn desktop-only${openId ? "" : " primary"}`} onClick={() => setNewTicket(true)} title="New ticket (N)">
-            <PlusIcon /> New ticket<KeyHint keys="N" />
+          {profile && <button className="btn ghost phone-only topbar-icon" aria-current={inboxOpen || undefined}
+            aria-label={inboxTabSays(alerts, inbox.length) ? `Inbox, ${inboxTabSays(alerts, inbox.length)}` : "Inbox"} onClick={() => showPhoneTab("inbox")}>
+            <InboxIcon size={20} />{total > 0 && <span className={`pn-badge${alerts > 0 ? " urgent" : ""}`} aria-hidden>{total > 99 ? "99+" : total}</span>}
+          </button>}
+          <button className="btn ghost phone-only topbar-icon" aria-label={alerts ? `Alerts, ${alerts} waiting` : "Alerts"} onClick={() => { location.hash = MESSAGES_HASH; }}>
+            <BellIcon size={20} />{alerts > 0 && <span className="topbar-dot" aria-hidden />}
           </button>
-        )}
+          {profile && <button className="btn phone-only topbar-icon new-ticket-btn" aria-label="New ticket" onClick={() => setNewTicket(true)}><PlusIcon size={20} /></button>}
+        </>}
+        {!phone && <>
+          {profile && <button className="icon-btn topbar-btn" aria-current={!routine && inboxOpen && !active ? "page" : undefined}
+            aria-label={total ? `Inbox, ${total} waiting` : "Inbox"} title="Inbox (I)" onClick={() => showPhoneTab("inbox")}>
+            <InboxIcon size={16} />{!!total && <span className={`topbar-count${alerts > 0 ? " urgent" : ""}`} aria-hidden>{total > 99 ? "99+" : total}</span>}
+          </button>}
+          <button className="icon-btn topbar-btn" aria-label={alerts ? `Alerts, ${alerts} waiting` : "Alerts"} title="Alerts: urgent things that wait on you"
+            onClick={() => { location.hash = MESSAGES_HASH; }}>
+            <BellIcon size={16} />{alerts > 0 && <span className="topbar-count urgent" aria-hidden>{alerts}</span>}
+          </button>
+          <PanelButtons open={active} board={!!profile} onToggle={togglePanelIcon} liveHuddles={liveHuddles} learnedNew={learnedNew}
+            onBrowsers={() => setBrowsersOpen(true)} browsersTitle={browsersTitle} skip={["team"]} />
+          <HeaderMenu icon={<MoreIcon />} items={desktopMore} footer={menuFooter} />
+        </>}
       </header>
 
       {/* Below the header: the board column (banners, board) and, on computers, the side panel column. */}
@@ -1470,7 +1449,7 @@ export function App() {
         )
       )}
       {phone && profile && (
-        <PhoneNav tab={msgRoute || routine ? null : phoneTab} alerts={alerts} inbox={inbox.length} onTab={showPhoneTab}
+        <PhoneNav tab={msgRoute || routine ? null : phoneTab} onTab={(t) => (t === "ask" && phoneTab !== "ask" ? openAiChat(askAi || availableChats?.[0]?.id) : showPhoneTab(t))} askNews={replyDots.size > 0}
           onTools={() => setSheet("Tools")} onMore={() => setMoreOpen(true)} toolsAlert={mcpAttention > 0 || scheduleFails > 0 || !!usageAlert}
           teamNews={teamNews ? teamButtonText(liveHuddles, learnedNew).label.replace(/^Team, /, "") : undefined} toolsNews={usageAlert ?? undefined} />
       )}
@@ -1517,7 +1496,19 @@ export function App() {
           <SidePanels key={profile.slug} {...panelProps(profile)} windowWidth={windowWidth} ticketWidth={shownTicketWidth} top={topbarBottom} />
         </Suspense>
       )}
-      {profile && (!phone || ((phoneTab === "board" || connections) && !msgRoute && !openId && !newTicket && !phonePanel)) && (
+      {profile && !phone && (
+        <Dock onNew={() => setNewTicket(true)} places={[
+          { id: "board", label: "Board", on: !routine && !active && !msgRoute && phoneTab === "board" && !schedulesOpen && !automationsOpen && !connections,
+            onSelect: () => showPhoneTab("board"), badge: needMe, says: needMe ? `${needMe} ${needMe === 1 ? "needs" : "need"} you` : undefined },
+          { id: "schedules", label: "Schedules", on: schedulesOpen, onSelect: openSchedules,
+            badge: scheduleFails || undefined, says: scheduleFails ? `${scheduleFails} failed` : undefined },
+          { id: "team", label: teamButtonText(liveHuddles, learnedNew).label.replace(/,.*/, ""), on: active === "team" || phoneTab === "team", onSelect: () => togglePanelIcon("team"),
+            says: teamNews ? teamButtonText(liveHuddles, learnedNew).label.replace(/^Team, /, "") : undefined },
+          { id: "memory", label: "Memory", on: false, onSelect: () => openPanel("team", { action: "learned" }) },
+          { id: "settings", label: "Board settings", on: phoneTab === "settings", onSelect: () => showPhoneTab("settings") },
+        ]} />
+      )}
+      {profile && !phone && (
         <FloatingChats profile={profile} phone={phone} ais={floatingAis.ais} open={phone ? null : aiOpen} fresh={replyDots} chooser={aiChooser} switchRequest={aiSwitchRequest} rightCover={rightCover}
           ticketId={open?.id ?? null} onOpen={(id) => {
             if (id) openAiChat(id);

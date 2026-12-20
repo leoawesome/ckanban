@@ -13,7 +13,9 @@ const ICONS: Record<PanelId, () => JSX.Element> = {
  * the board (one at a time; the open one is tinted, and its icon closes it), then Browsers opens its window. Hovering
  * or focusing one shows its name and key. Team carries its live huddle count (a dot for new lessons alone).
  */
-export function PanelButtons({ open, board, onToggle, liveHuddles, learnedNew, onBrowsers, browsersTitle }: {
+export function PanelButtons({ open, board, onToggle, liveHuddles, learnedNew, onBrowsers, browsersTitle, skip = [] }: {
+  /** Panels with a button elsewhere (Team is in the dock). */
+  skip?: PanelId[];
   /** The panel showing; null: none. */
   open: PanelId | null;
   /** A board is shown (the panels need one). */
@@ -26,7 +28,7 @@ export function PanelButtons({ open, board, onToggle, liveHuddles, learnedNew, o
 }) {
   return (
     <div className="panel-icons" role="group" aria-label="Panels">
-      {board && PANELS.map((p) => {
+      {board && PANELS.filter((p) => !skip.includes(p.id)).map((p) => {
         const on = open === p.id;
         const team = p.id === "team" ? teamButtonText(liveHuddles, learnedNew) : null;
         // "Team, 1 huddle live": the name says what the badge shows.

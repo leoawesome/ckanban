@@ -111,8 +111,8 @@ export const SparkIcon = ({ size = 12, ...rest }: IconProps) => (
 export function Logo({ size = 22 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden focusable="false" className="logo">
-      <rect width="32" height="32" rx="8" style={{ fill: "var(--accent)" }} />
-      <g fill="#fff">
+      <rect width="32" height="32" rx="8" style={{ fill: "var(--accent-strong)" }} />
+      <g style={{ fill: "var(--on-accent)" }}>
         <rect x="6" y="6.5" width="5.5" height="5.5" rx="1.4" />
         <rect x="6" y="13.25" width="5.5" height="5.5" rx="1.4" />
         <rect x="6" y="20" width="5.5" height="5.5" rx="1.4" />
