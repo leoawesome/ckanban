@@ -235,7 +235,7 @@ impl RunLoop {
                     continue;
                 }
                 match self.reseat(&slug, &t, &seat, true) {
-                    Ok(_) => self.note(&slug, &t.id, &format!("@{} works on {} now: it carries on here.", seat.who, crate::provider::provider_name(seat.ai))),
+                    Ok(_) => self.note(&slug, &t.id, &format!("{} works on {} now: it carries on here.", self.mention(&slug, &seat.who), crate::provider::provider_name(seat.ai))),
                     Err(e) => eprintln!("ticket {slug}/{}: @{} couldn't carry on on its new AI: {}", t.id, seat.who, e.message),
                 }
             }

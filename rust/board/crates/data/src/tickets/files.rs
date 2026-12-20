@@ -260,12 +260,29 @@ fn avatars_file(root: &Path) -> PathBuf {
     root.join("avatars.json")
 }
 
-/// The saved looks, cleaned on every read (the file itself only changes on a save).
-pub fn list_avatars(root: &Path) -> Map<String, Value> {
-    match std::fs::read_to_string(avatars_file(root)).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
-        Some(v) => clean_avatars(&v),
-        None => Map::new(),
+/// A damaged entry must not disappear when someone saves an unrelated face.
+/// Accept the documented pre-animal cartoon fields during upgrade.
+pub fn list_avatars(root: &Path) -> Result<Map<String, Value>, Refusal> {
+    let invalid = || (500, "Could not read avatars.json. Check the saved faces before trying again.".to_string());
+    let Some(raw) = ckanban_core::datafile::read_settings(&avatars_file(root)).map_err(|_| invalid())? else {
+        return Ok(Map::new());
+    };
+    let entries = raw.as_object().ok_or_else(invalid)?;
+    if entries.len() > MAX_AVATARS { return Err(invalid()); }
+    let mut result = Map::new();
+    for (key, value) in entries {
+        let fields = value.as_object().ok_or_else(invalid)?;
+        let clean = clean_look(value, Some(key));
+        if !is_avatar_name(key) || fields.is_empty() || fields.iter().any(|(k, v)| match k.as_str() {
+            "animal" | "tile" | "name" => clean.get(k) != Some(v),
+            "face" | "color" | "hair" | "hairColor" | "hat" | "accessory" | "eyes" | "detail" | "background" => !v.is_string(),
+            _ => true,
+        }) {
+            return Err(invalid());
+        }
+        if !clean.is_empty() { result.insert(key.clone(), Value::Object(clean)); }
     }
+    Ok(result)
 }
 
 /// Saves the looks cleaned: pretty, final newline, atomic.
@@ -290,7 +307,7 @@ pub fn bot_name(root: &Path, key: &str) -> String {
         Some(n) => n,
         None => {
             // Read with the lock let go: the file is small, but the Mac may be slow to open it.
-            let map = list_avatars(root);
+            let Ok(map) = list_avatars(root) else { return default.to_string() };
             let names: HashMap<String, String> = NAMED_BOTS.iter().filter_map(|(k, _)| kept_name(&map, k).map(|n| (k.to_string(), n))).collect();
             let n = names.get(key).cloned();
             lock().insert(root.to_path_buf(), names);

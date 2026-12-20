@@ -1,4 +1,4 @@
-// Avatar looks (AvatarFace.tsx draws them): an animal on a coloured tile. The lists, the default look for Claude, the
+// Avatar looks (AvatarFace.tsx draws them): an animal on a coloured tile. The lists, the default look for the
 // user and every teammate, and the lookup that puts a saved choice over the default. Saved choices come from the daemon
 // (GET /api/avatars, <home>/avatars.json); the server keeps the same lists and the same clean rule.
 import { faceLookKey, handleBase } from "../huddle/huddleText";
@@ -22,56 +22,20 @@ export interface AvatarLook {
   tile: AvatarTile;
 }
 
-/** Saved choices by name: "claude", "codex", "you" or a teammate name. A field left out is that bot's default. A named
- * bot's entry (Claude's, Codex's) may also hold `name`, the name the board shows in place of its own (botName). */
+/** Permanent teammate IDs, the human profile and retained legacy entries. */
 export type SavedAvatars = Record<string, Partial<AvatarLook> & { name?: string }>;
 
-/** The name the board shows for Claude when the user gave none. */
-export const DEFAULT_CLAUDE_NAME = "Claude";
-/** The bots the user may rename, with the name each shows by default. The server has the same list (`NAMED_BOTS`). */
-export const BOT_NAMES = { claude: DEFAULT_CLAUDE_NAME, codex: "Codex", gemini: "Gemini", grok: "Grok" } as const;
+export const BOT_NAMES = { claude: "Claude", codex: "Codex", gemini: "Gemini", grok: "Grok" } as const;
 export type NamedBot = keyof typeof BOT_NAMES;
 export const isNamedBot = (k: string): k is NamedBot => Object.prototype.hasOwnProperty.call(BOT_NAMES, k);
-/** Longest name kept (characters); the server keeps the same. */
-export const MAX_CLAUDE_NAME = 24;
-
-/** A name as kept: one line, spaces collapsed, trimmed, at most MAX_CLAUDE_NAME characters; "" when unusable or "Claude".
- * Same rule as the server's. */
-export function cleanClaudeName(v: unknown): string {
-  return cleanBotName(v, "claude");
+/** Product names ignore retired software nicknames. */
+export function botName(_saved: SavedAvatars | null | undefined, bot: NamedBot): string {
+  return BOT_NAMES[bot];
 }
 
-/** cleanClaudeName for any named bot: "" for its own default name ("Codex" for Codex). */
-export function cleanBotName(v: unknown, bot: NamedBot): string {
-  if (typeof v !== "string") return "";
-  const one = v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\p{Cf}+/gu, "").replace(/\s+/g, " ").trim();
-  const name = Array.from(one).slice(0, MAX_CLAUDE_NAME).join("").trim();
-  return name.toLowerCase() === BOT_NAMES[bot].toLowerCase() ? "" : name;
-}
-
-/** The name the board shows for a named bot: the user's saved name, else its own ("Claude", "Codex"; missing, empty
- * or damaged too). */
-export function botName(saved: SavedAvatars | null | undefined, bot: NamedBot): string {
-  if (!saved || typeof saved !== "object" || !Object.prototype.hasOwnProperty.call(saved, bot)) return BOT_NAMES[bot];
-  const e = saved[bot];
-  return (e && typeof e === "object" && cleanBotName(e.name, bot)) || BOT_NAMES[bot];
-}
-
-/** The name the board shows for Claude: the user's saved name, else "Claude" (missing, empty or damaged too). */
-export const claudeName = (saved?: SavedAvatars | null): string => botName(saved, "claude");
 
 const look = (animal: AvatarAnimal, tile: AvatarTile): AvatarLook => ({ animal, tile });
 
-/** The main Claude: a fox on cream (light enough to read as a circle on light and dark pages). */
-export const CLAUDE_LOOK = look("fox", "cream");
-/** Codex, the second AI a ticket can run on: an owl on mint. */
-export const CODEX_LOOK = look("owl", "mint");
-/** Gemini (Google's agy): a rabbit on navy. */
-export const GEMINI_LOOK = look("rabbit", "navy");
-/** Grok: a cat on coral. */
-export const GROK_LOOK = look("cat", "coral");
-/** Each AI's bot look, by its id (models.ts PROVIDERS). */
-export const AI_LOOKS: Record<NamedBot, AvatarLook> = { claude: CLAUDE_LOOK, codex: CODEX_LOOK, gemini: GEMINI_LOOK, grok: GROK_LOOK };
 /** The AIs, in the order the board lists them. */
 export const AI_IDS = Object.keys(BOT_NAMES) as NamedBot[];
 /** The human user: a penguin on sky. */
@@ -96,7 +60,7 @@ export const TEAMMATE_LOOKS: Record<string, AvatarLook> = {
 };
 
 /** Who an avatar is for: "claude", "you", a teammate name or handle ("qa-2"), or a huddle participant. */
-export type AvatarWho = string | { handle: string; role?: string | null; preset?: string | null; kind?: string | null };
+export type AvatarWho = string | { botId?: string; handle: string; role?: string | null; preset?: string | null; kind?: string | null };
 
 const oneOf = <T extends string>(list: readonly T[], v: unknown): v is T => typeof v === "string" && (list as readonly string[]).includes(v);
 
@@ -115,8 +79,8 @@ const same = (a: AvatarLook, b: AvatarLook) => a.animal === b.animal && a.tile =
 
 /** The tiles hashedLook picks from: the list before cream came, so a teammate's hashed look stayed the same when it did. */
 const HASH_TILES: readonly AvatarTile[] = ["black", "white", "sky", "navy", "teal", "forest", "mint", "sand", "coral", "violet"];
-/** Looks hashedLook never gives: every AI's (Claude's, Codex's, Gemini's, Grok's), the user's and Claude's old fox on navy (skipped then, so still skipped). */
-const HASH_SKIP: AvatarLook[] = [...Object.values(AI_LOOKS), YOU_LOOK, look("fox", "navy")];
+// Preserve historical tile choices for existing teammates. No animal is reserved.
+const HASH_SKIP: AvatarLook[] = [look("fox", "cream"), look("owl", "mint"), look("rabbit", "navy"), look("cat", "coral"), YOU_LOOK, look("fox", "navy")];
 
 /** A stable look for a teammate with no built-in one: FNV-1a of its handle without -N picks the animal and the tile.
  * It never lands on Claude's, Codex's or the user's look (the next tile instead). */
@@ -130,11 +94,10 @@ export function hashedLook(handle: string): AvatarLook {
   return look(animal, HASH_TILES[t]);
 }
 
-/** The default look: Claude, Codex, the user, a built-in teammate (by preset, handle without -N, or words in its role, as
- * faceLookKey), else a stable look from the name (hashedLook). */
+/** Prefer permanent identity over a temporary huddle role or handle. */
 export function defaultAvatar(who: AvatarWho): AvatarLook {
   const p = typeof who === "string" ? { handle: handleBase(who) } : who;
-  if (typeof who === "string" && isNamedBot(p.handle)) return { ...AI_LOOKS[p.handle] };
+  if (p.kind !== "human" && p.botId) return defaultAvatar(p.botId);
   if (p.handle === "you" || p.kind === "human") return { ...YOU_LOOK };
   const key = faceLookKey(p);
   if (key && TEAMMATE_LOOKS[key]) return { ...TEAMMATE_LOOKS[key] };
@@ -143,6 +106,8 @@ export function defaultAvatar(who: AvatarWho): AvatarLook {
 
 /** The names a saved choice may be under, most specific first: preset, handle, handle without -N. */
 function savedKeys(who: AvatarWho): string[] {
+  if (typeof who !== "string" && who.kind === "human") return ["you"];
+  if (typeof who !== "string" && who.botId) return [who.botId];
   // Permanent bot IDs are longer than the 24-character huddle handles.
   const id = (typeof who === "string" ? who : who.handle).replace(/^@/, "");
   if (/^[0-9a-f]{32}$/.test(id)) return [id];
@@ -165,7 +130,7 @@ export function avatarFor(who: AvatarWho, saved?: SavedAvatars | null): AvatarLo
   return base;
 }
 
-/** The name a choice is saved under: "claude", "codex", "you" or the teammate's name in handle form. */
+/** The permanent ID, human profile or legacy preset key. */
 export const avatarKey = (who: AvatarWho): string => savedKeys(who)[0];
 
 /**
@@ -179,47 +144,16 @@ export function lookLeftBehind(name: string, left: { name: string }[], saved: Sa
   return !!(e.animal || e.tile);
 }
 
-// ---- The AI badge and gallery looks ----
+/** Gallery previews use the same palette as every teammate. */
+export const galleryLook = avatarFor;
 
-/** The AI badge's size (px) on a face `size` px wide: about 42% of it (the mockups), never under 12 px so the animal
- * still reads on a phone's small list rows, never over 40 px on the editor's big face. */
-export function aiBadgeSize(size: number): number {
-  return Math.min(40, Math.max(12, Math.round(size * 0.42)));
-}
+// Upgrade only. Never infer a link from the current provider, name or handle.
+const historicDefaults: Record<NamedBot, AvatarLook> = {
+  claude: look("fox", "cream"), codex: look("owl", "mint"),
+  gemini: look("rabbit", "navy"), grok: look("cat", "coral"),
+};
 
-/** Which AIs wear each animal right now (their saved look, else their default), in AI_IDS order. */
-export function aiAnimals(saved?: SavedAvatars | null): Map<AvatarAnimal, NamedBot[]> {
-  const out = new Map<AvatarAnimal, NamedBot[]>();
-  for (const ai of AI_IDS) {
-    const a = avatarFor(ai, saved).animal;
-    out.set(a, [...(out.get(a) ?? []), ai]);
-  }
-  return out;
-}
-
-/** The look sheet's mark under an animal some AI wears: "Codex uses this", "Claude and Codex use this"; "" for none.
- * `names` are the names the board shows (botName). */
-export function usedByText(names: string[]): string {
-  if (!names.length) return "";
-  const who = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
-  return `${who} ${names.length === 1 ? "uses" : "use"} this`;
-}
-
-/**
- * The look a teammate added from the gallery gets: its saved look if it has one (a look once given never changes by
- * itself), else its default (built-in or hashed), moved to the next animal in AVATAR_ANIMALS order when an AI wears that
- * animal now, so its face and its AI badge never look alike. The tile stays the default's. Pure: giveGalleryLook
- * (AvatarFace.tsx) saves it.
- */
-export function galleryLook(handle: string, saved?: SavedAvatars | null): AvatarLook {
-  const e = saved && typeof saved === "object" && Object.prototype.hasOwnProperty.call(saved, avatarKey(handle)) ? cleanAvatarLook(saved[avatarKey(handle)]) : {};
-  if (e.animal) return avatarFor(handle, saved);
-  const base = defaultAvatar(handle);
-  const taken = aiAnimals(saved);
-  const start = AVATAR_ANIMALS.indexOf(base.animal);
-  for (let i = 0; i < AVATAR_ANIMALS.length; i++) {
-    const animal = AVATAR_ANIMALS[(start + i) % AVATAR_ANIMALS.length];
-    if (!taken.has(animal)) return { animal, tile: e.tile ?? base.tile };
-  }
-  return base; // every animal worn by an AI: can't happen with 12 animals and 4 AIs
+export function historicLook({ botId, origin }: { botId?: string | null; origin?: string | null }, saved: SavedAvatars): AvatarLook | null {
+  if (!botId || !origin || !isNamedBot(origin) || Object.hasOwn(saved, botId)) return null;
+  return { ...historicDefaults[origin], ...cleanAvatarLook(saved[origin]) };
 }

@@ -84,8 +84,9 @@ pub const LOST_DIVIDER_PLAIN: &str = "New session from here: the earlier one was
 
 /// The divider text after this `earlierSessions` entry when it was lost, or when the user undid that teammate's turn.
 pub fn lost_divider(entry: Option<&Value>) -> Option<String> {
-    if let Some(e) = entry.filter(|e| e.get("undone").and_then(Value::as_bool) == Some(true)) {
-        return Some(format!("@{}'s turn was undone.", e.get("who").and_then(Value::as_str).unwrap_or("someone else")));
+    if entry.and_then(|e| e.get("undone")).and_then(Value::as_bool) == Some(true) {
+        // Only the structured event carries the identity. A plain divider has no roster.
+        return Some("The turn was undone.".into());
     }
     let e = entry.filter(|e| e.get("lost").and_then(Value::as_bool) == Some(true))?;
     Some(if e.get("carried").and_then(Value::as_bool) == Some(true) { LOST_DIVIDER } else { LOST_DIVIDER_PLAIN }.to_string())
@@ -321,6 +322,7 @@ mod tests {
     /// The divider says the messages went to the AI as text only once they did (`carried`).
     #[test]
     fn divider_tells_only_what_happened() {
+        assert_eq!(lost_divider(Some(&json!({ "undone": true, "who": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }))).as_deref(), Some("The turn was undone."));
         assert_eq!(lost_divider(Some(&json!({ "sessionId": "a" }))), None);
         assert_eq!(lost_divider(Some(&json!({ "sessionId": "a", "lost": true }))).as_deref(), Some(LOST_DIVIDER_PLAIN));
         assert_eq!(lost_divider(Some(&json!({ "sessionId": "a", "lost": true, "carried": true }))).as_deref(), Some(LOST_DIVIDER));

@@ -71,7 +71,7 @@ async function visit(first: boolean, run: (ctx: {
     if (!first) await openFromTicket();
     await wait(() => !!name());
     await run({ accept() { accepted = true; }, prompts, writes, reads, finish(ok) {
-      reply(ok ? Response.json({ needsFirst: false, teammates: [{ name: "codex", label: "Codex", isDefault: true, canWork: true }] })
+      reply(ok ? Response.json({ needsFirst: false, teammates: [{ name: "a".repeat(32), botId: "a".repeat(32), handle: "codex", label: "Codex", isDefault: true, canWork: true }] })
         : Response.json({ error: "Failed on east" }, { status: 503 }));
     } });
   } finally {
@@ -185,7 +185,7 @@ for (const first of [false, true]) for (const back of [false, true]) for (const 
       expect(current.isConnected && name() === current && current.value === "Later").toBe(true);
       expect(count()).toBe(before);
       expect(prompts.length).toBe(1);
-      expect(writes).toEqual(first ? ["POST /api/profiles/east/teammates/first"] : [
+      expect(writes).toEqual(first ? ["POST /api/profiles/east/teammates/first", ...(ok ? ["PUT /api/avatars/" + "a".repeat(32)] : [])] : [
         "POST /api/profiles/east/huddle-presets",
         ...(ok ? ["PUT /api/avatars/engineer", "POST /api/profiles/east/teammates/default"] : []),
       ]);

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FAKE_CLAUDE, until } from "./daemon";
-import { startRoomDaemon as startDaemon } from "./huddle-bots";
+import { defaultId, startRoomDaemon as startDaemon } from "./huddle-bots";
 import { parseTicketFile } from "./files";
 import { phone, writeRemoteJson } from "./phone";
 
@@ -23,7 +23,7 @@ test("stale chat and browser edits stay locked through pause until the provider 
     writeRemoteJson(d.home, true);
     await d.api("POST", "/api/profiles", { name: "Lock", path: d.project });
     const base = "/api/profiles/lock/tickets";
-    const { id } = (await d.api("POST", base, { title: "Lock settings", provider: "claude" })).data;
+    const { id } = (await d.api("POST", base, { teammate: defaultId, title: "Lock settings", provider: "claude" })).data;
     const path = `${base}/${id}`;
     const chat = (text: string) => d.api("POST", path + "/chat", { text });
     const patch = (body: object) => phone(d, "PATCH", path, body);

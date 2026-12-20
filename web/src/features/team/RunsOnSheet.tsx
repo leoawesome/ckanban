@@ -43,7 +43,7 @@ export function RunsOnCard({ ais, value, open, onOpen, label = "Runs on", action
   const mate = who?.teammate;
   const body = (
     <>
-      {mate ? <TeammateAvatar name={mate} ai={value.provider} size={40} /> : <TeammateAvatar name={value.provider} size={40} />}
+      {mate ? <TeammateAvatar name={mate} ai={value.provider} size={40} /> : null}
       <span className="ro-card-text">
         <span className="ro-card-k">{label}</span>
         {!who && <span className="ro-card-v"><b>{lead}</b>{rest.length > 0 && <span className="muted"> · {rest.join(" · ")}</span>}</span>}
@@ -133,7 +133,6 @@ function AiHead({ ai }: { ai: RunsOnAi }) {
   const { st, hint } = useAiState(ai);
   return (
     <div className={`ro-ai${ai.ready ? "" : " off"}`}>
-      <TeammateAvatar name={ai.id} size={24} />
       <span className="ro-ai-name">{AI_NAMES[ai.id]}</span>
       <span className={`ro-state ${st.tone}`}>{st.label}</span>
       {hint && <span className="ro-hint">{hint}</span>}
@@ -146,7 +145,6 @@ function AiRow({ ai, on, onPick }: { ai: RunsOnAi; on: boolean; onPick: () => vo
   return (
     <button type="button" role="radio" aria-checked={on} className={`ro-airow${on ? " on" : ""}${ai.ready ? "" : " off"}`} onClick={onPick}
       title={hint ?? undefined}>
-      <TeammateAvatar name={ai.id} size={26} />
       <span className="ro-airow-text">{AI_NAMES[ai.id]}<span className={`ro-state ${st.tone}`}>{st.label}</span></span>
     </button>
   );

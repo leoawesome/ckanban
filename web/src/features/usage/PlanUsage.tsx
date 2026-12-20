@@ -4,7 +4,6 @@ import { machine } from "../../lib/host";
 import { useNow } from "../../hooks/useNow";
 import type { UsageState } from "../../hooks/useUsage";
 import { reloadProviders, useProviders } from "../../hooks/useProviders";
-import { AvatarFace, useAvatar } from "../avatar/AvatarFace";
 import { cellReset, claudeRows, foldMeters, meterPercent, meterSays, meterText, meterTip, moreUsageAlert, noteText, otherRows, rowChips, runsLine, settleRows, type PlanCell, type PlanRow } from "./planRows";
 import { staleNote, usageError, usageTone } from "./usage";
 
@@ -34,15 +33,6 @@ export function useUsageSummary(state: UsageState) {
 
 export const reloadAll = (state: UsageState) => { state.load(); reloadProviders(); };
 
-export function RowFace({ row, size }: { row: PlanRow; size: number }) {
-  const look = useAvatar(row.bot);
-  return (
-    <span className="plan-face" aria-hidden>
-      <AvatarFace look={look} size={size} />
-    </span>
-  );
-}
-
 export function UsageMeters({ rows, onOpen, open }: { rows: PlanRow[]; onOpen: () => void; open: boolean }) {
   const now = useNow();
   const { shown, more } = foldMeters(rows);
@@ -58,8 +48,7 @@ export function UsageMeters({ rows, onOpen, open }: { rows: PlanRow[]; onOpen: (
           <span key={r.key} className="plan-meter-wrap">
             <button type="button" className={`plan-meter ${tone}`} aria-haspopup="dialog" aria-expanded={open}
               aria-label={meterSays(r)} aria-describedby={id} onClick={onOpen}>
-              <RowFace row={r} size={20} />
-              {meterText(r)}
+              {r.name} {meterText(r)}
             </button>
             {!open && (
               <span className="plan-tip" role="tooltip" id={id}>
@@ -97,7 +86,6 @@ function Row({ row, now }: { row: PlanRow; now: number }) {
   const body = (
     <>
       <span className="plan-who">
-        <RowFace row={row} size={28} />
         <span className="plan-id">
           <span className="plan-name">{row.name}</span>
           {row.plan && <span className="plan-plan">{row.plan}</span>}

@@ -175,7 +175,7 @@ export type BusEvent =
   | { type: "huddle.session"; profile: string; huddleId: string; handle: string }
   | { type: "chat.updated"; profile: string; id: string; chat: QuickChat | null }
   | { type: "floating-ais.updated" }
-  | { type: "chat.draft"; profile: string; id: string; text: string; final?: string }
+  | { type: "chat.draft"; chatFace?: string; profile: string; id: string; text: string; final?: string }
   | { type: "chat.activity"; profile: string; id: string; activity: string | null }
   | { type: "context.updated"; profile: string; kind: "ticket" | "chat"; id: string };
 

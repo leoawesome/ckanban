@@ -12,7 +12,12 @@ const MAX_KEPT = 8;
 function ask(slug: string, id: string, key: string): Promise<DeskOptions> {
   const k = `${slug}/${id}`, have = kept.get(k);
   if (have && have.key === key && Date.now() - have.at < FRESH_MS) return have.ask;
-  const p = api.deskOptions(slug, id);
+  const p = api.deskOptions(slug, id).then(data => {
+    const options = data.options.filter(o => o.kind !== "ai");
+    const ids = new Set(options.map(o => o.who));
+    return { ...data, options, likely: data.likely && ids.has(data.likely) ? data.likely : null,
+      resting: (data.resting ?? []).map(r => ({ ...r, who: r.who.filter(id => ids.has(id) || id === data.who) })).filter(r => r.who.length) };
+  });
   kept.delete(k);
   kept.set(k, { key, at: Date.now(), ask: p });
   p.catch(() => { if (kept.get(k)?.ask === p) kept.delete(k); });

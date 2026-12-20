@@ -899,11 +899,13 @@ impl RunLoop {
         }));
         // The AI of the ticket's conversation, saved when its first conversation starts (a Planning chat counts): it
         // can't change afterwards, and the chat history is read with it.
-        if t.s("conversationProvider").is_none_or(str::is_empty) {
+        let t = if t.s("conversationProvider").is_none_or(str::is_empty) {
             let mut mark = obj(json!({ "conversationProvider": prep.provider.id() }));
             mark.extend(self.desk_mark(&slug, &t, prep.provider.id()));
-            self.patch_quiet(&slug, &id, mark);
-        }
+            self.patch_quiet(&slug, &id, mark)?
+        } else {
+            t
+        };
         if chat.as_ref().is_some_and(|c| c.team_chat) {
             add(&mut prep.system_prompt, crate::prompts::rules::CREATE_TEAMMATE.into());
         }
@@ -961,7 +963,25 @@ impl RunLoop {
             me.on_waiting(&r, &lv, tasks)
         });
         let watch = RunWatch { on_event, on_waiting: Some(on_waiting), stall_ms: self.stall_ms(&prep.profile), on_stall: Some(on_stall) };
+        // A profile can change during preparation. Keep the checked revision
+        // through dispatch so a stale prompt cannot go to the previous agent.
+        let guard = if t.s("teammate").is_some_and(crate::team::memory::personal_id) {
+            let guard = self.who(&slug).and_then(|w| {
+                self.check_agent(&t, &w, Some(prep.provider.id())).ok()?;
+                crate::team::bots::Store::new(&self.root).guard_revision(w.core_revision).ok()
+            });
+            if guard.is_none() {
+                let msg = "The teammate changed. Check the ticket desk before trying again.";
+                self.note(&slug, &id, msg);
+                let mut end = self.end_status(run);
+                end.extend(obj(json!({ "outcome": "failed", "error": msg, "lastActivity": null })));
+                self.patch_quiet(&slug, &id, end);
+                return None;
+            }
+            guard
+        } else { None };
         let handle = Arc::new(prep.provider.start(setup, watch));
+        drop(guard);
         // A Stop that came while the run got ready (after the last stop check, before there was a handle) only set
         // `stop_requested`: act on it now. Set and read under one lock, so `stop_run` either sees the handle or this
         // sees its request (a second stop does nothing).
@@ -2018,11 +2038,14 @@ mod one_session_prompt_tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn personal_ticket_refreshes_notes_on_resume() {
-        use crate::team::bots::{Store, Page};
+        use crate::team::bots::{Agent, Page, Profile, Store};
         let (d, core, runs) = board();
         let store = Store::new(d.path());
         store.initialize().unwrap();
-        let id = store.list(Some("b")).unwrap().bots[0].id.clone();
+        let id = store.put(store.list(None).unwrap().revision, None, Profile {
+            name: "mia".into(), label: "Mia".into(), does: String::new(),
+            agent: Agent { provider: "claude".into(), model: None, effort: None },
+        }, &[]).unwrap();
         let rev = store.get(&id, Page::Soul).unwrap().revision;
         store.update(&id, Page::Soul, rev, "Speak quietly".into()).unwrap();
         store.update(&id, Page::BoardMemory("elsewhere"), 0, "Other project".into()).unwrap();

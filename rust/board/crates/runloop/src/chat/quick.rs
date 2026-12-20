@@ -206,7 +206,7 @@ impl QuickChats {
             "createdAt": now, "updatedAt": now, "started": false, "ticketId": null, "error": null,
         }));
         // With the same teammate, in the conversation that already has its words.
-        for k in ["teammate", "teammateAt", "teammateLabel", "conversationWith"] {
+        for k in ["ai", "botSeat", "teammate", "teammateAt", "teammateLabel", "conversationWith"] {
             if let Some(v) = c.get(k) {
                 next.insert(k.into(), v.clone());
             }
@@ -294,6 +294,7 @@ impl QuickChats {
         // The teammate the chat is with sits at the new ticket's desk (an AI's own is found by the AI alone).
         let mut cards = Map::new();
         let talk = self.talk(slug, &c);
+        self.check_conversion(slug, &c, &talk)?;
         if let Some(row) = talk.row.filter(|_| talk.face.starts_with(ckanban_core::floating_ais::TEAMMATE_PREFIX)) {
             cards.insert("teammate".into(), row.get("name").cloned().unwrap_or(Value::Null));
             cards.insert("teammateAt".into(), json!(crate::tickets::writer::now()));

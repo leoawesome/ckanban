@@ -59,7 +59,7 @@ impl Team {
         if presets::is_reserved(&handle) {
             return Err(Fail::new(400, format!("\"{handle}\" is reserved; pick another name")));
         }
-        if ai_id(&handle).is_some_and(|other| other != ai) {
+        if !self.personal_enabled() && ai_id(&handle).is_some_and(|other| other != ai) {
             return Err(Fail::new(409, format!("@{handle} is the name of another AI's teammate; pick another name")));
         }
         if self.personal_enabled() {

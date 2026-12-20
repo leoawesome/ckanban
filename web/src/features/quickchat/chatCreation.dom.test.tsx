@@ -10,19 +10,24 @@ const { createElement, act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { QuickChatPane } = await import("./QuickChat");
 
-test.each(["Bravo", "new draft", "normal", "new empty", "new edited", "existing empty", "existing edited"])("quick chat send with %s", async mode => {
+test.each(["Bravo", "new draft", "normal", "new empty", "new edited", "existing empty", "existing edited", "existing switched", "existing stale", "existing missing"])("quick chat send with %s", async mode => {
   const existing = mode.startsWith("existing");
   const timeout = existing || mode === "new empty" || mode === "new edited";
-  const key = "ckanban.chat.sample";
+  const key = "ckanban.chat.sample|teammate:pip";
   localStorage.clear();
   const at = new Date().toISOString();
-  const chat = (id: string) => ({ id, title: id, face: "claude", updatedAt: at, createdAt: at });
+  let face = "teammate:pip";
+  const chat = (id: string) => ({ id, title: id, face, updatedAt: at, createdAt: at });
   let finish!: () => void;
   let sends = 0;
   const urls: string[] = [];
   const bodies: unknown[] = [];
   const original = globalThis.fetch;
   globalThis.fetch = (async (url: string, options: RequestInit = {}) => {
+    if (options.method === "PATCH") {
+      bodies.push(JSON.parse(String(options.body)));
+      return Response.json({ error: "This chat changed teammates." }, { status: 409 });
+    }
     if (url.split("?")[0]!.endsWith("/chats") || url.endsWith("/messages")) {
       if (options.method !== "POST") return Response.json({ chats: [chat("Bravo")], next: null });
       sends++;
@@ -30,6 +35,8 @@ test.each(["Bravo", "new draft", "normal", "new empty", "new edited", "existing 
       bodies.push(JSON.parse(String(options.body)));
       if (timeout && sends === 2) return Response.json(chat("Created"));
       await new Promise<void>(resolve => { finish = resolve; });
+      if (mode === "existing stale" || mode === "existing switched") return Response.json({ error: "This chat changed teammates." }, { status: 409 });
+      if (mode === "existing missing") return Response.json({ code: "owner-missing", error: "Choose a teammate" }, { status: 409 });
       if (timeout) return Response.json({ error: "offline" }, { status: 504 });
       return { ok: true, json: async () => chat("Created") };
     }
@@ -49,7 +56,7 @@ test.each(["Bravo", "new draft", "normal", "new empty", "new edited", "existing 
   };
   try {
     root.render(createElement(QuickChatPane, {
-      profile: { slug: "sample" } as Profile, phone: true, ai: "claude", ais: null,
+      profile: { slug: "sample" } as Profile, phone: true, ai: "teammate:pip", ais: [{ id: "teammate:pip", name: "Pip", teammate: "pip", kind: "claude" } as any],
       onSwitchAi() {}, onChoose() {}, onOpenTicket() {},
     }));
     // Wait for the initial chat list and its default pick before starting a send.
@@ -71,12 +78,56 @@ test.each(["Bravo", "new draft", "normal", "new empty", "new edited", "existing 
       document.querySelector<HTMLButtonElement>(".qc-row")!.click();
       await wait(() => host.querySelector(".qc-title")?.textContent === "Bravo");
     }
-    const draft = mode === "normal" || mode.endsWith("empty") ? "" : "Only here\n![image](/api/attachments/photo.png)";
+    const draft = mode === "normal" || mode.endsWith("empty") || mode === "existing stale" || mode === "existing missing" ? "" : "Only here\n![image](/api/attachments/photo.png)";
     if (draft) type(draft);
     if (draft) await wait(() => box().value === draft);
+    if (mode === "existing switched") {
+      root.render(null);
+      await wait(() => !box());
+    }
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     try { await act(async () => { finish(); }); }
     finally { Reflect.deleteProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT"); }
+    if (mode === "existing switched") {
+      face = "teammate:blue";
+      root.render(createElement(QuickChatPane, {
+        profile: { slug: "sample" } as Profile, phone: true, ai: face,
+        ais: [{ id: face, name: "Blue", teammate: "blue", kind: "claude" } as any],
+        onSwitchAi() {}, onChoose() {}, onOpenTicket() {},
+      }));
+      await wait(() => box()?.value === draft && host.querySelector(".send-recovery"));
+      host.querySelector<HTMLButtonElement>('[aria-label="Retry failed message"]')!.click();
+      await Promise.resolve();
+      expect(sends).toBe(1);
+      await wait(() => document.body.textContent?.includes("Send to Blue"));
+      Array.from(document.querySelectorAll("button")).find(b => b.textContent?.startsWith("Cancel"))!.click();
+      await wait(() => !document.body.textContent?.includes("Send to Blue"));
+      type(draft + " edited");
+      host.querySelector<HTMLButtonElement>(".composer button[aria-label='Send']")!.click();
+      await wait(() => document.body.textContent?.includes("Send to Blue"));
+      expect(sends).toBe(1);
+      Array.from(document.querySelectorAll("button")).find(b => b.textContent === "Send to Blue")!.click();
+      await wait(() => sends === 2);
+      expect(bodies[1]).toMatchObject({ text: draft + " edited", expectedFace: face });
+      expect(host.querySelector(".send-recovery")?.textContent).toContain(first);
+      host.querySelector<HTMLButtonElement>(".send-recovery button:last-child")!.click();
+      await wait(() => !host.querySelector(".send-recovery"));
+      return;
+    }
+    if (mode === "existing stale") {
+      expect(box().value).toBe(first);
+      expect(sends).toBe(1);
+      return;
+    }
+    if (mode === "existing missing") {
+      expect(host.textContent).toContain("Continue with Pip");
+      expect(box()).toBeNull();
+      Array.from(host.querySelectorAll("button")).find(b => b.textContent === "Continue with Pip")!.click();
+      await wait(() => bodies.length === 2);
+      expect(bodies[1]).toEqual({ ai: "teammate:pip", expectedFace: "teammate:pip" });
+      expect(sends).toBe(1);
+      return;
+    }
     if (mode === "normal") await wait(() => localStorage.getItem(key) === "Created");
     if (!existing) expect(localStorage.getItem(key)).toBe(mode === "normal" ? "Created" : mode === "Bravo" ? "Bravo" : "");
     expect(box().value).toBe(draft);
@@ -91,7 +142,7 @@ test.each(["Bravo", "new draft", "normal", "new empty", "new edited", "existing 
       expect(box().value).toBe(draft);
       if (!existing) expect(localStorage.getItem(key)).toBe(draft ? "" : "Created");
       expect(urls).toEqual(Array(2).fill("/api/profiles/sample/chats" + (existing ? "/Bravo/messages" : "")));
-      expect(bodies).toEqual(Array(2).fill({ text: first, ...(existing ? {} : { ai: "claude" }), typed: true, restartEligible: true, requestId: expect.any(String) }));
+      expect(bodies).toEqual(Array(2).fill({ text: first, ...(existing ? { expectedFace: "teammate:pip" } : { ai: "teammate:pip" }), typed: true, restartEligible: true, requestId: expect.any(String) }));
     } else expect(sends).toBe(1);
   } finally {
     root.unmount();

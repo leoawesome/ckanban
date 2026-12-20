@@ -74,8 +74,8 @@ export function RunSheet(props: SwitchProps) {
   return createPortal(<Modal title="Switch teammate" focusDialog onClose={onClose} className="run-sheet">
     <div className="run-rows">
       <div className="dk-here">
-        <DeskFace mate={deskMate(settings.who, settings)} size={48} />
-        <div><b>@{botName(settings.who)}</b><span className="muted">{settings.effective.text}</span></div>
+        {settings.who && <DeskFace mate={deskMate(settings.who, settings)} size={48} />}
+        <div><b>{settings.who ? "@" + botName(settings.who) : "Unassigned"}</b><span className="muted">{settings.effective.text}</span></div>
       </div>
       <p role="status">{pausing ? "Waiting for work to pause…" : onPause
         ? "Pause this run before changing the teammate, model or effort."
@@ -115,7 +115,7 @@ function Picker({ profile, ticket, settings, onClose }: SwitchProps) {
   const [savedOnly, setSavedOnly] = useState(false);
   const [failure, setFailure] = useState("");
   const choices = new Map(list.map(m => [m.name, m.runsOn.ai]));
-  choices.set(settings.who, settings.ai);
+  if (choices.has(settings.who)) choices.set(settings.who, settings.ai);
   const ai = choices.get(who) ?? settings.ai;
   const mate = list.find(m => m.name === who);
   const option = options?.options.find(o => o.who === who);

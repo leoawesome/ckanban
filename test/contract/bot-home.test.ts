@@ -101,8 +101,8 @@ test("one home across Agent changes, separate projects across restart", async ()
         : { pending: ["recover-blue"] };
       writeFileSync(file, JSON.stringify({ ...saved, ...held }));
       writeFileSync(join(dir, "ordinary.json"), JSON.stringify({
-        id: "ordinary", firstMessage: "Ask only", createdAt: saved.createdAt, updatedAt: saved.updatedAt,
-        sessionId: crypto.randomUUID(), started: false, pending: ["ordinary-" + board],
+        id: "ordinary", teammate: id, firstMessage: "Ask only", createdAt: saved.createdAt, updatedAt: saved.updatedAt,
+        sessionId: crypto.randomUUID(), started: false, pending: [{ face: "teammate:" + id, prompt: "ordinary-" + board }],
       }));
     }
     await d.respawn();

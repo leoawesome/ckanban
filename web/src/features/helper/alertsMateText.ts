@@ -12,7 +12,8 @@ export interface AlertsMateWords {
 
 export function alertsMateWords(by: ByTeammate | null | undefined): AlertsMateWords {
   const name = by?.name || null;
-  return { name, who: name ? `@${name}` : "your teammate", Who: name ? `@${name}` : "Your teammate" };
+  const handle = name && /^[0-9a-f]{32}$/.test(name) ? by?.label : name;
+  return { name, who: handle ? `@${handle}` : "your teammate", Who: handle ? `@${handle}` : "Your teammate" };
 }
 
 /** The server's line while all is well: "@scout is watching, checked 2:41, 3 wait on you" (rust helper/runner.rs `status`). */

@@ -24,6 +24,8 @@ beforeAll(async () => {
       mkdirSync(join(profile, "schedules"), {recursive:true});
       const createdAt = new Date().toISOString();
       writeFileSync(join(profile,"profile.json"), JSON.stringify({name:"Accounts",slug:SLUG,path:project,createdAt,baseBranch:""}));
+      // The saved global teammate migrates. The board-only reader keeps its old assignments.
+      writeFileSync(join(home, "huddle-presets.json"), JSON.stringify([{ name: "pip", aiOf: "claude", provider: "claude" }]));
       writeFileSync(join(profile,"huddle-presets.json"), JSON.stringify([{name:"reader",provider:"claude",model:"opus",account:"b",prompt:"Read the notes."}]));
       writeFileSync(join(profile,"schedules","read0001.json"), JSON.stringify({
         id:"read0001", name:"Read", title:"Read", body:"Notes", cron:"0 9 * * *", enabled:false, mode:"auto",
@@ -50,7 +52,8 @@ beforeAll(async () => {
   });
   await until(() => existsSync(join(d.home,"bots-v1/active/index.json")),45000,"upgraded");
   const people = (await d.api("GET", `/api/profiles/${SLUG}/teammates`)).data;
-  const name = people.teammates.find((x:any) => x.runsOn.ai === "claude").botId;
+  expect(people.teammates).toMatchObject([{ handle: "pip", origin: "claude", runsOn: { ai: "claude" } }]);
+  const name = people.teammates[0].botId;
   expect((await d.api("POST", `/api/profiles/${SLUG}/teammates/default`, {name,scope:"board"})).status).toBe(200);
   await until(async () => (await d.api("GET", "/api/board-browsers")).data.boardBrowsers.length === 1, 15_000, "the one-time browser setup");
   expect((await phone(d, "PATCH", "/api/board-browsers", { ownChrome: true })).status).toBe(200);

@@ -21,6 +21,7 @@ export interface LayerInfo {
 
 /** A huddle role preset, a "teammate" in the UI (src/huddle/huddle-presets.ts). */
 export interface HuddlePreset extends LayerInfo {
+  botId?: string;
   /** The @handle: the teammate's only name. */
   name: string;
   /** Gone from the server (the handle is the only name); older daemons and proposal cards may still send it. */
@@ -488,6 +489,7 @@ export interface HuddleMessage {
 
 /** One teammate from GET /teammates: who it is, what it runs on and whether it can work now. */
 export interface Teammate {
+  origin?: ProviderId | null;
   botId?: string;
   handle?: string;
   eligibleDefault?: boolean;
@@ -533,7 +535,7 @@ export interface PlaceCounts { desks: number; visiting: number; meetings: number
 /** GET /api/profiles/:slug/teammates: the board's teammates, the default one first. */
 export interface Teammates {
   defaultProblem?: string | null;
-  legacyOwners?: { name: string; label: string; hidden: boolean }[];
+  legacyOwners?: { botId?: string | null; origin?: ProviderId | null; name: string; label: string; hidden: boolean }[];
   coreAgent?: string | null;
   coreRevision?: number;
   boardOverride?: string | null;

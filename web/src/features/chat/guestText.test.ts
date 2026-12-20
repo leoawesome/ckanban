@@ -18,22 +18,18 @@ const opts: GuestOptions = {
   readOnlyWhy: null,
 };
 
-test("picker: AIs first in a fixed order, then teammates, greyed with a short reason", () => {
+test("picker: only teammates, greyed with a short reason", () => {
   const r = guestRows(opts, "");
-  expect(r.ais.map((x) => x.handle)).toEqual(["codex", "gemini", "grok", "claude"]);
-  expect(r.ais[0]).toMatchObject({ sub: "Codex · GPT-6.1 Sol · ready", off: null, joined: true });
-  expect(r.ais[1]).toMatchObject({ sub: "Gemini · not signed in", off: "not signed in" });
-  expect(r.ais[2].off).toBe("at its limit till 16:00");
-  expect(r.ais[3].sub).toBe("Claude · Opus 5.5 · ready");
+  expect(r.ais).toEqual([]);
   expect(r.teammates[0].sub).toBe("Claude · Opus 5.5 · Finds bugs in a change.");
   expect(r.teammates[1]).toMatchObject({ off: "not signed in", sub: "Codex · not signed in" });
 });
 
 test("picker: the query keeps prefix matches first, then the ones containing it", () => {
   const r = guestRows(opts, "co");
-  expect(r.ais.map((x) => x.handle)).toEqual(["codex"]);
+  expect(r.ais.map((x) => x.handle)).toEqual([]);
   expect(r.teammates.map((x) => x.handle)).toEqual(["codex-fan"]);
-  expect(guestRows(opts, "ex").ais.map((x) => x.handle)).toEqual(["codex"]);
+  expect(guestRows(opts, "ex").ais.map((x) => x.handle)).toEqual([]);
   expect(guestRows(null, "").ais).toEqual([]);
 });
 
@@ -47,7 +43,7 @@ test("short reasons and the read-only line never say main ticket", () => {
   expect(readOnlyLine(false, "read only in Planning")).toBeNull();
 });
 
-const turn = (x: Partial<GuestTurn>): GuestTurn => ({ id: "g1", key: "codex", kind: "ai", ai: "codex", at: "2026-12-16T14:12:00Z", text: "@codex look", status: "done", ...x });
+const turn = (x: Partial<GuestTurn>): GuestTurn => ({ id: "g1", key: "Codex", kind: "teammate", ai: "codex", at: "2026-12-16T14:12:00Z", text: "@codex look", status: "done", ...x });
 
 test("the turns key moves when a turn changes state, not otherwise", () => {
   const a = guestTurnsKey([turn({ status: "working" })]);
@@ -117,7 +113,7 @@ const known = [{ who: "dev" }, { who: "hoot", ai: "codex" }, { who: "gemini", ai
 test("who gets the message: the first known name anywhere, as the server reads it", () => {
   expect(aimedAt("@Reviewer fix it", known)).toBe("reviewer");
   expect(aimedAt("can you ask @gemini to check, then @reviewer", known)).toBe("gemini");
-  expect(aimedAt("@codex look", known)).toBe("hoot");
+  expect(aimedAt("@codex look", known)).toBeNull();
   // Whoever sits here, named first, gets it.
   expect(aimedAt("@dev is @gemini right?", known)).toBe("dev");
   for (const none of ["fix it", "", "@nobody hi", "mail a@gemini.com", "`@gemini` in code", "```\n@gemini\n```", "> @gemini said so", "@gemini/pkg", "/model @gemini"]) expect([none, aimedAt(none, known)]).toEqual([none, null]);
@@ -126,7 +122,7 @@ test("who gets the message: the first known name anywhere, as the server reads i
 test("asking a teammate swaps the @ in front; whoever sits here needs one only when the text names somebody else", () => {
   expect(aim("", "hoot", "dev", known)).toBe("@hoot ");
   expect(aim("fix it", "hoot", "dev", known)).toBe("@hoot fix it");
-  expect(aim("@codex fix it", "hoot", "dev", known)).toBe("@hoot fix it");
+  expect(aim("@codex fix it", "hoot", "dev", known)).toBe("@hoot @codex fix it");
   expect(aim("@hoot fix it", "reviewer", "dev", known)).toBe("@reviewer fix it");
   expect(aim("@hoot fix it", "dev", "dev", known)).toBe("fix it");
   expect(aim("ask @gemini too", "dev", "dev", known)).toBe("@dev ask @gemini too");

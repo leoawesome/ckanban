@@ -15,7 +15,7 @@ const { TicketDrawer } = await import("./TicketDrawer");
 const { onlyBaseLayers } = await import("../../lib/layers");
 
 const profile = { slug: "sample", provider: "claude" } as Profile;
-const ticket = { id: "sample", title: "A full title", body: "Original", status: "planning", tags: [], createdAt: new Date().toISOString() } as unknown as Ticket;
+const ticket = { id: "sample", teammate: "claude", title: "A full title", body: "Original", status: "planning", tags: [], createdAt: new Date().toISOString() } as unknown as Ticket;
 const writes: unknown[] = [];
 globalThis.fetch = (async (url: string, init?: RequestInit) => {
   if (init?.method === "PATCH") writes.push(JSON.parse(String(init.body)));

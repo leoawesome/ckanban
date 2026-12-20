@@ -1,9 +1,7 @@
 //! `GET`/`PUT /api/floating-ais?profile=<board>`: who can float as a chat on that board, with the user's choice
-//! (`ckanban_core::floating_ais`, `floating-ais.json`: one choice for every board). First the AIs on this Mac, each as
-//! its own teammate, then the board's other teammates by name, off until switched on.
-//! Without a board only the AIs. Nothing is probed on a request: whether each AI is installed and signed in comes from
-//! `/api/providers`' kept probe (`Catalog`), Claude’s sign-in from the board's background check
-//! (`ClaudeLogin`), who can work now from memory (`Team::work`), and the teammates from small files.
+//! (`ckanban_core::floating_ais`, `floating-ais.json`: one choice for every board). Permanent IDs only on upgraded boards.
+//! The pre-ID list remains available for explicit registry rollback.
+//! Availability comes from the kept provider probe and the board’s sign-in checks.
 
 #[cfg(test)]
 use std::path::Path;
@@ -32,7 +30,10 @@ fn text<'a>(m: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
 
 /// The list from what the board keeps. `kept`: the AIs' probe. Blocking (small files).
 fn faces(team: &Team, slug: Option<&str>, kept: &[Value], login: Option<bool>) -> Faces {
-    let who = slug.filter(|s| team.has_board(s)).map(|s| team.who(s));
+    let board = slug.filter(|s| team.has_board(s));
+    let roster = ckanban_board::quickchat::ai::roster(team, board);
+    let personal = roster.personal;
+    let who = board.map(|_| roster);
     let entry = |ai: &str| kept.iter().find(|e| e.get("id").and_then(Value::as_str) == Some(ai));
     let installed = |ai: &str| entry(ai).is_some_and(|e| e.get("installed") == Some(&Value::Bool(true)));
     let one = |id: String, ai: &str, row: Option<&Map<String, Value>>| {
@@ -52,7 +53,7 @@ fn faces(team: &Team, slug: Option<&str>, kept: &[Value], login: Option<bool>) -
         })
     };
     let ais = std::iter::once(CLAUDE).chain(OTHER_AIS).filter(|ai| installed(ai));
-    let mut list: Vec<Value> = ais.filter(|_| !who.as_ref().is_some_and(|w| w.personal)).map(|ai| one(ai.to_string(), ai, who.as_ref().and_then(|w| w.of_ai(ai)))).collect();
+    let mut list: Vec<Value> = ais.filter(|_| !personal).map(|ai| one(ai.to_string(), ai, who.as_ref().and_then(|w| w.of_ai(ai)))).collect();
     if let Some(w) = &who {
         let infos = team.ais();
         let mut rows: Vec<_> = w.rows.iter().filter(|r| ai_of(r).is_none() && text(r, "name").is_some_and(|n| n != MAIN_PRESET)).map(|r| runs_on(r, &infos)).collect();
@@ -60,10 +61,10 @@ fn faces(team: &Team, slug: Option<&str>, kept: &[Value], login: Option<bool>) -
         list.extend(rows.iter().map(|r| one(teammate_id(text(r, "name").unwrap_or("")), text(r, "provider").unwrap_or(CLAUDE), Some(r))));
     }
     let listed = list.iter().filter_map(|a| a.get("id").and_then(Value::as_str)).map(str::to_string).collect();
-    Faces { list, here: Here { listed }, who }
+    Faces { list, here: Here { listed, personal }, who }
 }
 
-/// `faces` for board `slug` (None: the AIs alone). Waits only for the board's first probe after a start.
+/// `faces` for board `slug` (None: empty on ID-based boards). Waits only for the board's first probe after a start.
 pub async fn of_board(catalog: &Arc<Catalog>, team: &Arc<Team>, slug: Option<String>) -> Faces {
     let kept = match catalog.kept() {
         Some(k) => k,
@@ -86,17 +87,17 @@ impl Faces {
         let Some(w) = self.who.as_ref().filter(|w| w.personal) else {
             return choice.renamed(|n| self.renamed(n));
         };
-        for origin in [CLAUDE, "codex"] {
-            let Some(id) = w.origins.get(origin) else { continue };
-            let face = teammate_id(id);
-            if choice.order.contains(&face) {
+        for face in &self.here.listed {
+            if choice.order.contains(face) {
                 continue;
             }
-            if !choice.off.iter().any(|x| x == origin) && !choice.on.contains(&face) {
+            // Only immutable upgrade links can inherit an older software choice.
+            let origin = w.origins.iter().find(|(_, id)| Some(id.as_str()) == ckanban_core::floating_ais::teammate_of(face)).map(|(ai, _)| ai);
+            let at = origin.and_then(|ai| choice.order.iter().position(|x| x == ai || (ai == CLAUDE && ckanban_core::floating_ais::is_claude(x))));
+            if !choice.off.contains(face) && !origin.is_some_and(|ai| choice.off.contains(ai)) && !choice.on.contains(face) {
                 choice.on.push(face.clone());
             }
-            let at = choice.order.iter().position(|x| x == origin || (origin == CLAUDE && ckanban_core::floating_ais::is_claude(x)));
-            choice.order.insert(at.unwrap_or(choice.order.len()), face);
+            choice.order.insert(at.unwrap_or(choice.order.len()), face.clone());
         }
         choice
     }
@@ -147,6 +148,10 @@ mod tests {
         );
         let kept = [json!({ "id": "claude", "installed": true }), json!({ "id": "codex", "installed": true, "signedIn": false }), json!({ "id": "gemini", "installed": false })];
         let login = Some(true);
+        assert!(faces(&t, Some("kb"), &kept, login).list.is_empty(), "no software faces while waiting for the registry");
+        let registry = _d.path().join("bots-v1/active");
+        std::fs::create_dir_all(&registry).unwrap();
+        std::fs::write(registry.join("index.json"), json!({"version":1,"revision":1,"enabled":false,"upgraded":false,"bots":[]}).to_string()).unwrap();
         let f = faces(&t, Some("kb"), &kept, login);
         assert_eq!(f.here.listed, ["claude", "codex", "teammate:rex"]);
         // An older version's file: A off, B on, and Codex first. A teammate switched on before it was renamed.
@@ -160,5 +165,22 @@ mod tests {
         ]);
         // No board: the AIs alone.
         assert_eq!(faces(&t, None, &kept, login).here.listed, ["claude", "codex"]);
+    }
+
+    #[test]
+    fn only_never_listed_teammates_float_by_default() {
+        let mut w = Who::new(vec![], None, None);
+        w.personal = true;
+        let ids = ["teammate:editor", "teammate:reviewer", "teammate:grok"];
+        let faces = Faces { who: Some(Arc::new(w)), here: Here { personal: true, listed: ids.map(String::from).to_vec() }, list: ids.map(|id| json!({"id": id})).to_vec() };
+        let old = Choice::from_json(&json!({"order":["teammate:reviewer","teammate:editor"],"off":[]}));
+        let choice = faces.choice(old);
+        assert_eq!(choice.on, ["teammate:grok"]);
+        let empty = choice.merged(&json!({"on":[]}), &faces.here).unwrap();
+        assert_eq!(faces.answer(empty)["ais"], json!([
+            {"id":"teammate:reviewer","floating":false},
+            {"id":"teammate:editor","floating":false},
+            {"id":"teammate:grok","floating":false}
+        ]));
     }
 }

@@ -7,8 +7,6 @@ import type { TeamAi } from "../../lib/api/types/huddle";
 import type { ProviderInfo } from "../../lib/api/types/providers";
 import { machine } from "../../lib/host";
 import { PROVIDERS, type ProviderId } from "../../lib/models";
-import { useSavedAvatars } from "../avatar/AvatarFace";
-import { deskMate } from "../desk/desk";
 import { OptionRow } from "../desk/rows";
 import { aiOf, defaultModel, modelName } from "../team/runsOn";
 import { GetAi, aiHere } from "./GetAi";
@@ -32,7 +30,6 @@ export function AiSheet({ name, kept, ais, providers, value, onPick, onChecked, 
   onChecked: () => Promise<unknown>;
   onClose: () => void;
 }) {
-  const saved = useSavedAvatars();
   const [getting, setGetting] = useState<ProviderId | null>(null);
   return (
     <Modal title={`What does ${name} run on?`} onClose={onClose} className="jn-sheet">
@@ -43,7 +40,7 @@ export function AiSheet({ name, kept, ais, providers, value, onPick, onChecked, 
           const model = startModel(ais, id);
           return (
             <div key={id} className="jn-ai">
-              <OptionRow mate={deskMate(id, { saved })} title={SOFTWARE[id]}
+              <OptionRow title={SOFTWARE[id]}
                 sub={ready ? `${model ? `${model}. ` : ""}Signed in on this ${machine()}.` : here ? "Not signed in" : "Not installed yet"}
                 right={id === value ? <><CheckIcon size={16} /><span className="sr-only">Picked</span></> : ready ? null : <span className="jn-link">{here ? "Sign in" : "Install"}</span>}
                 onPick={() => (ready ? onPick(id) : setGetting(getting === id ? null : id))} />

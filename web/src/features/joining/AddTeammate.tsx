@@ -94,7 +94,7 @@ function Setup({ slug, onClose, onJoined, onOpen }: Props) {
   const name = typed?.trim().replace(/\s+/g, " ") || was;
   const handle = name === was ? free : handleOf(name) || freeName("teammate", taken);
   const problem = nameProblem(handle, taken);
-  const faceOf = (e: GalleryEntry | null) => (e ? galleryLook(e.name, saved) : NEW_LOOK);
+  const faceOf = (e: GalleryEntry | null) => (e ? galleryLook(e.name) : NEW_LOOK);
   const face = look ?? faceOf(entry);
 
   const boss = mates?.teammates.find((m) => m.isDefault) ?? null;
@@ -135,21 +135,23 @@ function Setup({ slug, onClose, onJoined, onOpen }: Props) {
     setBusy(true);
     setErr(null);
     try {
-      await api.saveHuddlePreset(slug, {
+      const created = await api.saveHuddlePreset(slug, {
         name: handle, label: name, ...on,
         ...(entry ? { prompt: entry.prompt, gallery: entry.name, mode: entry.mode, lead: entry.lead, canEdit: entry.canEdit, workspace: entry.workspace }
           : { prompt: promptFrom(name, own), does: own.trim().replace(/\s+/g, " ").slice(0, MAX_DOES), mode: "tagged", lead: false, canEdit: false, workspace: "shared" }),
       }, "global");
-      await saveAvatar(handle, face).catch(() => {});
+      // Older preset-only boards return no ID and keep looks under the preset handle.
+      const id = created?.botId ?? created?.name ?? handle;
+      await saveAvatar(id, face).catch(() => toast("Couldn’t save the face. Change it in Team."));
       // Nobody started at new tickets yet: they do.
-      if (mates && !mates.default) await api.setDefaultTeammate(slug, handle, "global").catch(() => {});
+      if (mates && !mates.default) await api.setDefaultTeammate(slug, id, "global").catch(() => {});
       if (!visit.current()) return;
       toast(<><b>@{handle}</b> joined. Call them over with @{handle} on any ticket.</>, {
         tone: "ok",
         // The first one has the new tickets and jobs, and nobody could take them over: no Undo (Team deletes or swaps it later).
-        action: !mates?.default ? undefined : { label: "Undo", run: () => { api.deleteHuddlePreset(slug, handle, "global").then((r) => { void dropLook(handle, r.presets).catch(() => {}); onJoined?.(null); }, (e) => toast((e as Error).message, { tone: "error" })); } },
+        action: !mates?.default ? undefined : { label: "Undo", run: () => { api.deleteHuddlePreset(slug, handle, "global").then((r) => { void dropLook(id, r.presets).catch(() => {}); onJoined?.(null); }, (e) => toast((e as Error).message, { tone: "error" })); } },
       });
-      onJoined?.(handle);
+      onJoined?.(id);
       onClose();
     } catch (e) {
       if (!visit.current()) return;

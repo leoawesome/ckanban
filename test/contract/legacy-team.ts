@@ -1,6 +1,6 @@
-// Contracts for the pre-ID workflow still apply during rollback. Use the real
-// upgrade first, then its on-disk routing switch. No server test flags.
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+// Contracts for the pre-ID workflow still apply during rollback. Old folders need the rollback
+// switch before startup because normal setup no longer creates provider rows.
+import { mkdirSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startDaemon, until, type Daemon, type StartOptions } from "./daemon";
 
@@ -13,7 +13,17 @@ export async function rollBackTeam(d: Daemon) {
 }
 
 export async function startLegacyDaemon(options?: StartOptions) {
-  const d = await startDaemon(options);
+  const d = await startDaemon({
+    ...options,
+    before(dirs) {
+      options?.before?.(dirs);
+      const active = join(dirs.home, "bots-v1/active");
+      if (existsSync(join(dirs.home, "profiles")) && !existsSync(active)) {
+        mkdirSync(active, { recursive: true });
+        writeFileSync(join(active, "index.json"), JSON.stringify({ version: 1, revision: 1, enabled: false, upgraded: false, bots: [] }));
+      }
+    },
+  });
   try {
     await rollBackTeam(d);
     return d;

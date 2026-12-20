@@ -146,8 +146,14 @@ impl QuickChats {
         let q = req.query.as_deref();
         if parts.len() == 3 && m == "GET" {
             let me = self.clone();
-            // `?ai=`: only the chats with that AI or teammate (every Claude chat is under `claude`).
+            // Historical IDs remain searchable after a teammate is hidden.
             let on = query_get(q, "ai").filter(|a| !a.is_empty());
+            if on.as_deref().is_some_and(|id| ckanban_core::floating_ais::teammate_of(id).is_none()) {
+                let (service, board) = (me.clone(), slug.clone());
+                if blocking(move || service.who(&board).is_some_and(|w| w.personal)).await.unwrap_or(true) {
+                    return err(400, "Choose a teammate with teammate:<id>");
+                }
+            }
             // No limit: every chat, for a page opened before the list came in pages.
             let search = query_get(q, "q").unwrap_or_default();
             let Some(limit) = query_get(q, "limit").or_else(|| (!search.is_empty()).then(|| CHAT_PAGE.to_string())) else {
@@ -180,7 +186,7 @@ impl QuickChats {
             let ai = match b.as_ref().and_then(|b| b.get("ai")) {
                 None | Some(Value::Null) => None,
                 Some(Value::String(a)) => Some(a.clone()),
-                Some(_) => return err(400, "ai must be an AI or teammate id, such as claude, codex or teammate:qa"),
+                Some(_) => return err(400, "Choose a teammate with teammate:<id>"),
             };
             let me = self.clone();
             let text = text_of(&b);
@@ -257,7 +263,7 @@ impl QuickChats {
                 let ai = match b.get("ai") {
                     None | Some(Value::Null) => None,
                     Some(Value::String(a)) => Some(a.clone()),
-                    Some(_) => return err(400, "ai must be an AI or teammate id, such as claude, codex or teammate:qa"),
+                    Some(_) => return err(400, "Choose a teammate with teammate:<id>"),
                 };
                 let rename = ai.is_none() || b.get("title").is_some();
                 let title = b.get("title").and_then(Value::as_str).map(str::to_string);
@@ -265,7 +271,7 @@ impl QuickChats {
                 blocking(move || {
                     let mut out = None;
                     if let Some(a) = &ai {
-                        out = Some(me.set_ai(&slug, &cid, a)?);
+                        out = Some(me.set_ai(&slug, &cid, a, b.get("expectedFace"))?);
                     }
                     if rename {
                         out = Some(me.rename(&slug, &cid, title.as_deref())?);
@@ -303,7 +309,7 @@ impl QuickChats {
                     {
                         return reply(409, block);
                     }
-                    let v = match me.send(&slug, Some(&cid), &text) {
+                    let v = match me.send_with(&slug, Some(&cid), &text, None, false, false, b.as_ref().and_then(|v| v.get("expectedFace"))) {
                         Ok(v) => v,
                         Err(e) => return from(e),
                     };
@@ -555,6 +561,10 @@ impl QuickChats {
     /// The conversation, newest last, paged like a ticket's. Blocking (reads the transcript).
     fn conversation(&self, sessions: &Arc<Sessions>, slug: &str, cid: &str, chat: &Map<String, Value>, q: Option<&str>) -> Reply {
         let sid = chat.get("sessionId").and_then(Value::as_str).unwrap_or("");
+        // PATCH changes the next recipient, never the session that produced a turn.
+        let face = |owner: Option<&Value>| owner.and_then(Value::as_str).filter(|s| !s.is_empty())
+            .map(ckanban_core::floating_ais::teammate_id);
+        let current_face = face(chat.get("conversationWith").or_else(|| chat.get("botId")));
         // From Claude's own file while it exists, else from the chat's run log.
         let log = self.activity_path(slug, cid);
         let parsed = sessions.cache.get(sid).or_else(|| crate::sessions::log_chat::read(&log)?.get(sid));
@@ -569,10 +579,13 @@ impl QuickChats {
                 for e in list {
                     let esid = e.get("sessionId").and_then(Value::as_str).unwrap_or("");
                     if let Some(p) = sessions.cache.get(esid).or_else(|| crate::sessions::log_chat::read(&log)?.get(esid)) {
+                        // Keep unknown earlier sessions explicitly neutral, even after another handoff.
+                        let earlier_face = json!(face(e.get("conversationWith")));
                         all.extend(p.entries.iter().map(|x| {
                             let mut x = x.clone();
                             if let Some(o) = x.as_object_mut() {
                                 o.shift_remove("rewind");
+                                o.insert("chatFace".into(), earlier_face.clone());
                             }
                             x
                         }));
@@ -604,6 +617,12 @@ impl QuickChats {
             .map(|e| {
                 let Some(o) = e.as_object() else { return e.clone() };
                 let mut o = o.clone();
+                // Board notes and inserted restart commands (no kind) have no teammate.
+                if matches!(o.get("kind").and_then(Value::as_str), Some("text" | "tool" | "agent" | "workflow"))
+                    && !o.contains_key("chatFace") && let Some(face) = &current_face
+                {
+                    o.insert("chatFace".into(), json!(face));
+                }
                 if let Some(w) = o.get("workflow").and_then(Value::as_object) {
                     let mut w = settle::settle_workflow(w, active, now);
                     w.shift_remove("script");

@@ -47,7 +47,7 @@ impl Store {
             let p = bot.profile;
             let mut row = serde_json::to_value(p.agent)?.as_object().unwrap().clone();
             row.extend(
-                json!({"name":bot.id,"botId":bot.id,"handle":p.name,"label":p.label,"does":p.does,"source":"global","providerPicked":true})
+                json!({"name":bot.id,"botId":bot.id,"origin":bot.origin,"handle":p.name,"label":p.label,"does":p.does,"source":"global","providerPicked":true})
                     .as_object()
                     .unwrap()
                     .clone(),
@@ -64,7 +64,7 @@ impl Team {
     }
     pub fn personal_enabled(&self) -> bool {
         let s = self.registry();
-        s.0.exists() && !matches!(s.status(), Ok((_, false)))
+        (self.require_registry || s.0.exists()) && !matches!(s.status(), Ok((_, false)))
     }
     pub(crate) fn personal_who(&self, slug: Option<&str>) -> Option<Who> {
         if !self.personal_enabled() {
@@ -90,7 +90,7 @@ impl Team {
         let _guard = self.naming_closed();
         let s = self.registry();
         let roster = s.list(None).map_err(conflict)?;
-        if first && (roster.upgraded || roster.revision != 1 || !roster.bots.is_empty()) {
+        if first && (roster.revision != 1 || !roster.bots.is_empty()) {
             return Err(Fail::new(409, "Already set up"));
         }
         let existing = id.map(|n| roster.select(n).map_err(|_| Fail::new(404, "Unknown bot ID"))).transpose()?;

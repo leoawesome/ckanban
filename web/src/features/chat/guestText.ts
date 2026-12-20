@@ -4,16 +4,15 @@ import type { DeskOption } from "../../lib/api/types/desk";
 import type { GuestFile, GuestOptions, GuestTurn } from "../../lib/api/types/guests";
 import { firstSentence } from "../team/teammateText";
 
-/** The AIs the picker lists first, in this order. */
-export const GUEST_AIS = ["codex", "gemini", "grok", "claude"] as const;
 const AI_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", gemini: "Gemini", grok: "Grok" };
 export const aiName = (ai: string) => AI_NAMES[ai] ?? ai;
 
 /** One row of the @ picker. `off`: why it can't be picked now (null: it can). */
 export type GuestRow = {
+  id?: string;
   handle: string;
   kind: "ai" | "teammate";
-  /** The AI it runs on, for the face (an AI's own look) or the teammate's badge. */
+  /** The software this teammate uses. */
   ai: string;
   sub: string;
   off: string | null;
@@ -46,28 +45,21 @@ function matching<T extends { handle: string }>(list: T[], q: string): T[] {
 }
 
 /**
- * The picker's guest rows for `@query`: the AIs first (Codex, Gemini, Grok, Claude), then the teammates (their AI,
+ * The picker's guest rows for `@query`: the teammates (their AI,
  * model and the first sentence of what they do). Whoever sits at the desk isn't in it (the server leaves them out). One that can't run stays in
  * the list, greyed, with the short reason ("not signed in", "at its limit till 16:00").
  */
 export function guestRows(o: GuestOptions | null, query: string): { ais: GuestRow[]; teammates: GuestRow[] } {
   if (!o) return { ais: [], teammates: [] };
   const joined = new Set((o.guests ?? []).map((g) => g.key));
-  const order = (id: string) => { const i = GUEST_AIS.indexOf(id as (typeof GUEST_AIS)[number]); return i < 0 ? GUEST_AIS.length : i; };
-  const ais = [...o.ais].sort((a, b) => order(a.id) - order(b.id)).map((a): GuestRow => {
-    const model = modelOnly(a.modelLabel, a.id);
-    const sub = a.canRun
-      ? [a.name, model, "ready"].filter(Boolean).join(" · ")
-      : `${a.name} · ${shortWhy(a.why, a.id)}`;
-    return { handle: a.handle, kind: "ai", ai: a.id, sub, off: a.canRun ? null : shortWhy(a.why, a.id), joined: joined.has(a.handle) };
-  });
+  const ais: GuestRow[] = [];
   const teammates = o.teammates.map((t): GuestRow => {
     const model = modelOnly(t.modelLabel, t.ai);
     const about = t.about ? firstSentence(t.about) : "";
     const sub = t.canRun
       ? [t.aiName, model, about].filter(Boolean).join(" · ")
       : `${t.aiName} · ${shortWhy(t.why, t.ai)}`;
-    return { handle: t.handle, kind: "teammate", ai: t.ai, sub, off: t.canRun ? null : shortWhy(t.why, t.ai), joined: joined.has(t.handle) };
+    return { id: t.name, handle: t.handle, kind: "teammate", ai: t.ai, sub, off: t.canRun ? null : shortWhy(t.why, t.ai), joined: joined.has(t.name) || joined.has(t.handle) };
   });
   return { ais: matching(ais, query), teammates: matching(teammates, query) };
 }
@@ -95,7 +87,7 @@ export function guestTurnsKey(turns: readonly GuestTurn[] | undefined): string {
 
 /** The guest's name on its message: the AI's ("Codex"), or the teammate's. */
 export function guestName(t: Pick<GuestTurn, "kind" | "ai" | "teammate" | "key">): string {
-  return t.kind === "teammate" ? t.teammate || t.key : aiName(t.ai);
+  return t.kind === "teammate" ? t.teammate || t.key : "Earlier reply";
 }
 
 /** The short line while it waits or works: the server's own words, else a plain default. */
@@ -192,8 +184,8 @@ export function noteLine(t: GuestTurn, ticketAi: string): string | null {
   return null;
 }
 
-/** Someone a message can name: the handle, and the AI whose own teammate it is (its id finds it too, also renamed). */
-export type Reach = { who: string; ai?: string | null };
+/** Only a teammate handle can address a message. */
+export type Reach = { who: string };
 
 /**
  * Who gets the message: the first in `known` (whoever sits here included) that it names, anywhere, as the server reads
@@ -209,7 +201,7 @@ export function aimedAt(draft: string, known: readonly Reach[]): string | null {
     if (fence || l.startsWith(">")) continue;
     for (const m of line.replace(/(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/g, " ").matchAll(/(?<![\p{L}\p{N}_@./-])@([a-z0-9][a-z0-9_-]*)(?![/@])/giu)) {
       const name = m[1].toLowerCase().replace(/[-_]+$/, "");
-      const hit = known.find((k) => k.who.toLowerCase() === name) ?? known.find((k) => k.ai === name);
+      const hit = known.find((k) => k.who.toLowerCase() === name);
       if (hit) return hit.who;
     }
   }

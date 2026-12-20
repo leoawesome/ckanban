@@ -1,3 +1,4 @@
+import { useOwnerName } from "../../hooks/botNames";
 import { BotRoster, sessionName, type Catalogue } from "./BotRoster";
 import { Select } from "../../components/Select";
 import { api, type Profile, type HuddlePreset, type TeammateGallery, type Ticket } from "../../lib/api";
@@ -44,13 +45,14 @@ export function ProposalTeam({ data, children, slug, owner, presets, tickets, ho
   const rate = usePlanRate();
   const pct = aboutPct(draft.maxCostUsd, rate);
   const byName = new Map(presets.map(p => [p.name, p]));
+  const handle = useOwnerName()(owner);
   const hostAt = hostIndex(draft.rows, !!draft.template, draft.ownerHosts);
   const invitable = tickets.filter(t => t.id !== hostId && !draft.invites.includes(t.id));
   return <>
     <div className="hp-owner">
-      <TeammateAvatar name={owner} size={32} />
-      <span className="hp-grow"><b>@{owner}</b> · On this ticket<small>{hostAt >= 0 ? "Handles decisions and the final report" : "Runs the huddle and reports back"}</small></span>
-      <Select ariaLabel={`When @${owner} replies`} value={draft.mainMode ?? byName.get("main")?.mode ?? "monitor"}
+      {owner && <TeammateAvatar name={owner} size={32} />}
+      <span className="hp-grow"><b>{handle ? "@" + handle : "Unassigned"}</b> · On this ticket<small>{hostAt >= 0 ? "Handles decisions and the final report" : "Runs the huddle and reports back"}</small></span>
+      <Select ariaLabel={`When @${handle} replies`} value={draft.mainMode ?? byName.get("main")?.mode ?? "monitor"}
         options={modes} onChange={mainMode => setDraft({ ...draft, mainMode })} />
     </div>
     <BotRoster data={data} draft={draft} setDraft={setDraft} extra={(row, patch) => {
@@ -72,7 +74,7 @@ export function ProposalTeam({ data, children, slug, owner, presets, tickets, ho
     <div className="hp-bar hp-budget">
       <label>Budget $ <input type="number" min={1} value={draft.maxCostUsd} aria-label="Budget in dollars"
         onKeyDown={e => { if (e.key === "Enter") start(); }} onChange={e => setDraft({ ...draft, maxCostUsd: +e.target.value })} /></label>
-      <small className="hp-grow" aria-live="polite">{size} of {DEFAULT_MAX} seats including @{owner}{pct && ` · ${pct} of a 5-hour window`}</small>
+      <small className="hp-grow" aria-live="polite">{size} of {DEFAULT_MAX} seats including {handle ? "@" + handle : "Unassigned"}{pct && ` · ${pct} of a 5-hour window`}</small>
       {children}
     </div>
   </>;

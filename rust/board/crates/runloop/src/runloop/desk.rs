@@ -89,7 +89,7 @@ pub(super) fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id:
         "carry" => {
             let b = body_obj(req)?;
             let Some(who) = b.get("who").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) else {
-                return Err(bad("who is required: a teammate's name or an AI"));
+                return Err(bad("who is required: a teammate ID"));
             };
             let (t, handoff) = runs.carry(slug, id, who).map_err(err)?;
             Ok(Reply::Json(202, json!({ "ticket": w.view_pub(slug, &t), "handoff": handoff })))
@@ -116,7 +116,8 @@ pub(super) fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id:
 pub(super) fn check_opening(t: &Tk, seat: &Seat, expected: Option<&Value>) -> Result<(), RunError> {
     if let Some(expected) = expected && *expected != json!({
         "updatedAt": t.get("updatedAt"), "who": seat.who, "ai": seat.ai,
-        "model": t.get("model"), "effort": t.get("effort"), "ultracode": t.get("ultracode"),
+        "model": seat.model, "effort": seat.effort,
+        "ultracode": t.get("ultracode").filter(|_| t.s("provider").is_none_or(|p| p == seat.ai)),
         "sessionRevision": t.s("sessionId").map(|id| crate::chat::sha256::hex(id.as_bytes())),
     }) {
         return Err(RunError::conflict("This ticket changed. Close settings and reopen them to see the latest choices."));
@@ -137,14 +138,14 @@ impl RunLoop {
         if self.is_running(slug, id) {
             return Err((409, "Pause this ticket before changing settings.".into()));
         }
-        let name = b.get("who").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).ok_or_else(|| bad("Choose a teammate or AI."))?;
+        let name = b.get("who").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).ok_or_else(|| bad("Choose a teammate."))?;
         if !b.contains_key("model") || !b.contains_key("effort") {
             return Err(bad("Send model and effort, or null for each default."));
         }
         let old = self.seat_of(slug, t);
         let expected = b.get("expected");
         check_opening(t, &old, expected).map_err(err)?;
-        let keep = name == old.who && self.who(slug).is_some_and(|w| w.personal);
+        let keep = name == old.who && self.who(slug).is_some_and(|w| w.personal && w.get(name).is_some_and(|r| r.contains_key("botId")));
         let chosen = if keep { old.clone() } else { self.seat(slug, name).map_err(err)? };
         let mut seat = chosen.clone();
         crate::tickets::routes::check_model_effort(b, seat.ai)?;
@@ -196,7 +197,11 @@ impl RunLoop {
             return Err((409, "The ticket changed. Reload it before saving.".into()));
         }
         let mut patch = obj(json!({ "provider": seat.ai, "model": seat.model, "effort": seat.effort, "modelGone": null }));
-        keep_legacy_ultracode(t, old.ai, seat.ai, &mut patch);
+        if t.s("provider").is_some_and(|p| p != seat.ai) {
+            patch.insert("ultracode".into(), Value::Null);
+        } else {
+            keep_legacy_ultracode(t, old.ai, seat.ai, &mut patch);
+        }
         if t.s("outcome") == Some("limit") {
             patch.extend(obj(json!({ "outcome": "stopped", "error": null, "limit": null })));
         }
@@ -248,10 +253,12 @@ impl RunLoop {
         let undo = t0.get(UNDO).and_then(Value::as_object).cloned().ok_or_else(gone)?;
         let s = |k: &str| undo.get(k).and_then(Value::as_str).unwrap_or("").to_string();
         let (at, who, next) = (s("at"), s("who"), s("next"));
+        let back = self.mention(slug, &who);
+        let leaving = self.mention(slug, &next);
         let was = undo.get("before").and_then(Value::as_object).cloned().unwrap_or_default();
         // Deleted since: nobody is there to come back.
         if self.who(slug).is_some_and(|w| desk::undo_gone(&undo, &w)) {
-            return Err(RunError::conflict(format!("@{who} was deleted, so it can't come back to this desk.")));
+            return Err(RunError::conflict(format!("{back} was deleted, so it can't come back to this desk.")));
         }
         // Stopped first, so two never work at one desk; its end puts the card back where it was.
         let run = self.run_of(slug, id);
@@ -262,7 +269,7 @@ impl RunLoop {
             r.st.lock().target_status = was.get("status").and_then(Value::as_str).map(str::to_string);
             self.stop_run(&r);
             if block(async { tokio::time::timeout(Duration::from_secs(60), r.finished()).await }).is_err() {
-                return Err(RunError::conflict(format!("@{next} is still stopping: try again in a moment.")));
+                return Err(RunError::conflict(format!("{leaving} is still stopping: try again in a moment.")));
             }
         }
         let worked = stopped || self.get(slug, id).is_some_and(|t| t.is("sessionStarted"));
@@ -277,7 +284,7 @@ impl RunLoop {
             return Err(gone());
         }
         if self.is_running(slug, id) {
-            return Err(RunError::conflict(format!("@{next} started again meanwhile: try again in a moment.")));
+            return Err(RunError::conflict(format!("{leaving} started again meanwhile: try again in a moment.")));
         }
         let mut p = was;
         p.insert(UNDO.into(), Value::Null);
@@ -301,7 +308,7 @@ impl RunLoop {
             p.insert("runPlanHistory".into(), Value::Array(h[1..].to_vec()));
         }
         p.insert("queued".into(), Value::Array(requeue(undo.get("queued"), &queued_of(&t), &parked, desk::waits_to_start_json(&p) || p.get("limit").is_some_and(Value::is_object))));
-        self.note(slug, id, &format!("Undone: @{who} is back at this desk, with its own chat. {}", files_words(&next, files.len())));
+        self.note(slug, id, &format!("Undone: {back} is back at this desk, with its own chat. {}", files_words(&leaving, files.len())));
         let mut t = self.patch(slug, id, p)?;
         // With nobody resting, what other tickets and the board sent goes out to the one who is back. A restart on its way
         // starts it after.
@@ -310,7 +317,7 @@ impl RunLoop {
             t = self.get(slug, id).unwrap_or(t);
         }
         let named: Vec<Value> = files.iter().take(FILES_NAMED).map(|(f, how)| json!({ "path": f, "how": how })).collect();
-        Ok((t, json!({ "who": who, "from": next, "stopped": stopped, "files": named, "moreFiles": files.len().saturating_sub(FILES_NAMED), "message": files_words(&next, files.len()) })))
+        Ok((t, json!({ "who": who, "from": next, "stopped": stopped, "files": named, "moreFiles": files.len().saturating_sub(FILES_NAMED), "message": files_words(&leaving, files.len()) })))
     }
 
     /// `GET desk/options`: who can carry on at this desk and why, what they'd do without, who rests till when (together
@@ -437,9 +444,9 @@ impl RunLoop {
 /// "3 files @codex changed stay as they are."
 fn files_words(next: &str, n: usize) -> String {
     match n {
-        0 => format!("@{next} changed no files."),
-        1 => format!("1 file changed while @{next} was here; it stays as it is."),
-        n => format!("{n} files changed while @{next} was here; they stay as they are."),
+        0 => format!("{next} changed no files."),
+        1 => format!("1 file changed while {next} was here; it stays as it is."),
+        n => format!("{n} files changed while {next} was here; they stay as they are."),
     }
 }
 

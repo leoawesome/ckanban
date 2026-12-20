@@ -7,6 +7,7 @@ import { KeysBox } from "../connections/KeysBox";
 import { api, subscribe, type TeamAi, type SessionEntry } from "../../lib/api";
 import { AI_NAMES } from "../../lib/models";
 import { RunsOnPicker, type RunsOn } from "./RunsOnSheet";
+import { openAvatarEditor } from "../avatar/AvatarEditor";
 import { TeammateAvatar } from "./Team";
 import { Line } from "./TeammatePage";
 import {
@@ -452,7 +453,7 @@ export function BotProfile({ slug, id, ais, refreshTeam }: Target & { ais: TeamA
     <div className="bot-stack">
       <section className="bot-card">
         <div className="tp-ln">
-          <TeammateAvatar name={id} ai={p.agent.provider} size={40} />
+          <button type="button" className="btn ghost" aria-label={"Change face for " + p.label} title="Change face" onClick={() => openAvatarEditor(id)}><TeammateAvatar name={id} size={40} /></button>
           <div className="tp-ln-n">
             <h3 className="tp-title">{p.label}</h3>
             <small>@{p.name} · All boards · Only you</small>

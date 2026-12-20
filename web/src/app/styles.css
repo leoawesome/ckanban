@@ -3404,13 +3404,6 @@ button.pill:hover { color: var(--text); }
 .plan-tip b { display: block; font-size: var(--fs-sm); }
 .plan-tip span { display: block; font-variant-numeric: tabular-nums; }
 .plan-meter-wrap:hover .plan-tip, .plan-meter-wrap:focus-within .plan-tip { display: block; }
-.plan-face { position: relative; flex: none; display: inline-flex; }
-/* Dark mode: a soft light circle behind every AI face (header meters, popup and phone rows), so the
-   dark tiles (Gemini's navy, a teammate's black) stand out from the dark header and sheet. Light mode has none. */
-[data-theme="dark"] .plan-face { isolation: isolate; }
-[data-theme="dark"] .plan-face::before {
-  content: ""; position: absolute; inset: calc(-1 * var(--sp-1)); z-index: -1; border-radius: var(--r-pill); background: var(--muted);
-}
 .usage-pop {
   position: absolute; left: 0; top: calc(100% + 6px); z-index: var(--z-menu); width: var(--usage-pop-w); max-width: calc(100vw - var(--sp-7));
   padding: var(--sp-4); max-height: calc(100dvh - var(--sp-7) * 2); overflow-y: auto;
@@ -7358,12 +7351,6 @@ button.composer-old:hover { color: var(--text); }
 .av3.paused .av-body { filter: grayscale(.85); }
 .av-clock > circle:first-child { fill: var(--warn); }
 .av-clock .hand { stroke: var(--on-warn); }
-/* A face with its AI badge (AiBadge.tsx): the badge sits on the bottom left, a 2px ring of the page colour round it
-   (--av-ai-ring sets another colour where the face sits on another surface). */
-.av-ai-wrap { position: relative; display: inline-flex; flex: none; vertical-align: middle; width: var(--av); height: var(--av); }
-.av-ai-wrap > .av { width: 100%; height: 100%; }
-.av-ai { position: absolute; left: -6%; bottom: -6%; display: inline-flex; border-radius: 50%; line-height: 0; box-shadow: 0 0 0 2px var(--av-ai-ring, var(--surface)); }
-.av-ai .av { display: block; }
 @keyframes av3-run { from { transform: translateX(0); } to { transform: translateX(-100%); } }
 
 /* Avatar editor (AvatarEditor.tsx) and the faces on the Team page. Desktop: the bots on the left, the chosen one's
@@ -8334,7 +8321,8 @@ ul.family-tab-tree { list-style: none; margin: 0; }
    and the thin edge). A face's ring and its AI badge's are --av-ai-ring, the colour of the surface under it. */
 
 /* Faces (DeskFace.tsx). The head's bob, the blink and the spinner are the avatars' own (.av above). */
-.dk-face .av { display: block; }
+.dk-face { position: relative; display: inline-flex; flex: none; vertical-align: middle; width: var(--av); height: var(--av); }
+.dk-face .av { display: block; width: 100%; height: 100%; }
 .av.dk-doze .head { animation: dk-doze 4.5s ease-in-out infinite; }
 .dk-face.still * { animation: none !important; }
 .dk-m-ring { fill: var(--av-ai-ring, var(--surface)); }
@@ -8681,7 +8669,7 @@ button.jn-door:is(:hover, :focus-visible) .jn-door-face { transform: translateX(
 .jn-jobs .icon { color: var(--ok); flex: none; }
 .jn-jobs-line { margin: 0; font-size: var(--fs-sm); color: var(--muted); }
 .jn-runs { display: flex; align-items: center; gap: var(--sp-3); min-height: var(--tap); font-size: var(--fs-sm); }
-.jn-runs > span:nth-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.jn-runs > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .jn-runs .link-btn { min-height: var(--tap); min-width: var(--tap); text-align: right; }
 .jn-foot { flex: none; display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-5) var(--sp-7) calc(var(--sp-6) + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); }
 .jn-foot .btn { width: 100%; min-height: 48px; display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-3); font-size: var(--fs-lg); white-space: normal; overflow-wrap: anywhere; }
@@ -8980,8 +8968,7 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
   100% { opacity: 0; }
 }
 .md-frame > svg { display: block; width: 100%; height: 100%; border-radius: var(--r-md); overflow: hidden; }
-.md-frame .av-ai { left: 0; bottom: 0; }
-.md-frame .av-ai *, .md-frame .dk-mark * { animation: none !important; }
+.md-frame .dk-mark * { animation: none !important; }
 .md-frame .md-night, .md-frame .md-sleep, .md-frame .md-happy, .md-frame .md-glint, .md-frame .md-steam { opacity: 0; }
 .md-lid { transform: skewX(-7deg); }
 .md-nap .md-night, .md-nap .md-sleep { opacity: 1; }

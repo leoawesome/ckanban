@@ -7,7 +7,7 @@ import { useSavedAvatars } from "../avatar/AvatarFace";
 import { DeskFace } from "../desk/DeskFace";
 import { aiLine, aiName, cantLine, faceMate, faceState, moveItem, withFloating } from "./floatingAis";
 
-/** A teammate's face as at its desk: the same animal and AI badge, and the clock while it rests. */
+/** A teammate's face as at its desk: the same animal, and the clock while it rests. */
 export function ChatFace({ ai, size, unread = false }: { ai: FloatingAi; size: number; unread?: boolean }) {
   return <DeskFace mate={faceMate(ai, useSavedAvatars())} state={faceState(ai, unread)} showMark={!unread} size={size} />;
 }
@@ -94,18 +94,18 @@ export function AiSwitch({ ai, ais, sub, onSwitch, onChoose, request }: {
 
 /**
  * Who floats: the AIs on this Mac and the board's other teammates with an on/off switch, dragged by its handle (or
- * moved with ↑ ↓ on it) to change the order. App wide; a new AI floats with no step, another teammate is off at first.
+ * moved with ↑ ↓ on it) to change the order. App wide; new teammates float by default.
  * Computer: a box above the faces; phone: a sheet (Modal).
  */
 export function FloatChooser({ ais, phone, onSave, onClose }: {
   ais: FloatingAi[];
   phone: boolean;
-  onSave: (next: FloatingAi[]) => void;
+  onSave: (next: FloatingAi[], before: FloatingAi[]) => void;
   onClose: () => void;
 }) {
   const saved = useSavedAvatars();
   // The order while a row is dragged (saved on release).
-  const [drag, setDrag] = useState<{ id: string; list: FloatingAi[]; y: number; from: number } | null>(null);
+  const [drag, setDrag] = useState<{ id: string; before: FloatingAi[]; list: FloatingAi[]; y: number; from: number } | null>(null);
   const list = drag?.list ?? ais;
   const rowH = useRef(56);
   const startDrag = (e: ReactPointerEvent<HTMLButtonElement>, i: number) => {
@@ -113,26 +113,26 @@ export function FloatChooser({ ais, phone, onSave, onClose }: {
     e.preventDefault();
     const row = e.currentTarget.closest<HTMLElement>(".ai-choose-row");
     if (row) rowH.current = row.getBoundingClientRect().height || rowH.current;
-    setDrag({ id: ais[i].id, list: ais, y: e.clientY, from: i });
+    setDrag({ id: ais[i].id, before: ais, list: ais, y: e.clientY, from: i });
   };
   // The window is listened to while a row is dragged: the row itself moves in the page as the order changes, which
   // makes a browser let go of a captured pointer.
-  const dragNow = useRef({ drag, ais, onSave });
-  dragNow.current = { drag, ais, onSave };
+  const dragNow = useRef({ drag, onSave });
+  dragNow.current = { drag, onSave };
   const dragging = !!drag;
   useEffect(() => {
     if (!dragging) return;
     const move = (e: PointerEvent) => {
-      const { drag, ais } = dragNow.current;
+      const { drag } = dragNow.current;
       if (!drag) return;
       const to = drag.from + Math.round((e.clientY - drag.y) / rowH.current);
-      const next = moveItem(ais, drag.from, to);
+      const next = moveItem(drag.before, drag.from, to);
       if (next.some((a, i) => a.id !== drag.list[i]?.id)) setDrag({ ...drag, list: next });
     };
     const end = (e: PointerEvent) => {
-      const { drag, ais, onSave } = dragNow.current;
+      const { drag, onSave } = dragNow.current;
       setDrag(null);
-      if (drag && e.type === "pointerup" && drag.list.some((a, i) => a.id !== ais[i]?.id)) onSave(drag.list);
+      if (drag && e.type === "pointerup" && drag.list.some((a, i) => a.id !== drag.before[i]?.id)) onSave(drag.list, drag.before);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", end);
@@ -149,7 +149,7 @@ export function FloatChooser({ ais, phone, onSave, onClose }: {
     e.preventDefault();
     const next = moveItem(ais, i, i + d);
     if (next === ais) return;
-    onSave(next);
+    onSave(next, ais);
     const id = ais[i].id;
     requestAnimationFrame(() => document.querySelector<HTMLElement>(`.ai-choose-row[data-id="${CSS.escape(id)}"] .ai-grip`)?.focus());
   };
@@ -167,7 +167,7 @@ export function FloatChooser({ ais, phone, onSave, onClose }: {
             <ChatFace ai={a} size={32} />
             <span className="ai-row-text"><b>{name}</b><small>{aiLine(a)}</small></span>
             <input type="checkbox" role="switch" className="switch" checked={a.floating} aria-label={`Float ${name}`}
-              onChange={(e) => onSave(withFloating(ais, a.id, e.target.checked))} />
+              onChange={(e) => onSave(withFloating(list, a.id, e.target.checked), list)} />
           </li>
         );
       })}
@@ -179,7 +179,7 @@ export function FloatChooser({ ais, phone, onSave, onClose }: {
   if (phone) {
     return (
       <Modal title="Floating chats" onClose={onClose} className="ai-choose-sheet">
-        <p className="muted small ai-choose-lead">Pick which teammates float on the board. Drag to change the order.</p>
+        <p className="muted small ai-choose-lead">New teammates float automatically. Drag to change the order.</p>
         {rows}
         {foot}
       </Modal>
@@ -198,7 +198,7 @@ function ChooserBox({ onClose, children }: { onClose: () => void; children: Reac
   return (
     <div className="ai-choose" role="dialog" aria-label="Floating chats" ref={root}>
       <h3 className="ai-choose-title">Floating chats</h3>
-      <p className="muted small ai-choose-lead">Pick which teammates sit at the bottom right. Drag to change the order.</p>
+      <p className="muted small ai-choose-lead">New teammates float automatically. Drag to change the order.</p>
       {children}
     </div>
   );

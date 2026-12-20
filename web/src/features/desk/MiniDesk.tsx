@@ -1,9 +1,8 @@
 import { memo, useEffect, useId, useRef, type CSSProperties } from "react";
-import { AvatarFace } from "../avatar/AvatarFace";
 import { animalMarkup, tileOf } from "../avatar/animals";
 import { usePicture } from "../avatar/face3d";
 import { CLIPS } from "../avatar/three/clips";
-import { badgeLook, type DeskMate, type DeskState } from "./desk";
+import { type DeskMate, type DeskState } from "./desk";
 import { Mark } from "./DeskFace";
 import { Desktop, Letter, Paints, Room, Spark } from "./DeskRoom";
 import { eyesClosed, FUR } from "./poses";
@@ -120,7 +119,6 @@ export const MiniDesk = memo(function MiniDesk({ ticketId, mate, state, small = 
   const kind = nap ? "nap" : detail?.kind ?? (state === "working" ? "work" : "quiet");
   const live = !small && eventId != null;
   const animal = mate.look.animal, fur = FUR[animal], shade = `url(#${id}shade)`;
-  const badge = !small && badgeLook(mate);
   const cx = small ? 97 : 93;
   const paw = animal === "fox" ? "#69402c" : fur;
   return <span aria-hidden="true" ref={ref} style={phase(ticketId)}
@@ -165,6 +163,5 @@ export const MiniDesk = memo(function MiniDesk({ ticketId, mate, state, small = 
     {small && onDelivered && <svg className="md-card-letter" viewBox="0 0 240 144" preserveAspectRatio="none" focusable="false" onAnimationEnd={onDelivered}>
       <Letter/>
     </svg>}
-    {badge && <span className="av-ai"><AvatarFace look={badge} size={18} flat/></span>}
   </span>;
 });

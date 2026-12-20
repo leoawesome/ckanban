@@ -4,7 +4,7 @@
 // own. The server decides the same way when a task is made (contracts/api.md "Who does tasks"). Plain helpers, no React.
 import type { BoardTeammate, BoardTeammates } from "../../lib/api/types/teammates";
 import type { TicketKind } from "../family/family";
-import { isProviderId, type ModelPick, type ProviderId, type TaskModels } from "../../lib/models";
+import { isProviderId, type ModelPick, type TaskModels } from "../../lib/models";
 
 /** The first choice: whoever is at the ticket's desk when the task is made. */
 export const FOLLOW = "";
@@ -18,7 +18,7 @@ export const STEPS: { step: EffortStep; label: string }[] = [
   { step: 1, label: "Higher" },
 ];
 
-/** Who a row means. `value`: FOLLOW or a teammate's name. `mate`: that teammate, when the board has it. */
+/** Who a row means. `value`: FOLLOW, a teammate ID or a legacy ai: value. `mate`: that teammate, when the board has it. */
 export interface TaskWho {
   value: string;
   mate: BoardTeammate | null;
@@ -26,20 +26,14 @@ export interface TaskWho {
   gone: string | null;
 }
 
-/** An AI's own teammate: the one made for it, else the first that runs on it. */
-const ownOf = (list: BoardTeammates | null, ai: ProviderId) =>
-  list?.teammates.find((m) => m.aiOf === ai) ?? list?.teammates.find((m) => m.runsOn.ai === ai) ?? null;
-
-/** `list` null: not loaded yet (a saved name is then taken as it is). An older row that names only an AI means that
- *  AI's own teammate. */
+/** A provider-only row stays unresolved until the user chooses a teammate or Follow. */
 export function rowWho(row: ModelPick | undefined, list: BoardTeammates | null): TaskWho {
   if (row?.teammate) {
     const mate = list?.teammates.find((m) => m.name === row.teammate) ?? null;
     return { value: row.teammate, mate, gone: list && !mate ? row.teammate : null };
   }
   if (isProviderId(row?.provider)) {
-    const mate = ownOf(list, row.provider);
-    if (mate) return { value: mate.name, mate, gone: null };
+    return { value: `ai:${row.provider}`, mate: null, gone: null };
   }
   return { value: FOLLOW, mate: null, gone: null };
 }
@@ -82,7 +76,7 @@ export function setWho(tasks: TaskModels, kind: TicketKind, value: string, list:
 
 /** Another effort step; who stays. */
 export function setStep(tasks: TaskModels, kind: TicketKind, step: EffortStep, list: BoardTeammates | null): TaskModels {
-  if (rowStep(tasks[kind]) === step) return tasks;
+  if (rowWho(tasks[kind], list).value.startsWith("ai:") || rowStep(tasks[kind]) === step) return tasks;
   return put(tasks, kind, rowWho(tasks[kind], list).value, step, list);
 }
 
@@ -98,7 +92,7 @@ export function stepEffort(levels: string[], base: string, step: EffortStep): st
 }
 
 /** Who new tickets on this board start with: whom "Follow the ticket" means for a new ticket. */
-export function followMate(list: BoardTeammates | null, boardAi: ProviderId): BoardTeammate | null {
+export function followMate(list: BoardTeammates | null): BoardTeammate | null {
   const d = list?.teammates.find((m) => m.name === list.default);
-  return d ?? ownOf(list, boardAi);
+  return d ?? null;
 }

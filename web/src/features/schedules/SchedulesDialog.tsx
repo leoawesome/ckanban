@@ -77,12 +77,12 @@ function useWhoData(slug: string): WhoData {
 
 function ownerLine(w: ScheduleWho, data: WhoData) {
   const line = whoLine(w, data.ais, data.teammates);
-  return w.teammate ? line.replace(w.teammate, data.handle(w.teammate)) : line;
+  return w.teammate ? line.replace(w.teammate, data.handle(w.teammate)) : "No teammate assigned";
 }
 
 /** The face of who runs a schedule: the teammate with its AI's badge, or the AI's own. */
 function WhoFace({ who, teammates, size = 20 }: { who: ScheduleWho; teammates: TeammateOption[] | null; size?: number }) {
-  if (!who.teammate) return <TeammateAvatar name={who.provider} size={size} />;
+  if (!who.teammate) return null;
   const t = teammates?.find((x) => x.name === who.teammate);
   return <TeammateAvatar name={who.teammate} ai={t ? teammateRuns(t).provider : null} size={size} />;
 }

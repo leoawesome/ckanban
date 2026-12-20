@@ -18,7 +18,7 @@ const { TicketMenu } = await import("./TicketMenu");
 const { carryOn } = await import("./CarrySheet");
 
 const profile = { slug: "sample", provider: "claude", model: "opus", mainModel: "haiku", effort: "high" } as Profile;
-const initial = { id: "example", updatedAt: "opened", status: "planning", conversationProvider: "claude", running: false } as Ticket;
+const initial = { id: "example", teammate: "claude", updatedAt: "opened", status: "planning", conversationProvider: "claude", running: false } as Ticket;
 const expected = { updatedAt: "opened", who: "claude", ai: "claude", model: null, effort: null, ultracode: null, sessionRevision: null };
 const calls: unknown[] = [];
 const prefix = "/api/profiles/sample/tickets/example/desk/";
@@ -284,4 +284,17 @@ test("empty desks keep sign-in available", async () => {
   expect(el(".dk-sheet").textContent).toContain("Sign in");
   expect(el(".run-sheet")).toBeNull();
   expect(calls).toEqual([]);
+});
+
+test("a visiting teammate appears by handle in the desk header", async () => {
+  const { BotNames } = await import("../../hooks/botNames");
+  const id = "a".repeat(32);
+  const ticket: Ticket = { ...initial, desk: { who: "pip", state: "need", visiting: [id] } };
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root.render(
+    <BotNames.Provider value={key => key === id ? "mira" : key}>
+      <Editor ticket={ticket} stopping={false} />
+    </BotNames.Provider>,
+  ));
+  expect(el(".dk-people").textContent).toContain("@mira is visiting");
 });

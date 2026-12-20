@@ -191,11 +191,11 @@ pub struct Pick {
 impl Pick {
     /// "Only @codex was asked; mention @gemini in its own message." when the message named more than one guest.
     pub fn notice(&self) -> Option<String> {
-        let o: Vec<String> = self.others.iter().map(|n| format!("@{n}")).collect();
+        let o: Vec<String> = self.others.iter().map(|n| super::seat::mention(None, n)).collect();
         match o.len() {
             0 => None,
-            1 => Some(format!("Only @{} was asked; mention {} in its own message.", self.handle, o[0])),
-            _ => Some(format!("Only @{} was asked; mention {} and {} each in its own message.", self.handle, o[..o.len() - 1].join(", "), o[o.len() - 1])),
+            1 => Some(format!("Only {} was asked; mention {} in its own message.", super::seat::mention(None, &self.handle), o[0])),
+            _ => Some(format!("Only {} was asked; mention {} and {} each in its own message.", super::seat::mention(None, &self.handle), o[..o.len() - 1].join(", "), o[o.len() - 1])),
         }
     }
 }
@@ -507,7 +507,7 @@ fn clip(s: &str, n: usize) -> String {
 pub fn who_name(p: &Pick) -> String {
     match &p.who {
         GuestWho::Ai(ai) => provider_name(ai).to_string(),
-        GuestWho::Teammate(n) => format!("@{n}"),
+        GuestWho::Teammate(_) => super::seat::mention(None, &p.handle),
     }
 }
 
@@ -788,6 +788,9 @@ impl RunLoop {
         if let Some(n) = t.s("teammate").filter(|n| crate::team::memory::personal_id(n)) {
             return n.into();
         }
+        if self.who(slug).is_some_and(|w| w.personal) {
+            return self.at_desk(slug, t).map(|d| d.name).unwrap_or_default();
+        }
         let row = self.at_desk(slug, t).and_then(|d| d.row).filter(|r| ts_of(r, "provider") == Some(ai.as_str()));
         match row {
             Some(r) if crate::team::presets::ai_of(&r).is_none() => ts_of(&r, "name").map(str::to_string).unwrap_or(ai),
@@ -799,46 +802,67 @@ impl RunLoop {
     /// answer, and nobody sits at one desk twice.
     pub(super) fn visits_now(&self, slug: &str, id: &str, seat: &super::seat::Seat) -> Option<RunError> {
         let key = seat.teammate.as_deref().unwrap_or(seat.ai);
-        self.guest_jobs.lock().contains_key(&format!("{slug}/{id}/{key}")).then(|| RunError::conflict(format!("@{} is still answering here as a visitor: try again once it has answered.", seat.who)))
+        let visiting = self.guest_jobs.lock().contains_key(&format!("{slug}/{id}/{key}"));
+        visiting.then(|| RunError::conflict(format!("{} is still answering here as a visitor: try again once it has answered.", self.mention(slug, &seat.who))))
     }
 
     /// The guest a message the user typed on `t` asks, if it names one who doesn't sit there (blocking: reads the
     /// board's teammate files).
-    pub fn guest_pick(&self, slug: &str, t: &Tk, text: &str) -> Option<Pick> {
+    pub(super) fn guest_pick(&self, slug: &str, t: &Tk, text: &str, mentions: &[Value]) -> Result<Option<(Pick, Option<u64>)>, RunError> {
         let names = parse_mentions(text);
         if names.is_empty() {
-            return None;
+            return Ok(None);
         }
         let who = self.who(slug);
         if let Some(w) = who.as_ref().filter(|w| w.personal) {
-            let ids: Vec<_> = names
-                .iter()
-                .filter_map(|n| {
-                    w.rows
-                        .iter()
-                        .find(|r| r.get("handle").is_some_and(|h| h == n) || r.get("name").is_some_and(|h| h == n))?
-                        .get("name")?
-                        .as_str()
-                        .map(str::to_owned)
-                })
-                .collect();
-            let mut p = pick_guest(&ids, &self.seat_key(slug, t), |_| Some(Mate::Own))?;
-            p.handle = w.choice(&p.key)?.get("handle")?.as_str()?.into();
-            return Some(p);
+            // Resolve every selection against the same snapshot used for routing.
+            for item in mentions {
+                let handle = item["handle"].as_str().unwrap_or_default();
+                let id = item["id"].as_str().unwrap_or_default();
+                if !names.iter().any(|n| n == handle)
+                    || w.choice(id).and_then(|r| ts_of(r, "handle")) != Some(handle)
+                    || w.choice(handle).is_some_and(|r| ts_of(r, "name") != Some(id))
+                {
+                    return Err(RunError::conflict(format!("Pick {} again or remove the mention.", super::seat::mention(Some(w), handle))));
+                }
+            }
+            let mut ids = Vec::new();
+            for n in &names {
+                let handle = |r: &Map<String, Value>| ts_of(r, "handle") == Some(n.as_str());
+                if let Some(row) = w.choice(n).or_else(|| w.rows.iter().find(|r| handle(r))) {
+                    ids.push(row["name"].as_str().unwrap_or_default().to_owned());
+                } else if choice::ai_id(n).is_some() || crate::team::memory::personal_id(n)
+                    || w.archive.iter().any(|r| handle(r) || ts_of(r, "name") == Some(n.as_str()))
+                {
+                    // Never send a visitor's message to the desk by accident.
+                    return Err(RunError { status: 409, message: format!("Choose an available teammate instead of {}.", super::seat::mention(Some(w), n)) });
+                }
+            }
+            let pick = pick_guest(&ids, &self.seat_key(slug, t), |_| Some(Mate::Own));
+            return Ok(pick.map(|mut p| {
+                p.handle = super::seat::display_handle(Some(w), &p.key);
+                for other in &mut p.others {
+                    *other = super::seat::display_handle(Some(w), other);
+                }
+                (p, (!mentions.is_empty()).then_some(w.core_revision))
+            }));
+        }
+        if !mentions.is_empty() {
+            return Err(RunError::conflict("Pick an available teammate again."));
         }
         // The gallery's teammates can be asked too before they are added.
         let needs_team = names.iter().any(|n| choice::ai_id(n).is_none() && n != crate::team::presets::MAIN_PRESET && who.as_ref().is_none_or(|w| w.get(n).is_none()));
         let presets = if needs_team { self.team.get().map(|t| t.presets(slug)) } else { None };
-        pick_guest(&names, &self.seat_key(slug, t), |n| match who.as_ref().and_then(|w| w.get(n)) {
+        Ok(pick_guest(&names, &self.seat_key(slug, t), |n| match who.as_ref().and_then(|w| w.get(n)) {
             Some(r) => Some(crate::team::presets::ai_of(r).map(Mate::OfAi).unwrap_or(Mate::Own)),
             None => presets.as_ref().is_some_and(|l| l.iter().any(|p| p.get("name").and_then(Value::as_str) == Some(n))).then_some(Mate::Own),
-        })
+        }).map(|p| (p, None)))
     }
 
     /// The teammate `name` with its AI settled, also under the name it has now when it was renamed, or None.
     fn teammate_of(&self, slug: &str, name: &str) -> Option<Map<String, Value>> {
         if let Some(w) = self.who(slug).filter(|w| w.personal) {
-            return w.named(name, "").cloned();
+            return w.get(name).filter(|r| r.contains_key("botId")).cloned();
         }
         let all = self.team.get()?.resolved_presets(slug);
         let by = |n: &str| all.iter().find(|p| p.get("name").and_then(Value::as_str) == Some(n)).cloned();
@@ -847,12 +871,19 @@ impl RunLoop {
 
     /// Who sits at `t`'s desk as a visitor's lines name it: "@handle", or the AI's name on a board without teammates.
     fn desk_words(&self, slug: &str, t: &Tk, profile: Option<&Map<String, Value>>) -> String {
-        self.at_desk(slug, t).map_or_else(|| provider_name(&self.tickets.provider_of(slug, t, profile)).to_string(), |d| format!("@{}", d.name))
+        match self.at_desk(slug, t) {
+            Some(d) => self.mention(slug, &d.name),
+            None if self.who(slug).is_some_and(|w| w.personal) => "the unassigned desk".into(),
+            None => provider_name(&self.tickets.provider_of(slug, t, profile)).to_string(),
+        }
     }
 
     /// The guest is a teammate the board doesn't have any more.
     pub(super) fn guest_gone(&self, slug: &str, pick: &Pick) -> bool {
-        matches!(&pick.who, GuestWho::Teammate(n) if self.team.get().is_some() && self.teammate_of(slug, n).is_none())
+        match &pick.who {
+            GuestWho::Ai(_) => self.team.get().is_some_and(|t| t.personal_enabled()),
+            GuestWho::Teammate(n) => self.team.get().is_some() && self.teammate_of(slug, n).is_none(),
+        }
     }
 
     /// What `pick` is saved with and runs on now.
@@ -891,11 +922,14 @@ impl RunLoop {
     /// The user's message to a guest: its turn stub is written first (with the user's line), then the guest runs in
     /// the background, or waits behind its own earlier message. Ok: the turn's id. Nothing reaches the ticket's own
     /// AI. Blocking.
-    pub fn ask_guest(&self, slug: &str, id: &str, text: &str, pick: Pick) -> Result<String, RunError> {
+    pub(super) fn ask_guest(&self, slug: &str, id: &str, text: &str, pick: Pick, revision: Option<u64>) -> Result<String, RunError> {
         let t = self.get(slug, id).ok_or_else(|| RunError { status: 404, message: format!("ticket {id} not found") })?;
         let profile = self.profile(slug);
         let ais = self.ai_infos();
         let now = self.now();
+        if self.guest_gone(slug, &pick) {
+            return Err(RunError { status: 409, message: "Choose an available teammate.".into() });
+        }
         // An AI asked for the first time, or whose teammate was deleted, has its teammate from now on. Only one that is
         // set up: a mention of another answers why it can't, and leaves nothing behind.
         if let (GuestWho::Ai(ai), Some(team)) = (&pick.who, self.team.get())
@@ -929,11 +963,15 @@ impl RunLoop {
             "notice": pick.notice(),
         }));
         let job = Job { turn: turn.clone(), pick: pick.clone(), text: text.to_string(), at_ms: now };
+        // Recheck the snapshot and prevent registry changes through publication
+        // (held, failed, queued or working). Later dispatch uses the permanent key.
+        let _registry = revision.map(|rev| crate::team::bots::Store::new(&self.root).guard_revision(rev))
+            .transpose().map_err(|_| RunError::conflict("Teammates changed. Pick the teammate again."))?;
         // At its usage limit: the message waits for it (`guest_held`).
         if let Some(till) = super::guest_held::rests(&ais, on.ai)
             && self.providers.get(on.ai).is_some()
         {
-            if let Some(e) = self.guest_hold_full(&t, &pick.key) {
+            if let Some(e) = self.guest_hold_full(&t, &pick.key, &who) {
                 return Err(e);
             }
             stub.extend(super::guest_held::held_fields(on.ai, &who, till.as_deref().and_then(ckanban_core::time::parse_date), now));
@@ -956,7 +994,7 @@ impl RunLoop {
         let slot = jobs.entry(full.clone()).or_default();
         if slot.current.is_some() {
             if slot.queue.len() >= QUEUE_MAX {
-                return Err(RunError { status: 429, message: format!("@{} already has {QUEUE_MAX} messages waiting; ask again once it answers.", pick.handle) });
+                return Err(RunError { status: 429, message: format!("{who} already has {QUEUE_MAX} messages waiting; ask again once it answers.") });
             }
             stub.insert("status".into(), "queued".into());
             stub.insert("statusLine".into(), Value::from(format!("Waits for {who} to finish its answer, then goes next.")));
@@ -1098,7 +1136,7 @@ impl RunLoop {
             let ais = me.ai_infos();
             let ai = me.guest_ai(&sl, &p2, &ais, profile.as_ref(), bound.as_ref());
             // As `guest_gone`, from this one read of the team.
-            let gone = ai.3.is_none() && matches!(p2.who, GuestWho::Teammate(_)) && me.team.get().is_some();
+            let gone = me.guest_gone(&sl, &p2);
             let rests = super::guest_held::rests(&ais, ai.1.ai);
             let cant = me.guest_cant(&ais, ai.1.ai, me.now());
             (profile, ais, ai, gone, rests, cant)
@@ -1171,7 +1209,7 @@ impl RunLoop {
             false
         };
         let fresh_why = if switched {
-            Some(format!("@{} now runs on {}, so it starts a new conversation.", pick.handle, provider_name(on.ai)))
+            Some(format!("{who} now runs on {}, so it starts a new conversation.", provider_name(on.ai)))
         } else if started && !resume {
             Some(format!("{who}'s earlier conversation is gone, so it starts fresh."))
         } else {
@@ -1428,7 +1466,10 @@ impl RunLoop {
     #[allow(clippy::too_many_arguments)]
     /// A guest's handle: the teammate named, or the AI's own teammate.
     fn guest_name(&self, slug: &str, pick: &Pick) -> String {
-        self.who(slug).map_or_else(|| pick.key.clone(), |w| w.name_of_ai(&pick.key))
+        match &pick.who {
+            GuestWho::Teammate(_) => pick.key.clone(),
+            GuestWho::Ai(ai) => self.who(slug).map_or_else(|| pick.key.clone(), |w| w.name_of_ai(ai)),
+        }
     }
 
     async fn guest_run(
@@ -1569,7 +1610,7 @@ impl RunLoop {
         keys.sort();
         keys.dedup();
         for k in keys {
-            self.guest_cut(slug, &t.id, &k, &format!("@{k}"));
+            self.guest_cut(slug, &t.id, &k, &self.mention(slug, &k));
         }
     }
 

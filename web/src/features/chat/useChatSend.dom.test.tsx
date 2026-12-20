@@ -13,7 +13,7 @@ globalThis.fetch = (async (_url: string, init?: RequestInit) => {
 
 const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { useChatSend } = await import("./useChatSend");
+const { useChatSend, editDraft } = await import("./useChatSend");
 
 test("each send identifies typed words and carries a distinct request ID", async () => {
   let chat!: ReturnType<typeof useChatSend>;
@@ -150,5 +150,63 @@ test.each(["empty", "edited then erased", "away", "unknown"])("late ticket failu
   } finally {
     act(() => root.unmount());
     globalThis.fetch = original;
+  }
+});
+
+test("picked handles follow edits and disappear when replaced or deleted", () => {
+  const jay = { handle: "jay", id: "a" }, bee = { handle: "bee", id: "b" };
+  const one = editDraft({ typed: "@" }, "@jay ", jay);
+  const both = editDraft(one, "@bee before @jay ", bee);
+  const copy = JSON.parse(JSON.stringify(both));
+  expect(editDraft(copy, "Hello @Jay, @bee and @jay")).toMatchObject({ mentions: [jay, bee] });
+  expect(editDraft(copy, "@bee instead of @jaybird")).toMatchObject({ mentions: [bee] });
+  expect(editDraft(copy, "mail@jay.com and @bee/pkg")).toEqual({ typed: "mail@jay.com and @bee/pkg" });
+  expect(editDraft(copy, "")).toEqual({ typed: "" });
+  expect(editDraft("old @", "old @jay ", jay)).toMatchObject({ noRestart: true, mentions: [jay] });
+});
+
+test.each(["submit", "sendFresh", "edited"] as const)("picked mentions survive refusal and stay off quick replies (%s)", async action => {
+  const mentions = [{ handle: "jay", id: "a" }, { handle: "bee", id: "b" }];
+  const original = { typed: "@jay and @bee", mentions };
+  const { useState } = await import("react");
+  let chat!: ReturnType<typeof useChatSend>;
+  let edit!: () => void;
+  let value: unknown;
+  const nothing = () => {};
+  function Host() {
+    const [draft, setDraft] = useState<import("./useChatSend").ChatDraft>(original);
+    edit = () => setDraft({ typed: "new message" });
+    value = draft;
+    chat = useChatSend({
+      commands: null, draft, images: { clearError: nothing } as any, onError: nothing, running: false, setDraft,
+      setPending: nothing, setUndo: nothing, setUndone: nothing, slug: "b", stickToBottom: { current: true }, stopping: false, ticket: { id: "picked" } as any,
+    });
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  const saved = globalThis.fetch;
+  try {
+    act(() => root.render(createElement(Host)));
+    await act(async () => { await chat.send("reply", { draft: false }); });
+    expect(sent.at(-1).mentions).toBeUndefined();
+    let finish!: (r: Response) => void;
+    globalThis.fetch = (async (_: string, init: RequestInit) => {
+      sent.push(JSON.parse(String(init.body)));
+      return new Promise<Response>(resolve => { finish = resolve; });
+    }) as unknown as typeof fetch;
+    act(() => action === "sendFresh" ? chat.sendFresh() : chat.submit());
+    if (action === "edited") act(edit);
+    await act(async () => finish(Response.json({ error: "stale" }, { status: 409 })));
+    expect(sent.at(-1).mentions).toEqual(mentions);
+    if (action === "edited") {
+      expect(value).toEqual({ typed: "new message" });
+      act(() => chat.retry());
+      expect(sent.at(-1).mentions).toEqual(mentions);
+      await act(async () => finish(Response.json({})));
+      expect(value).toEqual({ typed: "new message" });
+    } else expect(value).toEqual(original);
+  } finally {
+    globalThis.fetch = saved;
+    act(() => root.unmount());
   }
 });

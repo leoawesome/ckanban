@@ -123,6 +123,7 @@ impl Team {
                 let mut out = one(p, &ais, &faces, &self.work_of(p), default.as_deref(), learned);
                 if who.personal {
                     out["botId"] = name.into();
+                    out["origin"] = p["origin"].clone();
                     out["handle"] = p["handle"].clone();
                     out["eligibleDefault"] = json!(out["canWork"] == true || !out["restsTill"].is_null());
                 }
@@ -130,7 +131,7 @@ impl Team {
             })
             .collect();
         if who.personal {
-            let legacy: Vec<_> = who.archive.iter().map(|r| json!({"name":r.get("name"),"label":label(r),"hidden":r.contains_key("botId")})).collect();
+            let legacy: Vec<_> = who.archive.iter().map(|r| json!({"name":r.get("name"),"label":label(r),"hidden":r.contains_key("botId"),"botId":r.get("botId"),"origin":r.get("origin")})).collect();
             let why = match default.as_deref().and_then(|n| list.iter().find(|r| r["botId"] == n)) {
                 Some(r) if r["eligibleDefault"] == true => Value::Null,
                 Some(r) => r["why"].clone(),
@@ -138,7 +139,7 @@ impl Team {
                 _ => Value::Null,
             };
             return Ok(
-                json!({"defaultProblem":why,"default":default,"coreAgent":who.core_agent,"boardOverride":who.board_override,"coreRevision":who.core_revision,"needsFirst":who.core_revision==1 && who.archive.is_empty() && list.is_empty(),"teammates":list,"legacyOwners":legacy}),
+                json!({"defaultProblem":why,"default":default,"coreAgent":who.core_agent,"boardOverride":who.board_override,"coreRevision":who.core_revision,"needsFirst":who.core_revision==1 && !who.archive.iter().any(|r| r.contains_key("botId")) && list.is_empty(),"teammates":list,"legacyOwners":legacy}),
             );
         }
         Ok(json!({ "default": default, "needsFirst": who.starter().is_none() && needs_first(&who), "teammates": list,

@@ -44,7 +44,7 @@
   "value": {
    "what": "board patch",
    "status": 200,
-   "data": "{\"baseBranch\":\"\",\"claudeAiConnectors\":\"none\",\"copyFiles\":[\".env\"],\"createdAt\":\"<time>\",\"effort\":\"high\",\"freshChatTokens\":1235,\"model\":null,\"name\":\"Writes 2\",\"path\":\"<path>\",\"runCapUsd\":null,\"setupCommand\":\"\",\"setupDetected\":{\"at\":\"<time>\",\"copyFiles\":[],\"setupCommand\":\"\",\"setupFrom\":[]},\"slug\":\"writes\",\"stallMinutes\":30,\"taskModels\":{\"build\":{\"effort\":\"low\",\"model\":\"sonnet\"}},\"ultracode\":true}"
+   "data": "{\"baseBranch\":\"\",\"claudeAiConnectors\":\"none\",\"copyFiles\":[\".env\"],\"createdAt\":\"<time>\",\"effort\":\"high\",\"freshChatTokens\":1235,\"model\":null,\"name\":\"Writes 2\",\"path\":\"<path>\",\"runCapUsd\":null,\"setupCommand\":\"\",\"setupDetected\":{\"at\":\"<time>\",\"copyFiles\":[],\"setupCommand\":\"\",\"setupFrom\":[]},\"slug\":\"writes\",\"stallMinutes\":30,\"taskModels\":null,\"ultracode\":true}"
   }
  },
  {
@@ -567,7 +567,7 @@
  },
  {
   "label": "file profiles/writes/profile.json",
-  "value": "{\n  \"name\": \"Writes 2\",\n  \"slug\": \"writes\",\n  \"path\": \"<path>\",\n  \"baseBranch\": \"\",\n  \"model\": null,\n  \"effort\": \"high\",\n  \"createdAt\": \"<time>\",\n  \"copyFiles\": [\n    \".env\"\n  ],\n  \"setupCommand\": \"\",\n  \"setupDetected\": {\n    \"at\": \"<time>\",\n    \"copyFiles\": [],\n    \"setupCommand\": \"\",\n    \"setupFrom\": []\n  },\n  \"taskModels\": {\n    \"build\": {\n      \"model\": \"sonnet\",\n      \"effort\": \"low\"\n    }\n  },\n  \"freshChatTokens\": 1235,\n  \"ultracode\": true,\n  \"runCapUsd\": null,\n  \"claudeAiConnectors\": \"none\",\n  \"stallMinutes\": 30\n}\n"
+  "value": "{\n  \"name\": \"Writes 2\",\n  \"slug\": \"writes\",\n  \"path\": \"<path>\",\n  \"baseBranch\": \"\",\n  \"model\": null,\n  \"effort\": \"high\",\n  \"createdAt\": \"<time>\",\n  \"copyFiles\": [\n    \".env\"\n  ],\n  \"setupCommand\": \"\",\n  \"setupDetected\": {\n    \"at\": \"<time>\",\n    \"copyFiles\": [],\n    \"setupCommand\": \"\",\n    \"setupFrom\": []\n  },\n  \"taskModels\": null,\n  \"freshChatTokens\": 1235,\n  \"ultracode\": true,\n  \"runCapUsd\": null,\n  \"claudeAiConnectors\": \"none\",\n  \"stallMinutes\": 30\n}\n"
  },
  {
   "label": "file profiles/writes/tickets/<ticket0>/comments.jsonl",

@@ -72,9 +72,9 @@ type AuthorTicket = {
 export function authorOf(at: string, ticket?: AuthorTicket): string | null {
   if (!ticket || !at) return null;
   const next = ticket.earlierSessions?.find((s) => s.handoff && s.handoff.at > at)?.handoff;
-  if (next) return next.fromTeammate || next.from || null;
+  if (next) return next.fromTeammate || null;
   if (ticket.teammateAt && ticket.teammateAt > at) return null;
-  return ticket.teammate || ticket.provider || null;
+  return ticket.teammate || null;
 }
 
 type Finished = ResultCard & { ticketId: string; at: string; title: string; summary: string; report: string | null };

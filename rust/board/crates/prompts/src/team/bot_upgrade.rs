@@ -117,18 +117,9 @@ fn verify(src: &Path, to: &Path, global: bool) -> io::Result<()> {
 
 fn seed(dir: &Path, g: &Scope) -> io::Result<Vec<Bot>> {
     let mut bots = Vec::new();
-    for (a, label) in [("codex", "Codex"), ("claude", "Claude")] {
-        let empty = Obj::new();
-        let r = own(&g.rows, a).unwrap_or(&empty);
-        let mut name = field(r, "name").unwrap_or(a).to_owned();
-        // Do not borrow the identity (or notes) of a custom namesake.
-        if r.is_empty() {
-            let mut n = 1;
-            while layers::find(&g.rows, &name).is_some() || bots.iter().any(|b: &Bot| b.profile.name == name) {
-                n += 1;
-                name = format!("{a}-{n}");
-            }
-        }
+    for (a, label) in [("codex", "Codex"), ("claude", "Claude"), ("gemini", "Gemini"), ("grok", "Grok")] {
+        let Some(r) = own(&g.rows, a) else { continue };
+        let name = field(r, "name").unwrap_or(a).to_owned();
         let profile = Profile {
             name,
             label: field(r, "label").unwrap_or(label).into(),

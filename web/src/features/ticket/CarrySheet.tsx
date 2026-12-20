@@ -68,7 +68,7 @@ export function CarrySheet({ slug, ticket, boardAi, onClose }: { slug: string; t
   if (deskLocked(ticket) || o?.running) return overPage(<Modal title="Who carries on?" onClose={onClose}><p>Pause before switching teammates.</p></Modal>);
   return overPage(
     <Modal title="Who carries on?" className="dk-sheet" focusDialog onClose={onClose}
-      subtitle={`They read the ticket, the chat and the changes first. @${botName(who)} keeps a seat on the bench.`}>
+      subtitle={!who ? "Choose a teammate to take this ticket." : `They read the ticket, the chat and the changes first. @${botName(who)} keeps a seat on the bench.`}>
       <div className="dk-sheet-body">
         {lost && <p className="dk-warn"><WarnIcon size={16} /><span>{lost}</span></p>}
         {!o && !error && <p className="muted">Looking who can come…</p>}
@@ -79,7 +79,7 @@ export function CarrySheet({ slug, ticket, boardAi, onClose }: { slug: string; t
       </div>
       <div className="dk-foot">
         {picks && back && <button type="button" className="btn" disabled={!!busy} onClick={() => void act("wait", async () => { showTicket(slug, await api.deskWait(slug, ticket.id)); toast(`@${botName(who)} starts again at ${back}.`); })}>Wait, start again at {back}</button>}
-        {rests && <button type="button" className="btn ghost" disabled={!!busy} onClick={() => void act("try", async () => { showTicket(slug, await api.deskTryNow(slug, ticket.id)); })} title={`@${botName(who)} starts now; it rests again when its credit is still used up`}>Try @{who} now</button>}
+        {rests && <button type="button" className="btn ghost" disabled={!!busy} onClick={() => void act("try", async () => { showTicket(slug, await api.deskTryNow(slug, ticket.id)); })} title={`@${botName(who)} starts now; it rests again when its credit is still used up`}>Try @{botName(who)} now</button>}
         {ticket.limit?.auto && rests && <button type="button" className="btn ghost" disabled={!!busy} onClick={() => void act("auto", () => api.limitAuto(slug, ticket.id, false))}>Don't start by itself</button>}
       </div>
     </Modal>,

@@ -13,7 +13,8 @@ import { api, subscribe, type Ticket } from "../../lib/api";
 import type { Teammate, Teammates, TeammateGallery } from "../../lib/api/types/huddle";
 import { machine } from "../../lib/host";
 import { PROVIDERS, type ProviderId } from "../../lib/models";
-import { AI_LOOKS, avatarFor, botName, type AvatarLook } from "../avatar/avatarLook";
+import { toast } from "../../components/toast";
+import { botName, isNamedBot, type AvatarLook } from "../avatar/avatarLook";
 import { saveAvatar, useSavedAvatars } from "../avatar/AvatarFace";
 import { DeskFace } from "../desk/DeskFace";
 import { deskMate } from "../desk/desk";
@@ -21,7 +22,7 @@ import { AiSheet, startModel } from "./AiSheet";
 import { FirstTicket } from "./FirstTicket";
 import { GetAi, aiHere } from "./GetAi";
 import { FaceGrid, JoinStage, NamePlate, RunsLine } from "./JoinStage";
-import { firstHello, firstJobs, handleOf, HELLO, nameProblem, SOFTWARE, surpriseLook } from "./joinText";
+import { NEW_LOOK, firstHello, firstJobs, handleOf, HELLO, nameProblem, SOFTWARE, surpriseLook } from "./joinText";
 
 type Props = {
   slug: string;
@@ -47,7 +48,7 @@ function Setup({ slug, step, onMade, onStarted, onClose }: Props) {
   useEffect(() => subscribe((e) => { if (e.type === "claude-signin.updated") void load(); }), [load]);
 
   const [ai, setAi] = useState<ProviderId | null>(null);
-  // null: the AI's own name and face.
+  // The suggested product name is editable. The starter face stays the same across agents.
   const [typed, setTyped] = useState<string | null>(null);
   const [look, setLook] = useState<AvatarLook | null>(null);
   const [line, setLine] = useState<string | null>(null);
@@ -71,7 +72,7 @@ function Setup({ slug, step, onMade, onStarted, onClose }: Props) {
 
   const aiName = on ? botName(saved, on) : "";
   const name = typed?.trim().replace(/\s+/g, " ") || aiName;
-  const face = look ?? (on && avatarFor(on, saved));
+  const face = look ?? NEW_LOOK;
   const handle = handleOf(name) || on || "";
   const problem = on && nameProblem(handle, [], on);
   const says = line ?? firstHello(name);
@@ -86,10 +87,8 @@ function Setup({ slug, step, onMade, onStarted, onClose }: Props) {
       const me = mates.teammates.find((m) => m.isDefault);
       if (!me) throw new Error("No default bot was saved.");
       // A saved bot owns its face even when other bots use the same Agent.
-      const own = AI_LOOKS[on];
-      if (me.name !== on || face.animal !== own.animal || face.tile !== own.tile) {
-        await saveAvatar(me.name, face).catch(() => {});
-      }
+      const identity = me.botId ?? me.name;
+      if (!isNamedBot(identity)) await saveAvatar(identity, face).catch(() => toast("Couldn’t save the face. Change it in Team."));
       if (!visit.current()) return;
       onMade(mates);
       setMade(me);
@@ -115,7 +114,7 @@ function Setup({ slug, step, onMade, onStarted, onClose }: Props) {
     );
   }
   // The picker offers animals only. Picking the original one can give it a different tile.
-  const originalFace = avatarFor(on, saved);
+  const originalFace = NEW_LOOK;
   const dirty = name !== aiName || on !== (initialAi.current ?? first)
     || face.animal !== originalFace.animal;
   const jobs = firstJobs([on]);
@@ -174,7 +173,7 @@ function EmptyDesk({ loading, error, gallery, onRetry, onLook, step }: {
     <div className="jn">
       <JoinStage name="" look={null} says="" plate={<span className="jn-nobody">{loading ? "…" : "Nobody here yet"}</span>}>
         {step && <span className="jn-step">3 of 3</span>}
-        {!loading && !error && <p className="jn-note">This desk is free. Sign in to an AI and your first teammate sits down.</p>}
+        {!loading && !error && <p className="jn-note">This desk is free. Sign in to an agent, then add your first teammate.</p>}
       </JoinStage>
       <section className="jn-side">
         <div className="jn-in">
@@ -196,7 +195,6 @@ function EmptyDesk({ loading, error, gallery, onRetry, onLook, step }: {
                   return (
                     <li key={id}>
                       <div className="jn-ai-row">
-                        <DeskFace mate={deskMate(id, { saved })} size={40} still />
                         <span className="jn-ai-t"><b>{SOFTWARE[id]}</b><small>{here ? `Found on this ${machine()}` : "Not installed yet"}</small></span>
                         <button type="button" ref={i ? undefined : firstBtn} className={`btn${!i && !getting ? " primary" : ""}`} aria-expanded={open} aria-label={`${here ? "Sign in to" : "Install"} ${SOFTWARE[id]}`}
                           onClick={() => setGetting(open ? null : id)}>{here ? "Sign in" : "Install"}</button>

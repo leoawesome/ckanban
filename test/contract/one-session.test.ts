@@ -27,7 +27,7 @@ beforeAll(async () => {
   s = new Scripts(scriptDir(root));
   d = await startDaemon({ env: { FAKE_SCRIPT_DIR: s.dir } });
   expect((await d.api("POST", "/api/profiles", { name: "One", path: d.project })).status).toBe(201);
-  // A main ticket's run uses the board's mainModel; the run after the switch must keep the same model and effort.
+  // Set a different legacy mainModel to catch any run that still uses it.
   expect((await d.api("PATCH", `/api/profiles/${SLUG}`, { model: "sonnet", mainModel: "opus", effort: "high" })).status).toBe(200);
 }, 60_000);
 
@@ -75,8 +75,8 @@ describe("one session by default", () => {
     expect(sessionOf(second.args)).toBe(sessionOf(first.args));
     expect(sessionOf(second.args)).toBe(done.sessionId);
     expect(second.cwd).toBe(first.cwd);
-    // Same model and effort as the main ticket's run (the board's mainModel, not its plain model).
-    expect(flag(first.args, "--model")).toBe("opus");
+    // Both runs keep the board's model and effort.
+    expect(flag(first.args, "--model")).toBe("sonnet");
     expect(flag(second.args, "--model")).toBe(flag(first.args, "--model"));
     expect(flag(first.args, "--effort")).toBe("high");
     expect(flag(second.args, "--effort")).toBe(flag(first.args, "--effort"));

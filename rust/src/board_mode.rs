@@ -91,7 +91,7 @@ pub struct BoardMode {
     pub team: Arc<Team>,
     /// Who does which job, where each one is, and deleting one with a hand-over.
     mates: Arc<teammates::Teammates>,
-    teammates_recovered: tokio::sync::watch::Receiver<bool>,
+    legacy_setup: bool,
     /// Huddle rooms (R11a).
     pub huddles: Arc<Huddles>,
     /// What runs for the huddles (R11c).
@@ -177,7 +177,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     let outside_sat = crate::outside::edge::OutsideSatellite::new(Arc::new(ckanban_board::api::StandIn));
     services.satellite = outside_sat.clone();
     // R11a: huddle rooms (their live state goes into every ticket view).
-    let team = Arc::new(Team::new(root));
+    let team = Arc::new(Team::for_daemon(root));
     // First: an older version of the board may have saved the teammates since (`team::kept`).
     let t = team.clone();
     let _ = tokio::task::spawn_blocking(move || t.restore_kept()).await;
@@ -202,7 +202,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     team.set_label_saved(Arc::new(move |ai: &str, name: &str| {
         use ckanban_board::tickets::files;
         let _guard = files::AVATAR_WRITES.lock().unwrap_or_else(|e| e.into_inner());
-        let saved = files::with_bot_name(&files::list_avatars(&r), ai, Some(&Value::from(name))).and_then(|m| files::save_avatars(&r, &m));
+        let saved = files::list_avatars(&r).and_then(|m| files::with_bot_name(&m, ai, Some(&Value::from(name)))).and_then(|m| files::save_avatars(&r, &m));
         if let Err((_, e)) = saved {
             eprintln!("[team] {ai}: its name isn't saved for the older screens: {e}");
         }
@@ -486,13 +486,28 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     let h = core.services.huddles.clone();
     runs.on_restart_busy(Arc::new(move || h.restart_busy()));
     // recover(): what the last daemon left (Bun's or Rust's), once every board's tickets are loaded.
+    let mates = teammates::Teammates::new(core.clone(), team.clone(), runs.clone(), schedules.clone());
+    let m = mates.clone();
     let r = runs.clone();
     let index = core.index.clone();
-    let _ = tokio::task::spawn_blocking(move || {
+    let folder = root.to_owned();
+    let (legacy_setup, desks) = tokio::task::spawn_blocking(move || {
+        use ckanban_board::team::{bots::Store, moving};
         index.wait_loaded(Duration::from_secs(600));
+        // Publish after any interrupted handover, before recovered runs, due
+        // schedules or the first request can choose an owner.
+        let (ready, desks) = m.recover_changes();
+        let store = Store::new(&folder);
+        let rollback = matches!(store.status(), Ok((_, false)));
+        if !ready {
+            eprintln!("ckanban-rs: personal bot setup deferred until next start: teammate recovery unfinished");
+        } else if !rollback && let Err(e) = store.initialize() {
+            eprintln!("ckanban-rs: personal bots unavailable until next start: {e}");
+        }
         r.recover();
+        (ready && rollback && !moving::done(&folder), desks)
     })
-    .await;
+    .await.map_err(|e| e.to_string())?;
     // Snapshots for undoing runs older than 14 days or beyond the last 10 per folder.
     runs.prune_all_snapshots();
     // Then the huddles' (Bun's order): helpers cut off carry on, wakes owed are delivered, the auto-huddle slot.
@@ -653,17 +668,13 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     core.on_stop("helper", stop);
     let hc = helper.core.clone();
     writes.set_opened(Arc::new(move |slug: &str, id: &str, auto: bool| hc.opened_how(slug, id, auto)));
-    // The teammates' jobs, where they are, and deleting one. What a stop cut off is put right now, in the background: the
-    // first look at the AIs may take a moment.
-    let mates = teammates::Teammates::new(core.clone(), team.clone(), runs.clone(), schedules.clone());
     let hc = helper.core.clone();
     mates.on_alerts_job(Arc::new(move |by, off| hc.set_alerts_job(by, off)));
-    let (recovered, teammates_recovered) = tokio::sync::watch::channel(false);
-    start_teammates(&core, &mates, recovered);
+    start_teammates(&core, &mates, desks);
     Ok(Arc::new(BoardMode {
         core,
         mates,
-        teammates_recovered,
+        legacy_setup,
         team,
         huddles,
         agents,
@@ -707,13 +718,11 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
 
 /// The teammates' own timers: a deletion the last stop cut off is finished first; who tells the user what needs them is
 /// looked at again every 15 seconds (an AI signed in or out, a teammate edited); deletions of over 30 days ago go daily.
-fn start_teammates(core: &Arc<Core>, mates: &Arc<teammates::Teammates>, recovered: tokio::sync::watch::Sender<bool>) {
+fn start_teammates(core: &Arc<Core>, mates: &Arc<teammates::Teammates>, desks: Vec<String>) {
     let m = mates.clone();
     let task = tokio::spawn(async move {
         let f = m.clone();
-        let ready = tokio::task::spawn_blocking(move || f.finish()).await.unwrap_or(false);
-        let _ = recovered.send(ready);
-        drop(recovered);
+        let _ = tokio::task::spawn_blocking(move || f.resume_desks(desks)).await;
         let mut tick = tokio::time::interval(Duration::from_secs(15));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut cleaned: Option<std::time::Instant> = None;
@@ -1108,7 +1117,8 @@ impl BoardMode {
                 let id = parts.get(3).map(String::as_str);
                 if !crate::chat_restart::component(slug) { return Err((400, "Invalid board".into())); }
                 let view = command.execute(&root, &huddles, &runs, exit, || {
-                    let view = chats.board_command(slug, id, &command.text, command.ai.as_deref()).map_err(|e| (e.status, e.message))?;
+                    let expected = body.as_ref().ok().and_then(Option::as_ref).and_then(|b| b.get("expectedFace"));
+                    let view = chats.board_command(slug, id, &command.text, command.ai.as_deref(), expected).map_err(|e| (e.status, e.message))?;
                     let cid = view["id"].as_str().ok_or((500, "Missing chat".to_string()))?;
                     let path = chats.chats_dir(slug).join(format!("{cid}.restarts.json"));
                     Ok((path, view))
@@ -1962,34 +1972,14 @@ impl BoardMode {
         }
     }
 
-    /// Older boards get their AIs' own teammates once (`team::moving`), in the background: after the ticket lists are
-    /// in memory and the AIs were looked at, so nothing waits for it.
+    /// Only explicit rollback needs the old probe-driven setup.
     fn move_to_teammates(&self) {
-        use ckanban_board::team::{bots::Store, moving};
-        let mut recovered = self.teammates_recovered.clone();
-        let initialize = |root: PathBuf| async move {
-            if let Err(e) = tokio::task::spawn_blocking(move || {
-                if moving::done(&root) {
-                    if let Err(e) = Store::new(&root).initialize() {
-                        eprintln!("ckanban-rs: personal bots unavailable until next start: {e}");
-                    }
-                }
-            }).await {
-                eprintln!("ckanban-rs: personal bot setup failed: {e}");
-            }
-        };
-        let (root, team, runs, index, catalog) = (self.root.clone(), self.team.clone(), self.runs.clone(), self.core.index.clone(), self.catalog.clone());
+        use ckanban_board::team::moving;
+        if !self.legacy_setup {
+            return;
+        }
+        let (team, runs, index, catalog) = (self.team.clone(), self.runs.clone(), self.core.index.clone(), self.catalog.clone());
         tokio::spawn(async move {
-            // Never freeze a partial handover into the one-time snapshot.
-            if recovered.changed().await.is_err() || !*recovered.borrow() {
-                eprintln!("ckanban-rs: personal bot setup deferred until next start: teammate recovery unfinished");
-                return;
-            }
-            let r = root.clone();
-            if tokio::task::spawn_blocking(move || moving::done(&r)).await.unwrap_or(true) {
-                initialize(root).await;
-                return;
-            }
             // Whether Claude is signed in is asked at start too; a check that takes longer counts as signed in, as it
             // does everywhere.
             for _ in 0..60 {
@@ -2018,7 +2008,6 @@ impl BoardMode {
                 Ok(Err(e)) => eprintln!("ckanban-rs: the teammates weren't set up, tried again at the next start: {e}"),
                 Err(e) => eprintln!("ckanban-rs: the teammates weren't set up, tried again at the next start: {e}"),
             }
-            initialize(root).await;
         });
     }
 
@@ -2283,8 +2272,11 @@ impl BoardMode {
                         Err(_) => return self.error(StatusCode::INTERNAL_SERVER_ERROR, "save failed"),
                     }
                 } else {
-                    let kept = tokio::task::spawn_blocking(move || faces.answer(ckanban_core::floating_ais::Choice::load(&root)));
-                    kept.await.unwrap_or_else(|_| json!({ "ais": [] }))
+                    let kept = tokio::task::spawn_blocking(move || ckanban_core::floating_ais::Choice::load(&root).map(|c| faces.answer(c)));
+                    match kept.await {
+                        Ok(Ok(v)) => v,
+                        _ => return self.error(StatusCode::INTERNAL_SERVER_ERROR, "Could not read floating-ais.json"),
+                    }
                 };
                 if put {
                     // Every open page (other browsers, the phone) follows the change. It asks for its own board's list:

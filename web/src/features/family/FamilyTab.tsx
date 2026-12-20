@@ -8,7 +8,8 @@ import { resolveRun, runText } from "../../lib/models";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, COLUMNS, type FamilyViewRow, type Profile, type Ticket } from "../../lib/api";
 import { childrenByParent, familyOf, runsTasks, familyState, featureRows, featureTasks, groupsOf, groupSummary, hideableCard, MAX_LEVEL, matchWords, newestFirst, settled, STATE_WORDS, shownState, subFeatureState, type FamilyRow, type FamilyState } from "./family";
-import { ChatBot, ClaudeFace } from "../chat/ConvTurn";
+import { deskWho } from "../ticket/deskView";
+import { ChatTeammate, ClaudeFace } from "../chat/ConvTurn";
 import { aiModelLabel } from "../../lib/aiModels";
 import { useTeammates } from "../../hooks/useTeammates";
 import { providerInfo, ticketProvider, useProviders } from "../../hooks/useProviders";
@@ -118,8 +119,7 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
     const provider = ticketProvider(t, profile);
     const info = providerInfo(providers, provider);
     const who = t.desk?.who ?? t.teammate;
-    const mate = mates?.teammates.find(m => m.name === who && m.runsOn.ai === provider)
-      ?? mates?.teammates.find(m => m.aiOf === provider);
+    const mate = mates?.teammates.find(m => m.name === who && m.runsOn.ai === provider);
     const run = resolveRun({ ...t, provider }, profile, claude, info?.models,
       mate && { ...mate.runsOn, custom: !mate.aiOf });
     return runText(run, provider !== "claude" && run.model ? aiModelLabel(provider, run.model, info) : undefined);
@@ -291,6 +291,7 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
     const group = holds(r, kids) && r.depth > 0;
     const inside = group ? below(t.id) : [];
     const groupState = rowState(r);
+    const owner = deskWho(t, ticketProvider(t, profile));
     const v = view.get(t.id);
     return (
       <li key={t.id} data-task-id={t.id} aria-current={t.id === ticket.id ? "true" : undefined}
@@ -302,8 +303,7 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
             {isOpen(r) ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
           </button>
         ) : <span className="ft-chev none" aria-hidden>{holds(r, kids) && <ChevronDownIcon size={12} />}</span>}
-        {/* Its AI's face (Claude's or Codex's) in the row's state (the words beside it say the state too). */}
-        <span className="ft-face" aria-hidden><ChatBot.Provider value={ticketProvider(t, profile)}><ClaudeFace mood={familyMood(groupState)} size={24} /></ChatBot.Provider></span>
+        <span className="ft-face" aria-hidden><ChatTeammate.Provider value={owner ? { handle: owner, name: owner } : null}><ClaudeFace mood={familyMood(groupState)} size={24} /></ChatTeammate.Provider></span>
         {/* The title and its line open a short summary of the task (keyboard: Tab, then Enter). */}
         <div className="ft-body">
         <button type="button" className="ft-open" aria-haspopup={phone ? "dialog" : undefined}

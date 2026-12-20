@@ -1,4 +1,4 @@
-// An animated avatar for Claude, the user or a teammate, at any size: a 3D animal (three/) on its round tile, with the
+// An animated avatar for the user or a teammate, at any size: a 3D animal (three/) on its round tile, with the
 // mood ring and corner badge over it (AvatarFrame.tsx). Small faces play the baked loop of their mood (an image strip
 // moved by a CSS transform, so the browser plays it off the main thread; no canvas per face); `live` faces (the editor's
 // preview, the chat's working row) draw the 3D animal live, turning to the pointer. The flat animal (animals.ts, inline
@@ -10,7 +10,8 @@ import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import { req } from "../../lib/api";
 import { animalMarkup } from "./animals";
 import { AvatarOverlay, AvatarTileSvg, MoodRing, PausedFilter, TileFill } from "./AvatarFrame";
-import { avatarFor, avatarKey, botName, claudeName, cleanAvatarLook, isNamedBot, type NamedBot, type AvatarLook, type AvatarMood, type AvatarWho, type FaceMood, type SavedAvatars, galleryLook, lookLeftBehind } from "./avatarLook";
+import type { Teammates } from "../../lib/api/types/huddle";
+import { avatarFor, avatarKey, botName, historicLook, cleanAvatarLook, isNamedBot, type NamedBot, type AvatarLook, type AvatarMood, type AvatarWho, type FaceMood, type SavedAvatars, galleryLook, lookLeftBehind } from "./avatarLook";
 import { startEngine, usePicture, useSupport3D } from "./face3d";
 import { faceShow, stripStyle } from "./face3dPlan";
 import type { LiveView } from "./three/avatar3d";
@@ -217,22 +218,38 @@ export async function saveEditFace(slug: string, name: string, editTarget: strin
   }
 }
 
+const copying = new Set<string>();
+
+/** Only original teammates need this one-time copy. A simultaneous edit on another board wins. */
+export async function copyHistoricFaces(team: Teammates) {
+  await loadAvatars();
+  if (!saved) return;
+  for (const rows of [team.teammates, team.legacyOwners ?? []]) {
+    for (const row of rows) {
+      const id = row.botId;
+      if (!id || copying.has(id)) continue;
+      const look = historicLook(row, saved);
+      const origin = row.origin;
+      if (!look || !origin) continue;
+      const expectedSource = saved[origin] ?? null;
+      copying.add(id);
+      try {
+        await change({ ...saved, [id]: look }, () =>
+          req<SavedAvatars>("PUT", "/api/avatars/" + encodeURIComponent(id) + "?faces=2", { ...look, expectedFace: null, origin, expectedSource }));
+      } catch (error) {
+        // change() refreshes the server snapshot on a 409. Do not replace a newer pick.
+        if ((error as { status?: number }).status !== 409) console.warn("Could not copy the previous face", error);
+      } finally {
+        copying.delete(id);
+      }
+    }
+  }
+}
+
 export function saveAvatar(who: AvatarWho, look: AvatarLook): Promise<SavedAvatars> {
   const key = avatarKey(who), cur = saved ?? {};
   const body = { animal: look.animal, tile: look.tile };
   return change({ ...cur, [key]: { ...(cur[key] ?? {}), ...body } }, () => req<SavedAvatars>("PUT", `/api/avatars/${encodeURIComponent(key)}?faces=2`, body));
-}
-
-/** Saves the name shown in place of "Claude" (every board); "" goes back to "Claude". Returns the choices as stored. */
-export function saveClaudeName(name: string): Promise<SavedAvatars> {
-  return saveBotName("claude", name);
-}
-
-/** Saves the name shown in place of a named bot's own ("Claude", "Codex"; every board); "" goes back to it. */
-export function saveBotName(bot: NamedBot, name: string): Promise<SavedAvatars> {
-  const cur = saved ?? {};
-  const { name: _, ...rest } = cur[bot] ?? {};
-  return change({ ...cur, [bot]: name ? { ...rest, name } : rest }, () => req<SavedAvatars>("PUT", `/api/avatars/${bot}/name?faces=2`, { name }));
 }
 
 /**
@@ -296,12 +313,7 @@ export function useAvatar(who: AvatarWho): AvatarLook {
   return avatarFor(who, useSavedAvatars());
 }
 
-/** The name the board shows for Claude (the user's choice, else "Claude"); re-renders when it is saved. */
-export function useClaudeName(): string {
-  return claudeName(useSavedAvatars());
-}
-
-/** The name the board shows for a named bot ("Claude", "Codex" or the user's choice); re-renders when it is saved. */
+/** Software labels are independent of the face store. */
 export function useBotName(bot: NamedBot): string {
-  return botName(useSavedAvatars(), bot);
+  return botName(null, bot);
 }

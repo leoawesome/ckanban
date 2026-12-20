@@ -20,7 +20,7 @@ test.each([[true, true], [true, false], [false, true], [false, false]])("late ch
   globalThis.fetch = (async (url: string, options: RequestInit = {}) => {
     if (url.split("?")[0]!.endsWith("/chats") && options.method !== "POST") {
       await late;
-      return Response.json({ chats: [{ id: "Bravo", title: "Bravo", face: "claude", updatedAt: at, createdAt: at }], next: null });
+      return Response.json({ chats: [{ id: "Bravo", title: "Bravo", face: "teammate:pip", updatedAt: at, createdAt: at }], next: null });
     }
     return Response.json({ entries: [], start: 0 });
   }) as unknown as typeof fetch;
@@ -34,7 +34,7 @@ test.each([[true, true], [true, false], [false, true], [false, false]])("late ch
   const title = () => host.querySelector(".qc-title")?.textContent;
   try {
     root.render(createElement(QuickChatPane, {
-      profile: { slug: "sample" } as Profile, phone, ai: "claude", ais: null,
+      profile: { slug: "sample" } as Profile, phone, ai: "teammate:pip", ais: [{ id: "teammate:pip", name: "Pip", teammate: "pip", kind: "claude" } as any],
       onSwitchAi() {}, onChoose() {}, onOpenTicket() {},
     }));
     await wait(() => box());
@@ -52,7 +52,7 @@ test.each([[true, true], [true, false], [false, true], [false, false]])("late ch
       await Bun.sleep(30);
       expect(title()).toBe("New chat");
       expect(box().value).toBe("Check parcel 505");
-      expect(localStorage.getItem("ckanban.chat.sample")).toBe("");
+      expect(localStorage.getItem("ckanban.chat.sample|teammate:pip")).toBe("");
     } else {
       await wait(() => title() === "Bravo");
       expect(box().value).toBe("");

@@ -5,9 +5,9 @@ import type { ProviderId } from "../../lib/models";
 /** Faces in the row before "All" takes the rest. */
 export const ROW_DESKTOP = 6, ROW_PHONE = 4;
 
-/** Match Who::new: the saved default, else the board AI’s own teammate (Claude when unset). */
+/** Only the saved default starts by default. */
 export const boardStarter = (mates: Teammate[], boardAi?: ProviderId | null): Teammate | null =>
-  mates.find((m) => m.isDefault) ?? (mates.some(m => m.botId || m.handle) ? null : mates.find((m) => m.aiOf === (boardAi ?? "claude")) ?? null);
+  mates.find((m) => m.isDefault) ?? null;
 
 /** Only pre-registry boards used the first face when there was no default. */
 export const startsFirst = (mates: Teammate[], boardAi?: ProviderId | null): Teammate | null =>

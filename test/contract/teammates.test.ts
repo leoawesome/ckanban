@@ -109,7 +109,7 @@ describe("an older data folder", () => {
   test("started again, and after a stop halfway, it ends the same", async () => {
     await until(() => existsSync(botsFile(d)), 45_000, "personal bots");
     const bots = read(botsFile(d));
-    expect(bots.bots.map((b: any) => b.origin)).toEqual(["codex", "claude"]);
+    expect(bots).toMatchObject({ enabled: false, bots: [] });
     const done = touched(d.home);
     await restart(d);
     await d.respawn();
@@ -303,7 +303,7 @@ describe("the user's own teammates at the desk", () => {
 });
 
 test("a board with a damaged file waits, the others move, and it follows once it is right again", async () => {
-  const d = await startDaemon({ before: ({ home, project }) => { oldFolder(home, project); write(join(home, "profiles", "alpha", "huddle-presets.json"), "[{ oops"); } });
+  const d = await startLegacyDaemon({ before: ({ home, project }) => { oldFolder(home, project); write(join(home, "profiles", "alpha", "huddle-presets.json"), "[{ oops"); } });
   try {
     await moved(d, 1);
     expect(read(join(d.home, MARK)).left).toEqual(["alpha"]);

@@ -18,7 +18,7 @@ Object.assign(globalThis, {
       reads.push({ url, ...request });
       return request.promise;
     }
-    return Response.json(url.endsWith("/undo") ? {} : { chats: [{ id: chat, title: chat, face: "claude" }], next: null });
+    return Response.json(url.endsWith("/undo") ? {} : { chats: [{ id: chat, title: chat, face: "teammate:pip" }], next: null });
   },
 });
 afterAll(() => {
@@ -37,11 +37,11 @@ afterEach(() => {
   reads.length = 0;
   localStorage.clear();
 });
-async function open(slug = "sample", id = "Alpha") {
+async function open(slug = "sample", id = "Alpha", extra: string[] = []) {
   chat = id;
   root = createRoot(host);
   await act(async () => root.render(createElement(QuickChatPane, {
-    profile: { slug } as Profile, ai: "claude", ais: null, phone: true,
+    profile: { slug } as Profile, ai: "teammate:pip", ais: [{ id: "teammate:pip", name: "Pip", teammate: "pip", kind: "claude" } as any, ...extra.map(name => ({ id: "teammate:" + name.toLowerCase(), name, teammate: name.toLowerCase(), kind: "claude" }))], phone: true,
     onChoose() {}, onSwitchAi() {}, onOpenTicket() {},
   })));
 }
@@ -177,4 +177,56 @@ test("the jump button and composer can grow the gap without a new reply", async 
   ] })));
   expect(log()).toContain("New messages");
   expect(scroller.scrollTop).toBe(180);
+});
+
+test("unlinked history needs an explicit teammate before continuing", async () => {
+  const previous = globalThis.fetch;
+  const patches: unknown[] = [];
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    if (init.method === "PATCH") {
+      patches.push(JSON.parse(String(init.body)));
+      return Response.json({ id: "old", title: "Old work", face: "teammate:pip" });
+    }
+    if (url.includes("/chats?") && !url.includes("ai=")) return Response.json({
+      chats: [{ id: "old", title: "Old work", face: "", goneTeammate: "Sam", updatedAt: new Date().toISOString() }], next: null,
+    });
+    return previous(url, init);
+  }) as typeof fetch;
+  const tap = async (label: string) => {
+    const button = [...document.querySelectorAll("button")].find(b => b.textContent?.includes(label));
+    expect(button, label).toBeDefined();
+    await act(async () => { button!.click(); });
+  };
+  try {
+    await open();
+    await reply("Newer work");
+    await tap("History");
+    await tap("Chats without a teammate");
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+    await tap("Old work");
+    await reply("Before removal");
+    expect(log()).toContain("Before removal");
+    expect(host.querySelector(".composer textarea")).toBeNull();
+    expect(patches).toEqual([]);
+    await tap("Continue with Pip");
+    expect(patches).toEqual([{ ai: "teammate:pip", expectedFace: "" }]);
+    expect(host.querySelector(".composer textarea")).not.toBeNull();
+  } finally {
+    globalThis.fetch = previous;
+  }
+});
+
+test("recovered and legacy replies never borrow the new owner's name or receipt", async () => {
+  await open("sample", "recovered", ["Mira"]);
+  for (const [chatFace, name] of [["teammate:nova", null], [undefined, null], ["teammate:mira", "Mira"], ["teammate:pip", "Pip"]]) {
+    if (chatFace !== "teammate:nova") await act(async () => { reconnect(); });
+    await act(async () => reads.at(-1)!.resolve(Response.json({
+      start: 0, entries: [
+        { uuid: "ask", role: "user", kind: "text", text: "Question", chatFace },
+        { uuid: "answer", role: "assistant", kind: "text", text: "Answer", chatFace },
+      ],
+    })));
+    expect(host.querySelector(".turn-name b")?.textContent).toBe(name ?? "Reply");
+    expect(host.querySelector(".me-receipt")?.textContent.trim()).toBe(name ? "Seen by " + name : undefined);
+  }
 });

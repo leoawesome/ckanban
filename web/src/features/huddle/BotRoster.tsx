@@ -67,7 +67,7 @@ export function BotRoster({ data, draft, setDraft, children, squad, live, disabl
       <strong>Choose a bot</strong>
       <div className="br-line">
         {bots.map(b => <button key={b.botId} type="button" className="btn" aria-pressed={b === bot} onClick={() => select(b.botId)}>
-          <TeammateAvatar name={b.name} size={28} ai={b.mate?.runsOn.ai} />
+          <TeammateAvatar name={b.botId} size={28} ai={b.mate?.runsOn.ai} />
           <span>{b.label || b.name}<small>{b.mate?.runsOn.aiName}{b.mate && !b.mate.canWork && " · resting"}</small></span>
         </button>)}
         {data && !bots.length && <span>Add a bot in Team first.</span>}
@@ -101,7 +101,7 @@ export function BotRoster({ data, draft, setDraft, children, squad, live, disabl
         return <div key={r.key}>
           <div className="br-line">
             {i + 1}
-            {b && <TeammateAvatar name={b.name} size={28} ai={b.mate?.runsOn.ai} />}
+            {b && <TeammateAvatar name={b.botId} size={28} ai={b.mate?.runsOn.ai} />}
             <span className="br-grow"><b>{name}{(r.count ?? 1) > 1 && ' ×' + r.count}</b>
               <small>{problem || b?.mate?.runsOn.aiName}{r.host && " · Host"}{r.handle && " · @" + r.handle}</small></span>
             <button type="button" className="btn ghost" aria-label={'Remove ' + name} onClick={() => remove(r)}><CloseIcon /></button>

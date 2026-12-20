@@ -146,14 +146,19 @@ describe("the board's AI settings", () => {
     expect(back.data).toMatchObject({ huddleProvider: null, helperProvider: null });
   });
 
-  test("a 'Who does tasks' row may pick an AI, with that AI's names", async () => {
-    const bad = await d.api("PATCH", P, { taskModels: { review: { provider: "codex", model: "fable", effort: "high" } } });
-    expect(bad.status).toBe(400);
-    expect(bad.data.error).toContain("is not a Codex model");
-    expect((await d.api("PATCH", P, { taskModels: { review: { provider: "nope", model: "fable", effort: "high" } } })).status).toBe(400);
-    const ok = await d.api("PATCH", P, { taskModels: { review: { provider: "codex", model: "gpt-6.2-sol", effort: "high" }, test: { provider: "codex", model: "", effort: "" } } });
+  test("task rows validate the AI and effort step and discard old model and effort names", async () => {
+    const patch = (review: unknown) => d.api("PATCH", P, { taskModels: { review } });
+    expect((await patch({ provider: "nope" })).status).toBe(400);
+    expect((await patch({ provider: "codex", effortStep: 2 })).status).toBe(400);
+    const ok = await d.api("PATCH", P, { taskModels: {
+      review: { provider: "codex", model: "fable", effort: "high", effortStep: 1 },
+      test: { provider: "codex", model: "", effort: "" },
+    } });
     expect(ok.status).toBe(200);
-    expect(ok.data.taskModels).toEqual({ review: { provider: "codex", model: "gpt-6.2-sol", effort: "high" }, test: { provider: "codex", model: "", effort: "" } });
+    expect(ok.data.taskModels).toEqual({
+      review: { provider: "codex", model: "", effort: "", effortStep: 1 },
+      test: { provider: "codex", model: "", effort: "" },
+    });
   });
 });
 
@@ -557,10 +562,12 @@ describe("a main ticket's tool tickets get their AI written on them", () => {
     const made = readJsonl(out).slice(0, 4).map((a: any) => ({ status: a.status, t: JSON.parse(a.text) }));
     expect(made.map((m) => m.status)).toEqual([201, 201, 201, 201]);
     const by = (title: string) => made.find((m) => m.t.title === title)!.t;
-    // Build: no row, main ticket on Claude: Claude with its kind's model.
-    expect(by("Build it")).toMatchObject({ tool: true, provider: "claude", model: "opus", effort: "medium" });
-    // Review: its row picks Codex.
-    expect(by("Review it")).toMatchObject({ provider: "codex", model: "gpt-6.2-sol", effort: "high" });
+    // No build row or explicit Claude settings. Leave model and effort to Claude.
+    expect(by("Build it")).toMatchObject({ tool: true, provider: "claude" });
+    expect(by("Build it").model).toBeUndefined();
+    expect(by("Build it").effort).toBeUndefined();
+    // Review uses the board’s Codex model and raises its low effort by one step.
+    expect(by("Review it")).toMatchObject({ provider: "codex", model: "gpt-6-luna", effort: "medium" });
     // Test: its row picks Codex with no names: the board's Codex settings.
     expect(by("Test it")).toMatchObject({ provider: "codex", model: "gpt-6-luna", effort: "low" });
     // The planner's own pick wins; Codex names from the board.

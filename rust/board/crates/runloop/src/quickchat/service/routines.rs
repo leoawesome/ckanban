@@ -917,8 +917,7 @@ mod tests {
             tmp.path().join("profiles/red/profile.json"),
             r#"{"slug":"red","name":"Red"}"#,
         )?;
-        store.initialize()?;
-        let id = &store.list(Some("red"))?.bots[0].id;
+        let id = &super::super::tests::test_bot(&store)?;
         let dir = tmp.path().join("bots-v1/active").join(id);
         let lease = file(dir.join("routine.lease"))?;
         lease.try_lock().unwrap();

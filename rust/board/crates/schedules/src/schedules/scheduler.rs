@@ -266,7 +266,7 @@ impl Schedules {
         {
             let agent = runs_on.provider.as_deref();
             let r = match agent {
-                Some(a) => w.for_agent(a),
+                Some(_) => None,
                 None => w.starter().and_then(|n| w.choice(n)),
             }
             .ok_or_else(|| fail(409, "Choose a saved bot for this schedule"))?;
@@ -575,11 +575,11 @@ impl Schedules {
         let w = self.team.get().map(|t| t.who(slug));
         let personal = w.as_ref().is_some_and(|w| w.personal);
         let named = s.get("teammate").and_then(Value::as_str).filter(|t| !t.is_empty());
-        let inherited = w.as_ref().filter(|w| w.personal && named.is_none()).and_then(|w| runs_on::worker(s, w));
-        if personal && named.is_none() && inherited.is_none() {
+        let inherited = w.as_ref().filter(|w| w.personal).and_then(|w| runs_on::worker(s, w));
+        if personal && inherited.is_none() {
             return Err("Didn't run: choose a saved bot".into());
         }
-        let (provider, model, effort) = match named.or_else(|| inherited.as_ref().map(|x| x.name.as_str())) {
+        let (provider, model, effort) = match inherited.as_ref().map(|x| x.name.as_str()).or(named) {
             Some(tm) => {
                 let team = self.teammates(slug);
                 let p = runs_on::find(&team, tm).ok_or_else(|| format!("Didn't run: @{tm} no longer exists"))?;

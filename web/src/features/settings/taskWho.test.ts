@@ -25,9 +25,9 @@ describe("who a saved row means", () => {
     expect(rowStep(old)).toBe(0);
     expect(who({ provider: "", model: "opus", effort: "high" }).value).toBe(FOLLOW);
   });
-  test("an older row with only an AI: that AI's own teammate; none: follow the ticket", () => {
-    expect(who({ provider: "codex", model: "", effort: "" })).toEqual({ value: "codex", mate: "codex", gone: null });
-    expect(who({ provider: "grok", model: "", effort: "" }).value).toBe(FOLLOW);
+  test("an older row with only an AI: no implied teammate", () => {
+    expect(who({ provider: "codex", model: "", effort: "" })).toEqual({ value: "ai:codex", mate: null, gone: null });
+    expect(who({ provider: "grok", model: "", effort: "" }).value).toBe("ai:grok");
   });
   test("a teammate; deleted: said so, but not while the list loads", () => {
     expect(who({ provider: "claude", teammate: "hoot", model: "opus", effort: "" })).toMatchObject({ value: "hoot", mate: "hoot" });
@@ -50,6 +50,11 @@ test("an old row with only a model or effort says nothing, so the all-boards row
 });
 
 describe("what a change saves", () => {
+  test("choose who before changing effort on a provider-only row", () => {
+    const tasks: TaskModels = { build: { provider: "codex", model: "", effort: "" } };
+    expect(setStep(tasks, "build", 1, list)).toBe(tasks);
+    expect(setWho(tasks, "build", FOLLOW, list)).toEqual({});
+  });
   test("a teammate is saved with its AI; the step stays; an old model and effort go", () => {
     const tasks: TaskModels = { review: { model: "fable", effort: "high", effortStep: 1 } };
     expect(setWho(tasks, "review", "hoot", list).review).toEqual({ model: "", effort: "", teammate: "hoot", provider: "codex", effortStep: 1 });
@@ -81,8 +86,8 @@ describe("the effort a row runs at", () => {
   });
 });
 
-test("follow the ticket means who new tickets start with, else the board AI's own", () => {
-  expect(followMate({ ...list, default: "qa" }, "claude")).toBe(qa);
-  expect(followMate({ ...list, default: null }, "codex")).toBe(codex);
-  expect(followMate(null, "claude")).toBeNull();
+test("follow the ticket means who new tickets start with, without guessing from the board AI", () => {
+  expect(followMate({ ...list, default: "qa" })).toBe(qa);
+  expect(followMate({ ...list, default: null })).toBeNull();
+  expect(followMate(null)).toBeNull();
 });

@@ -27,7 +27,7 @@ export function limitLabel(t: Ticket, now = Date.now()): string {
   const ai = limitAi(t);
   const hit = ai === "claude" ? "Limit hit" : `${AI_NAMES[ai]} limit hit`;
   if (!t.limit) return hit;
-  if (!t.limit.resetAt) return t.limit.auto && ai === "claude" ? "Waiting for Claude" : hit;
+  if (!t.limit.resetAt) return t.limit.auto && ai === "claude" ? "Waiting for Claude usage to reset" : hit;
   const at = clockTime(t.limit.resetAt, now);
   return t.limit.auto ? `${hit} · continues at ${at}` : `${hit} · resets ${at}`;
 }

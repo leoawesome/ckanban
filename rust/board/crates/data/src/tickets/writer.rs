@@ -480,7 +480,7 @@ impl Tickets {
             && !truthy(input.get(EXTRA_FIELDS).and_then(|v| v.get("teammate")))
         {
             let id = match input.get("provider").and_then(Value::as_str) {
-                Some(a) => w.for_agent(a).and_then(|r| r.get("name")?.as_str()),
+                Some(_) => None,
                 None => w.starter(),
             }
             .ok_or_else(|| (409, "Choose a saved bot".into()))?;
@@ -933,15 +933,26 @@ impl Tickets {
     /// Which AI works ticket `t` (`provider` ids): the AI of the conversation it already has (it can't change), else
     /// its own `provider`, else what it inherits (`inherited_provider`). Reads one ticket list (the index), no files.
     pub fn provider_of(&self, slug: &str, t: &Tk, profile: Option<&Map<String, Value>>) -> String {
-        if let Some(p) = crate::provider::conversation_provider(&t.json) {
+        if let Some(p) = crate::index::desk::existing_agent(t) {
             return p.to_string();
+        }
+        if t.s("teammate").is_some_and(crate::team::memory::personal_id)
+            && let Some(w) = self.team().map(|team| team.who(slug))
+            && let Some(row) = crate::index::desk::personal_agent(t, &w)
+            && let Some(ai) = self.runs_on(row)
+        {
+            return ai.into();
         }
         match t.s("provider").filter(|p| crate::provider::known_provider(p)) {
             Some(own) => own.to_string(),
             None => {
                 if let Some(w) = self.team().map(|t| t.who(slug)).filter(|w| w.personal)
                     && let Some(r) = self.at_desk(slug, t, profile, &w).and_then(|s| s.row)
-                    && let Some(p) = self.runs_on(r)
+                    // An unpinned historical desk used the snapshot default's
+                    // provider. A later profile edit only changes new tickets.
+                    && let Some(p) = t.s("teammate").is_none().then(|| {
+                        w.snapshot_default().filter(|old| w.owner_row(old) == Some(r)).and_then(|old| self.runs_on(old))
+                    }).flatten().or_else(|| self.runs_on(r))
                 {
                     return p.into();
                 }

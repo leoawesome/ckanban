@@ -115,6 +115,12 @@ impl RunLoop {
     /// that followed the default would change desks once another teammate is the default.
     pub(super) fn desk_mark(&self, slug: &str, t: &Tk, ai: &str) -> Map<String, Value> {
         let mut out = Map::new();
+        if t.s("teammate").is_some_and(crate::team::memory::personal_id)
+            && let Some(change) = self.who(slug).and_then(|w| crate::index::desk::agent_change(t, &w))
+            && change["provider"] == ai
+        {
+            return change;
+        }
         if t.s("teammate").is_some_and(|n| !n.is_empty()) {
             return out;
         }

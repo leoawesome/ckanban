@@ -37,7 +37,8 @@ pub fn held_line(ai: &str, who: &str, till: Option<f64>, now: f64) -> String {
 
 /// "@gpt was deleted, so nobody answers this. Take it back, or ask someone else."
 pub(super) fn gone_line(key: &str) -> String {
-    format!("@{key} was deleted, so nobody answers this. Take it back, or ask someone else.")
+    let key = super::seat::mention(None, key);
+    format!("{key} was deleted, so nobody answers this. Take it back, or ask someone else.")
 }
 
 /// The fields that make a turn stub held.
@@ -63,7 +64,7 @@ pub fn words(stub: &Map<String, Value>) -> String {
 /// Why a turn can't be changed or taken back: it was sent, or it is gone.
 fn not_held(turns: &[Value], turn: &str) -> (u16, String) {
     match turns.iter().find(|x| x.get("id").and_then(Value::as_str) == Some(turn)).and_then(|x| x.get("key")).and_then(Value::as_str) {
-        Some(key) => (409, format!("this message was already sent to @{key}")),
+        Some(key) => (409, format!("this message was already sent to {}", super::seat::mention(None, key))),
         None => (404, "message not found".into()),
     }
 }
@@ -110,13 +111,13 @@ fn turn_of(t: &Tk, turn: &str) -> Option<Map<String, Value>> {
     t.get("guestTurns")?.as_array()?.iter().find(|x| x.get("id").and_then(Value::as_str) == Some(turn)).and_then(Value::as_object).cloned()
 }
 
-fn pick_of(stub: &Map<String, Value>) -> Option<Pick> {
+fn pick_of(runs: &RunLoop, slug: &str, stub: &Map<String, Value>) -> Option<Pick> {
     let key = stub.get("key").and_then(Value::as_str)?.to_string();
     let who = match stub.get("kind").and_then(Value::as_str) {
         Some("teammate") => GuestWho::Teammate(key.clone()),
         _ => GuestWho::Ai(choice::ai_id(&key)?),
     };
-    Some(Pick { handle: key.clone(), key, who, others: Vec::new() })
+    Some(Pick { handle: super::seat::display_handle(runs.who(slug).as_deref(), &key), key, who, others: Vec::new() })
 }
 
 impl RunLoop {
@@ -173,7 +174,7 @@ impl RunLoop {
             let t = self.get(slug, id);
             RunError::from(not_held(t.as_ref().and_then(|t| t.get("guestTurns")).and_then(Value::as_array).map_or(&[], Vec::as_slice), turn))
         })?;
-        if let Some(p) = pick_of(&stub).filter(|p| self.guest_gone(slug, p)) {
+        if let Some(p) = pick_of(self, slug, &stub).filter(|p| self.guest_gone(slug, p)) {
             return Err(RunError::conflict(gone_line(&p.key)));
         }
         self.release_held_guest(slug, id, &stub)
@@ -199,7 +200,7 @@ impl RunLoop {
     /// Puts a held turn in its guest's line: running now when the guest is free, else waiting behind its turn.
     fn release_held_guest(&self, slug: &str, id: &str, stub: &Map<String, Value>) -> Result<(), RunError> {
         let turn = stub.get("id").and_then(Value::as_str).unwrap_or("").to_string();
-        let pick = pick_of(stub).ok_or_else(|| RunError::other("this message's guest is unknown"))?;
+        let pick = pick_of(self, slug, stub).ok_or_else(|| RunError::other("this message's guest is unknown"))?;
         // It took over the desk since: the message is an ordinary one to whoever sits here, not a visit. Sent before it
         // leaves the list, so an error loses nothing.
         if self.get(slug, id).is_some_and(|t| self.seat_key(slug, &t) == pick.key) {
@@ -227,7 +228,7 @@ impl RunLoop {
             for t in held {
                 let turns: Vec<Map<String, Value>> = t.get("guestTurns").and_then(Value::as_array).into_iter().flatten().filter(|x| is_held(x)).filter_map(|x| x.as_object().cloned()).collect();
                 for stub in turns {
-                    let Some(pick) = pick_of(&stub) else { continue };
+                    let Some(pick) = pick_of(self, &slug, &stub) else { continue };
                     // Deleted: nobody answers in its place.
                     if self.guest_gone(&slug, &pick) {
                         self.mark_gone(&slug, &t.id, &stub, true, gone_line(&pick.key));
@@ -260,8 +261,8 @@ impl RunLoop {
     }
 
     /// Whether another held turn of `key` fits on this ticket.
-    pub fn guest_hold_full(&self, t: &Tk, key: &str) -> Option<RunError> {
-        (held_count(t, key) >= QUEUE_MAX).then(|| RunError { status: 429, message: format!("@{key} already has {QUEUE_MAX} messages waiting for its limit; ask again once it is back.") })
+    pub fn guest_hold_full(&self, t: &Tk, key: &str, who: &str) -> Option<RunError> {
+        (held_count(t, key) >= QUEUE_MAX).then(|| RunError { status: 429, message: format!("{who} already has {QUEUE_MAX} messages waiting for its limit; ask again once it is back.") })
     }
 }
 

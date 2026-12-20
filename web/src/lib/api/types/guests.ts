@@ -90,6 +90,8 @@ export interface GuestAiOption {
   modelLabel?: string | null;
 }
 
+export type PickedMention = { handle: string; id: string };
+
 export interface GuestTeammateOption {
   name: string;
   handle: string;

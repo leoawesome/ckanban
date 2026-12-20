@@ -70,6 +70,7 @@ pub(super) static WRITES: Mutex<()> = Mutex::new(());
 pub type RenameHook = Arc<dyn Fn(&str, &str, &[String]) -> Vec<String> + Send + Sync>;
 
 pub struct Team {
+    pub(super) require_registry: bool,
     pub activity: Arc<super::bot_activity::Activity>,
     pub(super) dir: DataDir,
     /// Each board's teammates as last read (`Team::who`).
@@ -96,7 +97,13 @@ fn safe_part(s: &str) -> bool {
 
 impl Team {
     pub fn new(root: &Path) -> Self {
-        Team { activity: Default::default(), naming: RwLock::new(()), dir: DataDir::new(root.to_path_buf()), kept_who: Default::default(), ai_hooks: Default::default(), rename_hook: RwLock::new(None), tickets: RwLock::new(None), learnings: RwLock::new(None), ais: RwLock::new(None) }
+        Team { require_registry: false, activity: Default::default(), naming: RwLock::new(()), dir: DataDir::new(root.to_path_buf()), kept_who: Default::default(), ai_hooks: Default::default(), rename_hook: RwLock::new(None), tickets: RwLock::new(None), learnings: RwLock::new(None), ais: RwLock::new(None) }
+    }
+
+    /// A running board uses ID routing even if publication fails. Only an
+    /// explicit rollback may use the old files as the live roster.
+    pub fn for_daemon(root: &Path) -> Self {
+        Self { require_registry: true, ..Self::new(root) }
     }
 
     /// Held while something that names a teammate is checked and saved, so a deletion can't take the name away in
@@ -382,7 +389,15 @@ impl Team {
     pub fn with_edit_target<T>(&self, slug: &str, name: &str, expected: Option<&Value>, write: impl FnOnce() -> T) -> Result<T, Fail> {
         let _n = self.naming();
         let _w = WRITES.lock();
-        self.check_edit(slug, name, expected)?;
+        if self.personal_enabled() {
+            let who = self.who(slug);
+            let current = who.choice(name).map(|row| Self::edit_target(slug, row, &self.level_presets(None)));
+            if current.is_none() || expected.and_then(Value::as_str) != current.as_deref() {
+                return Err(Fail::new(409, "This teammate changed. Reopen Edit."));
+            }
+        } else {
+            self.check_edit(slug, name, expected)?;
+        }
         Ok(write())
     }
 
@@ -492,6 +507,30 @@ impl Team {
     /// `DELETE /huddle-presets/:name?scope=`). Takes the team's write lock: don't call it while holding it.
     pub fn add_from_gallery(&self, slug: &str, entry: &str, level: Option<Level>, added_by: Option<&str>) -> Result<Value, Fail> {
         let ais = self.ais();
+        if self.personal_enabled() {
+            use super::bots::{Profile, Store};
+            self.need_board(slug)?;
+            if added_by.is_some() {
+                return Err(Fail::new(409, "Choose a saved teammate."));
+            }
+            let e = gallery::entry(&preset_name(entry)).ok_or_else(|| Fail::new(404, "Unknown gallery entry"))?;
+            let _guard = self.naming_closed();
+            let store = Store::new(&self.dir.root);
+            let conflict = |e: std::io::Error| Fail::new(409, e.to_string());
+            let roster = store.list(None).map_err(conflict)?;
+            let taken = roster.bots.iter().map(|b| b.profile.name.clone()).collect::<Vec<_>>();
+            let name = gallery::free_name(&preset_name(entry), &taken);
+            let input = gallery::teammate_input(e, &name, &ais, None, "");
+            let profile = Profile {
+                label: presets::label_of(&name),
+                name,
+                does: gallery::line(e),
+                agent: serde_json::from_value(input.clone()).map_err(|e| Fail::new(400, e.to_string()))?,
+            };
+            let id = store.put_profile(roster.revision, None, profile, &ais, None, input["prompt"].as_str()).map_err(conflict)?;
+            self.kept_who.lock().clear();
+            return Ok(json!({"teammate":self.who(slug).choice(&id),"scope":"global","where":"all boards"}));
+        }
         let _w = WRITES.lock();
         self.add_from_gallery_locked(slug, entry, level, added_by, &ais)
     }

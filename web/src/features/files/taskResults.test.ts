@@ -53,10 +53,10 @@ test("result credits the person at the desk then, including same-AI handoffs", (
     { handoff: { at: "2026-12-01", from: "claude" } },
     { handoff: { at: "2026-12-04", from: "codex", fromTeammate: "sam" } },
   ] };
-  expect(authorOf("2026-11-30", ticket)).toBe("claude");
+  expect(authorOf("2026-11-30", ticket)).toBeNull();
   expect(authorOf("2026-12-02", ticket)).toBe("sam");
   expect(authorOf("2026-12-04", ticket)).toBe("jo");
-  expect(authorOf("2026-12-05", { provider: "codex" })).toBe("codex");
+  expect(authorOf("2026-12-05", { provider: "codex" })).toBeNull();
   expect(authorOf("2026-12-05", { teammate: "jo", teammateAt: "2026-12-06" })).toBeNull();
   expect(authorOf("2026-12-05", undefined)).toBeNull();
   expect(authorOf("2026-12-05", {})).toBeNull();

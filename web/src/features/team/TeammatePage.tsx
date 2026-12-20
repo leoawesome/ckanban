@@ -186,10 +186,10 @@ function RunsOnLine({ m, phone, onChange }: { m: Teammate; phone: boolean; onCha
   const model = r.modelLabel && r.modelLabel !== r.aiName ? r.modelLabel.replace(new RegExp(`^${r.aiName} `), "") : null;
   const title = [SOFTWARE[r.ai] ?? r.aiName, model, r.effort && `${r.effort} effort`].filter(Boolean).join(", ");
   const sub = !m.canWork && m.why ? m.why : null;
-  const face = <DeskFace mate={deskMate(r.ai, { saved })} size={28} ai={false} still />;
+
   return phone
-    ? <Line lead={face} title={title} sub={sub} onClick={onChange} warn={!m.canWork && !m.restsTill} />
-    : <Line lead={face} title={title} sub={sub} warn={!m.canWork && !m.restsTill} right={<button type="button" className="btn" onClick={onChange}>Change</button>} />;
+    ? <Line lead={null} title={title} sub={sub} onClick={onChange} warn={!m.canWork && !m.restsTill} />
+    : <Line lead={null} title={title} sub={sub} warn={!m.canWork && !m.restsTill} right={<button type="button" className="btn" onClick={onChange}>Change</button>} />;
 }
 
 /** Its instructions: the first lines, with Show all for a long one. */

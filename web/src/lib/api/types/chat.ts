@@ -23,6 +23,7 @@ export interface HelpCard {
 
 /** A quick chat with Claude in the board's folder, no ticket (src/chat/quickchat.ts QuickChatView). */
 export interface QuickChat {
+  runningFace?: string;
   id: string;
   sessionId: string;
   /** The user's title, else the first message's first line. */
@@ -103,6 +104,8 @@ export interface SessionSummary {
 }
 
 export interface SessionEntry {
+  /** Quick chat session author or recipient. Unavailable in some older history. */
+  chatFace?: string | null;
   uuid: string;
   at: string;
   role: "user" | "assistant";

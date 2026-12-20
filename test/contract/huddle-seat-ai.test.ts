@@ -357,15 +357,16 @@ describe("Claude installed but signed out", () => {
     await d?.stop();
   }, 30_000);
 
-  test("the AI list, the gallery, the hand-off and a new huddle all say Claude isn't signed in, and Codex is used", async () => {
+  test("Claude is signed out, hand-off offers no software choices and the huddle runs on Codex", async () => {
     expect(await claudeEntry(d)).toMatchObject({ installed: true, signedIn: false });
     const g = await gallery(d);
     expect(g.ais.find((a: any) => a.id === "claude")).toMatchObject({ canRun: false, ready: false, why: "Claude isn't signed in." });
     expect(g.default).toMatchObject({ provider: "codex", reason: "because this board only has Codex" });
-    fixtureBot(d, "on-codex", { provider: "codex" });
-    const t = (await d.api("POST", `${base}/tickets`, { title: "Hand me over", body: "x", provider: "codex" })).data;
+    const teammateId = fixtureBot(d, "on-codex", { provider: "codex" });
+    const t = (await d.api("POST", `${base}/tickets`, { title: "Hand me over", body: "x", teammate: teammateId })).data;
+    expect(t).toMatchObject({ teammate: teammateId, provider: "codex" });
     const o = (await d.api("GET", `${base}/tickets/${t.id}/handoff`)).data;
-    expect(o.ais.find((a: any) => a.id === "claude")).toMatchObject({ ready: false, why: "Claude isn't signed in." });
+    expect(o).toMatchObject({ provider: "codex", ais: [] });
 
     // A gallery teammate starts on Codex, one saved on Claude falls back to it, and no Claude run starts.
     await teammate(d, { name: "onclaude", provider: "claude", providerPicked: false });
@@ -403,8 +404,13 @@ describe("Claude says it is signed in, but its runs end signed out", () => {
   let d: Daemon;
   const s = signInEnv("ok");
   beforeAll(async () => {
-    d = await startRoomDaemon({ env: { ...s.env, FAKE_SIGNED_OUT_AGENT: "locked" } });
+    d = await startRoomDaemon({ env: { ...s.env, FAKE_SIGNED_OUT_AGENT: "locked", FAKE_AUTH_EXPIRES_AT: new Date(Date.now() + 30 * 86_400_000).toISOString() } });
     await board(d);
+    // A new expiry signals a new login, which permits another Claude attempt.
+    await until(async () => (await signIn(d)).loggedIn === true || null, 30_000, "the initial signed-in check");
+    const login = await signIn(d);
+    await d.api("POST", "/api/providers/refresh", {});
+    expect((await signIn(d)).expiresAt).toBe(login.expiresAt);
   }, 60_000);
   afterAll(async () => {
     await d?.stop();

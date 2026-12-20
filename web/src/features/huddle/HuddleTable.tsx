@@ -6,8 +6,7 @@ import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { api, type Huddle, type HuddleMessage, type HuddleParticipant } from "../../lib/api";
 import { Modal } from "../../components/Modal";
 import { CheckIcon } from "../../components/icons";
-import { useAvatar } from "../avatar/AvatarFace";
-import { FaceWithAi } from "../avatar/AiBadge";
+import { useAvatar, AvatarFace } from "../avatar/AvatarFace";
 import { participantMood } from "../avatar/avatarMood";
 import { useProviders } from "../../hooks/useProviders";
 import { isForYou, members, participantActivity } from "./huddle";
@@ -51,7 +50,7 @@ export function useSeats(h: Huddle, messages: HuddleMessage[]): Seat[] {
 /** A seat's face: its look with the AI it runs on now (badge) and its mood (the grey paused face with a clock). */
 export function SeatFace({ p, size, closed }: { p: HuddleParticipant; size: number; closed: boolean }) {
   const look = useAvatar(p);
-  return <FaceWithAi look={look} ai={seatAi(p)} mood={participantMood(p, closed)} size={size} />;
+  return <AvatarFace look={look} mood={participantMood(p, closed)} size={size} />;
 }
 
 /** "Codex · Sol" under a seat; a fallen-back seat says "now Claude Opus" (warn). */

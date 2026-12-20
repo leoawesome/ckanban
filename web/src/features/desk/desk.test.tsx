@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { animalMarkup } from "../avatar/animals";
 import { AVATAR_ANIMALS } from "../avatar/avatarLook";
 import { CloseUpDesk } from "./CloseUpDesk";
-import { badgeLook, DESK_STATES, deskMate, edgePieces, handleList, mateWords } from "./desk";
+import { DESK_STATES, deskMate, edgePieces, handleList, mateWords } from "./desk";
 import { DeskEdge } from "./DeskEdge";
 import { DeskFace, FaceStack } from "./DeskFace";
 import { DeskStrip } from "./DeskStrip";
@@ -17,17 +17,11 @@ const claude = deskMate("claude", { ai: "claude", name: "Claude" });
 const reviewer = deskMate("@reviewer", { ai: "codex" });
 
 describe("deskMate", () => {
-  test("the saved face wins, and the badge is the AI's face as it is now", () => {
+  test("the saved face wins", () => {
     expect(reviewer.handle).toBe("reviewer");
     expect(reviewer.look).toEqual({ animal: "panda", tile: "violet" });
-    expect(reviewer.aiLook).toEqual({ animal: "owl", tile: "mint" });
     const m = deskMate("reviewer", { ai: "codex", saved: { reviewer: { animal: "dog" }, codex: { animal: "frog", tile: "navy" } } });
-    expect([m.look.animal, m.aiLook?.animal]).toEqual(["dog", "frog"]);
-  });
-  test("no badge when both animals are the same, or the AI isn't known", () => {
-    expect(badgeLook(claude)).toBeNull();
-    expect(badgeLook(deskMate("qa", { ai: "llama" }))).toBeNull();
-    expect(badgeLook(reviewer)?.animal).toBe("owl");
+    expect(m.look.animal).toBe("dog");
   });
 });
 
@@ -79,9 +73,9 @@ describe("faces", () => {
     expect(DESK_STATES.map((s) => mark(s, 48))).toEqual([0, 1, 1, 0, 0, 0, 1]);
     expect(mark("working", 16)).toBe(0);
   });
-  test("the AI badge: from 36px, only when its animal differs, and it can be left out", () => {
+  test("software never adds a badge", () => {
     const has = (p: ComponentProps<typeof DeskFace>) => draw(DeskFace, p).includes('class="av-ai"');
-    expect(has({ mate: reviewer, size: 44 })).toBe(true);
+    expect(has({ mate: reviewer, size: 44 })).toBe(false);
     expect(has({ mate: reviewer, size: 24 })).toBe(false);
     expect(has({ mate: reviewer, size: 44, ai: false })).toBe(false);
     expect(has({ mate: claude, size: 44 })).toBe(false);

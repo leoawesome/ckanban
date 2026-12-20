@@ -167,7 +167,6 @@ export function TeammateEditor({ slug, boardName, initial, isNew, scope: initial
 
   const runsCard = main ? (
     <div className="ro-card static">
-      <TeammateAvatar name="claude" size={40} />
       <span className="ro-card-text"><span className="ro-card-k">Runs on</span><span className="ro-card-v">Whoever sits at the ticket</span></span>
     </div>
   ) : runs && (

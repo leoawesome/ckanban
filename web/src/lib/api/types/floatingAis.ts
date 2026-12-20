@@ -1,8 +1,8 @@
 export const DEFAULT_CHAT_AI = "claude";
 
-/** Who can float as a chat on a board (`GET /api/floating-ais?profile=`): the AIs on this Mac, then its other teammates. */
+/** Who can float as a chat on a board (`GET /api/floating-ais?profile=`): the board’s teammates. */
 export interface FloatingAi {
-  /** `claude`, `codex`, `gemini`, `grok`, or `teammate:<handle>`. */
+  /** `teammate:<permanent ID>`. */
   id: string;
   /** The AI it runs on. */
   kind: "claude" | "codex" | "gemini" | "grok";
@@ -19,14 +19,14 @@ export interface FloatingAi {
   canWork: boolean;
   restsTill: string | null;
   why: string | null;
-  /** Teammates other than the AIs' own are off until switched on. */
+  /** Server choice, including the default for a new teammate. */
   floating: boolean;
 }
 
 /** A 409 on a new chat or message: the AI is out of usage or signed out. `error`: the words to show. */
 export interface AccountBlock {
   error: string;
-  code: "account-out" | "account-signed-out";
+  code: "account-out" | "account-signed-out" | "owner-missing";
   /** The face it is with. */
   ai: string;
   until?: string | null;

@@ -110,7 +110,7 @@ impl Who {
             return None;
         }
         if self.personal {
-            return self.board_override.as_deref().or(self.core_agent.as_deref());
+            return self.board_override.as_deref().or(self.core_agent.as_deref()).filter(|id| self.choice(id).is_some());
         }
         let core = self.core_agent.as_deref()?;
         Some(self.board_override.as_deref().unwrap_or(core))
@@ -123,11 +123,20 @@ impl Who {
     pub fn choice(&self, id: &str) -> Option<&Obj> {
         self.rows.iter().find(|r| name_of(r) == id)
     }
-    pub fn for_agent(&self, ai: &str) -> Option<&Obj> {
-        let matches = |r: &&Obj| text(Some(r), "provider") == Some(ai);
-        let mut found = self.rows.iter().filter(matches);
-        let first = found.next()?;
-        if found.next().is_none() { Some(first) } else { self.starter().and_then(|n| self.choice(n)).filter(matches) }
+    /// Only the upgrade snapshot can link old work to a permanent ID.
+    /// Hidden bots keep existing work, but are absent from choice().
+    pub fn original(&self, ai: &str) -> Option<&Obj> {
+        self.get(self.origins.get(ai)?)
+    }
+    pub fn owner_row<'a>(&'a self, row: &'a Obj) -> Option<&'a Obj> {
+        if !self.personal || row.contains_key("botId") {
+            return Some(row);
+        }
+        // Explicitly named legacy teammates keep their existing assignments.
+        match presets::ai_of(row) {
+            Some(ai) => self.original(ai),
+            None => Some(row),
+        }
     }
     pub(super) fn replace_jobs(&mut self, global: Option<&Obj>, board: Option<&Obj>) {
         self.jobs = Who::new(vec![], global, board).jobs;
@@ -147,18 +156,22 @@ impl Who {
 
     /// The handle of AI `ai`'s own teammate, else the AI's id: whose memory a chat with that AI gets.
     pub fn name_of_ai(&self, ai: &str) -> String {
-        self.of_ai(ai).map(name_of).unwrap_or(ai).to_string()
+        if self.personal { self.original(ai).map(name_of).unwrap_or("").into() } else { self.of_ai(ai).map(name_of).unwrap_or(ai).into() }
     }
 
     /// The board's default teammate. None: the board has none yet.
-    pub fn default(&self) -> Option<&Obj> {
+    pub fn snapshot_default(&self) -> Option<&Obj> {
         self.get(self.default.as_deref()?)
+    }
+
+    pub fn default(&self) -> Option<&Obj> {
+        self.owner_row(self.snapshot_default()?)
     }
 
     /// The teammate saved for `job` (`JOBS`) while it exists. Who does it in the end, with the rule on text from outside:
     /// `Team::job_of`.
     pub fn saved_job(&self, job: &str) -> Option<&Obj> {
-        self.jobs.get(job).and_then(Value::as_str).and_then(|n| self.get(n))
+        self.jobs.get(job).and_then(Value::as_str).and_then(|n| self.owner_row(self.get(n)?))
     }
 
     /// Whether teammates do `job` here: somebody was picked for it or there is a default. Else the board's older setting.
@@ -189,11 +202,11 @@ impl Who {
     pub fn at_desk(&self, t: &Map<String, Value>, ai: Option<&str>) -> Option<Seat<'_>> {
         if let Some(n) = text(Some(t), "teammate") {
             let at = text(Some(t), "teammateAt").or_else(|| text(Some(t), "createdAt")).unwrap_or("");
-            let row = self.named(n, at);
+            let row = self.named(n, at).and_then(|r| self.owner_row(r));
             return Some(Seat { name: row.map(name_of).unwrap_or(n).to_string(), row });
         }
         if self.personal && ai.is_some() {
-            return self.of_ai(ai?).map(|r| Seat { name: name_of(r).into(), row: Some(r) });
+            return self.original(ai?).map(|r| Seat { name: name_of(r).into(), row: Some(r) });
         }
         let row = ai.and_then(|a| self.of_ai(a)).or_else(|| self.default())?;
         Some(Seat { name: name_of(row).to_string(), row: Some(row) })
@@ -270,5 +283,18 @@ mod tests {
         let mut r = rows();
         r.push(o(json!({ "name": "cody", "provider": "claude", "aiOf": "claude", "source": "board" })));
         assert_eq!(name_of(Who::new(r, None, None).of_ai("claude").unwrap()), "cody");
+    }
+
+    #[test]
+    fn personal_desks_use_only_proven_original_ids() {
+        let mut w = Who::new(rows(), None, None);
+        w.personal = true;
+        w.archive = std::mem::take(&mut w.rows);
+        w.rows.push(o(json!({"name":"permanent","botId":"permanent","provider":"grok"})));
+        w.origins.insert("codex".into(), "permanent".into());
+        assert_eq!(at(&w, json!({}), Some("codex")), "permanent");
+        assert_eq!(at(&w, json!({"teammate":"hoot"}), None), "permanent");
+        assert!(w.at_desk(&o(json!({})), Some("claude")).is_none());
+        assert!(w.at_desk(&o(json!({})), Some("grok")).is_none());
     }
 }

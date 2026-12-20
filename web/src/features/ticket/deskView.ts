@@ -45,8 +45,8 @@ const midSentence = (s: string) => (/^[A-Z][a-z' ]/.test(s) ? s[0].toLowerCase()
 const STEP_MAX = 60;
 const cut = (s: string, n = STEP_MAX) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 
-/** Who sits at the desk: the server's word, else the ticket's teammate, else its AI. */
-export const deskWho = (t: DeskTicket, ai: string): string => t.desk?.who || t.teammate || ai;
+/** Who sits at the desk: the server's word, else the ticket's teammate, else nobody. */
+export const deskWho = (t: DeskTicket, ai: string): string => t.desk?.state === "empty" ? "" : t.desk?.who || t.teammate || "";
 
 /** The strip's one action, by what it does. */
 export type DeskAct = "call" | "carry" | "add" | "pick" | "answer" | "look" | "signin" | null;
@@ -129,7 +129,7 @@ const firstLine = (s: string | null | undefined) => cut((s ?? "").trim().split("
 /** The strip on top of the open ticket. `ai`: the ticket's AI, for an old server without a desk block. */
 export function deskView(t: DeskTicket, ai: string, seen: DeskSeen): DeskView {
   const { phone, now, options: o, meeting: m } = seen;
-  const d: Desk = t.desk ?? { who: ai, state: t.running ? "working" : "idle" };
+  const d: Desk = t.desk ?? { who: t.teammate ?? "", state: t.running ? "working" : "idle" };
   const owner = deskWho(t, ai);
   const who = seen.handle?.(owner) ?? owner;
   const working = d.state === "working";
@@ -138,7 +138,8 @@ export function deskView(t: DeskTicket, ai: string, seen: DeskSeen): DeskView {
   const view = (state: DeskState, title: string, sub: string | null, kind: EdgeKind, act: DeskAct): DeskView => ({ who, state, title, sub, edge: edge(kind), act });
   const back = at(d.restsTill, now);
 
-  if (d.state === "empty") return { who: null, state: "plain", title: "Nobody sits here yet", sub: "Sign in to an AI first", edge: edge("idle"), act: "signin" };
+  if (d.state === "empty") return { who: null, state: "plain", title: "Nobody sits here yet", sub: "Sign in to use this agent", edge: edge("idle"), act: "signin" };
+  if (!owner) return { who: null, state: "plain", title: "Nobody sits here yet", sub: "Choose a teammate", edge: edge("idle"), act: "carry" };
   if (working) {
     const time = spent(d.since ?? t.runStartedAt, now);
     const quiet = t.stalled?.minutes ? `Nothing new for ${t.stalled.minutes} min` : "";
@@ -216,14 +217,14 @@ export interface CardDesk { who: string | null; state: DeskState; word: string; 
 /** `works`: the tasks of a main ticket work while its own run doesn't. `tasks`: a main ticket's tasks done of all. */
 export function cardDesk(t: DeskTicket, ai: string, o: { now: number; works?: string | null; tasks?: { done: number; total: number } | null }): CardDesk {
   const { now } = o;
-  const d: Desk = t.desk ?? { who: ai, state: t.running ? "working" : t.status === "done" ? "done" : "idle" };
+  const d: Desk = t.desk ?? { who: t.teammate ?? "", state: t.running ? "working" : t.status === "done" ? "done" : "idle" };
   const who = deskWho(t, ai);
   const working = d.state === "working";
   const s = deskSteps(t, working);
   const tasks = o.tasks && o.tasks.total > 0 && !s.steps ? o.tasks : null;
   const edge = (kind: EdgeKind) => (tasks ? { steps: tasks.total, done: tasks.done, kind } : s.steps ? { steps: s.steps, done: s.done, kind } : null);
   const line = (state: DeskState, word: string, note: string, kind: EdgeKind, more: Partial<CardDesk> = {}): CardDesk => ({ who, state, word, note, warn: false, pick: false, edge: edge(kind), ...more });
-  if (d.state === "empty") return line("plain", "Nobody sits here yet", "", "idle", { who: null });
+  if (!who) return line("plain", "Nobody sits here yet", "", "idle", { who: null });
   if (t.status === "done") return line("done", "Done", "", "idle", { edge: null });
   if (working) {
     const quiet = t.stalled?.minutes ? `quiet for ${t.stalled.minutes} min` : "";
@@ -256,6 +257,7 @@ export function cardDesk(t: DeskTicket, ai: string, o: { now: number; works?: st
 /** The message box's placeholder for the desk's state; null: the box's own words (a plan to shape, a form to fill). */
 export function boxWords(v: DeskView, d: Desk | undefined, phone: boolean, now: number): string | null {
   if (v.act === "signin") return phone ? "Saved for your teammate" : "Saved here until someone sits down";
+  if (!v.who) return "Choose a teammate";
   if (v.state === "choose") return phone ? "Pick someone, or @ them" : "Pick who carries on, or @ someone";
   if (v.state === "resting") {
     const back = at(d?.restsTill, now);

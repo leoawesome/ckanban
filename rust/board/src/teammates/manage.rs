@@ -8,10 +8,9 @@ use std::sync::Arc;
 impl Teammates {
     fn move_avatar(&self, old: &str, new: Option<&str>) -> Result<(), String> {
         if Some(old) == new { return Ok(()); }
-        if !files::list_avatars(&self.core.root).contains_key(old) { return Ok(()); }
         let shared = self.team.still_uses_handle(old);
         let _guard = files::AVATAR_WRITES.lock().unwrap_or_else(|e| e.into_inner());
-        let map = files::list_avatars(&self.core.root);
+        let map = files::list_avatars(&self.core.root).map_err(|(_, e)| e)?;
         let Some(look) = map.get(old) else { return Ok(()) };
         if look.get("animal").is_none() && look.get("tile").is_none() { return Ok(()); }
         let mut next = if shared { map.clone() } else { files::without_avatar(&map, old) };
@@ -70,7 +69,7 @@ impl Teammates {
                     return Err(refused(404, "Choose a saved teammate."));
                 }
                 let _guard = files::AVATAR_WRITES.lock().unwrap_or_else(|e| e.into_inner());
-                let map = files::list_avatars(&self.core.root);
+                let map = files::list_avatars(&self.core.root).map_err(|(s, e)| refused(s, e))?;
                 if b.get("animal").is_none() && b.get("tile").is_none() {
                     let next = files::without_avatar(&map, who);
                     files::save_avatars(&self.core.root, &next).map_err(|(s, e)| refused(s, e))?;

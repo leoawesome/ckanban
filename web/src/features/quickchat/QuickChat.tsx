@@ -4,12 +4,12 @@ import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useM
 import { gapOf } from "../chat/chatFollow";
 import { useChatFollow } from "../../hooks/useChatFollow";
 import { ContextChip } from "../chat/ContextPanel";
-import { api, DEFAULT_CHAT_AI, onReconnect, subscribe, type AccountBlock, type ChatTicketDraft, type FloatingAi, type Profile, type QuickChat, type RewindResult, type SessionEntry, type Ticket } from "../../lib/api";
+import { api, onReconnect, subscribe, type AccountBlock, type ChatTicketDraft, type FloatingAi, type Profile, type QuickChat, type RewindResult, type SessionEntry, type Ticket } from "../../lib/api";
 import { ChatComposer } from "../chat/ChatComposer";
 import { autoGrow, growRoom } from "../../lib/autoGrow";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { chatDraftKey, restoreDraft, unassignedDraft } from "./chatDraft";
-import { browserStore, draftKey, save } from "../../lib/drafts";
+import { browserStore, save } from "../../lib/drafts";
 import { FeatureChoice, useFeatureChoice } from "../board/FeatureChoice";
 import { Modal } from "../../components/Modal";
 import { enterSends } from "../../lib/enterSends";
@@ -27,15 +27,15 @@ import { draftAfterUndo } from "../chat/messageText";
 import { MoreSheet } from "../../app/PhoneNav";
 import { restoredDraft, rewindOff } from "../ticket/rewindText";
 import { fullTime, timeAgo } from "../../lib/time";
+import { Select } from "../../components/Select";
 import { toast } from "../../components/toast";
 import { ToolRows } from "../chat/ToolRows";
 import { KeysBox } from "../connections/KeysBox";
 import { ConnectBox } from "../connections/ConnectBox";
 import { useSavedAvatars } from "../avatar/AvatarFace";
-import { botName, type NamedBot } from "../avatar/avatarLook";
 import { AiSwitch } from "./AiPick";
-import { aiLine, aiName, faceId, kindOfId } from "./floatingAis";
-import { ChatBot, ChatTeammate, ClaudeFace, ErrorTurn, ReplyActions, ReplyAnnouncer, StepsLine, TimeDivider, Turn, WorkingRow, useWorkingRing } from "../chat/ConvTurn";
+import { aiLine, aiName, kindOfId } from "./floatingAis";
+import { ChatTeammate, ClaudeFace, ErrorTurn, ReplyActions, ReplyAnnouncer, StepsLine, TimeDivider, Turn, WorkingRow, useWorkingRing } from "../chat/ConvTurn";
 import { layoutTurns, mergeTurnSteps, type TurnLayout } from "../chat/chatTurns";
 import { keepSame, laterCounts, MemoBlock } from "../chat/chatMemo";
 import { useChatSimpler } from "../ticket/Simpler";
@@ -47,19 +47,12 @@ import { usePersistentState } from "../../hooks/usePersistentState";
 
 /**
  * The chat each board last had open with each teammate ("" = a new, empty one), so the window and the Ask tab reopen it.
- * Claude keeps the key it had when it was the only one.
  */
 const SELECTED_KEY = "ckanban.chat.";
-const selectedKey = (slug: string, ai: string) => SELECTED_KEY + slug + (ai === DEFAULT_CHAT_AI ? "" : `|${ai}`);
+const selectedKey = (slug: string, ai: string) => SELECTED_KEY + slug + "|" + ai;
 const readSelected = (slug: string, ai: string): string | null | undefined => {
   try {
-    let v = localStorage.getItem(selectedKey(slug, ai));
-    // Claude's: the key of one of its accounts, from when each had its own face.
-    for (let i = 0; v === null && ai === DEFAULT_CHAT_AI && i < localStorage.length; i++) {
-      const k = localStorage.key(i)!;
-      const [board, face] = k.slice(SELECTED_KEY.length).split("|");
-      if (k.startsWith(SELECTED_KEY) && board === slug && face && face !== ai && faceId(face) === ai) v = localStorage.getItem(k);
-    }
+    const v = localStorage.getItem(selectedKey(slug, ai));
     return v === null ? undefined : v || null;
   } catch {
     return undefined;
@@ -89,7 +82,7 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, backLabel 
   /** Phone: the top bar's ‹, back to the board (the same history entry as the Back gesture, App.tsx). */
   onBack?: () => void;
   backLabel?: string;
-  /** Who this chat is with: a face id (`claude`, `codex`, `teammate:qa`...). */
+  /** Permanent teammate chat target. */
   ai: string;
   /** Everyone who can float on this board (null while loading). */
   ais: FloatingAi[] | null;
@@ -107,9 +100,11 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, backLabel 
   const saved = useSavedAvatars();
   const info = ais?.find((a) => a.id === ai) ?? null;
   const bot = info?.kind ?? kindOfId(ai);
-  const name = info ? aiName(info, saved) : botName(saved, bot);
-  const mate = useMemo(() => (ai.startsWith("teammate:") ? { handle: info?.teammate ?? ai.slice("teammate:".length), name } : null), [ai, info?.teammate, name]);
+  const name = info ? aiName(info, saved) : "Previous chat";
+  const mate = useMemo(() => (ai.startsWith("teammate:") ? { handle: ai.slice("teammate:".length), name } : null), [ai, info?.teammate, name]);
   const [chats, setChats] = useState<QuickChat[] | null>(null);
+  // An unassigned chat is a preview. It never joins this teammate’s history until PATCH succeeds.
+  const [preview, setPreview] = useState<QuickChat | null>(null);
   const [selected, setSelected] = useState<string | null | undefined>(() => readSelected(slug, ai));
   // Changes when the user picks a chat (not when a new chat gets its id), so the open thread keeps its state then.
   const [threadKey, setThreadKey] = useState(0);
@@ -132,6 +127,7 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, backLabel 
   }, [slug, ai]);
   useEffect(() => subscribe((e) => {
     if (e.type === "chat.updated" && e.profile === slug) {
+      setPreview(c => c?.id === e.id ? (e.chat?.face && !e.chat.goneTeammate ? null : e.chat ?? null) : c);
       setChats((cs) => {
         if (!cs) return cs;
         const rest = cs.filter((c) => c.id !== e.id);
@@ -145,23 +141,29 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, backLabel 
 
   // Not picked yet: the latest chat, unless it became a ticket (then a new one).
   const latest = chats?.[0];
-  const currentId = selected === undefined ? (latest && !latest.ticketId ? latest.id : null) : selected;
-  const current = currentId ? chats?.find((c) => c.id === currentId) ?? null : null;
+  const currentId = preview?.id ?? (selected === undefined ? (latest && !latest.ticketId ? latest.id : null) : selected);
+  const current = preview ?? (currentId ? chats?.find((c) => c.id === currentId) ?? null : null);
+  const orphan = !!current && (current.face !== ai || !!current.goneTeammate || (!!ais && !info));
   // A picked chat that isn't in the pages loaded so far is fetched on its own; one that is gone (deleted elsewhere) or
   // is with someone else now: fall back to a new one.
   const fetching = useRef<string | null>(null);
   useEffect(() => {
     if (!chats || !currentId || current) return;
-    if (next === null) return pick(null);
+    let active = true;
+    if (next === null && selected === undefined) return pick(null);
     if (fetching.current === currentId) return;
     fetching.current = currentId;
     api.chat1(slug, currentId).then((c) => {
+      if (!active) return;
+      if (!c.face || c.goneTeammate) return setPreview(c);
       if (c.face !== ai) return pick(null);
       setChats((cs) => (cs && !cs.some((x) => x.id === c.id) ? [...cs, c].sort(newestFirst) : cs));
-    }).catch(() => pick(null)).finally(() => { fetching.current = null; });
+    }).catch(() => { if (active) pick(null); });
+    return () => { active = false; fetching.current = null; };
   }, [chats, currentId, current, next]);
 
   const pick = (id: string | null) => {
+    setPreview(null);
     setSelected(id);
     writeSelected(slug, ai, id);
     setThreadKey((n) => n + 1);
@@ -241,7 +243,7 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, backLabel 
   const history = () => setSheet("list");
   const actions = [
     { label: "Chat history", icon: <ClockIcon size={16} />, onSelect: history },
-    ...(current ? [
+    ...(current && !orphan ? [
       current.ticketId
         ? { label: "Open ticket", icon: <TicketIcon size={16} />, onSelect: () => onOpenTicket(current.ticketId!) }
         : { label: "Make ticket", icon: <TicketIcon size={16} />, onSelect: () => {
@@ -262,7 +264,13 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, backLabel 
     <span className="qc-title">{current?.title ?? "New chat"}</span>
   </button>;
   const thread = (
-    <ChatThread key={`${slug}:${ai}:${threadKey}`} slug={slug} ai={ai} claudeAi={bot === "claude"} name={name} chat={current} phone={phone} onCreating={creating} onCreated={created}
+    <ChatThread available={!!info && !!mate && !orphan && (!currentId || !!current)} targets={ais ?? []} onMissing={c => setPreview({ ...c, goneTeammate: name })}
+      onAssigned={c => {
+        writeSelected(slug, c.face, c.id);
+        if (c.face !== ai) return onSwitchAi(c.face);
+        setChats(cs => [c, ...(cs ?? []).filter(x => x.id !== c.id)]);
+        pick(c.id);
+      }} key={`${slug}:${ai}:${threadKey}`} slug={slug} ai={ai} claudeAi={!orphan && bot === "claude"} name={orphan ? "Earlier reply" : name} chat={current} phone={phone} onCreating={creating} onCreated={created}
       onForked={(c) => {
         setChats((cs) => [c, ...(cs ?? []).filter((x) => x.id !== c.id)]);
         pick(c.id);
@@ -272,6 +280,12 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, backLabel 
     <>
       {sheet === "list" && <ChatListSheet slug={slug} ai={ai} name={name} currentId={currentId}
         onPick={(c) => {
+          if (!c.face || c.goneTeammate) {
+            setPreview(c);
+            setThreadKey(n => n + 1);
+            setSheet(null);
+            return;
+          }
           // Keep the first page for keyboard shortcuts plus the selected older chat.
           setChats(cs => cs?.some(x => x.id === c.id) ? cs : [...(cs ?? []).slice(0, 50), c].sort(newestFirst));
           pick(c.id);
@@ -307,7 +321,7 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, backLabel 
   if (phone) {
     // New chat is the round + in the top bar and Make ticket the bar above the message box, so ⋯ keeps the rest.
     return (
-      <Speaker bot={bot} mate={mate}>
+      <ChatTeammate.Provider value={orphan ? null : mate}>
         <div className="qc qc-phone">
           <div className="qc-head">
             <button className="icon-btn pp-btn" onClick={onBack} aria-label={backLabel} title={backLabel}><ChevronLeftIcon size={20} /></button>
@@ -319,13 +333,13 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, backLabel 
           {sheet === "menu" && <MoreSheet label="Chat actions" items={actions} onClose={() => setSheet(null)} />}
           {dialogs}
         </div>
-      </Speaker>
+      </ChatTeammate.Provider>
     );
   }
 
   // The computer's floating window: the teammate (a click switches it), History, New chat, ⋯, bigger, minimise.
   return (
-    <Speaker bot={bot} mate={mate}>
+    <ChatTeammate.Provider value={orphan ? null : mate}>
       <div className="qc qc-float" ref={root} tabIndex={-1}>
         <div className="qc-float-head">
           <AiSwitch ai={info} ais={ais} sub={info ? aiLine(info) : "New chat"} onSwitch={onSwitchAi} onChoose={onChoose} request={switchRequest} />
@@ -342,14 +356,10 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, backLabel 
         <div className="qc-float-body">{thread}</div>
         {dialogs}
       </div>
-    </Speaker>
+    </ChatTeammate.Provider>
   );
 }
 
-/** Whose face and name the conversation shows. */
-function Speaker({ bot, mate, children }: { bot: NamedBot; mate: { handle: string; name: string } | null; children: ReactNode }) {
-  return <ChatBot.Provider value={bot}><ChatTeammate.Provider value={mate}>{children}</ChatTeammate.Provider></ChatBot.Provider>;
-}
 
 type Converted = Awaited<ReturnType<typeof api.chatTicket>>;
 
@@ -416,39 +426,43 @@ function ChatListSheet({ slug, ai, name, currentId, onPick, onClose }: {
   slug: string; ai: string; name: string; currentId: string | null; onPick: (chat: QuickChat) => void; onClose: () => void;
 }) {
   useNow();
+  const [unassigned, setUnassigned] = useState(false);
   const [query, setQuery] = useState("");
   const [revision, refresh] = useState(0);
   useEffect(() => subscribe(e => {
-    if (e.type === "chat.updated" && e.profile === slug && (!e.chat || e.chat.face === ai)) refresh(n => n + 1);
-  }), [slug, ai]);
+    if (e.type === "chat.updated" && e.profile === slug && (unassigned || !e.chat || e.chat.face === ai)) refresh(n => n + 1);
+  }), [slug, ai, unassigned]);
   useEffect(() => onReconnect(() => refresh(n => n + 1)), []);
   const [cursors, setCursors] = useState<string[]>([]);
   const [page, setPage] = useState<Awaited<ReturnType<typeof api.chats>> | null>(null);
   const [error, setError] = useState("");
-  useEffect(() => setPage(null), [slug, ai, query, cursors]);
+  useEffect(() => setPage(null), [slug, ai, query, cursors, unassigned]);
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
     setError("");
     const timer = window.setTimeout(() => {
-      api.chats(slug, cursors.at(-1) ?? null, ai, query.trim(), signal)
-        .then(p => { if (!signal.aborted) setPage(p); })
+      api.chats(slug, cursors.at(-1) ?? null, unassigned ? undefined : ai, query.trim(), signal)
+        .then(p => { if (!signal.aborted) setPage(unassigned ? { ...p, chats: p.chats.filter(c => !c.face || c.goneTeammate) } : p); })
         .catch(e => { if (!signal.aborted) setError(e.message); });
     }, query && !cursors.length ? 200 : 0);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [slug, ai, query, cursors, revision]);
+  }, [slug, ai, query, cursors, revision, unassigned]);
   return (
-    <Modal title={`Chats with ${name}`} onClose={onClose} className="qc-sheet" focusDialog>
+    <Modal title={unassigned ? "Chats without a teammate" : `Chats with ${name}`} onClose={onClose} className="qc-sheet" focusDialog>
       <div className="qc-sheet-body">
+        <button className="btn" onClick={() => { setUnassigned(!unassigned); setCursors([]); }}>
+          {unassigned ? "Chats with " + name : "Chats without a teammate"}
+        </button>
         <input type="search" placeholder="Find a chat" aria-label="Find a chat" value={query}
           onChange={e => { setQuery(e.target.value); setCursors([]); }} />
         {!!cursors.length && <button className="btn" onClick={() => setCursors(cursors.slice(0, -1))}>Newer chats</button>}
         {error ? <p role="alert">{error} <button className="btn" onClick={() => setCursors([...cursors])}>Retry</button></p>
           : !page ? <p role="status">Loading…</p>
-          : !page.chats.length && <p role="status">No chats found.</p>}
+          : !page.chats.length && <p role="status">{page.next ? "No matches on this page." : "No chats found."}</p>}
         {page?.chats.map(c => (
           <button key={c.id} className={`qc-row${c.id === currentId ? " cur" : ""}`} onClick={() => onPick(c)} aria-current={c.id === currentId}>
-            <span className="qc-row-title">{c.running && <ClaudeFace mood="working" size={24} />}<span className="qc-row-name">{c.title}</span></span>
+            <span className="qc-row-title">{!unassigned && c.running && <ClaudeFace mood="working" size={24} />}<span className="qc-row-name">{c.title}</span></span>
             <span className="qc-row-meta">
               {c.id === currentId && <strong>Current</strong>}
               <time dateTime={c.updatedAt} title={fullTime(c.updatedAt)}>{timeAgo(c.updatedAt)}</time>
@@ -523,8 +537,12 @@ function mergeTail(prev: ConversationPage | null, r: ConversationPage): Conversa
 }
 
 /** One chat's conversation and message box (chat null: a new chat, made by its first message). */
-function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreating, onCreated, onForked, onOpenTicket, onNew }: {
+function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claudeAi, name, chat, phone, onCreating, onCreated, onForked, onOpenTicket, onNew }: {
   slug: string;
+  available: boolean;
+  targets: FloatingAi[];
+  onAssigned: (chat: QuickChat) => void;
+  onMissing: (chat: QuickChat) => void;
   /** Who a new chat is with (a face id). */
   ai: string;
   /** It runs on Claude (which has the Context chip). */
@@ -542,6 +560,25 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreating, onCreat
 }) {
   const id = chat?.id ?? null;
   const claude = name;
+  // The next recipient can change while an earlier teammate is still replying.
+  const speakers = useMemo(() => new Map(targets.filter(t => t.id.startsWith("teammate:"))
+    .map(t => [t.id, { handle: t.id.slice("teammate:".length), name: t.name }])), [targets]);
+  const [target, setTarget] = useState(ai);
+  const choice = targets.find(t => t.id === target && t.id.startsWith("teammate:"));
+  const [assigning, setAssigning] = useState(false);
+  const assign = async () => {
+    if (!chat || !id || !choice || assigning) return;
+    setAssigning(true);
+    try {
+      const updated = await api.chatOwner(slug, id, choice.id, chat.face);
+      if (updated.face !== choice.id || updated.goneTeammate) throw new Error("Choose an available teammate.");
+      onAssigned(updated);
+    } catch (e) {
+      toast((e as Error).message, { tone: "error" });
+    } finally {
+      setAssigning(false);
+    }
+  };
   // It rests or is signed out: the board's words, with until when.
   const [sendBlock, setBlock] = useState<{ text: string; info: AccountBlock } | null>(null);
   // The same saved on the chat (a limit in the middle of a reply, a box answer's reply, a queued message): shown until
@@ -568,13 +605,29 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreating, onCreat
     setPage(next);
   }, []);
   const [pending, setPending] = useState<{ text: string; steer: boolean }[]>([]);
-  const [live, setLive] = useState("");
-  const liveRef = useRef("");
-  liveRef.current = live;
-  const [handoff, setHandoff] = useState<Handoff[]>([]);
+  const [stream, setStream] = useState<{ text: string; chatFace?: string }>({ text: "" });
+  const live = stream.text;
+  const liveFace = chat?.runningFace ?? stream.chatFace ?? "";
+  const liveSpeaker = speakers.get(liveFace) ?? null;
+  const liveRef = useRef(stream);
+  liveRef.current = stream;
+  const [handoff, setHandoff] = useState<(Handoff & { chatFace?: string })[]>([]);
   const entriesRef = useRef<SessionEntry[]>([]);
   const uploadKey = chatDraftKey(slug, id, ai);
-  const [draft, setDraft] = usePersistentState(uploadKey, () => "", (v) => !v.trim(), (v) => typeof v === "string");
+  // Old chat drafts are plain strings with no known recipient. New chat
+  // strings already carry their recipient in the key.
+  type Draft = string | { typed: string; face: string };
+  const [storedDraft, setSaved] = usePersistentState<Draft>(uploadKey, () => "",
+    v => !(typeof v === "string" ? v : v.typed).trim(),
+    v => typeof v === "string" || (typeof v?.typed === "string" && typeof v.face === "string"));
+  const draft = typeof storedDraft === "string" ? storedDraft : storedDraft.typed;
+  const recipient = typeof storedDraft === "string" ? (id && storedDraft ? "" : ai) : storedDraft.face;
+  const setDraft = (next: string | ((prev: string) => string)) => setSaved(prev => {
+    const before = typeof prev === "string" ? prev : prev.typed;
+    const typed = typeof next === "function" ? next(before) : next;
+    if (!id || !typed) return typed;
+    return { typed, face: !before ? ai : typeof prev === "string" ? "" : prev.face };
+  });
   const [unassigned, setUnassigned] = useState(() => id ? null : unassignedDraft(browserStore(), slug));
   const composer = useRef<HTMLTextAreaElement>(null);
   const images = useImagePaste(setDraft, "inline", { key: uploadKey, text: draft, target: composer });
@@ -661,10 +714,13 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreating, onCreat
   useEffect(() => subscribe((e) => {
     if (!id || (e.type !== "chat.draft" && e.type !== "chat.activity" && e.type !== "chat.updated") || e.profile !== slug || e.id !== id) return;
     if (e.type === "chat.draft") {
-      if (e.text) return setLive(e.text);
-      const finished = e.final || liveRef.current;
-      if (finished) setHandoff((hs) => withHandoff(hs, handoffOf(finished, entriesRef.current.length)));
-      setLive("");
+      if (e.text) return setStream(e);
+      const finished = e.final || liveRef.current.text;
+      if (finished) {
+        const h = { ...handoffOf(finished, entriesRef.current.length), chatFace: e.chatFace };
+        setHandoff(hs => withHandoff(hs, h));
+      }
+      setStream({ text: "" });
       void loadTail();
       return;
     }
@@ -683,10 +739,10 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreating, onCreat
     endedAt.current = running ? null : Date.now();
     if (running) return;
     setStopping(false);
-    if (liveRef.current) {
-      const h = handoffOf(liveRef.current, entriesRef.current.length);
+    if (liveRef.current.text) {
+      const h = { ...handoffOf(liveRef.current.text, entriesRef.current.length), chatFace: liveRef.current.chatFace };
       setHandoff((hs) => withHandoff(hs, h));
-      setLive("");
+      setStream({ text: "" });
     }
     if (!id || !ended) return;
     loadTail().then((tail) => {
@@ -750,14 +806,23 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreating, onCreat
     setJump(null);
   };
 
-  const recovery = useSendRecovery(uploadKey, draft);
+  const recovery = useSendRecovery(uploadKey, draft, !!id);
+  const [redirect, setRedirect] = useState<{ given?: string; retry?: typeof recovery.failure; text: string } | null>(null);
   const sendingNow = useRef(false);
   /** Sends the draft, or `given` (Retry) without touching the draft. */
-  const send = async (given?: string, retry?: typeof recovery.failure) => {
+  const send = async (given?: string, retry?: typeof recovery.failure, confirmed = false) => {
+    if (!available || chat?.goneTeammate) return;
     const text = (given ?? draft).trim();
     if (!text || uploadTokens(text).length || sending || images.uploading || images.interrupted) return;
     if (sendingNow.current || stopping) return;
-    const origin = retry?.mode ?? { restartEligible: given === undefined };
+    // Failed replies and server-held messages may predate a handoff.
+    // An unknown original recipient also needs an explicit choice.
+    const expected = retry?.mode.expectedFace ?? (given === undefined ? recipient : "");
+    if (id && expected !== ai && !confirmed) {
+      setRedirect({ given, retry, text });
+      return;
+    }
+    const origin = { ...(retry?.mode ?? { restartEligible: given === undefined }), ...(id && { expectedFace: ai }) };
     const attempt = given === undefined || retry ? recovery.start(text, origin, retry) : undefined;
     if (retry && !attempt) return;
     sendingNow.current = true;
@@ -782,8 +847,11 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreating, onCreat
       }
     } catch (e: any) {
       setPending((ps) => ps.filter((p) => p.text !== text));
+      if (chat && e.status === 409 && e.body?.code === "owner-missing") {
+        onMissing(chat);
+      }
       const b = accountBlock(e);
-      if (attempt && !attempt.fail(b ? { status: e.status, message: b.error } : e, () => setDraft(draft))) return;
+      if (attempt && !attempt.fail(b ? { status: e.status, message: b.error } : e, () => setSaved(storedDraft))) return;
       // Try again on a kept block: it is still there, with the same words.
       if (b && given !== undefined && keptBlock) toast(b.error, { tone: "error" });
       else if (b) setBlock({ text, info: b });
@@ -846,7 +914,7 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreating, onCreat
   // Fork from here: a new chat that ends before the message, with the message in its box.
   const forkFrom = async (uuid: string) => {
     const r = await api.chatFork(slug, id!, uuid);
-    save(browserStore(), draftKey(slug, `chat-${r.id}`), r.text);
+    save(browserStore(), chatDraftKey(slug, r.id, ai), { typed: r.text, face: ai });
     onForked(r.chat);
     return `Forked into "${r.chat.title}". It is open now.`;
   };
@@ -864,7 +932,8 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreating, onCreat
   const empty = !tailFailed && page !== null && !entries.length && !pending.length && !running && !live;
   // The ring around the avatar of the turn Claude works in.
   useWorkingRing(scroller, running || !!live);
-  const closed = !!chat?.ticketId;
+  const missing = !available || !!chat?.goneTeammate;
+  const closed = missing || !!chat?.ticketId;
   // Key and Connect boxes (ask_keys, ask_connection) as in a ticket's chat.
   // Once the chat became a ticket only answered boxes stay (as their answered line): an open one is answered in the
   // ticket's chat, and this chat would refuse it.
@@ -924,15 +993,20 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreating, onCreat
           });
           const liveActivity = stopping ? "Stopping…" : activity;
           const newest = blocks.findLastIndex(isReply);
-          // "Seen by Claude" under the user's newest message once Claude works or answered after it.
+          // A running reply on a new session cannot acknowledge a previous session's message.
+          const faceOf = (b: Block) => (b.kind === "entry" ? b.e : b.items[0]).chatFace;
           const lastUser = blocks.findLastIndex((b) => who(b) === "user");
-          const seenAt = lastUser >= 0 && !pending.length && (running || !!live || blocks.slice(lastUser + 1).some((b) => who(b) === "claude")) ? lastUser : -1;
+          const recipient = lastUser >= 0 ? faceOf(blocks[lastUser]) : null;
+          const seenBy = recipient && !pending.length && (
+            ((running || !!live) && liveFace === recipient) ||
+            blocks.slice(lastUser + 1).some(b => who(b) === "claude" && faceOf(b) === recipient)
+          ) ? speakers.get(recipient)?.name : undefined;
           // The reply being written and the working row continue Claude's turn when Claude spoke last.
-          let tail = blocks.length && layout.length && (blocks.at(-1)!.kind !== "entry" || (blocks.at(-1) as { e: SessionEntry }).e.role === "assistant") ? "claude" : "";
-          if (pending.some((p) => !p.steer)) tail = "user";
-          const tailStart = () => {
-            const start = tail !== "claude";
-            tail = "claude";
+          const last = blocks.at(-1);
+          let tail = last && who(last) === "claude" && !pending.some(p => !p.steer) ? faceOf(last) : null;
+          const tailStart = (face?: string) => {
+            const start = tail !== face;
+            tail = face;
             return start;
           };
           /** One block (a message, or a run of tool calls with its line). */
@@ -958,7 +1032,7 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreating, onCreat
               return (
                 <Fragment key={e.uuid}>
                   {divider}
-                  <UserMessage at={e.at} text={e.text} off={actionsOff} onError={toastError} seen={i === seenAt ? claude : undefined}
+                  <UserMessage at={e.at} text={e.text} off={actionsOff} onError={toastError} seen={i === lastUser ? seenBy : undefined}
                     fork={canGo ? { title: chat!.title, chat: true, run: () => latest.current.forkFrom(e.uuid) } : undefined}
                     rewind={canGo ? {
                       later: counts.textAfter[b.index],
@@ -1020,28 +1094,37 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreating, onCreat
                 const lastTools = b.kind === "tools" && i === blocks.length - 1 ? stepsLive : false;
                 // Its "3m ago": the text, not the clock, so old messages aren't drawn again every 30 seconds.
                 const at = (b.kind === "tools" ? b.items[0] : b.e).at;
-                const base = [slug, id, at ? timeAgo(at) : "", l.start, l.lastReply, l.divider, i === newest];
+                const speaker = speakers.get(faceOf(b) ?? "") ?? null;
+                const base = [slug, id, speaker, at ? timeAgo(at) : "", l.start, l.lastReply, l.divider, i === newest];
                 // What the block shows that can change besides its entries: it is drawn again only then.
                 const deps = b.kind === "tools" ? [...base, running, lastTools, lastTools ? liveActivity : null, ...b.items]
-                  : b.e.role === "user" ? [...base, b.e, actionsOff, chat?.title, closed, counts.textAfter[b.index], i === seenAt, claude]
+                  : b.e.role === "user" ? [...base, b.e, actionsOff, chat?.title, closed, counts.textAfter[b.index], i === lastUser, seenBy]
                   : [...base, b.e, simpler.sig(b.e.uuid), ...(b.e.keys || b.e.connect ? [showBox(b.e), chat?.keyCards?.[b.e.uuid], chat?.connectCards?.[b.e.uuid], counts.lastKeys > b.index, counts.lastConnect > b.index] : [])];
-                return <MemoBlock key={b.kind === "tools" ? b.items[0].uuid : b.e.uuid} deps={deps} render={() => drawBlock(b, i, l)} />;
+                return <MemoBlock key={b.kind === "tools" ? b.items[0].uuid : b.e.uuid} deps={deps} render={() => (
+                  <ChatTeammate.Provider value={speaker}>{drawBlock(b, i, l)}</ChatTeammate.Provider>
+                )} />;
               })}
               {pending.filter((p) => !p.steer).map((p, i) => (
                 <UserMessage key={i} text={p.text} sending off={null} onError={() => {}}><Markdown text={p.text} /></UserMessage>
               ))}
-              {waitingHandoff.map((h) => (
-                <Turn key={h.at} start={tailStart()} className="live">
-                  {liveView(h.text).text && <div className="reply-text"><Markdown text={liveView(h.text).text} drafts /></div>}
-                </Turn>
-              ))}
-              {live && (
-                <Turn start={tailStart()} className="live">
-                  <div aria-busy="true">{liveView(live).text && <div className="reply-text writing"><Markdown text={liveView(live).text} drafts /></div>}</div>
-                </Turn>
-              )}
-              <ReplyAnnouncer live={!!live} />
-              {workingRow && <WorkingRow start={tailStart()} startedAt={replyStartedAt} activity={liveActivity} />}
+              <ChatTeammate.Provider value={liveSpeaker}>
+                {waitingHandoff.map((h) => (
+                  <ChatTeammate.Provider key={h.at} value={speakers.get(h.chatFace ?? "") ?? null}>
+                    <Turn start={tailStart(h.chatFace)} className="live">
+                      {liveView(h.text).text && <div className="reply-text"><Markdown text={liveView(h.text).text} drafts /></div>}
+                    </Turn>
+                  </ChatTeammate.Provider>
+                ))}
+                {live && (
+                  <ChatTeammate.Provider value={speakers.get(stream.chatFace ?? "") ?? null}>
+                    <Turn start={tailStart(stream.chatFace)} className="live">
+                      <div aria-busy="true">{liveView(live).text && <div className="reply-text writing"><Markdown text={liveView(live).text} drafts /></div>}</div>
+                    </Turn>
+                  </ChatTeammate.Provider>
+                )}
+                <ReplyAnnouncer live={!!live} />
+                {workingRow && <WorkingRow start={tailStart(liveFace)} startedAt={replyStartedAt} activity={liveActivity} />}
+              </ChatTeammate.Provider>
             </>
           );
         })()}
@@ -1054,9 +1137,16 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreating, onCreat
         {!!chat?.waiting && !running && (
           <div className="chat-note">{chat.waiting === 1 ? "Your message goes" : `${chat.waiting} messages go`} to {claude} once the board has restarted.</div>
         )}
-        {chat?.goneTeammate && !closed && <div className="chat-note">{chat.goneTeammate} isn't on this board anymore. {claude} answers here now.</div>}
+        {missing && chat && !chat.ticketId && <div className="chat-note">
+          <p>Choose a teammate to continue this chat.</p>
+          <Select ariaLabel="Chat teammate" value={choice?.id ?? ""} onChange={id => { if (!assigning) setTarget(id); }}
+            options={targets.map(t => ({ value: t.id, label: t.name }))} />
+          <button className="btn primary" disabled={!choice || assigning} onClick={() => void assign()}>
+            {choice ? "Continue with " + choice.name : "Choose a teammate"}
+          </button>
+        </div>}
         {chat?.error && !chat.accountBlock && !running && !closed && <ErrorTurn error={chat.error} onRetry={() => send(RETRY)} retryDisabled={sending} />}
-        {closed && (
+        {chat?.ticketId && (
           <div className="banner info inline qc-closed" role="status">
             <span>This chat became a ticket. The conversation carries on in the ticket's chat.</span>
             <span className="qc-closed-actions">
@@ -1091,13 +1181,25 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreating, onCreat
       )}
       {!closed && undone && !undo && <UndoneNote line={undone} onClose={() => setUndone(null)} />}
       {!closed && block && (
-        <div className="banner inline qc-block" role="alert">
-          <span>{block.info.error}</span>
+        <div className="banner inline qc-block send-recovery" role="alert">
+          {block.info.code === "owner-missing"
+            ? <span tabIndex={0}>This message wasn’t sent. Send it to {name}?<br /><strong>{block.text}</strong></span>
+            : <span>{block.info.error}</span>}
           {block === keptBlock && (
-            <button className="btn small" onClick={() => send(block.text)} disabled={sending} title="Goes on where the chat stopped">{sending ? "Trying…" : "Try again"}</button>
+            <button className="btn small" onClick={() => send(block.text, undefined, block.info.code === "owner-missing")} disabled={sending} title="Goes on where the chat stopped">{sending ? "Trying…" : "Try again"}</button>
           )}
           {block === sendBlock && <button className="icon-btn" onClick={() => setBlock(null)} aria-label="Dismiss"><CloseIcon size={14} /></button>}
         </div>
+      )}
+      {!closed && redirect && (
+        <ConfirmDialog title="Send this message?" confirmLabel={`Send to ${name}`} cancelPrimary
+          onCancel={() => setRedirect(null)} onConfirm={() => {
+            setRedirect(null);
+            if ((redirect.given ?? draft).trim() === redirect.text) send(redirect.given, redirect.retry, true);
+          }}>
+          This chat may have changed teammates. Check the message before sending it to {name}.
+          <p>{redirect.text.slice(0, 180)}{redirect.text.length > 180 && "…"}</p>
+        </ConfirmDialog>
       )}
       {!closed && <SendRecovery failure={recovery.failure} retry={() => send(recovery.failure?.text, recovery.failure)}
         dismiss={recovery.dismiss} focus={() => composer.current?.focus()}

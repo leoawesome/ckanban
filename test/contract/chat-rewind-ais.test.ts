@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { appendFileSync, copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { type Daemon, until } from "./daemon";
-import { startAgentDaemon as startDaemon } from "./huddle-bots";
+import { fixtureBot, startAgentDaemon as startDaemon } from "./huddle-bots";
 import { readJsonl } from "./files";
 import { phone, writeRemoteJson } from "./phone";
 
@@ -55,7 +55,7 @@ describe("Codex: Rewind copies the thread up to the message, Undo switches back"
   let original = "";
 
   test("a Codex chat of three messages", async () => {
-    const t = (await d.api("POST", `/api/profiles/${SLUG}/tickets`, { title: "Rewind on Codex", body: "", provider: "codex", model: "gpt-fake-1", effort: "low" })).data;
+    const t = (await d.api("POST", `/api/profiles/${SLUG}/tickets`, { teammate: fixtureBot(d, "codex"), title: "Rewind on Codex", body: "", provider: "codex", model: "gpt-fake-1", effort: "low" })).data;
     id = t.id;
     for (const w of ["FIRST", "SECOND", "THIRD"]) await chat(id, `${w} message`);
     original = (await ticket(id)).sessionId;
@@ -170,7 +170,7 @@ describe("Codex: Rewind copies the thread up to the message, Undo switches back"
 
 /** A done run on Gemini or Grok, with its session id. */
 async function ranOn(provider: "gemini" | "grok", title: string, pick: { model?: string; effort?: string } = {}) {
-  const t = (await d.api("POST", `/api/profiles/${SLUG}/tickets`, { title: `${title} RESULT-DONE`, provider, status: "ready", mode: "auto", ...pick })).data;
+  const t = (await d.api("POST", `/api/profiles/${SLUG}/tickets`, { teammate: fixtureBot(d, provider), title: `${title} RESULT-DONE`, provider, status: "ready", mode: "auto", ...pick })).data;
   return until(async () => {
     const x = await ticket(t.id);
     return x.outcome && !x.running && x.sessionId ? x : null;
@@ -183,7 +183,7 @@ describe("Gemini and Grok: no Rewind or Fork from here, Branch copies the whole 
 
   for (const [provider, name] of [["gemini", "Gemini"], ["grok", "Grok"]] as const) {
     test(`${name}: Rewind and Fork from here answer a plain 400`, async () => {
-      const t = (await d.api("POST", `/api/profiles/${SLUG}/tickets`, { title: `No rewind on ${name}`, body: "", provider })).data;
+      const t = (await d.api("POST", `/api/profiles/${SLUG}/tickets`, { teammate: fixtureBot(d, provider), title: `No rewind on ${name}`, body: "", provider })).data;
       const words = (what: string) => `${what} isn't available on ${name} tickets: ${name} can't go back to an earlier message.`;
       const get = await d.api("GET", tp(t.id, "/rewind?uuid=x"));
       expect([get.status, get.data.error]).toEqual([400, words("Rewind")]);
@@ -252,7 +252,7 @@ describe("Gemini and Grok: no Rewind or Fork from here, Branch copies the whole 
     expect(entries.filter((e) => e.copied === true).length).toBe(copiedBefore);
     expect(entries.find((e) => e.text === "Sent in the copy")).toMatchObject({ role: "user", copied: false });
     // A ticket with no conversation yet can't be branched; the words name its AI.
-    const none = (await d.api("POST", `/api/profiles/${SLUG}/tickets`, { title: "Nothing yet", body: "", provider: "grok" })).data;
+    const none = (await d.api("POST", `/api/profiles/${SLUG}/tickets`, { teammate: fixtureBot(d, "grok"), title: "Nothing yet", body: "", provider: "grok" })).data;
     const refused = await d.api("POST", tp(none.id, "/branch"), {});
     expect([refused.status, refused.data.error]).toEqual([400, "this ticket has no Grok conversation to branch yet"]);
   }, 60_000);

@@ -1,7 +1,4 @@
-// The avatar editor: a list of bots (Claude, You, every teammate) and the chosen bot's detail: a big live preview with
-// the moods to try, Claude's name, the animal and the tile colour. Each pick saves at once for every board (no Save
-// button); a failed save says so and puts the saved choice back. Desktop: the list on the left, the detail on the
-// right. Phone: the list, then the detail with "‹ All faces".
+// Teammate and human faces. Picks save immediately unless the Team form owns the draft.
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Modal } from "../../components/Modal";
@@ -9,13 +6,10 @@ import { toast } from "../../components/toast";
 import { usePhone } from "../../hooks/usePhone";
 import { api } from "../../lib/api";
 import { ANIMALS, tileLabel } from "./animals";
-import { AvatarFace, resetAvatar, saveAvatar, saveBotName, useSavedAvatars } from "./AvatarFace";
-import { providerInfo, useProviders } from "../../hooks/useProviders";
-import { PROVIDERS } from "../../lib/models";
+import { AvatarFace, resetAvatar, saveAvatar, useSavedAvatars } from "./AvatarFace";
 import { editorPeople, lookLine, pickAnimal, sameLook, type AvatarPerson } from "./avatarEditorText";
 import {
-  aiAnimals, AVATAR_ANIMALS, AVATAR_MOODS, AVATAR_TILES, avatarFor, avatarKey, BOT_NAMES, botName, cleanBotName, defaultAvatar, isNamedBot, MAX_CLAUDE_NAME,
-  usedByText, type AvatarLook, type FaceMood, type NamedBot, type SavedAvatars,
+  AVATAR_ANIMALS, AVATAR_MOODS, AVATAR_TILES, avatarFor, avatarKey, defaultAvatar, type AvatarLook, type FaceMood, type SavedAvatars,
 } from "./avatarLook";
 
 export type { AvatarPerson } from "./avatarEditorText";
@@ -41,8 +35,6 @@ export function AvatarEditorHost({ slug }: { slug?: string | null }) {
 const MOOD_LABELS: Record<FaceMood, string> = { idle: "Idle", thinking: "Thinking", working: "Working", waiting: "Waiting", done: "Done", failed: "Failed", paused: "Paused" };
 /** The moods to try on the preview: every mood, then paused. */
 const TRY_MOODS: FaceMood[] = [...AVATAR_MOODS, "paused"];
-/** How long the name waits after the last key before it saves. */
-const NAME_SAVE_MS = 600;
 
 /** Whether a bot has its own animal or tile saved (Claude's entry may hold only a name). */
 const hasSavedLook = (saved: SavedAvatars, who: string) => {
@@ -58,96 +50,44 @@ type FaceDraft = { look: AvatarLook; unavailable: string | null; stacked: boolea
 export function AvatarEditor({ slug, initial, extra, onClose, draft }: { draft?: FaceDraft; slug: string | null; initial: string; extra: AvatarPerson[]; onClose: () => void }) {
   const phone = usePhone();
   const saved = useSavedAvatars();
-  const savedName = botName(saved, "claude");
-  // Each other AI (Codex, Gemini, Grok) is listed once it is installed here, or once the user gave it a look or a name.
-  const providers = useProviders();
-  const bots = PROVIDERS.filter((id) => id !== "claude" && (!!providerInfo(providers, id)?.installed || Object.prototype.hasOwnProperty.call(saved, id)))
-    .map((id) => ({ who: id, label: botName(saved, id) }));
   const [teammates, setTeammates] = useState<{ name: string; role?: string }[] | null>(null);
   useEffect(() => {
     if (!slug) return;
     let live = true;
-    api.huddlePresets(slug).then((list) => { if (live) setTeammates(list); }, () => {});
+    api.teammates(slug).then(({ teammates }) => { if (live) setTeammates(teammates.map(m => ({name: m.name, role: m.label}))); }, () => {});
     return () => { live = false; };
   }, [slug]);
-  const people = editorPeople(savedName, teammates, extra, bots);
-  const [cur, setCur] = useState(() => avatarKey(initial) || "claude");
+  const people = editorPeople(teammates, extra);
+  const [cur, setCur] = useState(() => avatarKey(initial) || "you");
   // On a phone the editor opens on the bot that was tapped; "‹ All faces" goes to the list.
   const [view, setView] = useState<"list" | "detail">("detail");
   const [mood, setMood] = useState<FaceMood>("working");
-  const person = people.find((p) => p.who === cur) ?? { who: cur, label: cur };
+  const person = people.find((p) => p.who === cur) ?? { who: cur, label: /^[a-f0-9]{32}$/.test(cur) ? "Teammate" : cur };
   const look = draft?.look ?? avatarFor(cur, saved);
 
   const pick = (next: AvatarLook) => {
     if (sameLook(next, look) || draft?.unavailable) return;
     if (draft) return draft.pick(next);
-    // The default is kept as "no choice", so a later change to the defaults still reaches it.
+    // Explicit ID defaults prevent a reset from restoring a retired legacy choice.
+    if (/^[a-f0-9]{32}$/.test(cur)) return void saveAvatar(cur, next).catch(failed);
     const p = sameLook(next, defaultAvatar(cur)) ? (hasSavedLook(saved, cur) ? resetAvatar(cur) : null) : saveAvatar(cur, next);
     p?.catch(failed);
   };
 
-  // A named bot's name (Claude's, Codex's): saves a moment after the last key, or when the field is left. The text is
-  // the shown bot's; a name still waiting saves to the bot it was typed for.
-  const nameBot: NamedBot | null = !draft && isNamedBot(cur) ? cur : null;
-  const typedName = (bot: NamedBot, s: SavedAvatars) => { const n = botName(s, bot); return n === BOT_NAMES[bot] ? "" : n; };
-  const [nameText, setNameText] = useState(() => (nameBot ? typedName(nameBot, saved) : ""));
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingName = useRef<{ bot: NamedBot; text: string } | null>(null);
-  const flushName = () => {
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = null;
-    const p = pendingName.current;
-    pendingName.current = null;
-    if (p === null) return;
-    const next = cleanBotName(p.text, p.bot);
-    if ((next || BOT_NAMES[p.bot]) === botName(currentSaved.current, p.bot)) return;
-    saveBotName(p.bot, next).catch((e) => {
-      failed(e);
-      if (curRef.current === p.bot) setNameText(typedName(p.bot, currentSaved.current));
-    });
-  };
-  const curRef = useRef(cur);
-  curRef.current = cur;
-  const currentSaved = useRef(saved);
-  currentSaved.current = saved;
-  const flushRef = useRef(flushName);
-  flushRef.current = flushName;
-  useEffect(() => () => flushRef.current(), []); // closing the editor saves a name still waiting
-  const typeName = (v: string) => {
-    if (!nameBot) return;
-    setNameText(v);
-    pendingName.current = { bot: nameBot, text: v };
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(flushName, NAME_SAVE_MS);
-  };
-
-  // The animals an AI wears now (its own left out), marked "Codex uses this" in the list; still free to pick.
-  const worn = aiAnimals(saved);
-  const usedBy = (a: (typeof AVATAR_ANIMALS)[number]) => usedByText((worn.get(a) ?? []).filter((ai) => ai !== cur).map((ai) => botName(saved, ai)));
-
   const def = defaultAvatar(cur);
-  const isDefault = sameLook(look, def) && (!nameBot || botName(saved, nameBot) === BOT_NAMES[nameBot]);
+  const isDefault = sameLook(look, def);
   const reset = async () => {
     if (draft) return draft.unavailable ? undefined : draft.pick(null);
     try {
-      if (hasSavedLook(saved, cur)) await resetAvatar(cur);
-      if (nameBot) {
-        if (timer.current) clearTimeout(timer.current);
-        timer.current = null;
-        pendingName.current = null;
-        setNameText("");
-        if (botName(currentSaved.current, nameBot) !== BOT_NAMES[nameBot]) await saveBotName(nameBot, "");
-      }
+      if (/^[a-f0-9]{32}$/.test(cur)) await saveAvatar(cur, def);
+      else if (hasSavedLook(saved, cur)) await resetAvatar(cur);
     } catch (e) {
       failed(e);
-      if (nameBot) setNameText(typedName(nameBot, currentSaved.current));
     }
   };
 
   const choose = (who: string) => {
-    flushName();
     setCur(who);
-    setNameText(isNamedBot(who) ? typedName(who, currentSaved.current) : "");
     setView("detail");
   };
 
@@ -164,7 +104,7 @@ export function AvatarEditor({ slug, initial, extra, onClose, draft }: { draft?:
   const ids = useId();
   const showList = !draft && (!phone || view === "list");
   const showDetail = !phone || view === "detail";
-  const labelOf = (p: AvatarPerson) => (isNamedBot(p.who) ? botName(saved, p.who) : p.label);
+  const labelOf = (p: AvatarPerson) => p.label;
 
   // On document.body: the Team page sits in panels that may clip or transform a fixed overlay.
   return createPortal(
@@ -191,7 +131,7 @@ export function AvatarEditor({ slug, initial, extra, onClose, draft }: { draft?:
         )}
         {showDetail && (
           <div className="ave-detail" ref={detail}>
-            {phone && !draft && <button type="button" className="btn ave-back" onClick={() => { flushName(); setView("list"); }}>‹ All faces</button>}
+            {phone && !draft && <button type="button" className="btn ave-back" onClick={() => { setView("list"); }}>‹ All faces</button>}
             <div className="ave-pv">
               <AvatarFace look={look} mood={mood} size={120} live className="ave-live" />
               <div className="ave-pv-side">
@@ -203,27 +143,15 @@ export function AvatarEditor({ slug, initial, extra, onClose, draft }: { draft?:
                 </div>
               </div>
             </div>
-            {nameBot && (
-              <div className="ave-name">
-                <label htmlFor={`${ids}-name`}>Name</label>
-                <input id={`${ids}-name`} type="text" value={nameText} placeholder={BOT_NAMES[nameBot]} maxLength={MAX_CLAUDE_NAME}
-                  autoComplete="off" spellCheck={false} enterKeyHint="done" aria-describedby={`${ids}-name-hint`}
-                  onChange={(e) => typeName(e.target.value)} onBlur={flushName}
-                  onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); flushName(); } }} />
-                <small id={`${ids}-name-hint`}>Shown in place of “{BOT_NAMES[nameBot]}” on every board.</small>
-              </div>
-            )}
             <section className="ave-sec" aria-labelledby={`${ids}-animal`}>
               <h4 id={`${ids}-animal`}>Animal</h4>
               <div className="ave-animals" role="radiogroup" aria-labelledby={`${ids}-animal`}>
                 {AVATAR_ANIMALS.map((a) => {
                   const on = look.animal === a;
-                  const used = usedBy(a);
                   return (
                     <button key={a} type="button" role="radio" aria-checked={on} disabled={!!draft?.unavailable} className="ave-opt" onClick={() => pick(pickAnimal(a))}>
                       <AvatarFace look={{ animal: a, tile: on ? look.tile : ANIMALS[a].tile }} size={48} />
                       <span>{ANIMALS[a].name}</span>
-                      {used && <small className="ave-used">{used}</small>}
                     </button>
                   );
                 })}

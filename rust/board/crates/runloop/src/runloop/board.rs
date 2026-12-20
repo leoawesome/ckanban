@@ -418,13 +418,29 @@ impl RunLoop {
     pub fn run_provider(&self, slug: &str, id: &str) -> Result<Arc<dyn Provider>, String> {
         let Some(t) = self.get(slug, id) else { return Ok(self.provider.clone()) };
         let profile = self.profile(slug);
+        self.check_owner(slug, &t, profile.as_ref())?;
+        self.providers.for_run(&self.tickets.provider_of(slug, &t, profile.as_ref()))
+    }
+
+    fn check_owner(&self, slug: &str, t: &Tk, profile: Option<&Map<String, Value>>) -> Result<(), String> {
         if let Some(w) = self.who(slug).filter(|w| w.personal) {
-            let owner = self.tickets.at_desk(slug, &t, profile.as_ref(), &w).and_then(|s| s.row);
-            if owner.is_none() && (t.s("teammate").is_some() || crate::provider::conversation_provider(&t.json).is_none()) {
+            let owner = self.tickets.at_desk(slug, t, profile, &w).and_then(|s| s.row);
+            self.check_agent(t, &w, crate::index::desk::existing_agent(t))?;
+            if owner.is_none() {
                 return Err("The owner is missing. Choose a saved bot.".into());
             }
         }
-        self.providers.for_run(&self.tickets.provider_of(slug, &t, profile.as_ref()))
+        Ok(())
+    }
+
+    pub(super) fn check_agent(&self, t: &Tk, w: &crate::team::who::Who, ai: Option<&str>) -> Result<(), String> {
+        if t.s("teammate").is_some_and(crate::team::memory::personal_id) {
+            let row = crate::index::desk::personal_agent(t, w).ok_or("The owner is missing. Choose a saved teammate.")?;
+            if ai.is_some_and(|a| row["provider"] != a) {
+                return Err("This teammate changed agents. Hand over the ticket at the desk to continue in a new conversation.".into());
+            }
+        }
+        Ok(())
     }
 
     /// The `conversationProvider` to save in the same patch that marks a conversation as started (`refineStarted`):
@@ -649,6 +665,8 @@ impl RunLoop {
         if corrupt(&t) {
             return Err(RunError::other("ticket file is corrupt"));
         }
+        // Check under the same decision lock as queueing, even on the first message.
+        self.check_owner(slug, &t, self.profile(slug).as_ref()).map_err(RunError::conflict)?;
         let active = self.run_of(slug, id);
         if opts.fresh {
             if active.is_some() {

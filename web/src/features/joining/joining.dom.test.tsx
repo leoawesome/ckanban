@@ -490,7 +490,7 @@ test("Board settings saves the default for this board only, with Save", async ()
 });
 
 test("New ticket keeps the chosen face visible when picked from All", async () => {
-  const claude = mate("fox", "claude"), codex = mate("owl", "codex");
+  const claude = mate("fox", "claude", { isDefault: true }), codex = mate("owl", "codex");
   const others = Array.from({ length: 5 }, (_, i) => mate(`m${i}`, "claude", { aiOf: null }));
   const mates = { default: null, needsFirst: false, teammates: [...others, codex, claude] };
   const props = { mates, boardAi: "claude" as const, asks: false, onPick() {}, onAdd() {}, onSetup() {} };

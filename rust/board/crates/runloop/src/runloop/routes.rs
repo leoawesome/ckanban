@@ -397,19 +397,28 @@ fn chat(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str) -> Res
     // Answers to a form and ready replies (`typed: false`) are for the one at the desk: the words in them are the
     // form's or the AI's, so a name there calls nobody.
     let users_own = sender.is_none() && r.agent.is_none() && req.agent.is_none() && req.run.is_none() && !req.not_user() && !req.huddle && outside.is_none();
+    let mentions = match b.get("mentions") {
+        None => &[][..],
+        Some(Value::Array(items)) => items.as_slice(),
+        _ => return Err(bad("mentions must be a list")),
+    };
     if users_own
         && !text.starts_with('/')
         && !text.starts_with(super::rules::ANSWER_PREFIX)
         && b.get("typed") != Some(&Value::Bool(false))
-        && let Some(pick) = runs.guest_pick(slug, &target, &text)
+        && let Some((pick, revision)) = runs.guest_pick(slug, &target, &text, mentions).map_err(err)?
     {
-        let turn = runs.ask_guest(slug, id, &text, pick).map_err(err)?;
+        let turn = runs.ask_guest(slug, id, &text, pick, revision).map_err(err)?;
         let now = runs.tickets.get(slug, id).unwrap_or(target);
         let mut v = w.view_pub(slug, &now);
         if let Value::Object(m) = &mut v {
             m.insert("guestTurn".into(), Value::from(turn));
         }
         return Ok(Reply::Json(202, v));
+    }
+    // A picker selection must never fall through to a command, a form or the desk.
+    if !mentions.is_empty() {
+        return Err((409, "Pick the teammate again or remove the mention.".into()));
     }
     // qid: the id its queued message gets, named here so the mark points at exactly that message (dropped with it
     // on Discard, skipped by the chat page while it waits or is left unsent).

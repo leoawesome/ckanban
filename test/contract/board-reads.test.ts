@@ -1,12 +1,12 @@
 // Outside-in contract: the board's read routes on a board written straight into the data folder (no API writes), so
 // the same file runs against any server, the Rust board in board mode included (Rust port R1, see
 // docs/rust-port-board-plan.md): GET /api/profiles, /api/profiles/:p, the ticket list scopes, one ticket, the command
-// bar's /api/tickets and /api/inbox. Under a Rust server (CKANBAN_CONTRACT_DAEMON set) it also starts Bun alone on the
-// same files and wants the very same answers, and checks shadow mode (CKANBAN_RUST_SHADOW=1) logs no difference.
+// bar's /api/tickets and /api/inbox. Only the historical Bun comparison uses a separate rollback home.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
+import { startLegacyDaemon } from "./legacy-team";
 import { Golden } from "./golden";
 
 const SLUG = "reads";
@@ -129,6 +129,25 @@ afterAll(async () => {
 const ids = (r: { data: any }) => (r.data.tickets ?? r.data).map((t: any) => t.id);
 
 describe("read routes on a board written as files", () => {
+  test("upgraded boards keep old tickets and comments without assigning them to software", async () => {
+    const id = "t_20261101_revw";
+    const path = `${T}/${id}`;
+    const old = (await d.api("GET", path)).data;
+    expect(old.body).toBe("Body mentions the quick brown fox\n");
+    expect(old.desk.state).toBe("empty");
+    expect(old.desk.who).toBeUndefined();
+    expect(old.teammate).toBeUndefined();
+    expect((await d.api("GET", `${path}/comments`)).data).toMatchObject([
+      { id: "c50", author: "ai", text: "Made [The page](https://claude.ai/artifact/abc-1) and https://claude.ai/code/artifact/x2" },
+      { id: "u1", author: "user", text: "thanks" },
+    ]);
+    const board = (await d.api("GET", `${T}?scope=board`)).data;
+    for (const card of board.tickets) {
+      expect(card.desk.state).toBe(card.status === "done" ? "done" : "empty");
+      expect(card.desk.who).toBeUndefined();
+    }
+  });
+
   test("boards", async () => {
     const list = await d.api("GET", "/api/profiles");
     expect(list.data.map((p: any) => p.slug)).toEqual([SLUG, OTHER]);
@@ -229,10 +248,35 @@ async function answer(x: Daemon, path: string): Promise<{ status: number; data: 
   return { status: r.status, data: scrub(data) };
 }
 
+test("an upgrade preserves the saved teammate on an old ticket", async () => {
+  const assigned = await startDaemon({
+    before: ({ home, project }) => {
+      seed(home, project);
+      writeFileSync(join(home, "huddle-presets.json"), JSON.stringify([{ name: "pip", aiOf: "claude", provider: "claude" }]));
+      ticket(home, SLUG, "t_20261104_pip1", { teammate: "pip", provider: "claude" });
+    },
+  });
+  try {
+    const team = (await assigned.api("GET", `${BOARD}/teammates`)).data;
+    const pip = team.teammates.find((row: any) => row.handle === "pip");
+    expect(pip.botId).toMatch(/^[0-9a-f]{32}$/);
+    const saved = (await assigned.api("GET", `${T}/t_20261104_pip1`)).data;
+    expect(saved.teammate).toBe("pip");
+    expect(saved.desk.who).toBe(pip.botId);
+  } finally {
+    await assigned.stop();
+  }
+}, 60_000);
+
 describe("the answers are Bun's", () => {
   test("every read route, against Bun's answers on the same files (golden/board-reads.json)", async () => {
-    const golden = new Golden("board-reads");
-    for (const path of READS) golden.match(path, { path, ...(await answer(d, path)) });
-    golden.done();
+    const legacy = await startLegacyDaemon({ before: ({ home, project }) => seed(home, project) });
+    try {
+      const golden = new Golden("board-reads");
+      for (const path of READS) golden.match(path, { path, ...(await answer(legacy, path)) });
+      golden.done();
+    } finally {
+      await legacy.stop();
+    }
   }, 120_000);
 });

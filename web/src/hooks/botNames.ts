@@ -5,7 +5,12 @@ import type { BoardTeammates } from "../lib/api/types/teammates";
 export function botNames(list?: BoardTeammates | null) {
   const names = new Map(list?.legacyOwners?.map(m => [m.name, m.label]));
   for (const m of list?.teammates ?? []) names.set(m.name, m.handle ?? m.name);
-  return (id: string) => names.get(id) ?? (/^[a-f0-9]{32}$/.test(id) ? "unknown bot" : id);
+  return (id: string, knownOnly = false) => {
+    const name = names.get(id);
+    // History can outlive the teammate. Never use a routing key as a display name there.
+    if (knownOnly) return name && !/^[a-f0-9]{32}$/.test(name) ? name : "";
+    return name ?? (/^[a-f0-9]{32}$/.test(id) ? "unknown bot" : id);
+  };
 }
 
 export const BotNames = createContext(botNames());

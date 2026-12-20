@@ -37,7 +37,7 @@ pub(super) fn talk(bot: &Bot) -> Talk {
         ai: crate::provider::choice::ai_id(&p.agent.provider).expect("validated provider"),
         row: Some(row),
         name: p.label.clone(),
-        face: format!("bot:{}", bot.id),
+        face: ckanban_core::floating_ais::teammate_id(&bot.id),
         gone: None,
     }
 }
@@ -99,11 +99,27 @@ impl QuickChats {
         match action {
             "routines" => self.routine_request(slug, id, body),
             "profile" => {
-                let chat = self.get(slug, &cid);
+                // A reply can finish while access and notes load. Capture the file,
+                // retry visibility and idle flag together with respect to send/finish.
+                let who = self.who(slug);
+                let (chat, cursor, idle) = {
+                    let _w = self.writes.lock();
+                    let saved = self.get(slug, &cid);
+                    let cursor = saved.as_ref().map_or(0, |c| count(c));
+                    let chat = saved.map(|c| self.view_in(slug, &c, who.as_deref()));
+                    let idle = !self.is_running(slug, &cid);
+                    (chat, cursor, idle)
+                };
+                #[cfg(test)]
+                AFTER_PROFILE_READ.with(|hook| {
+                    if let Some(finish) = hook.take() {
+                        finish();
+                    }
+                });
                 Ok(
                     json!({"id":id,"revision":global.revision,"profile":profile,"access":self.access(slug,&bot.profile.agent),
-                    "snapshot":store.snapshot(id,slug)?,"chat":chat.as_ref().map(|c|self.view(slug,c)),
-                    "activity":{"idle":!self.is_running(slug,&cid),"cursor":chat.as_ref().map_or(0,|c|count(c))}}),
+                    "snapshot":store.snapshot(id,slug)?,"chat":chat,
+                    "activity":{"idle":idle,"cursor":cursor}}),
                 )
             }
             "preview" | "save" => {
@@ -446,14 +462,51 @@ impl QuickChats {
 }
 
 #[cfg(test)]
+thread_local! {
+    static AFTER_PROFILE_READ: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn home_profile_limit_finishing_during_read() -> io::Result<()> {
+    use super::tests::{SLUG, chats, test_bot};
+    let d = tempfile::tempdir()?;
+    let c = chats(d.path());
+    let id = test_bot(&Store::new(d.path()))?;
+    let cid = format!("home{id}");
+    let mut chat = obj(json!({"id":cid,"botId":id,"started":true}));
+    c.begin_question(SLUG, &cid, &mut chat, "Why?", None)?;
+    let token = chat["homePending"]["token"].clone();
+    // This current-thread test never yields to the spawned provider task.
+    c.start(SLUG, Map::new(), c.save(SLUG, chat), "Why?".into(), None);
+    let run = c.runs.lock()[&key(SLUG, &cid)].clone();
+    let writer = c.clone();
+    AFTER_PROFILE_READ.with(|hook| {
+        hook.set(Some(Box::new(move || {
+            writer.hold(SLUG, &cid, json!({"error":"limit"}), &limit_resume());
+            writer.finished(&run);
+        })));
+    });
+    let profile = || c.bot_request(SLUG, std::slice::from_ref(&id), Value::Null);
+    let during = profile()?;
+    assert_eq!(during["activity"]["idle"], false, "{during}");
+    assert_eq!(during["chat"]["running"], true);
+    assert!(during["chat"]["homeRetry"].is_null());
+    let after = profile()?;
+    assert_eq!(after["activity"]["idle"], true);
+    assert_eq!(after["chat"]["accountBlock"]["unsent"], limit_resume());
+    assert_eq!(after["chat"]["homeRetry"], token);
+    Ok(())
+}
+
+#[cfg(test)]
 #[tokio::test]
 async fn owner_sources_skip_forgotten_turns_and_stop_at_cursor() -> io::Result<()> {
     use super::tests::{SLUG, chats};
     let d = tempfile::tempdir()?;
     let c = chats(d.path());
     let store = Store::new(d.path());
-    store.initialize()?;
-    let id = store.list(Some(SLUG))?.bots[0].id.clone();
+    let id = super::tests::test_bot(&store)?;
     store.edit(&id, Page::Memory, 0, "".into(), true)?;
     let cutoff = store.snapshot(&id, SLUG)?.cutoff;
     let cid = format!("home{id}");
@@ -492,8 +545,7 @@ async fn retry_publishes_only_original_owner_input_once_and_respects_edits() -> 
     let d = tempfile::tempdir()?;
     let chats = chats(d.path());
     let store = Store::new(d.path());
-    store.initialize()?;
-    let id = store.list(Some(SLUG))?.bots[0].id.clone();
+    let id = super::tests::test_bot(&store)?;
     let cid = format!("home{id}");
     let mut chat = obj(json!({"id":cid,"botId":id}));
     let question = "  Exact question?  ";
@@ -552,8 +604,7 @@ async fn owner_sources_defer_whole_turns() -> io::Result<()> {
     let d = tempfile::tempdir()?;
     let c = chats(d.path());
     let store = Store::new(d.path());
-    store.initialize()?;
-    let id = store.list(Some(SLUG))?.bots[0].id.clone();
+    let id = super::tests::test_bot(&store)?;
     let cutoff = store.snapshot(&id, SLUG)?.cutoff;
     let cid = format!("home{id}");
     c.save(SLUG, obj(json!({"id":cid,"botId":id,"homeTurns":2})));

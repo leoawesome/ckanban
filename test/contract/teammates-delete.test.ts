@@ -1,3 +1,4 @@
+import { fixtureBot } from "./huddle-bots";
 import { startLegacyDaemon as startDaemon } from "./legacy-team";
 // Outside-in contract: a teammate's jobs, where it is right now, and deleting it with a hand-over (contracts/api.md
 // "One list of teammates"; contracts/data-files.md teammates-deleted/). Two boards that share a teammate, one with its
@@ -344,24 +345,35 @@ describe("deleting", () => {
     // Use the current writer for the room envelope, then restore the
     // pre-upgrade participant shape before reopening the two meetings.
     const index = join(d.home, "bots-v1/active/index.json");
-    const enable = (enabled: boolean) => write(index, { ...read(index), enabled, revision: read(index).revision + 1 });
-    enable(true);
-    const botId = (await team("three")).teammates.find((r: any) => r.runsOn.ai === "claude").botId;
-    const meet = async (title: string, more: object = {}) => (await ok("POST", `${P("three")}/huddles`, { ticketId: (await ticket("three", { title })).id, roster: [{ botId, handle: "stays" }], ...more }, 201)).id;
-    const now = await meet("Meets now");
-    const later = await meet("Meets later", { waitUntil: new Date(Date.now() + 12000).toISOString() });
-    d.kill();
-    await d.exited();
-    for (const id of [now, later]) {
-      const file = join(d.home, "profiles/three/huddles", id + ".json");
-      const room = read(file);
-      const seat = room.participants.find((p: any) => p.handle === "stays");
-      delete seat.botId;
-      seat.preset = "stays";
-      write(file, room);
+    const rollback = read(index);
+    const backup = join(d.home, "bots-v1/active/backup");
+    mkdirSync(backup, { recursive: true });
+    write(join(backup, "scope.json"), { rows: [], settings: {}, overrides: {} });
+    let now: string, later: string;
+    let stopped = false;
+    try {
+      const botId = fixtureBot(d, "stays", { provider: "claude" });
+      write(index, { ...read(index), enabled: true, upgraded: true, revision: read(index).revision + 1 });
+      expect((await team("three")).teammates.map((r: any) => r.botId)).toContain(botId);
+      const meet = async (title: string, more: object = {}) => (await ok("POST", `${P("three")}/huddles`, { ticketId: (await ticket("three", { title, teammate: botId })).id, roster: [{ botId, handle: "stays" }], ...more }, 201)).id;
+      now = await meet("Meets now");
+      later = await meet("Meets later", { waitUntil: new Date(Date.now() + 12000).toISOString() });
+      d.kill();
+      await d.exited();
+      stopped = true;
+      for (const id of [now, later]) {
+        const file = join(d.home, "profiles/three/huddles", id + ".json");
+        const room = read(file);
+        const seat = room.participants.find((p: any) => p.handle === "stays");
+        expect(seat.botId).toBe(botId);
+        delete seat.botId;
+        seat.preset = "stays";
+        write(file, room);
+      }
+    } finally {
+      write(index, { ...rollback, revision: read(index).revision + 1 });
+      if (stopped) await d.respawn();
     }
-    enable(false);
-    await d.respawn();
     const visited = await ticket("three", { title: "Visited" });
     const turns = async (id: string) => (await view(d, "three", id)).guestTurns;
     await d.api("POST", `${P("three")}/tickets/${visited.id}/chat`, { text: "@sleepy SLOW one" });

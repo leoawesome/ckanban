@@ -9,6 +9,7 @@ import type { Lead, LeadRow } from "../board/SnippetPicker";
 import { Markdown } from "./Transcript";
 import { Turn } from "./ConvTurn";
 import { fullTime, timeAgo } from "../../lib/time";
+import { useOwnerName } from "../../hooks/botNames";
 import { aiName, answerState, fileChips, guestName, guestRows, guestTurnsKey, modelOnly, noteLine, pathParts, readOnlyLine, turnNotes, workingWords } from "./guestText";
 
 /** How long the picker's list of who can join is reused before it is asked for again. */
@@ -16,10 +17,7 @@ const OPTIONS_FRESH_MS = 30_000;
 
 /** A guest's face: an AI's own look (Codex's owl…), or the teammate's face with its AI as a badge. Decorative. */
 export function GuestFace({ kind, ai, name, size }: { kind: "ai" | "teammate"; ai: string; name: string; size: number }) {
-  return kind === "teammate" ? <TeammateAvatar name={name} ai={ai} size={size} /> : <AiFace ai={ai} size={size} />;
-}
-function AiFace({ ai, size }: { ai: string; size: number }) {
-  return <AvatarFace look={useAvatar(ai)} size={size} flat />;
+  return kind === "teammate" ? <TeammateAvatar name={name} ai={ai} size={size} /> : null;
 }
 
 /**
@@ -69,14 +67,17 @@ export function useGuests(slug: string, ticket: Ticket) {
     rows: (q) => {
       const r = guestRows(options, q);
       const row = (g: (typeof r.ais)[number], group: string): LeadRow => ({
-        key: `${g.kind}-${g.handle}`, group, title: `@${g.handle}`, sub: g.sub, insert: `@${g.handle} `, off: g.off,
-        face: <span className="guest-item-face"><GuestFace kind={g.kind} ai={g.ai} name={g.handle} size={32} /></span>,
+        key: `${g.kind}-${g.handle}`, group,
+        mention: g.id && /^[a-f0-9]{32}$/.test(g.id) ? { id: g.id, handle: g.handle } : undefined,
+        title: `@${g.handle}`, sub: g.sub, insert: `@${g.handle} `, off: g.off,
+        face: <span className="guest-item-face"><GuestFace kind={g.kind} ai={g.ai} name={g.id ?? g.handle} size={32} /></span>,
       });
-      return [...r.ais.map((g) => row(g, "Ask another AI")), ...r.teammates.map((g) => row(g, "Teammates"))];
+      return r.teammates.map((g) => row(g, "Teammates"));
     },
   };
   const here = got?.key === key ? got : null;
-  return { turns, lead, answers: { got: here?.ok === true, err: here?.ok === false, retry } };
+  const invalidate = () => { fetched.current = null; setOptions(null); };
+  return { turns, lead, invalidate, answers: { got: here?.ok === true, err: here?.ok === false, retry } };
 }
 
 /** Where a guest turn's parts go in the chat by time: the ask (with its status line while it works) and the answer. */
@@ -118,16 +119,16 @@ export function GuestPartView({ p, ticketAi, load, held }: {
   /** A message that waits for a visitor's credit: send it now, or take it back. */
   held?: { now: (t: GuestTurn) => void; back: (t: GuestTurn) => void };
 }) {
-  const t = p.turn;
-  const who = guestName(t);
-  const face = (size: number) => <GuestFace kind={t.kind} ai={t.ai} name={t.teammate || t.key} size={size} />;
+  const who = useOwnerName()(guestName(p.turn));
+  const t = p.turn.kind === "teammate" ? { ...p.turn, teammate: who } : p.turn;
+  const face = (size: number) => <GuestFace kind={t.kind} ai={t.ai} name={p.turn.teammate || p.turn.key} size={size} />;
   if (p.part === "ask") {
     const busy = t.status === "queued" || t.status === "working" || t.status === "held";
     return (
       <>
         <div className="me-wrap guest-ask">
-          <div className="conv-msg user"><Markdown text={t.text} handles={[t.key]} /></div>
-          <div className="me-meta">To @{t.key} · <time dateTime={t.at} title={fullTime(t.at)}>{timeAgo(t.at)}</time></div>
+          <div className="conv-msg user"><Markdown text={t.text} handles={t.kind === "teammate" ? [who] : []} /></div>
+          <div className="me-meta">{t.kind === "teammate" ? "To @" + who : "Earlier message"} · <time dateTime={t.at} title={fullTime(t.at)}>{timeAgo(t.at)}</time></div>
         </div>
         {busy && (
           <div className="chat-note guest-status" role="status">

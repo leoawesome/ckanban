@@ -264,7 +264,7 @@ impl RunLoop {
         let ais: Vec<Value> = self
             .ai_states()
             .into_iter()
-            .filter(|s| self.who(slug).is_none_or(|w| !w.personal || w.for_agent(s.id).is_some()))
+            .filter(|_| self.who(slug).is_none_or(|w| !w.personal))
             .map(|mut s| {
                 if let Some((ai, reset)) = &paused_on
                     && ai == s.id
@@ -303,16 +303,8 @@ impl RunLoop {
             return Err(RunError { status, message: msg });
         }
         let ai = choice::ai_id(to).unwrap_or(CLAUDE);
-        if let Some(w) = self.who(slug).filter(|w| w.personal) {
-            let n = w
-                .for_agent(ai)
-                .and_then(|r| r.get("name")?.as_str())
-                .ok_or_else(|| RunError { status: 409, message: "Choose a saved bot for this Agent".into() })?;
-            let seat = self.seat(slug, n)?;
-            if let Some(e) = self.visits_now(slug, id, &seat) {
-                return Err(e);
-            }
-            return self.reseat_checked(slug, &t0, &seat, start, Some((&seat, None)));
+        if self.who(slug).is_some_and(|w| w.personal) {
+            return Err(RunError { status: 409, message: "Choose a teammate at the desk to hand over this ticket.".into() });
         }
         // Model names belong to one AI ("opus" means nothing to Codex): one the new AI doesn't know goes back to its default.
         let seat = Seat {
@@ -336,16 +328,16 @@ impl RunLoop {
         let seat = self.seat(slug, who)?;
         let now = self.seat_of(slug, &t0);
         if self.is_running(slug, id) {
-            return Err(RunError::conflict(if now.who == seat.who { format!("@{} already works at this desk.", now.who) } else { format!("@{} is working at this desk right now: stop it first, then @{} can carry on.", now.who, seat.who) }));
+            return Err(RunError::conflict(if now.who == seat.who { format!("{} already works at this desk.", self.mention(slug, &now.who)) } else { format!("{} is working at this desk right now: stop it first, then {} can carry on.", self.mention(slug, &now.who), self.mention(slug, &seat.who)) }));
         }
         if now.who == seat.who && now.ai == seat.ai {
-            return Err(RunError::conflict(format!("@{} already sits at this desk.", seat.who)));
+            return Err(RunError::conflict(format!("{} already sits at this desk.", self.mention(slug, &seat.who))));
         }
         if let Some(e) = self.visits_now(slug, id, &seat) {
             return Err(e);
         }
         if let Some(b) = self.seat_blocked(slug, &seat, &self.look(), Some(&t0)) {
-            return Err(RunError::conflict(format!("@{} can't carry on now: {}.", seat.who, b.why.trim_end_matches(", the run waits for it").trim_end_matches(", the run waits"))));
+            return Err(RunError::conflict(format!("{} can't carry on now: {}.", self.mention(slug, &seat.who), b.why.trim_end_matches(", the run waits for it").trim_end_matches(", the run waits"))));
         }
         self.reseat(slug, &t0, &seat, true)
     }
@@ -366,7 +358,8 @@ impl RunLoop {
         let chat = conversation_provider(&t0.json).map(str::to_string);
         let (from, to) = (chat.clone().unwrap_or_else(|| old.ai.to_string()), seat.ai);
         let reason = if t0.s("outcome") == Some("limit") || desk::waits_to_start(t0) { "limit" } else { "choice" };
-        let names = (if old.teammate.is_some() || old.ai == from { old.label() } else { provider_name(&from).to_string() }, seat.label());
+        let people = self.who(slug);
+        let names = (if old.teammate.is_some() || old.ai == from { old.label(people.as_deref()) } else { provider_name(&from).to_string() }, seat.label(people.as_deref()));
         let summary = chat.is_some().then(|| self.handoff_summary_named(slug, t0, (&from, &names.0), (to, &names.1), reason));
         // Where its version history stands, so Undo can say what the new one changed. Asks git, so before the choice. A desk
         // nobody worked at yet and nobody starts at now has nothing to compare.
@@ -390,7 +383,7 @@ impl RunLoop {
             return Err(e);
         }
         if !same || (!start && t.json != t0.json) {
-            return Err(RunError::conflict(format!("Someone else took over meanwhile: @{} sits at this desk now.", sits.who)));
+            return Err(RunError::conflict(format!("Someone else took over meanwhile: {} sits at this desk now.", self.mention(slug, &sits.who))));
         }
         if self.is_running(slug, id) {
             return Err(RunError::conflict(format!("{} is working on this ticket right now: stop it first, then hand it to {}.", names.0, names.1)));
@@ -456,7 +449,7 @@ impl RunLoop {
             let last = now.get("earlierSessions").and_then(Value::as_array).and_then(|e| e.iter().rev().find_map(|e| e.get("handoff")?.get("at")?.as_str()));
             // By the hand-off, since an AI that names its own conversations changes `sessionId` when it starts.
             if now.s("sessionId") != out.s("sessionId") && last != Some(at.as_str()) {
-                return Err(RunError::conflict(format!("This was undone meanwhile: @{} sits at this desk.", self.seat_of(slug, &now).who)));
+                return Err(RunError::conflict(format!("This was undone meanwhile: {} sits at this desk.", self.mention(slug, &self.seat_of(slug, &now).who))));
             }
             // A message that came in between started the new one with the summary: it needs no second start, also when
             // that run has ended already.

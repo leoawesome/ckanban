@@ -1,3 +1,4 @@
+import { alertsMateWords } from "../helper/alertsMateText";
 import { rememberAlertControl, useAlertReturn } from "./useAlertReturn";
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { MESSAGES_HASH, alertMeta, alertTarget, handledWord, isSignInCard, hashMoved, helperApi, messageHash, setUnread, useHelper, waitedFor, whenLine } from "../helper/helper";
@@ -179,7 +180,7 @@ function WaitingCard({ card: c, now, onDone, fromInbox, onNavigate }: { card: Al
         {c.practice && <span className="msg-badge b-urgent alert-practice">Practice</span>}
         <p className="alert-text">{c.oneLine}</p>
         <p className="alert-meta">
-          {c.by && <span className="msg-by"><AlertsMateFace name={c.by.name} size={16} />@{c.by.name} · </span>}
+          {c.by && <span className="msg-by"><AlertsMateFace name={c.by.name} size={16} />{alertsMateWords(c.by).who} · </span>}
           {where && <>{where} · </>}
           <span className="alert-wait">{waited}</span>
           {reminded && <> · {reminded}</>}

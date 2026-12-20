@@ -116,7 +116,7 @@ fn two_boards_crash_replay_recovery_and_user_edit() -> io::Result<()> {
     let r = s.list(Some("red"))?;
     let b = s.list(Some("blue"))?;
     assert!(r.upgraded);
-    assert_eq!((r.bots.len(), b.bots.len()), (2, 2));
+    assert_eq!((r.bots.len(), b.bots.len()), (3, 3));
     let id = &r.bots[0].id;
     assert_eq!(b.default.as_ref(), Some(id));
     assert_eq!(r.default.as_ref(), Some(&r.bots[1].id));
@@ -194,8 +194,8 @@ fn races_publish_once_and_reject_stale_changes() -> io::Result<()> {
         }
     });
     let list = s.list(None)?;
-    assert_eq!(list.bots[0].profile.name, "codex-2");
-    let id = &list.bots[0].id;
+    assert!(list.bots.is_empty());
+    let id = &put(&s, 1, None, profile("pip", "codex"))?;
     for revision in 0..2 {
         std::thread::scope(|scope| {
             let jobs: Vec<_> = (0..4).map(|_| scope.spawn(|| s.update(id, Page::Soul, revision, token()?))).collect();
@@ -203,7 +203,7 @@ fn races_publish_once_and_reject_stale_changes() -> io::Result<()> {
         });
     }
     std::thread::scope(|scope| {
-        let jobs: Vec<_> = (0..4).map(|_| scope.spawn(|| put(&s, 1, Some(id), profile("foo", "codex")))).collect();
+        let jobs: Vec<_> = (0..4).map(|_| scope.spawn(|| put(&s, 2, Some(id), profile("foo", "codex")))).collect();
         assert_eq!(jobs.into_iter().filter_map(|j| j.join().unwrap().ok()).count(), 1);
     });
     Ok(())
@@ -300,5 +300,15 @@ fn personal_unattended_respects_imported_replies_only() -> io::Result<()> {
     assert!(unattended.contains("My preference"));
     assert!(!unattended.contains("Ask me"));
     assert!(super::super::memory::for_run(&dir, "red", Some(&id), true).contains("Ask me"));
+    Ok(())
+}
+
+#[test]
+fn profile_alone_does_not_create_teammates() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let s = Store::new(tmp.path());
+    save(&tmp.path().join("profiles/red/profile.json"), &json!({"provider":"codex"}))?;
+    s.initialize()?;
+    assert!(s.list(None)?.bots.is_empty());
     Ok(())
 }

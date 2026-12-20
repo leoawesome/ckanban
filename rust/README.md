@@ -23,7 +23,7 @@ and runs the tests. The last commit with Bun's server is fca356b2 (see "Way back
   start, nor in a live run's or job's process group or session; kept per connection, `guard::Conn`), with
   `src/mac_procs.rs` asking macOS which process holds a socket (libproc and sysctl, no `lsof` or `ps`); `src/mask.rs`: hiding saved keys in answers; `src/js.rs`: JavaScript string rules the answers copy.
 - `src/floating_ais.rs`: `GET`/`PUT /api/floating-ais?profile=` (routed as an own route in `board_mode.rs`): who floats as
-  a chat on a board, the AIs on this Mac (one Claude for every account) and the board's other teammates, from the kept
+  a chat on a board, using the permanent teammate ID and availability from the kept
   `/api/providers` probe, the Claude sign-in check and the teammates list, with the user's choice
   (`ckanban_core::floating_ais`, `floating-ais.json`). Run, huddle and remote agent callers are refused; a PUT needs
   the user (`guard::user_on`).

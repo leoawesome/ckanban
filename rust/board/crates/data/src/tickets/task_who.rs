@@ -111,7 +111,7 @@ fn who_missing(w: &Who, row: Option<&Map<String, Value>>) -> bool {
     w.personal
         && row.is_some_and(|r| match text(r, "teammate") {
             Some(n) => w.choice(&n).is_none(),
-            None => text(r, "provider").is_some_and(|a| w.for_agent(&a).is_none()),
+            None => text(r, "provider").is_some(),
         })
 }
 impl Tickets {
@@ -129,7 +129,7 @@ impl Tickets {
             self.at_the_desk(&l, parent)
         };
         let row = ask.kind.and_then(|k| profile.and_then(|p| p.get("taskModels")).and_then(|v| v.get(k))).and_then(Value::as_object);
-        if who_missing(&l.who, row) && ask.teammate.is_none() && ask.provider.is_none() {
+        if ask.teammate.is_none() && (who_missing(&l.who, row) || (l.who.personal && ask.provider.is_some())) {
             return Err((409, "Choose a saved bot in task settings".into()));
         }
         let set = row.and_then(|r| self.row_doer(&l, r));
@@ -147,7 +147,7 @@ impl Tickets {
             set.unwrap_or(desk)
         };
         let doer = if l.who.personal {
-            let r = if ask.teammate.is_none() && asked_ai.is_some() { l.who.for_agent(doer.ai) } else { l.who.choice(doer.key()) };
+            let r = l.who.choice(doer.key());
             self.row_of(r.ok_or_else(|| (409, "Choose a saved bot for this task".into()))?)
         } else {
             doer
@@ -182,7 +182,7 @@ impl Tickets {
     /// AI `ai` by its own name: its own teammate, or the AI alone.
     fn ai_doer(&self, l: &Look, ai: &'static str) -> Doer {
         if l.who.personal {
-            return l.who.for_agent(ai).map(|r| self.row_of(r)).unwrap_or_else(|| Doer::of_ai(ai));
+            return Doer::of_ai(ai);
         }
         l.who.of_ai(ai).map(|r| self.row_of(r)).filter(|d| d.ai == ai).unwrap_or_else(|| Doer::of_ai(ai))
     }

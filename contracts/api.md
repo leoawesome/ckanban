@@ -832,12 +832,19 @@ alerts still have `items: []` and no `signIn`, and stay alerts about no ticket.
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
 | GET | `/api/avatars` | | 200 the saved avatar set: name -> `{animal?, tile?, name?}` | |
-| PUT | `/api/avatars/:name` | `{animal?, tile?}` | 200 the new set | 403 run/huddle header, 400 invalid JSON, 400 bad name, 400 `nothing to save: pick a known animal or tile`, 400 over 500 avatars |
+| PUT | `/api/avatars/:name` | `{animal?, tile?, expectedFace?: null, origin?, expectedSource?}` | 200 the new set | 409 copy would overwrite a saved face, 403 run/huddle header, 400 invalid JSON, 400 bad name, 400 `nothing to save: pick a known animal or tile`, 400 over 500 avatars |
 | DELETE | `/api/avatars/:name` | | 200 the new set | 403, 400 bad name |
 | PUT | `/api/avatars/claude/name`, `/api/avatars/codex/name`, `/api/avatars/gemini/name`, `/api/avatars/grok/name` | `{name: string \| null}` ("" or the AI's own name, "Claude", "Codex", "Gemini" or "Grok", resets) | 200 the new set | 400 body not `{name}`, 403 (not the user, for a changed name), 400 over 500 avatars |
 
 Personal bot avatars use the full permanent bot ID. Successful avatar saves and resets through these routes or the teammate avatar action emit `avatars.updated` so open pages can fetch the shared choices again.
-Each bot (`claude`, `you` or a teammate in handle form: lowercase letters, digits and dashes, at most 64 characters) has one look: `animal` is one of `penguin, lion, tiger, fox, panda, owl, cat, bear, rabbit, koala, frog, dog` and `tile` one of `black, white, cream, sky, navy, teal, forest, mint, sand, coral, violet` (both lists in the picker's order). Values must match exactly: lowercase, no trimming, strings only. A PUT replaces that bot's look with the valid fields it sends and drops everything else (unknown fields, the old cartoon fields `face, color, hair, hairColor, hat, accessory, eyes, detail, background`, unknown animals or tiles); it answers 400 when nothing valid is left. Both fields are optional: a missing one means that bot's default, which the browser fills in. `name` is only kept on `claude`, `codex`, `gemini` and `grok` and only set through `/api/avatars/<claude|codex|gemini|grok>/name`; a PUT or DELETE of that bot keeps it. Reads clean the file the same way, so an old cartoon entry reads as nothing (and Claude's as only its name) until the next save writes the clean set. Rule: `rust/board/crates/data/src/tickets/files.rs`; schema `schemas/avatars.schema.json`.
+To copy a historic face, send `PUT /api/avatars/<permanent-id>?faces=2` with `{animal, tile, expectedFace: null, origin, expectedSource}`.
+Use the original software key for `origin` and its complete entry from GET for `expectedSource` (null if absent).
+The server compares the source and target under the same write lock, including for hidden teammates. A changed or missing comparison returns 409.
+Avatar reads and writes return 500 for unreadable or invalid saved data. Only an absent file starts empty.
+An existing pick (even just an animal or tile) returns 409 with `{error}` without writing or emitting `avatars.updated`.
+Omit `expectedFace` for an ordinary edit that replaces the pick.
+
+Each bot (`claude`, `you` or a teammate in handle form: lowercase letters, digits and dashes, at most 64 characters) has one look: `animal` is one of `penguin, lion, tiger, fox, panda, owl, cat, bear, rabbit, koala, frog, dog` and `tile` one of `black, white, cream, sky, navy, teal, forest, mint, sand, coral, violet` (both lists in the picker's order). Values must match exactly: lowercase, no trimming, strings only. A PUT replaces that bot's look with the valid fields it sends and drops everything else (unknown fields, the old cartoon fields `face, color, hair, hairColor, hat, accessory, eyes, detail, background`, unknown animals or tiles); it answers 400 when nothing valid is left. Both fields are optional: a missing one means that bot's default, which the browser fills in. `name` is only kept on `claude`, `codex`, `gemini` and `grok` and only set through `/api/avatars/<claude|codex|gemini|grok>/name`; a PUT or DELETE of that bot keeps it. Reads accept the previous cartoon fields, so an old cartoon entry reads as nothing (and Claude's as only its name) until the next save writes the clean set. Rule: `rust/board/crates/data/src/tickets/files.rs`; schema `schemas/avatars.schema.json`.
 
 ## Floating chats
 
@@ -847,43 +854,26 @@ order. An empty `on` list then keeps all those shortcuts off. New bots start off
 
 The older interface works as follows.
 
-Who floats as a chat in the corner of a board: the AIs on this Mac, each as its own teammate,
-then the board's other teammates. The user's choice is app wide (every board, browser and phone), from
+Who floats as a chat in the corner of a board: the board’s visible teammates. The user's choice is app wide (every board, browser and phone), from
 `rust/src/floating_ais.rs` and `ckanban_core::floating_ais`. Nothing is probed on a request: installed and signed in
 come from the kept provider probe and Claude Code's normal sign-in check.
 
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
-| GET | `/api/floating-ais` | query `profile?`: the board whose teammates are listed too (missing or unknown: the AIs alone) | 200 `{ais: FloatingAi[]}` | 403 run, huddle or remote agent header |
-| PUT | `/api/floating-ais` | query `profile?` as GET; `{off?: string[], on?: string[], order?: string[]}`; user only (`userOnly`: the user's own browser on this Mac or their phone) | 200 `{ais}` as GET; event `floating-ais.updated` (no list: each page asks for its own board's) | 403 run, huddle or remote agent header, or not the user; 400 invalid JSON, a body that isn't an object, a list that isn't a list of ids, over 200 ids; 415 not JSON |
+| GET | `/api/floating-ais` | query `profile?`: the board whose teammates are listed (missing or unknown returns an empty list) | 200 `{ais: FloatingAi[]}` | 403 run, huddle or remote agent header |
+| PUT | `/api/floating-ais` | query `profile?` as GET; `{expected: [string, boolean][], off?: string[], on?: string[], order?: string[]}`; user only (`userOnly`: the user's own browser on this Mac or their phone) | 200 `{ais}` as GET; event `floating-ais.updated` (no list: each page asks for its own board's) | 403 run, huddle or remote agent header, or not the user; 400 invalid JSON, a body that isn't an object, a list that isn't a list of ids, over 200 ids; 415 not JSON |
 
 `FloatingAi`: `{id, kind, teammate, name, does, installed, signedIn, canWork, restsTill, why, floating}`.
-- `id`: `claude`, `codex`, `gemini`, `grok`, or `teammate:<handle>`. `kind`: the AI it runs on.
-- `teammate`: its handle, `name` its plain name, `does` its line. An AI the board has no teammate for yet has
-  `teammate` and `does` null and the AI's name.
-- `installed`: that AI is on this Mac (an AI that isn't is left out; a teammate on it is listed). `signedIn`: true,
-  false or null (not known yet).
-- `canWork`, `restsTill`, `why`: as in the teammates list: whether it can answer now, else when its usage is back (ISO,
-  null when not known) and one plain line.
-- `floating`: an AI floats unless the user switched it off (a new one floats with no step); another teammate only when
-  the user switched it on.
+- `id` is `teammate:<permanent ID>`. `teammate` is the ID, `name` the display name and `does` the description.
+- `kind` is the current agent. `installed`, `signedIn` (nullable), `canWork`, `restsTill` and `why` describe its availability.
+- `floating` defaults to true for each teammate absent from saved `order`. Listed teammates float only when in `on`.
+  A proven upgrade link carries forward an old agent's saved position and off switch until the teammate has its own entry.
 
-Order: the saved `order` first, then the rest in the default order (claude, codex, gemini, grok, then teammates by
-handle). Claude sits where the first of `claude` and any `claude:<account id>` is.
-
-A PUT changes only the lists it sends (a list left out or null stays). Ids not listed now (another board's teammates, an
-AI not on this Mac, ids of a newer version) keep their saved choice and place. Ids repeated in a list count once.
-A teammate renamed since it was saved is found under its new handle.
-Example answer:
-
-```json
-{"ais": [
-  {"id": "claude", "kind": "claude", "teammate": "claude", "name": "Claude", "does": "Works your tickets and answers in their chats.", "installed": true, "signedIn": true, "canWork": true, "restsTill": null, "why": null, "floating": true},
-  {"id": "teammate:rex", "kind": "claude", "teammate": "rex", "name": "Rex", "does": "Reviews code", "installed": true, "signedIn": true, "canWork": false, "restsTill": "2026-12-17T17:00:00.000Z", "why": "Claude is out of usage.", "floating": true},
-  {"id": "codex", "kind": "codex", "teammate": null, "name": "Codex", "does": null, "installed": true, "signedIn": true, "canWork": true, "restsTill": null, "why": null, "floating": false},
-  {"id": "teammate:qa-lead", "kind": "codex", "teammate": "qa-lead", "name": "QA lead", "does": "Tries to break every change", "installed": true, "signedIn": true, "canWork": true, "restsTill": null, "why": null, "floating": false}
-]}
-```
+PUT accepts current teammate IDs. Send the original GET list as `expected`, one `[id, floating]` pair per row in display order.
+On permanent-ID boards a missing or stale comparison returns 409. Fetch again before retrying. Invalid IDs return 400.
+GET and PUT return 500 for unreadable or invalid saved data. Only an absent file starts empty.
+Saving `on: []` hides all current teammates across boards. Sending only `order`
+keeps visibility. A save preserves choices for absent IDs. Hiding a floating chat does not disable messaging.
 
 ## Connections: MCP servers, agents, snippets, passes
 
@@ -1038,6 +1028,15 @@ upgrade origin, even after a rename or Agent change. Only the history filter cha
 execution settings and each board’s files stay in place. A missing teammate never falls back to a
 different bot in that list.
 
+The web client includes `expectedFace` on messages and teammate switches, including retries.
+It is the last displayed face ID (empty for unlinked history). The server checks it under the
+chat write lock. A mismatch returns 409 without sending or changing the owner. Older clients
+may omit it. A queued message or interrupted reply with a different or unknown recipient stays
+unsent. The view exposes one held message at a time through `accountBlock` with code
+`owner-missing`. Sending that text explicitly removes it from the held list.
+Ticket drafting and conversion return 409 while recovery is pending or the current conversation
+belongs to a different teammate or agent. Get a reply from the selected teammate first.
+
 Prefix `/api/profiles/:slug/chats`. "User only" here is the `userOnly` check. A route with `:cid` answers
 `404 chat not found` first for an unknown chat. `QuickChatView` is in quickchat.ts. A huddle helper
 (`x-ckanban-huddle-agent`) is refused like a run; the refusal reads `Quick chats is for the user only, from the board in
@@ -1046,13 +1045,13 @@ a browser: ...`.
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
 | GET | `/chats` | query `limit?`, `before?`, `ai?` (face), `q?` (title or opening message) | no limit or search: 200 `QuickChatView[]`; with `limit`: 200 `{chats, next}` | |
-| POST | `/chats` | `{text, ai?}`; user only | 201 `QuickChats.send()` result (new chat, with `ai`: a face id; none: `claude`) | 403, 400 empty message, 400 `ai` not a string or not an AI or a teammate of the board (`unknown AI: ...`), 409 `AccountBlock` (no chat is made), 413 message too long |
+| POST | `/chats` | `{text, ai?}`; user only | 201 `QuickChats.send()` result (new chat, with `ai`: a teammate ID prefixed by `teammate:`; omitted uses the board default) | 403, 400 empty message, 400 invalid or unavailable teammate, 409 `AccountBlock` (no chat is made), 413 message too long |
 | GET | `/chats/:cid` | | 200 `QuickChatView` | 404 |
-| PATCH | `/chats/:cid` | `{title}` and/or `{ai}`; user only | 200 the chat (`QuickChatView`) | 403, 400 `ai` unknown or not a string |
+| PATCH | `/chats/:cid` | `{title}` and/or `{ai, expectedFace?}`; user only | 200 the chat (`QuickChatView`) | 403, 400 `ai` unknown or not a string |
 | DELETE | `/chats/:cid` | user only | 204 | 403 |
 | GET | `/chats/:cid/context` | | 200 cached context usage (`ContextUsage.view`) | |
 | POST | `/chats/:cid/context` | user only | 200 fresh context usage | 403, 409 |
-| POST | `/chats/:cid/messages` | `{text}`; user only | 200 send result | 403, 400 empty, 413 too long, 409 the chat became a ticket, is being made into one or is being rewound, 409 `AccountBlock` (nothing is sent or saved) |
+| POST | `/chats/:cid/messages` | `{text, expectedFace?}`; user only | 200 send result | 403, 400 empty, 413 too long, 409 the chat became a ticket, is being made into one or is being rewound, 409 `AccountBlock` (nothing is sent or saved) |
 | POST | `/chats/:cid/stop` | user only | 200 `QuickChatView` | 403 |
 | POST | `/chats/:cid/ticket-draft` | `{}`, user only | 200 `{title, description, revision}` | 403, 409 busy, unavailable, already converted or empty, 502 failed or incomplete answer |
 | POST | `/chats/:cid/ticket` | `{title, description, revision, partOf?}` or legacy `{partOf?}`, user only | 201 `{ticket: TicketView, chat}` | 403, 400 incomplete fields or bad or unknown `partOf`, 409 stale revision, already a ticket, Claude still replying, no message yet, or a chat saved by the old Telegram front desk |
@@ -1077,14 +1076,11 @@ Drafting asks the current teammate in a separate call with the opening message a
 Discarding the answer changes nothing. Confirm by sending the edited single-line title, description and unchanged revision to
 `/ticket`. A stale revision requires a fresh draft. A successful confirmation creates a linked Backlog ticket.
 
-Each chat is with one face (`ai` in requests, `face` in the view): `claude`, `codex`, `gemini`, `grok` or
-`teammate:<handle>` (see "Floating chats"). `claude:<account id>` (older pages) means `claude`. Every Claude chat is
-under `claude`, whichever account it was made on, also the ones with no `ai` and the ones whose saved `ai` names an
-account; their files are not rewritten. `?ai=` filters the kept chat list in memory (the pages and `next` work as without
-it). `QuickChatView` adds:
-- `face`: who the chat is with now. A renamed teammate's chats follow it.
-- `goneTeammate`: the plain name of the deleted teammate it was with; it is listed with, and goes on with, the AI that
-  teammate ran on.
+Use `teammate:<permanent ID>` in `ai` requests and history filters. The view's `face` follows that identity
+through renames and agent changes. Hidden identities remain searchable. Old software-only records use a proven
+upgrade link, otherwise `face` is empty. The unfiltered list retains those conversations. `goneTeammate` marks
+unavailable owners. Sending returns 409 (`owner-missing`) until an available teammate is chosen with PATCH.
+The pre-ID contracts apply only during registry rollback.
 
 A chat with a teammate runs with its instructions, model, effort and memory. Codex, Gemini and Grok
 chats get the same access as a Claude chat (read and change files and run commands in the board's folder, the board's
@@ -1092,9 +1088,11 @@ connections and keys).
 
 Claude replies use the normal sign-in. Old account changes remain in conversation history.
 
-PATCH `{ai}` changes who answers next (also while a reply is under way: that one finishes as it was). Another AI or
+PATCH `{ai}` changes who answers next (also while a reply is under way: that one finishes as it was). A new agent or
 teammate starts a fresh conversation at the next reply: the old one is listed in `earlierSessions` (`{sessionId,
-endedAt}`), so the conversation still shows it, followed by a "Fresh chat from here." note. `{title}` renames as before;
+endedAt, conversationWith?}`), so the conversation still shows it, followed by a "Fresh chat from here." note.
+Quick chat entries and `chat.draft` events use `chatFace` for the session teammate (missing or null if unknown). Only show a face or
+receipt for a matching teammate. While replying, `runningFace` identifies the active recipient. `{title}` renames as before;
 a body with neither `ai` nor `title` clears the title (as before).
 
 `AccountBlock` (409) applies when Claude is signed out or the AI's saved usage shows a full window.
@@ -2055,7 +2053,11 @@ schedule or automation with nobody picked) a teammate is copied onto it: `teamma
 `model`, `effort`. A later change at the desk or of the
 teammate leaves tasks that exist. Who, first match wins:
 
-1. the `teammate` of the call (a name or an AI's id): 404 `There is no teammate @x on this board.`, 400 with a `provider`
+On boards with permanent teammate IDs, pass the ID as `teammate`. A provider alone cannot assign a task.
+A missing saved teammate or provider-only row requires a new choice (409), unless the call supplies a valid teammate.
+Only legacy boards use the name and AI fallbacks below.
+
+1. the `teammate` of the call (legacy boards also accept a name or an AI's id): 404 `There is no teammate @x on this board.`, 400 with a `provider`
    it doesn't run on. A `provider` alone: the board's row or whoever is at the desk when on that AI, else its own teammate;
 2. the board's `taskModels[kind]`: its `teammate` (one that is gone: its AI's own), or the own teammate of its `provider`;
 3. whoever is at the main ticket's desk now ("Follow the ticket"), for every kind, reviews too: the teammate that built
@@ -2241,6 +2243,10 @@ Run facts the contract tests pin down (`test/contract/runs-*.test.ts`):
 - Runs that edit the board's folder in place (a plain folder, or `workspace: "folder"`) run at the same time; a card shares the folder when a run of its own piece of work (its own run, or a run of a task under it) edits it in place while a run of another piece of work does too; then it has `folderShare: {others, offer, pending, path?}` (`others`: how many other cards' work edits the folder; `offer`: the newest sharing card, on a folder with no version history; `pending`: a request to turn version history on waits for these runs to end; `path` is set when `offer` or `pending`), else null. Every view carries the field. A card that isn't on the board (a hidden task) has null; its card above shows it. Each run start and end sends the affected cards again. With the profile's `folderTurns: true` they wait for each other instead (`folderWait`): one at a time per folder; a main ticket's view has `taskFolderWait: true` when a task of it with no card of its own waits so. A run edits the folder in place when its ticket has no copy of its own and the run may change project files: never a main ticket's own run (its tasks do the changes), nor a Planning chat's except a tool ticket's. The pill, `folderTurns` and `POST /api/version-history` all use this rule.
 - `dontTouch` and `dontTouchCheck` (the removed "Don't touch" list) are retired: a POST or PATCH that still sends `dontTouch`, of any type, succeeds and the field is ignored; old ticket files that hold either field load and run as before, and the fields are never read.
 - `sameFiles` ("Same files as N tickets"): `{others: [{id, title, status, files, moreFiles, inFolder: true}]}` on a ticket in `in_progress` or `review` whose run edits the board's one shared folder in place (a board without version history, or whose tickets work in the project folder) at the same time as another such run, when both runs have edited a file in common, else null; every view carries the field. Each run is compared by the files its current run has edited so far (its Edit, Write and NotebookEdit calls, as paths inside the folder; files outside the folder left out), every run on its own (tasks of one feature included). Copies of the folder (`worktree`) never get it: their overlapping changes are fitted together when they land. `others` lists the other tickets with their shared files sorted, the first 8 in `files` and the count of the rest in `moreFiles`. The board works it out in the background, never on a request: once a minute, a few seconds after a run ends, and a few seconds after a ticket listed in another card's `others` leaves `in_progress` and `review` (at most one pass every 10 s); it runs no git. An entry lasts only while both runs go on: the pass after a run ends drops it. A card whose `sameFiles` changed is sent again as `ticket.updated`. Between passes the view leaves out any other ticket no longer in `in_progress` or `review` (its `status` is the current one), and is null when none is left.
+- Ticket chat accepts optional `mentions: [{handle, id}]` with the visible handle (without @) and permanent teammate
+  ID for each picker selection. Every selected handle must still occur as an address and match that active ID.
+  A stale selection, changed roster during submission or no guest destination returns 409 without sending.
+  Omit the list for plain typed text. As below, only the first recognized recipient gets the message.
 - Chat guests (`test/contract/chat-guest.test.ts`, `rust/board/crates/runloop/src/runloop/guest.rs`): a `POST /chat`
   the user typed (no run, huddle, agent or outside-session header; not a `/` command) whose text mentions `@codex`,
   `@gemini`, `@grok`, `@claude` or a teammate by name goes to that guest only: 202 with the ticket view plus
@@ -2550,12 +2556,12 @@ Responses are 200, errors are {error} (403 for caller, 409 for changed revisions
 
 These rules take precedence over the older teammate rules while the personal registry is enabled. Paths below are relative to `/api/profiles/:slug`. The same bot ID works across boards on this Mac. Only chats and settings authorized by the existing routes may change Team.
 
-* `GET teammates` returns `{teammates,default,defaultProblem,coreAgent,coreRevision,boardOverride,needsFirst,legacyOwners,jobs}`. Only `teammates` may be picked. The default comes first. Search `label`, `handle` and `does` locally. `name` and `botId` both hold the permanent 32-character lowercase hex ID. Use `handle` for @mentions. `runsOn.{ai,model,effort}` describes the board's effective choice. `canWork`, `restsTill` and `why` show availability. Keep resting bots visible. Filter default choices by `eligibleDefault` and alerts and small jobs by `outsideJobs.can`. Display `defaultProblem` when set. Never select the first result in place of a stale default.
-* A fresh installation starts empty with `needsFirst:true`. Use `POST teammates/first` with `{ai,name?}` to choose one, then add others explicitly. An upgrade offers Codex and Claude. An intentionally emptied list stays empty. Show Add bot in either case. Use the bot home create and preview/save flow above for the full profile. The flat equivalent for approved creation is `POST teammates/create` with `{scope:"global",name,provider,label?,does?,model?,effort?,revision?}`. The response is 201 with `{created:true,teammate:{name,botId,handle,...}}`. A gallery role is a separate object.
+* `GET teammates` returns `{teammates,default,defaultProblem,coreAgent,coreRevision,boardOverride,needsFirst,legacyOwners,jobs}`. Only `teammates` may be picked. The default comes first. Search `label`, `handle` and `does` locally. `name` and `botId` both hold the permanent 32-character lowercase hex ID. Use `handle` for @mentions. The nullable `origin` links an imported face to the original bot, even after changing providers. Use the ID for face edits. Agent name and face writes return 409. `runsOn.{ai,model,effort}` describes the board's effective choice. `canWork`, `restsTill` and `why` show availability. Keep resting bots visible. Filter default choices by `eligibleDefault` and alerts and small jobs by `outsideJobs.can`. Display `defaultProblem` when set. Never select the first result in place of a stale default.
+* A fresh installation starts empty with `needsFirst:true`. Use `POST teammates/first` with `{ai,name?}` to choose one, then add others explicitly. An upgrade imports saved global aiOf teammates only. Connecting software never adds a teammate. An intentionally emptied list stays empty. Show Add bot in either case. Use the bot home create and preview/save flow above for the full profile. The flat equivalent for approved creation is `POST teammates/create` with `{scope:"global",name,provider,label?,does?,model?,effort?,revision?}`. The response is 201 with `{created:true,teammate:{name,botId,handle,...}}`. A gallery role is a separate object.
 * `POST teammates/manage` accepts `{action:"edit",scope:"global",name:botId,revision:coreRevision,settings:{handle?,label?,does?,provider?,model?,effort?}}`. Agent fields may only repeat the saved global values. A provider, model or effort change (including clearing a setting) rejects the entire edit with 409, including through `manage_teammate`. The owner must use `POST bot-homes/:id/preview` and send the current result as `confirm` to `POST bot-homes/:id/save`. A connection change can invalidate confirmation even at the same revision. Use the same envelope with action `rename` and `newName`, or `hide` or `restore`. These return Team. Hiding keeps all assignments. For ID display on historical rows use `legacyOwners[]` with `name,label,hidden`. A historical name has hidden=false. Only hidden=true entries support restore. A saved owner absent from both lists needs a new choice. Never match a label to an owner.
 * `POST teammates/default` takes `{scope:"core"|"board"|"inherit",name:botId,expected:{coreRevision,boardOverride,default}}`. Omit name for inherit. Core accepts `boardOverride` as a second optional ID or null. Use `PUT jobs` with `{scope,jobs:{alerts:botId,small:botId}}`. Existing jobs keep their saved owners. The outside-text restriction still applies. An unavailable or missing explicit owner stops the affected job.
-* Pass `teammate:botId` to ticket creation, task creation, schedule creation and taskModels rows. Desk carry takes `who:botId`. Ordinary chats take `ai:"teammate:<botId>"`. Linked conversations keep their Agent. A provider alone selects the only matching bot or a matching default. An ambiguous or missing match requires an explicit choice. An unpinned named schedule resolves its Agent on every fire. A pinned schedule stops on a conflict. A schedule may keep its existing archived name during an edit. A missing owner or pin blocks a fire before a ticket is saved.
-* Read the response's `error` for refusals. 400 covers malformed fields, an invalid schedule or taskModels pick, or assigning a bot to an already linked session. 403 keeps the existing access checks. 404 covers an unknown ticket or task owner. 409 covers a changed revision, duplicate profile, stale default, ambiguous Agent, unavailable job or missing task setting. Reload before retrying a stale pick. Schedules also expose `teammateGone`, `lastError` and the fire history. No action should retry without the user's chosen owner.
+* Pass `teammate:botId` to ticket creation, task creation, schedule creation and taskModels rows. Desk carry takes `who:botId`. Ordinary chats take `ai:"teammate:<botId>"`. Linking a Claude conversation requires a teammate using Claude. A provider alone cannot assign or hand off work. Historical provider references resolve only through an immutable origin link. An unpinned named schedule resolves its Agent on every fire. A pinned schedule stops on a conflict. A schedule may keep its existing archived name during an edit. A missing owner or pin blocks a fire before a ticket is saved.
+* Read the response's `error` for refusals. 400 covers malformed fields, an invalid schedule or taskModels pick, or an incompatible linked session provider. 403 keeps the existing access checks. 404 covers an unknown ticket or task owner. 409 covers a changed revision, duplicate profile, stale default, ambiguous Agent, unavailable job or missing task setting. Reload before retrying a stale pick. Schedules also expose `teammateGone`, `lastError` and the fire history. No action should retry without the user's chosen owner.
 
 ### Personal bot routines
 

@@ -1,11 +1,9 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { copy } from "../../lib/api";
-import { DeskName } from "../ticket/DeskName";
 import { avatarColor, avatarLetter } from "../avatar/avatar";
 import { plainActivity, stepsSummary } from "./chatTurns";
 import { ArrowUpIcon, CheckIcon, ChevronRightIcon, CopyIcon, StopSquareIcon } from "../../components/icons";
-import { AvatarFace, useAvatar, useBotName } from "../avatar/AvatarFace";
-import type { NamedBot } from "../avatar/avatarLook";
+import { AvatarFace, useAvatar } from "../avatar/AvatarFace";
 import { openAvatarEditor } from "../avatar/AvatarEditor";
 import type { AvatarMood } from "../avatar/avatarLook";
 import { elapsed, fullTime, timeAgo } from "../../lib/time";
@@ -20,27 +18,19 @@ import { stillOffscreen } from "./stillOffscreen";
  * a turn show no name (screen readers still hear it).
  */
 
-/** The AI a chat talks to ("claude", "codex"): a Codex ticket's chat provides "codex", so its faces and the avatar
- *  button are Codex's. Everywhere else it is Claude. */
-export const ChatBot = createContext<NamedBot>("claude");
-
-/** A chat with a teammate that isn't an AI's own: its handle (for its face) and its plain name, in place of the AI's. */
+/** The stable identity and display name of the current speaker. */
 export const ChatTeammate = createContext<{ handle: string; name: string } | null>(null);
 
-/** Who speaks in this chat: the teammate (a floating chat's, or whoever sits at the ticket's desk), else the AI. `who`: whose face. */
 function useSpeaker(): { who: string; name: string } {
-  const bot = useContext(ChatBot);
-  const ai = useBotName(bot);
   const mate = useContext(ChatTeammate);
-  const desk = useContext(DeskName);
-  if (!mate && desk && desk !== bot) return { who: desk, name: `@${desk}` };
-  return mate ? { who: mate.handle, name: mate.name } : { who: bot, name: ai };
+  return mate ? { who: mate.handle, name: mate.name } : { who: "", name: "Reply" };
 }
 
-/** The chat AI's face (Claude's unless a ChatBot says otherwise; the user's saved choice or the default animal); a
- *  turn's avatar rests (idle). `live`: drawn in live 3D, not as a baked loop. */
+/** The speaker’s face is absent when historical authorship is unknown. */
 export function ClaudeFace({ mood = "idle", size, live }: { mood?: AvatarMood; size: number; live?: boolean }) {
-  return <AvatarFace look={useAvatar(useSpeaker().who)} mood={mood} size={size} live={live} />;
+  const { who } = useSpeaker();
+  const look = useAvatar(who);
+  return who ? <AvatarFace look={look} mood={mood} size={size} live={live} /> : null;
 }
 
 /**
@@ -54,6 +44,7 @@ export function ClaudeAvatar() {
   // Its blink pauses while scrolled out of view (stillOffscreen.ts).
   const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => (ref.current ? stillOffscreen(ref.current) : undefined), []);
+  if (!who) return null;
   return (
     <button ref={ref} type="button" className="turn-av claude turn-av-btn" aria-label={label} title={label}
       onClick={(e) => { e.stopPropagation(); openAvatarEditor(who); }}>

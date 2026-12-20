@@ -348,6 +348,9 @@ impl Viewer {
         let huddle_works = !running && t.status != "in_progress" && huddle_busy(host.as_ref()) && huddle_ask(host.as_ref()).is_none();
         let above = if t.parent_id.is_some() { browsers_above(list, t) } else { Value::Null };
         let mut m = t.json.clone();
+        if let Some(change) = people.who.as_deref().and_then(|w| super::desk::agent_change(t, w)) {
+            m.extend(change);
+        }
         m.insert("running".into(), running.into());
         m.insert("holdsSlot".into(), (running && live.holds_slot(slug, id)).into());
         m.insert("resumeCommand".into(), resume);

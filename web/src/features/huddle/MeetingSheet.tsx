@@ -95,7 +95,7 @@ export function MeetingSheet({ slug, ticketId, onStarted, onLook, onMore, onClos
           <RadioGroup label="Who comes in">
             {o.squads.map((s) => (
               <OptionRow key={s.name} picked={pick === s.name} title={s.label} sub={s.unavailable ? "Unavailable. Edit this squad in Team." : s.purpose} onPick={() => setPick(s.name)}
-                right={<FaceStack mates={s.people.map((p) => deskMate(p.handle, { ai: p.ai, saved }))} size={28} max={FACES} still label={s.people.map((p) => `@${p.handle}`).join(", ")} />} />
+                right={<FaceStack mates={s.people.map((p) => deskMate(p, { ai: p.ai, saved }))} size={28} max={FACES} still label={s.people.map((p) => `@${p.handle}`).join(", ")} />} />
             ))}
             {o.teammates.length > 0 && <OptionRow picked={pick === ""} title="Pick teammates" sub="One or more, yourself" onPick={() => setPick("")} right={null} />}
           </RadioGroup>
@@ -105,7 +105,7 @@ export function MeetingSheet({ slug, ticketId, onStarted, onLook, onMore, onClos
             {o.teammates.map((t) => (
               <label key={t.handle} className={`dk-opt dk-check${full(t.handle) ? " off" : ""}`}>
                 <input type="checkbox" checked={hand.includes(t.handle)} disabled={full(t.handle)} onChange={(e) => setHand((h) => (e.target.checked ? [...h, t.handle] : h.filter((x) => x !== t.handle)))} />
-                <DeskFace mate={deskMate(t.handle, { ai: t.ai, saved })} state={t.canCome ? "plain" : "resting"} still />
+                <DeskFace mate={deskMate(t, { ai: t.ai, saved })} state={t.canCome ? "plain" : "resting"} still />
                 <span className="dk-opt-n"><b>@{t.handle}</b>{!t.canCome && <small>{t.restsTill ? `Rests till ${clockTime(t.restsTill, now)}` : t.why ?? "Can't come now"}</small>}</span>
               </label>
             ))}

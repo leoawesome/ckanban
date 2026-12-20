@@ -564,14 +564,18 @@ impl Writes {
         let roster = team.as_ref().map(|t| t.who(slug));
         let named = if let Some(w) = roster.as_ref().filter(|w| w.personal && planner.is_none()) {
             if truthy(b.get("sessionId")) {
-                if named.is_some() || own_ai.as_deref().is_some_and(|p| p != "claude") {
+                if own_ai.as_deref().is_some_and(|p| p != "claude") {
                     return Err(bad("A linked Claude conversation keeps its owner"));
                 }
-                None
+                let id = named.ok_or_else(|| (409, "Choose a teammate for this conversation.".into()))?;
+                if w.choice(id).is_none_or(|r| r["provider"] != "claude") {
+                    return Err(bad("Choose a teammate using Claude Code."));
+                }
+                Some(id)
             } else {
                 let id = match (named, own_ai.as_deref()) {
                     (Some(n), _) => n.trim().trim_start_matches('@'),
-                    (_, Some(a)) => w.for_agent(a).and_then(|r| r.get("name")?.as_str()).ok_or_else(|| (409, "Choose a saved bot for this Agent".into()))?,
+                    (_, Some(_)) => return Err((409, "Choose a teammate by ID.".into())),
                     _ => w.starter().ok_or_else(|| (409, "Choose a saved bot in Team".into()))?,
                 };
                 let r = w.choice(id).ok_or_else(|| (404, "Choose an available bot".into()))?;
@@ -1012,15 +1016,9 @@ impl Writes {
                 if target.s("teammate").is_some() && self.tickets.provider_of(slug, &target, profile.as_ref()) != next {
                     patch.extend(super::task_who::EXTRA.iter().filter(|k| target.json.contains_key(**k)).map(|k| (k.to_string(), Value::Null)));
                 }
-                if let Some(w) = self.tickets.team().map(|t| t.who(slug)).filter(|w| w.personal) {
-                    if self.tickets.provider_of(slug, &target, profile.as_ref()) != next || asked.is_none() {
-                        let id = if asked.is_none() { w.starter() } else { w.for_agent(&next).and_then(|r| r.get("name")?.as_str()) }
-                            .ok_or_else(|| (409, "Choose a saved bot".into()))?;
-                        let fields = self.hooks().seat_fields(slug, id)?;
-                        if conversation_provider(&target.json).is_some_and(|a| fields["provider"] != a) {
-                            return Err((409, "Use handoff to change Agent".into()));
-                        }
-                        patch.extend(fields);
+                if self.tickets.team().is_some_and(|t| t.who(slug).personal) {
+                    if asked.is_none() || self.tickets.provider_of(slug, &target, profile.as_ref()) != next {
+                        return Err((409, "Choose a teammate at the desk to hand over this ticket.".into()));
                     }
                 } else {
                     patch.insert("provider".into(), asked.map(Value::String).unwrap_or(Value::Null));
@@ -1048,6 +1046,15 @@ impl Writes {
                 patch.insert("chrome".into(), chrome);
                 patch.insert("browsers".into(), browsers);
             }
+        }
+        // A settings edit after an agent switch belongs to the new agent.
+        // Save its defaults first so dispatch keeps the user's explicit edit.
+        if ["model", "effort", "ultracode"].iter().any(|k| b.contains_key(*k))
+            && target.s("teammate").is_some_and(crate::team::memory::personal_id)
+            && let Some(team) = self.tickets.team()
+            && let Some(change) = crate::index::desk::agent_change(&target, &team.who(slug))
+        {
+            patch.extend(change);
         }
         if let Some(u) = b.get("ultracode") {
             if !u.is_null() && !u.is_boolean() {
@@ -1874,10 +1881,13 @@ impl Writes {
     fn avatars(&self, req: &Req, p: &[&str]) -> Reply {
         let root = self.root();
         if req.method == "GET" {
-            return Reply::Json(200, Value::Object(files::list_avatars(&root)));
+            return match files::list_avatars(&root) { Ok(map) => Reply::Json(200, Value::Object(map)), Err(e) => err(e) };
         }
         if req.not_user() || req.huddle {
             return err((403, "a board or huddle run can't change avatars; ask the user".into()));
+        }
+        if self.tickets.team().is_some_and(|team| team.personal_enabled()) && crate::provider::known_provider(p[1]) {
+            return err((409, "Change the face or name on the teammate instead.".into()));
         }
         if p.get(2) == Some(&"teammate") {
             let Some(team) = self.tickets.team() else { return err((409, "Team unavailable".into())) };
@@ -1885,7 +1895,7 @@ impl Writes {
             let slug = b["slug"].as_str().unwrap_or("");
             let saved = team.with_edit_target(slug, p[1], b.get("editTarget"), || {
                 let _faces = files::AVATAR_WRITES.lock().unwrap_or_else(|e| e.into_inner());
-                let map = files::list_avatars(&root);
+                let map = files::list_avatars(&root)?;
                 if b.get("expectedFace") != Some(map.get(p[1]).unwrap_or(&Value::Null)) {
                     return Err((409, "This face changed. Copy your changes and reopen Edit.".into()));
                 }
@@ -1916,7 +1926,7 @@ impl Writes {
         let r = (|| {
             let sent = if req.method == "PUT" { Some(body(req)?) } else { None };
             let guard = files::AVATAR_WRITES.lock().unwrap_or_else(|e| e.into_inner());
-            let map = files::list_avatars(&root);
+            let map = files::list_avatars(&root)?;
             let next = if p.len() == 3 {
                 let Some(Value::Object(o)) = &sent else { return Err(bad("send {\"name\": \"...\"}")) };
                 if !o.contains_key("name") {
@@ -1924,7 +1934,18 @@ impl Writes {
                 }
                 files::with_bot_name(&map, p[1], o.get("name"))?
             } else if req.method == "PUT" {
-                files::with_avatar(&map, p[1], sent.as_ref().unwrap_or(&Value::Null))?
+                let look = sent.as_ref().unwrap_or(&Value::Null);
+                let next = files::with_avatar(&map, p[1], look)?;
+                // A historic copy may race another tab or a manual edit, even for a hidden teammate.
+                if let Some(expected) = look.get("expectedFace") {
+                    let origin = look.get("origin").and_then(Value::as_str).unwrap_or("");
+                    if !expected.is_null() || map.contains_key(p[1]) || files::named_bot(origin).is_none()
+                        || look.get("expectedSource") != Some(map.get(origin).unwrap_or(&Value::Null))
+                    {
+                        return Err((409, "The saved face changed. Refresh before copying it.".into()));
+                    }
+                }
+                next
             } else {
                 files::without_avatar(&map, p[1])
             };
@@ -1938,7 +1959,7 @@ impl Writes {
             {
                 eprintln!("[team] {}: its teammate keeps the old name: {}", p[1], e.message);
             }
-            Ok(files::list_avatars(&root))
+            Ok(next)
         })();
         match r {
             Ok(m) => Reply::Json(200, Value::Object(m)),

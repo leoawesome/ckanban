@@ -65,14 +65,33 @@ impl Seat {
     }
 
     /// "@designer (Codex)", or just "Codex".
-    pub fn label(&self) -> String {
+    pub fn label(&self, team: Option<&Who>) -> String {
         match &self.teammate {
-            Some(n) => format!("@{n} ({})", provider_name(self.ai)),
-            None if self.who != self.ai => format!("@{} ({})", self.who, provider_name(self.ai)),
+            Some(n) => format!("{} ({})", mention(team, n), provider_name(self.ai)),
+            None if self.who != self.ai => format!("{} ({})", mention(team, &self.who), provider_name(self.ai)),
             None => provider_name(self.ai).to_string(),
         }
     }
 
+}
+
+/// A permanent key is only for routing. Older boards already use handles as keys.
+pub(super) fn display_handle(team: Option<&Who>, key: &str) -> String {
+    let handle = if crate::team::memory::personal_id(key) {
+        team.and_then(|w| w.get(key)).and_then(|r| r.get("handle")?.as_str()).unwrap_or("")
+    } else {
+        key
+    };
+    if handle.trim().is_empty() || crate::team::memory::personal_id(handle) {
+        String::new()
+    } else {
+        handle.into()
+    }
+}
+
+pub(super) fn mention(team: Option<&Who>, key: &str) -> String {
+    let handle = display_handle(team, key);
+    if handle.is_empty() { "the teammate".into() } else { format!("@{handle}") }
 }
 
 pub struct Look {
@@ -80,6 +99,10 @@ pub struct Look {
 }
 
 impl RunLoop {
+    pub(super) fn mention(&self, slug: &str, key: &str) -> String {
+        mention(self.who(slug).as_deref(), key)
+    }
+
     /// The seat `name` means among a board's teammates: the teammate of that name, else the AI's own by the AI's id (by
     /// its id alone on a board without them).
     pub fn seat_in(&self, who: Option<&Who>, name: &str) -> Option<Seat> {
@@ -105,17 +128,27 @@ impl RunLoop {
     /// The seat `name` means on this board, or the words for a name nobody has.
     pub fn seat(&self, slug: &str, name: &str) -> Result<Seat, RunError> {
         let n = name.trim().trim_start_matches('@');
-        self.seat_in(self.who(slug).as_deref(), name).ok_or_else(|| RunError { status: 404, message: format!("There is no teammate @{n} on this board.") })
+        self.seat_in(self.who(slug).as_deref(), name).ok_or_else(|| {
+            let message = if crate::team::memory::personal_id(n) {
+                "This teammate is unavailable on this board.".into()
+            } else {
+                format!("There is no teammate @{n} on this board.")
+            };
+            RunError { status: 404, message }
+        })
     }
 
     /// Who sits at this desk now, including the saved name of a deleted teammate.
     pub fn seat_of(&self, slug: &str, t: &Tk) -> Seat {
         let ai = choice::ai_id(&self.tickets.provider_of(slug, t, self.profile(slug).as_ref())).unwrap_or(CLAUDE);
-        let s = |k: &str| t.s(k).filter(|s| !s.is_empty()).map(str::to_string);
+        let change = t.s("teammate").filter(|id| crate::team::memory::personal_id(id))
+            .and_then(|_| self.who(slug)).and_then(|w| crate::index::desk::agent_change(t, &w));
+        let s = |k: &str| change.as_ref().and_then(|m| m.get(k)).or_else(|| t.get(k))
+            .and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
         let seat = self.at_desk(slug, t);
         let own = seat.as_ref().and_then(|s| s.row.as_ref()).is_some_and(|r| ai_of(r) == Some(ai));
         let who = seat.map(|s| s.name).or_else(|| s("teammate"));
-        Seat { teammate: who.clone().filter(|_| !own), who: who.unwrap_or_else(|| ai.to_string()), ai, prompt: s("teammatePrompt"), model: s("model"), effort: s("effort"), own_model: None }
+        Seat { teammate: who.clone().filter(|_| !own), who: who.unwrap_or_else(|| if self.who(slug).is_some_and(|w| w.personal) { String::new() } else { ai.to_string() }), ai, prompt: s("teammatePrompt"), model: s("model"), effort: s("effort"), own_model: None }
     }
 
     pub fn look(&self) -> Look {
@@ -176,10 +209,18 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_handle_never_exposes_a_permanent_key() {
+        let key = "a".repeat(32);
+        assert_eq!(mention(None, &key), "the teammate");
+        let team = Who::new(vec![row(json!({"name": key, "handle": "mira"}))], None, None);
+        assert_eq!(mention(Some(&team), &key), "@mira");
+    }
+
+    #[test]
     fn a_teammate_brings_its_ai_model_effort_and_words() {
         let d = Seat::of_row(&row(json!({ "name": "designer", "provider": "codex", "model": "gpt-6.1-sol", "effort": "high", "prompt": "You design.", "account": "b" }))).unwrap();
         assert_eq!((d.who.as_str(), d.teammate.as_deref(), d.ai, d.model.as_deref(), d.effort.as_deref()), ("designer", Some("designer"), "codex", Some("gpt-6.1-sol"), Some("high")));
-        assert_eq!(d.label(), "@designer (Codex)");
+        assert_eq!(d.label(None), "@designer (Codex)");
         let mut f = d.fields();
         let at = f.remove("teammateAt").unwrap();
         assert!(ckanban_core::time::parse_date(at.as_str().unwrap()).is_some());
@@ -189,7 +230,7 @@ mod tests {
     #[test]
     fn an_ai_s_own_teammate_is_found_by_its_ai() {
         let c = Seat::of_row(&row(json!({ "name": "hoot", "aiOf": "claude", "provider": "claude", "model": "opus", "account": "b" }))).unwrap();
-        assert_eq!((c.who.as_str(), c.teammate.as_deref(), c.own_model.as_deref(), c.label().as_str()), ("hoot", None, Some("opus"), "@hoot (Claude)"));
+        assert_eq!((c.who.as_str(), c.teammate.as_deref(), c.own_model.as_deref(), c.label(None).as_str()), ("hoot", None, Some("opus"), "@hoot (Claude)"));
         // The ticket keeps only the AI, so a later change to the teammate counts, and what the last one set goes.
         let none = |ai: &str| json!({ "teammate": null, "teammateAt": null, "teammatePrompt": null, "provider": ai, "model": null, "effort": null });
         assert_eq!(Value::Object(c.fields()), none("claude"));

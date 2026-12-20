@@ -35,7 +35,16 @@ fn squads_use_saved_bots_refuse_a_taken_name_and_wait_for_their_cards() {
     let team = Team::new(root);
     let bots = ckanban_board_prompts::team::bots::Store::new(root);
     bots.initialize().unwrap();
-    let id = bots.list(Some("b")).unwrap().bots[0].id.clone();
+    use ckanban_board_prompts::team::bots::{Agent, Profile};
+    let roster = bots.list(Some("b")).unwrap();
+    assert!(roster.bots.is_empty());
+    let profile = Profile {
+        name: "pip".into(),
+        label: "Pip".into(),
+        does: String::new(),
+        agent: Agent { provider: "claude".into(), model: None, effort: None },
+    };
+    let id = bots.put(roster.revision, None, profile, &[]).unwrap();
     let squad = json!({ "name": "walk-squad", "roster": [{ "botId": id, "handle": "walker", "role": "Walker", "prompt": "Walk." }] });
 
     let (s, v) = call(&team, "POST", "profiles/b/squads", json!({ "squad": squad, "scope": "board" }), false);

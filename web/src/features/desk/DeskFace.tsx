@@ -1,26 +1,24 @@
 // A teammate's face with a state: the 3D animal on its tile (the baked loop of ../avatar/face3d.ts, never a live canvas
-// here), one corner mark, and its AI's badge when that is another animal. `still` faces rest on the loop's still frame.
+// here), one corner mark. `still` faces rest on the loop's still frame.
 // The flat animal (poses from 48px, poses.ts) shows until the picture is there and where 3D can't run. Leo wants 3D on
 // every small face (17 Dec 2026): don't make them flat again. Decorative: the words next to it say the state;
 // FaceStack takes a `label` for where no words do.
 import { useId, type CSSProperties } from "react";
-import { AvatarFace, StripImg } from "../avatar/AvatarFace";
+import { StripImg } from "../avatar/AvatarFace";
 import { AvatarTileSvg, TileFill } from "../avatar/AvatarFrame";
 import { usePicture } from "../avatar/face3d";
-import { aiBadgeSize } from "../avatar/avatarLook";
 import { PlusIcon } from "../../components/icons";
-import { badgeLook, FACE_MOODS, POSE_FROM, type DeskMate, type DeskState } from "./desk";
+import { FACE_MOODS, POSE_FROM, type DeskMate, type DeskState } from "./desk";
 import { poseMarkup } from "./poses";
 
-/** Faces smaller than this get no corner mark, and no AI badge under BADGE_FROM: they would be specks. */
-const MARK_FROM = 20, BADGE_FROM = 36;
+/** Faces smaller than this get no corner mark: they would be specks. */
+const MARK_FROM = 20;
 
 export interface DeskFaceProps {
   mate: DeskMate;
   state?: DeskState;
   /** Square, in px. */
   size?: number;
-  /** False leaves the AI badge out (it also hides by itself on small faces and when both animals are the same). */
   ai?: boolean;
   /** No blinking, dozing or spinning: board cards and long lists. */
   still?: boolean;
@@ -28,13 +26,12 @@ export interface DeskFaceProps {
   showMark?: boolean;
 }
 
-export function DeskFace({ mate, state = "plain", size = 40, ai = true, still = false, showMark = true }: DeskFaceProps) {
+export function DeskFace({ mate, state = "plain", size = 40, still = false, showMark = true }: DeskFaceProps) {
   const id = `dkg${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
-  const badge = ai && size >= BADGE_FROM ? badgeLook(mate) : null;
   const shown = FACE_MOODS[state], paused = shown === "paused", mood = paused ? "idle" : shown;
   const strip = usePicture(mate.look.animal, mood, size);
   return (
-    <span className={`av-ai-wrap dk-face${still || (strip && paused) ? " still" : ""}`} style={{ "--av": `${size}px` } as CSSProperties} aria-hidden="true">
+    <span className={`dk-face${still || (strip && paused) ? " still" : ""}`} style={{ "--av": `${size}px` } as CSSProperties} aria-hidden="true">
       {strip ? (
         <span className={`av av3 ${mood}${paused ? " paused" : ""}`}>
           <AvatarTileSvg tile={mate.look.tile} size={size} className="av-body" />
@@ -49,7 +46,6 @@ export function DeskFace({ mate, state = "plain", size = 40, ai = true, still = 
           {showMark && size >= MARK_FROM && <Mark state={state} posed={size >= POSE_FROM} />}
         </svg>
       )}
-      {badge && <span className="av-ai"><AvatarFace look={badge} size={aiBadgeSize(size)} flat /></span>}
     </span>
   );
 }

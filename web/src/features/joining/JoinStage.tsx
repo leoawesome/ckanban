@@ -6,10 +6,7 @@ import { reducedMotion } from "../../lib/motion";
 import type { ProviderId } from "../../lib/models";
 import { ANIMALS } from "../avatar/animals";
 import { AVATAR_ANIMALS, type AvatarAnimal, type AvatarLook } from "../avatar/avatarLook";
-import { useSavedAvatars } from "../avatar/AvatarFace";
 import { CloseUpDesk } from "../desk/CloseUpDesk";
-import { DeskFace } from "../desk/DeskFace";
-import { deskMate } from "../desk/desk";
 import { poseMarkup } from "../desk/poses";
 import { RadioGroup } from "../desk/rows";
 import { MAX_NAME, patLine, SOFTWARE } from "./joinText";
@@ -125,10 +122,8 @@ export function AnimalHead({ animal }: { animal: AvatarAnimal }) {
 
 /** "Runs on Codex, so they can carry on when @claude rests" and Change. */
 export function RunsLine({ ai, children, onChange }: { ai: ProviderId; children?: ReactNode; onChange: () => void }) {
-  const saved = useSavedAvatars();
   return (
     <div className="jn-runs">
-      <DeskFace mate={deskMate(ai, { saved })} size={28} still />
       <span>Runs on <b>{SOFTWARE[ai]}</b>{children}</span>
       <button type="button" className="link-btn" onClick={onChange}>Change</button>
     </div>

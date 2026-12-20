@@ -1,6 +1,6 @@
 // What the desk parts share: who a teammate is (plain props, nothing is fetched here), the states a face can show and
 // their words, and the progress line's pieces. Pure: no DOM, no React.
-import { AI_LOOKS, avatarFor, isNamedBot, type AvatarAnimal, type AvatarLook, type AvatarWho, type FaceMood, type SavedAvatars } from "../avatar/avatarLook";
+import { avatarFor, type AvatarAnimal, type AvatarLook, type AvatarWho, type FaceMood, type SavedAvatars } from "../avatar/avatarLook";
 
 /** A teammate as the desk parts draw it. `deskMate` makes one from a handle and the saved looks. */
 export interface DeskMate {
@@ -9,8 +9,6 @@ export interface DeskMate {
   /** The plain name, only used on the close-up desk's nameplate ("Claude"). */
   name?: string;
   look: AvatarLook;
-  /** The look of the AI it runs on now. Its badge shows only when its animal differs from the face's. */
-  aiLook?: AvatarLook | null;
 }
 
 /**
@@ -34,17 +32,14 @@ export const FACE_MOODS: Record<DeskState, FaceMood> = {
 /** The smallest flat face that gets a pose (laptop, hand up, headphones); smaller ones show the animal and one corner mark. */
 export const POSE_FROM = 48;
 
-/** The teammate to draw for a handle: its saved or default face, and its AI's current one for the badge. */
+/** The teammate to draw for a handle: its saved or default face. */
 export function deskMate(who: AvatarWho, o: { ai?: string | null; name?: string; saved?: SavedAvatars | null } = {}): DeskMate {
   const handle = typeof who === "string" ? who.replace(/^@/, "") : who.handle;
   return {
     handle, name: o.name, look: avatarFor(who, o.saved),
-    aiLook: o.ai && isNamedBot(o.ai) ? { ...AI_LOOKS[o.ai], ...avatarFor(o.ai, o.saved) } : null,
   };
 }
 
-/** The AI badge's look, or null when it would show the same animal as the face. */
-export const badgeLook = (m: Pick<DeskMate, "look" | "aiLook">): AvatarLook | null => (m.aiLook && m.aiLook.animal !== m.look.animal ? m.aiLook : null);
 
 /** "@qa" and, when a state is given, its word: "@qa, resting". */
 export const mateWords = (m: Pick<DeskMate, "handle">, state: DeskState = "plain"): string => `@${m.handle}${STATE_WORDS[state] ? `, ${STATE_WORDS[state]}` : ""}`;

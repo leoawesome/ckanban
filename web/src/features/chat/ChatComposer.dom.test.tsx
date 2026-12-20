@@ -52,8 +52,8 @@ type Draft = import("./useChatSend").ChatDraft;
 for (const ticket of [true, false]) {
   test(`${ticket ? "ticket" : "quick"} chat keeps the upload with the closed draft and recovers interrupted files`, async () => {
     const key = ticket ? "t_sample" : "chat-Alpha";
-    const initial = "Keep [notes](#upload-2) and ![image](/api/attachments/0123456789abcdef0123456789abcdef.png)";
-    const store = (v: string) => ticket ? { typed: v } : v;
+    const initial = "@jay Keep [notes](#upload-2) and ![image](/api/attachments/0123456789abcdef0123456789abcdef.png)";
+    const store = (v: string) => ticket ? { typed: v, mentions: [{ handle: "jay", id: "a" }] } : v;
     let images!: ReturnType<typeof useImagePaste>;
     let text = "";
     function Box({ id }: { id: string }) {

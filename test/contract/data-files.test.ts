@@ -115,7 +115,9 @@ beforeAll(async () => {
   // Board knowledge, connections and settings.
   ok(await d.api("POST", "/api/snippets", { name: "greet", text: "hello", scope: "global" }), 201, "snippet");
   ok(await d.api("PUT", "/api/avatars/qa", { animal: "panda", tile: "sky" }), 200, "avatar");
-  ok(await asUser("PUT", "/api/floating-ais", { off: ["codex", "claude"], on: ["teammate:qa"], order: ["grok", "teammate:qa", "claude"] }), 200, "floating AIs");
+  const floating = "/api/floating-ais?profile=" + SLUG;
+  const expected = (await d.api("GET", floating)).data.ais.map((a: any) => [a.id, a.floating]);
+  ok(await asUser("PUT", floating, { expected, on: [], order: expected.map(([id]: string[]) => id) }), 200, "floating AIs");
   for (const scope of ["board", "global"]) {
     ok(await d.api("POST", p("/huddle-presets"), { name: `checker-${scope}`, role: "checker", prompt: "check it", scope }), 201, `${scope} preset`);
     ok(await d.api("POST", p("/huddle-templates"), { name: `pair-${scope}`, label: "Pair", roster: [{ role: "reviewer" }], scope }), 201, `${scope} template`);

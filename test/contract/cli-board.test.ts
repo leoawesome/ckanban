@@ -104,10 +104,10 @@ describe("read-only inside board runs", () => {
 describe("ticket chat, comment, stop, delete", () => {
   const T = `/api/profiles/alpha/tickets/${ID}`;
 
-  test("chat sends { text } and says whether Claude is working", async () => {
+  test("chat sends { text } and says whether work has started", async () => {
     let running = true;
     serve((r) => (r.method === "POST" && r.path === `${T}/chat` ? { json: ticket({ running }) } : undefined));
-    expect(await run(["ticket", "chat", ID, "hello", "there "])).toEqual({ code: 0, stdout: `Sent to ${ID}; Claude is working on it.\n`, stderr: "" });
+    expect(await run(["ticket", "chat", ID, "hello", "there "])).toEqual({ code: 0, stdout: `Sent to ${ID}; work has started.\n`, stderr: "" });
     running = false;
     expect((await run(["ticket", "chat", ID, "--message", "via flag"])).stdout).toBe(`Sent to ${ID}.\n`);
     expect(calls().map((s) => s.body)).toEqual([{ text: "hello there" }, { text: "via flag" }]);

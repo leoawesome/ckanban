@@ -7,10 +7,10 @@ const clock = (iso: string) => iso.slice(11, 16);
 const at = (t: string) => `2026-12-16T${t}:00.000Z`;
 const say = (list: Teammate[], who = list[0], asks = false) => { const s = startSentence(list, who, clock, asks); return s.who + s.rest; };
 
-test("the default teammate is picked, else the board's AI's own one, else the first", () => {
+test("the default teammate is picked, else the first legacy teammate", () => {
   expect(startsFirst([m("a"), m("b", { isDefault: true })])?.name).toBe("b");
-  expect(startsFirst([m("a"), m("codex", { aiOf: "codex" })], "codex")?.name).toBe("codex");
-  expect(startsFirst([m("ink"), m("fox", { aiOf: "claude" })], null)?.name).toBe("fox");
+  expect(startsFirst([m("a"), m("codex", { aiOf: "codex" })], "codex")?.name).toBe("a");
+  expect(startsFirst([m("ink"), m("fox", { aiOf: "claude" })], null)?.name).toBe("ink");
   expect(startsFirst([m("a"), m("b")])?.name).toBe("a");
   expect(startsFirst([])).toBeNull();
 });

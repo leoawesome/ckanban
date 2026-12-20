@@ -7,7 +7,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { type Daemon, until } from "./daemon";
-import { startAgentDaemon as startDaemon } from "./huddle-bots";
+import { defaultId, fixtureBot, startAgentDaemon as startDaemon } from "./huddle-bots";
 import { parseTicketFile, readJsonl } from "./files";
 import { settled } from "./runs";
 
@@ -38,7 +38,7 @@ function transcript(sid: string): string | null {
 }
 
 async function chatTicket(title: string): Promise<{ id: string; sid: string }> {
-  const t = (await d.api("POST", `${P}/tickets`, { title, body: "Quote a reception counter for a customer.", mode: "auto", status: "ready" })).data;
+  const t = (await d.api("POST", `${P}/tickets`, { teammate: defaultId, title, body: "Quote a reception counter for a customer.", mode: "auto", status: "ready" })).data;
   await settled(d, SLUG, t.id, (x) => x.sessionStarted === true);
   expect((await d.api("POST", `${T(t.id)}/chat`, { text: `${title}: the counter is 155 x 100 cm and the price is RM5,300` })).status).toBe(202);
   const after = await settled(d, SLUG, t.id, (x) => (x.runCount ?? 0) >= 2);
@@ -121,7 +121,7 @@ for (const [provider, name, stateKey, logKey] of [
 ] as const) {
   test(`${name}: a lost conversation carries on in a new one with the old chat as text`, async () => {
     const pick = provider === "codex" ? { model: "gpt-fake-1", effort: "low" } : {};
-    const t = (await d.api("POST", `${P}/tickets`, { title: `Lost on ${name}`, body: "Remember things.", provider, status: "ready", mode: "auto", ...pick })).data;
+    const t = (await d.api("POST", `${P}/tickets`, { teammate: fixtureBot(d, provider), title: `Lost on ${name}`, body: "Remember things.", provider, status: "ready", mode: "auto", ...pick })).data;
     await settled(d, SLUG, t.id, (x) => x.sessionStarted === true && !!x.sessionId);
     expect((await d.api("POST", `${T(t.id)}/chat`, { text: `${name}: the code word is pelican` })).status).toBe(202);
     const before = await settled(d, SLUG, t.id, (x) => (x.runCount ?? 0) >= 2);

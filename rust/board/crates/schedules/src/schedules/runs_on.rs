@@ -131,9 +131,10 @@ pub fn worker(s: &Obj, who: &Who) -> Option<Worker> {
     let text = |k: &str| s.get(k).and_then(Value::as_str).filter(|v| !v.is_empty());
     let name = |p: &Obj| p.get("name").and_then(Value::as_str).unwrap_or("").to_string();
     if let Some(t) = text("teammate") {
-        return who.get(t).map(|p| Worker { name: name(p), named: true });
+        return who.get(t).and_then(|p| who.owner_row(p)).map(|p| Worker { name: name(p), named: true });
     }
     match text("provider").and_then(choice::ai_id) {
+        Some(ai) if who.personal => who.original(ai).map(|p| Worker { name: name(p), named: true }),
         Some(ai) => who.of_ai(ai).map(|p| Worker { name: name(p), named: true }),
         None if who.personal => who.default().map(name).map(|name| Worker { name, named: false }),
         None => who.starter().map(str::to_owned).or_else(|| who.default().map(name)).map(|name| Worker { name, named: false }),

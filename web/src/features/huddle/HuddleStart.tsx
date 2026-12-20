@@ -112,7 +112,6 @@ export function StartHuddle({ slug, ticket, tickets, onError, onBack, onStarted,
           <div className="hs-cost">
             {split.map((s) => (
               <div key={s.provider} className="hs-cost-ln">
-                <TeammateAvatar name={s.provider} size={24} />
                 <b>{s.count} on {AI_NAMES[s.provider]}</b>
                 <span className="hs-cost-m">
                   {s.provider === "claude"

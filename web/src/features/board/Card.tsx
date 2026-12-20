@@ -33,7 +33,7 @@ import { boardColumnOf } from "./columns";
 import { needAction, needKind } from "./needMe";
 import { shapeChip } from "../chat/shapeText";
 import { usePhone } from "../../hooks/usePhone";
-import { ChatBot, ClaudeFace } from "../chat/ConvTurn";
+import { ChatTeammate, ClaudeFace } from "../chat/ConvTurn";
 import type { AvatarMood } from "../avatar/avatarLook";
 import { finishMood, isThinkingLine, runMood } from "../avatar/avatarMood";
 import { ticketProvider } from "../../hooks/useProviders";
@@ -252,11 +252,10 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   const step = useStepAge(ownWorking ? ticket.lastActivityAt : null);
   const quiet = ownWorking && !!step?.quiet;
   const last = ticket.session?.lastMessage;
-  // The ticket's AI (its chat's once there is one): its name labels the last message and the note, its face is drawn
-  // (ChatBot below). A ticket that hasn't picked one yet shows Claude, as before.
   const ai = ticketProvider(ticket);
-  const handle = useOwnerName()(deskWho(ticket, ai));
-  const sits = `@${handle}`;
+  const owner = deskWho(ticket, ai);
+  const handle = useOwnerName()(owner);
+  const sits = handle ? "@" + handle : "Reply";
   const done = ticket.status === "done";
   // Made by a schedule while its AI couldn't run: it waits in Ready, and its card says why.
   const aiWait = aiWaitLine(ticket, ownWorking);
@@ -379,7 +378,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   const rowDesk = taskProgress ? { ...desk, state: "working" as const, word: "Working", note: taskProgress }
     : needsDetail ? { ...desk, note: "" } : desk;
   return (
-    <ChatBot.Provider value={ai}>
+    <ChatTeammate.Provider value={owner ? { handle: owner, name: sits } : null}>
     <article ref={ref}
       className={`card ${dragging ? "dragging" : ""} ${done ? "is-done" : ""} ${queued && !working ? "is-queued" : ""} ${working || huddleLine ? "is-running" : ""} ${quiet ? "is-quiet" : ""} ${att ? `needs-you att-${att.kind}` : ""}${arrival.ring ? " just-arrived" : ""}${pinned ? " is-pinned" : ""}${pinBtn ? " has-pin" : ""}${pinBtn && phone ? " pin-phone" : ""}`}
       onClick={() => { clearArrival(ticket.id); onClick?.(); }} onMouseEnter={arrival.isNew ? () => clearArrival(ticket.id) : undefined}>
@@ -460,6 +459,6 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
       {limit && !dragging && capWait(ticket) && <CapActions slug={limit.slug} ticket={ticket} onError={limit.onError} small />}
       {limit && !dragging && stallWait(ticket) && <StallActions slug={limit.slug} ticket={ticket} onError={limit.onError} small secondary={false} />}
     </article>
-    </ChatBot.Provider>
+    </ChatTeammate.Provider>
   );
 });

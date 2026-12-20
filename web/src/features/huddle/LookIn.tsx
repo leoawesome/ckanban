@@ -45,7 +45,7 @@ export function LookIn({ slug, huddle: h, onRead, onSay, onError, onClose }: {
           const state: DeskState = s.done ? "done" : s.resting ? "resting" : s.working ? "working" : "plain";
           return (
             <div key={s.handle} className="dk-opt dk-still">
-              <DeskFace mate={deskMate(s.handle, { ai: s.ai, saved })} state={state} />
+              <DeskFace mate={deskMate(s, { ai: s.ai, saved })} state={state} />
               <span className="dk-opt-n"><b>@{s.handle}</b>{s.doing && <small>{s.doing}</small>}</span>
               {s.done && <span className="dk-done"><CheckIcon size={14} />Done</span>}
             </div>

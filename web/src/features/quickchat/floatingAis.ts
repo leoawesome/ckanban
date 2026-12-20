@@ -23,24 +23,19 @@ export function askFace(ais: FloatingAi[] | null, saved: string, revision: numbe
   const [version, id] = saved.includes("|") ? saved.split("|") : ["0", saved];
   const manual = Number(version) === revision && id ? faceId(id) : null;
   if (manual && (!ais || ais.some((a) => a.id === manual))) return manual;
-  return starter ?? firstAi(ais)?.id ?? DEFAULT_CHAT_AI;
+  return starter ?? firstAi(ais)?.id ?? "";
 }
 
 /** The AI a face id runs on, as far as the id says (a teammate's AI comes with the list). */
 export const kindOfId = (id: string): NamedBot => (id === "codex" || id === "gemini" || id === "grok" ? id : "claude");
 
-/** The plain name of a face: the teammate's, else the user's name for that AI. */
+/** The plain name of a face: the teammate's, else the software label for legacy data. */
 export const aiName = (ai: Pick<FloatingAi, "kind" | "teammate" | "name">, saved?: SavedAvatars | null): string =>
   ai.teammate ? ai.name : botName(saved, ai.kind);
 
-/** An AI's own face (Claude, Codex...), also when its teammate has another name; not one of the other teammates. */
-const ownAi = (ai: Pick<FloatingAi, "id">): boolean => !ai.id.startsWith("teammate:");
-
-/** The teammate to draw: its saved face, else (an AI's own) that AI's, with the AI it runs on as the badge. */
 export function faceMate(ai: Pick<FloatingAi, "id" | "kind" | "teammate" | "name">, saved?: SavedAvatars | null): DeskMate {
-  const own = ownAi(ai) && !(ai.teammate && saved && Object.prototype.hasOwnProperty.call(saved, ai.teammate));
-  const mate = deskMate(own ? ai.kind : ai.teammate ?? ai.kind, { ai: ai.kind, name: ai.name, saved });
-  return ai.teammate ? { ...mate, handle: ai.teammate } : mate;
+  const id = ai.id.startsWith("teammate:") ? ai.id.slice(9) : ai.teammate ?? "";
+  return { ...deskMate(id, { name: ai.name, saved }), handle: ai.teammate ?? id };
 }
 
 /** Resting: out of usage (an AI that is signed out or missing can't come back by itself). */
@@ -64,7 +59,7 @@ const MAKERS: Record<FloatingAi["kind"], string> = { claude: "Claude · Anthropi
 export function aiLine(ai: FloatingAi, now = Date.now()): string {
   const cant = cantLine(ai, now);
   if (cant) return cant[0].toUpperCase() + cant.slice(1);
-  return (ownAi(ai) ? null : ai.does) || MAKERS[ai.kind];
+  return ai.does || MAKERS[ai.kind];
 }
 
 /** The ones that float, in the chosen order. */
@@ -81,9 +76,10 @@ export function firstAi(ais: FloatingAi[] | null): FloatingAi | null {
 
 /** What the chooser saves: the AIs switched off, the other teammates switched on, and the whole order (the server keeps
  * the ids that aren't here now). */
-export const choiceOf = (ais: FloatingAi[]): { off: string[]; on: string[]; order: string[] } => ({
-  off: ais.filter((a) => ownAi(a) && !a.floating).map((a) => a.id),
-  on: ais.filter((a) => !ownAi(a) && a.floating).map((a) => a.id),
+export const choiceOf = (ais: FloatingAi[], before: FloatingAi[]) => ({
+  expected: before.map((a): [string, boolean] => [a.id, a.floating]),
+  off: ais.filter((a) => !a.id.startsWith("teammate:") && !a.floating).map((a) => a.id),
+  on: ais.filter((a) => a.id.startsWith("teammate:") && a.floating).map((a) => a.id),
   order: ais.map((a) => a.id),
 });
 

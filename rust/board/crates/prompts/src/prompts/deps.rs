@@ -151,7 +151,7 @@ const TASK_KINDS: [&str; 9] = ["explore", "design", "build", "fix", "test", "rev
 
 /// Who each kind of task goes to, in one line for prompts: whoever is at the desk, or the teammate the board's "Who does
 /// tasks" setting names ("review: @hoot"), with its effort step ("build: @qa, one effort step higher"). Older rows that
-/// name only an AI read as that AI's own teammate; a saved model or effort counts for nothing (`tickets/task_who.rs`).
+/// name only an AI need an explicit pick on boards with permanent IDs; a saved model or effort counts for nothing (`tickets/task_who.rs`).
 pub fn task_models_text(overrides: Option<&Value>) -> String {
     let mut groups: Vec<(String, Vec<&str>)> = Vec::new();
     for kind in TASK_KINDS {
@@ -159,7 +159,7 @@ pub fn task_models_text(overrides: Option<&Value>) -> String {
         let text = |k: &str| o.and_then(|o| o.get(k)).and_then(Value::as_str).filter(|s| !s.is_empty());
         let who = match (text("teammate"), text("provider")) {
             (Some(n), _) => format!("@{}", n.trim_start_matches('@')),
-            (None, Some(ai)) => format!("{}'s own teammate", crate::provider::provider_name(ai)),
+            (None, Some(ai)) => format!("only {} saved, specify a teammate ID", crate::provider::provider_name(ai)),
             (None, None) => "whoever is at the desk".into(),
         };
         let step = match o.and_then(|o| o.get("effortStep")).and_then(Value::as_i64) {
@@ -277,7 +277,7 @@ mod tests {
         let named = serde_json::json!({ "review": { "provider": "codex", "teammate": "hoot", "model": "", "effort": "" }, "fix": { "provider": "claude", "teammate": "qa", "effortStep": 1 }, "test": { "provider": "codex", "model": "", "effort": "" }, "group": { "effortStep": -1 } });
         assert_eq!(
             task_models_text(Some(&named)),
-            "explore, design, build, with_you, round: whoever is at the desk; fix: @qa, one effort step higher; test: Codex's own teammate; review: @hoot; group: whoever is at the desk, one effort step lower"
+            "explore, design, build, with_you, round: whoever is at the desk; fix: @qa, one effort step higher; test: only Codex saved, specify a teammate ID; review: @hoot; group: whoever is at the desk, one effort step lower"
         );
     }
 

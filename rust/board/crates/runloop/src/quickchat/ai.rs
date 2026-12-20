@@ -1,13 +1,6 @@
-//! Who a quick chat is with.
-//!
-//! - A chat is with an AI's own teammate, or with another teammate of the board. Its face id (`Talk::face`) is
-//!   `claude`, `codex`, `gemini`, `grok` or `teammate:<handle>`: the list, its filter and the floating faces use it.
-//! - Saved on the chat: `teammate` (with `teammateAt`, so a rename is followed, and `teammateLabel`, its plain name)
-//!   for another teammate, and `ai`, the AI it runs on (none: Claude). Chats made when each Claude account had its own
-//!   face have `ai` `claude:<account id>`: they are Claude's like the rest, and their files stay as they are. An older
-//!   version still reads every chat.
-//! - A chat whose teammate was deleted is listed with, and carries on with, the AI it ran on; `gone` is the name it had.
-
+//! Quick chats belong to a permanent teammate ID. Saved settings describe the
+//! original session. Resolve today's profile for every reply. Only an explicit
+//! registry rollback uses the pre-ID routing rules below.
 
 use ckanban_core::floating_ais::{OTHER_AIS, is_claude, teammate_id, teammate_of};
 use serde_json::{Map, Value, json};
@@ -16,20 +9,40 @@ use crate::provider::{CLAUDE, provider_name};
 use crate::team::people::label;
 use crate::team::presets::{MAIN_PRESET, ai_of};
 use crate::team::who::Who;
+use std::sync::Arc;
+
+/// A missing or incomplete registry during startup is not an opt-in to
+/// pre-ID routing. Only a published, explicitly disabled index enables it.
+pub fn roster(team: &crate::team::Team, slug: Option<&str>) -> Arc<Who> {
+    let w = slug.map(|slug| team.who(slug)).unwrap_or_default();
+    if w.personal || matches!(crate::team::bots::Store::new(&team.data_dir().root).status(), Ok((_, false))) {
+        return w;
+    }
+    let mut empty = Who::new(vec![], None, None);
+    empty.personal = true;
+    Arc::new(empty)
+}
 
 /// Who a chat is with.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Talk {
-    /// The face it shows under.
+    /// The permanent face ID, empty for unlinked history.
     pub face: String,
     /// The AI its replies run on.
     pub ai: &'static str,
-    /// The teammate's row as saved; None: the board has no teammate for that AI yet.
+    /// The current board profile, absent for an unavailable owner.
     pub row: Option<Map<String, Value>>,
     /// Its plain name ("Claude", "QA lead").
     pub name: String,
     /// The deleted teammate the chat was with.
     pub gone: Option<String>,
+}
+
+impl Talk {
+    pub(crate) fn missing_owner(&self) -> bool {
+        // The rollback format uses bare agent faces for deleted handles.
+        self.gone.is_some() && (self.face.is_empty() || self.face.starts_with(ckanban_core::floating_ais::TEAMMATE_PREFIX))
+    }
 }
 
 fn text<'a>(m: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
@@ -58,20 +71,39 @@ fn mate<'a>(c: &'a Map<String, Value>, who: Option<&'a Who>) -> Option<&'a Map<S
     c.get("botSeat").and_then(Value::as_object).or_else(|| who?.named(text(c, "teammate")?, since))
 }
 
+/// No matching by handle, label, current provider or board default. Older
+/// software-only records have an owner only through an immutable upgrade link.
+fn owner<'a>(c: &'a Map<String, Value>, w: &'a Who) -> Option<&'a str> {
+    if let Some(id) = text(c, "botId") {
+        return Some(id);
+    }
+    if let Some(saved) = c.get("botSeat").filter(|v| !v.is_null()) {
+        let seat = saved.as_object()?;
+        let id = text(seat, "botId").or_else(|| text(seat, "name"))?;
+        return text(c, "teammate").is_none_or(|n| n == id).then_some(id);
+    }
+    let origin = if let Some(name) = text(c, "teammate") {
+        if w.choice(name).is_some() { return Some(name); }
+        let Some(row) = mate(c, Some(w)) else { return Some(name) };
+        let Some(ai) = ai_of(row) else { return text(row, "name") };
+        ai
+    } else {
+        // Missing ai historically meant Claude. provider only describes the
+        // current session and can change after an agent switch.
+        let ai = text(c, "ai").unwrap_or(CLAUDE);
+        if is_claude(ai) { CLAUDE } else { ai }
+    };
+    w.origins.get(origin).map(String::as_str)
+}
+
+fn missing_name(c: &Map<String, Value>) -> String {
+    text(c, "teammateLabel").or_else(|| text(c, "teammate")).unwrap_or("Unavailable teammate").to_string()
+}
+
 /// The face chat `c` shows under. Reads nothing: asked for every chat of a list.
 pub fn face_of(c: &Map<String, Value>, who: Option<&Who>) -> String {
-    // Project only the history filter. talk() still uses the saved seat or archived execution settings.
     if let Some(w) = who.filter(|w| w.personal) {
-        let origin = if let Some(row) = mate(c, who) {
-            let Some(ai) = ai_of(row) else { return teammate_id(text(row, "name").unwrap_or("")) };
-            ai
-        } else if let Some(name) = text(c, "teammate") {
-            return teammate_id(name);
-        } else {
-            let id = text(c, "ai").unwrap_or(CLAUDE);
-            if is_claude(id) { CLAUDE } else { id }
-        };
-        return w.origins.get(origin).map_or_else(|| origin.to_owned(), |id| teammate_id(id));
+        return owner(c, w).map(teammate_id).unwrap_or_default();
     }
     match mate(c, who) {
         Some(r) => ai_of(r).map_or_else(|| teammate_id(text(r, "name").unwrap_or("")), str::to_string),
@@ -81,6 +113,7 @@ pub fn face_of(c: &Map<String, Value>, who: Option<&Who>) -> String {
 
 /// The face an asked id means now: any Claude account's is Claude's, and a renamed teammate's its new one.
 pub fn face_now(id: &str, who: Option<&Who>) -> String {
+    if who.is_some_and(|w| w.personal) { return id.to_owned(); }
     if is_claude(id) {
         return CLAUDE.into();
     }
@@ -90,12 +123,26 @@ pub fn face_now(id: &str, who: Option<&Who>) -> String {
 
 /// The plain name of the deleted teammate chat `c` was with.
 pub fn gone_of(c: &Map<String, Value>, who: Option<&Who>) -> Option<String> {
+    if let Some(w) = who.filter(|w| w.personal) {
+        return owner(c, w).and_then(|id| w.choice(id)).is_none().then(|| missing_name(c));
+    }
     let name = text(c, "teammate").filter(|_| mate(c, who).is_none())?;
     Some(text(c, "teammateLabel").unwrap_or(name).to_string())
 }
 
 /// Who chat `c` is with.
 pub fn talk(c: &Map<String, Value>, who: Option<&Who>) -> Talk {
+    if let Some(w) = who.filter(|w| w.personal) {
+        let id = owner(c, w);
+        let face = id.map(teammate_id).unwrap_or_default();
+        if let Some(row) = id.and_then(|id| w.choice(id))
+            && let Some(ai) = text(row, "provider").and_then(crate::provider::choice::ai_id)
+        {
+            return Talk { face, ai, row: Some(row.clone()), name: label(row), gone: None };
+        }
+        let name = missing_name(c);
+        return Talk { face, ai: ai_kind(text(c, "ai")), row: None, name: name.clone(), gone: Some(name) };
+    }
     let Some(row) = mate(c, who) else {
         return Talk { gone: gone_of(c, who), ..of_ai(ai_kind(text(c, "ai")), who) };
     };
@@ -169,19 +216,19 @@ mod tests {
     }
 
     #[test]
-    fn original_face_does_not_switch_execution_or_capture_a_namesake() {
+    fn original_face_uses_current_settings_without_capturing_a_namesake() {
         let mut w = who();
         w.personal = true;
         w.archive = std::mem::take(&mut w.rows);
         w.origins.insert("claude".into(), "original".into());
         w.rows.push(o(json!({"name":"original","provider":"codex"})));
         w.rows.push(o(json!({"name":"other","handle":"rex","provider":"claude"})));
-        for chat in [json!({}), json!({"ai":"claude:b"}), json!({"teammate":"claude"})] {
+        for chat in [json!({}), json!({"provider":"codex"}), json!({"ai":"claude:b"}), json!({"teammate":"claude"})] {
             let c = o(chat);
             assert_eq!(face_of(&c, Some(&w)), "teammate:original");
             let t = talk(&c, Some(&w));
-            assert_eq!(t.ai, CLAUDE);
-            assert_eq!(t.name, "Momo");
+            assert_eq!(t.ai, "codex");
+            assert_eq!(t.name, "Original");
         }
         assert_eq!(face_of(&o(json!({"teammate":"rex"})), Some(&w)), "teammate:rex");
         assert!(fields_for("claude", Some(&w), "now").is_none());
@@ -224,4 +271,21 @@ mod tests {
         }
     }
 
+
+    #[test]
+    fn saved_seat_tracks_current_identity_and_never_runs_a_missing_owner() {
+        let mut w = Who::new(vec![], None, None);
+        w.personal = true;
+        w.rows.push(o(json!({"name":"one","label":"New","provider":"codex"})));
+        w.rows.push(o(json!({"name":"two","label":"Old","provider":"claude"})));
+        let c = o(json!({"teammate":"one","botSeat":{"name":"one","label":"Old","provider":"claude"}}));
+        let t = talk(&c, Some(&w));
+        assert_eq!((t.face.as_str(), t.ai, t.name.as_str()), ("teammate:one","codex","New"));
+        w.archive.push(w.rows.remove(0));
+        for chat in [c, o(json!({"ai":"grok"})), o(json!({"teammate":"gone"}))] {
+            let t = talk(&chat, Some(&w));
+            assert!(t.gone.is_some() && t.row.is_none());
+            assert_ne!(t.face, "teammate:two");
+        }
+    }
 }

@@ -9,6 +9,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { startLegacyDaemon } from "./legacy-team";
 import { defaultId, startRoomDaemon } from "./huddle-bots";
 import { type Daemon, until } from "./daemon";
 import { readJsonl } from "./files";
@@ -136,7 +137,7 @@ describe("teammates (huddle presets)", () => {
     expect((await d.api("DELETE", `${base}/huddle-presets/fixer-lead`)).status).toBe(200);
   });
 
-  test("the gallery: every built-in but main, with this board's AI; adding one, a taken name, and Undo", async () => {
+  test("the gallery: every built-in but main, with this board's AI; adding one, a taken name, and permanent IDs", async () => {
     const g = await d.api("GET", `${base}/teammate-gallery`);
     expect(g.status).toBe(200);
     const names = g.data.entries.map((e: any) => e.name);
@@ -148,24 +149,53 @@ describe("teammates (huddle presets)", () => {
     expect(designer.reason).toStartWith("because ");
     expect(designer.avatar).toEqual({ animal: expect.any(String), tile: expect.any(String) });
 
-    const added = await d.api("POST", `${base}/teammate-gallery/designer`, {});
-    expect(added.status).toBe(201);
-    expect(added.data).toMatchObject({ scope: "board", where: "this board", teammate: { name: "designer", gallery: "designer", providerPicked: false, provider: g.data.default.provider } });
-    const second = await d.api("POST", `${base}/teammate-gallery/designer`, { scope: "global" });
-    expect(second.data).toMatchObject({ scope: "global", where: "all boards", teammate: { name: "designer-2", gallery: "designer" } });
-    const after = await d.api("GET", `${base}/teammate-gallery`);
-    expect(after.data.entries.find((e: any) => e.name === "designer").have).toEqual({ name: "designer", scope: "board" });
-    expect((await d.api("GET", `${base}/huddle-presets`)).data.map((p: any) => p.name)).toEqual(expect.arrayContaining(["designer", "designer-2"]));
-
-    // Undo is a plain delete at the scope the reply named.
-    expect((await d.api("DELETE", `${base}/huddle-presets/designer-2?scope=global`)).status).toBe(200);
-    expect((await d.api("DELETE", `${base}/huddle-presets/designer?scope=board`)).status).toBe(200);
-    expect(readJson(boardFile("huddle-presets.json"))).toEqual([]);
+    const ids = new Set<string>();
+    for (const handle of ["designer", "designer-2"]) {
+      const added = await d.api("POST", `${base}/teammate-gallery/designer`, {});
+      expect(added.status).toBe(201);
+      const id = added.data.teammate.botId;
+      expect(id).toMatch(/^[a-f0-9]{32}$/);
+      expect(added.data).toMatchObject({ scope: "global", where: "all boards", teammate: {
+        name: id, handle, provider: g.data.default.provider, providerPicked: true,
+      } });
+      ids.add(id);
+    }
+    expect(ids.size).toBe(2);
+    for (const name of ids) {
+      const team = (await d.api("GET", `${base}/teammates`)).data;
+      expect(team.teammates.some((t: any) => t.botId === name)).toBe(true);
+      expect((await d.api("POST", `${base}/teammates/manage`, {
+        action: "hide", scope: "global", name, revision: team.coreRevision,
+      })).status).toBe(200);
+    }
 
     expect((await d.api("POST", `${base}/teammate-gallery/main`, {})).status).toBe(404);
     expect((await d.api("POST", `${base}/teammate-gallery/qa`, {}, { [RUN]: `${SLUG}/t_1` })).status).toBe(403);
     expect((await d.api("POST", `${base}/teammate-gallery/qa`, { scope: "everywhere" })).status).toBe(400);
   });
+
+  test("rollback keeps board and global gallery entries and Undo by name", async () => {
+    const d = await startLegacyDaemon();
+    try {
+      expect((await d.api("POST", "/api/profiles", { name: "Huddle", path: d.project })).status).toBe(201);
+      const g = await d.api("GET", `${base}/teammate-gallery`);
+      const added = await d.api("POST", `${base}/teammate-gallery/designer`, {});
+      expect(added.status).toBe(201);
+      expect(added.data).toMatchObject({ scope: "board", where: "this board", teammate: { name: "designer", gallery: "designer", providerPicked: false, provider: g.data.default.provider } });
+      const second = await d.api("POST", `${base}/teammate-gallery/designer`, { scope: "global" });
+      expect(second.data).toMatchObject({ scope: "global", where: "all boards", teammate: { name: "designer-2", gallery: "designer" } });
+      const after = await d.api("GET", `${base}/teammate-gallery`);
+      expect(after.data.entries.find((e: any) => e.name === "designer").have).toEqual({ name: "designer", scope: "board" });
+      expect((await d.api("GET", `${base}/huddle-presets`)).data.map((p: any) => p.name)).toEqual(expect.arrayContaining(["designer", "designer-2"]));
+
+      // Undo is a plain delete at the scope the reply named.
+      expect((await d.api("DELETE", `${base}/huddle-presets/designer-2?scope=global`)).status).toBe(200);
+      expect((await d.api("DELETE", `${base}/huddle-presets/designer?scope=board`)).status).toBe(200);
+      expect(readJson(join(d.home, "profiles", SLUG, "huddle-presets.json"))).toEqual([]);
+    } finally {
+      await d.stop();
+    }
+  }, 60_000);
 });
 
 describe("squads (huddle templates)", () => {

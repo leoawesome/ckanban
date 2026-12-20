@@ -6,9 +6,9 @@ import { BotEditor, BotProfile } from "./BotProfile";
 // the past meetings under them; Memory is what every teammate knows, what only one knows, and the recent changes.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, subscribe, type Huddle, type HuddlePreset, type HuddleTemplate, type LearnedView, type Level, type SquadCardRef, type SquadDraft, type TeamUsage, type Teammate, type TeammateGallery, type TeammateJob } from "../../lib/api";
-import { useAvatar, useSavedAvatars } from "../avatar/AvatarFace";
+import { useAvatar } from "../avatar/AvatarFace";
 import type { FaceMood } from "../avatar/avatarLook";
-import { FaceWithAi } from "../avatar/AiBadge";
+import { AvatarFace } from "../avatar/AvatarFace";
 import { TeamSquads } from "../huddle/HuddleTemplates";
 import { HuddleList } from "../huddle/HuddleList";
 import { liveHuddleCount, useAllHuddles, type MeetingHistory } from "../huddle/huddle";
@@ -22,8 +22,6 @@ import { useProviders } from "../../hooks/useProviders";
 import { useTeammates } from "../../hooks/useTeammates";
 import { toast } from "../../components/toast";
 import { CloseUpDesk } from "../desk/CloseUpDesk";
-import { DeskFace } from "../desk/DeskFace";
-import { deskMate } from "../desk/desk";
 import { AddTeammate } from "../joining/AddTeammate";
 import { GetAi, aiHere } from "../joining/GetAi";
 import { SOFTWARE } from "../joining/joinText";
@@ -59,13 +57,9 @@ export type UsageMap = Record<string, TeamUsage>;
 export type TeamRequest = { action: "new" } | ({ action: "edit" } & TeammateEditRequest) | { action: "open"; name: string } | { action: "huddles" } | { action: "learned" }
   | { action: "squads" } | { action: "squad"; draft: SquadDraft; card?: SquadCardRef };
 
-/**
- * A teammate's (or an AI's: "claude") face, as saved in the avatar editor or its default. `ai`: the AI it runs on, drawn
- * as a badge at the bottom left with that AI's current look (none when left out). `size` wins over `big` (36, else 22).
- * `mood` "paused" greys it with a clock. Decorative: say the AI and the state in words next to it.
- */
-export function TeammateAvatar({ name, big, size, ai, mood, live }: { name: string; big?: boolean; size?: number; ai?: string | null; mood?: FaceMood; live?: boolean }) {
-  return <FaceWithAi look={useAvatar(name)} ai={ai} mood={mood} size={size ?? (big ? 36 : 22)} live={live} className="tm-face" />;
+/** One teammate's saved or default face. */
+export function TeammateAvatar({ name, big, size, mood, live }: { name: string; big?: boolean; size?: number; ai?: string | null; mood?: FaceMood; live?: boolean }) {
+  return <AvatarFace look={useAvatar(name)} mood={mood} size={size ?? (big ? 36 : 22)} live={live} className="tm-face" />;
 }
 
 type Sheet =
@@ -478,7 +472,6 @@ export function TeamTab({ onDirty, slug, boardName, active, openTicket, request,
 /** No AI is signed in: the same desk, empty, and the ways to sign in. */
 function NobodyCanWork({ count, gallery, onRetry }: { count: number; gallery: TeammateGallery | null; onRetry: () => Promise<unknown> }) {
   const providers = useProviders();
-  const saved = useSavedAvatars();
   const [getting, setGetting] = useState<ProviderId | null>(null);
   return (
     <div className="tp-empty">
@@ -492,7 +485,6 @@ function NobodyCanWork({ count, gallery, onRetry }: { count: number; gallery: Te
             return (
               <li key={id}>
                 <div className="tp-ln">
-                  <DeskFace mate={deskMate(id, { saved })} size={40} still />
                   <span className="tp-ln-n"><span className="tp-ln-t">{SOFTWARE[id]}</span><small>{here ? "Found on this computer" : "Not installed yet"}</small></span>
                   <button type="button" className={`btn${!i && !getting ? " primary" : ""}`} aria-expanded={open} aria-label={`${here ? "Sign in to" : "Install"} ${SOFTWARE[id]}`}
                     onClick={() => setGetting(open ? null : id)}>{here ? "Sign in" : "Install"}</button>

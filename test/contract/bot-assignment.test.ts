@@ -47,6 +47,11 @@ test("fresh setup, cross-board edits, task creation, restart, paused manual fire
     expect(await people()).toMatchObject({ needsFirst: true, teammates: [] });
     const first = await post("/teammates/first", { ai: "claude", name: "Pip" });
     const id = first.default;
+    expect((await d.api("PUT", "/api/avatars/claude", { animal: "owl" })).status).toBe(409);
+    const face = await d.api("PUT", "/api/avatars/" + id + "/teammate", {
+      slug: "red", expectedFace: null, editTarget: (await people()).teammates[0].editTarget, look: { animal: "owl" },
+    });
+    expect(face.status, face.text).toBe(200);
     expect(id).toMatch(/^[0-9a-f]{32}$/);
     expect((await get("/api/profiles/blue/teammates")).default).toBe(id);
     const made = await post("/tickets", { title: "Saved", mode: "auto" });
@@ -68,11 +73,15 @@ test("fresh setup, cross-board edits, task creation, restart, paused manual fire
     }
     await manage("rename", id, { newName: "fox" });
     await switchAgent(d, id, "codex");
+    expect((await people()).teammates[0]).toMatchObject({ botId: id, origin: null, face: { animal: "owl" } });
     const added = (await post("/teammates/create", { name: "pip", provider: "claude", scope: "global" })).teammate.name;
     expect(added).not.toBe(id);
     expect((await get("/api/profiles/blue/teammates")).teammates.map((r: any) => r.botId)).toContain(added);
     expect(await post("/tickets", { title: "New" })).toMatchObject({ teammate: id, provider: "codex" });
-    expect(await post("/tickets", { title: "Pinned", provider: "claude" })).toMatchObject({ teammate: added });
+    expect((await d.api("POST", p + "/tickets", { title: "Pinned", provider: "claude" })).status).toBe(409);
+    expect(await post("/tickets", { title: "Pinned", provider: "claude", teammate: added })).toMatchObject({ teammate: added });
+    expect((await d.api("PATCH", p + "/tickets/" + made.id, { provider: "claude" })).status).toBe(409);
+    expect((await d.api("POST", p + "/schedules", { name: "Raw", title: "Raw", body: "Work", cron: "0 9 * * *", provider: "codex" })).status).toBe(409);
     expect((await d.api("POST", p + "/tickets", { title: "Wrong", teammate: "pip" })).status).toBe(404);
     await manage("hide", id);
     expect((await d.api("PATCH", p + "/schedules/" + schedule.id, { name: "Later", teammate: id })).data).toMatchObject({
@@ -82,12 +91,12 @@ test("fresh setup, cross-board edits, task creation, restart, paused manual fire
     expect((await d.api("POST", p + "/tickets", { title: "Hidden", teammate: id })).status).toBe(404);
     d.kill();
     await d.respawn();
-    expect(await view(d, "red", made.id)).toMatchObject({ teammate: id, provider: "claude" });
+    expect(await view(d, "red", made.id)).toMatchObject({ teammate: id, provider: "codex" });
     expect(schemaProblems("ticket.schema.json", { ...meta(made.id), body: "" }, made.id)).toEqual([]);
-    // A queued desk stays on its original Agent, even after hiding it and restarting.
+    // A queued desk follows its teammate’s current Agent, even after hiding it and restarting.
     expect((await d.api("PATCH", p + "/tickets/" + made.id, { status: "ready" })).status).toBe(200);
     await until(async () => (await view(d, "red", made.id)).outcome, 30000, "saved ticket completed");
-    expect(meta(made.id)).toMatchObject({ teammate: id, conversationProvider: "claude" });
+    expect(meta(made.id)).toMatchObject({ teammate: id, conversationProvider: "codex" });
     const fire = await post("/schedules/" + schedule.id + "/run", {});
     expect(fire.entry.kind).toBe("fired");
     expect(meta(fire.entry.ticketId)).toMatchObject({ teammate: id, provider: "codex" });
@@ -123,6 +132,7 @@ test("upgrade retains old names, settings and queued owners without offering the
         );
       }
       write(join(home, "huddle-presets.json"), [
+        { name: "fox", aiOf: "claude", provider: "claude" },
         { name: "editor", label: "Editor", provider: "claude", providerPicked: true, prompt: "Edit only", model: "sonnet", effort: "high" },
       ]);
       for (const [id, teammate, enabled] of [
@@ -148,7 +158,7 @@ test("upgrade retains old names, settings and queued owners without offering the
   try {
     await until(() => existsSync(join(d.home, "bots-v1/active/index.json")), 45000, "upgraded");
     const team = (await d.api("GET", p + "/teammates")).data;
-    expect(team.teammates.map((r: any) => r.runsOn.ai).sort()).toEqual(["claude", "codex"]);
+    expect(team.teammates).toMatchObject([{ origin: "claude", handle: "fox" }]);
     const schedules = async () => (await d.api("GET", p + "/schedules")).data;
     await until(async () => (await schedules()).find((s: any) => s.id === "due00one")?.lastFiredAt, 20000, "due");
     expect((await schedules()).find((s: any) => s.id === "off00one").lastFiredAt).toBeFalsy();
@@ -160,6 +170,9 @@ test("upgrade retains old names, settings and queued owners without offering the
     expect(await old()).toMatchObject({ teammate: "editor", provider: "claude", model: "sonnet", effort: "high" });
     const claude = team.teammates.find((r: any) => r.runsOn.ai === "claude").botId;
     await switchAgent(d, claude, "codex");
+    expect((await d.api("GET", p + "/teammates")).data.teammates).toMatchObject([
+      { origin: "claude", botId: claude, runsOn: { ai: "codex" } },
+    ]);
     for (const id of ["t_20261101_old1", "t_20261101_old2", "t_20261101_old3"]) {
       expect((await d.api("PATCH", p + "/tickets/" + id, { status: "ready" })).status).toBe(200);
       await until(async () => (await view(d, "red", id)).outcome, 30000, id);
@@ -228,6 +241,7 @@ test("mentions and task settings use the saved identity and keep a visitor's ori
     const card = (await d.api("POST", p + "/tickets", { title: "Ask", status: "review", body: "Look." })).data;
     expect(card.teammate).toBe(owner);
     const path = p + "/tickets/" + card.id;
+    expect((await d.api("POST", path + "/chat", { text: "@codex hello" })).status).toBe(409);
     const options = (await d.api("GET", path + "/guest-options")).data;
     expect(options.ais).toEqual([]);
     expect(options.teammates.map((x: any) => x.handle)).toEqual(["jay"]);
@@ -302,6 +316,7 @@ test("upgraded shortcuts and old chats stay with the original bot", async () => 
       mkdirSync(join(project, "blue"));
       write(join(blue, "profile.json"), { name: "Blue", slug: "blue", path: join(project, "blue"), createdAt: now });
       write(join(blue, "chats/cblue.json"), { id: "cblue", firstMessage: "private", createdAt: now, updatedAt: now });
+      write(join(home, "huddle-presets.json"), ["claude", "codex"].map((name) => ({ name, aiOf: name, provider: name })));
       write(join(home, "floating-ais.json"), { off: ["claude"], order: ["codex", "claude"] });
       for (const [id, fields] of [["cold", {}], ["cgone", { teammate: "gone" }], ["cother", { ai: "codex" }]] as const) {
         write(join(path, "chats", id + ".json"), { id, firstMessage: id, createdAt: now, updatedAt: now, ...fields });
@@ -331,7 +346,7 @@ test("upgraded shortcuts and old chats stay with the original bot", async () => 
     expect(await shortcuts()).toEqual([[b, true], [a, false]]);
     expect(await history(b)).toEqual(["cother"]);
     writeRemoteJson(d.home, true);
-    const save = async (body: object) => expect((await phone(d, "PUT", url, body)).status).toBe(200);
+    const save = async (body: object) => expect((await phone(d, "PUT", url, { ...body, expected: await shortcuts() })).status).toBe(200);
     await save({ on: [] });
     expect(await shortcuts("blue")).toEqual([[b, false], [a, false]]);
     await save({ on: [], order: [a, b], off: [] });
@@ -386,7 +401,7 @@ test("saved Team choices survive restart, preserve board exceptions and apply to
     d.kill();
     await d.respawn();
     expect(await read(p)).toMatchObject({ small: next, board: { teammateJobs: { small: first }, model: "haiku", taskModels: { design: { copy: true } } } });
-    expect((await read(blue)).shared).toMatchObject({ taskModels: { design }, model: "sonnet", codexEffort: "low" });
+    expect((await read(blue)).shared).toMatchObject({ taskModels: { design: { teammate: next, provider: "claude", model: "", effort: "" } }, model: "sonnet", codexEffort: "low" });
     const old = await make(p);
     expect(old.teammate).toBe(first);
     expect(old.kind).toBeFalsy();
@@ -398,4 +413,205 @@ test("saved Team choices survive restart, preserve board exceptions and apply to
     expect((await make(p)).teammate).toBe(next);
     expect((await view(d, "red", old.id)).teammate).toBe(first);
   } finally { await d.stop(); }
+}, 60000);
+
+
+test("software settings do not create teammates and explicit gallery additions save one ID", async () => {
+  const d = await startDaemon({
+    before: ({ home, project }) => {
+      const dir = join(home, "profiles/red");
+      mkdirSync(dir, { recursive: true });
+      write(join(dir, "profile.json"), { name: "Red", slug: "red", path: project, provider: "codex", createdAt: new Date().toISOString() });
+    },
+  });
+  try {
+    await until(() => existsSync(join(d.home, "bots-v1/active/index.json")), 30000, "registry");
+    const team = async () => (await d.api("GET", p + "/teammates")).data;
+    expect(await team()).toMatchObject({ needsFirst: true, teammates: [] });
+    expect((await d.api("POST", p + "/teammates/first", { ai: "claude", name: "Grok" })).status).toBe(201);
+    const result = await d.api("POST", p + "/teammates/manage", { action: "add_gallery", name: "reviewer", scope: "global" });
+    expect(result.status, result.text).toBe(200);
+    const id = result.data.teammate.botId;
+    expect(id).toMatch(/^[a-f0-9]{32}$/);
+    expect((await team()).teammates.map((t: any) => t.handle)).toEqual(["grok", "reviewer"]);
+    expect(JSON.parse(readFileSync(join(d.home, "bots-v1/active", id, "soul.json"), "utf8")).text.length).toBeGreaterThan(0);
+  } finally {
+    await d.stop();
+  }
+}, 60000);
+
+test("historic face copies only fill an empty permanent ID, even when hidden", async () => {
+  const d = await startDaemon();
+  try {
+    await until(() => existsSync(join(d.home, "bots-v1/active/index.json")), 30000, "fresh store");
+    expect((await d.api("POST", "/api/profiles", { name: "red", path: d.project })).status).toBe(201);
+    const team = p + "/teammates";
+    const id = (await d.api("POST", team + "/first", { ai: "claude", name: "Pip" })).data.default;
+    expect(id).toMatch(/^[0-9a-f]{32}$/);
+    const revision = (await d.api("GET", team)).data.coreRevision;
+    expect((await d.api("POST", team + "/manage", { action: "hide", scope: "global", name: id, revision })).status).toBe(200);
+
+    const put = (body: object, key = id) =>
+      d.api("PUT", "/api/avatars/" + key + "?faces=2", body, { "x-ckanban-source": "ui" });
+    const looks = [{ animal: "fox", tile: "teal" }, { animal: "owl", tile: "cream" }];
+    const copy = (look: object) => put({ ...look, expectedFace: null, origin: "claude", expectedSource: null });
+    const stream = await events(d);
+    try {
+      const results = await Promise.all(looks.map(copy));
+      expect(results.map(r => r.status).sort()).toEqual([200, 409]);
+      const winner = results.findIndex(r => r.status === 200);
+      expect(results[winner].data[id]).toEqual(looks[winner]);
+      const custom = { animal: "dog", tile: "mint" };
+      expect((await put(custom)).data[id]).toEqual(custom);
+      const file = join(d.home, "avatars.json");
+      const before = readFileSync(file, "utf8");
+      expect(JSON.parse(before)[id]).toEqual(custom);
+      expect((await copy(looks[0])).status).toBe(409);
+      expect((await put({ ...looks[0], expectedFace: null }, "Bad_ID")).status).toBe(400);
+      expect(readFileSync(file, "utf8")).toBe(before);
+      const updates = () => stream.all.filter(e => e.type === "avatars.updated").length;
+      await until(() => updates() >= 2, 3000, "copy and ordinary edit");
+      expect(updates()).toBe(2);
+    } finally {
+      stream.close();
+    }
+  } finally {
+    await d.stop();
+  }
+}, 60000);
+
+test("picked mentions refuse rename, reuse and removal before sending anything", async () => {
+  const d = await startDaemon({ env: { FAKE_TRANSCRIPT: "1" } });
+  try {
+    await until(() => existsSync(join(d.home, "bots-v1/active/index.json")), 30000, "fresh");
+    await d.api("POST", "/api/profiles", { name: "Red", path: d.project });
+    await d.api("POST", p + "/teammates/first", { ai: "claude", name: "Pip" });
+    const add = async (name: string) => {
+      const r = await d.api("POST", p + "/teammates/create", { name, provider: "codex", scope: "global" });
+      return { handle: name, id: r.data.teammate.name };
+    };
+    const jay = await add("jay"), bee = await add("bee");
+    const card = (await d.api("POST", p + "/tickets", { title: "Ask", status: "review", body: "Look." })).data;
+    const path = p + "/tickets/" + card.id;
+    const send = (text: string, mentions = [jay]) => d.api("POST", path + "/chat", { text, mentions });
+    const manage = async (action: string, more = {}) => {
+      const revision = (await d.api("GET", p + "/teammates")).data.coreRevision;
+      const r = await d.api("POST", p + "/teammates/manage", { action, name: jay.id, scope: "global", revision, ...more });
+      expect(r.status, r.text).toBe(200);
+    };
+    await manage("rename", { newName: "fox" });
+    expect((await send("@jay hello")).status).toBe(409);
+    const replacement = await add("jay");
+    expect(replacement.id).not.toBe(jay.id);
+    expect((await send("@jay hello")).status).toBe(409);
+    expect((await send("@bee and @jay", [bee, jay])).status).toBe(409);
+    await manage("hide");
+    expect((await send("@fox hello", [{ ...jay, handle: "fox" }])).status).toBe(409);
+    expect((await send("no longer addressed", [bee])).status).toBe(409);
+    expect((await send("/clear @bee", [bee])).status).toBe(409);
+    expect((await d.api("GET", path + "/guests")).data.turns).toHaveLength(0);
+    const ok = await send("@unrelated @bee and @jay", [bee, replacement]);
+    expect(ok.data.guestTurn).toBeTruthy();
+    expect((await d.api("GET", path + "/guests")).data.turns[0].key).toBe(bee.id);
+  } finally {
+    await d.stop();
+  }
+}, 90000);
+
+test("guest status and competing handoffs show handles while keeping permanent keys", async () => {
+  const d = await startDaemon({ env: { FAKE_STREAM_DELAY: "1000" } });
+  try {
+    await until(() => existsSync(join(d.home, "bots-v1/active/index.json")), 30000, "fresh");
+    await d.api("POST", "/api/profiles", { name: "Red", path: d.project });
+    const pip = (await d.api("POST", p + "/teammates/first", { ai: "claude", name: "Pip" })).data.default;
+    const mira = (await d.api("POST", p + "/teammates/create", { name: "mira", provider: "claude", scope: "global" })).data.teammate.name;
+    const ticket = async (title: string, teammate: string) => {
+      const card = await d.api("POST", p + "/tickets", { title, teammate, body: "Look." });
+      return p + "/tickets/" + card.data.id;
+    };
+    const path = await ticket("Visit", pip);
+    const invite = async (text: string) => {
+      const r = await d.api("POST", path + "/chat", { text, mentions: [{ handle: "mira", id: mira }] });
+      expect(r.status, r.text).toBe(202);
+      return r.data.guestTurns.find((t: any) => t.id === r.data.guestTurn);
+    };
+    const first = await invite("@mira look");
+    const second = await invite("@mira again");
+    const other = await ticket("Transfer", mira);
+    const carry = () => d.api("POST", other + "/desk/carry", { who: pip });
+    const results = await Promise.all([carry(), carry()]);
+    expect(results.map(r => r.status).sort()).toEqual([202, 409]);
+    expect((await d.api("GET", other)).data.teammate).toBe(pip);
+    expect([first.key, second.key]).toEqual([mira, mira]);
+    expect([first.statusLine, second.statusLine, results.find(r => r.status === 409)!.data.error]).toEqual([
+      expect.stringMatching(/^@mira is (starting|answering)/),
+      "Waits for @mira to finish its answer, then goes next.",
+      expect.stringContaining("@pip"),
+    ]);
+  } finally {
+    await d.stop();
+  }
+}, 60000);
+
+for (const provider of ["gemini", "codex"]) {
+  test(`existing Pip ticket uses ${provider} after an Agent switch and restart`, async () => {
+    const d = await startDaemon({ env: { CKANBAN_TICK_MS: "300" } });
+    try {
+      await until(() => existsSync(join(d.home, "bots-v1/active/index.json")), 30000, "bot list");
+      await d.api("POST", "/api/profiles", { name: "Red", path: d.project });
+      const teammate = (await d.api("POST", p + "/teammates/first", { ai: "claude", name: "Pip" })).data.default;
+      const title = "Pip work RESULT-DONE";
+      const { id } = (await d.api("POST", p + "/tickets", { title, teammate, mode: "auto" })).data;
+      const settings = (await d.api("POST", p + "/tickets", { title: "Settings", teammate, model: "sonnet", effort: "low" })).data;
+      const path = p + "/tickets/" + id;
+      const meta = () => parseTicketFile(readFileSync(join(d.home, "profiles/red/tickets", id, "ticket.md"), "utf8")).meta;
+      expect(meta().provider).toBe("claude");
+      await switchAgent(d, teammate, provider);
+      const before = await view(d, "red", id);
+      d.kill();
+      await d.respawn();
+      const after = await view(d, "red", id);
+      expect((await d.api("PATCH", path, { status: provider === "gemini" ? "planning" : "ready" })).status).toBe(200);
+      await until(async () => {
+        const t = await view(d, "red", id);
+        return !t.running && (t.sessionStarted || t.refineStarted || t.outcome);
+      }, 30000, "Pip finished");
+      const log = provider === "gemini" ? d.env.FAKE_AGY_LOG : d.env.FAKE_CODEX_LOG;
+      const invoked = existsSync(log) && readFileSync(log, "utf8").includes(title);
+      expect([before.provider, after.provider, meta().provider, meta().conversationProvider, invoked])
+        .toEqual([provider, provider, provider, provider, true]);
+      const preview = await view(d, "red", settings.id);
+      expect(preview).toMatchObject({ provider, model: null, effort: "low" });
+      const expected = { updatedAt: preview.updatedAt, who: teammate, ai: provider, sessionRevision: null, model: null, effort: "low", ultracode: null };
+      const save = await d.api("POST", p + "/tickets/" + settings.id + "/desk/settings", { who: teammate, model: null, effort: "high", expected });
+      expect(save.status, save.text).toBe(200);
+      expect(await view(d, "red", settings.id)).toMatchObject({ provider, effort: "high" });
+      const saved = meta();
+      await switchAgent(d, teammate, "claude");
+      expect((await d.api("POST", path + "/chat", { text: "Never resume this on the old agent" })).status).toBe(409);
+      expect(meta()).toMatchObject({ sessionId: saved.sessionId, conversationProvider: provider, teammate });
+      const handoff = await d.api("POST", path + "/desk/carry", { who: teammate });
+      expect(handoff.status, handoff.text).toBe(202);
+      expect(meta().earlierSessions.at(-1)).toMatchObject({ sessionId: saved.sessionId, provider });
+      expect(meta()).toMatchObject({ conversationProvider: "claude", teammate });
+    } finally {
+      await d.stop();
+    }
+  }, 90000);
+}
+
+test("a linked Claude session cannot follow Pip to another agent", async () => {
+  const d = await startDaemon({});
+  try {
+    await until(() => existsSync(join(d.home, "bots-v1/active/index.json")), 30000, "bot list");
+    await d.api("POST", "/api/profiles", { name: "Red", path: d.project });
+    const teammate = (await d.api("POST", p + "/teammates/first", { ai: "claude", name: "Pip" })).data.default;
+    const sessionId = crypto.randomUUID();
+    const { id } = (await d.api("POST", p + "/tickets", { title: "Linked", teammate, sessionId })).data;
+    await switchAgent(d, teammate, "codex");
+    expect(await view(d, "red", id)).toMatchObject({ sessionId, provider: "claude" });
+    expect((await d.api("POST", p + "/tickets/" + id + "/chat", { text: "Keep linked history" })).status).toBe(409);
+  } finally {
+    await d.stop();
+  }
 }, 60000);

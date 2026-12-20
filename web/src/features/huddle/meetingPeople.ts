@@ -2,11 +2,11 @@
 import { useEffect, useState } from "react";
 import { api, type Huddle, type HuddleParticipant, type MeetingResult } from "../../lib/api";
 
-export interface Seat { handle: string; ai: string | null; done: boolean; working: boolean; resting: boolean; doing: string | null }
+export interface Seat { botId?: string; handle: string; ai: string | null; done: boolean; working: boolean; resting: boolean; doing: string | null }
 
 const seat = (p: HuddleParticipant): Seat => {
   const done = p.status === "done";
-  return { handle: p.handle, ai: p.ai?.now.provider ?? p.provider ?? null, done, working: p.status === "working", resting: p.status === "paused", doing: p.doing ?? (done ? null : p.statusReason ?? null) };
+  return { botId: p.botId, handle: p.handle, ai: p.ai?.now.provider ?? p.provider ?? null, done, working: p.status === "working", resting: p.status === "paused", doing: p.doing ?? (done ? null : p.statusReason ?? null) };
 };
 
 /** The helpers in the meeting, the one who runs it first; the user and the desk's own AI aren't listed. */

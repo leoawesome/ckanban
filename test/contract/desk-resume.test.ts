@@ -2,7 +2,8 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { type Daemon, startDaemon, until } from "./daemon";
+import { type Daemon, until } from "./daemon";
+import { defaultId, startRoomDaemon } from "./huddle-bots";
 import { Scripts, scriptDir, running, settled, view } from "./runs";
 import { readJsonl } from "./files";
 
@@ -17,7 +18,7 @@ const finish = (id: string) => settled(d, slug, "t_20261217_" + id);
 let d: Daemon;
 const cases = [["paus", "kid1", "paused"], ["held", "kid2", "paused"], ["stuc", "kid3", "stuck"]];
 beforeAll(async () => {
-  d = await startDaemon({ env: { FAKE_SCRIPT_DIR: s.dir, FAKE_HEARD_FILE: heard }, before({ home, project }) {
+  d = await startRoomDaemon({ env: { FAKE_SCRIPT_DIR: s.dir, FAKE_HEARD_FILE: heard }, before({ home, project }) {
     const dir = join(home, "profiles", slug);
     const at = new Date().toISOString();
     function seed(key: string, fields: object, body = "") {
@@ -25,7 +26,7 @@ beforeAll(async () => {
       mkdirSync(join(dir, "tickets", id), { recursive: true });
       // Bind the fake provider even when the prompt is just "continue".
       writeFileSync(join(s.dir, `${slug}--${id}.name`), key);
-      const meta = { id, title: key, mode: "auto", status: "review", createdAt: at, updatedAt: at, order: 1, runCount: 0, ...fields };
+      const meta = { id, title: key, mode: "auto", status: "review", createdAt: at, updatedAt: at, order: 1, runCount: 0, teammate: defaultId, ...fields };
       writeFileSync(join(dir, "tickets", id, "ticket.md"), `---\n${Bun.YAML.stringify(meta, null, 2)}\n---\n${body}`);
     }
     for (const [id, child, state] of cases) {
@@ -72,7 +73,7 @@ test("pause a shared folder wait, save and resume the reply once", async () => {
     gate.release();
     await finish("free");
     expect(await get("wait")).toMatchObject({ running: false, outcome: "stopped", queued: [{ ...waiting.queued[0], state: "held" }] });
-    const saved = await post("wait", "settings", { who: "claude", model: "sonnet", effort: "low" });
+    const saved = await post("wait", "settings", { who: defaultId, model: "sonnet", effort: "low" });
     expect(saved.status).toBe(200);
     expect(saved.data).toMatchObject({ running: false, outcome: "stopped" });
     expect(s.runs("wait")).toHaveLength(0);

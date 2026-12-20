@@ -10,23 +10,46 @@ import { messageCommand, type SlashCommand } from "./slashText";
 import { type Pending } from "../../lib/pendingBubbles";
 import { capMap } from "./chatMemo";
 import { oldChatOk, OLD_CHAT_OK_MAX } from "./ChatParts";
+import type { PickedMention } from "../../lib/api/types/guests";
 
-export type ChatDraft = string | { suggestion: string } | { typed: string };
-export const isTypedDraft = (v: ChatDraft): v is { typed: string } =>
+type TypedDraft = { typed: string; mentions?: PickedMention[]; noRestart?: true };
+export type ChatDraft = string | { suggestion: string } | TypedDraft;
+export const isTypedDraft = (v: ChatDraft): v is TypedDraft =>
   typeof v === "object" && v !== null && "typed" in v && typeof v.typed === "string";
 export const draftText = (v: ChatDraft) => typeof v === "string" ? v : isTypedDraft(v) ? v.typed : v.suggestion;
+
+// Repeated mentions resolve once per handle on the server. Keep the binding
+// through moves and surrounding edits until the last matching token is gone.
+export function editDraft(prev: ChatDraft, text: string, pick?: PickedMention): ChatDraft {
+  if (!text.trim()) return { typed: text };
+  const typed = isTypedDraft(prev);
+  if (!pick && !typed && draftText(prev).trim()) return typeof prev === "string" ? text : { suggestion: text };
+  const next: TypedDraft = { typed: text };
+  if (typed ? prev.noRestart : draftText(prev).trim()) next.noRestart = true;
+  if (typed && prev.mentions?.length) {
+    const handles = new Set(Array.from(text.matchAll(/(?<![\p{L}\p{N}_@./-])@([a-z0-9][a-z0-9_-]*)(?![\w/@-])/giu),
+      m => m[1].toLowerCase().replace(/[-_]+$/, "")));
+    const kept = prev.mentions.filter(m => handles.has(m.handle));
+    if (kept.length) next.mentions = kept;
+  }
+  if (pick && !next.mentions?.some(m => m.handle === pick.handle && m.id === pick.id)) {
+    (next.mentions ??= []).push(pick);
+  }
+  return next;
+}
 
 /** Chat's Send: the old-chat ask, sending once and the optimistic bubble (moved from Chat.tsx). */
 type SendHow = { fresh?: boolean; keep?: boolean; draft?: boolean; restartEligible?: boolean };
 
 export function useChatSend({
-  commands, draft: stored, images, onError, running, setDraft, setPending, setUndo, setUndone, slug, stickToBottom, stopping,
+  commands, draft: stored, images, onError, onStaleMention, running, setDraft, setPending, setUndo, setUndone, slug, stickToBottom, stopping,
   ticket,
 }: {
   commands: SlashCommand[] | null;
   draft: ChatDraft;
   images: ReturnType<typeof useImagePaste>;
   onError: (m: string) => void;
+  onStaleMention?: () => void;
   running: boolean;
   setDraft: (next: ChatDraft) => void;
   setPending: Dispatch<SetStateAction<Pending[]>>;
@@ -88,6 +111,10 @@ export function useChatSend({
   };
   const sendOnce = async (t: string, { draft: fromBox, ...how }: SendHow, retry?: typeof recovery.failure) => {
     const mode: SendMode = retry?.mode ?? (fromBox !== false && (typeof stored === "string" || isTypedDraft(stored)) ? how : { ...how, typed: false });
+    if (!retry && fromBox && isTypedDraft(stored)) {
+      if (stored.mentions?.length) mode.mentions = stored.mentions;
+      if (stored.noRestart) mode.restartEligible = false;
+    }
     const attempt = fromBox || retry ? recovery.start(t, mode, retry) : undefined;
     if (retry && !attempt) return;
     images.clearError();
@@ -107,6 +134,7 @@ export function useChatSend({
       if (r.guestTurn || (r.queued?.some((q) => q.text === t) && (steer || !r.running)) || messageCommand(t, commands)?.source === "board") setPending((ps) => ps.filter((p) => p.text !== t));
     } catch (e: any) {
       setPending((ps) => ps.filter((p) => p.text !== t));
+      if (mode.mentions?.length && e.status === 409) onStaleMention?.();
       if (!attempt || attempt.fail(e, () => setDraft(stored))) onError(e.message);
     }
   };

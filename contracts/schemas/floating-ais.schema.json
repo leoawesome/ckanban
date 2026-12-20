@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://ckanban.dev/contracts/schemas/floating-ais.schema.json",
   "title": "Floating chats",
-  "description": "floating-ais.json (data folder root): the user's choice of who floats as a chat, the same on every board, browser and phone. Only the user's changes are saved: off lists the AIs switched off, on the other teammates switched on, order the user's order (the ones not in it go after, in the default order: claude, codex, gemini, grok, then teammates by handle). Ids the board doesn't know now are kept. Old Claude face ids collapse to claude on save. Written by ckanban_core::floating_ais::put (rust/core/src/floating_ais.rs; PUT /api/floating-ais; pretty JSON, 2-space indent, final newline, atomic temp+rename). Reading drops ids in another shape and repeats, and keeps at most 200 of each.",
+  "description": "floating-ais.json (data folder root): the user's choice of who floats as a chat, the same on every board, browser and phone. Listed teammates float when in on. Teammates absent from order float by default. Legacy software choices and unknown IDs are retained. Written by ckanban_core::floating_ais::put (rust/core/src/floating_ais.rs; PUT /api/floating-ais; pretty JSON, 2-space indent, final newline, atomic temp+rename). Invalid files, including repeated IDs in a list, are refused on read and left untouched.",
   "type": "object",
   "required": [
     "off",
@@ -28,7 +28,7 @@
         "type": "string",
         "pattern": "^[A-Za-z0-9:_@-]{1,80}$"
       },
-      "description": "claude, codex, gemini, grok, teammate:<handle>, claude:<account id>, or a newer version's id; each at most once."
+      "description": "claude, codex, gemini, grok, teammate:<permanent ID>, claude:<account id>, or a newer version's id; each at most once."
     }
   }
 }

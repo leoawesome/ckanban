@@ -32,7 +32,7 @@ test("open scenes retain the lead, separate review from visiting and animate onl
   const visit = draw({ scene });
   expect(visit).toContain("md-guest");
   expect(visit).toContain("md-lead");
-  expect(visit).toContain("av-ai");
+  expect(visit).not.toContain("av-ai");
   expect(visit).not.toContain("md-live");
   expect(draw({ scene, eventId: 0 })).toContain("md-live");
   const review = draw({ scene: { kind: "review", specialists: [visitor, deskMate("codex")] } });

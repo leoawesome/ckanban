@@ -12,8 +12,6 @@ import { choiceOf, replyLanded } from "./floatingAis";
  */
 export function useFloatingAis(slug: string | null) {
   const [ais, setAis] = useState<FloatingAi[] | null>(null);
-  const current = useRef<FloatingAi[] | null>(null);
-  current.current = ais;
   // Only the newest answer counts: the board may have changed, or the user's save gone out, since an older one was asked.
   const asked = useRef(0);
   const refresh = useCallback(() => {
@@ -21,8 +19,7 @@ export function useFloatingAis(slug: string | null) {
     api.floatingAis(slug).then((r) => n === asked.current && setAis(r.ais), () => {});
   }, [slug]);
   useEffect(() => {
-    // Another board: its teammates come with the answer, the AIs stay.
-    setAis((l) => l?.filter((a) => !a.id.startsWith("teammate:")) ?? l);
+    setAis(null);
     refresh();
     const off = onReconnect(refresh);
     let soon: ReturnType<typeof setTimeout> | null = null;
@@ -47,15 +44,17 @@ export function useFloatingAis(slug: string | null) {
     const timer = setTimeout(refresh, Math.min(Math.max(back - Date.now(), 0) + 5_000, 12 * 3_600_000));
     return () => clearTimeout(timer);
   }, [back, refresh]);
-  const save = useCallback((next: FloatingAi[]) => {
-    const before = current.current;
+  const save = useCallback((next: FloatingAi[], before: FloatingAi[]) => {
     const n = ++asked.current;
     setAis(next);
-    api.saveFloatingAis(slug, choiceOf(next)).then((r) => n === asked.current && setAis(r.ais), (e: Error) => {
-      if (n === asked.current) setAis(before);
+    api.saveFloatingAis(slug, choiceOf(next, before)).then((r) => n === asked.current && setAis(r.ais), (e: Error) => {
+      if (n === asked.current) {
+        setAis(before);
+        refresh();
+      }
       toast(`Couldn't save the floating chats: ${e.message}`, { tone: "error" });
     });
-  }, [slug]);
+  }, [slug, refresh]);
   return { ais, save, refresh };
 }
 

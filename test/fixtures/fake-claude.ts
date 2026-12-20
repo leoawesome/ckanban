@@ -57,7 +57,7 @@ if (args[0] === "auth") {
   }
   if (args[1] === "status") {
     const days = state === "soon" ? 2.5 : 30;
-    const out = state === "out" ? { loggedIn: false, authMethod: "none" } : { loggedIn: true, authMethod: "claude.ai", loginExpiresAt: new Date(Date.now() + days * 86_400_000).toISOString() };
+    const out = state === "out" ? { loggedIn: false, authMethod: "none" } : { loggedIn: true, authMethod: "claude.ai", loginExpiresAt: process.env.FAKE_AUTH_EXPIRES_AT ?? new Date(Date.now() + days * 86_400_000).toISOString() };
     process.stdout.write(JSON.stringify(out, null, 2) + "\n");
     process.exit(state === "out" ? 1 : 0);
   }

@@ -113,7 +113,7 @@ export function FloatingChats({ profile, phone, ais, open, fresh, chooser, switc
   switchRequest: number;
   onOpen: (id: string | null) => void;
   onChooser: (open: boolean) => void;
-  onSave: (next: FloatingAi[]) => void;
+  onSave: (next: FloatingAi[], before: FloatingAi[]) => void;
   onOpenTicket: (id: string) => void;
 }) {
   const saved = useSavedAvatars();

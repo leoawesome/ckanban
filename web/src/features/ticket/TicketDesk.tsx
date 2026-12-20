@@ -126,12 +126,12 @@ export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket,
     }
   }
   const meeting = v.act === "look" ? inside.map((s) => ({
-    ...deskMate(s.handle, { ai: s.ai, saved }),
+    ...deskMate(s, { ai: s.ai, saved }),
     state: s.done ? "done" as const : s.working ? "working" as const : s.resting ? "resting" as const : "plain" as const,
   })) : [];
   const visits = (d?.visiting ?? []).map(handle => {
-    const turn = ticket.guestTurns?.findLast(t => (t.teammate || t.key) === handle && (t.status === "working" || t.status === "queued"));
-    return { handle, turn: turn?.id, at: Date.parse(turn?.at ?? ""), mate: deskMate(handle, { ai: turn?.ai, saved }) };
+    const turn = ticket.guestTurns?.findLast(t => t.kind === "teammate" && (t.teammate || t.key) === handle && (t.status === "working" || t.status === "queued"));
+    return { handle, turn: turn?.id, at: Date.parse(turn?.at ?? ""), mate: { ...deskMate(handle, { ai: turn?.ai, saved }), handle: botName(handle) } };
   });
   // Keyed by board and ticket in TicketDrawer. Only this open copy remembers its previous frame.
   const previous = useRef<Motion>();

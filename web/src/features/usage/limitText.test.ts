@@ -20,5 +20,5 @@ test("another AI's limit names it, from the limit or else the ticket's AI", () =
 });
 
 test("a removed sign-in has no current reset time", () => {
-  expect(limitLabel({ ...base, limit: { auto: true } }, now)).toBe("Waiting for Claude");
+  expect(limitLabel({ ...base, limit: { auto: true } }, now)).toBe("Waiting for Claude usage to reset");
 });

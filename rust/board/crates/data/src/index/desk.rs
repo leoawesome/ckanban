@@ -154,6 +154,42 @@ pub struct People {
     unset: parking_lot::Mutex<HashMap<String, Option<&'static str>>>,
 }
 
+/// A permanent teammate ID pins the owner. Its saved provider is a snapshot.
+/// Legacy tickets without an ID still use their original assignment rules.
+pub fn personal_agent<'a>(t: &Tk, who: &'a Who) -> Option<&'a Map<String, Value>> {
+    let id = t.s("teammate").filter(|id| crate::team::memory::personal_id(id))?;
+    who.get(id).filter(|r| who.personal && r.contains_key("botId"))
+}
+
+/// Linked Claude chats have a session before their first board run and
+/// therefore may lack both the started flag and conversationProvider.
+pub fn existing_agent(t: &Tk) -> Option<&str> {
+    crate::provider::conversation_provider(&t.json).or_else(|| {
+        (t.s("teammate").is_some_and(crate::team::memory::personal_id)
+            && t.is("workdir") && t.is("sessionId") && !t.is("freshSession"))
+            .then_some(crate::provider::CLAUDE)
+    })
+}
+
+/// Project the same settings in the drawer and the first conversation write.
+/// Never carry a model name across products. Keep compatible effort overrides.
+pub fn agent_change(t: &Tk, who: &Who) -> Option<Map<String, Value>> {
+    let row = personal_agent(t, who)?;
+    let ai = row.get("provider")?.as_str()?;
+    if t.s("provider") == Some(ai) || existing_agent(t).is_some() {
+        return None;
+    }
+    let effort = t.s("effort").filter(|e| crate::tickets::norm::valid_effort_for(ai, e));
+    let mut patch = Map::new();
+    patch.insert("provider".into(), ai.into());
+    for key in ["model", "effort"] {
+        let val = if key == "effort" { effort.map(Value::from) } else { None };
+        patch.insert(key.into(), val.or_else(|| row.get(key).cloned()).unwrap_or(Value::Null));
+    }
+    patch.insert("ultracode".into(), Value::Null);
+    Some(patch)
+}
+
 impl People {
     pub fn of(team: Option<Arc<Team>>, slug: &str) -> People {
         let who = team.as_ref().map(|t| t.who(slug)).filter(|w| w.personal || !w.rows.is_empty());
@@ -172,6 +208,9 @@ impl People {
     /// The handle of who sits at `t`'s desk (`at_desk`), on a board without teammates the AI's id.
     pub fn sits(&self, list: &BoardList, t: &Tk, profile: &Map<String, Value>) -> String {
         let seat = self.who.as_deref().and_then(|w| at_desk(list, t, Some(profile), w, &|r| self.ai_for(r))).map(|s| s.name);
+        if self.who.as_ref().is_some_and(|w| w.personal) {
+            return seat.unwrap_or_default();
+        }
         seat.or_else(|| t.s("teammate").filter(|n| !n.is_empty()).map(str::to_string)).unwrap_or_else(|| ai_of(list, t, profile).to_string())
     }
 
@@ -278,7 +317,7 @@ pub fn block(list: &BoardList, t: &Tk, profile: &Map<String, Value>, people: &Pe
     let at = |k: &str, f: &str| text(t.get(k).and_then(|x| x.get(f)));
     let visits = visiting(t, people);
     if t.status == "done" && !running {
-        put("who", sits.into());
+        if !sits.is_empty() { put("who", sits.into()); }
         put("state", "done".into());
         if !visits.is_empty() {
             put("visiting", json!(visits));
@@ -287,7 +326,7 @@ pub fn block(list: &BoardList, t: &Tk, profile: &Map<String, Value>, people: &Pe
     }
     let rest = rest(t);
     let asks = attention.get("kind").and_then(Value::as_str);
-    let nobody = waits_to_start(t) && truthy(t.get("waitsForAi").and_then(|w| w.get("nobody")));
+    let nobody = sits.is_empty() || waits_to_start(t) && truthy(t.get("waitsForAi").and_then(|w| w.get("nobody")));
     let state = if running {
         "working"
     } else if nobody {
@@ -309,7 +348,7 @@ pub fn block(list: &BoardList, t: &Tk, profile: &Map<String, Value>, people: &Pe
         "idle"
     };
     put("who", if nobody { Value::Null } else { sits.as_str().into() });
-    if nobody {
+    if nobody && !sits.is_empty() {
         // The seat's name once someone can sit there.
         put("for", sits.into());
     }

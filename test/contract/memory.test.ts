@@ -4,8 +4,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Daemon, startDaemon, until } from "./daemon";
-import { fixtureBot } from "./huddle-bots";
+import { type Daemon, until } from "./daemon";
+import { defaultId, fixtureBot, startRoomDaemon as startDaemon } from "./huddle-bots";
 import { readJsonl } from "./files";
 import { phone, writeRemoteJson } from "./phone";
 import { MANY_USER_REQUESTS_MS, asUser } from "./user-browser";
@@ -44,6 +44,11 @@ beforeAll(async () => {
       for (const [name, line] of Object.entries(OWN)) put(`huddle-notes/${name}.md`, `- ${line} <!-- by you -->\n`);
     },
   });
+  // Keep the old named notes for the /memory API tests below. Runs read each saved teammate's own file.
+  const visitor = fixtureBot(d, "codex", { provider: "codex" });
+  for (const [id, text] of [[defaultId, OWN.claude], [visitor, OWN.codex]] as const) {
+    writeFileSync(join(d.home, "bots-v1/active", id, "memory.json"), JSON.stringify({ revision: 1, text }));
+  }
   writeRemoteJson(d.home, true);
 }, 60_000);
 afterAll(async () => {
@@ -65,13 +70,17 @@ test("at start the board's notes for all moved into its file, once and by date, 
 
 describe("which lines reach which run", () => {
   test("a ticket's run: what every teammate knows and what its AI learned; a visitor in its chat: the visitor's own, once", async () => {
-    const t = (await d.api("POST", `${base}/tickets`, { title: "Shelf", body: "Build the shelf.", status: "ready" })).data;
+    const t = (await d.api("POST", `${base}/tickets`, { teammate: defaultId, title: "Shelf", body: "Build the shelf.", status: "ready" })).data;
     const run = await until(async () => launches().find((l) => told(l).includes("Build the shelf.")), 30_000, "the ticket's run");
     expect(has(told(run))).toEqual(["SHARED", "WITHYOU", "MOVED", "EVERYBOARD", "CLAUDE"]);
     await until(async () => ["review", "done"].includes((await d.api("GET", `${base}/tickets/${t.id}`)).data.status), 30_000, "the run to end");
     const codex = () => (existsSync(d.env.FAKE_CODEX_LOG) ? readJsonl(d.env.FAKE_CODEX_LOG) : []).filter((l: any) => l.method === "turn/start").map((l: any) => JSON.stringify(l.params));
     const ask = async (text: string) => {
-      const v = (await d.api("POST", `${base}/tickets/${t.id}/chat`, { text })).data;
+      const reply = await d.api("POST", `${base}/tickets/${t.id}/chat`, {
+        text, mentions: [{ handle: "codex", id: fixtureBot(d, "codex") }],
+      });
+      expect(reply.status).toBe(202);
+      const v = reply.data;
       await until(async () => (await d.api("GET", `${base}/tickets/${t.id}/guests`)).data.turns.find((x: any) => x.id === v.guestTurn)?.status === "done", 30_000, "the visitor's answer");
       return codex().find((p) => p.includes(text))!;
     };
@@ -80,8 +89,7 @@ describe("which lines reach which run", () => {
   }, 90_000);
 
   test("a meeting seat: its teammate's own, without the lines for when the user is there", async () => {
-    const t = (await d.api("POST", `${base}/tickets`, { title: "Host", body: "Host." })).data;
-    await until(() => existsSync(join(d.home, "bots-v1/active/index.json")), 45000, "upgraded registry");
+    const t = (await d.api("POST", `${base}/tickets`, { teammate: defaultId, title: "Host", body: "Host." })).data;
     const reviewer = fixtureBot(d, "review-bot", {provider:"claude"});
     const checker = fixtureBot(d, "check-bot", {provider:"claude"});
     writeFileSync(join(d.home, "bots-v1/active", reviewer, "memory.json"), JSON.stringify({revision:1,text:OWN.reviewer}));
@@ -98,7 +106,7 @@ describe("which lines reach which run", () => {
   }, 90_000);
 
   test("a floating chat: with its first message only, and not shown in the chat", async () => {
-    const first = await phone(d, "POST", `${base}/chats`, { text: "FLOAT-ONE what is here?" });
+    const first = await phone(d, "POST", `${base}/chats`, { ai: "teammate:" + defaultId, text: "FLOAT-ONE what is here?" });
     expect(first.status).toBe(201);
     const id = first.data.id;
     const idle = () => until(async () => {

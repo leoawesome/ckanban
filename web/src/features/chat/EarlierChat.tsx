@@ -10,8 +10,8 @@ import { Markdown } from "./Transcript";
 import { TryItCard } from "./TryItCard";
 
 /** The old chat, read-only, newest page first with "Show earlier messages" (GET /conversation?earlier=n). */
-export function EarlierChat({ slug, ticketId, earlier, title, summary, undone, ai, tries, onClose }: {
-  slug: string; ticketId: string; earlier: number; title: string; summary?: string; undone?: boolean; ai: string; tries?: TryIt[]; onClose: () => void;
+export function EarlierChat({ slug, ticketId, earlier, title, summary, undone, author, tries, onClose }: {
+  slug: string; ticketId: string; earlier: number; title: string; summary?: string; undone?: boolean; author?: string | null; tries?: TryIt[]; onClose: () => void;
 }) {
   const [entries, setEntries] = useState<SessionEntry[] | null>(null);
   const [start, setStart] = useState(0);
@@ -49,7 +49,7 @@ export function EarlierChat({ slug, ticketId, earlier, title, summary, undone, a
               <button type="button" className="btn small earlier-more" disabled={busy} onClick={() => void load(start)}>Show earlier messages</button>
             )}
             {entries.length === 0 && <p className="muted">No messages.</p>}
-            {entries.map((e) => <EarlierEntry key={e.uuid} e={e} ai={ai} />)}
+            {entries.map((e) => <EarlierEntry key={e.uuid} e={e} author={author} />)}
             {tries?.map((t) => <TryItCard key={`try-${t.at}`} item={t} />)}
           </div>
         )}
@@ -58,7 +58,7 @@ export function EarlierChat({ slug, ticketId, earlier, title, summary, undone, a
   );
 }
 
-function EarlierEntry({ e, ai }: { e: SessionEntry; ai: string }) {
+function EarlierEntry({ e, author }: { e: SessionEntry; author?: string | null }) {
   const when = e.at ? <time className="muted small" dateTime={e.at} title={fullTime(e.at)}>{timeAgo(e.at)}</time> : null;
   if (e.kind === "tool" || e.kind === "agent" || e.kind === "workflow") return <div className="earlier-step muted">{e.text.split("\n")[0]}</div>;
   if (e.kind === "board") return <div className="earlier-note">{e.text.split("\n")[0]}</div>;
@@ -74,7 +74,7 @@ function EarlierEntry({ e, ai }: { e: SessionEntry; ai: string }) {
   if (!text) return null;
   return (
     <div className="earlier-msg">
-      <div className="earlier-who">{ai} {when}</div>
+      <div className="earlier-who">{author ? `@${author}` : "Reply"} {when}</div>
       <div className="earlier-bubble"><Markdown text={text} /></div>
     </div>
   );

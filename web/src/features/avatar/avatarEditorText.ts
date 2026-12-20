@@ -18,11 +18,8 @@ export const BUILTIN_TEAMMATES: AvatarPerson[] = [
   { who: "facilitator", label: "Facilitator" },
 ];
 
-/** The editor's list: Claude, the other AIs the caller shows (`bots`: Codex, Gemini, Grok when on this Mac), You, then
- * every teammate (the board's own list when loaded, else the built-ins), then anyone else the caller passed. Each once,
- * by the name its choice is saved under. */
-export function editorPeople(claudeLabel: string, teammates: { name: string; role?: string }[] | null, extra: AvatarPerson[] = [], bots: AvatarPerson[] = []): AvatarPerson[] {
-  const out: AvatarPerson[] = [{ who: "claude", label: claudeLabel }, ...bots.filter((b) => b.who !== "claude"), { who: "you", label: "You" }];
+export function editorPeople(teammates: { name: string; role?: string }[] | null, extra: AvatarPerson[] = []): AvatarPerson[] {
+  const out: AvatarPerson[] = [{ who: "you", label: "You" }];
   // Every AI's id is kept out of the teammate list even when it isn't shown: it is the AI's name.
   const seen = new Set<string>([...Object.keys(BOT_NAMES), "you"]);
   const add = (p: AvatarPerson) => {
@@ -31,7 +28,7 @@ export function editorPeople(claudeLabel: string, teammates: { name: string; rol
     seen.add(k);
     out.push({ who: k, label: p.label || k });
   };
-  for (const t of teammates ?? BUILTIN_TEAMMATES.map((b) => ({ name: b.who, role: b.label }))) add({ who: t.name, label: t.role || t.name });
+  for (const t of teammates ?? []) add({ who: t.name, label: t.role || t.name });
   for (const p of extra) add(p);
   return out;
 }

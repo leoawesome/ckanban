@@ -190,7 +190,7 @@ impl Teammates {
             "id": id, "at": at, "state": DOING, "name": t.name, "label": crate::team::people::label(&t.row), "level": if t.level == Level::Global { "global" } else { "board" }, "board": t.board,
             "desks": desks, "schedules": schedules, "plan": plan, "applied": false, "started": false,
         });
-        if let Some(look) = files::list_avatars(&self.core.root).get(&t.name)
+        if let Some(look) = files::list_avatars(&self.core.root).map_err(|(s, e)| refused(s, e))?.get(&t.name)
             && (look.get("animal").is_some() || look.get("tile").is_some()) {
             r["avatar"] = look.clone();
         }
@@ -318,7 +318,7 @@ impl Teammates {
         // An explicit look chosen since deletion wins over the snapshot.
         if let Some(look) = r.get("avatar") {
             let _guard = files::AVATAR_WRITES.lock().unwrap_or_else(|e| e.into_inner());
-            let map = files::list_avatars(&self.core.root);
+            let map = files::list_avatars(&self.core.root).map_err(|(s, e)| refused(s, e))?;
             if !map.get(&name).is_some_and(|v| v.get("animal").is_some() || v.get("tile").is_some()) {
                 let next = files::with_avatar(&map, &name, look).map_err(|(s,e)| refused(s,e))?;
                 files::save_avatars(&self.core.root, &next).map_err(|(s,e)| refused(s,e))?;
@@ -378,9 +378,10 @@ impl Teammates {
         }
     }
 
-    /// At start: what a stop cut off is finished or taken back, and desks that still wait to go on do.
-    /// A completed rollback also leaves the team ready for its first bot snapshot.
-    pub fn finish(&self) -> bool {
+    /// Finish interrupted changes before the first registry snapshot. Defer
+    /// starting desks until the run loop has recovered and alerts are wired.
+    pub fn recover_changes(&self) -> (bool, Vec<String>) {
+        let mut desks = Vec::new();
         let mut ready = true;
         let _g = self.busy.lock();
         for mut r in self.records() {
@@ -414,13 +415,19 @@ impl Teammates {
                 _ => {}
             }
             if text(&r, "state") == DONE && r["started"] != true {
-                self.start_desks(text(&r, "id"));
+                desks.push(text(&r, "id").to_owned());
             }
+        }
+        (ready, desks)
+    }
+
+    pub fn resume_desks(&self, desks: Vec<String>) {
+        for id in desks {
+            self.start_desks(&id);
         }
         self.look_at_alerts();
         // A carry on the stop cut off before the new one started.
         self.runs.start_held();
-        ready
     }
 
     /// Daily: removes deletions of more than 30 days ago for good (`delete` false: only says so). What they learned goes

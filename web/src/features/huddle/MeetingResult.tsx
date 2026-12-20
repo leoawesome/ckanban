@@ -33,7 +33,7 @@ export function MeetingResultCard({ huddle: h, result, open, busy, onFix, onRead
   }, [onSeen]);
   const saved = useSavedAvatars();
   const [picked, setPicked] = useState<number[] | null>(null);
-  const ais = new Map(seatsIn(h).map((s) => [s.handle, s.ai]));
+  const people = new Map(seatsIn(h).map((s) => [s.handle, s]));
   const items = result.items, all = items.length;
   const time = h.closedAt ? spent(h.createdAt, Date.parse(h.closedAt)) : "";
   const sub = [[h.template ? handleName(h.template) : "Your pick", time].filter(Boolean).join(", "), withoutLine(h.leftOut)?.replace(/\.$/, "")].filter(Boolean).join(". ");
@@ -49,7 +49,7 @@ export function MeetingResultCard({ huddle: h, result, open, busy, onFix, onRead
               <>
                 <b aria-hidden={picked ? true : undefined}>{i.n}</b>
                 <div className="dk-result-t"><Markdown text={i.text} /></div>
-                {i.by.length > 0 && <FaceStack mates={i.by.map((w) => deskMate(w, { ai: ais.get(w), saved }))} size={24} max={3} still label={`Found by ${handleList(i.by.map((handle) => ({ handle })))}`} />}
+                {i.by.length > 0 && <FaceStack mates={i.by.map((w) => deskMate(people.get(w) ?? w, { saved }))} size={24} max={3} still label={`Found by ${handleList(i.by.map((handle) => ({ handle })))}`} />}
               </>
             );
             return picked ? (

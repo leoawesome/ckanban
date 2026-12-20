@@ -1,3 +1,4 @@
+import type { PickedMention } from "../../lib/api/types/guests";
 import { useOwnerName } from "../../hooks/botNames";
 import { SendRecovery } from "./SendRecovery";
 import { deskLocked } from "../ticket/deskLock";
@@ -63,7 +64,7 @@ import { TaskCard, TaskSheet, TaskTrail, useSheet, WaitingButton } from "../tick
 import { shortNote, waitingItems, type WaitingItem } from "../ticket/taskCards";
 import { useSimpler } from "../ticket/Simpler";
 import { blankReply, replyText, simplifiable } from "../ticket/simplifyText";
-import { ChatBot, ErrorTurn, LIVE_THINKING, LetterAvatar, ReplyActions, ReplyAnnouncer, StepsLine, TimeDivider, Turn, WorkingRow, useWorkingRing } from "./ConvTurn";
+import { ChatTeammate, ErrorTurn, LIVE_THINKING, LetterAvatar, ReplyActions, ReplyAnnouncer, StepsLine, TimeDivider, Turn, WorkingRow, useWorkingRing } from "./ConvTurn";
 import { DoneCheckCard } from "./DoneCheckCard";
 import { TryItCard } from "./TryItCard";
 import { IdeasCard } from "../ideas/IdeasCard";
@@ -100,7 +101,7 @@ import { recentOutputs } from "../files/outputsOnce";
 import { useStop } from "./useStop";
 import { WaitingCard, UserText, WakeNote, type Block, speaker, OLD_LINE_MIN_TOKENS, before, CARDS, group, HANDOFF_RETRY_MS, SENDING_RECHECK_MS, UNREADABLE, RESEND, RETRY, REFINE, ChatFiles, delivered, OPEN_REUSE_MS, SIDE_WAIT_MS } from "./ChatParts";
 import { useChatForms, type CardActions } from "./useChatForms";
-import { type ChatDraft, draftText, isTypedDraft, useChatSend } from "./useChatSend";
+import { type ChatDraft, draftText, editDraft, isTypedDraft, useChatSend } from "./useChatSend";
 import { QuickReplies } from "./QuickReplies";
 import { quickReplies } from "./quickReplyRules";
 import { useQueuedEdits } from "./useQueuedEdits";
@@ -175,7 +176,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const caps = ai.capabilities;
   // Who the chat's words name: whoever sits at the desk.
   const botName = useOwnerName();
-  const claude = `@${botName(deskWho(ticket, ai.id))}`;
+  const ownerId = deskWho(ticket, ai.id);
+  const claude = ownerId ? "@" + botName(ownerId) : "The teammate";
   /** The AI's own name, for what that AI can't do. */
   const aiName = useBotName(ai.id);
   const [page, setPage] = useState<{ entries: SessionEntry[]; start: number } | null>(null);
@@ -201,10 +203,9 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const [stored, storeDraft] = usePersistentState<ChatDraft>(uploadKey, () => "",
     (v) => !draftText(v).trim(), (v) => typeof v === "string" || isTypedDraft(v) || typeof v?.suggestion === "string");
   const draft = draftText(stored);
-  const setDraft = (next: string | ((prev: string) => string)) => storeDraft((prev) => {
+  const setDraft = (next: string | ((prev: string) => string), pick?: PickedMention) => storeDraft((prev) => {
     const text = typeof next === "function" ? next(draftText(prev)) : next;
-    if (!text.trim() || !draftText(prev).trim() || isTypedDraft(prev)) return { typed: text };
-    return typeof prev === "string" ? text : { suggestion: text };
+    return editDraft(prev, text, pick);
   });
   const images = useImagePaste(setDraft, "inline", { key: uploadKey, text: draft, target: composer });
   // Typing `@` lists other AIs and teammates who can answer here (chat guests), then the snippets.
@@ -213,7 +214,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const commands = useSlashCommands(slug, ticket.id);
   const simpler = useSimpler(slug, ticket.id, claude);
   // Who sits at this ticket's desk, and (while the box is in use) who else the message could go to.
-  const sits = botName(deskWho(ticket, ai.id));
+  const sits = botName(ownerId);
+  const authors = useMemo(() => ({ teammate: ownerId, teammateAt: ticket.teammateAt, earlierSessions: ticket.earlierSessions }), [ownerId, ticket.teammateAt, ticket.earlierSessions]);
   const [boxFocus, setBoxFocus] = useState(false);
   const boxOn = boxFocus || !!draft.trim();
   const { options: deskOptions } = useDeskOptions(slug, ticket, boxOn);
@@ -223,10 +225,11 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     snippets.handlers.onSelect();
     slash.handlers.onSelect();
   });
-  const callers: Reach[] = [{ who: sits }, ...(deskOptions?.options ?? []).map((o) => ({ who: botName(o.who), ai: o.kind === "ai" ? o.ai : null }))];
+  const callers: Reach[] = [{ who: sits }, ...(deskOptions?.options ?? []).map((o) => ({ who: botName(o.who) }))];
   /** Turns the box to someone, with the cursor at its end. */
   const aimBox = (h: string) => {
-    setDraft((d) => aim(d, h, sits, [...callers, { who: h }]));
+    const who = botName(h);
+    setDraft((d) => aim(d, who, sits, [...callers, { who }]));
     requestAnimationFrame(() => {
       const el = composer.current;
       if (!el) return;
@@ -580,7 +583,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const {
     asking, old, send, sendFresh, submit, failure, retry, dismiss,
   } = useChatSend({
-    commands, draft: stored, images, onError, running, setDraft: storeDraft, setPending, setUndo, setUndone, slug, stickToBottom,
+    commands, draft: stored, images, onError, onStaleMention: guests.invalidate, running, setDraft: storeDraft, setPending, setUndo, setUndone, slug, stickToBottom,
     stopping, ticket,
   });
   /** Hold on a quick reply: it goes into the message box to edit before sending. */
@@ -905,7 +908,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
                   old={counts.lastConnect > b.index} onError={onError} />
               )}
               {e.huddle && (
-                <HuddleCard owner={sits} slug={slug} ticket={ticket} tickets={tickets} uuid={e.uuid} at={e.at} roster={e.huddle.roster} reason={e.huddle.reason} template={e.huddle.template} maxCostUsd={e.huddle.maxCostUsd} topic={e.huddle.topic}
+                <HuddleCard owner={ownerId} slug={slug} ticket={ticket} tickets={tickets} uuid={e.uuid} at={e.at} roster={e.huddle.roster} reason={e.huddle.reason} template={e.huddle.template} maxCostUsd={e.huddle.maxCostUsd} topic={e.huddle.topic}
                   huddle={huddle} old={old} onOpen={() => onOpenHuddle?.()} onError={onError} />
               )}
               {e.mockups && (
@@ -1287,7 +1290,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   );
 
   const restsHere = ticket.desk?.state === "rest" || ticket.desk?.state === "pick";
-  const wait = draftWait(draft, sits, restsHere ? ticket.desk?.restsTill : null, deskOptions?.options ?? [], callers);
+  const wait = draftWait(draft, sits, restsHere ? ticket.desk?.restsTill : null, deskOptions?.options.map(o => ({ ...o, who: botName(o.who) })) ?? [], callers);
   const waitsFor = wait ? `@${wait.who} reads this at ${clockAt(wait.at)}` : null;
   // The box's own words for the desk's state, unless it shapes a plan, steers a run or stands beside an open form.
   const nowView = deskView(ticket, ai.id, { phone, now: Date.now(), need: asks, handle: botName });
@@ -1309,7 +1312,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       : []),
   ];
   return (
-    <ChatBot.Provider value={ai.id}>
+    <ChatTeammate.Provider value={ownerId ? { handle: ownerId, name: claude } : null}>
     <div className="chat ticket-chat">
       {/* Another AI than Claude: one line on what this ticket can't do; a tap opens the reason for each. */}
       {!inDrawer && ai.id !== "claude" && <AiNote name={aiName} caps={caps} />}
@@ -1359,13 +1362,14 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
                 </button>
               </>
             ) : (
-              <p className="muted">{nowView.who ? <>No conversation yet. Move the card to In Progress to let {sitter} work on it, or send a message.</> : "No conversation yet. The work starts once an AI is signed in."}</p>
+              <p className="muted">{nowView.who ? <>No conversation yet. Move the card to In Progress to let {sitter} work on it, or send a message.</> : "No conversation yet. Choose a teammate to start."}</p>
             )}
           </div>
         )}
         {blocks.map((b, i) => {
           const first = b.kind === "entry" ? b.e : b.items[0];
           const old = before(first, bp?.at);
+          const author = authorOf(first.at ?? "", authors);
           const newest = b.kind === "tools" ? i === blocks.length - 1 : i === newestReply;
           return (
             <Fragment key={first.uuid}>
@@ -1383,7 +1387,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
               {i === dividerAt && divider}
               {layout[i].divider && <TimeDivider label={layout[i].divider!} />}
               {/* Drawn again only when its deps change (see blockDeps). */}
-              {!merged.has(first) && <MemoBlock deps={blockDeps(b, old, layout[i], newest)} render={() => renderBlock(b, old, layout[i], newest)} />}
+              {!merged.has(first) && <ChatTeammate.Provider value={author ? { handle: author, name: "@" + botName(author) } : null}><MemoBlock deps={blockDeps(b, old, layout[i], newest)} render={() => renderBlock(b, old, layout[i], newest)} /></ChatTeammate.Provider>}
               {i === newestReply && quickShown.length > 0 && (
                 <Turn start={false} avatar={null} className="no-av">
                   <QuickReplies key={quickEntry!.uuid} replies={quickShown} onTap={(t) => send(t, { draft: false })} onEdit={editQuick} />
@@ -1623,7 +1627,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         </TaskSheet>
       )}
     </div>
-    </ChatBot.Provider>
+    </ChatTeammate.Provider>
   );
 }
 

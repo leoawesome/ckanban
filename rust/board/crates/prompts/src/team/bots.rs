@@ -318,7 +318,10 @@ impl Store {
     pub fn put(&self, revision: u64, id: Option<&str>, p: Profile, ais: &[AiInfo]) -> io::Result<String> {
         self.put_configured(revision,id,p,ais,None)
     }
-    pub fn put_configured(&self, revision:u64, id:Option<&str>, mut p:Profile, ais:&[AiInfo], routines:Option<&Value>) -> io::Result<String> {
+    pub fn put_configured(&self, revision:u64, id:Option<&str>, p:Profile, ais:&[AiInfo], routines:Option<&Value>) -> io::Result<String> {
+        self.put_profile(revision, id, p, ais, routines, None)
+    }
+    pub(super) fn put_profile(&self, revision:u64, id:Option<&str>, mut p:Profile, ais:&[AiInfo], routines:Option<&Value>, soul:Option<&str>) -> io::Result<String> {
         let id_out = match id {
             Some(id) => id.to_owned(),
             None => token()?,
@@ -359,6 +362,9 @@ impl Store {
                 b.profile = p
             } else {
                 fs::create_dir(self.path().join(&id_out))?;
+                if let Some(text) = soul {
+                    save(&self.path().join(&id_out).join("soul.json"), &Document { revision: 1, text: text.into() })?;
+                }
                 if let Some(state) = routines {
                     replace(&self.path().join(&id_out).join("routines.json"), None, state)?;
                 }

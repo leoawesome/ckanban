@@ -1,4 +1,3 @@
-import { badgeLook } from "../desk/desk";
 import { avatarFor, avatarKey } from "../avatar/avatarLook";
 import { expect, test } from "bun:test";
 import type { FloatingAi } from "../../lib/api/types/floatingAis";
@@ -18,8 +17,8 @@ test("a face id kept from when each Claude account had its own is Claude's", () 
   expect(["grok", "claude", "teammate:qa"].map(kindOfId)).toEqual(["grok", "claude", "claude"]);
 });
 
-test("a teammate has its plain name, an AI without one the user's name for it", () => {
-  expect(aiName(ai("claude"), { claude: { name: "Clawd" } })).toBe("Clawd");
+test("a teammate has its plain name, software keeps its product name", () => {
+  expect(aiName(ai("claude"), { claude: { name: "Clawd" } })).toBe("Claude");
   expect(aiName(ai("claude", { teammate: "momo", name: "Momo" }), {})).toBe("Momo");
   expect(aiName(ai("teammate:qa"), {})).toBe("QA lead");
 });
@@ -27,7 +26,7 @@ test("a teammate has its plain name, an AI without one the user's name for it", 
 test("the line says what it does, or why it can't answer and until when", () => {
   const noon = new Date(2026, 11, 17, 12).getTime();
   const at = new Date(2026, 11, 17, 17).toISOString();
-  expect(aiLine(ai("claude", { teammate: "claude", does: "Works your tickets." }))).toBe("Claude · Anthropic");
+  expect(aiLine(ai("claude", { teammate: "claude", does: "Works your tickets." }))).toBe("Works your tickets.");
   expect(aiLine(ai("teammate:qa"))).toBe("Tries to break it.");
   const out = ai("teammate:qa", { canWork: false, restsTill: at, why: "Claude C is out of usage." });
   expect([aiLine(out, noon), cantLine(out, noon), faceState(out)]).toEqual(["Resting until 17:00", "resting until 17:00", "resting"]);
@@ -38,11 +37,8 @@ test("the line says what it does, or why it can't answer and until when", () => 
   expect(cantLine(ai("claude"))).toBeNull();
 });
 
-test("a face is the teammate's; an AI's own teammate keeps the AI's under another name", () => {
-  const claude = faceMate(ai("claude"), {});
-  expect(faceMate(ai("claude", { teammate: "momo", name: "Momo" }), {})).toMatchObject({ handle: "momo", look: claude.look });
-  expect(faceMate(ai("claude", { teammate: "momo" }), { momo: { animal: "bear" } }).look.animal).toBe("bear");
-  expect(faceMate(ai("teammate:qa", { kind: "codex" }), {}).aiLook).toEqual(faceMate(ai("codex"), {}).look);
+test("a teammate keeps its own look", () => {
+  expect(faceMate(ai("teammate:momo"), { momo: { animal: "bear" } }).look.animal).toBe("bear");
 });
 
 test("the first one is the first that floats, else the first of the list", () => {
@@ -53,7 +49,8 @@ test("the first one is the first that floats, else the first of the list", () =>
 
 test("the chooser saves the AIs switched off, the teammates switched on and the order", () => {
   const list = withFloating(withFloating([ai("teammate:qa"), ai("claude"), ai("codex"), ai("teammate:pm")], "codex", false), "teammate:qa", true);
-  expect(choiceOf(list)).toEqual({ off: ["codex"], on: ["teammate:qa"], order: ["teammate:qa", "claude", "codex", "teammate:pm"] });
+  expect(choiceOf(list, list.slice(0, 1)).expected).toEqual([["teammate:qa", true]]);
+  expect(choiceOf(list, [])).toEqual({ expected: [], off: ["codex"], on: ["teammate:qa"], order: ["teammate:qa", "claude", "codex", "teammate:pm"] });
   expect(moveItem([1, 2, 3], 2, 0)).toEqual([3, 1, 2]);
   expect(moveItem([1, 2, 3], 0, 9)).toEqual([2, 3, 1]);
 });
@@ -142,10 +139,9 @@ test("an animal-only bot choice survives a fresh load, separate from the Agent a
   const bot = ai("teammate:" + id, { canWork: false, restsTill: "2099-01-01T00:00:00Z" });
   const saved = { [id]: { animal: "fox" } } as const;
   const mate = faceMate(bot, saved);
-  expect(mate.look).toEqual({ animal: "fox", tile: "black" });
-  expect(badgeLook(mate)).toBeNull();
+  expect(mate.look).toEqual({ ...avatarFor(id), animal: "fox" });
   expect(faceState(bot)).toBe("resting");
-  expect(badgeLook(faceMate({ ...bot, kind: "codex" }, saved))?.animal).toBe("owl");
+  expect(faceMate({ ...bot, kind: "codex" }, saved)).toEqual(mate);
   expect(avatarKey(id)).toBe(id);
   expect(avatarFor({ handle: id }, saved)).toEqual(mate.look);
 });

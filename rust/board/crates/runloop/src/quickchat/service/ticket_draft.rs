@@ -33,6 +33,7 @@ impl QuickChats {
             return fail(409, "Send a message first.");
         }
         let talk = self.talk(slug, &c);
+        self.check_conversion(slug, &c, &talk)?;
         self.ready(&talk).map_err(|v| ChatError {
             status: 409,
             message: v["error"].as_str().unwrap_or("Your teammate is unavailable.").into(),

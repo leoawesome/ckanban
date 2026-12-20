@@ -4,7 +4,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Daemon, startDaemon } from "./daemon";
+import { type Daemon } from "./daemon";
+import { startLegacyDaemon } from "./legacy-team";
 
 const OLD = {
   qa: { face: "cat", color: "#aabbcc", hat: "crown", accessory: "none", eyes: "big" },
@@ -17,7 +18,7 @@ const file = () => join(d.home, "avatars.json");
 const saved = () => JSON.parse(readFileSync(file(), "utf8"));
 
 beforeAll(async () => {
-  d = await startDaemon({ before: ({ home }) => writeFileSync(join(home, "avatars.json"), OLD_TEXT) });
+  d = await startLegacyDaemon({ before: ({ home }) => writeFileSync(join(home, "avatars.json"), OLD_TEXT) });
 }, 60_000);
 
 afterAll(async () => {

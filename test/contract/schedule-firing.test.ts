@@ -12,7 +12,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Daemon, startDaemon, until } from "./daemon";
+import { type Daemon, until } from "./daemon";
+import { defaultId, startRoomDaemon } from "./huddle-bots";
 import { readJsonl } from "./files";
 import { Scripts, scriptDir, settled } from "./runs";
 
@@ -28,14 +29,14 @@ let followed: any;
 function schedule(id: string, name: string, nextRunAt: string, extra: Record<string, unknown> = {}) {
   const at = new Date(started.getTime() - 86_400_000).toISOString();
   return {
-    id, name, title: `${name} {date}`, cron: "0 3 * * *", mode: "auto", body: `${name} body.`, enabled: true, skipIfRunning: true,
+    id, name, teammate: defaultId, title: `${name} {date}`, cron: "0 3 * * *", mode: "auto", body: `${name} body.`, enabled: true, skipIfRunning: true,
     tags: ["nightly"], quiet: false, model: null, partOf: null, createdAt: at, updatedAt: at, lastFiredAt: null, lastError: null, nextRunAt,
     ...extra,
   };
 }
 
 beforeAll(async () => {
-  d = await startDaemon({
+  d = await startRoomDaemon({
     env: { CKANBAN_TICK_MS: "500", FAKE_SCRIPT_DIR: scripts.dir },
     before: ({ home, project }) => {
       const dir = join(home, "profiles", SLUG);
@@ -50,9 +51,13 @@ beforeAll(async () => {
     },
   });
   // Fires by itself at the next minute; checked in the last test, so the wait overlaps the others.
-  everyMinute = (await d.api("POST", `${P}/schedules`, { name: "Every minute", title: "Minute {time}", body: "Tick.", cron: "* * * * *" })).data;
+  const minute = await d.api("POST", `${P}/schedules`, { teammate: defaultId, name: "Every minute", title: "Minute {time}", body: "Tick.", cron: "* * * * *" });
+  expect(minute.status).toBe(201);
+  everyMinute = minute.data;
   // Comes back in 1 minute (the shortest follow-up); checked in the last test too.
-  const t = (await d.api("POST", `${P}/tickets`, { title: "Follow me", body: "f" })).data;
+  const ticket = await d.api("POST", `${P}/tickets`, { title: "Follow me", body: "f" });
+  expect(ticket.status).toBe(201);
+  const t = ticket.data;
   const set = await d.api("POST", `${P}/tickets/${t.id}/follow-up`, { after: "1m", note: "check the deploy" });
   expect(set.status).toBe(201);
   followed = set.data;
@@ -115,7 +120,7 @@ describe("due at start", () => {
 
 describe("run now", () => {
   test("a manual fire while its ticket is still going is skipped; with skipIfRunning off it fires again", async () => {
-    const s = (await d.api("POST", `${P}/schedules`, { name: "Manual", title: "Manual run", body: "Go.", cron: "0 3 1 1 *" })).data;
+    const s = (await d.api("POST", `${P}/schedules`, { teammate: defaultId, name: "Manual", title: "Manual run", body: "Go.", cron: "0 3 1 1 *" })).data;
     const both = await Promise.all([
       d.api("POST", `${P}/schedules/${s.id}/run`, {}),
       d.api("POST", `${P}/schedules/${s.id}/run`, {}),
@@ -153,7 +158,7 @@ describe("run now", () => {
 
   test("its last ticket rests at a usage limit: skipped while that one goes on by itself, fired once it is finished or waits for the user", async () => {
     const tag = scripts.set("rests", [{ mode: "limit", limitResetInS: 3600 }, { summary: "Carried on." }, { mode: "limit", limitResetInS: 3600 }]);
-    const s = (await d.api("POST", `${P}/schedules`, { name: "Rests", title: "Rests", body: `Go. ${tag}`, cron: "0 3 1 1 *" })).data;
+    const s = (await d.api("POST", `${P}/schedules`, { teammate: defaultId, name: "Rests", title: "Rests", body: `Go. ${tag}`, cron: "0 3 1 1 *" })).data;
     const fire = async () => (await d.api("POST", `${P}/schedules/${s.id}/run`, {})).data;
     const first = (await fire()).entry.ticketId;
     expect((await settled(d, SLUG, first, (x) => x.outcome === "limit")).status).toBe("review");

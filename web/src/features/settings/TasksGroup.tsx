@@ -57,7 +57,7 @@ export function TasksGroup({ f, team, list, defaults }: { defaults?: Partial<Pro
   const [open, setOpen] = useState<TicketKind | null>(null);
   const infoOf = (ai: ProviderId) => providerInfo(list, ai);
   const handle = botNames(mates);
-  const follow = followMate(mates, f.boardAi);
+  const follow = followMate(mates);
 
   const face = (m: BoardTeammate | null, size: number, following = false) => (
     <span className={`bset-tw-face${following ? " follow" : ""}`} aria-hidden="true">
@@ -97,8 +97,8 @@ export function TasksGroup({ f, team, list, defaults }: { defaults?: Partial<Pro
           const step = rowStep(row);
           const m = w.value === FOLLOW ? follow : w.mate;
           const inherited = !!defaults && !f.tasks[kind];
-          const title = w.value === FOLLOW ? "Follow the ticket" : w.mate ? name(w.mate) : `@${handle(w.value)}`;
-          const line = w.gone ? "No longer on this board. Pick someone else."
+          const title = w.value.startsWith("ai:") ? "Choose a teammate" : w.value === FOLLOW ? "Follow the ticket" : w.mate ? name(w.mate) : `@${handle(w.value)}`;
+          const line = w.value.startsWith("ai:") ? "Only an agent was saved." : w.gone ? "No longer on this board. Pick someone else."
             : !m ? (mates ? "Nobody yet" : "Loading…")
             : w.value === FOLLOW ? `now ${name(m)} for new tickets · ${runs(m, step)}` : runs(m, step);
           const note = w.mate && cant(w.mate, infoOf(w.mate.runsOn.ai), now);
@@ -131,7 +131,7 @@ export function TasksGroup({ f, team, list, defaults }: { defaults?: Partial<Pro
             hint: cant(m, infoOf(m.runsOn.ai), now) ?? runs(m, 0),
             disabled: m.name !== w.value && !aiUsable(m.runsOn.ai, infoOf(m.runsOn.ai)),
           })),
-          ...(w.value && !w.mate ? [{ value: w.value, m: null, title: `@${handle(w.value)}`, hint: w.gone ? "No longer on this board" : "Loading…", disabled: true }] : []),
+          ...(w.value && !w.mate ? [{ value: w.value, m: null, title: w.value.startsWith("ai:") ? "Choose a teammate" : `@${handle(w.value)}`, hint: w.value.startsWith("ai:") ? "Only an agent was saved." : w.gone ? "No longer on this board" : "Loading…", disabled: true }] : []),
         ];
         return (
           <Modal title={label} onClose={() => setOpen(null)} className="bset-tw-sheet"><div className="bset-tw-body">
@@ -148,7 +148,7 @@ export function TasksGroup({ f, team, list, defaults }: { defaults?: Partial<Pro
             <div className="bset-tw-lab" id="bset-tw-eff">Effort</div>
             <div className="segmented bset-seg wide bset-tw-steps" role="radiogroup" aria-labelledby="bset-tw-eff">
               {STEPS.map((s) => (
-                <button key={s.step} type="button" role="radio" aria-checked={step === s.step} className={step === s.step ? "on" : ""}
+                <button key={s.step} disabled={w.value.startsWith("ai:")} type="button" role="radio" aria-checked={step === s.step} className={step === s.step ? "on" : ""}
                   onClick={() => f.setTaskStep(open, s.step, mates)}>{s.label}</button>
               ))}
             </div>

@@ -175,7 +175,8 @@ export interface Ticket {
   prAutoFix?: PrAutoFix | null;
   outcome: Outcome;
   lastActivity: string | null;
-  /** Who sits at the ticket's desk: a teammate's name (no @); the card and header show its face. Missing: its AI. */
+  /** Assignment time and permanent teammate ID, when known. */
+  teammateAt?: string | null;
   teammate?: string | null;
   /** It waits in Ready for its AI (a schedule's pick, or its teammate rests; `nobody`: no AI
    * is signed in); `why` in plain words; `userSet`: the user picked `resetAt`. */

@@ -7,7 +7,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Daemon, startDaemon, until } from "./daemon";
+import { type Daemon, until } from "./daemon";
+import { defaultId, startRoomDaemon } from "./huddle-bots";
 import { parseTicketFile, readJsonl } from "./files";
 import { Scripts, scriptDir, view } from "./runs";
 
@@ -39,7 +40,7 @@ function ticketMd(id: string, title: string, fields: Record<string, string>) {
 beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), "ck-contract-own-"));
   s = new Scripts(scriptDir(root));
-  d = await startDaemon({
+  d = await startRoomDaemon({
     env: { FAKE_SCRIPT_DIR: s.dir },
     before: ({ home, project }) => {
       const dir = join(home, "profiles", SLUG);
@@ -78,7 +79,7 @@ describe("a plain ticket's run makes a card part of itself", () => {
   test("the card is its task (off the board, in the Tasks list) and the ticket becomes a main ticket", async () => {
     const gate = s.gate("weekly");
     const sched = (await d.api("POST", `${P}/schedules`, {
-      name: "Weekly", title: "Weekly run", cron: "0 3 1 1 *", mode: "auto",
+      teammate: defaultId, name: "Weekly", title: "Weekly run", cron: "0 3 1 1 *", mode: "auto",
       body: `Make the week's posts. ${s.set("weekly", [{
         calls: [{ method: "POST", path: `${P}/tickets`, body: { title: "Post A", body: "Write post A.", partOf: "{ticket}" } }],
         waitFile: gate.file,
@@ -119,7 +120,7 @@ describe("a plain ticket's run makes a card part of itself", () => {
     for (const t of ["Member one", "Member two"]) await d.api("POST", `${P}/tickets`, { title: t, partOf: other.id });
     const gate = s.gate("elsewhere");
     const sched = (await d.api("POST", `${P}/schedules`, {
-      name: "Elsewhere", title: "Elsewhere run", cron: "0 3 1 1 *", mode: "auto",
+      teammate: defaultId, name: "Elsewhere", title: "Elsewhere run", cron: "0 3 1 1 *", mode: "auto",
       body: `Go. ${s.set("elsewhere", [{
         calls: [{ method: "POST", path: `${P}/tickets`, body: { title: "Filed under a feature", partOf: other.id } }],
         waitFile: gate.file,

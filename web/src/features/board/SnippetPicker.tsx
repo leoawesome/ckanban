@@ -1,3 +1,4 @@
+import type { PickedMention } from "../../lib/api/types/guests";
 import { usePickerPosition } from "../../components/pickerPosition";
 import { Fragment, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { comboAria } from "../../components/SlashPicker";
@@ -10,7 +11,7 @@ import { useSnippets } from "./snippets";
  * A row listed before the snippets (the ticket chat's guests: other AIs, then teammates). `insert` replaces the typed
  * `@query`; `off` greys the row with its reason and it can't be picked; a new `group` starts with its heading.
  */
-export type LeadRow = { key: string; group: string; title: string; sub: string; insert: string; face?: ReactNode; off?: string | null };
+export type LeadRow = { mention?: PickedMention; key: string; group: string; title: string; sub: string; insert: string; face?: ReactNode; off?: string | null };
 export type Lead = {
   /** The rows for the typed query (without the `@`). */
   rows: (query: string) => LeadRow[];
@@ -30,7 +31,7 @@ export type Lead = {
 export function useSnippetPicker({ slug, ref, setValue, lead }: {
   slug: string;
   ref: RefObject<HTMLTextAreaElement | null>;
-  setValue: (v: string) => void;
+  setValue: (v: string, mention?: LeadRow["mention"]) => void;
   /** Rows listed before the snippets, under their own headings (the ticket chat's guests). */
   lead?: Lead;
 }) {
@@ -84,7 +85,7 @@ export function useSnippetPicker({ slug, ref, setValue, lead }: {
     if (!el || !q || !it || (it.kind === "lead" && it.row.off)) return;
     const r = replaceQuery(el.value, q.start, q.start + 1 + q.query.length, it.kind === "lead" ? it.row.insert : it.s.text);
     caret.current = r.caret;
-    setValue(r.value);
+    setValue(r.value, it.kind === "lead" ? it.row.mention : undefined);
     setQ(null);
   };
 

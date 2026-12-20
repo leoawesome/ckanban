@@ -26,7 +26,7 @@ impl Team {
         let mut originals = vec![];
         // Resolve legacy AI aliases against the migration snapshot. Never bind
         // an archived name to a new bot that happens to use it.
-        for provider in ["codex", "claude"] {
+        for provider in crate::provider::PROVIDER_IDS {
             if let Some(row) = store
                 .owner(slug, None, "", Some(provider))
                 .map_err(unavailable)?

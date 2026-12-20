@@ -49,7 +49,7 @@ import { Modal } from "../components/Modal";
 import { ChatFace, FloatChooser } from "../features/quickchat/AiPick";
 import { useFloatingAis, useReplyDots } from "../features/quickchat/useFloatingAis";
 import { aiName, askFace, cantLine, chatBots } from "../features/quickchat/floatingAis";
-import { loadAvatars, useSavedAvatars } from "../features/avatar/AvatarFace";
+import { copyHistoricFaces, loadAvatars, useSavedAvatars } from "../features/avatar/AvatarFace";
 import { usePhone } from "../hooks/usePhone";
 import { StatusPill, UsageBox, type UsageRequest } from "../features/usage/UsagePill";
 import { useUsageSummary } from "../features/usage/PlanUsage";
@@ -248,6 +248,7 @@ export function App() {
   };
   // Who floats as a chat (app wide), the chat window open on a computer, who the phone chat talks to.
   const floating = useFloatingAis(slug);
+  useEffect(() => { if (mates) void copyHistoricFaces(mates); }, [mates]);
   const availableChats = useMemo(() => chatBots(floating.ais, mates?.teammates), [floating.ais, mates]);
   const floatingAis = { ...floating, ais: availableChats };
   const [aiOpen, setAiOpen] = useState<string | null>(null);

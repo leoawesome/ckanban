@@ -1,15 +1,6 @@
-//! The floating chats the user wants (`floating-ais.json` at the data folder's root): the same on every board, browser
-//! and phone. Only the user's changes are saved:
-//! - `off`: ids of the AIs the user switched off (an AI that is new on this Mac floats by default, with no step);
-//! - `on`: ids of the other teammates the user switched on (they are off at first);
-//! - `order`: ids in the user's order (the ones not in it go after, in the default order).
-//!
-//! An id is `claude` (one face for Claude), `codex`, `gemini` or `grok` (each worn by that AI's own
-//! teammate), or `teammate:<handle>`. Ids the board doesn't know now stay in the file (an AI, a teammate or a newer
-//! version's id that comes back keeps its choice); the list leaves them out.
-//!
-//! A saved claude:<id> can still identify an old chat. New settings only store claude.
-//!
+//! App-wide floating chats. In the permanent-ID registry, order records which
+//! teammates the chooser has seen. Listed IDs float only when in on. A new
+//! teammate floats until the user saves a choice. Keep old agent keys for rollback.
 //! A small file (at most `MAX_IDS` ids in each list), read whole.
 
 use std::path::Path;
@@ -112,6 +103,7 @@ fn sent(body: &Value, key: &str) -> Result<Option<Vec<String>>, String> {
 pub struct Here {
     /// The ids the answer lists.
     pub listed: Vec<String>,
+    pub personal: bool,
 }
 
 impl Choice {
@@ -128,9 +120,16 @@ impl Choice {
         v
     }
 
-    /// The saved choice; none saved (or unreadable): every AI floats, in the default order.
-    pub fn load(root: &Path) -> Choice {
-        datafile::read_json(&root.join(FILE)).ok().flatten().map(|v| Choice::from_json(&v)).unwrap_or_default()
+    /// Never use a lossy projection as the basis for another write.
+    pub fn load(root: &Path) -> std::io::Result<Choice> {
+        let Some(raw) = datafile::read_settings(&root.join(FILE))? else { return Ok(Self::default()) };
+        let choice = Self::from_json(&raw);
+        let mut canonical = choice.to_json();
+        if raw.get("on").is_some() && choice.on.is_empty() { canonical["on"] = json!([]); }
+        if raw != canonical {
+            return Err(std::io::Error::other("Invalid floating choices"));
+        }
+        Ok(choice)
     }
 
     /// Pretty, final newline, atomic. Blocking, short.
@@ -159,12 +158,46 @@ impl Choice {
         self
     }
 
+    // The caller projects defaults before merging, under the same write lock.
+    fn merge_teammates(&self, body: &Value, here: &Here) -> Result<Choice, String> {
+        let read = |key| {
+            let ids = sent(body, key)?;
+            if ids.iter().flatten().any(|id| teammate_of(id).is_none() || !here.listed.contains(id)) {
+                return Err("Choose a teammate on this board".to_string());
+            }
+            Ok(ids)
+        };
+        let mut next = self.clone();
+        if let Some(mut order) = read("order")? {
+            // Reorder only the visible slots. Hidden teammates keep their place.
+            for id in self.order.iter().filter(|id| here.listed.contains(id)) {
+                push_new(&mut order, id);
+            }
+            for (slot, id) in next.order.iter_mut().filter(|id| here.listed.contains(id)).zip(order) {
+                *slot = id;
+            }
+        }
+        if let Some(on) = read("on")? {
+            next.on.retain(|id| !here.listed.contains(id));
+            next.on.extend(on);
+            next.off.retain(|id| !here.listed.contains(id));
+        }
+        if let Some(off) = read("off")? {
+            next.on.retain(|id| !off.contains(id));
+        }
+        if next.order.len() > MAX_IDS || next.on.len() > MAX_IDS {
+            return Err(format!("Floating choices can hold at most {MAX_IDS} ids"));
+        }
+        Ok(next)
+    }
+
     /// The choice after a PUT `{off?, on?, order?}` (a list left out stays as it is). Ids not listed now keep their
     /// saved choice: they stay off or on as they were, and stay in the order after the ids sent.
     pub fn merged(&self, body: &Value, here: &Here) -> Result<Choice, String> {
         if !body.is_object() {
             return Err("send {\"off\": [...], \"on\": [...], \"order\": [...]}".into());
         }
+        if here.personal { return self.merge_teammates(body, here); }
         let was_off = self.off.iter().any(|x| x == CLAUDE);
         let claude_listed = here.listed.iter().any(|x| x == CLAUDE);
         let (mut off, claude_off) = match sent(body, "off")? {
@@ -258,7 +291,17 @@ static WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// short.
 pub fn put(root: &Path, body: &Value, here: &Here, project: impl FnOnce(Choice) -> Choice) -> Result<Choice, (u16, String)> {
     let _g = WRITE.lock().unwrap_or_else(|e| e.into_inner());
-    let next = project(Choice::load(root)).merged(body, here).map_err(|e| (400, e))?;
+    let current = project(Choice::load(root).map_err(|_| (500, "Could not read floating-ais.json".to_string()))?);
+    let next = current.merged(body, here).map_err(|e| (400, e))?;
+    if here.personal {
+        // Compare only the visible slots. A change to another board's hidden
+        // choices is already preserved by merging into the locked file.
+        let visible: Vec<_> = current.order.iter().filter(|id| here.listed.contains(id))
+            .map(|id| json!([id, current.on.contains(id)])).collect();
+        if body.get("expected") != Some(&Value::Array(visible)) {
+            return Err((409, "Floating chats changed. Check the updated list and try again.".into()));
+        }
+    }
     next.save(root).map_err(|e| (500, format!("Could not save the floating AIs: {e}")))?;
     Ok(next)
 }
@@ -275,7 +318,7 @@ mod tests {
     }
 
     fn here(listed: &[&str]) -> Here {
-        Here { listed: v(listed) }
+        Here { listed: v(listed), personal: false }
     }
 
     /// The list as shown, a "-" after each one that is off.
@@ -356,11 +399,27 @@ mod tests {
         let c = Choice { off: v(&["grok"]), on: vec![], order: v(&["codex"]) };
         c.save(&d).unwrap();
         assert_eq!(std::fs::read_to_string(d.join(FILE)).unwrap(), "{\n  \"off\": [\n    \"grok\"\n  ],\n  \"order\": [\n    \"codex\"\n  ]\n}\n");
-        assert_eq!(Choice::load(&d), c);
+        assert_eq!(Choice::load(&d).unwrap(), c);
         let c = Choice { on: v(&["teammate:qa"]), ..c };
         c.save(&d).unwrap();
-        assert_eq!(Choice::load(&d), c);
-        assert_eq!(Choice::load(&d.join("none")), Choice::default());
+        assert_eq!(Choice::load(&d).unwrap(), c);
+        assert_eq!(Choice::load(&d.join("none")).unwrap(), Choice::default());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn saving_visible_teammates_keeps_hidden_slots_and_choices() {
+        let here = Here { personal: true, listed: v(&["teammate:a","teammate:b"]) };
+        let original = Choice::from_json(&json!({
+            "order":["teammate:a","teammate:hidden","teammate:b"],
+            "on":["teammate:hidden","teammate:b"]
+        }));
+        let moved = original.merged(&json!({"order":["teammate:b","teammate:a"]}), &here).unwrap();
+        assert_eq!(moved.order, ["teammate:b","teammate:hidden","teammate:a"]);
+        assert_eq!(moved.on, original.on);
+        assert_eq!(moved.merged(&json!({"on":[]}), &here).unwrap().on, ["teammate:hidden"]);
+        for bad in ["claude","teammate:hidden","teammate:unknown"] {
+            assert!(original.merged(&json!({"on":[bad]}), &here).is_err());
+        }
     }
 }

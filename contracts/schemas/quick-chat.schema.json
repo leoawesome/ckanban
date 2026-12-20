@@ -89,13 +89,13 @@
       "required": ["error", "code", "ai", "offer", "unsent"],
       "properties": {
         "error": { "type": "string" },
-        "code": { "type": "string", "enum": ["account-out", "account-signed-out", "account-gone"] },
+        "code": { "type": "string", "enum": ["account-out", "account-signed-out", "account-gone", "owner-missing"] },
         "ai": { "type": "string" },
         "until": { "type": ["string", "null"] },
         "offer": { "type": ["object", "null"], "additionalProperties": true },
         "unsent": { "type": "string" }
       },
-      "description": "A reply that didn't start, or stopped at a limit, because the AI is out of usage or signed out: the 409 AccountBlock body plus the message that would go on (cleared by the next message). account-gone and a filled offer: older versions."
+      "description": "A reply that didn't start, or stopped at a limit, because the teammate is missing or the agent is out of usage or signed out: the 409 AccountBlock body plus the message that would go on (cleared by the next message). account-gone and a filled offer: older versions."
     },
     "ai": {
       "type": "string",
@@ -148,9 +148,19 @@
     "pending": {
       "type": "array",
       "items": {
-        "type": "string"
+        "oneOf": [
+          { "type": "string" },
+          { "type": "object", "required": ["face", "prompt"], "properties": { "face": { "type": "string" }, "prompt": { "type": "string" } } }
+        ]
       },
-      "description": "Messages held while a restart was pending: the next start sends them."
+      "description": "Queued messages checked against the current recipient before dispatch."
+    },
+    "held": {
+      "type": "array",
+      "items": {
+        "type": "object", "required": ["face", "prompt"],
+        "properties": { "face": { "type": ["string", "null"] }, "prompt": { "type": "string" } }
+      }
     },
     "interrupted": {
       "type": [
@@ -160,6 +170,7 @@
       "additionalProperties": true,
       "description": "A reply a restart cut off: recover() continues it. prompt: Claude never got the message, so it goes again.",
       "properties": {
+        "face": { "type": "string" },
         "prompt": {
           "type": "string"
         }

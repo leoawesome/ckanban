@@ -89,7 +89,7 @@ describe("the strip", () => {
     expect(view({ status: "ready", desk: { who: null, state: "empty" } })).toMatchObject({ who: null, title: "Nobody sits here yet", act: "signin" });
     const done: DeskTicket = { status: "review", runStartedAt: T(13, 0), runEndedAt: T(13, 34), runPlan: { ...plan, runStartedAt: T(13), items: plan.items.map((i) => ({ ...i, state: "done" })) }, desk: { who: "codex", state: "done" } };
     expect(view(done)).toMatchObject({ title: "@codex finished", sub: "4 of 4 steps in 34 min", edge: { done: 4, steps: 4 } });
-    expect(view({ status: "backlog" })).toMatchObject({ title: "@claude starts here", sub: "Not started yet", act: null });
+    expect(view({ status: "backlog" })).toMatchObject({ who: null, title: "Nobody sits here yet", act: "carry" });
   });
 });
 
@@ -103,7 +103,7 @@ describe("the card", () => {
     expect(card({ status: "review", desk: { who: "qa", state: "done" } })).toMatchObject({ word: "Ready for you", state: "done", warn: false });
     expect(card({ status: "review", desk: { who: "qa", state: "meeting", meeting: { id: "h", done: 3, total: 4 } } })).toMatchObject({ word: "Waiting for review", note: "3 of 4 done" });
     expect(card({ status: "ready", desk: { who: null, state: "empty" } })).toMatchObject({ who: null, word: "Nobody sits here yet" });
-    expect(card({ status: "backlog" })).toMatchObject({ word: "Starts here", note: "", edge: null });
+    expect(card({ status: "backlog" })).toMatchObject({ who: null, word: "Nobody sits here yet", edge: null });
   });
   test("what exactly it needs, when that isn't a plain answer", () => {
     const need = (label: string) => card({ status: "review", desk: { who: "qa", state: "need" }, attention: { kind: "questions", label } }).note;

@@ -192,7 +192,7 @@ export function TeamSquads({ slug, squads, loading, filtered, presets, usage, st
       {squads.map((t) => (
         <button key={t.name} type="button" className="tp-ln" onClick={() => setOpened(t.name)}>
           <span className="tp-ln-n"><span className="tp-ln-t">{t.label}</span>{t.description && <small className="tp-clamp2">{t.description}</small>}</span>
-          <FaceStack mates={t.roster.map((e) => deskMate(data?.bots.find(b => b.botId === e.botId)?.name ?? e.preset ?? e.handle ?? e.role ?? "agent", { saved }))} size={28} max={6} still label={`${t.roster.length} in it`} />
+          <FaceStack mates={t.roster.map((e) => deskMate(e.botId ?? e.preset ?? e.handle ?? e.role ?? "agent", { saved }))} size={28} max={6} still label={`${t.roster.length} in it`} />
         </button>
       ))}
       <div className="tp-act"><button type="button" className="btn" onClick={() => edit(null)}><PlusIcon size={16} /> New squad</button></div>
@@ -205,7 +205,7 @@ export function TeamSquads({ slug, squads, loading, filtered, presets, usage, st
             const p = presets?.find((x) => x.name === who);
             return (
               <div key={i} className="tp-ln">
-                <DeskFace mate={deskMate(who, { ai: p?.provider ?? null, saved })} size={40} still />
+                <DeskFace mate={deskMate(e.botId ?? who, { ai: p?.provider ?? null, saved })} size={40} still />
                 <span className="tp-ln-n"><span className="tp-ln-t">{sessionName(e, data)}{e.unavailable && " · Unavailable"}{e.count && e.count > 1 ? ` ×${e.count}` : ""}{e.host ? " (runs it)" : ""}</span>
                   {(e.prompt || e.focus || p?.about) && <small>{e.prompt || e.focus || p?.about}</small>}</span>
               </div>

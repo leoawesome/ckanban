@@ -45,7 +45,7 @@ test("same board choice: all four AIs get the same board browsers", async () => 
   const want = [`browser-${shop}`];
 
   // A Claude task following the board's choice.
-  const claude = (await d.api("POST", `/api/profiles/${SLUG}/tickets`, { title: "Claude task", body: "x" })).data.id as string;
+  const claude = (await d.api("POST", `/api/profiles/${SLUG}/tickets`, { teammate: defaultId, title: "Claude task", body: "x" })).data.id as string;
   const argsFile = d.env.FAKE_ARGS_FILE;
   const calls = () => (existsSync(argsFile) ? readFileSync(argsFile, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
   expect((await d.api("POST", `${T(claude)}/chat`, { text: "go" })).status).toBe(202);
@@ -61,7 +61,7 @@ test("same board choice: all four AIs get the same board browsers", async () => 
   expect(run.args).toContain("--chrome");
 
   // A Codex task on the same board, following the same choice.
-  const codex = (await d.api("POST", `/api/profiles/${SLUG}/tickets`, { title: "Codex task RESULT-DONE", body: "x", provider: "codex", model: "gpt-fake-1", effort: "low" })).data.id as string;
+  const codex = (await d.api("POST", `/api/profiles/${SLUG}/tickets`, { teammate: fixtureBot(d, "codex"), title: "Codex task RESULT-DONE", body: "x", provider: "codex", model: "gpt-fake-1", effort: "low" })).data.id as string;
   expect((await d.api("POST", `${T(codex)}/chat`, { text: "go" })).status).toBe(202);
   const start = await until(
     () => (readJsonl(d.env.FAKE_CODEX_LOG) as any[]).find((l) => l.method === "thread/start" && l.params.config?.mcp_servers?.ckanban?.env?.CKANBAN_TICKET === `${SLUG}/${codex}`) ?? null,
@@ -77,7 +77,7 @@ const acpServers = (row: any) => Object.fromEntries(row.params.mcpServers.map((s
 
 for (const ai of ["gemini", "grok"]) {
   test(`${ai} ticket inherits only the selected browser`, async () => {
-    const id = (await d.api("POST", `/api/profiles/${SLUG}/tickets`, { title: "Browser RESULT-DONE", body: "x", provider: ai, model: ai + "-fake", effort: "low" })).data.id;
+    const id = (await d.api("POST", `/api/profiles/${SLUG}/tickets`, { teammate: fixtureBot(d, ai), title: "Browser RESULT-DONE", body: "x", provider: ai, model: ai + "-fake", effort: "low" })).data.id;
     expect((await d.api("POST", `${T(id)}/chat`, { text: "go" })).status).toBe(202);
     const prompt = await until(() => rows(acpFile(ai)).find(l => l.method === "session/prompt") ?? null, 30000, "ticket prompt");
     expect(browserKeys(acpServers(rows(acpFile(ai)).find(l => l.method === "session/new")))).toEqual(["browser-shop-whatsapp"]);

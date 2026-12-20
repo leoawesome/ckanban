@@ -147,6 +147,18 @@ pub fn read_json(file: &Path) -> io::Result<Option<Value>> {
     }
 }
 
+/// Read before replacing a settings file. Only an absent directory entry means
+/// no choices yet. In particular, never replace a broken link with defaults.
+pub fn read_settings(file: &Path) -> io::Result<Option<Value>> {
+    match fs::symlink_metadata(file) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+        Ok(m) if !m.is_file() => return Err(io::Error::other("Expected a regular settings file")),
+        Ok(_) => {}
+    }
+    Ok(Some(serde_json::from_slice(&fs::read(file)?)?))
+}
+
 /// Writes `v` in the file's format.
 pub fn write_json(file: &Path, v: &Value, format: Format) -> io::Result<()> {
     write_text(file, render(v, format).as_bytes(), format.replace, format.private)
