@@ -2,6 +2,7 @@
 import { Select } from "../../components/Select";
 import { useEffect, useRef, useState } from "react";
 import { api, type Profile } from "../../lib/api";
+import { useKeepFocusVisible } from "../../hooks/useKeepFocusVisible";
 import { AI_NAMES } from "../../lib/aiModels";
 import { tildePath } from "../../app/appState";
 import { useProviders } from "../../hooks/useProviders";
@@ -182,10 +183,12 @@ function Editor({ data, page }: { data: Defaults; page: BoardProps | TeamProps }
   const note = f.err ?? (problem ? problemText(problem) : n ? unsavedText(n) : saved ? SAVED_NOTE : IDLE_NOTE);
   const tone = f.err ? " err" : problem ? " why" : n ? " dirty" : saved ? " saved" : "";
   const footShown = !phone || n > 0 || f.saving || !!f.err || saved;
+  const pane = useRef<HTMLDivElement>(null);
+  useKeepFocusVisible(pane, footShown);
   const scopedTeam = shared && team.list ? { ...team, list: { ...team.list, default: core, teammates: team.list.teammates.filter(m => m.shared) } } : team;
   const form = (
       <form className="bset-form" onSubmit={save}>
-        <div className="bset-pane" {...(f.saving ? { inert: "" } : {})}>
+        <div ref={pane} className="bset-pane" {...(f.saving ? { inert: "" } : {})}>
           <div className="bset-content">
             {!embedded && <>
               <GeneralSection f={f} ticketCount={ticketCount} onDelete={() => setConfirmDelete(true)} />

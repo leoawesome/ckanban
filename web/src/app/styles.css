@@ -9264,6 +9264,9 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 }
 .board.bento .tile-count.needs-you::before { display: none; }
 .tile-hint { color: var(--muted); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+/* A narrow tile gives up its hint before its name: the name never shrinks, the hint ellipsizes away. */
+.tile-head > .column-title { flex-shrink: 0; }
+.tile-head > .tile-hint { flex-shrink: 1; }
 .board.bento .column-body { flex: none; max-height: min(640px, 72vh); overflow-y: auto; padding: 0 var(--sp-3) var(--sp-3); gap: var(--sp-3); min-height: 0; }
 .board.bento .column.peek .column-body { max-height: none; overflow: visible; }
 .tile-more { align-self: flex-start; min-height: var(--tap); padding: 0 var(--sp-3); color: var(--tile-c); font-weight: 600; }
