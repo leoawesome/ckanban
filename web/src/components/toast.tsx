@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
-import { hiddenOldest } from "./toastFit";
+import { planStack } from "./toastFit";
 import { PHONE_QUERY } from "../hooks/usePhone";
 import { CloseIcon } from "./icons";
 import { KeyHint } from "./KeyHint";
@@ -31,11 +31,15 @@ const paused = new Map<number, number>();
 const emit = () => subs.forEach((f) => f());
 let touch: { x: number; y: number } | null = null;
 
+// Messages hidden because the stack can't fit (fitStack): their clocks stop until they show again.
+const held = new Set<number>();
+
 function forget(id: number) {
   clearTimeout(timers.get(id));
   timers.delete(id);
   deadlines.delete(id);
   paused.delete(id);
+  held.delete(id);
 }
 
 export function dismissToast(id: number) {
@@ -75,6 +79,27 @@ function resume(id: number) {
   arm(id, Math.max(left, 1000));
 }
 
+/**
+ * The ids the stack hides right now. A hidden message's clock stops (no Undo runs out unseen); when it shows again it
+ * gets its full time back, as its time-left bar starts over. Exported for the tests.
+ */
+export function holdHidden(ids: number[]) {
+  for (const id of ids) {
+    if (held.has(id) || !deadlines.has(id)) continue;
+    clearTimeout(timers.get(id));
+    timers.delete(id);
+    deadlines.delete(id);
+    paused.delete(id);
+    held.add(id);
+  }
+  for (const id of [...held]) {
+    if (ids.includes(id)) continue;
+    held.delete(id);
+    const t = toasts.find((x) => x.id === id);
+    if (t && !t.leaving && t.ms > 0) arm(id, t.ms);
+  }
+}
+
 /** Small message at the bottom of the screen. Info goes after 4s, one with Undo after 8s; errors stay until closed. */
 export function toast(text: ReactNode, opts: { tone?: Tone; action?: Toast["action"]; ms?: number } = {}): number {
   const tone = opts.tone ?? "info";
@@ -109,14 +134,20 @@ export function undoLatest(): boolean {
  * the stack is a polite region, and errors are also spoken at once through the assertive region beside it.
  */
 /**
- * Keeps the stack between the top bar and the dock (or, on phones, between the top bar and the bottom tabs): the oldest
- * messages are hidden while they don't fit, and come back as newer ones go (pass 9: three long Undo messages at 844x390
- * reached off the top of the screen). Works on the DOM before paint, so nothing flickers.
+ * Keeps the stack between the top bar and the dock (or, on phones, between the top bar and the bottom tabs; pass 9:
+ * three long Undo messages at 844x390 reached off the top of the screen). When it can't fit, every message is cut to
+ * one line; if that still can't fit, the oldest hide behind a "+N more" line with their clocks stopped, and come back
+ * as newer ones go. Works on the DOM before paint, so nothing flickers.
  */
 function fitStack(stack: HTMLElement) {
-  const items = [...stack.children] as HTMLElement[];
+  const items = [...stack.querySelectorAll<HTMLElement>(":scope > .toast")];
+  const more = stack.querySelector<HTMLElement>(":scope > .toast-more");
   for (const el of items) el.classList.remove("toast-hidden");
-  if (items.length < 2) return;
+  stack.classList.remove("compact");
+  if (more) more.hidden = false;
+  const moreHeight = more?.offsetHeight ?? 0;
+  if (more) more.hidden = true;
+  if (items.length < 2) return holdHidden([]);
   const box = stack.getBoundingClientRect();
   const style = getComputedStyle(stack);
   const gap = parseFloat(style.rowGap) || 0;
@@ -137,8 +168,17 @@ function fitStack(stack: HTMLElement) {
     const tabs = edge(".phone-nav");
     room = (tabs ? tabs.top : window.innerHeight) - box.top - gap;
   }
-  const hide = hiddenOldest(items.map((el) => el.offsetHeight), room, gap);
+  const { compact, hide } = planStack((cut) => {
+    stack.classList.toggle("compact", cut);
+    return items.map((el) => el.offsetHeight);
+  }, room, gap, moreHeight);
+  stack.classList.toggle("compact", compact);
   for (const el of items.slice(0, hide)) el.classList.add("toast-hidden");
+  if (more) {
+    more.hidden = !hide;
+    more.textContent = hide ? `+${hide} more · ${hide === 1 ? "shows" : "show"} when one closes` : "";
+  }
+  holdHidden(items.slice(0, hide).map((el) => Number(el.dataset.id)));
 }
 
 export function Toaster() {
@@ -158,8 +198,10 @@ export function Toaster() {
     <>
       <div className="sr-only" aria-live="assertive" aria-atomic="true">{errors.length ? errors[errors.length - 1].text : null}</div>
       <div className="toaster" ref={stack} aria-live="polite" aria-relevant="additions text">
+        {/* "+N more": hidden oldest messages wait here with their clocks stopped; fitStack fills it in. */}
+        <div className="toast-more" hidden />
         {list.map((t) => (
-          <div key={t.id} className={`toast ${t.tone}${t.leaving ? " leaving" : ""}${t.action ? " has-life" : ""}`}
+          <div key={t.id} data-id={t.id} className={`toast ${t.tone}${t.leaving ? " leaving" : ""}${t.action ? " has-life" : ""}`}
             onMouseEnter={() => pause(t.id)} onMouseLeave={(e) => { if (!e.currentTarget.contains(document.activeElement)) resume(t.id); }}
             onFocus={() => pause(t.id)} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) resume(t.id); }}
             // Phone: swipe it up (or sideways) to dismiss.

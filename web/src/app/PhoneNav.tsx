@@ -45,8 +45,20 @@ export function PhoneNav({ tab, onTab, onTools, onMore, toolsAlert, toolsNews, t
       <span className="pn-label">{label}</span>
     </button>
   );
+  // Short screens pin Save and other footers just above the bar: publish its height as --phone-nav-h (styles.css).
+  const nav = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const el = nav.current;
+    if (!el) return;
+    const root = document.documentElement;
+    const set = () => root.style.setProperty("--phone-nav-h", `${el.offsetHeight}px`);
+    set();
+    const watch = typeof ResizeObserver === "function" ? new ResizeObserver(set) : null;
+    watch?.observe(el);
+    return () => { watch?.disconnect(); root.style.removeProperty("--phone-nav-h"); };
+  }, []);
   return (
-    <nav className="phone-nav" aria-label="Sections">
+    <nav ref={nav} className="phone-nav" aria-label="Sections">
       {item("Board", <BoardIcon size={20} />, tab === "board", () => onTab("board"))}
       {item("Ask", <ChatIcon size={20} />, tab === "ask", () => onTab("ask"), askNews && <span className="pn-dot" />, askNews ? "a new reply" : undefined)}
       {item("Team", <TeamIcon size={20} />, tab === "team", () => onTab("team"), teamNews && <span className="pn-dot" />, teamNews)}

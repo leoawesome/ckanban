@@ -8,6 +8,8 @@
   --shell-height: 78px;
   --shell-phone: 64px;
   --nav-height: 40px;
+  /* The phone bar's height, measured by PhoneNav.tsx while it shows (0 without one); short screens pin above it. */
+  --phone-nav-h: 0px;
   /* Orca: deep navy ink on a cool white page, white tiles, one lime pop (New ticket, the dock's selected dot). */
   --bg: #f6f7f9;
   /* The black avatar tile's edge: none on light pages, faint on dark ones (AvatarFrame.tsx). */
@@ -3200,6 +3202,14 @@ button.badge.job-chip:hover { filter: brightness(0.96); text-decoration: underli
    long messages stays short; toast.tsx also hides the oldest ones while the stack can't fit under the top bar. */
 .toast:not(.error) .toast-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .toast.toast-hidden { display: none; }
+/* When the stack can't fit (toast.tsx fitStack): every message cut to one line first, then "+N more" for the oldest,
+   whose clocks stop while hidden. */
+.toaster.compact .toast:not(.error) .toast-text { -webkit-line-clamp: 1; }
+.toast-more {
+  align-self: center; padding: var(--sp-1) var(--sp-3h); border-radius: var(--r-pill); font-size: var(--fs-xs); font-weight: 600;
+  background: var(--surface); color: var(--text); border: 1px solid var(--border); box-shadow: var(--shadow-sm);
+}
+.toast-more[hidden] { display: none; }
 .toast-text code { background: color-mix(in srgb, currentColor 15%, transparent); padding: 0 var(--sp-2); border-radius: var(--r-sm); }
 .toast-action { border: 0; background: none; color: inherit; font-weight: 700; cursor: pointer; min-height: var(--sp-6); padding: var(--sp-1) var(--sp-2h); border-radius: var(--r-sm); text-decoration: underline; }
 .toast .icon-btn { color: inherit; opacity: 0.7; width: 24px; height: 24px; }
@@ -9372,6 +9382,9 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 @media (hover: hover) { .dock-item:hover { transform: translateY(-4px) scale(1.08); } }
 .dock-item:active { transform: scale(0.95); }
 .dock-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+/* An open floating chat may cover the dock (short screens, a wide chat): a dock button with keyboard focus lifts the
+   whole dock above the chat, so focus never moves through controls nobody can see (pass 10). */
+.dock:has(:focus-visible) { z-index: calc(var(--z-ai-float) + 1); }
 /* The place showing: a lime dot with an ink edge under its tile (the edge keeps it 3:1 on the light dock). */
 .dock-item.on::after {
   content: ""; position: absolute; bottom: calc(-1 * var(--sp-3)); left: calc(50% - 3px); width: 6px; height: 6px; border-radius: 50%;
@@ -9458,6 +9471,29 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
   .app .app-col > .board.bento .column-body { max-height: none; overflow: visible; }
   /* The phone bar sits after the board in the same column: it stays pinned at the bottom while the board scrolls. */
   .app-col:has(> .board.bento) > .phone-nav { position: sticky; bottom: 0; z-index: var(--z-raised); }
+}
+/* Short screens, the other pages (Schedules, Automations, Board settings, Connections, Team): the same one scroller.
+   Notices scroll away, and each page's title, tabs and filters scroll with its list and detail, so the content always
+   gets the height. Board settings keeps its footer (Save) pinned just above the phone bar; --phone-nav-h is the bar's
+   measured height (PhoneNav.tsx), 0 on computers, where the column already ends above the dock. */
+@media (max-height: 480px) {
+  .app-col:has(> :is(.routine-page, .settings-page, .phone-team)) {
+    overflow-y: auto; overscroll-behavior: contain;
+    scroll-padding-bottom: calc(var(--phone-nav-h) + var(--tap) + var(--sp-6));
+  }
+  .app-col > :is(.routine-page, .settings-page, .phone-team) { flex: none; min-height: calc(100% - var(--phone-nav-h)); overflow: visible; }
+  .app-col > .phone-team .tp-list { overflow: visible; }
+  .app-col > :is(.settings-page, .phone-team) .bset-foot { position: sticky; bottom: var(--phone-nav-h); z-index: var(--z-raised); }
+  .app-col:has(> :is(.routine-page, .settings-page, .phone-team)) > .phone-nav { position: sticky; bottom: 0; z-index: var(--z-raised); }
+}
+/* Phone widths show the list or one schedule: it flows with the page. Computers show both side by side: once the
+   notices scroll away the page fills the column and each pane scrolls on its own, so a schedule picked low in a long
+   list still shows its detail from the top. */
+@media (max-height: 480px) and (max-width: 720px) {
+  .app-col > .routine-page :is(.routine-columns, .routine-list, .routine-content) { flex-shrink: 0; overflow: visible; }
+}
+@media (max-height: 480px) and (min-width: 721px) {
+  .app-col > .routine-page { height: 100%; }
 }
 /* Short screens: the open chat window may also use the dock's strip (it covers the dock only while open; minimise
    brings it back), so a draft, Send and a few lines of the conversation all fit. */

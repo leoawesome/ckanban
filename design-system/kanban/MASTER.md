@@ -316,7 +316,7 @@ Small numbers (0 to 7) only order parts inside one component (a resize handle ov
 
 **Who starts at the desk** (`features/board/WhoStarts.tsx`, `.who-*`). New ticket uses the board default and compact FaceRow, with the selected face outlined and checked. The primary action names the teammate. Show an availability note if they cannot start. Keep Ask first and Just do it visible below the faces and both actions on one row.
 
-**Toasts.** Bottom centre above the dock's strip (desktop, `--dock-room`), or under the phone top bar (`--shell-phone`), clear of the bottom nav (phone); they never cover navigation. `role="status"` (`role="alert"` for errors), never takes focus. 4s for info, 8s when there is an Undo, errors stay until closed. Max 3 stacked; info and Undo text is cut to two lines at every width, and while the stack can't fit between the top bar and the dock (or the phone's bottom tabs) the oldest messages hide until newer ones go. Close button 32px / 44px phone.
+**Toasts.** Bottom centre above the dock's strip (desktop, `--dock-room`), or under the phone top bar (`--shell-phone`), clear of the bottom nav (phone); they never cover navigation. `role="status"` (`role="alert"` for errors), never takes focus. 4s for info, 8s when there is an Undo, errors stay until closed. Max 3 stacked; info and Undo text is cut to two lines at every width, and while the stack can't fit between the top bar and the dock (or the phone's bottom tabs) every message is cut to one line; if that still can't fit, the oldest hide behind a "+N more" line with their timers stopped, and come back with their full time as newer ones go. Close button 32px / 44px phone.
 
 **Empty and loading states.** Empty: what goes here, why it's empty, one action. Loading under 300ms shows nothing; under 1s a quiet spinner; longer shows skeletons; past 10s says what it is waiting for and offers Retry.
 
@@ -328,6 +328,7 @@ Small numbers (0 to 7) only order parts inside one component (a resize handle ov
 - No sideways scroll at 375-390px; the board stacks its tiles (Need me, In progress, then three count tiles).
 - Fixed bars respect `env(safe-area-inset-*)`; scroll content gets padding so nothing hides behind the bottom nav or the message box.
 - `100dvh`, never `100vh`.
+- Short screens (`max-height: 480px`, a phone or small window on its side): the board column is one scroller on every page. Notices, page titles, tabs and filters scroll away with the content; only the phone bar and a form's Save footer stay pinned (the footer sits on `--phone-nav-h`, the bar's measured height, 0 without a bar).
 - Bottom nav: 5 items (Board, Ask, Team, Tools, More), icon plus label, label 12px, active item in `--accent-text` with a filled icon. No floating chat faces on phone: chats open from Ask.
 - No hover-only controls: anything revealed on hover on desktop is always shown on phone.
 - Phone top bar: board picker, then search, Inbox (count badge, `--badge` red while an urgent alert waits), Alerts bell, New ticket (lime); each 44px, fits at 375px with a long board name.
