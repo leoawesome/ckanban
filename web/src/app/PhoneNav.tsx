@@ -1,13 +1,13 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useWantUsage } from "../hooks/useProviders";
 import type { MenuItem } from "./HeaderMenu";
-import { PanelsIcon, TeamIcon, BoardIcon, ChatIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, MoreIcon } from "../components/icons";
+import { PanelsIcon, TeamIcon, BoardIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, InboxIcon, MoreIcon } from "../components/icons";
 import { useBackEntry } from "./backEntry";
 import { useFocusTrap, useLayer } from "../lib/layers";
 import { useBackdropClose, useSwipeClose } from "../lib/sheet";
 import { usePhone } from "../hooks/usePhone";
 
-/** The screens the bottom bar switches between. */
+/** The screens the bottom bar switches between, and "ask": a teammate's full-screen chat, opened from its face. */
 export type PhoneTab = "board" | "inbox" | "ask" | "team" | "settings" | "connections";
 /** Each screen's name, for back buttons that return to it ("‹ Inbox"). */
 export const PHONE_TAB_NAMES: Record<PhoneTab, string> = { board: "Board", inbox: "Inbox", ask: "Ask", team: "Team", settings: "Board settings", connections: "Connections" };
@@ -22,15 +22,17 @@ export function inboxTabSays(alerts: number, tickets: number): string | undefine
 }
 
 /**
- * The phone's bottom bar: five labelled places (Board, Ask, Team, Tools, More). Inbox, Alerts, search and New ticket
- * sit in the top bar; the chats open from Ask (phones have no floating faces).
+ * The phone's bottom bar: five labelled places (Board, Inbox, Team, Tools, More). Search, Alerts and New ticket sit in
+ * the top bar; the chats open from the teammates' faces floating over the board (FloatingChats.tsx).
  */
-export function PhoneNav({ tab, onTab, onTools, onMore, toolsAlert, toolsNews, teamNews, askNews }: {
+export function PhoneNav({ tab, onTab, alerts, inbox, onTools, onMore, toolsAlert, toolsNews, teamNews }: {
   /** The tab showing; null while Alerts or a message page covers them (none is marked current). */
   tab: PhoneTab | null;
   onTab: (t: PhoneTab) => void;
-  /** A chat has a reply the user hasn't seen. */
-  askNews?: boolean;
+  /** Urgent alerts waiting on the user. */
+  alerts: number;
+  /** Tickets that need the user, on every board. */
+  inbox: number;
   onTools: () => void;
   onMore: () => void;
   toolsAlert: boolean;
@@ -57,10 +59,13 @@ export function PhoneNav({ tab, onTab, onTools, onMore, toolsAlert, toolsNews, t
     watch?.observe(el);
     return () => { watch?.disconnect(); root.style.removeProperty("--phone-nav-h"); };
   }, []);
+  const total = alerts + inbox;
   return (
     <nav ref={nav} className="phone-nav" aria-label="Sections">
       {item("Board", <BoardIcon size={20} />, tab === "board", () => onTab("board"))}
-      {item("Ask", <ChatIcon size={20} />, tab === "ask", () => onTab("ask"), askNews && <span className="pn-dot" />, askNews ? "a new reply" : undefined)}
+      {item("Inbox", <InboxIcon size={20} />, tab === "inbox", () => onTab("inbox"),
+        total > 0 && <span className={`pn-badge${alerts > 0 ? " urgent" : ""}`}>{total > 99 ? "99+" : total}</span>,
+        inboxTabSays(alerts, inbox))}
       {item("Team", <TeamIcon size={20} />, tab === "team", () => onTab("team"), teamNews && <span className="pn-dot" />, teamNews)}
       {item("Tools", <PanelsIcon size={20} />, false, onTools, toolsAlert && <span className="pn-dot" />, toolsAlert ? toolsNews ?? "something needs attention" : undefined)}
       {item("More", <MoreIcon size={20} />, false, onMore)}

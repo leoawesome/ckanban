@@ -10,6 +10,8 @@
   --nav-height: 40px;
   /* The phone bar's height, measured by PhoneNav.tsx while it shows (0 without one); short screens pin above it. */
   --phone-nav-h: 0px;
+  /* The phone's floating faces' height (FloatingChats.tsx sets it while they show): the board ends with that much room. */
+  --ai-stack-h: 0px;
   /* Orca: deep navy ink on a cool white page, white tiles, one lime pop (New ticket, the dock's selected dot). */
   --bg: #f6f7f9;
   /* The black avatar tile's edge: none on light pages, faint on dark ones (AvatarFrame.tsx). */
@@ -5008,23 +5010,17 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
 .qc-phone .qc-block .btn { min-height: var(--tap); }
 
 @media (max-width: 720px) {
+  /* Over the board only (App.tsx), just above the bottom bar. While anything scrolls they fade out and let taps
+     through (FloatingChats.tsx), so a card's button passing under them stays reachable. */
   .ai-stack {
     right: max(var(--sp-3h), env(safe-area-inset-right));
-    bottom: calc(var(--ai-face) + var(--sp-5) + max(var(--sp-3), env(safe-area-inset-bottom)));
+    bottom: calc(var(--phone-nav-h) + var(--sp-3));
     gap: var(--sp-3);
+    transition: opacity var(--dur-base) var(--ease-out);
   }
+  .ai-stack.scrolling { opacity: 0; pointer-events: none; }
+  @media (prefers-reduced-motion: reduce) { .ai-stack { transition: none; } }
   .ai-stack .ai-tip { display: none; }
-  /* Keep the same faces and order in one row above navigation on scrolling tool pages. */
-  /* A ticket hides the faces. Keep their space so the routine cannot scroll back from the bottom. */
-  .app-row:has(.ai-fab) .connections-page, .app-row[data-floating-chats] .routine-page {
-    margin-bottom: calc(var(--ai-face) + var(--sp-6));
-  }
-  .app-row:has(.connections-page, .routine-page) .ai-stack { flex-direction: row; }
-  .app-row:has(.connections-page, .routine-page) .ai-more-wrap { position: static; }
-  .app-row:has(.connections-page, .routine-page) .ai-more-menu {
-    right: 0;
-    bottom: calc(100% + var(--sp-3));
-  }
   .ai-stack .ai-more-menu { max-height: 45dvh; overflow-y: auto; max-width: calc(100vw - var(--ai-face) - var(--sp-6) - var(--sp-5)); }
   .app:has(.ai-stack) .push-prompt { right: calc(var(--ai-face) + var(--sp-6)); }
   .app.ask-route .push-prompt { display: none; }
@@ -9419,6 +9415,8 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
     padding: var(--sp-3) max(var(--sp-4), env(safe-area-inset-right)) var(--sp-6) max(var(--sp-4), env(safe-area-inset-left));
   }
   .app:has(.ai-fab) .board.bento { padding-right: max(var(--sp-4), env(safe-area-inset-right)); }
+  /* Room under the last tile for the faces, so the last card's button scrolls clear of them. */
+  .app:has(.ai-fab) .board.bento { padding-bottom: calc(var(--ai-stack-h) + var(--sp-3) + var(--sp-5)); }
   .board.bento .column { flex: none; width: 100%; }
   .app .board.bento > .column > .column-body { max-height: none; overflow: visible; padding-bottom: var(--sp-3); }
   .board.bento .tile-head .column-title { display: block; }

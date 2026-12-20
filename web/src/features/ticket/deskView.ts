@@ -63,6 +63,8 @@ export interface DeskView {
   likely?: DeskOption | null;
   /** The warning under the strip. */
   warn?: string | null;
+  /** It only says again what the ticket's header line says ("Needs your answer"), see stripRepeats. */
+  echo?: boolean;
 }
 
 /** What only the open ticket knows. */
@@ -112,14 +114,15 @@ export function losesLine(o: DeskOption | null | undefined, handle = (id: string
 }
 
 /** Amber states other than a plain question: what happened, then what it waits for. */
-function needWords(who: string, t: DeskTicket, need: DeskSeen["need"]): { title: string; sub: string } {
+function needWords(who: string, t: DeskTicket, need: DeskSeen["need"]): { title: string; sub: string; echo?: boolean } {
   const a = t.attention;
-  if (need) return { title: `@${who} needs your answer`, sub: need.detail };
+  if (need) return { title: `@${who} needs your answer`, sub: need.detail, echo: true };
   if (a?.kind === "failed" || t.outcome === "failed") return { title: `@${who} got stuck`, sub: firstLine(t.error) || "The last try stopped with a problem" };
-  if (a?.kind === "proposal") return { title: `@${who} has a proposal for you`, sub: a.label };
-  if (a?.kind === "reply") return { title: `@${who} answered`, sub: "Read it and say what's next" };
-  if (a?.kind === "blocked" && a.label !== "Blocked") return { title: `@${who} can't go on`, sub: a.label };
-  return { title: `@${who} needs your answer`, sub: a && !ASKED_IN_WORDS.has(a.label) && a.label !== "Blocked" ? a.label : "It asked you something" };
+  // The header line shows the attention's own label: a sub that is that label only repeats it.
+  if (a?.kind === "proposal") return { title: `@${who} has a proposal for you`, sub: a.label, echo: true };
+  if (a?.kind === "reply") return { title: `@${who} answered`, sub: "Read it and say what's next", echo: true };
+  if (a?.kind === "blocked" && a.label !== "Blocked") return { title: `@${who} can't go on`, sub: a.label, echo: true };
+  return { title: `@${who} needs your answer`, sub: a && !ASKED_IN_WORDS.has(a.label) && a.label !== "Blocked" ? a.label : "It asked you something", echo: true };
 }
 const firstLine = (s: string | null | undefined) => cut((s ?? "").trim().split("\n")[0], 80);
 
@@ -143,7 +146,7 @@ export function deskView(t: DeskTicket, ai: string, seen: DeskSeen): DeskView {
     const sub = quiet || (step ? `${step}${time ? `${phone || !s.text ? "," : "."} ${time}` : ""}` : time ? `Working for ${time}` : "Reading the ticket");
     return view("working", `@${who} is working`, sub, "working", m ? "look" : "call");
   }
-  if (seen.need && d.state !== "rest" && d.state !== "pick") return view("needs", `@${who} needs your answer`, seen.need.detail, "needs", "answer");
+  if (seen.need && d.state !== "rest" && d.state !== "pick") return { ...view("needs", `@${who} needs your answer`, seen.need.detail, "needs", "answer"), echo: true };
   // A meeting the ticket waits for; the one who sits here may rest meanwhile.
   if (m && (d.state === "meeting" || d.state === "idle" || d.state === "done" || d.state === "rest")) {
     const resting = d.state === "rest" || d.byItself != null;
@@ -175,7 +178,7 @@ export function deskView(t: DeskTicket, ai: string, seen: DeskSeen): DeskView {
   if (d.state === "back") return view("needs", `@${who} needs your answer`, "The meeting asks you something", "needs", "answer");
   if (d.state === "need") {
     const w = needWords(who, t, null);
-    return view("needs", w.title, w.sub, "needs", "answer");
+    return { ...view("needs", w.title, w.sub, "needs", "answer"), ...(w.echo && { echo: true }) };
   }
   if (canResume(t)) return view("plain", "Paused", "Waiting for you to resume.", "idle", "call");
   if (d.state === "done") {
@@ -192,6 +195,16 @@ function idleWords(t: DeskTicket, s: { steps: number; done: number }): string {
   if (t.outcome === "stopped") return s.steps ? `Stopped, ${s.done} of ${s.steps} steps done` : "Stopped";
   if (s.steps && s.done < s.steps) return `${s.done} of ${s.steps} steps done`;
   return t.status === "planning" ? "Talk the ticket through below" : "Waits for your next message";
+}
+
+/**
+ * The open ticket leaves out a strip that only repeats its header line ("@claude · Needs your answer"; the answer box
+ * says it waits too), so the chat keeps the room. A strip with a button, a warning or people in it stays, and so does
+ * anything the header doesn't say: a failure's reason, a meeting's findings. Working and finished never come here:
+ * outside the phone's title sheet the strip only shows when the user must act (TicketDesk.tsx).
+ */
+export function stripRepeats(v: DeskView, extra: { button: boolean; people: boolean }): boolean {
+  return !!v.echo && !v.warn && !extra.button && !extra.people;
 }
 
 /** Labels that add nothing to "Needs your answer". */

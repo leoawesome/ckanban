@@ -159,11 +159,56 @@ test("phone chat Back keeps the current routine and list position", async () => 
     window.happyDOM.setInnerWidth(390);
     await find(".phone-nav");
     list.scrollTop = 250;
-    // Phones have no floating faces: the chats open from the Ask tab.
-    (await find(".pn-item:nth-child(2)")).click();
+    // The faces float over the board only: from Schedules a chat opens from More, Chat with….
+    (await find(".pn-item:last-child")).click();
+    await find(".sheet-item");
+    [...document.querySelectorAll<HTMLButtonElement>(".sheet-item")].find((b) => b.textContent === "Chat with…")!.click();
+    (await find(".modal .ai-menu-row")).click();
     (await find('.ask-route [aria-label="Back to Schedules"]')).click();
     await find(".app:not(.ask-route)");
     expect(document.querySelector(".routine-list")?.scrollTop).toBe(250);
+  } finally {
+    root.unmount();
+    window.happyDOM.setInnerWidth(1280);
+    globalThis.fetch = original;
+  }
+});
+
+test("phone: the faces float over the board only, a face opens its chat, and Inbox sits in the bottom bar", async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (path: string) => {
+    const p = new URL(path, location.href).pathname;
+    if (p === "/api/profiles") return Response.json([{ slug: "west", name: "West", path: "/west" }]);
+    if (p.endsWith("/tickets")) return Response.json({ tickets: [], doneTotal: 0 });
+    if (p.endsWith("/teammates")) return Response.json({ teammates: [{ name: "sam", runsOn: { ai: "claude" } }] });
+    if (p === "/api/floating-ais") return Response.json({ ais: [{ id: "teammate:sam", name: "Sam", kind: "claude", floating: true }] });
+    return new Promise(() => {});
+  }) as unknown as typeof fetch;
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  const find = async (selector: string) => {
+    for (let i = 0; i < 100 && !document.querySelector(selector); i++) await Bun.sleep(10);
+    const el = document.querySelector<HTMLElement>(selector);
+    if (!el) throw Error(selector);
+    return el;
+  };
+  const gone = async (selector: string) => {
+    for (let i = 0; i < 100 && document.querySelector(selector); i++) await Bun.sleep(10);
+    expect(document.querySelector(selector)).toBeNull();
+  };
+  try {
+    window.happyDOM.setInnerWidth(390);
+    root.render(createElement(App));
+    await find(".phone-nav");
+    expect([...document.querySelectorAll(".phone-nav .pn-label")].map((l) => l.textContent)).toEqual(["Board", "Inbox", "Team", "Tools", "More"]);
+    expect(document.querySelector('.silver-header [aria-label^="Inbox"]')).toBeNull();
+    (await find('.ai-fab[data-ai="teammate:sam"]')).click();
+    await find(".app.ask-route");
+    await gone(".ai-fab");
+    (await find(".pn-item:first-child")).click();
+    await find('.ai-fab[data-ai="teammate:sam"]');
+    (await find(".pn-item:nth-child(2)")).click();
+    await find(".phone-inbox");
+    await gone(".ai-fab");
   } finally {
     root.unmount();
     window.happyDOM.setInnerWidth(1280);

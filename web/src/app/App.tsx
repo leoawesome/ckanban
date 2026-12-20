@@ -34,7 +34,7 @@ import { OPEN_BROWSERS_EVENT } from "../features/browsers/BrowserChoice";
 import { startPushClient } from "../features/helper/push";
 import { PushPrompt } from "../features/helper/PushPrompt";
 import { PhoneAccessDialog } from "../features/settings/PhoneAccessDialog";
-import { inboxTabSays, MoreSheet, PhoneTools, PHONE_TAB_NAMES, PhoneNav, type PhoneTab } from "./PhoneNav";
+import { MoreSheet, PhoneTools, PHONE_TAB_NAMES, PhoneNav, type PhoneTab } from "./PhoneNav";
 import { PanelButtons } from "./PanelButtons";
 import { Dock } from "../features/dock/Dock";
 import { needsMe } from "../features/board/columns";
@@ -1107,7 +1107,6 @@ export function App() {
     if (!phone && panels.state.open) panels.close();
     if (t === "team" && (phoneTab !== "team" || msgRoute)) setPhoneTeamRequest(liveHuddles ? { action: "huddles", n: Date.now() } : learnedNew ? { action: "learned", n: Date.now() } : null);
     if (msgRoute && backToBoard(history, hashFor(slug)) === "replace") hashMoved();
-    if (t === "ask") setPhoneChat({ slug, id: askAi });
     setPhoneTab(t);
   });
 
@@ -1277,10 +1276,6 @@ export function App() {
           ) : (
             <button className="btn ghost phone-only topbar-icon" aria-label="Search tickets and actions" onClick={() => setCommandBar(true)}><SearchIcon size={20} /></button>
           )}
-          {profile && <button className="btn ghost phone-only topbar-icon" aria-current={inboxOpen || undefined}
-            aria-label={inboxTabSays(alerts, inbox.length) ? `Inbox, ${inboxTabSays(alerts, inbox.length)}` : "Inbox"} onClick={() => showPhoneTab("inbox")}>
-            <InboxIcon size={20} />{total > 0 && <span className={`pn-badge${alerts > 0 ? " urgent" : ""}`} aria-hidden>{total > 99 ? "99+" : total}</span>}
-          </button>}
           <button className="btn ghost phone-only topbar-icon" aria-label={alerts ? `Alerts, ${alerts} waiting` : "Alerts"} onClick={() => { location.hash = MESSAGES_HASH; }}>
             <BellIcon size={20} />{alerts > 0 && <span className="topbar-dot" aria-hidden />}
           </button>
@@ -1302,8 +1297,7 @@ export function App() {
       </header>
 
       {/* Below the header: the board column (banners, board) and, on computers, the side panel column. */}
-      <div className={`app-row${boardDown ? " board-down" : ""}`}
-        data-floating-chats={phone && availableChats?.some(a => a.floating) || undefined}>
+      <div className={`app-row${boardDown ? " board-down" : ""}`}>
       <div className="app-col">
 
       <BoardDownStrip state={downState} />
@@ -1449,7 +1443,7 @@ export function App() {
         )
       )}
       {phone && profile && (
-        <PhoneNav tab={msgRoute || routine ? null : phoneTab} onTab={(t) => (t === "ask" && phoneTab !== "ask" ? openAiChat(askAi || availableChats?.[0]?.id) : showPhoneTab(t))} askNews={replyDots.size > 0}
+        <PhoneNav tab={msgRoute || routine ? null : phoneTab} alerts={alerts} inbox={inbox.length} onTab={showPhoneTab}
           onTools={() => setSheet("Tools")} onMore={() => setMoreOpen(true)} toolsAlert={mcpAttention > 0 || scheduleFails > 0 || !!usageAlert}
           teamNews={teamNews ? teamButtonText(liveHuddles, learnedNew).label.replace(/^Team, /, "") : undefined} toolsNews={usageAlert ?? undefined} />
       )}
@@ -1508,7 +1502,8 @@ export function App() {
           { id: "settings", label: "Board settings", on: phoneTab === "settings", onSelect: () => showPhoneTab("settings") },
         ]} />
       )}
-      {profile && !phone && (
+      {/* Phones: the faces float over the board only (not over a ticket, a chat or another page); a tap opens that chat full screen. */}
+      {profile && (!phone || (phoneTab === "board" && !msgRoute && !routine && !openId && !newTicket && !phonePanel)) && (
         <FloatingChats profile={profile} phone={phone} ais={floatingAis.ais} open={phone ? null : aiOpen} fresh={replyDots} chooser={aiChooser} switchRequest={aiSwitchRequest} rightCover={rightCover}
           ticketId={open?.id ?? null} onOpen={(id) => {
             if (id) openAiChat(id);

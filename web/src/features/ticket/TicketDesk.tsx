@@ -19,7 +19,7 @@ import { PlanSteps } from "../board/PlanSteps";
 import type { PlanLike } from "../board/runPlan";
 import { SignInSheet } from "./SignInSheet";
 import { nextMotion, type Motion } from "./deskMotion";
-import { deskView, type DeskView } from "./deskView";
+import { deskView, stripRepeats, type DeskView } from "./deskView";
 import { useDeskOptions } from "./useDeskOptions";
 
 /** What the open chat waits for, and how to get there (Chat.tsx works it out). */
@@ -164,7 +164,10 @@ export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket,
   const phoneReply = phone && d?.state === "need" && ticket.attention?.kind === "reply" && !need && ticket.outcome !== "failed";
   const urgent = rests || (v.state === "needs" && !phoneReply) || v.act === "signin" || !!huddle?.forYou;
   const mate = v.who ? { ...deskMate(settings.who, { ai, saved }), handle: v.who } : null;
-  const strip = hideFormPrompt && v.act === "answer" ? null : (
+  // Answer on a computer scrolls to a question already on screen: no reason to keep a strip that only repeats the header.
+  const button = !!more || (!!actions && !(v.act === "answer" && need?.onScreen));
+  const repeats = stripRepeats(v, { button, people: visits.length > 0 || meeting.length > 0 || !!huddle?.forYou });
+  const strip = (hideFormPrompt && v.act === "answer") || (repeats && !renderDetails) ? null : (
     <DeskStrip seated={motion.seated}
       mate={mate} state={v.state} edge={v.edge}
       title={acknowledge ? `@${v.who} has the review` : v.title}

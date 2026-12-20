@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { DeskOption, DeskOptions } from "../../lib/api/types/desk";
-import { allRest, benchSeats, boxWords, cardDesk, deskView, losesLine, onlyOne, optionLine, stepAt, type DeskSeen, type DeskTicket } from "./deskView";
+import { allRest, benchSeats, boxWords, cardDesk, deskView, losesLine, onlyOne, optionLine, stepAt, stripRepeats, type DeskSeen, type DeskTicket } from "./deskView";
 
 // Local times, so the clock words are the same in every time zone.
 const T = (h: number, m = 0) => new Date(2026, 11, 17, h, m).toISOString();
@@ -71,6 +71,19 @@ describe("the strip", () => {
     expect(view(t, { need: { detail: "2 questions for you" } })).toMatchObject({ title: "@qa needs your answer", sub: "2 questions for you", act: "answer" });
     expect(view(t).sub).toBe("It asked you something");
     expect(view({ ...t, attention: { kind: "failed", label: "Failed" }, error: "boom\nmore" })).toMatchObject({ title: "@qa got stuck", sub: "boom" });
+  });
+  test("a plain wait for your answer only repeats the header line; news, buttons and people keep the strip", () => {
+    const t: DeskTicket = { status: "review", desk: { who: "qa", state: "need" }, attention: { kind: "questions", label: "Answer Claude" } };
+    const none = { button: false, people: false };
+    expect(stripRepeats(view(t), none)).toBe(true);
+    expect(stripRepeats(view(t, { need: { detail: "2 questions for you" } }), none)).toBe(true);
+    expect(stripRepeats(view({ ...t, attention: { kind: "reply", label: "Claude replied" } }), none)).toBe(true);
+    expect(stripRepeats(view({ ...t, attention: { kind: "blocked", label: "Plan stuck" } }), none)).toBe(true);
+    expect(stripRepeats(view(t), { button: true, people: false })).toBe(false);
+    expect(stripRepeats(view(t), { button: false, people: true })).toBe(false);
+    expect(stripRepeats(view({ ...t, attention: { kind: "failed", label: "Failed" }, error: "boom" }), none)).toBe(false);
+    expect(stripRepeats(view({ status: "review", desk: { who: "claude", state: "done" } }, { found: 2 }), none)).toBe(false);
+    expect(stripRepeats(view(working), none)).toBe(false);
   });
   test("nobody here, finished, and just sitting", () => {
     expect(view({ status: "ready", desk: { who: null, state: "empty" } })).toMatchObject({ who: null, title: "Nobody sits here yet", act: "signin" });

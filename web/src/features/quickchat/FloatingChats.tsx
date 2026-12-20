@@ -1,4 +1,4 @@
-import { type CSSProperties, useEffect, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FloatingAi, Profile } from "../../lib/api";
 import { useLayer } from "../../lib/layers";
 import { useSavedAvatars } from "../avatar/AvatarFace";
@@ -10,6 +10,33 @@ import { QuickChatPane } from "./QuickChat";
 const FACE_STEP = 52 + 10;
 /** Room kept above the faces: the top bar, the Edit button and the gaps. */
 const FACES_KEEP = 52 + 28 + 16 + 16 + 10;
+
+/** Phones: how long after the last scroll the faces come back. */
+export const FACES_BACK_MS = 500;
+
+/**
+ * Phones: true while the page (or anything in it) scrolls, until FACES_BACK_MS after the last scroll. The faces then
+ * fade out and let taps through, so they never sit on a card's button (Mark done, Answer questions) as it passes.
+ */
+function useScrolling(on: boolean): boolean {
+  const [scrolling, setScrolling] = useState(false);
+  useEffect(() => {
+    if (!on) return setScrolling(false);
+    let timer = 0;
+    const scroll = () => {
+      setScrolling(true);
+      clearTimeout(timer);
+      timer = window.setTimeout(() => setScrolling(false), FACES_BACK_MS);
+    };
+    // Scroll events don't bubble: listen while they go down, for whichever box scrolls.
+    document.addEventListener("scroll", scroll, { capture: true, passive: true });
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("scroll", scroll, { capture: true });
+    };
+  }, [on]);
+  return scrolling;
+}
 
 /** Under this width the message box's key hint would wrap over several lines; its placeholder says the same. */
 const HINT_W = 480;
@@ -65,10 +92,11 @@ function useTicketBox(ticket: string | null, cover: number): { left: number; top
 }
 
 /**
- * Computer only: a round face for each floating teammate at the bottom right (left of the open panel and ticket panel, from
+ * A round face for each floating teammate at the bottom right (left of the open panel and ticket panel, from
  * --right-cover), and the chat window of the one clicked beside them. One window at a time; the same face or minimise
  * closes it, and the reply keeps going on the board. Hovering the faces shows Edit (the chooser); faces that don't fit
- * the window's height fold into "+N".
+ * the window's height fold into "+N". Phones: App.tsx shows the faces over the board only, a tap opens that chat full
+ * screen, and they fade out while anything scrolls.
  */
 export function FloatingChats({ profile, phone, ais, open, fresh, chooser, switchRequest, rightCover, ticketId, onOpen, onChooser, onSave, onOpenTicket }: {
   profile: Profile;
@@ -136,7 +164,21 @@ export function FloatingChats({ profile, phone, ais, open, fresh, chooser, switc
   }, [open]);
 
   const box = useTicketBox(open ? ticketId : null, rightCover);
+  const scrolling = useScrolling(phone);
   const floating = floatingOnly(ais ?? []);
+  // Phones: the board ends with room for the faces (--ai-stack-h, styles.css), so its last card's button scrolls clear of them.
+  const stack = useRef<HTMLDivElement>(null);
+  const showsFaces = floating.length > 0;
+  useLayoutEffect(() => {
+    const el = stack.current;
+    if (!phone || !el) return;
+    const root = document.documentElement;
+    const set = () => root.style.setProperty("--ai-stack-h", `${el.offsetHeight}px`);
+    set();
+    const watch = typeof ResizeObserver === "function" ? new ResizeObserver(set) : null;
+    watch?.observe(el);
+    return () => { watch?.disconnect(); root.style.removeProperty("--ai-stack-h"); };
+  }, [phone, showsFaces]);
   // Leave the top of the phone board clear and leave room for the bottom bar.
   const fit = facesFit(height - FACES_KEEP, FACE_STEP);
   const { shown, folded } = foldFaces(floating, phone ? Math.min(3, Math.max(2, fit - 2)) : fit);
@@ -162,7 +204,7 @@ export function FloatingChats({ profile, phone, ais, open, fresh, chooser, switc
   const place = chatPlace({ width, height, cover: rightCover, faces: floating.length > 0, big, box });
   return (
     <>
-      <div className={`ai-stack${chooser ? " editing" : ""}`} aria-label="Chats with teammates" role="group">
+      <div ref={stack} className={`ai-stack${chooser ? " editing" : ""}${scrolling ? " scrolling" : ""}`} aria-label="Chats with teammates" role="group">
         {!phone && <button className="ai-edit" onClick={() => onChooser(!chooser)} aria-expanded={chooser} aria-haspopup="dialog" title="Choose who floats">Edit</button>}
         {folded.length > 0 && (
           <div className="ai-more-wrap">

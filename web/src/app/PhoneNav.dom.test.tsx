@@ -7,7 +7,7 @@ afterAll(() => GlobalRegistrator.unregister());
 globalThis.fetch = (async () => Response.json([])) as typeof fetch;
 const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { PhoneTools, MoreSheet } = await import("./PhoneNav");
+const { PhoneTools, MoreSheet, PhoneNav } = await import("./PhoneNav");
 const host = document.body.appendChild(document.createElement("div"));
 let root: ReturnType<typeof createRoot>;
 afterEach(() => act(() => root.unmount()));
@@ -71,4 +71,19 @@ test("Tools omits an unknown AI count and keeps the run count", () => {
     usage: "Usage details", onClose() {},
   })));
   expect(host.querySelector(".more-usage small")?.textContent).toBe("1 run");
+});
+
+test("the bottom bar: Board, Inbox with its count spelled out, Team, Tools, More", () => {
+  root = createRoot(host);
+  const tabs: string[] = [];
+  act(() => root.render(createElement(PhoneNav, {
+    tab: "inbox", alerts: 2, inbox: 5, onTab: (t: string) => tabs.push(t), onTools() {}, onMore() {}, toolsAlert: false,
+  })));
+  expect(Array.from(host.querySelectorAll(".pn-label"), (l) => l.textContent)).toEqual(["Board", "Inbox", "Team", "Tools", "More"]);
+  const inbox = host.querySelector<HTMLButtonElement>(".pn-item:nth-child(2)")!;
+  expect(inbox.getAttribute("aria-label")).toBe("Inbox, 2 urgent alerts and 5 tickets need you");
+  expect(inbox.getAttribute("aria-current")).toBe("page");
+  expect(inbox.querySelector(".pn-badge.urgent")?.textContent).toBe("7");
+  click(".pn-item:nth-child(2)");
+  expect(tabs).toEqual(["inbox"]);
 });

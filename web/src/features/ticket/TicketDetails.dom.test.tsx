@@ -314,9 +314,10 @@ test("phone keeps ordinary replies in the header and the desk in details", async
   expect(find(".ticket-sheet .dk-strip").textContent).toContain("@claude answered");
 });
 
-test("desktop keeps the reply strip", async () => {
+test("desktop says a reply once, in the header, like the phone", async () => {
   await mount(1280, undefined, reply);
-  expect(find(".dk-strip").textContent).toContain("@claude answered");
+  expect(find(".panel-head").textContent).toContain("New reply");
+  expect(document.querySelectorAll(".dk-strip")).toHaveLength(0);
 });
 
 test("a failure still appears above phone chat even with reply attention", async () => {
