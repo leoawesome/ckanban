@@ -67,3 +67,60 @@ for (const selector of [".changes-back", ".output-back"]) {
     expect(rules.some(rule => rule.includes("min-height: var(--tap)"))).toBe(true);
   });
 }
+
+// Pass 6 target sweep: every control it measured under a full tap.
+const source = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+const rulesFor = (sheet: string, selector: string) =>
+  sheet.replace(/\/\*[\s\S]*?\*\//g, "").split("}").filter(rule => rule.split("{")[0].split(",").some(s => s.trim() === selector));
+
+test("the desktop target size is a token", () => {
+  expect(css.includes("--tap-desk: 40px;")).toBe(true);
+});
+
+for (const [selector, size] of [
+  [".notify-kinds label.board-switch", "var(--tap)"],
+  [".segmented button", "var(--tap)"],
+  [".tm-scope .segmented button", "var(--tap)"],
+  [".sched-presets button", "var(--tap)"],
+  [".done-more .show-all", "var(--tap)"],
+  [".conn-details > summary", "var(--tap)"],
+  [".mcp-actions .btn", "var(--tap)"],
+  [".conn-actions .btn", "var(--tap)"],
+  [".mcp-target-row .icon-btn.mcp-copy", "var(--tap)"],
+] as const) {
+  test(`${selector} takes a full phone tap without relying on pointer type`, () => {
+    expect(rulesFor(phone(css), selector).some(rule => rule.includes(`min-height: ${size}`))).toBe(true);
+  });
+}
+test("connection Edit keeps a full phone tap width", () => {
+  expect(rulesFor(phone(css), ".conn-actions .btn").some(rule => rule.includes("min-width: var(--tap)"))).toBe(true);
+});
+
+const desktop = css.replace(/@media[^{]*\{((?:[^{}]|\{[^{}]*\})*)\}/g, "");
+for (const selector of [".tm-scope .segmented button", ".sched-presets button"]) {
+  test(`${selector} has a 40px desktop target`, () => {
+    expect(rulesFor(desktop, selector).some(rule => rule.includes("min-height: var(--tap-desk)"))).toBe(true);
+  });
+}
+// Small text and row buttons keep their look and get an invisible 40px click band.
+for (const selector of [".conn-details > summary", ".mcp-actions .btn", ".conn-actions .btn"]) {
+  test(`${selector} has a 40px desktop click band`, () => {
+    expect(rulesFor(desktop, `${selector}::after`).some(rule => rule.includes("height: var(--tap-desk)"))).toBe(true);
+    expect(rulesFor(desktop, selector).some(rule => rule.includes("position: relative"))).toBe(true);
+  });
+}
+
+test("Keep running is one label at least a full tap tall at every width", () => {
+  expect(rulesFor(css, ".browser-keep").some(rule => rule.includes("min-height: var(--tap)"))).toBe(true);
+});
+
+test("the night and come-back switches sit in one label a full tap tall", () => {
+  expect(source("../features/helper/NotificationsDialog.tsx").includes(`<label className="ch-head hs-sep ch-switch-row">`)).toBe(true);
+  expect(source("../features/recap/RecapSection.tsx").includes(`<label className="ch-head ch-switch-row">`)).toBe(true);
+  expect(rulesFor(css, ".helper-settings .ch-switch-row").some(rule => rule.includes("min-height: var(--tap)"))).toBe(true);
+});
+
+test("desktop Inbox and Alerts take a 40px click without growing", () => {
+  const ring = rulesFor(css, ".topbar-btn::before")[0] ?? "";
+  expect(ring).toMatch(/width: var\(--tap-desk\); height: var\(--tap-desk\)/);
+});

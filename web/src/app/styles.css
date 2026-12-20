@@ -234,6 +234,8 @@
   --alerts-pop-max-h: 70vh;
   /* Phone touch target (MASTER §10). */
   --tap: 44px;
+  /* The desktop minimum for a click target (a mouse is more precise than a finger). */
+  --tap-desk: 40px;
   /* A photo thumbnail under a question in the question form (QuestionPhotos.tsx). */
   --photo-thumb: 72px;
   /* The same in an answered form, so four fit in a row on a phone. */
@@ -2757,7 +2759,7 @@ button.your-turn.go:focus-visible { outline: 2px solid currentColor; outline-off
 .show-all { align-self: center; }
 /* The end of Done's loaded cards: the next page loads when it scrolls into view (the button is the fallback). */
 .done-more { display: flex; flex-direction: column; gap: var(--sp-3); }
-.done-more .show-all { min-height: 40px; }
+.done-more .show-all { min-height: var(--tap-desk); }
 .panel-error { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-3); margin: var(--sp-3h) var(--sp-6) 0; cursor: default; }
 .panel-error span { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-sm); }
 .select-label .need-chip { margin-left: var(--sp-2h); vertical-align: 1px; }
@@ -2953,6 +2955,9 @@ textarea.drop-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--
 .mcp-msg { font-size: var(--fs-sm); color: var(--err); white-space: pre-wrap; overflow-wrap: anywhere; }
 .mcp-msg.info { color: var(--info); display: flex; align-items: center; gap: var(--sp-2h); flex-wrap: wrap; }
 .mcp-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); flex: none; align-items: center; max-width: 100%; }
+/* Small row buttons (Edit, Remove…) look 28px but take a 40px click band; phones make them --tap below. */
+.mcp-actions .btn, .conn-actions .btn { position: relative; }
+.mcp-actions .btn::after, .conn-actions .btn::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: var(--tap-desk); transform: translateY(-50%); }
 .mcp-copy-label { display: none; }
 .mcp-raw { margin: 0; padding: var(--sp-3); background: var(--surface-2); border-radius: var(--r-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
 .mcp-add { display: flex; flex-direction: column; gap: var(--sp-3h); padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg); }
@@ -3863,6 +3868,8 @@ button.device-ticket { min-height: var(--sp-6); }
 .tm-head h3 { margin: 0 var(--sp-2) 0 var(--sp-1); font-size: var(--fs-lg); }
 .tm-edit.form { padding: var(--sp-4) var(--sp-5) var(--sp-5); gap: var(--sp-3h); }
 .tm-scope { display: flex; align-items: center; gap: var(--sp-3h); flex-wrap: wrap; }
+/* Squad scope and the schedule presets (Custom): a full desktop click; phones get --tap below. */
+.tm-scope .segmented button, .sched-presets button { min-height: var(--tap-desk); }
 .team-notes { padding: var(--sp-3h) var(--sp-5) var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-3); }
 .team-notes p { margin: 0; }
 /* The teammate editor (TeammateEditor.tsx): face, name, Runs on, who it is, plain rows; Save in the dock. */
@@ -6143,7 +6150,9 @@ label.bset-row.disabled { cursor: default; }
 .conn-card .mcp-target-row .icon-btn { opacity: 0; }
 .conn-card:hover .mcp-target-row .icon-btn, .conn-card .mcp-target-row .icon-btn:focus-visible { opacity: 1; }
 .conn-card > .mcp-add { margin-top: var(--sp-2h); }
-.conn-details > summary { cursor: pointer; font-size: var(--fs-xs); color: var(--muted); width: fit-content; }
+.conn-details > summary { cursor: pointer; font-size: var(--fs-xs); color: var(--muted); width: fit-content; position: relative; }
+/* Address/Command: small text with a 40px click band round it (the row keeps its spacing). */
+.conn-details > summary::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: var(--tap-desk); transform: translateY(-50%); }
 .conn-details[open] > summary { margin-bottom: var(--sp-2); }
 .conn-details > .link-btn { display: inline-block; margin-top: var(--sp-2); }
 .conn-card .mcp-help { margin-top: var(--sp-2h); }
@@ -6356,7 +6365,7 @@ label.bset-row.disabled { cursor: default; }
   /* Text fields (any font, any dialog) are 40px tall to tap; checkboxes and the like keep their size. */
   input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="hidden"]) { min-height: var(--tap); }
   /* Connections Copy keeps its label width at full tap height. */
-  .mcp-target-row .icon-btn.mcp-copy { height: var(--tap); }
+  .mcp-target-row .icon-btn.mcp-copy { min-height: var(--tap); }
   /* Findings: the whole row is the checkbox's label, 40px tall, with a 20px box. */
   .hd-chk { min-height: var(--tap); align-items: center; padding: var(--sp-1) 0; }
   .hd-chk input { flex: none; width: 20px; height: 20px; margin: 0; }
@@ -6972,6 +6981,9 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
 .ch-switch { display: contents; }
 .helper-settings .ch-row.ch-head { flex-direction: row; }
 .helper-settings .ch-head { display: flex; align-items: center; gap: var(--sp-3h); }
+/* A switch and its text in one label (Wake me at night, Show what changed): the whole row toggles it. */
+.helper-settings .ch-switch-row { flex-direction: row; min-height: var(--tap); cursor: pointer; font-size: inherit; font-weight: 400; }
+.helper-settings .ch-switch-row .grow > span { display: block; }
 .helper-settings .ch-ttl { font-weight: 600; font-size: var(--fs-sm); }
 .helper-settings .ch-ttl.big { font-size: var(--fs-md); }
 .helper-settings .ch-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--border); flex: none; }
@@ -7158,7 +7170,7 @@ button.composer-old:hover { color: var(--text); }
 .signin-type { display: flex; gap: var(--sp-2h); }
 .signin-type input { flex: 1; min-width: 0; }
 .browser-acts { display: flex; gap: var(--sp-2h); flex-wrap: wrap; margin: var(--sp-2h) 0 var(--sp-1); }
-.browser-keep { display: flex; align-items: flex-start; gap: var(--sp-3h); margin-top: var(--sp-2h); cursor: pointer; }
+.browser-keep { display: flex; align-items: flex-start; gap: var(--sp-3h); margin-top: var(--sp-2h); cursor: pointer; min-height: var(--tap); }
 .browser-keep > span { display: flex; flex-direction: column; font-size: var(--fs-sm); }
 .browser-start { display: flex; align-items: center; gap: var(--sp-3); }
 .browser-start input { width: 220px; }
@@ -9317,6 +9329,8 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 /* Desktop top bar: brand, board picker, search, Inbox, Alerts, Terminal, Files, Browsers and ⋯. */
 .silver-header .brand { font-size: var(--fs-lg); }
 .topbar-btn { position: relative; }
+/* Inbox and Alerts look 26px but take a 40px click (an invisible square round them, the header stays light). */
+.topbar-btn::before { content: ""; position: absolute; left: 50%; top: 50%; width: var(--tap-desk); height: var(--tap-desk); transform: translate(-50%, -50%); }
 .topbar-count {
   position: absolute; top: calc(-1 * var(--sp-1)); right: calc(-1 * var(--sp-1)); min-width: 18px; padding: 0 var(--sp-2); border-radius: var(--r-pill);
   background: var(--accent-strong); color: var(--on-accent); font-size: var(--fs-2xs); font-weight: 700; line-height: 18px; text-align: center;
@@ -9407,4 +9421,18 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
   .topbar-icon .pn-badge.urgent { background: var(--badge); color: var(--on-badge); }
   .topbar .btn.new-ticket-btn { background: var(--lime); color: var(--on-lime); border-color: transparent; }
   .pn-item { font-size: var(--fs-xs); min-height: 52px; }
+}
+
+/* Phone width, any pointer (some phone browsers report a fine one): the last small controls the pass 6 sweep measured,
+   each a full --tap. Later than every section above, so these win. */
+@media (max-width: 720px) {
+  .notify-kinds label.board-switch { min-height: var(--tap); align-items: center; }
+  .segmented button, .tm-scope .segmented button, .sched-presets button { min-height: var(--tap); }
+  .notify-kinds { row-gap: 0; }
+  .done-more .show-all { min-height: var(--tap); }
+  .conn-details > summary { min-height: var(--tap); padding: 0; line-height: var(--tap); }
+  .conn-details > summary::after { display: none; }
+  .mcp-actions .btn, .conn-actions .btn { min-height: var(--tap); min-width: var(--tap); }
+  .mcp-actions .btn::after, .conn-actions .btn::after { display: none; }
+  .mcp-target-row .icon-btn.mcp-copy { min-height: var(--tap); }
 }

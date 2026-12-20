@@ -401,16 +401,17 @@ function NightSection() {
           <input type="time" className="hs-time" value={end} onChange={(e) => setEnd(e.target.value)} onBlur={saveNight} aria-label="Night ends" />
         </div>
       </div>
-      <div className="ch-head hs-sep">
-        <div className="grow">
-          <div className="ch-ttl">Wake me at night if it gets worse while I sleep</div>
-          <div className="muted small">
+      {/* One label: a tap on the text toggles the switch too. */}
+      <label className="ch-head hs-sep ch-switch-row">
+        <span className="grow">
+          <span className="ch-ttl">Wake me at night if it gets worse while I sleep</span>
+          <span className="muted small">
             For example, customers being billed twice. Off means everything waits until morning.
             {status.nightOptIn === null && " You haven't chosen yet, so it's off."}
-          </div>
-        </div>
+          </span>
+        </span>
         <Switch on={status.nightOptIn === true} label="Wake me at night" onChange={(on) => void save({ nightOptIn: on })} />
-      </div>
+      </label>
       {error && <div className="form-error small" role="alert">{error}</div>}
     </section>
   );
