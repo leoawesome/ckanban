@@ -1,4 +1,6 @@
-import { useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { hiddenOldest } from "./toastFit";
+import { PHONE_QUERY } from "../hooks/usePhone";
 import { CloseIcon } from "./icons";
 import { KeyHint } from "./KeyHint";
 import { reducedMotion } from "../lib/motion";
@@ -106,14 +108,56 @@ export function undoLatest(): boolean {
  * Always mounted, so screen readers hear a new toast (a live region added together with its text is often skipped):
  * the stack is a polite region, and errors are also spoken at once through the assertive region beside it.
  */
+/**
+ * Keeps the stack between the top bar and the dock (or, on phones, between the top bar and the bottom tabs): the oldest
+ * messages are hidden while they don't fit, and come back as newer ones go (pass 9: three long Undo messages at 844x390
+ * reached off the top of the screen). Works on the DOM before paint, so nothing flickers.
+ */
+function fitStack(stack: HTMLElement) {
+  const items = [...stack.children] as HTMLElement[];
+  for (const el of items) el.classList.remove("toast-hidden");
+  if (items.length < 2) return;
+  const box = stack.getBoundingClientRect();
+  const style = getComputedStyle(stack);
+  const gap = parseFloat(style.rowGap) || 0;
+  const edge = (sel: string) => {
+    const el = document.querySelector(sel);
+    return el && el.getClientRects().length ? el.getBoundingClientRect() : null;
+  };
+  let room: number;
+  // Phones put the stack under the top bar, except over a dialog or sheet, where it sits at the bottom (styles.css).
+  // (Computed top and bottom are both resolved to pixels for a fixed box, so they can't tell which edge is set.)
+  const fromTop = window.matchMedia(PHONE_QUERY).matches && !document.querySelector(".overlay");
+  if (!fromTop) {
+    // Anchored at the bottom (computers): it grows upward, up to the top bar.
+    const bar = edge(".app > .topbar");
+    room = box.bottom - (bar ? bar.bottom : 0) - gap;
+  } else {
+    // Anchored at the top (phones): it grows downward, down to the bottom tabs.
+    const tabs = edge(".phone-nav");
+    room = (tabs ? tabs.top : window.innerHeight) - box.top - gap;
+  }
+  const hide = hiddenOldest(items.map((el) => el.offsetHeight), room, gap);
+  for (const el of items.slice(0, hide)) el.classList.add("toast-hidden");
+}
+
 export function Toaster() {
   const list = useSyncExternalStore((f) => (subs.add(f), () => subs.delete(f)), () => toasts);
+  const stack = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (stack.current) fitStack(stack.current);
+  }, [list]);
+  useLayoutEffect(() => {
+    const refit = () => { if (stack.current) fitStack(stack.current); };
+    window.addEventListener("resize", refit);
+    return () => window.removeEventListener("resize", refit);
+  }, []);
   const keyed = newestWithAction(list);
   const errors = list.filter((t) => t.tone === "error" && !t.leaving);
   return (
     <>
       <div className="sr-only" aria-live="assertive" aria-atomic="true">{errors.length ? errors[errors.length - 1].text : null}</div>
-      <div className="toaster" aria-live="polite" aria-relevant="additions text">
+      <div className="toaster" ref={stack} aria-live="polite" aria-relevant="additions text">
         {list.map((t) => (
           <div key={t.id} className={`toast ${t.tone}${t.leaving ? " leaving" : ""}${t.action ? " has-life" : ""}`}
             onMouseEnter={() => pause(t.id)} onMouseLeave={(e) => { if (!e.currentTarget.contains(document.activeElement)) resume(t.id); }}

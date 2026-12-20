@@ -3196,6 +3196,10 @@ button.badge.job-chip:hover { filter: brightness(0.96); text-decoration: underli
 .toast.error { background: var(--err); color: var(--surface); }
 .toast.ok .toast-text::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); margin-right: var(--sp-3); vertical-align: 1px; }
 .toast-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+/* Info and Undo are cut to two lines at every width (an error shows in full: it stays until closed), so a stack of
+   long messages stays short; toast.tsx also hides the oldest ones while the stack can't fit under the top bar. */
+.toast:not(.error) .toast-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.toast.toast-hidden { display: none; }
 .toast-text code { background: color-mix(in srgb, currentColor 15%, transparent); padding: 0 var(--sp-2); border-radius: var(--r-sm); }
 .toast-action { border: 0; background: none; color: inherit; font-weight: 700; cursor: pointer; min-height: var(--sp-6); padding: var(--sp-1) var(--sp-2h); border-radius: var(--r-sm); text-decoration: underline; }
 .toast .icon-btn { color: inherit; opacity: 0.7; width: 24px; height: 24px; }
@@ -9459,4 +9463,26 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
    brings it back), so a draft, Send and a few lines of the conversation all fit. */
 @media (max-height: 480px) {
   .app:has(.dock) { --chat-floor: var(--sp-3); }
+}
+
+/* ============ Desktop icon buttons beside another control: a 40px square each (pass 9 class sweep) ============
+   A click 19px off an icon's centre must not land on its neighbour, so every icon button that sits next to another
+   control gets a real 40px box (no invisible ring, so neighbouring targets never overlap). Phones keep their own 44px
+   rules; hitAreas.test.ts lists every selector, and the measuring script is in the pass 9 fix ticket's outputs. */
+@media (min-width: 721px) {
+  .file-viewer-head .icon-btn.tiny,
+  .head-row1 .ticket-nav .icon-btn, .head-row1 > .icon-btn, .head-row1 .ticket-menu-wrap > .icon-btn,
+  .head-row1 .help-btn, .head-row1 .sidebar-toggle, .head-row1 .pin-toggle,
+  .sp-head .sp-icon,
+  .qc-float-head .qc-hbtn, .qc-float-head .header-menu .icon-btn,
+  .alert-more-btn,
+  .output-row .share-dots { width: var(--tap-desk); height: var(--tap-desk); }
+  .head-row1 .help-btn, .alert-more-btn { padding: 0; justify-content: center; }
+  .image-pick-group .btn.image-pick.shot-pick { min-width: var(--tap-desk); min-height: var(--tap-desk); }
+  /* The ticket title is cut first (it already ends in "…" after two lines), so the arrows never shrink. */
+  .head-row1 > .head-who { min-width: 0; }
+  .head-row1 .ticket-nav { flex-shrink: 0; }
+  .file-viewer-head { padding-top: 0; padding-bottom: 0; }
+  .output-row .share-wrap { right: 0; }
+  .output-row .output-file { padding-right: calc(var(--tap-desk) + var(--sp-2)); }
 }

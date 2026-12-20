@@ -156,3 +156,39 @@ test("command search rows take a 40px click on computers and keep the phone tap"
   expect(rulesFor(desktop, ".cmdbar-item").some(rule => rule.includes("min-height: var(--tap-desk)"))).toBe(true);
   expect(phone(css)).toMatch(/\.cmdbar-item,[^{]*\{[^}]*min-height: var\(--tap\)/);
 });
+
+// Pass 9 class sweep: on computers, an icon button beside another control holds a 40px square of its own, so a click
+// 19px off its centre can't land on the neighbour. Every such button is listed here (the measuring script in the
+// ticket's outputs found them); the squares are real boxes, not invisible rings, so neighbours can't overlap.
+const wide = Array.from(css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/@media \(min-width: 721px\) \{((?:[^{}]|\{[^{}]*\})*)\}/g), m => m[1]).join("\n");
+for (const selector of [
+  ".file-viewer-head .icon-btn.tiny",          // Files preview: Copy path, Open in default app
+  ".head-row1 .ticket-nav .icon-btn",          // ticket view: Previous, Next
+  ".head-row1 > .icon-btn",                    // ticket view: Close
+  ".head-row1 .ticket-menu-wrap > .icon-btn",  // ticket view: Ticket actions
+  ".head-row1 .help-btn",                      // ticket view: Help me understand
+  ".head-row1 .sidebar-toggle",                // ticket view: Hide details
+  ".head-row1 .pin-toggle",                    // ticket view: Pin to top
+  ".sp-head .sp-icon",                         // Files, Terminal, Team: More, Close
+  ".qc-float-head .qc-hbtn",                   // floating chat: Bigger or Smaller window, Minimise
+  ".qc-float-head .header-menu .icon-btn",     // floating chat: Chat actions
+  ".alert-more-btn",                           // Inbox and Alerts: More for this alert
+  ".output-row .share-dots",                   // Outputs: Share
+  ".image-pick-group .btn.image-pick.shot-pick", // composer: Screenshot part of the screen
+]) {
+  test(`${selector} holds a 40px desktop square beside its neighbours`, () => {
+    const rules = rulesFor(wide, selector);
+    expect(rules.some(rule => /(min-)?width: var\(--tap-desk\)/.test(rule))).toBe(true);
+    expect(rules.some(rule => /(min-)?height: var\(--tap-desk\)/.test(rule))).toBe(true);
+    expect(rulesFor(wide, `${selector}::before`).concat(rulesFor(wide, `${selector}::after`))).toHaveLength(0);
+  });
+}
+
+test("the ticket title gives way before the 40px head buttons do", () => {
+  expect(rulesFor(wide, ".head-row1 > .head-who").some(rule => rule.includes("min-width: 0"))).toBe(true);
+  expect(rulesFor(wide, ".head-row1 .ticket-nav").some(rule => /flex-shrink: 0|flex: none/.test(rule))).toBe(true);
+});
+
+test("on computers a message is cut to two lines like on phones, so a stack of Undo messages stays short", () => {
+  expect(rulesFor(desktop, ".toast:not(.error) .toast-text").some(rule => rule.includes("-webkit-line-clamp: 2"))).toBe(true);
+});
