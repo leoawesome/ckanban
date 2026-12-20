@@ -4309,6 +4309,13 @@ div.huddle { container-type: inline-size; flex: 1; min-height: 0; display: flex;
 .huddle-feed { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg); }
 .huddle-log { flex: 1; min-height: 0; overflow-y: auto; padding: var(--sp-5) var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-4); }
 .panel-main .huddle .composer { margin: 0 var(--sp-6) var(--sp-4); position: relative; }
+/* Short screens (a phone on its side): the header and tabs leave the Huddle tab too little height, so the tab scrolls
+   as one page and the huddle keeps a screen-tall layout: a readable feed, with Resume, Write anyway and the reply box
+   a scroll away. Taller screens keep the feed filling the tab. */
+@media (max-height: 500px) {
+  .panel-main:has(> div.huddle) { overflow-y: auto; overscroll-behavior: contain; }
+  .panel-main > div.huddle { flex: none; min-height: 100dvh; }
+}
 .huddle-closed { margin: 0 var(--sp-6) var(--sp-4); padding: var(--sp-3h) var(--sp-5); border: 1px dashed var(--border); border-radius: var(--r-md); text-align: center; }
 /* System lines: one line of small grey text, no box. */
 .hd-sys { align-self: center; font-size: var(--fs-xs); color: var(--muted); text-align: center; max-width: 90%; overflow-wrap: anywhere; line-height: 1.4; }
