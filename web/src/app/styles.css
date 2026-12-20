@@ -1086,8 +1086,8 @@ textarea { resize: vertical; font-size: var(--fs-md); }
 .ev-live { color: var(--accent-text); display: flex; gap: var(--sp-3); align-items: center; font-size: var(--fs-sm); }
 
 @media (max-width: 720px) {
-  .board { scroll-snap-type: x mandatory; }
-  .column { flex: 0 0 82vw; scroll-snap-align: start; }
+  /* No scroll snap here: the bento board stacks its tiles, and iOS cuts a flick's glide short on a snapping scroller. */
+  .column { flex: 0 0 82vw; }
   .column.collapsed { flex: 0 0 42px; }
   .form .row { grid-template-columns: 1fr; }
 }

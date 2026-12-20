@@ -16,3 +16,14 @@ test("phone columns hide the scrollbar and retain native vertical scrolling", ()
   expect(list).toContain("scrollbar-width: none");
   expect(phone).toMatch(/\.column-body::-webkit-scrollbar \{ display: none; \}/);
 });
+
+// iOS WebKit cuts a flick's glide short (about 60px and 0.3s instead of the full coast) on a scroller with mandatory
+// scroll snapping on either axis, and the phone board is that scroller. The snap was left from the old side-by-side
+// columns; the bento board stacks its tiles, so the board and its tiles must not snap.
+test("the phone board keeps its momentum: no scroll snapping on the board or its tiles", () => {
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter(([, sel]) => /(^|[\s,>])\.(board|column)\b/.test(sel))
+    .filter(([, , body]) => /scroll-snap-(type|align)/.test(body))
+    .map(([, sel]) => sel.trim());
+  expect(rules).toEqual([]);
+});
