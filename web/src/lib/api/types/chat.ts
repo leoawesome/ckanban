@@ -198,6 +198,9 @@ export interface ToolDetail {
 }
 
 export interface AgentInfo {
+  /** Codex gives the child path instead of a transcript. */
+  path?: string;
+  chatIndex?: number;
   /** The parent's Agent tool_use id. */
   toolUseId: string;
   description: string;

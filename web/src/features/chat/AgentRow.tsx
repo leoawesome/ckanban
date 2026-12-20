@@ -9,16 +9,16 @@ const opened = new Set<string>();
 
 const STATUS_LABEL: Record<AgentInfo["status"], string> = { running: "running", done: "done", failed: "failed", stopped: "stopped" };
 
-/** Subagents Claude started in a row of the conversation, one expandable row each. */
-export function AgentRows({ slug, ticketId, items, old }: { slug: string; ticketId: string; items: SessionEntry[]; old: boolean }) {
+/** Subagents started in a row of the conversation, one expandable row each. */
+export function AgentRows({ slug, ticketId, items, old, chatId }: { chatId?: string; slug: string; ticketId: string; items: SessionEntry[]; old: boolean }) {
   return (
     <div className={`agents${old ? " inherited" : ""}`}>
-      {items.map((e) => e.agent && <AgentRow key={e.uuid} slug={slug} ticketId={ticketId} agent={e.agent} />)}
+      {items.map((e) => e.agent && <AgentRow key={e.uuid} slug={slug} ticketId={ticketId} agent={e.agent} chatId={chatId} />)}
     </div>
   );
 }
 
-function AgentRow({ slug, ticketId, agent: a }: { slug: string; ticketId: string; agent: AgentInfo }) {
+function AgentRow({ slug, ticketId, agent: a, chatId }: { chatId?: string; slug: string; ticketId: string; agent: AgentInfo }) {
   const [open, setOpen] = useState(() => opened.has(a.toolUseId));
   // All steps, once the user asked for them ("show all"); refetched while the agent keeps adding steps.
   const [all, setAll] = useState<AgentStep[] | null>(null);
@@ -26,7 +26,12 @@ function AgentRow({ slug, ticketId, agent: a }: { slug: string; ticketId: string
   const running = a.status === "running";
   const now = useTicker(running);
 
-  const wantAll = all !== null;
+  // A live refresh may slide the server's tail past previously loaded steps.
+  const [previous, setPrevious] = useState<{ end: number; steps: AgentStep[] } | null>(null);
+  const tailStart = a.stepCount - a.steps.length;
+  const earlier = previous?.end === tailStart ? previous.steps : [];
+  const [failed, setFailed] = useState(false);
+  const wantAll = !chatId && all !== null;
   useEffect(() => {
     if (!wantAll || a.stepCount <= (all?.length ?? 0)) return;
     api.agent(slug, ticketId, a.toolUseId).then((full) => setAll(full.steps)).catch(() => {});
@@ -34,13 +39,20 @@ function AgentRow({ slug, ticketId, agent: a }: { slug: string; ticketId: string
 
   const showAll = () => {
     setLoading(true);
+    if (chatId) {
+      setFailed(false);
+      api.chatAgentSteps(slug, chatId, a.chatIndex!, a.toolUseId, hidden)
+        .then(page => setPrevious({ end: tailStart, steps: [...page, ...earlier] }))
+        .catch(() => setFailed(true)).finally(() => setLoading(false));
+      return;
+    }
     api.agent(slug, ticketId, a.toolUseId)
       .then((full) => setAll(full.steps))
       .catch(() => {})
       .finally(() => setLoading(false));
   };
 
-  const steps = all ?? a.steps;
+  const steps = all ?? (earlier.length ? [...earlier, ...a.steps] : a.steps);
   const hidden = a.stepCount - steps.length;
   const time = duration(a.startedAt, a.endedAt ? new Date(a.endedAt).getTime() : running ? now : new Date(a.updatedAt).getTime());
   return (
@@ -67,9 +79,9 @@ function AgentRow({ slug, ticketId, agent: a }: { slug: string; ticketId: string
         </summary>
         {open && (
           <div className="agent-body">
-            {hidden > 0 && (
+            {hidden > 0 && (!chatId || a.chatIndex !== undefined) && (
               <button className="link-btn agent-more" onClick={showAll} disabled={loading}>
-                {loading ? "Loading…" : `Show all ${a.stepCount} steps`}
+                {loading ? "Loading…" : failed ? "Retry earlier steps" : chatId ? "Show earlier steps" : `Show all ${a.stepCount} steps`}
               </button>
             )}
             {steps.length > 0 ? (
@@ -79,14 +91,14 @@ function AgentRow({ slug, ticketId, agent: a }: { slug: string; ticketId: string
                   if (s.kind === "text") return <li key={hidden + i} className="txt">{s.text}</li>;
                   return (
                     <li key={hidden + i} className="tool">
-                      <ToolRow slug={slug} ticketId={ticketId} live={running}
+                      <ToolRow slug={slug} ticketId={ticketId} live={running} load={chatId ? id => api.chatTool(slug, chatId, id) : undefined}
                         item={{ key: s.id ?? `${a.toolUseId}:${hidden + i}`, label: s.text, toolUseId: s.id, error: s.error, current: cur }} />
                     </li>
                   );
                 })}
               </ul>
             ) : (
-              <div className="agent-empty">{running ? "Starting…" : "No steps recorded."}</div>
+              <div className="agent-empty">{a.path ? `Codex recorded ${a.path} without individual steps.` : running ? "Starting…" : "No steps recorded."}</div>
             )}
             {a.result && <div className="agent-result"><h6>Result</h6><Markdown text={a.result} /></div>}
             {a.error && <div className="agent-result error"><h6>{a.status === "stopped" ? "Stopped" : "Error"}</h6>{a.error}</div>}

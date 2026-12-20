@@ -36,6 +36,7 @@ import { useSavedAvatars } from "../avatar/AvatarFace";
 import { AiSwitch } from "./AiPick";
 import { aiName, kindOfId } from "./floatingAis";
 import { ChatTeammate, ClaudeFace, ErrorTurn, ReplyActions, ReplyAnnouncer, StepsLine, TimeDivider, Turn, WorkingRow, useWorkingRing } from "../chat/ConvTurn";
+import { AgentRows } from "../chat/AgentRow";
 import { chatTimeline, type TurnLayout } from "../chat/chatTurns";
 import { keepSame, laterCounts, MemoBlock } from "../chat/chatMemo";
 import { useChatSimpler } from "../ticket/Simpler";
@@ -496,7 +497,7 @@ function RenameDialog({ chat, onSave, onClose }: { chat: QuickChat; onSave: (tit
 }
 
 /** A run of tool calls folded into one line, or one message. */
-type Block = { kind: "entry"; e: SessionEntry; index: number } | { kind: "tools"; items: SessionEntry[] };
+type Block = { kind: "entry"; e: SessionEntry; index: number } | { kind: "agents"; items: SessionEntry[] } | { kind: "tools"; items: SessionEntry[] };
 
 /** showBox: this entry's key or Connect box is shown (see `showBox` in the view); box entries have no text. */
 function group(entries: SessionEntry[], showBox: (e: SessionEntry) => boolean): Block[] {
@@ -504,8 +505,9 @@ function group(entries: SessionEntry[], showBox: (e: SessionEntry) => boolean): 
   entries.forEach((e, index) => {
     if (e.kind === "tool" || e.kind === "agent" || e.kind === "workflow") {
       const prev = out.at(-1);
-      if (prev?.kind === "tools" && prev.items[0].chatFace === e.chatFace) prev.items.push(e);
-      else out.push({ kind: "tools", items: [e] });
+      const kind = e.kind === "agent" && e.agent ? "agents" : "tools";
+      if (prev?.kind === kind && prev.items[0].chatFace === e.chatFace) prev.items.push(e);
+      else out.push({ kind, items: [e] });
     } else if (e.text || e.kind === "board" || showBox(e)) out.push({ kind: "entry", e, index });
   });
   return out;
@@ -983,7 +985,7 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
           const isReply = (b: Block) => b.kind === "entry" && b.e.role === "assistant" && !b.e.commandOutput && !!replyText(b.e.text);
           const who = (b: Block) => b.kind !== "entry" ? "claude" : b.e.kind === "board" ? "board" : b.e.role === "user" ? "user" : b.e.commandOutput ? "command" : "claude";
           const streaming = !!live || waitingHandoff.length > 0;
-          const { blocks, layout, deferSteps, liveStarts } = chatTimeline(grouped, who, isReply, streaming);
+          const { blocks, layout, deferredAt, liveStarts } = chatTimeline(grouped, who, isReply, streaming);
           const { stepsLive, workingRow } = liveProgress({
             running, streaming, lastBlock: grouped.at(-1)?.kind, turnSteps: blocks.at(-1)?.kind === "tools",
             userAfter: false, waitingOn: false, stalled: false,
@@ -1009,6 +1011,11 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
           /** One block (a message, or a run of tool calls with its line). */
           const drawBlock = (b: Block, i: number, l: TurnLayout) => {
             const divider = l.divider && <TimeDivider label={l.divider} />;
+            if (b.kind === "agents") {
+              return <>{divider}<Turn start={l.start} at={b.items[0].at}>
+                <AgentRows slug={slug} ticketId={`chat:${id}`} items={b.items} old={false} chatId={id ?? undefined} />
+              </Turn></>;
+            }
             if (b.kind === "tools") {
               return (
                 <Fragment key={b.items[0].uuid}>
@@ -1088,18 +1095,18 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
             const l = layout[i];
             const lastTools = b.kind === "tools" && i === blocks.length - 1 ? stepsLive : false;
             // Its "3m ago": the text, not the clock, so old messages aren't drawn again every 30 seconds.
-            const at = (b.kind === "tools" ? b.items[0] : b.e).at;
+            const at = (b.kind !== "entry" ? b.items[0] : b.e).at;
             const speaker = speakers.get(faceOf(b) ?? "") ?? null;
             const base = [slug, id, speaker, at ? timeAgo(at) : "", l.start, l.lastReply, l.divider, i === newest];
             // What the block shows that can change besides its entries: it is drawn again only then.
-            const deps = b.kind === "tools" ? [...base, running, lastTools, lastTools ? liveActivity : null, ...b.items]
+            const deps = b.kind !== "entry" ? [...base, running, lastTools, lastTools ? liveActivity : null, ...b.items]
               : b.e.role === "user" ? [...base, b.e, actionsOff, chat?.title, closed, counts.textAfter[b.index], i === lastUser, seenBy]
               : [...base, b.e, simpler.sig(b.e.uuid), ...(b.e.keys || b.e.connect ? [showBox(b.e), chat?.keyCards?.[b.e.uuid], chat?.connectCards?.[b.e.uuid], counts.lastKeys > b.index, counts.lastConnect > b.index] : [])];
-            return <MemoBlock key={b.kind === "tools" ? b.items[0].uuid : b.e.uuid} deps={deps} render={() => (
+            return <MemoBlock key={b.kind !== "entry" ? b.items[0].uuid : b.e.uuid} deps={deps} render={() => (
               <ChatTeammate.Provider value={speaker}>{drawBlock(b, i, l)}</ChatTeammate.Provider>
             )} />;
           });
-          const summary = deferSteps ? rows.pop() : null;
+          const summary = rows.splice(deferredAt);
           return (
             <>
               {rows}

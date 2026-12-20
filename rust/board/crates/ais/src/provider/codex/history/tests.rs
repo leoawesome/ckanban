@@ -318,3 +318,23 @@ fn paired_compaction_survives_metadata_and_incremental_reads() {
         assert_eq!(parse_rollout(&format!("{marker}{boundary}{next}")).entries.len(), 2);
     }
 }
+
+#[test]
+fn subagent_activity_tracks_each_thread_across_refreshes() {
+    let activity = |id: &str, thread: &str, kind: &str| line(json!({
+        "type":"SubAgentActivity", "id":id, "agent_thread_id":thread,
+        "agent_path":format!("/root/{thread}"), "kind":kind
+    }));
+    let mut parser = RolloutParser::new();
+    parser.lines(&activity("a", "review", "started"));
+    let live = parser.result();
+    assert_eq!(live.entries[0]["kind"], "agent");
+    parser.lines(&activity("b", "test", "started"));
+    parser.lines(&activity("c", "review", "completed"));
+    let saved = parser.result();
+    assert_eq!(saved.entries.len(), 2);
+    assert_eq!(live.entries[0]["agent"]["status"], "running");
+    assert_eq!(saved.entries[0]["agent"]["description"], "review");
+    assert_eq!(saved.entries[0]["agent"]["status"], "done");
+    assert_eq!(saved.entries[1]["agent"]["status"], "running");
+}

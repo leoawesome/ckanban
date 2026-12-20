@@ -253,3 +253,23 @@ test("phone chat shows a single expandable summary below consecutive replies", a
   expect(Array.from(host.querySelectorAll(".reply-text, details.steps-line .steps-text"), el => el.textContent?.trim()))
     .toEqual(["Checking", "Ready", "Did 3 steps"]);
 });
+
+test("subagents expand below the replies and are not counted as tools", async () => {
+  await open();
+  const at = "2026-12-20T10:00:00Z";
+  const agent = { description: "review", toolUseId: "review-1", startedAt: at, endedAt: at, updatedAt: at,
+    status: "done", steps: [{ kind: "text", text: "Checked alerts" }], stepCount: 2, chatIndex: 1, result: "All clear" };
+  const entries = ["text", "agent", "tool", "text"].map((kind, i) => ({
+    uuid: String(i), at, role: "assistant", chatFace: "teammate:pip", kind, text: ["Checking", "review", "Read", "Ready"][i],
+    agent: kind === "agent" ? agent : undefined,
+  }));
+  await act(async () => reads.at(-1)!.resolve(Response.json({ entries, start: 0 })));
+  expect(Array.from(host.querySelectorAll(".reply-text, .agent-name, .steps-text"), el => el.textContent?.trim()))
+    .toEqual(["Checking", "Ready", "review", "Did 1 step"]);
+  await act(async () => host.querySelector<HTMLElement>(".agent summary")!.click());
+  expect(log()).toContain("All clear");
+  act(() => host.querySelector<HTMLButtonElement>(".agent-more")!.click());
+  expect(reads.at(-1)!.url).toContain("before=2&limit=1&stepBefore=1");
+  await act(async () => reads.at(-1)!.resolve(Response.json({ entries: [{ agent: { ...agent, steps: [{ kind: "text", text: "Earlier" }] } }] })));
+  expect(host.querySelector(".agent-steps")?.textContent).toBe("EarlierChecked alerts");
+});

@@ -952,7 +952,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const branchedFrom = ticket.branchedFrom ? tickets.find((t) => t.id === ticket.branchedFrom) : undefined;
   const grouped = group(entries, bp?.at);
   const streaming = !!live || waitingHandoff.length > 0;
-  const { blocks, layout, deferSteps, liveStarts } = chatTimeline(grouped, speaker,
+  const { blocks, layout, deferredAt, liveStarts } = chatTimeline(grouped, speaker,
     b => b.kind === "entry" && b.e.role === "assistant" && b.e.kind === "text" && !b.e.commandOutput && !!replyText(b.e.text),
     streaming, b => before(b.kind === "entry" ? b.e : b.items[0], bp?.at));
   // Divider before the first block after the branch point (after all of them while nothing new was said yet).
@@ -1397,7 +1397,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           </div>
         )}
         {blocks.map((b, i) => {
-          if (deferSteps && i === blocks.length - 1) return null;
+          if (i >= deferredAt) return null;
           return drawRow(b, i);
         })}        {dividerAt === blocks.length && divider}
         {helpAt.get(blocks.length)?.map((c) => <HelpCardView key={c.id} card={c} />)}
@@ -1447,7 +1447,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
             </div>
           </Turn>
         )}
-        {deferSteps && drawRow(blocks.at(-1)!, blocks.length - 1)}
+        {blocks.slice(deferredAt).map((b, i) => drawRow(b, deferredAt + i))}
         <ReplyAnnouncer live={!!live} />
         {running && !live && !!ticket.waitingOn?.length && <WaitingCard tasks={ticket.waitingOn} />}
         <SignInPauseBanner slug={slug} ticket={ticket} onError={onError} place="chat" />

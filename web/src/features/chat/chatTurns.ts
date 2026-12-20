@@ -197,18 +197,23 @@ export function chatTimeline<B extends Block>(source: B[], who: (b: B) => string
   }));
   const blocks: B[] = [];
   const layout: TurnLayout[] = [];
+  let deferredAt = source.length;
   for (let i = 0; i < source.length;) {
     const first = turns[i];
     const start = blocks.length;
     let steps: B | undefined;
+    const agents: B[] = [];
     do {
       const b = source[i++];
       if (b.kind === "tools") {
         if (steps?.kind === "tools") {
           for (const item of b.items) steps.items.push(item);
         } else steps = { ...b, items: [...b.items] };
-      } else blocks.push(b);
+      } else if (b.kind === "agents") agents.push(b);
+      else blocks.push(b);
     } while (i < source.length && !turns[i].start);
+    if (streaming && i === source.length) deferredAt = blocks.length;
+    for (const agent of agents) blocks.push(agent);
     if (steps) blocks.push(steps);
     let lastReply = -1;
     for (let j = start; j < blocks.length; j++) {
@@ -217,11 +222,10 @@ export function chatTimeline<B extends Block>(source: B[], who: (b: B) => string
     }
     if (lastReply >= 0) layout[lastReply].lastReply = !(streaming && i === source.length);
   }
-  const deferSteps = streaming && blocks.at(-1)?.kind === "tools";
-  // When steps were the only saved row, the incoming reply now starts this turn.
-  const liveStarts = deferSteps && layout[layout.length - 1].start;
-  if (liveStarts) layout[layout.length - 1].start = false;
-  return { blocks, layout, deferSteps, liveStarts };
+  // An incoming reply precedes both agent rows and the steps summary.
+  const liveStarts = !!layout[deferredAt]?.start;
+  if (liveStarts) layout[deferredAt].start = false;
+  return { blocks, layout, deferredAt, liveStarts };
 }
 
 /** A message another ticket's Claude sent, as the board labels it (src/runs/session.ts fromTicketText): its sender and text. */

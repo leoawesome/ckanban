@@ -612,9 +612,12 @@ impl QuickChats {
         let active = self.is_running(slug, cid);
         let now = ckanban_core::time::now_ms();
         let (a, b) = if end.is_nan() { (0, 0) } else { (start as usize, end as usize) };
+        // Older agent steps are requested for one row only. Keep the same page limit as the initial tail.
+        let step_before = query_get(q, "stepBefore").and_then(|s| s.parse::<usize>().ok());
         let entries: Vec<Value> = all[a.min(b)..b]
             .iter()
-            .map(|e| {
+            .enumerate()
+            .map(|(offset, e)| {
                 let Some(o) = e.as_object() else { return e.clone() };
                 let mut o = o.clone();
                 // Board notes and inserted restart commands (no kind) have no teammate.
@@ -630,7 +633,13 @@ impl QuickChats {
                     o.insert("workflow".into(), Value::Object(w));
                 } else if let Some(ag) = o.get("agent").and_then(Value::as_object) {
                     let mut ag = settle::settle_agent(ag, active, now);
+                    if ag.get("steps").and_then(Value::as_array).is_some_and(|v| v.len() > AGENT_STEP_TAIL) {
+                        ag.insert("chatIndex".into(), json!(a + offset));
+                    }
                     if let Some(Value::Array(steps)) = ag.get_mut("steps") {
+                        if let Some(end) = step_before {
+                            steps.truncate(end);
+                        }
                         let cut = steps.len().saturating_sub(AGENT_STEP_TAIL);
                         steps.drain(..cut);
                     }

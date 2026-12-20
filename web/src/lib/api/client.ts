@@ -433,6 +433,12 @@ export const api = {
   chatFork: (slug: string, id: string, uuid: string) => req<{ id: string; text: string; chat: QuickChat }>("POST", `${chatsUrl(slug, id)}/fork`, { uuid }),
   chatConversation: (slug: string, id: string, before?: number) =>
     req<{ entries: SessionEntry[]; start: number; total: number }>("GET", `${chatsUrl(slug, id)}/conversation${before !== undefined ? `?before=${before}` : ""}`),
+  chatAgentSteps: async (slug: string, id: string, index: number, tool: string, before: number) => {
+    const page = await req<{ entries: SessionEntry[] }>("GET", `${chatsUrl(slug, id)}/conversation?before=${index + 1}&limit=1&stepBefore=${before}`);
+    const agent = page.entries[0]?.agent;
+    if (agent?.toolUseId !== tool) throw new Error("The conversation changed. Reopen the chat.");
+    return agent.steps;
+  },
   chatTool: (slug: string, id: string, toolUseId: string) => req<ToolDetail>("GET", `${chatsUrl(slug, id)}/tool/${encodeURIComponent(toolUseId)}`),
   chatSimplified: (slug: string, id: string) => req<Record<string, string>>("GET", `${chatsUrl(slug, id)}/simplified`),
   chatSimplify: (slug: string, id: string, uuid: string) => req<{ text: string; cached: boolean }>("POST", `${chatsUrl(slug, id)}/simplify`, { uuid }),

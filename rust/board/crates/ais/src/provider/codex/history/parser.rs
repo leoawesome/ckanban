@@ -204,6 +204,8 @@ const MAX_BASES: u8 = 16;
 pub struct RolloutParser {
     title: Option<String>,
     entries: Vec<Value>,
+    // A completion updates the start row even when the two events arrived in separate reads.
+    active_agents: std::collections::HashMap<String, usize>,
     /// Published pages by url (a newer publish of the same url moves it last).
     artifacts: Vec<Value>,
     tail: Vec<u8>,
@@ -275,6 +277,7 @@ impl RolloutParser {
                 o.insert("turnThread".into(), json!(thread));
             }
         }
+        self.active_agents = p.active_agents;
         self.entries = p.entries;
         self.artifacts = p.artifacts;
         self.title = self.title.take().or(p.title);
@@ -367,6 +370,42 @@ impl RolloutParser {
         }
     }
 
+    // Codex records lifecycle events, without the child transcript. Keep unrecognised
+    // events available as ordinary tool details.
+    fn agent_activity(&mut self, item: &Value, id: &str, at: &str) -> bool {
+        let Some(thread) = str_at(item, "agent_thread_id").filter(|v| !v.is_empty()) else { return false };
+        let status = match str_at(item, "kind") {
+            Some("started") => "running",
+            Some("completed") => "done",
+            Some("failed") => "failed",
+            Some("stopped" | "cancelled" | "aborted") => "stopped",
+            _ => return false,
+        };
+        let running = status == "running";
+        if !running && let Some(index) = self.active_agents.remove(thread) {
+            let agent = &mut self.entries[index]["agent"];
+            agent["status"] = json!(status);
+            agent["updatedAt"] = json!(at);
+            agent["endedAt"] = json!(at);
+            return true;
+        }
+        let path = str_at(item, "agent_path").unwrap_or("");
+        let name = path.strip_prefix("/root/").unwrap_or(path);
+        let name = if name.is_empty() { "Subagent" } else { name };
+        let mut e = base(id, at, "assistant", "agent", name);
+        e.insert("agent".into(), json!({
+            "toolUseId":id, "description":name, "type":null, "background":false,
+            "status":status, "startedAt":at, "updatedAt":at, "endedAt":(!running).then_some(at),
+            "steps":[], "stepCount":0, "current":null, "result":null, "error":null,
+            "path":path
+        }));
+        if running {
+            self.active_agents.insert(thread.to_string(), self.entries.len());
+        }
+        self.push(e);
+        true
+    }
+
     fn item(&mut self, item: &Value, at: &str, turn: Option<&str>) {
         let id = str_at(item, "id").map(str::to_string).unwrap_or_else(|| self.entries.len().to_string());
         match str_at(item, "type").unwrap_or("") {
@@ -406,6 +445,7 @@ impl RolloutParser {
                     self.push(crate::provider::clean::note_row(&id, n, at, note));
                 }
             }
+            "SubAgentActivity" if self.agent_activity(item, &id, at) => {}
             "Reasoning" => {}
             t if t.contains("Compact") => self.push(base(&id, at, "user", "board", "Conversation compacted")),
             _ => {
