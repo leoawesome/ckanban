@@ -260,7 +260,7 @@ const todayStart = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return 
 /** A card that left Need me on its own (answered): its faded "moved to Planning" line, for TRACE_MS. */
 interface Trace { id: string; title: string; to: Status }
 
-function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = false, onOpen, onAdd, collapsed, onCollapse, filtered, incomplete, loading, ctx, phone = false, done, match, dragId = null, top, traces }: {
+function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = false, onOpen, onAdd, collapsed, onCollapse, filtered, incomplete, loading, ctx, phone = false, done, match, dragId = null, top, traces, noMatch = false }: {
   id: Status; label: string; hint: string; claude: boolean; tickets: Ticket[]; loading: boolean;
   /** In Progress only: tickets waiting their turn on the folder, in start order. */
   queue?: Ticket[];
@@ -278,6 +278,8 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
   top?: ReactNode;
   /** Need me only: cards that just left it on their own. */
   traces?: Trace[];
+  /** A search matched cards elsewhere but none here: the tile folds to its header, so the matches come up the page. */
+  noMatch?: boolean;
 }) {
   // Need me takes no drops: it is a view of what waits on you, with no status to give a card.
   const { setNodeRef, isOver } = useDroppable({ id: `col:${id}`, data: { status: id, column: id }, disabled: id === "review" });
@@ -339,7 +341,8 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
   const dragging = !!dragId;
   const drop = dragging && (
     <div className={`tile-drop${id === "review" ? " no-drop" : ""}`} aria-hidden>
-      <b>{id === "review" ? "Not a drop spot" : `Move to ${label}`}</b><span>{DROP_SAYS[id]}</span>
+      {/* Sticks to the tile's visible top, so a tall tile scrolled under the header still says what a drop does. */}
+      <div className="tile-drop-label"><b>{id === "review" ? "Not a drop spot" : `Move to ${label}`}</b><span>{DROP_SAYS[id]}</span></div>
     </div>
   );
   if (collapsed && !peek) {
@@ -355,7 +358,7 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
     );
   }
   return (
-    <section ref={setNodeRef} className={`column tile col-${id} ${claude ? "claude-zone" : ""} ${isOver ? "over" : ""}${peek ? " collapsed peek" : ""}${dragging ? " drag-on" : ""}`}
+    <section ref={setNodeRef} className={`column tile col-${id} ${claude ? "claude-zone" : ""} ${isOver ? "over" : ""}${peek ? " collapsed peek" : ""}${dragging ? " drag-on" : ""}${noMatch ? " no-match" : ""}`}
       aria-label={label} aria-busy={loading || undefined}>
       <header className="column-head tile-head">
         {countBadge}
@@ -372,7 +375,7 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
           <button className="icon-btn" title={`Add to ${label}`} aria-label={`Add ticket to ${label}`} onClick={() => onAdd(id)}><PlusIcon /></button>
         ) : null}
       </header>
-      <SortableContext items={sortIds} strategy={verticalListSortingStrategy}>
+      {!noMatch && <SortableContext items={sortIds} strategy={verticalListSortingStrategy}>
         <div ref={bodyRef} onScroll={filtered ? undefined : (e) => { unfilteredTop.current = e.currentTarget.scrollTop; }}
           className={windowed ? "column-body windowed" : "column-body"} role="list" aria-label={`${label} tickets`}>
           {match && !loading && (
@@ -415,7 +418,7 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
             <div className={claude ? "column-drop-hint" : "column-empty"}>{filtered ? "No matching tickets" : EMPTY_HINT[id]}</div>
           )}
         </div>
-      </SortableContext>
+      </SortableContext>}
       {drop}
     </section>
   );
@@ -658,12 +661,28 @@ export function Board({ tickets, loading = false, onOpen, onMove, onAdd, filtere
     handled.current = key;
   }, [key, settled, loading, byColumn, phone, phoneOpen, collapsed, temporary, setTemporary]);
 
+  // Once a search settles, its first match comes into view (a tile under a notice, or below the fold, could hide the
+  // only one). The scroll moves no focus, so typing carries on; each search reveals once.
+  const revealed = useRef<string>();
+  useEffect(() => {
+    // Done's search still running can reshape the tiles: wait for it.
+    if (!key || loading || filter?.incomplete || key !== settled || revealed.current === key) return;
+    const card = document.querySelector<HTMLElement>(".board.bento .column:not(.collapsed) .column-body .card:not(.skeleton-card)");
+    if (!card) return;
+    revealed.current = key;
+    card.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  });
+  // While a search matches cards somewhere, tiles without one fold to their header (when nothing matches, every tile
+  // keeps saying so).
+  const anyMatch = filtered && !loading && [...byColumn.values()].some((l) => l.length > 0);
+
   const columnOf = (id: Status) => {
     const c = BOARD_COLUMNS.find((x) => x.id === id)!;
+    const here = (byColumn.get(id)?.length ?? 0) + (id === "in_progress" ? byColumn.get("ready")?.length ?? 0 : 0) + (id === "done" ? done?.more ?? 0 : 0);
     return (
       <Column key={c.id} {...c} tickets={byColumn.get(c.id) ?? []} queue={c.id === "in_progress" ? byColumn.get("ready") : undefined} held={restartPending} onOpen={onOpen} onAdd={onAdd} filtered={filtered} incomplete={filter?.incomplete} loading={loading} ctx={ctx} phone={phone}
         done={c.id === "done" ? done : undefined} dragId={dragId} top={c.id === "backlog" ? backlogTop : undefined}
-        traces={c.id === "review" ? traces : undefined}
+        traces={c.id === "review" ? traces : undefined} noMatch={anyMatch && here === 0 && !(id === "done" && filter?.incomplete) && !(id === "review" && traces.length > 0)}
         match={phone && filter && totals ? { total: totals(c.id), clear: filter.clear } : undefined}
         collapsed={!phone && collapsed.has(c.id) && !(filter && temporary === c.id)} onCollapse={(v) => setColumnCollapsed(c.id, v)} />
     );

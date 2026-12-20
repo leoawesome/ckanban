@@ -117,3 +117,28 @@ test("Done says 20+ today while every loaded card finished today and more pages 
   flushSync(() => root!.render(createElement(Paged, { more: 0 })));
   expect(document.querySelector(".col-done .tile-hint")?.textContent).toBe("20 today");
 });
+
+test("a search folds tiles with no match to their header and brings the first match into view, focus staying in the field", async () => {
+  const field = document.body.appendChild(document.createElement("input"));
+  field.focus();
+  const seen: Element[] = [];
+  const original = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (this: Element) { seen.push(this); };
+  try {
+    show("check", "backlog");
+    await settle();
+    expect(document.querySelector(".col-in_progress.no-match")).not.toBeNull();
+    expect(document.querySelector(".col-in_progress .column-body")).toBeNull();
+    expect(document.querySelector(".col-backlog.no-match")).toBeNull();
+    expect(seen.length).toBe(1);
+    expect(seen[0].closest(".col-backlog")).not.toBeNull();
+    expect(document.activeElement).toBe(field);
+    // Nothing matches anywhere: every tile keeps saying so.
+    show("nothing");
+    await settle();
+    expect(document.querySelector(".no-match")).toBeNull();
+    expect(document.querySelector(".col-in_progress")?.textContent).toContain("No matching tickets");
+  } finally {
+    Element.prototype.scrollIntoView = original;
+  }
+});

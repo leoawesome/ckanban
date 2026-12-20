@@ -142,3 +142,17 @@ test("Changes line rows are a full tap tall on touch and phone widths", () => {
   expect(css).toMatch(/@media \(max-width: 720px\), \(pointer: coarse\) \{\s*\.diff-table \{ --comment-size: var\(--tap\); \}/);
   expect(rulesFor(css, ".diff-table .dl:has(.add-cmt) td").some(rule => rule.includes("line-height: var(--comment-size)"))).toBe(true);
 });
+
+// Pass 8: the top bar's tools, menu rows and command search rows each take a 40px click on computers.
+test("Terminal, Files and Browsers each hold a 40px square in the top bar", () => {
+  const base = rulesFor(desktop, ".panel-icon").find(rule => rule.includes("width:"));
+  expect(base).toMatch(/width: var\(--tap-desk\); height: var\(--tap-desk\)/);
+});
+test("single-line menu rows take a 40px click on computers and a full tap on phones", () => {
+  expect(rulesFor(desktop, ".menu-item").some(rule => rule.includes("min-height: var(--tap-desk)"))).toBe(true);
+  expect(rulesFor(phone(css), ".menu-item").some(rule => rule.includes("min-height: var(--tap)"))).toBe(true);
+});
+test("command search rows take a 40px click on computers and keep the phone tap", () => {
+  expect(rulesFor(desktop, ".cmdbar-item").some(rule => rule.includes("min-height: var(--tap-desk)"))).toBe(true);
+  expect(phone(css)).toMatch(/\.cmdbar-item,[^{]*\{[^}]*min-height: var\(--tap\)/);
+});
