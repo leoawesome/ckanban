@@ -224,7 +224,7 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, backLabel 
     };
   }, [phone]);
 
-  // Pin an implicit New chat before chat.updated can make the new id the default.
+  // Pin an implicit New chat before chat.updated can make the new id the default, or once its composer is edited.
   const creating = () => {
     if (selected !== undefined) return;
     setSelected(null);
@@ -578,6 +578,11 @@ function ChatThread({ slug, ai, claudeAi, name, chat, phone, onCreating, onCreat
   const [unassigned, setUnassigned] = useState(() => id ? null : unassignedDraft(browserStore(), slug));
   const composer = useRef<HTMLTextAreaElement>(null);
   const images = useImagePaste(setDraft, "inline", { key: uploadKey, text: draft, target: composer });
+  // Typing or attaching in New pins it, so a chat history that loads late doesn't swap the latest chat in under the user.
+  const startDraft = useRef(draft);
+  useEffect(() => {
+    if (!id && draft !== startDraft.current) onCreating();
+  }, [draft]);
   const scroller = useRef<HTMLDivElement>(null);
   const keepOffset = useRef<number | null>(null);
   const [jump, setJump] = useState<{ fresh: boolean } | null>(null);
