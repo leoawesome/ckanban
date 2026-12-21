@@ -16,7 +16,7 @@ test("floating faces stay in place and open immediately during scrolling", async
   const onOpen = mock((_id: string | null) => {});
   const props = {
     profile: { slug: "west", name: "West", path: "/west" } as any, phone: true, rightCover: 0, ticketId: null, open: null,
-    ais: [{ id: "teammate:sam", name: "Sam", kind: "claude", floating: true }] as any, fresh: new Set<string>(), chooser: false, switchRequest: 0,
+    ais: [{ id: "teammate:sam", name: "Sam", kind: "claude", floating: true }] as any, fresh: new Set<string>(), thinking: new Set<string>(), chooser: false, switchRequest: 0,
     onOpen, onChooser() {}, onSave() {}, onOpenTicket() {},
   };
   const stack = () => document.querySelector(".ai-stack")!;

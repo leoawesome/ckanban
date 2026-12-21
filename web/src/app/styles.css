@@ -5029,6 +5029,27 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
 .ai-fab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ai-fab.on { outline: 3px solid var(--accent); outline-offset: 2px; }
 .ai-dot { position: absolute; top: 0; right: 0; width: 14px; height: 14px; border-radius: 50%; background: var(--ok); border: 2px solid var(--bg); }
+/* Thinking (mockup b): a small typing bubble on the face's top left, its tail towards the face; three dots bob in turn.
+   With a chat window open it tucks onto the face, clear of the window. */
+.ai-typing {
+  position: absolute; top: calc(-1 * var(--sp-3)); left: calc(-1 * (var(--sp-6) + var(--sp-2h))); display: flex; gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-2h); border: 1px solid var(--border); border-radius: var(--r-bubble); border-bottom-right-radius: var(--r-sm);
+  background: var(--surface); box-shadow: var(--shadow-sm); pointer-events: none;
+}
+.ai-stack.chatting .ai-typing { left: calc(-1 * var(--sp-2)); }
+.ai-typing i { width: 5px; height: 5px; border-radius: 50%; background: var(--muted); animation: ai-bop 1.2s infinite; }
+.ai-typing i:nth-child(2) { animation-delay: 0.15s; }
+.ai-typing i:nth-child(3) { animation-delay: 0.3s; }
+@keyframes ai-bop { 0%, 60%, 100% { transform: translateY(0); opacity: 0.5; } 30% { transform: translateY(-3px); opacity: 1; } }
+/* A new reply: the dot plus "New reply" left of the face until its chat opens. Hidden under the face's tip (which says
+   it too) and while a chat window is open beside the faces. */
+.ai-new {
+  position: absolute; right: calc(100% + var(--sp-3)); top: 50%; transform: translateY(-50%); pointer-events: none; white-space: nowrap;
+  padding: var(--sp-2h) var(--sp-3h); border-radius: var(--r-pill); background: var(--ok); color: var(--on-ok); font-size: var(--fs-xs); font-weight: 600;
+  box-shadow: var(--shadow-sm); animation: ai-new-in var(--dur-slow) var(--ease-out); transition: opacity var(--dur-fast) var(--ease-out);
+}
+@keyframes ai-new-in { from { opacity: 0; transform: translate(var(--sp-3), -50%); } }
+.ai-fab:is(:hover, :focus-visible) .ai-new, .ai-stack.chatting .ai-new { opacity: 0; }
 .ai-tip {
   position: absolute; right: calc(100% + var(--sp-3)); top: 50%; transform: translateY(-50%); z-index: var(--z-tip); pointer-events: none;
   padding: var(--sp-2) var(--sp-3); border-radius: var(--r-sm); background: var(--text); color: var(--surface); font-size: var(--fs-xs);
@@ -5053,7 +5074,8 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
 }
 .ai-chat.slim .composer:focus-within .composer-keys { display: none; }
 .ai-chat.big { height: calc(100vh - var(--ai-chat-top) - var(--ai-chat-bottom, var(--sp-5)) + var(--sp-5)); }
-@media (prefers-reduced-motion: reduce) { .ai-stack, .ai-chat, .ai-fab, .ai-tip, .ai-edit { transition: none; animation: none; } }
+@media (prefers-reduced-motion: reduce) { .ai-stack, .ai-chat, .ai-fab, .ai-tip, .ai-edit, .ai-new, .ai-typing i { transition: none; animation: none; } }
+@media (prefers-reduced-motion: reduce) { .ai-typing i { opacity: 0.7; } }
 .qc-float { flex-direction: column; flex: 1; min-height: 0; position: relative; }
 .qc-float:focus { outline: none; }
 .qc-float-head { display: flex; align-items: center; gap: var(--sp-1); padding: var(--sp-2) var(--sp-2h) var(--sp-2) var(--sp-2); border-bottom: 1px solid var(--border); flex: none; }
@@ -5098,6 +5120,8 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .ai-stack .ai-tip { display: none; }
   .ai-stack .ai-more-menu { max-height: 45dvh; overflow-y: auto; max-width: calc(100vw - var(--ai-face) - var(--sp-6) - var(--sp-5)); }
   .app:has(.ai-stack) .push-prompt { right: calc(var(--ai-face) + var(--sp-6)); }
+  /* The alerts card sits left of the faces: the dot alone says "new reply" while it shows. */
+  .app:has(.push-prompt) .ai-new { display: none; }
   .app.ask-route .push-prompt { display: none; }
   /* The last card can scroll past up to three faces. */
   .app .board > .column > .column-body {

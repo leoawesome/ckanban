@@ -1,7 +1,7 @@
 import { avatarFor, avatarKey } from "../avatar/avatarLook";
 import { expect, test } from "bun:test";
 import type { FloatingAi } from "../../lib/api/types/floatingAis";
-import { type ChatLike, chatBots, askFace, aiLine, aiName, cantLine, chatPlace, choiceOf, faceId, faceMate, facesFit, faceState, firstAi, foldFaces, kindOfId, moveItem, replyLanded, withFloating } from "./floatingAis";
+import { type ChatLike, chatBots, askFace, aiLine, aiName, cantLine, chatPlace, choiceOf, faceId, faceMate, faceNews, facesFit, faceState, firstAi, foldFaces, kindOfId, moveItem, replyLanded, thinkingFaces, withFloating } from "./floatingAis";
 
 const ai = (id: string, over: Partial<FloatingAi> = {}): FloatingAi => {
   const mate = id.startsWith("teammate:");
@@ -64,7 +64,7 @@ test("faces that don't fit fold into +N, which takes the last place", () => {
 });
 
 test("a reply that ends while its face's chat is closed gives that face a dot", () => {
-  const seen = new Map<string, boolean>();
+  const seen = new Map<string, ChatLike>();
   expect(replyLanded(seen, chat({ running: true, face: "teammate:qa" }), null)).toBeNull();
   expect(replyLanded(seen, chat({ running: false, face: "teammate:qa" }), null)).toBe("teammate:qa");
   // Open: no dot.
@@ -72,6 +72,36 @@ test("a reply that ends while its face's chat is closed gives that face a dot", 
   expect(replyLanded(seen, chat({ running: false }), "claude")).toBeNull();
   // Never seen replying: no dot (a rename, a load).
   expect(replyLanded(new Map(), chat({ running: false }), null)).toBeNull();
+});
+
+test("a face thinks while its chat replies and is closed, then shows a new reply until its chat opens", () => {
+  const seen = new Map<string, ChatLike>();
+  const fresh = new Set<string>();
+  const owl = "teammate:owl";
+  replyLanded(seen, chat({ face: owl }), null);
+  // Replying with the chat closed: thinking. With it open: nothing extra.
+  replyLanded(seen, chat({ face: owl, running: true }), null);
+  expect(faceNews(owl, thinkingFaces(seen, null), fresh)).toBe("thinking");
+  expect(faceNews(owl, thinkingFaces(seen, owl), fresh)).toBeNull();
+  // The reply ends while closed: the new reply state.
+  const landed = replyLanded(seen, chat({ face: owl, running: false }), null);
+  if (landed) fresh.add(landed);
+  expect(faceNews(owl, thinkingFaces(seen, null), fresh)).toBe("new reply");
+  // Opening the chat clears it (useReplyDots drops the open face's dot).
+  fresh.delete(owl);
+  expect(faceNews(owl, thinkingFaces(seen, owl), fresh)).toBeNull();
+});
+
+test("any chat of a face still replying keeps it thinking, over a new reply", () => {
+  const seen = new Map<string, ChatLike>();
+  const owl = "teammate:owl";
+  replyLanded(seen, chat({ id: "a", face: owl, running: true }), null);
+  replyLanded(seen, chat({ id: "b", face: owl, running: true }), null);
+  const fresh = new Set([replyLanded(seen, chat({ id: "a", face: owl }), null)!]);
+  expect(faceNews(owl, thinkingFaces(seen, null), fresh)).toBe("thinking");
+  replyLanded(seen, chat({ id: "b", face: owl }), null);
+  expect(faceNews(owl, thinkingFaces(seen, null), fresh)).toBe("new reply");
+  expect(thinkingFaces(seen, null).size).toBe(0);
 });
 
 const place = (over: Partial<Parameters<typeof chatPlace>[0]>) =>

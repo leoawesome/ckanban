@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, onReconnect, subscribe, type FloatingAi } from "../../lib/api";
 import { toast } from "../../components/toast";
-import { choiceOf, replyLanded } from "./floatingAis";
+import { type ChatLike, choiceOf, replyLanded, sameSet, thinkingFaces } from "./floatingAis";
 
 /**
  * Who can float as a chat on board `slug`, and who does (the choice is app wide; each board has its own teammates). The
@@ -59,29 +59,64 @@ export function useFloatingAis(slug: string | null) {
 }
 
 /**
- * The "new reply" dots of one board's chats: a face gets one when a reply of its chat ends while its chat window (or
- * the phone's Ask tab on it) isn't open, and loses it when opened. Kept for this page only.
+ * The faces' news on one board's chats. `thinking`: the faces with a chat replying while that chat isn't open (from
+ * the chats list on load and on reconnect, then from live events). `fresh`: the "new reply" dots, a face gets one when
+ * a reply of its chat ends while its chat window (or the phone's Ask tab on it) isn't open, and loses it when opened.
+ * Kept for this page only.
  */
-export function useReplyDots(slug: string | null, openAi: string | null): Set<string> {
+export function useReplyDots(slug: string | null, openAi: string | null): { fresh: Set<string>; thinking: Set<string> } {
   const [fresh, setFresh] = useState<Set<string>>(() => new Set());
-  const running = useRef(new Map<string, boolean>());
+  const [thinking, setThinking] = useState<Set<string>>(() => new Set());
+  const seen = useRef(new Map<string, ChatLike>());
   const open = useRef(openAi);
   open.current = openAi;
+  const recount = useCallback(() => {
+    const next = thinkingFaces(seen.current, open.current);
+    setThinking((s) => (sameSet(s, next) ? s : next));
+  }, []);
   useEffect(() => {
-    running.current = new Map();
+    seen.current = new Map();
     setFresh(new Set());
+    setThinking(new Set());
     if (!slug) return;
-    return subscribe((e) => {
-      if (e.type === "chat.updated" && e.profile === slug && e.chat) {
-        const ai = replyLanded(running.current, e.chat, open.current);
-        if (ai) setFresh((s) => (s.has(ai) ? s : new Set(s).add(ai)));
+    let gone = false;
+    const landed = (ai: string | null) => {
+      if (ai) setFresh((s) => (s.has(ai) ? s : new Set(s).add(ai)));
+    };
+    // The starting state: one page of the newest chats (a reply bumps its chat to the top, so a running one is there).
+    const load = () => api.chats(slug).then(({ chats }) => {
+      if (gone) return;
+      for (const c of chats) {
+        const was = seen.current.get(c.id);
+        // Every chat is kept, so its face is known when a later reply's activity arrives.
+        if (!was || (was.running && !c.running)) landed(replyLanded(seen.current, c, open.current));
+      }
+      recount();
+    }, () => {});
+    load();
+    const off = onReconnect(load);
+    const unsub = subscribe((e) => {
+      if (e.type === "chat.updated" && e.profile === slug) {
+        if (e.chat) landed(replyLanded(seen.current, e.chat, open.current));
+        else seen.current.delete(e.id);
+        recount();
       } else if (e.type === "chat.activity" && e.profile === slug) {
         // Replying: the board sends activity while a reply runs, so a reply that started in another tab counts too.
-        if (e.activity) running.current.set(e.id, true);
+        const c = seen.current.get(e.id);
+        if (e.activity && c && !c.running) {
+          seen.current.set(e.id, { ...c, running: true });
+          recount();
+        }
       }
     });
-  }, [slug]);
+    return () => {
+      gone = true;
+      off();
+      unsub();
+    };
+  }, [slug, recount]);
   useEffect(() => {
+    recount();
     if (!openAi) return;
     setFresh((s) => {
       if (!s.has(openAi)) return s;
@@ -89,6 +124,6 @@ export function useReplyDots(slug: string | null, openAi: string | null): Set<st
       n.delete(openAi);
       return n;
     });
-  }, [openAi]);
-  return fresh;
+  }, [openAi, recount]);
+  return { fresh, thinking };
 }

@@ -113,14 +113,30 @@ export function foldFaces<T>(list: T[], fit: number): { shown: T[]; folded: T[] 
 
 /**
  * The "new reply" dots: a chat that was replying and stopped while its face's chat isn't the one open gives that face
- * a dot. `running` keeps what each chat was last seen doing (chat id to running); returns the face to mark, or null.
+ * a dot. `seen` keeps what each chat was last seen doing (chat id to its face and whether it replies); returns the face
+ * to mark, or null.
  */
-export function replyLanded(running: Map<string, boolean>, chat: ChatLike, openAi: string | null): string | null {
-  const was = running.get(chat.id) ?? false;
-  running.set(chat.id, chat.running);
+export function replyLanded(seen: Map<string, ChatLike>, chat: ChatLike, openAi: string | null): string | null {
+  const was = seen.get(chat.id)?.running ?? false;
+  seen.set(chat.id, { id: chat.id, face: chat.face, running: chat.running });
   if (!was || chat.running) return null;
   return chat.face === openAi ? null : chat.face;
 }
+
+/** The faces with a chat still replying, leaving out the one whose chat is open (its window shows the reply). */
+export function thinkingFaces(seen: Map<string, ChatLike>, openAi: string | null): Set<string> {
+  const out = new Set<string>();
+  for (const c of seen.values()) if (c.running && c.face !== openAi) out.add(c.face);
+  return out;
+}
+
+/** What a face says besides its name: replying wins over a new reply, so the dot waits until nothing replies. */
+export type FaceNews = "thinking" | "new reply" | null;
+export const faceNews = (id: string, thinking: Set<string>, fresh: Set<string>): FaceNews =>
+  thinking.has(id) ? "thinking" : fresh.has(id) ? "new reply" : null;
+
+/** The same sets as equal (the faces skip a redraw when a reply's progress changes nothing). */
+export const sameSet = (a: Set<string>, b: Set<string>): boolean => a.size === b.size && [...a].every((x) => b.has(x));
 
 /** The gap round the faces and the window (--sp-5), a face (--ai-face), the window's widths (--ai-chat-w, --ai-chat-big-w). */
 const EDGE = 16;
