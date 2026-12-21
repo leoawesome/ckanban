@@ -489,3 +489,8 @@ for (const width of [390, 1280]) {
     expect(writes).toEqual([{ status: "done" }]);
   });
 }
+
+test("Current steps uses the same side spacing as the Brief tabs", async () => {
+  const css = await Bun.file(new URL("../../app/styles.css", import.meta.url)).text();
+  expect(css.match(/\.dk-steps \{([^}]*)\}/)?.[1]).toContain("padding-inline: var(--sp-5)");
+});

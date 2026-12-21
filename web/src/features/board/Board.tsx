@@ -259,7 +259,7 @@ const NO_QUEUE: Ticket[] = [];
 const todayStart = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.toISOString(); };
 
 /** A card that left Need me on its own (answered): its faded "moved to Planning" line, for TRACE_MS. */
-interface Trace { id: string; title: string; to: Status }
+interface Trace { id: string; title: string; to: Status; expires: number }
 
 function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = false, onOpen, onAdd, collapsed, onCollapse, filtered, incomplete, loading, ctx, phone = false, done, match, dragId = null, top, traces, noMatch = false }: {
   id: Status; label: string; hint: string; claude: boolean; tickets: Ticket[]; loading: boolean;
@@ -556,18 +556,31 @@ export function Board({ tickets, loading = false, onOpen, onMove, onAdd, filtere
     lastColumn.current = now;
     if (!prev || loading) return;
     const left: Trace[] = [];
+    const expires = Date.now() + TRACE_MS;
     for (const [id, col] of prev) {
       const to = now.get(id);
       if (col !== "review" || !to || to === "review" || to === "done" || id === dropped.current) continue;
-      left.push({ id, to, title: tickets.find((t) => t.id === id)?.title ?? "" });
+      left.push({ id, to, expires, title: tickets.find((t) => t.id === id)?.title ?? "" });
     }
     dropped.current = null;
-    if (!left.length) return;
-    setTraces((ts) => [...ts.filter((t) => !left.some((l) => l.id === t.id)), ...left]);
-    const timer = setTimeout(() => setTraces((ts) => ts.filter((t) => !left.includes(t))), TRACE_MS);
-    return () => clearTimeout(timer);
+    setTraces((ts) => {
+      if (!ts.length) return left.length ? left : ts;
+      const kept = ts.filter((t) => now.get(t.id) === t.to);
+      return left.length ? [...kept, ...left] : kept.length === ts.length ? ts : kept;
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [byColumn]);
+
+  // Board refreshes must not cancel expiry and leave transparent rows in the layout.
+  const firstExpiry = traces[0]?.expires;
+  useEffect(() => {
+    if (!firstExpiry) return;
+    const timer = setTimeout(() => {
+      const cutoff = Math.max(Date.now(), firstExpiry);
+      setTraces((ts) => ts.filter((t) => t.expires > cutoff));
+    }, Math.max(0, firstExpiry - Date.now()));
+    return () => clearTimeout(timer);
+  }, [firstExpiry]);
 
   // The drop goes to the tile the user aimed at, not one the board scrolled under a still finger (steadyDrop.ts).
   const steady = useRef<SteadyDrop<DropAim> | null>(null);

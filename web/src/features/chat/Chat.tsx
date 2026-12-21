@@ -1540,6 +1540,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         )}
       </div>
       <div className="ticket-jump">
+        {waiting.length > 0 && <WaitingButton items={waiting} onPick={pickWaiting} />}
         {jump && !docked && (
           <button className={`jump-latest${jump.fresh ? " fresh" : ""}`} onClick={toBottom}
             aria-label={jump.fresh ? "New messages: jump to the latest" : "Jump to the latest message"} title={jump.fresh ? "New messages" : "Jump to latest"}>
@@ -1577,7 +1578,6 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           undo={(files) => api.undoRewind(slug, ticket.id, files)} />
       )}
       {undone && !undo && <UndoneNote line={undone} onClose={() => setUndone(null)} />}
-      {waiting.length > 0 && <WaitingButton items={waiting} onPick={pickWaiting} />}
       {turnBarShown && !turnBar?.inline && turnBar?.render(barForForm ? () => showOpenForm("start") : null)}
       {docked && dockLine && <DockedLive {...dockLine} onTap={toLive} />}
       {waitsFor && <p className="dk-reads" role="status"><ClockIcon size={14} aria-hidden />{waitsFor}</p>}

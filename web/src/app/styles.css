@@ -1535,11 +1535,22 @@ body > .output-view.reader { position: fixed; }
 .task-trail-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-trail-line b { color: var(--text); font-weight: 600; }
 /* "N waiting on you" above the message box, and its list. */
-.waiting-wrap { position: relative; flex: none; margin: 0 max(var(--sp-6), calc((100% - var(--read-max)) / 2)) var(--sp-2h); }
+/* Share the jump button's zero-height anchor. Only the controls catch taps. */
+.waiting-wrap {
+  position: absolute; bottom: 0; inset-inline: max(var(--sp-6), calc((100% - var(--read-max)) / 2));
+  display: flex; align-items: center; min-height: var(--tap); pointer-events: none;
+}
+.waiting-wrap > * { pointer-events: auto; }
+.ticket-chat > .chat-log:has(+ .ticket-jump .waiting-wrap) {
+  padding-bottom: calc(var(--tap) + var(--sp-3)); scroll-padding-bottom: calc(var(--tap) + var(--sp-3));
+}
+.ticket-chat > .chat-log:has(+ .ticket-jump .waiting-wrap) .form-chip { bottom: var(--tap); }
 .waiting-btn {
+  position: relative; box-shadow: var(--shadow-sm);
   display: inline-flex; align-items: center; gap: var(--sp-2h); border: 0; border-radius: var(--r-pill); padding: var(--sp-2) var(--sp-3h); cursor: pointer;
   background: var(--warn-soft); color: var(--warn); font: inherit; font-size: var(--fs-sm); font-weight: 600;
 }
+.waiting-btn::after { content: ""; position: absolute; inset-inline: 0; top: 50%; transform: translateY(-50%); height: var(--tap); }
 .waiting-btn:hover { filter: brightness(0.97); }
 .waiting-list {
   position: absolute; left: 0; bottom: calc(100% + 4px); z-index: var(--z-menu); width: min(520px, 100%); max-height: 50vh; overflow-y: auto;
@@ -1571,7 +1582,7 @@ body > .output-view.reader { position: fixed; }
 .task-sheet-body .chat-log { padding: var(--sp-5) var(--sp-5) var(--sp-3h); }
 .task-sheet-body .composer { margin: 0 var(--sp-4) var(--sp-4); }
 @media (max-width: 720px) {
-  .waiting-wrap { margin: 0 var(--sp-3) var(--sp-2h); }
+  .waiting-wrap { inset-inline: var(--sp-3); }
   .task-sheet { width: 100%; }
   .task-sheet-head { padding-top: max(var(--sp-3h), env(safe-area-inset-top)); }
 }
@@ -8544,6 +8555,7 @@ button.dk-bench-seat:focus-visible { outline-offset: -2px; }
 .dk-here span:not(.dk-face) { font-size: var(--fs-sm); }
 .dk-here > div { min-width: 0; }
 .dk-here > .btn { margin-left: auto; flex: none; min-height: var(--tap); }
+.dk-steps { padding-inline: var(--sp-5); overflow-wrap: anywhere; }
 .dk-steps summary { min-height: var(--tap); padding: var(--sp-4) 0; cursor: pointer; font-weight: 600; }
 .dk-steps summary span { float: right; font-weight: 400; }
 

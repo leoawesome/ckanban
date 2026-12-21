@@ -14,3 +14,12 @@ test("ticket jump floats above the composer without reserving a row", () => {
   expect(phone).toContain("height: var(--tap)");
   expect(phone).not.toContain("margin-top:");
 });
+
+test("the waiting button floats without blocking the log beside it", () => {
+  const css = readFileSync(new URL("../../app/styles.css", import.meta.url), "utf8");
+  const wrap = css.match(/\.waiting-wrap \{([^}]*)\}/)?.[1];
+  expect(wrap).toContain("position: absolute");
+  expect(wrap).toContain("pointer-events: none");
+  expect(css.includes(".waiting-wrap > * { pointer-events: auto; }")).toBe(true);
+  expect(css.includes(".chat-log:has(+ .ticket-jump .waiting-wrap)")).toBe(true);
+});

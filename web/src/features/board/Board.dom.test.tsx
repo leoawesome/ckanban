@@ -142,3 +142,19 @@ test("a search folds tiles with no match to their header and brings the first ma
     Element.prototype.scrollIntoView = original;
   }
 });
+
+test("a board refresh cannot leave invisible moved notices taking up space in Need me", async () => {
+  localStorage.setItem("ckanban.collapsedColumns", "[]");
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  const render = (status: Status) => flushSync(() => root!.render(createElement(Fixture, {
+    tickets: [{ id: "one", title: "Moving", status, order: 1, createdAt: new Date().toISOString() } as Ticket],
+    query: "",
+  })));
+  render("review");
+  render("planning");
+  render("planning");
+  await Bun.sleep(50);
+  expect(document.querySelector(".need-trace")).not.toBeNull();
+  await Bun.sleep(2600);
+  expect(document.querySelector(".need-trace") === null).toBe(true);
+});
