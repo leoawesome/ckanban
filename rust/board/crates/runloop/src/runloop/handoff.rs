@@ -319,7 +319,8 @@ impl RunLoop {
     }
 
     /// `POST desk/carry`: `who` carries on at this desk. Every change of who sits there comes through `reseat`. A ticket
-    /// with no chat yet just gets its new one, and starts when it was waiting to.
+    /// with no chat yet just gets its new one, and starts when it was waiting to. In Planning it only hands over: the new
+    /// one waits with the summary for Start work (decided here from the column, so an old page can't start it).
     pub fn carry(&self, slug: &str, id: &str, who: &str) -> Result<(Arc<Tk>, Value), RunError> {
         // `who` isn't deleted meanwhile.
         let team = self.team.get().cloned();
@@ -339,7 +340,7 @@ impl RunLoop {
         if let Some(b) = self.seat_blocked(slug, &seat, &self.look(), Some(&t0)) {
             return Err(RunError::conflict(format!("{} can't carry on now: {}.", self.mention(slug, &seat.who), b.why.trim_end_matches(", the run waits for it").trim_end_matches(", the run waits"))));
         }
-        self.reseat(slug, &t0, &seat, true)
+        self.reseat(slug, &t0, &seat, t0.status != "planning")
     }
 
     /// Puts `seat` at the desk of `t0` (as the caller read it, its checks done): one write with the new conversation, the

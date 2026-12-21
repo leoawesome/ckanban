@@ -19,10 +19,15 @@ import { useDeskOptions } from "./useDeskOptions";
 
 import { deskLocked } from "./deskLock";
 
-export async function carryOn(slug: string, ticket: Ticket, who: string): Promise<void> {
+/** After a hand-over in Planning: the new teammate waits for Start work. */
+export const handedOver = (handle: string) => `@${handle} has the ticket. It stays in Planning until you press Start work.`;
+
+/** In Planning the server hands over without starting (the ticket stays there): say so. `handle`: the name shown. */
+export async function carryOn(slug: string, ticket: Ticket, who: string, handle = who): Promise<void> {
   if (deskLocked(ticket)) throw new Error("Pause before switching teammates.");
   const r = await api.deskCarry(slug, ticket.id, who);
   showTicket(slug, r.ticket);
+  if (r.ticket.status === "planning" && !r.ticket.running) toast(handedOver(handle));
 }
 
 export function CarrySheet({ slug, ticket, boardAi, onClose }: { slug: string; ticket: Ticket; boardAi?: Ticket["provider"]; onClose: () => void }) {
@@ -61,7 +66,7 @@ export function CarrySheet({ slug, ticket, boardAi, onClose }: { slug: string; t
   const lost = same ? losesLine(able[0], botName)?.replace(`@${botName(able[0].who)} can't`, able.length === 1 ? `@${botName(able[0].who)} can't` : "They can't") : null;
   const row = (x: DeskOption) => (
     <OptionRow key={x.who} mate={{ ...deskMate(x.who, { ai: x.ai, saved }), handle: botName(x.who) }} off={x.canWork && !busy ? undefined : x.canWork ? (busy === x.who ? "Sits down…" : line(x)) : optionLine(x, now, who)}
-      state={x.canWork ? "plain" : undefined} sub={line(x)} onPick={() => void act(x.who, () => carryOn(slug, ticket, x.who))} />
+      state={x.canWork ? "plain" : undefined} sub={line(x)} onPick={() => void act(x.who, () => carryOn(slug, ticket, x.who, botName(x.who)))} />
   );
   const line = (x: DeskOption) => `${optionLine(x, now, who)}${!same && x.loses.length ? `. Can't use ${x.loses.map((l) => (l === "chrome" ? "your Chrome" : "your Connections")).join(" or ")}` : ""}`;
   const first = allRest(o) ? backFirst(o, who, now, botName) : null;

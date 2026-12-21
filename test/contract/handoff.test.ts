@@ -239,6 +239,36 @@ test("ticket settings before chat and after Planning reach the next work run", a
   expect(codexLog().some(l => l.method === "thread/start" && l.params.model === "gpt-fake-mini")).toBe(true);
 }, 90_000);
 
+test("carry on at a Planning ticket's desk hands over without starting; Start work starts the new one with the summary; undo brings the planner back", async () => {
+  const tag = s.set("plan-carry", [{ summary: "Planned the blue button." }]);
+  const t = (await d.api("POST", `${P}/tickets`, { title: "Plan the blue button", body: tag, mode: "auto" })).data;
+  await d.api("PATCH", T(t.id), { status: "planning" });
+  const plan = await until(async () => {
+    const x = await ticket(t.id);
+    return !x.running && x.sessionStarted ? x : null;
+  }, 30_000, "the Planning chat");
+  const turns = () => codexLog().filter(l => l.method === "turn/start" && l.params.input[0].text.includes("Plan the blue button"));
+  const r = await d.api("POST", `${T(t.id)}/desk/carry`, { who: "codex" });
+  expect(r.status).toBe(202);
+  expect(r.data.ticket).toMatchObject({ running: false, status: "planning", provider: "codex", sessionStarted: false, handoffPending: true });
+  expect(r.data.handoff).toMatchObject({ from: "claude", to: "codex" });
+  // Nothing starts by itself: no Codex turn, still idle in Planning.
+  await Bun.sleep(1500);
+  expect(turns()).toHaveLength(0);
+  expect(await ticket(t.id)).toMatchObject({ running: false, status: "planning", sessionStarted: false });
+  expect((await d.api("GET", `${T(t.id)}/conversation?earlier=0`)).status).toBe(200);
+  // Undo puts the planner and its chat back.
+  expect((await d.api("POST", `${T(t.id)}/desk/undo`, {})).status).toBe(200);
+  expect(await ticket(t.id)).toMatchObject({ running: false, status: "planning", sessionId: plan.sessionId, conversationProvider: "claude" });
+  // Hand over again, then Start work: Codex opens with the summary.
+  expect((await d.api("POST", `${T(t.id)}/desk/carry`, { who: "codex" })).status).toBe(202);
+  expect((await d.api("PATCH", T(t.id), { status: "ready" })).status).toBe(200);
+  const turn = await until(() => turns()[0] ?? null, 30_000, "the work run");
+  expect(turn.params.input[0].text).toContain("# Hand-off");
+  // Leave the board idle for the next test.
+  await until(async () => { const x = await ticket(t.id); return !x.running && x.status !== "ready" && x.status !== "in_progress" ? x : null; }, 30_000, "the work run to end");
+}, 90_000);
+
 const opening = (t: any) => ({
   updatedAt: t.updatedAt, who: t.desk?.who || t.teammate || "claude", ai: t.conversationProvider || t.provider || "claude",
   model: t.model ?? null, effort: t.effort ?? null, ultracode: t.ultracode ?? null,

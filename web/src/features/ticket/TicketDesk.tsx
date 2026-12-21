@@ -37,7 +37,7 @@ export interface ChatNeed {
 
 export type DeskPanel = null | "switch" | "carry" | "meeting" | "look" | "signin";
 
-export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket, huddle, result, need, hideFormPrompt, goalLabel, onGoal, sheet, selectSheet, settings, locked, pausing, onPause, onOpenMeeting, onStarted, onAddMate, onError }: {
+export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket, huddle, result, need, hideFormPrompt, goalLabel, onGoal, sheet, selectSheet, settings, locked, pausing, onPause, onOpenMeeting, onStarted, onAddMate, onError, onStartWork }: {
   closeDetails: () => void;
   renderDetails?: (desk: React.ReactNode) => React.ReactNode;
   slug: string; profile: Profile; ticket: Ticket;
@@ -60,6 +60,8 @@ export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket,
   onStarted: () => void;
   onAddMate?: () => void;
   onError: (m: string) => void;
+  /** The ticket's own Start work, for "Hand over and start work" in Planning. */
+  onStartWork?: () => unknown;
 }) {
   const phone = usePhone();
   const now = useNow(true);
@@ -89,7 +91,7 @@ export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket,
     if (busy) return;
     setBusy(true);
     try {
-      await carryOn(slug, ticket, who);
+      await carryOn(slug, ticket, who, botName(who));
     } catch (e) {
       if (!(e instanceof NotStarted)) onError((e as Error).message);
     } finally {
@@ -183,7 +185,7 @@ export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket,
     <>
       {renderDetails ? renderDetails(strip) : urgent && strip}
       {sheet === "switch" && <RunSheet profile={profile} ticket={ticket} settings={settings}
-        locked={locked} pausing={pausing} onPause={onPause} onClose={() => setSheet(null)} />}
+        locked={locked} pausing={pausing} onPause={onPause} onStartWork={onStartWork} onClose={() => setSheet(null)} />}
       {sheet === "carry" && <CarrySheet slug={slug} ticket={ticket} boardAi={profile.provider} onClose={() => setSheet(null)} />}
       {sheet === "meeting" && <MeetingSheet slug={slug} ticketId={ticket.id} onStarted={onStarted} onLook={look} onMore={(template) => onOpenMeeting("form", template)} onClose={() => setSheet(null)} />}
       {sheet === "look" && open && <LookIn slug={slug} huddle={open} onRead={() => onOpenMeeting("read")} onSay={() => onOpenMeeting("say")} onError={onError} onClose={() => setSheet(null)} />}

@@ -9213,6 +9213,8 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .run-sheet .btn, .run-sheet p { white-space: normal; overflow-wrap: anywhere; }
 .ticket-mates button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
 .ticket-save { display: flex; flex-wrap: wrap; gap: var(--sp-3); justify-content: flex-end; margin-top: var(--sp-4); }
+/* Phone: the Switch teammate window's buttons stack full width, the main one on top. */
+@media (max-width: 720px) { .run-sheet .ticket-save { flex-direction: column-reverse; } .run-sheet .ticket-save .btn { width: 100%; } }
 .run-sheet .btn, .head-row2 > .btn { min-height: var(--tap); }
 .run-settings-item .menu-label, .ticket-options .select-item { white-space: normal; overflow-wrap: anywhere; }
 @media (max-width: 720px) {

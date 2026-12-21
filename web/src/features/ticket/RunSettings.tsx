@@ -18,7 +18,8 @@ import { DeskFace } from "../desk/DeskFace";
 import { deskMate } from "../desk/desk";
 import { deskWho, losesLine } from "./deskView";
 import { useDeskOptions } from "./useDeskOptions";
-import { carryOn } from "./CarrySheet";
+import { carryOn, handedOver } from "./CarrySheet";
+import { toast } from "../../components/toast";
 import { canResume, deskLocked } from "./deskLock";
 
 const NEXT_RUN = "applies from the next run";
@@ -79,6 +80,8 @@ function useClaudeEffort(on: boolean): string | null {
 type SwitchProps = {
   profile: Profile; ticket: Ticket; settings: Settings;
   locked: boolean; pausing: boolean; onPause?: () => Promise<string | undefined>;
+  /** The ticket's own Start work (moves it to Ready): "Hand over and start work" in Planning. */
+  onStartWork?: () => unknown;
   onClose: () => void;
 };
 
@@ -114,7 +117,7 @@ function sameDesk(a: Ticket, b: Ticket, profile: Profile) {
     && a.model === b.model && a.effort === b.effort && a.ultracode === b.ultracode;
 }
 
-function Picker({ profile, ticket, settings, onClose }: SwitchProps) {
+function Picker({ profile, ticket, settings, onClose, onStartWork }: SwitchProps) {
   const botName = useOwnerName();
   const { providers, saved, list } = settings;
   const { options, error } = useDeskOptions(profile.slug, ticket, true);
@@ -145,8 +148,10 @@ function Picker({ profile, ticket, settings, onClose }: SwitchProps) {
   const disabled = !!busy || savedOnly || locked || unavailable || !choices.has(who) || (changed && (!options || !!error));
   // Saving a new teammate at a usage limit leaves a stopped ticket. Other idle
   // chats can only start via carry, which takes no model or effort overrides.
-  const resume = canResume(ticket) || (changed && (ticket.outcome === "limit" || !!ticket.waitsForAi));
-  const carry = !resume && changed && aiFixed(ticket) && !draft.model && !draft.effort;
+  // Planning with a chat: hand over only. The new teammate waits with the plan's summary for Start work.
+  const handOver = ticket.status === "planning" && changed && aiFixed(ticket);
+  const resume = !handOver && (canResume(ticket) || (changed && (ticket.outcome === "limit" || !!ticket.waitsForAi)));
+  const carry = !handOver && !resume && changed && aiFixed(ticket) && !draft.model && !draft.effort;
   const start = ticket.status !== "done" && (resume || carry);
   const stale = !sameDesk(opening, ticket, profile);
   const refresh = async (base: Ticket) => {
@@ -159,13 +164,19 @@ function Picker({ profile, ticket, settings, onClose }: SwitchProps) {
   const startDisabled = disabled || stale || !options || !!error || (changed && !option?.canWork)
     || mate?.canWork === false || info?.signedIn === false || info?.installed === false;
   async function save(now: boolean) {
-    if (now ? startDisabled : disabled) return;
+    if (now && !handOver ? startDisabled : disabled) return;
     setBusy(now ? "start" : "save");
     setFailure("");
     let applied = false;
     try {
       if (now && carry) {
         await carryOn(profile.slug, await refresh(opening), who);
+      } else if (handOver) {
+        // Saved like Save for later (start = false on the server); starting is the ticket's own Start work.
+        showTicket(profile.slug, await api.deskSettings(profile.slug, ticket.id, { who, ...draft, expected }));
+        applied = true;
+        if (now) await (onStartWork ? onStartWork() : api.updateTicket(profile.slug, ticket.id, { status: "ready" }));
+        else toast(handedOver(botName(who)));
       } else {
         const next = await api.deskSettings(profile.slug, ticket.id, { who, ...draft, expected });
         showTicket(profile.slug, next);
@@ -180,7 +191,7 @@ function Picker({ profile, ticket, settings, onClose }: SwitchProps) {
       onClose();
     } catch (e) {
       setSavedOnly(applied);
-      setFailure((applied ? "Settings saved. Couldn’t resume. " : "") + (e as Error).message);
+      setFailure((applied ? handOver ? "Handed over. Couldn’t start work. " : "Settings saved. Couldn’t resume. " : "") + (e as Error).message);
       setBusy(null);
     }
   }
@@ -210,15 +221,20 @@ function Picker({ profile, ticket, settings, onClose }: SwitchProps) {
         </div>
         <button className="btn ghost" disabled={!draft.model && !draft.effort} onClick={() => edit(defaults)}>Use teammate defaults</button>
       </>}
-      {changed && aiFixed(ticket) && <p>The earlier chat stays available. @{botName(who)} gets the saved plan and a summary.</p>}
+      {handOver ? <p>@{botName(who)} gets a new chat that starts with the plan. The planning chat with @{botName(settings.who)} stays on the ticket. Nothing starts until you press Start work.</p>
+        : changed && aiFixed(ticket) && <p>The earlier chat stays available. @{botName(who)} gets the saved plan and a summary.</p>}
       {option?.loses.length ? <p className="dk-warn">{losesLine(option, botName)}</p> : null}
       {unavailable && <p role="alert">{mate?.why || option?.why || "This AI is unavailable."}</p>}
       {(failure || error || locked || (!busy && stale)) && <p role="alert">{failure || error || (locked ? "Pause before changing settings." : "The ticket changed. Reopen Switch to refresh.")}</p>}
-      {!savedOnly && <p className="muted">{canResume(ticket) ? "Save for later keeps work paused." : "Save for later won’t start work."}</p>}
-      {!resume && changed && aiFixed(ticket) && !carry && ticket.status !== "done" &&
+      {!savedOnly && !handOver && <p className="muted">{canResume(ticket) ? "Save for later keeps work paused." : "Save for later won’t start work."}</p>}
+      {!handOver && !resume && changed && aiFixed(ticket) && !carry && ticket.status !== "done" &&
         <p>To switch and start now, use teammate defaults. You can save custom settings for the next run.</p>}
       {ticket.lastModel && <UsedVersion model={ticket.lastModel} />}
-      {!savedOnly && <div className="ticket-save">
+      {!savedOnly && handOver && <div className="ticket-save">
+        <button className="btn" disabled={disabled} onClick={() => save(true)}>{busy === "start" ? "Starting…" : "Hand over and start work"}</button>
+        <button className="btn primary" disabled={disabled} onClick={() => save(false)}>{busy === "save" ? "Handing over…" : `Hand over to @${botName(who)}`}</button>
+      </div>}
+      {!savedOnly && !handOver && <div className="ticket-save">
         <button className={start ? "btn" : "btn primary"} disabled={disabled} onClick={() => save(false)}>{busy === "save" ? "Saving…" : "Save for later"}</button>
         {start && <button className="btn primary" disabled={startDisabled} onClick={() => save(true)}>
           {busy === "start" ? "Starting…" : changed ? `Switch and start with @${botName(who)}` : `Resume with @${botName(who)}`}
