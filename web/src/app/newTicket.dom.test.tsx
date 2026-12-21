@@ -20,6 +20,8 @@ for (const pending of [false, true]) test("Back under New ticket preserves " + (
   const at = new Date().toISOString();
   const ticket = { id: "t_one", title: "Quartz", status: "backlog", tags: [], createdAt: at, updatedAt: at, body: "" };
   const attachment = "/api/attachments/" + "a".repeat(32) + ".txt";
+  const photos = ["b", "c"].map(c => "/api/attachments/" + c.repeat(32) + ".png");
+  const uploads = [attachment, ...photos];
   const original = globalThis.fetch;
   const posts: { input: unknown; reply: (r: Response) => void }[] = [];
   globalThis.fetch = (async (path: string, init?: RequestInit) => {
@@ -28,7 +30,7 @@ for (const pending of [false, true]) test("Back under New ticket preserves " + (
     if (url.endsWith("/teammates")) return Response.json({ default: "a".repeat(32), teammates: [
       { name: "a".repeat(32), botId: "a".repeat(32), handle: "pip", label: "Pip", runsOn: { ai: "claude" }, canWork: true, isDefault: true },
     ] });
-    if (url === "/api/attachments") return Response.json({ url: attachment });
+    if (url === "/api/attachments") return Response.json({ url: uploads.shift() });
     if (url === "/api/profiles/east/tickets" && init?.method === "POST")
       return new Promise<Response>(reply => posts.push({ input: JSON.parse(String(init.body)), reply }));
     if (url.endsWith("/tickets")) return Response.json({ tickets: [ticket], doneTotal: 0 });
@@ -56,7 +58,20 @@ for (const pending of [false, true]) test("Back under New ticket preserves " + (
     get(".new-ticket-modal .segmented button:last-of-type")!.click();
     const save = () => get(".new-ticket-actions .ghost") as HTMLButtonElement;
     await wait(() => !!get(".new-ticket-modal .file-card") && !save().disabled);
+    note.setSelectionRange(3, 3);
+    note.dispatchEvent(Object.assign(new Event("paste", { bubbles: true }), {
+      clipboardData: { files: ["one", "two"].map(name => new File([name], name + ".png", { type: "image/png" })) },
+    }));
+    await wait(() => !!get('[aria-label="Open photo 2"]') && !save().disabled);
+    expect(note.value).toBe("Det\n[Image 1]\n[Image 2]\nails");
+    const edit = (text: string) => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(note, text);
+      note.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    edit(note.value.replace("Det", "Before").replace("ails", "After"));
     if (pending) {
+      get('[aria-label="Remove photo 1"]')!.click();
+      await wait(() => !get('[aria-label="Open photo 2"]'));
       save().click();
       await wait(() => posts.length === 1);
     }
@@ -72,14 +87,14 @@ for (const pending of [false, true]) test("Back under New ticket preserves " + (
       expect(document.activeElement === note).toBe(true);
     }
     expect(title.value).toBe("First");
-    expect(note.value).toBe("Details");
+    expect(note.value).toBe(pending ? "Before\n[Image 2]\nAfter" : "Before\n[Image 1]\n[Image 2]\nAfter");
     expect(get(".new-ticket-modal .file-card")?.textContent).toContain("plan.txt");
     expect(!!get(".new-ticket-run-panel")).toBe(true);
     expect(get(".new-ticket-modal .segmented .on")?.textContent).toContain("Just do it");
     save().click();
     await wait(() => posts.length === (pending ? 2 : 1));
     for (const post of posts) expect(post.input).toEqual({
-      teammate: "a".repeat(32), title: "First", body: "Details\n[plan.txt](" + attachment + ")", status: "backlog", mode: "auto",
+      teammate: "a".repeat(32), title: "First", body: "Before\n" + photos.slice(pending ? 1 : 0).map(url => `![image](${url})`).join("\n") + "\nAfter\n[plan.txt](" + attachment + ")", status: "backlog", mode: "auto",
     });
     posts.at(-1)!.reply(Response.json({ ...ticket, id: "t_new", title: "First" }));
     await wait(() => !get("#new-ticket-note") && !!get('.card-title[title="First"]'));

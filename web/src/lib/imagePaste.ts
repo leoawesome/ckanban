@@ -6,12 +6,18 @@ import { cancelUpload, cleanEditedUpload, startUpload, composers, finishUpload, 
 
 let seq = 0;
 
+// New ticket keeps ordinary files below the draft and shows short labels in place of image URLs.
+type PhotoPlacement = {
+  insert: (tokens: string[], start: number, end: number) => void;
+  finish: (token: string, markdown: string) => void;
+};
+
 /**
  * Paste, drop or pick (ImagePickButton) images and files into a markdown textarea: each one is uploaded and
  * inserted at the cursor, on its own line, as `![image](/api/attachments/…)` or, for other files,
  * `[<file name>](/api/attachments/…)`. Text paste is left alone. Files that can't be attached are refused with an error.
  */
-export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placement: "inline" | "separate" = "inline", chat?: UploadDraft) {
+export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placement: "inline" | PhotoPlacement = "inline", chat?: UploadDraft) {
   const [error, setError] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const uploads = useRef(0);
@@ -33,7 +39,7 @@ export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placem
   const edit = (el: HTMLTextAreaElement, f: (v: string, start: number, end: number) => Edit, picked = false) =>
     setValue((v) => {
       // New ticket keeps upload lines outside the note. Leave its selection alone even on completion.
-      if (placement === "separate") return f(v, v.length, v.length).value;
+      if (placement !== "inline") return f(v, v.length, v.length).value;
       const shown = el.value;
       const r = f(v, mapIndex(shown, v, el.selectionStart ?? shown.length), mapIndex(shown, v, el.selectionEnd ?? shown.length));
       caret.current = { el, ...r, picked };
@@ -103,10 +109,22 @@ export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placem
   };
   const finish = (el: HTMLTextAreaElement, token: string, replacement: string, failure?: string) => {
     if (key) return finishUpload(key, token, replacement, failure);
-    edit(el, (v, start, end) => swapHolder(v, token, replacement, start, end));
+    if (placement !== "inline" && token.startsWith("!")) placement.finish(token, replacement);
+    else edit(el, (v, start, end) => swapHolder(v, token, replacement, start, end));
     if (failure) setError(failure);
     inFlight.current.delete(token);
     if (--uploads.current === 0) setUploading(false);
+  };
+
+  const place = (el: HTMLTextAreaElement, holders: string[], picked: boolean) => {
+    const inBox = !picked || touched.current.has(el);
+    if (placement !== "inline") {
+      const photos = holders.filter(h => h.startsWith("!"));
+      if (photos.length) placement.insert(photos, ...pickRange(el.value.length, el.selectionStart, el.selectionEnd, inBox));
+      holders = holders.filter(h => !h.startsWith("!"));
+    }
+    if (holders.length) edit(el, (v, start, end) => insertBlock(v, ...pickRange(v.length, start, end, inBox), holders), picked);
+    if (picked) touched.current.add(el);
   };
 
   const insert = (el: HTMLTextAreaElement, all: File[], picked = false) => {
@@ -115,9 +133,7 @@ export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placem
     const files = all.filter((f) => !refusal(f));
     if (!files.length) return;
     const holders = files.map((f) => (isImageFile(f) ? `![uploading image ${++seq}…]()` : fileHolder(f.name, ++seq)));
-    const inBox = !picked || touched.current.has(el);
-    edit(el, (v, start, end) => insertBlock(v, ...pickRange(v.length, start, end, inBox), holders), picked);
-    if (picked) touched.current.add(el);
+    place(el, holders, picked);
     files.forEach(async (file, i) => {
       const token = holders[i];
       const abort = start(token);
@@ -179,8 +195,7 @@ export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placem
     shooting.current = true;
     setError(null);
     const holder = `![uploading image ${++seq}…]()`;
-    edit(el, (v, start, end) => insertBlock(v, ...pickRange(v.length, start, end, touched.current.has(el)), [holder]), true);
-    touched.current.add(el);
+    place(el, [holder], true);
     const abort = start(holder);
     try {
       const r = await api.captureScreenshot(abort.signal);

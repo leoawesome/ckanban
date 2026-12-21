@@ -1,7 +1,6 @@
 import { useDraftSave } from "../../hooks/useDraftSave";
 import { useLayoutEffect, useRef, useState } from "react";
 import { type Profile, type Status, type TicketMode } from "../../lib/api";
-import { ticketBody } from "./newTicketText";
 import type { ProviderId } from "../../lib/models";
 import { aiEfforts, aiModelLabel, aiModelOptions, boardAiEffort, boardAiModel, defaultAiModel } from "../../lib/aiModels";
 import { providerInfo, ticketProvider, useProviders } from "../../hooks/useProviders";
@@ -12,7 +11,7 @@ import { WhoStarts } from "./WhoStarts";
 import { boardStarter, startLabel, startsFirst } from "./startWords";
 import { Select } from "../../components/Select";
 import { DescriptionEditor } from "../ticket/DescriptionEditor";
-import { useImagePaste } from "../../lib/imagePaste";
+import { useTicketNote } from "./useTicketNote";
 import { autoGrow } from "../../lib/autoGrow";
 import { ModeToggle } from "../../components/ModeToggle";
 import { KeyHint } from "../../components/KeyHint";
@@ -42,8 +41,8 @@ export function NewTicketDialog({ initial, slug, profile, mates, onAddMate, onSe
 }) {
   const [mode, setMode] = useState<TicketMode>("interview");
   const [subject, setSubject] = useState(initial?.title ?? "");
-  const [note, setNote] = useState(initial?.body ?? "");
-  const [attachments, setAttachments] = useState("");
+  const noteRef = useRef<HTMLTextAreaElement>(null);
+  const { note, setNote, images, attachments, body } = useTicketNote(initial?.body ?? "", noteRef);
   const title = subject.trim();
   // Model and effort for this ticket ("" = whoever starts uses their own). Not remembered.
   const [model, setModel] = useState("");
@@ -59,8 +58,6 @@ export function NewTicketDialog({ initial, slug, profile, mates, onAddMate, onSe
     setModel("");
     setEffort("");
   }, [picked?.name, picked?.runsOn.ai]);
-  const images = useImagePaste(setAttachments, "separate");
-  const noteRef = useRef<HTMLTextAreaElement>(null);
 
   const { busy, error, save } = useDraftSave(noteRef, "The ticket may exist. Check the board before trying again.");
 
@@ -88,7 +85,7 @@ export function NewTicketDialog({ initial, slug, profile, mates, onAddMate, onSe
   const submit = (status: Status) => {
     if (disabled) return;
     void save(signal => onCreate({
-      title, body: ticketBody(note, attachments), status, mode,
+      title, body, status, mode,
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
       ...(picked && (picked.botId || pickedName === picked.name || picked !== boardStarter(list, profile?.provider)) ? { teammate: picked.name } : {}),
