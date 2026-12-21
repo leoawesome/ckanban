@@ -21,6 +21,14 @@ const SLUG = "one";
 const T = `/api/profiles/${SLUG}/tickets`;
 const NOTE = "This ticket will run in one session without separate tasks.";
 const LINE = "This ticket now runs as one session: the earlier rule that you never change the project's files no longer applies. Do the work yourself, run the checks and land it as the rules above say.";
+// The split rule (agreed 22 Dec 2026): parallel work only as tasks, the rest in order in one session; extra agents only
+// search and read. Every rendered prompt that can lead to work carries it.
+const PARALLEL = "Parts of the work run at the same time only as tasks the user can follow, and only a main ticket creates them; a session doing the work itself does its parts one after the other.";
+const HELPERS = "Extra agents you start yourself (subagents, such as the Agent tool) only search and read: never use them to edit files, build or run tests.";
+const hasSplitRule = (text: string | null | undefined) => {
+  expect(text).toContain(PARALLEL);
+  expect(text).toContain(HELPERS);
+};
 
 beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), "ck-contract-one-"));
@@ -65,6 +73,7 @@ describe("one session by default", () => {
 
     const [first, second] = s.runs("run");
     expect(flag(first.args, "--append-system-prompt")).toContain("Default to one session");
+    hasSplitRule(flag(first.args, "--append-system-prompt"));
     expect(first.prompt).toContain("only this ticket's id and oneSession: true");
     expect(first.prompt).not.toContain("hand this to one task");
     // The main ticket's run couldn't edit; the run after the switch can.
@@ -82,6 +91,7 @@ describe("one session by default", () => {
     expect(flag(second.args, "--effort")).toBe(flag(first.args, "--effort"));
     // The full plain first-run prompt plus the one-session line, though the session already existed.
     expect(second.prompt).toContain(LINE);
+    hasSplitRule(second.prompt);
     expect(second.prompt).not.toContain("This ticket is a main ticket");
 
     expect(done).toMatchObject({ main: false, outcome: "done" });
@@ -101,7 +111,10 @@ describe("one session by default", () => {
     await settled(d, SLUG, t.id, () => s.runs("plan").length === 1);
     const [planning] = s.runs("plan");
     expect(flag(planning.args, "--append-system-prompt")).toContain("Default to one session");
+    hasSplitRule(flag(planning.args, "--append-system-prompt"));
+    expect(flag(planning.args, "--append-system-prompt")).toContain("do you want parts of the work to run at the same time");
     expect(planning.prompt).toContain("`propose_ticket` with oneSession: true");
+    expect(planning.prompt).toContain("When the plan has parts you want to run at the same time, it is split work: omit oneSession");
     expect(planning.prompt).toContain("omit oneSession");
     expect(planning.prompt).not.toContain("only this ticket's id and oneSession: true");
     expect(meta(t.id).main).toBe(true);
@@ -113,6 +126,7 @@ describe("one session by default", () => {
     const [, run] = s.runs("plan");
     for (const tool of ["Edit", "Write", "NotebookEdit"]) expect(disallowed(run.args)).not.toContain(tool);
     expect(run.prompt).toContain(LINE);
+    hasSplitRule(run.prompt);
     expect(notes(t.id)).toContain(NOTE);
     expect(meta(t.id).oneSessionStart ?? null).toBeNull();
   }, 60_000);

@@ -1925,6 +1925,8 @@ mod one_session_prompt_tests {
         let (prompt, marked) = prompt_of(&runs, &work, None, true).await;
         assert!(marked);
         assert!(prompt.contains("Board started work on the ticket") && prompt.contains(super::super::rules::ONE_SESSION_LINE), "{prompt}");
+        // Parallel work only as tasks, chosen before the work started; extra agents only search and read.
+        assert_eq!(prompt.matches(crate::prompts::main_role::PARALLEL_RULE).count(), 1, "{prompt}");
         // A chat reply first: the same news, with where it works and how it lands (plain folder rules).
         let chat = make(&core, switched);
         let (prompt, marked) = prompt_of(&runs, &chat, Some(act("Please go ahead")), true).await;
@@ -1933,6 +1935,7 @@ mod one_session_prompt_tests {
         let want = super::super::rules::one_session_chat_line(&crate::prompts::rules::where_rule(&pt, "plain", false, true), &crate::prompts::rules::land_rule("plain", true, false, None));
         assert!(prompt.contains(&want), "{prompt}");
         assert!(prompt.contains("You are working directly in the project folder. It has no version history"));
+        assert_eq!(prompt.matches(crate::prompts::main_role::PARALLEL_RULE).count(), 1, "{prompt}");
         // Without the mark (or for a Planning chat) nothing is added.
         let plain = make(&core, json!({ "status": "review", "runCount": 2, "sessionStarted": true }));
         let (prompt, marked) = prompt_of(&runs, &plain, Some(act("Hi")), true).await;

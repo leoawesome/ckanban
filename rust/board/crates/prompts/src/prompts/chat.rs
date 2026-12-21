@@ -5,7 +5,7 @@ use chrono::{DateTime, Datelike, Local, Timelike};
 
 use super::deps::{self, checkin_setup_prompt};
 use super::js::{self, plural, some_text};
-use super::main_role::{automation_note, main_chat_rules, main_where, tool_chat_prompt, tool_rules};
+use super::main_role::{PARALLEL_RULE, automation_note, main_chat_rules, main_where, tool_chat_prompt, tool_rules};
 use super::planning::{MAIN_FIRST_REPLY, MAIN_ONE_SESSION_PLANNING, MAIN_PLANNING, PUSHBACK_RULE, main_planned_rule};
 use super::rules::*;
 use super::types::{Comment, FollowUpPlace, FreshContext, FreshFeature, PromptContext, QuietContext, RunRole, ScheduleRef, Ticket};
@@ -118,7 +118,7 @@ pub fn first_run_prompt(t: &Ticket, ctx: &PromptContext) -> String {
             if main.is_some() {
                 String::new()
             } else {
-                format!("- Decide whether this task requires changing files.\n- {}\n", land_rule(&ctx.repo, in_place, false, ctx.home.as_ref()))
+                format!("- Decide whether this task requires changing files.\n- {}\n- {PARALLEL_RULE}\n", land_rule(&ctx.repo, in_place, false, ctx.home.as_ref()))
             },
             if main.is_some() { String::new() } else { shape_item(t) },
             "- A missing git repository, remote or `gh` is never a reason to stop or report \"blocked\": work with what the folder has.\n- If it is a non-code task (research, writing, analysis, file organisation), no PR is needed.",
@@ -449,6 +449,8 @@ pub fn fresh_session_prompt(t: &Ticket, ctx: &FreshContext) -> String {
             if t.is_interview() && !t.interviewed.unwrap_or(false) { format!("{}\n\n", interview_later()) } else { String::new() },
             "# Rules\n- ",
             land_rule(&ctx.repo, in_place, true, ctx.home.as_ref()),
+            "\n- ",
+            PARALLEL_RULE,
             if t.shape_on() { format!("\n- {}", shape_rule(t)) } else { String::new() },
             if ctx.linked && can_commit(&ctx.repo) {
                 "\n- You are working in the main checkout of this project (not an isolated worktree): use a feature branch, never commit directly to the default branch."
@@ -672,6 +674,8 @@ pub fn chat_prompt(
             } else {
                 "This folder has no version history yet: edit files in place and say which ones you changed."
             },
+            " ",
+            PARALLEL_RULE,
             " Save research/writing deliverables in ",
             output_dir,
             ". ",

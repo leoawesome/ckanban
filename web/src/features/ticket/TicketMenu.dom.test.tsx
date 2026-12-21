@@ -66,7 +66,7 @@ test("grouped cards in order, none of the removed rows, and the done check is a 
       ["Call a meeting", "Let someone else carry on", "Invite a guest", "Try another direction"],
       ["Move to another board…", "Delete ticket…"],
     ]);
-    expect([...menu.querySelectorAll(".tm-chip")].map((c) => c.textContent)).toEqual(["Opus", "high"]);
+    expect(menu.textContent).toContain("Opus · high");
     expect(menu.textContent).not.toMatch(/Browsers|Ultracode|Spending cap|Pin to top|Unpin|Report a bug/);
     const sw = menu.querySelector<HTMLButtonElement>("[role=menuitemcheckbox]")!;
     expect(sw.getAttribute("aria-checked")).toBe("true");
