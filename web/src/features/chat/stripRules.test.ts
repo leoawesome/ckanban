@@ -11,7 +11,7 @@ test("Claude asking in words, keys or a service, or a blocked run needs you", ()
     .toEqual({ detail: "It asked you something", to: "chat" });
   expect(needsYou({ busy: false, openQuestions: null, att: { kind: "questions", label: "Add keys" } })?.detail).toBe("Add keys");
   expect(needsYou({ busy: false, openQuestions: null, att: { kind: "blocked", label: "Blocked" } })?.to).toBe("chat");
-  expect(needsYou({ busy: false, openQuestions: null, att: { kind: "blocked", label: "Stopped at $5.00 cap" } })?.detail).toBe("Stopped at $5.00 cap");
+  expect(needsYou({ busy: false, openQuestions: null, att: { kind: "blocked", label: "Waiting on the build" } })?.detail).toBe("Waiting on the build");
 });
 
 test("nothing while Claude works, for other waits, or for a task's wait on its main ticket", () => {

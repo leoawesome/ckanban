@@ -353,8 +353,6 @@ export interface Ticket {
   } | null;
   /** false: automatic continues after the usage limit are off for this ticket. */
   autoContinue?: boolean;
-  /** Per-run spending cap for this ticket: a positive amount, 0 for none; missing/null: the board's. */
-  runCapUsd?: number | null;
   /** The user's per-ticket skip of the board's done check. */
   skipDoneCheck?: boolean | null;
   /** The board's done checks of this ticket, oldest first (contracts: ticket.schema.json doneChecks). */
@@ -377,16 +375,10 @@ export interface Ticket {
   shape?: ShapeCheck | null;
   /** Every shape check, oldest first, the newest 10 (the chat shows each where it happened). */
   shapeChecks?: ShapeCheck[];
-  /** The last run stopped at its spending cap. */
-  capHit?: { capUsd: number; at: string } | null;
-  /** Cap for the next run only ("Continue with +$Y"). */
-  capNextUsd?: number | null;
   /** API-equivalent $ so far (In Progress and Review cards; null otherwise). */
   costUsd?: number | null;
   /** Plan % so far, where costUsd is set (5-hour and weekly, helpers included); null until the board worked it out. */
   planUsed?: PlanUsed | null;
-  /** Spending cap its next work run gets (null: none). */
-  runCap?: number | null;
   /** Its run is a working run (not a Planning chat or a reply). */
   holdsSlot?: boolean;
   /** 📌 Pinned to the top of its column since then (newest first); the server clears it at Done. */

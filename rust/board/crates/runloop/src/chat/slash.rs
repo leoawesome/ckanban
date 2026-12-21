@@ -67,23 +67,20 @@ impl RunLoop {
             let effort = t.get("effort").and_then(Value::as_str);
             if args.is_empty() {
                 let mine = level(effort);
-                let ultra = crate::runloop::prompt::run_options(Some(&t), Some(&profile), true).1;
+                let ultra = board_ultra;
                 let head = match mine {
                     Some(m) => format!("This ticket uses effort {m}"),
                     None => format!("This ticket uses {fallback}"),
                 };
-                let notice = format!("{head}{}. Change it with /effort <level>, /effort ultracode (on or off), or /effort default.", ultra_text(ultra));
+                let notice = format!("{head}{}. Change it with /effort <level>, or /effort default.", ultra_text(ultra));
                 return self.patch(slug, id, obj(json!({ "notice": notice })));
             }
             let lower = args.to_lowercase();
             let words: Vec<&str> = lower.split_whitespace().collect();
             if words.first() == Some(&"ultracode") {
-                let on = words.get(1) != Some(&"off");
-                // The first version saved ultracode as the effort level: keep its level (xhigh).
-                let keep = if effort == Some("ultracode") { json!("xhigh") } else { t.get("effort").cloned().unwrap_or(Value::Null) };
-                let extra = if on { " Claude runs several extra agents for every substantial task, which uses much more of your plan." } else { "" };
-                let notice = format!("Ultracode {} for this ticket, {when}.{extra}", if on { "on" } else { "off" });
-                return self.patch(slug, id, obj(json!({ "ultracode": on, "effort": keep, "notice": notice })));
+                // Ultracode is a board setting: runs use the board's, whatever a ticket saved.
+                let notice = format!("Ultracode is a board setting ({} on this board). Change it in the board's settings.", if board_ultra { "on" } else { "off" });
+                return self.patch(slug, id, obj(json!({ "notice": notice })));
             }
             let reset = args == "default" || args == "reset";
             if !reset && !valid_effort(args) {
@@ -93,19 +90,8 @@ impl RunLoop {
                 let notice = format!("Effort reset: this ticket uses {fallback}{} {when}.", ultra_text(board_ultra));
                 return self.patch(slug, id, obj(json!({ "effort": null, "ultracode": null, "notice": notice })));
             }
-            // A level set over the old "ultracode" effort keeps ultracode on.
-            let keep = effort == Some("ultracode") && t.get("ultracode").is_none_or(Value::is_null);
-            let mut probe = t.json.clone();
-            if keep {
-                probe.insert("ultracode".into(), json!(true));
-            }
-            probe.insert("effort".into(), json!(args));
-            let ultra = crate::runloop::prompt::run_options(Some(&Tk::from_json(probe, false)), Some(&profile), true).1;
             let mut patch = obj(json!({ "effort": args }));
-            if keep {
-                patch.insert("ultracode".into(), json!(true));
-            }
-            patch.insert("notice".into(), json!(format!("Effort set to {args}{} for this ticket, {when}.", ultra_text(ultra))));
+            patch.insert("notice".into(), json!(format!("Effort set to {args}{} for this ticket, {when}.", ultra_text(board_ultra))));
             return self.patch(slug, id, patch);
         }
         Ok(t)

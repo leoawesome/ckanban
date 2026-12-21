@@ -638,8 +638,7 @@ Fix it.
   - Known differences of the Rust board (board mode): text cut to a length (status notes, sections, result card
     summaries, landing messages) that would end inside an emoji drops the whole emoji, where Bun keeps half of it (a
     lone UTF-16 surrogate, shown as a broken character); when `git log` fails while the saved changes are read, the
-    Rust board keeps the last list it had, where Bun shows none (`changes: null`) until the next read; a blocked
-    ticket's `capHit` without a number reads "Stopped at its cost cap." where Bun's status fails.
+    Rust board keeps the last list it had, where Bun shows none (`changes: null`) until the next read.
   - `mockups/<name>.html`: mockups from a planning reply (`mockups.ts`), plain write. CORE.
   - `huddles/<h_id>/proposal.md` and `huddles/<h_id>/summary.md` (`huddle.ts`), plain write; an older
     `huddle-summary.md` is still read. CORE.

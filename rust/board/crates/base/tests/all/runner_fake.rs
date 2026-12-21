@@ -405,11 +405,6 @@ async fn retry_and_limit_readers_on_real_output() {
     let r = runner::start_run(o).wait().await;
     assert!(retry::transient_error(&r.events, &r.stderr).is_none());
     assert!(retry::limit_message(&r.events, &r.stderr).is_some_and(|t| t.contains("spend limit")));
-    let Some(e) = env(&[("FAKE_MODE", "budget")]) else { return };
-    let mut o = opts(&e, runner::build_args(&BuildArgs { session_id: "u9".into(), max_budget_usd: Some(0.05), ..Default::default() }), Box::new(|_| {}));
-    o.input = Some("x".into());
-    let r = runner::start_run(o).wait().await;
-    assert_eq!(r.events.last().unwrap()["subtype"], "error_max_budget_usd");
 }
 
 #[tokio::test]

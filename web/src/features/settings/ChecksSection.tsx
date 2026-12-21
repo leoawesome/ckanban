@@ -1,22 +1,17 @@
 // Board settings → Checks and limits: the done check (with the one the board found in the folder), the
-// big-change warning, and per run: the spending cap, the stalled-run flag and when a long chat starts fresh.
+// big-change warning, and per run: the stalled-run flag and when a long chat starts fresh.
 import { useEffect, useId, useState } from "react";
 import { api } from "../../lib/api";
-import { aboutPct, limitDollars } from "../../lib/plan";
-import { usePlanRate } from "../../hooks/usePlanTotals";
 import { Group, Row, UnitInput } from "./settingsParts";
 import type { BoardForm } from "./useBoardForm";
 
-export function ChecksSection({ f, slug, shown, otherNames }: {
+export function ChecksSection({ f, slug, shown }: {
   f: BoardForm;
   slug: string;
   /** The section is on screen: the suggestion is looked up then (it reads a few files in the board's folder). */
   shown: boolean;
-  /** "Codex or Gemini": the other AIs in use, whose tickets the cap doesn't stop ("" when none). */
-  otherNames: string;
 }) {
   const id = useId();
-  const planRate = usePlanRate();
   const [found, setFound] = useState<{ command: string; from: string | null } | null>(null);
   useEffect(() => {
     if (!shown || found) return;
@@ -43,14 +38,6 @@ export function ChecksSection({ f, slug, shown, otherNames }: {
         </Row>
       </Group>
       <Group title="Runs">
-        <Row label="Spending cap per run" error={f.capError}
-          help={<>
-            A run pauses in the Inbox once it uses this much. Empty: no cap.
-            {otherNames && ` Doesn't apply to ${otherNames} tickets: they stop at their plan's limit.`}
-            {f.cap && aboutPct(f.cap, planRate) ? ` ${limitDollars(f.cap)} is ${aboutPct(f.cap, planRate)} of your 5-hour window.` : ""}
-          </>}>
-          {(ids) => <UnitInput ids={ids} value={f.capText} onChange={f.setCapText} before="$" inputMode="decimal" placeholder="No cap" invalid={!!f.capError} />}
-        </Row>
         <Row label="Flag a stalled run after" error={f.stallError} help="A run with no output for this long shows in the Inbox; nothing is stopped. 0: off.">
           {(ids) => <UnitInput ids={ids} value={f.stallText} onChange={f.setStallText} after="min" invalid={!!f.stallError} />}
         </Row>

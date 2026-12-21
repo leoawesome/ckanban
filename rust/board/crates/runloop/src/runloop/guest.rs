@@ -534,13 +534,12 @@ pub struct GuestRun {
     pub effort: Option<String>,
     /// Its Ask pass (`<board>/<ticket>/<secret>`): its board tools read only this ticket.
     pub pass: String,
-    pub cap: Option<f64>,
 }
 
 /// A guest's run (Leo, 2026-12-16): `base`, a run of its ticket as `run_setup` makes it for the ticket's own AI (the
 /// limits of its column, Planning and Backlog, a main ticket's no edits; the board's tool servers, the user's own with
 /// them; the board's saved keys and settings), with the guest's own conversation, prompt, instructions, AI model and
-/// effort, spend cap, its Ask pass in place of the ticket's identity (the outputs folder stays, for a run
+/// effort, its Ask pass in place of the ticket's identity (the outputs folder stays, for a run
 /// that may write only there), and `guest` set (git's guest hooks, `provider::guest`). Board browsers and Claude in
 /// Chrome stay out (`base` is made without them): they wait in the board's line for a browser, which a guest's pass
 /// can't use.
@@ -553,7 +552,6 @@ pub fn guest_setup(base: RunSetup, g: GuestRun) -> RunSetup {
         model: g.model,
         effort: g.effort,
         identity: Identity { ask: Some(g.pass), output_dir: base.identity.output_dir.clone(), ..Default::default() },
-        cap_usd: g.cap,
         features: Features { chrome: false, ..base.features.clone() },
         guest: true,
         ..base
@@ -1291,7 +1289,6 @@ impl RunLoop {
             preset.as_ref().and_then(crate::team::presets::own_prompt),
         );
         let claude = on.ai == CLAUDE;
-        let cap = if claude { super::prompt::run_cap_for(&t, profile.as_ref()) } else { None };
         // The run, once more fresh when the AI no longer has the conversation it was asked to resume.
         let mut attempt = (if resume { Conversation::Resume(session_id.clone()) } else { Conversation::New(session_id.clone()) }, prompt);
         let mut retried = false;
@@ -1302,7 +1299,7 @@ impl RunLoop {
             let out = self.outputs_dir(slug, id).to_string_lossy().into_owned();
             let refine = super::rules::chat_mode_for(&t.status) == "refine";
             let ultracode = claude && super::prompt::run_options(Some(&t), profile.as_ref(), !refine).1;
-            match tokio::task::spawn_blocking(move || me.run_setup(&s, &t2, &p, refine, "", false, None, None, Some(&no_browsers), &out)).await {
+            match tokio::task::spawn_blocking(move || me.run_setup(&s, &t2, &p, refine, "", false, None, Some(&no_browsers), &out)).await {
                 Ok(mut b) => {
                     b.features.ultracode = ultracode;
                     b
@@ -1322,7 +1319,6 @@ impl RunLoop {
                     model: on.model.clone(),
                     effort: on.effort.clone(),
                     pass: pass.clone(),
-                    cap,
                 },
             );
             let r = self.clone().guest_run(slug, id, job, &who, provider.clone(), setup, &status).await;
@@ -2084,7 +2080,6 @@ mod tests {
                 model: Some("gpt-6.2-sol".into()),
                 effort: Some("high".into()),
                 pass: "b/t_1/secret".into(),
-                cap: Some(2.0),
             },
         );
         assert!(g.guest);
@@ -2094,7 +2089,7 @@ mod tests {
         assert_eq!((&g.env, &g.board), (&base.env, &base.board));
         assert_eq!(g.identity, Identity { ask: Some("b/t_1/secret".into()), output_dir: Some("/o".into()), ..Default::default() });
         assert_eq!((g.conversation, g.prompt.as_deref(), g.instructions.as_deref()), (Some(Conversation::New("g1".into())), Some("Hi"), Some("Guest rules")));
-        assert_eq!((g.model.as_deref(), g.effort.as_deref(), g.cap_usd), (Some("gpt-6.2-sol"), Some("high"), Some(2.0)));
+        assert_eq!((g.model.as_deref(), g.effort.as_deref()), (Some("gpt-6.2-sol"), Some("high")));
         assert!(!g.features.chrome && g.features.ultracode);
     }
 

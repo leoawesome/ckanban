@@ -9,7 +9,7 @@ import { messageHash } from "../helper/helper";
 import { useHelperLine } from "./TicketSheet";
 
 /**
- * A run waiting on the user (spending cap, stall; someone resting is the desk's bar, TicketDesk.tsx): one line and its main button; "Details" opens the
+ * A run waiting on the user (a stall; someone resting is the desk's bar, TicketDesk.tsx): one line and its main button; "Details" opens the
  * longer explanation and the other choices.
  */
 export function WaitBanner({ line, details, actions }: { line: string; details: React.ReactNode; actions: (open: boolean) => React.ReactNode }) {

@@ -35,7 +35,6 @@ test("Your turn leads to the thing to do, and the main button says so", () => {
   expect(attentionGoal({ kind: "questions", label: "Answer 4 questions" })).toMatchObject({ button: "Answer questions", tab: "chat", targets: [".qcard:not(.answered)", ".task-card", ".reply-text"] });
   expect(attentionGoal({ kind: "proposal", label: "Review proposal" })).toMatchObject({ button: "Review proposal", tab: "chat" });
   expect(attentionGoal({ kind: "blocked", label: "Blocked" })).toMatchObject({ button: "See what is needed", tab: "chat" });
-  expect(attentionGoal({ kind: "blocked", label: "Stopped at $1.00 cap" }, { capHit: { capUsd: 1 } })!.targets[0]).toBe(".cap-banner");
   expect(attentionGoal({ kind: "blocked", label: "Plan stuck" })).toMatchObject({ button: "Open plan", tab: "family" });
   expect(attentionGoal({ kind: "huddle", label: "Huddle: 2 for you" })).toMatchObject({ tab: "huddle" });
   expect(attentionGoal({ kind: "review", label: "Ready for review" })).toBeNull();

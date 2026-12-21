@@ -2,7 +2,7 @@
 //! way in a `Dialect` (`dialect.rs`). Gemini's agent (`agy acp`, `provider/gemini/`) and Grok's
 //! (`grok agent stdio`, `provider/grok/`) are its dialects. Conversations are ACP sessions (the session id is the board's conversation id:
 //! the agent picks it, the run reports it in its `init` event and the board saves it as the ticket's `sessionId`).
-//! Spend is not reported in dollars or plan shares, so the board's dollar cap doesn't apply.
+//! Spend is not reported in dollars or plan shares.
 //!
 //! | File | What |
 //! | --- | --- |
@@ -151,10 +151,6 @@ impl Provider for AcpProvider {
 
     fn message_spend(&self, _event: &Value) -> Option<MessageSpend> {
         None
-    }
-
-    fn cap_reached(&self, _events: &[Value]) -> bool {
-        false
     }
 
     fn limit(&self, events: &[Value], stderr: &str) -> Option<LimitHit> {

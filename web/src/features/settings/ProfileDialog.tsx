@@ -44,7 +44,7 @@ export function ProfileDialog({ onClose, onSaved }: {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (saving || f.capError) return;
+    if (saving) return;
     f.setSaving(true);
     try {
       onSaved(await api.createProfile(f.createBody()));

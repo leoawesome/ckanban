@@ -461,7 +461,7 @@ impl WorkflowCache {
 
 static AGENT_FILE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^agent-(.+)\.jsonl$").unwrap());
 
-/// Total cost of a workflow's agents, from the transcripts in its folder (for the run's spending cap).
+/// Total cost of a workflow's agents, from the transcripts in its folder (what the run spent).
 pub fn workflow_dir_cost(dir: &Path, cache: &mut HashMap<PathBuf, (String, f64)>) -> f64 {
     let Some(names) = read_names(dir) else { return 0.0 };
     let mut sum = 0.0;

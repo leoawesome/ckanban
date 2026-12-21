@@ -1,7 +1,7 @@
 // Need me (the Review tile): what kind of wait each card is, and its one button. Pure: no React, no api.ts.
 import { attentionGoal } from "./attentionGoal";
 
-interface Waiting { status: string; attention?: { kind: string; label: string } | null; capHit?: unknown }
+interface Waiting { status: string; attention?: { kind: string; label: string } | null; }
 
 /** The small kind chip under a Need me card's title ("Review", "Planning", "Failed"…). */
 export function needKind(t: Waiting): { text: string; tone: "check" | "plan" | "stop" | "ask" } {
@@ -23,7 +23,7 @@ export function needKind(t: Waiting): { text: string; tone: "check" | "plan" | "
  */
 export function needAction(t: Waiting): { label: string; done: boolean } {
   if (t.attention?.kind === "review" || (t.status === "review" && !t.attention)) return { label: "Mark done", done: true };
-  const goal = attentionGoal(t.attention, t);
+  const goal = attentionGoal(t.attention);
   if (goal) return { label: goal.button, done: false };
   return { label: t.attention?.kind === "reply" ? "Reply" : "Open", done: false };
 }

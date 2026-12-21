@@ -65,8 +65,11 @@ test("stale chat and browser edits stay locked through pause until the provider 
     expect(saved().browsers).toEqual([{ kind: "any" }]);
     expect((await chat("/model sonnet")).status).toBe(202);
     expect((await chat("/effort low")).status).toBe(202);
-    expect((await chat("/effort ultracode on")).status).toBe(202);
-    expect(saved()).toMatchObject({ model: "sonnet", effort: "low", ultracode: true });
+    // Ultracode is the board's: /effort ultracode leaves the ticket as it was and says so.
+    const ultra = await chat("/effort ultracode on");
+    expect(ultra.status).toBe(202);
+    expect(ultra.data.notice).toContain("Ultracode is a board setting");
+    expect(saved()).toMatchObject({ model: "sonnet", effort: "low", ultracode: false });
     expect((await chat("/model default")).status).toBe(202);
     expect((await chat("/effort reset")).status).toBe(202);
     const reset = saved();

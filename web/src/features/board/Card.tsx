@@ -8,8 +8,6 @@ import { FollowUpChip } from "../ticket/FollowUpChip";
 import { JobChip } from "../schedules/Jobs";
 import { useBadge } from "../schedules/jobBadges";
 import { KeyHint } from "../../components/KeyHint";
-import { CapActions } from "../../components/CapActions";
-import { capWait } from "../usage/capText";
 import { StallActions, stallWait } from "../../components/StallActions";
 import { limitLabel } from "../usage/limitText";
 import { DeviceChips } from "../helper/Needs";
@@ -28,7 +26,7 @@ import { bigChangeOf } from "./bigChange";
 import { sameFilesOthers } from "./sameFiles";
 import { TagChip } from "./Tags";
 import { IdeasChip } from "../ideas/IdeasChip";
-import { aiWaitLine, cardFamily, cardNote, folderShareText, folderWaitPill, familyLineText, partChip, cardHuddleLine, HUDDLE_WAIT, waitsForHuddle, HUDDLE_WORKING, huddleLineText, familyWorkingNames, finishMark, foldChips, overCap, previewShown, taskCount, tryLine, signInError, stepAge, stepsShown, stepsText, type FinishMark } from "./cardState";
+import { aiWaitLine, cardFamily, cardNote, folderShareText, folderWaitPill, familyLineText, partChip, cardHuddleLine, HUDDLE_WAIT, waitsForHuddle, HUDDLE_WORKING, huddleLineText, familyWorkingNames, finishMark, foldChips, previewShown, taskCount, tryLine, signInError, stepAge, stepsShown, stepsText, type FinishMark } from "./cardState";
 import { boardColumnOf } from "./columns";
 import { needAction, needKind } from "./needMe";
 import { shapeChip } from "../chat/shapeText";
@@ -309,7 +307,6 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   const workingNames = fc ? familyWorkingNames(fc) : [];
   const used = fc ? fc.plan : ticket.planUsed;
   const planFact = cardPlan(used, ai);
-  const capped = overCap(ticket);
   const facts: { key: string; node: ReactNode }[] = [];
   const taskProgress = fc && !att && working && (desk.state === "plain" || (desk.state === "working" && !ticket.desk?.step && !ticket.stalled)) && taskCount(fc).total
     ? stepsText(fc) : null;
@@ -317,8 +314,8 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
     <span title={workingNames.length ? `Working now:\n${workingNames.join("\n")}` : "No task is working now"}>{stepsText(fc)}</span>
   ) });
   if (planFact) facts.push({ key: "plan", node: (
-    <span className={`card-plan${capped ? " over" : planFact.share >= 10 ? " hi" : ""}`}
-      title={`${fc ? "This feature including its tasks" : "This ticket"} used ${planFact.label}${planFact.weekly}. ${ai === "codex" ? "From Codex's own plan reports." : "Estimated from activity including huddles on this " + machine() + "."}${planFact.extra}${capped ? " Its last run stopped at its spending cap." : ""}`}>
+    <span className={`card-plan${planFact.share >= 10 ? " hi" : ""}`}
+      title={`${fc ? "This feature including its tasks" : "This ticket"} used ${planFact.label}${planFact.weekly}. ${ai === "codex" ? "From Codex's own plan reports." : "Estimated from activity including huddles on this " + machine() + "."}${planFact.extra}`}>
       {planFact.label}
     </span>
   ) });
@@ -456,7 +453,6 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
       )}
       <FixChecksRow slug={limit?.slug} ticket={ticket} onError={limit?.onError} disabled={dragging} />
       {(share?.offer || share?.pending) && share.path && !dragging && <FolderShareNote path={share.path} offer={share.offer} pending={!!share.pending} />}
-      {limit && !dragging && capWait(ticket) && <CapActions slug={limit.slug} ticket={ticket} onError={limit.onError} small />}
       {limit && !dragging && stallWait(ticket) && <StallActions slug={limit.slug} ticket={ticket} onError={limit.onError} small secondary={false} />}
     </article>
     </ChatTeammate.Provider>

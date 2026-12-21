@@ -103,7 +103,7 @@ A library for the run loop (R7a); nothing calls it at run time yet except `LiveC
 - A ticket's Claude process (its `CKANBAN_TICKET` set) gets `TMPDIR` = its own folder under
   `<system temp>/ckanban-runs/srv-<key>/` (`<key>` from the data folder, so two servers on one Mac never sweep
   each other's folders), removed when the process ends (`run_temp.rs`).
-- `runner::build_args(&BuildArgs { session_id, resume, model, disallowed, mcp, system_prompt, max_budget_usd, effort,
+- `runner::build_args(&BuildArgs { session_id, resume, model, disallowed, mcp, system_prompt, effort,
   ultracode, settings, tools, strict_mcp, no_chrome })`, then `runner::start_run(RunOptions { bin, cwd, args, env,
   input, input_local, planning, on_event, on_waiting, grace_ms, idle_ms, stall_ms, on_stall })` → `RunHandle`:
   `send(text, local) -> bool`, `stop_task(id).await`, `end_when_idle()`, `keep_waiting()`, `stop()`, `stopped()`,
@@ -492,7 +492,7 @@ once the ticket writes, families and R6's `landing::Git` exist.
 - `board.rs`: `chat`, `start`, `begin`, `execute`, `drainQueue`, `endStatus`, `dropRun`, the end of a run (devices and
   board browsers let go, the move asked for in the chat, dispatch, plans, `onRunEnd`). `once.rs`: `executeOnce` (where
   it works, the prompt, the claude process on R3's runner, its events: drafts, workflows and their spend, the run log,
-  the card line; then the result: questions, blocked, done, stall restart, spending cap, usage limit, a passing API
+  the card line; then the result: questions, blocked, done, stall restart, usage limit, a passing API
   error retried once, a lost session started over once). `prompt.rs`: roles, `chatArgs`, `chatEnv`, `runBrowsers`,
   feature and status notes, fresh prompts and fresh chats.
 - `queue.rs` (steer, delivered, held, send/edit/discard, a repeated form answer, the Planning interview), `slots.rs`
@@ -521,7 +521,7 @@ Threads: the loop's calls are blocking (ticket writes); `decide` (a reentrant lo
 acted on, never across a wait for a run or an await; run state locks are never held across a ticket write (its event's
 view asks who runs). Each run is one tokio task; its events are handled on the runner's task in order.
 
-In board mode: the routes `chat`, `queued/:msg`, `stop`, `stall`, `cap-continue`, `limit`, `follow-up` (set, stop,
+In board mode: the routes `chat`, `queued/:msg`, `stop`, `stall`, `limit`, `follow-up` (set, stop,
 now), `ask`, `link-session`, `fresh-session`, `take-over`, `fresh-chat`, `setup`, `branch`, `follow-up-work`, `pr/*`,
 `check-pr`, `workflow/:tool/stop` (inside `tickets::routes::Writes`), and `GET/POST /api/restart`, `GET /api/awake`
 (own routes). A restart the board asked for ends `ckanban-rs` once the work is done (at most 2 minutes), like a

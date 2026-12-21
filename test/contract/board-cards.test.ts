@@ -155,19 +155,19 @@ describe("Done paging on a board with many Done tickets", () => {
 });
 
 describe("board PATCH and DELETE", () => {
-  test("PATCH saves the settings in profile.json; bad values 400; a run may not change the cap", async () => {
+  test("PATCH saves the settings in profile.json; bad values 400; an old spending cap is ignored", async () => {
     const r = await d.api("PATCH", P, { model: "opus", effort: "high", runCapUsd: 5 });
     expect(r.status).toBe(200);
-    expect(r.data).toMatchObject({ slug: SLUG, model: "opus", effort: "high", runCapUsd: 5 });
+    expect(r.data).toMatchObject({ slug: SLUG, model: "opus", effort: "high" });
+    expect("runCapUsd" in r.data).toBe(false);
     const file = JSON.parse(readFileSync(join(d.home, "profiles", SLUG, "profile.json"), "utf8"));
-    expect(file).toMatchObject({ model: "opus", effort: "high", runCapUsd: 5 });
+    expect(file).toMatchObject({ model: "opus", effort: "high" });
+    expect("runCapUsd" in file).toBe(false);
     expect(schemaProblems("profile.schema.json", file, "profile.json")).toEqual([]);
     const effort = await d.api("PATCH", P, { effort: "max-ish" });
     expect(effort.status).toBe(400);
     expect(effort.data.error).toStartWith("\"max-ish\" is not an effort level.");
     expect(await d.api("PATCH", P, { workspace: "x" })).toMatchObject({ status: 400, data: { error: "workspace must be \"worktree\" or \"folder\"" } });
-    expect(await d.api("PATCH", P, { runCapUsd: 9 }, { "x-ckanban-run": `${SLUG}/t_1` }))
-      .toMatchObject({ status: 403, data: { error: "only the user can change the board's spending cap" } });
     expect((await d.api("PATCH", "/api/profiles/nope", { model: "opus" })).status).toBe(404);
   });
 

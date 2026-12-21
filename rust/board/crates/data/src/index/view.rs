@@ -229,24 +229,6 @@ fn legacy_chrome(picks: &Value) -> Value {
     }
 }
 
-/// `runCapFor`: the spending cap its next work run gets.
-fn run_cap(t: &Tk, p: &Map<String, Value>) -> Value {
-    let pos = |v: Option<&Value>| v.and_then(Value::as_f64).filter(|n| n.is_finite() && *n > 0.0);
-    if pos(t.get("capNextUsd")).is_some() {
-        return t.get("capNextUsd").cloned().unwrap_or(Value::Null);
-    }
-    if t.get("runCapUsd").and_then(Value::as_f64) == Some(0.0) {
-        return Value::Null;
-    }
-    match pos(t.get("runCapUsd")) {
-        Some(_) => t.get("runCapUsd").cloned().unwrap_or(Value::Null),
-        None => match pos(p.get("runCapUsd")) {
-            Some(_) => p.get("runCapUsd").cloned().unwrap_or(Value::Null),
-            None => Value::Null,
-        },
-    }
-}
-
 /// `Math.round(x * 100) / 100`.
 pub fn cents(x: f64) -> f64 {
     (x * 100.0 + 0.5).floor() / 100.0
@@ -410,7 +392,6 @@ impl Viewer {
         m.insert("costUsd".into(), cost);
         // Plan % where the card shows cost (`plan.rs`, worked out in the background; null until then).
         m.insert("planUsed".into(), if shows_cost { live.plan(slug, id) } else { Value::Null });
-        m.insert("runCap".into(), run_cap(t, profile));
         let run = |x: &str| live.running(slug, x);
         if t.main {
             // A hidden task of this card waits for the folder: the card the user sees says so.

@@ -3,14 +3,13 @@ import { Select } from "../../components/Select";
 import { useEffect, useRef, useState } from "react";
 import { api, type Profile } from "../../lib/api";
 import { useKeepFocusVisible } from "../../hooks/useKeepFocusVisible";
-import { AI_NAMES } from "../../lib/aiModels";
 import { tildePath } from "../../app/appState";
 import { useProviders } from "../../hooks/useProviders";
 import { usePhone } from "../../hooks/usePhone";
 import { useDiscardAsk } from "../../hooks/useDiscardAsk";
 import { Modal, ModalCancel } from "../../components/Modal";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
-import { aisInUse, orList } from "./AiSection";
+import { aisInUse } from "./AiSection";
 import { AiSection } from "./AiSection";
 import { GeneralSection } from "./GeneralSection";
 import { WorkSection } from "./WorkSection";
@@ -194,7 +193,7 @@ function Editor({ data, page }: { data: Defaults; page: BoardProps | TeamProps }
             {!embedded && <>
               <GeneralSection f={f} ticketCount={ticketCount} onDelete={() => setConfirmDelete(true)} />
               <WorkSection f={f} />
-              <ChecksSection f={f} slug={profile.slug} shown otherNames={orList(inUse.map((id) => AI_NAMES[id]))} />
+              <ChecksSection f={f} slug={profile.slug} shown />
             </>}
             <h3 className="bset-heading">{shared ? "Settings for all boards" : embedded ? `Settings for ${board.name}` : "Settings for this board"}</h3>
             <p className="bset-sec-intro">{shared ? "Every board uses these unless it has its own. Existing tickets keep their teammates."

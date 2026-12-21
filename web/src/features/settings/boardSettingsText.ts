@@ -42,7 +42,7 @@ export interface BoardValues {
   boardAi: ProviderId; model: string; effort: string; ultracode: boolean; aiDefaults: Record<string, { model: string; effort: string }>; tasks: TaskModels;
   /** The AIs for meetings and small jobs (huddleProvider, helperProvider). */ helperAis: Record<string, ProviderId>;
   workspace: string; folderTurns: boolean; copyFiles: string[]; setupCommand: string; cleanupCommand: string; /** Detect again's result (SetupDetection), compared as a whole. */ detected: unknown;
-  doneCheck: string; reviewText: string; capText: string; stallText: string; freshText: string;
+  doneCheck: string; reviewText: string; stallText: string; freshText: string;
   artifacts: boolean;
 }
 
@@ -62,7 +62,7 @@ export function boardFields(v: BoardValues): FieldMap {
     // Detect again's result is saved even when it finds the same files and command (it records where and when).
     setupDetected: at("work", v.detected),
     doneCheck: at("checks", v.doneCheck), reviewLimit: at("checks", v.reviewText),
-    runCapUsd: at("checks", v.capText), stallMinutes: at("checks", v.stallText), freshChatTokens: at("checks", v.freshText),
+    stallMinutes: at("checks", v.stallText), freshChatTokens: at("checks", v.freshText),
     artifacts: at("general", v.artifacts),
   };
 }
@@ -78,7 +78,7 @@ export const SAVED_SHOW_MS = 4000;
 /** A field the user must fix before Save works, with the section it sits in. */
 export interface FieldProblem { section: SectionId; text: string }
 
-/** The footer's line for the first problem: "Fix the spending cap in Checks and limits." */
+/** The footer's line for the first problem: "Fix the stalled-run time in Checks and limits." */
 export const problemText = (p: FieldProblem): string => `${p.text} in ${sectionName(p.section)}.`;
 
 // The side list's one-line summaries, from the values in the form now (saved or not).
@@ -96,9 +96,4 @@ export function workSummary(inFolder: boolean, oneAtATime: boolean, setupCommand
   if (inFolder) return oneAtATime ? "In your folder · one at a time" : "In your folder";
   const setup = setupCommand.trim().split("\n")[0];
   return setup ? `Own copy each · ${setup}` : "Own copy each";
-}
-
-/** cap: dollars, or null for none (undefined while the box holds something that isn't an amount). */
-export function checksSummary(doneCheck: string, cap: number | null | undefined): string {
-  return `${doneCheck.trim() ? "Done check on" : "No done check"} · ${cap ? `$${cap} cap per run` : "no spending cap"}`;
 }

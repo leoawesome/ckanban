@@ -151,7 +151,9 @@ describe("read routes on a board written as files", () => {
   test("boards", async () => {
     const list = await d.api("GET", "/api/profiles");
     expect(list.data.map((p: any) => p.slug)).toEqual([SLUG, OTHER]);
-    expect(list.data[0]).toMatchObject({ name: "Reads", pathExists: false, running: 0, runCapUsd: 3 });
+    expect(list.data[0]).toMatchObject({ name: "Reads", pathExists: false, running: 0 });
+    // A board saved with the old spending cap loads; the cap is never returned.
+    expect("runCapUsd" in list.data[0]).toBe(false);
     expect((await d.api("GET", BOARD)).data).toMatchObject({ slug: SLUG, name: "Reads" });
     expect(await d.api("GET", "/api/profiles/nope")).toMatchObject({ status: 404, data: { error: "board nope not found" } });
   });
@@ -201,7 +203,12 @@ describe("read routes on a board written as files", () => {
 
   test("one ticket, the command bar and the Inbox", async () => {
     const f = await d.api("GET", `${T}/t_20261101_fald`);
-    expect(f.data).toMatchObject({ recovery: "session_missing", attention: { kind: "failed", label: "Run failed" }, runCap: 3 });
+    expect(f.data).toMatchObject({ recovery: "session_missing", attention: { kind: "failed", label: "Run failed" } });
+    expect("runCap" in f.data).toBe(false);
+    // A ticket stopped at the old spending cap loads as plainly blocked; its cap fields are dropped.
+    const capd = (await d.api("GET", `${T}/t_20261101_capd`)).data;
+    expect(capd).toMatchObject({ outcome: "blocked", attention: { kind: "blocked", label: "Blocked" } });
+    expect(["runCapUsd", "capHit", "capNextUsd", "runCap"].filter((k) => k in capd)).toEqual([]);
     expect(f.data.resumeCommand).toBe("cd '/tmp/it'\\''s here' && claude --resume 11111111-2222-3333-4444-555555555555");
     expect((await d.api("GET", `${T}/t_20261101_revw`)).data.links.map((l: any) => l.source)).toEqual(["result", "result"]);
     expect(await d.api("GET", `${T}/t_nope`)).toMatchObject({ status: 404, data: { error: "ticket t_nope not found" } });
@@ -213,7 +220,7 @@ describe("read routes on a board written as files", () => {
     const inbox = await d.api("GET", "/api/inbox");
     const kinds = Object.fromEntries(inbox.data.map((r: any) => [r.id, r.attention.label]));
     expect(kinds).toMatchObject({
-      t_20261101_main: "Phone check needs you", t_20261101_revw: "Ready for review", t_20261101_fald: "Run failed", t_20261101_capd: "Stopped at $2.50 cap",
+      t_20261101_main: "Phone check needs you", t_20261101_revw: "Ready for review", t_20261101_fald: "Run failed", t_20261101_capd: "Blocked",
       t_20261101_limt: "Limit hit", t_20261101_ask1: "Needs your answer", t_20261101_stuk: "Plan stuck", t_20261101_miss: "Missed follow-up",
     });
     expect(inbox.data.find((r: any) => r.id === "t_20261101_snoz")).toMatchObject({ snoozedUntil: "9999-12-31T23:59:59.000Z" });

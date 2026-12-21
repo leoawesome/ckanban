@@ -77,8 +77,9 @@ fn plain(m: &Map<String, Value>, k: &str) -> String {
 
 impl Tk {
     pub fn from_json(mut json: Map<String, Value>, corrupt: bool) -> Tk {
-        // Ignore old routing choices without rewriting files or discarding a real wait or Chrome pick.
-        for key in ["accountPin", "claudeAccount", "accountSwap", "noChromeRun", "ranWithoutChrome"] {
+        // Ignore old routing choices without rewriting files or discarding a real wait or Chrome pick. The spending cap
+        // is gone too (2026-12-22): an old cap, a run stopped at one or its "Continue with +$Y" is read as never set.
+        for key in ["accountPin", "claudeAccount", "accountSwap", "noChromeRun", "ranWithoutChrome", "runCapUsd", "capHit", "capNextUsd"] {
             json.shift_remove(key);
         }
         if let Some(Value::Object(limit)) = json.get_mut("limit") {
@@ -210,6 +211,18 @@ impl Tk {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The spending cap is gone (2026-12-22): an old ticket's cap, its stop at the cap and its next-run cap load as
+    /// never set, so nothing shows them and no run is capped.
+    #[test]
+    fn old_spending_cap_is_dropped_on_read() {
+        let t = Tk::parse("t_1", "---\nid: t_1\ntitle: Old\nstatus: review\noutcome: blocked\nrunCapUsd: 1\ncapNextUsd: 0.5\ncapHit:\n  capUsd: 1\n---\nBody\n", "2026-12-22T00:00:00.000Z");
+        assert_eq!((t.title.as_str(), t.status.as_str()), ("Old", "review"));
+        assert!(!t.corrupt);
+        for k in ["runCapUsd", "capHit", "capNextUsd"] {
+            assert!(t.get(k).is_none(), "{k}");
+        }
+    }
 
     #[test]
     fn old_choices_drop_automatic_reset_and_keep_browser() {

@@ -496,7 +496,7 @@ export const api = {
       "POST", `${t(slug, id)}/gather`, { tickets, newGroup }),
   plan: (slug: string, id: string, action: "start" | "pause" | "resume" | "done") =>
     req<Ticket>("POST", `${t(slug, id)}/plan`, { action }),
-  updateTicket: (slug: string, id: string, patch: Partial<Pick<Ticket, "title" | "body" | "status" | "order" | "mode" | "notice" | "needs" | "tags" | "suggestedTags" | "runCapUsd" | "model" | "effort" | "provider" | "ultracode" | "chrome" | "browsers">> & { expectedBody?: string; pinned?: boolean; skipDoneCheck?: boolean; shapeCheck?: boolean; freshChat?: boolean; oneSession?: true }, signal?: AbortSignal) =>
+  updateTicket: (slug: string, id: string, patch: Partial<Pick<Ticket, "title" | "body" | "status" | "order" | "mode" | "notice" | "needs" | "tags" | "suggestedTags" | "model" | "effort" | "provider" | "ultracode" | "chrome" | "browsers">> & { expectedBody?: string; pinned?: boolean; skipDoneCheck?: boolean; shapeCheck?: boolean; freshChat?: boolean; oneSession?: true }, signal?: AbortSignal) =>
     req<Ticket>("PATCH", t(slug, id), patch, signal),
   /** cancelJobs: ids of the waiting jobs the user chose to cancel with it (left out: every job stays scheduled). */
   deleteTicket: (slug: string, id: string, cancelJobs?: string[]) =>
@@ -769,8 +769,6 @@ export const api = {
   /** Stalled run: stop it, keep waiting, or restart it in the same session. */
   stall: (slug: string, id: string, action: "stop" | "wait" | "restart") => req<Ticket>("POST", `${t(slug, id)}/stall`, { action }),
   /** Usage limit: send "continue" now. */
-  /** "Continue with +$Y" after a run stopped at its spending cap. */
-  capContinue: (slug: string, id: string, addUsd: number) => req<Ticket>("POST", `${t(slug, id)}/cap-continue`, { addUsd }),
   limitContinue: (slug: string, id: string) => req<Ticket>("POST", `${t(slug, id)}/limit`, { action: "continue" }),
   /** Usage limit: turn the automatic continue at the reset on or off for this ticket. */
   limitAuto: (slug: string, id: string, auto: boolean) => req<Ticket>("POST", `${t(slug, id)}/limit`, { auto }),

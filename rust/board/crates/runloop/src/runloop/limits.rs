@@ -5,9 +5,8 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 
-use super::board::{RunError, RunLoop, msg_state, now_iso, obj, queued_of};
-use super::limit::{AUTO_CONTINUE_PER_DAY, CONTINUE_DELAY_MS, CONTINUE_TEXT, clock_time, day_key, parse_reset};
-use super::types::ChatOptions;
+use super::board::{RunError, RunLoop, msg_state, obj, queued_of};
+use super::limit::{AUTO_CONTINUE_PER_DAY, CONTINUE_DELAY_MS, clock_time, day_key, parse_reset};
 use crate::index::desk;
 use crate::index::ticket::Tk;
 use crate::provider::CLAUDE;
@@ -27,11 +26,6 @@ fn due(t: &Tk, now: f64, delay_ms: f64, claude_ready: impl FnOnce() -> bool) -> 
         return claude_ready();
     }
     l.get("resetAt").and_then(Value::as_str).map(super::followup::iso_ms).is_some_and(|r| r + if picked { 0.0 } else { delay_ms } <= now)
-}
-
-/// `n.toFixed(2)`.
-pub fn fixed2(n: f64) -> String {
-    format!("{:.2}", (n * 100.0).round() / 100.0)
 }
 
 impl RunLoop {
@@ -72,39 +66,6 @@ impl RunLoop {
             }
         }
         self.get(slug, id).ok_or_else(|| RunError::other(format!("ticket {id} not found")))
-    }
-
-    /// `capReached`: blocked until the user continues it with more budget.
-    pub(super) fn cap_reached(&self, slug: &str, id: &str, base: Map<String, Value>, cap: f64, with_workflows: Option<f64>) {
-        let msg = format!("Stopped at ${} cap", fixed2(cap));
-        let why = match with_workflows {
-            None => "this run spent its budget before it finished".to_string(),
-            Some(w) => format!("this run and its extra agents spent ${}, so the board stopped the run and its workflow", fixed2(w)),
-        };
-        self.note(slug, id, &format!("{msg}: {why}. Continue it with more budget, or change the ticket's cap in its ⋯ menu."));
-        let mut p = base;
-        p.extend(obj(json!({ "outcome": "blocked", "error": msg, "capHit": { "capUsd": ckanban_core::jsnum::num(cap), "at": now_iso() } })));
-        self.patch_quiet(slug, id, p);
-    }
-
-    /// `continueAfterCap`: "Continue with +$Y": "continue" in the same session, with a cap of add for that run.
-    pub fn continue_after_cap(&self, slug: &str, id: &str, add: f64) -> Result<Arc<Tk>, RunError> {
-        let _g = self.decide.lock();
-        self.get(slug, id).ok_or_else(|| RunError::other(format!("ticket {id} not found")))?;
-        if !(add.is_finite() && add > 0.0) {
-            return Err(RunError::other("addUsd must be a positive amount"));
-        }
-        if self.is_running(slug, id) {
-            return Err(RunError::other("this ticket is already running"));
-        }
-        self.patch(slug, id, obj(json!({ "capNextUsd": ckanban_core::jsnum::num(add) })))?;
-        match self.chat(slug, id, CONTINUE_TEXT, ChatOptions::default()) {
-            Ok(t) => Ok(t),
-            Err(e) => {
-                self.patch_quiet(slug, id, obj(json!({ "capNextUsd": null })));
-                Err(e)
-            }
-        }
     }
 
     /// `limitHit`: wait for the reset (`reset_ms` when the provider knows it, else read from its words), then continue

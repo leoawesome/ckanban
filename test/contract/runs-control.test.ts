@@ -1,10 +1,10 @@
 // Outside-in contract: what the user does around a ticket's run, on the fake Claude's per-ticket scripts: queued
-// messages (send, edit, delete), fresh chat, fresh session, take-over, link-session, the spending cap (fake mode
-// budget) and cap-continue, a stalled run (no output for the board's stall time) and the stall actions, devices let go
+// messages (send, edit, delete), fresh chat, fresh session, take-over, link-session, an old saved spending cap that
+// runs ignore (fake mode budget stops only a run given a cap), a stalled run (no output for the board's stall time) and the stall actions, devices let go
 // at a run's end, activity paging and the ticket's /usage. See contracts/api.md ("Ticket chat, runs and conversation",
 // "Ticket cards, family, plans and work", "Browsers and devices").
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, until } from "./daemon";
@@ -229,25 +229,26 @@ describe("sessions: fresh chat, fresh session, take-over, link-session", () => {
   });
 });
 
-describe("spending cap", () => {
-  test("a run that reaches the ticket's cap ends blocked; cap-continue goes on with more budget", async () => {
-    const t = await create("Capped", `x ${s.set("cap", [{ mode: "budget" }, { summary: "Finished with more budget." }])}`, "backlog");
+describe("old spending cap", () => {
+  test("a ticket saved with an old cap loads and runs to the end: the cap is ignored and never returned", async () => {
+    const t = await create("Old cap", `x ${s.set("cap", [{ mode: "budget", summary: "Finished without a cap." }])}`, "backlog");
+    // A ticket file from before the cap was removed: its cap, a stop at it and a "Continue with +$Y".
+    const file = join(dir(t.id), "ticket.md");
+    writeFileSync(file, readFileSync(file, "utf8").replace(/^---\n/, "---\nrunCapUsd: 1\ncapNextUsd: 0.05\ncapHit:\n  capUsd: 0.05\n"));
+    expect(meta(t.id)).toMatchObject({ runCapUsd: 1, capHit: { capUsd: 0.05 } });
+    const read = await d.api("GET", `${T}/${t.id}`);
+    expect(read.status).toBe(200);
+    expect("runCapUsd" in read.data || "capHit" in read.data || "capNextUsd" in read.data || "runCap" in read.data).toBe(false);
+    // A cap sent now is ignored like any unknown field.
     expect((await d.api("PATCH", `${T}/${t.id}`, { runCapUsd: 0.05 })).status).toBe(200);
     expect((await d.api("PATCH", `${T}/${t.id}`, { status: "ready" })).status).toBe(200);
     const v = await settled(d, SLUG, t.id, (x) => x.status === "review");
-    expect(v.outcome).toBe("blocked");
-    expect(v.error).toBe("Stopped at $0.05 cap");
-    expect(v.capHit).toMatchObject({ capUsd: 0.05 });
-    expect(s.runs("cap")[0].args[s.runs("cap")[0].args.indexOf("--max-budget-usd") + 1]).toBe("0.05");
-    expect(comments(t.id).some((c) => c.text.startsWith("Stopped at $0.05 cap"))).toBe(true);
-    expect((await d.api("POST", `${T}/${t.id}/cap-continue`, { addUsd: 1 }, { "x-ckanban-run": `${SLUG}/${t.id}` })).status).toBe(403);
-    expect((await d.api("POST", `${T}/${t.id}/cap-continue`, { addUsd: -1 })).status).toBe(400);
-    const c = await d.api("POST", `${T}/${t.id}/cap-continue`, { addUsd: 1 });
-    expect(c.status).toBe(202);
-    await until(() => s.runs("cap").length === 2, 30_000, "continued run");
-    const after = await settled(d, SLUG, t.id, (x) => x.outcome === "done");
-    expect(after.capHit ?? null).toBeNull();
-    expect(s.runs("cap")[1].args).toContain("--resume");
+    expect(v.outcome).toBe("done");
+    expect(v.error ?? null).toBeNull();
+    expect("capHit" in v || "runCapUsd" in v).toBe(false);
+    expect(s.runs("cap")).toHaveLength(1);
+    expect(s.runs("cap")[0].args).not.toContain("--max-budget-usd");
+    expect(comments(t.id).some((c) => /cap/i.test(String(c.text)) && /Stopped at/.test(String(c.text)))).toBe(false);
   }, 60_000);
 });
 

@@ -27,7 +27,6 @@ fn cases() -> Vec<(&'static str, Value)> {
         disallowed: runner::planning_disallowed_tools(),
         mcp: Some(r#"{"mcpServers":{"ckanban":{"command":"ckanban","args":["mcp"]}}}"#.into()),
         system_prompt: Some("board context".into()),
-        max_budget_usd: Some(5.0),
         effort: Some("high".into()),
         ..Default::default()
     });
@@ -73,7 +72,7 @@ fn cases() -> Vec<(&'static str, Value)> {
         ),
         (
             "work run with ultracode, effort and a cap, resumed",
-            json!(runner::build_args(&BuildArgs { session_id: "s-work".into(), resume: true, effort: Some("xhigh".into()), ultracode: true, max_budget_usd: Some(2.5), mcp: Some("{}".into()), ..Default::default() })),
+            json!(runner::build_args(&BuildArgs { session_id: "s-work".into(), resume: true, effort: Some("xhigh".into()), ultracode: true, mcp: Some("{}".into()), ..Default::default() })),
         ),
         ("planning chat flags", json!(chat)),
         ("context check from those flags", json!(context_args(&chat, "fork-1"))),

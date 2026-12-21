@@ -1,18 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import { aiSummary, boardFields, changes, checksSummary, generalSummary, problemText, SECTIONS, unsavedText, workSummary, type BoardValues, type FieldMap } from "./boardSettingsText";
+import { aiSummary, boardFields, changes, generalSummary, problemText, SECTIONS, unsavedText, workSummary, type BoardValues, type FieldMap } from "./boardSettingsText";
 
 describe("unsaved changes", () => {
   const opened: FieldMap = {
     name: { section: "general", value: "app" },
     model: { section: "ai", value: "" },
     copyFiles: { section: "work", value: [".env"] },
-    cap: { section: "checks", value: "" },
+    stall: { section: "checks", value: "20" },
   };
   test("nothing changed", () => {
     expect(changes(opened, { ...opened })).toEqual({ count: 0, sections: [] });
   });
   test("counts each changed setting and lists its sections in side-list order", () => {
-    const now: FieldMap = { ...opened, cap: { section: "checks", value: "5" }, name: { section: "general", value: "app2" }, copyFiles: { section: "work", value: [".env", ".env.local"] } };
+    const now: FieldMap = { ...opened, stall: { section: "checks", value: "30" }, name: { section: "general", value: "app2" }, copyFiles: { section: "work", value: [".env", ".env.local"] } };
     expect(changes(opened, now)).toEqual({ count: 3, sections: ["general", "work", "checks"] });
   });
   test("a value changed back is not a change", () => {
@@ -21,7 +21,7 @@ describe("unsaved changes", () => {
   test("footer words", () => {
     expect(unsavedText(1)).toBe("1 unsaved change");
     expect(unsavedText(4)).toBe("4 unsaved changes");
-    expect(problemText({ section: "checks", text: "Fix the spending cap" })).toBe("Fix the spending cap in Checks and limits.");
+    expect(problemText({ section: "checks", text: "Fix the stalled-run time" })).toBe("Fix the stalled-run time in Checks and limits.");
   });
 });
 
@@ -34,8 +34,6 @@ describe("side list summaries", () => {
     expect(workSummary(false, false, "npm ci\nnpm run build")).toBe("Own copy each · npm ci");
     expect(workSummary(false, true, "")).toBe("Own copy each");
     expect(workSummary(true, true, "npm ci")).toBe("In your folder · one at a time");
-    expect(checksSummary("", null)).toBe("No done check · no spending cap");
-    expect(checksSummary("npm test", 5)).toBe("Done check on · $5 cap per run");
   });
 });
 
@@ -48,7 +46,7 @@ const opened: BoardValues = {
   tasks: { review: { model: "opus", effort: "high" } },
   workspace: "worktree", folderTurns: false, copyFiles: [".env", ".env.local"], setupCommand: "npm ci", cleanupCommand: "",
   detected: { at: "2026-12-10T10:00:00Z", copyFiles: [".env"], setupCommand: "npm ci", setupFrom: ["package-lock.json"] },
-  doneCheck: "", reviewText: "400", capText: "", stallText: "20", freshText: "",
+  doneCheck: "", reviewText: "400", stallText: "20", freshText: "",
   artifacts: true,
 };
 const count = (now: Partial<BoardValues>) => changes(boardFields(opened), boardFields({ ...opened, ...now }));

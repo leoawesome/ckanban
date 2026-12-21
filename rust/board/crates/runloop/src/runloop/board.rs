@@ -93,7 +93,6 @@ pub struct RunSt {
     pub retried: bool,
     pub spend: Option<Arc<Mutex<RunSpend>>>,
     pub restart_requested: bool,
-    pub workflow_cap_hit: Option<f64>,
     pub user_steered: bool,
     pub steer_starts_work: bool,
     /// Queued messages written to this claude process (id, the text it was given), in order.
@@ -194,8 +193,6 @@ pub struct RunLoopOptions {
     pub claude_bin: String,
     /// Pause before the one automatic retry after a passing API error.
     pub retry_delay_ms: u64,
-    /// How often a capped run with workflows adds up what it spent.
-    pub cap_poll_ms: u64,
     /// Stall watchdog time, overriding the board's stallMinutes (tests).
     pub stall_ms: Option<u64>,
     /// How long ask_ticket waits for an answer.
@@ -222,7 +219,6 @@ impl RunLoopOptions {
         RunLoopOptions {
             claude_bin: claude_bin.into(),
             retry_delay_ms: crate::runs::retry::RETRY_DELAY_MS,
-            cap_poll_ms: rules::WORKFLOW_CAP_POLL_MS,
             stall_ms: None,
             ask_timeout_ms: 5 * 60_000,
             key_env: Arc::new(|_| BTreeMap::new()),
@@ -1216,7 +1212,7 @@ impl RunLoop {
             Some(c) if c.refine() => {
                 json!({ "error": null, "lastActivity": thinking(), "refineStarted": true, "runStartedAt": now, "waitingOn": null, "stalled": null })
             }
-            _ => json!({ "status": "in_progress", "outcome": null, "error": null, "limit": null, "capHit": null, "lastActivity": "Starting…", "runStartedAt": now, "waitingOn": null, "stalled": null }),
+            _ => json!({ "status": "in_progress", "outcome": null, "error": null, "limit": null, "lastActivity": "Starting…", "runStartedAt": now, "waitingOn": null, "stalled": null }),
         };
         let mut p = obj(p);
         // A reply to an active build question resumes work as soon as the message is taken.

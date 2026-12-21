@@ -209,15 +209,6 @@ pub fn answer(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, 
             }
             Ok(Reply::Json(200, json!({ "stopped": stopped })))
         }
-        ["cap-continue"] => {
-            if req.not_user() {
-                return Err((403, "only the user can continue a ticket past its spending cap".into()));
-            }
-            let b = body_obj(req)?;
-            let add = crate::runs::js::number(b.get("addUsd"));
-            runs.continue_after_cap(slug, id, add).map_err(or(400))?;
-            Ok(Reply::Json(202, view(id)))
-        }
         ["stall"] => {
             if req.not_user() {
                 return Err((403, "only the user can stop, keep waiting on or restart a stalled run".into()));

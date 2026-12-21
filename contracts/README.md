@@ -114,7 +114,7 @@ After bringing in new main commits, repeat related checks even when conflicts ne
   `find-files` and `file` (and paths that leave their folder), `diff` for a copy, a main ticket, a ticket in the folder
   itself and a plain folder; the board's `files`, `file`, `open-file`; `detect-setup`; `version-history`.
 - `runs-control.test.ts`: queued messages (send, edit, delete); fresh chat, fresh session, take-over, link-session;
-  the spending cap and `cap-continue`; a stalled run and `stall` restart (about a minute: the stall time is whole
+  an old saved spending cap ignored (the run is never stopped at it); a stalled run and `stall` restart (about a minute: the stall time is whole
   minutes); a device let go at a run's end; `activity` paging; the ticket's `/usage`.
 - `runs-restart.test.ts`: `POST /api/restart` waits for a quiet moment without holding a new ticket (it starts and
   runs), merges requests, and exits once the last run ends; with the quiet wait shortened

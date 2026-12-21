@@ -129,7 +129,6 @@ fn run_case(group: &str, c: &Value) -> Value {
                 disallowed: strs(c.get("disallowed").unwrap_or(&Value::Null)),
                 mcp: s("mcp"),
                 system_prompt: s("systemPrompt"),
-                max_budget_usd: c.get("maxBudgetUsd").and_then(Value::as_f64),
                 effort: s("effort"),
                 ultracode: c.get("ultracode").and_then(Value::as_bool).unwrap_or(false),
                 settings: more.get("settings").and_then(Value::as_object).cloned(),

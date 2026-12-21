@@ -7,7 +7,6 @@ import { setLearnedVersions, type ProviderId, type TaskModels } from "../../lib/
 import type { TicketKind } from "../family/family";
 import { boardAiEffort, boardAiModel } from "../../lib/aiModels";
 import { api, type Profile, type RepoKind, type SetupDetection, type Workspace } from "../../lib/api";
-import { capInputText, parseCap } from "../usage/capText";
 import { HELPER_PICKS, NO_OUTSIDE_TEXT, OTHER_AIS, type AiDefaults, type HelperAis, type HelperKey } from "./AiSection";
 import { boardFields, changes, type FieldProblem } from "./boardSettingsText";
 import { meaningful, setStep, setWho, type EffortStep } from "./taskWho";
@@ -67,9 +66,6 @@ export function useBoardForm(profile: Profile | null, inherited?: TaskModels | n
   const [ultracode, setUltracode] = useState(!!profile?.ultracode || profile?.effort === "ultracode");
   const [keepAwake, setKeepAwake] = useState(profile?.keepAwake !== false);
   const [folderTurns, setFolderTurns] = useState(!!profile?.folderTurns);
-  const [capText, setCapText] = useState(capInputText(profile?.runCapUsd));
-  const cap = parseCap(capText);
-  const capError = cap === undefined ? "An amount in $, e.g. 5 (empty: no cap)" : null;
   const [artifacts, setArtifacts] = useState(profile?.artifacts !== false);
   const [workspace, setWorkspace] = useState<Workspace>(profile?.workspace ?? "worktree");
   // The folder's version history (VersionHistoryOffer checks it): without commits there is nothing to make copies from.
@@ -157,7 +153,7 @@ export function useBoardForm(profile: Profile | null, inherited?: TaskModels | n
 
   /** Board settings' save: every field, as the one-column form sent it. */
   const updateBody = (p: Profile): Partial<Profile> => ({
-    name, path, model: model || null, effort: effort || null, ultracode, keepAwake, folderTurns, runCapUsd: cap || null, artifacts, stallMinutes, workspace,
+    name, path, model: model || null, effort: effort || null, ultracode, keepAwake, folderTurns, artifacts, stallMinutes, workspace,
     taskModels: tasksDefault ? null : tasks,
     // Sent only when changed: Team changes these too (the default teammate, who does small jobs) while this is open.
     ...(boardAi !== (p.provider ?? "claude") ? { provider: boardAi === "claude" ? null : boardAi } : {}),
@@ -178,7 +174,6 @@ export function useBoardForm(profile: Profile | null, inherited?: TaskModels | n
   const problems: FieldProblem[] = [
     ...(!path.trim() ? [{ section: "general" as const, text: isNew ? "Pick a folder" : "Add the folder" }] : []),
     ...(!name.trim() ? [{ section: "general" as const, text: "Give the board a name" }] : []),
-    ...(capError ? [{ section: "checks" as const, text: "Fix the spending cap" }] : []),
     ...(!isNew && stallError ? [{ section: "checks" as const, text: "Fix the stalled-run minutes" }] : []),
     ...(!isNew && freshError ? [{ section: "checks" as const, text: "Fix the chat size" }] : []),
     ...(!isNew && reviewError ? [{ section: "checks" as const, text: "Fix the big-change lines" }] : []),
@@ -186,7 +181,7 @@ export function useBoardForm(profile: Profile | null, inherited?: TaskModels | n
 
   const fieldsFor = (tasks: TaskModels) => boardFields({
     name, path, keepAwake, boardAi, model, effort, ultracode, aiDefaults, helperAis, tasks, workspace, folderTurns,
-    copyFiles: copyFilesNow, setupCommand, cleanupCommand, detected, doneCheck, reviewText, capText, stallText,
+    copyFiles: copyFilesNow, setupCommand, cleanupCommand, detected, doneCheck, reviewText, stallText,
     freshText, artifacts,
   });
   const fields = fieldsFor(tasks);
@@ -209,7 +204,7 @@ export function useBoardForm(profile: Profile | null, inherited?: TaskModels | n
     tasks, tasksDefault, setTaskWho, setTaskStep, resetTasks, resetTask,
     boardAi, setBoardAi, aiDefaults, setAiDefaults, helperAis, setHelperAis,
     freshText, setFreshText, freshError, keepAwake, setKeepAwake, folderTurns, setFolderTurns,
-    capText, setCapText, cap, capError, artifacts, setArtifacts,
+    artifacts, setArtifacts,
     workspace, setWorkspace, repo, setRepo, noHistory, shownWorkspace,
     stallText, setStallText, stallError, reviewText, setReviewText, reviewError,
     copyFiles, setCopyFiles, newFile, setNewFile, addFile, setupCommand, setSetupCommand, cleanupCommand, setCleanupCommand,

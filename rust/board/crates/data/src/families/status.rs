@@ -125,13 +125,6 @@ fn clip(s: &str, max: usize) -> String {
 
 /// `brokenReason`: why a ticket failed or found a problem, in one line. results: the family's result cards, oldest first.
 pub fn broken_reason(t: &Tk, results: &[(String, String)]) -> Option<String> {
-    if t.outcome_is("blocked") && t.is("capHit") {
-        // toFixed rounds a tie up (0.125 → 0.13). Without a number Bun's toFixed throws; here it says so plainly.
-        return Some(match t.get("capHit").and_then(|c| c.get("capUsd")).and_then(Value::as_f64).filter(|c| c.is_finite()) {
-            Some(cap) => format!("Stopped at its ${} cap.", crate::prompts::js::to_fixed(cap, 2)),
-            None => "Stopped at its cost cap.".into(),
-        });
-    }
     let summary = results.iter().rev().find(|(id, _)| *id == t.id).map(|(_, s)| last_line(s)).unwrap_or_default();
     let error = last_line(&or_empty(t.get("error")));
     let why = if t.outcome_is("failed") {
@@ -598,14 +591,6 @@ mod tests {
         // A good status is simply replaced.
         write_status(d.path(), "a", "A", Some(&saved), &Map::new(), true).unwrap();
         assert_eq!(std::fs::read_dir(d.path()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("status.json.bad-")).count(), 1);
-    }
-
-    #[test]
-    fn cap_text_rounds_like_to_fixed() {
-        let tk = |cap: Value| Tk::from_json(serde_json::json!({ "id": "a", "title": "A", "status": "review", "outcome": "blocked", "capHit": { "capUsd": cap } }).as_object().unwrap().clone(), false);
-        assert_eq!(broken_reason(&tk(0.125.into()), &[]).unwrap(), "Stopped at its $0.13 cap.");
-        assert_eq!(broken_reason(&tk(5.into()), &[]).unwrap(), "Stopped at its $5.00 cap.");
-        assert_eq!(broken_reason(&tk(Value::Null), &[]).unwrap(), "Stopped at its cost cap.");
     }
 
     #[test]

@@ -239,12 +239,12 @@ function RunChip({ label, value, board, options, onChange, hint, short, rows, wo
   word?: (o: string) => string;
 }) {
   const shown = (value || board) && word(value || board!);
-  const why = value ? `${label} set for this ticket` : `${label} follows the ${label === "Ultracode" ? "board" : "teammate"} default`;
-  const boardLabel = `${label === "Ultracode" ? "Board" : "Teammate"} default${board ? ` (${word(board)})` : ""}`;
+  const why = value ? `${label} set for this ticket` : `${label} follows the teammate default`;
+  const boardLabel = `Teammate default${board ? ` (${word(board)})` : ""}`;
   return (
     <RunRowOrChip rows={rows} label={label} short={short} title={`${why}, ${NEXT_RUN}${hint ? `. ${hint}` : ""}`}>
       <Select menuClassName="ticket-options" className={value ? "chip-set" : ""} ariaLabel={`${label} for this ticket, ${NEXT_RUN}`} value={value} onChange={onChange}
-        renderValue={() => rows ? (value ? word(value) : board && label !== "Ultracode" ? word(board) : boardLabel) : shown ? <><span className="run-key">{label}</span>{shown}</> : `Default ${label.toLowerCase()}`}
+        renderValue={() => rows ? (value ? word(value) : board ? word(board) : boardLabel) : shown ? <><span className="run-key">{label}</span>{shown}</> : `Default ${label.toLowerCase()}`}
         options={[
           { value: "", label: boardLabel },
           ...options.map((o) => ({ value: o, label: word(o) })),
@@ -253,25 +253,15 @@ function RunChip({ label, value, board, options, onChange, hint, short, rows, wo
   );
 }
 
-/** Independent next-run choices. Keep their dialogs mounted when the menu closes. */
+/** The ticket's own Browsers pick (set by a schedule or an AI), shown under the actions while set. Keep its dialog mounted. */
 export function useRunChoices(profile: Profile, ticket: Ticket, locked: boolean, onError: (s: string) => void) {
   const state = useBrowsers();
-  const [open, setOpen] = useState<"browser" | "ultra" | null>(null);
+  const [open, setOpen] = useState<"browser" | null>(null);
   useEffect(() => setOpen(null), [ticket.id, locked]);
   const choices: RunChoice[] = [];
   const close = () => setOpen(null);
-  const ultra = ticket.ultracode ?? (ticket.effort === "ultracode" ? true : null);
-  const board = profile.ultracode || profile.effort === "ultracode" ? "on" : "off";
   let dialog: ReactNode = null;
-  if (ticketProvider(ticket, profile) === "claude") {
-    choices.push({ label: "Ultracode", value: ultra == null ? `Board default (${board})` : ultra ? "On" : "Off",
-      explicit: ultra != null, show: () => setOpen("ultra") });
-    if (open === "ultra") dialog = <Modal title="Ultracode" onClose={close} className="run-sheet">
-      <div className="run-rows"><RunChip rows label="Ultracode" short="Extra agents for big tasks"
-        value={ultra === null ? "" : ultra ? "on" : "off"} board={board} options={["on", "off"]}
-        onChange={v => api.updateTicket(profile.slug, ticket.id, { ultracode: v === "" ? null : v === "on" }).then(close, e => onError(e.message))} /></div>
-    </Modal>;
-  }
+  // Ultracode is the board's setting only (board settings); a ticket's saved choice is ignored by runs.
   const own = realPicks(ownPicks(ticket)).length ? ownPicks(ticket) : null;
   if (state && (state.boardBrowsers.length || own)) {
     const above = realPicks(ticket.browsersAbove?.length ? ticket.browsersAbove : (ticket.chromeAbove ? ownPicks({ chrome: ticket.chromeAbove }) : null));

@@ -14,7 +14,7 @@ use super::files::{drop_snippet_scope, js_string};
 use super::norm::{TICKET_KINDS, effort_help, effort_help_for, model_help, model_help_for, slugify, valid_effort, valid_effort_for, valid_model, valid_model_for};
 use crate::provider::{CLAUDE, known_provider, provider_help, provider_name};
 use crate::tickets::norm::{OTHER_AIS, provider_setting_keys};
-use super::routes::{Reply, Req, Writes, cap_value, user_only_refusal};
+use super::routes::{Reply, Req, Writes, user_only_refusal};
 use super::writer::{Refusal, bad, block, now};
 use crate::git::{repo, setup};
 use crate::index::text::js_trim;
@@ -482,14 +482,6 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
         if let Some(v) = b.get(k) {
             set(&mut next, k, truthy(Some(v)).into());
         }
-    }
-    if let Some(v) = b.get("runCapUsd") {
-        if req.not_user() {
-            return Err((403, "only the user can change the board's spending cap".into()));
-        }
-        let cap = cap_value(v, true)?;
-        // `capValue(...) || null`: 0 (none) is saved as null too.
-        set(&mut next, "runCapUsd", if truthy(Some(&cap)) { cap } else { Value::Null });
     }
     if let Some(v) = b.get("artifacts") {
         set(&mut next, "artifacts", truthy(Some(v)).into());

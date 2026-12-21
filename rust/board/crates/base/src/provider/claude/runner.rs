@@ -52,8 +52,6 @@ pub struct BuildArgs {
     pub mcp: Option<String>,
     /// Board instructions for a run whose message is a slash command.
     pub system_prompt: Option<String>,
-    /// Spending cap for this run (--max-budget-usd).
-    pub max_budget_usd: Option<f64>,
     /// Reasoning effort (--effort).
     pub effort: Option<String>,
     /// Ultracode on for this session.
@@ -109,9 +107,6 @@ pub fn build_args(o: &BuildArgs) -> Vec<String> {
     }
     if let Some(p) = set(&o.system_prompt) {
         a.extend(["--append-system-prompt".into(), p.into()]);
-    }
-    if let Some(b) = o.max_budget_usd.filter(|b| *b != 0.0 && !b.is_nan()) {
-        a.extend(["--max-budget-usd".into(), ckanban_core::jsnum::js_string(b)]);
     }
     // Claude in Chrome: its permission asks reach the board as control requests (see control_response).
     a.extend([if o.no_chrome { "--no-chrome" } else { "--chrome" }.into(), "--permission-prompt-tool".into(), "stdio".into()]);

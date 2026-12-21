@@ -1137,11 +1137,11 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const need = onNeed ? asks : null;
   // The bar's button names what the user will do ("Add keys", "Connect a service", "See what Claude needs"): the
   // attention's own button words; "Answer" for a questions form.
-  const needGoal = need?.to === "chat" ? attentionGoal(ticket.attention, ticket) : null;
+  const needGoal = need?.to === "chat" ? attentionGoal(ticket.attention) : null;
   const turnBarShown = !need && !!turnBar;
-  // Only a plain question or a block waits on words typed in the message box; keys, a service or the spending cap
+  // Only a plain question or a block waits on words typed in the message box; keys or a service
   // are answered in their own box in the chat, where an opening phone keyboard would only cover it.
-  const needTyped = need?.to === "chat" && !ticket.capHit
+  const needTyped = need?.to === "chat"
     && (ASKED_IN_WORDS.has(ticket.attention?.label ?? "") || (ticket.attention?.kind === "blocked" && ticket.attention.label === "Blocked"));
   const answerNeed = () => {
     if (need?.to === "form" && openFormEl()) return showOpenForm("start");

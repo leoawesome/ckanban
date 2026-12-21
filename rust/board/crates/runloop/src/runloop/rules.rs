@@ -43,8 +43,6 @@ pub fn restart_quiet_max_ms() -> u64 {
 pub const DRAFT_THROTTLE_MS: u64 = 120;
 /// What Claude is told when the user stops one of its workflows from the board.
 pub const WORKFLOW_STOPPED_TEXT: &str = "The user stopped your workflow from the board. Don't start it again; finish the task with the results you already have and say which parts the workflow didn't get to.";
-/// How often a capped run with workflows running adds up its spending.
-pub const WORKFLOW_CAP_POLL_MS: u64 = 5_000;
 /// Why a message or a second rewind waits while a rewind, undo or fork runs.
 pub const REWINDING: &str = "The chat is being rewound, undone or forked right now. Try again in a moment.";
 pub const SESSION_OPEN_MSG: &str = "This ticket's chat is still open in a terminal. Exit it there (Ctrl+D or /exit), then try again.";

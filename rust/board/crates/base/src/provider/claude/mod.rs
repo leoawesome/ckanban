@@ -118,7 +118,6 @@ fn run_args(s: &RunSetup, denied: Vec<String>, selected: Option<Vec<String>>) ->
         disallowed,
         mcp: s.tools.as_ref().map(mcp_config),
         system_prompt: s.instructions.clone(),
-        max_budget_usd: s.cap_usd,
         effort: s.effort.clone(),
         ultracode: s.features.ultracode,
         no_chrome: !s.features.chrome,
@@ -292,10 +291,6 @@ impl Provider for ClaudeProvider {
         Some(MessageSpend { id, spend: Spend::Usd(prices::message_cost(&model, usage)) })
     }
 
-    fn cap_reached(&self, events: &[Value]) -> bool {
-        events.iter().any(|e| ty(e) == Some("result") && e.get("subtype").and_then(Value::as_str) == Some("error_max_budget_usd"))
-    }
-
     fn limit(&self, events: &[Value], stderr: &str) -> Option<LimitHit> {
         crate::runs::retry::limit_message(events, stderr).map(|message| LimitHit { message, resets_at_ms: None })
     }
@@ -436,7 +431,6 @@ mod tests {
         assert_eq!(p.conversation_id(std::slice::from_ref(&init)).as_deref(), Some("s9"));
         assert!(p.conversation_started(&[init]) && !p.conversation_started(std::slice::from_ref(&cap)));
         assert!(matches!(p.message_spend(&msg), Some(MessageSpend { id: Some(ref m), spend: Spend::Usd(_) }) if m == "m1"));
-        assert!(p.cap_reached(std::slice::from_ref(&cap)));
         assert_eq!(p.turn_texts(&[msg.clone(), cap.clone()]), vec!["done".to_string()]);
         assert_eq!(p.final_text(&[msg]), "hi");
     }

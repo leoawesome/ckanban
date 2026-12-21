@@ -221,19 +221,7 @@ pub fn folder_workspace(p: Option<&Map<String, Value>>) -> bool {
     p.and_then(|p| p.get("workspace")).and_then(Value::as_str) == Some("folder")
 }
 
-/// `runCapFor`: the ticket's cap for this run, else the board's; None: no cap.
-pub fn run_cap_for(t: &Tk, p: Option<&Map<String, Value>>) -> Option<f64> {
-    let pos = |v: Option<&Value>| v.and_then(Value::as_f64).filter(|n| n.is_finite() && *n > 0.0);
-    if let Some(n) = pos(t.get("capNextUsd")) {
-        return Some(n);
-    }
-    if t.get("runCapUsd").and_then(Value::as_f64) == Some(0.0) {
-        return None;
-    }
-    pos(t.get("runCapUsd")).or_else(|| pos(p.and_then(|p| p.get("runCapUsd"))))
-}
-
-/// `runOptions(t, p, workflows)`: (effort, ultracode).
+/// `runOptions(t, p, workflows)`: (effort, ultracode). Effort: the ticket's, else the board's; ultracode: the board's.
 pub fn run_options(t: Option<&Tk>, p: Option<&Map<String, Value>>, workflows: bool) -> (Option<String>, bool) {
     let level = |e: Option<&str>| match e {
         Some("ultracode") => Some("xhigh".to_string()),
@@ -244,9 +232,9 @@ pub fn run_options(t: Option<&Tk>, p: Option<&Map<String, Value>>, workflows: bo
     let te = t.and_then(|t| t.s("effort"));
     let pe = p.and_then(|p| p.get("effort")).and_then(Value::as_str);
     let effort = level(te).or_else(|| level(pe));
-    let tu = t.and_then(|t| t.get("ultracode")).and_then(Value::as_bool);
+    // Ultracode is the board's alone: a ticket's saved `ultracode` (or its old "ultracode" effort) is ignored.
     let pu = p.and_then(|p| p.get("ultracode")).and_then(Value::as_bool);
-    let on = tu.or_else(|| legacy(te)).or(pu).or_else(|| legacy(pe)).unwrap_or(false);
+    let on = pu.or_else(|| legacy(pe)).unwrap_or(false);
     (effort, workflows && on)
 }
 
@@ -707,7 +695,7 @@ impl RunLoop {
     /// yet): its conversation, model and effort, limits, tool servers, identity (`<board>/<ticket>`, `output_dir`)
     /// and the board's saved keys.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn run_setup(&self, slug: &str, t: &Tk, profile: &Map<String, Value>, refine: bool, session_id: &str, resume: bool, system_prompt: Option<String>, cap: Option<f64>, browsers: Option<&RunBrowsers>, output_dir: &str) -> crate::provider::RunSetup {
+    pub(super) fn run_setup(&self, slug: &str, t: &Tk, profile: &Map<String, Value>, refine: bool, session_id: &str, resume: bool, system_prompt: Option<String>, browsers: Option<&RunBrowsers>, output_dir: &str) -> crate::provider::RunSetup {
         let ai = self.tickets.provider_of(slug, t, Some(profile));
         let (mut effort, mut ultracode) = run_options(Some(t), Some(profile), !refine);
         let mut servers = self.board_tools(slug);
@@ -767,7 +755,6 @@ impl RunLoop {
             env: (self.opts.key_env)(slug),
             board: profile.clone(),
             features: Features { chrome: !browsers.is_some_and(|b| b.no_chrome), ultracode, ..Default::default() },
-            cap_usd: cap,
             ..Default::default()
         }
     }
@@ -962,7 +949,7 @@ impl RunLoop {
         let cwd = ts(&t, "workdir").or_else(|| ts(&t, "worktree")).or_else(|| profile.get("path").and_then(Value::as_str)).unwrap_or("").to_string();
         let refine = super::rules::chat_mode_for(&t.status) == "refine";
         let out = self.outputs_dir(slug, id);
-        let setup = self.run_setup(slug, &t, &profile, refine, &sid, true, None, None, None, &out.to_string_lossy());
+        let setup = self.run_setup(slug, &t, &profile, refine, &sid, true, None, None, &out.to_string_lossy());
         // Claude-only: the Context panel runs Claude's own `/context` with the chat's command line (`Capabilities::context_panel`).
         let (args, env) = crate::provider::claude::launch_options(&setup);
         Some(crate::chat::context::ContextSpec { session_id: sid, cwd, args, env, reported: None })
@@ -981,6 +968,25 @@ impl RunLoop {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ultracode is the board's alone (2026-12-22): a ticket's saved choice, or its old "ultracode" effort, is ignored.
+    #[test]
+    fn runs_use_the_boards_ultracode_not_the_tickets() {
+        let tk = |v: Value| Tk::from_json(v.as_object().unwrap().clone(), false);
+        let board = |v: Value| v.as_object().unwrap().clone();
+        let on = board(json!({ "ultracode": true, "effort": "high" }));
+        let off = board(json!({ "ultracode": false }));
+        let none = board(json!({}));
+        assert_eq!(run_options(Some(&tk(json!({ "id": "a", "ultracode": true }))), Some(&off), true), (None, false));
+        assert_eq!(run_options(Some(&tk(json!({ "id": "a", "ultracode": true }))), Some(&none), true), (None, false));
+        assert_eq!(run_options(Some(&tk(json!({ "id": "a", "ultracode": false }))), Some(&on), true), (Some("high".into()), true));
+        // The old "ultracode" effort on a ticket still means xhigh effort, but not ultracode.
+        assert_eq!(run_options(Some(&tk(json!({ "id": "a", "effort": "ultracode" }))), Some(&none), true), (Some("xhigh".into()), false));
+        // The board's old "ultracode" effort still turns it on.
+        assert_eq!(run_options(None, Some(&board(json!({ "effort": "ultracode" }))), true), (Some("xhigh".into()), true));
+        // A planning run never gets it.
+        assert_eq!(run_options(None, Some(&on), false).1, false);
+    }
 
     #[test]
     fn a_ticket_run_knows_its_name_and_the_desks_rules() {

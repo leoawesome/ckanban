@@ -90,7 +90,10 @@ impl DataDir {
 
     /// `Store.getProfile`: the board's `profile.json`, or None when missing, unreadable or not an object.
     pub fn profile(&self, slug: &str) -> Option<Profile> {
-        JsonRecord::read(&self.profile_dir(slug).join("profile.json")).ok().flatten().map(|record| Profile { record })
+        let mut record = JsonRecord::read(&self.profile_dir(slug).join("profile.json")).ok().flatten()?;
+        // The spending cap is gone (2026-12-22): an old board's cap is read as never set (and left out of the next save).
+        record.0.shift_remove("runCapUsd");
+        Some(Profile { record })
     }
 
     pub fn team_defaults(&self) -> JsonRecord {

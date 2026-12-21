@@ -28,7 +28,7 @@ pub fn runloop_wanted(method: &str, rest: &[&str]) -> bool {
             | ("POST" | "PATCH" | "DELETE", ["queued", _])
             | ("POST", ["link-session" | "branch" | "check-pr" | "follow-up-work"])
             | ("POST", ["pr", "refresh" | "send-failures" | "resolve-conflicts" | "merge"])
-            | ("POST", ["ask" | "stop" | "cap-continue" | "stall" | "limit" | "fresh-session" | "take-over" | "fresh-chat" | "setup"])
+            | ("POST", ["ask" | "stop" | "stall" | "limit" | "fresh-session" | "take-over" | "fresh-chat" | "setup"])
             | ("GET", ["setup"])
             | ("POST" | "DELETE", ["follow-up"])
             | ("POST", ["follow-up", "now"])

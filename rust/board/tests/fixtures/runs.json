@@ -1433,10 +1433,9 @@
         ],
         "mcp": "{\"mcpServers\":{}}",
         "systemPrompt": "Be brief",
-        "maxBudgetUsd": 2.5,
         "effort": "high",
         "ultracode": true,
-        "expect": "[\"-p\",\"--input-format\",\"stream-json\",\"--output-format\",\"stream-json\",\"--verbose\",\"--replay-user-messages\",\"--include-partial-messages\",\"--permission-mode\",\"bypassPermissions\",\"--disallowedTools\",\"Edit,Write,NotebookEdit,mcp__ckanban__start_huddle,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList\",\"--session-id\",\"u2\",\"--effort\",\"high\",\"--settings\",\"{\\\"skillOverrides\\\":{\\\"code-review\\\":\\\"user-invocable-only\\\",\\\"security-review\\\":\\\"user-invocable-only\\\",\\\"simplify\\\":\\\"user-invocable-only\\\",\\\"ponytail-review\\\":\\\"user-invocable-only\\\",\\\"docs\\\":\\\"user-invocable-only\\\",\\\"deep-research\\\":\\\"user-invocable-only\\\",\\\"computer-use\\\":\\\"user-invocable-only\\\",\\\"built-in-browser\\\":\\\"user-invocable-only\\\",\\\"claude-in-chrome\\\":\\\"user-invocable-only\\\",\\\"artifact-emulator\\\":\\\"user-invocable-only\\\",\\\"update-config\\\":\\\"user-invocable-only\\\",\\\"claude-approvals\\\":\\\"user-invocable-only\\\",\\\"schedule\\\":\\\"user-invocable-only\\\",\\\"loop\\\":\\\"user-invocable-only\\\",\\\"run\\\":\\\"user-invocable-only\\\",\\\"workflow-authoring\\\":\\\"user-invocable-only\\\"},\\\"ultracode\\\":true}\",\"--mcp-config\",\"{\\\"mcpServers\\\":{}}\",\"--append-system-prompt\",\"Be brief\",\"--max-budget-usd\",\"2.5\",\"--chrome\",\"--permission-prompt-tool\",\"stdio\"]"
+        "expect": "[\"-p\",\"--input-format\",\"stream-json\",\"--output-format\",\"stream-json\",\"--verbose\",\"--replay-user-messages\",\"--include-partial-messages\",\"--permission-mode\",\"bypassPermissions\",\"--disallowedTools\",\"Edit,Write,NotebookEdit,mcp__ckanban__start_huddle,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList\",\"--session-id\",\"u2\",\"--effort\",\"high\",\"--settings\",\"{\\\"skillOverrides\\\":{\\\"code-review\\\":\\\"user-invocable-only\\\",\\\"security-review\\\":\\\"user-invocable-only\\\",\\\"simplify\\\":\\\"user-invocable-only\\\",\\\"ponytail-review\\\":\\\"user-invocable-only\\\",\\\"docs\\\":\\\"user-invocable-only\\\",\\\"deep-research\\\":\\\"user-invocable-only\\\",\\\"computer-use\\\":\\\"user-invocable-only\\\",\\\"built-in-browser\\\":\\\"user-invocable-only\\\",\\\"claude-in-chrome\\\":\\\"user-invocable-only\\\",\\\"artifact-emulator\\\":\\\"user-invocable-only\\\",\\\"update-config\\\":\\\"user-invocable-only\\\",\\\"claude-approvals\\\":\\\"user-invocable-only\\\",\\\"schedule\\\":\\\"user-invocable-only\\\",\\\"loop\\\":\\\"user-invocable-only\\\",\\\"run\\\":\\\"user-invocable-only\\\",\\\"workflow-authoring\\\":\\\"user-invocable-only\\\"},\\\"ultracode\\\":true}\",\"--mcp-config\",\"{\\\"mcpServers\\\":{}}\",\"--append-system-prompt\",\"Be brief\",\"--chrome\",\"--permission-prompt-tool\",\"stdio\"]"
       },
       {
         "sessionId": "u3",
@@ -1465,7 +1464,6 @@
         "sessionId": "u4",
         "resume": false,
         "model": "opus",
-        "maxBudgetUsd": 0,
         "ultracode": true,
         "more": {
           "settings": {

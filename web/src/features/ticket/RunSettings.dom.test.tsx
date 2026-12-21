@@ -232,7 +232,7 @@ test("a restricted model previews the inherited fallback, saves, reloads and res
 test("Invite opens the guest list without writing or changing the desk", async () => {
   await render();
   await click(".more-btn");
-  await click("@Invite a guest");
+  await click("Invite a guest");
   expect(asks).toEqual([""]);
   expect(calls).toEqual([]);
 });

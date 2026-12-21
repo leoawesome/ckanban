@@ -115,8 +115,6 @@
       "{\"skillOverrides\":{\"code-review\":\"user-invocable-only\",\"security-review\":\"user-invocable-only\",\"simplify\":\"user-invocable-only\",\"ponytail-review\":\"user-invocable-only\",\"docs\":\"user-invocable-only\",\"deep-research\":\"user-invocable-only\",\"computer-use\":\"user-invocable-only\",\"built-in-browser\":\"user-invocable-only\",\"claude-in-chrome\":\"user-invocable-only\",\"artifact-emulator\":\"user-invocable-only\",\"update-config\":\"user-invocable-only\",\"claude-approvals\":\"user-invocable-only\",\"schedule\":\"user-invocable-only\",\"loop\":\"user-invocable-only\",\"run\":\"user-invocable-only\",\"workflow-authoring\":\"user-invocable-only\"},\"ultracode\":true}",
       "--mcp-config",
       "{}",
-      "--max-budget-usd",
-      "2.5",
       "--chrome",
       "--permission-prompt-tool",
       "stdio"
@@ -149,8 +147,6 @@
       "{\"mcpServers\":{\"ckanban\":{\"command\":\"ckanban\",\"args\":[\"mcp\"]}}}",
       "--append-system-prompt",
       "board context",
-      "--max-budget-usd",
-      "5",
       "--chrome",
       "--permission-prompt-tool",
       "stdio"

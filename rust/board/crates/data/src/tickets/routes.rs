@@ -980,12 +980,6 @@ impl Writes {
             }
             patch.insert("shapeCheck".into(), v.clone());
         }
-        if let Some(cap) = b.get("runCapUsd") {
-            if req.not_user() {
-                return Err((403, "only the user can change a ticket's spending cap".into()));
-            }
-            patch.insert("runCapUsd".into(), cap_value(cap, true)?);
-        }
         if (b.contains_key("model") || b.contains_key("effort") || b.contains_key("ultracode")) && req.not_user() {
             return Err((403, "only the user can change a ticket's model or effort".into()));
         }
@@ -2048,19 +2042,6 @@ pub fn js_to_number(v: &Value) -> f64 {
         }
         _ => f64::NAN,
     }
-}
-
-/// `capValue`: a spending cap from a request: a positive amount, 0 for none (allow_zero), null for the default.
-pub fn cap_value(v: &Value, allow_zero: bool) -> Result<Value, Refusal> {
-    if v.is_null() || v.as_str() == Some("") {
-        return Ok(Value::Null);
-    }
-    let n = js_to_number(v);
-    if !n.is_finite() || n < 0.0 || (n == 0.0 && !allow_zero) {
-        let zero = if allow_zero { ", 0 for none" } else { "" };
-        return Err(bad(format!("spending cap must be a positive amount{zero}, or null")));
-    }
-    Ok(ckanban_core::jsnum::num(n))
 }
 
 /// `hasUncommittedChanges`: the folder has changes its version history doesn't hold (or git can't say).

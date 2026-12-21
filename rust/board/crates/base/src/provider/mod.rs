@@ -355,8 +355,6 @@ pub struct RunSetup {
     /// The board's settings (`profile.json`), for the provider's own settings in it (Claude: `claudeAiConnectors`).
     pub board: Map<String, Value>,
     pub features: Features,
-    /// Spending cap in dollars (a provider that reports no dollars can't apply it).
-    pub cap_usd: Option<f64>,
     /// Keep taking messages this long after the AI goes idle, then end the run (a huddle helper in monitor mode).
     /// 0: end as soon as it is idle with nothing unread.
     pub keep_open_ms: u64,
@@ -541,8 +539,6 @@ pub trait Provider: Send + Sync {
     fn conversation_id(&self, events: &[Value]) -> Option<String>;
     /// One event's spend, if it carries one.
     fn message_spend(&self, event: &Value) -> Option<MessageSpend>;
-    /// The run stopped because it reached `cap_usd`.
-    fn cap_reached(&self, events: &[Value]) -> bool;
     fn limit(&self, events: &[Value], stderr: &str) -> Option<LimitHit>;
     /// A passing error worth one retry in the same conversation.
     fn transient_error(&self, events: &[Value], stderr: &str) -> Option<String>;

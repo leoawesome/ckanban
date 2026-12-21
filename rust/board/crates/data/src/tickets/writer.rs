@@ -657,7 +657,7 @@ impl Tickets {
 
     /// `Board.updateTicket`: the user's or a run's change to a ticket. `patch` holds Bun's patch fields (`title`,
     /// `body`, `status`, `order`, `mode`, `notice`, `dependsOn`, `needs`, `tags`, `suggestedTags`,
-    /// `runCapUsd`, `model`, `effort`, `provider`, `ultracode`, `chrome`, `browsers`, `expectedBody`, `parentId: null`, `pinned`).
+    /// `model`, `effort`, `provider`, `ultracode`, `chrome`, `browsers`, `expectedBody`, `parentId: null`, `pinned`).
     /// A Conflict is 409, other refusals 400.
     pub fn update(&self, slug: &str, id: &str, patch: &Map<String, Value>, by_user: bool) -> Result<Arc<Tk>, Refusal> {
         self.update_guarded(slug, id, patch, by_user, None, None)
@@ -700,7 +700,7 @@ impl Tickets {
         if let Some(Value::String(title)) = patch.get("title") {
             clean.insert("title".into(), title.clone().into());
         }
-        for k in ["body", "order", "mode", "notice", "runCapUsd", "model", "effort", "provider", "ultracode", "chrome", "browsers"] {
+        for k in ["body", "order", "mode", "notice", "model", "effort", "provider", "ultracode", "chrome", "browsers"] {
             if let Some(v) = patch.get(k) {
                 clean.insert(k.into(), v.clone());
             }

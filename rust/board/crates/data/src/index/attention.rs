@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 
 use super::family::{ask_closed, feature_rows, form_closed};
 use super::store::BoardList;
-use super::text::{clip, fixed2, js_trim};
+use super::text::{clip, js_trim};
 use super::ticket::Tk;
 
 pub const STUCK_ON_QUESTIONS: &str = "there are questions for you";
@@ -201,12 +201,7 @@ pub fn step_wait(t: &Tk, running: bool) -> Option<StepWait> {
         }, "failed");
     }
     if t.outcome_is("blocked") {
-        let cap = get(t.get("capHit"), "capUsd").and_then(Value::as_f64);
-        return at(match (truthy(t.get("capHit")), cap) {
-            (true, Some(c)) => format!("stopped at its ${} cap", fixed2(c)),
-            _ if check_gave_up(t) => "failed its done check twice".into(),
-            _ => "is blocked".into(),
-        }, "blocked");
+        return at(if check_gave_up(t) { "failed its done check twice".into() } else { "is blocked".into() }, "blocked");
     }
     if t.outcome_is("limit") && !truthy(get(t.get("limit"), "auto")) {
         return at("hit the usage limit".into(), "limit");
@@ -310,11 +305,7 @@ fn own_attention(t: &Tk, s: Option<&Value>, running: bool, o: &Opts) -> Option<A
         return if truthy(get(t.get("limit"), "auto")) { None } else { Some(Attention::new("limit", "Limit hit", since)) };
     }
     if t.outcome_is("blocked") {
-        let label = match (truthy(t.get("capHit")), get(t.get("capHit"), "capUsd").and_then(Value::as_f64)) {
-            (true, Some(c)) => format!("Stopped at ${} cap", fixed2(c)),
-            _ if check_gave_up(t) => "Done check failed".into(),
-            _ => "Blocked".into(),
-        };
+        let label = if check_gave_up(t) { "Done check failed" } else { "Blocked" };
         return Some(Attention::new("blocked", label, since));
     }
     let closed = ask_closed(t);
@@ -514,7 +505,8 @@ mod tests {
         let at = |t: Value, s: Option<Value>| ticket_attention(&l, &tk(t), s.as_ref(), false, None, &none, &HashSet::new).map(|a| a.label);
         assert_eq!(at(json!({"id": "a", "status": "review", "updatedAt": "u"}), None).as_deref(), Some("Ready for review"));
         assert_eq!(at(json!({"id": "a", "status": "review", "outcome": "failed"}), None).as_deref(), Some("Run failed"));
-        assert_eq!(at(json!({"id": "a", "status": "review", "outcome": "blocked", "capHit": {"capUsd": 5}}), None).as_deref(), Some("Stopped at $5.00 cap"));
+        // An old ticket stopped at the spending cap (gone since 2026-12-22) reads as plainly blocked.
+        assert_eq!(at(json!({"id": "a", "status": "review", "outcome": "blocked", "capHit": {"capUsd": 5}}), None).as_deref(), Some("Blocked"));
         assert_eq!(at(json!({"id": "a", "status": "review"}), Some(json!({"openQuestions": 2}))).as_deref(), Some("Answer 2 questions"));
         assert_eq!(at(json!({"id": "a", "status": "done", "followUp": {"missedAt": "m"}}), None).as_deref(), Some("Missed follow-up"));
         assert_eq!(at(json!({"id": "a", "status": "backlog"}), None), None);

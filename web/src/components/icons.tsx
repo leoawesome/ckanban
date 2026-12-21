@@ -88,6 +88,8 @@ export const PinIcon = (p: IconProps) => svg(<><path d="M9.8 2.2l4 4-1.4.6-2.3 2
 export const ThoughtIcon = (p: IconProps) => svg(<><path d="M5 10.2a3 3 0 0 1-.4-5.9 3.4 3.4 0 0 1 6.3-.2 2.8 2.8 0 0 1 .4 5.6c-.3.3-.8.5-1.3.5H5z" /><circle cx="4" cy="12.3" r=".8" /><circle cx="2.4" cy="14" r=".5" /></>, p);
 /** Stopped: an octagon with a bar. */
 /** A filled rounded square: the media "stop" (the message box's Stop button). */
+/** Pause: two bars. */
+export const PauseIcon = (p: IconProps) => svg(<path d="M5.5 3.5v9M10.5 3.5v9" />, p);
 export const StopSquareIcon = (p: IconProps) => svg(<rect x="4" y="4" width="8" height="8" rx="1.6" fill="currentColor" stroke="none" />, p);
 export const StopIcon = (p: IconProps) => svg(<><path d="M5.5 2h5L14 5.5v5L10.5 14h-5L2 10.5v-5L5.5 2z" /><path d="M5.2 8h5.6" /></>, p);
 /** Warning: a triangle with a mark. */

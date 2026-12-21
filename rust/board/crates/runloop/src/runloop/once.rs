@@ -1,5 +1,5 @@
 //! `executeOnce` (`src/board/board.ts`): one attempt of a run. Where it works, the prompt, the claude process and
-//! its events, then what the card shows when it ends (the result line, a failure, a stop, a cap, a usage limit, a
+//! its events, then what the card shows when it ends (the result line, a failure, a stop, a usage limit, a
 //! passing API error retried once, a lost session started over once, a stall restarted in the same session).
 
 use std::collections::{HashMap, HashSet};
@@ -11,7 +11,7 @@ use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
 use super::board::{ActiveRun, RunLoop, RunSpend, now_iso, obj, ts};
-use super::prompt::{RunBrowsers, comment, follow_up_place, prompt_ticket, run_cap_for};
+use super::prompt::{RunBrowsers, comment, follow_up_place, prompt_ticket};
 use super::rules;
 use super::done_check;
 use crate::git::landing::Session;
@@ -292,46 +292,13 @@ impl RunLoop {
             let sess = session.clone();
             let resumed = resume_text.is_some();
             let launched = tokio::task::spawn_blocking(move || me.launch(&r, &sess, prep, browsers, resumed)).await;
-            let Ok(Some((handle, live, spend, cap, prep))) = launched else {
+            let Ok(Some((handle, live, spend, prep))) = launched else {
                 if let Some(u) = undo {
                     self.undo_drop(u).await;
                 }
                 return;
             };
-            let cap_watch = cap.map(|cap| {
-                let me = self.clone();
-                let r = run.clone();
-                let sp = spend.clone();
-                let h = handle.clone();
-                let every = self.opts.cap_poll_ms.max(10);
-                tokio::spawn(async move {
-                    let mut tick = tokio::time::interval(std::time::Duration::from_millis(every));
-                    tick.tick().await;
-                    loop {
-                        tick.tick().await;
-                        let skip = {
-                            let st = r.st.lock();
-                            sp.lock().workflow_dirs.is_empty() || st.stop_requested || st.workflow_cap_hit.is_some()
-                        };
-                        if skip {
-                            continue;
-                        }
-                        let sp2 = sp.clone();
-                        let total = tokio::task::spawn_blocking(move || spent_with(&sp2)).await.unwrap_or(0.0);
-                        if total < cap {
-                            continue;
-                        }
-                        r.st.lock().workflow_cap_hit = Some(total);
-                        let (m, r2) = (me.clone(), r.clone());
-                        let _ = tokio::task::spawn_blocking(move || m.patch_quiet(&r2.slug, &r2.id, obj(json!({ "lastActivity": "Stopping: spending cap reached" })))).await;
-                        h.stop();
-                    }
-                })
-            });
             let out = handle.wait().await;
-            if let Some(w) = cap_watch {
-                w.abort();
-            }
             // Recorded even when the daemon is stopping: what the run changed so far can still be undone.
             if let Some(u) = undo {
                 self.undo_end(u, &out.events).await;
@@ -358,7 +325,7 @@ impl RunLoop {
             let out2 = out.clone();
             let handle2 = handle.clone();
             let next = tokio::task::spawn_blocking(move || {
-                let next = me.finish(&r, &session, prep, &out2, &handle2, live, spend, cap, &started_at, healed);
+                let next = me.finish(&r, &session, prep, &out2, &handle2, live, spend, &started_at, healed);
                 // A run that left its card in Done (a quiet chat, a chat that went back there) while it asks the
                 // user a question: back to Review, where "Your turn" shows.
                 if matches!(next, Next::Done) {
@@ -795,7 +762,7 @@ impl RunLoop {
 
     /// The notes on top of the prompt and the claude process (blocking): from the browsers to `startRun`.
     #[allow(clippy::type_complexity)]
-    fn launch(self: &Arc<Self>, run: &Arc<ActiveRun>, session: &Session, mut prep: Prep, browsers: Option<RunBrowsers>, resumed: bool) -> Option<(Arc<RunHandle>, Arc<Mutex<Live>>, Arc<Mutex<RunSpend>>, Option<f64>, Prep)> {
+    fn launch(self: &Arc<Self>, run: &Arc<ActiveRun>, session: &Session, mut prep: Prep, browsers: Option<RunBrowsers>, resumed: bool) -> Option<(Arc<RunHandle>, Arc<Mutex<Live>>, Arc<Mutex<RunSpend>>, Prep)> {
         let (slug, id) = (run.slug.clone(), run.id.clone());
         let chat = run.chat();
         let slash = chat.as_ref().and_then(|c| c.slash.clone());
@@ -860,12 +827,6 @@ impl RunLoop {
             }
         }
         let t = self.get(&slug, &id)?;
-        // The dollar cap is Claude's: a plan's share used (Codex) has no dollar value, so no cap applies there.
-        let dollars = prep.provider.id() == crate::provider::CLAUDE;
-        let cap = if prep.refine || prep.quiet || !dollars { None } else { run_cap_for(&t, Some(&prep.profile)) };
-        if !prep.refine && !prep.quiet && t.is("capNextUsd") {
-            self.patch_quiet(&slug, &id, obj(json!({ "capNextUsd": null })));
-        }
         let spend = Arc::new(Mutex::new(RunSpend::default()));
         run.st.lock().spend = Some(spend.clone());
         if !resumed {
@@ -909,7 +870,7 @@ impl RunLoop {
         if chat.as_ref().is_some_and(|c| c.team_chat) {
             add(&mut prep.system_prompt, crate::prompts::rules::CREATE_TEAMMATE.into());
         }
-        let mut setup = self.run_setup(&slug, &t, &prep.profile, prep.refine, &session.session_id, session.existed, prep.system_prompt.clone(), cap, browsers.as_ref(), &prep.output_dir.to_string_lossy());
+        let mut setup = self.run_setup(&slug, &t, &prep.profile, prep.refine, &session.session_id, session.existed, prep.system_prompt.clone(), browsers.as_ref(), &prep.output_dir.to_string_lossy());
         if chat.as_ref().is_some_and(|c| c.team_chat) {
             live.lock().team_pass = super::team_pass::TeamPass::issue(&mut setup.identity);
         }
@@ -1011,7 +972,7 @@ impl RunLoop {
                 self.steer(run, &msg);
             }
         }
-        Some((handle, live, spend, cap, prep))
+        Some((handle, live, spend, prep))
     }
 
     /// `store.appendActivity`: one line of the run log, saved keys hidden.
@@ -1276,7 +1237,7 @@ impl RunLoop {
 
     /// After the process ended (blocking): what the card shows; Next says whether the board goes on.
     #[allow(clippy::too_many_arguments)]
-    fn finish(&self, run: &Arc<ActiveRun>, session: &Session, prep: Prep, out: &RunOutput, handle: &RunHandle, live: Arc<Mutex<Live>>, spend: Arc<Mutex<RunSpend>>, cap: Option<f64>, started_at: &str, healed: bool) -> Next {
+    fn finish(&self, run: &Arc<ActiveRun>, session: &Session, prep: Prep, out: &RunOutput, handle: &RunHandle, live: Arc<Mutex<Live>>, spend: Arc<Mutex<RunSpend>>, started_at: &str, healed: bool) -> Next {
         let (slug, id) = (run.slug.as_str(), run.id.as_str());
         run.st.lock().spend = None;
         let draft = {
@@ -1297,9 +1258,9 @@ impl RunLoop {
         self.sessions.refresh(slug, id, &session.session_id);
         let provider = prep.provider.clone();
         let final_text = provider.final_text(&out.events);
-        let (stop_requested, restart_requested, cap_hit, chat, target) = {
+        let (stop_requested, restart_requested, chat, target) = {
             let st = run.st.lock();
-            (st.stop_requested, st.restart_requested, st.workflow_cap_hit, st.chat.clone(), st.target_status.clone())
+            (st.stop_requested, st.restart_requested, st.chat.clone(), st.target_status.clone())
         };
         let mut result: Option<RunResult> = parse_result(&final_text).or_else(|| provider.turn_texts(&out.events).iter().filter_map(|t| parse_result(t)).next_back());
         let started = session.existed || crate::provider::transcript(provider.id(), &session.session_id).is_some() || provider.conversation_started(&out.events);
@@ -1358,22 +1319,11 @@ impl RunLoop {
             self.patch_quiet(slug, id, obj(json!({ "sessionStarted": started, "stalled": null, "lastActivity": "Restarting…" })));
             return Next::Again(rules::STALL_RESTART_TEXT.to_string());
         }
-        if let (Some(hit), Some(cap)) = (cap_hit, cap) {
-            self.cap_reached(slug, id, base, cap, Some(hit));
-            return Next::Done;
-        }
         if handle.stopped() {
             self.note(slug, id, "Run stopped by user.");
             let mut p = with(json!({ "outcome": "stopped", "error": null, "lastActivity": null }));
             p.extend(self.drop_auto_wait(slug, id));
             self.patch_quiet(slug, id, p);
-            return Next::Done;
-        }
-        if let Some(cap) = cap
-            && provider.cap_reached(&out.events)
-        {
-            let with_wf = if spend.lock().workflow_dirs.is_empty() { None } else { Some(spent_with(&spend)) };
-            self.cap_reached(slug, id, base, cap, with_wf);
             return Next::Done;
         }
         // The account hit its usage limit: not a failure of the work. Quiet turns too (a reply to another ticket, a
@@ -1704,7 +1654,7 @@ impl RunLoop {
         open("pendingKeys", "keyCards") || open("pendingConnects", "connectCards")
     }
 
-    /// `watchWorkflows`: keep a run's workflow progress for the chat, and what it spends for the cap.
+    /// `watchWorkflows`: keep a run's workflow progress for the chat, and what it spends.
     fn watch_workflows(&self, slug: &str, id: &str, ev: &Value, spend: &Arc<Mutex<RunSpend>>, provider: &dyn Provider) {
         let ty = ev.get("type").and_then(Value::as_str);
         if ty == Some("system") && ev.get("subtype").and_then(Value::as_str) == Some("task_progress") {
@@ -1712,7 +1662,7 @@ impl RunLoop {
                 self.state.lock().workflow_live.insert(format!("{slug}/{id}/{tool}"), p.clone());
             }
         } else if let Some(m) = provider.message_spend(ev) {
-            // Only dollars count toward the cap; a plan's share used has no dollar value.
+            // Only dollars are added up; a plan's share used has no dollar value.
             let Spend::Usd(cost) = m.spend else { return };
             let mut sp = spend.lock();
             let mid = m.id.unwrap_or_else(|| format!("#{}", sp.main.len()));

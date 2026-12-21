@@ -16,14 +16,11 @@ import { PANEL_LEAVE_MS, reducedMotion } from "../../lib/motion";
 import { Elapsed, finishBadge, huddleBadge, outcomeBadge, useFinishMark } from "../board/Card";
 import { cardNote, featureBusy, waitsForHuddle } from "../board/cardState";
 import { TicketJobChip } from "../schedules/Jobs";
-import { CapActions } from "../../components/CapActions";
-import { capLabel, capWait } from "../usage/capText";
 import { limitLabel } from "../usage/limitText";
 import { planLive } from "../board/runPlan";
 import { Steps, TicketDesk, type DeskPanel, type ChatNeed } from "./TicketDesk";
 import { StallActions, stallWait } from "../../components/StallActions";
 import { branchTicket } from "../../lib/branch";
-import { BugReportDialog } from "../settings/BugReportDialog";
 import { Changes } from "../files/Changes";
 import { HelpMenu } from "../../app/HelpMenu";
 import { AiNote, Chat } from "../chat/Chat";
@@ -61,8 +58,7 @@ import { useProvider } from "../../hooks/useProviders";
 import { useDeskRun } from "./useDeskRun";
 import { TicketMenu } from "./TicketMenu";
 import { ticketPlan, UsagePanel, usageChipText, usageChipTitle, usagePlanOf } from "../usage/UsagePanel";
-import { usePlanRate } from "../../hooks/usePlanTotals";
-import { limitText, planOf, planPct } from "../../lib/plan";
+import { planOf, planPct } from "../../lib/plan";
 import { Markdown } from "../chat/Transcript";
 import { NeedsField } from "../helper/Needs";
 import { TagEditor } from "../board/Tags";
@@ -159,7 +155,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const [baseBody, setBaseBody] = useState(ticket.body);
   const phone = usePhone();
   // Limits stay in dollars underneath; shown as plan % with the dollars beside them.
-  const planRate = usePlanRate();
   // A link may name the tab (and the Outputs file) to open on: #/<board>/<ticket>?tab=outputs&file=… (tabLink.ts).
   const [linked0] = useState(() => (hashIsTicket(location.hash, ticket.id) ? readTabLink(location.hash) : { tab: null, file: null }));
   const [tabPick, setTab] = useState<DrawerTab>(tabRequest?.tab ?? (linked0.tab as DrawerTab | null) ?? "chat");
@@ -301,7 +296,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const [confirmDelete, setConfirmDelete] = useState(false);
   /** The ⋯ menu's Context item: a stamp the chat's Context chip opens on. */
   const [contextRequest, setContextRequest] = useState(0);
-  const [reportingBug, setReportingBug] = useState(false);
   const [confirmBranch, setConfirmBranch] = useState(false);
   // "Move to board…": the dialog, and the board picked in it.
   const [moving, setMoving] = useState<string | null>(null);
@@ -343,7 +337,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const revertTitle = useRef(false);
   // Leaving for the neighbouring ticket: keep a title edit, and don't drop an unsaved description edit.
   const step = (id: string | null | undefined, fresh = false) => {
-    if (!id || !nav || editing || confirmDelete || confirmBranch || moving !== null || confirmStop || confirmPark || reportingBug) return;
+    if (!id || !nav || editing || confirmDelete || confirmBranch || moving !== null || confirmStop || confirmPark) return;
     if (title !== ticket.title) saveTitle();
     nav.go(id, fresh);
   };
@@ -370,7 +364,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const att = formClosed || (working && !waitsForHuddle(ticket)) || (resume && ticket.attention?.kind === "review") ? null : ticket.attention ?? null;
   const mark = useFinishMark(working, ticket);
   const finish = resume ? null : mark;
-  const goal = attentionGoal(att, ticket);
+  const goal = attentionGoal(att);
   const questionLabel = currentForm?.count
     ? `Answer ${currentForm.count} question${currentForm.count === 1 ? "" : "s"}`
     : formAttention ? att?.label : null;
@@ -678,15 +672,12 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const { choices, dialog } = useRunChoices(profile, ticket, locked, onError);
   const meetingOpen = !!huddle && !huddle.cancelledAt && huddle.status !== "closed"
     && (!ticket.desk?.meeting || ticket.desk.meeting.id === huddle.id);
-  const menu = <TicketMenu ticket={ticket} working={working} onPick={phone ? () => setSheet(null) : undefined} choices={locked ? undefined : choices} onPin={phone && canPin ? togglePin : undefined} live={!!(ticket.terminalOpen || linked?.live)}
+  const menu = <TicketMenu ticket={ticket} working={working} onPick={phone ? () => setSheet(null) : undefined} live={!!(ticket.terminalOpen || linked?.live)}
     runSettings={{ value: settings.effective.text, disabled: locked, pause: pause && !pending && !stopping ? changeRun : undefined, onOpen: () => setDeskPanel("switch") }}
-    boardCap={profile.runCapUsd ?? null}
-    onCap={(usd) => api.updateTicket(slug, ticket.id, { runCapUsd: usd })}
     doneCheck={profile.doneCheck?.trim() ? () => act(() => api.updateTicket(slug, ticket.id, { skipDoneCheck: !ticket.skipDoneCheck })) : undefined}
-    onBranch={() => setConfirmBranch(true)} otherAi={otherAi} canBranch={ai.capabilities.branch}
+    onBranch={() => setConfirmBranch(true)} canBranch={ai.capabilities.branch}
     onMoveToBoard={moveTo?.boards.length ? () => setMoving(ticket.id) : undefined}
     onCheckPr={() => act(() => api.checkPr(slug, ticket.id))}
-    onReportBug={() => setReportingBug(true)}
     meetingOpen={meetingOpen} onHuddle={() => setDeskPanel(meetingOpen ? "look" : "meeting")}
     onCarry={() => setDeskPanel("carry")} onInvite={() => { openTab("chat"); setAskRequest({ handle: "", n: Date.now() }); }}
     onContext={ai.capabilities.contextPanel || ai.capabilities.contextTotal ? () => { setTab("chat"); setContextRequest(Date.now()); } : undefined}
@@ -1119,11 +1110,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
             <FixChecksBanner slug={slug} ticket={ticket} onError={onError} />
             {/* The task waits for the user to sign in to a site in a board browser; its chat shows the same card. */}
             <SignInPauseBanner slug={slug} ticket={ticket} onError={onError} />
-            {capWait(ticket) && (
-              <WaitBanner line={ticket.capHit ? `Used its budget: ${limitText(ticket.capHit.capUsd, planRate)}` : capLabel(ticket, planRate)}
-                details="The run used its budget before it finished. Continue the same conversation with more, or change the cap in ⋯."
-                actions={() => <CapActions slug={slug} ticket={ticket} onError={onError} small />} />
-            )}
             {stallWait(ticket) && (
               <WaitBanner line={`Stalled · no output for ${ticket.stalled!.minutes} min`}
                 details="A tool call may be stuck, or it's just a long step. Nothing is killed unless you choose to."
@@ -1204,9 +1190,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
         {moving === ticket.id && moveTo && (
           <MoveBoardDialog key={`${slug}/${ticket.id}/${ticket.updatedAt}`} slug={slug} ticket={ticket} moveTo={moveTo}
             onCancel={() => setMoving(null)} onMoved={leaveDrawer} />
-        )}
-        {reportingBug && (
-          <BugReportDialog ticket={{ profile: slug, id: ticket.id, title: ticket.title }} onClose={() => setReportingBug(false)} />
         )}
         {confirmDelete && (
           <DeleteTicketDialog slug={slug} ticket={ticket} onCancel={() => setConfirmDelete(false)} onDeleted={leaveDrawer} />

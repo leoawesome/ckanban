@@ -218,11 +218,6 @@ impl Provider for CodexProvider {
         })
     }
 
-    fn cap_reached(&self, _events: &[Value]) -> bool {
-        // No dollars, so the board's dollar cap can't stop a Codex run.
-        false
-    }
-
     fn limit(&self, events: &[Value], _stderr: &str) -> Option<LimitHit> {
         let last = results(events).next_back()?;
         let kind = last.get("error_kind").and_then(Value::as_str)?;

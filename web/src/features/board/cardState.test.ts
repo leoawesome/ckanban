@@ -1,6 +1,6 @@
 // Card state rules (web/src/features/board/cardState.ts): which "Your turn" dots pulse, sign-in errors, finish marks, chip folding.
 import { expect, test } from "bun:test";
-import { aiWaitLine, cardHuddleLine, cardNote, finishMark, folderShareText, folderWaitPill, foldChips, huddleLineText, overCap, previewShown, shouldPulse, TRY_MISSING, tryLine, signInError, stepAge, stepsShown } from "./cardState";
+import { aiWaitLine, cardHuddleLine, cardNote, finishMark, folderShareText, folderWaitPill, foldChips, huddleLineText, previewShown, shouldPulse, TRY_MISSING, tryLine, signInError, stepAge, stepsShown } from "./cardState";
 
 const now = Date.parse("2026-11-01T12:00:00Z");
 const ago = (min: number) => new Date(now - min * 60_000).toISOString();
@@ -76,12 +76,6 @@ test("the card's muted line names steps only part way through", () => {
   expect(stepsShown({ tools: 16, running: [] })).toBe(false);
   expect(stepsShown({ tools: 16, toolsDone: 16, running: [] })).toBe(false);
   expect(stepsShown({ tools: 0, toolsDone: 0, running: [] })).toBe(false);
-});
-
-test("cost turns red only when the last run stopped at its cap, never from the total of all runs", () => {
-  expect(overCap({ capHit: { capUsd: 5, at: "2026-11-07T00:00:00Z" } })).toBe(true);
-  expect(overCap({ capHit: null })).toBe(false);
-  expect(overCap({})).toBe(false);
 });
 
 test("Backlog and Done cards skip the Claude preview; Planning and Review keep it", () => {

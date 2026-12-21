@@ -276,7 +276,7 @@ describe("a ticket's provider", () => {
 
   test("a Codex ticket that hits its plan limit waits for the window's reset, then continues in the same thread", async () => {
     const log = () => readJsonl(d.env.FAKE_CODEX_LOG) as any[];
-    const t = (await create({ title: "Codex limit", body: "Work until the plan runs out: LIMIT", provider: "codex", model: "gpt-fake-1", effort: "low", status: "ready", mode: "auto", runCapUsd: 0.01 })).data;
+    const t = (await create({ title: "Codex limit", body: "Work until the plan runs out: LIMIT", provider: "codex", model: "gpt-fake-1", effort: "low", status: "ready", mode: "auto" })).data;
     const waiting = await until(async () => {
       const x = await ticket(t.id);
       return x.outcome === "limit" && !x.running ? x : null;
@@ -286,8 +286,6 @@ describe("a ticket's provider", () => {
     expect(Math.abs(Date.parse(waiting.limit.resetAt) - inTwoHours)).toBeLessThan(60_000);
     expect(waiting.limit).toMatchObject({ provider: "codex", message: "You've hit your usage limit.", auto: true });
     expect(waiting.limit.account).toBeUndefined();
-    // The dollar cap never stops a Codex run.
-    expect(waiting.capHit ?? null).toBeNull();
     // The meter shows the run's report: the 5 hour window full.
     const codex = (await d.api("GET", "/api/providers")).data.find((p: any) => p.id === "codex");
     expect(codex.usage).toMatchObject({ kind: "plan", plan: "plus", from: "run", warn: true, limitReached: true, warnAt: 80 });

@@ -64,7 +64,7 @@
     "keepAwake": { "type": "boolean", "description": "Missing: on." },
     "folderTurns": { "type": "boolean", "description": "Tickets that edit the board's folder in place take turns (one at a time). Missing: off (they run at the same time)." },
     "lessUsed": { "type": "boolean", "description": "The user moved this board to the folded \"Less used\" group of the board picker: the page lists it after the main boards and gives it no 1 to 9 key. Missing: off (a main board)." },
-    "runCapUsd": { "type": ["number", "null"] },
+    "runCapUsd": { "description": "Old spending cap of an earlier version (removed 2026-12-22): ignored, never returned by the API." },
     "artifacts": { "type": "boolean" },
     "checkinOfferDismissed": { "type": "boolean" },
     "stallMinutes": { "type": "number", "description": "0: off. Missing: 20." },

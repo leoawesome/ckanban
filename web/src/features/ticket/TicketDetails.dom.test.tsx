@@ -266,7 +266,7 @@ test("Details keeps the original brief separate from links and chat memory", asy
   expect(find(".body-view").textContent).toContain("Original");
 });
 
-test("the menu limits Ultracode to Claude and keeps explicit off even when the board agrees", async () => {
+test("Ultracode is the board's only: no per-ticket row in the menu or under the actions, even with a saved value", async () => {
   await mount(1280);
   const show = async (fields: Partial<Ticket>) => {
     const current = { ...ticket, ultracode: false, ...fields };
@@ -275,13 +275,10 @@ test("the menu limits Ultracode to Claude and keeps explicit off even when the b
     })));
   };
   await show({});
-  expect(find(".ticket-footer").textContent).toContain("UltracodeOff");
+  expect(find(".ticket-footer").textContent).not.toContain("Ultracode");
   await click(".more-btn");
-  expect(find(".ticket-menu").textContent).toContain("Ultracode");
-  await show({ status: "in_progress" });
-  expect(find(".ticket-menu").textContent).not.toContain("Ultracode");
-  expect(find(".ticket-footer .ts-row").disabled).toBe(true);
-  await show({ provider: "codex" });
+  expect(find(".ticket-menu").textContent).not.toMatch(/Ultracode|Browsers|Spending cap|Pin to top|Report a bug/);
+  await show({ ultracode: true });
   expect(find(".ticket-menu").textContent).not.toContain("Ultracode");
   expect(find(".ticket-footer").textContent).not.toContain("Ultracode");
 });

@@ -46,7 +46,6 @@ test("only the newest replies are looked at", () => {
 
 test("only a plain block looks for the ask", () => {
   expect(attentionGoal({ kind: "blocked", label: "Blocked" })!.find).toBe("ask");
-  expect(attentionGoal({ kind: "blocked", label: "Stopped at $1.00 cap" }, { capHit: { capUsd: 1 } })!.find).toBeUndefined();
   expect(attentionGoal({ kind: "questions", label: "Answer Claude" })!.find).toBeUndefined();
   expect(attentionGoal({ kind: "proposal", label: "Review" })!.find).toBeUndefined();
   expect(attentionGoal({ kind: "failed", label: "Run failed" })!.find).toBeUndefined();

@@ -21,7 +21,7 @@ export const ASKED_IN_WORDS = new Set(["Needs your answer", "Answer Claude"]);
 export const REPLY = "Reply";
 
 /** The thing to do for a ticket that waits on the user, or null when there is nothing to lead to. */
-export function attentionGoal(att: { kind: string; label: string } | null | undefined, t: { capHit?: unknown } = {}): AttentionGoal | null {
+export function attentionGoal(att: { kind: string; label: string } | null | undefined): AttentionGoal | null {
   if (!att) return null;
   switch (att.kind) {
     case "questions":
@@ -36,7 +36,6 @@ export function attentionGoal(att: { kind: string; label: string } | null | unde
       return { button: att.label, tab: "chat", targets: [".proposal:not(.applied)", ".reply-text"] };
     case "blocked":
       if (att.label === "Plan stuck") return { button: "Open plan", tab: "family", targets: [".plan-waiting", ".plan-reason", ".plan-panel"] };
-      if (t.capHit) return { button: "See what is needed", tab: "chat", targets: [".cap-banner", ".reply-text"] };
       return { button: "See what is needed", tab: "chat", targets: [".reply-text", ".conv-msg"], find: "ask" };
     case "failed":
       return { button: "See what went wrong", tab: "chat", targets: [".reply-text", ".conv-msg"] };
