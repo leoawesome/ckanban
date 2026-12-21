@@ -1,3 +1,4 @@
+import { useImageField } from "../../lib/imageLabels";
 import { useMemo, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { AttachmentChips } from "../../components/AttachmentChips";
 import { ImagePickButton } from "../../components/ImagePickButton";
@@ -18,7 +19,7 @@ export function useDescriptionCommands(slug: string, ticketId?: string): SlashCo
  * The markdown description box of new tickets, the ticket panel and schedules: `@` inserts a snippet,
  * `/` picks a skill (just text: Claude reads it like the rest), images paste, drop or pick in. One look everywhere.
  */
-export function DescriptionEditor({ slug, ticketId, value, setValue, images, inputRef, rows = 8, placeholder, ariaLabel, autoFocus, fill, onKeyDown, note, readOnly }: {
+export function DescriptionEditor({ slug, ticketId, value, setValue: save, images, inputRef, rows = 8, placeholder, ariaLabel, autoFocus, fill, onKeyDown, note, readOnly }: {
   slug: string;
   /** The ticket's own skills (its worktree); without one, the board folder's. */
   ticketId?: string;
@@ -37,6 +38,8 @@ export function DescriptionEditor({ slug, ticketId, value, setValue, images, inp
   /** New ticket keeps uploads out of the title and only shows file controls and settings. */
   note?: { attachments: string; settings: ReactNode };
 }) {
+  const field = useImageField(value, inputRef, images);
+  const setValue = (text: string) => save(field.read(text));
   const snippets = useSnippetPicker({ slug, ref: inputRef, setValue });
   const commands = useDescriptionCommands(slug, ticketId);
   const slash = useSlashPicker({ commands, ref: inputRef, setValue, inline: true });
@@ -53,7 +56,7 @@ export function DescriptionEditor({ slug, ticketId, value, setValue, images, inp
   return (
     <>
     <div className={`desc-editor${fill ? " fill" : ""}${images?.dragOver ? " drop-target" : ""}`}>
-      <textarea id={note ? "new-ticket-note" : undefined} ref={inputRef} rows={rows} value={value} readOnly={readOnly} onChange={(e) => { if (!readOnly) setValue(e.target.value); }} autoFocus={autoFocus} aria-label={ariaLabel}
+      <textarea id={note ? "new-ticket-note" : undefined} ref={inputRef} rows={rows} value={field.text} readOnly={readOnly} onChange={(e) => { if (!readOnly) setValue(e.target.value); }} autoFocus={autoFocus} aria-label={ariaLabel}
         placeholder={placeholder ?? "Context, what done looks like, links…"} {...(readOnly ? {
           onDrop: (e: React.DragEvent) => e.preventDefault(),
           onPaste: (e: React.ClipboardEvent) => e.preventDefault(),

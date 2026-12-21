@@ -1,3 +1,4 @@
+import { editNote, imageNote, markdownOf } from "../../lib/imageLabels";
 import type { PickedMention } from "../../lib/api/types/guests";
 import { useOwnerName } from "../../hooks/botNames";
 import { SendRecovery } from "./SendRecovery";
@@ -210,7 +211,9 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const images = useImagePaste(setDraft, "inline", { key: uploadKey, text: draft, target: composer });
   // Typing `@` lists other AIs and teammates who can answer here (chat guests), then the snippets.
   const guests = useGuests(slug, ticket);
-  const snippets = useSnippetPicker({ slug, ref: composer, setValue: setDraft, lead: guests.lead });
+  const setVisible = (text: string, pick?: PickedMention) =>
+    setDraft(markdownOf(editNote(imageNote(draft), text)), pick);
+  const snippets = useSnippetPicker({ slug, ref: composer, setValue: setVisible, lead: guests.lead });
   const commands = useSlashCommands(slug, ticket.id);
   const simpler = useSimpler(slug, ticket.id, claude);
   // Who sits at this ticket's desk, and (while the box is in use) who else the message could go to.
@@ -219,9 +222,9 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const [boxFocus, setBoxFocus] = useState(false);
   const boxOn = boxFocus || !!draft.trim();
   const { options: deskOptions } = useDeskOptions(slug, ticket, boxOn);
-  const slash = useSlashPicker({ commands: caps.slashCommands ? commands : [], ref: composer, setValue: setDraft });
+  const slash = useSlashPicker({ commands: caps.slashCommands ? commands : [], ref: composer, setValue: setVisible });
   // The "+" menu's Snippet and Skill type `@` / `/` at the caret and open their picker.
-  const typeTrigger = useTypeTrigger(composer, setDraft, () => {
+  const typeTrigger = useTypeTrigger(composer, setVisible, () => {
     snippets.handlers.onSelect();
     slash.handlers.onSelect();
   });

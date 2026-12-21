@@ -1,3 +1,4 @@
+import { useImageField } from "../../lib/imageLabels";
 import { useEffect, useRef, useState } from "react";
 import { api, safeHref, type BugBlock, type BugBlockId, type BugReportResult } from "../../lib/api";
 import { ExternalIcon } from "../../components/icons";
@@ -35,6 +36,7 @@ export function BugReportDialog({ ticket, onClose }: {
   const images = useImagePaste(setDescription);
   const descRef = useRef<HTMLTextAreaElement>(null);
 
+  const editor = useImageField(description, descRef, images);
   useEffect(() => {
     api.bugDraft(ticket ? { profile: ticket.profile, ticketId: ticket.id } : null)
       .then((d) => { setBlocks(d.blocks); setInclude(new Set(d.blocks.map((b) => b.id))); })
@@ -94,7 +96,7 @@ export function BugReportDialog({ ticket, onClose }: {
         </label>
         <label>
           Description
-          <textarea ref={descRef} rows={9} value={description} onChange={(e) => setDescription(e.target.value)}
+          <textarea ref={descRef} rows={9} value={editor.text} onChange={(e) => setDescription(editor.read(e.target.value))}
             className={images.dragOver ? "drop-target" : undefined} {...images.handlers}
             onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit(e); }} />
           <AttachmentChips text={description} images={images} />

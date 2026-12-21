@@ -113,7 +113,8 @@ for (const ticket of [true, false]) for (const photo of [true, false]) {
     await show(key);
     const file = photo ? new File(["a"], "note.png", { type: "image/png" }) : new File(["a"], "note.txt", { type: "text/plain" });
     act(() => images.pick(box(), [file]));
-    expect(box().value.endsWith(")")).toBe(true);
+    expect(box().value).toStartWith("Note [ok](#upload-1)\n[Image 1]\n");
+    expect(box().value.endsWith(photo ? "[Image 2]" : ")")).toBe(true);
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box(), box().value.slice(0, -1));
       box().dispatchEvent(new Event("input", { bubbles: true }));
@@ -121,11 +122,11 @@ for (const ticket of [true, false]) for (const photo of [true, false]) {
     send();
     expect(sent).toEqual([]);
     expect(images.interrupted).toBe(true);
-    expect(box().value).toBe(initial);
+    expect(box().value).toBe("Note [ok](#upload-1)\n[Image 1]");
     await show("other");
     expect(images.uploading || images.interrupted).toBe(false);
     await act(async () => finish(Response.json({ url: "/api/attachments/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png" })));
-    expect(box().value).toBe(initial);
+    expect(box().value).toBe("Note [ok](#upload-1)\n[Image 1]");
     await show(key);
     send();
     expect(sent).toEqual([]);

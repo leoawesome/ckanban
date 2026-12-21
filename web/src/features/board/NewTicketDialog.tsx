@@ -11,7 +11,8 @@ import { WhoStarts } from "./WhoStarts";
 import { boardStarter, startLabel, startsFirst } from "./startWords";
 import { Select } from "../../components/Select";
 import { DescriptionEditor } from "../ticket/DescriptionEditor";
-import { useTicketNote } from "./useTicketNote";
+import { useImagePaste } from "../../lib/imagePaste";
+import { ticketBody } from "./newTicketText";
 import { autoGrow } from "../../lib/autoGrow";
 import { ModeToggle } from "../../components/ModeToggle";
 import { KeyHint } from "../../components/KeyHint";
@@ -42,7 +43,10 @@ export function NewTicketDialog({ initial, slug, profile, mates, onAddMate, onSe
   const [mode, setMode] = useState<TicketMode>("interview");
   const [subject, setSubject] = useState(initial?.title ?? "");
   const noteRef = useRef<HTMLTextAreaElement>(null);
-  const { note, setNote, images, attachments, body } = useTicketNote(initial?.body ?? "", noteRef);
+  const [note, setNote] = useState(initial?.body ?? "");
+  const [files, setFiles] = useState("");
+  const images = useImagePaste(setNote, setFiles);
+  const body = ticketBody(note, files);
   const title = subject.trim();
   // Model and effort for this ticket ("" = whoever starts uses their own). Not remembered.
   const [model, setModel] = useState("");
@@ -93,7 +97,7 @@ export function NewTicketDialog({ initial, slug, profile, mates, onAddMate, onSe
   };
 
   return (
-    <Modal title="New ticket" className="new-ticket-modal" onClose={() => { if (!busy) onClose(); }} guard={!busy && (!!title || !!note.trim() || !!attachments || images.uploading)}
+    <Modal title="New ticket" className="new-ticket-modal" onClose={() => { if (!busy) onClose(); }} guard={!busy && (!!title || !!note.trim() || !!files || images.uploading)}
       onKeys={(e) => {
         const k = newTicketKey(e.nativeEvent);
         if (!k) return;
@@ -117,7 +121,7 @@ export function NewTicketDialog({ initial, slug, profile, mates, onAddMate, onSe
           <label className="field-label" htmlFor="new-ticket-note">Description <span className="muted">(optional)</span></label>
           <DescriptionEditor readOnly={busy} slug={slug} value={note} setValue={setNote} images={images} inputRef={noteRef}
             rows={3} placeholder="Add details"
-            note={{ attachments, settings: (
+            note={{ attachments: body, settings: (
               <button type="button" className="icon-btn" aria-label="Model and effort" title="Model and effort"
                 aria-expanded={more} onClick={() => setMore((v) => !v)}><SlidersIcon size={16} /></button>
             ) }} />

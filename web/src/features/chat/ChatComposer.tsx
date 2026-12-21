@@ -1,3 +1,4 @@
+import { useImageField } from "../../lib/imageLabels";
 import { useId, type ComponentProps, type ReactNode, type TextareaHTMLAttributes } from "react";
 import { AttachmentChips } from "../../components/AttachmentChips";
 import { ImagePickButton } from "../../components/ImagePickButton";
@@ -20,12 +21,13 @@ type Props = Pick<ComponentProps<typeof ImagePickButton>, "images" | "target" | 
 /** Each chat owns its draft, uploads, keyboard shortcuts and send rules. */
 export function ChatComposer({ images, target, extra, running, stopping, onStop, onSend, sendOff,
   phone, draft, setDraft, field, hint, context, meta, pickers, warning }: Props) {
+  const editor = useImageField(draft, target, images, true);
   const errorId = useId();
   return (
     <div className="composer chat-composer">
       <ImagePickButton images={images} target={target} disabled={field.disabled} merged extra={extra} />
-      <textarea ref={target} rows={1} value={draft} className={images.dragOver ? "drop-target" : undefined}
-        {...images.handlers} {...field} onChange={(e) => setDraft(e.target.value)}
+      <textarea ref={target} rows={1} value={editor.text} className={images.dragOver ? "drop-target" : undefined}
+        {...images.handlers} {...field} onChange={(e) => setDraft(editor.read(e.target.value))}
         aria-describedby={images.error ? errorId : undefined} />
       {!phone && hint}
       {pickers}

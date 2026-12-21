@@ -87,7 +87,7 @@ for (const pending of [false, true]) test("Back under New ticket preserves " + (
       expect(document.activeElement === note).toBe(true);
     }
     expect(title.value).toBe("First");
-    expect(note.value).toBe(pending ? "Before\n[Image 2]\nAfter" : "Before\n[Image 1]\n[Image 2]\nAfter");
+    expect(note.value).toBe(pending ? "Before\n[Image 1]\nAfter" : "Before\n[Image 1]\n[Image 2]\nAfter");
     expect(get(".new-ticket-modal .file-card")?.textContent).toContain("plan.txt");
     expect(!!get(".new-ticket-run-panel")).toBe(true);
     expect(get(".new-ticket-modal .segmented .on")?.textContent).toContain("Just do it");

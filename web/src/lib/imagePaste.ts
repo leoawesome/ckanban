@@ -1,3 +1,4 @@
+import { imageIndex, imageNote } from "./imageLabels";
 import { useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { api } from "./api";
 import { cleanFileName, fileHolder, isImageFile, refusal, uploadTokens } from "./attachText";
@@ -6,18 +7,15 @@ import { cancelUpload, cleanEditedUpload, startUpload, composers, finishUpload, 
 
 let seq = 0;
 
-// New ticket keeps ordinary files below the draft and shows short labels in place of image URLs.
-type PhotoPlacement = {
-  insert: (tokens: string[], start: number, end: number) => void;
-  finish: (token: string, markdown: string) => void;
-};
+// New ticket keeps non-image files outside the description.
+type SeparateFiles = Dispatch<SetStateAction<string>>;
 
 /**
  * Paste, drop or pick (ImagePickButton) images and files into a markdown textarea: each one is uploaded and
  * inserted at the cursor, on its own line, as `![image](/api/attachments/…)` or, for other files,
  * `[<file name>](/api/attachments/…)`. Text paste is left alone. Files that can't be attached are refused with an error.
  */
-export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placement: "inline" | PhotoPlacement = "inline", chat?: UploadDraft) {
+export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placement: "inline" | SeparateFiles = "inline", chat?: UploadDraft) {
   const [error, setError] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const uploads = useRef(0);
@@ -38,11 +36,14 @@ export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placem
   // behind state by a not-yet-rendered update, so it is mapped onto the state first.
   const edit = (el: HTMLTextAreaElement, f: (v: string, start: number, end: number) => Edit, picked = false) =>
     setValue((v) => {
-      // New ticket keeps upload lines outside the note. Leave its selection alone even on completion.
-      if (placement !== "inline") return f(v, v.length, v.length).value;
       const shown = el.value;
-      const r = f(v, mapIndex(shown, v, el.selectionStart ?? shown.length), mapIndex(shown, v, el.selectionEnd ?? shown.length));
-      caret.current = { el, ...r, picked };
+      const before = imageNote(v);
+      const start = mapIndex(shown, before.text, el.selectionStart);
+      const end = mapIndex(shown, before.text, el.selectionEnd);
+      const r = f(v, imageIndex(before, start, true, start !== end), imageIndex(before, end, true));
+      const after = imageNote(r.value);
+      caret.current = { el, value: after.text, start: imageIndex(after, r.start, false),
+        end: imageIndex(after, r.end, false), picked };
       return r.value;
     });
 
@@ -109,7 +110,7 @@ export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placem
   };
   const finish = (el: HTMLTextAreaElement, token: string, replacement: string, failure?: string) => {
     if (key) return finishUpload(key, token, replacement, failure);
-    if (placement !== "inline" && token.startsWith("!")) placement.finish(token, replacement);
+    if (placement !== "inline" && !token.startsWith("!")) placement(v => swapHolder(v, token, replacement, 0, 0).value);
     else edit(el, (v, start, end) => swapHolder(v, token, replacement, start, end));
     if (failure) setError(failure);
     inFlight.current.delete(token);
@@ -119,9 +120,9 @@ export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placem
   const place = (el: HTMLTextAreaElement, holders: string[], picked: boolean) => {
     const inBox = !picked || touched.current.has(el);
     if (placement !== "inline") {
-      const photos = holders.filter(h => h.startsWith("!"));
-      if (photos.length) placement.insert(photos, ...pickRange(el.value.length, el.selectionStart, el.selectionEnd, inBox));
-      holders = holders.filter(h => !h.startsWith("!"));
+      const files = holders.filter(h => !h.startsWith("!"));
+      if (files.length) placement(v => insertBlock(v, v.length, v.length, files).value);
+      holders = holders.filter(h => h.startsWith("!"));
     }
     if (holders.length) edit(el, (v, start, end) => insertBlock(v, ...pickRange(v.length, start, end, inBox), holders), picked);
     if (picked) touched.current.add(el);
@@ -156,7 +157,8 @@ export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placem
     }
     const abort = inFlight.current.get(token);
     if (abort) return abort.abort();
-    setValue((v) => swapHolder(v, token, "", 0, 0).value);
+    const update = placement !== "inline" && !token.startsWith("!") ? placement : setValue;
+    update(v => swapHolder(v, token, "", 0, 0).value);
   };
 
   const handlers = {

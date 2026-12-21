@@ -107,7 +107,7 @@ const PHOTO_DONE_RE = new RegExp(`!\\[[^\\]\\n]*\\]\\((/api/attachments/${NAME})
 /** useImagePaste's placeholder for a photo while it uploads (`![uploading image 3…]()`). */
 const PHOTO_UPLOADING_RE = /!\[uploading image \d+…\]\(\)/g;
 
-function photosAt(text: string): { at: number; p: DraftPhoto }[] {
+export function photosAt(text: string): { at: number; p: DraftPhoto }[] {
   const out: { at: number; p: DraftPhoto }[] = [];
   for (const m of text.matchAll(PHOTO_DONE_RE)) out.push({ at: m.index!, p: { state: "done", src: m[1], token: m[0] } });
   for (const m of text.matchAll(PHOTO_UPLOADING_RE)) out.push({ at: m.index!, p: { state: "uploading", token: m[0] } });
