@@ -637,6 +637,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const restsHere = ticket.desk?.state === "rest" || ticket.desk?.state === "pick";
   // Nor while a meeting looks at the work: there is nothing to check until it answers.
   const inMeeting = !!ticket.desk?.meeting;
+  const colLabel = STATUS_MENU.find((c) => c.id === boardColumnOf(ticket))?.label ?? col?.label ?? ticket.status;
   const shortStatus = att && !resume ? "Your turn" : ps.label;
   const tagEditor = (
     <TagEditor tags={ticket.tags ?? []} suggested={ticket.suggestedTags ?? []} known={boardTags(tickets)}
@@ -735,6 +736,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
             <textarea rows={1} ref={titleRef} className="title-input" {...titleProps} />
             <button type="button" className="btn ghost small" onClick={() => { titleRef.current?.focus(); titleRef.current?.select(); }}>Rename</button>
           </div>
+          {detailsShown && <StatusPill details ticket={ticket} paused={resume} onPick={setStatus} />}
         </div>}
         {ticket.runPlan && <Steps ticket={ticket} plan={ticket.runPlan}
           live={ticket.desk?.state !== "done" && (planLive(ticket, ticket.runPlan, !!ticket.running) || !!ticket.desk?.step)} />}
@@ -866,7 +868,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
           {!phone && <>{noteLine}{notices}</>}
           {phone && (
             <h3 className="sec-h status-fold-h"><button className="fold-head status-fold" aria-expanded={statusShown} onClick={() => setStatusOpen(!statusShown)}>
-              <span className="fold-title">Status</span><span className="status-fold-sum">{shortStatus}</span><span className="fold-chev side" aria-hidden>▸</span>
+              <span className="fold-title">Status</span><span className="status-fold-sum">{shortStatus !== colLabel && shortStatus}</span><span className="fold-chev side" aria-hidden>▸</span>
             </button></h3>
           )}
           {(!phone || statusShown) && <>
@@ -900,7 +902,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   );
   const reason = turnReason(att, attLabel);
   const runTime = ps.own && ticket.runStartedAt ? <Elapsed since={ticket.runStartedAt} /> : null;
-  const colLabel = STATUS_MENU.find((c) => c.id === boardColumnOf(ticket))?.label ?? col?.label ?? ticket.status;
   const activity = ps.label;
   const titleLine = <span className="ticket-title-line"><b className="pw-title">{title || ticket.title}</b><ChevronDownIcon size={14} aria-hidden /></span>;
   const face = !settings.who ? <EmptySeat size={28} /> : <DeskFace mate={{ ...deskMate(settings.who, { ai: ai.id, saved: settings.saved }), handle: sits }} size={28} ai={false}
@@ -922,8 +923,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
       </span>
     </div>
   );
-  // Desktop keeps the quick column picker and cost beside the activity.
-  const pill = <StatusPill ticket={ticket} paused={resume} onPick={(s) => setStatus(s)} />;
   // Review follows the result on both sizes. Phone prompts that still need action stay above the composer.
   const turn = turnStep({ status: ticket.status, working, att, goalLabel: goal?.button ?? null, reason, finished, isTask,
     taskWaits: taskWait === "waits", proposalPending, cardOffersStart, tasksRun });
@@ -1035,7 +1034,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                   {questionLink && <>· {questionLink}</>}
                   {!questionLink && ps.count && <span className="ticket-activity" role="status">· {activity}</span>}
                   {!questionLink && !ps.count && headerRequest && headerRequest.kind !== "review" && !finish && !resume && <span title={attLabel}>{activity}</span>}
-                  {pill}
+                  {(!detailsShown || editing) && <StatusPill ticket={ticket} paused={resume} onPick={setStatus} />}
                   {finish ? finishBadge(finish) : !questionLink && !ps.count && headerRequest?.kind === "review" && (
                     <span className={`your-turn inline att-${headerRequest.kind}`} title={attLabel}>
                       <span className="yt-dot" aria-hidden /><span className="yt-label">Your turn</span>

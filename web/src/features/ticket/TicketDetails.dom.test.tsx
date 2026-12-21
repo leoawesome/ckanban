@@ -454,3 +454,23 @@ test("a lost create reply retains the draft and waits for an explicit retry", as
   await click(".new-ticket-actions .ghost");
   expect(submit).toHaveBeenCalledTimes(2);
 });
+
+for (const width of [390, 1280]) {
+  test(`Change status dismisses or closes Planning without starting work at ${width}px`, async () => {
+    const phone = width === 390;
+    await mount(width);
+    if (phone) await click(".phone-who .ticket-title");
+    const trigger = phone ? ".ticket-sheet .ts-row[aria-expanded]" : ".details-intro .select-trigger";
+    expect(find(trigger)?.textContent).toContain("Change status");
+    expect(find(trigger).textContent).toContain("Planning");
+    if (phone) expect(find(".status-fold").textContent).not.toContain("Planning");
+    await click(trigger);
+    expect(find(trigger).getAttribute("aria-expanded")).toBe("true");
+    await click(trigger);
+    expect(find(trigger).getAttribute("aria-expanded")).toBe("false");
+    expect(writes).toEqual([]);
+    await click(trigger);
+    await click(phone ? ".ts-col.sp-col-done" : ".status-pill-menu .sp-col-done");
+    expect(writes).toEqual([{ status: "done" }]);
+  });
+}

@@ -1918,6 +1918,16 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .details-upper { flex: 1; overflow-y: auto; min-height: 0; }
 .details-heading { justify-content: space-between; flex: none; display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2h) var(--sp-5); border-bottom: 1px solid var(--border); }
 .details-intro { padding: var(--sp-3) var(--sp-5) 0; }
+.details-intro .status-pill { display: block; }
+.details-intro .status-pill .select-value { flex: 1; justify-content: space-between; white-space: normal; }
+.details-intro .status-pill .select-trigger, .ticket-sheet .ts-controls .change-status {
+  width: 100%; min-height: var(--tap); padding: var(--sp-3) var(--sp-4); border: 1px solid var(--border);
+  background: var(--surface); color: var(--text); font-size: var(--fs-md); font-weight: 600; border-radius: var(--r-md);
+  -webkit-tap-highlight-color: transparent;
+}
+.details-intro .status-pill .select-trigger:hover, .ticket-sheet .ts-controls .change-status:hover { border-color: var(--border-strong); }
+.details-intro .status-pill .select-trigger:active, .ticket-sheet .ts-controls .change-status:active { background: var(--surface-2); }
+.details-intro .status-pill .select-trigger:focus-visible, .ticket-sheet .ts-controls .change-status:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .details-intro .title-input { min-width: 0; width: 100%; field-sizing: content; resize: none; overflow-wrap: anywhere; }
 .details-upper:has(.desc-edit), .details-desc:has(.desc-edit) { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .details-pinned, .ticket-status { display: flex; flex-direction: column; padding: var(--sp-5); gap: var(--sp-3); }
@@ -5424,7 +5434,7 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .ticket-sheet .ts-body { flex: 1; min-height: 0; overflow-y: auto; padding-top: var(--sp-3); }
   .ticket-sheet .ts-body > * { flex: none; }
   .ticket-sheet .ts-body .ts-details:has(.editing) { display: flex; flex: 1; min-height: 0; margin-bottom: 0; }
-  .ts-controls { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-3); }
+  .ts-controls { display: flex; flex-direction: column; gap: var(--sp-2); margin-bottom: var(--sp-3); }
   .ts-controls .ts-row { min-width: 0; width: auto; border: 0; padding: 0; gap: var(--sp-2); overflow-wrap: anywhere; }
   .ts-controls .ts-row:first-child { margin-right: auto; }
   .ts-controls .ts-row-value { max-width: none; }
@@ -7441,7 +7451,7 @@ button.composer-old:hover { color: var(--text); }
 .ts-title button { flex: none; }
 .ticket-sheet .ts-title button { min-height: var(--tap); }
 .ts-rows summary { cursor: pointer; border-top: 1px solid var(--border); padding-block: var(--sp-3); min-height: var(--tap); font-size: var(--fs-md); }
-.ts-row[aria-expanded="true"] svg { transform: rotate(90deg); }
+.change-status[aria-expanded="true"] svg { transform: rotate(180deg); }
 .ts-body { display: flex; flex-direction: column; padding: 0 var(--sp-5) var(--sp-5); }
 /* Description and work details use the full sheet width. */
 .ts-details { margin: 0 calc(-1 * var(--sp-5)) var(--sp-3); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }

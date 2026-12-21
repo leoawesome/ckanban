@@ -11,16 +11,16 @@ const hintOf = (id: Status, hint: string) => (id === "done" ? "Finished, then on
  * opens Move to, every column with its hint and the current one ticked; one click moves the ticket (`onPick` gets the
  * status to save, as the Status picker's). Phones move the ticket in the title's sheet (TicketSheet.tsx).
  */
-export function StatusPill({ ticket, onPick, paused }: { ticket: Ticket; paused?: boolean; onPick: (status: Status) => void }) {
+export function StatusPill({ ticket, onPick, paused, details }: { details?: boolean; ticket: Ticket; paused?: boolean; onPick: (status: Status) => void }) {
   const here = boardColumnOf(ticket);
   const label = paused ? "Paused" : STATUS_MENU.find((c) => c.id === here)?.label ?? here;
   const pick = (id: Status) => {
     if (id !== here) onPick(menuPick(ticket, id));
   };
   return (
-    <Select className={`status-pill sp-col-${here}`} menuClassName="status-pill-menu" menuMaxHeight={480} ariaLabel={paused ? "Paused. Move to" : `Column: ${label}. Move to`} value={here}
+    <Select className={`status-pill sp-col-${here}`} menuClassName="status-pill-menu" menuMaxHeight={480} ariaLabel={details ? `Change status: ${label}` : paused ? "Paused. Move to" : `Column: ${label}. Move to`} value={here}
       options={STATUS_MENU.map((c) => ({ value: c.id, label: c.label, hint: hintOf(c.id, c.hint) }))} onChange={pick}
-      renderValue={() => <><span className="sp-dot" aria-hidden />{label}</>}
+      renderValue={() => details ? <><span>Change status</span><span>{label}</span></> : <><span className="sp-dot" aria-hidden />{label}</>}
       renderOption={(o, selected) => (
         <span className={`sp-opt sp-col-${o.value}${selected ? " current" : ""}`}>
           <span className="sp-dot" aria-hidden />

@@ -3,7 +3,7 @@ import { api, type HelpKind } from "../../lib/api";
 import { chipText, type ContextView } from "../chat/contextText";
 import { HELP_ITEMS, type HelpState } from "../../app/HelpMenu";
 import { messageHash, useHelper } from "../helper/helper";
-import { PinIcon, CheckIcon, ChevronRightIcon } from "../../components/icons";
+import { PinIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon } from "../../components/icons";
 import { Modal } from "../../components/Modal";
 
 /** The helper's line about this ticket's open wait (the Inbox's "Urgent: Phone 14:02; …") and its message, while the helper is on. */
@@ -105,8 +105,8 @@ export function TicketSheet({ title, desk, details, columns, current, onMove, on
         {!editing && !renaming && <>
           <div className="ts-controls">
             <div className="ts-row static">{face}<span>{teammate}</span></div>
-            <button aria-label={`Column: ${column}`} ref={moveButton} type="button" className="ts-row" aria-expanded={moving} onClick={() => setMoving(!moving)}>
-              <span className="ts-row-value">{column} <ChevronRightIcon size={12} /></span>
+            <button aria-label={`Change status: ${column}`} ref={moveButton} type="button" className="ts-row change-status" aria-expanded={moving} onClick={() => setMoving(!moving)}>
+              <span>Change status</span><span className="ts-row-value">{column} <ChevronDownIcon size={12} /></span>
             </button>
           </div>
           {moving && (
