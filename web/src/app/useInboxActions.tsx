@@ -4,7 +4,7 @@ import { toast } from "../components/toast";
 import { noteOwnAction } from "../features/helper/sounds";
 import { snoozeBody, snoozeUntil, snoozeWords, type SnoozeLength } from "../lib/snooze";
 
-/** Inbox triage on any board: Done, snooze, snooze all and open (moved from App.tsx). */
+/** Inbox triage on any board: Done, snooze, snooze all, track only and open (moved from App.tsx). */
 export function useInboxActions({
   loadInbox, loadTickets, move, openTicket, setError, setInbox, setSlug, setSnoozed, setTickets, slug, slugRef,
 }: {
@@ -64,6 +64,25 @@ export function useInboxActions({
     }
     loadInbox();
   };
+  /** Track only (a Need me row's ⋯): the row leaves at once; Undo turns tracking off again, with no alert. */
+  const inboxTrack = async (i: InboxItem) => {
+    const id = `${i.profile}/${i.id}`;
+    noteOwnAction(id);
+    setInbox((l) => l.filter((x) => x !== i));
+    setSnoozed((l) => l.filter((x) => x !== i));
+    const merge = (t: Ticket) => { if (i.profile === slugRef.current) setTickets((ts) => ts.map((x) => (x.id === t.id ? { ...x, ...t } : x))); };
+    if (i.profile === slug) setTickets((ts) => ts.map((t) => (t.id === i.id ? { ...t, attention: null } : t)));
+    try {
+      merge(await api.updateTicket(i.profile, i.id, { tracking: true }));
+      toast(<>Tracking only: <b>{i.title}</b> stays on the board and won't ask for you.</>, {
+        action: { label: "Undo", run: () => { noteOwnAction(id); void api.updateTicket(i.profile, i.id, { tracking: false }).then((t) => { merge(t); loadInbox(); }, (e: any) => setError(`Couldn't turn tracking off: ${e.message}`)); } },
+      });
+    } catch (e: any) {
+      setError(`Couldn't track the ticket: ${e.message}`);
+      if (i.profile === slugRef.current) loadTickets(i.profile).catch(() => {});
+    }
+    loadInbox();
+  };
   /** Snooze all (the Inbox's Older group): each for a day, one toast with one Undo. */
   const inboxSnoozeAll = async (list: InboxItem[]) => {
     if (!list.length) return;
@@ -102,5 +121,5 @@ export function useInboxActions({
     if (board !== slug) setSlug(board);
     openTicket(id, board);
   };
-  return { inboxDone, inboxSnooze, inboxSnoozeAll, openFrom };
+  return { inboxDone, inboxSnooze, inboxSnoozeAll, inboxTrack, openFrom };
 }

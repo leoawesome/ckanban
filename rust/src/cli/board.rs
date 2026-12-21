@@ -474,11 +474,18 @@ pub fn ticket(argv: &[String], c: &Client) -> R<()> {
                     }
                     patch.insert("showOnBoard".into(), json!(show == "true"));
                 }
+                // Tracking only: on the board, never asking for the user, until turned off.
+                if let Some(on) = p.str("tracking") {
+                    if on != "true" && on != "false" {
+                        return Err("--tracking must be true or false".into());
+                    }
+                    patch.insert("tracking".into(), json!(on == "true"));
+                }
                 if let Some(ai) = provider_flag(&p)? {
                     patch.insert("provider".into(), ai);
                 }
                 if patch.is_empty() {
-                    return Err("nothing to change: pass --title, --body, --status, --mode, --needs, --tags or --show-on-board".into());
+                    return Err("nothing to change: pass --title, --body, --status, --mode, --needs, --tags, --show-on-board or --tracking".into());
                 }
             }
             let tk = c.req("PATCH", &t(&slug, Some(tid)), Some(&Value::Object(patch)), &[], false)?;

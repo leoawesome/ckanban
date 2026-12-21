@@ -3,7 +3,7 @@ import { useOwnerName } from "../../hooks/botNames";
 import { Fragment, memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { newestArtifact, safeHref, waitsForSlot, type SessionMessage, type Ticket } from "../../lib/api";
 import { digestPreview } from "../huddle/huddleText";
-import { ClockIcon, CloseIcon, ExternalIcon, PinIcon } from "../../components/icons";
+import { ClockIcon, CloseIcon, ExternalIcon, EyeIcon, PinIcon } from "../../components/icons";
 import { FollowUpChip } from "../ticket/FollowUpChip";
 import { JobChip } from "../schedules/Jobs";
 import { useBadge } from "../schedules/jobBadges";
@@ -393,6 +393,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
       <KeyHint inset className="card-keys" keys={doneHint ? "↵ open · P pin · M move · D done · Space drag" : `↵ open${done ? "" : " · P pin"} · M move · Space drag`} />
       <div className="card-title" title={ticket.title} id={a11yId && `${a11yId}-title`}>
         {arrival.isNew && <span className="arrived-dot" role="img" aria-label="New here" title="A teammate moved this card here" />}
+        {ticket.tracking?.on && <span className="card-tracking" role="img" aria-label="Tracking only" title="Tracking only"><EyeIcon size={14} /></span>}
         {ticket.title}
       </div>
       {need && !dragging && <NeedRow ticket={ticket} need={need} />}

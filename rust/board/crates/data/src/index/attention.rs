@@ -438,7 +438,7 @@ pub fn ticket_attention(
     is_running: &dyn Fn(&str) -> bool,
     schedules: &dyn Fn() -> HashSet<String>,
 ) -> Option<Attention> {
-    if t.tool {
+    if t.tool || tracking_quiet(t) {
         return None;
     }
     let managed = t.parent_id.as_deref().and_then(|p| list.get(p)).is_some_and(|p| plan_active(p));
@@ -449,6 +449,27 @@ pub fn ticket_attention(
     let step = if t.main { oldest_step(list, &t.id, is_running) } else { None };
     let has_deletes = matches!(get(s, "pendingScheduleDeletes"), Some(Value::Array(a)) if !a.is_empty());
     attention_for(t, s, running, &Opts { managed, plan_complete, huddle, step, schedules: has_deletes.then(schedules) })
+}
+
+/// Tracking only (`tracking: {on, since, wokeAt}`): the user keeps the ticket on the board for an offline job and
+/// it never asks for them, through every edit, run, message and move, until someone turns it off.
+pub fn tracking_on(t: &Tk) -> bool {
+    truthy(get(t.get("tracking"), "on"))
+}
+
+/// A follow-up that came due on a tracked ticket (its wake, `tracking.wokeAt`, or a missed one, `followUp.missedAt`)
+/// and that the user hasn't opened since: the one time a tracked ticket asks for them. Opening the ticket
+/// (`tracking.seenAt`, written by `POST .../seen`) or turning tracking on again quiets it.
+pub fn tracking_break(t: &Tk) -> Option<String> {
+    let tr = t.get("tracking");
+    let woke = get_str(tr, "wokeAt").unwrap_or("").max(get_str(t.get("followUp"), "missedAt").unwrap_or(""));
+    let quiet_since = get_str(tr, "seenAt").unwrap_or("").max(get_str(tr, "since").unwrap_or(""));
+    (!woke.is_empty() && woke > quiet_since).then(|| woke.to_string())
+}
+
+/// The ticket is tracked and no follow-up breaks through: no Need me reason, no count, no alert.
+pub fn tracking_quiet(t: &Tk) -> bool {
+    tracking_on(t) && tracking_break(t).is_none()
 }
 
 /// `snoozeKey`.
@@ -561,6 +582,33 @@ mod tests {
         assert_eq!(huddle_ask(Some(&json!({"closeRequest": true, "closeAsk": null, "learnings": 1}))).as_deref(), Some("Review 1 learning"));
         let held = json!({"closeRequest": true, "closeAsk": "Huddle stays open: a hand-in waits for your decision", "tagged": 1});
         assert_eq!(huddle_ask(Some(&held)).as_deref(), Some("Huddle stays open: a hand-in waits for your decision"));
+    }
+
+    #[test]
+    fn tracking_only_keeps_a_ticket_quiet_until_a_follow_up_comes_due() {
+        let l = board(vec![]);
+        let none = |_: &str| false;
+        let at = |t: Value, s: Option<Value>| ticket_attention(&l, &tk(t), s.as_ref(), false, None, &none, &HashSet::new).map(|a| a.label);
+        let on = json!({"on": true, "since": "2026-12-01T00:00:00.000Z"});
+        // Untracked: asks as before.
+        assert_eq!(at(json!({"id": "a", "status": "review"}), None).as_deref(), Some("Ready for review"));
+        // Tracked: every kind of change still asks nothing (a new message, a run, an outcome, a move).
+        let msg = json!({"lastMessage": {"role": "assistant", "at": "2026-12-05T00:00:00.000Z"}, "openQuestions": 2});
+        for t in [
+            json!({"id": "a", "status": "review", "tracking": on}),
+            json!({"id": "a", "status": "review", "tracking": on, "lastRunAt": "2026-12-05T00:00:00.000Z", "outcome": "failed"}),
+            json!({"id": "a", "status": "planning", "tracking": on, "outcome": "needs_input"}),
+            json!({"id": "a", "status": "ready", "tracking": on, "outcome": "blocked"}),
+        ] {
+            assert_eq!(at(t.clone(), Some(msg.clone())), None, "{t}");
+        }
+        // A follow-up woke it: its request shows until the user opens the ticket.
+        let woke = json!({"on": true, "since": "2026-12-01T00:00:00.000Z", "wokeAt": "2026-12-06T00:00:00.000Z"});
+        assert_eq!(at(json!({"id": "a", "status": "review", "tracking": woke}), None).as_deref(), Some("Ready for review"));
+        assert_eq!(at(json!({"id": "a", "status": "review", "tracking": {"on": true, "since": "2026-12-01T00:00:00.000Z", "wokeAt": "2026-12-06T00:00:00.000Z", "seenAt": "2026-12-06T00:01:00.000Z"}}), None), None);
+        // A missed follow-up breaks through too.
+        let missed = json!({"id": "a", "status": "review", "tracking": on, "followUp": {"dueAt": "2026-12-06T00:00:00.000Z", "missedAt": "2026-12-07T00:00:00.000Z"}});
+        assert_eq!(at(missed, None).as_deref(), Some("Missed follow-up"));
     }
 
     #[test]

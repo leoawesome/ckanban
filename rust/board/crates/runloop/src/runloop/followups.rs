@@ -134,7 +134,15 @@ impl RunLoop {
         }
         let text = crate::prompts::chat::follow_up_wake_prompt(&pticket, now, manual);
         let log = log_follow_up(&Self::log_of(&t), json!({ "at": iso(now), "kind": "woke", "dueAt": due, "note": f.get("note").cloned().unwrap_or(Value::Null) }));
-        self.patch(slug, id, obj(json!({ "followUp": null, "followUpLog": log })))?;
+        let mut woke = obj(json!({ "followUp": null, "followUpLog": log }));
+        // Tracking only: this follow-up's request is the one time the ticket asks for the user (`tracking_break`).
+        if crate::index::attention::tracking_on(&t)
+            && let Some(Value::Object(mut tr)) = t.get("tracking").cloned()
+        {
+            tr.insert("wokeAt".into(), Value::String(iso(now)));
+            woke.insert("tracking".into(), Value::Object(tr));
+        }
+        self.patch(slug, id, woke)?;
         match self.chat(slug, id, &text, ChatOptions { follow_up: true, ..Default::default() }) {
             Ok(t) => Ok(t),
             Err(e) => {

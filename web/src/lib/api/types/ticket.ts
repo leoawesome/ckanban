@@ -353,6 +353,8 @@ export interface Ticket {
   } | null;
   /** false: automatic continues after the usage limit are off for this ticket. */
   autoContinue?: boolean;
+  /** Tracking only: on the board, never in Need me and never alerted, until turned off (a follow-up still comes). */
+  tracking?: { on: true; since: string; wokeAt?: string; seenAt?: string } | null;
   /** The user's per-ticket skip of the board's done check. */
   skipDoneCheck?: boolean | null;
   /** The board's done checks of this ticket, oldest first (contracts: ticket.schema.json doneChecks). */

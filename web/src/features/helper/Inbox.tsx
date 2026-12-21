@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ButtonHTMLAttributes } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes } from "react";
 import { openedAt, shouldPulse } from "../board/cardState";
 import type { InboxItem } from "../../lib/api";
 import { useLayer } from "../../lib/layers";
@@ -53,10 +53,24 @@ export function ShowMore({ total, shown, className = "", ...rest }: { total: num
  * The ⋯ next to a row's one button: the row's other actions (Snooze, ...) in a small menu, a bottom sheet on a phone.
  * Shown where there is no hover to reveal them (the Inbox on touch screens).
  */
-export function RowMore({ label, actions }: { label: string; actions: { label: string; title?: string; run: () => void }[] }) {
+export function RowMore({ label, actions }: { label: string; actions: { label: string; title?: string; sub?: string; sep?: boolean; run: () => void }[] }) {
   const [open, setOpen] = useState(false);
+  // Opens upward when the list (or the window) has no room for it below, e.g. on the last row.
+  const [up, setUp] = useState(false);
   const root = useRef<HTMLSpanElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
   useLayer(() => setOpen(false), { active: open });
+  useLayoutEffect(() => {
+    if (!open) return setUp(false);
+    const m = menu.current;
+    if (!m || m.closest(".menu-sheet")) return;
+    let limit = window.innerHeight;
+    for (let p = m.parentElement; p; p = p.parentElement) {
+      if (/(auto|scroll|hidden)/.test(getComputedStyle(p).overflowY)) { limit = Math.min(limit, p.getBoundingClientRect().bottom); break; }
+    }
+    const r = m.getBoundingClientRect();
+    if (r.bottom > limit && root.current && root.current.getBoundingClientRect().top - r.height > 0) setUp(true);
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
@@ -73,11 +87,14 @@ export function RowMore({ label, actions }: { label: string; actions: { label: s
       </button>
       {open && (
         <MenuSheet onClose={() => setOpen(false)}>
-          <div className="inbox-menu row-more-menu" role="menu">
+          <div className={`inbox-menu row-more-menu${up ? " up" : ""}`} role="menu" ref={menu}>
             {actions.map((a) => (
-              <button key={a.label} className="menu-item" title={a.title} onClick={() => { setOpen(false); a.run(); }}>
-                <span className="menu-label">{a.label}</span>
-              </button>
+              <Fragment key={a.label}>
+                {a.sep && <div className="menu-sep" role="separator" />}
+                <button className="menu-item" title={a.title} onClick={() => { setOpen(false); a.run(); }}>
+                  <span className="menu-label">{a.label}{a.sub && <small className="menu-sub">{a.sub}</small>}</span>
+                </button>
+              </Fragment>
             ))}
           </div>
         </MenuSheet>
@@ -97,6 +114,8 @@ export interface InboxProps {
   /** len: how long (Snooze and the s key: a day). */
   onSnooze: (i: InboxItem, on: boolean, len?: SnoozeLength) => void;
   onSnoozeAll: (list: InboxItem[]) => void;
+  /** Tracking only: keep the ticket on the board and stop asking until the user turns it off. */
+  onTrack?: (i: InboxItem) => void;
   helper?: InboxHelper;
 }
 
@@ -177,7 +196,7 @@ export function Inbox({ items, snoozed = [], openRequest, ...rest }: InboxProps 
  * ↑↓ move, Enter opens, d marks done, s snoozes (or unsnoozes; on the Older row: snoozes them all), Esc closes.
  * Drawn in the desktop popover (onClose closes it) and on the phone's Inbox tab (`page`).
  */
-export function InboxList({ inboxState, retryInbox, items, snoozed = [], onPick, onMarkDone, onSnooze, onSnoozeAll, helper, onClose, focusRequest, page: onPage }: InboxProps & {
+export function InboxList({ inboxState, retryInbox, items, snoozed = [], onPick, onMarkDone, onSnooze, onSnoozeAll, onTrack, helper, onClose, focusRequest, page: onPage }: InboxProps & {
   onClose?: () => void;
   /** Non-zero: focus the first entry once it is on screen (a frame later can still be too early). */
   focusRequest?: number;
@@ -271,6 +290,7 @@ export function InboxList({ inboxState, retryInbox, items, snoozed = [], onPick,
     const longer = [
       { label: "Snooze for a week", title: "Hide it for a week, or until something changes", run: () => clear(key, () => onSnooze(i, true, "week")) },
       { label: "Snooze until I unsnooze", title: "Hide it until you unsnooze it, or until something changes", run: () => clear(key, () => onSnooze(i, true, "forever")) },
+      ...(onTrack ? [{ label: "Track only", sub: "Keep it on the board, stop asking until I turn it off", sep: true, title: "Tracking only: it stays on the board and never asks for you; follow-ups still come", run: () => clear(key, () => onTrack(i)) }] : []),
     ];
     const primary = marksDone(i) ? markDone : open;
     const line = helper?.status?.on ? helper.status.lines[key] : undefined;

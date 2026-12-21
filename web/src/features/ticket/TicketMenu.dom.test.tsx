@@ -107,3 +107,23 @@ test("arrow keys move through quick buttons and rows, wrapping round", () => {
     done();
   }
 });
+
+test("Tracking only is a switch in the This ticket group", () => {
+  let flips = 0;
+  const { done } = open({ ticket: { id: "t_2", status: "review", runCount: 1, tracking: { on: true, since: "2026-12-22T00:00:00.000Z" } } as unknown as Ticket, tracking: () => flips++ });
+  try {
+    const menu = document.querySelector(".ticket-menu")!;
+    const groups = [...menu.querySelectorAll(".tm-group")];
+    const mine = groups[groups.length - 1]!;
+    expect([...menu.querySelectorAll(".tm-head")].pop()!.textContent).toBe("This ticket");
+    const sw = mine.querySelector<HTMLButtonElement>("[role=menuitemcheckbox]")!;
+    expect(sw.textContent).toContain("Tracking only");
+    expect(sw.textContent).toContain("Stays on the board, never asks for you. Follow-ups still come.");
+    expect(sw.getAttribute("aria-checked")).toBe("true");
+    expect(sw.querySelector(".tm-switch.on")).not.toBeNull();
+    act(() => sw.click());
+    expect(flips).toBe(1);
+  } finally {
+    done();
+  }
+});

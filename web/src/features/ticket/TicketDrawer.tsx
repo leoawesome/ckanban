@@ -683,6 +683,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const menu = <TicketMenu ticket={ticket} working={working} onPick={phone ? () => setSheet(null) : undefined} live={!!(ticket.terminalOpen || linked?.live)}
     runSettings={{ value: settings.effective.text, disabled: locked, pause: pause && !pending && !stopping ? changeRun : undefined, onOpen: () => setDeskPanel("switch") }}
     doneCheck={profile.doneCheck?.trim() ? () => act(() => api.updateTicket(slug, ticket.id, { skipDoneCheck: !ticket.skipDoneCheck })) : undefined}
+    tracking={ticket.tool ? undefined : () => act(() => api.updateTicket(slug, ticket.id, { tracking: !ticket.tracking?.on }))}
     onBranch={() => setConfirmBranch(true)} canBranch={ai.capabilities.branch}
     onMoveToBoard={moveTo?.boards.length ? () => setMoving(ticket.id) : undefined}
     onCheckPr={() => act(() => api.checkPr(slug, ticket.id))}

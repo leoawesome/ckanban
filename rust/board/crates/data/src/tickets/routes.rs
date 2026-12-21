@@ -962,6 +962,12 @@ impl Writes {
             }
             patch.insert("freshChat".into(), v.clone());
         }
+        if let Some(v) = b.get("tracking") {
+            if !v.is_boolean() {
+                return Err(bad("tracking must be true or false"));
+            }
+            patch.insert("tracking".into(), v.clone());
+        }
         if let Some(v) = b.get("skipDoneCheck") {
             if req.not_user() || req.huddle {
                 return Err((403, "only the user can skip a ticket's done check".into()));
@@ -1441,8 +1447,18 @@ impl Writes {
         if reminded {
             self.tickets.bus.emit_json(serde_json::json!({ "type": "helper.updated" }));
         }
-        let t = self.tickets.get(slug, id).ok_or_else(|| bad(format!("ticket {id} not found")))?;
+        let mut t = self.tickets.get(slug, id).ok_or_else(|| bad(format!("ticket {id} not found")))?;
         let now_ms = ckanban_core::time::now_ms();
+        // Tracking only: the user opened the follow-up's request, so the ticket goes quiet again.
+        if !auto
+            && crate::index::attention::tracking_break(&t).is_some()
+            && let Some(Value::Object(mut tr)) = t.get("tracking").cloned()
+        {
+            tr.insert("seenAt".into(), ckanban_core::time::iso(now_ms).into());
+            let mut p = Map::new();
+            p.insert("tracking".into(), Value::Object(tr));
+            t = self.tickets.patch(slug, id, p)?;
+        }
         let recent = !reminded && t.get("seenAt").and_then(Value::as_str).and_then(ckanban_core::time::parse_date).is_some_and(|at| now_ms - at < 5.0 * 60_000.0);
         let t = if recent {
             t

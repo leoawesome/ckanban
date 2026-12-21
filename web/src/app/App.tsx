@@ -1074,7 +1074,7 @@ export function App() {
   const desktopMore = menuItems.filter(it => !["Terminal", "Files", "Schedules", "Alerts", "Board settings"].includes(it.label));
   const menuFooter = version && version.version !== "dev" ? `ckanban v${version.version} · by Leo` : "by Leo";
   const {
-    inboxDone, inboxSnooze, inboxSnoozeAll, openFrom: openInboxTicket,
+    inboxDone, inboxSnooze, inboxSnoozeAll, inboxTrack, openFrom: openInboxTicket,
   } = useInboxActions({
     loadInbox, loadTickets, move, setError, setInbox, setSlug, setSnoozed, setTickets, slug, slugRef,
     openTicket: (id, board) => openTicket(id, board, phone && (msgRoute ? "message" : "inbox")),
@@ -1100,6 +1100,7 @@ export function App() {
     onMarkDone: (i: InboxItem) => void inboxDone(i),
     onSnooze: (i: InboxItem, on: boolean, len?: SnoozeLength) => void inboxSnooze(i, on, len),
     onSnoozeAll: (l: InboxItem[]) => void inboxSnoozeAll(l),
+    onTrack: (i: InboxItem) => void inboxTrack(i),
   };
   // A navigation tab: Team opens on what is new (live huddles first, then lessons the board saved), and
   // Alerts or a message page covering the tabs is left the way ‹ Board does.
@@ -1216,7 +1217,8 @@ export function App() {
   const active = panels.state.open;
   const total = alerts + inbox.length;
   // The dock's red count: cards in this board's Need me.
-  const needMe = useMemo(() => visibleTickets.filter(t => boardColumnOf(t) === "review").length, [visibleTickets]);
+  // Tracked tickets (Tracking only) keep their place in the column but never count as needing you.
+  const needMe = useMemo(() => visibleTickets.filter(t => boardColumnOf(t) === "review" && !t.tracking?.on).length, [visibleTickets]);
   const teamOpen = active === "team" || phoneTab === "team";
   const compactSearch = phone && !msgRoute && phoneSearch && phoneTab === "board";
   return (

@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { copy, type Ticket } from "../../lib/api";
 import { useDeskName } from "./DeskName";
-import { AtIcon, BoardIcon, BranchIcon, CheckIcon, ChevronRightIcon, CopyIcon, HuddleIcon, InfoIcon, MoreIcon, MoveIcon, PauseIcon, RefreshIcon, ShieldCheckIcon, SparkIcon, TrashIcon } from "../../components/icons";
+import { AtIcon, BoardIcon, BranchIcon, CheckIcon, ChevronRightIcon, CopyIcon, EyeIcon, HuddleIcon, InfoIcon, MoreIcon, MoveIcon, PauseIcon, RefreshIcon, ShieldCheckIcon, SparkIcon, TrashIcon } from "../../components/icons";
 import { useLayer } from "../../lib/layers";
 import { MenuSheet } from "../../components/MenuSheet";
 
@@ -10,7 +10,7 @@ import { MenuSheet } from "../../components/MenuSheet";
  * "Get help" and the ticket itself (move, PR check, delete). A group with nothing in it is left out.
  * ↑↓ move through every item, Esc closes only the menu.
  */
-export function TicketMenu({ onPick, runSettings, ticket, working, live, onBranch, onMoveToBoard, onCheckPr, onDelete, onHuddle, onCarry, onInvite, meetingOpen, onContext, doneCheck, canBranch = true }: {
+export function TicketMenu({ onPick, runSettings, ticket, working, live, onBranch, onMoveToBoard, onCheckPr, onDelete, onHuddle, onCarry, onInvite, meetingOpen, onContext, doneCheck, tracking, canBranch = true }: {
   onPick?: () => void;
   /** Opens the same staged settings as the avatar. */
   runSettings?: { pause?: () => void; disabled?: boolean; value: string; onOpen: () => void };
@@ -33,6 +33,8 @@ export function TicketMenu({ onPick, runSettings, ticket, working, live, onBranc
   onDelete: () => void;
   /** Turn the per-ticket skip of the board's done check on or off (missing: the board has no check). */
   doneCheck?: () => void;
+  /** Turn Tracking only on or off (stays on the board, never asks for the user). */
+  tracking?: () => void;
   /** The ticket's AI can copy its conversation into a new ticket (its `branch` capability); default yes. */
   canBranch?: boolean;
 }) {
@@ -175,7 +177,15 @@ export function TicketMenu({ onPick, runSettings, ticket, working, live, onBranc
                 </button>
               )}
             </Group>}
-            <Group>
+            <Group title={tracking ? "This ticket" : undefined}>
+              {tracking && (
+                <button role="menuitemcheckbox" aria-checked={!!ticket.tracking?.on} className="menu-item" onClick={tracking}
+                  title="Keep it on the board without Need me or alerts until you turn it off">
+                  <span className="menu-icon" aria-hidden><EyeIcon size={14} /></span>
+                  <span className="menu-label">Tracking only<small className="menu-sub">Stays on the board, never asks for you. Follow-ups still come.</small></span>
+                  <span className={`tm-switch${ticket.tracking?.on ? " on" : ""}`} aria-hidden />
+                </button>
+              )}
               {moveBoard && (
                 <button role="menuitem" className="menu-item" disabled={working}
                   title={working ? wait : "Send this ticket to the Backlog of another board"} onClick={pick(onMoveToBoard!)}>

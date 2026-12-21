@@ -720,6 +720,16 @@ impl Tickets {
         if let Some(v) = patch.get("skipDoneCheck") {
             clean.insert("skipDoneCheck".into(), if truthy(Some(v)) { Value::Bool(true) } else { Value::Null });
         }
+        // Tracking only: on keeps what is there (turning it on again doesn't hide a follow-up's request), off clears it.
+        if let Some(v) = patch.get("tracking") {
+            if truthy(Some(v)) {
+                if !crate::index::attention::tracking_on(&current) || crate::index::attention::tracking_break(&current).is_some() {
+                    clean.insert("tracking".into(), json!({ "on": true, "since": now() }));
+                }
+            } else if current.get("tracking").is_some_and(|x| !x.is_null()) {
+                clean.insert("tracking".into(), Value::Null);
+            }
+        }
         if let Some(v) = patch.get("shapeCheck") {
             clean.insert("shapeCheck".into(), if truthy(Some(v)) { Value::Bool(true) } else { Value::Null });
         }

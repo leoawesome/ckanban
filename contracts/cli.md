@@ -261,7 +261,7 @@ stdout: `VERSION` alone, e.g. `0.18.1`. From source it prints `dev` (the build d
   ckanban ticket routines ID [JSON]   View or change bot routines
   ckanban ticket bots   List saved bot IDs and availability
   ckanban ticket create --title <t> [--kind <kind>] [--body <md> | --body-file <f>] [--status <s>] [--mode interview|auto] [--needs <r1,r2>] [--tags <t1,t2>] [--teammate <bot-id>] [--provider claude|codex|gemini|grok]
-  ckanban ticket update <id> [--title <t>] [--body <md> | --body-file <f>] [--status <s>] [--mode <m>] [--needs <r1,r2>] [--tags <t1,t2>] [--show-on-board true|false] [--provider claude|codex|gemini|grok|default]
+  ckanban ticket update <id> [--title <t>] [--body <md> | --body-file <f>] [--status <s>] [--mode <m>] [--needs <r1,r2>] [--tags <t1,t2>] [--show-on-board true|false] [--tracking true|false] [--provider claude|codex|gemini|grok|default]
   ckanban ticket move <id> <status>
   ckanban ticket chat <id> <message>
   ckanban ticket comment <id> <text>
@@ -481,10 +481,10 @@ Prints the Team response as JSON. Use a botId from teammates as the value of --t
 - Route: `POST /api/profiles/<slug>/tickets` body `{ title, body (default ""), status (default "backlog"), mode (default "interview"), needs? (only when non-empty), tags? (only when non-empty) }`. No `x-ckanban-run` (the CLI refuses inside runs anyway).
 - Text: `Created <id> on <slug> in <status> (<mode> mode): <title>`.
 
-### `ckanban ticket update <id> [--title <t>] [--body ...] [--status <s>] [--mode <m>] [--needs ...] [--tags ...] [--show-on-board true|false] [--provider claude|codex|gemini|grok|default]`
+### `ckanban ticket update <id> [--title <t>] [--body ...] [--status <s>] [--mode <m>] [--needs ...] [--tags ...] [--show-on-board true|false] [--tracking true|false] [--provider claude|codex|gemini|grok|default]`
 
-- Builds a patch: `title` (only if non-blank, trimmed), `body` (if given, even empty), `status`, `mode`, `needs` (if given, even empty), `tags` (if given), `showOnBoard` (must be literally `true` or `false`, else error `--show-on-board must be true or false`), `provider` (`claude`, `codex`, `gemini` or `grok`; `default` sends null: the ticket inherits its AI again; anything else: error `--provider must be claude, codex, gemini, grok, or default`). Once the ticket has a conversation, a change of AI hands it off (a new chat with a summary, the old chat kept; no extra flag; 409 while it runs or when the new AI isn't set up or is at its limit; see api.md "Hand-off to another AI").
-- Empty patch: error `nothing to change: pass --title, --body, --status, --mode, --needs, --tags or --show-on-board`.
+- Builds a patch: `title` (only if non-blank, trimmed), `body` (if given, even empty), `status`, `mode`, `needs` (if given, even empty), `tags` (if given), `showOnBoard` (must be literally `true` or `false`, else error `--show-on-board must be true or false`), `tracking` (`--tracking true|false`, else error `--tracking must be true or false`), `provider` (`claude`, `codex`, `gemini` or `grok`; `default` sends null: the ticket inherits its AI again; anything else: error `--provider must be claude, codex, gemini, grok, or default`). Once the ticket has a conversation, a change of AI hands it off (a new chat with a summary, the old chat kept; no extra flag; 409 while it runs or when the new AI isn't set up or is at its limit; see api.md "Hand-off to another AI").
+- Empty patch: error `nothing to change: pass --title, --body, --status, --mode, --needs, --tags, --show-on-board or --tracking`.
 - Missing id: error `usage: ckanban ticket update <id> [--title ...]`.
 - Route: `PATCH /api/profiles/<slug>/tickets/<id>` with the patch.
 - Text: `Updated <ticketLine>`.
@@ -742,7 +742,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `search_chat` | GET `{p}/chat/search?q=&ticket=&tools=1` | search earlier chat messages of a ticket |
 | `read_chat` | GET `{p}/chat/read?ref=&before=&after=` | messages around a `search_chat` hit |
 | `create_ticket` | POST `{t}` | create a ticket (optionally a main ticket that gathers others) |
-| `update_ticket` | PATCH `{t}/{id}` | change title, body, status, mode, deps, needs, tags (addTags extends the list), pinned, plan link, showOnBoard; `oneSession` from a main ticket's own run asks to run as one session |
+| `update_ticket` | PATCH `{t}/{id}` | change title, body, status, mode, deps, needs, tags (addTags extends the list), pinned, plan link, showOnBoard, tracking; `oneSession` from a main ticket's own run asks to run as one session |
 | `move_ticket` | PATCH `{t}/{id}` body `{status}` | move a ticket to a column |
 | `suggest_tags` | GET `{t}/{id}`, PATCH `{t}/{id}` body `{suggestedTags}` | suggest tags the user keeps or drops |
 | `answer_review` | PATCH `{t}/{id}` body `{reviewAnswers}` | mark the user's sent line comments fixed or open |
@@ -828,7 +828,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `search_chat` | `profile` string, `query`* string, `ticket` string, `includeTools` boolean | yes |
 | `read_chat` | `profile` string, `ref`* string, `before` number, `after` number | yes |
 | `create_ticket` | `profile` string, `title`* string, `body` string, `status` string (backlog\|planning\|ready\|in_progress\|review\|done), `mode` string (interview\|auto), `key` string, `dependsOn` string[], `needs` string[], `tags` string[], `kind` string (explore\|design\|build\|test\|review\|fix\|group\|round\|with_you), `partOf` string, `model` string, `effort` string (low\|medium\|high\|xhigh\|max\|none\|minimal\|ultra), `provider` string (claude\|codex\|gemini\|grok), `teammate` string, `partOfThisTicket` boolean, `main` boolean, `gather` object[], `newGroup` string |  |
-| `update_ticket` | `profile` string, `id`* string, `title` string, `body` string, `status` string (backlog\|planning\|ready\|in_progress\|review\|done), `mode` string (interview\|auto), `dependsOn` string[], `needs` string[], `tags` string[], `release` boolean, `showOnBoard` boolean, `oneSession` boolean, `addTags` string[] |  |
+| `update_ticket` | `profile` string, `id`* string, `title` string, `body` string, `status` string (backlog\|planning\|ready\|in_progress\|review\|done), `mode` string (interview\|auto), `dependsOn` string[], `needs` string[], `tags` string[], `release` boolean, `showOnBoard` boolean, `oneSession` boolean, `addTags` string[], `tracking` boolean |  |
 | `suggest_tags` | `tags`* string[], `profile` string, `id` string |  |
 | `answer_review` | `answers`* object[], `profile` string, `id` string |  |
 | `follow_up` | `after` string, `at` string, `note`* string, `cancelOnReply` boolean, `profile` string |  |

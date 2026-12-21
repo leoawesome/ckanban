@@ -190,6 +190,13 @@ describe("tickets group", () => {
     expect(updated.text).toBe(`Updated ${id}: ${id}  [backlog]  Renamed by MCP`);
     expect(await ticket(id)).toMatchObject({ title: "Renamed by MCP", tags: [] });
 
+    // Tracking only: the AI turns it on and off.
+    const tracked = await user.call("update_ticket", { id, tracking: true });
+    expect(tracked.isError).toBe(false);
+    expect((await ticket(id)).tracking).toMatchObject({ on: true });
+    await user.call("update_ticket", { id, tracking: false });
+    expect((await ticket(id)).tracking ?? null).toBeNull();
+
     const suggested = await user.call("suggest_tags", { id, tags: ["later"] });
     expect(suggested.text).toBe(`Suggested #later on ${id}: the user keeps or drops them on the board.`);
     expect((await ticket(id)).suggestedTags).toEqual(["later"]);

@@ -141,6 +141,7 @@
     "slotWait": { "$ref": "#/$defs/nullableObj" },
     "snooze": { "$ref": "#/$defs/nullableObj" },
     "important": { "type": "boolean", "description": "Legacy field, ignored." },
+    "tracking": { "type": ["object", "null"], "description": "Tracking only: {on: true, since, wokeAt?, seenAt?}. On the board, never in Need me and never alerted, except a follow-up's request (wokeAt or followUp.missedAt later than seenAt and since). Only an explicit tracking: false removes it." },
     "skipDoneCheck": { "type": ["boolean", "null"], "description": "The user's per-ticket skip of the board's done check (true; null or missing: the check applies)." },
     "runSteps": {
       "type": ["object", "null"],

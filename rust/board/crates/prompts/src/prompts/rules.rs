@@ -551,9 +551,14 @@ pub static BOARD_RULE: LazyLock<String> = LazyLock::new(|| {
     )
 });
 
+/// Tracking only: when the AI turns it on and off (`update_ticket` with `tracking`).
+pub const TRACKING_RULE: &str = "When this ticket's work ends waiting on something offline with nothing for the user to do (a quotation sent or confirmed, waiting for installation, delivery or a supplier), turn Tracking only on (`update_ticket` with `tracking: true`): the ticket stays on the board and never asks for the user, and a follow-up that comes due still reaches them. Set a follow-up too if a check-back date makes sense, and say in your reply that you did both. When the user asks for its alerts back, or real work for the user appears, turn it off (`tracking: false`).";
+
 pub static FOLLOW_UP_RULE: LazyLock<String> = LazyLock::new(|| {
     cat!(
         "If the work ends waiting on someone or something outside (a reply to an email, a person, a deploy, a file, a review), or the user asks you to check back later, set a follow-up with the ckanban `follow_up` tool: at that time the board wakes this same conversation so you can check what happened and act. Pick the time a person would (minutes for a deploy, hours for a colleague, a day or more for a customer), write in the note why and what to check then, and say in your summary when you will follow up. If nothing is needed from the user meanwhile, end with status \"done\", not \"questions\": the card keeps the follow-up and shows its time. Use `follow_up`, never Claude Code's own timers (ScheduleWakeup, CronCreate, /loop): they stop when this run ends. ",
+        TRACKING_RULE,
+        " ",
         OUTBOUND_RULE,
         " ",
         *NOTIFY_USER_RULE,
@@ -940,6 +945,14 @@ mod tests {
         }
         assert!(TITLE_RULE.contains("first proposal") && TITLE_RULE.contains("\"Improve UI\""), "{TITLE_RULE}");
         assert!(TITLE_RULE.contains("keep the title unless it no longer fits"), "{TITLE_RULE}");
+    }
+
+    #[test]
+    fn runs_and_chats_are_told_when_to_turn_tracking_on_and_off() {
+        assert!(FOLLOW_UP_RULE.contains(TRACKING_RULE));
+        for words in ["quotation sent or confirmed", "`tracking: true`", "set a follow-up too", "`tracking: false`"] {
+            assert!(TRACKING_RULE.to_lowercase().contains(&words.to_lowercase()), "{words}");
+        }
     }
 
     #[test]

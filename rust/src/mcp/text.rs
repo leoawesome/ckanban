@@ -308,6 +308,9 @@ pub fn message_result_text(r: &Value) -> String {
     if reason == Some("off") {
         return "Not sent: the user turned off \"Messages from a teammate\" in the board's notification settings.".into();
     }
+    if reason == Some("tracking") {
+        return "Not sent: this ticket is on Tracking only, so it never asks for the user. If the user really must act now, turn tracking off first (update_ticket with tracking: false), then send it.".into();
+    }
     if t(r, "urgent") {
         return urgent_result_text(r);
     }

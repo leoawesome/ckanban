@@ -18,7 +18,7 @@ use super::messages::NewMessage;
 use super::notify_settings::kind_on;
 use super::waits::{NewWait, rs, sign_in_identity, wait_identity};
 use crate::bus::BusEvent;
-use crate::index::attention::{step_wait, ticket_attention};
+use crate::index::attention::{step_wait, ticket_attention, tracking_on, tracking_quiet};
 use crate::index::family::{feature_rows, form_closed};
 use crate::index::store::BoardList;
 use crate::index::ticket::Tk;
@@ -93,6 +93,8 @@ struct StepAsk {
 #[derive(Default)]
 struct WatchState {
     tracker: Tracker,
+    /// Tickets kept quiet by Tracking only at the last look: turning it off shows what they wait on without an alert.
+    tracked: HashSet<String>,
     step_keys: HashMap<String, Vec<String>>,
     dirty: Vec<String>,
     events: Vec<Arc<BusEvent>>,
@@ -268,7 +270,7 @@ impl Watcher {
     /// On a main ticket: each tool ticket waiting on a question, as a wait under the main ticket (`stepAsks`).
     fn step_asks(&self, slug: &str, id: &str) -> Vec<StepAsk> {
         let Some(t) = self.core.board.ticket(slug, id) else { return Vec::new() };
-        if !t.main || t.status == "done" || t.status == "backlog" {
+        if !t.main || t.status == "done" || t.status == "backlog" || tracking_quiet(&t) {
             return Vec::new();
         }
         let list = self.core.board.list(slug);
@@ -308,6 +310,9 @@ impl Watcher {
                 {
                     let mut st = self.st.lock();
                     let key = format!("{slug}/{id}");
+                    if tracking_quiet(t) {
+                        st.tracked.insert(key.clone());
+                    }
                     st.tracker.seed(&key, w.as_ref().map(|w| w.identity.clone()), now);
                     for a in &asks {
                         st.tracker.seed(&format!("{key}~{}", a.step_id), Some(a.wait.identity.clone()), now);
@@ -353,6 +358,10 @@ impl Watcher {
             let (slug, id) = key.split_once('/').unwrap_or((key.as_str(), ""));
             let w = self.wait_of(slug, id);
             let asks = self.step_asks(slug, id);
+            let t = self.core.board.ticket(slug, id);
+            if self.tracking_turned_off(&key, t.as_deref(), w.as_ref(), &asks, now) {
+                continue;
+            }
             let (before, identity, after) = {
                 let mut st = self.st.lock();
                 let before = st.tracker.settled_of(&key);
@@ -372,6 +381,25 @@ impl Watcher {
         }
         let settings = self.core.settings();
         fire.into_iter().filter(|w| kind_on(&settings, &w.kind) && self.core.board.ticket(&w.board, &w.ticket_id).is_some() && self.core.board.has_profile(&w.board)).collect()
+    }
+
+    /// Tracking only, per look: remembers a quiet tracked ticket; when the user or the AI turns tracking off, what it
+    /// waits on now is taken as already known (shown in Need me, never alerted: no replay of what came up while it
+    /// was on). A follow-up breaking through keeps tracking on and alerts as usual. True: nothing to route.
+    fn tracking_turned_off(&self, key: &str, t: Option<&Tk>, w: Option<&NewWait>, asks: &[StepAsk], now: f64) -> bool {
+        let mut st = self.st.lock();
+        if t.is_some_and(tracking_quiet) {
+            st.tracked.insert(key.to_string());
+            return false;
+        }
+        if t.is_some_and(tracking_on) || !st.tracked.remove(key) {
+            return false;
+        }
+        st.tracker.seed(key, w.map(|w| w.identity.clone()), now);
+        for a in asks {
+            st.tracker.seed(&format!("{key}~{}", a.step_id), Some(a.wait.identity.clone()), now);
+        }
+        true
     }
 
     fn observe_steps(&self, key: &str, slug: &str, id: &str, asks: &[StepAsk], current: Option<String>, now: f64) -> Vec<NewWait> {
@@ -447,6 +475,12 @@ impl Watcher {
         }
         let main = if with_you_tool(&t) { main_ticket_of(&board.list(slug), id) } else { None };
         let target = main.filter(|m| m.id != id).unwrap_or_else(|| t.clone());
+        // Tracking only: the ticket never asks for the user (the AI turns tracking off first when they must act).
+        if tracking_quiet(&target) {
+            let mut v = none;
+            v["reason"] = "tracking".into();
+            return Ok(v);
+        }
         let label = if target.id == id { text.clone() } else { format!("{}: {text}", t.title) };
         let why = why.map(js::trim).filter(|w| !w.is_empty()).map(str::to_string);
         let wait = NewWait {

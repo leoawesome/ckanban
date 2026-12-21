@@ -692,6 +692,8 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
   display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--arrive);
   margin-right: var(--sp-2h); vertical-align: 1px;
 }
+/* Tracking only: the eye before the title (the card keeps its usual look). */
+.card-tracking { display: inline-flex; vertical-align: -2px; margin-right: var(--sp-2h); color: var(--muted); }
 .card-ghost { transition: none; }
 /* Done steps back: flat and muted, keep follow-ups visible; the full card comes back on hover or focus. */
 .card.is-done > .follow-up { display: flex; margin-top: var(--sp-2h); }
@@ -2792,11 +2794,16 @@ button.your-turn.go:focus-visible { outline: 2px solid currentColor; outline-off
 .inbox-secondary .row-more { display: inline-flex; }
 .inbox-secondary .row-more-btn { width: 28px; }
 .row-more-btn { width: 40px; padding: 0; justify-content: center; align-items: center; color: var(--muted); }
-.row-more-menu { width: auto; min-width: 160px; }
+.row-more-menu { width: auto; min-width: 160px; max-width: 280px; }
+.row-more-menu:has(.menu-sub) { min-width: 240px; }
+.row-more-menu.up { top: auto; bottom: calc(100% + 6px); }
 .inbox-entry.snoozed .inbox-title { color: var(--muted); }
 /* A cleared row shrinks away (LEAVE_MS in inboxOrder.ts) so the next one slides up instead of jumping under the pointer. */
 .inbox-entry { display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--dur-base) var(--ease-out), opacity var(--dur-base) var(--ease-out), padding var(--dur-base) var(--ease-out); }
-.inbox-entry-in { min-height: 0; overflow: hidden; }
+.inbox-entry-in { min-height: 0; min-width: 0; }
+/* Clipped only while it shrinks away: a row's open ⋯ menu must show past the row. */
+.inbox-entry.leaving .inbox-entry-in { overflow: hidden; }
+.inbox-entry:has(.row-more-menu) { position: relative; z-index: var(--z-raised); }
 .inbox-entry.leaving { grid-template-rows: 0fr; opacity: 0; padding-bottom: 0; pointer-events: none; }
 /* Inbox swipes on touch screens (SwipeRow.tsx): the row slides over a coloured layer that says what letting go does
    (right: Mark done on --ok, left: Snooze on --warn); the icon grows once letting go would act. */

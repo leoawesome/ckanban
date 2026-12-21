@@ -217,7 +217,7 @@ describe("argument errors", () => {
       [["ticket", "create", "--title", "x", "--status", "later"], `invalid status "later"; use one of: backlog, planning, ready, in_progress, review, done`],
       [["ticket", "create", "--title", "x", "--mode", "fast"], `invalid mode "fast"; use interview or auto`],
       [["ticket", "create"], "usage: ckanban ticket create --title <t> [--body <md>]"],
-      [["ticket", "update", ID], "nothing to change: pass --title, --body, --status, --mode, --needs, --tags or --show-on-board"],
+      [["ticket", "update", ID], "nothing to change: pass --title, --body, --status, --mode, --needs, --tags, --show-on-board or --tracking"],
       [["ticket", "update", ID, "--show-on-board", "yes"], "--show-on-board must be true or false"],
       [["ticket", "update"], "usage: ckanban ticket update <id> [--title ...]"],
       [["ticket", "move", ID], "usage: ckanban ticket move <id> <status>"],
