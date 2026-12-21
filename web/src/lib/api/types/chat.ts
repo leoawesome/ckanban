@@ -26,8 +26,9 @@ export interface QuickChat {
   runningFace?: string;
   id: string;
   sessionId: string;
-  /** The user's title, else the first message's first line. */
+  /** Manual or generated title, falling back to the opening line. */
   title: string;
+  titlePreview?: boolean;
   renamed: boolean;
   firstMessage: string | null;
   createdAt: string;

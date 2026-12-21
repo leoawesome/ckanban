@@ -4934,6 +4934,9 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
 .qc-closed-actions { display: flex; gap: var(--sp-2h); }
 .qc-phone { flex-direction: column; }
 .qc-phone .qc-head { gap: var(--sp-1); padding: calc(var(--sp-2) + env(safe-area-inset-top)) var(--sp-2h) var(--sp-2); }
+.qc-title[data-preview="true"], .qc-row-name[data-preview="true"] {
+  display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
 .qc-title-btn {
   flex: none; width: 100%; min-height: var(--tap); max-height: 30%; overflow-y: auto;
   border: 0; border-bottom: 1px solid var(--border); padding: var(--sp-3) var(--sp-5);

@@ -671,8 +671,8 @@ Fix it.
   `{face, prompt?}` with the original permanent face. An omitted interrupted prompt resumes a started reply.
   `held` stores unsent `{face, prompt}` items, with null face for old messages without a known recipient.
   Personal chats hold legacy strings for explicit resend. Fixed bot homes and rollback boards still read their old format.
-  New chats have `titleState: "pending"` until their first successful reply in the original conversation.
-  Starting a fresh conversation retires a pending title, even after a failed or stopped reply. The daemon saves `"claimed"`
+  Older `pending` and `claimed` chats are left alone. New chats have `titleState: "opening"` until their first reply starts. The title uses only the opening message.
+  Starting a fresh conversation retires a pending title, even after a failed or stopped reply. The daemon saves `"naming"`
   before requesting a short title once. Success sets `title` and `"generated"` together. A rename removes
   the state, and rewinding past the opener clears it and any generated name. Only manual names and fork
   titles set `renamed` in the view. Older chats with no state never request a title.

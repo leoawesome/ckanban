@@ -26,7 +26,7 @@
       "type": "string",
       "description": "Claude Code session id, a random UUID (a new one after a reset or a rewind that left nothing)."
     },
-    "titleState": { "enum": ["pending", "claimed", "generated", null] },
+    "titleState": { "enum": ["pending", "claimed", "opening", "naming", "generated", null] },
     "title": {
       "type": [
         "string",

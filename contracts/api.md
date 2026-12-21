@@ -1068,6 +1068,7 @@ a browser: ...`.
 | POST | `/chats/:cid/connect-cards/:uuid` | `{state: "connected"\|"skipped"}`; user only | 202 `QuickChatView` with `connectCards[uuid] = {state, service, at}`; the chat carries on in a new run saying the service is connected or skipped (a hidden board message, see below) | 403 user only or a chat saved by the old Telegram front desk, 400 bad state or no box id, 404 box gone, 409 in flight, already answered (`...: you carried on in the chat` when the box was closed by a message) or the chat became a ticket |
 
 A chat displays its manual or generated title, falling back to the full first meaningful line of its first message with Markdown marks removed.
+`titlePreview: true` marks a temporary opening line to display on one line, including when naming fails.
 A nonempty `q` searches that title and the complete opening message by case-insensitive substring, including endings, and returns pages even without a limit.
 Each search examines up to 500 indexed chats after the cursor. Follow `next` even on empty pages, keeping the query and face.
 Reset the cursor when either changes.

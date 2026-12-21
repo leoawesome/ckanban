@@ -592,6 +592,9 @@ impl QuickChats {
             Some(t) => t.clone(),
             None => Value::String(text::full_title(s(c, "firstMessage"))),
         });
+        if title.is_none() && matches!(s(c, "titleState"), Some("opening" | "naming")) {
+            out.insert("titlePreview".into(), Value::Bool(true));
+        }
         out.insert("renamed".into(), Value::Bool(js::truthy(title) && s(c, "titleState") != Some("generated")));
         // Who it is with now: the list's filter and the floating faces go by it.
         out.insert("face".into(), Value::String(ai::face_of(c, who)));
@@ -682,7 +685,7 @@ impl QuickChats {
             // A fresh conversation cannot title the previous opener. A provider assigning
             // its own session id during startup only patches sessionId, not started.
             if patch.contains_key("sessionId") && patch.get("started") == Some(&Value::Bool(false))
-                && s(&c, "titleState") == Some("pending")
+                && matches!(s(&c, "titleState"), Some("pending" | "opening" | "naming"))
             {
                 c.shift_remove("titleState");
             }
@@ -762,7 +765,7 @@ impl QuickChats {
         let mut c: Map<String, Value> = match id {
             None => {
                 let v = json!({
-                    "id": new_id(), "sessionId": text::random_uuid(), "title": null, "titleState": "pending", "firstMessage": msg, "createdAt": at,
+                    "id": new_id(), "sessionId": text::random_uuid(), "title": null, "titleState": "opening", "firstMessage": msg, "createdAt": at,
                     "updatedAt": at, "started": false, "ticketId": null, "error": null,
                 });
                 let mut m = v.as_object().cloned().unwrap_or_default();
@@ -1157,6 +1160,13 @@ impl QuickChats {
                     Some(h)
                 }
             };
+            // Launch independently once the original recipient has accepted the run.
+            if handle.is_some() && s(&c, "titleState") == Some("opening") && provider.id() == ai
+                && !js::truthy(c.get("started"))
+            {
+                let (me, sl, cid, pv) = (self.clone(), slug.clone(), id.clone(), provider.clone());
+                tokio::task::spawn_blocking(move || me.start_title(&sl, &cid, pv));
+            }
             let result = match handle {
                 Some(h) => Some((h.wait().await, h)),
                 None => None,
@@ -1240,14 +1250,6 @@ impl QuickChats {
                     }
                 }
                 me.patch(&run2.slug, &run2.id, patch)?;
-                if s(&c2, "titleState") == Some("pending") && pv.id() == ai && out2.code == 0
-                    && !handle2.stopped() && !run2.state.lock().stop_requested
-                    && let Some(result) = out2.events.iter().rev().find(|e| e["type"] == "result")
-                    && !js::truthy(result.get("is_error"))
-                    && let Some(reply) = result["result"].as_str().filter(|v| !v.trim().is_empty())
-                {
-                    me.start_title(&run2.slug, &run2.id, pv, reply);
-                }
                 None
             })
             .await

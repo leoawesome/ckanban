@@ -42,13 +42,13 @@ impl QuickChats {
     fn claim_title(&self, slug: &str, id: &str) -> Option<Chat> {
         let _w = self.writes.lock();
         let mut c = (*self.get(slug, id)?).clone();
-        if s(&c, "titleState") != Some("pending")
+        if s(&c, "titleState") != Some("opening")
             || s(&c, "title").is_some()
             || s(&c, "ticketId").is_some()
         {
             return None;
         }
-        c.insert("titleState".into(), json!("claimed"));
+        c.insert("titleState".into(), json!("naming"));
         let next = Arc::new(c);
         self.write_chat(slug, &next, next.clone()).ok()?;
         Some(next)
@@ -59,18 +59,14 @@ impl QuickChats {
         slug: &str,
         id: &str,
         provider: Arc<dyn Provider>,
-        reply: &str,
     ) {
         let Some(c) = self.claim_title(slug, id) else {
             return;
         };
-        let field = |text: &str, limit| {
-            let masked = self.mask_text.get().map(|mask| mask(text));
-            masked.as_deref().unwrap_or(text).chars().take(limit).collect::<String>()
-        };
-        let opening = field(s(&c, "firstMessage").unwrap_or_default(), 2000);
-        let answer = field(reply, 800);
-        let prompt = json!({"opening":opening,"reply":answer}).to_string();
+        let text = s(&c, "firstMessage").unwrap_or_default();
+        let masked = self.mask_text.get().map(|mask| mask(text));
+        let opening = masked.as_deref().unwrap_or(text).chars().take(2000).collect::<String>();
+        let prompt = json!({"opening":opening}).to_string();
         let (me, slug, id) = (self.clone(), slug.to_owned(), id.to_owned());
         self.rt.spawn(async move {
             let Some(model) = model(provider.as_ref()).await else { return };
@@ -94,11 +90,12 @@ impl QuickChats {
             let mut c = (*self.get(slug, id)?).clone();
             if self.making.lock().contains(&k)
                 || self.rewinding.lock().contains(&k)
-                || s(&c, "titleState") != Some("claimed")
+                || s(&c, "titleState") != Some("naming")
                 || s(&c, "title").is_some()
                 || s(&c, "ticketId").is_some()
                 || c.get("firstMessage") != source.get("firstMessage")
-                || c.get("sessionId") != source.get("sessionId")
+                // Providers can assign a session id during startup. A fresh
+                // conversation instead retires the claim under the writes lock.
             {
                 return None;
             }
@@ -126,7 +123,11 @@ mod tests {
         let claim = || {
             chat(&c, id, false);
             assert!(c.claim_title(SLUG, id).is_none()); // legacy chat
-            c.patch(SLUG, id, obj(json!({"titleState":"pending"})));
+            for legacy in ["pending", "claimed"] {
+                c.patch(SLUG, id, obj(json!({"titleState":legacy})));
+                assert!(c.claim_title(SLUG, id).is_none());
+            }
+            c.patch(SLUG, id, obj(json!({"titleState":"opening"})));
             let source = c.claim_title(SLUG, id).unwrap();
             assert!(chats(dir.path()).claim_title(SLUG, id).is_none());
             source

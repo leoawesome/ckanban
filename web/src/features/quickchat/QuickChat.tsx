@@ -263,7 +263,7 @@ export function QuickChatPane({ profile, phone, onOpenTicket, onBack, backLabel 
     </button>
   </>;
   const topic = <button className="qc-title-btn" onClick={history} aria-haspopup="dialog" title="Show chat history">
-    <span className="qc-title">{current?.title ?? "New chat"}</span>
+    <span className="qc-title" data-preview={current?.titlePreview}>{current?.title ?? "New chat"}</span>
   </button>;
   const thread = (
     <ChatThread available={!!info && !!mate && !orphan && (!currentId || !!current)} targets={ais ?? []} onMissing={c => setPreview({ ...c, goneTeammate: name })}
@@ -463,7 +463,7 @@ function ChatListSheet({ slug, ai, name, currentId, onPick, onClose }: {
           : !page.chats.length && <p role="status">{page.next ? "No matches on this page." : "No chats found."}</p>}
         {page?.chats.map(c => (
           <button key={c.id} className={`qc-row${c.id === currentId ? " cur" : ""}`} onClick={() => onPick(c)} aria-current={c.id === currentId}>
-            <span className="qc-row-title">{!unassigned && c.running && <ClaudeFace mood="working" size={24} />}<span className="qc-row-name">{c.title}</span></span>
+            <span className="qc-row-title">{!unassigned && c.running && <ClaudeFace mood="working" size={24} />}<span className="qc-row-name" data-preview={c.titlePreview}>{c.title}</span></span>
             <span className="qc-row-meta">
               {c.id === currentId && <strong>Current</strong>}
               <time dateTime={c.updatedAt} title={fullTime(c.updatedAt)}>{timeAgo(c.updatedAt)}</time>

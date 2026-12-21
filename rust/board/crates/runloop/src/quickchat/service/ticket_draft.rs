@@ -9,7 +9,7 @@ impl QuickChats {
     pub(crate) fn ticket_revision(c: &Map<String, Value>) -> String {
         // A background title arriving during review doesn't change the conversation or edits.
         let mut revision = c.clone();
-        if s(c, "titleState") == Some("generated") {
+        if matches!(s(c, "titleState"), Some("opening" | "naming" | "generated")) {
             revision.insert("title".into(), Value::Null);
             revision.insert("titleState".into(), json!("claimed"));
         }

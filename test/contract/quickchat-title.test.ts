@@ -27,7 +27,8 @@ test("a separate cheap title survives reload and searches, until the opener is d
     const [{ args, prompt, env }] = sides();
     expect(env.CLAUDE_CONFIG_DIR).toBe(d.env.CLAUDE_CONFIG_DIR);
     expect(args[args.indexOf("--model") + 1]).toBe("haiku");
-    expect(JSON.parse(prompt).opening).toBe(text.slice(0, 2000));
+    expect(JSON.parse(prompt)).toEqual({ opening: text.slice(0, 2000) });
+    await until(async () => !(await get("/" + id)).running, 20000, "first reply");
     d.kill();
     await d.exited();
     await d.respawn();
@@ -42,14 +43,14 @@ test("a separate cheap title survives reload and searches, until the opener is d
     const codex = (await post("", { ai: "teammate:" + fixtureBot(d, "codex"), text: "Inspect the garden" })).data;
     const starts = () => readJsonl(d.env.FAKE_CODEX_LOG).filter(r => r.method === "thread/start");
     await until(() => starts().length >= 2, 20000, "Codex title");
-    expect(starts()[0].params.model).not.toBe("gpt-6-luna");
-    expect(starts()[1].params).toMatchObject({ model: "gpt-6-luna", config: { model_reasoning_effort: "low" } });
+    expect(starts().filter(r => r.params.model !== "gpt-6-luna")).toHaveLength(1);
+    expect(starts().find(r => r.params.model === "gpt-6-luna")?.params).toMatchObject({ model: "gpt-6-luna", config: { model_reasoning_effort: "low" } });
     expect((await get("/" + codex.id)).title).toBe("Inspect the garden");
     expect(sides()).toHaveLength(1);
   } finally { await d.stop(); }
 }, 60000);
 
-test("a failed reply does not spend the title attempt, a failed title does", async () => {
+test("a failed title is never retried even if the first reply fails", async () => {
   const d = await startDaemon({
     env: { FAKE_TRANSCRIPT: "1" },
     stubs: { claude: `#!/bin/sh
@@ -73,10 +74,10 @@ exec "${process.execPath}" "${FAKE_CLAUDE}" "$@"
     }, 20000, "reply finished");
     const attempts = () => readJsonl(d.env.FAKE_ARGS_FILE).filter(r => r.titleAttempt);
     expect((await idle()).error).toBeTruthy();
-    expect(attempts()).toHaveLength(0);
+    await until(() => attempts().length === 1, 10000, "title attempt despite failed reply");
     for (const message of ["Please try again", "Thanks"]) {
       await phone(d, "POST", base + "/" + id + "/messages", { text: message });
-      expect(await idle()).toMatchObject({ title: text, error: null, started: true });
+      expect(await idle()).toMatchObject({ title: text, titlePreview: true, error: null, started: true });
       await until(() => attempts().length > 0, 10000, "title attempt");
       expect(attempts()).toHaveLength(1);
     }
@@ -104,7 +105,7 @@ for (const mode of ["fail", "slow"]) test(`fresh Codex never receives the ${mode
     await until(async () => !(await chat()).running, 10000, "Codex finished");
     expect((await chat()).error).toBeFalsy();
     const saved = JSON.parse(readFileSync(d.home + "/profiles/ask/chats/" + id + ".json", "utf8"));
-    if (saved.titleState === "claimed") await until(() => readJsonl(d.env.FAKE_CODEX_LOG).filter(r => r.method === "turn/start").length > 1, 10000, "unexpected title request");
+    if (saved.titleState === "naming") await until(() => readJsonl(d.env.FAKE_CODEX_LOG).filter(r => r.method === "turn/start").length > 1, 10000, "unexpected title request");
     const turns = readJsonl(d.env.FAKE_CODEX_LOG).filter(r => r.method === "turn/start");
     expect(JSON.stringify(turns)).toContain("Bake rye bread");
     expect(JSON.stringify(turns)).not.toContain(opener);
@@ -131,6 +132,23 @@ test("mask complete fields before clipping the title prompt", async () => {
     await phone(d, "POST", "/api/profiles/ask/chats", { text: opening + secret + "d".repeat(40) });
     const side = () => readJsonl(d.env.FAKE_ARGS_FILE).find(r => r.side && r.args.includes("--json-schema"));
     await until(side, 15000, "title prompt");
-    expect(JSON.parse(side()!.prompt)).toEqual({ opening: opening + "***" + "d".repeat(12), reply: reply + "***" + "c".repeat(12) });
+    expect(JSON.parse(side()!.prompt)).toEqual({ opening: opening + "***" + "d".repeat(12) });
+  } finally { await d.stop(); }
+}, 30000);
+
+test("the opener names the chat and history while the first reply is still running", async () => {
+  const title = "Mute alerts for three tasks";
+  const d = await startDaemon({ env: { FAKE_MODE: "slow", FAKE_SIDE_JSON: "1", FAKE_SIDE_TEXT: JSON.stringify({ title }) } });
+  try {
+    await d.api("POST", "/api/profiles", { name: "Ask", path: d.project });
+    writeRemoteJson(d.home, true);
+    const base = "/api/profiles/ask/chats";
+    const text = "Question. You know that I use this board to keep track of the quotation and status. How can I mute notifications for three tasks?";
+    const { id } = (await phone(d, "POST", base, { text })).data;
+    const chat = async () => (await d.api("GET", base + "/" + id)).data;
+    await until(async () => (await chat()).title === title, 10000, "title before reply");
+    expect(await chat()).toMatchObject({ running: true, firstMessage: text });
+    expect((await d.api("GET", base + "?limit=1")).data.chats[0]).toMatchObject({ id, title });
+    await phone(d, "POST", base + "/" + id + "/stop", {});
   } finally { await d.stop(); }
 }, 30000);
