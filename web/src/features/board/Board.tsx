@@ -17,7 +17,7 @@ import { ChatIcon, CheckIcon, CollapseIcon, PlusIcon, SparkIcon } from "../../co
 import { usePhone } from "../../hooks/usePhone";
 import { toast } from "../../components/toast";
 import { useCardWindow, WINDOW_MIN } from "../../hooks/useCardWindow";
-import { snapLeaving } from "../ship/shipFx";
+import { shipLeaveMs, snapLeaving, tokenMs } from "../ship/shipFx";
 import { SteadyDrop } from "./steadyDrop";
 
 const COLLAPSED_KEY = "ckanban.collapsedColumns";
@@ -179,27 +179,27 @@ function useSameArray<T>(next: T[]): T[] {
   return ref.current;
 }
 
-const EMPTY_HINT: Record<Status, string> = {
+/** Need me's empty state is its calm row (NeedClear), so it has no empty text here. */
+type Hinted = Exclude<Status, "review">;
+const EMPTY_HINT: Record<Hinted, string> = {
   backlog: "No parked ideas. Press N or + to add one.",
   planning: "Drop a card here and a teammate asks its questions first",
   ready: "Drop a card here and a teammate starts working on it",
   in_progress: "Drop a card here and a teammate starts working on it (queued if all slots are busy)",
-  review: "Nothing needs you. Cards come here when a teammate does.",
   done: "Nothing finished yet",
 };
 
 /** A phone's empty tiles: what the tile is for, in phone words (desktop keeps EMPTY_HINT). */
-const PHONE_EMPTY: Record<Status, { title: string; text?: string }> = {
+const PHONE_EMPTY: Record<Hinted, { title: string; text?: string }> = {
   backlog: { title: "No parked ideas", text: "Save ideas here for later. Nothing runs until you start one." },
   planning: { title: "Nothing in planning", text: "A teammate asks you its questions about a ticket here before it starts." },
   ready: { title: "Nothing running", text: "Started tickets run here while a teammate works on them." },
   in_progress: { title: "Nothing running", text: "Started tickets run here while a teammate works on them." },
-  review: { title: "Nothing needs you", text: "Cards come here when a teammate needs an answer, a check or a hand." },
   done: { title: "Nothing finished yet" },
 };
-const PHONE_EMPTY_ICON: Record<Status, ReactNode> = {
+const PHONE_EMPTY_ICON: Record<Hinted, ReactNode> = {
   backlog: <PlusIcon size={20} />, planning: <ChatIcon size={20} />, ready: <SparkIcon size={20} />, in_progress: <SparkIcon size={20} />,
-  review: <CheckIcon size={20} />, done: <CheckIcon size={20} />,
+  done: <CheckIcon size={20} />,
 };
 
 /** What dropping a dragged card on each tile does (the big drop labels while dragging). */
@@ -260,6 +260,41 @@ const todayStart = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return 
 
 /** A card that left Need me on its own (answered): its faded "moved to Planning" line, for TRACE_MS. */
 interface Trace { id: string; title: string; to: Status; expires: number }
+
+/**
+ * Need me with nothing waiting folds to one calm row. When its last card leaves, the full tile stays until that card's
+ * shipping moment has played (its "moved to" trace keeps the tile open by itself), then shrinks softly to the row.
+ * Returns whether to show the row, and a ref for the tile so the shrink starts from the tile's height.
+ */
+function useNeedClear(on: boolean, empty: boolean, count: number) {
+  const prev = useRef(count);
+  const [holding, setHolding] = useState(false);
+  useLayoutEffect(() => {
+    if (!on) return;
+    const had = prev.current > 0;
+    prev.current = count;
+    if (count > 0) return setHolding(false);
+    if (!had) return;
+    setHolding(true);
+    const t = setTimeout(() => setHolding(false), shipLeaveMs());
+    return () => clearTimeout(t);
+  }, [on, count]);
+  const clear = on && empty && !holding;
+  const tile = useRef<HTMLElement | null>(null);
+  const fullHeight = useRef(0);
+  useLayoutEffect(() => {
+    const el = tile.current;
+    if (!on || !el) return;
+    // The full tile's height just before it folds (by then it holds only its header, and a "moved to" trace if any).
+    if (!clear) { fullHeight.current = count === 0 ? el.offsetHeight : 0; return; }
+    const from = fullHeight.current;
+    fullHeight.current = 0;
+    if (!from || reducedMotion() || typeof el.animate !== "function") return;
+    const to = el.offsetHeight;
+    if (from !== to) el.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration: tokenMs("--dur-slow", 240), easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
+  }, [on, clear, holding, empty, count]);
+  return { clear, tile };
+}
 
 function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = false, onOpen, onAdd, collapsed, onCollapse, filtered, incomplete, loading, ctx, phone = false, done, match, dragId = null, top, traces, noMatch = false }: {
   id: Status; label: string; hint: string; claude: boolean; tickets: Ticket[]; loading: boolean;
@@ -327,6 +362,9 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
     lastCount.current = count;
     if (grew && !reducedMotion()) countRef.current?.animate?.([{ transform: "scale(1)" }, { transform: "scale(1.15)" }, { transform: "scale(1)" }], { duration: 200, easing: "ease-out" });
   }, [count]);
+  const empty = !loading && !incomplete && count === 0 && !traces?.length;
+  const need = useNeedClear(id === "review", empty && !filtered, count);
+  const tileRef = (n: HTMLElement | null) => { setNodeRef(n); need.tile.current = n; };
   const unknown = loading || (incomplete && id === "done" && !count);
   const countBadge = (
     <span ref={countRef} data-ship-count={id === "done" || undefined} className={`count tile-count${needYou > 0 ? " needs-you" : ""}`} role="img"
@@ -346,10 +384,23 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
       <div className="tile-drop-label"><b>{id === "review" ? "Not a drop spot" : `Move to ${label}`}</b><span>{DROP_SAYS[id]}</span></div>
     </div>
   );
+  if (need.clear) {
+    // Nothing waits for the user: one calm row (also when Need me was folded), still showing the drop label while dragging.
+    return (
+      <section ref={tileRef} className={`column tile col-review need-clear${dragging ? " drag-on" : ""}`} aria-label={label}>
+        <div className="need-clear-row" role="status">
+          <span className="need-clear-ok" aria-hidden><CheckIcon size={16} /></span>
+          <span className="need-clear-title">Nothing needs you</span>
+          <span className="need-clear-hint">All clear</span>
+        </div>
+        {drop}
+      </section>
+    );
+  }
   if (collapsed && !peek) {
     // Folded tile: its count and name in one row, still a drop target; click to open.
     return (
-      <section ref={setNodeRef} className={`column tile collapsed col-${id} ${claude ? "claude-zone" : ""} ${isOver ? "over" : ""}${dragging ? " drag-on" : ""}`}>
+      <section ref={tileRef} className={`column tile collapsed col-${id} ${claude ? "claude-zone" : ""} ${isOver ? "over" : ""}${dragging ? " drag-on" : ""}`}>
         <button className="column-strip" onClick={() => onCollapse(false)} title={`Expand ${label}`} aria-label={unknown ? `Expand ${label}` : `Expand ${label}, ${countLabel}`}>
           {countBadge}
           <span className="column-strip-title">{label}</span>
@@ -359,7 +410,7 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
     );
   }
   return (
-    <section ref={setNodeRef} className={`column tile col-${id} ${claude ? "claude-zone" : ""} ${isOver ? "over" : ""}${peek ? " collapsed peek" : ""}${dragging ? " drag-on" : ""}${noMatch ? " no-match" : ""}`}
+    <section ref={tileRef} className={`column tile col-${id} ${claude ? "claude-zone" : ""} ${isOver ? "over" : ""}${peek ? " collapsed peek" : ""}${dragging ? " drag-on" : ""}${noMatch ? " no-match" : ""}`}
       aria-label={label} aria-busy={loading || undefined}>
       <header className="column-head tile-head">
         {countBadge}
@@ -405,18 +456,17 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
             <button className="link-btn tile-more" onClick={() => onCollapse(false)}>See all {count}</button>
           )}
           {!peek && !loading && done && more > 0 && <MoreDone paging={done} loaded={tickets.length} />}
-          {!loading && !incomplete && count === 0 && !traces?.length && phone && (
+          {/* Need me, empty: only while its last card's shipping moment plays (just the header), then its calm row. */}
+          {empty && phone && (filtered ? <div className="col-empty"><div className="col-empty-title">No matching tickets</div></div> : id !== "review" && (
             <div className="col-empty">
-              {filtered ? <div className="col-empty-title">No matching tickets</div> : <>
-                <div className="col-empty-icon" aria-hidden>{PHONE_EMPTY_ICON[id]}</div>
-                <div className="col-empty-title">{PHONE_EMPTY[id].title}</div>
-                {PHONE_EMPTY[id].text && <div className="col-empty-text">{PHONE_EMPTY[id].text}</div>}
-                {id === "backlog" && <button className="btn primary" onClick={() => onAdd(id)}>New ticket</button>}
-              </>}
+              <div className="col-empty-icon" aria-hidden>{PHONE_EMPTY_ICON[id]}</div>
+              <div className="col-empty-title">{PHONE_EMPTY[id].title}</div>
+              {PHONE_EMPTY[id].text && <div className="col-empty-text">{PHONE_EMPTY[id].text}</div>}
+              {id === "backlog" && <button className="btn primary" onClick={() => onAdd(id)}>New ticket</button>}
             </div>
-          )}
-          {!loading && !incomplete && count === 0 && !traces?.length && !phone && (
-            <div className={claude ? "column-drop-hint" : "column-empty"}>{filtered ? "No matching tickets" : EMPTY_HINT[id]}</div>
+          ))}
+          {empty && !phone && (filtered || id !== "review") && (
+            <div className={claude ? "column-drop-hint" : "column-empty"}>{filtered || id === "review" ? "No matching tickets" : EMPTY_HINT[id]}</div>
           )}
         </div>
       </SortableContext>}

@@ -158,3 +158,29 @@ test("a board refresh cannot leave invisible moved notices taking up space in Ne
   await Bun.sleep(2600);
   expect(document.querySelector(".need-trace") === null).toBe(true);
 });
+
+test("empty Need me is one calm row, and folds to it only after its last card's leave has played", async () => {
+  localStorage.setItem("ckanban.collapsedColumns", "[]");
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  const render = (status: Status | null, query = "") => flushSync(() => root!.render(createElement(Fixture, {
+    tickets: status ? [{ id: "one", title: "Waiting", status, order: 1, createdAt: new Date().toISOString() } as Ticket] : [],
+    query,
+  })));
+  const row = () => document.querySelector(".col-review.need-clear [role=status]");
+  render(null);
+  expect(row()?.textContent).toBe("Nothing needs youAll clear");
+  expect(document.querySelector(".col-review .tile-count")).toBeNull();
+  render("review");
+  expect(row()).toBeNull();
+  expect(document.querySelector(".col-review .tile-count")?.textContent).toBe("1");
+  // Marked Done: the full tile stays while the card's shipping moment plays, with no big empty block, then folds.
+  render("done");
+  expect(row()).toBeNull();
+  expect(document.querySelector(".col-review .tile-count")?.textContent).toBe("0");
+  expect(document.querySelector(".col-review .column-body")?.textContent).toBe("");
+  await Bun.sleep(1200);
+  expect(row()).not.toBeNull();
+  // A search with no match in Need me keeps saying so.
+  render("done", "zzz");
+  expect(row()).toBeNull();
+});

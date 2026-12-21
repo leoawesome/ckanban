@@ -44,6 +44,15 @@ export function tokenMs(name: string, fallback: number): number {
   return Number.isFinite(n) ? (v.endsWith("ms") ? n : v.endsWith("s") ? n * 1000 : n) : fallback;
 }
 
+/**
+ * How long a card's shipping moment plays from where it was (the stamp, then the fly; with reduced motion the still
+ * copy's hold and fade), as playCard below times it. Need me waits this long before it folds to its calm row.
+ */
+export function shipLeaveMs(): number {
+  const hold = tokenMs("--dur-ship-hold", 560);
+  return reducedMotion() ? hold + 600 + tokenMs("--dur-base", 180) : hold + tokenMs("--dur-ship-fly", 480);
+}
+
 /** Where Done is on screen: the phone's Done tab, else the Done column's count (its strip while folded). */
 export function doneTarget(): { fly: HTMLElement | null; count: HTMLElement | null } {
   const tab = document.querySelector<HTMLElement>('.col-jump .col-tab[data-col="done"]');
