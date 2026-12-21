@@ -54,6 +54,7 @@ function AgentRow({ slug, ticketId, agent: a, chatId }: { chatId?: string; slug:
 
   const steps = all ?? (earlier.length ? [...earlier, ...a.steps] : a.steps);
   const hidden = a.stepCount - steps.length;
+  const quiet = running ? quietText(a.updatedAt, now) : null;
   const time = duration(a.startedAt, a.endedAt ? new Date(a.endedAt).getTime() : running ? now : new Date(a.updatedAt).getTime());
   return (
     <div className={`agent ${a.status}`}>
@@ -75,6 +76,7 @@ function AgentRow({ slug, ticketId, agent: a, chatId }: { chatId?: string; slug:
             <span className="agent-meta" title={`Started ${fullTime(a.startedAt)}${a.background ? " · in the background" : ""}`}>
               {time}{a.stepCount > 0 && ` · ${a.stepCount} step${a.stepCount === 1 ? "" : "s"}`}
             </span>
+            {quiet && <span className="agent-quiet" title="Time since this helper's last step: a long wait (a build, tests, a sleep) or a stuck helper">{quiet}</span>}
           </span>
         </summary>
         {open && (
@@ -112,6 +114,14 @@ function AgentRow({ slug, ticketId, agent: a, chatId }: { chatId?: string; slug:
       {running && a.current && !open && <div className="agent-now" title={a.current}><CutLabel text={a.current} whole={false} /></div>}
     </div>
   );
+}
+
+/** "last step 4m ago" while a running helper has gone a minute or more without a new step, so a long wait doesn't look
+ *  like steady work (and a stuck helper shows); null before that. */
+export function quietText(updatedAt: string, now: number): string | null {
+  const s = Math.floor((now - new Date(updatedAt).getTime()) / 1000);
+  if (!(s >= 60)) return null;
+  return `last step ${s < 3600 ? `${Math.floor(s / 60)}m` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`} ago`;
 }
 
 /** A running subagent shows a still dot (the turn's avatar ring is the chat's one moving thing); finished ones keep their mark. */

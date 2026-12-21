@@ -2318,6 +2318,8 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .agent-pill.done { background: var(--ok-soft); color: var(--ok); }
 .agent-pill.failed { background: var(--err-soft); color: var(--err); }
 .agent-meta { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* A running helper quiet for a minute or more: amber, so a long wait or a stuck helper stands out from steady work. */
+.agent-quiet { font-size: var(--fs-xs); color: var(--warn); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .agent-now { display: flex; min-width: 0; font: var(--fs-xs) var(--mono); color: var(--accent-text); padding: 0 var(--sp-4) var(--sp-3) calc(var(--sp-7) + var(--sp-5)); margin-top: calc(-1 * var(--sp-2)); }
 .agent-body { border-top: 1px dashed var(--border); padding: var(--sp-3) var(--sp-4) var(--sp-3h) calc(var(--sp-7) + var(--sp-5)); }
 .agent-steps { list-style: none; margin: 0; padding: 0; font: var(--fs-xs)/1.7 var(--mono); color: var(--muted); }
