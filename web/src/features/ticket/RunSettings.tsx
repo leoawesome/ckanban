@@ -27,7 +27,7 @@ type Draft = { model: string | null; effort: string | null };
 const defaults: Draft = { model: null, effort: null };
 const level = (e?: string | null) => e === "ultracode" ? "xhigh" : e;
 
-function values(profile: Profile, ticket: Ticket, ai: ProviderId, mate: Teammate | undefined, draft: Draft, providers: ReturnType<typeof useProviders>) {
+function values(profile: Profile, ticket: Ticket, ai: ProviderId, mate: Teammate | undefined, draft: Draft, providers: ReturnType<typeof useProviders>, claudeEffort: string | null = null) {
   const info = providerInfo(providers, ai);
   // Match run_setup and New ticket: the teammate's own model, else the board's for its AI.
   const baseModel = mate?.runsOn.model
@@ -41,7 +41,8 @@ function values(profile: Profile, ticket: Ticket, ai: ProviderId, mate: Teammate
   const effort = level(draft.effort) || baseEffort;
   const word = (id: string) => aiModelLabel(ai, id, info);
   const label = model ? word(model) : mate?.runsOn.modelLabel || "Default model";
-  return { baseModel, baseEffort, model, effort, efforts, word, label, text: `${label} · ${effort || "default effort"}`,
+  return { baseModel, baseEffort, model, effort, efforts, word, label, // With no effort anywhere, a Claude run uses Claude Code's own effortLevel: name it ("xhigh") instead of "default effort".
+    text: `${label} · ${effort || (ai === "claude" && claudeEffort) || "default effort"}`,
     models: aiModelOptions(ai, info, model).map(m => m.value) };
 }
 
@@ -54,11 +55,26 @@ export function useTicketSettings(profile: Profile, ticket: Ticket) {
   const list = mates?.teammates ?? [];
   const current = list.find(m => m.name === who);
   const draft = { model: ticket.model ?? null, effort: level(ticket.effort) ?? null };
-  const effective = values(profile, ticket, ai, current, draft, providers);
+  const claudeEffort = useClaudeEffort(ai === "claude");
+  const effective = values(profile, ticket, ai, current, draft, providers, claudeEffort);
   return { providers, saved, list, ai, who, draft, effective };
 }
 
 export type Settings = ReturnType<typeof useTicketSettings>;
+
+// Claude Code's own effortLevel (its settings file), read once per page: it only changes when the user edits that file.
+let claudeEffortRead: Promise<string | null> | null = null;
+function useClaudeEffort(on: boolean): string | null {
+  const [effort, setEffort] = useState<string | null>(null);
+  useEffect(() => {
+    if (!on) return;
+    claudeEffortRead ??= api.claudeDefaults().then(d => d.effort ?? null, () => { claudeEffortRead = null; return null; });
+    let live = true;
+    claudeEffortRead.then(e => { if (live) setEffort(level(e) ?? null); });
+    return () => { live = false; };
+  }, [on]);
+  return effort;
+}
 
 type SwitchProps = {
   profile: Profile; ticket: Ticket; settings: Settings;
