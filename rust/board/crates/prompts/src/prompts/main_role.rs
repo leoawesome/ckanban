@@ -37,9 +37,23 @@ pub const MAIN_NOTES_RULE: &str = "Keep one short notes file, `notes.md` in your
 /// Shared by Planning, chat and work. The turn prompt tells the agent how to apply the choice.
 pub const MAIN_ONE_SESSION_RULE: &str = "Default to one session for research, implementation, checks, fixes and release, even across several files or steps. Use tasks for a required independent review or a step that needs the user live. Otherwise honor the user's choice to split or stay in one session. If they leave it to you, ask one question: do you want parts of the work to run at the same time (for example server and web)? If yes, and that is worth the cost of starting tasks, make those parts tasks instead of choosing one session; if no, choose one session. There is no size or time threshold. Decide whether to use oneSession before creating any tasks. Once this ticket has tasks it can't switch.";
 
+/// One text for both rules below (a `const` can't be built from another `const`).
+macro_rules! helpers_rule {
+    () => {
+        "Extra agents you start yourself (subagents, such as the Agent tool) only search and read: never use them to edit files, build or run tests."
+    };
+}
+
+/// Extra agents a run starts itself work out of the user's sight and aren't woken by a finish notice (they poll), so
+/// they only look things up. Tasks get it on its own in their rules (a task is one session too).
+pub const HELPERS_RULE: &str = helpers_rule!();
+
 /// The split rule every run that works gets (main tickets with their rules, plain tickets and one-session runs with
 /// theirs): parallel work only as tasks the user can follow, and extra agents only look things up.
-pub const PARALLEL_RULE: &str = "Parts of the work run at the same time only as tasks the user can follow, and only a main ticket creates them; a session doing the work itself does its parts one after the other. Extra agents you start yourself (subagents, such as the Agent tool) only search and read: never use them to edit files, build or run tests.";
+pub const PARALLEL_RULE: &str = concat!(
+    "Parts of the work run at the same time only as tasks the user can follow, and only a main ticket creates them; a session doing the work itself does its parts one after the other. ",
+    helpers_rule!()
+);
 
 /// Only a work run or an approved change in an active chat uses this. Planning uses the proposal card.
 const ONE_SESSION_START: &str = "For approved work in one session (the default), create no tasks. Say you'll do the work yourself and call `update_ticket` with only this ticket's id and oneSession: true. End the reply without editing files or moving the ticket. The board continues this session with editing enabled.";
@@ -176,7 +190,7 @@ pub fn tool_header(r: &ToolRole) -> String {
 /// Rules every run of a tool ticket gets (`toolRules`).
 pub fn tool_rules(r: &ToolRole) -> String {
     format!(
-        "- {}\n- {}\n- {}\n- {REVIEW_RULE}\n- {TOOL_DONE}",
+        "- {}\n- {HELPERS_RULE}\n- {}\n- {}\n- {REVIEW_RULE}\n- {TOOL_DONE}",
         tool_land_rule(r),
         report_rule(&r.output_dir),
         if r.with_you() { WITH_YOU_QUESTIONS } else { TOOL_QUESTIONS }
@@ -533,6 +547,27 @@ mod tests {
         let planned = crate::prompts::planning::main_planned_rule("x");
         for t in texts.iter().copied().chain([planned.as_str()]) {
             assert!(!t.contains("Apply & start") && !t.contains("clicks Apply") && !t.contains("card's Apply"), "{t}");
+        }
+    }
+
+    /// A task is one session too: its extra agents only search and read, in its first prompt and in every message
+    /// that resumes it, whatever its kind and wherever it works.
+    #[test]
+    fn tasks_get_the_helpers_rule_once() {
+        assert!(PARALLEL_RULE.ends_with(HELPERS_RULE));
+        let folder = ToolRole { folder_copy: true, ..role(None) };
+        let live = ToolRole { land_on_main: true, ..role(None) };
+        let with_you = ToolRole { with_you: Some(true), ..role(None) };
+        for r in [role(None), folder, live, with_you] {
+            for id in crate::provider::PROVIDER_IDS {
+                let t = Ticket { ai_id: Some(id), title: "Build the server half".into(), ..Default::default() };
+                let first = tool_first_prompt(&t, &r, &ToolContext::default());
+                let chat = tool_chat_prompt(&t, "Go on", &r);
+                for (name, prompt) in [("first", &first), ("chat", &chat)] {
+                    assert_eq!(prompt.matches(HELPERS_RULE).count(), 1, "{id} {name}");
+                    assert!(!prompt.contains("only a main ticket creates them"), "{id} {name}");
+                }
+            }
         }
     }
 

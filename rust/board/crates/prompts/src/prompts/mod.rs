@@ -1,6 +1,7 @@
 //! R4: the run prompts (`src/runs/prompts-*.ts`) and the question forms logic (`web/src/features/ticket/questionForms.ts`),
 //! the same bytes as Bun's. `tests/all/prompts.rs` runs every builder over the fixture table Bun writes
-//! (`tests/fixtures/prompts.json`, kept by `test/rust-prompt-fixtures.test.ts`) and compares byte for byte.
+//! (`tests/fixtures/prompts.json`, refreshed with `UPDATE_PROMPT_FIXTURES=1` after a deliberate change) and compares
+//! byte for byte.
 //!
 //! The text is pure: builders take the ticket and board facts and return a string. Two read the outside world like
 //! Bun: `target_design_rule` lists the ticket's mockups folder, and `follow_up_wake_prompt` writes times in local time.

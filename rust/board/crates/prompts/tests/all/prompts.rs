@@ -1,7 +1,7 @@
-//! R4 parity: every case of the prompt fixture table (`tests/fixtures/prompts.json`, written by Bun's
-//! `test/rust-prompt-fixtures.test.ts`) gives the same bytes in Rust. Text answers are compared by SHA-1 and length;
-//! on a mismatch the Rust text is written to `target/prompt-fixtures/<case number>.txt`, to diff with Bun's
-//! (`DUMP_PROMPTS=<dir> bun test test/rust-prompt-fixtures.test.ts`).
+//! R4 parity: every case of the prompt fixture table (`tests/fixtures/prompts.json`, first written by Bun) gives the
+//! recorded bytes. Text answers are compared by SHA-1 and length; on a mismatch the Rust text is written to
+//! `target/prompt-fixtures/<case number>.txt`. Bun's server and its fixture test are gone (P4), so after a deliberate
+//! prompt change `UPDATE_PROMPT_FIXTURES=1` records the new texts instead (see `update_fixtures`).
 //!
 //! One test function on purpose: it sets TZ for the whole process before anything reads local time.
 
@@ -238,6 +238,27 @@ fn sha1_hex(text: &str) -> String {
     Sha1::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// `UPDATE_PROMPT_FIXTURES=1`: write the new SHA-1 and length of each changed text case into the table, in place (one
+/// case per line, so the diff shows exactly which cases changed), and list them. Read the list: every case named should
+/// be one the prompt change was meant to touch. A JSON answer that differs is never recorded, it still fails.
+fn update_fixtures(file: &Path, cases: &[Value], changed: &[(usize, String, String, usize)]) {
+    let text = std::fs::read_to_string(file).expect("fixture file");
+    let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
+    // Line 0 opens the table, then one line per case, then `]}`: anything else and the lines can't be trusted.
+    assert!(lines.len() >= cases.len() + 2, "the table isn't one case per line");
+    for (i, name, sha1, len) in changed {
+        let line = &mut lines[i + 1];
+        let case: Value = serde_json::from_str(line.trim_end_matches(',')).unwrap_or_else(|e| panic!("line {} of the table: {e}", i + 2));
+        assert_eq!(case, cases[*i], "line {} of the table isn't case {i} {name}", i + 2);
+        let at = line.rfind(r#""sha1":""#).expect("a text case has a sha1");
+        let end = line[at..].find('}').map(|e| at + e).expect("the case ends on its line");
+        line.replace_range(at..end, &format!(r#""sha1":"{sha1}","len":{len}"#));
+        eprintln!("recorded case {i} {name}");
+    }
+    std::fs::write(file, lines.join("\n")).expect("write the fixture file");
+    eprintln!("recorded {} changed case(s) in {}", changed.len(), file.display());
+}
+
 fn diff_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..").join("target").join("prompt-fixtures")
 }
@@ -254,6 +275,8 @@ fn every_prompt_is_buns_bytes() {
     let dir = diff_dir();
     let _ = std::fs::remove_dir_all(&dir);
     let mut failed = Vec::new();
+    let update = std::env::var("UPDATE_PROMPT_FIXTURES").is_ok_and(|v| v == "1");
+    let mut changed = Vec::new();
     for (i, c) in cases.iter().enumerate() {
         let name = c["name"].as_str().unwrap_or("?");
         let out = tempfile::tempdir().expect("temp dir");
@@ -278,8 +301,11 @@ fn every_prompt_is_buns_bytes() {
                 if !ok {
                     std::fs::create_dir_all(&dir).unwrap();
                     std::fs::write(dir.join(format!("{i}.txt")), &t).unwrap();
+                    if update {
+                        changed.push((i, name.to_string(), sha1_hex(&t), t.len()));
+                    }
                 }
-                ok
+                ok || update
             }
             Out::Json(v) => {
                 let want = c.get("json").cloned().unwrap_or(Value::Null);
@@ -294,9 +320,12 @@ fn every_prompt_is_buns_bytes() {
             failed.push(format!("{i} {name}"));
         }
     }
+    if !changed.is_empty() {
+        update_fixtures(&file, cases, &changed);
+    }
     assert!(
         failed.is_empty(),
-        "{} of {} prompt cases differ from Bun (Rust texts in {}):\n{}",
+        "{} of {} prompt cases differ from the table (Rust texts in {}; after a deliberate prompt change, record them with UPDATE_PROMPT_FIXTURES=1):\n{}",
         failed.len(),
         cases.len(),
         dir.display(),

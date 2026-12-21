@@ -235,11 +235,12 @@ they need from other areas (helper command, digest lines, huddle topic, check-in
 program unless `deps::set_helper_command` sets it.
 
 `tests/fixtures/prompts.json` is the parity table: about 800 cases over tickets, boards, roles, huddles and forms,
-each with Bun's answer (texts as SHA-1 and length). `test/rust-prompt-fixtures.test.ts` (in `bun run test`) checks
-Bun still gives them; `tests/all/prompts.rs` checks Rust does. After a deliberate prompt change in Bun:
-`UPDATE_RUST_FIXTURES=1 bun test test/rust-prompt-fixtures.test.ts`, then change the Rust text until
-`cargo test -p ckanban-board-prompts --test all prompts::` passes (it writes its differing texts to `rust/target/prompt-fixtures/`;
-`DUMP_PROMPTS=<dir>` makes the Bun test write Bun's, numbered the same).
+each with its recorded answer (texts as SHA-1 and length), first written by Bun. `tests/all/prompts.rs` checks Rust
+still gives them; it writes each differing text to `rust/target/prompt-fixtures/<case number>.txt`. Bun's fixture
+test went with its server (P4), so after a deliberate prompt change record the new answers from Rust:
+`UPDATE_PROMPT_FIXTURES=1 cargo test -p ckanban-board-prompts --test all prompts::` rewrites the SHA-1 and length of
+each changed text case on its own line and lists the cases. Check the list (and the texts) holds only the cases your
+change should touch before committing; a differing JSON answer is never recorded.
 
 ## Team (R11b)
 
