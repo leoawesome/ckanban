@@ -5024,16 +5024,13 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
 .qc-phone .qc-block .btn { min-height: var(--tap); }
 
 @media (max-width: 720px) {
-  /* Over the board only (App.tsx), just above the bottom bar. While anything scrolls they fade out and let taps
-     through (FloatingChats.tsx), so a card's button passing under them stays reachable. */
+  /* Over the board only (App.tsx), just above the bottom bar. */
   .ai-stack {
     right: max(var(--sp-3h), env(safe-area-inset-right));
     bottom: calc(var(--phone-nav-h) + var(--sp-3));
     gap: var(--sp-3);
-    transition: opacity var(--dur-base) var(--ease-out);
+    transition: none;
   }
-  .ai-stack.scrolling { opacity: 0; pointer-events: none; }
-  @media (prefers-reduced-motion: reduce) { .ai-stack { transition: none; } }
   .ai-stack .ai-tip { display: none; }
   .ai-stack .ai-more-menu { max-height: 45dvh; overflow-y: auto; max-width: calc(100vw - var(--ai-face) - var(--sp-6) - var(--sp-5)); }
   .app:has(.ai-stack) .push-prompt { right: calc(var(--ai-face) + var(--sp-6)); }

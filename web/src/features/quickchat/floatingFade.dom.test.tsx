@@ -8,30 +8,31 @@ mock.module("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({ default: "/pdf.w
 globalThis.fetch = (async () => new Promise(() => {})) as unknown as typeof fetch;
 const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { FloatingChats, FACES_BACK_MS } = await import("./FloatingChats");
+const { FloatingChats } = await import("./FloatingChats");
 
-test("phone faces step aside while anything scrolls and come back once it stops", async () => {
+test("floating faces stay in place and open immediately during scrolling", async () => {
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   const list = document.body.appendChild(document.createElement("div"));
+  const onOpen = mock((_id: string | null) => {});
   const props = {
     profile: { slug: "west", name: "West", path: "/west" } as any, phone: true, rightCover: 0, ticketId: null, open: null,
     ais: [{ id: "teammate:sam", name: "Sam", kind: "claude", floating: true }] as any, fresh: new Set<string>(), chooser: false, switchRequest: 0,
-    onOpen() {}, onChooser() {}, onSave() {}, onOpenTicket() {},
+    onOpen, onChooser() {}, onSave() {}, onOpenTicket() {},
   };
   const stack = () => document.querySelector(".ai-stack")!;
   try {
-    await act(async () => root.render(createElement(FloatingChats, props)));
-    expect(stack().classList.contains("scrolling")).toBe(false);
-    await act(async () => { list.dispatchEvent(new Event("scroll")); });
-    expect(stack().classList.contains("scrolling")).toBe(true);
-    await act(async () => { await Bun.sleep(FACES_BACK_MS / 2); list.dispatchEvent(new Event("scroll")); await Bun.sleep(FACES_BACK_MS / 2 + 20); });
-    expect(stack().classList.contains("scrolling")).toBe(true);
-    await act(async () => { await Bun.sleep(FACES_BACK_MS); });
-    expect(stack().classList.contains("scrolling")).toBe(false);
-    // Computers keep the faces where they are.
-    await act(async () => root.render(createElement(FloatingChats, { ...props, phone: false })));
-    await act(async () => { list.dispatchEvent(new Event("scroll")); });
-    expect(stack().classList.contains("scrolling")).toBe(false);
+    for (const phone of [true, false]) {
+      await act(async () => root.render(createElement(FloatingChats, { ...props, phone })));
+      const face = stack().querySelector<HTMLButtonElement>(".ai-fab")!;
+      for (const target of [list, document, list]) {
+        await act(async () => { target.dispatchEvent(new Event("scroll")); });
+        expect(stack().classList.contains("scrolling")).toBe(false);
+        expect(stack().querySelector(".ai-fab")).toBe(face);
+      }
+      await act(async () => face.click());
+      expect(onOpen).toHaveBeenCalledWith("teammate:sam");
+      onOpen.mockClear();
+    }
   } finally {
     await act(async () => root.unmount());
   }
