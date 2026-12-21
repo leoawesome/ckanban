@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { copy, type Ticket } from "../../lib/api";
 import { useDeskName } from "./DeskName";
 import { AtIcon, BoardIcon, BranchIcon, CheckIcon, ChevronRightIcon, CopyIcon, HuddleIcon, InfoIcon, MoreIcon, MoveIcon, PauseIcon, RefreshIcon, ShieldCheckIcon, SparkIcon, TrashIcon } from "../../components/icons";
@@ -104,18 +104,18 @@ export function TicketMenu({ onPick, runSettings, ticket, working, live, onBranc
           <div className="inbox-menu ticket-menu" role="menu" aria-label="Ticket actions" ref={menu} onKeyDown={onKey}>
             <div className="tm-quick" role="group" aria-label="Quick actions">
               <button role="menuitem" className="tm-q" title={ticket.id} onClick={() => copyItem("id", ticket.id)}>
-                <span className="menu-icon" aria-hidden>{copied === "id" ? <CheckIcon size={16} /> : <CopyIcon size={16} />}</span>
+                <Tile tone={copied === "id" ? "ok" : "mute"}>{copied === "id" ? <CheckIcon size={16} /> : <CopyIcon size={16} />}</Tile>
                 <span aria-live="polite">{copyLabel("id", "Copy ID")}</span>
               </button>
               {ticket.branch && (
                 <button role="menuitem" className="tm-q" title={ticket.branch} onClick={() => copyItem("branch", ticket.branch!)}>
-                  <span className="menu-icon" aria-hidden>{copied === "branch" ? <CheckIcon size={16} /> : <BranchIcon size={16} />}</span>
+                  <Tile tone={copied === "branch" ? "ok" : "mute"}>{copied === "branch" ? <CheckIcon size={16} /> : <BranchIcon size={16} />}</Tile>
                   <span aria-live="polite">{copyLabel("branch", "Copy branch")}</span>
                 </button>
               )}
               {onContext && (
                 <button role="menuitem" className="tm-q" title={`How much ${ai} is holding in mind`} onClick={pick(onContext)}>
-                  <span className="menu-icon" aria-hidden><InfoIcon size={16} /></span>
+                  <Tile tone="info"><InfoIcon size={16} /></Tile>
                   <span>Context</span>
                 </button>
               )}
@@ -124,40 +124,44 @@ export function TicketMenu({ onPick, runSettings, ticket, working, live, onBranc
               {runSettings && (
                 <button role="menuitem" className="menu-item run-settings-item" onClick={pick(runSettings.onOpen)}
                   title="Change the teammate, model and effort for this ticket's next runs">
-                  <span className="menu-icon" aria-hidden><SparkIcon size={14} /></span>
-                  <span className="menu-label">Teammate and model</span>
-                  <span className="tm-value">{runSettings.disabled ? "Pause to make changes" : runSettings.value}</span>
+                  <Tile tone="plan"><SparkIcon size={16} /></Tile>
+                  <span className="menu-label">Teammate and model
+                    <span className="tm-chips">{runSettings.value.split(" · ").map((part, i) => <Fragment key={i}>
+                        {i > 0 && <span className="sr-only"> · </span>}<span className={`tm-chip${i ? " hi" : ""}`}>{part}</span>
+                      </Fragment>)}</span>
+                    {runSettings.disabled && <small className="menu-sub">Pause to make changes</small>}
+                  </span>
                   <span className="tm-chev" aria-hidden><ChevronRightIcon size={14} /></span>
                 </button>
               )}
               {doneCheck && (
                 <button role="menuitemcheckbox" aria-checked={!!ticket.skipDoneCheck} className="menu-item" onClick={doneCheck}
                   title="The board runs its done check when a run changed files and says it's done">
-                  <span className="menu-icon" aria-hidden><ShieldCheckIcon size={14} /></span>
+                  <Tile tone="ok"><ShieldCheckIcon size={16} /></Tile>
                   <span className="menu-label">Skip the done check</span>
                   <span className={`tm-switch${ticket.skipDoneCheck ? " on" : ""}`} aria-hidden />
                 </button>
               )}
               {runSettings?.pause && <button role="menuitem" className="menu-item" onClick={pick(runSettings.pause)}>
-                <span className="menu-icon" aria-hidden><PauseIcon size={14} /></span>
+                <Tile tone="warn"><PauseIcon size={16} /></Tile>
                 <span className="menu-label">Pause</span>
               </button>}
             </Group>}
             {getHelp && <Group title="Get help">
               {onHuddle && (
                 <button role="menuitem" className="menu-item" onClick={pick(onHuddle)}>
-                  <span className="menu-icon" aria-hidden><HuddleIcon size={14} /></span>
+                  <Tile tone="info"><HuddleIcon size={16} /></Tile>
                   <span className="menu-label">{meetingOpen ? "Look in on meeting" : "Call a meeting"}</span>
                   <span className="tm-chev" aria-hidden><ChevronRightIcon size={14} /></span>
                 </button>
               )}
               {onCarry && <button role="menuitem" className="menu-item" disabled={runSettings?.disabled} onClick={pick(onCarry)}>
-                <span className="menu-icon" aria-hidden><MoveIcon size={14} /></span>
+                <Tile tone="plan"><MoveIcon size={16} /></Tile>
                 <span className="menu-label">Let someone else carry on</span>
                 <span className="tm-chev" aria-hidden><ChevronRightIcon size={14} /></span>
               </button>}
               {onInvite && <button role="menuitem" className="menu-item" onClick={pick(onInvite)}>
-                <span className="menu-icon" aria-hidden><AtIcon size={14} /></span>
+                <Tile tone="ok"><AtIcon size={16} /></Tile>
                 <span className="menu-label">Invite a guest</span>
                 <span className="tm-chev" aria-hidden><ChevronRightIcon size={14} /></span>
               </button>}
@@ -165,7 +169,7 @@ export function TicketMenu({ onPick, runSettings, ticket, working, live, onBranc
                 <button role="menuitem" className="menu-item" disabled={working}
                   title={working ? wait : "New ticket in Planning with a copy of this conversation and the work this one has saved"}
                   onClick={pick(onBranch)}>
-                  <span className="menu-icon" aria-hidden><BranchIcon size={14} /></span>
+                  <Tile tone="mute"><BranchIcon size={16} /></Tile>
                   <span className="menu-label">Try another direction<small className="menu-sub">{working ? wait : "Copy chat and work to a new ticket"}</small></span>
                   <span className="tm-chev" aria-hidden><ChevronRightIcon size={14} /></span>
                 </button>
@@ -175,18 +179,18 @@ export function TicketMenu({ onPick, runSettings, ticket, working, live, onBranc
               {moveBoard && (
                 <button role="menuitem" className="menu-item" disabled={working}
                   title={working ? wait : "Send this ticket to the Backlog of another board"} onClick={pick(onMoveToBoard!)}>
-                  <span className="menu-icon" aria-hidden><BoardIcon size={14} /></span>
+                  <Tile tone="mute"><BoardIcon size={16} /></Tile>
                   <span className="menu-label">Move to another board…<small className="menu-sub">{working ? wait : "Title, description, tags"}</small></span>
                 </button>
               )}
               {checkPr && (
                 <button role="menuitem" className="menu-item" onClick={pick(onCheckPr)}>
-                  <span className="menu-icon" aria-hidden><RefreshIcon size={14} /></span>
+                  <Tile tone="info"><RefreshIcon size={16} /></Tile>
                   <span className="menu-label">Check PR status now</span>
                 </button>
               )}
               <button role="menuitem" className="menu-item danger" onClick={pick(onDelete)}>
-                <span className="menu-icon" aria-hidden><TrashIcon size={14} /></span>
+                <Tile tone="err"><TrashIcon size={16} /></Tile>
                 <span className="menu-label">Delete ticket…</span>
               </button>
             </Group>
@@ -195,6 +199,13 @@ export function TicketMenu({ onPick, runSettings, ticket, working, live, onBranc
       )}
     </div>
   );
+}
+
+type Tone = "info" | "plan" | "ok" | "warn" | "err" | "mute";
+/** An action's icon on a small tinted tile: blue for help and info, purple for the teammate, green for on and good,
+ *  amber for pause, red for delete, grey for copies. */
+function Tile({ tone, children }: { tone: Tone; children: ReactNode }) {
+  return <span className={`tm-tile t-${tone}`} aria-hidden>{children}</span>;
 }
 
 /** One card of rows, with its small heading above. */
