@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { quietText } from "./AgentRow";
+import { quietText } from "./agentQuiet";
 
 test("a running helper shows how long since its last step once it has been quiet a minute", () => {
   const at = "2026-12-22T00:00:00Z";

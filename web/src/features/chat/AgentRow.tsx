@@ -3,6 +3,7 @@ import { api, type AgentInfo, type AgentStep, type SessionEntry } from "../../li
 import { duration, fullTime } from "../../lib/time";
 import { CutLabel, ToolRow } from "./ToolRows";
 import { Markdown } from "./Transcript";
+import { quietText } from "./agentQuiet";
 
 /** Rows the user opened; module-level so they stay open across live refreshes and ticket switches. */
 const opened = new Set<string>();
@@ -114,14 +115,6 @@ function AgentRow({ slug, ticketId, agent: a, chatId }: { chatId?: string; slug:
       {running && a.current && !open && <div className="agent-now" title={a.current}><CutLabel text={a.current} whole={false} /></div>}
     </div>
   );
-}
-
-/** "last step 4m ago" while a running helper has gone a minute or more without a new step, so a long wait doesn't look
- *  like steady work (and a stuck helper shows); null before that. */
-export function quietText(updatedAt: string, now: number): string | null {
-  const s = Math.floor((now - new Date(updatedAt).getTime()) / 1000);
-  if (!(s >= 60)) return null;
-  return `last step ${s < 3600 ? `${Math.floor(s / 60)}m` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`} ago`;
 }
 
 /** A running subagent shows a still dot (the turn's avatar ring is the chat's one moving thing); finished ones keep their mark. */
