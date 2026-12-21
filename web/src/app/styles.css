@@ -1847,8 +1847,9 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .ticket-teammate { min-width: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ticket-activity { color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; }
 .head-status { overflow-x: auto; }
-.details-pinned .details-tags { justify-content: flex-start; }
-.details-tags .tag-editor { min-width: 0; }
+/* The tag editor at the top of Ticket details: under the title (desktop) or the teammate line (phone sheet), above Change status. */
+.details-tags-top { margin: var(--sp-3) 0; }
+.details-tags-top .tag-editor, .ts-tags .tag-editor { min-width: 0; }
 /* Help is the bulb alone here; its name is in its label and tooltip. */
 .head-row1 .help-btn-label { display: none; }
 .head-row1 .help-btn { border: 0; background: transparent; color: var(--muted); }
@@ -5438,6 +5439,15 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .ts-controls .ts-row { min-width: 0; width: auto; border: 0; padding: 0; gap: var(--sp-2); overflow-wrap: anywhere; }
   .ts-controls .ts-row:first-child { margin-right: auto; }
   .ts-controls .ts-row-value { max-width: none; }
+  /* Tags under the teammate: 32px chips that wrap, each ×, ✓ and "+ tag" a 44px tall tap area. */
+  .ts-tags .tag-editor { gap: var(--sp-3); }
+  .ts-tags .tag-editor .tag-chip { min-height: var(--sp-7); padding: 0 0 0 var(--sp-3h); font-size: var(--fs-sm); white-space: normal; overflow-wrap: anywhere; }
+  .ts-tags .tag-x, .ts-tags .tag-add { position: relative; }
+  .ts-tags .tag-x { min-width: var(--tap); align-self: stretch; margin: calc(-1 * var(--sp-1) / 2) 0; }
+  .ts-tags .tag-x::after, .ts-tags .tag-add::after { content: ""; position: absolute; inset: calc((var(--sp-7) - var(--tap)) / 2) 0; }
+  /* Four rows, so the menu under the top of the sheet stays above the phone keyboard (the sheet shrinks to fit it). */
+  .ts-tags .tag-menu { max-height: calc(var(--tap) * 4); }
+  .ts-tags .tag-add { min-height: var(--sp-7); min-width: var(--tap-desk); padding: 0 var(--sp-4); font-size: var(--fs-sm); }
   .ticket-sheet .editing .details-desc { flex: 1; }
   .ticket-sheet .editing .details-upper { flex: 1; overflow: hidden; }
   .ticket-sheet .desc-editor.fill textarea { min-height: 0; font-size: var(--fs-lg); }
@@ -7295,7 +7305,6 @@ button.composer-old:hover { color: var(--text); }
   .panel-ticket .md :not(pre) > code { font-size: var(--fs-xs); overflow-wrap: anywhere; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
   .panel-ticket .field-row { flex-direction: column; align-items: stretch; gap: var(--sp-2); }
   .panel-ticket .field-row > .field-key { font-size: var(--fs-sm); }
-  .panel-ticket .details-tags .tag-editor { min-height: 44px; }
   .panel-ticket .part-of-value { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--sp-2); }
   .panel-ticket .part-of-value .ticket-link { flex: 1 1 100%; min-height: var(--tap); display: flex; align-items: center; font-size: var(--fs-md); overflow-wrap: anywhere; }
   .panel-ticket .part-of-row .mini-link { min-height: var(--tap); padding: 0 var(--sp-3h); margin-left: 0; font-size: var(--fs-md); }

@@ -27,7 +27,9 @@ interface Extras {
 }
 
 export function TicketSheet({ title, desk, details, columns, current, onMove, onRename, focusMove, guard, onClose,
-  teammate, editing, face, menu, footer, pin }: {
+  teammate, editing, face, tags, menu, footer, pin }: {
+  /** The ticket's tag editor, under the teammate line. */
+  tags?: ReactNode;
   pin?: { on: boolean; toggle: () => void } | null;
   teammate: string;
   editing: boolean;
@@ -105,6 +107,7 @@ export function TicketSheet({ title, desk, details, columns, current, onMove, on
         {!editing && !renaming && <>
           <div className="ts-controls">
             <div className="ts-row static">{face}<span>{teammate}</span></div>
+            {tags && <div className="ts-tags">{tags}</div>}
             <button aria-label={`Change status: ${column}`} ref={moveButton} type="button" className="ts-row change-status" aria-expanded={moving} onClick={() => setMoving(!moving)}>
               <span>Change status</span><span className="ts-row-value">{column} <ChevronDownIcon size={12} /></span>
             </button>

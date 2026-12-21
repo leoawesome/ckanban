@@ -117,6 +117,20 @@ test("phone M focuses the current column and the teammate is inactive", async ()
   expect(document.activeElement === find(".phone-who .ticket-title")).toBe(true);
 });
 
+for (const width of [390, 1280]) test(`tags sit at the top of Ticket details, above Change status, at ${width}px`, async () => {
+  await mount(width, () => {}, { ...ticket, tags: ["urgent", "quote"] });
+  if (width < 720) await click(".phone-who .ticket-title");
+  const top = find(width < 720 ? ".ts-controls .ts-tags" : ".details-intro .details-tags-top");
+  expect(top.textContent).toContain("#urgent");
+  expect(document.querySelectorAll(".tag-editor").length).toBe(1);
+  // Under the teammate line (phone) or the title (desktop), before Change status.
+  const status = find(width < 720 ? ".ts-controls .change-status" : ".details-intro .status-pill");
+  if (width < 720) expect(find(".ts-controls .ts-row.static").compareDocumentPosition(top) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  if (status) expect(top.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  await click('[aria-label="Remove tag urgent"]');
+  expect(writes).toContainEqual({ tags: ["quote"] });
+});
+
 for (const width of [390, 1280]) test(`show one task count unless an answer is due at ${width}px`, async () => {
   await mount(width);
   const header = () => find(".head-row1").textContent!;
@@ -242,7 +256,8 @@ test("Details keeps the original brief separate from links and chat memory", asy
   expect(find(".body-view").textContent).toContain("Original");
   await click(".view-details");
   expect(find(".body-view")).toBeNull();
-  expect(find(".details-group").textContent).toContain("Tags");
+  expect(find(".details-group").textContent).not.toContain("Tags");
+  expect(find(".details-pinned .tag-editor")).toBeNull();
   expect(find(".ts-rows").textContent).toContain("Chat memory usedCheck");
   expect(find(".details-group .ticket-copy-row").textContent).toContain("Copy name");
   expect(find(".panel-details").textContent).not.toContain("Copy ID");

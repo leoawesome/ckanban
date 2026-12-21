@@ -736,6 +736,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
             <textarea rows={1} ref={titleRef} className="title-input" {...titleProps} />
             <button type="button" className="btn ghost small" onClick={() => { titleRef.current?.focus(); titleRef.current?.select(); }}>Rename</button>
           </div>
+          <div className="details-tags-top">{tagEditor}</div>
           {detailsShown && <StatusPill details ticket={ticket} paused={resume} onPick={setStatus} />}
         </div>}
         {ticket.runPlan && <Steps ticket={ticket} plan={ticket.runPlan}
@@ -782,10 +783,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
         {showDetails && <div className="details-pinned">
           <h3 className="sec-h">Organization</h3>
           <div className="details-group">
-            <div className="field-row details-tags">
-              <span className="field-key">Tags</span>
-              {tagEditor}
-            </div>
             {ticket.source?.url && (
               <a className="btn icon-label" href={safeHref(ticket.source.url)} target="_blank" rel="noreferrer" title={ticket.source.label}>
                 Open in {ticket.source.provider} <ExternalIcon size={12} />
@@ -1089,7 +1086,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
             }
           }}
           renderDetails={phone && sheet ? (desk) => (
-            <TicketSheet face={face} menu={menu} footer={footer} editing={editing} teammate={teammate} title={title || ticket.title} focusMove={sheet === "move"}
+            <TicketSheet face={face} tags={tagEditor} menu={menu} footer={footer} editing={editing} teammate={teammate} title={title || ticket.title} focusMove={sheet === "move"}
               // An edited description asks before the sheet closes (Esc, ×, swipe, Back); closing drops the edit.
               guard={!description.busy && dirtyDescription} onClose={() => { if (description.busy) return; if (phone && editing) cancelEdit(); setSheet(null); }}
               desk={<>
