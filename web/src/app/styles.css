@@ -5398,7 +5398,13 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   }
   .pw-details .ticket-teammate { max-width: none; }
   .pw-details:active, .phone-who > .ticket-title:active { background: var(--surface-2); }
-  .pw-title { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-lg); font-weight: 600; line-height: 1.25; }
+  /* Up to two lines, then "…"; the whole title stays one tap target that opens the details sheet. */
+  .phone-who > .ticket-title { display: block; }
+  .phone-who .pw-title {
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+    overflow-wrap: anywhere; font-size: var(--fs-lg); font-weight: 600; line-height: 1.3;
+  }
+  .pw-details > svg { flex: none; color: var(--muted); }
   .pw-status { --pw-c: var(--muted); display: flex; align-items: center; gap: var(--sp-2h); min-width: 0; font-size: var(--fs-sm); line-height: 1.3; }
   .pw-word { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--pw-c); font-weight: 500; }
   .pw-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; color: var(--pw-c); }
@@ -5483,8 +5489,9 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .ticket-sheet .editing .details-upper { flex: 1; overflow: hidden; }
   .ticket-sheet .desc-editor.fill textarea { min-height: 0; font-size: var(--fs-lg); }
   .ticket-sheet .ticket-footer { flex: none; }
-  .ticket-sheet .ts-title h3 { flex: 1; min-width: 0; }
-  .ticket-sheet .ts-title .pin-toggle[aria-pressed=true] { color: var(--accent-text); }
+  /* Top row: only pin, ⋯ and ×, on the right (the title is under them). */
+  .ticket-sheet .modal-head { justify-content: flex-end; gap: var(--sp-1); padding-top: var(--sp-2); padding-bottom: 0; }
+  .ticket-sheet .modal-head .pin-toggle[aria-pressed=true] { color: var(--accent-text); }
   .ticket-sheet .section-head [aria-pressed] { min-width: var(--tap); }
 
   .new-ticket-actions .btn { min-height: 46px; }
@@ -7486,10 +7493,20 @@ button.composer-old:hover { color: var(--text); }
 .turn-bar.tone-accent .btn.turn-bar-btn { background: var(--accent-strong); color: var(--on-accent); }
 
 /* The phone ticket's details sheet (TicketSheet.tsx), from the header's title. */
-.ts-title { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-3); padding-bottom: var(--sp-3); }
-.ts-title h3 { margin: 0; overflow-wrap: anywhere; font-size: var(--fs-lg); }
-.ts-title button { flex: none; }
-.ticket-sheet .ts-title button { min-height: var(--tap); }
+/* The title on its own line: a tap opens the edit box in place (Rename). */
+.ts-title {
+  display: flex; flex-direction: column; gap: var(--sp-1); width: calc(100% + 2 * var(--sp-2)); min-height: var(--tap);
+  margin: 0 calc(-1 * var(--sp-2)) var(--sp-3); padding: var(--sp-2); border: 0; border-radius: var(--r-md);
+  background: none; color: var(--text); font: inherit; text-align: left; cursor: text;
+}
+.ts-title-text { font-size: var(--fs-xl); font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.ts-title small { font-size: var(--fs-xs); color: var(--muted); }
+.ts-title:active { background: var(--surface-2); }
+.ts-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* The teammate, and under it what it does now. */
+.ts-who-text { display: flex; flex-direction: column; min-width: 0; }
+.ts-doing { color: var(--muted); font-size: var(--fs-md); overflow-wrap: anywhere; }
+.ts-doing .ts-live { color: var(--info); }
 .ts-rows summary { cursor: pointer; border-top: 1px solid var(--border); padding-block: var(--sp-3); min-height: var(--tap); font-size: var(--fs-md); }
 .change-status[aria-expanded="true"] svg { transform: rotate(180deg); }
 .ts-body { display: flex; flex-direction: column; padding: 0 var(--sp-5) var(--sp-5); }
@@ -7525,8 +7542,8 @@ button.composer-old:hover { color: var(--text); }
 .ts-row[aria-pressed="true"] .ts-row-value { color: var(--accent-text); font-weight: 600; }
 .ts-help-label { padding: var(--sp-4) 0 var(--sp-1); border-top: 1px solid var(--border); }
 .ts-help-label + .ts-row { border-top: 0; }
-.ts-rename { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-3) 0; border-top: 1px solid var(--border); }
-.ts-rename textarea { font-size: var(--fs-lg); resize: none; }
+.ts-rename { display: flex; flex-direction: column; gap: var(--sp-3); padding: 0 0 var(--sp-3); }
+.ts-rename textarea { font-size: var(--fs-xl); font-weight: 600; line-height: 1.3; resize: none; }
 .ts-rename-actions { display: flex; justify-content: flex-end; gap: var(--sp-3); }
 .ts-rename-actions .btn { min-height: 40px; }
 

@@ -143,7 +143,8 @@ function twoLabels(long: string, short: string) {
 }
 
 // Shown by the badge already, so the activity line would only repeat it.
-const quietActivity = (a: string) => a === "Starting…" || isThinkingLine(a);
+/** A live line that says nothing yet ("Starting…", a thinking line): cards and the phone details sheet leave it out. */
+export const quietActivity = (a: string) => a === "Starting…" || isThinkingLine(a);
 
 /** The panel header's pill while the ticket's own huddle works: "Huddle working", its counts in the tooltip. */
 export function huddleBadge(t: Ticket) {

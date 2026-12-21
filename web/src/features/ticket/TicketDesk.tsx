@@ -167,7 +167,11 @@ export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket,
   // Answer on a computer scrolls to a question already on screen: no reason to keep a strip that only repeats the header.
   const button = !!more || (!!actions && !(v.act === "answer" && need?.onScreen));
   const repeats = stripRepeats(v, { button, people: visits.length > 0 || meeting.length > 0 || !!huddle?.forYou });
-  const strip = (hideFormPrompt && v.act === "answer") || (repeats && !renderDetails) ? null : (
+  // The phone details sheet's teammate line already says working, idle or finished, and the ⋯ menu calls or opens a
+  // meeting: the strip there only repeats it unless it has people, a warning or another action.
+  const sheetRepeats = !!renderDetails && (v.state === "working" || v.state === "plain" || v.state === "done")
+    && (v.act === "call" || v.act === "look" || v.act === null) && !v.warn && !visits.length && !meeting.length && !huddle?.forYou;
+  const strip = (hideFormPrompt && v.act === "answer") || (repeats && !renderDetails) || sheetRepeats ? null : (
     <DeskStrip seated={motion.seated}
       mate={mate} state={v.state} edge={v.edge}
       title={acknowledge ? `@${v.who} has the review` : v.title}

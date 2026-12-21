@@ -13,7 +13,7 @@ import { api, COLUMNS, NotStarted, safeHref, startWorkTarget, type ClaudeSession
 import { boardColumnOf, columnHint, menuPick, STATUS_MENU } from "../board/columns";
 import { StatusPill } from "../../components/StatusPill";
 import { PANEL_LEAVE_MS, reducedMotion } from "../../lib/motion";
-import { Elapsed, finishBadge, huddleBadge, outcomeBadge, useFinishMark } from "../board/Card";
+import { Elapsed, finishBadge, huddleBadge, outcomeBadge, quietActivity, useFinishMark } from "../board/Card";
 import { cardNote, featureBusy, waitsForHuddle } from "../board/cardState";
 import { TicketJobChip } from "../schedules/Jobs";
 import { limitLabel } from "../usage/limitText";
@@ -88,6 +88,7 @@ import { useDrawerSync } from "./useDrawerSync";
 import { usePanelKeys } from "./usePanelKeys";
 import { SignInPauseBanner } from "../browsers/SignInPause";
 import { useDrawerTabs } from "./useDrawerTabs";
+import { timeAgo } from "../../lib/time";
 
 /** Ticket view: details on the left, the chat with Claude filling the right side. */
 export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: closeNow, backLabel, nav, slideIn = true, beside = null, tabRequest, huddleSeed, onOpenTeam, jobs, onOpenJobs, moveTo, onPin, onWidth, top }: {
@@ -633,6 +634,13 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const inMeeting = !!ticket.desk?.meeting;
   const colLabel = STATUS_MENU.find((c) => c.id === boardColumnOf(ticket))?.label ?? col?.label ?? ticket.status;
   const shortStatus = att && !resume ? "Your turn" : ps.label;
+  // The details sheet's line under the teammate: what it does now. Its own run: the time and the current step (as the
+  // card shows it, quiet lines left out); tasks or a huddle at work: the status words; else Paused, Waiting to start or Idle.
+  const nowStep = ticket.lastActivity && !quietActivity(ticket.lastActivity) ? ticket.lastActivity : null;
+  const doingWords = ps.own ? null : ps.busy || ps.count ? ps.label : resume ? "Paused"
+    : ticket.status === "ready" && !ticket.running ? "Waiting to start" : null;
+  const doing = ps.own ? <span className="ts-live">{ticket.runStartedAt ? <>Working for <Elapsed since={ticket.runStartedAt} sep={false} /></> : "Working"}{nowStep && <>: {nowStep}</>}</span>
+    : doingWords ?? <>Idle{ticket.runEndedAt && <> · last ran {timeAgo(ticket.runEndedAt)}</>}</>;
   const tagEditor = (
     <TagEditor tags={ticket.tags ?? []} suggested={ticket.suggestedTags ?? []} known={boardTags(tickets)}
       onChange={(tags) => api.updateTicket(slug, ticket.id, { tags }).catch((e) => onError(`Tags not saved: ${e.message}`))}
@@ -856,7 +864,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
           {!phone && <>{noteLine}{notices}</>}
           {phone && (
             <h3 className="sec-h status-fold-h"><button className="fold-head status-fold" aria-expanded={statusShown} onClick={() => setStatusOpen(!statusShown)}>
-              <span className="fold-title">Status</span><span className="status-fold-sum">{shortStatus !== colLabel && shortStatus}</span><span className="fold-chev side" aria-hidden>▸</span>
+              <span className="fold-title">Status</span><span className="status-fold-sum">{shortStatus !== colLabel && shortStatus !== doingWords && shortStatus}</span><span className="fold-chev side" aria-hidden>▸</span>
             </button></h3>
           )}
           {(!phone || statusShown) && <>
@@ -895,17 +903,20 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const face = !settings.who ? <EmptySeat size={28} /> : <DeskFace mate={{ ...deskMate(settings.who, { ai: ai.id, saved: settings.saved }), handle: sits }} size={28} ai={false}
                 state={deskView(ticket, ai.id, { phone, now: Date.now(), need: need?.found === null ? need : null, found: need?.found }).state} />;
   const who = <span className="ticket-teammate">{teammate}</span>;
+  // Phones: the title on up to two lines, then only the status words (dot, words, run time or the question link); the
+  // teammate and the ⋯ menu are in the details sheet the title opens.
+  const phoneDot = <span className={`pw-dot${ps.icon ? " mark" : ""}`} aria-hidden>{ps.icon}</span>;
   const phoneWho = (
     <div className={`phone-who tone-${questionLink ? "warn" : ps.tone}`}>
       <button ref={headerTitle} type="button" className="ticket-title" onClick={() => setSheet("open")} aria-haspopup="dialog"
-        aria-label={`Ticket details: ${title || ticket.title}`}>{titleLine}</button>
+        aria-label={`Ticket details: ${title || ticket.title}`}><b className="pw-title">{title || ticket.title}</b></button>
       <span className="pw-status">
-        <span className="ticket-face">{face}</span>
-        {questionLink ? <>{who} · {questionLink}</> : (
+        {questionLink ? <>{phoneDot}{questionLink}</> : (
           <button type="button" className="pw-details" onClick={() => setSheet("open")} aria-haspopup="dialog"
-            aria-label={`${teammate}. ${resume ? activity : `${colLabel}, ${activity}`}. Ticket details`}>
-            {who} · <span className={`pw-dot${ps.icon ? " mark" : ""}`} aria-hidden>{ps.icon}</span>
+            aria-label={`${resume ? activity : `${colLabel}, ${activity}`}. Ticket details`}>
+            {phoneDot}
             <span className="pw-word" role={ps.count ? "status" : undefined}>{activity}{runTime && <> {runTime}</>}</span>
+            <ChevronDownIcon size={12} aria-hidden />
           </button>
         )}
       </span>
@@ -1048,7 +1059,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
                 <KeyHint keys="↑↓ J K" />
               </span>
             )}
-            {menu}
+            {!phone && menu}
             {dialog}
             {!phone && <button className="icon-btn" onClick={onClose} aria-label="Close" title="Close (Esc)"><CloseIcon /><KeyHint keys="Esc" /></button>}
           </div>
@@ -1077,7 +1088,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
             }
           }}
           renderDetails={phone && sheet ? (desk) => (
-            <TicketSheet face={face} tags={tagEditor} menu={menu} footer={footer} editing={editing} teammate={teammate} title={title || ticket.title} focusMove={sheet === "move"}
+            <TicketSheet face={face} tags={tagEditor} menu={menu} footer={footer} editing={editing} teammate={teammate} doing={doing} title={title || ticket.title} focusMove={sheet === "move"}
               // An edited description asks before the sheet closes (Esc, ×, swipe, Back); closing drops the edit.
               guard={!description.busy && dirtyDescription} onClose={() => { if (description.busy) return; if (phone && editing) cancelEdit(); setSheet(null); }}
               desk={<>

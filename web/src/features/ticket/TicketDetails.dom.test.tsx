@@ -76,7 +76,7 @@ test("phone opens columns only on request, preserves edits on cancelled dismissa
   expect(find(".ts-col.current").textContent).toContain("Planning");
   expect(find(".ts-col.current small").textContent).toBeTruthy();
   await click(".ts-col.current");
-  await click(".ts-title .btn");
+  await click(".ts-title");
   type(".ts-rename textarea", "New title");
   await click(".ts-rename .primary");
   expect(writes).toContainEqual({ title: "New title" });
@@ -143,13 +143,16 @@ for (const width of [390, 1280]) test(`show one task count unless an answer is d
   };
   const main = { main: true, familyWorking: 1, familyCard: { running: ["one"], tools: 2 } } as Partial<Ticket>;
   await show(main);
-  expect(header()).toContain("@claude");
+  // Phones keep the teammate in the details sheet; the header has the status words only.
+  if (width === 390) expect(header()).not.toContain("@claude");
+  else expect(header()).toContain("@claude");
   expect(header().match(/1 task running/g)).toHaveLength(1);
   await show({ ...main, familyCard: { ...main.familyCard!, running: ["one", "two"] } });
   expect(header()).toContain("2 tasks running");
   await show({ ...main, attention: { kind: "questions", label: "Answer 2 questions" } as Ticket["attention"] });
   expect(header()).toContain("Answer 2 questions");
-  expect(find(width === 390 ? ".pw-status .ticket-face" : ".head-status .ticket-face .ticket-teammate")).toBeTruthy();
+  if (width === 390) expect(find(".pw-status .ticket-face")).toBeNull();
+  else expect(find(".head-status .ticket-face .ticket-teammate")).toBeTruthy();
   expect(header()).not.toContain("task running");
   await click("#ticket-tab-outputs");
   expect(find("[data-jump]")).toBeNull();
@@ -168,7 +171,7 @@ test("phone rename guards a draft while the sheet fits the keyboard", async () =
   Object.defineProperty(window, "visualViewport", { value: viewport, configurable: true });
   await mount(390);
   await click(".phone-who .ticket-title");
-  await click(".ts-title .btn");
+  await click(".ts-title");
   type(".ts-rename textarea", "Unsaved");
   viewport.height = 420;
   viewport.dispatchEvent(new Event("resize"));
@@ -185,6 +188,46 @@ async function escapeFrom(selector: string) {
     find(selector).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
   });
 }
+
+test("phone: Escape in the title's edit box cancels the edit and keeps the sheet open", async () => {
+  await mount(390);
+  await click(".phone-who .ticket-title");
+  await click(".ts-title");
+  type(".ts-rename textarea", "Not this");
+  await escapeFrom(".ts-rename textarea");
+  expect(find(".confirm")).toBeNull();
+  expect(find(".ts-rename")).toBeNull();
+  expect(find(".ticket-sheet")).toBeTruthy();
+  expect(find(".ts-title").textContent).toContain(ticket.title);
+  expect(writes).toEqual([]);
+});
+
+test("phone header: two-line title and status words only; the sheet has pin, ⋯ and × above the title and the teammate's activity", async () => {
+  const running = { ...ticket, status: "in_progress", runStartedAt: new Date(Date.now() - 180_000).toISOString(), lastActivity: "Editing Chat.tsx" } as Ticket;
+  await mount(390, undefined, running);
+  expect(find(".phone-who .ticket-face")).toBeNull();
+  expect(find(".phone-who").textContent).not.toContain("@claude");
+  expect(find(".phone-who .pw-status").textContent).toContain("Running");
+  expect(find(".head-row1 .ticket-menu-wrap")).toBeNull();
+  await click(".phone-who .ticket-title");
+  const sheet = find(".ticket-sheet");
+  expect(sheet.getAttribute("aria-label") ?? sheet.querySelector("h3")?.textContent).toContain(running.title);
+  expect(sheet.textContent).not.toContain("Ticket details");
+  expect([...sheet.querySelectorAll(".modal-head button")].map((b) => b.getAttribute("aria-label"))
+    .filter((l) => l !== "Pin to top")).toEqual(["Ticket actions", "Close"]);
+  expect(sheet.querySelector(".modal-head")!.compareDocumentPosition(find(".ts-title")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect([...sheet.querySelectorAll("button")].some((b) => b.textContent === "Rename")).toBe(false);
+  expect(find(".ts-who").textContent).toContain("@claude");
+  expect(find(".ts-who .ts-doing").textContent).toBe("Working for 3m: Editing Chat.tsx");
+  // The desk strip would only say "@claude is working" again.
+  expect(sheet.querySelector(".dk-strip")).toBeNull();
+});
+
+test("phone sheet says Idle when nothing runs", async () => {
+  await mount(390);
+  await click(".phone-who .ticket-title");
+  expect(find(".ts-who .ts-doing").textContent).toBe("Idle");
+});
 
 test("closing a hidden description asks first, then discard closes the drawer once", async () => {
   const close = mock(() => {});
@@ -305,7 +348,7 @@ test("phone questions and Stop all confirmation stay reachable with Status close
     profile, ticket: current, tickets: [current], onOpenTicket() {}, onClose() {},
   })));
   expect(find(".question-link").textContent).toBe("Answer 1 question");
-  expect(find(".pw-status .ticket-face")).toBeTruthy();
+  expect(find(".pw-status .ticket-face")).toBeNull();
   await click(".phone-who .ticket-title");
   expect(find(".status-fold").getAttribute("aria-expanded")).toBe("false");
   expect(find(".ticket-footer .goal-btn")).toBeNull();

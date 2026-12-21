@@ -5,6 +5,7 @@ import { HELP_ITEMS, type HelpState } from "../../app/HelpMenu";
 import { messageHash, useHelper } from "../helper/helper";
 import { PinIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon } from "../../components/icons";
 import { Modal } from "../../components/Modal";
+import { useLayer } from "../../lib/layers";
 
 /** The helper's line about this ticket's open wait (the Inbox's "Urgent: Phone 14:02; …") and its message, while the helper is on. */
 export function useHelperLine(slug: string, ticketId: string): { line: string; msg?: string } | null {
@@ -27,11 +28,13 @@ interface Extras {
 }
 
 export function TicketSheet({ title, desk, details, columns, current, onMove, onRename, focusMove, guard, onClose,
-  teammate, editing, face, tags, menu, footer, pin }: {
+  teammate, doing, editing, face, tags, menu, footer, pin }: {
   /** The ticket's tag editor, under the teammate line. */
   tags?: ReactNode;
   pin?: { on: boolean; toggle: () => void } | null;
   teammate: string;
+  /** What the teammate does now, under its name: "Working for 3m: editing Chat.tsx", "Idle". */
+  doing: ReactNode;
   editing: boolean;
   face: ReactNode;
   menu: ReactNode;
@@ -63,6 +66,8 @@ export function TicketSheet({ title, desk, details, columns, current, onMove, on
     requestAnimationFrame(() => renameButton.current?.focus());
   };
   const [name, setName] = useState(title);
+  // Esc in the edit box cancels the edit only (the sheet's own Esc would close it), as Cancel does.
+  useLayer(() => { setName(title); finishRename(); }, { active: renaming });
   const [saving, setSaving] = useState(false);
   const [renameError, setRenameError] = useState<string | null>(null);
   const saveName = async () => {
@@ -82,13 +87,18 @@ export function TicketSheet({ title, desk, details, columns, current, onMove, on
   };
   const column = columns.find(c => c.value === current)?.label ?? current;
   return (
-    <Modal title="Ticket details" onClose={onClose} className="ticket-sheet" focusDialog beforeClose={!editing && !renaming && menu}
+    // The top row holds only pin, ⋯ and ×; the title is the dialog's name and sits under them, a tap to edit it.
+    <Modal title={title} hideTitle onClose={onClose} className="ticket-sheet" focusDialog
+      beforeClose={!editing && !renaming && <>
+        {pin && <button type="button" className="icon-btn pin-toggle" aria-label={pin.on ? "Unpin" : "Pin to top"} aria-pressed={pin.on} onClick={pin.toggle}><PinIcon size={16} /></button>}
+        {menu}
+      </>}
       guard={guard || (renaming && name !== title)}>
       <div ref={box} className="ts-body">
         {!editing && <>
           {renaming ? (
             <div className="ts-rename">
-              <textarea disabled={saving} aria-label="Title" rows={2} value={name} autoFocus onChange={(e) => setName(e.target.value)}
+              <textarea disabled={saving} aria-label="Title" rows={3} value={name} autoFocus onChange={(e) => setName(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void saveName(); }
                   else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setName(title); finishRename(); }
@@ -99,14 +109,17 @@ export function TicketSheet({ title, desk, details, columns, current, onMove, on
                 <button type="button" className="btn primary" disabled={saving || !name.trim()} onClick={() => void saveName()}>{saving ? "Saving…" : "Save"}</button>
               </div>
             </div>
-          ) : <div className="ts-title"><h3>{title}</h3>
-            {pin && <button type="button" className="icon-btn pin-toggle" aria-label={pin.on ? "Unpin" : "Pin to top"} aria-pressed={pin.on} onClick={pin.toggle}><PinIcon size={16} /></button>}
-            <button ref={renameButton} type="button" className="btn ghost small" onClick={() => { setName(title); setRenameError(null); setRenaming(true); }}>Rename</button>
-          </div>}
+          ) : (
+            <button ref={renameButton} type="button" className="ts-title" aria-label={`Title: ${title}. Tap to edit`}
+              onClick={() => { setName(title); setRenameError(null); setRenaming(true); }}>
+              <span className="ts-title-text">{title}</span>
+              <small aria-hidden>Tap to edit</small>
+            </button>
+          )}
         </>}
         {!editing && !renaming && <>
           <div className="ts-controls">
-            <div className="ts-row static">{face}<span>{teammate}</span></div>
+            <div className="ts-row static ts-who">{face}<span className="ts-who-text"><b>{teammate}</b><span className="ts-doing">{doing}</span></span></div>
             {tags && <div className="ts-tags">{tags}</div>}
             <button aria-label={`Change status: ${column}`} ref={moveButton} type="button" className="ts-row change-status" aria-expanded={moving} onClick={() => setMoving(!moving)}>
               <span>Change status</span><span className="ts-row-value">{column} <ChevronDownIcon size={12} /></span>

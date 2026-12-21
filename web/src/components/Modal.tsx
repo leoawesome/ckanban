@@ -59,12 +59,14 @@ export function PageForms({ onDirty, onClose, children }: {
  * On a phone it is a bottom sheet (sheet.ts): grab handle, swipe down to close, sized to what the keyboard leaves,
  * and it doesn't open the keyboard by itself unless it has a single field. The phone's Back gesture closes it (backEntry.ts).
  */
-export function Modal({ stackedBack, dirtyRef, title, subtitle, onClose, children, wide, guard, guardKind = "draft", focusDialog, onKeys, className, bare, beforeClose, action, covered }: {
+export function Modal({ stackedBack, dirtyRef, title, hideTitle, subtitle, onClose, children, wide, guard, guardKind = "draft", focusDialog, onKeys, className, bare, beforeClose, action, covered }: {
   /** Also take Back over a stacked desktop detail page. */
   stackedBack?: boolean;
   /** Lets board navigation consult the same guard as Close. */
   dirtyRef?: React.Ref<boolean>;
   title: string;
+  /** Keep the title bar's buttons but not its words: `title` stays the dialog's name for screen readers. */
+  hideTitle?: boolean;
   /** Supply a boolean for sheets that stay in history underneath a ticket, true while covered. */
   covered?: boolean;
   /** A muted line under the title (e.g. Board settings: the board's name and folder). */
@@ -115,7 +117,7 @@ export function Modal({ stackedBack, dirtyRef, title, subtitle, onClose, childre
         {!bare && <div className="modal-grip" aria-hidden {...swipe} />}
         {!bare && (
           <header className="modal-head" {...swipe}>
-            {subtitle ? <div className="modal-title"><h3 id={id}>{title}</h3><div className="modal-sub">{subtitle}</div></div> : <h3 id={id}>{title}</h3>}
+            {subtitle ? <div className="modal-title"><h3 id={id}>{title}</h3><div className="modal-sub">{subtitle}</div></div> : <h3 id={id} className={hideTitle ? "sr-only" : undefined}>{title}</h3>}
             {beforeClose}
             {action ?? <button className="icon-btn" onClick={tryClose} aria-label="Close" title="Close (Esc)"><CloseIcon /><KeyHint keys="Esc" /></button>}
           </header>
