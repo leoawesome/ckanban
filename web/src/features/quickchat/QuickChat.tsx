@@ -21,7 +21,7 @@ import { KeyHint } from "../../components/KeyHint";
 import { isNewChatKey, isTyping, quickChatKey, stepChat } from "../../app/keynav";
 import { isMac } from "../../lib/platform";
 import { expired, handoff as handoffOf, liveView, repeats, saved, withHandoff, type Handoff } from "../../lib/liveReply";
-import { liveProgress, norm } from "../../lib/pendingBubbles";
+import { handedOver, liveProgress, norm, type Pending } from "../../lib/pendingBubbles";
 import { UndoBar, UndoneNote, UserMessage, undoFromRewind, undoFromState, type UndoInfo } from "../chat/MessageActions";
 import { draftAfterUndo } from "../chat/messageText";
 import { MoreSheet } from "../../app/PhoneNav";
@@ -606,7 +606,7 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
     currentPage.current = next;
     setPage(next);
   }, []);
-  const [pending, setPending] = useState<{ text: string; steer: boolean }[]>([]);
+  const [pending, setPending] = useState<Pending[]>([]);
   const [stream, setStream] = useState<{ text: string; chatFace?: string }>({ text: "" });
   const live = stream.text;
   const liveFace = chat?.runningFace ?? stream.chatFace ?? "";
@@ -841,6 +841,8 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
     try {
       const c = id ? await api.chatSend(slug, id, text, origin) : await api.newChat(slug, text, ai, origin);
       attempt?.success();
+      // The board took it: once the run goes, the AI has it (no more "Sending…", see handedOver).
+      setPending((ps) => ps.map((p) => p.text === text && !p.sent ? { ...p, sent: true } : p));
       if (!id) {
         // Picking even the same New chat remounts ChatThread and clears its old ref.
         const open = !!composer.current && draftRef.current === "";
@@ -1111,7 +1113,7 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
             <>
               {rows}
               {pending.filter((p) => !p.steer).map((p, i) => (
-                <UserMessage key={i} text={p.text} sending off={null} onError={() => {}}><Markdown text={p.text} /></UserMessage>
+                <UserMessage key={i} text={p.text} sending={!handedOver(p, running)} seen={handedOver(p, running) ? claude : undefined} off={null} onError={() => {}}><Markdown text={p.text} /></UserMessage>
               ))}
               <ChatTeammate.Provider value={liveSpeaker}>
                 {waitingHandoff.map((h) => (

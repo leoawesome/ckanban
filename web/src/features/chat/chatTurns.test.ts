@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { dividerLabel, labelOutside, layoutTurns, outsideKey, chatTimeline, type Block, placeByTime, plainActivity, splitFolded, plainAction, plainStep, shortStep, stepsSummary, wakeLabel } from "./chatTurns";
+import { dividerLabel, labelOutside, layoutTurns, outsideKey, chatTimeline, type Block, placeByTime, plainActivity, splitFolded, plainAction, plainStep, shortStep, stepsSummary, taskLine, waitingIdle, wakeLabel } from "./chatTurns";
 
 const at = (min: number) => new Date(Date.UTC(2026, 9, 25, 6, 0) + min * 60_000).toISOString();
 const NOW = Date.UTC(2026, 9, 25, 8, 0);
@@ -114,7 +114,7 @@ test("plainActivity: the server's live line in the same plain words; sentences a
   for (const t of ["Running ls", "claude-in-chrome: computer"]) expect(plainActivity(t)).not.toMatch(/\bls\b|claude-in-chrome/);
 });
 
-test("chatTimeline keeps steps in order below the replies of their own turn", () => {
+test("chatTimeline keeps each step group in place between the replies of its turn", () => {
   const entry = (text: string, role = "assistant") => ({ text, role, at: "2026-12-20T10:00:00Z" });
   const source = [
     { kind: "entry", e: entry("u1", "user") },
@@ -125,10 +125,34 @@ test("chatTimeline keeps steps in order below the replies of their own turn", ()
     { kind: "entry", e: entry("u2", "user") },
     { kind: "tools", items: [entry("d")] },
   ] as Block[];
-  const { blocks, layout } = chatTimeline(source, b => b.kind === "entry" ? b.e.role : "assistant",
-    b => b.kind === "entry" && b.e.role === "assistant", false);
-  expect(blocks.map(b => b.kind === "entry" ? b.e.text : b.items.map(e => e.text))).toEqual(["u1", "r1", "r2", ["a", "b", "c"], "u2", ["d"]]);
-  expect(layout.map(l => l.lastReply)).toEqual([false, false, true, false, false, false]);
+  const who = (b: Block) => b.kind === "entry" ? b.e.role : "assistant";
+  const isReply = (b: Block) => b.kind === "entry" && b.e.role === "assistant";
+  const shown = (bs: Block[]) => bs.map(b => b.kind === "entry" ? b.e.text : b.kind === "tools" ? b.items.map(e => e.text) : b.kind);
+  const { blocks, layout } = chatTimeline(source, who, isReply, false);
+  expect(shown(blocks)).toEqual(["u1", ["a", "b"], "r1", ["c"], "r2", "u2", ["d"]]);
+  expect(layout.map(l => l.lastReply)).toEqual([false, false, false, false, true, false, false]);
+  expect(layout.map(l => l.start)).toEqual([true, true, false, false, false, true, true]);
+});
+
+test("chatTimeline: steps with no message between them stay one line; agent rows end the turn", () => {
+  const entry = (text: string, role = "assistant") => ({ text, role, at: "2026-12-20T10:00:00Z" });
+  const who = (b: Block) => b.kind === "entry" ? b.e.role : "assistant";
+  const isReply = (b: Block) => b.kind === "entry" && b.e.role === "assistant";
+  const shown = (bs: Block[]) => bs.map(b => b.kind === "entry" ? b.e.text : b.kind === "tools" ? b.items.map(e => e.text) : b.kind);
+  const source = [
+    { kind: "entry", e: entry("u1", "user") },
+    { kind: "tools", items: [entry("a")] },
+    { kind: "agents", items: [entry("x")] },
+    { kind: "tools", items: [entry("b")] },
+    { kind: "entry", e: entry("r1") },
+  ] as Block[];
+  expect(shown(chatTimeline(source, who, isReply, false).blocks)).toEqual(["u1", ["a", "b"], "r1", "agents"]);
+  // Still working: the newest step group (the live line) and the agent rows come after the reply being written.
+  const live = [...source, { kind: "tools", items: [entry("c")] }] as Block[];
+  const t = chatTimeline(live, who, isReply, true);
+  expect(shown(t.blocks)).toEqual(["u1", ["a", "b"], "r1", "agents", ["c"]]);
+  expect(t.deferredAt).toBe(3);
+  expect(t.layout[2].lastReply).toBe(false);
 });
 
 test("shortStep: a file tool's path becomes its file name; other steps stay as they are", () => {
@@ -250,4 +274,22 @@ test("a handed-off chat's own cards go inside its fold, not loose before it", ()
   expect(folded.get(0)?.map((t) => t.n)).toEqual(["claude"]);
   expect(folded.get(1)?.map((t) => t.n)).toEqual(["codex"]);
   expect([...main.entries()].map(([i, ts]) => [i, ts.map((t) => t.n)])).toEqual([[4, ["gemini"]]]);
+});
+
+test("background bar: a task's text is one line, and commands are told apart from plain descriptions", () => {
+  expect(taskLine("Remove spending cap server side")).toEqual({ text: "Remove spending cap server side", command: false });
+  expect(taskLine("cargo build && bun test test/contract/board-cards.test.ts")).toEqual({ text: "cargo build && bun test test/contract/board-cards.test.ts", command: true });
+  expect(taskLine("cd rust && ~/.cargo/bin/cargo test\n  --workspace 2>&1 | tail")).toEqual({ text: "cd rust && ~/.cargo/bin/cargo test", command: true });
+  expect(taskLine("bun run build:web")).toEqual({ text: "bun run build:web", command: true });
+  expect(taskLine("Count timeouts")).toEqual({ text: "Count timeouts", command: false });
+  expect(taskLine("   ")).toEqual({ text: "Background task", command: false });
+});
+
+test("waitingIdle: the run only waits on its tasks while the live line says so, not while it answers a new message", () => {
+  const tasks = [{ id: "1", description: "x", startedAt: "2026-12-22T00:00:00Z" }];
+  expect(waitingIdle(tasks, "Waiting for background task: x")).toBe(true);
+  expect(waitingIdle(tasks, "Waiting for 2 background tasks")).toBe(true);
+  expect(waitingIdle(tasks, "Claude is thinking…")).toBe(false);
+  expect(waitingIdle(null, "Waiting for 2 background tasks")).toBe(false);
+  expect(waitingIdle([], "Waiting for 2 background tasks")).toBe(false);
 });

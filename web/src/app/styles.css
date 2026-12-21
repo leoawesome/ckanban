@@ -1582,6 +1582,7 @@ body > .output-view.reader { position: fixed; }
 .task-sheet-body .composer { margin: 0 var(--sp-4) var(--sp-4); }
 @media (max-width: 720px) {
   .waiting-wrap { inset-inline: var(--sp-3); }
+  .bg-bar { margin: 0 var(--sp-3) var(--sp-2h); }
   .task-sheet { width: 100%; }
   .task-sheet-head { padding-top: max(var(--sp-3h), env(safe-area-inset-top)); }
 }
@@ -1590,13 +1591,28 @@ body > .output-view.reader { position: fixed; }
 /* What Claude is doing can be one long word (a tool's input): wrap it instead of widening the chat. */
 .chat-typing > :last-child { min-width: 0; overflow-wrap: anywhere; }
 .chat-typing .spinner { flex: none; }
-.waiting-card { align-self: flex-start; min-width: min(440px, 100%); max-width: 92%; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: var(--r-md); background: var(--surface); padding: var(--sp-3h) var(--sp-5); }
-.waiting-title { display: flex; gap: var(--sp-3); align-items: center; font-weight: 600; font-size: var(--fs-sm); color: var(--accent-text); }
-.waiting-card ul { list-style: none; margin: var(--sp-3) 0 var(--sp-2); padding: 0; }
-.waiting-card li { display: flex; justify-content: space-between; gap: var(--sp-5); font-size: var(--fs-sm); padding: var(--sp-2) 0; border-top: 1px dashed var(--border); }
-.waiting-card li span:first-child { overflow-wrap: anywhere; }
-.waiting-time { flex: none; color: var(--muted); font-family: var(--mono); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
-.waiting-note { font-size: var(--fs-xs); color: var(--muted); }
+/* The background tasks still running: one folded bar above the message box (mockup c). A tap opens the list under it. */
+.bg-bar { flex: none; margin: 0 max(var(--sp-6), calc((100% - var(--read-max)) / 2)) var(--sp-2h); }
+.bg-bar-head {
+  display: flex; align-items: center; gap: var(--sp-3); width: 100%; min-height: var(--tap); padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); color: var(--text);
+  font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; transition: background-color var(--dur-fast);
+}
+.bg-bar-head:hover { background: var(--surface-2); }
+.bg-bar.open .bg-bar-head { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.bg-bar-title { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bg-bar-time { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+.bg-bar-chev { flex: none; color: var(--muted); transition: transform var(--dur-base) var(--ease-out); }
+.bg-bar.open .bg-bar-chev { transform: rotate(180deg); }
+.bg-bar-list {
+  max-height: 40vh; overflow-y: auto; padding: var(--sp-2) var(--sp-4) var(--sp-3h); border: 1px solid var(--border); border-top: 0;
+  border-radius: 0 0 var(--r-md) var(--r-md); background: var(--surface); font-size: var(--fs-sm);
+}
+.bg-bar-item { display: flex; gap: var(--sp-3); padding: var(--sp-2h) 0; border-bottom: 1px dashed var(--border); }
+.bg-bar-desc { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bg-bar-desc code { font-family: var(--mono); font-size: var(--fs-xs); color: var(--muted); }
+.bg-bar-note { margin-top: var(--sp-2); font-size: var(--fs-xs); color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { .bg-bar-chev { transition: none; } }
 /* Not with Claude yet: the same bubble; its state ("Queued", "Not sent") is in the line under it. */
 .queued-actions { display: flex; gap: var(--sp-2h); margin-top: var(--sp-2h); }
 .conv-msg.pending.editing { border-color: transparent; outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -7963,10 +7979,15 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 /* Board events (moves, run starts, a board restart): small centred pills. */
 .chat-log > .chat-note { max-width: 90%; text-align: center; }
 
-/* A finished run of steps: one pill, "✓ Did 23 steps", that opens the step list. */
+/* A finished step group: one thin grey line, "✓ Did 23 steps ›", in its place between the replies; it opens the
+   step list. A fill only on hover, so many of them stay quiet. */
 .chat-log .steps-line:not(.live) > summary {
-  position: relative; min-height: 32px; padding: 0 var(--sp-3h) 0 var(--sp-3); border-radius: var(--r-pill); background: var(--surface-2);
+  position: relative; min-height: 32px; padding: 0 var(--sp-3h) 0 var(--sp-3); border-radius: var(--r-md);
+  transition: background-color var(--dur-fast);
 }
+.chat-log .steps-line:not(.live) > summary:hover { background: var(--surface-2); }
+/* Room between the last steps line and the live row under it. */
+.chat-log .turn:has(> .turn-body > .steps-line:not(.live)) + .turn:is(.working, :has(> .turn-body > .steps-line.live)) { margin-top: var(--sp-3); }
 
 /* The typing bubble: Claude's newest row while it works, the same in every live state (thinking, a step, between
    steps: the steps line; before any step or stuck: the working row). Three dots, the action, then muted "· step 2 · 1s"
@@ -8016,7 +8037,7 @@ ul.family-tab-tree { list-style: none; margin: 0; }
   .chat-log .reply-actions .act-btn { min-height: var(--tap); }
   /* Leave room for the steps tap area above the pill after a row of reply buttons. */
   .chat-log > .turn:has(> .turn-body > .reply-actions) + .turn:has(> .turn-body > .steps-line:not(.live)) { margin-top: var(--sp-2); }
-  /* The pill stays 32px to look at; its tap area reaches 44px. */
+  /* The line stays 32px to look at; its tap area reaches 44px. */
   .chat-log .steps-line:not(.live) > summary { min-height: 32px; padding: 0 var(--sp-3h) 0 var(--sp-3); }
   .chat-log .steps-line:not(.live) > summary::before { content: ""; position: absolute; inset: calc(-1 * var(--sp-2h)) 0; }
   .chat-log .steps-line ul { margin-left: var(--sp-3); }

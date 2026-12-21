@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { heldByReply, inSession, liveProgress, unsentNow, userAfterSaved } from "./pendingBubbles";
+import { heldByReply, inSession, liveProgress, unsentNow, userAfterSaved, handedOver } from "./pendingBubbles";
 
 test("the message that started a reply shows once: its plain bubble hides the board's held copy", () => {
   const pending = [{ text: "hi", steer: false }];
@@ -94,4 +94,16 @@ test("a reply's own newest steps stay the one live line; another ticket's messag
   expect(liveProgress({ running: true, streaming: false, lastBlock: "tools", userAfter, waitingOn: false, stalled: true }).workingRow).toBe(true);
   // Finished or stopped: nothing is live.
   expect(liveProgress({ running: false, streaming: false, lastBlock: "tools", userAfter, waitingOn: false, stalled: false })).toEqual({ stepsLive: false, workingRow: false });
+});
+
+test("handedOver: a message stops saying Sending… once the board took it and the run goes, or Claude read it", () => {
+  // Sent, the board hasn't answered yet: still sending, even if a run is already going.
+  expect(handedOver({ text: "a", steer: false }, true)).toBe(false);
+  // The board took it but no run has it yet (waiting for a slot).
+  expect(handedOver({ text: "a", steer: false, sent: true }, false)).toBe(false);
+  // The board took it and the run is going (the Thinking row shows): Claude has it.
+  expect(handedOver({ text: "a", steer: false, sent: true }, true)).toBe(true);
+  expect(handedOver({ text: "a", steer: true, sent: true }, true)).toBe(true);
+  // A queued message Claude read.
+  expect(handedOver({ text: "a", steer: false, seen: true }, false)).toBe(true);
 });

@@ -132,6 +132,8 @@ export function useChatSend({
       // board holds it until Claude reads it. /clear and /model: the board ran them, nothing reaches the session.
       // A message to a chat guest (@codex, @teammate): only the guest gets it, and its turn shows the user's line.
       if (r.guestTurn || (r.queued?.some((q) => q.text === t) && (steer || !r.running)) || messageCommand(t, commands)?.source === "board") setPending((ps) => ps.filter((p) => p.text !== t));
+      // The board took it: once the run goes, Claude has it (no more "Sending…", see handedOver).
+      else setPending((ps) => ps.map((p) => p.text === t && !p.sent ? { ...p, sent: true } : p));
     } catch (e: any) {
       setPending((ps) => ps.filter((p) => p.text !== t));
       if (mode.mentions?.length && e.status === 409) onStaleMention?.();

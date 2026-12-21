@@ -22,7 +22,7 @@ use tokio::time::Instant;
 use super::install as claude;
 use crate::provider::run::{Cmd, Ctl, ControlReply};
 use crate::runs::{connectors, js};
-pub use crate::provider::run::{BackgroundTask, OnEvent, OnStall, OnWaiting, RunHandle, RunOutput};
+pub use crate::provider::run::{BackgroundTask, OnEvent, OnStall, OnTasks, OnWaiting, RunHandle, RunOutput};
 
 /// How long `stop_task` waits for Claude Code's answer.
 pub const CONTROL_TIMEOUT_MS: u64 = 10_000;
@@ -225,6 +225,9 @@ pub struct RunOptions {
     pub on_event: OnEvent,
     /// Claude ended its turn but background tasks it waits on are still running; None once it works or is done again.
     pub on_waiting: Option<OnWaiting>,
+    /// The background tasks still running changed (empty once none are left or the run ends), whether Claude waits
+    /// or works on a new message meanwhile.
+    pub on_tasks: Option<OnTasks>,
     pub grace_ms: Option<u64>,
     /// How long tasks left after a result line may run before they are stopped (default `RESULT_TASK_GRACE_MS`).
     pub result_grace_ms: Option<u64>,
@@ -248,6 +251,7 @@ impl RunOptions {
             planning: false,
             on_event,
             on_waiting: None,
+            on_tasks: None,
             grace_ms: None,
             result_grace_ms: None,
             idle_ms: 0,
@@ -291,6 +295,8 @@ struct Run {
     /// Between Claude's result and its next turn.
     idle: bool,
     waiting: bool,
+    /// The task ids `on_tasks` last reported.
+    told_tasks: Vec<String>,
     grace: Option<Instant>,
     /// The turn ended with a result line while tasks were still running: when to stop them.
     sweep: Option<Instant>,
@@ -336,6 +342,14 @@ impl Run {
     }
 
     fn report(&mut self) {
+        let live: &[BackgroundTask] = if self.writer.is_some() { &self.tasks } else { &[] };
+        if live.len() != self.told_tasks.len() || live.iter().zip(&self.told_tasks).any(|(t, id)| &t.id != id) {
+            self.told_tasks = live.iter().map(|t| t.id.clone()).collect();
+            let list = live.to_vec();
+            if let Some(f) = self.opts.on_tasks.as_mut() {
+                f(&list);
+            }
+        }
         let now = self.idle && !self.tasks.is_empty() && self.writer.is_some();
         if !now && !self.waiting {
             return;
@@ -691,6 +705,7 @@ async fn run(mut opts: RunOptions, ctl: Arc<Ctl>) -> RunOutput {
         tasks: Vec::new(),
         idle: false,
         waiting: false,
+        told_tasks: Vec::new(),
         grace: None,
         sweep: None,
         last_text: String::new(),

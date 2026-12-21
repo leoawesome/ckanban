@@ -25,7 +25,7 @@ use futures_util::future::BoxFuture;
 use serde_json::{Map, Value};
 
 pub use history::{ChatHistory, HistoryFiles, HistoryReader, Parsed};
-pub use run::{BackgroundTask, OnEvent, OnStall, OnWaiting, RunHandle, RunOutput};
+pub use run::{BackgroundTask, OnEvent, OnStall, OnTasks, OnWaiting, RunHandle, RunOutput};
 
 use crate::runs::side_call::{SideCallInput, SideCallResult};
 
@@ -425,6 +425,8 @@ pub struct RunWatch {
     pub on_event: OnEvent,
     /// The turn ended but background tasks it waits on still run; None once it works or is done again.
     pub on_waiting: Option<OnWaiting>,
+    /// The background tasks still running, whenever that list changes, also while the AI works on a new message.
+    pub on_tasks: Option<OnTasks>,
     /// No output for `stall_ms` (true), output again (false). 0: no watchdog.
     pub stall_ms: u64,
     pub on_stall: Option<OnStall>,

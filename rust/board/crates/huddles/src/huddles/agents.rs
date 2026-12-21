@@ -747,7 +747,7 @@ impl Agents {
                 }
             })
         };
-        let handle_ = provider.start(setup, RunWatch { on_event, on_waiting: None, stall_ms: 0, on_stall: None });
+        let handle_ = provider.start(setup, RunWatch { on_event, on_waiting: None, on_tasks: None, stall_ms: 0, on_stall: None });
         // A Stop that came while the run was starting found no process to stop.
         let stop_now = {
             let mut st = run.st.lock();

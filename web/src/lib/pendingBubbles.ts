@@ -1,8 +1,13 @@
 // Which chat bubble shows a message the user just sent (kept DOM-free so the root typecheck and tests can import it).
 
 /** A sent message not yet in the session file. steer: sent while Claude was working. */
-/** seen: a queued message Claude has taken, kept until the session file shows it ("Seen by Claude" under it). */
-export interface Pending { text: string; steer: boolean; seen?: boolean }
+/** seen: a queued message Claude has taken, kept until the session file shows it ("Seen by Claude" under it).
+ *  sent: the board took it (the send call returned) and kept no queued copy of it. */
+export interface Pending { text: string; steer: boolean; seen?: boolean; sent?: boolean }
+
+/** Claude has the message: it read it from the queue, or the board took it while a run goes (that run got it before it
+ *  started thinking). "Sending…" shows only until then; the bubble then says "Seen by Claude". */
+export const handedOver = (p: Pending, running: boolean) => !!p.seen || (!!p.sent && running);
 /** The fields used here of api.ts's QueuedMessage. */
 interface Queued { text: string; state: "queued" | "unsent" | "held"; peer?: boolean; from?: unknown; automation?: unknown; outside?: unknown; boardResume?: boolean }
 /** The fields used here of api.ts's SessionEntry. */

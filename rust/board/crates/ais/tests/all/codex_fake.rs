@@ -74,7 +74,7 @@ type Seen = Arc<Mutex<Vec<Value>>>;
 fn watch() -> (RunWatch, Seen) {
     let seen: Seen = Default::default();
     let s = seen.clone();
-    (RunWatch { on_event: Box::new(move |e: &Value| s.lock().push(e.clone())), on_waiting: None, stall_ms: 0, on_stall: None }, seen)
+    (RunWatch { on_event: Box::new(move |e: &Value| s.lock().push(e.clone())), on_waiting: None, on_tasks: None, stall_ms: 0, on_stall: None }, seen)
 }
 
 async fn until(what: &str, mut f: impl FnMut() -> bool) {
@@ -362,6 +362,7 @@ async fn a_message_sent_as_the_turn_ends_starts_another_turn() {
             }
         }),
         on_waiting: None,
+        on_tasks: None,
         stall_ms: 0,
         on_stall: None,
     };

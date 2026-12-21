@@ -1154,7 +1154,7 @@ impl QuickChats {
                 if st.stop_requested || self.shutting_down.load(Ordering::SeqCst) {
                     None
                 } else {
-                    let h = provider.start(setup, RunWatch { on_event, on_waiting: None, stall_ms: 0, on_stall: None });
+                    let h = provider.start(setup, RunWatch { on_event, on_waiting: None, on_tasks: None, stall_ms: 0, on_stall: None });
                     st.browser_lease = Some(lease.clone());
                     st.handle = Some(h.clone());
                     Some(h)

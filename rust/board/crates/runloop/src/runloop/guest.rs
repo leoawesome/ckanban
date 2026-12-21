@@ -1541,7 +1541,7 @@ impl RunLoop {
             let name = tokio::task::spawn_blocking(move || me.guest_name(&s, &p)).await.ok();
             crate::activity::start_by(crate::activity::Kind::Visit, slug, Some(id), None, name.as_deref(), None)
         };
-        let handle = Arc::new(provider.start(setup, RunWatch { on_event, on_waiting: None, stall_ms: 0, on_stall: None }));
+        let handle = Arc::new(provider.start(setup, RunWatch { on_event, on_waiting: None, on_tasks: None, stall_ms: 0, on_stall: None }));
         let cut: super::board::CutOff = {
             let (me, s, i, key, who) = (self.clone(), slug.to_string(), id.to_string(), job.pick.key.clone(), who.to_string());
             Arc::new(move || me.guest_cut(&s, &i, &key, &who))

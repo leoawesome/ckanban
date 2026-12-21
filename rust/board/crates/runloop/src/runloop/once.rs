@@ -22,7 +22,7 @@ use crate::quickchat::text::{Draft, DraftTracker, localize_attachments};
 use crate::runs::activity::summarize_event;
 use crate::runs::js;
 use crate::runs::result::{RunResult, parse_result};
-use crate::provider::{BackgroundTask, OnEvent, OnStall, OnWaiting, Provider, RunHandle, RunOutput, RunWatch, Spend};
+use crate::provider::{BackgroundTask, OnEvent, OnStall, OnTasks, OnWaiting, Provider, RunHandle, RunOutput, RunWatch, Spend};
 
 /// What `executeOnce` worked out before the process starts (blocking work).
 struct Prep {
@@ -923,7 +923,9 @@ impl RunLoop {
             pulse.waiting_on_tasks(tasks.is_some());
             me.on_waiting(&r, &lv, tasks)
         });
-        let watch = RunWatch { on_event, on_waiting: Some(on_waiting), stall_ms: self.stall_ms(&prep.profile), on_stall: Some(on_stall) };
+        let (me, r) = (self.clone(), run.clone());
+        let on_tasks: OnTasks = Box::new(move |tasks: &[BackgroundTask]| me.on_tasks(&r, tasks));
+        let watch = RunWatch { on_event, on_waiting: Some(on_waiting), on_tasks: Some(on_tasks), stall_ms: self.stall_ms(&prep.profile), on_stall: Some(on_stall) };
         // A profile can change during preparation. Keep the checked revision
         // through dispatch so a stale prompt cannot go to the previous agent.
         let guard = if t.s("teammate").is_some_and(crate::team::memory::personal_id) {
@@ -1227,12 +1229,27 @@ impl RunLoop {
         if what.is_some() {
             live.lock().pending_activity = None;
         }
-        let list = tasks.map(|l| Value::Array(l.iter().map(BackgroundTask::to_json).collect())).unwrap_or(Value::Null);
-        let mut p = obj(json!({ "waitingOn": list }));
-        if let Some(w) = what {
-            p.insert("lastActivity".into(), Value::String(w));
+        // The list itself (`waitingOn`) comes from `on_tasks`: it stays while Claude answers a new message. Claude
+        // working again (a message came) ends the "Waiting for…" line: the chat's live row then says it thinks.
+        match what {
+            Some(w) => {
+                self.patch_quiet(&run.slug, &run.id, obj(json!({ "lastActivity": w })));
+            }
+            None if self.get(&run.slug, &run.id).and_then(|t| t.s("lastActivity").map(|a| a.starts_with("Waiting for "))).unwrap_or(false) => {
+                self.patch_quiet(&run.slug, &run.id, obj(json!({ "lastActivity": super::rules::THINKING_LINE })));
+            }
+            None => {}
         }
-        self.patch_quiet(&run.slug, &run.id, p);
+    }
+
+    /// The background tasks still running: the chat's background bar shows them until the last one ends or the run
+    /// does, also while the AI works on a message sent meanwhile.
+    fn on_tasks(&self, run: &Arc<ActiveRun>, tasks: &[BackgroundTask]) {
+        if run.st.lock().stop_requested || self.shutting_down() {
+            return;
+        }
+        let list = if tasks.is_empty() { Value::Null } else { Value::Array(tasks.iter().map(BackgroundTask::to_json).collect()) };
+        self.patch_quiet(&run.slug, &run.id, obj(json!({ "waitingOn": list })));
     }
 
     /// After the process ended (blocking): what the card shows; Next says whether the board goes on.

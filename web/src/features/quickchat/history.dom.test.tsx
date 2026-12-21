@@ -243,7 +243,7 @@ test("opening a floating chat never changes board columns", async () => {
   expect(css.match(/:has\(\.ai-chat\) \.bento-stack|:has\(\.ai-chat\) \.board/g)).toBeNull();
 });
 
-test("phone chat shows a single expandable summary below consecutive replies", async () => {
+test("phone chat shows each step group as one line between the replies where it happened", async () => {
   await open();
   const entries = ["Checking", "Read", "Edit", "Ready", "Verify"].map((text, i) => ({
     uuid: String(i), at: "2026-12-20T10:00:00Z", chatFace: "teammate:pip", role: "assistant",
@@ -251,10 +251,10 @@ test("phone chat shows a single expandable summary below consecutive replies", a
   }));
   await act(async () => reads.at(-1)!.resolve(Response.json({ entries, start: 0 })));
   expect(Array.from(host.querySelectorAll(".reply-text, details.steps-line .steps-text"), el => el.textContent?.trim()))
-    .toEqual(["Checking", "Ready", "Did 3 steps"]);
+    .toEqual(["Checking", "Did 2 steps", "Ready", "Did 1 step"]);
 });
 
-test("subagents expand below the replies and are not counted as tools", async () => {
+test("subagents end their turn and are not counted as tools", async () => {
   await open();
   const at = "2026-12-20T10:00:00Z";
   const agent = { description: "review", toolUseId: "review-1", startedAt: at, endedAt: at, updatedAt: at,
@@ -265,7 +265,7 @@ test("subagents expand below the replies and are not counted as tools", async ()
   }));
   await act(async () => reads.at(-1)!.resolve(Response.json({ entries, start: 0 })));
   expect(Array.from(host.querySelectorAll(".reply-text, .agent-name, .steps-text"), el => el.textContent?.trim()))
-    .toEqual(["Checking", "Ready", "review", "Did 1 step"]);
+    .toEqual(["Checking", "Did 1 step", "Ready", "review"]);
   await act(async () => host.querySelector<HTMLElement>(".agent summary")!.click());
   expect(log()).toContain("All clear");
   act(() => host.querySelector<HTMLButtonElement>(".agent-more")!.click());

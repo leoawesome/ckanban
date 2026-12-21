@@ -218,6 +218,27 @@ async fn a_background_task_keeps_the_run_open_until_claude_picks_its_result_up()
 }
 
 #[tokio::test]
+async fn the_task_list_is_reported_while_claude_still_works_not_only_when_it_waits() {
+    // The fake starts its task during the turn, before the result: the board shows the list then, and keeps it
+    // through every turn until the task ends (a reply to a new message no longer hides it).
+    let Some(e) = env(&[("FAKE_MODE", "background")]) else { return };
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let (s1, s2) = (seen.clone(), seen.clone());
+    let mut o = opts(&e, stream_args(), Box::new(move |ev| {
+        if ev["type"] == "result" {
+            s1.lock().push("result".into());
+        } else if ev["subtype"] == "background_tasks_changed" {
+            s1.lock().push("changed".into());
+        }
+    }));
+    o.input = Some("scan the logs".into());
+    o.on_tasks = Some(Box::new(move |t| s2.lock().push(format!("tasks:{}", t.iter().map(|x| x.description.as_str()).collect::<Vec<_>>().join(",")))));
+    let r = runner::start_run(o).wait().await;
+    assert_eq!(r.code, 0);
+    assert_eq!(*seen.lock(), vec!["tasks:Count timeouts", "changed", "result", "tasks:", "changed", "result"]);
+}
+
+#[tokio::test]
 async fn input_still_ends_if_claude_starts_no_turn_after_its_last_background_task() {
     let Some(e) = env(&[("FAKE_MODE", "bgsilent")]) else { return };
     let t0 = Instant::now();

@@ -76,7 +76,7 @@ pub fn side_run(p: &dyn Provider, i: SideCallInput) -> BoxFuture<'static, SideCa
     let _ = std::fs::create_dir_all(&setup.cwd);
     let model = i.model.clone().unwrap_or_else(|| p.id().to_string());
     let schema = i.json_schema.is_some();
-    let handle = p.start(setup, RunWatch { on_event: Box::new(|_| {}), on_waiting: None, stall_ms: 0, on_stall: None });
+    let handle = p.start(setup, RunWatch { on_event: Box::new(|_| {}), on_waiting: None, on_tasks: None, stall_ms: 0, on_stall: None });
     let timeout = Duration::from_millis(i.timeout_ms.unwrap_or(90_000));
     Box::pin(async move {
         let out = match tokio::time::timeout(timeout, handle.wait()).await {

@@ -231,6 +231,7 @@ impl Provider for ClaudeProvider {
         o.stall_ms = watch.stall_ms;
         o.on_stall = watch.on_stall;
         o.on_waiting = watch.on_waiting;
+        o.on_tasks = watch.on_tasks;
         runner::start_run(o)
     }
 

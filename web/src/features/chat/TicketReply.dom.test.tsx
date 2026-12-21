@@ -224,7 +224,7 @@ test("a reply still marks the jump button when the log rewraps at the same time"
 });
 
 for (const streaming of [true, false]) {
-  test(`ticket steps follow all replies ${streaming ? "while streaming and saving" : "after reload with multiple groups"}`, async () => {
+  test(`ticket steps stay where they happened ${streaming ? "while streaming and saving" : "after reload with multiple groups"}`, async () => {
     const id = streaming ? "stream" : "reload";
     const ticket = { id, title: "Test", status: "in_progress", sessionId: id, running: streaming } as import("../../lib/api").Ticket;
     const original = globalThis.fetch;
@@ -254,9 +254,10 @@ for (const streaming of [true, false]) {
         expect(rows()).toEqual([first, next, "Did 4 steps"]);
         count = 6;
         await draft("");
-        expect(rows()).toEqual([first, next, "Did 4 steps"]);
+        // Saved: the steps sit between the replies they came between.
+        expect(rows()).toEqual([first, "Did 4 steps", next]);
       } else {
-        expect(rows()).toEqual([first, next, "Done", "Did 5 steps"]);
+        expect(rows()).toEqual([first, "Did 4 steps", next, "Did 1 step", "Done"]);
       }
       expect(document.querySelector(".steps-line.live")).toBeNull();
     } finally {

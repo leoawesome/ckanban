@@ -187,8 +187,9 @@ export function stepsSummary(items: { text: string; error?: true }[], live: "ste
   return { text: own && own !== "Working" ? own : plainActivity(activity) ?? own ?? "Working", step: `step ${n}`, failed };
 }
 
-/** Both chats lay out one loaded page. Preserve turn boundaries from chronological order,
- * even when moving steps to the end would change the time between adjacent messages. */
+/** Both chats lay out one loaded page. Each step group stays where it happened, between the replies of its turn
+ * (steps with no message between them make one group); agent rows go to the end of their turn, before the turn's
+ * last step group when nothing came after it (the live line while it works). */
 export function chatTimeline<B extends Block>(source: B[], who: (b: B) => string, isReply: (b: B) => boolean,
   streaming: boolean, history?: (b: B) => boolean) {
   const turns = layoutTurns(source.map(b => {
@@ -201,6 +202,7 @@ export function chatTimeline<B extends Block>(source: B[], who: (b: B) => string
   for (let i = 0; i < source.length;) {
     const first = turns[i];
     const start = blocks.length;
+    // The step group still open: no message came after it yet.
     let steps: B | undefined;
     const agents: B[] = [];
     do {
@@ -208,13 +210,21 @@ export function chatTimeline<B extends Block>(source: B[], who: (b: B) => string
       if (b.kind === "tools") {
         if (steps?.kind === "tools") {
           for (const item of b.items) steps.items.push(item);
-        } else steps = { ...b, items: [...b.items] };
+        } else {
+          steps = { ...b, items: [...b.items] };
+          blocks.push(steps);
+        }
       } else if (b.kind === "agents") agents.push(b);
-      else blocks.push(b);
+      else {
+        blocks.push(b);
+        steps = undefined;
+      }
     } while (i < source.length && !turns[i].start);
+    // The turn's last step group, with nothing after it, stays last (the live steps line while it works).
+    const tail = steps && blocks.at(-1) === steps ? blocks.pop() : undefined;
     if (streaming && i === source.length) deferredAt = blocks.length;
     for (const agent of agents) blocks.push(agent);
-    if (steps) blocks.push(steps);
+    if (tail) blocks.push(tail);
     let lastReply = -1;
     for (let j = start; j < blocks.length; j++) {
       layout.push({ start: j === start, divider: j === start ? first.divider : null, lastReply: false });
@@ -226,6 +236,22 @@ export function chatTimeline<B extends Block>(source: B[], who: (b: B) => string
   const liveStarts = !!layout[deferredAt]?.start;
   if (liveStarts) layout[deferredAt].start = false;
   return { blocks, layout, deferredAt, liveStarts };
+}
+
+/** A background task's text for the chat's background bar: its first line, and whether it is a shell command (shown in
+ *  monospace). Claude names a task by its description ("Count timeouts") or by the command it runs. */
+export function taskLine(description: string): { text: string; command: boolean } {
+  const text = description.trim().split("\n")[0].trim();
+  if (!text) return { text: "Background task", command: false };
+  const command = /&&|\|\||[|;<>]|\$\(|`|^(?:\.{0,2}\/|~\/)/.test(text)
+    || /^(?:cd|bun|bunx|cargo|npm|npx|pnpm|yarn|node|deno|git|gh|make|python3?|pip|uv|go|rustc|docker|curl|wget|sleep|ls|cat|grep|rg|find|tail|scripts\/\S+)(?:\s|$)/.test(text);
+  return { text, command };
+}
+
+/** The run ended its turn and waits for its background tasks (the board's live line says "Waiting for…"), as opposed
+ *  to answering a message while they run: only then does the bar stand in for the working row. */
+export function waitingIdle(tasks: readonly unknown[] | null | undefined, activity: string | null | undefined): boolean {
+  return !!tasks?.length && !!activity?.startsWith("Waiting for ");
 }
 
 /** A message another ticket's Claude sent, as the board labels it (src/runs/session.ts fromTicketText): its sender and text. */

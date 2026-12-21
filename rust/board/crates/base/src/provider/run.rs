@@ -50,6 +50,8 @@ pub struct RunOutput {
 
 pub type OnEvent = Box<dyn FnMut(&Value) + Send>;
 pub type OnWaiting = Box<dyn FnMut(Option<&[BackgroundTask]>) + Send>;
+/// The background tasks still running, whenever that list changes (empty: none left).
+pub type OnTasks = Box<dyn FnMut(&[BackgroundTask]) + Send>;
 pub type OnStall = Box<dyn FnMut(bool) + Send>;
 
 pub type ControlReply = oneshot::Sender<Result<(), String>>;

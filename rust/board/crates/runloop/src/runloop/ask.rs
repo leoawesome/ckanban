@@ -189,7 +189,7 @@ impl RunLoop {
             };
             (setup, Some(id), Some(pass))
         };
-        let handle = Arc::new(self.provider.start(setup, RunWatch { on_event: Box::new(|_| {}), on_waiting: None, stall_ms: 0, on_stall: None }));
+        let handle = Arc::new(self.provider.start(setup, RunWatch { on_event: Box::new(|_| {}), on_waiting: None, on_tasks: None, stall_ms: 0, on_stall: None }));
         let reply = Arc::new(reply);
         let cut: Arc<dyn Fn() + Send + Sync> = {
             let (reply, label, q) = (reply.clone(), label.clone(), question.to_string());

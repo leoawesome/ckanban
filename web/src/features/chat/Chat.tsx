@@ -39,7 +39,7 @@ import type { ProviderId } from "../../lib/models";
 import { avatarColor } from "../avatar/avatar";
 import { WorkflowBlocks } from "./WorkflowBlock";
 import { ToolRows } from "./ToolRows";
-import { ArrowDownIcon, ArrowUpIcon, BranchIcon, ClockIcon, CloseIcon, FileCodeIcon, TerminalIcon } from "../../components/icons";
+import { ArrowDownIcon, ArrowUpIcon, BranchIcon, CheckIcon, ClockIcon, CloseIcon, FileCodeIcon, TerminalIcon } from "../../components/icons";
 import type { MenuItem } from "../../app/HeaderMenu";
 import { useTypeTrigger } from "../../lib/typeTrigger";
 import { useImagePaste } from "../../lib/imagePaste";
@@ -72,7 +72,7 @@ import { IdeasCard } from "../ideas/IdeasCard";
 import { ideaGroups } from "../ideas/ideasText";
 import { ShapeCard } from "./ShapeCard";
 import { shapeWaiting } from "./shapeText";
-import { fromAutomation, fromTicket, labelOutside, chatTimeline, outsideKey, placeByTime, plainActivity, splitFolded, stepsSummary, type TurnLayout } from "./chatTurns";
+import { fromAutomation, fromTicket, labelOutside, chatTimeline, outsideKey, placeByTime, plainActivity, splitFolded, stepsSummary, waitingIdle, type TurnLayout } from "./chatTurns";
 import { DockedLive } from "./ComposerStrip";
 import { dockShown, needsYou } from "./stripRules";
 import { ASKED_IN_WORDS, attentionGoal, REPLY } from "../board/attentionGoal";
@@ -86,7 +86,7 @@ import { useSlashCommands, useSlashPicker } from "../../components/SlashPicker";
 import { filesByReply, STATUS_FILES } from "../files/fileCards";
 
 import { expired, handoff as handoffOf, liveView, repeats, saved, withHandoff, type Handoff } from "../../lib/liveReply";
-import { heldByReply, inSession, liveProgress, userAfterSaved, type Pending } from "../../lib/pendingBubbles";
+import { handedOver, heldByReply, inSession, liveProgress, userAfterSaved, type Pending } from "../../lib/pendingBubbles";
 import { copyFile, downloadFile } from "../../lib/share";
 import { draftKey, formKey } from "../../lib/drafts";
 import { fullTime, timeAgo } from "../../lib/time";
@@ -100,7 +100,7 @@ import { reducedMotion } from "../../lib/motion";
 import { keepSame, MemoBlock } from "./chatMemo";
 import { recentOutputs } from "../files/outputsOnce";
 import { useStop } from "./useStop";
-import { WaitingCard, UserText, WakeNote, type Block, speaker, OLD_LINE_MIN_TOKENS, before, CARDS, group, HANDOFF_RETRY_MS, SENDING_RECHECK_MS, UNREADABLE, RESEND, RETRY, REFINE, ChatFiles, delivered, OPEN_REUSE_MS, SIDE_WAIT_MS } from "./ChatParts";
+import { BackgroundBar, UserText, WakeNote, type Block, speaker, OLD_LINE_MIN_TOKENS, before, CARDS, group, HANDOFF_RETRY_MS, SENDING_RECHECK_MS, UNREADABLE, RESEND, RETRY, REFINE, ChatFiles, delivered, OPEN_REUSE_MS, SIDE_WAIT_MS } from "./ChatParts";
 import { useChatForms, type CardActions } from "./useChatForms";
 import { type ChatDraft, draftText, editDraft, isTypedDraft, useChatSend } from "./useChatSend";
 import { QuickReplies } from "./QuickReplies";
@@ -1110,7 +1110,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // earlier reply's: the working row then shows under that message.
   const { stepsLive, workingRow } = liveProgress({
     running, streaming, lastBlock: grouped.at(-1)?.kind,
-    userAfter: userAfterSaved(pending, queued, entries), waitingOn: !!ticket.waitingOn?.length, stalled: !!stalled,
+    userAfter: userAfterSaved(pending, queued, entries), waitingOn: waitingIdle(ticket.waitingOn, ticket.lastActivity), stalled: !!stalled,
   });
   // The ring around the avatar of the turn Claude works in.
   useWorkingRing(scroller, running || !!live);
@@ -1419,7 +1419,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         {pending.filter((p) => !p.steer).map((p, i) => {
           tail = "user";
           return (
-            <UserMessage key={i} text={p.text} sending={!p.seen} seen={p.seen ? claude : undefined} off={null} onError={onError}>
+            <UserMessage key={i} text={p.text} sending={!handedOver(p, running)} seen={handedOver(p, running) ? claude : undefined} off={null} onError={onError}>
               <UserText text={p.text} commands={commands} />
             </UserMessage>
           );
@@ -1452,7 +1452,6 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         )}
         {blocks.slice(deferredAt).map((b, i) => drawRow(b, deferredAt + i))}
         <ReplyAnnouncer live={!!live} />
-        {running && !live && !!ticket.waitingOn?.length && <WaitingCard tasks={ticket.waitingOn} />}
         <SignInPauseBanner slug={slug} ticket={ticket} onError={onError} place="chat" />
         {!running && ticket.outcome === "stopped" && blocks.length > 0 && speaker(blocks[blocks.length - 1]) === "claude" && !pending.length && (
           <div className="chat-note stopped">Stopped</div>
@@ -1462,7 +1461,10 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           return (
           <div key={i} className="me-wrap">
             <div className="conv-msg user pending"><UserText text={p.text} commands={commands} /></div>
-            <div className="me-meta">Sending…</div>
+            {/* The board handed it to the run: Claude has it before it starts thinking, so no "Sending…" then. */}
+            {handedOver(p, running)
+              ? <div className="me-meta me-receipt"><CheckIcon size={14} aria-hidden /> Seen by {claude}</div>
+              : <div className="me-meta">Sending…</div>}
           </div>
           );
         })}
@@ -1584,6 +1586,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       {turnBarShown && !turnBar?.inline && turnBar?.render(barForForm ? () => showOpenForm("start") : null)}
       {docked && dockLine && <DockedLive {...dockLine} onTap={toLive} />}
       {waitsFor && <p className="dk-reads" role="status"><ClockIcon size={14} aria-hidden />{waitsFor}</p>}
+      {running && !!ticket.waitingOn?.length && <BackgroundBar tasks={ticket.waitingOn} />}
       <SendRecovery failure={failure} retry={retry} dismiss={dismiss} focus={() => composer.current?.focus()}
         disabled={stopping || images.uploading || images.interrupted} />
       <ChatComposer phone={phone} target={composer} images={images} draft={draft} setDraft={setDraft}

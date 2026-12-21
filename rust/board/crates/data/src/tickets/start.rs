@@ -83,7 +83,10 @@ pub(super) fn design(title: &str, body: &str, dir: &Path) -> Result<(), String> 
         skipped |= lower.trim_end_matches('.') == "user skipped mockups";
         agreed |= lower.strip_prefix("agreed design:").is_some_and(|d| !matches!(d.trim(), "" | "…" | "..." | "tbd" | "pending" | "none"));
         if let Some(at) = line.find(prefix.as_ref()) {
-            let name = line[at..].split(['`', ')', '>', '\n']).next().unwrap().trim();
+            // The name ends at the first `.html`, so a note after it ("a.html (steps)") is fine.
+            let rest = &line[at..];
+            let rest = rest.find(".html").map_or(rest, |end| &rest[..end + 5]);
+            let name = rest.split(['`', ')', '>', '\n']).next().unwrap().trim();
             let path = Path::new(name);
             if path.parent() != Some(dir) || path.extension().is_none_or(|e| e != "html")
                 || !path.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() > 0) {
@@ -182,5 +185,21 @@ mod tests {
         std::fs::write(&file, "<html>tabs</html>").unwrap();
         assert!(check(file.to_str().unwrap()).is_ok());
         assert!(check("/another/ticket/mockups/a.html").is_err());
+    }
+
+    #[test]
+    fn a_note_after_the_mockup_path_is_allowed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("mockups");
+        let check = |s: &str| design("Improve UI", &format!("## Target design\n{s}"), &dir);
+        let file = dir.join("a-steps.html");
+        let line = format!("- {} (steps in place)", file.display());
+        assert!(check(&line).is_err(), "missing file still fails");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(&file, "<html>steps</html>").unwrap();
+        assert!(check(&line).is_ok());
+        assert!(check(&format!("- {} shows the bar", file.display())).is_ok());
+        assert!(check(&format!("- {}x.html (gone)", dir.display())).is_err());
+        assert!(check(&format!("- {}/../b.html (outside)", dir.display())).is_err());
     }
 }

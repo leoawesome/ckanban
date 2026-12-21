@@ -198,7 +198,7 @@ export interface Ticket {
   lastRunAt: string | null;
   /** When the current run or chat reply started (live elapsed time on the card). */
   runStartedAt?: string | null;
-  /** Claude ended its turn and waits for these background tasks; it resumes when they finish. */
+  /** The background tasks the run started that still run (also while it answers a new message); null once none are left. */
   waitingOn?: { id: string; description: string; startedAt: string }[] | null;
   runCount: number;
   error: string | null;

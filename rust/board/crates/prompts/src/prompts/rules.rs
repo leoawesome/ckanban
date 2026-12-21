@@ -100,11 +100,17 @@ The board shows them as a form (the user can also add free text) and sends the a
     )
 });
 
+/// Vague titles ("Improve UI") came back unchanged proposal after proposal, so the first
+/// proposal must name the change. The board still keeps a title the user renamed by hand.
+pub const TITLE_RULE: &str = "On your first proposal for this ticket, if its title is vague (like \"Improve UI\", \"Fix bug\" or \"Improve dock\"), replace it with a short, specific title that names what changes (like \"Chat: steps in place and a folded background bar\"). In later proposals keep the title unless it no longer fits.";
+
 pub static TICKET_FORMAT: LazyLock<String> = LazyLock::new(|| {
     cat!(
         "To propose an improved ticket, call the `propose_ticket` tool ",
         TOOL_NOTE,
-        r#" with title (short, specific, under 80 characters) and description (markdown: ## Goal, ## Context, ## Scope with **In:** / **Out:**, ## Requirements, ## Acceptance criteria, ## Open questions).
+        r#" with title (short, specific, under 80 characters) and description (markdown: ## Goal, ## Context, ## Scope with **In:** / **Out:**, ## Requirements, ## Acceptance criteria, ## Open questions). "#,
+        TITLE_RULE,
+        r#"
 The board shows it as a card. In Backlog or Planning the card writes the new title and description into the ticket by itself (the user can Undo it on the card; it asks first only when the user edited the description by hand or the ticket moves under another one), and the user's only step is Start work. On a plain ticket that already ran, its card starts that work as follow-up work instead. If the tool returns an error, fix the input and call it again.
 When the ticket hangs under the wrong ticket in its family (get_family shows it), add partOf: the id of the ticket it belongs under, or "none"; the card then moves it too.
 Only if the ckanban tools aren't available: put {"title":"...","description":"..."} in ONE <ckanban-ticket>{...}</ckanban-ticket> block in your message instead. "#,
@@ -924,6 +930,17 @@ pub fn wake_summary(kind: &str, events: usize, group: bool) -> String {
 mod tests {
     use super::*;
     use crate::prompts::types::ChromeDevice;
+
+    #[test]
+    fn every_proposal_rule_makes_a_vague_title_specific_on_the_first_proposal() {
+        let planned = crate::prompts::planning::main_planned_rule("x");
+        for t in [TICKET_FORMAT.as_str(), planned.as_str()] {
+            assert!(t.contains(TITLE_RULE), "{t}");
+            assert!(!t.contains("Change the title only when it clearly no longer fits"), "{t}");
+        }
+        assert!(TITLE_RULE.contains("first proposal") && TITLE_RULE.contains("\"Improve UI\""), "{TITLE_RULE}");
+        assert!(TITLE_RULE.contains("keep the title unless it no longer fits"), "{TITLE_RULE}");
+    }
 
     #[test]
     fn a_remote_agents_ticket_says_whose_text_it_is() {

@@ -1,11 +1,11 @@
 import { useDeskName } from "../ticket/DeskName";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { type SessionEntry, type Ticket } from "../../lib/api";
-import { CopyIcon, DownloadIcon, FileTextIcon, MoreIcon } from "../../components/icons";
+import { ChevronDownIcon, CopyIcon, DownloadIcon, FileTextIcon, MoreIcon } from "../../components/icons";
 import { MoreSheet } from "../../app/PhoneNav";
 import { replyText } from "../ticket/simplifyText";
 export type { Block } from "./chatTurns";
-import { type Block, wakeLabel } from "./chatTurns";
+import { type Block, taskLine, wakeLabel } from "./chatTurns";
 import { commandNote, messageCommand, type SlashCommand } from "./slashText";
 import { norm } from "../../lib/pendingBubbles";
 import { baseName, dirName } from "../../lib/share";
@@ -24,23 +24,43 @@ export function clock(iso: string, now: number): string {
   return s >= 3600 ? `${Math.floor(s / 3600)}:${mm.padStart(2, "0")}:${ss}` : `${mm}:${ss}`;
 }
 
-/** Claude ended its turn to wait for background tasks; the run stays open and it resumes when they finish. */
-export function WaitingCard({ tasks }: { tasks: NonNullable<Ticket["waitingOn"]> }) {
+/**
+ * The background tasks the run started and that still run, as one folded bar above the message box: a spinner,
+ * "2 background tasks running" and the longest running time. A tap opens the list, one line per task with its timer
+ * (commands in monospace, cut with "…"). It stays while Claude answers a new message, until the tasks or the run end.
+ */
+export function BackgroundBar({ tasks }: { tasks: NonNullable<Ticket["waitingOn"]> }) {
   const { Who } = useDeskName();
+  const [open, setOpen] = useState(false);
+  const listId = useId();
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
+  const oldest = tasks.reduce((a, t) => (t.startedAt < a ? t.startedAt : a), tasks[0].startedAt);
   return (
-    <div className="waiting-card" aria-live="polite">
-      <div className="waiting-title"><span className="spinner" /> Waiting for {tasks.length === 1 ? "1 background task" : `${tasks.length} background tasks`}</div>
-      <ul>
-        {tasks.map((t) => (
-          <li key={t.id}><span>{t.description}</span><span className="waiting-time" title={`Started ${fullTime(t.startedAt)}`}>{clock(t.startedAt, now)}</span></li>
-        ))}
-      </ul>
-      <div className="waiting-note">{Who} continues automatically when they finish.</div>
+    <div className={`bg-bar${open ? " open" : ""}`}>
+      <button type="button" className="bg-bar-head" aria-expanded={open} aria-controls={listId} onClick={() => setOpen((o) => !o)}>
+        <span className="spinner" aria-hidden />
+        <span className="bg-bar-title" aria-live="polite">{tasks.length === 1 ? "1 background task running" : `${tasks.length} background tasks running`}</span>
+        <span className="bg-bar-time" title={`Running since ${fullTime(oldest)}`}>{clock(oldest, now)}</span>
+        <ChevronDownIcon size={16} className="icon bg-bar-chev" />
+      </button>
+      {open && (
+        <div id={listId} className="bg-bar-list">
+          {tasks.map((t) => {
+            const line = taskLine(t.description);
+            return (
+              <div key={t.id} className="bg-bar-item" title={t.description}>
+                <span className="bg-bar-desc">{line.command ? <code>{line.text}</code> : line.text}</span>
+                <span className="bg-bar-time" title={`Started ${fullTime(t.startedAt)}`}>{clock(t.startedAt, now)}</span>
+              </div>
+            );
+          })}
+          <div className="bg-bar-note">{Who} carries on by itself when they finish.</div>
+        </div>
+      )}
     </div>
   );
 }

@@ -37,6 +37,27 @@ test("each send identifies typed words and carries a distinct request ID", async
   expect(sent[1].requestId).not.toBe(sent[0].requestId);
 });
 
+test("a message the board took is marked sent, so it leaves Sending… once the run has it", async () => {
+  const { useState } = await import("react");
+  let chat!: ReturnType<typeof useChatSend>;
+  let pending: { text: string; steer: boolean; sent?: boolean }[] = [];
+  const nothing = () => {};
+  function Host() {
+    const [ps, setPending] = useState<typeof pending>([]);
+    pending = ps;
+    chat = useChatSend({
+      commands: null, draft: "", images: { clearError: nothing } as any, onError: nothing, running: true, setDraft: nothing,
+      setPending, setUndo: nothing, setUndone: nothing, slug: "b", stickToBottom: { current: true }, stopping: false, ticket: { id: "t1" } as any,
+    });
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  await act(async () => root.render(createElement(Host)));
+  await act(async () => { await chat.send("keep going", { draft: false }); });
+  expect(pending).toEqual([{ text: "keep going", steer: true, sent: true }]);
+  act(() => root.unmount());
+});
+
 test("programmatic chat calls default to no restart permission", async () => {
   const { api } = await import("../../lib/api");
   const start = sent.length;
