@@ -25,10 +25,15 @@
 .routine-page h2, .routine-page h3 { margin: 0; font-size: var(--fs-xl); }
 .routine-page h3 { font-size: var(--fs-md); }
 .routine-new { margin-left: auto; }
-/* The tabs and the board dropdown (SchedulesPage.tsx). */
-.routine-scope { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
-.routine-scope .segmented { flex: none; }
-.routine-scope .segmented button { min-height: var(--tap-desk); padding-inline: var(--sp-4); }
+/* The tabs (SchedulesPage.tsx). */
+.routine-page > header .segmented { flex: none; }
+.routine-page > header .segmented button { min-height: var(--tap-desk); padding-inline: var(--sp-4); }
+.routine-item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-lg); }
+/* A list with nothing in it: one message in the middle, clear of the dock. */
+.routine-empty { flex: 1; display: grid; place-items: safe center; min-height: 0; overflow: auto; padding-bottom: var(--dock-room); }
+.routine-empty .form-error { flex-basis: 100%; }
+.routine-empty .btn { justify-content: center; }
+.routine-empty .btn:not(.primary) { color: var(--text); }
 .routine-page .select-trigger { min-height: var(--tap-desk); font-weight: 600; background: var(--surface); }
 .routine-board { display: inline-flex; align-items: center; gap: var(--sp-3); min-width: 0; max-width: 100%; vertical-align: middle; }
 .routine-board > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -38,7 +43,6 @@
 .select-menu.routine-menu { min-width: 260px; }
 .routine-menu .select-item { align-items: center; min-height: var(--tap); }
 .routine-menu .select-item.selected { background: var(--surface-2); }
-.routine-count { margin-left: auto; padding-left: var(--sp-4); color: var(--muted); font-size: var(--fs-xs); font-weight: 400; font-variant-numeric: tabular-nums; }
 .routine-columns { flex: 1; display: flex; min-height: 0; }
 .routine-list, .routine-content { overflow: auto; min-width: 0; }
 .routine-list {
@@ -114,11 +118,10 @@
   .routine-page :is(input, textarea) { font-size: var(--fs-lg); }
   .routine-page > header .btn { padding-inline: var(--sp-3); }
   .routine-page > header > .btn:first-child { flex: none; min-width: var(--tap); min-height: var(--tap); }
-  .routine-page > header h2 { flex: 1; font-size: var(--fs-lg); }
-  .routine-page > header { flex-wrap: wrap; }
-  .routine-scope { order: 1; flex: 1 0 100%; flex-direction: column; align-items: stretch; }
-  .routine-scope .segmented { display: flex; }
-  .routine-scope .segmented button { flex: 1; min-height: var(--tap); }
+  .routine-page > header .segmented { display: flex; flex: 1; min-width: 0; }
+  .routine-page > header .segmented button { flex: 1; min-height: var(--tap); padding-inline: var(--sp-2h); }
+  .routine-empty { padding-bottom: var(--sp-5); }
+  .routine-empty .empty-state { align-self: stretch; justify-self: stretch; justify-content: center; }
   .routine-page .select-trigger { min-height: var(--tap); font-size: var(--fs-lg); }
   .routine-list, .routine-content { padding-bottom: env(safe-area-inset-bottom); }
   .routine-page .routine-list { padding-bottom: var(--sp-5); }

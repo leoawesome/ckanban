@@ -9,6 +9,8 @@ export interface MenuItem {
   onSelect: () => void;
   icon?: ReactNode;
   hint?: string;
+  /** A muted second line under the label. */
+  sub?: string;
   /** Right-aligned extra, e.g. a count or a need-chip. */
   badge?: ReactNode;
   title?: string;
@@ -20,8 +22,10 @@ export interface MenuItem {
 }
 
 /** "⋯" overflow menu at the end of the top bar for things you need now and then. ↑↓ move, Esc closes. */
-export function HeaderMenu({ items, footer, alert, keyHint, icon, disabled, label = "More", theme = true }: {
-  icon?: ReactNode; disabled?: boolean;
+export function HeaderMenu({ items, footer, alert, keyHint, icon, trigger, disabled, label = "More", theme = true }: {
+  icon?: ReactNode;
+  /** Its words, for a main button (New automation) instead of the ⋯ icon. */
+  trigger?: ReactNode; disabled?: boolean;
   items: MenuItem[]; footer?: string | null; alert?: boolean; keyHint?: ReactNode;
   /** The button's name (e.g. "Chat actions"). */
   label?: string;
@@ -58,9 +62,9 @@ export function HeaderMenu({ items, footer, alert, keyHint, icon, disabled, labe
 
   return (
     <div className="header-menu" ref={root}>
-      <button ref={button} disabled={disabled} className="icon-btn more-btn" aria-label={alert ? `${label} (something needs attention)` : label} title={label} aria-haspopup="menu" aria-expanded={open}
+      <button ref={button} disabled={disabled} className={trigger ? "btn primary icon-label" : "icon-btn more-btn"} aria-label={alert ? `${label} (something needs attention)` : label} title={trigger ? undefined : label} aria-haspopup="menu" aria-expanded={open}
         onClick={() => setOpen((v) => !v)}>
-        {icon ?? <MoreIcon size={16} />}
+        {trigger ?? icon ?? <MoreIcon size={16} />}
         {alert && <span className="more-dot" aria-hidden />}
         {keyHint}
       </button>
@@ -71,7 +75,7 @@ export function HeaderMenu({ items, footer, alert, keyHint, icon, disabled, labe
               <Fragment key={it.label}>
                 <button role="menuitem" className={`menu-item${it.danger ? " danger" : ""}`} title={it.title} onClick={() => { setOpen(false); it.onSelect(); }}>
                   <span className="menu-icon" aria-hidden>{it.icon}</span>
-                  <span className="menu-label">{it.label}</span>
+                  <span className="menu-label">{it.label}{it.sub && <small className="menu-sub">{it.sub}</small>}</span>
                   {it.badge}
                   {it.hint && <kbd>{it.hint}</kbd>}
                 </button>

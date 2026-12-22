@@ -10,8 +10,7 @@ import { orderBoards } from "../lib/boardOrder";
 import { useViewportFit } from "../lib/sheet";
 import { markOpened } from "../features/board/cardState";
 import { setLearnedVersions } from "../lib/models";
-import { api, copy, onReconnect, subscribe, waitsForSlot, type Health, type InboxItem, type McpState, type Profile, type Status, type Ticket } from "../lib/api";
-import { avatarColor, avatarLetter } from "../features/avatar/avatar";
+import { api, onReconnect, subscribe, waitsForSlot, type Health, type InboxItem, type McpState, type Profile, type Status, type Ticket } from "../lib/api";
 import { BugReportDialog } from "../features/settings/BugReportDialog";
 import { OPEN_AUTOMATIONS_EVENT } from "../features/schedules/AutomationCard";
 import { ConnectionsDialog } from "../features/connections/ConnectionsDialog";
@@ -19,7 +18,7 @@ import { HeaderMenu, type MenuItem } from "./HeaderMenu";
 import { ThemePicker } from "./ThemePicker";
 import { boardTags, hasTags, parseSearch, tagStyle } from "../features/board/tagText";
 
-import { MoreIcon, AtIcon, BellIcon, BugIcon, ChatIcon, CheckIcon, ClockIcon, CloseIcon, CopyIcon, DeviceIcon, DevicesIcon, GlobeIcon, FolderIcon, InboxIcon, SlidersIcon, KeyboardIcon, LinkIcon, LoopIcon, Logo, PlugIcon, PlusIcon, SearchIcon, TeamIcon, TerminalIcon } from "../components/icons";
+import { MoreIcon, AtIcon, BellIcon, BugIcon, ChatIcon, ClockIcon, CloseIcon, DeviceIcon, DevicesIcon, GlobeIcon, FolderIcon, InboxIcon, SlidersIcon, KeyboardIcon, LinkIcon, LoopIcon, Logo, PlugIcon, PlusIcon, SearchIcon, TeamIcon, TerminalIcon } from "../components/icons";
 import { type InboxHelper } from "../features/helper/Inbox";
 import { InboxPage } from "../features/helper/InboxPage";
 import type { SnoozeLength } from "../lib/snooze";
@@ -77,7 +76,7 @@ import { SchedulesPage } from "../features/schedules/SchedulesPage";
 import { SnippetsDialog } from "../features/board/SnippetsDialog";
 import { OPEN_SNIPPETS_EVENT } from "../features/board/snippets";
 import { FindLinksDialog } from "../features/ticket/FindLinksDialog";
-import { Select } from "../components/Select";
+import { BoardPicker } from "./BoardPicker";
 import { BoardSwitcher, ShortcutsDialog } from "./Shortcuts";
 import { CommandBar, type CommandAction } from "./CommandBar";
 import { requestChatJump } from "../features/chatsearch/chatJump";
@@ -108,7 +107,7 @@ import { hashMoved, helperApi, messagesRoute, MESSAGES_HASH, setHelperStatus, ta
 import { backFromMessage, backToBoard, settleMessagesEntry } from "../features/chat/msgNav";
 import { HelperNotice, MessagePage } from "../features/chat/Messages";
 import { AlertsPage } from "../features/chat/Alerts";
-import { boardNeedLabel, ASK_AI_KEY, LAST_PROFILE, setupSkipped, skipSetup, NO_VIA, sameMap, FILTERS, type FilterId, DISMISSED, readDismissed, tildePath, quiet, readLast, checkinOffer } from "./appState";
+import { ASK_AI_KEY, LAST_PROFILE, setupSkipped, skipSetup, NO_VIA, sameMap, FILTERS, type FilterId, DISMISSED, readDismissed, quiet, readLast, checkinOffer } from "./appState";
 import { parseHash, hashFor, refocusCard } from "./hash";
 import { useInboxActions } from "./useInboxActions";
 import { useCardMoves } from "./useCardMoves";
@@ -363,6 +362,12 @@ export function App() {
     window.addEventListener(OPEN_AUTOMATIONS_EVENT, on);
     return () => window.removeEventListener(OPEN_AUTOMATIONS_EVENT, on);
   }, []);
+  /** The Schedules page shows every board's items ("All boards" in the top bar); `slug` stays the app's board. */
+  const [allBoards, setAllBoards] = useState(false);
+  // A link opens its item on the item's own board, and leaving the page brings the app's board back.
+  const routineLink = jobFilter ?? routineBot ?? automationPick;
+  useEffect(() => { if (routineLink || !routine) setAllBoards(false); }, [routineLink, routine]);
+  const unlinkRoutine = useCallback(() => { setJobFilter(null); setRoutineBot(undefined); setAutomationPick(null); }, []);
   const [autoTick, setAutoTick] = useState(0);
   const phone = usePhone();
   const phoneRef = useRef(phone);
@@ -530,12 +535,13 @@ export function App() {
     if (slug && !location.hash.startsWith("#/~") && parseHash().slug !== slug) history.replaceState(null, "", hashFor(slug, openId));
   }, [slug]);
 
-  const openTicket = useCallback((id: string, board = slug, source: boolean | "inbox" | "message" = false) => {
+  const openTicket = useCallback((id: string, board = slug, source: boolean | "inbox" | "message" = false, returns = false) => {
     if (!board) return;
     const target = hashFor(board, id);
     if (location.hash === target) return;
     const origin = typeof source === "string" ? source : phoneRef.current ? history.state?.ckTicketFrom : undefined;
-    const ckDepth = origin ? (history.state?.ckDepth ?? 0) + 1 : openDepth(history.state, parseHash().slug, board);
+    // returns: closing it goes back to the page it was opened from, also when it is another board's.
+    const ckDepth = origin || returns ? (history.state?.ckDepth ?? 0) + 1 : openDepth(history.state, parseHash().slug, board);
     // The phone tab under the ticket (Ask, Inbox, Team) stays open while a dialog over the ticket comes and goes.
     const kept = keptLayers(history.state);
     const state = { ckDepth, ckBoard: board, ...(origin ? { ckTicketFrom: origin } : messagesRoute(location.hash) ? { ckTicketFrom: "message" } : {}), ...(kept.length ? { ckLayers: kept } : {}) };
@@ -675,13 +681,28 @@ export function App() {
     setSlug(to);
     return true;
   }, [leaveSetup]);
+  // Whether the Schedules page is on screen: Alerts and the phone's chat cover it without closing it.
+  const routineShown = !!routine && !msgRoute && !(phone && phoneTab === "ask");
   // Only explicit board picks leave Alerts here. Ticket and chat results set their own destination.
-  const pickBoard = useCallback((to: string) => leavePage.current(() => {
-    if (!msgRoute) { if (switchBoard(to)) { setRoutine(null); setPhoneTab("board"); } return; }
-    // Let the picker close first, then let the hash handler check drafts and select the board.
-    setPhoneTab("board");
-    afterBackSteps(() => { location.hash = hashFor(to); });
-  }), [msgRoute, switchBoard]);
+  // On the Schedules page a pick changes whose items it shows and stays on the page and tab.
+  const pickBoard = useCallback((to: string) => {
+    if (routineShown && !allBoards && to === slugRef.current) return;
+    leavePage.current(() => {
+      if (!msgRoute) {
+        if (!switchBoard(to)) return;
+        setAllBoards(false);
+        unlinkRoutine();
+        if (!routineShown) setRoutine(null);
+        setPhoneTab("board");
+        return;
+      }
+      setAllBoards(false);
+      // Let the picker close first, then let the hash handler check drafts and select the board.
+      setPhoneTab("board");
+      afterBackSteps(() => { location.hash = hashFor(to); });
+    });
+  }, [msgRoute, switchBoard, routineShown, allBoards]);
+  const pickAllBoards = () => { if (!allBoards) leavePage.current(() => { unlinkRoutine(); setAllBoards(true); }); };
   const {
     live,
   } = useAppKeys({
@@ -1151,42 +1172,8 @@ export function App() {
   ];
 
   const boardPicker = profiles?.length ? (
-    <Select
-      className="profile-select"
-      ariaLabel="Board"
-      value={slug ?? ""}
-      onChange={pickBoard}
-      menuClassName="profile-menu"
-      menuMaxHeight={440}
-      options={profiles.map((p, i) => ({
-        value: p.slug, label: p.name, hint: tildePath(p.path),
-        // A thin line before the first Less used board (the list is main boards first).
-        dividerBefore: i > 0 && !!p.lessUsed && !profiles[i - 1].lessUsed,
-      }))}
-      renderOption={(o, selected) => (
-        <>
-          <span className="profile-avatar" style={{ background: avatarColor(o.value) }} aria-hidden>{avatarLetter(String(o.label))}</span>
-          <span className="profile-body">
-            <span className="profile-row">
-              <span className="profile-name">{o.label}</span>
-              {!!perBoard.get(o.value) && <span className="need-chip">{boardNeedLabel(perBoard.get(o.value))}</span>}
-            </span>
-            <span className="profile-path" title={profiles.find((p) => p.slug === o.value)?.path}>{o.hint}</span>
-          </span>
-          <span className="profile-check" aria-hidden>{selected && <CheckIcon size={14} />}</span>
-        </>
-      )}
-      renderValue={() => profile?.name}
-      badge={<KeyHint keys="⌘B" />}
-      footer={[
-        ...(profile ? [{
-          label: "Copy folder path",
-          icon: <CopyIcon size={12} />,
-          onSelect: () => { copy(profile.path).then(() => toast(<>Copied <code>{tildePath(profile.path)}</code></>, { tone: "ok" })); },
-        }] : []),
-        { label: "New board…", onSelect: () => setProfileDialog("new") },
-      ]}
-    />
+    <BoardPicker boards={profiles} current={slug} needYou={perBoard} routines={routineShown ? { tab: routine!, all: allBoards } : null}
+      onPick={pickBoard} onPickAll={pickAllBoards} onNew={() => setProfileDialog("new")} />
   ) : null;
   const inboxOpen = phoneTab === "inbox" && !msgRoute;
   const active = panels.state.open;
@@ -1218,7 +1205,7 @@ export function App() {
         {phone ? <><Logo />{boardPicker}</> : <>
           <span className="brand"><Logo /><span>ckanban</span></span>
           {boardPicker}
-          {profile && (msgRoute || routine || phoneTab !== "board") && <><span className="muted" aria-hidden>/</span><strong>{msgRoute ? "Alerts" : routine ? "Schedules" : PHONE_TAB_NAMES[phoneTab]}</strong></>}
+          {profile && (msgRoute || (!routine && phoneTab !== "board")) && <><span className="muted" aria-hidden>/</span><strong>{msgRoute ? "Alerts" : PHONE_TAB_NAMES[phoneTab]}</strong></>}
         </>}
         <div className="spacer" />
         <StatusPill state={usage} openRequest={usageRequest}
@@ -1362,12 +1349,11 @@ export function App() {
         </div>
       ) : (
         routine ? (
-          <SchedulesPage tab={routine} onTab={(tab) => (tab === "schedules" ? openSchedules() : setRoutine(tab))} leave={(go) => leavePage.current(go)} onDirty={setSettingsDirty}
-            profile={profile} boards={profiles} tickets={tickets} scheduleTick={scheduleTick} jobTick={jobTick} loopTick={autoTick}
+          <SchedulesPage tab={routine} onTab={(tab) => (tab === "schedules" ? openSchedules() : setRoutine(tab))} onDirty={setSettingsDirty}
+            all={allBoards} profile={profile} boards={profiles} tickets={tickets} scheduleTick={scheduleTick} jobTick={jobTick} loopTick={autoTick}
             link={{ jobs: jobFilter, bot: routineBot, loop: automationPick }}
-            onUnlink={() => { setJobFilter(null); setRoutineBot(undefined); setAutomationPick(null); }}
-            onClose={() => showPhoneTab("board")} onEnter={() => setOpenId(null)}
-            onOpenTicket={(id, board) => openTicket(id, board, true)} onOpenConnections={() => showPhoneTab("connections")} />
+            onUnlink={unlinkRoutine} onEnter={() => setOpenId(null)}
+            onOpenTicket={(id, board) => openTicket(id, board, true, allBoards)} onOpenConnections={() => showPhoneTab("connections")} />
         ) : phone && phoneTab === "ask" ? null : inboxOpen ? (
           <InboxPage {...inboxProps} onSetupPush={() => setNotifications(true)} />
         ) : phoneTab === "settings" ? (

@@ -17,10 +17,16 @@ export function useRoutineEntry(slug: string, source: string | null | undefined,
   }, [source]);
 }
 
-export function RoutinePage({ title, onClose, action, head, list, children, back }: {
-  /** The tabs and the board dropdown; a phone shows them over the list only. */
+export function RoutinePage({ title, item, action, head, list, children, back, empty }: {
+  /** The page's name, for screen readers: on screen the tabs say it. */
+  title: string;
+  /** On a phone, the open item's name, beside the arrow back to the list. */
+  item?: string;
+  /** The tabs; a phone shows them over the list only. */
   head?: ReactNode;
-  title: string; onClose: () => void; action: ReactNode; list: ReactNode; children: ReactNode; back?: () => void;
+  action: ReactNode; list: ReactNode; children: ReactNode; back?: () => void;
+  /** Nothing to list: this one message in the middle, without New or the list. */
+  empty?: ReactNode;
 }) {
   const scroll = useRef(0);
   const listRef = useRef<HTMLDivElement>(null);
@@ -28,15 +34,17 @@ export function RoutinePage({ title, onClose, action, head, list, children, back
     if (listRef.current) listRef.current.scrollTop = scroll.current;
   }, [!!back]);
   return <main className="routine-page">
+    <h2 className="sr-only">{title}</h2>
     <header>
-      <button className="btn ghost" aria-label={back ? "Back to list" : "Back to board"} onClick={back ?? onClose}><ChevronLeftIcon size={20} aria-hidden /></button>
-      <h2>{title}</h2>{!back && head}
-      {!back && <div className="routine-new">{action}</div>}
+      {back ? <>
+        <button className="btn ghost" aria-label="Back to list" onClick={back}><ChevronLeftIcon size={20} aria-hidden /></button>
+        <strong className="routine-item-name">{item}</strong>
+      </> : <>{head}{!empty && <div className="routine-new">{action}</div>}</>}
     </header>
-    <div className="routine-columns">
+    {empty ? <div className="routine-empty">{empty}</div> : <div className="routine-columns">
       {!back && <div ref={listRef} className="routine-list" onScroll={e => { scroll.current = e.currentTarget.scrollTop; }}>{list}</div>}
       {children && <div className="routine-content"><div className="routine-inner">{children}</div></div>}
-    </div>
+    </div>}
   </main>;
 }
 

@@ -126,8 +126,8 @@ function ticketBadge(t: { status: Status; outcome: Outcome; running?: boolean })
  * Upcoming one-time jobs (jobFilter: only those one ticket scheduled), then the board's recurring ticket templates:
  * each cron tick creates a ticket that runs right away.
  */
-export function SchedulesDialog({ head, scope: shown, boards: known, onDirty, routineBot, profile, scheduleTick, jobTick, jobFilter, onJobFilter, tickets, onOpenTicket: openOn, onClose }: {
-  /** The page's tabs and board dropdown. */
+export function SchedulesDialog({ head, scope: shown, boards: known, onDirty, routineBot, profile, scheduleTick, jobTick, jobFilter, onJobFilter, tickets, onOpenTicket: openOn }: {
+  /** The page's tabs. */
   head?: ReactNode;
   /** Whose schedules to show: a board, or ALL_BOARDS (default: the top bar's board). */
   scope?: string;
@@ -143,7 +143,6 @@ export function SchedulesDialog({ head, scope: shown, boards: known, onDirty, ro
   onJobFilter: (ticketId: string | null) => void;
   tickets: Ticket[];
   onOpenTicket: (id: string, board: string) => void;
-  onClose: () => void;
 }) {
   const home = profile.slug;
   const scope = shown ?? home;
@@ -342,8 +341,8 @@ export function SchedulesDialog({ head, scope: shown, boards: known, onDirty, ro
     <RoutineItem title="Routines" subtitle="Work by teammate" selected={active === "routines"} onClick={() => setPick("routines")} />
     <h3 ref={recurring} id="schedule-Recurring" tabIndex={-1} className={all ? "sr-only" : undefined}>Recurring{all && " on all boards"} · {page?.total ?? "…"}</h3>
     <ListFeedback name="Recurring" read={scheduleRead} loaded={!!schedules} />
-    {schedules && !schedules.length && <EmptyState icon={<ClockIcon size={20} />} title="No recurring schedules yet">
-      Each run starts a ticket on this board. Times are local to this computer.
+    {schedules && !page.total && !scheduleRead.failed && !page.boards.some(b => b.error) && <EmptyState icon={<ClockIcon size={20} />} title="No recurring schedules yet">
+      Each run starts a ticket on {all ? "its" : "this"} board. Times are local to this computer.
     </EmptyState>}
     {all && <BoardErrors boards={page?.boards} retry={scheduleRead.retry} />}
     {byBoard(schedules ?? []).map(({ board, rows }) => {
@@ -402,7 +401,7 @@ export function SchedulesDialog({ head, scope: shown, boards: known, onDirty, ro
   return (
     <>
     <div className="sr-only" role="status">{announcement}</div>
-    <RoutinePage title={phone && pick === "routines" ? "Routines" : "Schedules"} head={head} onClose={onClose} action={newButton} list={list} back={phone && pick ? back : undefined}>
+    <RoutinePage title="Schedules" item={pick === "jobs" ? "One-time jobs" : pick === "routines" ? "Routines" : selected?.name} head={head} action={newButton} list={list} back={phone && pick ? back : undefined}>
       {(!phone || pick) && <>
         {phone && selected && scheduleRead.failed && <ListFeedback name="Recurring" read={scheduleRead} loaded />}
         <FormError>{err}</FormError>

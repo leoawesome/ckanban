@@ -45,7 +45,7 @@ for (const edit of [false, true]) {
     const root = createRoot(host);
     const render = (slug: string) => act(async () => root.render(createElement(SchedulesDialog, {
       profile: { slug, name: slug } as any, tickets: [], scheduleTick: 0, jobTick: 0,
-      jobFilter: null, onJobFilter() {}, onOpenTicket() {}, onClose() {},
+      jobFilter: null, onJobFilter() {}, onOpenTicket() {},
     })));
     const click = (label: string) => act(async () => {
       Array.from(document.querySelectorAll("button")).find(b => b.textContent?.trim() === label)!.click();
@@ -234,7 +234,7 @@ for (const count of [1, 2]) test(`deleting ${count} finished schedules uses matc
   try {
     await act(async () => root.render(createElement(SchedulesDialog, {
       profile: { slug: "fern", name: "Fern" } as any, tickets: [], scheduleTick: 0, jobTick: 0,
-      jobFilter: null, onJobFilter() {}, onOpenTicket() {}, onClose() {},
+      jobFilter: null, onJobFilter() {}, onOpenTicket() {},
     })));
     const start = host.querySelector<HTMLButtonElement>(".routine-list .danger")!;
     expect(start.textContent).toBe(count === 1 ? "Delete finished schedule" : "Delete all 2 finished schedules");
@@ -263,7 +263,7 @@ for (const remaining of [0, 20]) test(`deleting the last schedule on a page retu
   try {
     const render = (scheduleTick: number) => act(async () => root.render(createElement(SchedulesDialog, {
       profile: { slug: "fern", name: "Fern" } as any, tickets: [], scheduleTick, jobTick: 0,
-      jobFilter: null, onJobFilter() {}, onOpenTicket() {}, onClose() {},
+      jobFilter: null, onJobFilter() {}, onOpenTicket() {},
     })));
     const click = async (selector: string) => {
       const button = host.querySelector<HTMLButtonElement>(selector)!;

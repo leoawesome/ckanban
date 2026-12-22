@@ -18,7 +18,7 @@ Sign-ins and keys are kept in `~/.claude-kanban/automation-passes.json`, readabl
 
 ## Set one up with Claude
 
-Open **Schedules → Automations** and press **Set up with Claude**. A Planning chat opens:
+Open **Schedules → Automations** and press **Set up with your teammate** (with automations already there: **New automation → Set up with your teammate**). A Planning chat opens:
 
 1. Say what to watch, for example "new Linear issues assigned to me, every 15 minutes".
 2. Claude looks at what the board can reach. If the service isn't connected yet, it tells you what to press in Connections.

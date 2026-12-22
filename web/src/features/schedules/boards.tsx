@@ -4,7 +4,7 @@ import { avatarColor, avatarLetter } from "../avatar/avatar";
 import { Modal, ModalCancel } from "../../components/Modal";
 import { Select } from "../../components/Select";
 
-/** The board dropdown's "All boards" (no board slug can be this). */
+/** The top bar dropdown's "All boards" while the Schedules page is open (no board slug can be this). */
 export const ALL_BOARDS = "*";
 
 /** Two boards can hold items with the same id, so a picked item is named by its board and its id. */
@@ -40,27 +40,6 @@ export function BoardMark({ board }: { board: BoardName }) {
     <span className="profile-avatar" style={{ background: avatarColor(board.slug) }} aria-hidden>{avatarLetter(board.name)}</span>
     <span>{board.name}</span>
   </span>;
-}
-
-/** Which board's items the page shows. counts: each board's number of items for the open tab (null: not loaded). */
-export function BoardSelect({ value, boards, counts, onChange }: {
-  value: string; boards: BoardName[]; counts: { boards: BoardCount[]; total: number } | null; onChange: (value: string) => void;
-}) {
-  const count = (slug: string) => {
-    if (!counts) return "";
-    if (slug === ALL_BOARDS) return String(counts.total);
-    const b = counts.boards.find(x => x.slug === slug);
-    return b?.error ? "can't read" : String(b?.total || "none");
-  };
-  return <Select className="routine-boards" ariaLabel="Boards shown" value={value} onChange={onChange}
-    menuClassName="routine-menu" menuMaxHeight={440}
-    options={[{ value: ALL_BOARDS, label: "All boards" },
-      ...boards.map((b, i) => ({ value: b.slug, label: b.name, dividerBefore: !i }))]}
-    renderOption={o => <>
-      {o.value === ALL_BOARDS ? <span>All boards</span> : <BoardMark board={boardOf(boards, o.value)} />}
-      <span className="routine-count">{count(o.value)}</span>
-    </>}
-    renderValue={() => value === ALL_BOARDS ? "All boards" : <BoardMark board={boardOf(boards, value)} />} />;
 }
 
 /** With "All boards" chosen, a new item first asks which board it is for. */
@@ -126,16 +105,17 @@ const itemChange = (e: Live) => e.type === "schedule.updated" || e.type === "loo
 export const useOtherBoards = (home: string, scope: string) =>
   useChanges(e => itemChange(e) && "profile" in e && e.profile !== home && (scope === ALL_BOARDS || e.profile === scope));
 
-/** Each board's number of items, kept current for the dropdown; null until read (the page works without it). */
-export function useBoardCounts(kind: "schedules" | "loops") {
-  const tick = useChanges(e => e.type === "profile.updated" || e.type === (kind === "loops" ? "loop.updated" : "schedule.updated"));
+/** Each board's number of items, kept current for the dropdown; null until read (the page works without it), and with no kind nothing is read. */
+export function useBoardCounts(kind: "schedules" | "loops" | null) {
+  const tick = useChanges(e => !!kind && (e.type === "profile.updated" || e.type === (kind === "loops" ? "loop.updated" : "schedule.updated")));
   const [got, setGot] = useState<{ kind: string; boards: BoardCount[]; total: number } | null>(null);
   useEffect(() => {
+    if (!kind) return;
     let live = true;
     api.routineCounts(kind).then(c => { if (live && Array.isArray(c?.boards)) setGot({ ...c, kind }); }, () => {});
     return () => { live = false; };
   }, [kind, tick]);
-  return got?.kind === kind ? got : null;
+  return got && got.kind === kind ? got : null;
 }
 
 /** A board's tickets for a form's pickers: the page's own list for the top bar's board, else read once when needed. */

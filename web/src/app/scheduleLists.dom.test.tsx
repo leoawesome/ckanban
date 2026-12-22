@@ -35,7 +35,7 @@ test("schedule reads retry independently and ignore superseded board visits", as
 
     return createElement(SchedulesDialog, { profile: { slug, name: slug } as Profile,
       key: slug, jobTick: data.jobTick, scheduleTick: data.scheduleTick,
-      tickets: [], jobFilter: "source", onJobFilter: noop, onOpenTicket: noop, onClose: noop });
+      tickets: [], jobFilter: "source", onJobFilter: noop, onOpenTicket: noop });
   }
   const visit = (slug: string) => root.render(createElement(Board, { slug }));
   const retry = (name: string) => document.querySelector<HTMLButtonElement>(`[aria-label="Retry ${name}"]`);

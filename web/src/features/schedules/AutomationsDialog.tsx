@@ -3,11 +3,12 @@ import { api, type Loop, type LoopColumn, type LoopInput, type LoopTest, type Pa
 import { COLUMN_LABEL, COLUMN_MEANING, EVERY_CHOICES, everyLabel, groupLastItems, loopStatus, loopSubtitle, saveBlocker } from "./automations";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { FeaturePicker } from "../board/FeaturePicker";
-import { ChevronLeftIcon, LoopIcon, MoreIcon, PlusIcon, SparkIcon } from "../../components/icons";
+import { ChevronDownIcon, ChevronLeftIcon, LoopIcon, MoreIcon, PenIcon, PlusIcon, SparkIcon } from "../../components/icons";
 import { EmptyState, FormError, LoadState } from "../../components/formParts";
 import { useDiscardAsk } from "../../hooks/useDiscardAsk";
 import { tabKeys } from "../../lib/tabKeys";
 import { MenuSheet } from "../../components/MenuSheet";
+import { HeaderMenu } from "../../app/HeaderMenu";
 import { Pager, useRoutinePage, ListFeedback, RoutinePage, RoutineDetail, RoutineItem } from "./RoutinePage";
 import { ALL_BOARDS, BoardErrors, BoardMark, boardOf, byBoard, itemKey, itemOf, ownBoard, useAskBoard, useBoardTickets } from "./boards";
 import { Modal } from "../../components/Modal";
@@ -36,8 +37,8 @@ const INTRO = "An automation checks a service on a timer, by itself and for free
  * the screen; tapping one opens its own screen with a back arrow.
  * refreshKey: bumps when an automation or a pass changed on the server.
  */
-export function AutomationsDialog({ head, scope: shown, onDirty, profile, boards, tickets, refreshKey, initialId, onClose, onOpenTicket, onOpenConnections }: {
-  /** The page's tabs and board dropdown. */
+export function AutomationsDialog({ head, scope: shown, onDirty, profile, boards, tickets, refreshKey, initialId, onOpenTicket, onOpenConnections }: {
+  /** The page's tabs. */
   head?: ReactNode;
   /** Whose automations to show: a board, or ALL_BOARDS (default: the top bar's board). */
   scope?: string;
@@ -52,7 +53,6 @@ export function AutomationsDialog({ head, scope: shown, onDirty, profile, boards
   refreshKey: number;
   /** Open on this automation of the top bar's board (on a phone: its own screen) instead of the first one. */
   initialId?: string | null;
-  onClose: () => void;
   /** Opens a ticket on its board (the setup chat, a ticket an automation made). */
   onOpenTicket: (id: string, board: string) => void;
   onOpenConnections: () => void;
@@ -69,6 +69,7 @@ export function AutomationsDialog({ head, scope: shown, onDirty, profile, boards
     if (initialId) { setSelected(itemKey({ board: home, id: initialId })); setPhoneOpen(true); }
   }, [initialId]);
   const [busy, setBusy] = useState(false);
+  const [settingUp, setSettingUp] = useState(false);
   /** The open editor has unsaved edits: closing, picking another or going back asks first. */
   const [dirty, setDirty] = useState(false);
   const ask = useDiscardAsk(dirty);
@@ -87,8 +88,8 @@ export function AutomationsDialog({ head, scope: shown, onDirty, profile, boards
   const load = () => { setErr(null); void reload(); };
 
   const { pickBoard, askBoard } = useAskBoard(scope, home, boards);
-  const setUpWithClaude = async (board: string) => {
-    setBusy(true);
+  const setUpWithTeammate = () => pickBoard("Set up with your teammate", async board => {
+    setSettingUp(true);
     setErr(null);
     try {
       const t = await api.automationSetup(board);
@@ -96,9 +97,9 @@ export function AutomationsDialog({ head, scope: shown, onDirty, profile, boards
     } catch (e: any) {
       setErr(e.message);
     } finally {
-      setBusy(false);
+      setSettingUp(false);
     }
-  };
+  });
 
   const [justMade, setJustMade] = useState<string | null>(null);
   /** The board a new automation is being made on. */
@@ -125,24 +126,29 @@ export function AutomationsDialog({ head, scope: shown, onDirty, profile, boards
   };
 
   const list = <>
-    {!all && <h3>Automations · {data?.total ?? "…"}</h3>}
     {all && <BoardErrors boards={data?.boards} retry={read.retry} />}
     {data && <>
-      {!data.rows.length && <EmptyState icon={<LoopIcon size={20} />} title="No automations yet">{INTRO}</EmptyState>}
       {byBoard(data.rows).map(({ board, rows }) => <Fragment key={board}>
         {all && <h3 className="routine-group"><BoardMark board={boardOf(boards, board)} /> · {data.boards?.find(b => b.slug === board)?.total}</h3>}
         {rows.map(l => <RoutineItem key={l.id} title={l.name} subtitle={loopSubtitle(l, timeAgo)}
           status={word(l)} on={loopStatus(l).tone === "ok"} selected={itemKey(l) === (selected ?? (loop && itemKey(loop)))} onClick={() => choose(itemKey(l))} />)}
       </Fragment>)}
       <Pager label="Automations" page={data} move={to => { setSelected(null); read.move(to); }} />
-      <button className="btn icon-label" disabled={busy} onClick={() => pickBoard("Set up with your teammate", board => void setUpWithClaude(board))}>
-        <SparkIcon size={14} aria-hidden /> {busy ? "Working…" : "Set up with your teammate"}
-      </button>
     </>}
     <ListFeedback name="Automations" read={read} loaded={!!data} />
     {phone && err && <LoadState error={err} onRetry={load} />}
   </>;
   const edit = () => setEditing(true);
+  const writeYourself = () => pickBoard("New automation", board => { setCreating(board); edit(); });
+  // Only a list that was read in full is empty: loading and unreadable boards say so in the list.
+  const empty = data && !data.total && read.current && !read.failed && !data.boards?.some(b => b.error) &&
+    <EmptyState icon={<LoopIcon size={20} />} title="No automations yet" actions={<>
+      <button className="btn primary icon-label" disabled={settingUp} onClick={setUpWithTeammate}>
+        <SparkIcon size={14} aria-hidden /> {settingUp ? "Opening…" : "Set up with your teammate"}
+      </button>
+      <button className="btn" disabled={settingUp} onClick={writeYourself}>Write it yourself</button>
+      <FormError>{err}</FormError>
+    </>}>{INTRO}</EmptyState>;
   const editor = creating ? null : loop;
   const editBoard = creating ?? loop?.board ?? home;
   const editTickets = useBoardTickets(editing ? editBoard : null, home, tickets);
@@ -154,10 +160,13 @@ export function AutomationsDialog({ head, scope: shown, onDirty, profile, boards
     read.move(data?.offset ?? 0);
   };
   return <>
-    <RoutinePage title="Schedules" head={head} onClose={onClose} list={list} back={phone && phoneOpen && data ? back : undefined}
-      action={<button className="btn primary icon-label" aria-label="New automation" disabled={!data} onClick={() => pickBoard("New automation", board => { setCreating(board); edit(); })}>
-        <PlusIcon size={14} aria-hidden /> {phone ? "New" : "New automation"}
-      </button>}>
+    <RoutinePage title="Automations" item={loop?.name} head={head} list={list} back={phone && phoneOpen && data && !empty ? back : undefined} empty={empty}
+      action={<HeaderMenu theme={false} label="New automation" disabled={!data || settingUp}
+        trigger={<><PlusIcon size={14} aria-hidden /> {settingUp ? "Opening…" : phone ? "New" : "New automation"} <ChevronDownIcon size={12} aria-hidden /></>}
+        items={[
+          { label: "Set up with your teammate", sub: "Say what to watch in a chat", icon: <SparkIcon size={16} />, onSelect: setUpWithTeammate },
+          { label: "Write it yourself", sub: "Open the form and its script", icon: <PenIcon size={16} />, onSelect: writeYourself },
+        ]} />}>
       {(!phone || phoneOpen) && data && <>
         {phone && loop && read.failed && <ListFeedback name="Automations" read={read} loaded />}
         {err && <FormError>{err} <button className="link-btn" onClick={load}>Retry</button></FormError>}
@@ -183,8 +192,7 @@ export function AutomationsDialog({ head, scope: shown, onDirty, profile, boards
             {loop.passViews.map(p => <div key={p.id}>{p.name} · {p.status}</div>)}
             <button className="btn" onClick={edit}>Edit setup and check script</button>
           </>} /> : selected ? read.failed || !read.current ?
-            <ListFeedback name="Automations" read={read} loaded={false} /> : <p>This automation no longer exists.</p> :
-          <EmptyState title="Set one up with your teammate">Say what to watch. Your teammate writes and tests the check, and you save it.</EmptyState>}
+            <ListFeedback name="Automations" read={read} loaded={false} /> : <p>This automation no longer exists.</p> : null}
       </>}
     </RoutinePage>
     {askBoard}

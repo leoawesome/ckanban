@@ -2,6 +2,6 @@
 
 Schedules, one-time jobs and automations: their dialogs, cards in the chat and the text helpers. `WaitingJobs.tsx` is the list of waiting jobs (and "Also cancel these jobs") every ticket delete confirm shows.
 
-`SchedulesPage.tsx` is the page: its Schedules and Automations tabs (`SchedulesDialog.tsx`, `AutomationsDialog.tsx`) and the board dropdown they share. `boards.tsx` holds what is about boards: the dropdown, grouping, counts, "Which board?" and live updates of boards other than the top bar's. Every row carries its `board`; name an item by board and id (`itemKey`), since two boards can hold the same id, and send its actions to `item.board`.
+`SchedulesPage.tsx` is the page: its Schedules and Automations tabs (`SchedulesDialog.tsx`, `AutomationsDialog.tsx`). Whose items it shows is picked in the top bar's dropdown (`../../app/BoardPicker.tsx`, which adds "All boards" and counts while this page is open); `App.tsx` keeps that choice. `boards.tsx` holds what is about boards: grouping, counts, "Which board?" and live updates of boards other than the app's. Every row carries its `board`; name an item by board and id (`itemKey`), since two boards can hold the same id, and send its actions to `item.board`.
 
 Components are PascalCase `.tsx`, the rest camelCase. Unit tests sit next to their source (`*.test.ts`).
