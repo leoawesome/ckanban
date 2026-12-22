@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde_json::{Value, json};
 
 // `which` and the folder chooser are plain helpers; the projects list and defaults are Claude-only (below).
+use crate::provider::claude::effort::ClaudeDefaults;
 use crate::provider::claude::install::{self as claude, Dirs};
 use crate::runs::model_versions::ModelVersions;
 
@@ -75,10 +76,12 @@ pub fn claude_projects(root: &Path) -> Value {
     )
 }
 
-/// Claude-only: `GET /api/claude/defaults`: the user's Claude Code model and effort, and the model versions runs taught the board.
-pub fn claude_defaults(versions: &ModelVersions) -> Value {
-    let (model, effort) = claude::claude_defaults(&Dirs::default());
-    json!({ "model": model, "effort": effort, "versions": Value::Object(versions.learned()), "versionsSince": Value::Object(versions.since()) })
+/// Claude-only: `GET /api/claude/defaults`: the user's Claude Code model, the effort Claude Code uses when nothing picks one (`effort`
+/// with no model picked, `efforts` per model name), and the model versions runs taught the board. `project`: the board's
+/// folder, whose own Claude settings count too. Blocking.
+pub fn claude_defaults(versions: &ModelVersions, project: Option<&Path>) -> Value {
+    let d = ClaudeDefaults::read(&Dirs::default(), project);
+    json!({ "model": d.model, "effort": d.effort(None), "efforts": Value::Object(d.efforts()), "versions": Value::Object(versions.learned()), "versionsSince": Value::Object(versions.since()) })
 }
 
 /// `POST /api/pick-folder`: the Mac's folder chooser. `path` is null when cancelled; `error` says why it couldn't open.

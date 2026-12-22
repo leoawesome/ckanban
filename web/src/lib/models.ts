@@ -133,6 +133,23 @@ export function modelOptions(current?: string | null): { value: string; label: s
   return current && !all.some((o) => o.value === current) ? [...all, { value: current, label: current }] : all;
 }
 
+/** What Claude Code uses when nothing picks a model or effort (GET /api/claude/defaults, worked out on the server):
+ *  its model, the effort with no model picked, and the effort per model name. A model missing in `efforts` is one the
+ *  board can't tell for. */
+export interface ClaudeDefaults {
+  model: string | null;
+  effort?: string | null;
+  efforts?: Record<string, string>;
+}
+
+/** The effort a Claude run on `model` uses when nobody picked one; null: the board can't tell. */
+export function claudeDefaultEffort(claude: ClaudeDefaults | null | undefined, model?: string | null): string | null {
+  if (!model || model === claude?.model) return claude?.effort ?? null;
+  const id = model.trim().toLowerCase().replace(/\[1m\]$/, "");
+  const v = familyVersion(id);
+  return claude?.efforts?.[id] ?? (v && claude?.efforts?.[`claude-${v[0]}-${v[1].replace(".", "-")}`]) ?? null;
+}
+
 /** What a ticket's runs use: its model, effort level (null: Claude Code's default) and whether ultracode is on. */
 export interface RunPick {
   model: string | null;
@@ -146,7 +163,7 @@ export function resolveRun(
   t: { provider?: ProviderId | null; model?: string | null; effort?: string | null; ultracode?: boolean | null; main?: boolean | null },
   p: ({ model?: string | null; effort?: string | null; ultracode?: boolean | null }
     & Partial<Record<`${Exclude<ProviderId, "claude">}${"Model" | "Effort"}`, string | null>>) | null | undefined,
-  claude?: { model?: string | null; effort?: string | null } | null,
+  claude?: ClaudeDefaults | null,
   models?: ProviderModel[],
   mate?: { model: string | null; effort: string | null; custom: boolean },
 ): RunPick {
@@ -158,9 +175,10 @@ export function resolveRun(
   }
   const level = (e: string | null | undefined) => (e === "ultracode" ? "xhigh" : e || null);
   const legacy = (e: string | null | undefined) => (e === "ultracode" ? true : undefined);
+  const model = t.model || mate?.model || p?.model || null;
   return {
-    model: t.model || mate?.model || p?.model || claude?.model || null,
-    effort: level(t.effort) ?? level(mate?.effort) ?? level(p?.effort) ?? level(claude?.effort),
+    model: model ?? claude?.model ?? null,
+    effort: level(t.effort) ?? level(mate?.effort) ?? level(p?.effort) ?? claudeDefaultEffort(claude, model),
     ultracode: t.ultracode ?? legacy(t.effort) ?? p?.ultracode ?? legacy(p?.effort) ?? false,
   };
 }

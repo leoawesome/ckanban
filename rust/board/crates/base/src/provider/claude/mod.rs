@@ -6,10 +6,12 @@
 //! | --- | --- |
 //! | `runner.rs` | `build_args`, `control_response`, `start_run` (the process, its stdin queue and timers) |
 //! | `install.rs` | finding `claude`, its projects and sessions, its defaults, sessions open in a terminal |
+//! | `effort.rs` | the effort Claude Code uses for a model when nothing picks one |
 //! | `models.rs` | the models Claude Code lists, asked without an AI turn, and the last good list |
 //! | `side_call.rs` | a side call: one `claude -p --output-format json` answer |
 //! | this file | `ClaudeProvider`, and a ticket run's command line and environment (`run_args`, `run_env`) |
 
+pub mod effort;
 pub mod hints;
 pub mod history;
 pub mod install;
@@ -209,7 +211,7 @@ impl Provider for ClaudeProvider {
                 let path = std::env::var("PATH").unwrap_or_default();
                 (install::which(&bin, &path).is_some(), install::path_for_runs(&path))
             };
-            let (default_model, _) = tokio::task::spawn_blocking(|| install::claude_defaults(&install::Dirs::default())).await.unwrap_or_default();
+            let default_model = tokio::task::spawn_blocking(|| install::claude_default_model(&install::Dirs::default())).await.unwrap_or_default();
             // Whether it is signed in comes from the board's own check (`catalog::ClaudeLogin`); its plan isn't readable.
             let models = super::catalog::claude_model_choices(None).into_iter().map(|m| m.id).collect();
             Setup { found, path, signed_in: None, plan: None, default_model, models, ..Default::default() }

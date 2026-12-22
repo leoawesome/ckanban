@@ -140,7 +140,7 @@ pub struct BoardMode {
     /// Update now (`POST /api/update`): one update at a time, its progress in `install` of `/api/version`.
     installer: Arc<crate::self_update::Installer>,
     /// `learnedVersions` for `claude/defaults` (`<data>/model-versions.json`; R7a's runs will share one).
-    versions: ModelVersions,
+    versions: Arc<ModelVersions>,
     /// `GET /api/providers`: each AI's setup, probed off the request path and kept.
     catalog: Arc<ckanban_board::provider::catalog::Catalog>,
     /// `GET /api/ai-tools`: the AI tools' versions, and updating one.
@@ -714,7 +714,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         cf_gate: OnceLock::new(),
         updates: UpdateChecker::new(),
         installer,
-        versions: ModelVersions::new(Some(root.join("model-versions.json"))),
+        versions: Arc::new(ModelVersions::new(Some(root.join("model-versions.json")))),
         catalog,
         ai_tools,
         plan_kept: OnceLock::new(),
@@ -2243,7 +2243,16 @@ impl BoardMode {
                 let v = tokio::task::spawn_blocking(move || system::claude_projects(&root)).await.unwrap_or(Value::Array(vec![]));
                 self.json_at(StatusCode::OK, &v)
             }
-            Own::ClaudeDefaults => self.json_at(StatusCode::OK, &system::claude_defaults(&self.versions)),
+            Own::ClaudeDefaults => {
+                let (versions, root, slug) = (self.versions.clone(), self.root.clone(), query_value(query, "profile"));
+                let read = move || {
+                    let board = slug.and_then(|s| ckanban_core::DataDir::new(root).profile(&s));
+                    let folder = board.as_ref().and_then(|p| p.record.0.get("path")).and_then(Value::as_str).map(PathBuf::from);
+                    system::claude_defaults(&versions, folder.as_deref())
+                };
+                let v = tokio::task::spawn_blocking(read).await.unwrap_or(Value::Null);
+                self.json_at(StatusCode::OK, &v)
+            }
             Own::Providers | Own::ProvidersRefresh => {
                 let plan = self.plan_kept.get().cloned();
                 let usage = |id: &str| if id == ckanban_board::provider::CLAUDE { plan.as_ref().map(|f| f()).unwrap_or(Value::Null) } else { Value::Null };

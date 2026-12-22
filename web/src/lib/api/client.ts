@@ -21,7 +21,7 @@ import type { DiskSpace, FreeUp, RestartState, UpdateInstall, VersionInfo } from
 import type { ProviderInfo } from "./types/providers";
 import type { AiTool } from "./types/aiTools";
 import type { GuestOptions, GuestsView, PickedMention } from "./types/guests";
-import type { ProviderId } from "../models";
+import type { ClaudeDefaults, ProviderId } from "../models";
 import type { ClaudeSignInState } from "./types/claudeSignin";
 import type { AgentInfo, ChatSearch, ClaudeProject, ClaudeSession, HelpCard, HelpKind, QuickChat, SessionEntry, ToolDetail, WorkflowAgentDetail } from "./types/chat";
 import type { FloatingAi } from "./types/floatingAis";
@@ -82,7 +82,8 @@ function checkedScope(m: Teammate) {
 export const api = {
   claudeProjects: () => req<ClaudeProject[]>("GET", "/api/claude/projects"),
   /** Claude's own default model, and the version each alias means as learned from real runs ({ fable: "5.2" }). */
-  claudeDefaults: () => req<{ model: string | null; effort?: string | null; versions?: Record<string, string>; versionsSince?: Record<string, string> }>("GET", "/api/claude/defaults"),
+  /** `slug`: with the Claude settings in that board's folder. */
+  claudeDefaults: (slug?: string) => req<ClaudeDefaults & { versions?: Record<string, string>; versionsSince?: Record<string, string> }>("GET", `/api/claude/defaults${slug ? `?profile=${encodeURIComponent(slug)}` : ""}`),
   /** Every AI tickets can run on: installed, signed in, models, capabilities (kept by the server, refreshed in the background). */
   providers: () => req<ProviderInfo[]>("GET", "/api/providers"),
   /** The same list, from a screen that shows plan usage (the usage popover, Settings): the server keeps Gemini's and

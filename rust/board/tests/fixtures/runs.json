@@ -2009,7 +2009,7 @@
       },
       {
         "settings": "{\"model\":\"opus\",\"effortLevel\":\"high\"}",
-        "expect": "{\"model\":\"opus\",\"effort\":\"high\"}"
+        "expect": "{\"model\":\"opus\",\"effort\":\"medium\"}"
       },
       {
         "settings": "{\"model\":\"\",\"effortLevel\":5}",

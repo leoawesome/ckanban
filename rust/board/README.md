@@ -121,7 +121,7 @@ A library for the run loop (R7a); nothing calls it at run time yet except `LiveC
   `<data>/rust-board-dryrun.log` and keeps its handled list in memory.
 - `side_call::SideCaller::call(SideCallInput)` and `add_side_spend` / `read_side_spend`; `connectors::board_connector_options`
   (and `set_known_connectors` from the Connections list); `awake::StayAwake::new(..).start()`; `claude::find_claude`,
-  `list_sessions`, `list_claude_projects`, `claude_defaults`, `pick_folder`, `is_session_live`.
+  `list_sessions`, `list_claude_projects`, `claude_default_model`, `pick_folder`, `is_session_live`.
 - `js`: the JavaScript rules the ports need to give Bun's exact bytes (UTF-16 lengths and cuts, `trim`, `Number`,
   `String`, `JSON.parse` with lone surrogates, `JSON.stringify` key order and numbers).
 

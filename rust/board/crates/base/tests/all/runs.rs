@@ -4,6 +4,7 @@
 use std::ffi::CString;
 use std::path::Path;
 
+use ckanban_board_base::provider::claude::effort::ClaudeDefaults;
 use ckanban_board_base::runs::{activity, activity_digest, claude, connectors, js, live_cut, model_versions, result, retry, runner, side_call};
 use serde_json::{Value, json};
 
@@ -189,8 +190,8 @@ fn run_case(group: &str, c: &Value) -> Value {
             if let Some(s) = c.get("settings").and_then(Value::as_str) {
                 std::fs::write(config.path().join("settings.json"), s).unwrap();
             }
-            let (model, effort) = claude::claude_defaults(&claude::Dirs { config_dir: Some(config.path().to_path_buf()), ..Default::default() });
-            json!({ "model": model, "effort": effort })
+            let d = ClaudeDefaults::read(&claude::Dirs { config_dir: Some(config.path().to_path_buf()), ..Default::default() }, None);
+            json!({ "model": d.model, "effort": d.effort(None) })
         }
         "activityDigest" => {
             let dir = tempfile::tempdir().unwrap();

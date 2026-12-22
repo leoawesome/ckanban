@@ -4,7 +4,7 @@ import { useTaskReturn } from "./useTaskReturn";
 import { PlanLine } from "../board/PlanLine";
 import { PlanSteps } from "../board/PlanSteps";
 import { planLive, progressLine } from "../board/runPlan";
-import { resolveRun, runText } from "../../lib/models";
+import { resolveRun, runText, type ClaudeDefaults } from "../../lib/models";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, COLUMNS, type FamilyViewRow, type Profile, type Ticket } from "../../lib/api";
 import { childrenByParent, familyOf, runsTasks, familyState, featureRows, featureTasks, groupsOf, groupSummary, hideableCard, MAX_LEVEL, matchWords, newestFirst, settled, STATE_WORDS, shownState, subFeatureState, type FamilyRow, type FamilyState } from "./family";
@@ -109,10 +109,10 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
     };
   }, [slug, ticket.id, key]);
   // With no model or effort on the board, runs use Claude Code's own defaults: name them instead of "Default model".
-  const [claude, setClaude] = useState<{ model: string | null; effort?: string | null } | null>(null);
+  const [claude, setClaude] = useState<ClaudeDefaults | null>(null);
   useEffect(() => {
-    if (!profile.model || !profile.effort) api.claudeDefaults().then(setClaude, () => {});
-  }, [profile.model, profile.effort]);
+    if (!profile.model || !profile.effort) api.claudeDefaults(slug).then(setClaude, () => {});
+  }, [slug, profile.model, profile.effort]);
   const providers = useProviders();
   const { mates } = useTeammates(slug);
   const runLabel = (t: Ticket) => {

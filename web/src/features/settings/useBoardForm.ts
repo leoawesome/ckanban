@@ -3,7 +3,7 @@
 // fixing, and which settings differ from the form as opened or last saved. updateBody is the one place the Board
 // settings save is built: it sends the same fields, with the same "only when changed" rules, as the old one-column form.
 import { useEffect, useState } from "react";
-import { setLearnedVersions, type ProviderId, type TaskModels } from "../../lib/models";
+import { setLearnedVersions, type ClaudeDefaults, type ProviderId, type TaskModels } from "../../lib/models";
 import type { TicketKind } from "../family/family";
 import { boardAiEffort, boardAiModel } from "../../lib/aiModels";
 import { api, type Profile, type RepoKind, type SetupDetection, type Workspace } from "../../lib/api";
@@ -81,8 +81,8 @@ export function useBoardForm(profile: Profile | null, inherited?: TaskModels | n
   const reviewError = /^\d+$/.test(reviewText.trim()) && reviewLimit <= 1_000_000 ? null : "Lines from 0 (off) to 1000000";
   /** The Claude model Claude Code uses by itself (~/.claude/settings.json), for "Claude default (opus)". */
   const [claudeModel, setClaudeModel] = useState<string | null>(null);
-  /** Claude Code's own effort setting, where a task's effort step starts when nothing else names one. */
-  const [claudeEffort, setClaudeEffort] = useState<string | null>(null);
+  /** Claude Code's own effort per model, where a task's effort step starts when nothing else names one. */
+  const [claude, setClaude] = useState<ClaudeDefaults | null>(null);
   const [picking, setPicking] = useState(false);
   // Set when the Mac's folder chooser couldn't open (not on Cancel): the page asks for a typed path instead.
   const [pickErr, setPickErr] = useState(false);
@@ -101,10 +101,10 @@ export function useBoardForm(profile: Profile | null, inherited?: TaskModels | n
   const copyFilesNow = newFile.trim() && !copyFiles.includes(newFile.trim()) ? [...copyFiles, newFile.trim()] : copyFiles;
 
   useEffect(() => {
-    api.claudeDefaults().then((d) => {
+    api.claudeDefaults(profile?.slug).then((d) => {
       setLearnedVersions(d.versions);
       setClaudeModel(d.model);
-      setClaudeEffort(d.effort ?? null);
+      setClaude(d);
     }).catch(() => {});
   }, []);
 
@@ -200,7 +200,7 @@ export function useBoardForm(profile: Profile | null, inherited?: TaskModels | n
 
   return {
     isNew, name, typeName, nameTouched, path, choose, browse, picking, pickErr, saving, setSaving, err, setErr,
-    model, setModel, effort, setEffort, ultracode, setUltracode, claudeModel, claudeEffort,
+    model, setModel, effort, setEffort, ultracode, setUltracode, claudeModel, claude,
     tasks, tasksDefault, setTaskWho, setTaskStep, resetTasks, resetTask,
     boardAi, setBoardAi, aiDefaults, setAiDefaults, helperAis, setHelperAis,
     freshText, setFreshText, freshError, keepAwake, setKeepAwake, folderTurns, setFolderTurns,

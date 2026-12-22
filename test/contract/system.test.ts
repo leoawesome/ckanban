@@ -28,7 +28,7 @@ beforeAll(async () => {
   d = await startDaemon({
     env: { CKANBAN_RELEASES_URL: `http://127.0.0.1:${github.port}/repos/latest`, CKANBAN_FAKE_FREE_GB: "6.2" },
     before: ({ claudeDir, home }) => {
-      writeFileSync(join(claudeDir, "settings.json"), JSON.stringify({ model: "opus", effortLevel: "high" }));
+      writeFileSync(join(claudeDir, "settings.json"), JSON.stringify({ model: "opus", effortLevel: "xhigh" }));
       projectA = join(home, "..", "proj-a");
       mkdirSync(projectA, { recursive: true });
       writeFileSync(join(claudeDir, ".claude.json"), JSON.stringify({ projects: { [projectA]: {} } }));
@@ -94,7 +94,13 @@ test("POST /api/update: Update now is the user's only; a script gets 403 and not
 test("GET /api/claude/defaults and /api/claude/projects", async () => {
   const def = await d.api("GET", "/api/claude/defaults");
   expect(def.status).toBe(200);
-  expect(def.data).toEqual({ model: "opus", effort: "high", versions: {}, versionsSince: {} });
+  // Opus 5.5 ignores the user's own effortLevel; nothing says another level for it, so its default counts.
+  expect(def.data).toEqual({ model: "opus", effort: "medium", efforts: { opus: "medium", fable: "medium", sonnet: "medium", haiku: "medium" }, versions: {}, versionsSince: {} });
+  // A board's own Claude settings count for every model.
+  mkdirSync(join(projectA, ".claude"), { recursive: true });
+  writeFileSync(join(projectA, ".claude", "settings.json"), JSON.stringify({ effortLevel: "low" }));
+  expect((await d.api("GET", "/api/claude/defaults?profile=sys")).data).toMatchObject({ effort: "low", efforts: { opus: "low" } });
+  expect((await d.api("GET", "/api/claude/defaults")).data.effort).toBe("medium");
   // Folders under the temp folder are left out (scratch sessions), and every test folder is one: only the answer's
   // form is checked here (the list itself is checked against Bun's fixtures in rust/board/crates/base/tests/all/runs.rs).
   const p = await d.api("GET", "/api/claude/projects");

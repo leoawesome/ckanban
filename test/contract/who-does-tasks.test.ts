@@ -72,8 +72,11 @@ describe("a board with every AI", () => {
   let root: string;
   beforeAll(async () => {
     root = mkdtempSync(join(tmpdir(), "ck-contract-who-"));
-    w = await start(root, (home, project) => {
+    w = await start(root, (home, project, claudeDir) => {
+      // Older models follow this; Opus 5.5 and newer don't.
+      write(join(claudeDir, "settings.json"), { model: "opus", effortLevel: "xhigh" });
       board(home, project, "plain");
+      board(home, project, "older", { model: "claude-opus-4-8", taskModels: { review: { effortStep: 1 }, group: { effortStep: -1 } } });
       board(home, project, "leo", { taskModels: REVIEW_OPUS, model: "opus", effort: "high" });
       board(home, project, "rows", { codexModel: "gpt-6-luna", codexEffort: "low", taskModels: { test: { provider: "codex", model: "", effort: "" }, build: { model: "sonnet", effort: "low" }, fix: { provider: "claude", model: "opus", effort: "high" } } });
       board(home, project, "alone");
@@ -101,9 +104,10 @@ describe("a board with every AI", () => {
     expect(saved.data.taskModels).toEqual({ review: { model: "", effort: "", effortStep: 1 } });
     try {
       expect(await w.table("leo")).toMatchObject({ review: "claude claude opus xhigh", build: "claude claude opus high" });
-      // No effort anywhere: the step starts from the AI's default (medium when nothing names one).
+      // No effort anywhere: the step starts from what Claude Code uses for the model, not from a setting it ignores.
       expect((await d.api("PATCH", P("plain"), { taskModels: { review: { effortStep: 1 }, group: { effortStep: -1 } } })).status).toBe(200);
       expect(await w.table("plain")).toMatchObject({ review: "claude claude - high", group: "claude claude - low", build: "claude claude - -" });
+      expect(await w.table("older")).toMatchObject({ review: "claude claude claude-opus-4-8 max", group: "claude claude claude-opus-4-8 high", build: "claude claude claude-opus-4-8 -" });
       expect((await d.api("PATCH", P("plain"), { taskModels: { review: { effortStep: 2 } } })).data.error).toContain("effortStep must be");
     } finally {
       await d.api("PATCH", P("leo"), { taskModels: null });

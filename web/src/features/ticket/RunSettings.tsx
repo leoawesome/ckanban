@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { api, showTicket, type Profile, type Ticket } from "../../lib/api";
 import { aiEfforts, aiFixed, aiModelLabel, aiModelOptions, boardAiEffort, boardAiModel, defaultAiModel } from "../../lib/aiModels";
-import type { ProviderId } from "../../lib/models";
+import { claudeDefaultEffort, type ClaudeDefaults, type ProviderId } from "../../lib/models";
 import { providerInfo, ticketProvider, useProviders } from "../../hooks/useProviders";
 import { useSavedAvatars } from "../avatar/AvatarFace";
 import { CheckIcon } from "../../components/icons";
@@ -28,7 +28,7 @@ type Draft = { model: string | null; effort: string | null };
 const defaults: Draft = { model: null, effort: null };
 const level = (e?: string | null) => e === "ultracode" ? "xhigh" : e;
 
-function values(profile: Profile, ticket: Ticket, ai: ProviderId, mate: Teammate | undefined, draft: Draft, providers: ReturnType<typeof useProviders>, claudeEffort: string | null = null) {
+function values(profile: Profile, ticket: Ticket, ai: ProviderId, mate: Teammate | undefined, draft: Draft, providers: ReturnType<typeof useProviders>, claude: ClaudeDefaults | null) {
   const info = providerInfo(providers, ai);
   // Match run_setup and New ticket: the teammate's own model, else the board's for its AI.
   const baseModel = mate?.runsOn.model
@@ -42,8 +42,10 @@ function values(profile: Profile, ticket: Ticket, ai: ProviderId, mate: Teammate
   const effort = level(draft.effort) || baseEffort;
   const word = (id: string) => aiModelLabel(ai, id, info);
   const label = model ? word(model) : mate?.runsOn.modelLabel || "Default model";
-  return { baseModel, baseEffort, model, effort, efforts, word, label, // With no effort anywhere, a Claude run uses Claude Code's own effortLevel: name it ("xhigh") instead of "default effort".
-    text: `${label} · ${effort || (ai === "claude" && claudeEffort) || "default effort"}`,
+  // With no effort anywhere, Claude Code chooses by the model: name its choice instead of "default effort".
+  const shownBase = baseEffort || (ai === "claude" ? claudeDefaultEffort(claude, model) : null);
+  return { baseModel, shownBase, model, effort, efforts, word, label,
+    text: `${label} · ${effort || shownBase || "default effort"}`,
     models: aiModelOptions(ai, info, model) };
 }
 
@@ -56,25 +58,25 @@ export function useTicketSettings(profile: Profile, ticket: Ticket) {
   const list = mates?.teammates ?? [];
   const current = list.find(m => m.name === who);
   const draft = { model: ticket.model ?? null, effort: level(ticket.effort) ?? null };
-  const claudeEffort = useClaudeEffort(ai === "claude");
-  const effective = values(profile, ticket, ai, current, draft, providers, claudeEffort);
-  return { providers, saved, list, ai, who, draft, effective };
+  const claude = useClaudeDefaults(profile.slug);
+  const effective = values(profile, ticket, ai, current, draft, providers, claude);
+  return { claude, providers, saved, list, ai, who, draft, effective };
 }
 
 export type Settings = ReturnType<typeof useTicketSettings>;
 
-// Claude Code's own effortLevel (its settings file), read once per page: it only changes when the user edits that file.
-let claudeEffortRead: Promise<string | null> | null = null;
-function useClaudeEffort(on: boolean): string | null {
-  const [effort, setEffort] = useState<string | null>(null);
+// What Claude Code uses by itself on each board, read once per page: it only changes when the user edits its settings.
+const claudeReads = new Map<string, Promise<ClaudeDefaults | null>>();
+function useClaudeDefaults(slug: string): ClaudeDefaults | null {
+  const [claude, setClaude] = useState<ClaudeDefaults | null>(null);
   useEffect(() => {
-    if (!on) return;
-    claudeEffortRead ??= api.claudeDefaults().then(d => d.effort ?? null, () => { claudeEffortRead = null; return null; });
+    let read = claudeReads.get(slug);
+    if (!read) claudeReads.set(slug, read = api.claudeDefaults(slug).catch(() => { claudeReads.delete(slug); return null; }));
     let live = true;
-    claudeEffortRead.then(e => { if (live) setEffort(level(e) ?? null); });
+    read.then(d => { if (live) setClaude(d); });
     return () => { live = false; };
-  }, [on]);
-  return effort;
+  }, [slug]);
+  return claude;
 }
 
 type SwitchProps = {
@@ -119,7 +121,7 @@ function sameDesk(a: Ticket, b: Ticket, profile: Profile) {
 
 function Picker({ profile, ticket, settings, onClose, onStartWork }: SwitchProps) {
   const botName = useOwnerName();
-  const { providers, saved, list } = settings;
+  const { claude, providers, saved, list } = settings;
   const { options, error } = useDeskOptions(profile.slug, ticket, true);
   // Live ticket updates must not advance the revision behind an open draft.
   const [opening] = useState(ticket);
@@ -140,7 +142,7 @@ function Picker({ profile, ticket, settings, onClose, onStartWork }: SwitchProps
   const option = options?.options.find(o => o.who === who);
   const draft = Object.hasOwn(drafts, who) ? drafts[who] : defaults;
   const edit = (next: Draft) => { setFailure(""); setDrafts({ ...drafts, [who]: next }); };
-  const v = values(profile, ticket, ai, mate, draft, providers);
+  const v = values(profile, ticket, ai, mate, draft, providers, claude);
   const changed = who !== settings.who;
   const info = providerInfo(providers, ai);
   const unavailable = changed && (mate?.canWork === false || option?.canWork === false || info?.signedIn === false || info?.installed === false);
@@ -216,7 +218,7 @@ function Picker({ profile, ticket, settings, onClose, onStartWork }: SwitchProps
             const efforts = aiEfforts(ai, info, model || v.baseModel);
             edit({ model, effort: draft.effort && efforts.includes(draft.effort) ? draft.effort : null });
           }} />
-        <RunChip rows label="Effort" value={draft.effort || ""} board={v.baseEffort ?? null} options={v.efforts}
+        <RunChip rows label="Effort" value={draft.effort || ""} board={v.shownBase} options={v.efforts}
           onChange={e => edit({ ...draft, effort: e || null })} />
         </div>
         <button className="btn ghost" disabled={!draft.model && !draft.effort} onClick={() => edit(defaults)}>Use teammate defaults</button>

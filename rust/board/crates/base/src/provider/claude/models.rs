@@ -31,6 +31,8 @@ pub struct ClaudeModel {
     pub label: String,
     /// Claude Code lists it under its older models.
     pub older: bool,
+    /// The one Claude Code uses when nothing picks a model.
+    pub usual: bool,
 }
 
 static KEPT: RwLock<Option<Arc<Vec<ClaudeModel>>>> = RwLock::new(None);
@@ -53,13 +55,18 @@ fn plain_id(s: &str) -> bool {
 }
 
 /// The answer's `models`: current ones first, then the older ones, each in Claude Code's order. "default" (whatever
-/// Claude Code picks) is left out: the pickers have their own row for that.
+/// Claude Code picks) only marks the model it means (`usual`): the pickers have their own row for it.
 pub fn parse(models: &Value) -> Vec<ClaudeModel> {
     let mut out: Vec<ClaudeModel> = Vec::new();
+    let mut usual = None;
     for m in models.as_array().into_iter().flatten() {
         let s = |k: &str| m.get(k).and_then(Value::as_str).unwrap_or("").trim();
         let id = s("value").to_lowercase();
-        if id == "default" || !plain_id(&id) || out.iter().any(|x| x.id == id) {
+        if id == "default" {
+            usual = Some(s("resolvedModel").to_string());
+            continue;
+        }
+        if !plain_id(&id) || out.iter().any(|x| x.id == id) {
             continue;
         }
         let resolved = Some(s("resolvedModel")).filter(|r| plain_id(r)).unwrap_or(&id).to_string();
@@ -70,14 +77,19 @@ pub fn parse(models: &Value) -> Vec<ClaudeModel> {
             _ if name.is_empty() => id.clone(),
             _ => name,
         };
-        out.push(ClaudeModel { id, resolved, label, older: m.get("overflow") == Some(&Value::Bool(true)) });
+        out.push(ClaudeModel { id, resolved, label, older: m.get("overflow") == Some(&Value::Bool(true)), usual: false });
+    }
+    if let Some(m) = usual.and_then(|u| out.iter_mut().find(|m| m.resolved == u)) {
+        m.usual = true;
     }
     out.sort_by_key(|m| m.older);
     out
 }
 
 fn to_json(list: &[ClaudeModel]) -> Value {
-    Value::Array(list.iter().map(|m| json!({ "value": m.id, "resolvedModel": m.resolved, "displayName": m.label, "overflow": m.older })).collect())
+    let usual = list.iter().find(|m| m.usual).map(|m| json!({ "value": "default", "resolvedModel": m.resolved }));
+    let rows = list.iter().map(|m| json!({ "value": m.id, "resolvedModel": m.resolved, "displayName": m.label, "overflow": m.older }));
+    Value::Array(rows.chain(usual).collect())
 }
 
 /// Reads the list the last daemon kept (at start, before the first probe). Blocking, one small file.
@@ -156,6 +168,7 @@ mod tests {
         ]));
         let read: Vec<(&str, &str, bool)> = list.iter().map(|m| (m.id.as_str(), m.label.as_str(), m.older)).collect();
         assert_eq!(read, [("opus", "Opus 5.6", false), ("saga", "Saga 6", false), ("haiku", "Haiku 5.5", false), ("claude-opus-5-5", "Opus 5.5", true)]);
+        assert_eq!(list.iter().filter(|m| m.usual).map(|m| m.id.as_str()).collect::<Vec<_>>(), ["opus"]);
         // What is saved reads back the same.
         assert_eq!(parse(&to_json(&list)), list);
         assert!(parse(&json!(null)).is_empty());

@@ -10,6 +10,7 @@
 //! 1) moves the effort one step along that AI's levels, stopping at the ends; with no effort set it steps from the AI's
 //! default. A model or effort an older row saved counts for nothing.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
@@ -17,6 +18,7 @@ use serde_json::{Map, Value};
 use super::writer::{EXTRA_FIELDS, Refusal, Tickets, bad, now};
 use crate::index::ticket::Tk;
 use crate::provider::catalog::provider_setting_keys;
+use crate::provider::claude::effort::ClaudeDefaults;
 use crate::provider::choice::{AiInfo, ai_id, closest_effort, effort_names};
 use crate::provider::{CLAUDE, provider_name};
 use crate::team::presets::{MAIN_PRESET, ai_of, own_prompt};
@@ -74,14 +76,14 @@ pub fn effort_step(row: Option<&Map<String, Value>>) -> i64 {
 }
 
 /// `effort` moved `step` along the levels `ai` offers with `model`, stopping at the ends. No effort: the model's default
-/// effort, else `default()` (Claude Code's own setting), else `FALLBACK_EFFORT`. Step 0 leaves `effort` as it is.
-pub fn stepped(ai: &str, model: Option<&str>, effort: Option<String>, step: i64, info: Option<&AiInfo>, default: impl FnOnce() -> Option<String>) -> Option<String> {
+/// effort, else `default(model)` (what Claude Code uses for it), else `FALLBACK_EFFORT`. Step 0 leaves `effort` as it is.
+pub fn stepped(ai: &str, model: Option<&str>, effort: Option<String>, step: i64, info: Option<&AiInfo>, default: impl FnOnce(Option<&str>) -> Option<String>) -> Option<String> {
     if step == 0 {
         return effort;
     }
     let levels: Vec<String> = info.map(|i| i.efforts(model)).filter(|l| !l.is_empty()).unwrap_or_else(|| effort_names(ai).iter().map(|e| e.to_string()).collect());
     let listed = info.and_then(|i| model.and_then(|m| i.model(m)).or_else(|| i.default_model()));
-    let base = effort.or_else(|| listed.and_then(|m| m.default_effort.clone())).or_else(default).unwrap_or_else(|| FALLBACK_EFFORT.into());
+    let base = effort.or_else(|| listed.and_then(|m| m.default_effort.clone())).or_else(|| default(model)).unwrap_or_else(|| FALLBACK_EFFORT.into());
     let at = levels.iter().position(|e| *e == base).or_else(|| {
         let near = closest_effort(Some(&base), &levels)?;
         levels.iter().position(|e| *e == near)
@@ -91,7 +93,7 @@ pub fn stepped(ai: &str, model: Option<&str>, effort: Option<String>, step: i64,
 }
 
 /// The task's model and effort: the teammate's own, else the board's for its AI, the effort moved by `step`.
-fn task_pick(d: &Doer, step: i64, profile: Option<&Map<String, Value>>, info: Option<&AiInfo>, default: impl FnOnce() -> Option<String>) -> (Option<String>, Option<String>) {
+fn task_pick(d: &Doer, step: i64, profile: Option<&Map<String, Value>>, info: Option<&AiInfo>, default: impl FnOnce(Option<&str>) -> Option<String>) -> (Option<String>, Option<String>) {
     let (mk, ek) = provider_setting_keys(d.ai);
     let board = |k: &str| profile.and_then(|p| text(p, k));
     let model = d.model.clone().or_else(|| board(mk));
@@ -155,7 +157,10 @@ impl Tickets {
         // The row's step counts for whoever does the task, also one the call names.
         let step = effort_step(row);
         let ais = if step != 0 { self.team().map(|t| t.ais()).unwrap_or_default() } else { Vec::new() };
-        let claude_effort = || if doer.ai == CLAUDE { crate::provider::claude::install::claude_defaults(&Default::default()).1 } else { None };
+        let claude_effort = |model: Option<&str>| {
+            let folder = profile.and_then(|p| text(p, "path"));
+            (doer.ai == CLAUDE).then(|| ClaudeDefaults::read(&Default::default(), folder.as_deref().map(Path::new)).effort(model)).flatten()
+        };
         let (model, effort) = task_pick(&doer, step, profile, ais.iter().find(|a| a.id == doer.ai), claude_effort);
         let mut out = Map::new();
         let at = doer.name.is_some().then(now);
@@ -248,7 +253,7 @@ mod tests {
     }
 
     fn pick(d: &Doer, step: i64, profile: Value, info: Option<&AiInfo>) -> (String, String) {
-        let (m, e) = task_pick(d, step, profile.as_object(), info, || None);
+        let (m, e) = task_pick(d, step, profile.as_object(), info, |_| None);
         (m.unwrap_or("-".into()), e.unwrap_or("-".into()))
     }
 
@@ -277,9 +282,9 @@ mod tests {
         is(pick(&mate, -1, json!({}), None), "opus", "medium");
         is(pick(&doer("claude", None, Some("max")), 1, json!({}), None), "-", "max");
         is(pick(&doer("claude", None, Some("low")), -1, json!({}), None), "-", "low");
-        // No effort anywhere: from Claude Code's own setting, else medium.
-        assert_eq!(task_pick(&doer("claude", None, None), 1, None, None, || Some("low".into())).1.as_deref(), Some("medium"));
-        assert_eq!(task_pick(&doer("claude", None, None), 1, None, None, || None).1.as_deref(), Some("high"));
+        // No effort anywhere: from what Claude Code uses, else medium.
+        assert_eq!(task_pick(&doer("claude", None, None), 1, None, None, |_| Some("low".into())).1.as_deref(), Some("medium"));
+        assert_eq!(task_pick(&doer("claude", None, None), 1, None, None, |_| None).1.as_deref(), Some("high"));
         // Another AI steps through its own levels for the model, from that model's default effort.
         let info = codex();
         is(pick(&doer("codex", Some("gpt-6.1-sol"), None), 1, json!({}), Some(&info)), "gpt-6.1-sol", "high");

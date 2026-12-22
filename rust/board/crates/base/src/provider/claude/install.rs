@@ -51,7 +51,7 @@ fn config_dir_of(d: &Dirs) -> PathBuf {
     d.home_dir.clone().unwrap_or_else(home).join(".claude")
 }
 
-fn read_json(file: &Path) -> Option<Value> {
+pub(super) fn read_json(file: &Path) -> Option<Value> {
     js::parse(&std::fs::read_to_string(file).ok()?)
 }
 
@@ -122,11 +122,14 @@ pub fn list_claude_projects(d: &Dirs) -> Vec<ClaudeProject> {
     out
 }
 
-/// `claudeDefaults`: user-level Claude Code defaults (model, effortLevel) as (model, effort).
-pub fn claude_defaults(d: &Dirs) -> (Option<String>, Option<String>) {
-    let settings = read_json(&config_dir_of(d).join("settings.json"));
-    let text = |k: &str| settings.as_ref().and_then(|s| s.get(k)).and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_string);
-    (text("model"), text("effortLevel"))
+/// The user's own Claude Code settings file.
+pub(super) fn settings_file(d: &Dirs) -> PathBuf {
+    config_dir_of(d).join("settings.json")
+}
+
+/// The model in the user's Claude Code settings. The effort depends on the model: `effort.rs`.
+pub fn claude_default_model(d: &Dirs) -> Option<String> {
+    read_json(&settings_file(d))?.get("model").and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_string)
 }
 
 /// Whether the user's Claude Code follows the stable channel (`autoUpdatesChannel`), which `claude update` keeps to.

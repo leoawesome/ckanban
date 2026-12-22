@@ -6,7 +6,7 @@ import { botNames } from "../../hooks/botNames";
 import { api, type Profile } from "../../lib/api";
 import type { ProviderInfo } from "../../lib/api/types/providers";
 import type { BoardTeammate, BoardTeammates } from "../../lib/api/types/teammates";
-import { pickerLabel, TASK_ROWS, type ProviderId } from "../../lib/models";
+import { claudeDefaultEffort, pickerLabel, TASK_ROWS, type ProviderId } from "../../lib/models";
 import type { TicketKind } from "../family/family";
 import { AI_NAMES, aiEfforts, aiModelLabel, defaultAiModel } from "../../lib/aiModels";
 import { providerInfo } from "../../hooks/useProviders";
@@ -75,7 +75,7 @@ export function TasksGroup({ f, team, list, defaults }: { defaults?: Partial<Pro
     const model = m.runsOn.model || board?.model || defaultAiModel(info);
     const modelName = m.runsOn.modelLabel || (model ? (ai === "claude" ? pickerLabel(model) : aiModelLabel(ai, model, info)) : AI_NAMES[ai]);
     const base = m.runsOn.effort || board?.effort || info?.models.find((x) => x.id === model)?.defaultEffort
-      || (ai === "claude" ? f.claudeEffort : null) || FALLBACK_EFFORT;
+      || (ai === "claude" ? claudeDefaultEffort(f.claude, model) : null) || FALLBACK_EFFORT;
     const effort = stepEffort(aiEfforts(ai, info, model), base, step);
     return `${modelName} · ${effort}${step < 0 ? " (lower)" : step > 0 ? " (higher)" : ""}`;
   };

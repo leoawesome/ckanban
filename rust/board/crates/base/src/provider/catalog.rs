@@ -348,7 +348,7 @@ mod tests {
 
     #[test]
     fn claude_codes_own_list_wins_over_the_built_in_names() {
-        let m = |id: &str, resolved: &str, label: &str, older| ClaudeModel { id: id.into(), resolved: resolved.into(), label: label.into(), older };
+        let m = |id: &str, resolved: &str, label: &str, older| ClaudeModel { id: id.into(), resolved: resolved.into(), label: label.into(), older, usual: false };
         let list = [m("opus", "claude-opus-5-6", "Opus 5.6", false), m("saga", "claude-saga-6", "Saga 6", false), m("claude-opus-5-5", "claude-opus-5-5", "Opus 5.5", true)];
         let v = claude_models_from(Some(&list), Some("Saga"));
         assert_eq!(v[0], json!({ "id": "opus", "label": "Opus 5.6", "efforts": EFFORTS, "default": false, "resolved": "claude-opus-5-6" }));
