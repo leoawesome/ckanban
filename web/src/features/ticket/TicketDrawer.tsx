@@ -91,7 +91,7 @@ import { useDrawerTabs } from "./useDrawerTabs";
 import { timeAgo } from "../../lib/time";
 
 /** Ticket view: details on the left, the chat with Claude filling the right side. */
-export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: closeNow, backLabel, nav, slideIn = true, beside = null, tabRequest, huddleSeed, onOpenTeam, jobs, onOpenJobs, moveTo, onPin, onWidth, top }: {
+export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: closeNow, backLabel, nav, slideIn = true, beside = null, tabRequest, huddleSeed, onOpenTeam, jobs, onOpenJobs, moveTo, onPin, onWidth, onDirty, top }: {
   profile: Profile;
   ticket: Ticket;
   /** The board's tickets, for the planner/child links. */
@@ -109,6 +109,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   /** The side panel column is open: the panel sits between the board and the column (right: the column's width, top: below the header). */
   /** Told the panel's width as it changes, and 0 when it closes (computers: the floating panel sits left of it). */
   onWidth?: (width: number) => void;
+  /** Whether the description has unsaved edits. */
+  onDirty?: (dirty: boolean) => void;
   /** Starts this far down (computers, while the floating panel shows): the top bar and its panel icons stay usable. */
   top?: number;
   beside?: { right: number; top: number } | null;
@@ -277,6 +279,10 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   }, [closeNow]);
   const dirtyDescription = editing && body !== baseBody;
   const [discard, setDiscard] = useState<"drawer" | "editor" | null>(null);
+  useEffect(() => {
+    onDirty?.(dirtyDescription);
+    return () => onDirty?.(false);
+  }, [onDirty, dirtyDescription]);
   const onClose = () => description.busy ? undefined : dirtyDescription ? setDiscard("drawer") : leaveDrawer();
   // base: the board's ⌘K, ⌘B, N, ? and B may open their dialogs over the panel.
   const isTopLayer = useLayer(onClose, { skipInInputs: true, base: true });
@@ -541,7 +547,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-  // E: edit the description; R: Refine with Claude (Backlog); P: pin / unpin; M: move to a column; [ ]: previous / next tab;
+  // A: go to what needs the user; .: the ⋯ menu; E: edit the description; R: Refine with Claude (Backlog); P: pin / unpin; M: move to a column; [ ]: previous / next tab;
   // /: the message box.
   // Only when the panel has the keyboard.
   const letterRef = useRef<(k: string) => boolean>(() => false);
@@ -555,6 +561,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     if (k === "p" && canPin) return togglePin(), true;
     if (k === "m") return openStatusPicker(), true;
     if (k === "/") return focusComposer(), true;
+    if (k === "a" && goal && !working) return goTo(), true;
+    if (k === ".") return openMenu();
     if (k === "[" || k === "]") {
       const to = stepTab<typeof tabPick>(tabs, tab, k === "]" ? 1 : -1);
       if (to) openTab(to);
@@ -593,6 +601,12 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     trigger?.focus();
     trigger?.click();
   };
+  // "." opens the ⋯ menu, which puts the keyboard on its first item (on a phone it is in the title sheet: no key).
+  const openMenu = () => {
+    const trigger = phone ? null : panelRef.current?.querySelector<HTMLButtonElement>(".ticket-menu-wrap > .more-btn");
+    trigger?.click();
+    return !!trigger;
+  };
   const cancelEdit = () => { setBody(baseBody); setEditing(false); images.clearError(); };
   const escapeEdit = () => {
     cancelEdit();
@@ -605,7 +619,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     const list: CommandAction[] = [];
     const add = (id: string, label: string, run: () => void, keys?: string[], hint = "this ticket") =>
       list.push({ id: `ticket-${id}`, label, hint, keys, run: afterBar(run) });
-    if (goal && !working) add("goal", "Go to what needs you", goTo, undefined, att?.label ?? "this ticket");
+    if (goal && !working) add("goal", "Go to what needs you", goTo, ["A"], att?.label ?? "this ticket");
     add("message", `Write a message to ${claude}`, focusComposer, ["/"]);
     if (next === "resume") add("resume", "Resume", changeRun, [MOD, "Shift", "Enter"]);
     if (!resume && ticket.status !== "done" && (finished || review)) add("done", "Mark done", () => setStatus("done"), next === "done" ? [MOD, "Shift", "Enter"] : undefined);
@@ -615,6 +629,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     add("move", "Move to a column…", openStatusPicker, ["M"]);
     if (!editing) add("edit", "Edit the description", () => letterRef.current("e"), ["E"]);
     if ((working || familyBusy) && !stopping) add("stop", familyBusy ? "Stop this ticket and its tasks…" : `Stop ${claude}…`, () => setConfirmStop(true), [MOD, "."]);
+    if (!phone) add("menu", "More actions…", openMenu, ["."]);
     add("delete", "Delete ticket…", () => setConfirmDelete(true));
     return list;
   };
@@ -699,7 +714,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     </div>
     <div className="action-stack">
       {goal && !(questionLabel && formAttention) && !working && (phone ? att && !(need && !need.onScreen) : !goalOnScreen) && (
-        <button className="btn primary goal-btn" onClick={() => { if (phone) setSheet(null); goTo(); }} title={`${att!.label}: show me where`}>{goal.button}</button>
+        <button className="btn primary goal-btn" onClick={() => { if (phone) setSheet(null); goTo(); }} title={`${att!.label}: show me where (A)`}>{goal.button}<KeyHint keys="A" /></button>
       )}
       {working && !familyBusy && <button className="btn danger outline" disabled={stopping} onClick={stop} title={`Stop ${claude} (${MOD}.)`}>{stopping ? "Stopping…" : `Stop ${claude}`}<KeyHint keys="⌘." /></button>}
       {familyBusy && <button className="btn danger outline" disabled={stopping} onClick={() => setConfirmStop(true)} title={`Stop this ticket and its running tasks (${MOD}.)`}>{stopping ? "Stopping…" : "Stop"}<KeyHint keys="⌘." /></button>}

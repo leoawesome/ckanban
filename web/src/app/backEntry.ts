@@ -144,7 +144,13 @@ export function openBackEntry(onBack: () => void, keep = false): () => void {
     closed = true;
     if (!live.includes(layer)) return; // closed by Back: its entry is already gone
     drop(layer);
-    closing.add(layer.token);
+    // Its entry has another page's address right under it (pageAgainState): leave the entry, without the layer, instead of
+    // going back onto that page.
+    const s = nav().state as Record<string, unknown> | null;
+    if (s?.ckStay === layer.token) {
+      const { ckStay: _stay, ...rest } = s;
+      nav().replaceState({ ...rest, ckLayers: layersOf(s).filter((t) => t !== layer.token) }, "");
+    } else closing.add(layer.token);
     if (!queued) {
       queued = true;
       queueMicrotask(flush);
@@ -179,6 +185,15 @@ export function useBackEntry(active: boolean, onBack: () => void, opts?: { keep?
 export function keptLayers(state: unknown): string[] {
   const kept = new Set(live.filter((l) => l.keep && !closing.has(l.token)).map((l) => l.token));
   return layersOf(state).filter((t) => kept.has(t));
+}
+
+/**
+ * The state for a page shown again on an entry of its own over an alert or a ticket: it carries the page's layer (the
+ * lowest), and closing the page keeps the entry (there is no plain one under it to go back to).
+ */
+export function pageAgainState(state: unknown): object | null {
+  const layer = keptLayers(state).slice(0, 1);
+  return layer.length ? { ckLayers: layer, ckStay: layer[0] } : null;
 }
 
 /** Whether any layer has a history entry now (exitGuard.ts adds its guard only with none). */

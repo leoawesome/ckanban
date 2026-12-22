@@ -38,7 +38,7 @@ test("the dock counts only visible Need me cards and marks the page that shows: 
     const names = () => [...document.querySelectorAll(".dock .dock-label")].map(b => b.textContent);
     expect(names()).toEqual(["Memory", "New ticket"]);
     expect(get(".dock-memory .dock-tip")).toBeNull();
-    expect(get(".dock-settings .dock-tip")?.textContent).toBe("Board settings");
+    expect(get(".dock-settings .dock-tip")?.textContent).toBe("Board settingsG then ,");
     get(".dock-team")!.click();
     await wait(".team-page .tp-tabs");
     expect(current()).toEqual(["Team"]);
@@ -53,10 +53,10 @@ test("the dock counts only visible Need me cards and marks the page that shows: 
     expect(get(".team-page")).toBeNull();
     expect(current()).toEqual(["Board, 1 ticket needs you"]);
     expect(get(".dock-board .dock-badge")?.textContent).toBe("1");
-    expect(get(".dock-board .dock-tip")?.textContent).toBe("Board · 1 ticket needs you");
+    expect(get(".dock-board .dock-tip")?.textContent).toBe("Board · 1 ticket needs youG then B");
     expect(get(".dock-schedules .dock-badge")?.textContent).toBe("99+");
     const explanation = "101 schedules had an error on the last run";
-    expect(get(".dock-schedules .dock-tip")?.textContent).toBe("Schedules · " + explanation);
+    expect(get(".dock-schedules .dock-tip")?.textContent).toBe("Schedules · " + explanation + "G then S");
     expect(get(".dock-schedules")?.getAttribute("aria-label")).toBe("Schedules, " + explanation);
   } finally {
     root.unmount();

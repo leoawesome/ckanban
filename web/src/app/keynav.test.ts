@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { boardDigit, canStartFromProposal, cardDir, cardKey, escLeavesField, inDock, isInboxKey, isUndoKey, listKey, panelBoardKey, quickChatKey, stepChat, stepIndex, drawerTabs, hintParts, hintStep, isBoardPickerKey, isComboKeys, isNewChatKey, isStopKey, isTyping, newTicketKey, nextStep, panelStep, stepBoard, stepCard, stepTab } from "./keynav";
+import { goStep, isGoKey, isNeedsYouKey, boardDigit, canStartFromProposal, cardDir, cardKey, escLeavesField, inDock, isInboxKey, isUndoKey, listKey, panelBoardKey, quickChatKey, stepChat, stepIndex, drawerTabs, hintParts, hintStep, isBoardPickerKey, isComboKeys, isNewChatKey, isStopKey, isTyping, newTicketKey, nextStep, panelStep, stepBoard, stepCard, stepTab } from "./keynav";
 
 test("cardDir maps J/K/H/L and arrows, ignores other keys", () => {
   expect(cardDir("j")).toBe("down");
@@ -315,4 +315,27 @@ test("the ticket shortcut resumes paused work even in Review", () => {
   expect(nextStep(paused)).toBe("resume");
   expect(nextStep({ ...paused, status: "planning", proposalPending: true })).toBe("resume");
   expect(nextStep({ ...paused, working: true })).toBeNull();
+});
+
+const bare = { metaKey: false, ctrlKey: false, altKey: false, shiftKey: false };
+
+test("G opens the Go to list, V the Needs you filter: plain keys only", () => {
+  for (const [is, k] of [[isGoKey, "g"], [isNeedsYouKey, "v"]] as const) {
+    expect(is({ ...bare, key: k })).toBe(true);
+    expect(is({ ...bare, key: k.toUpperCase() })).toBe(true); // Caps Lock
+    for (const held of [{ metaKey: true }, { ctrlKey: true }, { altKey: true }, { shiftKey: true }, { isComposing: true }]) expect(is({ ...bare, key: k, ...held })).toBe(false);
+  }
+  expect(panelBoardKey({ ...bare, key: "g" })).toBe("go");
+});
+
+test("goStep: a page's letter opens it, any other key closes the list, a modifier or a held key leaves it", () => {
+  expect(["b", "S", "a", "m", ",", "l", "c", "u"].map((key) => goStep({ ...bare, key }, true)))
+    .toEqual(["board", "schedules", "automations", "memory", "settings", "alerts", "connections", "usage"]);
+  for (const key of ["n", "g", "Escape", "Enter", "Tab"]) expect(goStep({ ...bare, key }, true)).toBe("close");
+  expect(goStep({ ...bare, key: "c", metaKey: true }, true)).toBe("close");
+  expect(goStep({ ...bare, key: "Shift" }, true)).toBeNull();
+  expect(goStep({ ...bare, key: "g", repeat: true }, true)).toBeNull();
+  // Without a board only the pages that need none.
+  expect(goStep({ ...bare, key: "s" }, false)).toBe("close");
+  expect(goStep({ ...bare, key: "l" }, false)).toBe("alerts");
 });

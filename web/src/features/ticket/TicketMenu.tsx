@@ -3,6 +3,7 @@ import { copy, type Ticket } from "../../lib/api";
 import { useDeskName } from "./DeskName";
 import { AtIcon, BoardIcon, BranchIcon, CheckIcon, ChevronRightIcon, CopyIcon, EyeIcon, HuddleIcon, InfoIcon, MoreIcon, MoveIcon, PauseIcon, RefreshIcon, ShieldCheckIcon, SparkIcon, TrashIcon } from "../../components/icons";
 import { useLayer } from "../../lib/layers";
+import { KeyHint } from "../../components/KeyHint";
 import { MenuSheet } from "../../components/MenuSheet";
 
 /**
@@ -97,9 +98,10 @@ export function TicketMenu({ onPick, runSettings, ticket, working, live, onBranc
     <div className="ticket-menu-wrap" ref={root}>
       <button ref={button} className={`icon-btn more-btn ${open ? "on" : ""}`} aria-haspopup="menu" aria-expanded={open}
         aria-label={live ? "Ticket actions (open in a terminal)" : "Ticket actions"}
-        title="Ticket actions" onClick={() => (open ? close() : setOpen(true))}>
+        title="Ticket actions (.)" onClick={() => (open ? close() : setOpen(true))}>
         <MoreIcon size={16} />
         {live && <span className="more-dot" aria-hidden />}
+        <KeyHint keys="." />
       </button>
       {open && (
         <MenuSheet onClose={() => close(false)}>

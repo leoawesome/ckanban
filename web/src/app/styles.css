@@ -9569,6 +9569,19 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
   transition: opacity var(--dur-fast) var(--ease-out), visibility 0s linear var(--dur-fast);
 }
 .dock-tip kbd { font: inherit; opacity: 0.7; }
+.dock-keys { display: inline-flex; align-items: center; gap: var(--sp-2); }
+.dock-keys kbd { padding: 0 var(--sp-2h); background: none; border-color: color-mix(in srgb, var(--surface) 40%, transparent); color: inherit; }
+/* "Go to…" (G, app/GoTo.tsx): the pages and their letters, just above the dock and over an open ticket. */
+.goto {
+  position: fixed; left: 50%; bottom: calc(var(--dock-room, var(--sp-7)) + var(--sp-3)); transform: translateX(-50%); z-index: var(--z-menu); width: min(460px, 92vw); padding: var(--sp-4);
+  background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-bubble); box-shadow: var(--shadow-pop); outline: none;
+  animation: fade-in var(--dur-fast) var(--ease-out);
+}
+.goto p { margin: 0 var(--sp-3) var(--sp-3); color: var(--muted); }
+.goto-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-1); }
+.goto .menu-item { min-height: var(--tap-desk); }
+.goto kbd { color: var(--text); }
+@media (prefers-reduced-motion: reduce) { .goto { animation: none; } }
 .dock-item:is(:hover, :focus-visible) .dock-tip { opacity: 1; visibility: visible; transition-delay: var(--dur-base); }
 /* The faces sit on the dock's line at the right, so they cover no tile either. */
 .app:has(.dock) .ai-stack { bottom: var(--sp-5); }

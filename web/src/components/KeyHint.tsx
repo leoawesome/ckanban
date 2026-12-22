@@ -56,6 +56,11 @@ export function KeyHint({ keys, inset, className }: { keys: string; inset?: bool
   );
 }
 
+/** Keys as badges, in order; "then" between two of them stays a word ("G then S": one after the other). */
+export function Keys({ keys }: { keys: string[] }) {
+  return <>{keys.map((k, i) => (k === "then" ? <span key={i} className="keys-then"> then </span> : <kbd key={i}>{k}</kbd>))}</>;
+}
+
 /** Shown at the bottom while the hints are up (desktop): what the two badge styles mean. Mount once, in App. */
 export function HintLegend() {
   const mod = isMac ? "⌘" : "Ctrl";

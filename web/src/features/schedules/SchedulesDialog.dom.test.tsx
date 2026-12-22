@@ -48,7 +48,7 @@ for (const edit of [false, true]) {
       jobFilter: null, onJobFilter() {}, onOpenTicket() {},
     })));
     const click = (label: string) => act(async () => {
-      Array.from(document.querySelectorAll("button")).find(b => b.textContent?.trim() === label)!.click();
+      Array.from(document.querySelectorAll("button")).find(b => (b.getAttribute("aria-label") ?? b.textContent?.trim()) === label)!.click();
     });
     const type = (selector: string, value: string) => act(async () => {
       const input = document.querySelector(selector)!;

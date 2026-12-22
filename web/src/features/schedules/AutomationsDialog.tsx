@@ -14,6 +14,7 @@ import { ALL_BOARDS, BoardErrors, BoardMark, boardOf, byBoard, itemKey, itemOf, 
 import { Modal } from "../../components/Modal";
 import { Select } from "../../components/Select";
 import { timeAgo } from "../../lib/time";
+import { KeyHint } from "../../components/KeyHint";
 import { usePhone } from "../../hooks/usePhone";
 import { useBackEntry } from "../../app/backEntry";
 
@@ -146,7 +147,7 @@ export function AutomationsDialog({ head, scope: shown, onDirty, profile, boards
       <button className="btn primary icon-label" disabled={settingUp} onClick={setUpWithTeammate}>
         <SparkIcon size={14} aria-hidden /> {settingUp ? "Opening…" : "Set up with your teammate"}
       </button>
-      <button className="btn" disabled={settingUp} onClick={writeYourself}>Write it yourself</button>
+      <button className="btn" disabled={settingUp} title="New automation (Shift+N)" data-new onClick={writeYourself}>Write it yourself</button>
       <FormError>{err}</FormError>
     </>}>{INTRO}</EmptyState>;
   const editor = creating ? null : loop;
@@ -161,7 +162,7 @@ export function AutomationsDialog({ head, scope: shown, onDirty, profile, boards
   };
   return <>
     <RoutinePage title="Automations" item={loop?.name} head={head} list={list} back={phone && phoneOpen && data && !empty ? back : undefined} empty={empty}
-      action={<HeaderMenu theme={false} label="New automation" disabled={!data || settingUp}
+      action={<HeaderMenu theme={false} label="New automation" title="New automation (Shift+N)" isNew keyHint={<KeyHint keys="⇧N" />} disabled={!data || settingUp}
         trigger={<><PlusIcon size={14} aria-hidden /> {settingUp ? "Opening…" : phone ? "New" : "New automation"} <ChevronDownIcon size={12} aria-hidden /></>}
         items={[
           { label: "Set up with your teammate", sub: "Say what to watch in a chat", icon: <SparkIcon size={16} />, onSelect: setUpWithTeammate },

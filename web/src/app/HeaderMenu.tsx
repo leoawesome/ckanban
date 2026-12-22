@@ -22,10 +22,14 @@ export interface MenuItem {
 }
 
 /** "⋯" overflow menu at the end of the top bar for things you need now and then. ↑↓ move, Esc closes. */
-export function HeaderMenu({ items, footer, alert, keyHint, icon, trigger, disabled, label = "More", theme = true }: {
+export function HeaderMenu({ items, footer, alert, keyHint, icon, trigger, title, isNew, disabled, label = "More", theme = true }: {
   icon?: ReactNode;
   /** Its words, for a main button (New automation) instead of the ⋯ icon. */
   trigger?: ReactNode; disabled?: boolean;
+  /** A main button's tooltip. */
+  title?: string;
+  /** The page's own New button: Shift+N presses it (App.tsx). */
+  isNew?: boolean;
   items: MenuItem[]; footer?: string | null; alert?: boolean; keyHint?: ReactNode;
   /** The button's name (e.g. "Chat actions"). */
   label?: string;
@@ -62,7 +66,7 @@ export function HeaderMenu({ items, footer, alert, keyHint, icon, trigger, disab
 
   return (
     <div className="header-menu" ref={root}>
-      <button ref={button} disabled={disabled} className={trigger ? "btn primary icon-label" : "icon-btn more-btn"} aria-label={alert ? `${label} (something needs attention)` : label} title={trigger ? undefined : label} aria-haspopup="menu" aria-expanded={open}
+      <button ref={button} disabled={disabled} className={trigger ? "btn primary icon-label" : "icon-btn more-btn"} aria-label={alert ? `${label} (something needs attention)` : label} title={trigger ? title : label} data-new={isNew || undefined} aria-haspopup="menu" aria-expanded={open}
         onClick={() => setOpen((v) => !v)}>
         {trigger ?? icon ?? <MoreIcon size={16} />}
         {alert && <span className="more-dot" aria-hidden />}

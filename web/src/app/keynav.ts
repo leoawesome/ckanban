@@ -45,10 +45,10 @@ export function boardDigit(code: string): number | null {
   return m ? Number(m[1]) - 1 : null;
 }
 
-/** Focus is in a text field (input, textarea, contenteditable): single-letter and arrow shortcuts stay quiet. */
+/** Focus is in a text field (input, textarea, contenteditable) or a native dropdown (letters jump in it): single-letter and arrow shortcuts stay quiet. */
 export function isTyping(e: { target: EventTarget | null }): boolean {
   const el = e.target as { tagName?: string; isContentEditable?: boolean } | null;
-  return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || !!el.isContentEditable);
+  return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || !!el.isContentEditable);
 }
 
 /** Plain ↑/K and ↓/J in the ticket panel: previous / next ticket. Null for other keys or with a modifier held. */
@@ -167,11 +167,12 @@ export function inDock(e: { target: EventTarget | null }): boolean {
 
 /**
  * N, ? and B also work while a ticket panel has the keyboard (not while typing): new ticket, this list, board picker;
- * F opens the Files panel beside the ticket, T the Team page, and C the first floating AI's chat.
+ * F opens the Files panel beside the ticket, T the Team page, C the first floating AI's chat, and G the "Go to…" list.
  */
-export type PanelBoardKey = "new" | "shortcuts" | "boards" | "files" | "team" | "chat";
-export function panelBoardKey(e: PlainKeys): PanelBoardKey | null {
+export type PanelBoardKey = "new" | "shortcuts" | "boards" | "files" | "team" | "chat" | "go";
+export function panelBoardKey(e: PlainKeys & { shiftKey?: boolean }): PanelBoardKey | null {
   if (!plain(e)) return null;
+  if (isGoKey(e)) return "go";
   switch (e.key) {
     case "n": case "N": return "new";
     case "?": return "shortcuts";
@@ -254,4 +255,40 @@ export function quickChatKey(e: PlainKeys & { shiftKey: boolean }): QuickChatKey
 export function stepChat(ids: (string | null)[], current: string | null, delta: number): string | null | undefined {
   const at = stepIndex(ids.length, ids.indexOf(current), delta);
   return at < 0 ? undefined : ids[at];
+}
+
+/** The pages G then a letter opens, in the order the "Go to…" list shows them. `board`: only while a board is open. */
+export type GoPage = "board" | "schedules" | "automations" | "memory" | "settings" | "alerts" | "connections" | "usage";
+export const GO_PAGES: { id: GoPage; key: string; label: string; board?: true }[] = [
+  { id: "board", key: "B", label: "Board", board: true },
+  { id: "schedules", key: "S", label: "Schedules", board: true },
+  { id: "automations", key: "A", label: "Automations", board: true },
+  { id: "memory", key: "M", label: "Memory", board: true },
+  { id: "settings", key: ",", label: "Board settings", board: true },
+  { id: "alerts", key: "L", label: "Alerts" },
+  { id: "connections", key: "C", label: "Connections" },
+  { id: "usage", key: "U", label: "Usage" },
+];
+
+/** A page's keys as <Keys> and the ⌘K list show them: G then its letter. */
+export const goKeys = (id: GoPage): string[] => ["G", "then", GO_PAGES.find((p) => p.id === id)!.key];
+
+/** G: open the "Go to…" list. */
+export function isGoKey(e: PlainKeys & { shiftKey?: boolean }): boolean {
+  return plain(e) && !e.shiftKey && (e.key === "g" || e.key === "G");
+}
+
+/**
+ * A key pressed while the "Go to…" list is open: the page to open, "close" for any other key (G and Esc too), or null for
+ * one that leaves the list as it is (a modifier on its own, a held key repeating).
+ */
+export function goStep(e: PlainKeys & { repeat?: boolean }, board: boolean): GoPage | "close" | null {
+  if (e.repeat || ["Shift", "Meta", "Control", "Alt", "CapsLock"].includes(e.key)) return null;
+  if (!plain(e)) return "close";
+  return GO_PAGES.find((p) => p.key === e.key.toUpperCase() && (board || !p.board))?.id ?? "close";
+}
+
+/** V on the board: the "Needs you" filter on or off. */
+export function isNeedsYouKey(e: PlainKeys & { shiftKey: boolean }): boolean {
+  return plain(e) && !e.shiftKey && (e.key === "v" || e.key === "V");
 }

@@ -1,8 +1,11 @@
 import type { ReactNode } from "react";
+import { Keys } from "../../components/KeyHint";
 import { BoardIcon, ClockIcon, GearIcon, MemoryIcon, PlusIcon, TeamIcon } from "../../components/icons";
 
 /** Where a dock button leads; `on` marks the place showing (a raised pill with its name). */
-export interface DockPlace { id: "board" | "schedules" | "team" | "memory" | "settings"; label: string; on: boolean; onSelect: () => void; badge?: number; says?: string }
+export interface DockPlace { id: "board" | "schedules" | "team" | "memory" | "settings"; label: string; on: boolean; onSelect: () => void; badge?: number; says?: string;
+  /** Its key, shown in the tip: ["T"] or ["G", "then", "S"]. */
+  keys: string[] }
 
 const ICONS: Record<DockPlace["id"], () => ReactNode> = {
   board: () => <BoardIcon size={20} />,
@@ -14,7 +17,7 @@ const ICONS: Record<DockPlace["id"], () => ReactNode> = {
 
 /**
  * The desktop dock (phones use the labelled bottom bar): one icon per place, the one showing with its name, a separator,
- * then New ticket in the lime accent. Hover or focus names a place and explains its red count. The last card scrolls
+ * then New ticket in the lime accent. Hover or focus names a place with its key and explains its red count. The last card scrolls
  * above the dock.
  */
 export function Dock({ places, onNew }: { places: DockPlace[]; onNew?: () => void }) {
@@ -27,7 +30,7 @@ export function Dock({ places, onNew }: { places: DockPlace[]; onNew?: () => voi
           {p.on && <span className="dock-label">{p.label}</span>}
           {!!p.badge && <span className="dock-badge" aria-hidden>{p.badge > 99 ? "99+" : p.badge}</span>}
           {/* The place showing already has its name: its tip is there only to explain a count. */}
-          {(!p.on || !!p.badge) && <span className="dock-tip" aria-hidden>{p.label}{!!p.badge && p.says && ` · ${p.says}`}</span>}
+          {(!p.on || !!p.badge) && <span className="dock-tip" aria-hidden>{p.label}{!!p.badge && p.says && ` · ${p.says}`}<span className="dock-keys"><Keys keys={p.keys} /></span></span>}
         </button>
       ))}
       {onNew && <>

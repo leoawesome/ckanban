@@ -7,6 +7,7 @@ import { fuzzyMatch, highlightRuns, rankTickets, type Snippet } from "../lib/fuz
 import { ChatIcon, CheckIcon, ChevronRightIcon, SearchIcon } from "../components/icons";
 import { wordHits } from "../features/chatsearch/chatHits";
 import { fullTime, timeAgo } from "../lib/time";
+import { Keys } from "../components/KeyHint";
 import { usePhone } from "../hooks/usePhone";
 import { useFocusTrap, useLayer } from "../lib/layers";
 import { useBackdropClose } from "../lib/sheet";
@@ -17,7 +18,7 @@ export interface CommandAction {
   label: string;
   /** Muted words after the label, e.g. what the action opens. */
   hint?: string;
-  /** Keys shown on the right, e.g. ["N"] or ["Ctrl", "`"]. */
+  /** Keys shown on the right, e.g. ["N"], ["Ctrl", "`"] or ["G", "then", "S"]. */
   keys?: string[];
   icon?: ReactNode;
   /** Listed only once something is typed (filters, columns, themes), so the list stays short when it opens. */
@@ -278,7 +279,7 @@ export function CommandBar({ profiles, current, tickets, needYou, actions, onOpe
                     <>
                       <span className="cmdbar-icon" aria-hidden>{item.action.icon ?? <ChevronRightIcon size={14} />}</span>
                       <span className="cmdbar-title"><Marked text={item.action.label} at={item.at} />{item.action.hint && <span className="cmdbar-hint"> · {item.action.hint}</span>}</span>
-                      {item.action.keys && <span className="cmdbar-keys">{item.action.keys.map((k, n) => <kbd key={n}>{k}</kbd>)}</span>}
+                      {item.action.keys && <span className="cmdbar-keys"><Keys keys={item.action.keys} /></span>}
                     </>
                   )}
                   {item.kind === "board" && (

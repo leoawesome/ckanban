@@ -17,6 +17,7 @@ import { ChevronLeftIcon, PlusIcon } from "../../components/icons";
 import { useDiscardAsk } from "../../hooks/useDiscardAsk";
 import { useEdgeFade } from "../../hooks/useEdgeFade";
 import { useBackEntry } from "../../app/backEntry";
+import { KeyHint } from "../../components/KeyHint";
 import { usePhone } from "../../hooks/usePhone";
 import { useProviders } from "../../hooks/useProviders";
 import { useTeammates } from "../../hooks/useTeammates";
@@ -295,7 +296,7 @@ export function TeamPage({ onDirty, slug, boardName, request, onPlace, onStartHu
             ))}
           </div>
           <span className="spacer" />
-          <button type="button" className="btn primary tp-add" onClick={addTeammate} aria-label="Add teammate"><PlusIcon size={16} />{!phone && " Add teammate"}</button>
+          <button type="button" className="btn primary tp-add" onClick={addTeammate} aria-label="Add teammate" title="Add teammate (Shift+N)"><PlusIcon size={16} />{!phone && " Add teammate"}<KeyHint keys="⇧N" /></button>
         </div>
       )}
       {err && <p className="tp-alert tp-pad-s" role="alert">{err}</p>}

@@ -3,6 +3,8 @@
 The shell of the web UI: the entry point (`main.tsx`), `App.tsx`, the header, phone navigation, command bar, keyboard shortcuts, panel state, live events, theme, and the global `styles.css` (design tokens at the top; the style checks in `scripts/style-scale.test.ts` read it here). Code here may import from every other folder.
 `App.tsx` keeps the layout and wiring; its logic is split into `hash.ts` (URL and card focus), `appState.ts` (constants and saved state), and the hooks `useBoardData.ts`, `useInbox.ts`, `useInboxActions.tsx`, `useCardMoves.tsx` and `useAppKeys.ts`.
 
+Keys: `useAppKeys.ts` hears the window-wide ones, `keynav.ts` holds their rules and the pages G then a letter opens (`GO_PAGES`), `GoTo.tsx` draws the "Go to…" list, `Shortcuts.tsx` lists every key. A new key goes in the `?` list, on its ⌘K entry and in its button's tip.
+
 `PhoneNav.tsx`: the phone's bottom bar (Board, Inbox, Team, Menu), the Menu (`PhoneMenu`: plan usage, tiles, settings) and the plain action sheet other features use (`MoreSheet`). `App.tsx` makes one list of menu items; the Menu and the desktop ⋯ (`HeaderMenu.tsx`) each show part of it, and the command bar has everything (on a phone: the board search's All boards button).
 
 Team and Memory are pages in the board's place (`openTeam`, `openMemory` in `App.tsx`; `phoneTab` says which page shows, on every width). Every way in goes through those two: dock, T, command bar, phone bar and Menu, notifications, chat cards, huddles, Board settings. `cameFrom` keeps where the user came from, so Back (one history entry for both pages) returns there, and an unsaved edit asks first. Only Terminal and Files are side panels (`panelState.ts`).

@@ -1,28 +1,28 @@
-import { useEffect, useRef, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { type Profile, type Ticket } from "../lib/api";
 import { onlyBaseLayers } from "../lib/layers";
 import { digitBoards } from "../lib/boardOrder";
-import { boardDigit, cardDir, cardKey, inDock, isBoardPickerKey, isInboxKey, isTyping, isUndoKey, panelBoardKey, stepBoard, stepCard } from "./keynav";
+import { boardDigit, cardDir, cardKey, goStep, type GoPage, inDock, isBoardPickerKey, isGoKey, isInboxKey, isNeedsYouKey, isTyping, isUndoKey, panelBoardKey, stepBoard, stepCard } from "./keynav";
 import type { PanelId } from "./panelState";
 import { undoLatest } from "../components/toast";
 import { cardGrid, focusedCard, focusedCardId, focusCard } from "./hash";
 
 /** The board's window-wide keyboard shortcuts (moved from App.tsx). */
 export function useAppKeys({
-  automationsOpen, connections, newTicket, openChat, openId, openPanel, profileDialog, profiles, schedulesOpen,
+  board, newTicket, openChat, openId, openPanel, phone, profileDialog, profiles,
   setBoardSwitcher, setCmdCard, setCommandBar, setMoveAsk, setNewTicket, setShortcuts,
   slug, switchBoard, tickets,
 }: {
-  automationsOpen: boolean;
-  connections: boolean;
+  /** A board is open: pages that need one are in the "Go to…" list. */
+  board: boolean;
   newTicket: boolean;
   /** C: the first floating AI's chat window. */
   openChat: () => void;
   openId: string | null;
   openPanel: (id: PanelId) => void;
-  profileDialog: "new" | "edit" | null;
+  phone: boolean;
+  profileDialog: "new" | null;
   profiles: Profile[] | null;
-  schedulesOpen: boolean;
   setBoardSwitcher: Dispatch<SetStateAction<boolean>>;
   setCmdCard: Dispatch<SetStateAction<string | null>>;
   setCommandBar: Dispatch<SetStateAction<boolean>>;
@@ -34,14 +34,49 @@ export function useAppKeys({
   tickets: Ticket[];
 }) {
   // Latest values for the window key handler below, which is bound once per dialog state.
-  const live = useRef({ openChat, profiles, tickets, markDone: (_id: string) => {}, togglePin: (_id: string) => {}, openInbox: () => {}, openTeam: () => {}, search: () => {} });
+  const live = useRef({ openChat, profiles, tickets, markDone: (_id: string) => {}, togglePin: (_id: string) => {}, openInbox: () => {}, openTeam: () => {}, search: () => {}, goPage: (_page: GoPage) => {}, addNew: (): boolean => false, needsYou: () => {} });
+
+  // G, then a letter (GoTo.tsx draws the list). The ref says the list is open before it is drawn, so G S typed fast works.
+  const [goOpen, setGoOpen] = useState(false);
+  const going = useRef(false);
+  const goFrom = useRef<Element | null>(null);
+  const openGo = () => {
+    going.current = true;
+    goFrom.current = document.activeElement;
+    setGoOpen(true);
+  };
+  /** Closes the list and gives the keyboard back to where it was; `page`: then opens that page. */
+  const closeGo = useCallback((page?: GoPage) => {
+    if (!going.current) return;
+    going.current = false;
+    setGoOpen(false);
+    const at = document.activeElement;
+    if ((!at || at === document.body || at.closest(".goto")) && goFrom.current instanceof HTMLElement && goFrom.current.isConnected) goFrom.current.focus({ preventScroll: true });
+    if (page) live.current.goPage(page);
+  }, []);
+  const hasBoard = useRef(board);
+  hasBoard.current = board;
+  // Capture: the key belongs to the list, so nothing under it (a card, the ticket panel, the Inbox) sees it.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!going.current) return;
+      e.stopImmediatePropagation();
+      // The browser's own ⌘ and Ctrl keys (copy, reload) still work.
+      if (!e.metaKey && !e.ctrlKey && !e.altKey) e.preventDefault();
+      const step = goStep(e, hasBoard.current);
+      if (step) closeGo(step === "close" ? undefined : step);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [closeGo]);
 
   // Shortcuts: N new ticket, / search, ? cheatsheet, Ctrl+` Terminal and F Files (each opens or focuses its panel over the board), T the Team page,
   // C the first floating AI's chat window,
   // ⌘K command bar (tickets on every board, actions, boards), I the Inbox, U the newest toast's Undo,
   // B or ⌘B board picker, [ ] previous / next board, 1…9 board N, J/K/H/L or arrows select a card;
-  // on a focused card P pins or unpins, M moves to a column, D marks a Review card done.
-  // With a ticket panel open (and it has the keyboard) only N, ?, B, F, T, C, U, ⌘K and ⌘B; single keys stay quiet while
+  // on a focused card P pins or unpins, M moves to a column, D marks a Review card done. G then a letter opens a page,
+  // Shift+N adds a new one on Schedules, Automations or Team, V filters the board to what needs you.
+  // With a ticket panel open (and it has the keyboard) only N, ?, B, F, T, C, G, U, ⌘K and ⌘B; single keys stay quiet while
   // typing and inside the panel. Esc is handled by the panel and dialogs (one layer at a time, see layers.ts).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -75,18 +110,26 @@ export function useAppKeys({
         if (!document.querySelector(".overlay") && undoLatest()) e.preventDefault();
         return;
       }
-      if (profileDialog || newTicket || connections || schedulesOpen || automationsOpen || !onlyBaseLayers() || document.querySelector(".overlay")) return;
+      if (profileDialog || newTicket || !onlyBaseLayers() || document.querySelector(".overlay")) return;
       if (openId) {
         // The ticket panel has the keyboard (nothing above it, nothing typed into): N, ? and B still work.
         const k = e.defaultPrevented ? null : panelBoardKey(e);
         if (!k) return;
         e.preventDefault();
-        if (k === "new") { if (slug) setNewTicket(true); }
+        if (k === "go") { if (!phone) openGo(); }
+        else if (k === "new") { if (slug) setNewTicket(true); }
         else if (k === "shortcuts") setShortcuts(true);
         else if (k === "files") { if (slug) openPanel(k); }
         else if (k === "team") { if (slug) live.current.openTeam(); }
         else if (k === "chat") { if (slug) live.current.openChat(); }
         else if (boards.length) setBoardSwitcher(true);
+        return;
+      }
+      if (isGoKey(e)) {
+        // Phones have no list; a picked-up card (Space) is dropped or moved first.
+        if (phone || document.querySelector(".sortable-card[aria-pressed='true']")) return;
+        e.preventDefault();
+        openGo();
         return;
       }
       // Plain 1…9 (Alt+digit is taken by Chrome's tab switching); the ticket panel's questions form uses digits too.
@@ -127,7 +170,11 @@ export function useAppKeys({
         live.current.openInbox();
       } else if (e.key === "n" || e.key === "N") {
         e.preventDefault();
+        if (e.shiftKey && live.current.addNew()) return;
         if (slug) setNewTicket(true);
+      } else if (isNeedsYouKey(e)) {
+        e.preventDefault();
+        live.current.needsYou();
       } else if (e.key === "/") {
         e.preventDefault();
         live.current.search();
@@ -157,6 +204,6 @@ export function useAppKeys({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [openId, profileDialog, newTicket, connections, schedulesOpen, automationsOpen, slug, switchBoard]);
-  return { live };
+  }, [openId, profileDialog, newTicket, phone, slug, switchBoard]);
+  return { live, goOpen, closeGo };
 }

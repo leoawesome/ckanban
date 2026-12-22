@@ -3,7 +3,7 @@ import { BotEditor } from "../features/team/BotProfile";
 import { BotNavigation, type Draft as BotDraft } from "../features/team/botHome";
 import { BotNames, botNames } from "../hooks/botNames";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { afterBackSteps, backLayersOpen, keptLayers, useBackEntry } from "./backEntry";
+import { afterBackSteps, backLayersOpen, keptLayers, pageAgainState, useBackEntry } from "./backEntry";
 import { GUARD_MS, GUARD_NOTE, startExitGuard } from "./exitGuard";
 import { anyLayerOpen } from "../lib/layers";
 import { orderBoards } from "../lib/boardOrder";
@@ -18,7 +18,7 @@ import { HeaderMenu, type MenuItem } from "./HeaderMenu";
 import { ThemePicker } from "./ThemePicker";
 import { boardTags, hasTags, parseSearch, tagStyle } from "../features/board/tagText";
 
-import { MemoryIcon, MoreIcon, AtIcon, BellIcon, BugIcon, ChatIcon, ClockIcon, CloseIcon, DeviceIcon, DevicesIcon, GlobeIcon, FolderIcon, InboxIcon, SlidersIcon, KeyboardIcon, LinkIcon, LoopIcon, Logo, PlugIcon, PlusIcon, SearchIcon, TeamIcon, TerminalIcon } from "../components/icons";
+import { BoardIcon, MemoryIcon, MoreIcon, AtIcon, BellIcon, BugIcon, ChatIcon, ClockIcon, CloseIcon, DeviceIcon, DevicesIcon, GlobeIcon, FolderIcon, InboxIcon, SlidersIcon, KeyboardIcon, LinkIcon, LoopIcon, Logo, PlugIcon, PlusIcon, SearchIcon, TeamIcon, TerminalIcon } from "../components/icons";
 import { type InboxHelper } from "../features/helper/Inbox";
 import { InboxPage } from "../features/helper/InboxPage";
 import type { SnoozeLength } from "../lib/snooze";
@@ -114,6 +114,8 @@ import { parseHash, hashFor, refocusCard } from "./hash";
 import { useInboxActions } from "./useInboxActions";
 import { useCardMoves } from "./useCardMoves";
 import { useAppKeys } from "./useAppKeys";
+import { goKeys, type GoPage } from "./keynav";
+import { GoTo } from "./GoTo";
 import { useInbox } from "./useInbox";
 import { useBoardData } from "./useBoardData";
 import { hostKind, machine, setHost } from "../lib/host";
@@ -200,7 +202,7 @@ export function App() {
   // too and keeps the search and filters).
   const [phoneSearch, setPhoneSearch] = useState(false);
   const inboxTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [profileDialog, setProfileDialog] = useState<"new" | "edit" | null>(null);
+  const [profileDialog, setProfileDialog] = useState<"new" | null>(null);
   const [newTicket, setNewTicket] = useState(false);
   const [botDraft, setBotDraft] = useState<BotDraft>();
   const [routineBot, setRoutineBot] = useState<string>();
@@ -331,6 +333,9 @@ export function App() {
   const pageDirty = useRef(false);
   pageDirty.current = settingsDirty;
   const discard = useDiscardAsk(settingsDirty);
+  // The open ticket's description has unsaved edits: G then a letter asks before leaving it.
+  const [ticketDirty, setTicketDirty] = useState(false);
+  const ticketDiscard = useDiscardAsk(ticketDirty);
   const leavePage = useRef(discard.leave);
   leavePage.current = discard.leave;
   useEffect(() => {
@@ -655,7 +660,12 @@ export function App() {
   const afterTicket = useRef<(() => void) | null>(null);
   const offTicket = useRef((fn: () => void) => fn());
   offTicket.current = (fn) => {
-    if (!openId || !isPage(phoneTab)) return fn();
+    if (!isPage(phoneTab)) return fn();
+    withoutTicket(fn);
+  };
+  /** Closes the open ticket, then runs fn (at once when none is open). */
+  const withoutTicket = (fn: () => void) => {
+    if (!openId) return fn();
     afterTicket.current = fn;
     closeTicket();
   };
@@ -769,11 +779,13 @@ export function App() {
       afterBackSteps(() => { location.hash = hashFor(to); });
     });
   }, [msgRoute, switchBoard, routineShown, allBoards]);
+  // The remembered board may be gone (deleted, or another ckanban on this port): wait until the board list confirms it.
+  const slugKnown = !!slug && !!profiles?.some((p) => p.slug === slug);
   const pickAllBoards = () => { if (!allBoards) leavePage.current(() => { unlinkRoutine(); setAllBoards(true); }); };
   const {
-    live,
+    live, goOpen, closeGo,
   } = useAppKeys({
-    automationsOpen, connections, newTicket, openChat: () => openAiChat(), openId, openPanel, profileDialog, profiles, schedulesOpen,
+    board: slugKnown, newTicket, openChat: () => openAiChat(), openId, openPanel, phone, profileDialog, profiles,
     setBoardSwitcher, setCmdCard, setCommandBar, setMoveAsk, setNewTicket, setShortcuts,
     slug, switchBoard: pickBoard, tickets,
   });
@@ -791,8 +803,6 @@ export function App() {
     return next;
   });
 
-  // The remembered board may be gone (deleted, or another ckanban on this port): wait until the board list confirms it.
-  const slugKnown = !!slug && !!profiles?.some((p) => p.slug === slug);
   useEffect(() => {
     if (!slug || !slugKnown) return;
     try {
@@ -1057,7 +1067,12 @@ export function App() {
     live, loadTickets, setError, setTickets, slug, slugRef, tickets,
   });
   live.current = { openChat: () => openAiChat(), profiles, tickets, markDone, togglePin, openInbox: () => showPhoneTab("inbox"), openTeam: () => openTeam(),
+    goPage: (page) => goPage(page), addNew: () => addNew(), needsYou: () => { if (boardShown) toggleFilter("you"); },
     search: () => {
+      // Team and Memory: their own Find box, when it is on screen (Team has one from 13 teammates).
+      const find = isPage(phoneTab) && !routine && !msgRoute && !openId
+        && [...document.querySelectorAll<HTMLInputElement>(".team-page :is(.tp-find, .mem-find)")].find((el) => !el.closest("[hidden]"));
+      if (find) return find.focus();
       showPhoneTab("board");
       if (phone) setPhoneSearch(true);
       requestAnimationFrame(() => searchRef.current?.focus());
@@ -1119,7 +1134,7 @@ export function App() {
       },
     ] : []),
     {
-      label: "Connections", icon: <PlugIcon />, onSelect: () => showPhoneTab("connections"),
+      label: "Connections", hint: "G then C", icon: <PlugIcon />, onSelect: () => showPhoneTab("connections"),
       title: menuTabSays(mcpAttention, 0, null) ?? "Services your teammates can use, like Notion or Linear",
       badge: mcpAttention > 0 ? <span className="need-chip">{mcpAttention} to fix</span> : null,
     },
@@ -1187,8 +1202,8 @@ export function App() {
       }
       if (over) {
         // Only the page's own layer goes along (always the lowest): a teammate open under the ticket closes with it.
-        const previous = location.href, layer = keptLayers(history.state).slice(0, 1);
-        history.pushState(layer.length ? { ckLayers: layer } : null, "", hashFor(slug));
+        const previous = location.href;
+        history.pushState(pageAgainState(history.state), "", hashFor(slug));
         hashMoved(previous);
       }
       changeRoutine(null);
@@ -1206,6 +1221,31 @@ export function App() {
     const cards = phoneTab === "team" && !routine && !msgRoute && !openId;
     openPage("team", () => setTeamRequest({ ...r, ...(r.action === "open" && cards ? { cards } : {}), n: Date.now() }));
   };
+  /** The board itself is on screen: no page, alert or ticket over it. */
+  const boardShown = phoneTab === "board" && !routine && !msgRoute && !openId;
+  /** The page on screen that has a New button of its own (Shift+N presses it). */
+  const newOn = msgRoute || openId ? null : routine ?? (phoneTab === "team" ? "team" as const : null);
+  const addNew = () => {
+    if (newOn === "team") openTeam({ action: "new" });
+    // It may be off while the list loads: then the key does nothing.
+    else if (newOn) document.querySelector<HTMLButtonElement>(".routine-page [data-new]")?.click();
+    return !!newOn;
+  };
+  /**
+   * G then a letter: the same handlers as the dock and top bar buttons. Those can't be reached with a ticket open, so
+   * these also take the ticket out of the way (Memory, Alerts and a new Schedules tab do by themselves, and Back returns
+   * to it), and ask first when its description has unsaved edits.
+   */
+  const goPage = (page: GoPage) => ticketDiscard.leave(() => {
+    switch (page) {
+      case "memory": return openMemory();
+      case "alerts": return openAlerts();
+      case "schedules": return routine === "schedules" ? withoutTicket(() => openSchedules()) : openSchedules();
+      case "automations": return routine === "automations" ? withoutTicket(() => setRoutine("automations")) : setRoutine("automations");
+      case "usage": return withoutTicket(() => setUsageRequest({ at: Date.now() }));
+      default: return withoutTicket(() => showPhoneTab(page));
+    }
+  });
   const openMemory = (at: MemoryAt = "all") => openPage("memory", () => setMemoryRequest({ at, n: Date.now() }));
   // Alerts opened over Team or Memory keep the page underneath, so Back returns to it.
   const openAlerts = () => {
@@ -1243,30 +1283,32 @@ export function App() {
       { id: "ai-chooser", label: "Choose floating chats…", icon: <ChatIcon size={14} />, hint: "which teammates float, their order", run: () => setAiChooser(true) },
     ] : []),
     ...(profile ? [
+      { id: "board", label: "Board", keys: goKeys("board"), icon: <BoardIcon size={14} />, run: () => goPage("board") },
       { id: "team", label: "Open Team", keys: ["T"], icon: <TeamIcon size={14} />, hint: "teammates, squads, defaults", run: () => openTeam() },
-      { id: "memory", label: "Open Memory", icon: <MemoryIcon size={14} />, hint: learnedNew ? lessonsText(learnedNew) : "what your teammates know", run: () => openMemory() },
+      { id: "memory", label: "Open Memory", icon: <MemoryIcon size={14} />, hint: learnedNew ? lessonsText(learnedNew) : "what your teammates know", keys: goKeys("memory"), run: () => openMemory() },
       { id: "huddles", label: liveHuddles ? `Huddles (${liveHuddles} live)` : "Huddles", icon: <TeamIcon size={14} />, hint: "in Team", run: () => openTeam({ action: "huddles" }) },
-      { id: "new-teammate", label: "Add teammate…", icon: <PlusIcon size={14} />, run: () => openTeam({ action: "new" }) },
+      { id: "new-teammate", label: "Add teammate…", ...(newOn === "team" ? { keys: ["Shift", "N"] } : {}), icon: <PlusIcon size={14} />, run: () => openTeam({ action: "new" }) },
     ] : []),
     { id: "inbox", label: "Open Inbox", keys: ["I"], run: () => showPhoneTab("inbox") },
-    ...(profile ? [{ id: "schedules", label: "Schedules", icon: <ClockIcon size={14} />, run: () => openSchedules() }] : []),
-    ...(profile ? [{ id: "automations", label: "Automations", icon: <LoopIcon size={14} />, run: () => setRoutine("automations") }] : []),
-    { id: "connections", label: "Connections", icon: <PlugIcon size={14} />, run: () => showPhoneTab("connections") },
+    ...(profile ? [{ id: "schedules", label: "Schedules", keys: goKeys("schedules"), icon: <ClockIcon size={14} />, run: () => openSchedules() }] : []),
+    ...(profile ? [{ id: "automations", label: "Automations", keys: goKeys("automations"), icon: <LoopIcon size={14} />, run: () => setRoutine("automations") }] : []),
+    ...(newOn && newOn !== "team" ? [{ id: "new-routine", label: newOn === "schedules" ? "New schedule" : "New automation", keys: ["Shift", "N"], icon: <PlusIcon size={14} />, run: afterBar(addNew) }] : []),
+    { id: "connections", label: "Connections", keys: goKeys("connections"), icon: <PlugIcon size={14} />, run: () => showPhoneTab("connections") },
     { id: "devices", label: "Devices", icon: <DevicesIcon size={14} />, hint: "who uses each shared device", run: () => setDevicesOpen(true) },
     { id: "browsers", label: "Browsers", icon: <GlobeIcon size={14} />, hint: "board browsers, sign in, pick each board's", run: () => setBrowsersOpen(true) },
     ...(profile ? [{ id: "snippets", label: "Snippets", icon: <AtIcon size={14} />, run: () => setSnippetsOpen(true) }] : []),
     ...(profile ? [{ id: "find-links", label: "Find links", icon: <LinkIcon size={14} />, hint: "tickets that belong together", run: () => setFindLinksOpen(true) }] : []),
-    { id: "usage", label: "Usage", run: () => setUsageRequest({ at: Date.now() }) },
-    ...(profile ? [{ id: "settings", label: "Board settings", icon: <SlidersIcon size={14} />, run: () => setProfileDialog("edit") }] : []),
+    { id: "usage", label: "Usage", keys: goKeys("usage"), run: () => setUsageRequest({ at: Date.now() }) },
+    ...(profile ? [{ id: "settings", label: "Board settings", keys: goKeys("settings"), icon: <SlidersIcon size={14} />, run: () => showPhoneTab("settings") }] : []),
     { id: "new-board", label: "New board", icon: <PlusIcon size={14} />, run: () => setProfileDialog("new") },
-    { id: "messages", label: alerts ? `Alerts (${alerts} waiting)` : "Alerts", icon: <InboxIcon size={14} />, hint: "urgent things that wait on you", run: openAlerts },
+    { id: "messages", label: alerts ? `Alerts (${alerts} waiting)` : "Alerts", icon: <InboxIcon size={14} />, hint: "urgent things that wait on you", keys: goKeys("alerts"), run: openAlerts },
     { id: "notifications", label: "Notifications", icon: <BellIcon size={14} />, hint: "on your phone when a ticket needs you", run: () => setNotifications(true) },
     { id: "phone", label: "Phone access", icon: <DeviceIcon size={14} />, hint: "open the board from your phone", run: () => setPhoneAccess(true) },
     { id: "shortcuts", label: "Keyboard shortcuts", keys: ["?"], icon: <KeyboardIcon size={14} />, run: () => setShortcuts(true) },
     { id: "bug", label: "Report a bug", icon: <BugIcon size={14} />, run: () => setBugReport(true) },
     // Listed once something is typed: the board's filters (the chips), its tags, folding columns, and the theme.
     ...(profile && !phone ? [
-      ...FILTERS.map((f) => ({ id: `filter-${f.id}`, label: `${filters.has(f.id) ? "Stop filtering" : "Filter"}: ${f.label}`, searchOnly: true, run: () => toggleFilter(f.id) })),
+      ...FILTERS.map((f) => ({ id: `filter-${f.id}`, label: `${filters.has(f.id) ? "Stop filtering" : "Filter"}: ${f.label}`, ...(f.id === "you" && boardShown ? { keys: ["V"] } : {}), searchOnly: true, run: () => toggleFilter(f.id) })),
       ...boardTagNames.map((g) => ({
         id: `tag-${g}`, label: `${tagFilter.includes(g) ? "Stop filtering by tag" : "Filter by tag"}: #${g}`, searchOnly: true,
         run: () => setTagFilter((f) => (f.includes(g) ? f.filter((x) => x !== g) : [...f, g])),
@@ -1311,6 +1353,8 @@ export function App() {
     <div ref={appRef} className={`app${phone && msgRoute ? " msg-route" : ""}${phone && phoneTab === "ask" && !msgRoute ? " ask-route" : ""}`}
       style={{ "--right-cover": `${rightCover}px`, "--page-cover": `${panelOpen ? pageCover(rightCover, windowWidth) : 0}px` } as CSSProperties}>
       {discard.dialog}
+      {ticketDiscard.dialog}
+      {goOpen && <GoTo board={slugKnown} onClose={closeGo} />}
       <HintLegend />
       <header className={`topbar silver-header${compactSearch ? " searching" : ""}`} ref={topbarRef}>
         {phone ? <><Logo />{boardPicker}</> : <>
@@ -1368,7 +1412,7 @@ export function App() {
             aria-label={total ? `Inbox, ${total} waiting` : "Inbox"} title="Inbox (I)" onClick={() => showPhoneTab("inbox")}>
             <InboxIcon size={16} />{!!total && <span className={`topbar-count${alerts > 0 ? " urgent" : ""}`} aria-hidden>{total > 99 ? "99+" : total}</span>}
           </button>}
-          <button className="icon-btn topbar-btn" aria-label={alerts ? `Alerts, ${alerts} waiting` : "Alerts"} title="Alerts: urgent things that wait on you"
+          <button className="icon-btn topbar-btn" aria-label={alerts ? `Alerts, ${alerts} waiting` : "Alerts"} title="Alerts: urgent things that wait on you (G then L)"
             onClick={openAlerts}>
             <BellIcon size={16} />{alerts > 0 && <span className="topbar-count urgent" aria-hidden>{alerts}</span>}
           </button>
@@ -1490,7 +1534,7 @@ export function App() {
           </main>
         ) : <>
           {!phone && filtering && <div className="silver-results">
-            {!doneStatus && <span>{shownTickets.length} of {visibleTickets.length} ticket{visibleTickets.length === 1 ? "" : "s"}</span>}
+            {(!doneStatus || activeFilters.length > 0) && <span>{activeFilters.length > 0 && <b>{activeFilters.map((f) => f.label).join(", ")}</b>}{activeFilters.length > 0 && !doneStatus && ": "}{!doneStatus && <>{shownTickets.length} of {visibleTickets.length} ticket{visibleTickets.length === 1 ? "" : "s"}</>}</span>}
             <button className="link-btn" onClick={() => { clearSearch(); setFilters(new Set()); }}>Clear all</button>
           </div>}
           {/* Keep feedback available when phone search is folded. */}
@@ -1571,14 +1615,14 @@ export function App() {
       )}
       {profile && !phone && (
         <Dock onNew={() => setNewTicket(true)} places={[
-          { id: "board", label: "Board", on: !routine && !msgRoute && phoneTab === "board" && !schedulesOpen && !automationsOpen && !connections,
+          { id: "board", label: "Board", keys: goKeys("board"), on: !routine && !msgRoute && phoneTab === "board" && !schedulesOpen && !automationsOpen && !connections,
             onSelect: () => showPhoneTab("board"), badge: needMe, says: needMe ? `${needMe} ${needMe === 1 ? "ticket needs" : "tickets need"} you` : undefined },
-          { id: "schedules", label: "Schedules", on: !!routine && !msgRoute, onSelect: () => openSchedules(),
+          { id: "schedules", label: "Schedules", keys: goKeys("schedules"), on: !!routine && !msgRoute, onSelect: () => openSchedules(),
             badge: scheduleFails || undefined, says: scheduleFails ? `${scheduleFails} ${scheduleFails === 1 ? "schedule" : "schedules"} had an error on the last run` : undefined },
-          { id: "team", label: "Team", on: phoneTab === "team" && !routine && !msgRoute, onSelect: () => openTeam(), says: huddlesLive(liveHuddles) },
-          { id: "memory", label: "Memory", on: phoneTab === "memory" && !routine && !msgRoute, onSelect: () => openMemory(),
+          { id: "team", label: "Team", keys: ["T"], on: phoneTab === "team" && !routine && !msgRoute, onSelect: () => openTeam(), says: huddlesLive(liveHuddles) },
+          { id: "memory", label: "Memory", keys: goKeys("memory"), on: phoneTab === "memory" && !routine && !msgRoute, onSelect: () => openMemory(),
             badge: learnedNew || undefined, says: learnedNew ? lessonsText(learnedNew) : undefined },
-          { id: "settings", label: "Board settings", on: phoneTab === "settings" && !routine && !msgRoute, onSelect: () => showPhoneTab("settings") },
+          { id: "settings", label: "Board settings", keys: goKeys("settings"), on: phoneTab === "settings" && !routine && !msgRoute, onSelect: () => showPhoneTab("settings") },
         ]} />
       )}
       {/* Phones: the faces float over the board only (not over a ticket, a chat or another page); a tap opens that chat full screen. */}
@@ -1680,7 +1724,7 @@ export function App() {
           : history.state?.ckTicketFrom === "list" ? "Back to Alerts" : routineBackLabel}
         jobs={jobs} onOpenJobs={openSchedules}
         nav={{ prev: prevId, next: nextId, go: stepTicket, afterDone }} slideIn={!stepped.current}
-        onWidth={setTicketWidth} top={panelOpen ? topbarBottom : undefined}
+        onDirty={setTicketDirty} onWidth={setTicketWidth} top={panelOpen ? topbarBottom : undefined}
         tabRequest={huddleTab?.id === open.id ? { tab: "huddle", n: huddleTab.n, huddleId: huddleTab.huddleId } : null}
         huddleSeed={huddleSeed?.id === open.id ? { seed: huddleSeed.seed, n: huddleSeed.n } : null}
         onOpenTeam={openTeam} onPin={(on) => pin(open.id, on)} />}
@@ -1691,21 +1735,6 @@ export function App() {
             if (profiles?.length === 0) setPhoneTab("board");
             setProfileDialog(null);
             loadProfiles().then(() => setSlug(p.slug));
-          }}
-        />
-      )}
-      {profileDialog === "edit" && profile && (
-        <BoardSettingsDialog
-          key={profile.slug}
-          profile={profile}
-          onClose={() => setProfileDialog(null)}
-          // The window stays open and says "Saved"; the board list picks up the new name and settings.
-          onSaved={(_, starterChanged) => { if (starterChanged) void reloadMates(); else loadProfiles(); }}
-          onOpenTeam={(name) => { setProfileDialog(null); openTeam({ action: "open", name }); }}
-          onDeleted={() => {
-            setProfileDialog(null);
-            setSlug(null);
-            loadProfiles();
           }}
         />
       )}

@@ -22,6 +22,7 @@ import { boardTags } from "../board/tagText";
 import { scheduleGroup, type ScheduleGroup } from "./scheduleGroups";
 import { timeAgo, timeUntil } from "../../lib/time";
 import { useNow } from "../../hooks/useNow";
+import { KeyHint } from "../../components/KeyHint";
 import { usePhone } from "../../hooks/usePhone";
 import { planOf, planPct } from "../../lib/plan";
 import { modelWarning, usedVersion } from "../../lib/models";
@@ -333,7 +334,7 @@ export function SchedulesDialog({ head, scope: shown, boards: known, onDirty, ro
   }
 
   const newButton = (
-    <button className="btn primary icon-label" aria-label="New schedule" onClick={() => pickBoard("New schedule", board => openForm(board, "new"))}><PlusIcon size={14} aria-hidden /> {phone ? "New" : "New schedule"}</button>
+    <button className="btn primary icon-label" aria-label="New schedule" title="New schedule (Shift+N)" data-new onClick={() => pickBoard("New schedule", board => openForm(board, "new"))}><PlusIcon size={14} aria-hidden /> {phone ? "New" : "New schedule"}<KeyHint keys="⇧N" /></button>
   );
 
   const list = <>

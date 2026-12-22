@@ -49,13 +49,13 @@ export function StatusPill({ state, board, openRequest }: { state: UsageState; b
     <div className="usage" ref={root}>
       {board !== undefined && (
         <button ref={pill} className={`pill usage-pill${loadingRuns ? " is-loading" : ""}`} aria-haspopup="dialog" aria-expanded={open}
-          aria-label={loadingRuns ? "Loading the board" : `${runs}: open plan usage`} onClick={toggle} title="Runs on this board, and how much of each AI's plan is used">
+          aria-label={loadingRuns ? "Loading the board" : `${runs}: open plan usage`} onClick={toggle} title="Runs on this board, and how much of each AI's plan is used (G then U)">
           {loadingRuns ? <span className="pill-skeleton" aria-hidden /> : runs}
         </button>
       )}
       <UsageMeters rows={rows} open={open} onOpen={toggle} />
       {board === undefined && !rows.some((r) => r.short || r.long) && (
-        <button ref={pill} className="pill usage-pill" aria-haspopup="dialog" aria-expanded={open} onClick={toggle}>Usage</button>
+        <button ref={pill} className="pill usage-pill" aria-haspopup="dialog" aria-expanded={open} title="Plan usage (G then U)" onClick={toggle}>Usage</button>
       )}
       {open && (
         <div className="usage-pop" role="dialog" aria-label="Plan usage">

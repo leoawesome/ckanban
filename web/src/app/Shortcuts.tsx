@@ -3,9 +3,10 @@ import { useMemo, useState } from "react";
 import type { Profile } from "../lib/api";
 import { avatarColor, avatarLetter } from "../features/avatar/avatar";
 import { fuzzyMatch } from "../lib/fuzzy";
-import { boardDigit } from "./keynav";
+import { boardDigit, GO_PAGES, goKeys } from "./keynav";
 import { ChevronDownIcon, ChevronRightIcon, MoreIcon, SearchIcon } from "../components/icons";
 import { digitBoards, orderBoards } from "../lib/boardOrder";
+import { Keys } from "../components/KeyHint";
 import { Modal } from "../components/Modal";
 import { isMac } from "../lib/platform";
 
@@ -25,10 +26,21 @@ const GROUPS: { title: string; keys: [string[], string][] }[] = [
     ],
   },
   {
+    title: "Go to a page",
+    keys: [
+      [["G"], "Show the list of pages, then press a letter (also with a ticket open)"],
+      ...GO_PAGES.map((p): [string[], string] => [goKeys(p.id), p.label]),
+      [["Esc"], "Close the list (so does G again, or any other key)"],
+    ],
+  },
+  {
     title: "Board",
     keys: [
       [["N"], "New ticket (also with a ticket open)"],
+      [["Shift", "N"], "On Schedules, Automations and Team: add a schedule, an automation or a teammate"],
+      [["V"], "Show only what needs you, again to show everything (on the board)"],
       [["/"], "Search tickets"],
+      [["/"], "On Team and Memory: the page's Find box, when it has one"],
       [["Esc"], "In the search box: clear it, again to leave it"],
       [["I"], "Open Inbox across all boards"],
       [["U"], "Undo, while a note with Undo shows (Moved…, Snoozed…, Pinned…)"],
@@ -88,6 +100,8 @@ const GROUPS: { title: string; keys: [string[], string][] }[] = [
       [["Shift", "Enter"], "New line"],
       [["Esc"], "In a text box: leave it (what you typed stays)"],
       [["E"], "Edit the description"],
+      [["A"], "Go to what needs you (when something waits)"],
+      [["."], "Open the ⋯ menu (↑ ↓ and Enter pick)"],
       [["R"], "Refine with your teammate (Backlog)"],
       [["P"], "Pin to the top of its column / unpin"],
       [["M"], "Move to a column (Status)"],
@@ -138,7 +152,7 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
             <dl>
               {g.keys.map(([keys, what]) => (
                 <div key={what} className="shortcut-row">
-                  <dt>{keys.map((k, i) => <kbd key={i}>{k}</kbd>)}</dt>
+                  <dt><Keys keys={keys} /></dt>
                   <dd>{what}</dd>
                 </div>
               ))}
