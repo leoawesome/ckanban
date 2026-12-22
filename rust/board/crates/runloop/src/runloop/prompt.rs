@@ -708,7 +708,7 @@ impl RunLoop {
             }
         }
         // The teammate at the desk says what the ticket doesn't: model and effort.
-        let row = self.desk_row(slug, t, Some(profile), &ai);
+        let row = self.tickets.desk_row(slug, t, Some(profile), &ai);
         let theirs = |k: &str| row.as_ref().and_then(|r| r.get(k)).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
         // Another teammate than an AI's own brings its own model.
         let named = theirs("model").filter(|_| row.as_ref().is_some_and(|r| crate::team::presets::ai_of(r).is_none()));

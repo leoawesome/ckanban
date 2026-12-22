@@ -4,7 +4,7 @@ use serde_json::{Map, Value, json};
 
 use super::client::{ListQuery, R, err};
 use super::js::{self, get, s, sh, t, trim};
-use super::text::{family_line, gather_text, profile_list, ticket_line, ticket_list_text, ticket_text};
+use super::text::{family_line, gather_text, profile_list, runs_on_text, ticket_line, ticket_list_text, ticket_text};
 use super::{Ctx, dep_list, needs_list, opt_str, req_str, tags_list};
 
 const STATUSES: [&str; 6] = ["backlog", "planning", "ready", "in_progress", "review", "done"];
@@ -91,8 +91,10 @@ async fn get_ticket(a: &Value, cx: &Ctx) -> R<String> {
     let slug = cx.slug(a).await?;
     let id = req_str(a, "id")?;
     let before = js::num(a, "commentsBefore").filter(|b| *b >= 0.0).map(|b| b.floor() as i64);
-    let (tk, page) = tokio::join!(cx.client.get_ticket(&slug, id), cx.client.list_comments(&slug, id, before));
-    let tk = tk?;
+    let (tk, page, runs) = tokio::join!(cx.client.get_ticket(&slug, id), cx.client.list_comments(&slug, id, before), cx.client.runs_on(&slug, id));
+    let mut tk = tk?;
+    // Not answered (an older board): the text says it can't tell.
+    tk["runsOn"] = runs.unwrap_or(Value::Null);
     let page = page?;
     let earlier = get(&page, "earlier").and_then(Value::as_f64).unwrap_or(0.0) as i64;
     let how = format!("call get_ticket with commentsBefore: {}", sh(&page, "earlier"));
@@ -179,17 +181,21 @@ async fn create_ticket(a: &Value, cx: &Ctx) -> R<String> {
     }
     let tk = cx.client.create_ticket(&slug, &Value::Object(input), cx.run_env()).await?;
     if t(&tk, "reused") {
-        return Ok(format!("Reused tool ticket {} ({}): {}", sh(&tk, "id"), sh(&tk, "status"), sh(&tk, "title")));
+        return Ok(format!("Reused tool ticket {} ({}): {}. {}", sh(&tk, "id"), sh(&tk, "status"), sh(&tk, "title"), runs_on_text(&tk)));
     }
     // The AI is named only when it isn't Claude, so a Claude ticket's reply reads as before.
     let ai = s(&tk, "provider").filter(|p| !p.is_empty() && *p != ckanban_board::provider::CLAUDE).map(|p| ckanban_board::provider::provider_name(p).to_string());
     // Who does it, when it is somebody else than the AI by its own name.
     let who = s(&tk, "teammate").filter(|n| !n.is_empty() && !ckanban_board::provider::known_provider(n)).map(|n| format!("@{n}"));
+    // A task's reply names its teammate, model and effort in a sentence of its own.
+    let tool = t(&tk, "tool");
+    let runs = if tool { format!(" {}", runs_on_text(&tk)) } else { String::new() };
     let how = who
         .into_iter()
         .chain(ai)
-        .chain(["kind", "model"].iter().filter(|k| t(&tk, k)).map(|k| sh(&tk, k)))
-        .chain(t(&tk, "effort").then(|| format!("{} effort", sh(&tk, "effort"))))
+        .filter(|_| !tool)
+        .chain(["kind", "model"].iter().filter(|k| t(&tk, k) && (!tool || **k == "kind")).map(|k| sh(&tk, k)))
+        .chain((!tool && t(&tk, "effort")).then(|| format!("{} effort", sh(&tk, "effort"))))
         .collect::<Vec<_>>()
         .join(", ");
     let how = if how.is_empty() { String::new() } else { format!(" ({how})") };
@@ -201,7 +207,7 @@ async fn create_ticket(a: &Value, cx: &Ctx) -> R<String> {
             let part = if t(&tk, "partOf") { format!(", part of {}", sh(&tk, "partOf")) } else { ", at the top level".into() };
             format!("{} in {} ({} mode){part}", sh(&tk, "id"), sh(&tk, "status"), sh(&tk, "mode"))
         };
-        return Ok(format!("Created {wher}{how}: {}. {note}", sh(&tk, "title")));
+        return Ok(format!("Created {wher}{how}: {}.{runs} {note}", sh(&tk, "title")));
     }
     if t(&tk, "main") {
         let mut parts = vec![format!("Created main ticket {} on board {slug} in {} ({} mode): {}", sh(&tk, "id"), sh(&tk, "status"), sh(&tk, "mode"), sh(&tk, "title"))];
@@ -212,14 +218,14 @@ async fn create_ticket(a: &Value, cx: &Ctx) -> R<String> {
     }
     if t(&tk, "tool") && t(&tk, "planPaused") {
         return Ok(format!(
-            "Created tool ticket {}{how}: {}. It won't start yet: this feature's tasks are paused because the user pressed Stop. Tell the user it waits until they write in this chat or move this ticket to ready; don't say it is queued or started.",
+            "Created tool ticket {}{how}: {}.{runs} It won't start yet: this feature's tasks are paused because the user pressed Stop. Tell the user it waits until they write in this chat or move this ticket to ready; don't say it is queued or started.",
             sh(&tk, "id"),
             sh(&tk, "title")
         ));
     }
     if t(&tk, "tool") {
         return Ok(format!(
-            "Created tool ticket {}{how}: {}. The board starts it when its dependsOn are done and wakes you with its result.",
+            "Created tool ticket {}{how}: {}.{runs} The board starts it when its dependsOn are done and wakes you with its result.",
             sh(&tk, "id"),
             sh(&tk, "title")
         ));

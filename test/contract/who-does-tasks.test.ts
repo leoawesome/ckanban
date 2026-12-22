@@ -2,12 +2,13 @@ import { startLegacyDaemon as startDaemon } from "./legacy-team";
 // Outside-in contract: who does tasks (contracts/api.md "Who does tasks"). When a task is made it gets whoever is at the
 // main ticket's desk ("Follow the ticket"), or the teammate the plan or the board's setting names, reviews included. It
 // runs on that teammate's own model and effort, moved one step when the row says so; an old row's model or effort counts
-// for nothing, and a model or effort the main ticket names is dropped.
+// for nothing. A model or effort the main ticket names is that one task's, or refused when its teammate can't use it.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, until } from "./daemon";
+import { startMcp } from "./mcp";
 import { parseTicketFile } from "./files";
 import { Scripts, scriptDir, settled, view } from "./runs";
 import { schemaProblems } from "./schema";
@@ -80,6 +81,8 @@ describe("a board with every AI", () => {
       board(home, project, "leo", { taskModels: REVIEW_OPUS, model: "opus", effort: "high" });
       board(home, project, "rows", { codexModel: "gpt-6-luna", codexEffort: "low", taskModels: { test: { provider: "codex", model: "", effort: "" }, build: { model: "sonnet", effort: "low" }, fix: { provider: "claude", model: "opus", effort: "high" } } });
       board(home, project, "alone");
+      board(home, project, "picks", { codexModel: "gpt-fake-1", codexEffort: "high", taskModels: { review: { effortStep: 1 }, fix: { effortStep: -1 } } });
+      write(join(home, "profiles", "picks", "huddle-presets.json"), [mate("painter", { model: "fable", effort: "high" })]);
       write(join(home, "profiles", "leo", "huddle-presets.json"), [mate("critic", { provider: "codex" })]);
       write(join(home, "profiles", "alone", "huddle-presets.json"), [mate("painter", { model: "fable", effort: "xhigh" }), mate("reviewer", {})]);
     });
@@ -125,8 +128,6 @@ describe("a board with every AI", () => {
     const build = (await m.task("Build it", { kind: "build", planKey: "b" })).data;
     expect(build).toMatchObject({ teammate: "painter", teammatePrompt: "You are painter.", provider: "claude", model: "fable", effort: "xhigh", desk: { who: "painter" } });
     expect((await m.task("Look", { kind: "explore" })).data).toMatchObject({ teammate: "painter", model: "fable", effort: "xhigh" });
-    // A main ticket names a teammate, not a model or effort: those are dropped.
-    expect((await m.task("Own words dropped", { kind: "build", model: "haiku", effort: "low" })).data).toMatchObject({ teammate: "painter", model: "fable", effort: "xhigh" });
     // The teammate that built the work may review it.
     const review = (await m.task("Review it", { kind: "review", dependsOn: ["b"] })).data;
     expect(review).toMatchObject({ teammate: "painter", model: "fable", effort: "xhigh" });
@@ -153,6 +154,123 @@ describe("a board with every AI", () => {
     expect(["Codex looks", '"Nobody"', '"Mixed"'].map((x) => family.includes(x))).toEqual([true, false, false]);
     m.free();
   }, 60_000);
+
+  test("an effort named for one task is kept and used by its run; the next task follows the teammate again", async () => {
+    const { d, s, meta } = w;
+    const m = await w.main("picks", { teammate: "painter" });
+    try {
+      const t = await m.task("Think hard", { kind: "explore", effort: "xhigh", body: s.set("hard", [{}]) });
+      expect(t.data).toMatchObject({ teammate: "painter", model: "fable", effort: "xhigh" });
+      expect(meta("picks", t.data.id)).toMatchObject({ model: "fable", effort: "xhigh" });
+      await settled(d, "picks", t.data.id, (x) => x.status === "done");
+      const [run] = s.runs("hard");
+      expect(run.args[run.args.indexOf("--effort") + 1]).toBe("xhigh");
+      expect((await m.task("As usual", { kind: "explore" })).data).toMatchObject({ teammate: "painter", model: "fable", effort: "high" });
+    } finally { m.free(); }
+  }, 60_000);
+
+  test("a model and an effort named for one task: each kept exactly, the rest follows the teammate, the step leaves a named effort", async () => {
+    const { d } = w;
+    const m = await w.main("picks", { teammate: "painter" });
+    const on = async (kind: string, more: object, teammate = "painter") => {
+      const { data: t } = await m.task(`Pick ${kind} ${teammate} ${JSON.stringify(more)}`, { kind, teammate, ...more });
+      return [t.model ?? "-", t.effort ?? "-", (t.runsOn?.picked ?? []).join("+")].join(" ");
+    };
+    try {
+      expect(await on("explore", { model: "claude-opus-5-6", effort: "xhigh" })).toBe("claude-opus-5-6 xhigh model+effort");
+      expect(await on("explore", { model: "claude-opus-5-6" })).toBe("claude-opus-5-6 high model");
+      expect(await on("explore", { effort: "low" })).toBe("fable low effort");
+      expect(await on("explore", {})).toBe("fable high ");
+      expect(await on("explore", { model: "", effort: null })).toBe("fable high ");
+      // Review steps the effort up, fix down: only when no effort is named.
+      expect(await on("review", {})).toBe("fable xhigh ");
+      expect(await on("review", { effort: "medium" })).toBe("fable medium effort");
+      expect(await on("fix", { model: "claude-opus-5-6" })).toBe("claude-opus-5-6 medium model");
+      // The model doesn't offer the teammate's effort: the closest one, or none for a model without levels.
+      expect(await on("review", { model: "claude-opus-4-6" })).toBe("claude-opus-4-6 high model");
+      expect(await on("explore", { model: "claude-haiku-4-5" })).toBe("claude-haiku-4-5 - model");
+      // A Codex teammate: its own models and levels.
+      expect(await on("explore", {}, "codex")).toBe("gpt-fake-1 high ");
+      expect(await on("explore", { effort: "low" }, "codex")).toBe("gpt-fake-1 low effort");
+      expect(await on("explore", { model: "gpt-fake-mini" }, "codex")).toBe("gpt-fake-mini low model");
+      expect(await on("explore", { model: "gpt-fake-mini", effort: "low" }, "codex")).toBe("gpt-fake-mini low model+effort");
+      // Neither the teammate nor the board changed.
+      const mates = (await d.api("GET", `${w.P("picks")}/huddle-presets`)).data;
+      expect(mates.find((x: any) => x.name === "painter")).toMatchObject({ model: "fable", effort: "high" });
+      expect((await d.api("GET", w.P("picks"))).data).toMatchObject({ codexModel: "gpt-fake-1", codexEffort: "high" });
+    } finally { m.free(); }
+  }, 60_000);
+
+  test("a model of another AI or an effort that isn't offered is refused and makes no task", async () => {
+    const { d, P } = w;
+    const m = await w.main("picks", { teammate: "painter" });
+    const no = async (more: object) => {
+      const r = await m.task("Refused one", { kind: "build", ...more });
+      expect(r.status).toBe(400);
+      return r.data.error as string;
+    };
+    try {
+      expect(await no({ model: "gpt-fake-1" })).toBe('The model "gpt-fake-1" can\'t be used by @painter, which runs on Claude. It is a Codex model: name a teammate that runs on Codex, or leave model out. No task was made.');
+      expect(await no({ teammate: "codex", model: "opus" })).toContain('"opus" can\'t be used by @codex, which runs on Codex. It is a Claude model: name a teammate that runs on Claude');
+      expect(await no({ teammate: "codex", model: "gpt-9" })).toContain("Use one of gpt-fake-1, gpt-fake-mini");
+      expect(await no({ effort: "ultra" })).toContain('"ultra" can\'t be used by @painter, which runs on Claude. Fable 5.2 offers low, medium, high, xhigh, max.');
+      expect(await no({ teammate: "codex", effort: "xhigh" })).toContain('"xhigh" can\'t be used by @codex, which runs on Codex. GPT Fake 1 offers low, medium, high.');
+      expect(await no({ teammate: "codex", model: "gpt-fake-mini", effort: "high" })).toContain("offers low.");
+      expect(await no({ model: "claude-haiku-4-5", effort: "low" })).toContain("has no effort levels");
+      expect((await d.api("GET", `${P("picks")}/tickets/${m.id}/family`)).text).not.toContain("Refused one");
+    } finally { m.free(); }
+  }, 60_000);
+
+  test("the same brief on another model or effort is a new task; a repeated call finds its own", async () => {
+    const m = await w.main("picks", { teammate: "painter" });
+    try {
+      const make = async (more: object) => (await m.task("Same brief", { kind: "explore", ...more })).data;
+      const first = await make({});
+      const hard = await make({ effort: "xhigh" });
+      expect([hard.id === first.id, hard.effort]).toEqual([false, "xhigh"]);
+      expect(await make({ effort: "xhigh" })).toMatchObject({ id: hard.id, reused: true, runsOn: { effort: "xhigh", picked: ["effort"] } });
+      const keyed = (await m.task("Keyed", { planKey: "k" })).data;
+      const other = await m.task("Keyed", { planKey: "k", effort: "max" });
+      expect([other.status, other.data.error]).toEqual([400, `The key "k" already belongs to ${keyed.id}, which runs on another model or effort. Use another key for a new task.`]);
+    } finally { m.free(); }
+  }, 60_000);
+
+  test("create_ticket and get_ticket say which model and effort, picked or default", async () => {
+    const { d, P } = w;
+    const m = await w.main("picks", { teammate: "painter" });
+    const mcp = await startMcp(d, { env: { CKANBAN_TICKET: `picks/${m.id}` } });
+    const user = await startMcp(d);
+    let n = 0;
+    const make = async (args: object) => {
+      const r = await mcp.call("create_ticket", { profile: "picks", title: `Mcp ${++n}`, body: "x", kind: "explore", ...args });
+      const id = r.text.match(/t_\d{8}_\w+/)?.[0] ?? "";
+      const shown = r.isError ? "" : (await user.call("get_ticket", { profile: "picks", id })).text;
+      return { ...r, lines: shown.split("\n").filter((l) => /^(model|effort): /.test(l)) };
+    };
+    try {
+      const both = await make({ model: "claude-opus-5-6", effort: "xhigh" });
+      expect(both.text).toContain("(explore): Mcp 1. Runs on @painter, Opus 5.6 at xhigh (picked for this task). The board starts it");
+      expect(both.lines).toEqual(["model: Opus 5.6", "effort: xhigh"]);
+      expect((await make({ model: "claude-opus-5-6" })).text).toContain("Runs on @painter, Opus 5.6 at high (model picked for this task).");
+      expect((await make({ effort: "low" })).text).toContain("Runs on @painter, Fable 5.2 at low (effort picked for this task).");
+      expect((await make({})).text).toContain("Runs on @painter, Fable 5.2 at high. The board");
+      const codex = await make({ teammate: "codex", effort: "medium" });
+      expect(codex.text).toContain("Runs on @codex, GPT Fake 1 at medium (effort picked for this task).");
+      // Nothing set anywhere: what Claude Code uses, marked as the default.
+      const plain = await make({ teammate: "claude" });
+      expect(plain.text).toContain("Runs on @claude, Opus 5.5 (default) at medium (default).");
+      expect(plain.lines).toEqual(["model: Opus 5.5 (default)", "effort: medium (default)"]);
+      expect(await make({ model: "gpt-fake-1" })).toMatchObject({ isError: true, text: expect.stringContaining("can't be used by @painter") });
+      // While the feature's tasks are paused too.
+      expect((await d.api("POST", `${P("picks")}/tickets/${m.id}/plan`, { action: "pause" })).status).toBe(200);
+      const paused = await make({ effort: "max" });
+      expect(paused.text).toContain("Runs on @painter, Fable 5.2 at max (effort picked for this task). It won't start yet");
+    } finally {
+      await mcp.close();
+      await user.close();
+      m.free();
+    }
+  }, 90_000);
 
   test("Team defaults stay separate from board exceptions and new tasks read both", async () => {
     const { d, P, meta, s } = w;

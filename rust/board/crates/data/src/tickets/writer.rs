@@ -19,6 +19,9 @@ use ckanban_core::time::{iso, now_ms};
 use parking_lot::{Mutex, RwLock};
 use serde_json::{Map, Value, json};
 
+/// `create_with` input: the model and effort the call itself named for a task (not the ones its teammate brought).
+/// Never written; a repeated call is the same task only when they match.
+pub(super) const PICKED: &str = "picked";
 /// The key of `create`'s input holding fields written onto the new ticket as they are (`NewTicket::extra`): set only
 /// by in-process callers such as a schedule's fire.
 pub const EXTRA_FIELDS: &str = "_extraFields";
@@ -596,14 +599,20 @@ impl Tickets {
             if check_replay && let Some(parent) = parent_id.as_deref()
             {
                 let list = self.index.peek(slug).ok_or_else(|| (409, "The board is reloading. Retry this task.".to_string()))?;
+                let picks = input.get(PICKED).and_then(Value::as_object);
+                let same_picks = |t: &Tk| picks.is_none_or(|p| p.iter().all(|(k, v)| t.s(k) == v.as_str()));
                 let existing = list.direct_tasks(parent).find(|t| {
                     t.tool && !crate::families::plan::loop_task(t) && !t.is("jobId") && match &nt.plan_key {
                         Some(key) => t.s("planKey") == Some(key.as_str()),
                         None => !t.is("planKey") && t.kind == nt.kind && t.title.trim() == nt.title.trim()
-                            && t.body.trim() == nt.body.trim() && depends_on(t) == nt.depends_on,
+                            && t.body.trim() == nt.body.trim() && depends_on(t) == nt.depends_on && same_picks(t),
                     }
                 });
                 if let Some(t) = existing {
+                    if !same_picks(t) {
+                        let key = nt.plan_key.as_deref().unwrap_or("");
+                        return Err((409, format!("The key \"{key}\" already belongs to {}, which runs on another model or effort. Use another key for a new task.", t.id)));
+                    }
                     return Ok((t.clone(), true));
                 }
             }

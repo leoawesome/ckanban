@@ -85,18 +85,6 @@ impl RunLoop {
         runs_on(row, &self.ai_infos())
     }
 
-    /// The teammate whose model, effort a run of `t` on `ai` takes: the one at its desk, or that AI's own
-    /// when the desk's runs on another AI (the ticket was handed over) or is gone.
-    pub(super) fn desk_row(&self, slug: &str, t: &Tk, profile: Option<&Map<String, Value>>, ai: &str) -> Option<Map<String, Value>> {
-        let who = self.who(slug)?;
-        // The ticket already captured this bot's settings.
-        if who.personal && t.s("teammate").is_some_and(crate::team::memory::personal_id) {
-            return None;
-        }
-        let seat = self.tickets.at_desk(slug, t, profile, &who).and_then(|s| s.row).map(|r| self.settled(r)).filter(|r| on_ai(r, ai));
-        seat.or_else(|| (!who.personal).then(|| who.of_ai(ai).cloned()).flatten())
-    }
-
     /// The run instructions of the teammate at `t`'s desk: who it is, then the prompt saved on the ticket, else its row's
     /// while it has its own (an AI's own teammate has none until the user writes some).
     pub(super) fn desk_instructions(&self, slug: &str, t: &Tk) -> Option<String> {

@@ -112,7 +112,7 @@ pub fn wanted(method: &str, path: &str) -> bool {
         ("POST", ["tickets", "lookup"]) => true,
         ("POST", ["profiles"]) | ("PATCH" | "DELETE", ["profiles", _]) => true,
         ("POST", ["profiles", _, "tickets"]) | ("PATCH" | "DELETE", ["profiles", _, "tickets", _]) => true,
-        ("GET", ["profiles", _, "tickets", _, "move-check"]) => true,
+        ("GET", ["profiles", _, "tickets", _, "move-check" | "runs-on"]) => true,
         ("POST", ["profiles", _, "tickets", _, "move" | "seen"]) => true,
         ("GET" | "POST", ["profiles", _, "tickets", _, "comments"]) => true,
         ("POST" | "DELETE", ["profiles", _, "tickets", _, "snooze"]) => true,
@@ -271,6 +271,16 @@ impl Writes {
         }
     }
 
+    /// `Tickets::run_choice` of a ticket, with what the call that made it picked (`picked`: "model", "effort").
+    fn runs_on(&self, slug: &str, id: &str, picked: &Map<String, Value>) -> Value {
+        let Some(t) = self.tickets.get(slug, id) else { return Value::Null };
+        let mut v = self.tickets.run_choice(slug, &t, self.profile(slug).as_ref());
+        if !picked.is_empty() {
+            v["picked"] = picked.keys().cloned().collect::<Vec<_>>().into();
+        }
+        v
+    }
+
     fn user_only(&self, req: &Req, what: &str) -> Result<(), Refusal> {
         if req.not_user() || req.huddle || !(req.user)() { Err(user_only_refusal(what)) } else { Ok(()) }
     }
@@ -347,6 +357,7 @@ impl Writes {
                         let reason = self.tickets.check_move(slug, &ticket).err().map(|(reason, _)| reason);
                         Ok(Reply::Json(200, json!({ "reason": reason })))
                     }
+                    ("GET", Some("runs-on")) => Ok(Reply::Json(200, self.runs_on(slug, id, &Map::new()))),
                     (_, Some("move")) => self.move_to(req, slug, id),
                     (_, Some("comments")) => self.comments(req, slug, id),
                     (_, Some("snooze")) => self.snooze(req, slug, id),
@@ -536,10 +547,9 @@ impl Writes {
             mode = "auto".into();
         }
         let tool = planner.is_some();
-        // A task runs on its teammate's own model and effort ("Who does tasks"): a main ticket names a teammate instead.
+        // A model or effort a main ticket names counts for this one task (`task_seat` checks it); an empty one names none.
         if tool {
-            b.remove("model");
-            b.remove("effort");
+            b.retain(|k, v| !((k == "model" || k == "effort") && v.as_str().is_some_and(|s| s.trim().is_empty())));
         }
         if let Some(pid) = &parent_id
             && self.tickets.get(slug, pid).is_none()
@@ -598,7 +608,8 @@ impl Writes {
         let profile = self.profile(slug);
         let seat = match (&planner, named) {
             (Some(pl), _) => {
-                let ask = super::task_who::TaskAsk { kind: kind.as_deref(), teammate: named, provider: own_ai.as_deref() };
+                let text = |k: &str| b.get(k).and_then(Value::as_str);
+                let ask = super::task_who::TaskAsk { kind: kind.as_deref(), teammate: named, provider: own_ai.as_deref(), model: text("model"), effort: text("effort") };
                 Some(self.tickets.task_seat(slug, pl, profile.as_ref(), ask)?)
             }
             (None, Some(n)) => Some(self.hooks().seat_fields(slug, n)?),
@@ -622,6 +633,8 @@ impl Writes {
         let board_ai = profile.as_ref().and_then(|p| p.get("provider")).and_then(Value::as_str);
         let ai = provider.clone().unwrap_or_else(|| resolve_provider(None, None, None, board_ai).to_string());
         check_model_effort(&b, &ai)?;
+        // What the call itself names for a task: a repeated call is the same task only when these match too.
+        let picked: Map<String, Value> = ["model", "effort"].iter().filter(|_| tool).filter_map(|k| b.get(*k).filter(|v| v.is_string()).map(|v| (k.to_string(), v.clone()))).collect();
         let model = b.get("model").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string).or(from_seat("model"));
         let effort = b.get("effort").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string).or(from_seat("effort"));
         let run_ticket = match &from_run {
@@ -692,6 +705,7 @@ impl Writes {
         }
         if tool {
             input.insert("tool".into(), true.into());
+            input.insert(super::writer::PICKED.into(), Value::Object(picked.clone()));
         }
         put_opt(&mut input, "startFrom", start_from);
         put_opt(&mut input, "remoteAgent", req.agent.clone().filter(|_| from_run.is_none()));
@@ -709,6 +723,7 @@ impl Writes {
                 }
                 let mut out = self.view_now(slug, &t.id);
                 out["reused"] = true.into();
+                out["runsOn"] = self.runs_on(slug, &t.id, &picked);
                 return Ok(Reply::Json(200, out));
             }
             Ok((t, false)) => t,
@@ -792,6 +807,9 @@ impl Writes {
         }
         if plan_paused {
             out.insert("planPaused".into(), true.into());
+        }
+        if tool {
+            out.insert("runsOn".into(), self.runs_on(slug, &tid, &picked));
         }
         if !placed.is_empty() {
             out.insert("note".into(), placed.join(" ").into());

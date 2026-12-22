@@ -9,12 +9,17 @@
 //! Model and effort (`task_pick`): always the teammate's own, else the board's for its AI. The row's `effortStep` (-1 or
 //! 1) moves the effort one step along that AI's levels, stopping at the ends; with no effort set it steps from the AI's
 //! default. A model or effort an older row saved counts for nothing.
+//!
+//! A `model` or `effort` the call names is for that one task (`pick_for`): checked against the AI of whoever does it, and
+//! refused before the task is made when it can't be used. A named effort is used as it is, without the step; with only
+//! a model named the effort above becomes the closest one that model offers.
 
 use std::path::Path;
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
 
+use super::run_choice;
 use super::writer::{EXTRA_FIELDS, Refusal, Tickets, bad, now};
 use crate::index::ticket::Tk;
 use crate::provider::catalog::provider_setting_keys;
@@ -37,6 +42,9 @@ pub struct TaskAsk<'a> {
     /// A teammate's name or an AI's id, with or without "@".
     pub teammate: Option<&'a str>,
     pub provider: Option<&'a str>,
+    /// Named for this one task.
+    pub model: Option<&'a str>,
+    pub effort: Option<&'a str>,
 }
 
 /// Somebody who can do a task.
@@ -102,6 +110,23 @@ fn task_pick(d: &Doer, step: i64, profile: Option<&Map<String, Value>>, info: Op
     (model, effort)
 }
 
+/// `task_pick` with what the call names for this one task: a named model takes the place of the teammate's, a named effort
+/// is used as it is (no step). `offers(model)`: the levels the AI has with it.
+fn pick_for(d: &Doer, ask: &TaskAsk, step: i64, profile: Option<&Map<String, Value>>, info: Option<&AiInfo>, default: impl FnOnce(Option<&str>) -> Option<String>, offers: impl Fn(Option<&str>) -> Vec<String>) -> (Option<String>, Option<String>) {
+    let named = |v: Option<&str>| v.map(str::to_string);
+    let with = Doer { model: named(ask.model).or_else(|| d.model.clone()), ..d.clone() };
+    let (model, effort) = task_pick(&with, if ask.effort.is_some() { 0 } else { step }, profile, info, default);
+    let effort = match (ask.effort, ask.model) {
+        (Some(e), _) => Some(e.to_string()),
+        (None, Some(m)) => {
+            let levels = offers(Some(m));
+            effort.and_then(|e| if levels.contains(&e) { Some(e) } else { closest_effort(Some(&e), &levels) })
+        }
+        (None, None) => effort,
+    };
+    (model, effort)
+}
+
 /// What the choices share, read once.
 struct Look<'a> {
     slug: &'a str,
@@ -119,7 +144,7 @@ fn who_missing(w: &Who, row: Option<&Map<String, Value>>) -> bool {
 impl Tickets {
     /// What a new task of `planner`'s family holds from whoever does it: `provider`, `model`, `effort`, `teammate`,
     /// `teammateAt` and `teammatePrompt` (only those with a value). 404 for a teammate nobody has, 400 for one that runs
-    /// on another AI than the one asked for. Blocking (the teammate files, the AIs' model lists).
+    /// on another AI than the one asked for, or that can't use the model or effort asked for. Blocking (the teammate files, the AIs' model lists).
     pub fn task_seat(&self, slug: &str, planner: &Tk, profile: Option<&Map<String, Value>>, ask: TaskAsk) -> Result<Map<String, Value>, Refusal> {
         let who = self.team().map(|t| t.who(slug)).unwrap_or_default();
         let l = Look { slug, profile, who };
@@ -156,12 +181,20 @@ impl Tickets {
         };
         // The row's step counts for whoever does the task, also one the call names.
         let step = effort_step(row);
-        let ais = if step != 0 { self.team().map(|t| t.ais()).unwrap_or_default() } else { Vec::new() };
-        let claude_effort = |model: Option<&str>| {
-            let folder = profile.and_then(|p| text(p, "path"));
-            (doer.ai == CLAUDE).then(|| ClaudeDefaults::read(&Default::default(), folder.as_deref().map(Path::new)).effort(model)).flatten()
-        };
-        let (model, effort) = task_pick(&doer, step, profile, ais.iter().find(|a| a.id == doer.ai), claude_effort);
+        let picks = ask.model.is_some() || ask.effort.is_some();
+        let ais = if step != 0 || picks { self.team().map(|t| t.ais()).unwrap_or_default() } else { Vec::new() };
+        let folder = profile.and_then(|p| text(p, "path"));
+        let claude = std::cell::LazyCell::new(|| ClaudeDefaults::read(&Default::default(), folder.as_deref().map(Path::new)));
+        let offers = |model: Option<&str>| run_choice::offered(doer.ai, model, &ais, &claude);
+        let name = doer.name.as_deref().map(|n| run_choice::mention(&l.who, n)).unwrap_or_else(|| provider_name(doer.ai).to_string());
+        if let Some(m) = ask.model {
+            run_choice::check_model(&name, doer.ai, m, &ais).map_err(bad)?;
+        }
+        let claude_effort = |model: Option<&str>| (doer.ai == CLAUDE).then(|| claude.effort(model)).flatten();
+        let (model, effort) = pick_for(&doer, &ask, step, profile, ais.iter().find(|a| a.id == doer.ai), claude_effort, offers);
+        if let Some(e) = ask.effort {
+            run_choice::check_effort(&name, doer.ai, model.as_deref(), e, &offers(model.as_deref()), &ais).map_err(bad)?;
+        }
         let mut out = Map::new();
         let at = doer.name.is_some().then(now);
         let fields = [("provider", Some(doer.ai.to_string())), ("model", model), ("effort", effort), ("teammate", doer.name), ("teammateAt", at), ("teammatePrompt", doer.prompt)];
@@ -290,6 +323,28 @@ mod tests {
         is(pick(&doer("codex", Some("gpt-6.1-sol"), None), 1, json!({}), Some(&info)), "gpt-6.1-sol", "high");
         is(pick(&doer("codex", Some("gpt-6.1-mini"), Some("medium")), 1, json!({}), Some(&info)), "gpt-6.1-mini", "medium");
         is(pick(&doer("codex", None, Some("low")), -1, json!({}), Some(&info)), "-", "low");
+    }
+
+    #[test]
+    fn a_named_model_or_effort_is_for_that_task() {
+        let info = codex();
+        let run = |d: &Doer, model: Option<&str>, effort: Option<&str>, step: i64| {
+            let ask = TaskAsk { model, effort, ..Default::default() };
+            let (m, e) = pick_for(d, &ask, step, None, Some(&info).filter(|i| i.id == d.ai), |_| None, |m| if d.ai == CLAUDE { vec!["low".into(), "medium".into(), "high".into(), "max".into()] } else { info.efforts(m) });
+            (m.unwrap_or("-".into()), e.unwrap_or("-".into()))
+        };
+        let claude = doer("claude", Some("fable"), Some("high"));
+        is(run(&claude, Some("opus"), Some("max"), 0), "opus", "max");
+        is(run(&claude, None, Some("low"), 0), "fable", "low");
+        is(run(&claude, Some("opus"), None, 0), "opus", "high");
+        is(run(&claude, None, None, 1), "fable", "xhigh");
+        // The step leaves a named effort alone, and still moves the teammate's under a named model.
+        is(run(&claude, None, Some("low"), 1), "fable", "low");
+        is(run(&claude, Some("opus"), None, -1), "opus", "medium");
+        // The named model doesn't offer the teammate's effort: the closest it does.
+        is(run(&doer("claude", None, Some("xhigh")), Some("opus"), None, 0), "opus", "high");
+        is(run(&doer("codex", Some("gpt-6.1-sol"), Some("xhigh")), Some("gpt-6.1-mini"), None, 0), "gpt-6.1-mini", "medium");
+        is(run(&doer("codex", Some("gpt-6.1-sol"), None), None, Some("xhigh"), -1), "gpt-6.1-sol", "xhigh");
     }
 
     #[test]

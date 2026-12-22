@@ -14,6 +14,7 @@ use serde_json::{Map, Value};
 use super::default_model;
 use super::install::{self, Dirs};
 use super::models::{self, ClaudeModel};
+use crate::provider::catalog::EFFORTS;
 use crate::runs::model_versions::{KNOWN_VERSIONS, family_version, newer_version};
 
 /// The levels a settings file may hold (`max` is for one session only).
@@ -132,11 +133,30 @@ impl ClaudeDefaults {
 
     /// The effort of a run on `model`; None there: the user's own model, else the one Claude Code picks by itself.
     pub fn effort(&self, model: Option<&str>) -> Option<String> {
-        let full = match model.or(self.model.as_deref()) {
+        effort_of(&self.full(model)?, &self.files)
+    }
+
+    fn full(&self, model: Option<&str>) -> Option<String> {
+        Some(match model.or(self.model.as_deref()) {
             Some(m) => full_id(m, &self.list),
             None => plain(&self.list.iter().find(|m| m.usual)?.resolved),
+        })
+    }
+
+    /// The model of a run that names none: the user's own, else the one Claude Code picks by itself (None: not known).
+    pub fn usual_model(&self) -> Option<String> {
+        self.model.clone().or_else(|| Some(self.list.iter().find(|m| m.usual)?.resolved.clone()))
+    }
+
+    /// The effort levels `model` takes (none for an older model without them; every level for one the board has no rule for).
+    pub fn offered(&self, model: Option<&str>) -> Vec<String> {
+        let known = self.full(model).as_deref().and_then(known);
+        let (none, xhigh) = match known {
+            Some(Known::Without) => (true, false),
+            Some(Known::With { xhigh, .. }) => (false, xhigh),
+            None => (false, true),
         };
-        effort_of(&full, &self.files)
+        EFFORTS.iter().filter(|e| !none && (xhigh || **e != "xhigh")).map(|e| e.to_string()).collect()
     }
 
     /// Model name → effort for every name the board knows (aliases and full ids), without the ones it can't tell.
@@ -187,6 +207,18 @@ mod tests {
         assert_eq!(of(&d, "claude-haiku-4-5-20251001"), "-");
         // Nothing picks a model: the one Claude Code picks by itself.
         assert_eq!(d.effort(None).as_deref(), Some("medium"));
+    }
+
+    #[test]
+    fn a_model_offers_only_the_levels_it_takes() {
+        let d = defaults(json!({}), None);
+        let of = |m: &str| d.offered(Some(m)).join(" ");
+        for m in ["opus", "claude-opus-5-6", "fable", "saga"] {
+            assert_eq!(of(m), "low medium high xhigh max", "{m}");
+        }
+        assert_eq!(of("claude-opus-4-6"), "low medium high max");
+        assert_eq!(of("claude-haiku-4-5-20251001"), "");
+        assert_eq!(d.usual_model().as_deref(), Some("claude-opus-5-6"));
     }
 
     #[test]

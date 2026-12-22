@@ -2114,8 +2114,21 @@ Model and effort: always the teammate's own, else the board's setting for its AI
 The row's `effortStep` (-1 or 1) moves the effort one step along the levels that AI offers with that model, stopping at
 the ends; with no effort set it steps from the model's default effort, else the effort Claude Code uses
 for the model (below), else `medium`.
-A `model` or `effort` in a tool ticket's `POST /tickets` body is dropped: a main ticket names a teammate instead. A task
-whose teammate rests waits as a desk does (`waitsForAi.desk`). Setting `provider` to another AI on a task without a
+A `model` or `effort` in a tool ticket's `POST /tickets` body is for that one task: it is kept on the ticket and used by all its
+runs; the teammate, the settings and other tasks stay as they are (null or `""` names none). It is checked against the AI of
+the teammate worked out above, before anything is made: 400 for a model of another AI or one the AI doesn't list, and for an
+effort that AI doesn't offer with the task's model; `error` names the value, the teammate, its AI and what can be used instead. A named
+effort is used exactly: `effortStep` doesn't move it. With only a `model`, the effort is worked out as above and becomes the closest one
+that model offers (none when it takes no effort); with only an `effort`, the model stays the teammate's. A repeated call finds the task it made
+before (`reused: true`) only when the values it names match too; the same `planKey` with others is 400.
+The answer to a new or reused tool ticket carries `runsOn` (below) with `picked`: which of `"model"` and `"effort"` the call named (missing: neither).
+
+`GET /tickets/:id/runs-on`: 200 `{who, provider, model, modelName, modelDefault, effort, effortDefault, efforts}`, what the
+ticket's next run uses: its own values, else its teammate's, the board's, the AI's default. `who`: `"@painter"`, or the AI's name on
+a board without teammates. `modelDefault`, `effortDefault`: the ticket itself names none. `modelName`: the model as people say it.
+`model` or `effort` null: the board can't tell the default. `efforts`: the levels that model offers (empty: it takes none).
+
+A task whose teammate rests waits as a desk does (`waitsForAi.desk`). Setting `provider` to another AI on a task without a
 conversation takes the teammate off it. `sameReviewer` on tickets made before this is kept and unused.
 
 Claude's default effort: what Claude Code uses for a model when nobody picked an effort

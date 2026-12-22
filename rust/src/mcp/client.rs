@@ -216,6 +216,10 @@ impl Client {
     pub async fn get_ticket(&self, slug: &str, id: &str) -> R<Value> {
         self.get(&Self::t(slug, Some(id)), vec![]).await
     }
+    /// The model and effort the ticket's next run uses, defaults worked out.
+    pub async fn runs_on(&self, slug: &str, id: &str) -> R<Value> {
+        self.get(&format!("{}/runs-on", Self::t(slug, Some(id))), vec![]).await
+    }
     pub async fn get_family(&self, slug: &str, id: &str) -> R<Value> {
         self.get(&format!("{}/family", Self::t(slug, Some(id))), vec![]).await
     }

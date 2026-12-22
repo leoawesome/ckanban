@@ -58,6 +58,7 @@ pub fn ticket_text(tk: &Value, comments: &[Value], earlier: Option<(i64, String)
         None | Some(Value::Null) => "auto".into(),
         m => show(m),
     }));
+    lines.extend(run_lines(tk));
     if t(tk, "jobId") {
         lines.push(format!("job: {} (created by this one-time job; see list_jobs)", sh(tk, "jobId")));
     }
@@ -114,6 +115,52 @@ pub fn ticket_text(tk: &Value, comments: &[Value], earlier: Option<(i64, String)
         }
     }
     lines.join("\n")
+}
+
+/// A ticket's model and effort from `runsOn` (`GET .../runs-on`): (value, whether it is only the default). A value the
+/// board can't tell reads "unknown (...)".
+fn run_values(r: &Value) -> [(String, bool); 2] {
+    let model = s(r, "modelName").or(s(r, "model")).filter(|m| !m.is_empty());
+    let none = get(r, "efforts").and_then(Value::as_array).is_some_and(Vec::is_empty) && !t(r, "effort");
+    let effort = if none { Some("no effort levels") } else { s(r, "effort").filter(|e| !e.is_empty()) };
+    [
+        (model.unwrap_or("unknown (none is set, and the board can't tell the default)").to_string(), model.is_some() && t(r, "modelDefault")),
+        (effort.unwrap_or("unknown (none is set, and the board can't tell the default)").to_string(), effort.is_some() && !none && t(r, "effortDefault")),
+    ]
+}
+
+fn marked((value, default): &(String, bool)) -> String {
+    if *default { format!("{value} (default)") } else { value.clone() }
+}
+
+/// get_ticket's two lines.
+fn run_lines(tk: &Value) -> Vec<String> {
+    let r = get(tk, "runsOn").unwrap_or(&Value::Null);
+    if !r.is_object() {
+        // Only what the ticket itself says is known.
+        return ["model", "effort"].iter().map(|k| format!("{k}: {}", s(tk, k).filter(|v| !v.is_empty()).unwrap_or("unknown (none is set, and the board didn't say the default)"))).collect();
+    }
+    let [model, effort] = run_values(r);
+    vec![format!("model: {}", marked(&model)), format!("effort: {}", marked(&effort))]
+}
+
+/// create_ticket's sentence for a task: "Runs on @claude, Opus 5.6 at xhigh (picked for this task)."
+pub fn runs_on_text(tk: &Value) -> String {
+    let r = get(tk, "runsOn").unwrap_or(&Value::Null);
+    if !r.is_object() {
+        return "The board didn't say which model and effort it runs on: get_ticket shows them.".into();
+    }
+    let [model, effort] = run_values(r);
+    let has = |k: &str| arr(r, "picked").iter().any(|p| p.as_str() == Some(k));
+    let picked = match (has("model"), has("effort")) {
+        (true, true) => " (picked for this task)",
+        (true, false) => " (model picked for this task)",
+        (false, true) => " (effort picked for this task)",
+        _ => "",
+    };
+    let at = if effort.0 == "no effort levels" { ", which has no effort levels".to_string() } else if effort.0.starts_with("unknown") { format!(", effort {}", effort.0) } else { format!(" at {}", marked(&effort)) };
+    let model = if model.0.starts_with("unknown") { format!("model {}", model.0) } else { marked(&model) };
+    format!("Runs on {}, {model}{at}{picked}.", sh(r, "who"))
 }
 
 /// The run plan (`runPlan`, from set_plan) in one line, counted like the card's progress line (web
