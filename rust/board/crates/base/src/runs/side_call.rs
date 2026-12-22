@@ -28,7 +28,7 @@ pub struct SideCallInput {
     /// Structured output: the answer must match this JSON schema; the text is then that JSON.
     pub json_schema: Option<Value>,
     /// The board the call is for (its slug), when it has one: its "Short helper answers use" setting
-    /// (`helperProvider`) picks the AI (`extras::side_caller`). None: Claude.
+    /// (`helperProvider`) picks the AI when no teammate has the job (`extras::side_caller`). None: no board setting applies.
     pub board: Option<String>,
     /// The job the call belongs to ("alerts", "small"), whose teammate makes it (`team::jobs`). None: "small".
     pub job: Option<&'static str>,

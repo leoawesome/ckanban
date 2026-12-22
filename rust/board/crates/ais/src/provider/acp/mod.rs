@@ -61,6 +61,11 @@ fn last_error(events: &[Value]) -> Option<&str> {
 }
 
 impl Provider for AcpProvider {
+    /// Only `routines::grok_job` starts it; the teammate-notes calls refuse Gemini and Grok before they ask.
+    fn routine_program(&self) -> Option<String> {
+        self.dialect.program().map(|p| p.to_string_lossy().into_owned())
+    }
+
     fn id(&self) -> &'static str {
         self.dialect.id()
     }

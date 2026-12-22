@@ -1028,7 +1028,7 @@ for an unknown board.
 | GET | `/api/profiles` | | 200 `(Profile & {pathExists, running})[]` | |
 | POST | `/api/profiles` | `{name, path, baseBranch?, model?, effort?, ultracode?, provider?, codexModel?, codexEffort?, geminiModel?, geminiEffort?, grokModel?, grokEffort?, folderTurns?, workspace?: "worktree"\|"folder"}`; `~` expands | 201 `Profile` | 400 name, 400 not a directory, 400 effort, 400 provider/codexModel/codexEffort, 400 folder used by another board, 400 workspace |
 | GET | `/api/profiles/:slug` | | 200 `Profile` | 404 |
-| PATCH | `/api/profiles/:slug` | any of `name, path, baseBranch, model, mainModel, taskModels, provider, huddleProvider, helperProvider, codexModel, codexEffort, geminiModel, geminiEffort, grokModel, grokEffort, freshChatTokens, chrome, browsers, checkinOfferDismissed, effort, ultracode, copyFiles, setupCommand, cleanupCommand, doneCheck, keepAwake, folderTurns, lessUsed, artifacts, workspace, claudeAiConnectors, stallMinutes, setupDetected` | 200 `Profile` | 400 validation; 403 `chrome`/`browsers` from a run or huddle, `browsers` user only; 403 `doneCheck` from a run (an old `runCapUsd` is ignored like any unknown field); a changed `frontDeskProvider` user only (403); a changed model or effort of an AI (`model`, `effort`, `codexModel`...: what its own teammate works with) user only (403; sending what is saved passes); 400 `frontDeskProvider` or `helperProvider` `"codex"`/`"grok"` |
+| PATCH | `/api/profiles/:slug` | any of `name, path, baseBranch, model, mainModel, taskModels, provider, huddleProvider, helperProvider, codexModel, codexEffort, geminiModel, geminiEffort, grokModel, grokEffort, freshChatTokens, chrome, browsers, checkinOfferDismissed, effort, ultracode, copyFiles, setupCommand, cleanupCommand, doneCheck, keepAwake, folderTurns, lessUsed, artifacts, workspace, claudeAiConnectors, stallMinutes, setupDetected` | 200 `Profile` | 400 validation; 403 `chrome`/`browsers` from a run or huddle, `browsers` user only; 403 `doneCheck` from a run (an old `runCapUsd` is ignored like any unknown field); a changed `frontDeskProvider` user only (403); a changed model or effort of an AI (`model`, `effort`, `codexModel`...: what its own teammate works with) user only (403; sending what is saved passes); 400 a changed `helperProvider` `"gemini"` |
 | DELETE | `/api/profiles/:slug` | | 204 | 409 board has running tickets |
 | POST | `/api/profiles/:slug/detect-setup` | body ignored | 200 `SetupDetection` | |
 | POST | `/api/profiles/:slug/detect-check` | body ignored | 200 `{command, from}`: the done check the board suggests for the folder (`npm test`/`bun run test`/`pnpm test`/`yarn test` for a `test` script in package.json, `cargo test`, `go test ./...`, `pytest` or `uv run pytest`/`poetry run pytest`), `{command: "", from: null}` when none | |
@@ -1380,7 +1380,7 @@ then by name.
   }],
   "jobs": [
     { "id": "alerts", "kind": "alerts", "title": "Tells you what needs you", "note": "Alerts, the Inbox and summaries, for all boards", "scope": "global", "off": null, "who": "claude" },
-    { "id": "small", "kind": "small", "title": "Small jobs", "note": "Lessons from your corrections, simpler words, explanations, related tickets", "scope": "board", "off": null, "who": "gemini" },
+    { "id": "small", "kind": "small", "title": "Small jobs", "note": "Lessons from your corrections, simpler words, explanations, related tickets", "scope": "board", "off": null, "who": "codex" },
     { "id": "schedule:k3x9a2", "kind": "schedule", "title": "Weekly look", "note": "Every Monday at 09:00", "scope": "board", "off": null, "who": "claude", "enabled": true, "named": false }
   ]
 }
@@ -1432,9 +1432,14 @@ first, and each teammate's own in its `jobs`. `who` null: nobody does it, and `o
 - **Who does it**: the one picked, else the default teammate, else the first other one that is set up. A schedule: its
   own teammate, else the teammate of the AI it names, else the default (`named: false`). `GET /schedules` gives the same
   name as `runsAs`.
-- **Alert eligibility** uses `outsideJobs.can || outsideJobs.alerts`. Codex may take explicit alert and Small jobs assignments.
+- **Alert eligibility** uses `outsideJobs.can || outsideJobs.alerts`. Codex and Grok may take explicit alert and Small jobs assignments. Grok gets them only when the user picks it: a first setup, a move from older settings and the suggested taker of a handover never choose it.
   It receives the board's alert data only after confirming a temporary thread with no tools or environments.
-  Small jobs require `outsideJobs.can`. Codex explanations can read project text files without shell access. Grok is unavailable for both. Ineligible assignments return 409.
+  Small jobs require `outsideJobs.can`. Codex and Grok explanations can read project text files without shell access.
+  Grok gets the board's text only after a first made-up question showed that its own log lists no tools, inside a
+  macOS wall that allows no commands, no writes and no other files; if that can't be confirmed the job fails with the
+  reason and no other AI takes over. Gemini is unavailable for both: one of its tools can't be turned off. Ineligible
+  assignments return 409. A saved pick whose AI is no longer allowed stays saved: `who` names it, `off` says why, and
+  nobody does the job until the user picks again.
 - **On what**: the teammate's AI. A call on Claude keeps its own model (Haiku, Sonnet for the few
   that had it before); on another AI it gets that AI's light model, never more than the board's own setting for it. Its
   teammate out of usage: the call fails as it does at any limit. Its AI not signed in: the job is off with the reason.
@@ -2138,10 +2143,9 @@ the first AI that can run (Claude, Codex, Gemini, Grok; see "Teammates: AI, mode
 its teammate's own AI, model and effort and saves the AI it runs on as the participant's `provider` (see "Huddles: a
 helper's AI"); `huddleProvider` is the AI a helper falls back to when its own can't run. The old `frontDeskProvider` (the AI of the
 removed Telegram front desk) is ignored when sent; a saved one stays in `profile.json`, unused. `helperProvider`
-refuses `"codex"` and
-`"grok"` (400: both take outside text, and Codex runs shell commands with the network on even read only, Grok runs
-commands without asking); a saved one reads as Claude. A side call on Gemini is one short read-only run with no tools,
-on the board's model and effort for it, costing nothing on the board's dollar ledgers. A huddle helper on another AI
+refuses `"gemini"` (400: these jobs take outside text and Gemini can't turn all its tools off); a saved one stays saved
+and its side calls fail with that reason, never on another AI. `"codex"` and `"grok"` make their side calls through the
+same locked calls as a picked teammate (see "Alert eligibility"). A huddle helper on another AI
 shows `stepsNote` in its session view instead of steps, and the model it runs on.
 
 **PATCH body.** Any of: `status`, `title`, `body`, `expectedBody`, `mode`, `order`, `notice: null`, `dependsOn`,

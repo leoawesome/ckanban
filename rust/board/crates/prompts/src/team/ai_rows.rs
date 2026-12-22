@@ -609,7 +609,7 @@ impl Team {
             }
             // The older setting for short answers: the AI of the teammate that has the small jobs.
             let small = who.saved_job(super::jobs::SMALL).and_then(|r| r.get("provider")).and_then(Value::as_str).and_then(ai_id);
-            if let Some(ai) = small.filter(|ai| super::jobs::outside_refusal(ai).is_none() && *ai != board_pick(Some(p), HELPER_AI)) {
+            if let Some(ai) = small.filter(|ai| super::jobs::job_refusal(super::jobs::SMALL, ai).is_none() && *ai != board_pick(Some(p), HELPER_AI)) {
                 p.insert(HELPER_AI.into(), Value::from(ai));
             }
         })

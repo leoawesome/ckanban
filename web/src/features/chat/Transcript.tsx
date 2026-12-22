@@ -3,6 +3,7 @@ import { marked } from "marked";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { api, copy, type ActivityEntry } from "../../lib/api";
 import { ATTACHMENT_SRC, fileHref, fileKind, formatSize, opensInline } from "../../lib/attachText";
+import { keepInside } from "./outsideText";
 import { FileLinkContext } from "../../lib/fileLinkContext";
 import { TicketLinkContext, type TicketHit } from "../../lib/ticketLinkContext";
 import { ticketIdsIn } from "../board/ticketLinks";
@@ -42,8 +43,9 @@ const IMAGE_NAME = /\.(?:png|jpg|gif|webp)$/;
 /** Ticket ids to link (found ones) and the board the page shows; absent outside the app (no TicketLinkContext). */
 type TicketsShown = { found: ReadonlyMap<string, TicketHit>; board: string | null };
 
-function thumbnails(html: string, commands?: SlashCommand[] | null, handles?: string[], files?: Set<string>, drafts?: boolean, writing?: boolean, tickets?: TicketsShown): string {
+function thumbnails(html: string, commands?: SlashCommand[] | null, handles?: string[], files?: Set<string>, drafts?: boolean, writing?: boolean, tickets?: TicketsShown, guarded?: boolean): string {
   const doc = new DOMParser().parseFromString(html, "text/html");
+  if (guarded) keepInside(doc);
   if (commands?.length) mentionChips(doc, commands);
   if (handles?.length) handleChips(doc, handles);
   // Pasted images: the UI URL, or the absolute file path Claude was given in its prompt (seen in the chat history).
@@ -63,7 +65,7 @@ function thumbnails(html: string, commands?: SlashCommand[] | null, handles?: st
   if (files?.size) fileChips(doc, files);
   if (tickets) ticketChips(doc, tickets.found, tickets.board);
   foldPaths(doc);
-  diagramBlocks(doc, writing);
+  diagramBlocks(doc, writing, guarded);
   copyBars(doc);
   if (drafts) draftCards(doc);
   return doc.body.innerHTML;
@@ -352,8 +354,9 @@ const sameHits = (a: ReadonlyMap<string, TicketHit>, b: ReadonlyMap<string, Tick
 /**
  * `commands`: `/name` mentions of these render as chips (ticket descriptions). `handles`: `@handle` mentions (huddles).
  * `drafts`: Claude's replies, where a quote becomes a Draft card with its own Copy button.
+ * `guarded`: text written by alerts or Small jobs, where nothing may load from another address (outsideText.ts).
  */
-export function Markdown({ text, commands, handles, drafts }: { text: string; commands?: SlashCommand[] | null; handles?: string[]; drafts?: boolean }) {
+export function Markdown({ text, commands, handles, drafts, guarded }: { text: string; commands?: SlashCommand[] | null; handles?: string[]; drafts?: boolean; guarded?: boolean }) {
   const links = useContext(FileLinkContext);
   const clean = useMemo(() => DOMPurify.sanitize(marked.parse(text, { async: false, breaks: true }) as string, PURIFY), [text]);
   // Inside a ticket, paths of files that exist become chips; they show once the board says which exist.
@@ -380,7 +383,7 @@ export function Markdown({ text, commands, handles, drafts }: { text: string; co
   const board = tickets?.board ?? null;
   const shown = useMemo(() => (tickets && ids.length ? { found, board } : undefined), [tickets, ids.length > 0, found, board]);
   const writing = useMemo(() => endsInOpenFence(text), [text]);
-  const html = useMemo(() => thumbnails(clean, commands, handles, files, drafts, writing, shown), [clean, commands, handles?.join(" "), files, drafts, writing, shown]);
+  const html = useMemo(() => thumbnails(clean, commands, handles, files, drafts, writing, shown, guarded), [clean, commands, handles?.join(" "), files, drafts, writing, shown, guarded]);
   const [zoomed, setZoomed] = useState<HTMLElement | null>(null);
   // A photo opened from this text: the viewer steps through this message's photos.
   const [photos, setPhotos] = useState<{ srcs: string[]; at: number } | null>(null);

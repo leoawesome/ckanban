@@ -1157,7 +1157,9 @@ textarea { resize: vertical; font-size: var(--fs-md); }
 }
 .select-item.active { background: var(--surface-2); box-shadow: inset 3px 0 0 var(--accent); }
 .select-item.selected { font-weight: 600; }
-.select-item.disabled { opacity: 0.4; cursor: not-allowed; }
+/* Muted, never faded: its hint is the reason it can't be picked and has to be read. */
+.select-item.disabled { color: var(--muted); cursor: not-allowed; }
+.select-item.disabled .select-hint { font-family: inherit; }
 .select-item.first-footer { margin-top: var(--sp-2); position: relative; }
 .select-item.first-footer::before { content: ""; position: absolute; left: 4px; right: 4px; top: -3px; border-top: 1px solid var(--border); }
 .select-item.footer { color: var(--accent-text); font-weight: 600; }

@@ -16,7 +16,7 @@ use crate::index::view::attention_of;
 use crate::provider::{conversation_provider, known_provider};
 use crate::schedules::{cron, runs_on};
 use crate::team::ai_rows::runs_on as settle;
-use crate::team::jobs::{ALERTS, SMALL, job_refusal};
+use crate::team::jobs::{ALERTS, SMALL, job_off};
 use crate::team::layers::Level;
 use crate::team::removal::{Holds, Target};
 
@@ -29,7 +29,7 @@ pub struct Item {
     /// The schedule's or ticket's id.
     pub id: String,
     pub desk: bool,
-    /// It reads text from outside (`NO_OUTSIDE_TEXT`): with nobody who may take it, it goes off instead of holding the
+    /// It reads text from outside (`provider::outside_refusal`): with nobody who may take it, it goes off instead of holding the
     /// deletion up.
     pub outside: bool,
     pub takers: Vec<String>,
@@ -128,9 +128,14 @@ impl Teammates {
         let next = out.defaults.first().cloned();
         let default_of = |b: &str| if out.holds.default_on.iter().any(|x| x == b) { next.clone() } else { self.team.who(b).default().and_then(|r| r.get("name")).and_then(Value::as_str).map(str::to_string) };
         let mut items = Vec::new();
+        let ais = self.team.ais();
         let mut job = |key: String, board: Option<&str>, kind: &str, title: &str, note: &str| {
             let takers = self.team.takers(t, board, Some(kind));
-            let suggested = self.suggest(board.unwrap_or(&slug), &takers, default_of(board.unwrap_or(&slug)).as_deref());
+            // One on Grok can take it, but only when the user picks it (`provider::ONLY_WHEN_PICKED`).
+            let at = board.unwrap_or(&slug);
+            let who = self.team.who(at);
+            let free: Vec<String> = takers.iter().filter(|n| who.get(n).is_some_and(|r| settle(r, &ais)["provider"] != crate::provider::GROK)).cloned().collect();
+            let suggested = self.suggest(at, &free, default_of(at).as_deref());
             items.push(Item { key, board: board.map(str::to_string), id: kind.to_string(), desk: false, outside: true, takers, suggested, view: object(json!({ "kind": kind, "title": title, "note": note })) });
         };
         if out.holds.alerts {
@@ -302,7 +307,7 @@ impl Teammates {
                 v["canWork"] = json!(w.can);
                 v["restsTill"] = json!(w.rests_till);
                 v["why"] = json!(w.why);
-                v["outsideJobs"] = json!(job_refusal(SMALL, r.get("provider").and_then(Value::as_str).unwrap_or("")));
+                v["outsideJobs"] = json!(job_off(SMALL, r.get("provider").and_then(Value::as_str).unwrap_or("")));
                 out.push(v);
             }
         }

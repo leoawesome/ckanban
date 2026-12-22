@@ -36,7 +36,7 @@ use super::layers;
 use super::store::{Team, WRITES};
 use super::who::{DEFAULT_KEY, JOBS_KEY, TEAMMATES_FILE, Who};
 use crate::provider::choice::ai_id;
-use crate::provider::{CLAUDE, HELPER_AI, HUDDLE_AI, PROVIDER_IDS, board_pick, catalog::provider_setting_keys};
+use crate::provider::{CLAUDE, GEMINI, GROK, HELPER_AI, HUDDLE_AI, PROVIDER_IDS, board_pick, catalog::provider_setting_keys};
 
 pub const MOVED_FILE: &str = "teammates-moved.json";
 const PRESETS: &str = "huddle-presets.json";
@@ -347,7 +347,9 @@ fn steps(ctx: &Ctx, boards: &[BoardRows], moving: &[usize], set_up: &[usize], wa
     let saved = read_object_strict(&team.dir.root.join(TEAMMATES_FILE))?.unwrap_or_default();
     let all_default = saved.get("default").and_then(Value::as_str).map(str::to_string).or_else(|| named(&global, most_common(&start, rank)?));
     let saved_jobs = saved.get("jobs").and_then(Value::as_object).cloned().unwrap_or_default();
-    let all_job = |k: &str, ai: Option<&str>| saved_jobs.get(k).and_then(Value::as_str).map(str::to_string).or_else(|| named(&global, ai?)).or_else(|| all_default.clone());
+    // Nobody picked it: never a teammate on Gemini or Grok (`provider::ONLY_WHEN_PICKED`; Codex keeps what the move gave it).
+    let fits = |n: &String| global.choice(n).is_some_and(|r| !matches!(super::jobs::ai_of_row(r), GEMINI | GROK));
+    let all_job = |k: &str, ai: Option<&str>| saved_jobs.get(k).and_then(Value::as_str).map(str::to_string).or_else(|| named(&global, ai?)).or_else(|| all_default.clone().filter(fits));
     let all_alerts = all_job("alerts", Some(CLAUDE));
     let all_small = all_job("small", most_common(&small, rank));
     for ((b, start), small) in boards.iter().zip(&start).zip(&small) {

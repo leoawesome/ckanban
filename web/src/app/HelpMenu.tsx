@@ -152,7 +152,7 @@ export function HelpCardView({ card }: { card: HelpCard }) {
   return (
     <div className="help-card">
       <h5>{heading(card.kind)}</h5>
-      <Markdown text={card.text} />
+      <Markdown text={card.text} guarded />
       <CardMeta card={card} />
     </div>
   );

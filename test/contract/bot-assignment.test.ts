@@ -205,9 +205,13 @@ test("CLI and MCP pick saved IDs, board defaults and alerts reject stale or rest
         settings: { provider: "claude" },
       });
       expect(refused.text).toContain("preview");
-      // Grok can't read text from outside, so it can't watch the alerts; Codex can when it is picked.
-      const grok = (await d.api("POST", p + "/teammates/create", { name: "reader", provider: "grok", scope: "global" })).data.teammate.name;
-      expect((await d.api("PUT", p + "/jobs", { jobs: { alerts: grok } })).status).toBe(409);
+      // Gemini can't turn all its tools off, so it can't watch the alerts; Codex and Grok can when they are picked.
+      const gemini = (await d.api("POST", p + "/teammates/create", { name: "reader", provider: "gemini", scope: "global" })).data.teammate.name;
+      const no = await d.api("PUT", p + "/jobs", { jobs: { alerts: gemini } });
+      expect(no.status).toBe(409);
+      expect(no.data.error).toContain("Gemini can't turn all its tools off");
+      const grok = (await d.api("POST", p + "/teammates/create", { name: "bird", provider: "grok", scope: "global" })).data.teammate.name;
+      expect((await d.api("PUT", p + "/jobs", { jobs: { alerts: grok, small: grok } })).status).toBe(200);
       expect((await d.api("PUT", p + "/jobs", { jobs: { alerts: writer } })).status).toBe(200);
       expect((await d.api("PUT", p + "/jobs", { jobs: { alerts: bot, small: bot } })).status).toBe(200);
       expect((await d.api("POST", p + "/teammates/default", { name: writer, scope: "board" })).data.default).toBe(writer);

@@ -19,7 +19,7 @@ type Input<'a> = Option<(&'a str, Value)>;
 const ISOLATION: Failure = Unavailable("Codex must confirm an isolated temporary thread. Update Codex or choose Claude.");
 pub(super) async fn call(w: &Worker<'_>, outside: bool, input: Input<'_>, usage: &mut Usage) -> Result<String, Failure> {
     let a = &w.agent;
-    if outside && NO_OUTSIDE_TEXT.contains(&a.provider) {
+    if outside && matches!(a.provider, CODEX | GROK) {
         return Err(Unavailable("Codex and Grok cannot process outside text."));
     }
     match a.provider {

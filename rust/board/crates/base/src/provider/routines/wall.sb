@@ -1,0 +1,21 @@
+(version 1)
+(allow default)
+; Only Grok itself, its own runtime and the shell that starts its background service.
+(deny process-exec*)
+(allow process-exec* (literal (param "BIN")) (literal "/bin/sh") (literal "/bin/bash") (subpath (param "RUN")))
+; Writes stay in the call's own folder and Grok's saved sign-in (it renews it). SETUP is Grok's runtime, shared by all
+; calls, while the check unpacks it; for the call with the job's text it is the call's own folder, so nothing in that
+; text can change a program the next call runs.
+(deny file-write*)
+(allow file-write* (subpath (param "ROOM")) (subpath (param "SETUP")) (subpath "/dev"))
+(allow file-write* (regex (string-append "^" (regex-quote (param "AUTH")) "/(\\.?auth[^/]*|\\.tmp[A-Za-z0-9]+)$")))
+; Nobody's files can be read: not the home folder, other temp folders or other disks.
+(deny file-read-data (subpath "/Users") (subpath (param "HOME")) (subpath "/private/tmp") (subpath "/private/var/folders") (subpath "/Volumes"))
+(allow file-read-data (subpath (param "ROOM")) (subpath (param "RUN")) (literal (param "BIN")))
+(allow file-read-data (regex (string-append "^" (regex-quote (param "AUTH")) "/\\.?auth[^/]*$")))
+; Nothing on this computer can be called: no local address, and no socket file of another program (Docker, a sign-in
+; helper) except the one macOS looks names up with. The internet stays open: Grok needs it to answer.
+(deny network-outbound (remote ip "localhost:*"))
+(deny network-outbound (remote unix-socket))
+(allow network-outbound (remote unix-socket (subpath (param "ROOM"))))
+(allow network-outbound (literal "/private/var/run/mDNSResponder"))

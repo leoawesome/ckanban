@@ -12,7 +12,7 @@ use super::presets;
 use super::store::{Fail, Team, WRITES};
 use super::who::Who;
 use crate::provider::choice::ai_id;
-use crate::provider::{NO_OUTSIDE_TEXT, PROVIDER_IDS, provider_name};
+use crate::provider::{CLAUDE, CODEX, PROVIDER_IDS, provider_name};
 
 /// The longest name a nameplate takes (`avatars.json` keeps the same for an AI's name).
 const MAX_LABEL: usize = 24;
@@ -111,15 +111,19 @@ impl Team {
         for other in also.iter().filter(|o| **o != ai) {
             self.ensure_ai(slug, other)?;
         }
-        // The jobs that read text from outside never run on an AI that may run commands with it: another that joined has them.
-        let small = std::iter::once(&ai).chain(&also).find(|a| !NO_OUTSIDE_TEXT.contains(a)).unwrap_or(&ai);
-        let small = self.who(slug).name_of_ai(small);
+        // The jobs that read text from outside go to Claude when it joined, else to the first one when that is Codex. Never
+        // to Gemini or Grok by themselves: nobody has them then, until the user picks (`provider::ONLY_WHEN_PICKED`).
+        let claude = (ai == CLAUDE || also.contains(&CLAUDE)).then(|| self.who(slug).name_of_ai(CLAUDE));
+        let first = matches!(ai, CLAUDE | CODEX).then(|| handle.clone());
+        let (alerts, small) = (first.clone().or_else(|| claude.clone()), claude.or(first));
         {
             let _w = WRITES.lock();
             self.patch_global(|m| {
                 let mut jobs = m.get("jobs").and_then(Value::as_object).cloned().unwrap_or_default();
-                for (k, v) in [("alerts", &handle), ("small", &small)] {
-                    jobs.entry(k).or_insert(json!(v));
+                for (k, v) in [("alerts", &alerts), ("small", &small)] {
+                    if let Some(v) = v {
+                        jobs.entry(k).or_insert(json!(v));
+                    }
                 }
                 m.insert("jobs".into(), Value::Object(jobs));
             })?;

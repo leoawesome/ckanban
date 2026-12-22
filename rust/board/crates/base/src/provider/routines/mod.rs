@@ -2,10 +2,12 @@
 //! The collector labels outside text transitively, excludes roles and supplies only
 //! new owner messages after its cursor and forget cutoff. Recheck every revision
 //! and tombstone before applying a draft. Never apply additions to general notes.
+mod grok;
 mod project;
 mod transport;
+pub use grok::grok_job;
 pub use transport::codex_job;
-use super::{CLAUDE, CODEX, GEMINI, GROK, NO_OUTSIDE_TEXT, Providers};
+use super::{CLAUDE, CODEX, GEMINI, GROK, Providers};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 

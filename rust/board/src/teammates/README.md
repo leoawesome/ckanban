@@ -6,7 +6,8 @@ the top crate because it needs runs, huddles, schedules and the helper together.
 "Jobs", "Right now", "Deleting a teammate". Tests: `test/contract/teammates-delete.test.ts`.
 
 - `mod.rs`: `Teammates`, the routes (`claims`, `answer`), and who does the alerts job now, told to the helper
-  (`look_at_alerts`, every 15 s and after each change).
+  (`look_at_alerts`, every 15 s and after each change). Who may take alerts and Small jobs, and the reason when not, is
+  `prompts/src/team/jobs.rs` (`job_refusal`, `job_off`); a refused saved pick stays saved and shows the reason.
 - `jobs.rs`: the board's jobs and `PUT jobs`. Who does one and on what AI: `team/jobs.rs` (`Team::job_run`), which
   `extras::side_caller` asks before each background call. A new background call names its job in `SideCallInput::job`.
 - `now.rs`: places and counts, from memory only (`BoardList::seated`, the live runs, `Huddles::seats`,

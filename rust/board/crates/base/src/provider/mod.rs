@@ -103,29 +103,28 @@ pub const HUDDLE_AI: &str = "huddleProvider";
 pub const HELPER_AI: &str = "helperProvider";
 pub const HELPER_AI_KEYS: [&str; 2] = [HUDDLE_AI, HELPER_AI];
 
-/// AIs short helper answers can't run on: they take outside text (emails, issues, chat replies), so they must not run
-/// shell commands. Codex runs read-only shell commands with the network on
-/// even in its read-only sandbox (it could read a secret file and send it out), and Grok runs commands without asking.
-pub const NO_OUTSIDE_TEXT: [&str; 2] = [CODEX, GROK];
+/// AIs that get the jobs that read text from outside (emails, issues, chat replies) only when somebody picks one of their
+/// teammates: the board never gives them these jobs by itself. Their ordinary runs can run commands, so a picked one works
+/// through its own locked call (`routines::codex_job`, `routines::grok_job`).
+pub const ONLY_WHEN_PICKED: [&str; 3] = [CODEX, GEMINI, GROK];
+
+/// Why no teammate on `ai` can have a job that reads text from outside, picked or not; None when it can. Gemini: `agy` 1.6.2
+/// keeps `manage_task` (it lists, stops and types into background commands) on in every mode it has (22 Dec 2026).
+pub fn outside_refusal(ai: &str) -> Option<&'static str> {
+    (ai == GEMINI).then_some("Gemini can't turn all its tools off")
+}
 
 /// Why `id` can't be picked for the board setting `key`, if it can't.
 pub fn pick_refusal(key: &str, id: &str) -> Option<String> {
-    if !NO_OUTSIDE_TEXT.contains(&id) {
-        return None;
-    }
-    let what = match key {
-        HELPER_AI => "small jobs",
-        _ => return None,
-    };
-    let why = if id == GROK { "it runs commands without asking" } else { "it runs shell commands with the network on even when read only" };
-    Some(format!("{} can't run {what}: {why}, and {what} read text from outside. Pick Claude or Gemini.", provider_name(id)))
+    let why = outside_refusal(id).filter(|_| key == HELPER_AI)?;
+    Some(format!("{} can't do small jobs: they read text from outside, and {why}. Pick Claude, Codex or Grok.", provider_name(id)))
 }
 
-/// The AI a board's setting `key` (`HELPER_AI_KEYS`) picks: its id, else Claude (also for an AI it can't use).
+/// The AI a board's setting `key` (`HELPER_AI_KEYS`) picks: its id, else Claude. One that can't do it any more stays the
+/// pick (`pick_refusal` says why it doesn't work); it is never swapped for another AI.
 pub fn board_pick(profile: Option<&Map<String, Value>>, key: &str) -> &'static str {
     let id = profile.and_then(|p| p.get(key)).and_then(Value::as_str).unwrap_or("");
-    let id = PROVIDER_IDS.iter().copied().find(|p| *p == id).unwrap_or(CLAUDE);
-    if pick_refusal(key, id).is_some() { CLAUDE } else { id }
+    PROVIDER_IDS.iter().copied().find(|p| *p == id).unwrap_or(CLAUDE)
 }
 
 /// The board's model and effort for an AI other than Claude (`codexModel`/`codexEffort`...), each None for the AI's own

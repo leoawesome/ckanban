@@ -117,7 +117,7 @@ describe("only the user changes \"Who does tasks\" and the AI of meetings and sm
     const url = `http://127.0.0.1:${new URL(d.url).port}`;
     // A row names a teammate or an effort step; the older model and effort are dropped, so they would change nothing.
     const tasks = { review: { teammate: defaultId, effortStep: 1 } };
-    const changes: object[] = [{ taskModels: tasks }, { huddleProvider: "codex" }, { helperProvider: "gemini" }, { provider: "claude" }];
+    const changes: object[] = [{ taskModels: tasks }, { huddleProvider: "codex" }, { helperProvider: "grok" }, { provider: "claude" }];
     const patch = (body: object) => `curl -s -m 60 -o /dev/null -w '%{http_code} ' -X PATCH -H 'content-type: application/json' -d '${JSON.stringify(body)}' "${url}${P}"`;
     const board = async () => (await d.api("GET", P)).data;
     const unchanged = async () => {
@@ -138,10 +138,10 @@ describe("only the user changes \"Who does tasks\" and the AI of meetings and sm
     }
     await unchanged();
     // The user's terminal (this test process) changes them; then a job resending what is saved passes.
-    expect((await d.api("PATCH", P, { taskModels: tasks, huddleProvider: "codex", helperProvider: "gemini" })).status).toBe(200);
+    expect((await d.api("PATCH", P, { taskModels: tasks, huddleProvider: "codex", helperProvider: "grok" })).status).toBe(200);
     const saved = await board();
     expect(saved.taskModels.review).toMatchObject(tasks.review);
-    const again = { taskModels: saved.taskModels, huddleProvider: "codex", helperProvider: "gemini" };
+    const again = { taskModels: saved.taskModels, huddleProvider: "codex", helperProvider: "grok" };
     expect(await job("Same again", patch(again))).toEqual(["200"]);
     expect((await d.api("PATCH", P, again, { "x-ckanban-run": `${SLUG}/${t.id}` })).status).toBe(200);
     // The board's page: the Settings "Who does tasks" rows and the AI pickers save.

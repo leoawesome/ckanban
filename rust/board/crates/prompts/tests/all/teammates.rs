@@ -640,6 +640,33 @@ fn the_first_teammate_is_the_default_everywhere_under_the_name_it_got() {
     assert_eq!(files(root), before);
 }
 
+/// Alerts and small jobs read text from outside: setup and the one-time move never give them to Grok or Gemini.
+#[test]
+fn nothing_automatic_gives_a_job_that_reads_outside_text_to_grok_or_gemini() {
+    let jobs = |body: Value| {
+        let tmp = tempfile::tempdir().unwrap();
+        let team = new_folder(tmp.path(), json!({}));
+        assert_eq!(call(&team, "POST", "profiles/a/teammates/first", body).0, 201);
+        read(&tmp.path().join("teammates.json"))["jobs"].clone()
+    };
+    for ai in ["grok", "gemini"] {
+        assert_eq!(jobs(json!({ "ai": ai })), json!({}));
+        assert_eq!(jobs(json!({ "ai": ai, "also": ["codex"] })), json!({}));
+        assert_eq!(jobs(json!({ "ai": ai, "also": ["claude"] })), json!({ "alerts": "claude", "small": "claude" }));
+    }
+    assert_eq!(jobs(json!({ "ai": "codex", "also": ["grok", "claude"] })), json!({ "alerts": "codex", "small": "claude" }));
+
+    // A Mac with only Grok, moved: its teammate is the default and has no such job. Codex keeps what the move gave it.
+    for (ai, want) in [("grok", json!({})), ("codex", json!({ "alerts": "codex", "small": "codex" }))] {
+        let tmp = tempfile::tempdir().unwrap();
+        board(tmp.path(), "a", json!({ "provider": ai }));
+        let team = Team::new(tmp.path());
+        move_boards(&team, &InUse { ready: vec![ai], tickets: &|_: &str| HashSet::from([ai.to_string()]) }, &mut |_| true).unwrap();
+        let saved = read(&tmp.path().join("teammates.json"));
+        assert_eq!((&saved["default"], &saved["jobs"]), (&json!(ai), &want));
+    }
+}
+
 #[test]
 fn a_second_ai_joins_and_a_board_that_picked_another_ai_keeps_it() {
     let tmp = tempfile::tempdir().unwrap();

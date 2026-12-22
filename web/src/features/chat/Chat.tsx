@@ -850,7 +850,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           if (blankReply(e, !!cards.get(e.uuid)?.length)) return null;
           return (
             <Turn key={e.uuid} entry={e.uuid} start={l.start} at={e.at} className={inherited}>
-              {!!shown() && <div className="reply-text"><Markdown text={shown()} drafts /></div>}
+              {!!shown() && <div className="reply-text"><Markdown text={shown()} drafts guarded={simpler.textFor(e.uuid) !== null} /></div>}
               {replyText(e.text) && (
                 <ReplyActions text={shown} simpler={simplifiable(e) ? simpler.link(e.uuid) : undefined}
                   newest={newest} lastOfTurn={l.lastReply} active={simpler.active(e.uuid)} />

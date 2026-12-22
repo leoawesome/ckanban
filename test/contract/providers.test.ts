@@ -133,10 +133,10 @@ describe("the board's AI settings", () => {
   test("the helpers' AI picks are checked and saved; Claude saves as null; an old frontDeskProvider is ignored", async () => {
     const user = (body: unknown) => asUser(d.url, "PATCH", P, body);
     expect((await d.api("PATCH", P, { huddleProvider: "gpt" })).data.error).toContain("huddleProvider: \"gpt\" is not an AI");
-    expect((await user({ helperProvider: "codex" })).data.error).toContain("Codex can't run small jobs");
-    const ok = await user({ huddleProvider: "grok", helperProvider: "gemini" });
+    expect((await user({ helperProvider: "gemini" })).data.error).toContain("Gemini can't do small jobs");
+    const ok = await user({ huddleProvider: "gemini", helperProvider: "grok" });
     expect(ok.status).toBe(200);
-    expect(ok.data).toMatchObject({ huddleProvider: "grok", helperProvider: "gemini" });
+    expect(ok.data).toMatchObject({ huddleProvider: "gemini", helperProvider: "grok" });
     // The front desk's AI pick went with Telegram: an older page that still sends it saves nothing for it.
     const old = await d.api("PATCH", P, { frontDeskProvider: "codex", name: "AI" });
     expect(old.status).toBe(200);

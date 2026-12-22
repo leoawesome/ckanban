@@ -20,6 +20,7 @@ use futures_util::future::BoxFuture;
 use parking_lot::Mutex;
 
 use crate::core::Core;
+use crate::provider;
 use crate::runs::side_call::{SideCallInput, SideCallResult};
 use crate::team::jobs::{JobRun, SMALL};
 
@@ -29,7 +30,10 @@ pub type SideFn = Arc<dyn Fn(SideCallInput) -> BoxFuture<'static, SideCallResult
 /// The real side caller: each background call runs as the teammate that has its job (`SideCallInput::job`, "small" when
 /// it names none), on that teammate's AI (`Team::job_run`). Claude keeps the model the call asks for. Nobody
 /// to do it: an error without a call. Without teammates to ask (no `team`, a board that isn't moved yet): Claude, or the
-/// AI the call's board picks for short answers (`helperProvider`) with the board's model and effort for it.
+/// AI the call's board picks for short answers (`helperProvider`) with the board's model and effort for it, by the same rules.
+///
+/// These calls read text from outside, so each AI has exactly one way in, and a call that can't go that way is an error:
+/// it never goes to another AI or to an AI's ordinary connection (`Provider::side_call` of Codex, Gemini or Grok).
 pub fn side_caller(team: Option<Arc<crate::team::Team>>) -> SideFn {
     let claude_bin = std::env::var("CKANBAN_CLAUDE_BIN").ok().filter(|b| !b.is_empty()).unwrap_or_else(|| "claude".into());
     let providers = crate::provider::Providers::new(claude_bin);
@@ -38,8 +42,16 @@ pub fn side_caller(team: Option<Arc<crate::team::Team>>) -> SideFn {
         Box::pin(async move {
             let (board, job) = (i.board.clone(), i.job.unwrap_or(SMALL));
             // The AIs' states and a few small files (never a walk), off the runtime.
-            let run = tokio::task::spawn_blocking(move || match team.map(|t| t.job_run(board.as_deref(), job)) {
-                Some(JobRun::Settings) | None => (JobRun::Settings, board.as_deref().and_then(board_profile)),
+            let run = tokio::task::spawn_blocking(move || match team.as_ref().map(|t| t.job_run(board.as_deref(), job)) {
+                Some(JobRun::Settings) | None => {
+                    let profile = board.as_deref().and_then(board_profile);
+                    let ai = provider::board_pick(profile.as_ref(), provider::HELPER_AI);
+                    let choice = match &team {
+                        Some(t) => t.job_model(profile.as_ref(), ai),
+                        None => provider::board_model(profile.as_ref(), ai),
+                    };
+                    (JobRun::Settings, Some((ai, choice)))
+                }
                 Some(run) => (run, None),
             })
             .await;
@@ -53,19 +65,24 @@ pub fn side_caller(team: Option<Arc<crate::team::Team>>) -> SideFn {
                     }
                     (seat.ai, Some(seat.card))
                 }
-                Ok((JobRun::Settings, profile)) => {
-                    let ai = crate::provider::board_pick(profile.as_ref(), crate::provider::HELPER_AI);
-                    if ai != crate::provider::CLAUDE {
-                        (i.model, i.effort) = crate::provider::board_model(profile.as_ref(), ai);
+                Ok((JobRun::Settings, pick)) => {
+                    let (ai, choice) = pick.unwrap_or((provider::CLAUDE, (None, None)));
+                    if let Some(why) = provider::pick_refusal(provider::HELPER_AI, ai) {
+                        return SideCallResult::Err { error: why, cost_usd: None };
+                    }
+                    if ai != provider::CLAUDE {
+                        (i.model, i.effort) = choice;
                     }
                     (ai, None)
                 }
             };
-            if ai == crate::provider::CODEX {
-                return crate::provider::routines::codex_job(&providers, i).await.by(by);
+            match ai {
+                provider::CLAUDE => providers.claude().side_call(i).await,
+                provider::CODEX => provider::routines::codex_job(&providers, i).await,
+                provider::GROK => provider::routines::grok_job(&providers, i).await,
+                other => SideCallResult::Err { error: format!("{} can't do this job.", provider::provider_name(other)), cost_usd: None },
             }
-            let provider = providers.get(ai).unwrap_or_else(|| providers.claude());
-            provider.side_call(i).await.by(by)
+            .by(by)
         })
     })
 }

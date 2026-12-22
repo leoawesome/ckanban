@@ -115,8 +115,8 @@ test("long handles stay stable and management changes only existing teammates", 
     await act("undo_delete", { id: removed.deleted.id });
     expect((await looks()).contrast).toMatchObject({ animal: "fox", tile: "teal" });
     await act("default", { ...who, scope: "board" });
-    // Grok can't read text from outside, so it is refused; Codex and Claude can.
-    await act("edit", { ...who, settings: { provider: "grok" } });
+    // Gemini can't turn all its tools off, so it is refused; Claude, Codex and Grok can.
+    await act("edit", { ...who, settings: { provider: "gemini" } });
     expect((await m.call("manage_teammate", { action: "jobs", jobs: { small: "contrast" } })).isError).toBe(true);
     await act("edit", { ...who, settings: { provider: "claude" } });
     await act("jobs", { jobs: { small: "contrast" }, scope: "board" });

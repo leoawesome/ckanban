@@ -7,7 +7,7 @@ import { setLearnedVersions, type ClaudeDefaults, type ProviderId, type TaskMode
 import type { TicketKind } from "../family/family";
 import { boardAiEffort, boardAiModel } from "../../lib/aiModels";
 import { api, type Profile, type RepoKind, type SetupDetection, type Workspace } from "../../lib/api";
-import { HELPER_PICKS, NO_OUTSIDE_TEXT, OTHER_AIS, type AiDefaults, type HelperAis, type HelperKey } from "./AiSection";
+import { HELPER_PICKS, OTHER_AIS, type AiDefaults, type HelperAis, type HelperKey } from "./AiSection";
 import { boardFields, changes, type FieldProblem } from "./boardSettingsText";
 import { meaningful, setStep, setWho, type EffortStep } from "./taskWho";
 import type { BoardTeammates } from "../../lib/api/types/teammates";
@@ -49,13 +49,9 @@ export function useBoardForm(profile: Profile | null, inherited?: TaskModels | n
   const [boardAi, setBoardAi] = useState<ProviderId>(profile?.provider ?? "claude");
   const [aiDefaults, setAiDefaults] = useState<AiDefaults>(() => Object.fromEntries(OTHER_AIS.map((id) =>
     [id, { model: boardAiModel(profile, id) ?? "", effort: boardAiEffort(profile, id) ?? "" }])) as AiDefaults);
-  // A saved pick the server no longer allows (Codex or Grok for short answers) runs as Claude: show
-  // Claude, so the screen says what runs and Save clears it.
+  // A saved pick that can't do the job any more is shown as saved: its option says why it doesn't work.
   const [helperAis, setHelperAis] = useState<HelperAis>(() => {
-    const pick = (key: HelperKey): ProviderId => {
-      const v = profile?.[key] ?? "claude";
-      return key !== "huddleProvider" && NO_OUTSIDE_TEXT.includes(v) ? "claude" : v;
-    };
+    const pick = (key: HelperKey): ProviderId => profile?.[key] ?? "claude";
     return { huddleProvider: pick("huddleProvider"), helperProvider: pick("helperProvider") };
   });
   const [freshText, setFreshText] = useState(profile?.freshChatTokens ? String(Math.round(profile.freshChatTokens / 1000)) : "");

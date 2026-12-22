@@ -23,7 +23,7 @@ fn read(p: &Path) -> Value {
     fs::read_to_string(p).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null)
 }
 
-/// Every AI set up but Grok; Gemini has a light model.
+/// The AIs in the list set up; Gemini has a light model.
 struct Ais(Vec<&'static str>);
 impl AiSource for Ais {
     fn ais(&self) -> Vec<AiInfo> {
@@ -88,9 +88,8 @@ fn a_job_runs_on_its_teammate_s_ai_with_a_light_model() {
     let w = world(&["claude", "codex", "gemini"]);
     let s = w.seat(Some("a"), "small");
     assert_eq!((s.name.as_str(), s.ai, s.model, s.effort), ("claude", "claude", None, None), "Claude's calls keep their own model");
-    w.team.set_job("a", "small", "gem", Level::Board).unwrap();
-    let s = w.seat(Some("a"), "small");
-    assert_eq!((s.name.as_str(), s.ai, s.model.as_deref(), s.effort.as_deref()), ("gem", "gemini", Some("gemini-4-flash"), Some("low")));
+    w.team.set_job("a", "small", "hoot", Level::Board).unwrap();
+    assert_eq!((w.seat(Some("a"), "small").name.as_str(), w.seat(Some("a"), "small").ai), ("hoot", "codex"));
     assert_eq!(w.seat(Some("b"), "small").name, "claude", "only board a's");
     w.team.set_job("a", "alerts", "nova", Level::Board).unwrap();
     assert_eq!(w.seat(None, "alerts").ai, "claude", "obsolete pin has no effect");
@@ -99,17 +98,64 @@ fn a_job_runs_on_its_teammate_s_ai_with_a_light_model() {
 }
 
 #[test]
-fn codex_needs_an_explicit_assignment_and_grok_stays_blocked() {
+fn codex_and_grok_need_an_explicit_assignment_and_gemini_is_refused() {
     let w = world(&["claude", "codex", "gemini", "grok"]);
     write(&w.at("profiles/a/huddle-presets.json"), json!([{ "name":"bird", "prompt":"Help.", "provider":"grok", "providerPicked":true }]));
-    let e = w.team.set_job("a", "small", "bird", Level::Board).unwrap_err();
-    assert!(e.status == 409 && e.message.contains("Grok"));
+    for (job, level) in [("small", Level::Board), ("alerts", Level::Global)] {
+        let e = w.team.set_job("a", job, "gem", level).unwrap_err();
+        assert!(e.status == 409 && e.message.contains("Gemini can't turn all its tools off"), "{}", e.message);
+    }
+    w.team.set_job("a", "small", "bird", Level::Board).unwrap();
+    assert_eq!((w.seat(Some("a"), "small").ai, w.seat(Some("b"), "small").ai), ("grok", "claude"));
+    // Nobody picked: never one on Grok, also when it is the default.
+    write(&w.at("profiles/a/profile.json"), json!({ "name": "a", "slug": "a", "path": "/tmp/x", "createdAt": "x", "defaultTeammate": "bird" }));
+    write(&w.at("teammates.json"), json!({ "default": "claude", "jobs": {} }));
+    assert_eq!(w.seat(Some("a"), "small").ai, "claude");
     // The default can't either: the first other one that is set up.
     write(&w.at("teammates.json"), json!({ "default": "hoot", "jobs": {} }));
     assert_eq!(w.seat(Some("a"), "small").ai, "claude");
-    let only_gemini = world(&["codex", "gemini"]);
-    write(&only_gemini.at("teammates.json"), json!({ "default": "hoot", "jobs": {} }));
-    assert_eq!(only_gemini.seat(Some("a"), "small").name, "gem");
+    // Nobody the board may pick by itself: off, with what to do.
+    write(&w.at("huddle-presets.json"), json!([{ "name": "hoot", "prompt": "Help.", "provider": "codex", "aiOf": "codex" }, { "name": "gem", "prompt": "Help.", "provider": "gemini", "aiOf": "gemini" }]));
+    write(&w.at("profiles/b/huddle-presets.json"), json!([]));
+    let JobRun::Off(why) = w.run(Some("a"), "small") else { panic!("not off") };
+    assert!(why.starts_with("Choose a teammate on Claude, Codex or Grok"), "{why}");
+}
+
+#[test]
+fn a_saved_teammate_whose_ai_can_t_do_it_any_more_stays_saved_and_the_job_is_off() {
+    let w = world(&["claude", "codex", "gemini"]);
+    write(&w.at("teammates.json"), json!({ "default": "claude", "jobs": { "alerts": "gem", "small": "gem" } }));
+    let before = w.texts();
+    for (slug, job) in [(None, "alerts"), (Some("a"), "small")] {
+        let JobRun::Off(why) = w.run(slug, job) else { panic!("{job} isn't off") };
+        assert_eq!(why, "@gem is saved for this job but can't do it. This job reads text from outside, and Gemini can't turn all its tools off. So nobody on Gemini can do it.");
+        assert_eq!(w.team.job_of(slug, job).unwrap()["name"], "gem", "shown as who has it");
+    }
+    assert_eq!(w.texts(), before);
+    // It is still something to hand over when that teammate goes.
+    let t = w.team.delete_target("a", "gem", None, false).unwrap();
+    let h = w.team.holds(&t);
+    assert!(h.alerts && h.small, "{h:?}");
+    w.team.set_job("a", "small", "claude", Level::Board).unwrap();
+    assert_eq!(w.seat(Some("a"), "small").ai, "claude");
+    assert!(matches!(w.run(Some("b"), "small"), JobRun::Off(_)), "b still follows all boards");
+}
+
+#[test]
+fn a_saved_teammate_without_an_ai_of_its_own_never_lands_on_grok() {
+    // Grok is the only AI that can run: what a teammate saved without one gets everywhere else.
+    let w = world(&["grok"]);
+    write(&w.at("huddle-presets.json"), json!([{ "name": "old", "prompt": "Help." }, { "name": "bird", "prompt": "Help.", "provider": "grok" }]));
+    write(&w.at("profiles/b/huddle-presets.json"), json!([]));
+    write(&w.at("teammates.json"), json!({ "default": "old", "jobs": { "alerts": "old", "small": "old" } }));
+    for (slug, job) in [(None, "alerts"), (Some("a"), "small")] {
+        let JobRun::Off(why) = w.run(slug, job) else { panic!("{job} isn't off") };
+        assert_eq!(why, "@old does this job, but claude isn't signed in.");
+        assert_eq!(w.team.job_of(slug, job).unwrap()["name"], "old", "still shown as who has it");
+    }
+    // One whose own AI is Grok was picked: that stays.
+    w.team.set_job("a", "small", "bird", Level::Board).unwrap();
+    assert_eq!(w.seat(Some("a"), "small").ai, "grok");
 }
 
 #[test]
@@ -168,15 +214,15 @@ fn deleting_changes_every_place_that_names_it_once_and_comes_back_whole() {
     assert_eq!((t.level, t.boards.clone(), t.reset, t.with_own), (Level::Global, vec!["a".to_string()], false, false));
     let h = w.team.holds(&t);
     assert!(h.default_everywhere && h.alerts && h.small && h.default_on == ["a"] && h.small_on == ["a"] && h.last_on.is_empty(), "{h:?}");
-    assert_eq!(w.team.takers(&t, Some("a"), Some("small")), ["claude", "gem", "hoot"]);
+    assert_eq!(w.team.takers(&t, Some("a"), Some("small")), ["claude", "hoot"]);
     assert_eq!(w.team.takers(&t, Some("a"), None), ["claude", "gem", "hoot"]);
-    let to = Takers { default: Some("claude".into()), alerts: Some("gem".into()), small: Some("claude".into()), small_on: [("a".to_string(), "gem".to_string())].into() };
+    let to = Takers { default: Some("claude".into()), alerts: Some("hoot".into()), small: Some("claude".into()), small_on: [("a".to_string(), "hoot".to_string())].into() };
     let plan = w.team.plan_removal(&t, &to).unwrap();
     assert_eq!(w.texts(), before, "a plan changes nothing");
     let check = |w: &World| {
-        assert_eq!(read(&w.at("teammates.json")), json!({ "default": "claude", "jobs": { "alerts": "gem", "small": "claude" } }));
+        assert_eq!(read(&w.at("teammates.json")), json!({ "default": "claude", "jobs": { "alerts": "hoot", "small": "claude" } }));
         let a = read(&w.at("profiles/a/profile.json"));
-        assert_eq!((&a["defaultTeammate"], &a["teammateJobs"], &a["odd"]), (&json!("claude"), &json!({ "small": "gem" }), &json!(1)));
+        assert_eq!((&a["defaultTeammate"], &a["teammateJobs"], &a["odd"]), (&json!("claude"), &json!({ "small": "hoot" }), &json!(1)));
         let b = read(&w.at("profiles/b/profile.json"));
         assert_eq!((&b["defaultTeammate"], &b["teammateJobs"]), (&json!("nova"), &json!({ "small": "nova" })));
         let squads = read(&w.at("huddle-templates.json"));

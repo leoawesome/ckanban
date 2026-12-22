@@ -17,6 +17,7 @@ import { aiState, aiWindows, planName, usageLine, usageWarning } from "./aiSetti
 import { usageTone } from "../usage/usage";
 import { Group, HeadAction, Row, SwitchRow } from "./settingsParts";
 import type { useBoardTeammates } from "./TasksGroup";
+import { jobOff } from "../team/teamPageText";
 import { smallJob } from "./WhoRows";
 import type { BoardForm } from "./useBoardForm";
 
@@ -34,9 +35,8 @@ export type HelperKey = keyof HelperAis;
 export const HELPER_PICKS: HelperKey[] = ["huddleProvider", "helperProvider"];
 const MEETING_LABEL = "In meetings, teammates without their own AI use";
 const SMALL_LABEL = "Small jobs use";
-/** AIs small jobs can't run on (the server refuses them): they read outside text, and Codex
- *  runs shell commands with the network on even when read only, Grok without asking. */
-export const NO_OUTSIDE_TEXT: ProviderId[] = ["codex", "grok"];
+/** AIs small jobs can't run on (the server's `outside_refusal`): they read outside text, and Gemini always keeps a tool. */
+const NO_OUTSIDE_TEXT: ProviderId[] = ["gemini"];
 const READS_OUTSIDE_TEXT: HelperKey[] = ["helperProvider"];
 
 /** "Codex", "Codex or Gemini", "Codex, Gemini or Grok". */
@@ -125,6 +125,11 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, sh
     }
   };
   const { boardAi, aiDefaults } = f;
+  // Everyone who could be asked, as in Team's picker: one who can't do it is shown with the reason (and stays when saved).
+  const smallMates = team.list?.teammates.filter(m => !shared || m.shared) ?? [];
+  const smallOff = (m: (typeof smallMates)[number]) => jobOff(m, { kind: "small", scope: shared ? "global" : "board" });
+  const savedMate = smallMates.find(m => m.name === job);
+  const savedOff = savedMate && smallOff(savedMate);
   const handle = botNames(team.list);
   const cards = OTHER_AIS;
   const inherit = (value: string | null | undefined, fallback: string) => shared ? fallback : `Same as all boards (${value || fallback})`;
@@ -141,7 +146,7 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, sh
     const info = providerInfo(list, p);
     const usable = aiUsable(p, info);
     const blocked = READS_OUTSIDE_TEXT.includes(key) && NO_OUTSIDE_TEXT.includes(p);
-    const hint = blocked ? "Runs commands: not allowed here" : usable ? undefined : aiState(info, AI_NAMES[p], mac).label;
+    const hint = blocked ? "Can't do this job: Gemini can't turn all its tools off" : usable ? undefined : aiState(info, AI_NAMES[p], mac).label;
     return { value: p, label: info?.name ?? AI_NAMES[p], disabled: (blocked || !usable) && p !== f.helperAis[key], hint };
   });
 
@@ -157,12 +162,11 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, sh
               ...defaultChoices(shared),
             ]} />
         </Row>
-        <Row label="Small jobs" help={!shared && small?.off || undefined}>
+        <Row label="Small jobs" help={(!shared && small?.off) || savedOff || undefined}>
           <Select ariaLabel="Small jobs" value={job} onChange={setSmall}
             renderValue={option => option?.label ?? `@${handle(job)} (unavailable)`}
             options={[{ value: "", label: inherit(sharedSmall && `@${handle(sharedSmall)}`, "Default teammate") },
-              ...team.list.teammates.filter(m => (!shared || m.shared) && (m.outsideJobs?.can ?? !NO_OUTSIDE_TEXT.includes(m.runsOn.ai)))
-                .map(m => ({ value: m.name, label: `@${handle(m.name)}`, hint: m.runsOn.aiName }))]} />
+              ...smallMates.map(m => ({ value: m.name, label: `@${handle(m.name)}`, hint: smallOff(m) ?? m.runsOn.aiName, disabled: !!smallOff(m) }))]} />
         </Row>
       </Group>}
       {!shared && team.list?.defaultProblem && <p role="status">{team.list.defaultProblem}</p>}

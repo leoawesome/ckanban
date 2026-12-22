@@ -46,6 +46,7 @@ and `rust/board/crates/helper/tests/all/launch_args.rs`).
 6. **Side calls**: `side_call(SideCallInput)`: one short answer outside any conversation. Claude's is `claude -p`
    (`claude/side_call.rs`); Codex, Gemini and Grok make one short read-only run with no tools in a new conversation
    (`side_run.rs`: a `json_schema` call is asked for the JSON in words and the answer cut down to it; nothing priced).
+   Alerts and Small jobs don't use that run: Codex and Grok have locked calls of their own (`routines/`), Gemini has none.
    A new one names its `job` ("alerts" or "small"): the teammate that has it makes the call (`team/jobs.rs`).
 7. **Text cleaning** (`clean.rs`): `text_rules()` (`TextRules`: a list of `Rule`s) takes the AI's own commands out of
    its words, such as Codex's `::browser-complete{title="X"}` (its browser plugin's command for the Codex desktop app),
@@ -84,11 +85,14 @@ are the places that pick the provider.
 **The board's helpers** (Settings, AI, "The board's helpers"): the board settings `huddleProvider`
 and `helperProvider` (`HELPER_AI_KEYS`, read with `board_pick`; missing or null: Claude) pick the AI of its huddle
 helpers (`huddles/agents.rs`: the participant saves it as `provider` and keeps it once its conversation started; an
-AI that picks its own ids has its id saved as the participant's `sessionId` at `init`) and its side calls (`extras::side_caller`: by `SideCallInput::board`; a call without a board, like the global helper's,
-stays Claude). Codex alerts and Small jobs use `routines::codex_job` with a confirmed isolated temporary thread and no command environment. Only explanations with a project folder may request bounded text reads through `read_project_file`. Other side calls take outside text, so they never run on Codex (read-only shell commands
-with the network on) or Grok (commands without asking): `NO_OUTSIDE_TEXT`, `pick_refusal`. On Gemini the ACP
-`Rights::ReadOnly` answers allow reads outside secret files (`acp::rpc::secret_path`), no web fetch, and the board's
-own tools. A huddle helper on another AI has no steps in its session view yet (`stepsNote`). Another AI uses the board's model and effort for it (`board_model`).
+AI that picks its own ids has its id saved as the participant's `sessionId` at `init`) and its side calls (`extras::side_caller`: by `SideCallInput::board`; a call without a board or a teammate stays Claude). Codex alerts and Small jobs use `routines::codex_job` with a confirmed isolated temporary thread and no command environment. Only explanations with a project folder may request bounded text reads through `read_project_file`. Grok's go
+through `routines::grok_job` (`routines/grok.rs`), which has two locks. Grok starts in a private empty home with every
+tool, hook, plugin, memory and account connection off, and the macOS wall `routines/wall.sb` stops commands, writes and
+reads outside that home even if a tool came back. Before any outside text it asks one made-up question and reads the
+tool sets Grok logged: all must be empty, or the job stops with a plain reason. The log is checked again for the real
+answer. A project explanation asks for files with `FILE:` lines that the board reads through `routines/project.rs`.
+Gemini has no locked call (its `manage_task` tool can't be removed), so `outside_refusal` and `pick_refusal` keep it
+off. A refused or failed job never moves to another AI. A huddle helper on another AI has no steps in its session view yet (`stepsNote`). Another AI uses the board's model and effort for it (`board_model`).
 
 `RunSetup` covers what those runs differ in: `planning`, `no_edit`, `no_commands` (ask_ticket: read only),
 `tools: None` (ask_ticket's fork: no tool servers), `narrow` (ask_ticket's chat reader: only some
@@ -298,7 +302,7 @@ Keep usage on failures too. Codex reports total tokens when available and Claude
 * Claude uses the existing side-call flags with no tools or MCP, disabled hooks and a fresh temporary
   folder. It inherits Claude Code's normal sign-in. Codex requires an affirmative isolatedDynamicTools response on an
   ephemeral thread with no environments before sending data. Outside content remains barred on
-  Codex and Grok. Agy's ACP read permissions and Grok's command permissions cannot guarantee isolation.
+  Codex and Grok in these two calls (`routines::call`); alerts and Small jobs use `codex_job` and `grok_job` above. Agy's ACP read permissions and Grok's command permissions cannot guarantee isolation.
 * Pass one board and at most 20 unique Source IDs and 40,000 characters per batch. Keep IDs stable
   and change revision on edits. Exclude role prompts. Mark external or mixed excerpts Outside.
   `look_around(board, sources)` returns zero to five actions with reasons and exact source references.

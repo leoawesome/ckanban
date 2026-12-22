@@ -2,7 +2,9 @@
 //! "small" (lessons from corrections, simpler words, explanations, related tickets), and who runs each background
 //! call (`Team::job_run`, asked by `extras::side_caller`). Schedules are jobs too; they keep their teammate themselves.
 //!
-//! - Explicit Codex assignments use isolated threads for both jobs. Automatic choices stay unchanged.
+//! - Both read text from outside. A teammate on Codex or Grok has one only when somebody picks it (`ONLY_WHEN_PICKED`) and
+//!   does it through a locked call; one on Gemini can't have any (`outside_refusal`).
+//! - A saved choice is never swapped or rewritten: when its AI can't do the job, the job is off and says who and why.
 //! - On Claude a call keeps the model it asks for (Haiku, or Sonnet for the few that had it); on another AI it gets
 //!   that AI's light model, never more than the board's own setting for it (`choice::light`).
 //! - "alerts" is one job for all boards, so its teammate is one all boards have. "small" is for all boards too, and a
@@ -23,7 +25,7 @@ use super::presets;
 use super::store::{Fail, Team, WRITES};
 use super::who::{JOBS_KEY, Who, read_global};
 use crate::provider::choice::{self, AiInfo, ai_id};
-use crate::provider::{CLAUDE, GROK, NO_OUTSIDE_TEXT, PROVIDER_IDS, board_model, provider_name};
+use crate::provider::{CLAUDE, GROK, ONLY_WHEN_PICKED, PROVIDER_IDS, board_model, outside_refusal, provider_name};
 
 pub const ALERTS: &str = "alerts";
 pub const SMALL: &str = "small";
@@ -57,37 +59,46 @@ fn name_of(p: &Obj) -> &str {
     text(p, "name").unwrap_or("")
 }
 
+/// What screens call it after the @: a personal teammate's `name` is its permanent ID.
+fn handle_of(p: &Obj) -> &str {
+    text(p, "handle").unwrap_or(name_of(p))
+}
+
 pub fn ai_of_row(p: &Obj) -> &'static str {
     text(p, "provider").and_then(ai_id).unwrap_or(CLAUDE)
 }
 
 /// Why a teammate on `ai` can't do the jobs that read text from outside; None when it may.
 pub fn job_refusal(job: &str, ai: &str) -> Option<String> {
-    if matches!(job, ALERTS | SMALL) && ai == crate::provider::CODEX {
-        return None;
-    }
-    outside_refusal(ai)
+    let why = outside_refusal(ai).filter(|_| matches!(job, ALERTS | SMALL))?;
+    Some(format!("This job reads text from outside, and {why}. So nobody on {} can do it.", provider_name(ai)))
 }
 
-pub fn outside_refusal(ai: &str) -> Option<String> {
-    if !NO_OUTSIDE_TEXT.contains(&ai) {
-        return None;
-    }
-    let why = if ai == GROK { "runs commands without asking" } else { "can run commands with the network on even when it only reads" };
-    let name = provider_name(ai);
-    Some(format!("This job reads text from outside, and {name} {why}. So nobody on {name} can do it."))
+/// `job_refusal` for a list of teammates, under the name.
+pub fn job_off(job: &str, ai: &str) -> Option<String> {
+    outside_refusal(ai).filter(|_| matches!(job, ALERTS | SMALL)).map(|why| format!("Can't do this job: {why}"))
 }
 
-const NOBODY: &str = "Choose a saved teammate on Claude, Codex or Gemini for this job. Its owner is missing or cannot read text from outside.";
+const NOBODY: &str = "Choose a teammate on Claude, Codex or Grok to do this job.";
 
-/// The teammate that does `job`, its AI settled on `ais`: the saved one, else the default, else the first other one that
-/// is set up (then any), in the AIs' usual order; each only if it may. None: nobody may.
+/// A teammate picked for a job, its AI settled on `ais`. One saved without an AI of its own runs on the first that can:
+/// for a job never Grok, which nobody picked then. Without another AI that is Claude, so the job is off and says so.
+fn for_job(row: &Obj, ais: &[AiInfo]) -> Obj {
+    let settled = runs_on(row, ais);
+    if ai_of_row(&settled) != GROK || text(row, "provider").and_then(ai_id).is_some() {
+        return settled;
+    }
+    runs_on(row, &ais.iter().filter(|a| a.id != GROK).cloned().collect::<Vec<_>>())
+}
+
+/// The teammate that has `job`, its AI settled on `ais`: the saved one, also when its AI can't do it (`job_run` is off
+/// then). With nobody saved the default, else the first other one that is set up (then any), in the AIs' usual order; each
+/// only if the board may pick it by itself. None: nobody.
 fn does_job(who: &Who, job: &str, ais: &[AiInfo]) -> Option<Obj> {
     let settled = |r: &Obj| runs_on(r, ais);
-    // Only an assigned teammate may use the isolated Codex path. Keep automatic choices unchanged.
-    let may = |r: &Obj| outside_refusal(ai_of_row(r)).is_none();
-    if let Some(row) = who.saved_job(job).map(settled).filter(|r| job_refusal(job, ai_of_row(r)).is_none()) {
-        return Some(row);
+    let may = |r: &Obj| !ONLY_WHEN_PICKED.contains(&ai_of_row(r));
+    if let Some(row) = who.saved_job(job) {
+        return Some(for_job(row, ais));
     }
     if who.personal {
         if who.has_job(job) { return None; }
@@ -100,6 +111,17 @@ fn does_job(who: &Who, job: &str, ais: &[AiInfo]) -> Option<Obj> {
         let order = |r: &Obj| PROVIDER_IDS.iter().position(|p| *p == ai_of_row(r));
         who.rows.iter().map(settled).filter(may).min_by_key(|r| (!ready(r), order(r), name_of(r).to_string()))
     })
+}
+
+/// The light model and effort of an AI other than Claude: never more than the board's own, and always a model's name when
+/// the AI lists any (the locked calls name theirs).
+fn light_choice(info: Option<&AiInfo>, profile: Option<&Map<String, Value>>, ai: &str) -> (Option<String>, Option<String>) {
+    if ai == CLAUDE {
+        return (None, None);
+    }
+    let (m, e) = board_model(profile, ai);
+    let (model, effort) = choice::light(info, m.as_deref(), e.as_deref());
+    (model.or_else(|| info?.default_model().or_else(|| info?.models.first()).map(|m| m.id.clone())), effort)
 }
 
 impl Team {
@@ -115,7 +137,7 @@ impl Team {
         who.staffs(job).then_some(who)
     }
 
-    /// Who does `job` on board `slug` (None: for all boards). None: nobody may, or no teammates to ask yet.
+    /// Who has `job` on board `slug` (None: for all boards), able to do it or not. None: nobody, or no teammates to ask yet.
     pub fn job_of(&self, slug: Option<&str>, job: &str) -> Option<Obj> {
         let ais = self.ais();
         match slug {
@@ -142,26 +164,19 @@ impl Team {
             },
         };
         let Some(row) = row else {
-            return JobRun::Off(if job == ALERTS { "Choose a teammate on Claude, Codex or Gemini to watch alerts." } else { NOBODY }.into());
+            return JobRun::Off(if job == ALERTS { "Choose a teammate on Claude, Codex or Grok to watch alerts." } else { NOBODY }.into());
         };
         let ai = ai_of_row(&row);
+        if let Some(why) = job_refusal(job, ai) {
+            return JobRun::Off(format!("@{} is saved for this job but can't do it. {why}", handle_of(&row)));
+        }
         let info = ais.iter().find(|a| a.id == ai);
         if let Some(i) = info.filter(|i| !i.ready) {
             let why = i.why.clone().unwrap_or_else(|| format!("{} isn't signed in.", provider_name(ai)));
-            return JobRun::Off(format!("@{} does this job, but {why}", name_of(&row)));
+            return JobRun::Off(format!("@{} does this job, but {why}", handle_of(&row)));
         }
-        let (model, effort) = if ai == CLAUDE {
-            (None, None)
-        } else {
-            let profile = slug.and_then(|s| self.dir.work_profile(s).map(|p| p.record.0));
-            let (m, e) = board_model(profile.as_ref(), ai);
-            let (model, effort) = choice::light(info, m.as_deref(), e.as_deref());
-            if matches!(job, ALERTS | SMALL) && ai == crate::provider::CODEX {
-                (model.or_else(|| info?.default_model().or_else(|| info?.models.first()).map(|m| m.id.clone())), effort)
-            } else {
-                (model, effort)
-            }
-        };
+        let profile = slug.filter(|_| ai != CLAUDE).and_then(|s| self.dir.work_profile(s).map(|p| p.record.0));
+        let (model, effort) = light_choice(info, profile.as_ref(), ai);
         JobRun::On(Box::new(JobSeat {
             name: name_of(&row).to_string(),
             ai,
@@ -171,7 +186,12 @@ impl Team {
         }))
     }
 
-    /// `{ name, label, face }` of who does `job`, for what the board itself writes for it; None without one.
+    /// What a call runs with on `ai` for a board that works by its older setting. Blocking: the AIs' states (kept).
+    pub fn job_model(&self, profile: Option<&Map<String, Value>>, ai: &str) -> (Option<String>, Option<String>) {
+        light_choice(self.ais().iter().find(|a| a.id == ai), profile, ai)
+    }
+
+    /// `{ name, label, face }` of who has `job`, for what the board itself writes for it; None without one.
     pub fn job_card(&self, slug: Option<&str>, job: &str) -> Option<Value> {
         self.job_of(slug, job).map(|r| people::card(&r, &people::faces(&self.dir.root)))
     }
@@ -186,7 +206,7 @@ impl Team {
         let Some(row) = who.choice(&name) else { return Err(Fail::new(404, format!("no teammate \"{name}\" on this board"))) };
         let shared = text(row, "source") == Some("global") || text(row, "base") == Some("global");
         if level == Level::Global && !shared {
-            return Err(Fail::new(400, format!("@{name} is only on this board, so it can't do a job for all boards")));
+            return Err(Fail::new(400, format!("@{} is only on this board, so it can't do a job for all boards", handle_of(row))));
         }
         // For all boards: as all boards have it, not this board's own version.
         let row = if !who.personal && level == Level::Global {
@@ -195,8 +215,8 @@ impl Team {
             row.clone()
         };
         let row = runs_on(&row, &self.ais());
-        match job_refusal(job, ai_of_row(&row)).filter(|_| job == ALERTS || job == SMALL) {
-            Some(why) => Err(Fail::new(409, format!("@{name} can't do it. {why}"))),
+        match job_refusal(job, ai_of_row(&row)) {
+            Some(why) => Err(Fail::new(409, format!("@{} can't do it. {why}", handle_of(&row)))),
             None => Ok(row),
         }
     }

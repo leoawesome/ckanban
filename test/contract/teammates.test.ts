@@ -364,7 +364,7 @@ test("a new data folder has no teammates, says so cleanly, and stays as it is", 
     expect(read(join(d.home, MARK))).toMatchObject({ teammates: 0, boards: 0, left: [] });
     expect((await d.api("POST", "/api/profiles", { name: "Fresh", path: d.project })).status).toBe(201);
     // Nobody does the jobs yet: the board's older settings do.
-    const none = { defaultProblem: null, default: null, coreRevision: 1, coreAgent: null, boardOverride: null, legacyOwners: [], needsFirst: true, teammates: [], jobs: ["alerts", "small"].map((id) => expect.objectContaining({ id, who: null, off: expect.stringContaining(id === "alerts" ? "Claude, Codex or Gemini" : "text from outside") })) };
+    const none = { defaultProblem: null, default: null, coreRevision: 1, coreAgent: null, boardOverride: null, legacyOwners: [], needsFirst: true, teammates: [], jobs: ["alerts", "small"].map((id) => expect.objectContaining({ id, who: null, off: expect.stringContaining(id === "alerts" ? "to watch alerts" : "Claude, Codex or Grok") })) };
     expect(await people(d, "fresh")).toEqual(none);
     expect(read(botsFile(d))).toMatchObject({ upgraded: false, bots: [] });
     await restart(d);

@@ -1083,7 +1083,7 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
               <Fragment key={e.uuid}>
                 {divider}
                 <Turn start={l.start} at={e.at}>
-                  <div className="reply-text"><Markdown text={shown()} drafts /></div>
+                  <div className="reply-text"><Markdown text={shown()} drafts guarded={simpler.textFor(e.uuid) !== null} /></div>
                   {replyText(e.text) && (
                     <ReplyActions text={shown} simpler={id && simplifiable(e) ? simpler.link(e.uuid) : undefined}
                       newest={i === newest} lastOfTurn={l.lastReply} active={simpler.active(e.uuid)} />

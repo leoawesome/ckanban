@@ -5,6 +5,7 @@
  * (or its Full size button) opens it full size with zoom (DiagramZoom.tsx).
  */
 import DOMPurify from "dompurify";
+import { plainDiagram } from "./outsideText";
 import { THEME_EVENT } from "../../app/theme";
 export { endsInOpenFence } from "./diagramText";
 
@@ -14,12 +15,14 @@ const MAXIMIZE_SVG = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none
 /**
  * A ```mermaid block becomes: the drawing, then a row with "Show source" (opens the code with its Copy bar) and
  * "Full size" (shown once drawn). `writing`: the message still streams and its last block isn't closed yet, so that
- * block waits instead of failing on a half-written diagram. The buttons are wired in Markdown's click handler.
+ * block waits instead of failing on a half-written diagram. `guarded`: in text of alerts and Small jobs (outsideText.ts) a
+ * diagram that could load something while it is drawn stays as its code. The buttons are wired in Markdown's click handler.
  */
-export function diagramBlocks(doc: Document, writing = false) {
+export function diagramBlocks(doc: Document, writing = false, guarded = false) {
   const codes = [...doc.querySelectorAll("pre > code.language-mermaid")];
   const last = [...doc.querySelectorAll("pre")].pop();
   codes.forEach((code) => {
+    if (guarded && !plainDiagram(code.textContent ?? "")) return;
     const pre = code.parentElement!;
     const el = (tag: string, cls: string, text?: string) => {
       const e = doc.createElement(tag);

@@ -83,10 +83,10 @@ describe("jobs", () => {
     ]);
     expect(mate(v, who).jobs.map((j: any) => j.id)).toEqual(["alerts", "small"]);
     expect(mate(v, "coder")).toMatchObject({ jobs: [], outsideJobs: { can: true, why: null }, counts: { desks: 0, visiting: 0, meetings: 0, tasks: 0, chats: 0, needsYou: 0 } });
-    await add("one", "grok-reader", { provider: "grok" });
-    const no = await d.api("PUT", `${P("one")}/jobs`, { jobs: { small: "grok-reader" } });
+    await add("one", "gem-reader", { provider: "gemini" });
+    const no = await d.api("PUT", `${P("one")}/jobs`, { jobs: { small: "gem-reader" } });
     expect(no.status).toBe(409);
-    expect(no.data.error).toContain("Grok");
+    expect(no.data.error).toContain("Gemini");
     await ok("PUT", `${P("one")}/jobs`, { jobs: { small: "coder" } });
     expect((await team("one")).jobs[1].who).toBe("coder");
     expect((await team("two")).jobs[1].who).toBe(who);
@@ -170,7 +170,7 @@ describe("deleting", () => {
     expect(none.status).toBe(409);
     expect([...none.data.missing].sort()).toEqual(keys(h));
     expect(keys(none.data.handover)).toEqual(keys(h));
-    const grok = await del("one", "parter", { takers: { ...suggested(h), "small:two": "grok-reader" } });
+    const grok = await del("one", "parter", { takers: { ...suggested(h), "small:two": "gem-reader" } });
     expect(grok.status).toBe(409);
     expect(grok.data.error).toContain("text from outside");
     // Something new between the question and the answer is asked about too.
