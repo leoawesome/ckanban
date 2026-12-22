@@ -154,6 +154,13 @@ impl RunLoop {
         if change && let Some(blocked) = self.seat_blocked(slug, &seat, &look, Some(t)) {
             return Err((409, blocked.why));
         }
+        if keep {
+            // Null is the teammate's own setting as it is now, not the ticket's last one (none: its runs take the board's).
+            // A chat still on the AI the teammate ran on before can't take its new model.
+            let row = self.who(slug).and_then(|w| w.get(name).map(|r| self.settled(r)));
+            let own = row.and_then(|r| Seat::of_row(&r)).filter(|s| s.ai == seat.ai);
+            (seat.model, seat.effort) = own.map(|s| (s.model, s.effort)).unwrap_or_default();
+        }
         if let Some(m) = b["model"].as_str() {
             seat.model = Some(m.into());
         }

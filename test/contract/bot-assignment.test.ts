@@ -553,6 +553,57 @@ test("guest status and competing handoffs show handles while keeping permanent k
   }
 }, 60000);
 
+test("Teammate default in a ticket's settings drops the ticket's own model and effort for the next reply", async () => {
+  const root = mkdtempSync(join(tmpdir(), "bot-default-"));
+  const scripts = new Scripts(scriptDir(root));
+  const d = await startDaemon({ env: { FAKE_SCRIPT_DIR: scripts.dir, CKANBAN_TICK_MS: "300" } });
+  try {
+    await until(() => existsSync(join(d.home, "bots-v1/active/index.json")), 30000, "bot list");
+    await d.api("POST", "/api/profiles", { name: "Red", path: d.project });
+    expect((await d.api("PATCH", p, { model: "haiku", effort: "medium" })).status).toBe(200);
+    const plain = (await d.api("POST", p + "/teammates/first", { ai: "claude", name: "Pip" })).data.default;
+    const own = (await d.api("POST", p + "/teammates/create", { name: "jay", provider: "claude", model: "opus", effort: "high", scope: "global" })).data.teammate.name;
+    const save = async (id: string, who: string, model: string | null, effort: string | null) => {
+      const r = await d.api("POST", p + "/tickets/" + id + "/desk/settings", { who, model, effort });
+      expect(r.status, r.text).toBe(200);
+      return { model: r.data.model ?? null, effort: r.data.effort ?? null };
+    };
+    // The teammate's own settings, else none on the ticket (its runs then take the board's), as on a new ticket.
+    for (const [who, model, effort] of [[own, "opus", "high"], [plain, null, null]] as const) {
+      const fresh = (await d.api("POST", p + "/tickets", { title: "Fresh", teammate: who })).data;
+      expect({ model: fresh.model ?? null, effort: fresh.effort ?? null }).toEqual({ model, effort });
+      const { id } = (await d.api("POST", p + "/tickets", { title: "Pinned", teammate: who, model: "sonnet", effort: "low" })).data;
+      expect(await save(id, who, null, "low")).toEqual({ model, effort: "low" });
+      expect(await save(id, who, "sonnet", null)).toEqual({ model: "sonnet", effort });
+      expect(await save(id, who, "sonnet", "low")).toEqual({ model: "sonnet", effort: "low" });
+      expect(await save(id, who, null, null)).toEqual({ model, effort });
+    }
+    // The same chat goes on, on what was chosen.
+    for (const [key, who, model, effort] of [["own", own, "opus", "high"], ["plain", plain, "haiku", "medium"]]) {
+      const body = scripts.set(key, [{ summary: "one" }, { summary: "two" }, { summary: "three" }]);
+      const { id } = (await d.api("POST", p + "/tickets", { title: key, body, teammate: who, model: "sonnet", effort: "low", mode: "auto" })).data;
+      const ran = async (n: number) => {
+        await until(async () => scripts.runs(key).length === n && !(await view(d, "red", id)).running, 30000, `run ${n}`);
+        const args = scripts.runs(key)[n - 1].args;
+        return [args[args.indexOf("--model") + 1], args[args.indexOf("--effort") + 1]];
+      };
+      const say = async (text: string) => expect((await d.api("POST", p + "/tickets/" + id + "/chat", { text })).status).toBeLessThan(300);
+      await d.api("PATCH", p + "/tickets/" + id, { status: "ready" });
+      expect(await ran(1)).toEqual(["sonnet", "low"]);
+      const { sessionId } = await view(d, "red", id);
+      await save(id, who, null, null);
+      await say("Go on");
+      expect(await ran(2)).toEqual([model, effort]);
+      await save(id, who, "sonnet", "low");
+      await say("And on");
+      expect(await ran(3)).toEqual(["sonnet", "low"]);
+      expect((await view(d, "red", id)).sessionId).toBe(sessionId);
+    }
+  } finally {
+    await d.stop();
+  }
+}, 120000);
+
 for (const provider of ["gemini", "codex"]) {
   test(`existing Pip ticket uses ${provider} after an Agent switch and restart`, async () => {
     const d = await startDaemon({ env: { CKANBAN_TICK_MS: "300" } });
