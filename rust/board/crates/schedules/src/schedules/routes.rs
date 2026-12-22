@@ -1,5 +1,5 @@
 //! The routes of `src/api/schedules.ts` (`/api/profiles/:p/schedules`, `automation-setup`, `checkin-setup`,
-//! `loops`, `jobs`) and `POST /api/automation-call` of `src/api/passes.ts`, answered in board mode. The server runs
+//! `loops`, `jobs`), `GET /api/routines` (the same lists over every board) and `POST /api/automation-call` of `src/api/passes.ts`, answered in board mode. The server runs
 //! Bun's gate first (Host, the Origin of a change, a JSON body type) and gives what it knows of the caller. Blocking:
 //! call from the blocking pool.
 
@@ -41,7 +41,7 @@ const SECTIONS: [&str; 5] = ["schedules", "automation-setup", "checkin-setup", "
 
 /// Whether these routes answer the path.
 pub fn claims(parts: &[String]) -> bool {
-    (parts.len() >= 3 && parts[0] == "profiles" && SECTIONS.contains(&parts[2].as_str())) || (parts.len() == 1 && parts[0] == "automation-call")
+    (parts.len() >= 3 && parts[0] == "profiles" && SECTIONS.contains(&parts[2].as_str())) || (parts.len() == 1 && matches!(parts[0].as_str(), "automation-call" | "routines"))
 }
 
 /// `(await body(req)) ?? {}`: Err for a body that isn't JSON; anything but an object reads as `{}`.
@@ -120,6 +120,12 @@ fn route(s: &Arc<Schedules>, r: &Req) -> Result<Answer, Fail> {
         let result = s.call(&text("token"), &text("service"), &text("tool"), b.get("args").cloned().unwrap_or(Value::Null))?;
         return ok(json!({ "result": result }));
     }
+    if p(0) == "routines" {
+        if m != "GET" {
+            return Err(fail(404, "not found"));
+        }
+        return ok(s.all(|name| query(r.query, name))?);
+    }
     let slug = p(1);
     if s.files.board(slug).is_none() {
         return Err(fail(404, format!("board {slug} not found")));
@@ -138,7 +144,7 @@ fn route(s: &Arc<Schedules>, r: &Req) -> Result<Answer, Fail> {
             }
         }
         if arg("offset").is_some() || (p(2) == "schedules" && arg("summary").is_some()) || (p(2) == "jobs" && arg("badges").is_some()) {
-            return ok(s.page(slug, p(2), arg));
+            return ok(s.page(slug, p(2), arg)?);
         }
     }
     match p(2) {

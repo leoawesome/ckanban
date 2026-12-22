@@ -3,8 +3,6 @@
   --accent-text: var(--text);
   --accent-strong: var(--text);
   --on-accent: var(--surface);
-  --ok: var(--text);
-  --ok-soft: var(--surface-2);
   --warn: var(--text);
   --warn-soft: var(--surface-2);
   display: flex;
@@ -26,7 +24,21 @@
 }
 .routine-page h2, .routine-page h3 { margin: 0; font-size: var(--fs-xl); }
 .routine-page h3 { font-size: var(--fs-md); }
-.routine-page > header h2 { flex: 1; }
+.routine-new { margin-left: auto; }
+/* The tabs and the board dropdown (SchedulesPage.tsx). */
+.routine-scope { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
+.routine-scope .segmented { flex: none; }
+.routine-scope .segmented button { min-height: var(--tap-desk); padding-inline: var(--sp-4); }
+.routine-page .select-trigger { min-height: var(--tap-desk); font-weight: 600; background: var(--surface); }
+.routine-board { display: inline-flex; align-items: center; gap: var(--sp-3); min-width: 0; max-width: 100%; vertical-align: middle; }
+.routine-board > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.routine-board .profile-avatar { width: 24px; height: 24px; font-size: var(--fs-xs); }
+.routine-sub { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); }
+.routine-group { display: flex; align-items: center; gap: var(--sp-2h); margin: 0; font-size: var(--fs-md); }
+.select-menu.routine-menu { min-width: 260px; }
+.routine-menu .select-item { align-items: center; min-height: var(--tap); }
+.routine-menu .select-item.selected { background: var(--surface-2); }
+.routine-count { margin-left: auto; padding-left: var(--sp-4); color: var(--muted); font-size: var(--fs-xs); font-weight: 400; font-variant-numeric: tabular-nums; }
 .routine-columns { flex: 1; display: flex; min-height: 0; }
 .routine-list, .routine-content { overflow: auto; min-width: 0; }
 .routine-list {
@@ -60,6 +72,7 @@
   font-size: var(--fs-xs);
   text-transform: capitalize;
 }
+.routine-pill.on { background: var(--ok-soft); color: var(--ok); }
 .routine-content { flex: 1; }
 .routine-page .tabs { padding-inline: 0; }
 .routine-inner > * { min-width: 0; }
@@ -101,7 +114,12 @@
   .routine-page :is(input, textarea) { font-size: var(--fs-lg); }
   .routine-page > header .btn { padding-inline: var(--sp-3); }
   .routine-page > header > .btn:first-child { flex: none; min-width: var(--tap); min-height: var(--tap); }
-  .routine-page > header h2 { font-size: var(--fs-lg); }
+  .routine-page > header h2 { flex: 1; font-size: var(--fs-lg); }
+  .routine-page > header { flex-wrap: wrap; }
+  .routine-scope { order: 1; flex: 1 0 100%; flex-direction: column; align-items: stretch; }
+  .routine-scope .segmented { display: flex; }
+  .routine-scope .segmented button { flex: 1; min-height: var(--tap); }
+  .routine-page .select-trigger { min-height: var(--tap); font-size: var(--fs-lg); }
   .routine-list, .routine-content { padding-bottom: env(safe-area-inset-bottom); }
   .routine-page .routine-list { padding-bottom: var(--sp-5); }
 }

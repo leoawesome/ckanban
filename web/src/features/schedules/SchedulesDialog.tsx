@@ -1,5 +1,5 @@
-import { ScheduleRoutines } from "../team/BotRoutines";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { ScheduleRoutines, type RoutineMate } from "../team/BotRoutines";
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   api, type CronPreview, type ScheduleTrigger, type Outcome, type Profile, type Schedule, type ScheduleHistoryItem, type ScheduleInput, type Status,
   type Ticket, type TicketMode,
@@ -9,7 +9,8 @@ import { UpcomingJobs } from "./Jobs";
 import { DescriptionEditor } from "../ticket/DescriptionEditor";
 import { FeaturePicker } from "../board/FeaturePicker";
 import { Modal } from "../../components/Modal";
-import { ListFeedback, Pager, useRoutinePage, useRoutineEntry, RoutinePage, RoutineItem, RoutineDetail } from "./RoutinePage";
+import { ListFeedback, Pager, useRoutinePage, RoutinePage, RoutineItem, RoutineDetail } from "./RoutinePage";
+import { ALL_BOARDS, BoardErrors, BoardMark, boardOf, byBoard, itemKey, itemOf, ownBoard, useAskBoard, useBoardTickets } from "./boards";
 import { ClockIcon, PlusIcon, SparkIcon } from "../../components/icons";
 import { PhoneBar } from "./AutomationsDialog";
 import { EmptyState, FormError, LoadState } from "../../components/formParts";
@@ -56,7 +57,7 @@ const FIELD_LABEL: Record<string, string> = {
 /** Who can run a schedule: the board's AIs (with models and efforts), its teammates; each null
  *  while loading (or when its fetch failed: lines then name models by id and the sheet says it is loading). */
 interface WhoData {
-  bots: { value: string; label: string }[];
+  bots: RoutineMate[];
   ais: RunsOnAi[] | null;
   teammates: TeammateOption[] | null;
   handle: (id: string) => string;
@@ -71,7 +72,7 @@ function useWhoData(slug: string): WhoData {
     name: m.name, provider: m.runsOn.ai, model: m.runsOn.model, effort: m.runsOn.effort,
     about: m.why || m.runsOn.aiName,
   })) ?? null;
-  return { bots: mates?.teammates.flatMap(m => m.botId ? [{ value: m.botId, label: m.label }] : []) ?? [], ais: gallery?.ais ?? null, teammates, handle: botNames(mates), problem: error || mates?.defaultProblem,
+  return { bots: mates?.teammates.flatMap(m => m.botId ? [{ value: m.botId, label: m.label, name: m.name, handle: m.handle ?? m.name }] : []) ?? [], ais: gallery?.ais ?? null, teammates, handle: botNames(mates), problem: error || mates?.defaultProblem,
     starter: mates?.teammates.find(m => m.isDefault)?.name };
 }
 
@@ -86,6 +87,10 @@ function WhoFace({ who, teammates, size = 20 }: { who: ScheduleWho; teammates: T
   const t = teammates?.find((x) => x.name === who.teammate);
   return <TeammateAvatar name={who.teammate} ai={t ? teammateRuns(t).provider : null} size={size} />;
 }
+
+/** A schedule and the board it is on. */
+type OnBoard = Schedule & { board: string };
+type SchedulePage = Awaited<ReturnType<typeof api.allSchedules>>;
 
 /** Local day key (YYYY-MM-DD), as the server counts quiet checks. */
 const today = () => {
@@ -121,45 +126,67 @@ function ticketBadge(t: { status: Status; outcome: Outcome; running?: boolean })
  * Upcoming one-time jobs (jobFilter: only those one ticket scheduled), then the board's recurring ticket templates:
  * each cron tick creates a ticket that runs right away.
  */
-export function SchedulesDialog({ onEnter, routineBot, profile, scheduleTick, jobTick, jobFilter, onJobFilter, tickets, onOpenTicket, onClose }: {
+export function SchedulesDialog({ head, scope: shown, boards: known, onDirty, routineBot, profile, scheduleTick, jobTick, jobFilter, onJobFilter, tickets, onOpenTicket: openOn, onClose }: {
+  /** The page's tabs and board dropdown. */
+  head?: ReactNode;
+  /** Whose schedules to show: a board, or ALL_BOARDS (default: the top bar's board). */
+  scope?: string;
+  boards?: Profile[];
+  /** Whether an edit here is unsaved. */
+  onDirty?: (dirty: boolean) => void;
   routineBot?: string;
+  /** The top bar's board, whose tickets `tickets` are. */
   profile: Profile;
-  onEnter?: () => void;
   scheduleTick: number;
   jobTick: number;
   jobFilter: string | null;
   onJobFilter: (ticketId: string | null) => void;
   tickets: Ticket[];
-  onOpenTicket: (id: string) => void;
+  onOpenTicket: (id: string, board: string) => void;
   onClose: () => void;
 }) {
-  const [form, setForm] = useState<{ slug: string; target: Schedule | "new" } | null>(null);
-  const editing = form?.slug === profile.slug ? form.target : null;
+  const home = profile.slug;
+  const scope = shown ?? home;
+  const all = scope === ALL_BOARDS;
+  const boards = known ?? [profile];
+  /** The open form, on its item's own board; `scope`: a board switch closes it. */
+  const [form, setForm] = useState<{ scope: string; board: string; target: OnBoard | "new" } | null>(null);
+  const editing = form?.scope === scope ? form.target : null;
   if (form && !editing) setForm(null);
   const initial = jobFilter ? "jobs" : routineBot ? "routines" : null;
   const [pick, setPick] = useState<string | null>(initial);
   useEffect(() => { if (initial) setPick(initial); }, [initial]);
-  const [confirm, setConfirm] = useState<Schedule | null>(null);
+  const [confirm, setConfirm] = useState<OnBoard | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   /** The finished schedules "Delete all N" asks about. */
-  const [confirmAll, setConfirmAll] = useState<{ count: number; batch: string } | null>(null);
-  useRoutineEntry(profile.slug, jobFilter ?? routineBot, onEnter);
+  const [confirmAll, setConfirmAll] = useState<{ board: string; count: number; batch: string } | null>(null);
   const phone = usePhone();
   useBackEntry(phone && !!pick, () => { setPick(null); onJobFilter(null); }, { keep: true });
   const browserState = useBrowsers();
-  const whoData = useWhoData(profile.slug);
   useNow();
   const listOnly = (phone && !pick) || pick === "jobs" || pick === "routines";
   const recurring = useRef<HTMLHeadingElement>(null);
-  const removed = useRef<Schedule | null>(null);
+  const removed = useRef<OnBoard | null>(null);
   const confirmation = useRef<HTMLParagraphElement>(null);
   const [announcement, setAnnouncement] = useState("");
-  const scheduleRead = useRoutinePage(profile.slug + ":" + pick + ":" + listOnly, scheduleTick,
-    offset => api.schedulePage(profile.slug, offset, listOnly ? undefined : pick ?? undefined, listOnly));
+  const scheduleRead = useRoutinePage(scope + ":" + pick + ":" + listOnly, scheduleTick, async (offset): Promise<SchedulePage> => {
+    const item = listOnly ? undefined : itemOf(pick);
+    if (all) return api.allSchedules(offset, item, listOnly);
+    const own = await api.schedulePage(scope, offset, item?.id, listOnly);
+    return { ...ownBoard(own, scope), boards: [{ ...boardOf(boards, scope), total: own.total, finished: own.finished, batch: own.batch }] };
+  });
   const page = scheduleRead.page;
   const schedules = page?.rows;
+  const special = pick === "jobs" || pick === "routines";
+  const selected = page?.detail;
+  // Routines and their suggestions follow the board shown; with all boards, the top bar's.
+  const listBoard = all ? home : scope;
+  const itemBoard = editing ? form!.board : special ? listBoard : selected?.board ?? listBoard;
+  const whoData = useWhoData(itemBoard);
+  const formTickets = useBoardTickets(editing ? itemBoard : null, home, tickets);
+  const { pickBoard, askBoard } = useAskBoard(scope, home, boards);
   // Return focus once, after the confirm dialog restores its opener. A later
   // page refresh must never pull focus back from another control.
   useEffect(() => {
@@ -169,18 +196,22 @@ export function SchedulesDialog({ onEnter, routineBot, profile, scheduleTick, jo
     const deleted = removed.current;
     if (!deleted) return;
     if (pick || confirm) { removed.current = null; return; }
-    if (!page || !scheduleRead.current || page.rows.some(s => s.id === deleted.id)) return;
+    if (!page || !scheduleRead.current || page.rows.some(s => itemKey(s) === itemKey(deleted))) return;
     removed.current = null;
     const position = page.total ? `Showing ${page.offset + 1} to ${page.offset + page.rows.length} of ${page.total}.` : "No recurring schedules left.";
     setAnnouncement(`Deleted ${deleted.name}. ${position}`);
   }, [confirm, pick, page, scheduleRead.current]);
-  const finished = useRoutinePage(profile.slug, confirmAll,
-    offset => api.finishedSchedules(profile.slug, offset), !!confirmAll);
+  const finished = useRoutinePage(confirmAll?.board ?? scope, confirmAll,
+    offset => api.finishedSchedules(confirmAll!.board, offset), !!confirmAll);
   /** The open form has unsaved edits: closing it or the window asks first. */
   const [formDirty, setFormDirty] = useState(false);
+  const [jobDirty, setJobDirty] = useState(false);
+  const dirty = !!editing ? formDirty : jobDirty;
+  useEffect(() => onDirty?.(dirty), [dirty]);
+  useEffect(() => () => onDirty?.(false), []);
   const ask = useDiscardAsk(!!editing && formDirty);
   const closeForm = () => ask.leave(() => { setForm(null); setFormDirty(false); });
-  const openForm = (s: Schedule | "new") => { setFormDirty(false); setForm({ slug: profile.slug, target: s }); };
+  const openForm = (board: string, target: OnBoard | "new") => { setFormDirty(false); setForm({ scope, board, target }); };
   // Phone: Back from the form's own screen goes to the list first.
   useBackEntry(phone && !!editing, closeForm);
 
@@ -197,22 +228,22 @@ export function SchedulesDialog({ onEnter, routineBot, profile, scheduleTick, jo
     }
   };
 
-  const setUpCheckins = () => act("checkin", async () => {
-    const t = await api.checkinSetup(profile.slug);
-    onOpenTicket(t.id);
-  });
+  const setUpCheckins = () => pickBoard("Proactive check-ins", board => void act("checkin", async () => {
+    const t = await api.checkinSetup(board);
+    openOn(t.id, board);
+  }));
 
-  const runNow = (s: Schedule) => act(`run:${s.id}`, async () => {
-    const { entry } = await api.runSchedule(profile.slug, s.id);
+  const runNow = (s: OnBoard) => act(`run:${itemKey(s)}`, async () => {
+    const { entry } = await api.runSchedule(s.board, s.id);
     if (entry.kind === "skipped") setNote(`${s.name}: skipped, the previous one isn't finished.`);
     else if (entry.kind === "error") setErr(`${s.name}: ${entry.message}`);
     else setNote(`${s.name}: ticket created and started.`);
   });
 
-  const toggle = (s: Schedule) => act(`toggle:${s.id}`, () => api.updateSchedule(profile.slug, s.id, { enabled: !s.enabled }));
+  const toggle = (s: OnBoard) => act(`toggle:${itemKey(s)}`, () => api.updateSchedule(s.board, s.id, { enabled: !s.enabled }));
 
   /** The coloured line under the name: when it runs next, who paused it, or when it ran. */
-  const stateLine = (s: Schedule, g: ScheduleGroup) => {
+  const stateLine = (s: OnBoard, g: ScheduleGroup) => {
     if (g === "finished") return s.lastFiredAt ? <>Ran {when(s.lastFiredAt)}</> : <>Finished</>;
     if (g === "on") return s.nextRunAt ? <>Next run {when(s.nextRunAt)} ({timeUntil(s.nextRunAt)})</> : <>On, no next run found</>;
     if (!s.pausedAt) return <>Paused: won't run until you turn it on</>;
@@ -223,7 +254,7 @@ export function SchedulesDialog({ onEnter, routineBot, profile, scheduleTick, jo
         {by === "user" && " by you"}
         {by && by !== "user" && by.board && <> by a teammate in {by.title ?? by.ticketId} on board {by.board}</>}
         {by && by !== "user" && !by.board && (by.title
-          ? <> by a teammate in <button type="button" className="link-btn sched-by" onClick={() => onOpenTicket(by.ticketId)}>{by.title}</button></>
+          ? <> by a teammate in <button type="button" className="link-btn sched-by" onClick={() => openOn(by.ticketId, s.board)}>{by.title}</button></>
           : " by a teammate in a ticket that was deleted")}
       </>
     );
@@ -249,7 +280,7 @@ export function SchedulesDialog({ onEnter, routineBot, profile, scheduleTick, jo
     return parts.join(" · ");
   };
 
-  const setup = (s: Schedule) => {
+  const setup = (s: OnBoard) => {
     const g = scheduleGroup(s);
     const done = g === "finished";
     const warn = done ? null : modelWarning(s.model, s.modelGone);
@@ -267,7 +298,7 @@ export function SchedulesDialog({ onEnter, routineBot, profile, scheduleTick, jo
               {metaLine(s, g)}
             </div>
             {!done && s.teammateGone && <div className="mcp-msg" role="status">{whoWarning({ ...whoOf(s), teammate: s.teammate && whoData.handle(s.teammate) || null }, whoData.ais, { teammateGone: true, clock: clockTime })}</div>}
-            <ModelWarningBanner warning={warn} onSwitch={(model) => act(`model:${s.id}`, () => api.updateSchedule(profile.slug, s.id, { model }))} />
+            <ModelWarningBanner warning={warn} onSwitch={(model) => act(`model:${itemKey(s)}`, () => api.updateSchedule(s.board, s.id, { model }))} />
             <p>{s.cron}</p>
             <h3>{s.title}</h3>
             <TicketText noTitle text={s.body} />
@@ -275,30 +306,26 @@ export function SchedulesDialog({ onEnter, routineBot, profile, scheduleTick, jo
     );
   };
 
-  // On (soonest first), Paused, then Finished (latest run first).
-  const groups: Record<ScheduleGroup, NonNullable<typeof schedules>> = { on: [], paused: [], finished: [] };
-  for (const s of schedules ?? []) groups[scheduleGroup(s)].push(s);
-  const selected = page?.detail;
-  const special = pick === "jobs" || pick === "routines";
-  const active = special || !scheduleRead.current ? pick : selected?.id;
+  const active = special || !scheduleRead.current ? pick : selected ? itemKey(selected) : undefined;
   useEffect(() => {
-    if (pick && !special && scheduleRead.current && selected?.id !== pick) setPick(null);
-  }, [pick, special, scheduleRead.current, selected?.id]);
+    if (pick && !special && scheduleRead.current && (!selected || itemKey(selected) !== pick)) setPick(null);
+  }, [pick, special, scheduleRead.current, selected?.id, selected?.board]);
   const back = () => { setPick(null); onJobFilter(null); };
   const state = (s: NonNullable<typeof schedules>[number]) => scheduleGroup(s) === "finished" ? "Finished" : s.active ? "Running" :
     s.lastError ? "Needs attention" : s.enabled ? "Active" : "Paused";
 
   // Editing (or making) one opens its own screen: the form only, with a back arrow on a phone.
-  const editingSchedule = editing && editing !== "new" ? selected?.id === editing.id ? selected : editing : null;
+  const editingSchedule = editing && editing !== "new" ? selected && itemKey(selected) === itemKey(editing) ? selected : editing : null;
   if (editing) {
-    const formTitle = editingSchedule ? `Edit ${editingSchedule.name}` : "New schedule";
+    const board = boardOf(boards, itemBoard);
+    const formTitle = (editingSchedule ? `Edit ${editingSchedule.name}` : "New schedule") + (phone && itemBoard === home ? "" : ` · ${board.name}`);
     return (
-      <Modal title={phone ? formTitle : `${formTitle} · ${profile.name}`} onClose={() => { setForm(null); setFormDirty(false); }} wide bare={phone} guard={formDirty} guardKind="changes"
+      <Modal title={formTitle} onClose={() => { setForm(null); setFormDirty(false); }} wide bare={phone} guard={formDirty} guardKind="changes"
         className={phone ? "auto-modal sched-form-modal" : "sched-form-modal"}>
         {phone && <PhoneBar title={formTitle} onBack={closeForm} />}
         <div className={phone ? "auto-scroll sched-form-scroll" : undefined}>
-          <ScheduleForm key={editingSchedule?.id ?? "new"} slug={profile.slug} initial={editingSchedule ?? undefined} knownTags={boardTags(tickets)} tickets={tickets}
-            browserState={browserState} boardPicks={ownPicks(profile)} whoData={whoData}
+          <ScheduleForm key={editingSchedule ? itemKey(editingSchedule) : "new"} slug={itemBoard} initial={editingSchedule ?? undefined} knownTags={boardTags(formTickets)} tickets={formTickets}
+            browserState={browserState} boardPicks={ownPicks(boards.find(b => b.slug === itemBoard) ?? profile)} whoData={whoData}
             onDirty={setFormDirty} onCancel={closeForm} onDone={() => setForm(current => current === form ? null : current)} />
         </div>
         {ask.dialog}
@@ -307,25 +334,37 @@ export function SchedulesDialog({ onEnter, routineBot, profile, scheduleTick, jo
   }
 
   const newButton = (
-    <button className={`btn${phone ? " primary" : " small primary"} icon-label`} onClick={() => openForm("new")}><PlusIcon size={14} aria-hidden /> New schedule</button>
+    <button className="btn primary icon-label" aria-label="New schedule" onClick={() => pickBoard("New schedule", board => openForm(board, "new"))}><PlusIcon size={14} aria-hidden /> {phone ? "New" : "New schedule"}</button>
   );
 
   const list = <>
     <RoutineItem title="One-time jobs" subtitle="Upcoming and past jobs" selected={active === "jobs"} onClick={() => setPick("jobs")} />
     <RoutineItem title="Routines" subtitle="Work by teammate" selected={active === "routines"} onClick={() => setPick("routines")} />
-    <h3 ref={recurring} id="schedule-Recurring" tabIndex={-1}>Recurring · {page?.total ?? "…"}</h3>
+    <h3 ref={recurring} id="schedule-Recurring" tabIndex={-1} className={all ? "sr-only" : undefined}>Recurring{all && " on all boards"} · {page?.total ?? "…"}</h3>
     <ListFeedback name="Recurring" read={scheduleRead} loaded={!!schedules} />
     {schedules && !schedules.length && <EmptyState icon={<ClockIcon size={20} />} title="No recurring schedules yet">
       Each run starts a ticket on this board. Times are local to this computer.
     </EmptyState>}
-    {(["on", "paused", "finished"] as const).map(group => groups[group].length > 0 && <section key={group}>
-      {group === "finished" && <>
-        <button className="btn small danger" onClick={() => { if (page?.batch) { finished.move(0); setConfirmAll({ count: page.finished, batch: page.batch }); } }}>{page?.finished === 1 ? "Delete finished schedule" : `Delete all ${page?.finished} finished schedules`}</button>
-        <p className="muted small">{page?.finished === 1 ? "This ran" : "These ran"} once and would only run again next year.</p>
-      </>}
-      {groups[group].map(s => <RoutineItem key={s.id} title={s.name} subtitle={s.summary} status={state(s)}
-        selected={active === s.id} onClick={() => setPick(s.id)} />)}
-    </section>)}
+    {all && <BoardErrors boards={page?.boards} retry={scheduleRead.retry} />}
+    {byBoard(schedules ?? []).map(({ board, rows }) => {
+      const info = page?.boards.find(b => b.slug === board);
+      return <Fragment key={board}>
+        {all && <h3 className="routine-group"><BoardMark board={boardOf(boards, board)} /> · {info?.total}</h3>}
+        {/* On (soonest first), Paused, then Finished (latest run first), as the server sorts them. */}
+        {(["on", "paused", "finished"] as const).map(group => {
+          const items = rows.filter(s => scheduleGroup(s) === group);
+          const done = info?.finished ?? 0;
+          return items.length > 0 && <section key={group}>
+            {group === "finished" && <>
+              <button className="btn small danger" onClick={() => { if (info?.batch) { finished.move(0); setConfirmAll({ board, count: done, batch: info.batch }); } }}>{done === 1 ? "Delete finished schedule" : `Delete all ${done} finished schedules`}</button>
+              <p className="muted small">{done === 1 ? "This ran" : "These ran"} once and would only run again next year.</p>
+            </>}
+            {items.map(s => <RoutineItem key={s.id} title={s.name} subtitle={s.summary} status={state(s)} on={group === "on"}
+              selected={active === itemKey(s)} onClick={() => setPick(itemKey(s))} />)}
+          </section>;
+        })}
+      </Fragment>;
+    })}
     <Pager label="Recurring schedules" page={page} move={to => { setPick(null); scheduleRead.move(to); }} />
     <button className="btn icon-label" disabled={busy === "checkin"} onClick={setUpCheckins}>
       <SparkIcon size={14} aria-hidden /> {busy === "checkin" ? "Opening…" : "Proactive check-ins"}
@@ -336,17 +375,19 @@ export function SchedulesDialog({ onEnter, routineBot, profile, scheduleTick, jo
     </details>
     {phone && !pick && <FormError>{err}</FormError>}
   </>;
-  const detail = (s: Schedule) => {
+  const detail = (s: OnBoard) => {
     const done = scheduleGroup(s) === "finished";
-    return <RoutineDetail key={s.id} slug={profile.slug} kind="schedule" id={s.id} name={s.name} status={state(s)}
-      subtitle={<>{s.summary} · {ownerLine(whoOf(s), whoData)}</>} refresh={tickets} onOpenTicket={onOpenTicket}
+    const own = s.board === home;
+    const onOpenTicket = (id: string) => openOn(id, s.board);
+    return <RoutineDetail key={itemKey(s)} slug={s.board} board={boardOf(boards, s.board)} kind="schedule" id={s.id} name={s.name} status={state(s)} on={scheduleGroup(s) === "on"}
+      subtitle={<>{s.summary} · {ownerLine(whoOf(s), whoData)}</>} refresh={own ? tickets : scheduleTick} onOpenTicket={onOpenTicket}
       last={s.lastFiredAt ? when(s.lastFiredAt) : "Not run yet"}
       next={done ? "Finished" : !s.enabled ? "Paused" : s.nextRunAt ? when(s.nextRunAt) : "Unknown"}
       actions={<>
         {!done && <>
-          <button className="btn primary" disabled={!!busy} onClick={() => runNow(s)}>{busy === `run:${s.id}` ? "Starting…" : "Run now"}</button>
+          <button className="btn primary" disabled={!!busy} onClick={() => runNow(s)}>{busy === `run:${itemKey(s)}` ? "Starting…" : "Run now"}</button>
           <button className="btn" disabled={!!busy} onClick={() => toggle(s)}>{s.enabled ? "Pause" : "Resume"}</button>
-          <button className="btn" onClick={() => openForm(s)}>Edit</button>
+          <button className="btn" onClick={() => openForm(s.board, s)}>Edit</button>
         </>}
         <button className="btn ghost danger" onClick={() => setConfirm(s)}>Delete</button>
       </>}
@@ -356,27 +397,28 @@ export function SchedulesDialog({ onEnter, routineBot, profile, scheduleTick, jo
         {!done && s.teammateGone && <div className="mcp-msg">Teammate unavailable. Check Setup.</div>}
         {!done && <ModelWarningChip warning={modelWarning(s.model, s.modelGone)} />}
       </>}
-      setup={setup(s)} history={<History slug={profile.slug} schedule={s} tickets={tickets} onOpenTicket={onOpenTicket} />} />;
+      setup={setup(s)} history={<History slug={s.board} schedule={s} tickets={own ? tickets : []} onOpenTicket={onOpenTicket} />} />;
   };
   return (
     <>
     <div className="sr-only" role="status">{announcement}</div>
-    <RoutinePage title="Schedules" onClose={onClose} action={newButton} list={list} back={phone && pick ? back : undefined}>
+    <RoutinePage title={phone && pick === "routines" ? "Routines" : "Schedules"} head={head} onClose={onClose} action={newButton} list={list} back={phone && pick ? back : undefined}>
       {(!phone || pick) && <>
         {phone && selected && scheduleRead.failed && <ListFeedback name="Recurring" read={scheduleRead} loaded />}
         <FormError>{err}</FormError>
         {note && <div role="status">{note}</div>}
         {active === "jobs" ? <section className="sched-group">
-          <h3 id="schedule-Upcoming" tabIndex={-1}>One-time jobs</h3>
-          <UpcomingJobs key={jobFilter} slug={profile.slug} tick={jobTick} tickets={tickets} filter={jobFilter} onFilter={onJobFilter}
-            onOpenTicket={id => afterPendingBack(() => onOpenTicket(id))} />
+          <h2 id="schedule-Upcoming" tabIndex={-1}>One-time jobs</h2>
+          <UpcomingJobs key={jobFilter} slug={home} scope={scope} boards={boards} onDirty={setJobDirty} tick={jobTick} tickets={tickets} filter={jobFilter} onFilter={onJobFilter}
+            onOpenTicket={(id, board) => afterPendingBack(() => openOn(id, board))} />
         </section> : active === "routines" ? whoData.bots.length ?
-          <ScheduleRoutines slug={profile.slug} bots={whoData.bots} initial={routineBot ?? whoData.bots[0].value} /> :
+          <ScheduleRoutines key={listBoard} slug={listBoard} boardName={boardOf(boards, listBoard).name} bots={whoData.bots} initial={routineBot ?? whoData.bots[0].value} /> :
           <p>{whoData.problem || (whoData.teammates ? "No teammates with routines yet." : "Loading teammates…")}</p> :
-          selected && (!pick || pick === selected.id) ? detail(selected) :
+          selected && (!pick || pick === itemKey(selected)) ? detail(selected) :
           pick ? <ListFeedback name="Recurring" read={scheduleRead} loaded={false} /> : null}
       </>}
     </RoutinePage>
+      {askBoard}
       {confirm && (
         <ConfirmDialog
           title={`Delete ${confirm.name}?`}
@@ -385,7 +427,7 @@ export function SchedulesDialog({ onEnter, routineBot, profile, scheduleTick, jo
           onCancel={() => setConfirm(null)}
           onConfirm={async () => {
             const dialog = confirmation.current;
-            await api.deleteSchedule(profile.slug, confirm.id);
+            await api.deleteSchedule(confirm.board, confirm.id);
             if (!dialog?.isConnected) return;
             removed.current = confirm;
             setAnnouncement("");
@@ -408,9 +450,9 @@ export function SchedulesDialog({ onEnter, routineBot, profile, scheduleTick, jo
             // Continue only while the remaining IDs match what was confirmed.
             let batch: string | null = confirmAll.batch;
             while (batch) {
-              const part = await api.finishedSchedules(profile.slug, 0);
+              const part = await api.finishedSchedules(confirmAll.board, 0);
               if (part.batch !== batch) throw Error("Finished schedules changed. Close and review the list again.");
-              for (const s of part.rows) await api.deleteSchedule(profile.slug, s.id);
+              for (const s of part.rows) await api.deleteSchedule(confirmAll.board, s.id);
               batch = part.next;
             }
             setConfirmAll(null);

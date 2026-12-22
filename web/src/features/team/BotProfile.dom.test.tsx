@@ -84,7 +84,7 @@ test("Team and Schedules share the routine revision and open only an editable dr
         }}
       >
         <BotProfile slug="red" id="bot1" ais={[]} refreshTeam={() => {}} />
-        <ScheduleRoutines slug="red" bots={[{ value: "bot1", label: "Pip" }]} initial="bot1" />
+        <ScheduleRoutines slug="red" boardName="Red" bots={[{ value: "bot1", label: "Pip", name: "bot1", handle: "pip" }]} initial="bot1" />
       </BotNavigation.Provider>,
     );
     await until(() => toggles().length === 2);

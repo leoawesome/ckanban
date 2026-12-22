@@ -603,6 +603,8 @@ Only the board's owner fires: the satellite starts none of its timers.
   pool). A schedule's delete is the user's (their browser) or their own program outside the board
   (`guard::outside_board`); a schedule-delete card goes
   through `tickets::wiring::Wired::remove_schedule`.
+- `pages.rs`: the paged lists of one board, and `GET /api/routines` over every board. Both use one cached index per
+  board and kind; changed files are read with no lock held (`JsonDir::snapshot_unlocked`).
 - `text.rs`: the pure parts, unit tested. The check-in guides are in `prompts::deps`, the automation card in
   `sessions::cards`.
 

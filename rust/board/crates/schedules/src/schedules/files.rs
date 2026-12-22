@@ -117,12 +117,14 @@ impl Files {
 
     // ---- schedules ----
 
-    pub(super) fn snapshot(&self, slug: &str, kind: &str) -> Arc<Vec<Arc<Obj>>> {
-        match kind {
-            "jobs" => self.jobs.lock().snapshot(&self.dir.jobs_dir(slug)),
-            "loops" => self.loops.lock().snapshot(&self.dir.loops_dir(slug)),
-            _ => self.schedules.lock().snapshot(&self.dir.schedules_dir(slug)),
-        }
+    /// The board's rows for a page read. Files are read with no lock held; Err says the folder can't be read.
+    pub(super) fn snapshot(&self, slug: &str, kind: &str) -> std::io::Result<Arc<Vec<Arc<Obj>>>> {
+        let (cache, dir) = match kind {
+            "jobs" => (&self.jobs, self.dir.jobs_dir(slug)),
+            "loops" => (&self.loops, self.dir.loops_dir(slug)),
+            _ => (&self.schedules, self.dir.schedules_dir(slug)),
+        };
+        JsonDir::snapshot_unlocked(&dir, |f| f(&mut cache.lock()))
     }
 
     pub fn list_schedules(&self, slug: &str) -> Vec<Obj> {

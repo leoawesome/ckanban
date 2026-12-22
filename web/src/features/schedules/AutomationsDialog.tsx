@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useState, type ReactNode } from "react";
 import { api, type Loop, type LoopColumn, type LoopInput, type LoopTest, type Pass, type Profile, type Ticket } from "../../lib/api";
 import { COLUMN_LABEL, COLUMN_MEANING, EVERY_CHOICES, everyLabel, groupLastItems, loopStatus, loopSubtitle, saveBlocker } from "./automations";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -8,7 +8,8 @@ import { EmptyState, FormError, LoadState } from "../../components/formParts";
 import { useDiscardAsk } from "../../hooks/useDiscardAsk";
 import { tabKeys } from "../../lib/tabKeys";
 import { MenuSheet } from "../../components/MenuSheet";
-import { useRoutineEntry, Pager, useRoutinePage, ListFeedback, RoutinePage, RoutineDetail, RoutineItem } from "./RoutinePage";
+import { Pager, useRoutinePage, ListFeedback, RoutinePage, RoutineDetail, RoutineItem } from "./RoutinePage";
+import { ALL_BOARDS, BoardErrors, BoardMark, boardOf, byBoard, itemKey, itemOf, ownBoard, useAskBoard, useBoardTickets } from "./boards";
 import { Modal } from "../../components/Modal";
 import { Select } from "../../components/Select";
 import { timeAgo } from "../../lib/time";
@@ -16,6 +17,8 @@ import { usePhone } from "../../hooks/usePhone";
 import { useBackEntry } from "../../app/backEntry";
 
 type Tab = "settings" | "last" | "how";
+/** Its state in the page's words, the same as a schedule's. */
+const word = (l: Parameters<typeof loopStatus>[0]) => ({ On: "Active", Off: "Paused" })[loopStatus(l).label] ?? loopStatus(l).label;
 type SeenItem = Loop["lastItems"][number];
 
 const NEW_SCRIPT = `# Prints the items to watch as JSON, one per line: {"id": "...", "title": "...", "text": "...", "link": "...", "thread": "..."}
@@ -33,50 +36,63 @@ const INTRO = "An automation checks a service on a timer, by itself and for free
  * the screen; tapping one opens its own screen with a back arrow.
  * refreshKey: bumps when an automation or a pass changed on the server.
  */
-export function AutomationsDialog({ onEnter, profile, boards, tickets, refreshKey, initialId, onClose, onOpenTicket, onOpenConnections }: {
+export function AutomationsDialog({ head, scope: shown, onDirty, profile, boards, tickets, refreshKey, initialId, onClose, onOpenTicket, onOpenConnections }: {
+  /** The page's tabs and board dropdown. */
+  head?: ReactNode;
+  /** Whose automations to show: a board, or ALL_BOARDS (default: the top bar's board). */
+  scope?: string;
+  /** Whether an edit here is unsaved. */
+  onDirty?: (dirty: boolean) => void;
+  /** The top bar's board. */
   profile: Profile;
-  onEnter?: () => void;
-  /** Every board, for "Copy to board". */
+  /** Every board, for the all-boards list and "Copy to board". */
   boards: Profile[];
-  /** This board's tickets, for "Where each new ticket goes". */
+  /** The top bar's board's tickets, for "Where each new ticket goes". */
   tickets: Ticket[];
   refreshKey: number;
-  /** Open on this automation (on a phone: its own screen) instead of the first one. */
+  /** Open on this automation of the top bar's board (on a phone: its own screen) instead of the first one. */
   initialId?: string | null;
   onClose: () => void;
-  /** Opens a ticket of this board (the setup chat, a ticket an automation made). */
-  onOpenTicket: (id: string) => void;
+  /** Opens a ticket on its board (the setup chat, a ticket an automation made). */
+  onOpenTicket: (id: string, board: string) => void;
   onOpenConnections: () => void;
 }) {
-  useRoutineEntry(profile.slug, initialId, onEnter);
+  const home = profile.slug;
+  const scope = shown ?? home;
+  const all = scope === ALL_BOARDS;
   const phone = usePhone();
   const [err, setErr] = useState<string | null>(null);
-  const [selected, setSelected] = useState<string | null>(initialId ?? null);
+  const [selected, setSelected] = useState<string | null>(initialId ? itemKey({ board: home, id: initialId }) : null);
   /** Phone only: the picked automation's screen is showing (else the list). */
   const [phoneOpen, setPhoneOpen] = useState(!!initialId);
   useEffect(() => {
-    if (initialId) { setSelected(initialId); setPhoneOpen(true); }
+    if (initialId) { setSelected(itemKey({ board: home, id: initialId })); setPhoneOpen(true); }
   }, [initialId]);
   const [busy, setBusy] = useState(false);
   /** The open editor has unsaved edits: closing, picking another or going back asks first. */
   const [dirty, setDirty] = useState(false);
   const ask = useDiscardAsk(dirty);
+  useEffect(() => onDirty?.(dirty), [dirty]);
+  useEffect(() => () => onDirty?.(false), []);
 
   const listOnly = phone && !phoneOpen;
-  const read = useRoutinePage(profile.slug + ":" + selected + ":" + listOnly, refreshKey, async offset => {
-    const [p, page] = await Promise.all([api.passes(), api.loopPage(profile.slug, offset, selected ?? undefined, listOnly)]);
+  const read = useRoutinePage(scope + ":" + selected + ":" + listOnly, refreshKey, async offset => {
+    const item = itemOf(selected);
+    const [p, page] = await Promise.all([api.passes(), all ? api.allLoops(offset, item, listOnly)
+      : api.loopPage(scope, offset, item?.id, listOnly).then(own => ({ ...ownBoard(own, scope), boards: undefined }))]);
     return { ...page, passes: p.passes };
   });
   const data = read.page;
   const reload = () => read.load();
   const load = () => { setErr(null); void reload(); };
 
-  const setUpWithClaude = async () => {
+  const { pickBoard, askBoard } = useAskBoard(scope, home, boards);
+  const setUpWithClaude = async (board: string) => {
     setBusy(true);
     setErr(null);
     try {
-      const t = await api.automationSetup(profile.slug);
-      onOpenTicket(t.id);
+      const t = await api.automationSetup(board);
+      onOpenTicket(t.id, board);
     } catch (e: any) {
       setErr(e.message);
     } finally {
@@ -85,20 +101,21 @@ export function AutomationsDialog({ onEnter, profile, boards, tickets, refreshKe
   };
 
   const [justMade, setJustMade] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
+  /** The board a new automation is being made on. */
+  const [creating, setCreating] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
-  const closeEditor = () => { setJustMade(null); setCreating(false); setEditing(false); setDirty(false); };
+  const closeEditor = () => { setJustMade(null); setCreating(null); setEditing(false); setDirty(false); };
   const back = () => setPhoneOpen(false);
   useBackEntry(phone && phoneOpen, back, { keep: true });
-  const loop = selected && selected !== data?.detail?.id ? undefined : data?.detail ?? undefined;
+  const loop = data?.detail && (!selected || selected === itemKey(data.detail)) ? data.detail : undefined;
   const choose = (id: string) => { setSelected(id); setPhoneOpen(true); setErr(null); };
   const change = async (check: boolean) => {
     if (!loop || busy) return;
     setBusy(true);
     setErr(null);
     try {
-      if (check) await api.checkLoop(profile.slug, loop.id);
-      else await api.updateLoop(profile.slug, loop.id, { enabled: !loop.enabled });
+      if (check) await api.checkLoop(loop.board, loop.id);
+      else await api.updateLoop(loop.board, loop.id, { enabled: !loop.enabled });
       await reload();
     } catch (e: any) {
       setErr(e.message);
@@ -108,13 +125,17 @@ export function AutomationsDialog({ onEnter, profile, boards, tickets, refreshKe
   };
 
   const list = <>
-    <h3>Automations · {data?.total ?? "…"}</h3>
+    {!all && <h3>Automations · {data?.total ?? "…"}</h3>}
+    {all && <BoardErrors boards={data?.boards} retry={read.retry} />}
     {data && <>
       {!data.rows.length && <EmptyState icon={<LoopIcon size={20} />} title="No automations yet">{INTRO}</EmptyState>}
-      {data.rows.map(l => <RoutineItem key={l.id} title={l.name} subtitle={loopSubtitle(l, timeAgo)}
-        status={loopStatus(l).label} selected={l.id === (selected ?? loop?.id)} onClick={() => choose(l.id)} />)}
+      {byBoard(data.rows).map(({ board, rows }) => <Fragment key={board}>
+        {all && <h3 className="routine-group"><BoardMark board={boardOf(boards, board)} /> · {data.boards?.find(b => b.slug === board)?.total}</h3>}
+        {rows.map(l => <RoutineItem key={l.id} title={l.name} subtitle={loopSubtitle(l, timeAgo)}
+          status={word(l)} on={loopStatus(l).tone === "ok"} selected={itemKey(l) === (selected ?? (loop && itemKey(loop)))} onClick={() => choose(itemKey(l))} />)}
+      </Fragment>)}
       <Pager label="Automations" page={data} move={to => { setSelected(null); read.move(to); }} />
-      <button className="btn icon-label" disabled={busy} onClick={setUpWithClaude}>
+      <button className="btn icon-label" disabled={busy} onClick={() => pickBoard("Set up with your teammate", board => void setUpWithClaude(board))}>
         <SparkIcon size={14} aria-hidden /> {busy ? "Working…" : "Set up with your teammate"}
       </button>
     </>}
@@ -123,6 +144,9 @@ export function AutomationsDialog({ onEnter, profile, boards, tickets, refreshKe
   </>;
   const edit = () => setEditing(true);
   const editor = creating ? null : loop;
+  const editBoard = creating ?? loop?.board ?? home;
+  const editTickets = useBoardTickets(editing ? editBoard : null, home, tickets);
+  const openHere = (id: string) => { if (loop) onOpenTicket(id, loop.board); };
   const deleted = async () => {
     closeEditor();
     back();
@@ -130,15 +154,15 @@ export function AutomationsDialog({ onEnter, profile, boards, tickets, refreshKe
     read.move(data?.offset ?? 0);
   };
   return <>
-    <RoutinePage title="Automations" onClose={onClose} list={list} back={phone && phoneOpen && data ? back : undefined}
-      action={<button className="btn primary icon-label" disabled={!data} onClick={() => { setCreating(true); edit(); }}>
-        <PlusIcon size={14} aria-hidden /> New automation
+    <RoutinePage title="Schedules" head={head} onClose={onClose} list={list} back={phone && phoneOpen && data ? back : undefined}
+      action={<button className="btn primary icon-label" aria-label="New automation" disabled={!data} onClick={() => pickBoard("New automation", board => { setCreating(board); edit(); })}>
+        <PlusIcon size={14} aria-hidden /> {phone ? "New" : "New automation"}
       </button>}>
       {(!phone || phoneOpen) && data && <>
         {phone && loop && read.failed && <ListFeedback name="Automations" read={read} loaded />}
         {err && <FormError>{err} <button className="link-btn" onClick={load}>Retry</button></FormError>}
-        {loop ? <RoutineDetail key={loop.id} kind="loop" id={loop.id} slug={profile.slug} refresh={tickets}
-          onOpenTicket={onOpenTicket} name={loop.name} status={loopStatus(loop).label}
+        {loop ? <RoutineDetail key={itemKey(loop)} kind="loop" id={loop.id} slug={loop.board} board={boardOf(boards, loop.board)} refresh={loop.board === home ? tickets : refreshKey}
+          onOpenTicket={openHere} name={loop.name} status={word(loop)} on={loopStatus(loop).tone === "ok"}
           subtitle={<>Every {everyLabel(loop.everyMinutes)} · {loop.service}</>}
           last={loop.lastCheckedAt ? timeAgo(loop.lastCheckedAt) : "Not checked"}
           next={!loop.enabled ? "Paused" : loop.state !== "ok" ? "Needs attention" : loop.lastError ? "Waiting" :
@@ -152,7 +176,7 @@ export function AutomationsDialog({ onEnter, profile, boards, tickets, refreshKe
             {loop.problems.map(p => <div className="mcp-msg" key={p}>{p}</div>)}
             {loop.lastError && <div className="mcp-msg">Last check failed: {loop.lastError}</div>}
           </>}
-          history={<LastCheck loop={loop} busy={null} onOpenTicket={onOpenTicket} />}
+          history={<LastCheck loop={loop} busy={null} onOpenTicket={openHere} />}
           setup={<>
             <h3>New tickets go to {loop.partOfTitle || COLUMN_LABEL[loop.column]}</h3>
             <p>{loop.instructions}</p>
@@ -163,17 +187,18 @@ export function AutomationsDialog({ onEnter, profile, boards, tickets, refreshKe
           <EmptyState title="Set one up with your teammate">Say what to watch. Your teammate writes and tests the check, and you save it.</EmptyState>}
       </>}
     </RoutinePage>
-    {editing && data && editor !== undefined && <Modal title={editor?.name ?? "New automation"} onClose={closeEditor}
+    {askBoard}
+    {editing && data && editor !== undefined && <Modal title={`${editor?.name ?? "New automation"} · ${boardOf(boards, editBoard).name}`} onClose={closeEditor}
       wide className="auto-modal" bare={phone} guard={dirty} guardKind="changes">
       {editor?.state === "unsupported" ?
-        <UnsupportedLoop slug={profile.slug} loop={editor} phone={phone} onBack={closeEditor}
+        <UnsupportedLoop slug={editBoard} loop={editor} phone={phone} onBack={closeEditor}
           onSaved={async () => { await reload(); }} onDeleted={deleted} /> :
-        <LoopEditor key={editor?.id ?? "new"} onDirty={setDirty} slug={profile.slug} passes={data.passes} tickets={tickets} loop={editor}
-          otherBoards={boards.filter(b => b.slug !== profile.slug)} phone={phone} onBack={() => ask.leave(closeEditor)}
-          onOpenTicket={id => ask.leave(() => { closeEditor(); onOpenTicket(id); })} onOpenConnections={() => ask.leave(onOpenConnections)}
+        <LoopEditor key={editor ? itemKey(editor) : "new"} onDirty={setDirty} slug={editBoard} passes={data.passes} tickets={editTickets} loop={editor}
+          otherBoards={boards.filter(b => b.slug !== editBoard)} phone={phone} onBack={() => ask.leave(closeEditor)}
+          onOpenTicket={id => ask.leave(() => { closeEditor(); setTimeout(() => onOpenTicket(id, editBoard)); })} onOpenConnections={onOpenConnections}
           justSaved={editor != null && editor.id === justMade}
           onSaved={async l => {
-            if (creating) { setCreating(false); setJustMade(l.id); choose(l.id); }
+            if (creating) { setCreating(null); setJustMade(l.id); choose(itemKey({ board: creating, id: l.id })); }
             else await reload();
           }}
           onDeleted={deleted} />}

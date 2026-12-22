@@ -30,7 +30,7 @@ import type { FileContent, FileEntry, FileRootName, OutputFile, TicketDiff, Tick
 import type { RecapAnswer } from "./types/recap";
 import type { DroppedPushDevice, InboxItem, NotifyPatch, NotifyState, PushDevice } from "./types/helper";
 import type { GenericSquadResult, HandIn, Huddle, HuddleFinding, HuddleLearning, HuddleMessage, HuddleMode, HuddleParticipant, HuddlePreset, HuddleTemplate, LayerInfo, MeetingOptions, MeetingResult, TeammateGallery, Teammate, Teammates, TeammateNow, Handover, MemoryLine, MemoryView, Level, ParticipantSession, RosterEntry, SquadCardRef, SquadCardState, SquadDraft, TeammateCardState } from "./types/huddle";
-import type { CronPreview, Job, Schedule, ScheduleHistoryItem, ScheduleInput } from "./types/schedules";
+import type { AllBoards, BoardCount, BoardItem, CronPreview, Job, LoopListRow, Schedule, ScheduleHistoryItem, ScheduleInput, ScheduleListRow } from "./types/schedules";
 import type { BugBlock, BugBlockId, BugReportResult, LearnCandidate, LearnChange, LearnedView, RemoteState, CfState, RemoteAgentsState, RemoteAgent, RemoteAgentLog } from "./types/settings";
 import type { RunStepsEntry } from "../../features/board/runSteps";
 import type { ActivityEntry, Comment, FamilyViewRow, FeatureStatus, Handoff, HandoffInfo, Proposal, RewindResult, RewindUndoState, RunUndo, RunUndoResult, SentComment, Ticket, TicketMode, UndoRewindResult, Workspace } from "./types/ticket";
@@ -47,6 +47,8 @@ const hud = (slug: string, id?: string) => `/api/profiles/${encodeURIComponent(s
 
 const routineQuery = (offset: number, selected?: string, listOnly?: boolean) =>
   "?offset=" + offset + (selected ? "&selected=" + encodeURIComponent(selected) : "") + (listOnly ? "&listOnly=1" : "");
+const all = (kind: string, offset: number, selected?: BoardItem, listOnly?: boolean) =>
+  `/api/routines?kind=${kind}&offset=${offset}` + (selected ? `&board=${encodeURIComponent(selected.board)}&selected=${encodeURIComponent(selected.id)}` : "") + (listOnly ? "&listOnly=1" : "");
 const sch = (slug: string, id?: string) =>
   `/api/profiles/${encodeURIComponent(slug)}/schedules${id ? `/${encodeURIComponent(id)}` : ""}`;
 
@@ -696,15 +698,24 @@ export const api = {
   scheduleCard: (slug: string, id: string) => req<Pick<Schedule, "name" | "enabled" | "nextRunAt" | "summary"> | null>("GET", sch(slug) + "?detail=" + encodeURIComponent(id)),
   loopCard: (slug: string, id: string) => req<Pick<Loop, "autoStart" | "column"> | null>("GET", lp(slug) + "?detail=" + encodeURIComponent(id)),
   scheduleSummary: (slug: string) => req<{ total: number; enabled: number; failures: number; checkin: boolean }>("GET", sch(slug) + "?summary=1"),
+  /** The same lists over every board, 20 rows at a time, board after board; each row says its board. */
+  allSchedules: (offset: number, selected?: BoardItem, listOnly = false) =>
+    req<AllBoards<ScheduleListRow> & { detail: (Schedule & { board: string }) | null }>("GET", all("schedules", offset, selected, listOnly)),
+  allLoops: (offset: number, selected?: BoardItem, listOnly = false) =>
+    req<AllBoards<LoopListRow> & { detail: (Loop & { board: string }) | null }>("GET", all("loops", offset, selected, listOnly)),
+  allJobs: (offset: number, finished = false) =>
+    req<AllBoards<Job>>("GET", all("jobs", offset) + (finished ? "&finished=1" : "")),
+  /** How many items each board has, for the board dropdown. */
+  routineCounts: (kind: "schedules" | "loops") => req<{ boards: BoardCount[]; total: number }>("GET", `/api/routines?kind=${kind}&counts=1`),
   schedulePage: (slug: string, offset: number, selected?: string, listOnly = false) =>
-    req<{ rows: Pick<Schedule, "id" | "name" | "summary" | "enabled" | "active" | "lastError" | "cron" | "nextRunAt" | "lastFiredAt">[];
+    req<{ rows: ScheduleListRow[];
       detail: Schedule | null; offset: number; total: number; finished: number; batch: string | null }>("GET",
       sch(slug) + routineQuery(offset, selected, listOnly)),
   finishedSchedules: (slug: string, offset: number) =>
     req<{ rows: Pick<Schedule, "id" | "name">[]; offset: number; total: number; batch: string | null; next: string | null }>("GET",
       sch(slug) + "?finished=1&offset=" + offset),
   loopPage: (slug: string, offset: number, selected?: string, listOnly = false) =>
-    req<{ rows: Pick<Loop, "id" | "name" | "enabled" | "state" | "lastError" | "everyMinutes" | "lastCheckedAt" | "problems">[];
+    req<{ rows: LoopListRow[];
       detail: Loop | null; offset: number; total: number }>("GET", lp(slug) + routineQuery(offset, selected, listOnly)),
   jobPage: (slug: string, offset: number, ticketId: string | null, finished = false) =>
     req<{ rows: Job[]; offset: number; total: number; finished: number }>("GET",

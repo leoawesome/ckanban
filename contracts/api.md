@@ -1180,11 +1180,19 @@ says which Chrome a run uses if it needs one: it doesn't make a ticket need Chro
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
 | GET | `/schedules` | | 200 views plus `spend7dUsd`, `spend7dPlan`, `quietPerDay` (7 numbers), and for paused ones `pausedAt`, `pausedBy` (`"user"` or `{ticketId, title, board?}`) | |
+| GET | `/schedules?offset=<n>` | also `selected`, `listOnly=1`, `finished=1`; `/loops` and `/jobs` take `offset` too | 200 one page: `{rows, total, offset, finished, detail}` with 20 rows; job rows also carry `tickets: {<id>: <title>}` for the tickets they name | 500 when the board's folder can't be read |
 | POST | `/schedules` | `ScheduleInput` | 201 view | `ScheduleError` |
 | PATCH | `/schedules/:sid` | partial `ScheduleInput` | 200 view | `ScheduleError` |
 | DELETE | `/schedules/:sid` | | 204 | 403 from a run, huddle agent, quick chat, the remote listener without Origin, or a program the daemon started; `ScheduleError` |
 | GET | `/schedules/:sid/history` | | 200 `ScheduleHistoryEntry[]` | `ScheduleError` |
 | POST | `/schedules/:sid/run` | body ignored | 200 `{entry, schedule}` | 403 huddle agent, 403 run from another board, 404 run ticket, `ScheduleError` |
+
+`GET /api/routines?kind=schedules|loops|jobs` (no board in the path) lists one kind on every board, in the board
+picker's order (Less used boards last), 20 rows a page. Query: `offset`, `board` and `selected` (open the page holding
+that board's item), `listOnly=1` (no detail), `finished=1`. Answer: `{boards: [{slug, name, total, finished, batch,
+error?}], total, offset, rows, detail, finished}`; every row and the detail carry their `board`. A board that can't be
+read has `error` and no rows; the others still answer. With `counts=1` the answer is only `{boards, total}`. Another
+`kind` is 400. It only reads: change an item through its own board's routes.
 
 Who may delete a schedule: with an `Origin`, the user-only check; without
 one, a program on this Mac the daemon did not start (the user's own terminal or Claude).

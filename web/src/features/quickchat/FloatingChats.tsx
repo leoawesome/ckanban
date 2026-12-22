@@ -144,19 +144,19 @@ export function FloatingChats({ profile, phone, ais, open, fresh, thinking, choo
 
   const box = useTicketBox(open ? ticketId : null, rightCover);
   const floating = floatingOnly(ais ?? []);
-  // Phones: the board ends with room for the faces (--ai-stack-h, styles.css), so its last card's button scrolls clear of them.
+  // Pages end with room for the faces (--ai-stack-h, styles.css), so their last row or button scrolls clear of them.
   const stack = useRef<HTMLDivElement>(null);
   const showsFaces = floating.length > 0;
   useLayoutEffect(() => {
     const el = stack.current;
-    if (!phone || !el) return;
+    if (!el) return;
     const root = document.documentElement;
     const set = () => root.style.setProperty("--ai-stack-h", `${el.offsetHeight}px`);
     set();
     const watch = typeof ResizeObserver === "function" ? new ResizeObserver(set) : null;
     watch?.observe(el);
     return () => { watch?.disconnect(); root.style.removeProperty("--ai-stack-h"); };
-  }, [phone, showsFaces]);
+  }, [showsFaces]);
   // Leave the top of the phone board clear and leave room for the bottom bar.
   const fit = facesFit(height - FACES_KEEP, FACE_STEP);
   const { shown, folded } = foldFaces(floating, phone ? Math.min(3, Math.max(2, fit - 2)) : fit);

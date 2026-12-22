@@ -72,6 +72,14 @@ export interface Schedule {
   pausedBy?: "user" | { ticketId: string; title: string | null; board?: string };
 }
 
+/** A schedule or automation in a list: two boards can hold the same id, so an item is its board and its id. */
+export interface BoardItem { board: string; id: string }
+export type ScheduleListRow = Pick<Schedule, "id" | "name" | "summary" | "enabled" | "active" | "lastError" | "cron" | "nextRunAt" | "lastFiredAt">;
+export type LoopListRow = Pick<Loop, "id" | "name" | "enabled" | "state" | "lastError" | "everyMinutes" | "lastCheckedAt" | "problems">;
+/** One board in an all-boards list. error: its files can't be read (the other boards still answer). */
+export interface BoardCount { slug: string; name: string; total: number; finished: number; batch: string | null; error?: string }
+export interface AllBoards<T> { boards: BoardCount[]; rows: (T & { board: string })[]; offset: number; total: number; finished: number }
+
 /** What a one-time scheduled job does when it runs (src/schedules/jobs.ts). */
 export type JobAction =
   | { kind: "ticket"; title: string; body: string; mode: TicketMode }
@@ -100,6 +108,8 @@ export interface Job {
   sourceTicketTitle?: string;
   /** In views: the scheduling ticket was deleted since (the job still runs at its time). */
   sourceGone?: boolean;
+  /** In page rows: the titles, by id, of the tickets this job names that still exist. */
+  tickets?: Record<string, string>;
   /** The last change, cancel or run now, when a board run (not the user) made it. */
   changedBy?: { ticketId: string; action: "changed" | "cancelled" | "run now"; at: string };
   createdAt: string;

@@ -33,3 +33,14 @@ test("the top bar is 56px on computers and phones, with full-size buttons inside
   expect(rule(css, ".silver-header .more-btn").some(r => /width: var\(--tap-desk\); height: var\(--tap-desk\)/.test(r))).toBe(true);
   expect(css).toMatch(/--ai-chat-top: calc\(var\(--shell-height\)/);
 });
+
+test("no page leaves a strip under or beside it: scrollers end clear of the dock and the faces", () => {
+  expect(css).not.toMatch(/\.app-row:not\([^{]*\{[^}]*margin-bottom/);
+  expect(css).not.toMatch(/\.app-col:has\(> :is\([^{]*\.routine-page[^{]*\{[^}]*padding-right/);
+  const block = (selector: string) => css.split("}").find(r => r.split("{")[0].includes(selector) && r.includes("padding-bottom"))?.split("{")[1] ?? "";
+  expect(block(".app-col :is(.routine-list, .bset-side, .phone-team .tp-list)")).toContain("padding-bottom: var(--dock-room)");
+  const right = css.match(/\.app-col :is\((\.routine-content[^)]*)\)\s*\{([^}]*)\}/)!;
+  for (const s of [".tp-side", ".tp-single", ".phone-inbox", ".messages-page", ".form.mcp"]) expect(right[1]).toContain(s);
+  expect(right[2]).toContain("padding-bottom: max(var(--dock-room), var(--faces-end))");
+  expect(rule(css, ".app:has(.dock) .app-col .bset-foot").join()).toContain("padding-bottom: var(--dock-room)");
+});

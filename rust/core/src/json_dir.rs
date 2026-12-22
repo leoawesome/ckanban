@@ -44,6 +44,22 @@ struct Dir<T> {
     gen: u64,
 }
 
+/// What `snapshot_unlocked` does after its first look at the cache.
+enum Plan<T> {
+    Fresh(Arc<Vec<Arc<T>>>),
+    Scan(Scan<T>),
+}
+
+struct Scan<T> {
+    /// The parsed files kept so far: only a file whose mtime or size moved is read again.
+    known: HashMap<String, (Key, Option<Arc<T>>)>,
+    gen: Option<u64>,
+    now: f64,
+    matches: fn(&str) -> bool,
+    parse: fn(&str) -> Option<T>,
+    sort: fn(&T, &T) -> std::cmp::Ordering,
+}
+
 pub struct JsonDir<T> {
     o: Options<T>,
     dirs: HashMap<PathBuf, Dir<T>>,
@@ -94,18 +110,71 @@ impl<T> JsonDir<T> {
         d.list.clone().unwrap_or_default()
     }
 
-    /// A page reader can reuse the current snapshot between normal background
-    /// lists. saved() invalidates it immediately. Atomic external writes change
-    /// the directory mtime, in-place edits appear on the next normal list.
-    pub fn snapshot(&mut self, dir: &Path) -> Arc<Vec<Arc<T>>> {
-        if let Some(d) = self.dirs.get(dir) {
-            if let Some(list) = &d.list {
-                if Some(d.mtime) == mtime_of(dir) && (self.o.now)() - d.checked_at < RECHECK_MS {
-                    return list.clone();
-                }
+    /// The folder's entries for a page reader that shares the cache behind a lock. It reuses the kept list between
+    /// normal background lists (`saved` ends it at once, an atomic write from outside moves the folder's mtime, an
+    /// in-place edit shows on the next normal list). When it must look again, the folder and its files are read with no lock held.
+    /// `with` runs a short, memory-only step on the shared cache. NotFound is an empty folder; any other error is
+    /// the caller's to report.
+    pub fn snapshot_unlocked(dir: &Path, with: impl Fn(&mut dyn FnMut(&mut JsonDir<T>))) -> std::io::Result<Arc<Vec<Arc<T>>>> {
+        let meta = match fs::metadata(dir).and_then(|m| m.modified()) {
+            Ok(m) => system_ms(m),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Arc::default()),
+            Err(e) => return Err(e),
+        };
+        let mut plan = None;
+        with(&mut |c| plan = Some(c.plan(dir, meta)));
+        let Some(plan) = plan else { return Ok(Arc::default()) };
+        let plan = match plan {
+            Plan::Fresh(list) => return Ok(list),
+            Plan::Scan(p) => p,
+        };
+        let mut files = HashMap::new();
+        for e in fs::read_dir(dir)? {
+            let Ok(name) = e?.file_name().into_string() else { continue };
+            if !(plan.matches)(&name) {
+                continue;
             }
+            let Some(key) = key_of(&dir.join(&name)) else { continue };
+            let value = match plan.known.get(&name) {
+                Some((k, v)) if *k == key => v.clone(),
+                _ => read_entry(&dir.join(&name), plan.parse),
+            };
+            files.insert(name, Entry { key, value });
         }
-        self.list(dir)
+        let mut v: Vec<Arc<T>> = files.values().filter_map(|f| f.value.clone()).collect();
+        v.sort_by(|a, b| (plan.sort)(a, b));
+        let list = Arc::new(v);
+        let mut files = Some(files);
+        // A write by this process since the plan wins: this answer is used once and the next read scans again.
+        // A write from outside moves the folder's mtime past `meta`, so it is seen on the next read too.
+        with(&mut |c| {
+            let gen = c.dirs.get(dir).map(|d| d.gen);
+            if gen != plan.gen {
+                return;
+            }
+            if let Some(files) = files.take() {
+                let d = Dir { mtime: meta, checked_at: plan.now, files, list: Some(list.clone()), live: None, gen: gen.unwrap_or(0) + 1 };
+                c.dirs.insert(dir.to_path_buf(), d);
+            }
+        });
+        Ok(list)
+    }
+
+    fn plan(&self, dir: &Path, mtime: f64) -> Plan<T> {
+        let now = (self.o.now)();
+        let d = self.dirs.get(dir);
+        let fresh = d.filter(|d| d.mtime == mtime && now - d.checked_at < RECHECK_MS);
+        if let Some(list) = fresh.and_then(|d| d.list.as_ref()) {
+            return Plan::Fresh(list.clone());
+        }
+        Plan::Scan(Scan {
+            known: d.map(|d| d.files.iter().map(|(n, e)| (n.clone(), (e.key, e.value.clone()))).collect()).unwrap_or_default(),
+            gen: d.map(|d| d.gen),
+            now,
+            matches: self.o.matches,
+            parse: self.o.parse,
+            sort: self.o.sort,
+        })
     }
 
     /// Only the live entries, sorted.
@@ -278,6 +347,36 @@ mod tests {
             live: Some(|v| v["state"] == "scheduled"),
             now: crate::time::now_ms,
         }
+    }
+
+    #[test]
+    fn page_reads_scan_with_no_lock_held_and_yield_to_a_write() {
+        use std::sync::Mutex;
+        let d = std::env::temp_dir().join(format!("ckrs-jsonpage-{}", crate::atomic::new_id()));
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("a.json"), r#"{"at":"1"}"#).unwrap();
+        let cache = Mutex::new(JsonDir::new(opts()));
+        let read = || JsonDir::snapshot_unlocked(&d, |f| f(&mut cache.lock().unwrap())).unwrap();
+        assert_eq!(read().len(), 1);
+        assert!(Arc::ptr_eq(&read(), &read()), "an unchanged folder gives the kept list");
+        // A save that lands between the scan and its result is not overwritten by the older scan.
+        crate::atomic::atomic_write(&d.join("b.json"), r#"{"at":"2"}"#).unwrap();
+        let step = std::cell::Cell::new(0);
+        JsonDir::snapshot_unlocked(&d, |f| {
+            step.set(step.get() + 1);
+            if step.get() == 2 {
+                let before = cache.lock().unwrap().mtime(&d);
+                crate::atomic::atomic_write(&d.join("c.json"), r#"{"at":"3"}"#).unwrap();
+                cache.lock().unwrap().saved(&d, "c.json", parse_json(r#"{"at":"3"}"#), before);
+            }
+            f(&mut cache.lock().unwrap());
+        })
+        .unwrap();
+        assert_eq!(read().len(), 3);
+        // No folder is an empty list; one that can't be read is an error, not "nothing there".
+        assert!(JsonDir::snapshot_unlocked(Path::new("/nonexistent/ckrs"), |f| f(&mut cache.lock().unwrap())).unwrap().is_empty());
+        assert!(JsonDir::snapshot_unlocked(&d.join("a.json"), |f| f(&mut cache.lock().unwrap())).is_err());
+        let _ = fs::remove_dir_all(d);
     }
 
     #[test]

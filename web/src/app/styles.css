@@ -12,6 +12,7 @@
   --phone-nav-h: 0px;
   /* The phone's floating faces' height (FloatingChats.tsx sets it while they show): the board ends with that much room. */
   --ai-stack-h: 0px;
+  --faces-end: 0px;
   /* Orca: deep navy ink on a cool white page, white tiles, one lime pop (New ticket). */
   --bg: #f6f7f9;
   /* The black avatar tile's edge: none on light pages, faint on dark ones (AvatarFrame.tsx). */
@@ -6213,12 +6214,6 @@ label.bset-row.disabled { cursor: default; }
 .bset-tw-done { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-3); margin-top: var(--sp-5); }
 .bset-tasks-err { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-5); border-bottom: 1px solid var(--border); }
 .bset-foot { flex: none; display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5) var(--sp-4) var(--sp-6); border-top: 1px solid var(--border); background: var(--surface); }
-/* Keep scrolling rows and fixed footers clear of the full floating chat stack. */
-@media (min-width: 721px) {
-  .app-row:has(.ai-fab) .app-col:has(> :is(.settings-page, .phone-team, .routine-page, .phone-inbox, .messages-page)) {
-    padding-right: calc(var(--sp-5) + var(--ai-face) + var(--sp-3));
-  }
-}
 .bset-foot-note { flex: 1; min-width: 0; font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
 .bset-foot-note:is(.dirty, .why) { font-size: var(--fs-sm); font-weight: 600; color: var(--warn); }
 .bset-foot-note.saved { font-size: var(--fs-sm); font-weight: 600; color: var(--ok); }
@@ -9431,8 +9426,20 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
    Five tiles on the page background: Need me and In progress tinted (amber, blue), Planning, Backlog and Done plain
    with only their count coloured. Tiles size to their cards; the board keeps room for the dock, the chat faces and the
    open chat window, so none of them covers a tile. */
-/* Let the board scroll behind the dock. Other pages still need room for fixed controls. */
-.app:has(.dock) .app-row:not(:has(.board.bento)) { margin-bottom: var(--dock-room); }
+/* Every page reaches the window's right and bottom edges and scrolls behind the dock and the faces. Each scroller ends
+   with room for what floats over it: --dock-room, and where it reaches the right edge --faces-end (the faces' measured
+   height). The fixed footers (Save, a message's buttons) keep their controls above the dock and left of the faces. */
+.app:has(.dock) .app-col :is(.routine-list, .bset-side, .phone-team .tp-list) { padding-bottom: var(--dock-room); scroll-padding-bottom: var(--dock-room); }
+.app:has(.dock) .app-col :is(.routine-content, .phone-team .tp-side, .phone-team .tp-single, .phone-inbox, .messages-page, .connections-page > .form.mcp, .connections-page .cx-body) {
+  padding-bottom: max(var(--dock-room), var(--faces-end)); scroll-padding-bottom: max(var(--dock-room), var(--faces-end));
+}
+.app:has(.dock) .app-col .bset-pane { padding-bottom: max(var(--sp-7), calc(var(--faces-end) - var(--dock-room))); }
+.app:has(.dock) .app-col .bset-foot { padding-bottom: var(--dock-room); }
+.app:has(.dock):has(.ai-fab) .app-col .bset-foot { padding-right: calc(var(--right-cover, 0px) + var(--sp-5) + var(--ai-face) + var(--sp-5)); }
+.app:has(.dock) .app-col .messages-page:has(.msg-actions) { padding-bottom: 0; }
+.app:has(.dock) .app-col .msg-actions { padding-bottom: var(--dock-room); }
+.app:has(.dock):has(.ai-fab) { --faces-end: calc(var(--sp-5) + var(--ai-stack-h) + var(--sp-4)); }
+.app:has(.dock):has(.ai-fab):has(.side-panels:not([hidden])) { --faces-end: calc(var(--dock-room) + var(--ai-stack-h) + var(--sp-4)); }
 .app:has(.dock) .board.bento { padding-bottom: var(--dock-room); scroll-padding-bottom: var(--dock-room); }
 /* The open chat window sits above the dock's strip too (the faces stay on the dock's line). */
 .app:has(.dock) { --chat-floor: var(--dock-room); }

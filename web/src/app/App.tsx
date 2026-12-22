@@ -13,7 +13,6 @@ import { setLearnedVersions } from "../lib/models";
 import { api, copy, onReconnect, subscribe, waitsForSlot, type Health, type InboxItem, type McpState, type Profile, type Status, type Ticket } from "../lib/api";
 import { avatarColor, avatarLetter } from "../features/avatar/avatar";
 import { BugReportDialog } from "../features/settings/BugReportDialog";
-import { AutomationsDialog } from "../features/schedules/AutomationsDialog";
 import { OPEN_AUTOMATIONS_EVENT } from "../features/schedules/AutomationCard";
 import { ConnectionsDialog } from "../features/connections/ConnectionsDialog";
 import { HeaderMenu, type MenuItem } from "./HeaderMenu";
@@ -74,7 +73,7 @@ import { parkNeedsConfirm, parkText, parkTitle } from "../features/family/family
 import { NewTicketDialog } from "../features/board/NewTicketDialog";
 import { ProfileDialog } from "../features/settings/ProfileDialog";
 import { BoardSettingsDialog } from "../features/settings/BoardSettingsDialog";
-import { SchedulesDialog } from "../features/schedules/SchedulesDialog";
+import { SchedulesPage } from "../features/schedules/SchedulesPage";
 import { SnippetsDialog } from "../features/board/SnippetsDialog";
 import { OPEN_SNIPPETS_EVENT } from "../features/board/snippets";
 import { FindLinksDialog } from "../features/ticket/FindLinksDialog";
@@ -328,7 +327,12 @@ export function App() {
   const [routine, changeRoutine] = useState<"schedules" | "automations" | null>(null);
   const setRoutine = useCallback((page: typeof routine) => {
     if (!page) changeRoutine(null);
-    else leavePage.current(() => { setPhoneTab("board"); changeRoutine(page); });
+    else leavePage.current(() => {
+      // Alerts or a message page covers these pages: leave it as ‹ Board does.
+      if (messagesRoute(location.hash) && backToBoard(history, hashFor(slugRef.current)) === "replace") hashMoved();
+      setPhoneTab("board");
+      changeRoutine(page);
+    });
   }, []);
   const schedulesOpen = routine === "schedules";
   const automationsOpen = routine === "automations";
@@ -1229,10 +1233,14 @@ export function App() {
   // Tracked tickets (Tracking only) keep their place in the column but never count as needing you.
   const needMe = useMemo(() => visibleTickets.filter(t => boardColumnOf(t) === "review" && !t.tracking?.on).length, [visibleTickets]);
   const teamOpen = active === "team" || phoneTab === "team";
-  const compactSearch = phone && !msgRoute && phoneSearch && phoneTab === "board";
+  const compactSearch = phone && !msgRoute && !routine && phoneSearch && phoneTab === "board";
   return (
     <BotNavigation.Provider value={{
-      draft: d => { if (d.profile === slugRef.current) { setRoutine(null); setBotDraft(d); void reloadMates(); setNewTicket(true); } },
+      draft: d => {
+        // A suggestion picked on the Schedules page can be another board's: its ticket is made there.
+        if (d.profile !== slugRef.current && !switchBoard(d.profile)) return;
+        setRoutine(null); setBotDraft(d); void reloadMates(); setNewTicket(true);
+      },
       connections: () => showPhoneTab("connections"),
       schedules: id => { setRoutineBot(id); openSchedules(); },
     }}>
@@ -1244,17 +1252,17 @@ export function App() {
       style={{ "--right-cover": `${rightCover}px` } as CSSProperties}>
       {discard.dialog}
       <HintLegend />
-      <header hidden={!!routine && !msgRoute} className={`topbar silver-header${compactSearch ? " searching" : ""}`} ref={topbarRef}>
+      <header className={`topbar silver-header${compactSearch ? " searching" : ""}`} ref={topbarRef}>
         {phone ? <><Logo />{boardPicker}</> : <>
           <span className="brand"><Logo /><span>ckanban</span></span>
           {boardPicker}
-          {profile && (msgRoute || phoneTab !== "board") && <><span className="muted" aria-hidden>/</span><strong>{msgRoute ? "Alerts" : PHONE_TAB_NAMES[phoneTab]}</strong></>}
+          {profile && (msgRoute || routine || phoneTab !== "board") && <><span className="muted" aria-hidden>/</span><strong>{msgRoute ? "Alerts" : routine ? "Schedules" : PHONE_TAB_NAMES[phoneTab]}</strong></>}
         </>}
         <div className="spacer" />
         <StatusPill state={usage} openRequest={usageRequest}
           board={!profile ? undefined : !ticketsLoaded ? null : { ...running, queued, awake }} />
         {pill && <span className="pill warn" title={pill.title}>{pill.text}</span>}
-        {profile && !msgRoute && (phoneTab === "board" && (!phone || compactSearch)) && (
+        {profile && !msgRoute && !routine && (phoneTab === "board" && (!phone || compactSearch)) && (
             <div className={`search${tagFilter.length ? " has-tags" : ""}`}>
               <SearchIcon className="icon search-icon" />
               {tagFilter.map((g) => (
@@ -1280,7 +1288,7 @@ export function App() {
         )}
         {compactSearch && <button className="link-btn board-search-done" onClick={() => setPhoneSearch(false)}>Done</button>}
         {phone && !compactSearch && <>
-          {!msgRoute && phoneTab === "board" && profile ? (
+          {!msgRoute && !routine && phoneTab === "board" && profile ? (
             <button ref={phoneSearchButton} className="btn ghost phone-only topbar-icon board-search-btn"
               aria-label={filtering ? "Search this board (a filter is on)" : "Search this board"}
               onClick={() => { setPhoneSearch(true); requestAnimationFrame(() => searchRef.current?.focus({ preventScroll: true })); }}>
@@ -1390,16 +1398,13 @@ export function App() {
           </button>
         </div>
       ) : (
-        schedulesOpen ? (
-          <SchedulesDialog key={profile.slug} routineBot={routineBot} profile={profile} jobTick={jobTick} scheduleTick={scheduleTick}
-            jobFilter={jobFilter} onJobFilter={setJobFilter} tickets={tickets}
+        routine ? (
+          <SchedulesPage tab={routine} onTab={(tab) => (tab === "schedules" ? openSchedules() : setRoutine(tab))} leave={(go) => leavePage.current(go)} onDirty={setSettingsDirty}
+            profile={profile} boards={profiles} tickets={tickets} scheduleTick={scheduleTick} jobTick={jobTick} loopTick={autoTick}
+            link={{ jobs: jobFilter, bot: routineBot, loop: automationPick }}
+            onUnlink={() => { setJobFilter(null); setRoutineBot(undefined); setAutomationPick(null); }}
             onClose={() => showPhoneTab("board")} onEnter={() => setOpenId(null)}
-            onOpenTicket={id => openTicket(id, slug, true)} />
-        ) : automationsOpen ? (
-          <AutomationsDialog key={profile.slug} profile={profile} boards={profiles ?? []} tickets={tickets} refreshKey={autoTick}
-            initialId={automationPick} onClose={() => showPhoneTab("board")}
-            onEnter={() => setOpenId(null)} onOpenTicket={id => openTicket(id, slug, true)}
-            onOpenConnections={() => showPhoneTab("connections")} />
+            onOpenTicket={(id, board) => openTicket(id, board, true)} onOpenConnections={() => showPhoneTab("connections")} />
         ) : phone && phoneTab === "ask" ? null : inboxOpen ? (
           <InboxPage {...inboxProps} onSetupPush={() => setNotifications(true)} />
         ) : phoneTab === "settings" ? (
@@ -1507,7 +1512,7 @@ export function App() {
         <Dock onNew={() => setNewTicket(true)} places={[
           { id: "board", label: "Board", on: !routine && !active && !msgRoute && phoneTab === "board" && !schedulesOpen && !automationsOpen && !connections,
             onSelect: () => showPhoneTab("board"), badge: needMe, says: needMe ? `${needMe} ${needMe === 1 ? "ticket needs" : "tickets need"} you` : undefined },
-          { id: "schedules", label: "Schedules", on: schedulesOpen && !teamOpen, onSelect: openSchedules,
+          { id: "schedules", label: "Schedules", on: !!routine && !teamOpen, onSelect: () => openSchedules(),
             badge: scheduleFails || undefined, says: scheduleFails ? `${scheduleFails} ${scheduleFails === 1 ? "schedule" : "schedules"} had an error on the last run` : undefined },
           { id: "team", label: teamButtonText(liveHuddles, learnedNew).label.replace(/,.*/, ""), on: teamOpen && !memoryOpen, onSelect: () => togglePanelIcon("team"),
             says: teamNews ? teamButtonText(liveHuddles, learnedNew).label.replace(/^Team, /, "") : undefined },

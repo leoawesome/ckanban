@@ -103,3 +103,31 @@ test("a ticket link waits for its ID lookup, handles absence and retries failure
     globalThis.fetch = originalFetch;
   }
 });
+
+test("Schedules in the dock leaves Alerts and opens the page", async () => {
+  history.replaceState(null, "", "#/~messages");
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string) => {
+    const path = new URL(url, location.href).pathname;
+    const data = path === "/api/profiles" ? [{ slug: "east", name: "East", path: "/demo" }]
+      : path.endsWith("/tickets") ? { tickets: [], doneTotal: 0 }
+      : path.endsWith("/alerts") ? { waiting: [], handled: [], open: 0 } : null;
+    return data ? Response.json(data) : new Promise(() => {});
+  }) as unknown as typeof fetch;
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  const wait = async (ready: () => unknown) => {
+    for (let i = 0; i < 80 && !ready(); i++) await Bun.sleep(10);
+    expect(!!ready()).toBe(true);
+  };
+  try {
+    root.render(createElement(App));
+    await wait(() => document.querySelector(".alerts-page") && document.querySelector('.dock [aria-label="Schedules"]'));
+    document.querySelector<HTMLElement>('.dock [aria-label="Schedules"]')!.click();
+    await wait(() => document.querySelector(".routine-page"));
+    expect(document.querySelector(".alerts-page")).toBeNull();
+    expect(location.hash).toBe("#/east");
+  } finally {
+    root.unmount();
+    globalThis.fetch = originalFetch;
+  }
+});

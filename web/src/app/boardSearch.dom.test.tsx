@@ -95,9 +95,14 @@ test("Done search keeps partial results and retries without reporting a false ze
     expect(has("Quartz finished")).toBe(false);
     expect(has("No matching tickets")).toBe(true);
     document.querySelector<HTMLButtonElement>('[aria-label="Schedules"]')!.click();
-    await wait(() => !!document.querySelector(".routine-page"));
+    const tab = () => document.querySelector('.routine-scope .segmented [aria-pressed="true"]')?.textContent;
+    const dockOn = () => document.querySelector('.dock [aria-label="Schedules"]')?.getAttribute("aria-current");
+    await wait(() => tab() === "Schedules");
+    const lit = dockOn();
+    expect(lit).toBeTruthy();
     await menuPick("Automations");
-    await wait(() => document.querySelector(".routine-page h2")?.textContent === "Automations");
+    await wait(() => tab() === "Automations");
+    expect(dockOn()).toBe(lit!);
     await menuPick("Connections");
     await wait(() => !!document.querySelector(".cx-modal"));
     expect(document.querySelector(".app-col .cx-modal")).toBeTruthy();

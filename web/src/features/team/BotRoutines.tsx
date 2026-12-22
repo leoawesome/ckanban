@@ -3,6 +3,7 @@ import { Modal } from "../../components/Modal";
 import { Select } from "../../components/Select";
 import { useConnectionNames, BotNavigation, homePath, post, useAction, type Access, type Draft, type Home } from "./botHome";
 import { Line } from "./TeammatePage";
+import { TeammateAvatar } from "./Team";
 const titles = { look: "Look around", memory: "Memory upkeep" };
 const times: Record<string, string> = {
   "2h": "Every 2 hours, weekdays 08:00 to 20:00",
@@ -66,7 +67,9 @@ function status(r: Routine, hasChat: boolean) {
     .join(" · ");
 }
 // Only mounted views of this board and bot share updates. Never cache another board’s history.
-export function BotRoutines({ slug, id, refresh }: { slug: string; id: string; refresh?: () => void }) {
+export function BotRoutines({ slug, id, refresh, boardName }: { slug: string; id: string; refresh?: () => void;
+  /** Names the board the suggestions are from (the Schedules page, which can show others). */
+  boardName?: string }) {
   const nav = useContext(BotNavigation);
   const [job, setJob] = useState<Job>();
   const [view, setView] = useState<View>();
@@ -135,7 +138,7 @@ export function BotRoutines({ slug, id, refresh }: { slug: string; id: string; r
     <div className="bot-stack">
       {refresh && (
         <div className="bot-actions">
-          <h3>Bot routines</h3>
+          <h3>Routines</h3>
           {nav && (
             <button className="btn ghost" onClick={() => nav.schedules(id)}>
               Schedules
@@ -168,9 +171,9 @@ export function BotRoutines({ slug, id, refresh }: { slug: string; id: string; r
           </div>
         ))}
       </div>
-      <small className="muted">Uses your AI plan. Runs once per bot across boards.</small>
+      <small className="muted">Uses your AI plan. Runs once per teammate across boards.</small>
       {!job && errors}
-      {ideas.length ? <h3>Suggestions</h3> : <small>No suggestions waiting.</small>}
+      {ideas.length ? <h3>Suggestions{boardName && ` · ${boardName}`}</h3> : <small>No suggestions waiting{boardName && ` on ${boardName}`}.</small>}
       {ideas.map(({ key, action, reason, reference: r, source }) => (
         <section className="bot-card bot-stack" key={key}>
           <b>{action}</b>
@@ -212,7 +215,7 @@ export function BotRoutines({ slug, id, refresh }: { slug: string; id: string; r
             <p>
               {job === "look"
                 ? "Suggest work from this board and permitted connections. You decide whether to create a ticket."
-                : "Tidy new home chats when this bot is idle across boards. Other bots can keep working."}
+                : "Tidy new home chats when this teammate is idle across boards. Other teammates can keep working."}
             </p>
             <b>Schedule · local time</b>
             <Select
@@ -292,29 +295,31 @@ export function BotRoutines({ slug, id, refresh }: { slug: string; id: string; r
     </div>
   );
 }
-export function ScheduleRoutines({
-  slug,
-  bots,
-  initial,
-}: {
-  slug: string;
-  bots: { value: string; label: string }[];
-  initial?: string;
+export interface RoutineMate { value: string; label: string; name: string; handle: string }
+
+/** The Schedules page's Routines: pick a teammate, then its two routines and the board's suggestions. */
+export function ScheduleRoutines({ slug, boardName, bots, initial }: {
+  slug: string; boardName: string; bots: RoutineMate[]; initial?: string;
 }) {
   const [selected, select] = useState(initial);
-  const [open, setOpen] = useState(!!initial);
-  const id = bots.find((b) => b.value === selected)?.value ?? bots[0]?.value;
-  return id ? (
-    <details
-      open={open}
-      className="bot-stack"
-      onToggle={(e) => {
-        setOpen(e.currentTarget.open);
-      }}
-    >
-      <summary>Bot routines</summary>
-      <Select ariaLabel="Bot" value={id} options={bots} onChange={select} />
-      {open && <BotRoutines key={slug + "/" + id} slug={slug} id={id} />}
-    </details>
-  ) : null;
+  useEffect(() => { if (initial) select(initial); }, [initial]);
+  const mate = bots.find((b) => b.value === selected) ?? bots[0];
+  if (!mate) return null;
+  const face = (m: RoutineMate) => <TeammateAvatar name={m.name} size={26} />;
+  return (
+    <section className="bot-stack routine-mates">
+      <h2>Routines</h2>
+      <div className="field">
+        <span className="field-label">Teammate</span>
+        <Select className="routine-mate" ariaLabel="Teammate" value={mate.value} onChange={select} menuClassName="routine-menu"
+          options={bots.map(({ value, label }) => ({ value, label }))}
+          renderOption={(o) => {
+            const m = bots.find((b) => b.value === o.value)!;
+            return <>{face(m)}<span className="select-label">{m.label}<small className="muted">@{m.handle}</small></span></>;
+          }}
+          renderValue={() => <span className="routine-board">{face(mate)}<span>{mate.label}</span></span>} />
+      </div>
+      <BotRoutines key={slug + "/" + mate.value} slug={slug} id={mate.value} boardName={boardName} />
+    </section>
+  );
 }

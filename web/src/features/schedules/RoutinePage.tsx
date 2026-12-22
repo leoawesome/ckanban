@@ -3,19 +3,23 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { api } from "../../lib/api";
 import { LoadState } from "../../components/formParts";
 import { ChevronLeftIcon } from "../../components/icons";
+import { BoardMark, type BoardName } from "./boards";
 import "./routine.css";
 
 // A job chip or automation card can open the page from inside a ticket.
 // Move that ticket out of the way only on entry, before phone Back entries are added.
 export function useRoutineEntry(slug: string, source: string | null | undefined, onEnter?: () => void) {
+  // Not on a board change: that is a ticket of another board opening over the page.
   useLayoutEffect(() => {
     if (!onEnter || !parseHash().ticket) return;
     history.pushState({ ckBoard: slug }, "", hashFor(slug));
     onEnter();
-  }, [slug, source]);
+  }, [source]);
 }
 
-export function RoutinePage({ title, onClose, action, list, children, back }: {
+export function RoutinePage({ title, onClose, action, head, list, children, back }: {
+  /** The tabs and the board dropdown; a phone shows them over the list only. */
+  head?: ReactNode;
   title: string; onClose: () => void; action: ReactNode; list: ReactNode; children: ReactNode; back?: () => void;
 }) {
   const scroll = useRef(0);
@@ -26,7 +30,8 @@ export function RoutinePage({ title, onClose, action, list, children, back }: {
   return <main className="routine-page">
     <header>
       <button className="btn ghost" aria-label={back ? "Back to list" : "Back to board"} onClick={back ?? onClose}><ChevronLeftIcon size={20} aria-hidden /></button>
-      <h2>{title}</h2>{action}
+      <h2>{title}</h2>{!back && head}
+      {!back && <div className="routine-new">{action}</div>}
     </header>
     <div className="routine-columns">
       {!back && <div ref={listRef} className="routine-list" onScroll={e => { scroll.current = e.currentTarget.scrollTop; }}>{list}</div>}
@@ -35,19 +40,25 @@ export function RoutinePage({ title, onClose, action, list, children, back }: {
   </main>;
 }
 
-export function RoutineItem({ title, subtitle, status, selected, onClick }: {
-  title: string; subtitle: string; status?: string; selected: boolean; onClick: () => void;
+/** A status word; `on`: it runs by itself. */
+function Status({ children, on }: { children: string; on?: boolean }) {
+  return <span className={`routine-pill${on ? " on" : ""}`}>{children}</span>;
+}
+
+export function RoutineItem({ title, subtitle, status, on, selected, onClick }: {
+  title: string; subtitle: string; status?: string; on?: boolean; selected: boolean; onClick: () => void;
 }) {
   return <button className="routine-item" aria-current={selected} onClick={onClick}>
     <strong>{title}</strong><span className="muted small">{subtitle}</span>
-    {status && <span className="routine-pill">{status}</span>}
+    {status && <Status on={on}>{status}</Status>}
   </button>;
 }
 
 type Page = Awaited<ReturnType<typeof api.routineTickets>>;
 
-export function RoutineDetail({ slug, kind, id, name, status, subtitle, actions, last, next, history, setup, issue, onOpenTicket, refresh }: {
-  slug: string; kind: "loop" | "schedule"; id: string; name: string; status: string; subtitle: ReactNode;
+export function RoutineDetail({ slug, board, on, kind, id, name, status, subtitle, actions, last, next, history, setup, issue, onOpenTicket, refresh }: {
+  /** The item's own board: its slug, and its name as shown. */
+  slug: string; board?: BoardName; on?: boolean; kind: "loop" | "schedule"; id: string; name: string; status: string; subtitle: ReactNode;
   actions: ReactNode; last: string; next: string; history: ReactNode; setup: ReactNode; issue?: ReactNode;
   onOpenTicket: (id: string) => void; refresh: unknown;
 }) {
@@ -69,8 +80,8 @@ export function RoutineDetail({ slug, kind, id, name, status, subtitle, actions,
   const move = (to: number) => { setPage(undefined); setOffset(to); };
   const loop = kind === "loop";
   return <>
-    <div className="routine-line"><h2>{name}</h2><span className="routine-pill">{status}</span></div>
-    <div className="muted">{subtitle}</div>
+    <div className="routine-line"><h2>{name}</h2><Status on={on}>{status}</Status></div>
+    <div className="muted routine-sub">{board && <BoardMark board={board} />}<span>{subtitle}</span></div>
     <div className="routine-actions">{actions}</div>
     <div className="routine-stats">
       <div><small>Last {loop ? "check" : "run"}</small><strong>{last}</strong></div>

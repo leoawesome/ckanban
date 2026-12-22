@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, type Job, type Ticket } from "../../lib/api";
 import { commandResult, jobDate, jobDoes, jobInstant, jobOffset, jobWhen, localInput, STATE_LABEL } from "./jobText";
 import { Pager, ListFeedback, useRoutinePage } from "./RoutinePage";
 import { useBadge, type BadgeReader } from "./jobBadges";
+import { ALL_BOARDS, BoardErrors, BoardMark, boardOf, byBoard, itemKey, ownBoard, type BoardName } from "./boards";
 import { useNow } from "../../hooks/useNow";
 import { TicketText } from "../../components/TicketText";
 
@@ -30,10 +31,17 @@ function useJobAct() {
   return { busy, err, act };
 }
 
+/** A ticket the job names: from the board shown, else the title the page read sent (another board, an unloaded Done one). */
+function named(job: Job, tickets: Ticket[], id?: string | null) {
+  if (!id) return undefined;
+  const title = tickets.find((t) => t.id === id)?.title ?? job.tickets?.[id];
+  return title === undefined ? undefined : { id, title };
+}
+
 /** The ticket that scheduled the job, as a link; "you" when nobody's run did. */
 function Source({ job, tickets, onOpenTicket }: { job: Job; tickets: Ticket[]; onOpenTicket: (id: string) => void }) {
   if (!job.sourceTicketId) return <span className="muted small">Scheduled by you</span>;
-  const t = tickets.find((x) => x.id === job.sourceTicketId);
+  const t = named(job, tickets, job.sourceTicketId);
   if (!t) return <span className="muted small">Scheduled by a ticket that's gone</span>;
   return (
     <span className="muted small job-source">
@@ -48,7 +56,7 @@ const CHANGED_WORD: Record<NonNullable<Job["changedBy"]>["action"], string> = { 
 function ChangedBy({ job, tickets, onOpenTicket }: { job: Job; tickets: Ticket[]; onOpenTicket: (id: string) => void }) {
   const c = job.changedBy;
   if (!c) return null;
-  const t = tickets.find((x) => x.id === c.ticketId);
+  const t = named(job, tickets, c.ticketId);
   return (
     <span className="muted small job-source">
       {CHANGED_WORD[c.action] ?? "Changed"} by {t
@@ -62,7 +70,7 @@ function ChangedBy({ job, tickets, onOpenTicket }: { job: Job; tickets: Ticket[]
 function Result({ job, tickets, onOpenTicket }: { job: Job; tickets: Ticket[]; onOpenTicket: (id: string) => void }) {
   const r = job.result;
   if (!r) return null;
-  const made = r.ticketId ? tickets.find((t) => t.id === r.ticketId) : undefined;
+  const made = named(job, tickets, r.ticketId);
   const cmd = commandResult(job);
   return (
     <div className="job-result">
@@ -91,11 +99,14 @@ function timeDraft(original: string) {
 }
 
 /** Pick a new time for a job. */
-function ChangeTime({ slug, job, onDone }: { slug: string; job: Job; onDone: () => void }) {
+function ChangeTime({ slug, job, onDone, onDirty }: { slug: string; job: Job; onDone: () => void; onDirty?: (dirty: boolean) => void }) {
   const [draft, setDraft] = useState(() => timeDraft(job.at));
   const { busy, err, act } = useJobAct();
   const conflict = draft.original !== job.at;
   const at = jobInstant(draft.initial, draft.minute);
+  const dirty = draft.minute !== localInput(draft.initial);
+  useEffect(() => onDirty?.(dirty), [dirty]);
+  useEffect(() => () => onDirty?.(false), []);
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -122,8 +133,8 @@ function ChangeTime({ slug, job, onDone }: { slug: string; job: Job; onDone: () 
 }
 
 /** One job: name, when it runs, what it does, who scheduled it, its state, and Run now / Change time / Cancel. */
-export function JobRow({ slug, job, tickets, onOpenTicket, showSource = true }: {
-  slug: string; job: Job; tickets: Ticket[]; onOpenTicket: (id: string) => void; showSource?: boolean;
+export function JobRow({ slug, job, tickets, onOpenTicket, showSource = true, onDirty }: {
+  slug: string; job: Job; tickets: Ticket[]; onOpenTicket: (id: string) => void; showSource?: boolean; onDirty?: (dirty: boolean) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const { busy, err, act } = useJobAct();
@@ -158,28 +169,49 @@ export function JobRow({ slug, job, tickets, onOpenTicket, showSource = true }: 
           </div>
         )}
       </div>
-      {editing && open && <ChangeTime slug={slug} job={job} onDone={() => setEditing(false)} />}
+      {editing && open && <ChangeTime slug={slug} job={job} onDone={() => setEditing(false)} onDirty={onDirty} />}
     </div>
   );
 }
 
-/** The Schedules dialog's Upcoming list: one-time jobs; filter: only one ticket's. */
-export function UpcomingJobs({ slug, tick, tickets, filter, onFilter, onOpenTicket }: {
+/** Another board's tickets aren't loaded here: its jobs carry the titles they need. */
+const NONE: Ticket[] = [];
+
+/** The Schedules dialog's Upcoming list: one-time jobs of the board shown, or of every board; filter: only one ticket's. */
+export function UpcomingJobs({ slug, scope = slug, boards, tick, tickets, filter, onFilter, onOpenTicket, onDirty }: {
+  /** The top bar's board, whose tickets these are. */
   slug: string;
+  scope?: string;
+  boards: BoardName[];
   tick: number;
   tickets: Ticket[];
   filter: string | null;
   onFilter: (ticketId: string | null) => void;
-  onOpenTicket: (id: string) => void;
+  onOpenTicket: (id: string, board: string) => void;
+  /** Whether a new time is typed and not saved. */
+  onDirty?: (dirty: boolean) => void;
 }) {
   const [showOver, setShowOver] = useState(false);
   const refresh = tick + ":" + useNow();
-  const upcoming = useRoutinePage(slug, refresh, offset => api.jobPage(slug, offset, filter));
+  const all = scope === ALL_BOARDS;
+  const page = async (offset: number, finished: boolean) => all ? api.allJobs(offset, finished)
+    : { boards: undefined, ...ownBoard(await api.jobPage(scope, offset, filter, finished), scope), detail: undefined };
+  const upcoming = useRoutinePage(scope, refresh, offset => page(offset, false));
   const count = upcoming.page?.finished ?? 0;
-  const finished = useRoutinePage(slug, refresh, offset => api.jobPage(slug, offset, filter, true), showOver && count > 0);
+  const finished = useRoutinePage(scope, refresh, offset => page(offset, true), showOver && count > 0);
   const open = upcoming.page?.rows;
   const filterTicket = filter ? tickets.find((t) => t.id === filter) : undefined;
-  const row = (j: Job) => <JobRow key={j.id} slug={slug} job={j} tickets={tickets} onOpenTicket={onOpenTicket} showSource={!filter} />;
+  const drafts = useRef(new Set<string>());
+  const draft = (key: string, dirty: boolean) => {
+    if (dirty) drafts.current.add(key);
+    else drafts.current.delete(key);
+    onDirty?.(drafts.current.size > 0);
+  };
+  const list = (rows: (Job & { board: string })[]) => byBoard(rows).map(({ board, rows }) => <section key={board} className="mcp-section">
+    <h4 className="routine-group"><BoardMark board={boardOf(boards, board)} /></h4>
+    {rows.map(j => <JobRow key={itemKey(j)} slug={board} job={j} tickets={board === slug ? tickets : NONE}
+      onOpenTicket={id => onOpenTicket(id, board)} showSource={!filter} onDirty={d => draft(itemKey(j), d)} />)}
+  </section>);
   return (
     <div className="jobs">
       {filter && (
@@ -189,7 +221,8 @@ export function UpcomingJobs({ slug, tick, tickets, filter, onFilter, onOpenTick
         </div>
       )}
       <ListFeedback name="Upcoming" read={upcoming} loaded={!!open} />
-      {open && open.length > 0 && <div className="mcp-section">{open.map(row)}</div>}
+      <BoardErrors boards={upcoming.page?.boards} retry={upcoming.retry} />
+      {open && list(open)}
       {open && !open.length && (
         <div className="muted small">
           Nothing scheduled{filter ? " by this ticket" : ""}. Ask your teammate in a ticket to do something once at a set time, e.g. "post this on Tuesday at 22:00".
@@ -201,9 +234,9 @@ export function UpcomingJobs({ slug, tick, tickets, filter, onFilter, onOpenTick
           <button className="link-btn small job-over-toggle" aria-expanded={showOver} onClick={() => setShowOver((s) => !s)}>
             {showOver ? "Hide" : "Show"} finished ({count}, last 7 days)
           </button>
-          {showOver && <div className="mcp-section">
+          {showOver && <div>
             <ListFeedback name="Finished" read={finished} loaded={!!finished.page} />
-            {finished.page?.rows.map(row)}
+            {finished.page && list(finished.page.rows)}
             <Pager label="Finished jobs" page={finished.page} move={finished.move} />
           </div>}
         </>
