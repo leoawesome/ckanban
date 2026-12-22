@@ -734,7 +734,6 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
         {!phone && !editing && <div className="details-intro">
           <div className="ts-title">
             <textarea rows={1} ref={titleRef} className="title-input" {...titleProps} />
-            <button type="button" className="btn ghost small" onClick={() => { titleRef.current?.focus(); titleRef.current?.select(); }}>Rename</button>
           </div>
           <div className="details-tags-top">{tagEditor}</div>
           {detailsShown && <StatusPill details ticket={ticket} paused={resume} onPick={setStatus} />}

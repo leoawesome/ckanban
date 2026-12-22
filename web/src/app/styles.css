@@ -1955,7 +1955,7 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .details-intro .status-pill .select-trigger:hover, .ticket-sheet .ts-controls .change-status:hover { border-color: var(--border-strong); }
 .details-intro .status-pill .select-trigger:active, .ticket-sheet .ts-controls .change-status:active { background: var(--surface-2); }
 .details-intro .status-pill .select-trigger:focus-visible, .ticket-sheet .ts-controls .change-status:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.details-intro .title-input { min-width: 0; width: 100%; field-sizing: content; resize: none; overflow-wrap: anywhere; }
+.details-intro .title-input { min-width: 0; width: calc(100% + var(--sp-2h)); field-sizing: content; resize: none; overflow-wrap: anywhere; }
 .details-upper:has(.desc-edit), .details-desc:has(.desc-edit) { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .details-pinned, .ticket-status { display: flex; flex-direction: column; padding: var(--sp-5); gap: var(--sp-3); }
 .ticket-status:empty, .ticket-footer:not(:has(.ts-row, .action-stack > *)) { display: none; }

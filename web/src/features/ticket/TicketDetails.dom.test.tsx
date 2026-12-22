@@ -94,7 +94,8 @@ test("phone opens columns only on request, preserves edits on cancelled dismissa
 
 test("desktop rename saves on blur, M shows column hints, the avatar is inactive", async () => {
   await mount(1280);
-  await click(".details-intro .btn");
+  expect([...document.querySelectorAll(".details-intro button")].some((b) => b.textContent === "Rename")).toBe(false);
+  await act(async () => find(".title-input").focus());
   type(".title-input", "Desktop title");
   await act(async () => find(".title-input").blur());
   expect(writes).toContainEqual({ title: "Desktop title" });
