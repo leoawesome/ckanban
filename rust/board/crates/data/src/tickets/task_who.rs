@@ -130,7 +130,7 @@ impl Tickets {
         };
         let row = ask.kind.and_then(|k| profile.and_then(|p| p.get("taskModels")).and_then(|v| v.get(k))).and_then(Value::as_object);
         if ask.teammate.is_none() && (who_missing(&l.who, row) || (l.who.personal && ask.provider.is_some())) {
-            return Err((409, "Choose a saved bot in task settings".into()));
+            return Err((409, "Choose a saved teammate in task settings".into()));
         }
         let set = row.and_then(|r| self.row_doer(&l, r));
         let named = |v: Option<&str>| v.map(|n| n.trim().trim_start_matches('@').to_lowercase()).filter(|n| !n.is_empty());
@@ -148,7 +148,7 @@ impl Tickets {
         };
         let doer = if l.who.personal {
             let r = l.who.choice(doer.key());
-            self.row_of(r.ok_or_else(|| (409, "Choose a saved bot for this task".into()))?)
+            self.row_of(r.ok_or_else(|| (409, "Choose a saved teammate for this task".into()))?)
         } else {
             doer
         };

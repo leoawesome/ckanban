@@ -262,7 +262,7 @@ test("a fresh board saves Design with its first Team default and rejects unknown
     expect((await fresh.api("POST", "/api/profiles", { name: "Fresh", path: fresh.project })).status).toBe(201);
     expect((await fresh.api("GET", board + "/teammates")).data.needsFirst).toBe(true);
     expect(await fresh.api("POST", board + "/tickets", { title: "Early" })).toMatchObject({
-      status: 409, data: { error: "Choose a saved bot in Team" },
+      status: 409, data: { error: "Choose a saved teammate in Team" },
     });
     const first = await fresh.api("POST", board + "/teammates/first", { ai: "claude", name: "Pip" });
     expect(first.status).toBe(201);

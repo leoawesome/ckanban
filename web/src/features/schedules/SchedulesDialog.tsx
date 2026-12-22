@@ -617,8 +617,8 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
     : failed ? "Retry the timing check to save."
     : !preview?.valid ? "Checking timing…"
     : browserProblem ? `Browsers: ${browserProblem}`
-    : !initial && !who.teammate ? whoData.problem || "Choose a bot for this schedule."
-    : selected && !whoData.teammates?.some(t => t.name === selected) ? "Choose an available bot."
+    : !initial && !who.teammate ? whoData.problem || "Choose a teammate for this schedule."
+    : selected && !whoData.teammates?.some(t => t.name === selected) ? "Choose an available teammate."
     : initial && !selected && !modelEdit ? null
     : whoProblem(who, whoData.ais) ? `Runs on: ${whoProblem(who, whoData.ais)}` : null;
 
@@ -712,10 +712,10 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
         <Select ariaLabel="Runs on" value={who.teammate ?? ""} onChange={id => setPicked(id === initial?.teammate ? null : id)}
           options={[
             ...(!whoData.teammates?.some(t => t.name === who.teammate)
-              ? [{ value: who.teammate ?? "", label: initial ? ownerLine(who, whoData) : "Choose a bot", disabled: true }] : []),
+              ? [{ value: who.teammate ?? "", label: initial ? ownerLine(who, whoData) : "Choose a teammate", disabled: true }] : []),
             ...(whoData.teammates ?? []).map(t => ({ value: t.name, label: `@${whoData.handle(t.name)}`, hint: t.about })),
           ]} />
-        <span className="muted small">{who.teammate ? ownerLine(who, whoData) : initial ? "Keeps this schedule’s saved settings." : whoData.problem || "Choose a bot in Team."}</span>
+        <span className="muted small">{who.teammate ? ownerLine(who, whoData) : initial ? "Keeps this schedule’s saved settings." : whoData.problem || "Choose a teammate in Team."}</span>
       </div>
       <ModelWarningBanner warning={modelWarning(model, initial?.model === model ? initial?.modelGone : null)} onSwitch={async (m) => setModelEdit(m)} />
       <label>

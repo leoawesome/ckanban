@@ -64,7 +64,7 @@ impl Team {
         }
         if self.personal_enabled() {
             if !also.is_empty() {
-                return Err(Fail::new(400, "Add other bots separately"));
+                return Err(Fail::new(400, "Add other teammates separately"));
             }
             self.save_bot(slug, None, &serde_json::json!({"name":handle,"label":label,"provider":ai}), true)?;
             return Ok(());

@@ -326,7 +326,7 @@ pub fn ticket(argv: &[String], c: &Client) -> R<()> {
 
     match action {
         "routines" => {
-            let bot=id.ok_or("Expected bot ID")?;
+            let bot=id.ok_or("Expected teammate ID")?;
             let input:Value=serde_json::from_str(p.pos(2).unwrap_or("{}")).map_err(|e|e.to_string())?;
             let v=c.req("POST",&format!("/api/profiles/{}/bot-homes/{}/routines",enc(&slug),enc(bot)),Some(&input),&[],false)?;
             out(&pretty(&v));
@@ -428,7 +428,7 @@ pub fn ticket(argv: &[String], c: &Client) -> R<()> {
             }
             if let Some(id) = p.str("teammate") {
                 if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
-                    return Err("--teammate needs a saved bot ID".into());
+                    return Err("--teammate needs a saved teammate ID".into());
                 }
                 input.insert("teammate".into(), json!(id));
             }

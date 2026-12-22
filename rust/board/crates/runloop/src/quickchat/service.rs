@@ -422,7 +422,7 @@ impl QuickChats {
         match ai::fields_for(id, who.as_deref(), &now()) {
             Some(f) => Ok(f),
             None if who.as_ref().is_some_and(|w| w.personal) => fail(400, "Choose an available teammate with teammate:<id>"),
-            None => fail(400, format!("unknown AI: {id} (choose a saved bot with teammate:<id>)")),
+            None => fail(400, format!("unknown AI: {id} (choose a saved teammate with teammate:<id>)")),
         }
     }
 
@@ -822,7 +822,7 @@ impl QuickChats {
             let roster = crate::team::bots::Store::new(&self.dir.root).list(Some(slug)).map_err(conflict)?;
             let b = roster.select(bot).map_err(conflict)?;
             if cid != format!("home{bot}") {
-                return fail(409, "Unknown bot home");
+                return fail(409, "Unknown teammate home");
             }
             c.insert("homeBot".into(), json!(b));
             c.insert("ai".into(), json!(b.profile.agent.provider));

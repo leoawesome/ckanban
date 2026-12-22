@@ -9,7 +9,7 @@ export function botNames(list?: BoardTeammates | null) {
     const name = names.get(id);
     // History can outlive the teammate. Never use a routing key as a display name there.
     if (knownOnly) return name && !/^[a-f0-9]{32}$/.test(name) ? name : "";
-    return name ?? (/^[a-f0-9]{32}$/.test(id) ? "unknown bot" : id);
+    return name ?? (/^[a-f0-9]{32}$/.test(id) ? "unknown teammate" : id);
   };
 }
 

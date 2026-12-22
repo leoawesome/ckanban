@@ -73,7 +73,7 @@ impl QuickChats {
         let global = store.list(None)?;
         let roster = store.list(Some(slug))?;
         if global.revision != roster.revision {
-            return Err(Error::other("Bot list changed"));
+            return Err(Error::other("Teammate list changed"));
         }
         let rev = || number(&body["revision"]);
         let ais = || self.team.get().map(|t| t.ais()).unwrap_or_default();
@@ -124,7 +124,7 @@ impl QuickChats {
             }
             "preview" | "save" => {
                 if rev()? != global.revision {
-                    return Err(Error::other("Bot list changed"));
+                    return Err(Error::other("Teammate list changed"));
                 }
                 let next: Profile = serde_json::from_value(body["profile"].clone())?;
                 let a = store.effective(id, slug, &next.agent)?;
@@ -372,7 +372,7 @@ impl QuickChats {
         }
         let bot: Bot = serde_json::from_value(c.get("homeBot").cloned().unwrap_or_default())?;
         if bot.id != id {
-            return Err(Error::other("Wrong bot"));
+            return Err(Error::other("Wrong teammate"));
         }
         let notes = Store::new(&self.dir.root).snapshot(id, slug)?;
         let stamp = json!([bot.generation, bot.profile, notes.revisions()]);

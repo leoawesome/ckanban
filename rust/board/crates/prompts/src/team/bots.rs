@@ -25,12 +25,12 @@ fn bad(s: impl Into<String>) -> io::Error {
 }
 fn token() -> io::Result<String> {
     let mut bytes = [0; 16];
-    getrandom::fill(&mut bytes).map_err(|_| bad("Cannot generate a bot ID"))?;
+    getrandom::fill(&mut bytes).map_err(|_| bad("Cannot generate a teammate ID"))?;
     Ok(format!("{:032x}", u128::from_le_bytes(bytes)))
 }
 fn key(s: &str) -> io::Result<&str> {
     if s.is_empty() || !s.bytes().all(|b| (b.is_ascii_lowercase() || b.is_ascii_digit()) || matches!(b, b'-' | b'_')) {
-        return Err(bad("Invalid board or bot key"));
+        return Err(bad("Invalid board or teammate key"));
     }
     Ok(s)
 }
@@ -110,7 +110,7 @@ pub struct Roster {
 }
 impl Roster {
     pub fn select(&self, id: &str) -> io::Result<&Bot> {
-        self.bots.iter().find(|b| b.id == id).ok_or_else(|| bad("Choose an available bot"))
+        self.bots.iter().find(|b| b.id == id).ok_or_else(|| bad("Choose an available teammate"))
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
@@ -144,7 +144,7 @@ impl Store {
         let mut f = fs::File::open(self.path().join("index.json"))?;
         let index: Index = serde_json::from_reader(&mut f)?;
         if index.version != 1 || index.revision == 0 {
-            return Err(bad("Unknown bot store version"));
+            return Err(bad("Unknown teammate store version"));
         }
         let mut ids = std::collections::HashSet::new();
         let mut names = std::collections::HashSet::new();
@@ -156,7 +156,7 @@ impl Store {
                 || ai_id(&b.profile.agent.provider).is_none()
                 || !self.path().join(&b.id).is_dir()
             {
-                return Err(bad("Incomplete bot store"));
+                return Err(bad("Incomplete teammate store"));
             }
         }
         Ok((f, index))
@@ -168,14 +168,14 @@ impl Store {
         file.lock_shared()?;
         if !index.enabled || index.revision!=revision ||
             file.metadata()?.ino()!=fs::metadata(self.path().join("index.json"))?.ino() {
-            return Err(bad("Bot settings changed"));
+            return Err(bad("Teammate settings changed"));
         }
         Ok(file)
     }
     fn current(&self) -> io::Result<Index> {
         let (_, i) = self.index()?;
         if !i.enabled {
-            return Err(bad("Personal bots are disabled"));
+            return Err(bad("Personal teammates are disabled"));
         }
         Ok(i)
     }
@@ -288,7 +288,7 @@ impl Store {
     }
     pub fn effective(&self,id:&str,slug:&str,agent:&Agent)->io::Result<Agent>{
         let i=self.current()?;
-        let bot=i.bots.iter().find(|b|b.id==id).ok_or_else(||bad("Unknown bot"))?;
+        let bot=i.bots.iter().find(|b|b.id==id).ok_or_else(||bad("Unknown teammate"))?;
         if bot.origin.as_ref()==Some(&agent.provider) {
             if let Some(a)=self.scope(Some(slug))?.overrides.remove(&agent.provider){return Ok(a)}
         }
@@ -297,7 +297,7 @@ impl Store {
     fn change(&self, revision: u64, f: impl FnOnce(&mut Index) -> io::Result<()>) -> io::Result<()> {
         let (old, mut i) = self.index()?;
         if revision != i.revision {
-            return Err(bad("Bot list changed"));
+            return Err(bad("Teammate list changed"));
         }
         f(&mut i)?;
         i.revision = i.revision.checked_add(1).ok_or_else(|| bad("Invalid revision"))?;
@@ -338,14 +338,14 @@ impl Store {
                 || ai_id(&p.agent.provider).is_none()
                 || i.bots.iter().any(|b| b.profile.name == p.name && b.id != id_out)
             {
-                return Err(bad("Invalid or duplicate bot profile"));
+                return Err(bad("Invalid or duplicate teammate profile"));
             }
             if i.bots.is_empty() {
                 i.routing.core = Some(id_out.clone());
             }
             let existing = i.bots.iter_mut().find(|b| b.id == id_out);
             if id.is_some() != existing.is_some() {
-                return Err(bad("Unknown bot ID"));
+                return Err(bad("Unknown teammate ID"));
             }
             let base = existing
                 .as_ref()
@@ -382,7 +382,7 @@ impl Store {
     fn file(&self, id: &str, page: Page) -> io::Result<PathBuf> {
         let i = self.current()?;
         if !i.bots.iter().any(|b| b.id == id) {
-            return Err(bad("Unknown bot ID"));
+            return Err(bad("Unknown teammate ID"));
         }
         Ok(self.path().join(id).join(match page {
             Page::Soul => "soul.json".into(),

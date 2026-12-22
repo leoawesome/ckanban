@@ -269,7 +269,7 @@ impl Schedules {
                 Some(_) => None,
                 None => w.starter().and_then(|n| w.choice(n)),
             }
-            .ok_or_else(|| fail(409, "Choose a saved bot for this schedule"))?;
+            .ok_or_else(|| fail(409, "Choose a saved teammate for this schedule"))?;
             out.insert("teammate".into(), r["name"].clone());
         }
         out.insert("partOf".into(), part_of);
@@ -577,7 +577,7 @@ impl Schedules {
         let named = s.get("teammate").and_then(Value::as_str).filter(|t| !t.is_empty());
         let inherited = w.as_ref().filter(|w| w.personal).and_then(|w| runs_on::worker(s, w));
         if personal && inherited.is_none() {
-            return Err("Didn't run: choose a saved bot".into());
+            return Err("Didn't run: choose a saved teammate".into());
         }
         let (provider, model, effort) = match inherited.as_ref().map(|x| x.name.as_str()).or(named) {
             Some(tm) => {
@@ -586,7 +586,7 @@ impl Schedules {
                 let (provider, model, effort) = runs_on::teammate_ai(p);
                 let field = |k: &str| s.get(k).and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_owned);
                 if personal && field("provider").is_some_and(|v| v != provider) {
-                    return Err("Didn't run: the bot changed Agent. Check the schedule pin.".into());
+                    return Err("Didn't run: the teammate changed Agent. Check the schedule pin.".into());
                 }
                 let model = field("model").or(model);
                 let effort = field("effort").or(effort);

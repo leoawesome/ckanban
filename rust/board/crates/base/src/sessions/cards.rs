@@ -105,7 +105,7 @@ fn roster_entry_error(e: &Value, at: &str) -> Option<String> {
     if ["roles", "roleIds", "prompts"].iter().any(|k| f(k).is_some())
         || (f("roleId").is_some() && (!is_text(f("botId")) || !is_text(f("roleId")) || f("preset").is_some() || is_text(f("prompt"))))
     {
-        return Some(format!("{at}choose one bot and role per seat"));
+        return Some(format!("{at}choose one teammate and role per seat"));
     }
     if f("preset").is_some() && !is_text(f("preset")) {
         return Some(format!("{at}preset must be a preset name"));

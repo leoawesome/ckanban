@@ -135,7 +135,7 @@ impl Team {
             let why = match default.as_deref().and_then(|n| list.iter().find(|r| r["botId"] == n)) {
                 Some(r) if r["eligibleDefault"] == true => Value::Null,
                 Some(r) => r["why"].clone(),
-                None if who.core_revision > 1 || !list.is_empty() => json!("Choose an available bot in Team"),
+                None if who.core_revision > 1 || !list.is_empty() => json!("Choose an available teammate in Team"),
                 _ => Value::Null,
             };
             return Ok(

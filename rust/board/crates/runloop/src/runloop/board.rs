@@ -423,7 +423,7 @@ impl RunLoop {
             let owner = self.tickets.at_desk(slug, t, profile, &w).and_then(|s| s.row);
             self.check_agent(t, &w, crate::index::desk::existing_agent(t))?;
             if owner.is_none() {
-                return Err("The owner is missing. Choose a saved bot.".into());
+                return Err("The owner is missing. Choose a saved teammate.".into());
             }
         }
         Ok(())

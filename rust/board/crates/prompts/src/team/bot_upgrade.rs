@@ -71,7 +71,7 @@ fn snapshot(src: &Path, to: &Path, global: bool) -> io::Result<Scope> {
 // Confirm both membership and bytes. Stream the directory again, one board and
 // one note at a time. Do not keep a machine-wide list or hold a team lock.
 fn verify(src: &Path, to: &Path, global: bool) -> io::Result<()> {
-    let changed = || bad("Team changed during bot setup. Retry the upgrade");
+    let changed = || bad("Team changed during teammate setup. Retry the upgrade");
     let same = |a: PathBuf, b: PathBuf| -> io::Result<()> {
         if a.try_exists()? != b.try_exists()? || (a.try_exists()? && fs::read(a)? != fs::read(b)?) {
             return Err(changed());

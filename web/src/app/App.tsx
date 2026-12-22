@@ -84,7 +84,7 @@ import { requestChatJump } from "../features/chatsearch/chatJump";
 import { HintLegend, KeyHint, useHintReveal } from "../components/KeyHint";
 import { teamButtonText } from "../features/huddle/huddleText";
 import { TicketDrawer } from "../features/ticket/TicketDrawer";
-import { panelPlace, type PanelId } from "./panelState";
+import { pageCover, panelPlace, type PanelId } from "./panelState";
 import { usePanels, useWindowWidth } from "../hooks/usePanels";
 
 import { toast, Toaster } from "../components/toast";
@@ -1249,7 +1249,7 @@ export function App() {
     <TicketLinkContext.Provider value={ticketLinks}>
     {/* A phone's Messages pages draw their own header (‹ Board · Messages), so the board's top bar steps aside. */}
     <div ref={appRef} className={`app${phone && msgRoute ? " msg-route" : ""}${phone && phoneTab === "ask" && !msgRoute ? " ask-route" : ""}`}
-      style={{ "--right-cover": `${rightCover}px` } as CSSProperties}>
+      style={{ "--right-cover": `${rightCover}px`, "--page-cover": `${panelOpen ? pageCover(rightCover, windowWidth) : 0}px` } as CSSProperties}>
       {discard.dialog}
       <HintLegend />
       <header className={`topbar silver-header${compactSearch ? " searching" : ""}`} ref={topbarRef}>
@@ -1452,7 +1452,7 @@ export function App() {
       {/* Keep the routine mounted behind phone chat so Back restores its selection and scroll. */}
       {phone && phoneTab === "ask" && !msgRoute && profile && (
         !phoneAi || !availableChats?.some(a => a.id === phoneAi) ? (
-          <button className="btn" onClick={() => setChooseChat(true)}>Choose a bot</button>
+          <button className="btn" onClick={() => setChooseChat(true)}>Choose a teammate</button>
         ) : (
           <QuickChatPane key={`${profile.slug}:${phoneAi}`} profile={profile} phone
             backLabel={routineBackLabel}
@@ -1535,12 +1535,12 @@ export function App() {
             <span className="ai-row-text"><b>{a.name}</b><small>{cantLine(a) || names(a.teammate ?? a.id)}</small></span>
           </button>
         ))}
-        {!availableChats && <p role="status">Loading bots…</p>}
+        {!availableChats && <p role="status">Loading teammates…</p>}
         {availableChats?.length === 0 && <button className="btn" onClick={() => {
           setChooseChat(false);
           if (mates?.needsFirst) openSetup();
           else setAddMate(true);
-        }}>Add bot</button>}
+        }}>Add teammate</button>}
       </Modal>}
       {phone && aiChooser && floatingAis.ais && (
         <FloatChooser ais={floatingAis.ais} phone onSave={floatingAis.save} onClose={() => setAiChooser(false)} />

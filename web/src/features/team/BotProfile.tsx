@@ -101,7 +101,7 @@ export function BotEditor({
   }
   return (
     <Modal
-      title={old ? "Change Agent" : "Add a bot"}
+      title={old ? "Change Agent" : "Add a teammate"}
       onClose={() => (created ? saved(created) : onClose())}
       guard={
         !created &&
@@ -120,7 +120,7 @@ export function BotEditor({
             <AccessList value={preview.to} />
             <p>
               Changing Agent starts a fresh session with a short handover from this board. Home chat, Soul and Memory stay
-              with {label}. New work and schedules following this bot use the new Agent across boards. Active work and other
+              with {label}. New work and schedules following this teammate use the new Agent across boards. Active work and other
               chats keep theirs.
             </p>
             <button className="btn" onClick={() => setPreview(undefined)}>
@@ -128,7 +128,7 @@ export function BotEditor({
             </button>
           </>
         ) : created ? (
-          <p>Bot created. Soul hasn’t been confirmed. Retry or close and check Soul.</p>
+          <p>Teammate created. Soul hasn’t been confirmed. Retry or close and check Soul.</p>
         ) : (
           <>
             {!old && (
@@ -200,7 +200,7 @@ export function BotEditor({
         )}
         {error && <p role="alert">{error}</p>}
         <button className="btn primary" disabled={busy || !profile.label} onClick={save}>
-          {created ? "Retry Soul" : old ? (preview ? "Save Agent" : "Preview access") : "Add bot"}
+          {created ? "Retry Soul" : old ? (preview ? "Save Agent" : "Preview access") : "Add teammate"}
         </button>
       </div>
     </Modal>

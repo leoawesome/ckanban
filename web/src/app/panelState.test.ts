@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  pageCover,
   closePanel, loadPanels, MIGRATED_KEY, NO_PANELS, openPanel, PANEL_DEFAULT, PANEL_MAX, PANEL_MIN, PANELS, panelPlace, panelsKey,
   parsePanels, savedPanels, togglePanel, whereHint,
 } from "./panelState";
@@ -66,4 +67,10 @@ test("whereHint: Terminal and Files work in the board folder even with a ticket 
   expect(whereHint("files", { worktree: "/x" })).toBe("board folder");
   expect(whereHint("files", { worktree: null })).toBe("board folder");
   expect(whereHint("team", { worktree: "/x" })).toBe("");
+});
+
+test("a page ends at an open panel, and keeps 640px on a narrow window", () => {
+  expect(pageCover(440, 1280)).toBe(440);
+  expect(pageCover(440, 900)).toBe(260);
+  expect(pageCover(440, 600)).toBe(0);
 });

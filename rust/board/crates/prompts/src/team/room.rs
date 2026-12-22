@@ -125,7 +125,7 @@ impl Catalogue {
                 .map(|(_, id)| id.as_str())
         };
         let old = get("preset");
-        let missing = || Fail::new(409, "Choose an available bot for this seat");
+        let missing = || Fail::new(409, "Choose an available teammate for this seat");
         let id = if let Some(id) = get("botId") {
             id
         } else if let Some(pin) = get("teammate") {

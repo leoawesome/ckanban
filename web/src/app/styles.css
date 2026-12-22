@@ -13,6 +13,8 @@
   /* The phone's floating faces' height (FloatingChats.tsx sets it while they show): the board ends with that much room. */
   --ai-stack-h: 0px;
   --faces-end: 0px;
+  /* What a page beside an open side panel leaves free for it (App.tsx pageCover). The board stays under the panel. */
+  --page-cover: 0px;
   /* Orca: deep navy ink on a cool white page, white tiles, one lime pop (New ticket). */
   --bg: #f6f7f9;
   /* The black avatar tile's edge: none on light pages, faint on dark ones (AvatarFrame.tsx). */
@@ -6900,7 +6902,8 @@ button.fc-chip:hover, button.fc-chip[aria-expanded="true"] { color: var(--text);
 }
 
 /* ---- The floating panel (SidePanels.tsx): Team, Terminal or Files, one at a time, over the board on the right, or just
-   left of the open ticket panel (App sets right and top). The board keeps its full width under it, undimmed. ---- */
+   left of the open ticket panel (App sets right and top). The board keeps its full width under it, undimmed;
+   the other pages end at it (--page-cover). ---- */
 .side-panels {
   position: fixed; bottom: 0; z-index: var(--z-side-panel); display: flex; flex-direction: column; min-height: 0; max-width: 100%;
   background: var(--surface); color: var(--text); border-left: 1px solid var(--border); box-shadow: var(--shadow-panel);
@@ -9435,7 +9438,10 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 }
 .app:has(.dock) .app-col .bset-pane { padding-bottom: max(var(--sp-7), calc(var(--faces-end) - var(--dock-room))); }
 .app:has(.dock) .app-col .bset-foot { padding-bottom: var(--dock-room); }
-.app:has(.dock):has(.ai-fab) .app-col .bset-foot { padding-right: calc(var(--right-cover, 0px) + var(--sp-5) + var(--ai-face) + var(--sp-5)); }
+.app:has(.dock):has(.ai-fab) .app-col .bset-foot { padding-right: calc(var(--right-cover, 0px) - var(--page-cover) + var(--sp-5) + var(--ai-face) + var(--sp-5)); }
+/* Beside an open side panel a page's content ends at the panel, its background still reaches the window's edge. */
+.app:has(.dock) .app-col > :is(.routine-page, .settings-page, .messages-page) { padding-right: var(--page-cover); }
+.app:has(.dock) .app-col > .phone-inbox { --inbox-w: 780px; width: min(calc(100% - var(--page-cover)), var(--inbox-w)); margin-right: max(var(--page-cover), calc((100% - var(--inbox-w)) / 2)); }
 .app:has(.dock) .app-col .messages-page:has(.msg-actions) { padding-bottom: 0; }
 .app:has(.dock) .app-col .msg-actions { padding-bottom: var(--dock-room); }
 .app:has(.dock):has(.ai-fab) { --faces-end: calc(var(--sp-5) + var(--ai-stack-h) + var(--sp-4)); }

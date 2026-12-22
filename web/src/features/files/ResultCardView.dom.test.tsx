@@ -82,11 +82,11 @@ test("saved results follow board handles on success, problems and questions with
     legacyOwners: [{ name: "old", label: "Former tester", hidden: true }],
   } : null) }, cards);
   mount(view());
-  expect(document.querySelector(".result-by b")?.textContent).toBe("@unknown bot");
+  expect(document.querySelector(".result-by b")?.textContent).toBe("@unknown teammate");
   for (const handle of ["codex", "quality-assurance-lead"]) {
     act(() => root.render(view(handle)));
     expect(Array.from(document.querySelectorAll(".result-by b"), b => b.textContent))
-      .toEqual([`@${handle}`, "@Former tester", "@unknown bot", "@claude"]);
+      .toEqual([`@${handle}`, "@Former tester", "@unknown teammate", "@claude"]);
     expect(Array.from(document.querySelectorAll(".mate-turn .turn-name b"), b => b.textContent))
       .toEqual([`@${handle}`, `@${handle}`]);
     expect(document.querySelector(".passed")?.textContent).toBe("Passed");

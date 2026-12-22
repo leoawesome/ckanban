@@ -372,7 +372,7 @@ impl QuickChats {
         let lease = file(dir.join("routine.lease"))?;
         if lease.try_lock().is_err() {
             return if manual.is_some() {
-                Err(bad("Bot already running"))
+                Err(bad("Teammate already running"))
             } else {
                 Ok(())
             };
@@ -417,7 +417,7 @@ impl QuickChats {
         }
         if let Some((slug, _)) = manual {
             if !boards.iter().any(|s| s == slug) {
-                return Err(bad("Chat with this bot first"));
+                return Err(bad("Chat with this teammate first"));
             }
             boards.sort_by_key(|s| s != slug);
         }

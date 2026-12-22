@@ -44,3 +44,8 @@ test("no page leaves a strip under or beside it: scrollers end clear of the dock
   expect(right[2]).toContain("padding-bottom: max(var(--dock-room), var(--faces-end))");
   expect(rule(css, ".app:has(.dock) .app-col .bset-foot").join()).toContain("padding-bottom: var(--dock-room)");
 });
+
+test("pages end at an open side panel, so it hides none of their buttons", () => {
+  expect(css).toMatch(/\.app-col > :is\(\.routine-page, \.settings-page, \.messages-page\) \{ padding-right: var\(--page-cover\)/);
+  expect(rule(css, ".app:has(.dock) .app-col > .phone-inbox").join()).toContain("var(--page-cover)");
+});

@@ -34,10 +34,10 @@ impl Teammates {
         let action = text("action")?;
         if self.team.personal_enabled() {
             match action {
-                "settings" => return self.team.who(slug).choice(name()?).cloned().map(Value::Object).ok_or_else(|| refused(404, "Choose a saved bot")),
+                "settings" => return self.team.who(slug).choice(name()?).cloned().map(Value::Object).ok_or_else(|| refused(404, "Choose a saved teammate")),
                 "rename" | "edit" | "hide" | "restore" => {
                     if scope != Some(Level::Global) {
-                        return Err(refused(400, "Bot changes require global scope"));
+                        return Err(refused(400, "Teammate changes require global scope"));
                     }
                     let revision = b["revision"].as_u64().ok_or_else(|| refused(400, "revision is required"))?;
                     if matches!(action, "hide" | "restore") {

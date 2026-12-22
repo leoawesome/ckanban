@@ -78,7 +78,7 @@ pub fn outside_refusal(ai: &str) -> Option<String> {
     Some(format!("This job reads text from outside, and {name} {why}. So nobody on {name} can do it."))
 }
 
-const NOBODY: &str = "Choose a saved bot on Claude, Codex or Gemini for this job. Its owner is missing or cannot read text from outside.";
+const NOBODY: &str = "Choose a saved teammate on Claude, Codex or Gemini for this job. Its owner is missing or cannot read text from outside.";
 
 /// The teammate that does `job`, its AI settled on `ais`: the saved one, else the default, else the first other one that
 /// is set up (then any), in the AIs' usual order; each only if it may. None: nobody may.

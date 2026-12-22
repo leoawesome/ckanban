@@ -303,7 +303,7 @@ export function TeamTab({ onMemoryChange, onDirty, slug, boardName, active, open
     <div className="tp-tabs" role="tablist" aria-label="Team">
       {([["teammates", "Teammates"], ["defaults", "Defaults"], ["squads", "Squads"], ["memory", "Memory"]] as const).map(([id, label]) => (
         <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => ask.leave(() => { setView(id); setErr(null); setProposal(null); setPhoneOpen(false); })}>
-          {bots && id === "teammates" ? "Your bots" : label}
+          {label}
           {id === "squads" && liveCount > 0 && <span className="tab-count ok">{liveCount} live</span>}
           {id === "memory" && !!learned?.newCount && <span className="tab-count">{learned.newCount} new</span>}
         </button>
@@ -317,10 +317,10 @@ export function TeamTab({ onMemoryChange, onDirty, slug, boardName, active, open
     <div className="team tp" ref={setRoot}>
       {!showPage && (
         <div className={`tp-top${stacked ? " stacked" : ""}`}>
-          {phone ? <div className="tp-top-row"><b className="tp-name">Team</b><button type="button" className="icon-btn tp-add" onClick={addTeammate} aria-label={bots ? "Add bot" : "Add a teammate"}><PlusIcon size={20} /></button></div>
+          {phone ? <div className="tp-top-row"><b className="tp-name">Team</b><button type="button" className="icon-btn tp-add" onClick={addTeammate} aria-label="Add teammate"><PlusIcon size={20} /></button></div>
             : null}
-          {stacked && !phone ? <div className="tp-top-row">{tabs}<button type="button" className="icon-btn tp-add" onClick={addTeammate} aria-label={bots ? "Add bot" : "Add a teammate"}><PlusIcon size={20} /></button></div> : tabs}
-          {!stacked && <><span className="spacer" />{err && <span className="team-err" role="alert" title={err}>{err}</span>}<button type="button" className="btn primary" onClick={addTeammate}>{bots ? "Add bot" : "Add a teammate"}</button></>}
+          {stacked && !phone ? <div className="tp-top-row">{tabs}<button type="button" className="icon-btn tp-add" onClick={addTeammate} aria-label="Add teammate"><PlusIcon size={20} /></button></div> : tabs}
+          {!stacked && <><span className="spacer" />{err && <span className="team-err" role="alert" title={err}>{err}</span>}<button type="button" className="btn primary" onClick={addTeammate}>Add teammate</button></>}
         </div>
       )}
       {stacked && err && !showPage && <p className="team-err tp-pad-s" role="alert">{err}</p>}
@@ -332,7 +332,7 @@ export function TeamTab({ onMemoryChange, onDirty, slug, boardName, active, open
         : !mates.length ? (
           <div className="tp-empty">
             <CloseUpDesk mate={null} height={176} plate={<span className="tp-muted">Nobody here yet</span>} />
-            <div className="tp-pad"><p className="tp-muted">No teammates on this board yet.</p><button type="button" className="btn primary" onClick={addTeammate}>{bots ? "Add bot" : "Add a teammate"}</button></div>
+            <div className="tp-pad"><p className="tp-muted">No teammates on this board yet.</p><button type="button" className="btn primary" onClick={addTeammate}>Add teammate</button></div>
           </div>
         ) : (
           <div className={`tp-team${stacked ? " stacked" : ""}`}>

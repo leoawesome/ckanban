@@ -36,7 +36,7 @@ export function WhoStarts({ mates, boardAi, only, picked, asks, onPick, onAdd, o
         <span className="field-label">Who starts at the desk</span>
         <button type="button" className="who-empty" onClick={mates.needsFirst ? onSetup : onAdd}>
           <EmptySeat size={40} />
-          <span><b>Nobody here yet</b><small>{mates.needsFirst ? "Meet your first teammate." : "Add a bot to start a ticket."}</small></span>
+          <span><b>Nobody here yet</b><small>{mates.needsFirst ? "Meet your first teammate." : "Add a teammate to start a ticket."}</small></span>
         </button>
       </div>
     );
@@ -50,7 +50,7 @@ export function WhoStarts({ mates, boardAi, only, picked, asks, onPick, onAdd, o
     <div className="who-starts">
       <FaceRow compact label="Who starts at the desk" mates={visible.map(face)} picked={picked?.handle ?? picked?.name ?? ""} onPick={(h) => { const m = list.find((x) => (x.handle ?? x.name) === h); if (m) onPick(m); }}
         more={row.all ? { label: "All", onClick: () => setAll(true) } : !only ? { label: "Add", onClick: onAdd } : undefined} />
-      {picked && says ? <p className={picked.canWork ? "sr-only" : "who-says"} role="status">{everyoneRests(list) && "Everyone is resting. "}<b>{says.who}</b>{says.rest}</p> : <p className="who-says" role="status">{mates.defaultProblem ?? "Choose a bot for this ticket."}</p>}
+      {picked && says ? <p className={picked.canWork ? "sr-only" : "who-says"} role="status">{everyoneRests(list) && "Everyone is resting. "}<b>{says.who}</b>{says.rest}</p> : <p className="who-says" role="status">{mates.defaultProblem ?? "Choose a teammate for this ticket."}</p>}
       {all && <EveryoneSheet onAdd={only ? undefined : onAdd} list={list} picked={picked} face={face} onPick={(m) => { onPick(m); setAll(false); }} onClose={() => setAll(false)} />}
     </div>
   );
@@ -77,7 +77,7 @@ function EveryoneSheet({ onAdd, list, picked, face, onPick, onClose }: {
           ))}
           {!found.length && <p className="muted" role="status">No teammate matches “{q.trim()}”.</p>}
         </div>
-        {onAdd && <button type="button" className="btn" onClick={() => { onClose(); onAdd(); }}>Add bot</button>}
+        {onAdd && <button type="button" className="btn" onClick={() => { onClose(); onAdd(); }}>Add teammate</button>}
       </div>
     </Modal>
   );

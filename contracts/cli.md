@@ -258,9 +258,9 @@ stdout: `VERSION` alone, e.g. `0.18.1`. From source it prints `dev` (the build d
                        Open work (not Done) newest first, 100 at a time; --status done pages
                        through Done, --query finds tickets by words in any column (at most 100)
   ckanban ticket show <id> [--comments-before <n>]
-  ckanban ticket routines ID [JSON]   View or change bot routines
-  ckanban ticket bots   List saved bot IDs and availability
-  ckanban ticket create --title <t> [--kind <kind>] [--body <md> | --body-file <f>] [--status <s>] [--mode interview|auto] [--needs <r1,r2>] [--tags <t1,t2>] [--teammate <bot-id>] [--provider claude|codex|gemini|grok]
+  ckanban ticket routines ID [JSON]   View or change teammate routines
+  ckanban ticket bots   List saved teammate IDs and availability
+  ckanban ticket create --title <t> [--kind <kind>] [--body <md> | --body-file <f>] [--status <s>] [--mode interview|auto] [--needs <r1,r2>] [--tags <t1,t2>] [--teammate <teammate-id>] [--provider claude|codex|gemini|grok]
   ckanban ticket update <id> [--title <t>] [--body <md> | --body-file <f>] [--status <s>] [--mode <m>] [--needs <r1,r2>] [--tags <t1,t2>] [--show-on-board true|false] [--tracking true|false] [--provider claude|codex|gemini|grok|default]
   ckanban ticket move <id> <status>
   ckanban ticket chat <id> <message>
@@ -474,7 +474,7 @@ Comments (the last 50; 3 earlier not shown: ckanban ticket show t_20261115_cot1 
 
 Prints the Team response as JSON. Use a botId from teammates as the value of --teammate. An explicit provider must match the saved Agent.
 
-### `ckanban ticket create --title <t> [--kind <kind>] [--body <md> | --body-file <f>] [--status <s>] [--mode interview|auto] [--needs <r1,r2>] [--tags <t1,t2>] [--teammate <bot-id>] [--provider claude|codex|gemini|grok]`
+### `ckanban ticket create --title <t> [--kind <kind>] [--body <md> | --body-file <f>] [--status <s>] [--mode interview|auto] [--needs <r1,r2>] [--tags <t1,t2>] [--teammate <teammate-id>] [--provider claude|codex|gemini|grok]`
 
 - `--kind` accepts the same kinds as `create_ticket`, including `design`. It labels a standalone ticket. A running planner uses the board tool `create_ticket` for assigned tasks.
 - Title: `--title`, else the positional args after `create` joined by spaces (so `ticket create Fix the login` works). Trimmed. Empty: error `usage: ckanban ticket create --title <t> [--kind <kind>] [--body <md>]`.

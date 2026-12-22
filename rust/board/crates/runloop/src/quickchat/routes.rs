@@ -126,7 +126,7 @@ impl QuickChats {
         let m = req.method.as_str();
         let slug = parts[1].clone();
         if parts[2]=="bot-homes" {
-            if !user().await {return err(403,refusal("Bot profiles"))}
+            if !user().await {return err(403,refusal("Teammate profiles"))}
             let me=self.clone();
             return blocking(move || {
                 let body=match req.body {Ok(Some(b))=>b,_=>return err(400,"Expected JSON")};
@@ -135,7 +135,7 @@ impl QuickChats {
                     Ok(v)=>reply(200,v),
                     Err(e)=>err(if e.to_string().contains("changed"){409}else{400},e.to_string())
                 }
-            }).await.unwrap_or_else(||err(500,"Bot request failed"));
+            }).await.unwrap_or_else(||err(500,"Teammate request failed"));
         }
         let me = self.clone();
         let s1 = slug.clone();
@@ -216,7 +216,7 @@ impl QuickChats {
         let sub = parts.get(4).map(String::as_str);
         if chat.contains_key("botId") {
             if matches!(sub,Some("ticket"|"ticket-draft"|"fork"|"rewind"|"rewind-undo")) || m=="DELETE" || (m=="PATCH" && req.body.as_ref().ok().and_then(Option::as_ref).is_some_and(|b|b.get("ai").is_some())){
-                return err(409,"Keep the home chat with its bot. Change Agent in the profile.")
+                return err(409,"Keep the home chat with its teammate. Change Agent in the profile.")
             }
             if sub==Some("conversation") && m=="GET" {
                 let before=query_get(q,"before").and_then(|x|x.parse().ok());

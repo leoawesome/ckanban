@@ -28,19 +28,19 @@ export type Catalogue = Awaited<ReturnType<typeof catalogue>>;
 
 export function missing(r: RosterEntry, data: HuddleRoles) {
   if (r.roleId && !data.roles.some(x => x.roleId === r.roleId)) return "Role unavailable";
-  if (r.botId && !data.bots.some(b => b.botId === r.botId)) return "Bot missing or archived";
+  if (r.botId && !data.bots.some(b => b.botId === r.botId)) return "Teammate missing or archived";
   return r.unavailable ? "Unavailable" : null;
 }
 
 export function rosterProblem(d: RosterDraft, data: Catalogue | null) {
-  if (!data) return "Waiting for bots…";
+  if (!data) return "Waiting for teammates…";
   return d.rows.some(r => missing(r, data)) ? "Replace or remove unavailable sessions." : null;
 }
 
 export function sessionName(r: RosterEntry, data?: HuddleRoles | null) {
   const bot = data?.bots.find(b => b.botId === r.botId);
   const role = r.role || data?.roles.find(x => x.roleId === r.roleId)?.label || r.roleId;
-  return [bot?.label || bot?.name || r.preset || r.handle, role].filter(Boolean).join(" · ") || "Bot";
+  return [bot?.label || bot?.name || r.preset || r.handle, role].filter(Boolean).join(" · ") || "Teammate";
 }
 
 export function sessions(d: RosterDraft) {
@@ -64,15 +64,15 @@ export function BotRoster({ data, draft, setDraft, children, squad, live, disabl
   return <fieldset className="br" disabled={disabled}>
     <div className="br-col">
       {children}
-      <strong>Choose a bot</strong>
+      <strong>Choose a teammate</strong>
       <div className="br-line">
         {bots.map(b => <button key={b.botId} type="button" className="btn" aria-pressed={b === bot} onClick={() => select(b.botId)}>
           <TeammateAvatar name={b.botId} size={28} ai={b.mate?.runsOn.ai} />
           <span>{b.label || b.name}<small>{b.mate?.runsOn.aiName}{b.mate && !b.mate.canWork && " · resting"}</small></span>
         </button>)}
-        {data && !bots.length && <span>Add a bot in Team first.</span>}
+        {data && !bots.length && <span>Add a teammate in Team first.</span>}
       </div>
-      <small>Each role starts a separate session. You can also pick roles for a second bot.</small>
+      <small>Each role starts a separate session. You can also pick roles for a second teammate.</small>
       {bot && <>
         <div className="br-line"><strong>Roles for {bot.label || bot.name}</strong>
           <button className="btn ghost" type="button" onClick={() => add({ role: "", prompt: "" })}>+ Custom role</button>
@@ -106,14 +106,14 @@ export function BotRoster({ data, draft, setDraft, children, squad, live, disabl
               <small>{problem || b?.mate?.runsOn.aiName}{r.host && " · Host"}{r.handle && " · @" + r.handle}</small></span>
             <button type="button" className="btn ghost" aria-label={'Remove ' + name} onClick={() => remove(r)}><CloseIcon /></button>
           </div>
-          {problem && <p role="alert">{problem}. {problem === "Bot missing or archived" ? "Change the bot in Session options." : "Remove this session and choose a replacement."}</p>}
+          {problem && <p role="alert">{problem}. {problem === "Teammate missing or archived" ? "Change the teammate in Session options." : "Remove this session and choose a replacement."}</p>}
           {custom && <div className="br-col">
             <label>Role<input autoFocus={!r.role} maxLength={64} value={r.role ?? ""} onChange={e => patch({ role: e.target.value })} /></label>
             <label>Reusable instructions<textarea rows={2} value={r.prompt} onChange={e => patch({ prompt: e.target.value })} /></label>
           </div>}
           <details><summary>Session options</summary>
             <div className="br-col">
-              {(b || (r.botId && problem)) && <Select ariaLabel="Bot" value={b?.botId ?? ""} options={bots.map(x => ({ value: x.botId, label: x.label || x.name }))}
+              {(b || (r.botId && problem)) && <Select ariaLabel="Teammate" value={b?.botId ?? ""} options={bots.map(x => ({ value: x.botId, label: x.label || x.name }))}
                 onChange={botId => patch({ botId, unavailable: undefined })} />}
               {!squad && <label>Focus for this ticket<textarea rows={2} value={r.focus ?? ""} onChange={e => patch({ focus: e.target.value })} /></label>}
               <Select ariaLabel="Reply mode" value={r.mode ?? "tagged"} options={MODE_OPTIONS} onChange={mode => patch({ mode })} />

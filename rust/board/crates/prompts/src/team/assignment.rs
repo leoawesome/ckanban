@@ -80,12 +80,12 @@ impl Team {
 
     pub fn save_bot(&self, slug: &str, id: Option<&str>, b: &Value, first: bool) -> Result<Obj, Fail> {
         if !first && b.get("scope").is_some_and(|v| v != "global") {
-            return Err(Fail::new(400, "Bots use global scope"));
+            return Err(Fail::new(400, "Teammates use global scope"));
         }
         if b.as_object().is_none_or(|o| {
             o.keys().any(|k| !matches!(k.as_str(), "scope" | "name" | "handle" | "label" | "does" | "provider" | "model" | "effort" | "revision"))
         }) {
-            return Err(Fail::new(400, "Use bot profile fields only. Edit Soul separately."));
+            return Err(Fail::new(400, "Use teammate profile fields only. Edit Soul separately."));
         }
         let _guard = self.naming_closed();
         let s = self.registry();
@@ -93,7 +93,7 @@ impl Team {
         if first && (roster.revision != 1 || !roster.bots.is_empty()) {
             return Err(Fail::new(409, "Already set up"));
         }
-        let existing = id.map(|n| roster.select(n).map_err(|_| Fail::new(404, "Unknown bot ID"))).transpose()?;
+        let existing = id.map(|n| roster.select(n).map_err(|_| Fail::new(404, "Unknown teammate ID"))).transpose()?;
         let mut p = if let Some(bot) = existing {
             bot.profile.clone()
         } else {
@@ -126,7 +126,7 @@ impl Team {
         }
         // Only bot home save can check the owner's preview against current connections.
         if existing.is_some_and(|bot| p.agent != bot.profile.agent) {
-            return Err(Fail::new(409, "Open the bot profile to preview and confirm the Agent change"));
+            return Err(Fail::new(409, "Open the teammate profile to preview and confirm the Agent change"));
         }
         let revision = match b.get("revision") {
             None => roster.revision,
@@ -139,12 +139,12 @@ impl Team {
     pub fn hide_bot(&self, slug: &str, id: &str, hide: bool, revision: u64) -> Result<(), Fail> {
         let _guard = self.naming_closed();
         if !self.who(slug).personal {
-            return Err(Fail::new(409, "Bot list unavailable"));
+            return Err(Fail::new(409, "Teammate list unavailable"));
         }
         self.registry()
             .change(revision, |i| {
                 if !i.enabled || !i.bots.iter().any(|b| b.id == id) {
-                    return Err(bad("Unknown bot ID"));
+                    return Err(bad("Unknown teammate ID"));
                 }
                 if hide {
                     i.routing.hidden.insert(id.into());
@@ -162,10 +162,10 @@ impl Team {
             return Err(Fail::new(409, "Defaults changed"));
         }
         let eligible = |n: &str| -> io::Result<String> {
-            let r = w.choice(n).ok_or_else(|| bad("Choose an available bot"))?;
+            let r = w.choice(n).ok_or_else(|| bad("Choose an available teammate"))?;
             let work = self.work_of(r);
             if !work.can && work.rests_till.is_none() {
-                return Err(bad("Choose a signed-in bot"));
+                return Err(bad("Choose a signed-in teammate"));
             }
             Ok(n.into())
         };

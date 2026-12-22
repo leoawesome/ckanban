@@ -154,7 +154,7 @@ export function NewTicketDialog({ initial, slug, profile, mates, onAddMate, onSe
           <button type="button" className="btn ghost" disabled={disabled} onClick={() => submit("backlog")} title={`Put it in Backlog; nothing runs until you start it (${MOD}S)`}>Save for later<KeyHint keys="⌘S" /></button>
           <button type="button" className="btn primary icon-label" onClick={() => submit(startStatus)} disabled={disabled}
             title={asks ? `Goes to Planning: ${who} asks the questions now` : canStart ? "Goes to In Progress, or waits its turn if every slot is busy" : "Waits in Ready and starts by itself"}>
-            <span aria-live="polite">{images.uploading ? "Uploading…" : busy ? "Saving…" : mates && !picked ? "Choose a bot" : startLabel(picked, (iso) => clockTime(iso), asks)}</span>
+            <span aria-live="polite">{images.uploading ? "Uploading…" : busy ? "Saving…" : mates && !picked ? "Choose a teammate" : startLabel(picked, (iso) => clockTime(iso), asks)}</span>
             <KeyHint keys="⌘↵" />
           </button>
         </div>

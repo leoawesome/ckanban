@@ -52,11 +52,11 @@ pub fn roster_entry_error(e: &Value, at: &str, presets: Option<&[String]>) -> Op
             return Some(format!("{at}invalid botId"));
         }
         if m.contains_key("teammate") {
-            return Some(format!("{at}choose a single bot"));
+            return Some(format!("{at}choose a single teammate"));
         }
     }
     if m.contains_key("roleId") && !m.contains_key("botId") {
-        return Some(format!("{at}choose a bot for this role"));
+        return Some(format!("{at}choose a teammate for this role"));
     }
     if m.contains_key("roleId") && (!jsv::is_text(m.get("roleId")) || m.contains_key("preset") || jsv::is_text(m.get("prompt"))) {
         return Some(format!("{at}choose a single roleId or a custom prompt"));

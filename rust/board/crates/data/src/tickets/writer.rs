@@ -483,7 +483,7 @@ impl Tickets {
                 Some(_) => None,
                 None => w.starter(),
             }
-            .ok_or_else(|| (409, "Choose a saved bot".into()))?;
+            .ok_or_else(|| (409, "Choose a saved teammate".into()))?;
             let mut seat = self.hooks().seat_fields(slug, id)?;
             seat.retain(|_, v| !v.is_null());
             super::task_who::put_seat(&mut input, seat);

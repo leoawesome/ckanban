@@ -90,6 +90,14 @@ export function panelPlace(want: number | null, windowWidth: number, ticketWidth
   return { right: Math.round(right), width };
 }
 
+/** A page beside an open panel keeps at least this much; on a narrower window the panel covers the rest. */
+export const PAGE_MIN = 640;
+
+/** How much a page (Schedules, Board settings, Inbox…) gives up on its right so an open panel hides none of its buttons. */
+export function pageCover(covered: number, windowWidth: number): number {
+  return Math.max(0, Math.min(covered, windowWidth - PAGE_MIN));
+}
+
 /** The "where" hint in a panel's header: the folder its Terminal or Files work in. */
 export function whereHint(id: PanelId, _ticket?: { worktree: string | null } | null): string {
   if (id === "terminal" || id === "files") return "board folder";

@@ -368,7 +368,7 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
                     && row.get("provider").and_then(Value::as_str).is_some_and(|a| !a.is_empty())
                     && profile.get("taskModels").and_then(|r| r.get(kind)) != Some(row)
                 {
-                    return Err(bad(format!("Choose a saved bot for {kind}")));
+                    return Err(bad(format!("Choose a saved teammate for {kind}")));
                 }
             }
         }

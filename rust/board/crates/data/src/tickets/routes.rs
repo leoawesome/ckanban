@@ -576,11 +576,11 @@ impl Writes {
                 let id = match (named, own_ai.as_deref()) {
                     (Some(n), _) => n.trim().trim_start_matches('@'),
                     (_, Some(_)) => return Err((409, "Choose a teammate by ID.".into())),
-                    _ => w.starter().ok_or_else(|| (409, "Choose a saved bot in Team".into()))?,
+                    _ => w.starter().ok_or_else(|| (409, "Choose a saved teammate in Team".into()))?,
                 };
-                let r = w.choice(id).ok_or_else(|| (404, "Choose an available bot".into()))?;
+                let r = w.choice(id).ok_or_else(|| (404, "Choose an available teammate".into()))?;
                 if own_ai.as_deref().is_some_and(|a| r["provider"] != a) {
-                    return Err((409, "The bot changed Agent. Reload Team.".into()));
+                    return Err((409, "The teammate changed Agent. Reload Team.".into()));
                 }
                 Some(id)
             }

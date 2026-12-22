@@ -135,7 +135,7 @@ export function StartHuddle({ slug, ticket, tickets, onError, onBack, onStarted,
         )}
       </div>
       <div className="hs-dock">
-        <div className="br-grow"><b>{sessions(draft)}</b><div className="muted small">{n} bot{n === 1 ? "" : "s"} selected</div></div>
+        <div className="br-grow"><b>{sessions(draft)}</b><div className="muted small">{n} teammate{n === 1 ? "" : "s"} selected</div></div>
         {failed ? (
           <>
             <span className="hs-err" role="alert">Couldn't load the teammates.</span>

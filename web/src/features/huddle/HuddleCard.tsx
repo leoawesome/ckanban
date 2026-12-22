@@ -58,7 +58,7 @@ export function HuddleCard({ owner, slug, ticket, tickets, uuid, at, roster, rea
   const started = !!huddle && huddle.createdAt >= at;
   const otherOpen = !!huddle && !started && huddle.status !== "closed";
   const { value: data, failed } = useCatalogue(slug);
-  const err = failed ? "Couldn’t load the bots. Reload to try again." : draftError(draft) ?? rosterProblem(draft, data);
+  const err = failed ? "Couldn’t load the teammates. Reload to try again." : draftError(draft) ?? rosterProblem(draft, data);
   // Started: what the huddle actually got; otherwise what Claude proposed.
   const budget = started ? huddle!.maxCostUsd : maxCostUsd;
   const rate = usePlanRate();

@@ -85,7 +85,7 @@ function Setup({ slug, step, onMade, onStarted, onClose }: Props) {
     try {
       const mates = await api.firstTeammate(slug, { ai: on, name, also: [] });
       const me = mates.teammates.find((m) => m.isDefault);
-      if (!me) throw new Error("No default bot was saved.");
+      if (!me) throw new Error("No default teammate was saved.");
       // A saved bot owns its face even when other bots use the same Agent.
       const identity = me.botId ?? me.name;
       if (!isNamedBot(identity)) await saveAvatar(identity, face).catch(() => toast("Couldn’t save the face. Change it in Team."));
