@@ -36,11 +36,11 @@ pub fn effort_help() -> String {
 
 static MODEL_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^claude-[a-z0-9][a-z0-9.-]*$").unwrap());
 
-/// `validModel`.
+/// `validModel`: an alias, a full id, or any name Claude Code itself lists (a brand new model).
 pub fn valid_model(name: &str) -> bool {
     let lower = name.to_lowercase();
     let base = lower.strip_suffix("[1m]").unwrap_or(&lower);
-    MODEL_ALIASES.contains(&base) || MODEL_ID.is_match(base)
+    MODEL_ALIASES.contains(&base) || MODEL_ID.is_match(base) || crate::provider::claude::models::listed(base)
 }
 
 /// `validEffort`.

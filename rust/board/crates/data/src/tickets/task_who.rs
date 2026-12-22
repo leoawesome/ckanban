@@ -257,7 +257,7 @@ mod tests {
     }
 
     fn codex() -> AiInfo {
-        let m = |id: &str, efforts: &[&str], default: bool, de: Option<&str>| ModelChoice { id: id.into(), label: id.into(), efforts: efforts.iter().map(|e| e.to_string()).collect(), default, default_effort: de.map(String::from) };
+        let m = |id: &str, efforts: &[&str], default: bool, de: Option<&str>| ModelChoice { id: id.into(), label: id.into(), efforts: efforts.iter().map(|e| e.to_string()).collect(), default, default_effort: de.map(String::from), older: false };
         AiInfo { id: crate::provider::CODEX, ready: true, why: None, at_limit: false, reset_at: None, models: vec![m("gpt-6.1-sol", &["low", "medium", "high", "xhigh"], true, Some("medium")), m("gpt-6.1-mini", &["low", "medium"], false, None)] }
     }
 

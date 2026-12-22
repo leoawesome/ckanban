@@ -14,12 +14,14 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
+use super::claude::models::ClaudeModel;
+use super::new_models::NewModels;
 use super::{CLAUDE, Capabilities, PROVIDER_IDS, Providers, Setup, provider_name};
 
 /// How long a probe is kept before the next request refreshes it in the background.
 pub const FRESH_FOR: Duration = Duration::from_secs(5 * 60);
 
-/// Claude's model aliases as the pickers show them (`MODELS` in `web/src/lib/models.ts`).
+/// Claude's model aliases until Claude Code has listed its own (`claude/models.rs`; `MODELS` in `web/src/lib/models.ts`).
 const CLAUDE_MODELS: [&str; 4] = ["opus", "fable", "sonnet", "haiku"];
 
 pub trait ClaudeLogin: Send + Sync {
@@ -36,16 +38,27 @@ pub struct Catalog {
     kept: Mutex<Option<(Instant, Arc<Vec<Value>>)>>,
     probing: AtomicBool,
     claude: OnceLock<Arc<dyn ClaudeLogin>>,
+    /// Which models are new here (`new_models.rs`; set once by board mode, without it nothing is new).
+    new_models: OnceLock<Arc<NewModels>>,
 }
 
 impl Catalog {
     pub fn new(providers: Providers) -> Arc<Catalog> {
-        Arc::new(Catalog { providers, kept: Mutex::new(None), probing: AtomicBool::new(false), claude: OnceLock::new() })
+        Arc::new(Catalog { providers, kept: Mutex::new(None), probing: AtomicBool::new(false), claude: OnceLock::new(), new_models: OnceLock::new() })
     }
 
     /// Where Claude's sign-in state comes from (set once by board mode; without it Claude's stays unknown).
     pub fn set_claude_login(&self, c: Arc<dyn ClaudeLogin>) {
         let _ = self.claude.set(c);
+    }
+
+    /// Where the models seen before are kept.
+    pub fn set_new_models(&self, n: Arc<NewModels>) {
+        let _ = self.new_models.set(n);
+    }
+
+    pub fn new_models(&self) -> Option<&Arc<NewModels>> {
+        self.new_models.get()
     }
 
     pub fn claude_login(&self) -> Option<&Arc<dyn ClaudeLogin>> {
@@ -149,6 +162,17 @@ impl Catalog {
                 None => entry(id, None, Capabilities::default()),
             });
         }
+        if let Some(n) = self.new_models.get().cloned() {
+            // Saves a small file when a model is new: not on the runtime's threads.
+            out = tokio::task::spawn_blocking(move || {
+                for e in out.iter_mut() {
+                    e["newModels"] = json!(n.note(e));
+                }
+                out
+            })
+            .await
+            .unwrap_or_default();
+        }
         let list = Arc::new(out);
         *self.kept.lock() = Some((Instant::now(), list.clone()));
         list
@@ -200,25 +224,53 @@ pub fn plain_model_name(name: &str) -> String {
     out.join(" ")
 }
 
-/// Claude's pickers: the aliases with today's version ("Opus 5.5"), every effort, the user's Claude Code default
-/// marked (a full id there marks nothing).
+/// Claude's pickers: Claude Code's own list (`claude/models.rs`), every effort, the user's Claude Code default marked (a
+/// full id there marks nothing). `resolved`: the full id an alias means today; `older`: not one of the current models.
 fn claude_models(s: &Setup) -> Vec<Value> {
-    claude_model_choices(s.default_model.as_deref())
+    claude_models_from(super::claude::models::kept().as_deref().map(Vec::as_slice), s.default_model.as_deref())
+}
+
+fn claude_models_from(list: Option<&[ClaudeModel]>, default: Option<&str>) -> Vec<Value> {
+    choices_from(list, default)
         .into_iter()
-        .map(|m| json!({ "id": m.id, "label": m.label, "efforts": m.efforts, "default": m.default }))
+        .map(|m| {
+            let mut v = json!({ "id": m.id, "label": m.label, "efforts": m.efforts, "default": m.default });
+            if let Some(c) = list.and_then(|l| l.iter().find(|c| c.id == m.id)) {
+                v["resolved"] = json!(c.resolved);
+            }
+            if m.older {
+                v["older"] = json!(true);
+            }
+            v
+        })
         .collect()
 }
 
 /// Claude's models as `claude_models` lists them, `default` the user's Claude Code default model (if an alias).
 pub fn claude_model_choices(default: Option<&str>) -> Vec<super::ModelChoice> {
+    choices_from(super::claude::models::kept().as_deref().map(Vec::as_slice), default)
+}
+
+/// `list` None: Claude Code hasn't given its list yet, so the built-in aliases and versions stand in.
+fn choices_from(list: Option<&[ClaudeModel]>, default: Option<&str>) -> Vec<super::ModelChoice> {
     let default = default.map(|m| m.to_lowercase());
-    CLAUDE_MODELS
-        .iter()
-        .map(|m| {
-            let version = crate::runs::model_versions::KNOWN_VERSIONS.iter().find(|(k, _)| k == m).map(|(_, v)| *v);
-            let name = format!("{}{}", m[..1].to_uppercase(), &m[1..]);
-            let label = version.map(|v| format!("{name} {v}")).unwrap_or(name);
-            super::ModelChoice { id: m.to_string(), label, efforts: EFFORTS.iter().map(|e| e.to_string()).collect(), default: default.as_deref() == Some(*m), default_effort: None }
+    let named: Vec<(String, String)> = match list {
+        Some(l) => l.iter().map(|m| (m.id.clone(), m.label.clone())).collect(),
+        None => CLAUDE_MODELS
+            .iter()
+            .map(|m| {
+                let version = crate::runs::model_versions::KNOWN_VERSIONS.iter().find(|(k, _)| k == m).map(|(_, v)| *v);
+                let name = format!("{}{}", m[..1].to_uppercase(), &m[1..]);
+                (m.to_string(), version.map(|v| format!("{name} {v}")).unwrap_or(name))
+            })
+            .collect(),
+    };
+    named
+        .into_iter()
+        .map(|(id, label)| {
+            let default = default.as_deref() == Some(id.as_str()) && !id.starts_with("claude-");
+            let older = list.and_then(|l| l.iter().find(|c| c.id == id)).is_some_and(|c| c.older);
+            super::ModelChoice { id, label, efforts: EFFORTS.iter().map(|e| e.to_string()).collect(), default, default_effort: None, older }
         })
         .collect()
 }
@@ -292,6 +344,16 @@ mod tests {
         }
         let s = Setup { found: true, models: vec!["gpt-5.6-sol".into()], ..Default::default() };
         assert_eq!(entry("codex", Some(&s), Capabilities::default())["models"][0]["label"], "GPT-5.6 Sol");
+    }
+
+    #[test]
+    fn claude_codes_own_list_wins_over_the_built_in_names() {
+        let m = |id: &str, resolved: &str, label: &str, older| ClaudeModel { id: id.into(), resolved: resolved.into(), label: label.into(), older };
+        let list = [m("opus", "claude-opus-5-6", "Opus 5.6", false), m("saga", "claude-saga-6", "Saga 6", false), m("claude-opus-5-5", "claude-opus-5-5", "Opus 5.5", true)];
+        let v = claude_models_from(Some(&list), Some("Saga"));
+        assert_eq!(v[0], json!({ "id": "opus", "label": "Opus 5.6", "efforts": EFFORTS, "default": false, "resolved": "claude-opus-5-6" }));
+        assert_eq!((&v[1]["label"], &v[1]["default"]), (&json!("Saga 6"), &json!(true)));
+        assert_eq!((&v[2]["id"], &v[2]["older"]), (&json!("claude-opus-5-5"), &json!(true)));
     }
 
     #[test]

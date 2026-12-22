@@ -1,3 +1,4 @@
+import type { AiTool } from "./aiTools";
 import type { Loop } from "../../../features/schedules/automationTypes";
 import type { Status } from "../../../features/board/columns";
 import type { ProviderId, TaskModels } from "../../models";
@@ -157,6 +158,7 @@ export type BusEvent =
   | { type: "job.updated"; profile: string; id: string; job: Job | null }
   | ({ type: "restart.updated" } & RestartState)
   | ({ type: "update.updated" } & UpdateInstall)
+  | { type: "ai-tools.updated"; tools: AiTool[] }
   | { type: "awake.updated"; held: boolean }
   | { type: "disk.space"; space: DiskSpace }
   | { type: "disk.freeup"; status: FreeUp }

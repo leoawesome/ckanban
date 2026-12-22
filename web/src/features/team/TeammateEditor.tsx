@@ -7,7 +7,7 @@ import { api, type HuddlePreset, type Level } from "../../lib/api";
 import { Select } from "../../components/Select";
 import { FormError } from "../../components/formParts";
 import { usePhone } from "../../hooks/usePhone";
-import { MODELS, isProviderId, type ProviderId } from "../../lib/models";
+import { isClaudeModel, isProviderId, type ProviderId } from "../../lib/models";
 import { TeammateAvatar } from "./Team";
 import { moveLook } from "../avatar/AvatarFace";
 import { RunsOnCard, RunsOnPicker, RunsOnSheet } from "./RunsOnSheet";
@@ -41,7 +41,7 @@ export const draftOf = (p: HuddlePreset): EditorDraft => ({
 
 /** A proposal card's teammate (Edit first): a Claude model keeps it on Claude, else it starts on the board's default AI. */
 export function draftFromProposal(d: TeammateDraft, fallback: RunsOn): EditorDraft {
-  const claude = !!d.model && (MODELS.includes(d.model.toLowerCase()) || d.model.startsWith("claude-"));
+  const claude = !!d.model && isClaudeModel(d.model);
   const own = d.provider && isProviderId(d.provider) ? d.provider : null;
   const runs: RunsOn = own ? { provider: own, model: d.model ?? null, effort: d.effort ?? null } : claude ? { provider: "claude", model: d.model, effort: d.effort ?? null } : fallback;
   return { name: d.name, prompt: d.prompt, ...runs, mode: d.mode, lead: d.lead, canEdit: d.canEdit, workspace: d.workspace };

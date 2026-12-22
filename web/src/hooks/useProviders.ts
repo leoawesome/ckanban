@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import type { ProviderCapabilities, ProviderInfo } from "../lib/api/types/providers";
-import type { ProviderId } from "../lib/models";
+import { setClaudeModels, type ProviderId } from "../lib/models";
 
 /** Every board feature on: Claude's, and the fallback while the list loads or when it can't be read. */
 export const ALL_CAPABILITIES: ProviderCapabilities = {
@@ -14,23 +14,33 @@ export const ALL_CAPABILITIES: ProviderCapabilities = {
 let kept: ProviderInfo[] | null = null;
 let keptAt = 0;
 let asking: Promise<void> | null = null;
+/** Something changed while an ask was on its way: ask once more after it. */
+let again = false;
 const listeners = new Set<() => void>();
+
+function keep(list: ProviderInfo[]): void {
+  kept = list;
+  keptAt = Date.now();
+  setClaudeModels(list.find((p) => p.id === "claude")?.models);
+}
 /** Ask again after this long, at the next screen that needs the list (sign-in may have changed). */
 const KEEP_MS = 5 * 60_000;
 
 function load(): void {
   if (asking || (kept && Date.now() - keptAt < KEEP_MS)) return;
   asking = api.providers().then(
-    (list) => { kept = Array.isArray(list) ? list : []; keptAt = Date.now(); },
+    (list) => keep(Array.isArray(list) ? list : []),
     () => { kept ??= []; keptAt = Date.now(); },
   ).finally(() => {
     asking = null;
+    if (again) reloadProviders();
     listeners.forEach((l) => l());
   });
 }
 
 /** Ask the server again now (the usage Refresh buttons); screens showing the list update when it answers. */
 export function reloadProviders(): void {
+  again = !!asking;
   keptAt = 0;
   load();
 }
@@ -51,8 +61,11 @@ export function useWantUsage(): void {
 
 /** For tests and the screenshot setup: replace the kept list. */
 export function setProviders(list: ProviderInfo[] | null): void {
-  kept = list;
-  keptAt = list ? Date.now() : 0;
+  if (list) keep(list);
+  else {
+    kept = null;
+    keptAt = 0;
+  }
   listeners.forEach((l) => l());
 }
 

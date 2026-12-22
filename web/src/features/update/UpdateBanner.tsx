@@ -3,6 +3,7 @@ import { CloseIcon } from "../../components/icons";
 import { toast } from "../../components/toast";
 import { api, onReconnect, safeHref } from "../../lib/api";
 import type { RestartState, UpdateInstall, VersionInfo } from "../../lib/api/types/disk";
+import { AiUpdateBanner } from "./AiUpdateBanner";
 import { failReason, restartPhase, updateView, waitingText } from "./updateText";
 
 /** The `at` of the last "You're on vX" this browser has shown: it shows once per update. */
@@ -14,6 +15,7 @@ const seenAt = () => {
 /**
  * Under the header on a released board: a new version with Update now, its download and checks, the wait for running
  * work (Restart now), the restart, then "You're on vX", or why it failed with Try again. A build from source shows none.
+ * With nothing to say about ckanban, the line is about the AI tools (`AiUpdateBanner`): never two update lines at once.
  * `version.install` comes with `GET /api/version` and App keeps it current from `update.updated` events.
  */
 export function UpdateBanner({ version, restart, newHidden, onHideNew, hidden }: {
@@ -57,11 +59,11 @@ export function UpdateBanner({ version, restart, newHidden, onHideNew, hidden }:
   if (!view) {
     // A source build has no update banner. On phones the header pill is hidden too.
     const phase = restartPhase(restart);
-    return phase && (
+    return phase ? (
       <div className="banner update-banner wait" role="status">
         <span>{restart.waiting ? waitingText({ phase, running: restart.waiting }) : "The board is restarting."}</span>
       </div>
-    );
+    ) : <AiUpdateBanner />;
   }
 
   const start = async () => {

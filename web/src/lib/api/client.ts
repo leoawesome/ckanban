@@ -19,6 +19,7 @@ import type { BrowsersState, ChromeProfile, ChromeProfileSite, CopiedLogin, Copy
 import type { DeskOptions, DeskUndone } from "./types/desk";
 import type { DiskSpace, FreeUp, RestartState, UpdateInstall, VersionInfo } from "./types/disk";
 import type { ProviderInfo } from "./types/providers";
+import type { AiTool } from "./types/aiTools";
 import type { GuestOptions, GuestsView, PickedMention } from "./types/guests";
 import type { ProviderId } from "../models";
 import type { ClaudeSignInState } from "./types/claudeSignin";
@@ -87,6 +88,12 @@ export const api = {
   providersForUsage: () => req<ProviderInfo[]>("GET", "/api/providers?usage=1"),
   /** "Check again": probes every AI now and answers with the new list. */
   refreshProviders: () => req<ProviderInfo[]>("POST", "/api/providers/refresh", {}),
+  /** Each AI tool's installed and newest version, and its update (kept by the server, checked in the background). */
+  aiTools: () => req<AiTool[]>("GET", "/api/ai-tools"),
+  /** Update an AI tool: the user only; answers every AI's state. */
+  updateAiTool: (id: ProviderId) => req<AiTool[]>("POST", `/api/ai-tools/${id}/update`, {}),
+  /** Opens the app an AI is part of on the board's computer (Codex in ChatGPT): the user only. */
+  openAiTool: (id: ProviderId) => req<{ opened: string }>("POST", `/api/ai-tools/${id}/open`, {}),
   pickFolder: () => req<{ path: string | null; error?: string }>("POST", "/api/pick-folder"),
   versionHistory: (path: string) => req<VersionHistory>("GET", `/api/version-history?path=${encodeURIComponent(path)}`),
   /** Turned on now, or `{pending: true}` while tickets change files in the folder: the board turns it on once they finish. */

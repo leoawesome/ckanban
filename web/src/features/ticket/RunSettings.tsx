@@ -44,7 +44,7 @@ function values(profile: Profile, ticket: Ticket, ai: ProviderId, mate: Teammate
   const label = model ? word(model) : mate?.runsOn.modelLabel || "Default model";
   return { baseModel, baseEffort, model, effort, efforts, word, label, // With no effort anywhere, a Claude run uses Claude Code's own effortLevel: name it ("xhigh") instead of "default effort".
     text: `${label} · ${effort || (ai === "claude" && claudeEffort) || "default effort"}`,
-    models: aiModelOptions(ai, info, model).map(m => m.value) };
+    models: aiModelOptions(ai, info, model) };
 }
 
 export function useTicketSettings(profile: Profile, ticket: Ticket) {
@@ -263,7 +263,8 @@ function RunChip({ label, value, board, options, onChange, hint, short, rows, wo
   /** Set for this ticket, or "" for the board's default. */
   value: string;
   board: string | null;
-  options: string[];
+  /** `older`: folded behind "Older models". */
+  options: (string | { value: string; older?: boolean })[];
   onChange: (v: string) => void;
   /** What the setting does, in the chip's tooltip. */
   hint?: string;
@@ -279,7 +280,7 @@ function RunChip({ label, value, board, options, onChange, hint, short, rows, wo
         renderValue={() => rows ? (value ? word(value) : board ? word(board) : boardLabel) : shown ? <><span className="run-key">{label}</span>{shown}</> : `Default ${label.toLowerCase()}`}
         options={[
           { value: "", label: boardLabel },
-          ...options.map((o) => ({ value: o, label: word(o) })),
+          ...options.map((o) => typeof o === "string" ? { value: o } : o).map(({ value, older }) => ({ value, label: word(value), older })),
         ]} />
     </RunRowOrChip>
   );

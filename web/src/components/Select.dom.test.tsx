@@ -45,3 +45,20 @@ test.each([390, 844])("phone Back dismisses only the picker opened at %ipx and r
     act(() => root.unmount());
   }
 });
+
+test("older models stay folded until asked for; a chosen one always shows", async () => {
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  const options = [{ value: "opus", label: "Opus 5.6" }, { value: "o55", label: "Opus 5.5", older: true }, { value: "o5", label: "Opus 5", older: true }];
+  const rows = () => [...document.querySelectorAll('[role="option"]')].map((r) => r.textContent);
+  let picked = "";
+  try {
+    await act(async () => root.render(<Select ariaLabel="Folded" value="o5" options={options} onChange={(v) => { picked = v; }} />));
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Folded"]')!.click());
+    expect(rows()).toEqual(["Opus 5.6", "Opus 5", "Older models (1)"]);
+    await act(async () => [...document.querySelectorAll<HTMLElement>('[role="option"]')].at(-1)!.click());
+    expect(rows()).toEqual(["Opus 5.6", "Opus 5.5", "Opus 5"]);
+    await act(async () => document.querySelectorAll<HTMLElement>('[role="option"]')[1].click());
+    expect(picked).toBe("o55");
+    expect(rows()).toEqual([]);
+  } finally { await act(async () => root.unmount()); }
+});

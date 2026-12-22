@@ -73,7 +73,13 @@ impl AiInfo {
         let models: Vec<Value> = self
             .models
             .iter()
-            .map(|m| json!({ "id": m.id, "label": m.label, "efforts": m.efforts, "default": m.default, "defaultEffort": m.default_effort }))
+            .map(|m| {
+                let mut v = json!({ "id": m.id, "label": m.label, "efforts": m.efforts, "default": m.default, "defaultEffort": m.default_effort });
+                if m.older {
+                    v["older"] = json!(true);
+                }
+                v
+            })
             .collect();
         json!({
             "id": self.id, "name": provider_name(self.id), "canRun": self.can_run(), "ready": self.ready, "why": self.why,
@@ -108,6 +114,7 @@ pub fn models_of(entry: Option<&Value>) -> Vec<ModelChoice> {
                 efforts: m.get("efforts").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default(),
                 default: m.get("default") == Some(&Value::Bool(true)),
                 default_effort: m.get("defaultEffort").and_then(Value::as_str).map(str::to_string),
+                older: m.get("older") == Some(&Value::Bool(true)),
                 id,
             })
         })
@@ -300,7 +307,7 @@ mod tests {
     use super::*;
 
     fn m(id: &str, efforts: &[&str], default: bool, de: Option<&str>) -> ModelChoice {
-        ModelChoice { id: id.into(), label: id.into(), efforts: efforts.iter().map(|e| e.to_string()).collect(), default, default_effort: de.map(String::from) }
+        ModelChoice { id: id.into(), label: id.into(), efforts: efforts.iter().map(|e| e.to_string()).collect(), default, default_effort: de.map(String::from), older: false }
     }
 
     fn ai(id: &'static str, ready: bool, at_limit: bool, models: Vec<ModelChoice>) -> AiInfo {

@@ -44,13 +44,13 @@ test("lookFirst puts you, paused, waiting, fallback, new first and keeps the res
 test("choiceText names the model, the AI's default when none is saved", () => {
   expect(choiceText({ provider: "codex", model: "gpt-6.3-astra", effort: "high" }, providers)).toBe("Codex · GPT-6.3 Astra · high");
   expect(choiceText({ provider: "codex", model: null, effort: "medium" }, providers, true)).toBe("Codex · GPT-6.1 Sol");
-  expect(choiceText({ provider: "claude", model: "opus", effort: null }, providers)).toBe("Claude · Opus");
+  expect(choiceText({ provider: "claude", model: "opus", effort: null }, providers)).toBe("Claude · Opus 5.5");
 });
 
 describe("sheetText", () => {
   test("fallback: Saved against Now and why, next huddle back on the saved AI", () => {
     const t = sheetText(p({ ai: fellBack }), providers);
-    expect(t.rows).toEqual([["Saved", "Codex · GPT-6.3 Astra · high"], ["Now", "Claude · Opus · high"]]);
+    expect(t.rows).toEqual([["Saved", "Codex · GPT-6.3 Astra · high"], ["Now", "Claude · Opus 5.5 · high"]]);
     expect(t.why).toBe("Codex hit its usage limit, so @qa is on Claude for the rest of this huddle. Its next huddle starts on Codex again.");
   });
   test("paused: when it carries on", () => {
@@ -86,7 +86,7 @@ describe("aiBylines", () => {
   ];
   const seats = [p({ ai: fellBack }), p({ handle: "designer", ai: ai({ saved: { provider: "claude", model: null, effort: null, picked: false, from: "teammate" } }) })];
   test("only messages written on another AI than the seat's saved one name it", () => {
-    expect([...aiBylines(msgs, seats, providers)]).toEqual([[3, "on Claude Opus"]]);
+    expect([...aiBylines(msgs, seats, providers)]).toEqual([[3, "on Claude Opus 5.5"]]);
   });
   test("the message's own AI counts, not the fallback notes: a note on an earlier page changes nothing", () => {
     // Seat fell back, its note not loaded: a message it wrote on Codex before the fallback names no AI.

@@ -6,12 +6,14 @@
 //! | --- | --- |
 //! | `runner.rs` | `build_args`, `control_response`, `start_run` (the process, its stdin queue and timers) |
 //! | `install.rs` | finding `claude`, its projects and sessions, its defaults, sessions open in a terminal |
+//! | `models.rs` | the models Claude Code lists, asked without an AI turn, and the last good list |
 //! | `side_call.rs` | a side call: one `claude -p --output-format json` answer |
 //! | this file | `ClaudeProvider`, and a ticket run's command line and environment (`run_args`, `run_env`) |
 
 pub mod hints;
 pub mod history;
 pub mod install;
+pub mod models;
 pub mod prices;
 pub mod runner;
 pub mod side_call;
@@ -209,7 +211,7 @@ impl Provider for ClaudeProvider {
             };
             let (default_model, _) = tokio::task::spawn_blocking(|| install::claude_defaults(&install::Dirs::default())).await.unwrap_or_default();
             // Whether it is signed in comes from the board's own check (`catalog::ClaudeLogin`); its plan isn't readable.
-            let models = crate::runs::model_versions::KNOWN_VERSIONS.iter().map(|(m, _)| m.to_string()).collect();
+            let models = super::catalog::claude_model_choices(None).into_iter().map(|m| m.id).collect();
             Setup { found, path, signed_in: None, plan: None, default_model, models, ..Default::default() }
         }
         .boxed()

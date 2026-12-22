@@ -94,11 +94,11 @@ afterEach(() => {
 test("a main ticket runs on its desk teammate's own model across the menu and picker (no main ticket model)", async () => {
   await render(initial);
   await click(".more-btn");
-  expect(el(".run-settings-item").textContent).toContain("Sonnet · high");
+  expect(el(".run-settings-item").textContent).toContain("Sonnet 5.5 · high");
   await render({ ...initial, main: true, teammate: "ink" });
-  expect(el(".run-settings-item").textContent).toContain("Opus · low");
+  expect(el(".run-settings-item").textContent).toContain("Opus 5.5 · low");
   await render({ ...initial, main: true });
-  expect(el(".run-settings-item").textContent).toContain("Sonnet · high");
+  expect(el(".run-settings-item").textContent).toContain("Sonnet 5.5 · high");
   await click(".run-settings-item");
   expect(el(".run-sheet .select-trigger").textContent).toContain("Sonnet");
   await click("@ink");
@@ -115,7 +115,7 @@ test("a main ticket runs on its desk teammate's own model across the menu and pi
 test("reset previews the teammate's model and saves inheritance after a ticket override", async () => {
   await render({ ...initial, main: true, model: "opus", effort: "low" });
   await click(".more-btn");
-  expect(el(".run-settings-item").textContent).toContain("Opus · low");
+  expect(el(".run-settings-item").textContent).toContain("Opus 5.5 · low");
   await openSwitch();
   await click("Use teammate defaults");
   expect(el(".run-sheet .select-trigger").textContent).toContain("Sonnet");

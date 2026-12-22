@@ -3,8 +3,8 @@
 import type { ProviderModel } from "./api/types/providers";
 import type { TicketKind } from "../features/family/family";
 
-/** Model aliases in every picker. An alias always means Claude Code's newest version of that model. */
-export const MODELS = ["opus", "fable", "sonnet", "haiku"];
+/** Claude's model aliases until Claude Code's own list is known (`setClaudeModels`). An alias always means the newest version. */
+const MODELS = ["opus", "fable", "sonnet", "haiku"];
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
 /** Every AI id the server knows for the ticket and board field `provider` (GET /api/providers lists them all, in this
@@ -49,13 +49,13 @@ export const TASK_ROWS: { kind: TicketKind; label: string; what: string }[] = [
   { kind: "round", label: "Testing round", what: "Runs a round of tests and fixes" },
 ];
 
-/** Version each alias means in Claude Code 2.1.322, for labels until a run reports the real one. */
+/** Version each alias means in Claude Code 2.1.322, for labels until Claude Code's own list is known. */
 export const KNOWN_VERSIONS: Record<string, string> = { opus: "5.5", fable: "5.2", sonnet: "5.5", haiku: "5.5" };
 
 /** "claude-fable-5-2[1m]" → ["fable", "5.2"]; "claude-haiku-4-5-20251001" → ["haiku", "4.5"]; null without a version. */
 export function familyVersion(id: string | null | undefined): [string, string] | null {
   if (!id) return null;
-  const m = /claude-(opus|sonnet|haiku|fable|mythos)-(\d+)(?:-(\d{1,2}))?(?=$|[-[])/i.exec(id.trim());
+  const m = /claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?=$|[-[])/i.exec(id.trim());
   return m ? [m[1].toLowerCase(), m[3] ? `${m[2]}.${m[3]}` : m[2]] : null;
 }
 
@@ -69,6 +69,23 @@ export function newerVersion(a: string, b: string): boolean {
   return false;
 }
 
+type ListedModel = Pick<ProviderModel, "id" | "label" | "resolved" | "older">;
+/** Claude's models as Claude Code lists them (GET /api/providers, kept by useProviders); empty until it has. */
+let listed: ListedModel[] = [];
+/** The server's stand-in names (no `resolved`) are not Claude Code's own list. */
+export function setClaudeModels(models: ListedModel[] | null | undefined): void {
+  listed = (models ?? []).filter((m) => m.resolved);
+}
+const listedModel = (id: string): ListedModel | undefined => {
+  const m = id.trim().toLowerCase();
+  return listed.find((x) => x.id === m) ?? listed.find((x) => x.id === m.replace(/\[1m\]$/, ""));
+};
+const aliases = (): string[] => listed.length ? listed.filter((m) => !m.id.startsWith("claude-")).map((m) => m.id) : MODELS;
+
+/** A Claude model's name: an alias or a full `claude-…` id. */
+export const isClaudeModel = (m: string): boolean =>
+  MODELS.includes(m.toLowerCase()) || !!listedModel(m) || m.toLowerCase().startsWith("claude-");
+
 /** Versions the board learned from real runs (family → "5.2"); the UI fills it from /api/claude/defaults. */
 let learned: Record<string, string> = {};
 /** When each family's current version was first seen in a run (family → ISO time), from /api/claude/defaults. */
@@ -78,10 +95,10 @@ export function setLearnedVersions(v: Record<string, string> | null | undefined,
   learnedSince = since ?? {};
 }
 
-/** Which version an alias means today: learned from runs, else the built-in table, else null. */
+/** Which version an alias means today: from Claude Code's list, else learned from runs, else the built-in table, else null. */
 export function aliasVersion(alias: string): string | null {
   const a = alias.toLowerCase();
-  return learned[a] ?? KNOWN_VERSIONS[a] ?? null;
+  return familyVersion(listed.find((m) => m.id === a)?.resolved)?.[1] ?? learned[a] ?? KNOWN_VERSIONS[a] ?? null;
 }
 
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1).toLowerCase();
@@ -89,31 +106,31 @@ const cap = (s: string) => s[0].toUpperCase() + s.slice(1).toLowerCase();
 /** A bare alias ("fable", "opus[1m]") as its family name, or null for anything else. */
 function aliasOf(m: string): string | null {
   const x = /^(opus|sonnet|haiku|fable)(\[1m\])?$/i.exec(m.trim());
-  return x ? x[1].toLowerCase() : null;
+  if (x) return x[1].toLowerCase();
+  const own = listedModel(m);
+  return own && !own.id.startsWith("claude-") ? own.id : null;
 }
 
-/** Picker label: "Fable (5.2)"; the bare name when the version is unknown; other ids as they are. */
+/** Picker label: the name Claude Code gives ("Fable 5.2"); a full id it doesn't list as it is. */
 export function pickerLabel(m: string): string {
-  const a = aliasOf(m);
-  if (!a) return m;
-  const v = aliasVersion(a);
-  return v ? `${cap(a)} (${v})` : cap(a);
+  return aliasLabel(m) ?? listedModel(m)?.label ?? m;
 }
 
 /** An alias as people say it today ("Fable 5.2"), or null when m isn't a bare alias. */
 export function aliasLabel(m: string | null | undefined): string | null {
   const a = m ? aliasOf(m) : null;
   if (!a) return null;
+  const own = listedModel(m!);
+  if (own) return own.label;
   const v = aliasVersion(a);
   return v ? `${cap(a)} ${v}` : cap(a);
 }
 
-/** Picker options for a model Select: the aliases, then a saved custom id so it stays shown. */
-export function modelOptions(current?: string | null, skip?: string | null): { value: string; label: string }[] {
-  return [
-    ...MODELS.filter((m) => m !== skip).map((m) => ({ value: m, label: pickerLabel(m) })),
-    ...(current && !MODELS.includes(current) ? [{ value: current, label: current }] : []),
-  ];
+/** Picker options for a model Select: Claude Code's current models, its older ones (`older`: Select folds them), then a
+ *  saved custom id so it stays shown. */
+export function modelOptions(current?: string | null): { value: string; label: string; older?: boolean }[] {
+  const all = listed.length ? listed.map((m) => ({ value: m.id, label: m.label, ...(m.older ? { older: true } : {}) })) : MODELS.map((m) => ({ value: m, label: pickerLabel(m) }));
+  return current && !all.some((o) => o.value === current) ? [...all, { value: current, label: current }] : all;
 }
 
 /** What a ticket's runs use: its model, effort level (null: Claude Code's default) and whether ultracode is on. */
@@ -154,6 +171,8 @@ export function modelLabel(m: string | null | undefined): string {
   // An alias ("fable") means the newest version: say which one it is today.
   const alias = aliasLabel(m);
   if (alias) return alias;
+  const own = listedModel(m) ?? listed.find((o) => o.resolved === m);
+  if (own) return own.label;
   const x = /(opus|sonnet|haiku|fable)(?:[-\s]?(\d+)[-.](\d+))?/i.exec(m);
   if (!x) return m;
   const name = x[1][0].toUpperCase() + x[1].slice(1).toLowerCase();
@@ -189,7 +208,7 @@ export function modelWarning(model: string | null | undefined, gone?: string | n
   if (!m || aliasOf(m)) return null;
   const fv = familyVersion(m);
   const fam = fv?.[0] ?? /(opus|sonnet|haiku|fable)/i.exec(m)?.[1]?.toLowerCase() ?? null;
-  const family = fam && MODELS.includes(fam) ? fam : null;
+  const family = fam && aliases().includes(fam) ? fam : null;
   if (gone && gone === m) {
     return { level: "gone", model: m, family, text: `Claude no longer offers ${m}, so runs on it fail.${family ? ` Switch to ${family} to use the newest ${cap(family)}.` : ""}` };
   }

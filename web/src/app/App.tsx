@@ -93,7 +93,8 @@ import { clearArrival, noteServerMove } from "../features/board/arrivals";
 import { AddTeammate } from "../features/joining/AddTeammate";
 import { SetupNavigation, type SetupVisit } from "../features/joining/setupVisit";
 import { FirstTeammate } from "../features/joining/FirstTeammate";
-import { ticketProvider } from "../hooks/useProviders";
+import { reloadProviders, ticketProvider, useProviders } from "../hooks/useProviders";
+import { setAiTools } from "../hooks/useAiTools";
 import { useTeammates } from "../hooks/useTeammates";
 import { SetupChecklist } from "../features/board/SetupChecklist";
 import { boardIsNew } from "../features/board/setupSteps";
@@ -210,6 +211,8 @@ export function App() {
   const [deleteAsk, setDeleteAsk] = useState<string | null>(null);
   const [cmdCard, setCmdCard] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState(readDismissed);
+  // Model names all over the page come from the AIs' own lists: draw again when they arrive or change.
+  useProviders();
   const [shortcuts, setShortcuts] = useState(false);
   useHintReveal(); // its legend, <HintLegend />, sits at the top of the JSX below
   const [bugReport, setBugReport] = useState(false);
@@ -740,6 +743,12 @@ export function App() {
         if (e.type === "update.updated") {
           const { type: _type, ...install } = e;
           setVersion((v) => (v ? { ...v, install } : v));
+          return;
+        }
+        if (e.type === "ai-tools.updated") {
+          setAiTools(e.tools);
+          // The model lists may have changed with it.
+          reloadProviders();
           return;
         }
         if (e.type === "awake.updated") {

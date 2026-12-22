@@ -774,6 +774,9 @@ pub(crate) fn plugins_off() -> Vec<String> {
 }
 
 async fn run(bin: String, s: RunSetup, w: RunWatch, ctl: Arc<Ctl>) -> RunOutput {
+    let Some(starting) = crate::provider::tools::ready_unless(crate::provider::CODEX, &ctl.stopped).await else {
+        return RunOutput { code: -1, stderr: "stopped before it started".into(), events: Vec::new() };
+    };
     let path_now = std::env::var("PATH").unwrap_or_default();
     let mut cmd = tokio::process::Command::new(&bin);
     let temp = match s.identity.temp_ticket().as_deref() {
@@ -807,6 +810,7 @@ async fn run(bin: String, s: RunSetup, w: RunWatch, ctl: Arc<Ctl>) -> RunOutput 
         Ok(c) => c,
         Err(e) => return RunOutput { code: -1, stderr: format!("failed to start {bin}: {e}"), events: Vec::new() },
     };
+    drop(starting);
     let pid = child.id().unwrap_or(0);
     let stdout = child.stdout.take().expect("piped stdout");
     let mut stderr = child.stderr.take().expect("piped stderr");

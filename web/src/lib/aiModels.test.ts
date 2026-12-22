@@ -16,7 +16,7 @@ test("model lists and words follow the AI", () => {
   expect(aiModelOptions("codex", codex, "gpt-old").at(-1)).toEqual({ value: "gpt-old", label: "gpt-old" });
   expect(aiModelOptions("claude", null).map((o) => o.value)).toContain("opus");
   expect(aiModelLabel("codex", "gpt-5.5-codex", codex)).toBe("GPT-5.5 Codex");
-  expect(aiModelLabel("claude", "sonnet", null)).toBe("Sonnet");
+  expect(aiModelLabel("claude", "sonnet", null)).toBe("Sonnet 5.5");
   expect(defaultAiModel(codex)).toBe("gpt-5.5-codex");
   expect(aiEfforts("codex", codex, "gpt-5.5-codex-mini")).toEqual(["medium"]);
   expect(aiEfforts("codex", codex, null)).toEqual(["low", "medium", "high"]);

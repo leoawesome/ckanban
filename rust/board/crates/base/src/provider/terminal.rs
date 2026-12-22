@@ -30,7 +30,7 @@ fn shell_word(s: &str) -> String {
 }
 
 /// The program a provider is configured to start (its `CKANBAN_*_BIN`, else its usual name).
-fn configured_bin(ai: &str) -> String {
+pub fn configured_bin(ai: &str) -> String {
     let (var, default) = match ai {
         CODEX => ("CKANBAN_CODEX_BIN", "codex"),
         GEMINI => ("CKANBAN_GEMINI_BIN", "agy"),
@@ -41,7 +41,7 @@ fn configured_bin(ai: &str) -> String {
 }
 
 /// The program's file name, as `ps` shows it ("agy" for `~/.gemini/bin/agy`).
-fn command_name(ai: &str) -> String {
+pub fn command_name(ai: &str) -> String {
     let bin = configured_bin(ai);
     bin.rsplit('/').next().unwrap_or(&bin).to_string()
 }

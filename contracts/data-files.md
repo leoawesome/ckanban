@@ -133,7 +133,9 @@ it listed).
   plan-windows.json                                                                               CORE (history, plan %)
   messages.json  waits.json  helper-state.json  claude-signin.json                                 STATE
   session-summaries.json  usage-last.json  mcp-seen.json  claude-ai-connectors.json  chat-index/<sessionId>.json
-  claude-commands.json  model-versions.json  automation-bin/ckanban                               CACHE
+  claude-commands.json  model-versions.json  claude-models.json  automation-bin/ckanban           CACHE
+  ai-models-seen.json  ai-update-<id>.json                                                        STATE (which models are new)
+  ai-update-<id>.log                                                                              scratch (the last update of an AI tool)
   last-update.json                                                                                STATE (last update)
   daemon.log(.1,.2)  debug/  share-tmp/  side-calls/  artifact-helper/  signin/
   automation-tests/  browsers-removed/  browser-files/                                            scratch
@@ -258,6 +260,10 @@ mcp-seen.json
 claude-ai-connectors.json
 claude-commands.json
 model-versions.json
+claude-models.json
+ai-models-seen.json
+ai-update-<id>.json
+ai-update-<id>.log
 last-update.json
 automation-bin/ckanban
 daemon.log
@@ -1035,6 +1041,10 @@ Read once and held in memory; the daemon's next save overwrites outside edits.
 | `claude-ai-connectors.json` | compact JSON array of connector names | `mcp.ts`, plain write | read once |
 | `claude-commands.json` | pretty JSON `{ "bundledSkills": string[] }` | `commands.ts`, atomic | read once |
 | `model-versions.json` | pretty JSON `{ "versions": { "<family>": "5.5" } }` | `model-versions.ts`, atomic | read once |
+| `claude-models.json` | pretty JSON +nl `{ "models": [{ "value": "opus", "resolvedModel": "claude-opus-5-6", "displayName": "Opus 5.6", "overflow": false }] }` | `provider/claude/models.rs`, atomic, when the list Claude Code gives changed | read once at daemon start; safe to delete (read from Claude Code again) |
+| `ai-models-seen.json` | pretty JSON +nl `{ "seen": { "<ai>": { "<model>": ISO or null } } }`: when each model was first seen, null for those there from the start | `provider/new_models.rs`, atomic, when a model is new | read once; decides `newModels` of `GET /api/providers` |
+| `ai-update-<id>.json` | one-line JSON `{ "pid", "from", "to", "startedMs" }` | `provider/tools.rs`, atomic, only while an updater of that AI runs | read once at daemon start: a board that restarted meanwhile holds that AI's runs until the updater ends |
+| `ai-update-<id>.log` | text: what the last update of that AI tool printed | `provider/tools.rs`, replaced by each update | its last 16 KB, for the reason an update failed |
 | `last-update.json` | pretty JSON +nl `{ "from": "<old version>", "to": "<new version>", "at": ISO }` | `rust/src/self_update.rs` (`record_swap`), atomic, after Update now or `ckanban update` swapped the binary in | read once at daemon start for `justUpdated` of `GET /api/version` |
 | `learned/scanned-at.json` | compact JSON +nl `{ "<slug>/<id>": updatedAt }` | `learner.ts`, atomic, 2 s after a change | read once |
 | `profiles/<slug>/run-logs-compressed.jsonl` | JSONL `{ id, key }` with `key` = `` `${doneAt ?? updatedAt}|${runCount ?? 0}` `` | `RunLogCompressor`, append | read once per board |

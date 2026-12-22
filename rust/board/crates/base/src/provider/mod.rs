@@ -15,6 +15,8 @@ pub mod history;
 pub mod registry;
 pub mod run;
 pub mod terminal;
+pub mod tools;
+pub mod new_models;
 pub mod side_run;
 pub mod routines;
 
@@ -478,6 +480,8 @@ pub struct ModelChoice {
     /// The provider's default model.
     pub default: bool,
     pub default_effort: Option<String>,
+    /// The AI lists it as an older version: pickers fold it away.
+    pub older: bool,
 }
 
 /// One AI provider. Blocking methods say so; call them from `spawn_blocking`.

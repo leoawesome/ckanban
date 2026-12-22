@@ -156,9 +156,12 @@ function ModelRows({ ai, value, onChange, unpicked }: { ai: RunsOnAi; value: Run
   const def = defaultModel(ai);
   const gone = here && goneModel(ai, value.model);
   const picked = here ? (gone ? null : value.model ?? def?.id ?? null) : undefined;
+  // Older models stay behind their own row (the picked one always shows).
+  const [older, setOlder] = useState(false);
+  const models = older ? ai.models : ai.models.filter((m) => !m.older || m.id === picked);
   const rows: { id: string | null; label: string; hint?: string }[] = [
     ...(!def ? [{ id: null, label: `${AI_NAMES[ai.id]}'s default`, hint: "it picks" }] : []),
-    ...ai.models.map((m) => ({ id: m.id, label: modelName(ai, m.id), hint: m.default ? `${AI_NAMES[ai.id]}'s default` : undefined })),
+    ...models.map((m) => ({ id: m.id, label: modelName(ai, m.id), hint: m.default ? `${AI_NAMES[ai.id]}'s default` : undefined })),
   ];
   return (
     <>
@@ -175,6 +178,9 @@ function ModelRows({ ai, value, onChange, unpicked }: { ai: RunsOnAi; value: Run
           </button>
         );
       })}
+      {models.length < ai.models.length && (
+        <button type="button" className="ro-model ro-older" onClick={() => setOlder(true)}>Older models ({ai.models.length - models.length})</button>
+      )}
       {gone && <p className="ro-gone">{modelName(ai, value.model)} is gone, runs on {modelName(ai, null)} until you pick one.</p>}
     </>
   );

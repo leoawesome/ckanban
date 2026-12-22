@@ -23,6 +23,6 @@ test("with no effort set anywhere, the menu names Claude Code's own effort inste
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () => root.render(h(Probe)));
   await act(async () => { await new Promise(r => setTimeout(r, 20)); });
-  expect(text).toBe("Opus · xhigh");
+  expect(text).toBe("Opus 5.5 · xhigh");
   act(() => root.unmount());
 });

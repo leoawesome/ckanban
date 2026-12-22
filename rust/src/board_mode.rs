@@ -143,6 +143,8 @@ pub struct BoardMode {
     versions: ModelVersions,
     /// `GET /api/providers`: each AI's setup, probed off the request path and kept.
     catalog: Arc<ckanban_board::provider::catalog::Catalog>,
+    /// `GET /api/ai-tools`: the AI tools' versions, and updating one.
+    ai_tools: Arc<ckanban_board::provider::tools::AiTools>,
     /// Claude's plan usage as last kept (no request to Anthropic), for `/api/providers`; set by `start_plan`.
     plan_kept: OnceLock<Arc<dyn Fn() -> Value + Send + Sync>>,
     /// P2: the outside services (MCP servers, passes and sign-ins, phone access, agents, bug reports), once the server
@@ -516,7 +518,15 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     let awake = start_run_timers(&core, &runs, ops.clone(), root, helper_runner.clone());
     // `GET /api/providers`: each AI's setup, probed now in the background and kept.
     let catalog = ckanban_board::provider::catalog::Catalog::new(runs.providers.clone());
+    catalog.set_new_models(Arc::new(ckanban_board::provider::new_models::NewModels::new(root.join("ai-models-seen.json"))));
+    // The AI tools' versions and updates, and Claude's own model list (the kept one is read here, before the probe).
+    let ai_tools = ckanban_board::provider::tools::AiTools::new(root, catalog.clone());
+    let bus = core.bus.clone();
+    ai_tools.on_change(move |tools| bus.emit_json(json!({ "type": "ai-tools.updated", "tools": tools })));
+    let t = ai_tools.clone();
+    runs.on_restart_busy(Arc::new(move || t.updating()));
     catalog.warm();
+    ai_tools.watch();
     // The hand-off's buttons and checks read the same kept probe.
     runs.set_catalog(catalog.clone());
     // Codex's plan usage: kept from its runs, and asked in the background every few minutes while it is signed in.
@@ -706,6 +716,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         installer,
         versions: ModelVersions::new(Some(root.join("model-versions.json"))),
         catalog,
+        ai_tools,
         plan_kept: OnceLock::new(),
         helper,
         outside: OnceLock::new(),
@@ -908,6 +919,11 @@ pub enum Own {
     Disk,
     /// `POST /api/update`: Update now, the user only.
     Update,
+    /// `GET /api/ai-tools`: each AI tool's version and whether a newer one is out.
+    AiTools,
+    /// `POST /api/ai-tools/:id/update` and `/open`: update an AI tool, or open the app it is part of; the user only.
+    AiToolUpdate(String),
+    AiToolOpen(String),
 }
 
 
@@ -932,6 +948,9 @@ pub fn own_route(method: &Method, path: &str) -> Option<Own> {
         ("claude", Some("defaults")) if get => Own::ClaudeDefaults,
         ("providers", None) if get && parts.len() == 1 => Own::Providers,
         ("providers", Some("refresh")) if post && parts.len() == 2 => Own::ProvidersRefresh,
+        ("ai-tools", None) if get && parts.len() == 1 => Own::AiTools,
+        ("ai-tools", Some(id)) if post && parts.len() == 3 && p(2) == Some("update") => Own::AiToolUpdate(id.to_string()),
+        ("ai-tools", Some(id)) if post && parts.len() == 3 && p(2) == Some("open") => Own::AiToolOpen(id.to_string()),
         ("floating-ais", None) if (get || *method == Method::PUT) && parts.len() == 1 => Own::FloatingAis,
         ("pick-folder", _) if post => Own::PickFolder,
         ("restart", None) if (get || post) && parts.len() == 1 => Own::Restart,
@@ -2238,6 +2257,10 @@ impl BoardMode {
                 {
                     o.claude.check_now().await;
                 }
+                // New versions and Claude's model list too, before the probe that uses the list.
+                if matches!(own, Own::ProvidersRefresh) {
+                    self.ai_tools.check().await;
+                }
                 let v = if matches!(own, Own::ProvidersRefresh) { self.catalog.refresh(usage).await } else { self.catalog.list(usage).await };
                 self.json_at(StatusCode::OK, &v)
             }
@@ -2326,6 +2349,18 @@ impl BoardMode {
                     Err(e) => self.error(StatusCode::CONFLICT, &e),
                 }
             }
+            Own::AiTools => self.json_at(StatusCode::OK, &self.ai_tools.json()),
+            Own::AiToolUpdate(_) | Own::AiToolOpen(_) if !self.is_owner(h, via, peer_port).await => {
+                self.error(StatusCode::FORBIDDEN, &guard::refusal("Updating an AI"))
+            }
+            Own::AiToolUpdate(id) => match self.ai_tools.update(&id) {
+                Ok((tools, started)) => self.json_at(if started { StatusCode::ACCEPTED } else { StatusCode::OK }, &tools),
+                Err((status, why)) => self.error(StatusCode::from_u16(status).unwrap_or(StatusCode::CONFLICT), &why),
+            },
+            Own::AiToolOpen(id) => match self.ai_tools.open_app(&id).await {
+                Ok(v) => self.json_at(StatusCode::OK, &v),
+                Err((status, why)) => self.error(StatusCode::from_u16(status).unwrap_or(StatusCode::CONFLICT), &why),
+            },
             Own::Profile => {
                 let host = request::header_text(h, "host");
                 let port = if via.is_phone() { 0 } else { self.remote_port };

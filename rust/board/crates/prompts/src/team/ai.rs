@@ -270,7 +270,7 @@ mod tests {
             why: None,
             at_limit: false,
             reset_at: None,
-            models: vec![ModelChoice { id: "gpt-6.1-sol".into(), label: "GPT".into(), efforts: vec!["low".into(), "medium".into(), "high".into(), "xhigh".into()], default: true, default_effort: Some("medium".into()) }],
+            models: vec![ModelChoice { id: "gpt-6.1-sol".into(), label: "GPT".into(), efforts: vec!["low".into(), "medium".into(), "high".into(), "xhigh".into()], default: true, default_effort: Some("medium".into()), older: false }],
         };
         list
     }

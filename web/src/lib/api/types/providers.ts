@@ -4,6 +4,10 @@ import type { ProviderId } from "../../models";
 export interface ProviderModel {
   id: string;
   label: string;
+  /** Claude: the full id this name means today ("claude-opus-5-6"); missing while Claude Code hasn't listed its models. */
+  resolved?: string;
+  /** Not one of the AI's current models: pickers keep it behind "Older models". */
+  older?: boolean;
   /** Effort levels this model takes. */
   efforts: string[];
   /** The AI's own default model. */
@@ -44,6 +48,8 @@ export interface ProviderInfo {
   account: string | null;
   plan: string | null;
   models: ProviderModel[];
+  /** Names of models that showed up in the last 7 days. */
+  newModels?: string[];
   capabilities: ProviderCapabilities;
   /** Plan usage as last kept (Claude: GET /api/usage's answer); null when unknown. */
   usage: unknown;

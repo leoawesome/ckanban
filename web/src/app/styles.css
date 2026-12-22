@@ -6156,6 +6156,14 @@ label.bset-row.disabled { cursor: default; }
 .usage-bar.bset-bar { width: 96px; flex: none; margin: 0; }
 .bset-ai-line { font-size: var(--fs-xs); }
 .bset-ai-top + .bset-row, .bset-ai-block + .bset-row { border-top: 1px solid var(--border); }
+/* The AI tool's version (AiVersion.tsx): the version left, Update, its progress or "Up to date" right. */
+.bset-ai-version { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border-top: 1px solid var(--border); font-size: var(--fs-sm); }
+.bset-ai-version-text { display: flex; flex: 1 1 0; flex-direction: column; gap: var(--sp-1); min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.bset-ai-version > .btn { display: inline-flex; align-items: center; gap: var(--sp-2); flex: none; }
+.bset-ai-version + .bset-row { border-top: 1px solid var(--border); }
+.badge.bset-ai-new { background: var(--info-soft); color: var(--info); white-space: normal; }
+.bset-ai-checked { margin: 0; padding: 0 var(--sp-2) var(--sp-3); font-size: var(--fs-xs); color: var(--muted); }
+.ro-model.ro-older { color: var(--accent-text); font-weight: 600; }
 .bset-ai-block { border-top: 1px solid var(--border); padding: var(--sp-3h) var(--sp-5) var(--sp-4); }
 .bset-ai-block-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
 .bset-ai-note { margin: var(--sp-2) 0 0; font-size: var(--fs-xs); color: var(--muted); }
@@ -6248,7 +6256,9 @@ label.bset-row.disabled { cursor: default; }
   .bset-modal .setup-chip button { min-width: var(--tap); min-height: var(--tap); margin: calc(-1 * var(--sp-3)) calc(-1 * var(--sp-2)) calc(-1 * var(--sp-3)) 0; }
   .bset-ai-head .bset-ai-use { width: 100%; margin-left: 0; }
   .bset-ai-use .usage-bar.bset-bar { flex: 1; width: auto; }
-  .bset-ai-line, .bset-ai-note, .bset-ai-use { font-size: var(--fs-sm); }
+  .bset-ai-line, .bset-ai-note, .bset-ai-use, .bset-ai-checked { font-size: var(--fs-sm); }
+  .bset-ai-version { font-size: var(--fs-md); }
+  .bset-ai-version > .btn { min-height: var(--tap); }
   .bset-tw-row { flex-wrap: wrap; gap: var(--sp-2h) var(--sp-3); padding: var(--sp-4) var(--sp-5); }
   .bset-tw-name { flex: 1 1 calc(100% - var(--sp-7)); }
   .bset-tw-name b { font-size: var(--fs-md); }

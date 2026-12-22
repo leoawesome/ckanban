@@ -77,7 +77,7 @@ pub fn models_of(text: &str) -> Vec<ModelChoice> {
         let pos = match out.iter().position(|m| m.id == base) {
             Some(p) => p,
             None => {
-                out.push(ModelChoice { id: base.to_string(), label, efforts: Vec::new(), default: false, default_effort: None });
+                out.push(ModelChoice { id: base.to_string(), label, efforts: Vec::new(), default: false, default_effort: None, older: false });
                 out.len() - 1
             }
         };

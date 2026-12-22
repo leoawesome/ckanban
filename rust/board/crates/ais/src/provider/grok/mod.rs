@@ -126,7 +126,7 @@ pub fn read_models(text: &str) -> Vec<ModelChoice> {
             continue;
         }
         let is_default = star || default.as_deref() == Some(id);
-        out.push(ModelChoice { id: id.into(), label: label_of(id), efforts: EFFORTS.iter().map(|e| e.to_string()).collect(), default: is_default, default_effort: Some(DEFAULT_EFFORT.into()) });
+        out.push(ModelChoice { id: id.into(), label: label_of(id), efforts: EFFORTS.iter().map(|e| e.to_string()).collect(), default: is_default, default_effort: Some(DEFAULT_EFFORT.into()), older: false });
     }
     if !out.iter().any(|m| m.default)
         && let Some(first) = out.first_mut()

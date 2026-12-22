@@ -71,9 +71,11 @@ impl SideCaller {
         let mut cmd = tokio::process::Command::new(&bin);
         cmd.args(side_call_args(&i)).current_dir(&cwd).env_clear().envs(helper_env(env));
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let starting = crate::provider::tools::ready(crate::provider::CLAUDE).await;
         let Ok(mut child) = cmd.spawn() else {
             return SideCallResult::Err { error: "Claude Code isn't installed or isn't on PATH".into(), cost_usd: None };
         };
+        drop(starting);
         let model = i.model.clone().unwrap_or_else(|| "haiku".into());
         let mut stdin = child.stdin.take();
         let prompt = i.prompt.clone();

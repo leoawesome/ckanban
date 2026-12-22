@@ -53,6 +53,7 @@ impl Talk {
 pub async fn copy(d: &dyn Dialect, from: &str, from_cwd: &Path, to_cwd: &Path) -> Result<String, String> {
     let name = d.name();
     let program = d.program().ok_or_else(|| format!("{name} isn't installed on this Mac"))?;
+    let starting = crate::provider::tools::ready(d.id()).await;
     let run = async {
         let path = super::runner::path_for_runs(&std::env::var("PATH").unwrap_or_default(), &d.extra_path());
         let mut child = tokio::process::Command::new(&program)
@@ -66,6 +67,7 @@ pub async fn copy(d: &dyn Dialect, from: &str, from_cwd: &Path, to_cwd: &Path) -
             .kill_on_drop(true)
             .spawn()
             .map_err(|e| format!("{name} didn't start: {e}"))?;
+        drop(starting);
         let stdin = child.stdin.take().ok_or("no input")?;
         let lines = BufReader::new(child.stdout.take().ok_or("no output")?).lines();
         let mut t = Talk { stdin, lines, next: 0, name };

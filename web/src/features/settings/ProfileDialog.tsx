@@ -1,4 +1,4 @@
-import { EFFORTS, MODELS, modelOptions } from "../../lib/models";
+import { EFFORTS, modelOptions } from "../../lib/models";
 import { useEffect, useId, useMemo, useState } from "react";
 import { api, type ClaudeProject, type Profile } from "../../lib/api";
 import { Modal, ModalCancel } from "../../components/Modal";
@@ -54,7 +54,6 @@ export function ProfileDialog({ onClose, onSaved }: {
     }
   };
 
-  const customModel = model && !MODELS.includes(model) ? model : null;
   // Why Save is off, said next to it.
   const blocker = !path.trim() ? "Pick a folder first." : !name.trim() ? "Give the board a name." : null;
   const ids = useId();
@@ -154,7 +153,7 @@ export function ProfileDialog({ onClose, onSaved }: {
               onChange={f.setModel}
               options={[
                 { value: "", label: f.claudeModel ? `Claude default (${f.claudeModel})` : "Claude default", hint: "follows ~/.claude/settings.json" },
-                ...modelOptions(customModel),
+                ...modelOptions(model || null),
               ]}
             />
             <span id={`${ids}-model-help`} className="muted small">Tickets can override it. Changes apply from the next run.</span>

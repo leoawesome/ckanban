@@ -62,7 +62,7 @@ pub fn models_of(list: &Value) -> Vec<ModelChoice> {
                         .and_then(Value::as_array)
                         .map(|e| e.iter().map(|x| s(x, "reasoningEffort")).filter(|x| !x.is_empty() && !HIDDEN_EFFORTS.contains(&x.as_str())).collect())
                         .unwrap_or_default();
-                    ModelChoice { id, label, efforts, default: m.get("isDefault").and_then(Value::as_bool) == Some(true), default_effort: Some(s(m, "defaultReasoningEffort")).filter(|e| !e.is_empty()) }
+                    ModelChoice { id, label, efforts, default: m.get("isDefault").and_then(Value::as_bool) == Some(true), default_effort: Some(s(m, "defaultReasoningEffort")).filter(|e| !e.is_empty()), older: false }
                 })
                 .filter(|m| !m.id.is_empty())
                 .collect()
@@ -106,7 +106,7 @@ pub fn with_config_default(mut choices: Vec<ModelChoice>, config: &Value) -> Vec
     let listed_default = choices.iter().find(|m| m.default).cloned();
     if !choices.iter().any(|m| m.id == model) {
         let base = listed_default.clone();
-        choices.insert(0, ModelChoice { id: model.clone(), label: model.clone(), efforts: base.as_ref().map(|b| b.efforts.clone()).unwrap_or_default(), default: false, default_effort: base.and_then(|b| b.default_effort) });
+        choices.insert(0, ModelChoice { id: model.clone(), label: model.clone(), efforts: base.as_ref().map(|b| b.efforts.clone()).unwrap_or_default(), default: false, default_effort: base.and_then(|b| b.default_effort), older: false });
     }
     for m in choices.iter_mut() {
         m.default = m.id == model;

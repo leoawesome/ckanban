@@ -338,7 +338,7 @@ mod tests {
             why: None,
             at_limit: !codex_ok,
             reset_at: (!codex_ok).then(|| ckanban_core::time::iso(NOW + 2.0 * 3_600_000.0)),
-            models: vec![ModelChoice { id: "gpt-6.1-sol".into(), label: "GPT-6.1 Sol".into(), efforts: vec!["medium".into()], default: true, default_effort: None }],
+            models: vec![ModelChoice { id: "gpt-6.1-sol".into(), label: "GPT-6.1 Sol".into(), efforts: vec!["medium".into()], default: true, default_effort: None, older: false }],
         };
         list
     }

@@ -145,6 +145,8 @@ function normaliser() {
     }
     const env: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(call.env ?? {})) {
+      // The test daemons' own switch (daemon.ts); no real daemon has it.
+      if (k === "CKANBAN_AI_TOOLS") continue;
       if (v === null) env[k] = null;
       else if (/TOKEN|SECRET/.test(k)) env[k] = "<secret>";
       // Passed through from the daemon's own environment (the test's settings for it).

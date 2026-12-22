@@ -1,7 +1,7 @@
 // The models and effort levels each AI's pickers offer (New ticket, a ticket's run settings) and how its model names read.
 // Claude's come from models.ts; another AI's from its GET /api/providers entry. Plain helpers, no React.
 import type { ProviderInfo } from "./api/types/providers";
-import { AI_NAMES, EFFORTS, modelOptions, type ProviderId } from "./models";
+import { AI_NAMES, EFFORTS, modelOptions, pickerLabel, type ProviderId } from "./models";
 
 export { AI_NAMES };
 
@@ -29,11 +29,8 @@ export function signInStep(id: ProviderId, mac = true): { text: string; command?
 /** Effort levels when the AI's model list doesn't say: Codex's usual ones (the server takes a few more, see `CODEX_EFFORTS`). */
 const CODEX_EFFORTS = ["minimal", "low", "medium", "high", "xhigh"];
 
-/** "Sonnet" for a Claude alias, a full id as it is (the New ticket chip's word). */
-const claudeWord = (m: string) => {
-  const a = /^(opus|sonnet|haiku|fable)(\[1m\])?$/i.exec(m.trim());
-  return a ? a[1][0].toUpperCase() + a[1].slice(1).toLowerCase() + (a[2] ? " (1M)" : "") : m;
-};
+/** "Sonnet 5.6" for a Claude alias or a model Claude Code lists, another full id as it is. */
+const claudeWord = (m: string) => pickerLabel(m) + (/^[a-z]+\[1m\]$/i.test(m.trim()) && !/1M/.test(pickerLabel(m)) ? " (1M)" : "");
 
 /** A model id as its AI's list names it ("gpt-5.5-codex" → "GPT-5.5 Codex"); the id itself when the list doesn't know it. */
 export function aiModelLabel(provider: ProviderId, id: string, info: ProviderInfo | null | undefined): string {
@@ -62,7 +59,7 @@ export function defaultAiModel(info: ProviderInfo | null | undefined): string | 
 }
 
 /** Picker options for the AI's models; a saved id the list doesn't have stays shown. */
-export function aiModelOptions(provider: ProviderId, info: ProviderInfo | null | undefined, current?: string | null): { value: string; label: string }[] {
+export function aiModelOptions(provider: ProviderId, info: ProviderInfo | null | undefined, current?: string | null): { value: string; label: string; older?: boolean }[] {
   if (provider === "claude") return modelOptions(current);
   const list = (info?.models ?? []).map((m) => ({ value: m.id, label: plainModelName(m.label || m.id) }));
   return current && !list.some((o) => o.value === current) ? [...list, { value: current, label: current }] : list;

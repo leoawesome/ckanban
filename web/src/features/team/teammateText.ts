@@ -1,6 +1,6 @@
 // Plain helpers for proposed-teammate cards (propose_teammate), kept apart from the components so tests can import them.
 // No import from api.ts: the root typecheck (no DOM types) reaches this file through its tests.
-import { AI_NAMES, MODELS, isProviderId, type ProviderId } from "../../lib/models";
+import { AI_NAMES, isClaudeModel, isProviderId, type ProviderId } from "../../lib/models";
 import { aiOf, closestEffort, effortText, effortsFor, defaultModel, modelName, runsOnText, type RunsOn, type RunsOnAi } from "./runsOn";
 
 /** A teammate's own fields (HuddlePreset in api.ts without where it is saved). */
@@ -32,7 +32,6 @@ export interface TeammateEditRequest {
 }
 
 /** A Claude model name: one of Claude's aliases or a full `claude-…` id (the server's `is_claude_model`). */
-const isClaudeModel = (m: string) => (MODELS as readonly string[]).includes(m.toLowerCase()) || m.toLowerCase().startsWith("claude-");
 
 /**
  * The AI, model and effort the proposal would save, as the server settles them (team/ai.rs `settle`): what it names

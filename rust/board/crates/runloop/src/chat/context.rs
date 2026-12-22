@@ -558,7 +558,9 @@ impl ContextUsage {
         cmd.args(context_args(&spec.args, fork_id)).current_dir(&spec.cwd).envs(&spec.env);
         // Closed stdin: otherwise Claude Code waits a few seconds for input.
         cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+        let starting = crate::provider::tools::ready(crate::provider::CLAUDE).await;
         let mut child = cmd.spawn().map_err(|e| format!("{} {}: {e}", "spawn", self.opts.claude_bin))?;
+        drop(starting);
         let mut out = child.stdout.take();
         let mut err = child.stderr.take();
         let read_out = async move {

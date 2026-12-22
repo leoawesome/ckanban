@@ -4,8 +4,11 @@ import { botNames } from "../../hooks/botNames";
 import { useState } from "react";
 import { api, type Profile } from "../../lib/api";
 import type { ProviderInfo } from "../../lib/api/types/providers";
-import { EFFORTS, MODELS, modelOptions, PROVIDERS, type ProviderId } from "../../lib/models";
+import { EFFORTS, modelOptions, PROVIDERS, type ProviderId } from "../../lib/models";
 import { AI_NAMES, boardAiModel, boardAiEffort, aiEfforts, aiModelOptions, defaultAiModel } from "../../lib/aiModels";
+import { useAiTools } from "../../hooks/useAiTools";
+import { timeAgo } from "../../lib/time";
+import { AiVersion } from "./AiVersion";
 import { providerInfo, setProviders, useProviders, useWantUsage } from "../../hooks/useProviders";
 import { Select } from "../../components/Select";
 import { RefreshIcon } from "../../components/icons";
@@ -86,6 +89,7 @@ function AiHead({ id, info, isDefault }: { id: ProviderId; info: ProviderInfo | 
         <span className={`badge ai-state ${state.tone}`}>{state.label}</span>
         {plan && <span className="bset-ai-plan">{plan}</span>}
         {isDefault && <span className="badge plan">New tickets</span>}
+        {!!info?.newModels?.length && <span className="badge bset-ai-new">New: {info.newModels.join(", ")}</span>}
         <AiUsage info={info} />
       </div>
       {warning && <span className="ai-warn bset-ai-line">{warning}</span>}
@@ -103,6 +107,8 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, sh
 }) {
   const small = smallJob(team.list);
   const list = useProviders();
+  const tools = useAiTools();
+  const checkedAt = tools?.map((t) => t.checkedAt ?? "").sort().at(-1);
   useWantUsage();
   const mac = hostKind() === "mac";
   const [checking, setChecking] = useState(false);
@@ -138,7 +144,6 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, sh
     const hint = blocked ? "Runs commands: not allowed here" : usable ? undefined : aiState(info, AI_NAMES[p], mac).label;
     return { value: p, label: info?.name ?? AI_NAMES[p], disabled: (blocked || !usable) && p !== f.helperAis[key], hint };
   });
-  const customModel = f.model && !MODELS.includes(f.model) ? f.model : null;
 
   return (
     <>
@@ -164,15 +169,17 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, sh
 
       <Group title="Your AIs" plain foot="Used by teammates on that AI that have no model of their own. Changes apply from the next run."
         action={<HeadAction onClick={check} disabled={checking} icon={<RefreshIcon size={12} aria-hidden />}>{checking ? "Checking…" : "Check again"}</HeadAction>}>
+        {checkedAt && <p className="bset-ai-checked">Checked {timeAgo(checkedAt)}</p>}
         {checkErr && <span className="field-error bset-check-err">{checkErr}</span>}
         <div className={`bset-ai-card${boardAi === "claude" ? " def" : ""}`}>
           <AiHead id="claude" info={claudeInfo} isDefault={false} />
+          <AiVersion tool={tools?.find((t) => t.id === "claude")} />
           <Row label="Model and effort">
             <div className="bset-pair">
               <Select ariaLabel="Claude model" value={f.model} onChange={f.setModel}
                 options={[
                   { value: "", label: inherit(defaults.model, f.claudeModel || "Claude default"), hint: "follows ~/.claude/settings.json" },
-                  ...modelOptions(customModel),
+                  ...modelOptions(f.model || null),
                 ]} />
               <Select ariaLabel="Claude effort" className="bset-eff" value={f.effort} onChange={f.setEffort}
                 options={[{ value: "", label: inherit(defaults.effort, "Default effort") }, ...EFFORTS.map((e) => ({ value: e, label: e }))]} />
@@ -190,6 +197,7 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, sh
           return (
             <div key={id} className={`bset-ai-card${boardAi === id ? " def" : ""}`}>
               <AiHead id={id} info={info} isDefault={false} />
+              <AiVersion tool={tools?.find((t) => t.id === id)} />
               <Row label="Model and effort">
                 <div className="bset-pair">
                   <Select ariaLabel={`${name} model`} value={v.model} onChange={(m) => setDefaults(id, { model: m })}

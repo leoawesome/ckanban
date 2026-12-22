@@ -648,6 +648,9 @@ impl Run {
 }
 
 async fn run(mut opts: RunOptions, ctl: Arc<Ctl>) -> RunOutput {
+    let Some(starting) = crate::provider::tools::ready_unless(crate::provider::CLAUDE, &ctl.stopped).await else {
+        return RunOutput { code: -1, stderr: "stopped before it started".into(), events: Vec::new() };
+    };
     // Claude Code installed after the board started, or where the service's PATH doesn't look.
     if opts.bin == "claude" {
         claude::find_claude(claude::FindClaude::default()).await;
@@ -671,6 +674,7 @@ async fn run(mut opts: RunOptions, ctl: Arc<Ctl>) -> RunOutput {
         Ok(c) => c,
         Err(e) => return RunOutput { code: -1, stderr: format!("failed to start {}: {e}", opts.bin), events: Vec::new() },
     };
+    drop(starting);
     let pid = child.id().unwrap_or(0);
     let stdout = child.stdout.take().expect("piped stdout");
     let mut stderr = child.stderr.take().expect("piped stderr");

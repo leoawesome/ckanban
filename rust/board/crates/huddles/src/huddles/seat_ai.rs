@@ -306,7 +306,7 @@ mod tests {
     use crate::provider::{CODEX, GEMINI, ModelChoice};
 
     fn m(id: &str, label: &str, efforts: &[&str], default: bool) -> ModelChoice {
-        ModelChoice { id: id.into(), label: label.into(), efforts: efforts.iter().map(|e| e.to_string()).collect(), default, default_effort: None }
+        ModelChoice { id: id.into(), label: label.into(), efforts: efforts.iter().map(|e| e.to_string()).collect(), default, default_effort: None, older: false }
     }
 
     fn claude(ok: bool, reset: Option<f64>) -> AiInfo {

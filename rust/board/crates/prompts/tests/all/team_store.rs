@@ -211,8 +211,8 @@ impl ckanban_board_prompts::team::ai::AiSource for Ais {
             at_limit: false,
             reset_at: None,
             models: vec![
-                ModelChoice { id: "gpt-6.1-sol".into(), label: "GPT-6.1 Sol".into(), efforts: ["low", "medium", "high", "xhigh"].map(String::from).to_vec(), default: true, default_effort: Some("medium".into()) },
-                ModelChoice { id: "gpt-6.1-mini".into(), label: "GPT-6.1 Mini".into(), efforts: ["low", "medium"].map(String::from).to_vec(), default: false, default_effort: None },
+                ModelChoice { id: "gpt-6.1-sol".into(), label: "GPT-6.1 Sol".into(), efforts: ["low", "medium", "high", "xhigh"].map(String::from).to_vec(), default: true, default_effort: Some("medium".into()), older: false },
+                ModelChoice { id: "gpt-6.1-mini".into(), label: "GPT-6.1 Mini".into(), efforts: ["low", "medium"].map(String::from).to_vec(), default: false, default_effort: None, older: false },
             ],
         };
         list
@@ -451,7 +451,7 @@ impl ckanban_board_prompts::team::ai::AiSource for TwoAis {
             why: None,
             at_limit: false,
             reset_at: None,
-            models: vec![ModelChoice { id: "gpt-6.1-sol".into(), label: "GPT".into(), efforts: vec!["low".into(), "medium".into(), "high".into(), "xhigh".into()], default: true, default_effort: Some("medium".into()) }],
+            models: vec![ModelChoice { id: "gpt-6.1-sol".into(), label: "GPT".into(), efforts: vec!["low".into(), "medium".into(), "high".into(), "xhigh".into()], default: true, default_effort: Some("medium".into()), older: false }],
         };
         list
     }

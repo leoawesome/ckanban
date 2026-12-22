@@ -129,6 +129,11 @@ pub fn claude_defaults(d: &Dirs) -> (Option<String>, Option<String>) {
     (text("model"), text("effortLevel"))
 }
 
+/// Whether the user's Claude Code follows the stable channel (`autoUpdatesChannel`), which `claude update` keeps to.
+pub fn stable_channel() -> bool {
+    read_json(&config_dir_of(&Dirs::default()).join("settings.json")).is_some_and(|s| s.get("autoUpdatesChannel").and_then(Value::as_str) == Some("stable"))
+}
+
 /// The folder chooser asked of System Events, which may show dialogs: telling the front app instead failed with
 /// -1713 "No user interaction allowed" when that app was Google Chrome. `activate` puts the chooser above every app.
 const PICK_VIA_SYSTEM_EVENTS: &str = r#"tell application "System Events"

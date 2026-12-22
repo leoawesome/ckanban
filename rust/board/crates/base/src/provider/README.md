@@ -191,6 +191,14 @@ board's own snapshots for every AI.
 The old paths `runs::runner`, `runs::claude` and `runs::side_call::SideCaller` still lead to the Claude code, for the
 launch tests that name them; board code doesn't use them.
 
+## Versions, updates and new models
+
+- `tools.rs` (`AiTools`, one per daemon) checks the installed and newest versions in the background and updates a tool
+  on the user's click (`/api/ai-tools`). Every runner first waits in `tools::ready(id)`, so no run starts while an npm
+  or Homebrew copy's files are replaced. A new provider needs its source of versions in `latest_version`.
+- `claude/models.rs` reads Claude's models from Claude Code and keeps the last good list; `catalog.rs` gives it to every
+  picker. `new_models.rs` remembers when each model was first seen, for the "New" badge.
+
 ## Adding a provider
 
 Make a folder in the AI crate (`rust/board/crates/ais/src/provider/`, next to `codex/`) with a type that implements

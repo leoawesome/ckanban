@@ -35,6 +35,7 @@ impl AiSource for CodexOnly {
                 efforts: ["low", "medium", "high"].map(String::from).to_vec(),
                 default: true,
                 default_effort: Some("medium".into()),
+                older: false,
             }],
         };
         list

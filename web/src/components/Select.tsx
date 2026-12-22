@@ -16,6 +16,8 @@ export interface SelectOption<T extends string> {
   disabled?: boolean;
   /** A thin line above this option, to start a new group (e.g. the Less used boards). */
   dividerBefore?: boolean;
+  /** Kept behind an "Older models" row until that is picked (the chosen one always shows). */
+  older?: boolean;
 }
 
 /** Plain text of a label for type-ahead (labels can be JSX). */
@@ -49,6 +51,7 @@ export function Select<T extends string>({ value, options, onChange, footer, cla
 }) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
+  const [showOlder, setShowOlder] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const triggerButton = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -75,8 +78,11 @@ export function Select<T extends string>({ value, options, onChange, footer, cla
       close?.();
     };
   }, [phone, open]);
+  const shown = showOlder ? options : options.filter((o) => !o.older || o.value === value);
+  const folded = options.length - shown.length;
   const items = [
-    ...options.map((o) => ({ kind: "option" as const, o })),
+    ...shown.map((o) => ({ kind: "option" as const, o })),
+    ...(folded ? [{ kind: "older" as const }] : []),
     ...(footer ?? []).map((f) => ({ kind: "footer" as const, f })),
   ];
   const current = options.find((o) => o.value === value);
@@ -125,20 +131,26 @@ export function Select<T extends string>({ value, options, onChange, footer, cla
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
     };
-  }, [open]);
+  }, [open, showOlder]);
 
   useEffect(() => {
     if (open) document.getElementById(`${listId}-${active}`)?.scrollIntoView({ block: "nearest" });
   }, [open, active]);
 
   const openMenu = () => {
-    setActive(Math.max(0, options.findIndex((o) => o.value === value)));
+    setShowOlder(false);
+    setActive(Math.max(0, options.filter((o) => !o.older || o.value === value).findIndex((o) => o.value === value)));
     setOpen(true);
   };
 
   const pick = (i: number) => {
     const it = items[i];
     if (!it) return;
+    if (it.kind === "older") {
+      setShowOlder(true);
+      setActive(Math.max(0, options.findIndex((o) => o.older)));
+      return;
+    }
     if (it.kind === "option") {
       if (it.o.disabled) return;
       onChange(it.o.value);
@@ -160,7 +172,7 @@ export function Select<T extends string>({ value, options, onChange, footer, cla
       // Type-ahead: jump to the first option starting with what was typed in the last second.
       const now = Date.now();
       typed.current = { text: (now - typed.current.at < 1000 ? typed.current.text : "") + e.key.toLowerCase(), at: now };
-      const i = options.findIndex((o) => !o.disabled && textOf(o.label).trim().toLowerCase().startsWith(typed.current.text));
+      const i = shown.findIndex((o) => !o.disabled && textOf(o.label).trim().toLowerCase().startsWith(typed.current.text));
       if (i >= 0) setActive(i);
       return;
     }
@@ -205,8 +217,14 @@ export function Select<T extends string>({ value, options, onChange, footer, cla
                     <span className="select-label">{it.o.label}{it.o.hint && <span className="select-hint">{it.o.hint}</span>}</span>
                   </>}
                 </div>
+              ) : it.kind === "older" ? (
+                <div key="older" id={`${listId}-${i}`} role="option" aria-selected={false} className={`select-item footer first-footer ${i === active ? "active" : ""}`}
+                  onMouseEnter={() => setActive(i)} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(i)}>
+                  <span className="select-check" aria-hidden><PlusIcon size={12} /></span>
+                  <span className="select-label">Older models ({folded})</span>
+                </div>
               ) : (
-                <div key={`f${i}`} id={`${listId}-${i}`} role="option" aria-selected={false} className={`select-item footer ${i === active ? "active" : ""} ${i === options.length ? "first-footer" : ""}`}
+                <div key={`f${i}`} id={`${listId}-${i}`} role="option" aria-selected={false} className={`select-item footer ${i === active ? "active" : ""} ${i === items.length - (footer?.length ?? 0) ? "first-footer" : ""}`}
                   onMouseEnter={() => setActive(i)} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(i)}>
                   <span className="select-check" aria-hidden>{it.f.icon ?? <PlusIcon size={12} />}</span>
                   <span className="select-label">{it.f.label}</span>

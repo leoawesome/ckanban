@@ -510,6 +510,9 @@ pub fn path_for_runs(base: &str, extra: &[String]) -> String {
 }
 
 async fn run(d: Arc<dyn Dialect>, program: String, mut s: RunSetup, w: RunWatch, ctl: Arc<Ctl>) -> RunOutput {
+    let Some(starting) = crate::provider::tools::ready_unless(d.id(), &ctl.stopped).await else {
+        return RunOutput { code: -1, stderr: "stopped before it started".into(), events: Vec::new() };
+    };
     let extra = d.extra_path();
     let rights = rpc::rights(&s);
     // A chat guest starts without the agent's skip-permissions switch, so its asks reach `rpc::answer_as` (which
@@ -548,6 +551,7 @@ async fn run(d: Arc<dyn Dialect>, program: String, mut s: RunSetup, w: RunWatch,
         Ok(c) => c,
         Err(e) => return RunOutput { code: -1, stderr: format!("failed to start {program}: {e}"), events: Vec::new() },
     };
+    drop(starting);
     let pid = child.id().unwrap_or(0);
     let stdout = child.stdout.take().expect("piped stdout");
     let mut stderr = child.stderr.take().expect("piped stderr");
