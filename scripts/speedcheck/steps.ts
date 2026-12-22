@@ -61,7 +61,9 @@ async function scrollJumps(p: Page, body: string, jumps: number, by: number): Pr
     await Bun.sleep(60);
   }
   const seen = await p.eval<string>(`(() => { const t = [...${body}.querySelectorAll('.card .card-title')].map(e => e.textContent).filter(s => /^Done \\d+/.test(s)); return t.at(-1)?.split(' ').slice(0, 2).join(' ') ?? '?'; })()`);
-  return { ms: missed ? null : worst, note: `${jumps} jumps, ${pages} more pages loaded, slowest shown; reached ${seen}${missed ? `; ${missed} jumps showed no cards in 5 s` : ""}` };
+  // Not past the first page (20 cards): the list was folded or never opened, so nothing was measured.
+  if (!(Number(seen.split(" ")[1]) >= 20)) throw new StepError(`only reached ${seen}: the Done list isn't open`);
+  return { ms: missed ? null : worst, note: `${jumps} jumps, waited ${pages} times for more cards at the end, slowest shown; reached ${seen}${missed ? `; ${missed} jumps showed no cards in 5 s` : ""}` };
 }
 
 /**
@@ -73,6 +75,7 @@ async function fastScroll(p: Page, body: string, column: string): Promise<{ ms: 
   const load = await p.eval<string>(`(async () => { const t = performance.now(); let h = 0, same = 0; while (performance.now() - t < 120000) { const c = ${column}; if (!c) return 'crash while loading'; const b = c.querySelector('.column-body'); b.scrollTop = b.scrollHeight; await new Promise(r => setTimeout(r, 120)); if (b.scrollHeight === h) { if (++same >= 25) break; } else { h = b.scrollHeight; same = 0; } } return 'ok'; })()`, 180_000);
   if (load !== "ok") throw new StepError(`board crashed (${load})`);
   const deepest = await p.eval<string>(`[...${body}.querySelectorAll('.card .card-title')].map(e => e.textContent).filter(s => /^Done \\d+/.test(s)).at(-1)?.split(' ').slice(0, 2).join(' ') ?? '?'`);
+  if (!(Number(deepest.split(" ")[1]) >= 20)) throw new StepError(`only loaded down to ${deepest}: the Done list isn't open`);
   const loadS = ((performance.now() - t) / 1000).toFixed(0);
   for (let pass = 0; pass < 2; pass++) {
     const r = await p.eval<string>(`(async () => { const c0 = ${column}; if (!c0) return 'gone'; c0.querySelector('.column-body').scrollTop = 0; await new Promise(r => setTimeout(r, 300)); const t = performance.now(); for (let i = 0; performance.now() - t < 30000; i++) { const c = ${column}; if (!c) return 'crash at step ' + i; const b = c.querySelector('.column-body'); if (b.scrollTop + b.clientHeight >= b.scrollHeight - 5 && i > 50) break; b.scrollTop += 400; await new Promise(r => setTimeout(r, 15)); } return 'ok'; })()`, 60_000);
@@ -87,6 +90,12 @@ async function fastScroll(p: Page, body: string, column: string): Promise<{ ms: 
 async function toTop(p: Page) {
   await p.eval(`document.querySelectorAll('.column-body').forEach(b => b.scrollTop = 0); document.scrollingElement.scrollTop = 0`);
   await Bun.sleep(400);
+}
+
+/** Scrolls the page to the Done tile: it can sit below the fold, and its next cards load only when its end is on screen. */
+async function showDone(p: Page) {
+  await p.eval(`${COL("Done")}?.scrollIntoView({ block: 'center' })`);
+  await Bun.sleep(300);
 }
 
 async function clearInput(p: Page, sel: string) {
@@ -139,20 +148,28 @@ export const DESKTOP: Step[] = [
   {
     step: "Open the Done column", limitMs: 1500,
     run: async (c) => {
-      const strip = await c.page.rect(`[...document.querySelectorAll('.column-strip')].find(s => /Done/.test(s.textContent))`);
+      // Folded, Done shows its 3 newest cards and "See all N".
+      const more = `${COL("Done")}?.querySelector('.tile-more')`;
+      need(await c.page.waitFor(more, 5000), "no See all in Done");
       const t = performance.now();
-      if (strip) await c.page.click(strip);
-      const ok = await c.page.waitFor(`${COL("Done")}?.querySelector('.card:not(.skeleton-card)')`, 10_000);
-      return { ms: ok === null ? null : performance.now() - t, note: strip ? undefined : "was already open" };
+      await c.page.click(need(await c.page.rect(more), "no See all in Done"));
+      const ok = await c.page.waitFor(`!${COL("Done")}.matches('.peek') && ${COL("Done")}.querySelectorAll('.card:not(.skeleton-card)').length > 3`, 10_000);
+      return { ms: ok === null ? null : performance.now() - t, note: "See all, until more than its 3 newest cards show" };
     },
   },
   {
     step: "Scroll Done (cards after a jump)", limitMs: 1500,
-    run: (c) => scrollJumps(c.page, `${COL("Done")}.querySelector('.column-body')`, 40, 3000),
+    run: async (c) => {
+      await showDone(c.page);
+      return scrollJumps(c.page, `${COL("Done")}.querySelector('.column-body')`, 40, 3000);
+    },
   },
   {
     step: "Fast scroll Done (crash check)", limitMs: null,
-    run: (c) => fastScroll(c.page, `${COL("Done")}.querySelector('.column-body')`, COL("Done")),
+    run: async (c) => {
+      await showDone(c.page);
+      return fastScroll(c.page, `${COL("Done")}.querySelector('.column-body')`, COL("Done"));
+    },
   },
   { step: "Open a 6,250-entry chat", limitMs: 2500, run: openLongChat },
   { step: "Load earlier in it (x5)", limitMs: 2000, run: (c) => loadEarlier(c, 5) },
@@ -162,7 +179,7 @@ export const DESKTOP: Step[] = [
       const p = c.page;
       await p.eval(`location.hash = '#/${c.slug}'`);
       await p.waitFor(CARDS_READY, 5000);
-      const input = `document.querySelector('.board-search-row input')`;
+      const input = `document.querySelector('.topbar .search input')`;
       await p.click(need(await p.rect(input), "no search field"));
       const want = `Done ${c.farDone} `;
       await toTop(p);
@@ -183,7 +200,7 @@ export const DESKTOP: Step[] = [
     run: async (c) => {
       const p = c.page;
       await p.key("k", 4, "KeyK");
-      need(await p.waitFor(`document.querySelector('.cmdbar input, [aria-label="Search tickets, actions and boards"]')`, 3000), "⌘K did not open");
+      need(await p.waitFor(`document.querySelector('.cmdbar input')`, 3000), "⌘K did not open");
       const t = performance.now();
       await p.type(`Done ${c.farDone}`);
       const ok = await p.waitFor(`[...document.querySelectorAll('[role=option]')].some(o => o.textContent.includes(${JSON.stringify(`Done ${c.farDone} `)}))`, 10_000);
@@ -210,16 +227,25 @@ export const DESKTOP: Step[] = [
     },
   },
   {
-    step: "Drag a card Backlog → Review", limitMs: 2000,
+    // Into Done: Need me takes no drops, and a drop on Planning or In Progress would start a (fake) run.
+    step: "Drag a card Backlog → Done", limitMs: 2000,
     run: async (c) => {
       const p = c.page;
-      const id = "t_20261101_b001";
-      const a = need(await p.rect(CARD_STARTS("Backlog 1 ")), "no Backlog 1 card");
-      const b = need(await p.rect(`${COL("Review")}?.querySelector('.column-body')`), "no Review column");
+      // Done sits lower on the page than Backlog: bring its head to the middle, then take a Backlog card still in view.
+      await toTop(p);
+      await p.eval(`${COL("Done")}?.querySelector('.column-head').scrollIntoView({ block: 'center' })`);
+      await Bun.sleep(400);
+      const card = `[...(${COL("Backlog")}?.querySelectorAll('.card') ?? [])].find(c => { const r = c.getBoundingClientRect(); return r.y > 150 && c.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })`;
+      const title = need(await p.eval<string | null>(`${card}?.querySelector('.card-title')?.textContent ?? null`), "no Backlog card in view");
+      const id = `t_20261101_b${Number(title.split(" ")[1]).toString(36).padStart(3, "0")}`;
+      const a = need(await p.rect(card), "no Backlog card in view");
+      // Onto the middle of Done's first card. Known app fault (23 Dec 2026): a drop on Done's header is ignored when a
+      // Need me card that is scrolled out of its list lies under it, so don't aim there.
+      const b = need(await p.rect(`${COL("Done")}?.querySelector('.card:not(.skeleton-card)')`), "no Done card");
       const t = performance.now();
-      await p.drag(a, { x: b.x, y: b.y - b.h / 2 + 60 });
+      await p.drag(a, b);
       for (let i = 0; i < 100; i++) {
-        if ((await c.api(`/api/profiles/${c.slug}/tickets/${id}`))?.status === "review") {
+        if ((await c.api(`/api/profiles/${c.slug}/tickets/${id}`))?.status === "done") {
           const ms = performance.now() - t;
           await c.api(`/api/profiles/${c.slug}/tickets/${id}`, { method: "PATCH", body: JSON.stringify({ status: "backlog" }) }).catch(() => {});
           return { ms, note: "incl. the drag's own ~0.5 s of moves; moved back after" };
@@ -271,14 +297,33 @@ export const PHONE: Step[] = [
     },
   },
   {
-    step: "Tap the Done tab", limitMs: 1500,
+    step: "Tap the Done tile", limitMs: 1500,
     run: async (c) => {
       const p = c.page;
-      const tab = need(await p.rect(`[...document.querySelectorAll('.col-tab')].find(b => /Done/.test(b.textContent))`), "no Done tab");
+      const tile = `document.querySelector('.bento-mini.col-done')`;
+      need(await p.waitFor(tile, 5000), "no Done tile");
+      // In the middle of the screen, clear of the bottom bar and the teammate icons; tap only once it stays put there
+      // (notices and cards arriving above it push it around).
+      let tab: Awaited<ReturnType<Page["rect"]>> = null;
+      for (let i = 0; i < 20; i++) {
+        await p.eval(`${tile}.scrollIntoView({ block: 'center' })`);
+        const was = need(await p.rect(tile), "no Done tile");
+        await Bun.sleep(150);
+        const now = need(await p.rect(tile), "no Done tile");
+        if (was.y === now.y && await p.eval<boolean>(`${tile}.contains(document.elementFromPoint(${now.x}, ${now.y}))`)) {
+          tab = now;
+          break;
+        }
+      }
+      if (!tab) throw new StepError("the Done tile stayed covered or kept moving");
       const t = performance.now();
       await p.tap(tab);
+      // The list opens under the tile, often below the screen, and loads its first cards once it is on screen: scroll
+      // to it, as a user does.
+      need(await p.waitFor(COL("Done"), 5000), "the Done list did not open");
+      await p.eval(`${COL("Done")}.scrollIntoView({ block: 'center' })`);
       const ok = await p.waitFor(`[...document.querySelectorAll('.card .card-title')].some(e => e.offsetParent && /^Done \\d+ /.test(e.textContent))`, 10_000);
-      return { ms: ok === null ? null : performance.now() - t };
+      return { ms: ok === null ? null : performance.now() - t, note: "incl. scrolling down to the list" };
     },
   },
   {
@@ -294,6 +339,8 @@ export const PHONE: Step[] = [
       await p.eval(`location.hash = '#/${c.slug}'`);
       // On the Board tab 🔍 opens this board's search field (elsewhere it opens ⌘K).
       const btn = `[...document.querySelectorAll('button.board-search-btn')].find(b => b.offsetParent)`;
+      // On a small board the scroll step loaded every Done card: start again without them.
+      if (await p.eval<boolean>(`!!${CARD_STARTS(`Done ${c.farDone} `)}`)) await reloadToCards(p, null);
       need(await p.waitFor(btn, 5000), "no search button");
       await p.tap(need(await p.rect(btn), "no search button"));
       need(await p.waitFor(`document.activeElement?.tagName === 'INPUT'`, 3000), "search did not open");
@@ -314,11 +361,13 @@ export const PHONE: Step[] = [
   {
     step: "Teammate icon, open a long quick chat", limitMs: 2500,
     run: async ({ page, api, slug }) => {
-      // gen-board upgrades the stock Claude identity. Resolve its generated ID without loading any chats.
-      const { teammates } = await api(`/api/profiles/${slug}/teammates`);
+      // The board's one teammate (gen-board writes it). Resolve its generated ID without loading any chats.
+      const answer = await api(`/api/profiles/${slug}/teammates`);
+      const teammates = answer?.teammates;
+      if (!Array.isArray(teammates)) throw new Error(`no teammates in the answer: ${JSON.stringify(answer).slice(0, 200)}`);
       const matches = teammates.filter((m: { handle: string }) => m.handle === "claude");
       const id = matches.length === 1 && matches[0].botId;
-      if (!/^[a-f0-9]{32}$/.test(id)) throw new Error("missing unique saved Claude fixture");
+      if (!/^[a-f0-9]{32}$/.test(id)) throw new Error("no single teammate called claude");
       const icon = need(await page.rect(`document.querySelector('button.ai-fab[data-ai="teammate:${id}"]')`), "no saved Claude icon");
       const t = performance.now();
       await page.tap(icon);
@@ -360,8 +409,8 @@ export async function runSteps(view: string, steps: Step[], c: Ctx, onResult: (r
     else if (errors.length && r.status !== "pass") r.note = `${r.note ? r.note + "; " : ""}page error: ${errors[0].slice(0, 160)}`;
     onResult(r);
     await c.shot(s.step).catch(() => {});
-    // The one-time "what's new" notice on a fresh data folder takes half a phone screen: dismiss it, untimed.
-    if (s === steps[0]) await c.page.eval(`[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Got it' && !b.closest('[role=dialog]'))?.click()`).catch(() => {});
+    // The one-time "what's new" notice on a fresh data folder takes half a phone screen: dismiss it when it shows, untimed.
+    await c.page.eval(`[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Got it' && !b.closest('[role=dialog]'))?.click()`).catch(() => {});
     if (r.status === "crash") {
       await reloadToCards(c.page, null).catch(() => null);
     }

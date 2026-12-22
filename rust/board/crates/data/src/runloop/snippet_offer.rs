@@ -76,16 +76,10 @@ pub fn declines(root: &Path) -> Vec<Value> {
 fn declines_to_change(root: &Path) -> Result<Vec<Value>, Refusal> {
     let file = declines_file(root);
     let refuse = |e: std::io::Error| (500, format!("Not now wasn't saved: {} can't be read ({e})", file.display()));
-    let bytes = match std::fs::read(&file) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        r => r.map_err(refuse)?,
-    };
-    if let Ok(list) = serde_json::from_slice(&bytes) {
+    if let Some(list) = files::read_list(&file).map_err(refuse)? {
         return Ok(list);
     }
-    let copy = root.join(format!("snippet-declines.unreadable-{}.json", now().replace(':', "-")));
-    std::fs::copy(&file, &copy).map_err(refuse)?;
-    eprintln!("[board] {} can't be read; kept a copy as {}", file.display(), copy.display());
+    files::keep_copy(&file).map_err(refuse)?;
     Ok(Vec::new())
 }
 

@@ -415,10 +415,55 @@ fn snippets_file(root: &Path) -> PathBuf {
     root.join("snippets.json")
 }
 
+/// The saved list, only to show or compare: empty when the file can't be read. A change uses `snippets_to_change`.
 fn read_snippets(root: &Path) -> Vec<Value> {
-    match std::fs::read_to_string(snippets_file(root)).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
-        Some(Value::Array(a)) => a,
-        _ => Vec::new(),
+    read_list(&snippets_file(root)).ok().flatten().unwrap_or_default()
+}
+
+/// A data file that holds a JSON array, for a write that replaces it. No file is an empty list; None: there is a file,
+/// but it isn't a list (damaged, or a bad edit by hand), so it needs `keep_copy` before it is replaced.
+pub fn read_list(file: &Path) -> std::io::Result<Option<Vec<Value>>> {
+    match std::fs::read(file) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Some(Vec::new())),
+        Err(e) => Err(e),
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes).ok()),
+    }
+}
+
+/// Copies a damaged `<name>.json` to `<name>.unreadable-<time>-<id>.json` beside it.
+pub fn keep_copy(file: &Path) -> std::io::Result<()> {
+    let name = file.file_stem().unwrap_or_default().to_string_lossy();
+    let copy = file.with_file_name(format!("{name}.unreadable-{}-{}.json", now().replace(':', "-"), new_id()));
+    let mut from = std::fs::File::open(file)?;
+    let mode = from.metadata()?.permissions();
+    copy_to_new(&mut from, &copy, mode)?;
+    eprintln!("[board] {} can't be read; kept a copy as {}", file.display(), copy.display());
+    Ok(())
+}
+
+/// Never replaces a file. When copying stops partway (a full disk), the cut-off copy is removed, so nobody takes it
+/// for a whole one.
+fn copy_to_new(from: &mut impl std::io::Read, copy: &Path, mode: std::fs::Permissions) -> std::io::Result<()> {
+    let mut to = std::fs::File::create_new(copy)?;
+    let done = to.set_permissions(mode).and_then(|()| std::io::copy(from, &mut to).map(|_| ()));
+    if done.is_err()
+        && let Err(e) = std::fs::remove_file(copy)
+    {
+        eprintln!("[board] {} is cut off and couldn't be removed: {e}", copy.display());
+    }
+    done
+}
+
+fn unreadable_snippets(root: &Path, why: &str) -> Refusal {
+    (500, format!("Nothing was changed: the snippets file can't be read ({}: {why})", snippets_file(root).display()))
+}
+
+/// The saved list for an edit or delete of what is in it: a file that can't be read refuses, and stays as it is.
+fn snippets_to_change(root: &Path) -> Result<Vec<Value>, Refusal> {
+    match read_list(&snippets_file(root)) {
+        Ok(Some(list)) => Ok(list),
+        Ok(None) => Err(unreadable_snippets(root, "the file is damaged")),
+        Err(e) => Err(unreadable_snippets(root, &e.to_string())),
     }
 }
 
@@ -460,7 +505,8 @@ pub fn add_starter_snippets(root: &Path, bus: &crate::bus::Bus) -> bool {
     if starters_file(root).exists() {
         return false;
     }
-    let mut list = read_snippets(root);
+    // Damaged: left alone, and tried again once the file is fixed or replaced.
+    let Ok(mut list) = snippets_to_change(root) else { return false };
     let at = now();
     let mut added = false;
     for (name, text) in STARTER_SNIPPETS {
@@ -543,10 +589,14 @@ pub fn create_snippet(root: &Path, input: &Value, bus: &crate::bus::Bus) -> Resu
 }
 
 /// `create_snippet`, unless a snippet for all boards already is what `have` looks for: then that one (the one with the
-/// asked name first), and nothing is written. Looked up under the write lock, so two saves at once make one.
+/// asked name first), and nothing is written. Looked up under the write lock, so two saves at once make one. A damaged
+/// file is copied beside itself before the new list replaces it; one that can't be opened or copied refuses the save.
 pub fn create_snippet_unless(root: &Path, input: &Value, have: impl Fn(&Value) -> bool, bus: &crate::bus::Bus) -> Result<Value, Refusal> {
     let _g = snippet_writes();
-    let mut list = read_snippets(root);
+    let refuse = |e: std::io::Error| unreadable_snippets(root, &e.to_string());
+    let read = read_list(&snippets_file(root)).map_err(refuse)?;
+    let damaged = read.is_none();
+    let mut list = read.unwrap_or_default();
     if let Some(s) = list.iter().filter(|s| s_str(s, "scope") == "global" && have(s)).min_by_key(|s| s_str(s, "name") != s_str(input, "name")) {
         return Ok(s.clone());
     }
@@ -559,6 +609,9 @@ pub fn create_snippet_unless(root: &Path, input: &Value, have: impl Fn(&Value) -
         s["button"] = b.into();
     }
     list.push(s.clone());
+    if damaged {
+        keep_copy(&snippets_file(root)).map_err(refuse)?;
+    }
     write_snippets(root, &list, bus)?;
     Ok(s)
 }
@@ -566,7 +619,7 @@ pub fn create_snippet_unless(root: &Path, input: &Value, have: impl Fn(&Value) -
 /// `Snippets.update`.
 pub fn update_snippet(root: &Path, id: &str, patch: &Value, bus: &crate::bus::Bus) -> Result<Value, Refusal> {
     let _g = snippet_writes();
-    let mut list = read_snippets(root);
+    let mut list = snippets_to_change(root)?;
     let Some(i) = list.iter().position(|s| s_str(s, "id") == id) else { return Err((404, "snippet not found".into())) };
     let mut merged = list[i].as_object().cloned().unwrap_or_default();
     if let Value::Object(p) = patch {
@@ -591,7 +644,7 @@ pub fn update_snippet(root: &Path, id: &str, patch: &Value, bus: &crate::bus::Bu
 /// `Snippets.remove`.
 pub fn remove_snippet(root: &Path, id: &str, bus: &crate::bus::Bus) -> Result<(), Refusal> {
     let _g = snippet_writes();
-    let list = read_snippets(root);
+    let list = snippets_to_change(root)?;
     if !list.iter().any(|s| s_str(s, "id") == id) {
         return Err((404, "snippet not found".into()));
     }
@@ -602,7 +655,10 @@ pub fn remove_snippet(root: &Path, id: &str, bus: &crate::bus::Bus) -> Result<()
 /// `Snippets.dropScope`: a deleted board's own snippets go with it.
 pub fn drop_snippet_scope(root: &Path, profile: &str, bus: &crate::bus::Bus) {
     let _g = snippet_writes();
-    let list = read_snippets(root);
+    let list = match snippets_to_change(root) {
+        Ok(list) => list,
+        Err((_, e)) => return eprintln!("[board] snippets of {profile}: {e}"),
+    };
     if list.iter().any(|s| s_str(s, "scope") == profile) {
         let kept: Vec<Value> = list.into_iter().filter(|s| s_str(s, "scope") != profile).collect();
         if let Err((_, e)) = write_snippets(root, &kept, bus) {
@@ -614,6 +670,60 @@ pub fn drop_snippet_scope(root: &Path, profile: &str, bus: &crate::bus::Bus) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Many damaged versions copied within the same milliseconds: every one is still there after.
+    #[test]
+    fn every_damaged_version_keeps_its_own_copy() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path();
+        let file = dir.join("snippets.json");
+        for i in 0..300 {
+            std::fs::write(&file, format!("damaged {i}")).unwrap();
+            keep_copy(&file).unwrap();
+        }
+        let kept: std::collections::HashSet<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with("snippets.unreadable-"))
+            .map(|p| std::fs::read_to_string(p).unwrap())
+            .collect();
+        assert_eq!(kept.len(), 300);
+    }
+
+    #[test]
+    fn a_copy_never_replaces_a_file() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path();
+        let copy = dir.join("snippets.unreadable-x.json");
+        std::fs::write(&copy, "an earlier copy").unwrap();
+        let res = copy_to_new(&mut &b"new"[..], &copy, std::fs::metadata(&copy).unwrap().permissions());
+        let left = std::fs::read_to_string(&copy);
+        assert_eq!(res.unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(left.unwrap(), "an earlier copy");
+    }
+
+    /// Stands in for a full disk: the copy stops with an error after some bytes were written.
+    #[test]
+    fn a_copy_cut_off_partway_is_removed() {
+        struct CutOff(bool);
+        impl std::io::Read for CutOff {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if std::mem::replace(&mut self.0, true) {
+                    return Err(std::io::ErrorKind::StorageFull.into());
+                }
+                buf[..4].copy_from_slice(b"part");
+                Ok(4)
+            }
+        }
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path();
+        let other = dir.join("snippets.unreadable-earlier.json");
+        std::fs::write(&other, "an earlier copy").unwrap();
+        let res = copy_to_new(&mut CutOff(false), &dir.join("snippets.unreadable-now.json"), std::fs::metadata(&other).unwrap().permissions());
+        let left: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
+        assert_eq!(res.unwrap_err().kind(), std::io::ErrorKind::StorageFull);
+        assert_eq!(left, vec![other]);
+    }
 
     /// The cleanup's `attachmentsOf` reads the raw transcript: a form's photo link in the ask_questions call or in its
     /// `Photo saved:` result (JSON-encoded, as Claude Code writes it) counts as referenced, so it is never deleted

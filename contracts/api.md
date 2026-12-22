@@ -929,9 +929,9 @@ keeps visibility. A save preserves choices for absent IDs. Hiding a floating cha
 | POST | `/api/claude-signin/paste` | `{id, code}` (`CODE#STATE`) | 200 `{status, login}` after Claude's verdict (up to 45 s) | 400 no id, empty or no `#`; 403 not the user; 409 sign-in `id` replaced or not waiting for a code |
 | POST | `/api/claude-signin/cancel` | `{id}` | 200 `{status, login}` (`id` stopped if it is the current one; a newer one is left alone) | 400 no id, 403 not the user |
 | GET | `/api/snippets` | query `profile?` | 200 `Snippet[]` (global plus that board's); the first call on a data folder adds the starter snippets (`continue`, `run-the-tests`, `land-it`, `what-is-left`, global) unless one of that name exists, then writes `snippet-starters.json` so deleted starters never come back | |
-| POST | `/api/snippets` | snippet fields (`name`, `text`, `scope`, optional `button` boolean: the old "Show as button" flag, still stored when sent; the page no longer sets or uses it) | 201 `Snippet` | `SnippetError` |
-| PATCH | `/api/snippets/:id` | snippet fields | 200 `Snippet` | `SnippetError` |
-| DELETE | `/api/snippets/:id` | | 204 | `SnippetError` |
+| POST | `/api/snippets` | snippet fields (`name`, `text`, `scope`, optional `button` boolean: the old "Show as button" flag, still stored when sent; the page no longer sets or uses it) | 201 `Snippet` | `SnippetError`, 500 `snippets.json` can't be read and couldn't be copied beside itself (nothing changed) |
+| PATCH | `/api/snippets/:id` | snippet fields | 200 `Snippet` | `SnippetError`, 500 `snippets.json` can't be read (nothing changed) |
+| DELETE | `/api/snippets/:id` | | 204 | `SnippetError`, 500 as PATCH |
 | GET | `/api/passes` | | 200 `{passes: (PassView & {usedBy, usedByNames, boardName})[], automations}` | |
 | POST | `/api/passes` | pass fields (`Passes.add`), `board?` slug; user only | 201 `PassView` | 403, 400 unknown board, `PassError` |
 | GET | `/api/passes/oauth/callback` | query `state`, `code`, or `error`, `error_description`; local only | 200 HTML "Connected" page; 400 HTML when the service refused; `PassError` status as HTML | 403 JSON on the remote listener |

@@ -40,6 +40,9 @@ mkdirSync(PROJ, { recursive: true });
 mkdirSync(join(HOME, "profiles", SLUG), { recursive: true });
 writeFileSync(join(HOME, "profiles", SLUG, "profile.json"),
   JSON.stringify({ name: "Big", slug: SLUG, path: FOLDER, baseBranch: "main", maxParallel: 3, model: null, createdAt: new Date().toISOString() }, null, 2) + "\n");
+// Claude's own teammate (the daemon gives it its id). Without a teammate the "Meet your first teammate" window opens over
+// the page, and the steps hit that window instead of the board.
+writeFileSync(join(HOME, "huddle-presets.json"), JSON.stringify([{ name: "claude", aiOf: "claude", provider: "claude" }], null, 2) + "\n");
 const TD = join(HOME, "profiles", SLUG, "tickets");
 /** A new ticket's file as the board writes it (frontmatter, then the description). */
 const first = { id: "t_20261101_0000" };
