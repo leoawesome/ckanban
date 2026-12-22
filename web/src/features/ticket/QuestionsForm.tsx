@@ -5,7 +5,8 @@ import { autoGrow } from "../../lib/autoGrow";
 import { browserStore, forget, loadSaved } from "../../lib/drafts";
 import { type Answer, answersMessage, answerText, fresh, parseAnswers, type Progress, signature, startProgress } from "./questionForms";
 import { CheckIcon } from "../../components/icons";
-import { pickAnswer } from "./formPreview";
+import { mockupOptions, pickAnswer, pickButton } from "./formPreview";
+import { MockupViewer } from "./MockupViewer";
 import { usePersistentState } from "../../hooks/usePersistentState";
 import { enterSends } from "../../lib/enterSends";
 import { QuestionText } from "./QuestionText";
@@ -13,7 +14,6 @@ import { plainMarkdown } from "./miniMarkdown";
 import { usePhone } from "../../hooks/usePhone";
 import { reducedMotion } from "../../lib/motion";
 import { AUTO_NEXT_MS, autoNext, backStep, nextLabel, nextStep, progressText, segments, sendsOnPick, stepped } from "./formSteps";
-import { openInTab, withFit } from "../files/Outputs";
 import { QuestionPhotos } from "./QuestionPhotos";
 import { questionPhotos } from "./formPhotos";
 
@@ -74,7 +74,7 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
   onClose?: () => void | Promise<unknown>;
   /** Open an option's mockup (file name in outputs/mockups) of question `step` elsewhere; used when loadMockup is omitted. */
   onPreview?: (mockup: string, step: number) => void;
-  /** An option's mockup HTML: its Preview opens it inside the form, with Open full size (a new tab). */
+  /** An option's mockup HTML: its Preview opens it in a pop-up over the page (MockupViewer). */
   loadMockup?: (mockup: string) => Promise<string>;
   /** Where to keep unsent progress so it survives leaving the ticket; omit to not save. */
   storageKey?: string;
@@ -134,15 +134,12 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
     return next;
   });
 
-  // The mockup shown inside the form ("step:label"), and the HTML loaded per mockup file (or why it couldn't load).
-  const [mockOpen, setMockOpen] = useState<string | null>(null);
-  const [mockHtml, setMockHtml] = useState<Record<string, { html?: string; error?: string }>>({});
-  const toggleMock = (k: string, mockup: string) => {
-    setMockOpen((cur) => (cur === k ? null : k));
-    if (mockHtml[mockup] || !loadMockup) return;
-    setMockHtml((m) => ({ ...m, [mockup]: {} }));
-    loadMockup(mockup).then((html) => setMockHtml((m) => ({ ...m, [mockup]: { html } })))
-      .catch((e: Error) => setMockHtml((m) => ({ ...m, [mockup]: { error: e.message } })));
+  // The mockup pop-up: which of this question's options with a mockup it opened on (null: closed).
+  const [mockAt, setMockAt] = useState<number | null>(null);
+  const mocks = mockupOptions(q);
+  const openMock = (label: string) => {
+    clearTimeout(autoTimer.current); // a tap on an option just before: the form must not move on under the pop-up
+    setMockAt(mocks.findIndex((o) => o.label === label));
   };
 
   const update = (i: number, fn: (a: Answer) => Answer) => setAnswers((arr) => arr.map((x, j) => (j === i ? fn(x) : x)));
@@ -298,29 +295,14 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
               // A sibling, not inside the option: previewing must not pick it. Progress is saved, so leaving for the Outputs tab keeps it.
               if (more && !(o.mockup && onPreview)) return <div key={o.label} className="qopt-more">{option}{more}</div>;
               if (o.mockup && loadMockup) {
-                const k = `${step}:${o.label}`;
-                const shown = mockOpen === k;
-                const m = mockHtml[o.mockup];
                 return (
                   <div key={o.label} className="qopt-row">
                     {option}
-                    <button type="button" className={`qpreview${shown ? " on" : ""}`} aria-expanded={shown}
-                      aria-label={`${shown ? "Hide" : "Show"} the mockup for ${plainMarkdown(o.label)}`} onClick={() => toggleMock(k, o.mockup!)}>
-                      {shown ? "Hide" : "Preview"}
+                    <button type="button" className="qpreview" aria-haspopup="dialog"
+                      aria-label={`Preview the mockup for ${plainMarkdown(o.label)}`} onClick={() => openMock(o.label)}>
+                      Preview
                     </button>
                     {more}
-                    {shown && (
-                      <div className="qmock">
-                        <div className="qmock-head">
-                          <span className="muted small">Mockup</span>
-                          <button type="button" className="link-btn small" disabled={m?.html === undefined}
-                            onClick={() => m?.html !== undefined && openInTab(o.mockup!, m.html)}>Open full size</button>
-                        </div>
-                        {m?.html !== undefined
-                          ? <iframe className="qmock-frame" sandbox="allow-scripts" srcDoc={withFit(m.html)} title={`Mockup: ${plainMarkdown(o.label)}`} />
-                          : <div className="qmock-note muted small">{m?.error ? `Couldn't load the mockup: ${m.error}` : "Loading the mockup…"}</div>}
-                      </div>
-                    )}
                   </div>
                 );
               }
@@ -384,6 +366,12 @@ export function QuestionsForm({ questions, answered, answer, replaced, closed, r
           <button className="btn primary small qmain" disabled={disabled} onClick={next}>{step === total - 1 ? "Review →" : "Next →"}</button>
         )}
       </div>
+
+      {mockAt !== null && loadMockup && mocks[mockAt] && !summary && (
+        <MockupViewer options={mocks} start={mockAt} loadMockup={loadMockup} disabled={disabled} onClose={() => setMockAt(null)}
+          button={(label) => pickButton(sendsOnPick(total, q.multiSelect, a.other), a.picked.includes(label))}
+          onUse={(label) => { setMockAt(null); pick(label); }} />
+      )}
     </div>
   );
 }

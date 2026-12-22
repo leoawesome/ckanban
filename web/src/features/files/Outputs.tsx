@@ -13,6 +13,7 @@ import { usePhone } from "../../hooks/usePhone";
 import { PdfView } from "./PdfView";
 import { browserStore } from "../../lib/drafts";
 import { type FormPreview, isPicked, pickFromPreview, previewOptions, flipTo } from "../ticket/formPreview";
+import { DesignPickBar } from "../ticket/DesignPickBar";
 import { findOutput } from "./outputFind";
 import { Markdown } from "../chat/Transcript";
 
@@ -112,6 +113,20 @@ var t;function later(){clearTimeout(t);t=setTimeout(fit,60)}
 addEventListener("load",fit);addEventListener("resize",later);addEventListener("click",later,true);fit()})()</script>`;
 
 export const withFit = (html: string) => html + FIT_SCRIPT;
+
+/** What a previewed page sends its window when Escape is pressed inside it (the only message the window accepts). */
+export const FRAME_CLOSE = "ck-preview-close";
+
+/**
+ * Added to a page shown in the mockup pop-up. Escape pressed inside a sealed frame doesn't reach the board by itself.
+ * And a "#" link in a srcdoc page points at the board's own address: it would load the board in the frame and add a
+ * step to the browser's history, so it scrolls to its place here instead.
+ */
+const POPUP_SCRIPT = `<script>addEventListener("keydown",function(e){if(e.key==="Escape"&&!e.isComposing)parent.postMessage("${FRAME_CLOSE}","*")},true);
+addEventListener("click",function(e){var a=e.target.closest&&e.target.closest('a[href^="#"]');if(!a||e.defaultPrevented)return;e.preventDefault();
+var id=a.getAttribute("href").slice(1),to=id&&document.getElementById(id);if(to)to.scrollIntoView();else if(!id)scrollTo(0,0)})</script>`;
+
+export const forPopup = (html: string) => withFit(html) + POPUP_SCRIPT;
 
 /**
  * Claude-written HTML only ever runs in an opaque-origin frame (sandbox without allow-same-origin), so it can't
@@ -440,15 +455,8 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
       {formAt >= 0 && from && (() => {
         const picked = isPicked(browserStore(), from, formFiles[formAt].label);
         return (
-          <div className="output-pickbar">
-            <button className="btn output-flip" onClick={() => flip(-1)} disabled={formFiles.length < 2} aria-label="Previous design"><ChevronLeftIcon size={16} /></button>
-            <span className="muted small output-flip-count">{formAt + 1} of {formFiles.length}</span>
-            <button className="btn output-flip" onClick={() => flip(1)} disabled={formFiles.length < 2} aria-label="Next design"><ChevronRightIcon size={16} /></button>
-            <button className={`btn output-use ${picked ? "picked" : "primary"}`} onClick={pickShown}
-              title={picked && from.questions[from.step]?.multiSelect ? "Picked: tap to unpick it" : `Pick ${formFiles[formAt].label} in the form`}>
-              {picked ? <><CheckIcon size={14} /> Picked</> : "Use this design"}
-            </button>
-          </div>
+          <DesignPickBar at={formAt} count={formFiles.length} onFlip={flip} picked={picked} onUse={pickShown}
+            title={picked && from.questions[from.step]?.multiSelect ? "Picked: tap to unpick it" : `Pick ${formFiles[formAt].label} in the form`} />
         );
       })()}
       {readerOn && !fromForm && at >= 0 && order.length > 1 && (

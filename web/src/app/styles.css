@@ -2580,14 +2580,6 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .qopt-row .qopt { flex: 1; min-width: 0; }
 .qpreview { flex: none; border: 1px solid var(--border); background: var(--bg); color: var(--accent-text); border-radius: var(--r-md); padding: 0 var(--sp-4); font-size: var(--fs-sm); font-weight: 600; cursor: pointer; }
 .qpreview:hover { border-color: var(--accent); }
-.qpreview.on { border-color: var(--accent); background: var(--accent-soft); }
-/* An option's mockup shown inside the form (Preview): Open full size on top, then a sandboxed frame that fits a phone. */
-.qopt-row > .qmock { flex-basis: 100%; }
-.qmock { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--r-md); overflow: hidden; background: var(--paper); }
-.qmock-frame { display: block; width: 100%; height: min(45vh, 440px); border: 0; background: var(--paper); }
-.qmock-note { padding: var(--sp-5); }
-.qmock-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-2) var(--sp-4); border-bottom: 1px solid var(--border); background: var(--surface); }
-@media (max-width: 720px) { .qmock-head .link-btn { min-height: var(--tap); } }
 .qother { font-size: var(--fs-sm); display: block; resize: none; line-height: 1.45; }
 /* "Or type your own": a plain text field under the options; its border shows the accent while it is the answer. */
 .qopts .qother { border-radius: var(--r-md); padding: var(--sp-3h) var(--sp-4); }
@@ -5957,6 +5949,18 @@ details.ai-note > ul { margin: var(--sp-2) 0 var(--sp-1); padding-left: var(--sp
    A phone shows the list full screen, then the picked one on its own screen (AutomationsDialog.tsx). */
 .modal.auto-modal { max-width: 920px; height: min(720px, 84vh); display: flex; flex-direction: column; overflow: hidden; }
 .auto-modal > .modal-head { padding-bottom: var(--sp-4); border-bottom: 1px solid var(--border); }
+/* An option's mockup from a questions form (MockupViewer.tsx): the same full page on a phone, most of the window on a
+   desktop. Name on top, the sealed frame, and the Outputs reader's .output-pickbar at the bottom. */
+.auto-modal.mock-modal > .modal-head { gap: var(--sp-2); }
+.mock-modal > .modal-head h3 { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mock-stage { flex: 1; min-height: 0; display: flex; }
+.mock-frame { flex: 1; width: 100%; border: 0; background: var(--paper); }
+.mock-note { margin: auto; padding: var(--sp-5); text-align: center; overflow-wrap: anywhere; }
+@media (min-width: 721px) {
+  .modal.mock-modal { max-width: none; height: calc(100dvh - 2 * var(--sp-6)); }
+  .mock-modal .output-pickbar { justify-content: center; padding-bottom: var(--sp-3h); }
+  .mock-modal .btn.output-use { flex: 0 1 320px; }
+}
 .auto-msg { padding: var(--sp-4) var(--sp-5); }
 .auto-wrap { flex: 1; min-height: 0; display: flex; }
 .auto-side { width: 240px; flex: none; display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4); background: var(--bg); border-right: 1px solid var(--border); min-height: 0; }

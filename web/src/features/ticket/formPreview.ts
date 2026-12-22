@@ -24,6 +24,19 @@ export interface FormPreview {
 /** Path of an option's mockup in the outputs folder. */
 export const mockupPath = (mockup: string) => `mockups/${mockup}`;
 
+/** A question's options that have a mockup (others are skipped), in order: what a preview's arrows go through. */
+export const mockupOptions = (q: Pick<Question, "options">): { label: string; mockup: string }[] =>
+  q.options.flatMap((o) => (o.mockup ? [{ label: o.label, mockup: o.mockup }] : []));
+
+/**
+ * The form preview's pick button. When a pick sends the form at once it always says so, also on the picked option
+ * (a new form starts with one picked): a tap there sends.
+ */
+export function pickButton(sends: boolean, picked: boolean): { label: string; picked: boolean } {
+  if (sends) return { label: "Send this answer", picked: false };
+  return { label: "Use this design", picked };
+}
+
 /**
  * The question's options that have a mockup (others are skipped), in order, with their file path. Given the outputs
  * folder's files, each path is the file actually there (findOutput: mockups/ or the outputs root), and a missing
@@ -32,8 +45,7 @@ export const mockupPath = (mockup: string) => `mockups/${mockup}`;
 export function previewOptions(from: FormPreview, files?: ReadonlySet<string>): { label: string; file: string }[] {
   const q = from.questions[from.step];
   if (!q) return [];
-  return q.options.flatMap((o) => {
-    if (!o.mockup) return [];
+  return mockupOptions(q).flatMap((o) => {
     const file = files ? findOutput(files, mockupPath(o.mockup)) : mockupPath(o.mockup);
     return file ? [{ label: o.label, file }] : [];
   });

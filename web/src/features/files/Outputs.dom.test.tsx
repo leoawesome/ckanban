@@ -156,3 +156,20 @@ test("missing named file after list retry never falls back to Amber", async () =
   expect(body()).toContain("lost.txt");
   expect(reads).toHaveLength(0);
 });
+
+test("a mockup opened from a questions form: the bar flips, picks into the saved form and goes back to the chat", async () => {
+  const from = { key: "form", step: 0, questions: [{ question: "Which?", options: [{ label: "a", mockup: "a.html" }, { label: "b", mockup: "b.html" }] }] };
+  const back = mock(() => {});
+  await act(async () => {
+    root.render(createElement(Outputs, { slug: "red", ticket: { id: "one" } as Ticket, focus: "mockups/a.html", onCount: () => {}, from, onBackToChat: back }));
+  });
+  await settle(lists[0], ["a", "b"].map((n) => ({ name: `mockups/${n}.html`, size: 6, updatedAt: "2026-01-01T00:00:00Z" })));
+  const bar = () => document.querySelector(".output-pickbar")!.textContent;
+  expect(bar()).toBe("1 of 2 Picked");
+  await click("[aria-label='Next design']");
+  expect(bar()).toBe("2 of 2Use this design");
+  await click(".output-use");
+  expect(back).toHaveBeenCalledTimes(1);
+  expect(localStorage.getItem("form")).toContain('"picked":["b"]');
+  localStorage.clear();
+});
