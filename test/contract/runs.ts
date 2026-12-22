@@ -24,6 +24,8 @@ export interface Step {
   tryIt?: string;
   /** The result line's ideas. */
   ideas?: unknown[];
+  /** The result line's way (the user's way of working). */
+  way?: string;
   /** The result line's shape (a shape check). */
   shape?: object;
   prUrl?: string;

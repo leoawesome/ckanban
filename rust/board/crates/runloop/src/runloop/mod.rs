@@ -20,7 +20,7 @@ mod test_board;
 pub mod once;
 pub mod team_pass;
 pub mod done_check;
-pub use ckanban_board_sessions::runloop::{ask_pass, handoff_summary, ideas};
+pub use ckanban_board_sessions::runloop::{ask_pass, handoff_summary, ideas, snippet_offer};
 pub mod try_it;
 pub mod shape;
 mod waiting;

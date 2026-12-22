@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ckanban.dev/contracts/schemas/snippet-declines.schema.json",
+  "title": "SnippetDeclines",
+  "description": "snippet-declines.json (data folder root): the offers to save steps as a snippet that the user turned down with Not now, for all boards, oldest first, the newest 500. Pretty JSON, 2-space indent, final newline, atomic; written by runloop/snippet_offer.rs. A file that is not an array reads as empty.",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "additionalProperties": true,
+    "required": [
+      "board",
+      "ticketId",
+      "earlierId",
+      "name",
+      "text",
+      "at"
+    ],
+    "properties": {
+      "board": {
+        "type": "string",
+        "minLength": 1
+      },
+      "ticketId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "earlierId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1
+      },
+      "text": {
+        "type": "string",
+        "minLength": 1
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    }
+  }
+}

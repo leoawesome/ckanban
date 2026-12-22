@@ -69,6 +69,7 @@ import { ChatTeammate, ErrorTurn, LIVE_THINKING, LetterAvatar, ReplyActions, Rep
 import { DoneCheckCard } from "./DoneCheckCard";
 import { TryItCard } from "./TryItCard";
 import { IdeasCard } from "../ideas/IdeasCard";
+import { SnippetOfferCard } from "./SnippetOfferCard";
 import { ideaGroups } from "../ideas/ideasText";
 import { ShapeCard } from "./ShapeCard";
 import { shapeWaiting } from "./shapeText";
@@ -1009,6 +1010,10 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const ideasView = (i: number) => ideasAt.get(i)?.map((g) => (
     <IdeasCard key={`ideas-${g.at}`} slug={slug} ticketId={ticket.id} ideas={g.ideas} cards={ticket.ideaCards} onOpenTicket={onOpenTicket} onError={onError} />
   ));
+  // The ticket's one offer to save its steps as a snippet, after the reply that finished the work (`at` comes with it).
+  const offer = ticket.snippetOffer;
+  const offerAt = placeByTime(offer?.at ? [{ at: offer.at }] : [], blockAts, page, ready);
+  const offerView = (i: number) => offerAt.has(i) && <SnippetOfferCard slug={slug} ticketId={ticket.id} offer={offer!} onError={onError} />;
   // Each shape check (a rough version waiting for the user's look), after that run's reply; the current one has its answer buttons.
   const shapesAt = placeByTime(ticket.shapeChecks ?? [], blockAts, page, ready);
   const shapeView = (i: number) => shapesAt.get(i)?.map((x) => (
@@ -1327,6 +1332,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         {checkView(i)}
         {tryView(i)}
         {ideasView(i)}
+        {offerView(i)}
         {shapeView(i)}
         {sideView(i)}
         {guestView(i)}
@@ -1419,6 +1425,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         {checkView(blocks.length)}
         {tryView(blocks.length)}
         {ideasView(blocks.length)}
+        {offerView(blocks.length)}
         {shapeView(blocks.length)}
         {sideView(blocks.length)}
         {guestView(blocks.length)}

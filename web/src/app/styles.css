@@ -1701,6 +1701,16 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 @media (max-width: 720px) {
   .helper-rule-card .proposal-actions .btn { min-height: 44px; padding: 0 var(--sp-5); font-size: var(--fs-sm); }
 }
+/* propose_snippet: the user's steps, saved as a snippet with one tap (SnippetOfferCard.tsx) */
+.snippet-offer { gap: var(--sp-3); overflow-wrap: anywhere; }
+.snippet-offer-head { display: flex; flex-direction: column; gap: var(--sp-1); }
+.snippet-offer-head p { margin: 0; font-size: var(--fs-sm); color: var(--muted); }
+.snippet-offer-steps { background: var(--surface-2); border-radius: var(--r-sm); padding: var(--sp-3) var(--sp-3h); font-size: var(--fs-sm); white-space: pre-wrap; }
+.snippet-offer .proposal-actions { gap: var(--sp-3); }
+.snippet-offer .proposal-actions .btn { min-height: 40px; padding: 0 var(--sp-5); }
+@media (max-width: 720px) {
+  .snippet-offer .proposal-actions .btn { min-height: var(--tap); font-size: var(--fs-sm); }
+}
 /* propose_teammate: a teammate the user saves with one click */
 .teammate-card.done { border-color: var(--border); }
 .teammate-card.done .proposal-tag { color: var(--muted); }

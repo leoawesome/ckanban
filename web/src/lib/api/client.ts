@@ -564,6 +564,9 @@ export const api = {
   /** doing: "Check and do it here" (the page then sends the chat message); open: undo doing when that send failed. */
   answerIdea: (slug: string, id: string, ideaId: string, state: "ticket" | "dismissed" | "doing" | "open") =>
     req<Ticket>("PUT", `${t(slug, id)}/idea-cards/${encodeURIComponent(ideaId)}`, { state }),
+  /** "Save these steps?": saved makes the snippet for all boards (under name), dismissed is Not now. */
+  answerSnippetOffer: (slug: string, id: string, answer: { state: "saved"; name: string } | { state: "dismissed" }) =>
+    req<Ticket>("PUT", `${t(slug, id)}/snippet-offer`, answer),
   /** The user dismissed a squad card (saving goes through saveSquad with the card). */
   answerSquadCard: (slug: string, id: string, uuid: string, card: Omit<SquadCardState, "at" | "teammates">) =>
     req<Ticket>("PUT", `${t(slug, id)}/squad-cards/${encodeURIComponent(uuid)}`, card),

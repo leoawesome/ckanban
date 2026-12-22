@@ -263,6 +263,10 @@ impl Client {
     pub async fn set_plan(&self, slug: &str, id: &str, items: &Value, run: Option<&str>) -> R<Value> {
         self.req("POST", &format!("{}/run-plan", Self::t(slug, Some(id))), Some(&json!({ "items": items })), Self::by(run)).await
     }
+    /// propose_snippet: the look (steps alone) or the offer.
+    pub async fn snippet_offer(&self, slug: &str, id: &str, input: &Value, run: Option<&str>) -> R<Value> {
+        self.req("POST", &format!("{}/snippet-offer", Self::t(slug, Some(id))), Some(input), Self::by(run)).await
+    }
     pub async fn gather(&self, slug: &str, id: &str, tickets: &Value, new_group: Option<&str>, run: Option<&str>, hide: bool) -> R<Value> {
         let mut body = json!({ "tickets": tickets, "newGroup": new_group });
         if hide {

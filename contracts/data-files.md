@@ -115,7 +115,7 @@ it listed).
     huddles/<h_id>.messages.jsonl   CORE
   attachments/<32 hex>.<ext>        CORE
   floating-ais.json                                                                               CORE
-  avatars.json  snippets.json  snippet-starters.json  huddle-presets.json  huddle-templates.json  huddle-notes/<role>.md   CORE
+  avatars.json  snippets.json  snippet-starters.json  snippet-declines.json  huddle-presets.json  huddle-templates.json  huddle-notes/<role>.md   CORE
   huddle-notes/set-aside/<YYYY-MM-DD>-<id>/                                                       CORE   (deleted teammates' lines, 30 days)
   teammates-deleted/<id>.json                                                                     CORE   (deletions, for Undo and for finishing one, 30 days)
   learned/pile.json  learned/changes.json                                                         CORE
@@ -191,6 +191,7 @@ avatars.json
 floating-ais.json
 snippets.json
 snippet-starters.json
+snippet-declines.json
 huddle-presets.json
 huddle-presets.json.bak-<date>    # a copy before the move to one list of teammates
 teammates.json
@@ -309,6 +310,7 @@ usage), then checks every one against its schema and its write style (pretty or 
 | `teammates-kept.json` | `teammates-kept.schema.json` | yes (`teammates-edits.test.ts`) |
 | `teammates-deleted/<id>.json` | `teammate-deleted.schema.json` | yes (`teammates-delete.test.ts`) |
 | `learned/pile.json` | `learned-pile.schema.json` | yes |
+| `snippet-declines.json` | `snippet-declines.schema.json` | yes (`snippet-offer.test.ts`) |
 | `avatars.json`, `snippets.json`, `devices.json` | `avatars.schema.json`, `snippets.schema.json`, `devices.schema.json` | yes |
 | `floating-ais.json` | JSON object, pretty +nl: `{off: string[], order: string[], on?: string[]}`, the user's choice of floating chats, app wide: each `teammate:<ID>` in `order` floats only when in `on`. Never-listed teammates float by default. Retain older software IDs and `off` choices for upgrade and rollback. Each list holds at most 200 distinct IDs. Damaged files are left untouched. Schema: `schemas/floating-ais.schema.json` | `ckanban_core::floating_ais::put` (`PUT /api/floating-ais`; atomic, one at a time) | every read |
 | `notify.json`, `push.json`, `remote.json`, `automation-passes.json`, `helper.json` | `notify`, `push`, `remote`, `automation-passes`, `helper-settings` `.schema.json` | yes |
@@ -922,6 +924,7 @@ These files are local to one OS user. There is no new login, connection or exter
 | `learned/changes.json` | JSON array, pretty +nl, of `LearnChange` (last 500); `kind` is `saved`, `merged`, `rewrote`, `removed` or `sharpened` (a saved rule made sharper after the same mistake came back); what Undo uses | `Learner` (atomic) | every read |
 | `avatars.json` | JSON object, pretty +nl: name -> `{animal?, tile?, name?}` (a known 3D animal and tile colour, exact lowercase values; `name` only on `claude`), validated before use (old cartoon fields accepted and removed on save, damaged files left untouched), at most 500. Never rewritten on startup. Schema: `schemas/avatars.schema.json` | `save_avatars` in `rust/board/crates/data/src/tickets/files.rs` (atomic) | every read |
 | `snippets.json` | JSON array, pretty +nl, of `Snippet` `{ id, name, text, scope: "global" \| <slug>, button?, createdAt, updatedAt }`; `button` is the old "Show as button" flag: still read and kept in older files, no longer set or used by the page | `Snippets` (atomic) | every read |
+| `snippet-declines.json` | JSON array, pretty +nl, of `{ board, ticketId, earlierId, name, text, at }`: offers to save steps as a snippet the user turned down (Not now), all boards, the newest 500. A file that can't be read as a list is copied to `snippet-declines.unreadable-<time>.json` before the next Not now replaces it | `answer` in `rust/board/crates/data/src/runloop/snippet_offer.rs` (atomic, one at a time) | each `propose_snippet` call |
 | `snippet-starters.json` | JSON object, pretty +nl: `{ addedAt }`, written once the starter snippets were added, so deleted ones stay deleted | `add_starter_snippets` in `rust/board/crates/data/src/tickets/files.rs` (atomic) | every snippet list read (exists or not) |
 | `attachments/<32 hex>.<ext>` | The pasted or uploaded file's bytes. Types: png, jpg, gif, webp, pdf, docx, xlsx, pptx and common text/code extensions; at most 25 MB; magic bytes checked. Shared by all boards; tickets link to them in Markdown | `saveAttachment` (`attachments.ts`, plain write) | n/a |
 

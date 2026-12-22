@@ -131,7 +131,7 @@ mod tests {
     use super::*;
 
     fn res(status: &str, shape: Option<Value>) -> RunResult {
-        RunResult { status: status.into(), pr_url: None, pr_urls: vec![], summary: "s".into(), quiet: false, verdict: None, try_it: None, ideas: vec![], shape }
+        RunResult { status: status.into(), pr_url: None, pr_urls: vec![], summary: "s".into(), quiet: false, verdict: None, try_it: None, ideas: vec![], shape, way: None }
     }
 
     fn ticket(extra: Value) -> Map<String, Value> {

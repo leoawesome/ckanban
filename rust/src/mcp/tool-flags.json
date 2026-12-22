@@ -38,6 +38,7 @@
 {"name":"propose_delete","changes":false,"allowInRun":false,"plannerScope":false},
 {"name":"propose_teammate","changes":false,"allowInRun":false,"plannerScope":false},
 {"name":"propose_squad","changes":false,"allowInRun":false,"plannerScope":false},
+{"name":"propose_snippet","changes":true,"allowInRun":true,"plannerScope":false},
 {"name":"list_connections","changes":false,"allowInRun":false,"plannerScope":false},
 {"name":"connection_tools","changes":false,"allowInRun":false,"plannerScope":false},
 {"name":"test_automation_script","changes":false,"allowInRun":false,"plannerScope":false},

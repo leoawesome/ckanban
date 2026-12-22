@@ -1,6 +1,7 @@
 //! A ticket's family routes in board mode (`src/api/ticket-info.ts`, `ticket-actions.ts`): `GET family`,
 //! `GET family-view`, `GET`/`POST status`, `POST status/notes`, `POST own-work`, `POST gather`, `POST plan`,
-//! `merge-into-main` and `land` over R6's landing (`git::landing::Git`), `POST note` (Claude's short note on its card) and `POST run-plan` (its live checklist, `run_plan.rs`).
+//! `merge-into-main` and `land` over R6's landing (`git::landing::Git`), `POST note` (Claude's short note on its card) `POST run-plan` (its live checklist, `run_plan.rs`)
+//! and `snippet-offer` (the offer to save steps as a snippet, `runloop/snippet_offer.rs`).
 //! Called from the write routes (`tickets::routes::Writes`) after the board and the ticket were found.
 
 use std::sync::Arc;
@@ -11,14 +12,15 @@ use super::board::{Families, FeatureStatus};
 use crate::index::family::{family_of, feature_root};
 use crate::index::view::attention_of;
 use crate::tickets::rights::{Who, is_manager, other_board, split_run};
-use crate::tickets::routes::{Reply, Req, body_obj};
+use crate::runloop::snippet_offer;
+use crate::tickets::routes::{Reply, Req, body_obj, user_only_refusal};
 use crate::tickets::writer::{Refusal, bad};
 
 /// Whether these routes answer `method` on a ticket's sub-path (`parts` after the ticket id).
 pub fn wanted(method: &str, rest: &[&str]) -> bool {
     matches!(
         (method, rest),
-        ("GET", ["family"]) | ("GET", ["family-view"]) | ("GET" | "POST", ["status"]) | ("POST", ["status", "notes"]) | ("POST", ["own-work" | "gather" | "plan" | "merge-into-main" | "land" | "note" | "run-plan"])
+        ("GET", ["family"]) | ("GET", ["family-view"]) | ("GET" | "POST", ["status"]) | ("POST", ["status", "notes"]) | ("POST", ["own-work" | "gather" | "plan" | "merge-into-main" | "land" | "note" | "run-plan"]) | ("POST" | "PUT", ["snippet-offer"])
     )
 }
 
@@ -138,6 +140,27 @@ pub fn answer(f: &Arc<Families>, req: &Req, slug: &str, id: &str, rest: &[&str])
             let now = crate::tickets::writer::now();
             let t = f.tickets.update_with(slug, id, |cur| Ok(super::run_plan::plan_patch(cur, items, &super::run_plan::plan_time(cur, &now))))?;
             json_ok(json!({ "runPlan": t.json.get("runPlan").cloned().unwrap_or(Value::Null) }))
+        }
+        // propose_snippet: a ticket's own run looks at what an offer is compared with (steps alone), then makes it.
+        ("POST", ["snippet-offer"]) => {
+            if run_ticket(req, slug)?.as_deref() != Some(id) || req.huddle {
+                return Err((403, "propose_snippet works only from the ticket's own run or chat".into()));
+            }
+            let b = body_obj(req)?;
+            let root = &f.tickets.root;
+            let making = ["name", "earlierTicket", "checked"].iter().any(|k| b.get(*k).is_some_and(|v| !v.is_null()));
+            if !making {
+                return json_ok(snippet_offer::look(&f.tickets, root, slug, id, &b)?);
+            }
+            Ok(Reply::Json(201, snippet_offer::offer(&f.tickets, root, slug, id, &b)?))
+        }
+        // The card's Save snippet and Not now.
+        ("PUT", ["snippet-offer"]) => {
+            if req.not_user() || req.huddle || !(req.user)() {
+                return Err(user_only_refusal("Answering an offer to save steps"));
+            }
+            let t = snippet_offer::answer(&f.tickets, &f.tickets.root, slug, id, &body_obj(req)?)?;
+            json_ok(f.view(slug, &t))
         }
         ("POST", ["plan"]) => plan(f, req, slug, id),
         // merge_into_main: a tool ticket's own run fast-forwards its main ticket's copy (R6's landing).

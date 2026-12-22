@@ -371,6 +371,10 @@ export interface Ticket {
   ideas?: Idea[];
   /** The user's answer to each idea, by its id: made into a Backlog ticket, or dismissed. */
   ideaCards?: Record<string, IdeaCard>;
+  /** The reusable way of working the user described here, one plain line (contracts: wayOfWorking). */
+  wayOfWorking?: string;
+  /** The ticket's one offer to save its steps as a snippet. */
+  snippetOffer?: SnippetOffer;
   /** Made from a link alone: the link, and the name the board or the teammate last gave the ticket. */
   fromLink?: { url: string; title: string; renamedAt?: string; said?: boolean } | null;
   /** The shape check is on: runs show a rough version and wait for the user's look before the details (standalone tickets). */
@@ -495,6 +499,21 @@ export interface IdeaCard {
   at: string;
   /** The Backlog ticket made from it. */
   ticketId?: string;
+}
+
+/** An offer to save the user's steps as a snippet (contracts: ticket.schema.json snippetOffer). */
+export interface SnippetOffer {
+  state: "open" | "saved" | "dismissed";
+  name: string;
+  text: string;
+  earlierId: string;
+  earlierTitle: string;
+  earlierAt: string | null;
+  madeAt: string;
+  /** When the run that made it ended done; the card shows from then on. */
+  at?: string;
+  snippetId?: string;
+  answeredAt?: string;
 }
 
 /** One thing the user can try that behaves differently since a run (contracts: ticket.schema.json tryIt). */

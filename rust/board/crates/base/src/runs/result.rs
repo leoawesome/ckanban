@@ -27,6 +27,8 @@ pub struct RunResult {
     /// A shape check (`shape: {note, screenshots}`): the run built a rough version and stops for the user's look
     /// (`runloop/shape.rs`). Only an object counts.
     pub shape: Option<Value>,
+    /// The reusable way of working the user described, one plain line (`runloop/snippet_offer.rs`).
+    pub way: Option<String>,
 }
 
 /// One change a run would like to make outside its ticket: the card offers it as a new Backlog ticket.
@@ -40,8 +42,11 @@ pub struct Idea {
 pub const MAX_IDEAS: usize = 5;
 const TITLE_MAX: usize = 120;
 const WHY_MAX: usize = 1000;
+/// The longest `way` kept: it is one line in other tickets' prompts.
+pub const WAY_MAX: usize = 300;
 
-fn cut(s: &str, max: usize) -> String {
+/// `s` trimmed, at most `max` characters (the last one `…` when cut).
+pub fn cut(s: &str, max: usize) -> String {
     let s = js::trim(s);
     if s.chars().count() <= max { s.to_string() } else { format!("{}…", js::trim(&s.chars().take(max - 1).collect::<String>())) }
 }
@@ -90,6 +95,9 @@ impl RunResult {
         if let Some(sh) = &self.shape {
             m.insert("shape".into(), sh.clone());
         }
+        if let Some(w) = &self.way {
+            m.insert("way".into(), Value::String(w.clone()));
+        }
         Value::Object(m)
     }
 }
@@ -122,6 +130,7 @@ pub fn parse_result(text: &str) -> Option<RunResult> {
         try_it: v.get("tryIt").and_then(Value::as_str).map(|t| js::trim(t).to_string()),
         ideas: parse_ideas(v.get("ideas")),
         shape: v.get("shape").filter(|s| s.is_object()).cloned(),
+        way: v.get("way").and_then(Value::as_str).map(|w| cut(&w.split_whitespace().collect::<Vec<_>>().join(" "), WAY_MAX)).filter(|w| !w.is_empty()),
         status,
     })
 }
@@ -154,5 +163,9 @@ mod tests {
         let s = parse_result("CKANBAN_RESULT: {\"status\":\"questions\",\"shape\":{\"note\":\"n\"}}").unwrap();
         assert_eq!(s.shape.unwrap()["note"], "n");
         assert!(parse_result("CKANBAN_RESULT: {\"status\":\"questions\",\"shape\":\"x\"}").unwrap().shape.is_none());
+        let way = |w: &str| parse_result(&format!(r#"CKANBAN_RESULT: {{"status":"done","way":{w}}}"#)).unwrap().way;
+        assert_eq!(way(r#"" Part by part.\n Stop after 3. ""#).as_deref(), Some("Part by part. Stop after 3."));
+        assert_eq!((way("\" \""), way("3"), way("null")), (None, None, None));
+        assert_eq!(way(&format!("\"{}\"", "x".repeat(400))).unwrap().chars().count(), WAY_MAX);
     }
 }

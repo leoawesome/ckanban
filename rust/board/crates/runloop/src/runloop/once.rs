@@ -1412,6 +1412,11 @@ impl RunLoop {
             only_waits = true;
             result = Some(RunResult { status: "done".into(), ..r.clone() });
         }
+        // The way of working the user described, and when the ticket's offer to save it may show. Before the early
+        // ends below: a reply that keeps the card in its column can carry one too.
+        if let Some(p) = super::snippet_offer::patch(&current.json, result.as_ref(), &now_iso()) {
+            self.patch_quiet(slug, id, p);
+        }
         let nudge = chat.as_ref().is_some_and(|c| c.nudge);
         let prs = |cur: &Tk, urls: &[String]| crate::git::pr::add_prs(&Value::Object(cur.json.clone()), urls);
         if quiet && !refine && !nudge && let Some(r) = &result {

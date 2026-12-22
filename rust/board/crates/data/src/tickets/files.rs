@@ -404,6 +404,13 @@ pub fn with_bot_name(map: &Map<String, Value>, key: &str, raw: Option<&Value>) -
 const SNIPPET_MAX_NAME: usize = 40;
 const SNIPPET_MAX_TEXT: usize = 20_000;
 
+/// One change of `snippets.json` at a time: each reads the list and writes it whole.
+static SNIPPET_WRITES: Mutex<()> = Mutex::new(());
+
+fn snippet_writes() -> std::sync::MutexGuard<'static, ()> {
+    SNIPPET_WRITES.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn snippets_file(root: &Path) -> PathBuf {
     root.join("snippets.json")
 }
@@ -449,8 +456,7 @@ fn starters_file(root: &Path) -> PathBuf {
 /// Adds the starter snippets once per data folder (global), skipping a name the user already has on all
 /// boards. A small fixed list, so this stays cheap on the list's read path. Nothing to add: false.
 pub fn add_starter_snippets(root: &Path, bus: &crate::bus::Bus) -> bool {
-    static ONCE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _g = ONCE.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = snippet_writes();
     if starters_file(root).exists() {
         return false;
     }
@@ -526,9 +532,24 @@ fn validate_snippet(root: &Path, input: &Value, list: &[Value], self_id: Option<
     Ok((name, text, scope))
 }
 
+/// A new snippet's name, text and scope as `create_snippet` would take them, or why it wouldn't.
+pub fn check_snippet(root: &Path, input: &Value) -> Result<(String, String, String), Refusal> {
+    validate_snippet(root, input, &read_snippets(root), None)
+}
+
 /// `Snippets.create`.
 pub fn create_snippet(root: &Path, input: &Value, bus: &crate::bus::Bus) -> Result<Value, Refusal> {
+    create_snippet_unless(root, input, |_| false, bus)
+}
+
+/// `create_snippet`, unless a snippet for all boards already is what `have` looks for: then that one (the one with the
+/// asked name first), and nothing is written. Looked up under the write lock, so two saves at once make one.
+pub fn create_snippet_unless(root: &Path, input: &Value, have: impl Fn(&Value) -> bool, bus: &crate::bus::Bus) -> Result<Value, Refusal> {
+    let _g = snippet_writes();
     let mut list = read_snippets(root);
+    if let Some(s) = list.iter().filter(|s| s_str(s, "scope") == "global" && have(s)).min_by_key(|s| s_str(s, "name") != s_str(input, "name")) {
+        return Ok(s.clone());
+    }
     let (name, text, scope) = validate_snippet(root, input, &list, None)?;
     let at = now();
     let mut s = json!({ "id": new_id(), "name": name, "text": text, "scope": scope, "createdAt": at, "updatedAt": at });
@@ -544,6 +565,7 @@ pub fn create_snippet(root: &Path, input: &Value, bus: &crate::bus::Bus) -> Resu
 
 /// `Snippets.update`.
 pub fn update_snippet(root: &Path, id: &str, patch: &Value, bus: &crate::bus::Bus) -> Result<Value, Refusal> {
+    let _g = snippet_writes();
     let mut list = read_snippets(root);
     let Some(i) = list.iter().position(|s| s_str(s, "id") == id) else { return Err((404, "snippet not found".into())) };
     let mut merged = list[i].as_object().cloned().unwrap_or_default();
@@ -568,6 +590,7 @@ pub fn update_snippet(root: &Path, id: &str, patch: &Value, bus: &crate::bus::Bu
 
 /// `Snippets.remove`.
 pub fn remove_snippet(root: &Path, id: &str, bus: &crate::bus::Bus) -> Result<(), Refusal> {
+    let _g = snippet_writes();
     let list = read_snippets(root);
     if !list.iter().any(|s| s_str(s, "id") == id) {
         return Err((404, "snippet not found".into()));
@@ -578,6 +601,7 @@ pub fn remove_snippet(root: &Path, id: &str, bus: &crate::bus::Bus) -> Result<()
 
 /// `Snippets.dropScope`: a deleted board's own snippets go with it.
 pub fn drop_snippet_scope(root: &Path, profile: &str, bus: &crate::bus::Bus) {
+    let _g = snippet_writes();
     let list = read_snippets(root);
     if list.iter().any(|s| s_str(s, "scope") == profile) {
         let kept: Vec<Value> = list.into_iter().filter(|s| s_str(s, "scope") != profile).collect();

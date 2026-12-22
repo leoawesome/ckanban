@@ -52,10 +52,27 @@ macro_rules! run_plan_rule {
 }
 pub const RUN_PLAN_RULE: &str = run_plan_rule!();
 
+/// The user's way of working (`way`) and the one offer to save it as a snippet. On the user's own tickets only: a tool
+/// ticket's instructions come from an AI, and the user doesn't read its chat (`TOOL_RESULT_RULE` leaves it out).
+macro_rules! way_rule {
+    () => {
+        r#"
+- "way": only when the user described, in this ticket's description or in a message they typed here, a way of working that can be used again on other tickets: steps, a loop, when to stop, who decides. One plain line of at most 300 characters in general words, with the corrections they made along the way and no ticket ids, file names or one-off details, for example "way":"Go through the app part by part, let tasks fix what is found, stop after 3 full rounds with nothing found". Leave it out for a normal request, a list of things to fix, one-off feedback, and rules that come from the board, the project or yourself. A line saved earlier stays when you leave it out.
+- Before you end with "done" and a "way", once per ticket: call the ckanban `propose_snippet` tool with only `steps`. It lists earlier tickets with their way of working, the snippets that exist and the offers the user turned down. Only when the user really asked for the same way of working on one of those earlier tickets (or on one under "What we did before"), no snippet covers it and no turned-down offer means the same, call it again to offer the steps, and say in one sentence of your reply that they can save them as a snippet below. The same title or topic is not enough. When unsure, offer nothing and don't mention it."#
+    };
+}
+
+/// `way_rule` in one line, for the brief chat note.
+macro_rules! brief_way_rule {
+    () => {
+        "\n- \"way\" and `propose_snippet`: when the user described a way of working that can be used again, as in the full rules above."
+    };
+}
+
 /// The result line and the rules every run that ends with one gets. `$check` is the check rule: the brief chat note
 /// (`BRIEF_RESULT_RULE`) leaves it out, since the full rules sent earlier in that conversation still apply.
 macro_rules! result_rule {
-    ($($check:expr)?) => { concat!(
+    ([$($check:expr)?] [$($way:expr)?]) => { concat!(
     wait_rule!(),
     " ",
     long_output_rule!(),
@@ -74,11 +91,14 @@ CKANBAN_RESULT: {"status":"done"|"blocked"|"questions","prUrl":<string or null>,
 - "tryIt": add it when this run changed files: one thing the user can try in a minute that behaves differently now than before (a click, something to type, a command), in plain words, for example "tryIt":"Open Settings and switch on Dark mode: the board turns dark at once". If you can't name one, write "tryIt":"" and say why in the summary; the board shows that as a warning, since it may mean the task isn't done.
 - "ideas": when this run changes files, keep to what the ticket asked. Make the changes the task needs to work; leave everything else alone, even small things (cleanups, renames, refactors, other bugs or improvements you noticed), and don't make them "while you're there". List them here instead, at most 5, each as {"title":"<short, like a ticket title>","why":"<one or two plain sentences: what to change and why>"}; the card offers each as a new Backlog ticket with one tap. Leave "ideas" out when there are none.
 - A test ticket (one that checks whether something works) adds "verdict":"passed" or "verdict":"problem" (it found something wrong)."#
+    $(, $way)?
     ) };
 }
-pub const RESULT_RULE: &str = result_rule!(check_rule!());
+pub const RESULT_RULE: &str = result_rule!([check_rule!()] [way_rule!()]);
+/// `RESULT_RULE` for a tool ticket: without the user's way of working.
+pub const TOOL_RESULT_RULE: &str = result_rule!([check_rule!()] []);
 /// `RESULT_RULE` without the check rule, for the brief chat note that follows the full rules in one conversation.
-pub(crate) const BRIEF_RESULT_RULE: &str = result_rule!();
+pub(crate) const BRIEF_RESULT_RULE: &str = result_rule!([] [brief_way_rule!()]);
 
 /// Keeps fallback blocks readable: the board parses the JSON right after the opening tag.
 const BLOCK_RULE: &str = "End the block with its own closing tag exactly as shown, and never write a board tag (like the closing tag) inside the JSON text.";

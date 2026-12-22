@@ -786,6 +786,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `propose_automation` | none | card: an automation (check script) to save |
 | `propose_teammate` | GET `{p}/teammate-gallery` (checks a given AI, model and effort), POST `{h}/teammates` (hid `current`) | Checks AI, model, effort. Proposals use ticket cards or huddle learnings. Quick chat suggests in words and uses the direct tools for approved changes. |
 | `propose_squad` | GET `{p}/huddle-presets`, POST `{h}/squads` | propose a huddle squad; waits under Learnings |
+| `propose_snippet` | POST `{t}/{own}/snippet-offer` | with `steps` alone: list earlier ways of working, snippets and turned-down offers; with the rest: card to save the steps as a snippet, once per ticket; refused outside a run, in a huddle and in a tool ticket |
 | `propose_huddle` | GET `{t}/{own}`, GET `{p}/huddle-presets`, GET `{p}/huddle-templates` (validation only) | card: propose a huddle to the user |
 | `backup_file` | none (GET `/api/profiles` only outside a run or quick chat) | copy a file into the board's private folder before changing it (a quick chat's: its own board) |
 | `list_connections` | GET `/api/passes`, GET `/api/mcp`, GET `/api/profiles` | list services connected for automations and Claude Code's MCP servers |
@@ -819,7 +820,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `get_usage` | GET `/api/usage`, GET `/api/spend` | Claude plan limits and today's spend per board |
 | `list_huddles` | GET `{p}/huddles?limit=[&ticket=][&open=1]` | list huddles, newest first: open ones, a ticket's, or all |
 
-83 tools in total (the table above lists every one). Huddle, huddle preset, schedule run and job calls carry `x-ckanban-source: mcp` plus `x-ckanban-run` / `x-ckanban-huddle-agent` when set; most other changing calls carry `x-ckanban-run` when in a run.
+84 tools in total (the table above lists every one). Huddle, huddle preset, schedule run and job calls carry `x-ckanban-source: mcp` plus `x-ckanban-run` / `x-ckanban-huddle-agent` when set; most other changing calls carry `x-ckanban-run` when in a run.
 
 ### Tool arguments (`tools/list`)
 
@@ -866,6 +867,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `propose_delete` | `ids`* string[], `reason`* string, `cancelJobs` boolean\|array | yes |
 | `propose_teammate` | `name`* string, `prompt`* string, `provider` string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `mode` string (tagged\|monitor), `lead` boolean, `canEdit` boolean, `workspace` string (shared\|own), `why`* string | yes |
 | `propose_squad` | `name`* string, `label` string, `description` string, `hostRules` string, `roster`* object[], `rounds` integer\|null, `maxCostUsd` number\|null, `report` string, `why`* string | yes |
+| `propose_snippet` | `steps`* string, `name` string, `earlierTicket` string, `checked` string, `profile` string |  |
 | `list_connections` | `profile` string | yes |
 | `connection_tools` | `name`* string, `profile` string | yes |
 | `test_automation_script` | `script`* string, `passes` string[], `profile` string | yes |
