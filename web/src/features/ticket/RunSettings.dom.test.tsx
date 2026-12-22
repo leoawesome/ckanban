@@ -117,7 +117,7 @@ test("reset previews the teammate's model and saves inheritance after a ticket o
   await click(".more-btn");
   expect(el(".run-settings-item").textContent).toContain("Opus 5.5 · low");
   await openSwitch();
-  await click("Use teammate defaults");
+  await click("Use defaults");
   expect(el(".run-sheet .select-trigger").textContent).toContain("Sonnet");
   expect(el(".run-row + .run-row .select-trigger").textContent).toContain("high");
   await click("Save for later");
@@ -140,7 +140,7 @@ test("cancel discards drafts, menu saves one named override and reopen shows ful
   await click(".run-sheet .select-trigger");
   await click("Other");
   expect(el(".run-sheet").textContent).toContain("low");
-  await click("Use teammate defaults");
+  await click("Use defaults");
   await click(".run-sheet .select-trigger");
   await click("GPT-6.3 Astra");
   await click(".run-row + .run-row .select-trigger");
@@ -152,7 +152,7 @@ test("cancel discards drafts, menu saves one named override and reopen shows ful
   await click(".more-btn");
   expect(el(".run-settings-item").textContent).toContain("GPT-6.3 Astra · high");
   await openSwitch();
-  await click("Use teammate defaults");
+  await click("Use defaults");
   await click("Save for later");
   expect(calls.at(-1)).toEqual([prefix + "settings", { who: "sam", model: null, effort: null, expected: { ...expected, who: "sam", ai: "codex", model: "gpt-6.3-astra", effort: "high" } }]);
 });
@@ -228,7 +228,7 @@ test("a restricted model previews the inherited fallback, saves, reloads and res
   await click(".more-btn");
   expect(el(".run-settings-item").textContent).toContain("Other · low");
   await openSwitch();
-  await click("Use teammate defaults");
+  await click("Use defaults");
   expect(el(".run-row + .run-row .select-trigger").textContent).toContain("medium");
 });
 

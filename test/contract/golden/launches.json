@@ -123,6 +123,8 @@
           "Edit,Write,NotebookEdit,Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
           "--resume",
           "<session 1>",
+          "--model",
+          "default",
           "--settings",
           {
             "json": {
@@ -335,6 +337,8 @@
           "Edit,Write,NotebookEdit,mcp__ckanban__start_huddle,Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
           "--resume",
           "<session 2>",
+          "--model",
+          "default",
           "--settings",
           {
             "json": {
@@ -481,6 +485,8 @@
           "bypassPermissions",
           "--disallowedTools",
           "Edit,Write,NotebookEdit,mcp__ckanban__start_huddle,Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
+          "--model",
+          "default",
           "--settings",
           {
             "json": {
@@ -683,6 +689,8 @@
           "Edit,Write,NotebookEdit,Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
           "--resume",
           "<session 4>",
+          "--model",
+          "default",
           "--settings",
           {
             "json": {
@@ -888,6 +896,8 @@
           "Edit,Write,NotebookEdit,Bash,Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
           "--resume",
           "<session 6>",
+          "--model",
+          "default",
           "--effort",
           "low",
           "--settings",
@@ -1065,6 +1075,8 @@
           "Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
           "--resume",
           "<session 7>",
+          "--model",
+          "default",
           "--settings",
           {
             "json": {
@@ -1269,6 +1281,8 @@
           "Edit,Write,NotebookEdit,Workflow,ScheduleWakeup,AskUserQuestion,ShareOnboardingGuide,CronCreate,CronDelete,CronList",
           "--resume",
           "<session 8>",
+          "--model",
+          "default",
           "--settings",
           {
             "json": {

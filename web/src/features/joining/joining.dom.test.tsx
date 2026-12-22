@@ -442,7 +442,7 @@ for (const start of [false, true]) for (const override of [false, true]) {
     expect(note.value).toBe("");
     expect(button(/^Save for later/).disabled).toBe(true);
     expect(button(/^Ask @codex/).disabled).toBe(true);
-    expect(words()).not.toMatch(/Snippet|Skill|# Tag|Part of|Add to a feature|Use teammate defaults|Continue a Claude Code chat/);
+    expect(words()).not.toMatch(/Snippet|Skill|# Tag|Part of|Add to a feature|Use defaults|Continue a Claude Code chat/);
     const title = document.querySelector<HTMLInputElement>("#new-ticket-title")!;
     expect(title?.required).toBe(true);
     expect(note.hasAttribute("aria-required")).toBe(false);

@@ -11,6 +11,7 @@ use std::path::Path;
 
 use serde_json::{Map, Value};
 
+use super::default_model;
 use super::install::{self, Dirs};
 use super::models::{self, ClaudeModel};
 use crate::runs::model_versions::{KNOWN_VERSIONS, family_version, newer_version};
@@ -110,14 +111,14 @@ fn effort_of(full: &str, files: &[File]) -> Option<String> {
 
 /// The settings files and model list, read once for one answer.
 pub struct ClaudeDefaults {
-    /// The model in the user's settings file.
+    /// The model Claude Code's settings pick for a new chat in this folder.
     pub model: Option<String>,
     files: Vec<File>,
     list: Vec<ClaudeModel>,
 }
 
 impl ClaudeDefaults {
-    /// `project`: the board's folder. Blocking (three small files).
+    /// `project`: the board's folder. Blocking (a few small files).
     pub fn read(d: &Dirs, project: Option<&Path>) -> ClaudeDefaults {
         let list = models::kept().map(|l| l.to_vec()).unwrap_or_default();
         Self::with(d, project, list)
@@ -126,7 +127,7 @@ impl ClaudeDefaults {
     fn with(d: &Dirs, project: Option<&Path>, list: Vec<ClaudeModel>) -> ClaudeDefaults {
         let own = project.into_iter().flat_map(|p| ["settings.local.json", "settings.json"].map(|f| (p.join(".claude").join(f), false)));
         let files = own.chain([(install::settings_file(d), true)]).filter_map(|(f, user)| install::read_json(&f).map(|settings| File { settings, user })).collect();
-        ClaudeDefaults { model: install::claude_default_model(d), files, list }
+        ClaudeDefaults { model: default_model::configured(d, project, &Default::default()), files, list }
     }
 
     /// The effort of a run on `model`; None there: the user's own model, else the one Claude Code picks by itself.

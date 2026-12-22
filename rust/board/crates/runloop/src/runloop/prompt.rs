@@ -949,7 +949,8 @@ impl RunLoop {
         let cwd = ts(&t, "workdir").or_else(|| ts(&t, "worktree")).or_else(|| profile.get("path").and_then(Value::as_str)).unwrap_or("").to_string();
         let refine = super::rules::chat_mode_for(&t.status) == "refine";
         let out = self.outputs_dir(slug, id);
-        let setup = self.run_setup(slug, &t, &profile, refine, &sid, true, None, None, &out.to_string_lossy());
+        let mut setup = self.run_setup(slug, &t, &profile, refine, &sid, true, None, None, &out.to_string_lossy());
+        setup.cwd = cwd.clone().into();
         // Claude-only: the Context panel runs Claude's own `/context` with the chat's command line (`Capabilities::context_panel`).
         let (args, env) = crate::provider::claude::launch_options(&setup);
         Some(crate::chat::context::ContextSpec { session_id: sid, cwd, args, env, reported: None })

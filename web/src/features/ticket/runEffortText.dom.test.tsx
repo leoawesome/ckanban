@@ -69,6 +69,22 @@ test("Switch teammate shows the default effort of the model picked there", async
   expect(await sheet(ticket({ model: "claude-opus-4-8" }))).toContain("xhigh");
 });
 
+test("the pickers name the default model and effort by value", async () => {
+  function Sheet() { return h(RunSheet, { profile, ticket: ticket(), settings: useTicketSettings(profile, ticket()), locked: false, pausing: false, onClose: () => {} }); }
+  const s = await show(h(Sheet));
+  const rows = async (label: string) => {
+    const trigger = document.querySelector<HTMLButtonElement>(`[aria-label^="${label} for this ticket"]`)!;
+    await act(async () => trigger.click());
+    const text = document.querySelector(".ticket-options")!.textContent;
+    await act(async () => trigger.click());
+    return text;
+  };
+  expect(await rows("Model")).toContain("Default (Opus 5.6)");
+  expect(await rows("Effort")).toContain("Default (medium)");
+  expect(document.body.textContent).not.toMatch(/teammate default/i);
+  s.end();
+});
+
 test("the Tasks tab names it for each task's model", async () => {
   const main = ticket({ status: "in_progress" });
   const task = (id: string, more: object = {}) => ticket({ id, title: id, partOf: "t", status: "in_progress", createdAt: id, ...more });
@@ -76,7 +92,7 @@ test("the Tasks tab names it for each task's model", async () => {
     planTasks: [], onError: () => {}, onAddMore: () => {}, onOpenTicket: () => {} } as any));
   const text = s.box.textContent!;
   s.end();
-  expect(text).toContain("Default model · medium");
+  expect(text).not.toContain("Default model");
   expect(text).toContain("Opus 5.6 · medium");
   expect(text).toContain("Opus 4.8 · xhigh");
 });

@@ -11,6 +11,7 @@ import { Select } from "../../components/Select";
 import { allowedText, boardAllowed, BrowserChoiceDialog, ownPicks, picksText, realPicks, useBrowsers } from "../browsers/BrowserChoice";
 import { Modal } from "../../components/Modal";
 import { UsedVersion } from "./ModelWarning";
+import { useClaudeDefaults } from "../../hooks/useClaudeDefaults";
 import { useTeammates } from "../../hooks/useTeammates";
 import type { Teammate } from "../../lib/api/types/huddle";
 import { sha256Hex } from "./sha256";
@@ -32,7 +33,7 @@ function values(profile: Profile, ticket: Ticket, ai: ProviderId, mate: Teammate
   const info = providerInfo(providers, ai);
   // Match run_setup and New ticket: the teammate's own model, else the board's for its AI.
   const baseModel = mate?.runsOn.model
-    || (ai === "claude" ? profile.model : boardAiModel(profile, ai)) || defaultAiModel(info);
+    || (ai === "claude" ? profile.model || claude?.model : boardAiModel(profile, ai)) || defaultAiModel(info);
   const model = draft.model || baseModel;
   const efforts = aiEfforts(ai, info, model);
   const inherited = level(mate?.runsOn.effort || (ai === "claude" ? profile.effort : boardAiEffort(profile, ai)));
@@ -64,20 +65,6 @@ export function useTicketSettings(profile: Profile, ticket: Ticket) {
 }
 
 export type Settings = ReturnType<typeof useTicketSettings>;
-
-// What Claude Code uses by itself on each board, read once per page: it only changes when the user edits its settings.
-const claudeReads = new Map<string, Promise<ClaudeDefaults | null>>();
-function useClaudeDefaults(slug: string): ClaudeDefaults | null {
-  const [claude, setClaude] = useState<ClaudeDefaults | null>(null);
-  useEffect(() => {
-    let read = claudeReads.get(slug);
-    if (!read) claudeReads.set(slug, read = api.claudeDefaults(slug).catch(() => { claudeReads.delete(slug); return null; }));
-    let live = true;
-    read.then(d => { if (live) setClaude(d); });
-    return () => { live = false; };
-  }, [slug]);
-  return claude;
-}
 
 type SwitchProps = {
   profile: Profile; ticket: Ticket; settings: Settings;
@@ -221,7 +208,7 @@ function Picker({ profile, ticket, settings, onClose, onStartWork }: SwitchProps
         <RunChip rows label="Effort" value={draft.effort || ""} board={v.shownBase} options={v.efforts}
           onChange={e => edit({ ...draft, effort: e || null })} />
         </div>
-        <button className="btn ghost" disabled={!draft.model && !draft.effort} onClick={() => edit(defaults)}>Use teammate defaults</button>
+        <button className="btn ghost" disabled={!draft.model && !draft.effort} onClick={() => edit(defaults)}>Use defaults</button>
       </>}
       {handOver ? <p>@{botName(who)} gets a new chat that starts with the plan. The planning chat with @{botName(settings.who)} stays on the ticket. Nothing starts until you press Start work.</p>
         : changed && aiFixed(ticket) && <p>The earlier chat stays available. @{botName(who)} gets the saved plan and a summary.</p>}
@@ -230,7 +217,7 @@ function Picker({ profile, ticket, settings, onClose, onStartWork }: SwitchProps
       {(failure || error || locked || (!busy && stale)) && <p role="alert">{failure || error || (locked ? "Pause before changing settings." : "The ticket changed. Reopen Switch to refresh.")}</p>}
       {!savedOnly && !handOver && <p className="muted">{canResume(ticket) ? "Save for later keeps work paused." : "Save for later won’t start work."}</p>}
       {!handOver && !resume && changed && aiFixed(ticket) && !carry && ticket.status !== "done" &&
-        <p>To switch and start now, use teammate defaults. You can save custom settings for the next run.</p>}
+        <p>To switch and start now, use the defaults. You can save custom settings for the next run.</p>}
       {ticket.lastModel && <UsedVersion model={ticket.lastModel} />}
       {!savedOnly && handOver && <div className="ticket-save">
         <button className="btn" disabled={disabled} onClick={() => save(true)}>{busy === "start" ? "Starting…" : "Hand over and start work"}</button>
@@ -246,7 +233,7 @@ function Picker({ profile, ticket, settings, onClose, onStartWork }: SwitchProps
     </div>
   </Modal>, document.body);
 }
-/** A chip, or in `rows` a labelled row whose value always reads in full ("Board default (Opus)"). */
+/** A chip, or in `rows` a labelled row whose value always reads in full ("Default (Opus 5.6)"). */
 function RunRowOrChip({ rows, label, short, title, children }: { rows?: boolean; label: string; short?: string; title: string; children: ReactNode }) {
   if (!rows) return <span className="run-chip" title={title}>{children}</span>;
   return (
@@ -274,8 +261,8 @@ function RunChip({ label, value, board, options, onChange, hint, short, rows, wo
   word?: (o: string) => string;
 }) {
   const shown = (value || board) && word(value || board!);
-  const why = value ? `${label} set for this ticket` : `${label} follows the teammate default`;
-  const boardLabel = `Teammate default${board ? ` (${word(board)})` : ""}`;
+  const why = value ? `${label} set for this ticket` : `${label} follows the default`;
+  const boardLabel = `Default${board ? ` (${word(board)})` : ""}`;
   return (
     <RunRowOrChip rows={rows} label={label} short={short} title={`${why}, ${NEXT_RUN}${hint ? `. ${hint}` : ""}`}>
       <Select menuClassName="ticket-options" className={value ? "chip-set" : ""} ariaLabel={`${label} for this ticket, ${NEXT_RUN}`} value={value} onChange={onChange}

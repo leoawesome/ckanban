@@ -1352,11 +1352,12 @@ impl QuickChats {
         if !self.session_exists(&sid) {
             return Ok(None);
         }
-        let setup = self.run_setup(slug, &profile, &c, &talk, true)?;
+        let mut setup = self.run_setup(slug, &profile, &c, &talk, true)?;
+        let cwd = profile.get("path").and_then(Value::as_str).unwrap_or("").to_string();
+        setup.cwd = cwd.clone().into();
         // Claude-only: the Context panel runs Claude's own `/context` with the chat's command line (`Capabilities::context_panel`).
         let (args, mut env) = crate::provider::claude::launch_options(&setup);
         crate::provider::claude::runner::artifact_env(&mut env, setup.features.artifacts);
-        let cwd = profile.get("path").and_then(Value::as_str).unwrap_or("").to_string();
         Ok(Some(crate::chat::context::ContextSpec { session_id: sid, cwd, args, env, reported: None }))
     }
 

@@ -10,7 +10,7 @@ import { api, COLUMNS, type FamilyViewRow, type Profile, type Ticket } from "../
 import { childrenByParent, familyOf, runsTasks, familyState, featureRows, featureTasks, groupsOf, groupSummary, hideableCard, MAX_LEVEL, matchWords, newestFirst, settled, STATE_WORDS, shownState, subFeatureState, type FamilyRow, type FamilyState } from "./family";
 import { deskWho } from "../ticket/deskView";
 import { ChatTeammate, ClaudeFace } from "../chat/ConvTurn";
-import { aiModelLabel } from "../../lib/aiModels";
+import { aiModelLabel, defaultAiModel } from "../../lib/aiModels";
 import { useTeammates } from "../../hooks/useTeammates";
 import { providerInfo, ticketProvider, useProviders } from "../../hooks/useProviders";
 import { familyMood } from "../avatar/avatarMood";
@@ -122,7 +122,8 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
     const mate = mates?.teammates.find(m => m.name === who && m.runsOn.ai === provider);
     const run = resolveRun({ ...t, provider }, profile, claude, info?.models,
       mate && { ...mate.runsOn, custom: !mate.aiOf });
-    return runText(run, provider !== "claude" && run.model ? aiModelLabel(provider, run.model, info) : undefined);
+    const model = run.model || defaultAiModel(info);
+    return runText(run, model && (provider !== "claude" || !run.model) ? aiModelLabel(provider, model, info) : undefined);
   };
   const stateOf = (t: Ticket): FamilyState => familyState(t, view.get(t.id)?.needsYou ?? (!!t.attention && t.attention.kind !== "review"));
   // Folded: groups whose children are all settled, unless the user opened them (and the one holding the opened ticket).

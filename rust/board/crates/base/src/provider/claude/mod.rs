@@ -6,11 +6,13 @@
 //! | --- | --- |
 //! | `runner.rs` | `build_args`, `control_response`, `start_run` (the process, its stdin queue and timers) |
 //! | `install.rs` | finding `claude`, its projects and sessions, its defaults, sessions open in a terminal |
+//! | `default_model.rs` | the model a new chat gets when nothing picks one, named when a chat is resumed |
 //! | `effort.rs` | the effort Claude Code uses for a model when nothing picks one |
 //! | `models.rs` | the models Claude Code lists, asked without an AI turn, and the last good list |
 //! | `side_call.rs` | a side call: one `claude -p --output-format json` answer |
 //! | this file | `ClaudeProvider`, and a ticket run's command line and environment (`run_args`, `run_env`) |
 
+pub mod default_model;
 pub mod effort;
 pub mod hints;
 pub mod history;
@@ -115,10 +117,12 @@ fn run_args(s: &RunSetup, denied: Vec<String>, selected: Option<Vec<String>>) ->
         Some(Conversation::New(id)) => (id.clone(), false),
         None => (String::new(), false),
     };
+    // Resumed without `--model`, Claude keeps the model the chat started on, however old (a new chat needs none).
+    let model = s.model.clone().filter(|m| !m.is_empty()).or_else(|| resume.then(|| default_model::for_resume(&s.cwd, &s.env)));
     runner::build_args(&BuildArgs {
         session_id,
         resume,
-        model: s.model.clone(),
+        model,
         disallowed,
         mcp: s.tools.as_ref().map(mcp_config),
         system_prompt: s.instructions.clone(),
@@ -391,6 +395,34 @@ mod tests {
         assert_eq!(env.get("CKANBAN_OUTPUT_DIR").map(String::as_str), Some("/o"));
         assert_eq!(env.get("KEY").map(String::as_str), Some("v"));
         assert!(!env.contains_key(runner::ARTIFACT_ENV));
+    }
+
+    /// A resumed chat keeps the model it started on unless one is named, also after a new Claude came out.
+    #[test]
+    fn a_resumed_chat_names_the_model_a_new_one_would_get() {
+        let dir = tempfile::tempdir().unwrap();
+        let (config, folder) = (dir.path().join("config"), dir.path().join("board"));
+        std::fs::create_dir_all(folder.join(".claude")).unwrap();
+        std::fs::create_dir_all(&config).unwrap();
+        let model = |conversation: Conversation, picked: Option<&str>| {
+            let mut s = RunSetup { conversation: Some(conversation), cwd: folder.clone(), model: picked.map(str::to_string), ..setup() };
+            s.env.insert("CLAUDE_CONFIG_DIR".into(), config.to_string_lossy().into_owned());
+            let a = launch_options(&s).0;
+            a.iter().position(|x| x == "--model").map(|i| a[i + 1].clone())
+        };
+        let resumed = |picked| model(Conversation::Resume("s1".into()), picked);
+        // Nothing picked anywhere: Claude Code's default today.
+        assert_eq!(resumed(None).as_deref(), Some("default"));
+        assert_eq!(resumed(Some("")).as_deref(), Some("default"));
+        // The user's own model, which `default` would pass over.
+        std::fs::write(config.join("settings.json"), r#"{"model":"claude-sonnet-5-6"}"#).unwrap();
+        assert_eq!(resumed(None).as_deref(), Some("claude-sonnet-5-6"));
+        // The project's files count first.
+        std::fs::write(folder.join(".claude/settings.json"), r#"{"model":"haiku"}"#).unwrap();
+        assert_eq!(resumed(None).as_deref(), Some("haiku"));
+        // Picked on the ticket, teammate or board: that one. A new chat names none.
+        assert_eq!(resumed(Some("opus")).as_deref(), Some("opus"));
+        assert_eq!(model(Conversation::New("s1".into()), None), None);
     }
 
     #[test]

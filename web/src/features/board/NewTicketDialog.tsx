@@ -1,8 +1,9 @@
 import { useDraftSave } from "../../hooks/useDraftSave";
 import { useLayoutEffect, useRef, useState } from "react";
 import { type Profile, type Status, type TicketMode } from "../../lib/api";
-import type { ProviderId } from "../../lib/models";
+import { claudeDefaultEffort, type ProviderId } from "../../lib/models";
 import { aiEfforts, aiModelLabel, aiModelOptions, boardAiEffort, boardAiModel, defaultAiModel } from "../../lib/aiModels";
+import { useClaudeDefaults } from "../../hooks/useClaudeDefaults";
 import { providerInfo, ticketProvider, useProviders } from "../../hooks/useProviders";
 import type { Teammate, Teammates } from "../../lib/api/types/huddle";
 import { SlidersIcon } from "../../components/icons";
@@ -54,6 +55,7 @@ export function NewTicketDialog({ initial, slug, profile, mates, onAddMate, onSe
   const [effort, setEffort] = useState("");
   const [more, setMore] = useState(false);
   const providers = useProviders();
+  const claude = useClaudeDefaults(slug);
   const [pickedName, setPickedName] = useState<string | null>(initial?.teammate ?? null);
   const list = mates?.teammates ?? [];
   const first = startsFirst(list, profile?.provider);
@@ -78,8 +80,8 @@ export function NewTicketDialog({ initial, slug, profile, mates, onAddMate, onSe
   const who = picked ? `@${picked.handle ?? picked.name}` : "The board";
   // The teammate's own model, else the board's for its AI.
   const boardModel = picked?.runsOn.model
-    || (ai === "claude" ? profile?.model || null : boardAiModel(profile, ai) || defaultAiModel(aiInfo));
-  const boardEffort = picked?.runsOn.effort || (ai === "claude" ? (profile?.effort === "ultracode" ? "xhigh" : profile?.effort) || null
+    || (ai === "claude" ? profile?.model || claude?.model : boardAiModel(profile, ai)) || defaultAiModel(aiInfo);
+  const boardEffort = picked?.runsOn.effort || (ai === "claude" ? (profile?.effort === "ultracode" ? "xhigh" : profile?.effort) || claudeDefaultEffort(claude, model || boardModel)
     : boardAiEffort(profile, ai) || aiInfo?.models.find((m) => m.id === (model || boardModel))?.defaultEffort || null);
   const pick = (m: Teammate) => {
     if (m.name === picked?.name) return;
