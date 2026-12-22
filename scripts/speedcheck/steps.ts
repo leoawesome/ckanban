@@ -239,9 +239,7 @@ export const DESKTOP: Step[] = [
       const title = need(await p.eval<string | null>(`${card}?.querySelector('.card-title')?.textContent ?? null`), "no Backlog card in view");
       const id = `t_20261101_b${Number(title.split(" ")[1]).toString(36).padStart(3, "0")}`;
       const a = need(await p.rect(card), "no Backlog card in view");
-      // Onto the middle of Done's first card. Known app fault (23 Dec 2026): a drop on Done's header is ignored when a
-      // Need me card that is scrolled out of its list lies under it, so don't aim there.
-      const b = need(await p.rect(`${COL("Done")}?.querySelector('.card:not(.skeleton-card)')`), "no Done card");
+      const b = need(await p.rect(`${COL("Done")}?.querySelector('.column-head')`), "no Done header");
       const t = performance.now();
       await p.drag(a, b);
       for (let i = 0; i < 100; i++) {
@@ -318,12 +316,9 @@ export const PHONE: Step[] = [
       if (!tab) throw new StepError("the Done tile stayed covered or kept moving");
       const t = performance.now();
       await p.tap(tab);
-      // The list opens under the tile, often below the screen, and loads its first cards once it is on screen: scroll
-      // to it, as a user does.
-      need(await p.waitFor(COL("Done"), 5000), "the Done list did not open");
-      await p.eval(`${COL("Done")}.scrollIntoView({ block: 'center' })`);
-      const ok = await p.waitFor(`[...document.querySelectorAll('.card .card-title')].some(e => e.offsetParent && /^Done \\d+ /.test(e.textContent))`, 10_000);
-      return { ms: ok === null ? null : performance.now() - t, note: "incl. scrolling down to the list" };
+      // The board brings the list into view by itself: a Done card must show above the bottom bar without scrolling here.
+      const ok = await p.waitFor(`[...document.querySelectorAll('.card .card-title')].some(e => { const r = e.getBoundingClientRect(); return e.offsetParent && /^Done \\d+ /.test(e.textContent) && r.top >= 0 && r.bottom <= document.querySelector('.phone-nav').getBoundingClientRect().top; })`, 10_000);
+      return { ms: ok === null ? null : performance.now() - t, note: "until its first cards are in view" };
     },
   },
   {

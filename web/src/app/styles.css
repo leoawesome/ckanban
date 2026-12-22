@@ -9620,7 +9620,7 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
   /* The plus stays 26px to look at, but any pointer gets a 44px ring to hit; the ring fits in the header's padding, so the row keeps its height. */
   .tile-head > .icon-btn:not(.tiny) { position: relative; }
   .tile-head > .icon-btn:not(.tiny)::after { content: ""; position: absolute; top: 50%; left: 50%; width: var(--tap); height: var(--tap); transform: translate(-50%, -50%); }
-  .bento-minis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-3h); }
+  .bento-minis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-3h); scroll-margin-top: var(--sp-3); }
   .bento-mini {
     --tile-c: var(--muted); display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-1); min-height: 72px; padding: var(--sp-3) var(--sp-4);
     border: 1px solid var(--border); border-radius: var(--r-bubble); background: var(--surface); color: var(--text); cursor: pointer; text-align: left;

@@ -1,7 +1,6 @@
 import type { BadgeReader } from "../schedules/jobBadges";
 import {
-  closestCenter, DndContext, pointerWithin, DragOverlay, KeyboardSensor, PointerSensor, rectIntersection, useDroppable, useSensor, useSensors,
-  type CollisionDetection, type DragEndEvent, type DragOverEvent, type DragStartEvent, type Over, type KeyboardCoordinateGetter,
+  DndContext, DragOverlay, KeyboardSensor, PointerSensor, useDroppable, useSensor, useSensors, type DragEndEvent, type DragOverEvent, type DragStartEvent, type Over, type KeyboardCoordinateGetter,
 } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -18,6 +17,7 @@ import { usePhone } from "../../hooks/usePhone";
 import { toast } from "../../components/toast";
 import { useCardWindow, WINDOW_MIN } from "../../hooks/useCardWindow";
 import { shipLeaveMs, snapLeaving, tokenMs } from "../ship/shipFx";
+import { collision, isTile } from "./dropTarget";
 import { SteadyDrop } from "./steadyDrop";
 
 const COLLAPSED_KEY = "ckanban.collapsedColumns";
@@ -333,8 +333,10 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
   /** A search matched cards elsewhere but none here: the tile folds to its header, so the matches come up the page. */
   noMatch?: boolean;
 }) {
-  // Need me takes no drops: it is a view of what waits on you, with no status to give a card.
-  const { setNodeRef, isOver } = useDroppable({ id: `col:${id}`, data: { status: id, column: id }, disabled: id === "review" });
+  // Need me takes no drops: it is a view of what waits on you, with no status to give a card. It is still measured, so a
+  // card let go over it stays put (Board onDragEnd) and its hidden cards are known to be out of sight (dropTarget.ts).
+  const { setNodeRef, isOver: over } = useDroppable({ id: `col:${id}`, data: { status: id, column: id } });
+  const isOver = over && id !== "review";
   const all = [...tickets, ...queue];
   const needYou = id === "review" ? 0 : all.filter((t) => t.attention).length;
   // Done counts the cards it hasn't loaded yet too.
@@ -537,23 +539,6 @@ const keyboardCoordinates: KeyboardCoordinateGetter = (event, args) => {
   return { x: next.left + (next.width - rect.width) / 2, y: next.top + 70 };
 };
 
-const isTile = (id: unknown) => /^(col|mini):/.test(String(id));
-// Prefer whatever is under the pointer (a card beats its tile); fall back to nearest card.
-const collision: CollisionDetection = (args) => {
-  // Keyboard drags have no pointer: take what the moved card overlaps most (a card, else the tile).
-  if (!args.pointerCoordinates) {
-    const overlap = rectIntersection(args);
-    if (overlap.length) return [overlap[0]];
-    return closestCenter(args);
-  }
-  const hits = pointerWithin(args);
-  if (hits.length) {
-    const card = hits.find((h) => !isTile(h.id));
-    return [card ?? hits[0]];
-  }
-  return closestCenter(args);
-};
-
 /** Phones: the small tile left open, kept while the Board tab is closed (Ask or Team unmount it). Per board, this tab only. */
 const phoneSpot: { slug?: string; open: Status | null } = { open: null };
 
@@ -570,6 +555,11 @@ const AUTO_SCROLL = { threshold: { x: 0, y: 0.15 }, acceleration: 12 };
 type DropAim = { tile: string | null; over: Over };
 const aimOf = (over: Over | null): DropAim | null =>
   over ? { over, tile: (over.data.current as { column?: string } | undefined)?.column ?? (isTile(over.id) ? String(over.id) : null) } : null;
+/** The tile on screen at a spot, seen through the card being dragged. */
+const tileAt = (p: { x: number; y: number }): string | null => {
+  const tile = document.elementsFromPoint?.(p.x, p.y).map((e) => e.closest(".board .column, .board .bento-mini")).find(Boolean);
+  return (tile && /\bcol-(\w+)/.exec(tile.className)?.[1]) ?? null;
+};
 /** Is the spot on the phone's small tiles (Planning, Backlog, Done)? */
 const onMinis = (p: { x: number; y: number }) => {
   const r = document.querySelector(".board .bento-minis")?.getBoundingClientRect();
@@ -687,7 +677,10 @@ export function Board({ tickets, loading = false, onOpen, onMove, onAdd, filtere
     const s = (steady.current = new SteadyDrop<DropAim>());
     const start = e.activatorEvent as Partial<PointerEvent>;
     if (typeof start.clientX === "number" && typeof start.clientY === "number") s.move({ x: start.clientX, y: start.clientY });
-    const move = (ev: PointerEvent) => s.move({ x: ev.clientX, y: ev.clientY });
+    const move = (ev: PointerEvent) => {
+      const at = { x: ev.clientX, y: ev.clientY };
+      s.move(at, tileAt(at));
+    };
     const scroll = () => s.scroll();
     window.addEventListener("pointermove", move, { passive: true });
     document.addEventListener("scroll", scroll, { capture: true, passive: true });
@@ -766,8 +759,21 @@ export function Board({ tickets, loading = false, onOpen, onMove, onAdd, filtere
   const pickMini = (id: Status) => {
     handled.current = key;
     phoneOrigin.current = undefined;
-    setPhoneOpen((o) => (o === id ? null : id));
+    const next = phoneOpen === id ? null : id;
+    opening.current = next;
+    setPhoneOpen(next);
   };
+  // A tapped tile's list opens under the row, which often sits at the bottom of the screen: bring the row to the top, so
+  // the list starts in view and a second tap closes it. Done has nothing to show until its first cards load (they load
+  // once its end is on screen), so it is brought up again when they land, unless the user scrolled meanwhile.
+  const opening = useRef<Status | null>(null);
+  const waitsForCards = !byColumn.get("done")?.length && (done?.more ?? 0) > 0;
+  useEffect(() => {
+    if (!phoneOpen || opening.current !== phoneOpen) return;
+    if (phoneOpen !== "done" || !waitsForCards) opening.current = null;
+    document.querySelector(".board .bento-minis")?.scrollIntoView?.({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" });
+  }, [phoneOpen, waitsForCards]);
+  const userScrolled = () => { opening.current = null; };
   useLayoutEffect(() => {
     // Both the tile controls and the command bar update the saved set.
     if (lastCollapsed.current !== collapsed) {
@@ -840,7 +846,7 @@ export function Board({ tickets, loading = false, onOpen, onMove, onAdd, filtere
   return (
     <DndContext accessibility={ACCESSIBILITY} sensors={sensors} collisionDetection={collision} autoScroll={autoScroll}
       onDragStart={onDragStart} onDragOver={onDragOver} onDragEnd={onDragEnd} onDragCancel={endDrag}>
-      <main className={`board bento${fadeIn ? " fade-in" : ""}${dragId ? " dragging" : ""}`}>
+      <main className={`board bento${fadeIn ? " fade-in" : ""}${dragId ? " dragging" : ""}`} onTouchMove={userScrolled} onWheel={userScrolled}>
         {phone ? <>
           {columnOf("review")}
           {columnOf("in_progress")}

@@ -12,4 +12,6 @@ Each seated teammate has a 28px round face with a state mark, a visible handle a
 
 Components are PascalCase `.tsx`, the rest camelCase. Unit tests sit next to their source (`*.test.ts`).
 
-Dragging keeps the drop on the tile the user aimed at (`steadyDrop.ts`): a tile the board scrolled under a still finger doesn't take it until the finger moves, and on phones edge scrolling pauses while the finger is on the small tiles.
+Dragging keeps the drop on the tile the user aimed at (`steadyDrop.ts`): a tile the board scrolled under a still finger doesn't take it until the finger moves (the tile it last moved onto always does), and on phones edge scrolling pauses while the finger is on the small tiles. A list's cards that are scrolled out of sight never take a drop meant for the tile the user sees there (`dropTarget.ts`).
+
+On phones, tapping a small tile scrolls the row of tiles to the top, so the list that opens under it starts in view (`Board.tsx`, `opening`).

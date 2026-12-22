@@ -73,3 +73,26 @@ test("keyboard drags (no pointer) drop where the card is", () => {
   s.over(busy);
   expect(s.drop(busy)).toEqual(busy);
 });
+
+test("the tile the pointer moved onto takes the drop, though the board scrolled before the drag reported it", () => {
+  // The board still scrolls its last pixels as the pointer comes to rest on Done; Need me was under it until then.
+  const s = new SteadyDrop();
+  s.move({ x: 100, y: 180 }, "review");
+  s.over({ tile: "review" });
+  s.scroll();
+  s.move({ x: 100, y: 250 }, "done");
+  s.scroll();
+  s.over({ tile: "done" });
+  expect(s.drop({ tile: "done" })?.tile).toBe("done");
+});
+
+test("a tile that slides under the pointer after its last move still doesn't take the drop", () => {
+  const s = new SteadyDrop();
+  s.move({ x: 100, y: 180 }, "done");
+  s.over({ tile: "done" });
+  s.scroll();
+  // A trembling finger is not a move, whatever lies under it by now.
+  s.move({ x: 103, y: 182 }, "in_progress");
+  s.over({ tile: "in_progress" });
+  expect(s.drop({ tile: "in_progress" })?.tile).toBe("done");
+});

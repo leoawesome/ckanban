@@ -19,10 +19,15 @@ export class SteadyDrop<A extends Aim = Aim> {
   private pointer: Spot | null = null;
   /** Where the finger was when the board first scrolled under it; null once it moved on. */
   private scrolledAt: Spot | null = null;
+  /** The tile under the finger when it last moved: it takes the drop even when the board scrolls before `over` tells. */
+  private movedOnto: string | null = null;
 
-  move(p: Spot) {
+  /** The finger moved to `p`, onto `tile` (null: none, or not known). */
+  move(p: Spot, tile: string | null = null) {
     this.pointer = p;
-    if (this.scrolledAt && Math.hypot(p.x - this.scrolledAt.x, p.y - this.scrolledAt.y) >= STILL_PX) {
+    const moved = !this.scrolledAt || Math.hypot(p.x - this.scrolledAt.x, p.y - this.scrolledAt.y) >= STILL_PX;
+    if (moved) this.movedOnto = tile;
+    if (this.scrolledAt && moved) {
       // The finger moved: what is under it now is what it aims at.
       this.scrolledAt = null;
       this.held = this.current;
@@ -40,7 +45,7 @@ export class SteadyDrop<A extends Aim = Aim> {
 
   over(aim: A | null) {
     this.current = aim;
-    const slid = this.scrolledAt && this.held && (aim?.tile ?? null) !== this.held.tile;
+    const slid = this.scrolledAt && this.held && (aim?.tile ?? null) !== this.held.tile && !(aim?.tile && aim.tile === this.movedOnto);
     if (!slid) this.held = aim;
   }
 
