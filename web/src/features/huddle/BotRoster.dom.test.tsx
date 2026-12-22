@@ -40,7 +40,7 @@ test("four checks on one bot, a second bot, removal and limits", async () => {
   const click = (selector: string, i: number) => act(async () => { document.querySelectorAll<HTMLElement>(selector)[i].click(); });
   for (let i = 0; i < 4; i++) await click(".br-list input", i);
   expect(rows).toEqual(roster);
-  expect(document.body.textContent).toContain("4 sessions");
+  expect(document.body.textContent).toContain("4 seats");
   await click("[aria-pressed]", 1);
   await click(".br-list input", 0);
   expect(rows[4]).toEqual({ botId: bots[1].botId, roleId: "designer" });
@@ -72,7 +72,7 @@ test("saved setup survives editor save and reload, historical instructions and m
   await act(async () => document.querySelector<HTMLButtonElement>(".form-actions .primary")!.click());
   expect(saved?.roster).toEqual(draft.roster);
   const loaded = applyTemplate(rosterDraft<RosterEntry>([]), JSON.parse(JSON.stringify(saved)));
-  expect(sessions(loaded)).toBe("5 sessions");
+  expect(sessions(loaded)).toBe("5 seats");
   expect(loaded.rows[4]).toMatchObject(custom);
   expect(personChips(loaded.rows, [], new Set()).some(c => c.isNew)).toBe(false);
   act(() => root.unmount());

@@ -128,7 +128,7 @@ export function TeamSquads({ slug, squads, loading, filtered, presets, usage, st
     return (
       <div className="tm-pane tm-edit tt-edit form" onKeyDown={noSubmit}>
         <div className="tm-head"><h3>{title}</h3></div>
-        {editing.fromCard && <p className="muted small tt-edit-note">Save these sessions for another ticket. Ticket focus stays in this room.</p>}
+        {editing.fromCard && <p className="muted small tt-edit-note">Save these seats for another ticket. Ticket focus stays in this room.</p>}
         <div className="row two">
           <label>
             Name
@@ -165,7 +165,7 @@ export function TeamSquads({ slug, squads, loading, filtered, presets, usage, st
             placeholder="How teammates report, e.g. one finding per line: [MUST|SHOULD|COULD] file:line - problem - fix. Report to @facilitator." />
         </label>
         {editing.fromCard && draft.roster.rows.some(r => !r.botId) &&
-          <p role="status">Older sessions may contain private text. Enter custom instructions again using Custom role. The original room stays unchanged.</p>}
+          <p role="status">Older seats may contain private text. Enter custom instructions again using Custom role. The original room stays unchanged.</p>}
         <BotRoster data={data} draft={draft.roster} setDraft={roster => set({ roster })} squad disabled={working} />
         {(draftError(draft.roster) || rosterProblem(draft.roster, data)) && <p role="status">{draftError(draft.roster) || rosterProblem(draft.roster, data)}</p>}
         <div className="tm-scope">

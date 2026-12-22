@@ -262,7 +262,7 @@ export function BotRoutines({ slug, id, refresh, boardName }: { slug: string; id
                 {sources(names, r.details)}
                 {r.usage && (
                   <small>
-                    {r.usage.model} {r.usage.tokens != null && r.usage.tokens + " tokens"}{" "}
+                    {r.usage.model}{" "}
                     {r.usage.cost_usd != null && "$" + r.usage.cost_usd}
                   </small>
                 )}

@@ -681,7 +681,7 @@ function SaveAsSquad({ slug, huddle: h, onClose, onOpenTeam }: { slug: string; h
     return () => { active = false; };
   }, [slug, h.id, retry]);
   return <Modal title="Save as squad" onClose={onClose}>
-    {error ? <><p role="alert">{error}</p><button className="btn" onClick={() => { setError(""); setRetry(retry + 1); }}>Retry</button></> : "Loading sessions…"}
+    {error ? <><p role="alert">{error}</p><button className="btn" onClick={() => { setError(""); setRetry(retry + 1); }}>Retry</button></> : "Loading seats…"}
   </Modal>;
 }
 

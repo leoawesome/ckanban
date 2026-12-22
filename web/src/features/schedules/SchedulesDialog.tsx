@@ -299,7 +299,6 @@ export function SchedulesDialog({ head, scope: shown, boards: known, onDirty, ro
             </div>
             {!done && s.teammateGone && <div className="mcp-msg" role="status">{whoWarning({ ...whoOf(s), teammate: s.teammate && whoData.handle(s.teammate) || null }, whoData.ais, { teammateGone: true, clock: clockTime })}</div>}
             <ModelWarningBanner warning={warn} onSwitch={(model) => act(`model:${itemKey(s)}`, () => api.updateSchedule(s.board, s.id, { model }))} />
-            <p>{s.cron}</p>
             <h3>{s.title}</h3>
             <TicketText noTitle text={s.body} />
       </div>

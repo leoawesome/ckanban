@@ -117,7 +117,7 @@ export function BotEditor({
             <h3>After saving</h3>
             <AccessList value={preview.to} />
             <p>
-              Changing Agent starts a fresh session with a short handover from this board. Home chat, Soul and Memory stay
+              After an Agent change, {label} starts fresh with a short handover from this board. Home chat, Soul and Memory stay
               with {label}. New work and schedules following this teammate use the new Agent across boards. Active work and other
               chats keep theirs.
             </p>
@@ -533,7 +533,7 @@ export function BotProfile({ slug, id, ais, refreshTeam, onMemory, head, now, ch
           }}
           saved={() => {
             close();
-            setNotice("Profile saved. Agent changes start a new session with a handover on your next message.");
+            setNotice("Profile saved. After an Agent change, your next message starts fresh with a handover.");
             reload();
             refreshTeam();
           }}

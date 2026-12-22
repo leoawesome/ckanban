@@ -77,7 +77,7 @@ function AgentRow({ slug, ticketId, agent: a, chatId }: { chatId?: string; slug:
             <span className="agent-meta" title={`Started ${fullTime(a.startedAt)}${a.background ? " · in the background" : ""}`}>
               {time}{a.stepCount > 0 && ` · ${a.stepCount} step${a.stepCount === 1 ? "" : "s"}`}
             </span>
-            {quiet && <span className="agent-quiet" title="Time since this helper's last step: a long wait (a build, tests, a sleep) or a stuck helper">{quiet}</span>}
+            {quiet && <span className="agent-quiet" title="Time since the last step here: a long wait (a build, tests, a sleep), or it is stuck">{quiet}</span>}
           </span>
         </summary>
         {open && (

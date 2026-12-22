@@ -218,7 +218,7 @@ export const rowHandle = (r: EntryLike) => handleBase(r.handle?.trim() || r.pres
 /** What's wrong with a draft before Start, or null. */
 export function draftError(d: Draft<any, any>, max = DEFAULT_MAX): string | null {
   if (!d.rows.length) return "Add at least one role.";
-  if (d.rows.some(r => r.unavailable)) return "Replace or remove unavailable sessions.";
+  if (d.rows.some(r => r.unavailable)) return "Replace or remove unavailable seats.";
   if (d.rows.some(r => r.botId && !r.roleId && r.prompt !== undefined && (!r.role?.trim() || !r.prompt?.trim()))) return "Enter a role and instructions.";
   if (d.rows.some((r) => !r.botId && !r.preset && !r.role?.trim())) return "Name each custom role.";
   if (draftSize(d) > max) return `That's ${draftSize(d)} people with the one at the desk, over the limit of ${max}.`;

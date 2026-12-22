@@ -242,7 +242,7 @@ test("session viewer helpers: model names, meta line, tool icons, merging a refr
   const agent = { kind: "agent", live: false, status: "stopped", sessionId: "s" };
   expect(sessionState({ ...agent, live: true }, false)).toBe("Live");
   expect(sessionState(agent, true)).toBe("Stopped · the huddle is closed; its steps stay viewable");
-  expect(sessionState({ ...agent, sessionId: null }, false)).toContain("No session yet");
+  expect(sessionState({ ...agent, sessionId: null }, false)).toContain("No steps yet");
   expect(sessionState({ ...agent, kind: "ticket-main" }, false)).toContain("ticket's own chat");
 });
 

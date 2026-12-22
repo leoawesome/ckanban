@@ -285,9 +285,23 @@ fn pad(s: &str) -> String {
     if n.len() < 2 { format!("0{n}") } else { n }
 }
 
-static DAYS_LIST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-7](,[0-7])*$").unwrap());
+static DAYS_LIST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-7](-[0-7])?(,[0-7](-[0-7])?)*$").unwrap());
 
-/// `describeCron`: a plain-English summary for the common shapes, else `Cron: <expression>`.
+/// The times of day for a fixed minute: "at 09:30, 15:30" for a list of hours, "hourly from 09:00 to 17:00" for a range.
+fn times(m: &str, h: &str) -> Option<String> {
+    if !digits(m) {
+        return None;
+    }
+    let clock = |h: &str| format!("{}:{}", pad(h), pad(m));
+    if let Some((a, b)) = h.split_once('-').filter(|(a, b)| digits(a) && digits(b)) {
+        return Some(format!("hourly from {} to {}", clock(a), clock(b)));
+    }
+    let hours: Vec<&str> = h.split(',').collect();
+    hours.iter().all(|h| digits(h)).then(|| format!("at {}", hours.iter().map(|h| clock(h)).collect::<Vec<_>>().join(", ")))
+}
+
+/// `describeCron`: a plain-English summary for the common shapes, else "Custom times" (users never see the raw
+/// expression here; the schedule's form shows it for editing).
 pub fn describe(expr: &str) -> String {
     let trimmed = crate::runs::js::trim(expr);
     let src = macro_of(&trimmed.to_lowercase()).unwrap_or(trimmed).to_string();
@@ -298,7 +312,7 @@ pub fn describe(expr: &str) -> String {
     let (m, h, dom, mon, dow) = (get(0).unwrap_or(""), get(1), get(2), get(3), get(4));
     let is = |v: Option<&str>, s: &str| v == Some(s);
     let step = |s: Option<&str>| s.and_then(|s| s.strip_prefix("*/")).filter(|d| digits(d)).map(str::to_string);
-    let at = if digits(m) && h.is_some_and(digits) { Some(format!("{}:{}", pad(h.unwrap()), pad(m))) } else { None };
+    let at = h.and_then(|h| times(m, h));
     let days = |s: &str| -> Option<String> {
         if s == "1-5" {
             return Some("Weekdays".into());
@@ -309,7 +323,16 @@ pub fn describe(expr: &str) -> String {
         if !DAYS_LIST.is_match(s) {
             return None;
         }
-        Some(format!("Every {}", s.split(',').map(|d| DAY_NAMES[(d.parse::<usize>().unwrap_or(0)) % 7]).collect::<Vec<_>>().join(", ")))
+        let mut names = Vec::new();
+        for part in s.split(',') {
+            let (a, b) = part.split_once('-').unwrap_or((part, part));
+            let (a, b) = (a.parse::<usize>().ok()?, b.parse::<usize>().ok()?);
+            if a > b {
+                return None;
+            }
+            names.extend((a..=b).map(|d| DAY_NAMES[d % 7]));
+        }
+        Some(format!("Every {}", names.join(", ")))
     };
     let rest_any = is(dom, "*") && is(mon, "*") && is(dow, "*");
     if src == "* * * * *" {
@@ -335,10 +358,10 @@ pub fn describe(expr: &str) -> String {
         && is(mon, "*")
     {
         if is(dow, "*") {
-            return format!("Every day at {at}");
+            return format!("Every day {at}");
         }
         if let Some(d) = dow.and_then(days) {
-            return format!("{d} at {at}");
+            return format!("{d} {at}");
         }
     }
     if let Some(at) = &at
@@ -346,9 +369,9 @@ pub fn describe(expr: &str) -> String {
         && is(mon, "*")
         && is(dow, "*")
     {
-        return format!("Monthly on day {} at {at}", dom.unwrap());
+        return format!("Monthly on day {} {at}", dom.unwrap());
     }
-    format!("Cron: {src}")
+    "Custom times".into()
 }
 
 /// `GET /api/cron/preview?expr=...`: whether the expression is valid, its summary and its next three fire times.
@@ -381,5 +404,18 @@ mod tests {
         assert_eq!(describe("5 */2 * * *"), "Every 2 hours at :05");
         assert_eq!(describe("0 9 1 * *"), "Monthly on day 1 at 09:00");
         assert_eq!(describe("0 9 * * 1,3"), "Every Monday, Wednesday at 09:00");
+    }
+
+    #[test]
+    fn describes_several_times_a_day_without_raw_cron() {
+        assert_eq!(describe("30 9,15,22 * * *"), "Every day at 09:30, 15:30, 22:30");
+        assert_eq!(describe("0 9,17 * * 1-5"), "Weekdays at 09:00, 17:00");
+        assert_eq!(describe("0 9-17 * * *"), "Every day hourly from 09:00 to 17:00");
+        assert_eq!(describe("0 9 * * 1-3"), "Every Monday, Tuesday, Wednesday at 09:00");
+        assert_eq!(describe("0 9 * * 0,2-3"), "Every Sunday, Tuesday, Wednesday at 09:00");
+        // No plain words for the shape: never the raw expression.
+        for odd in ["0 9 15 6 *", "1,7 * * * *", "0 9 * * 5-2", "0 9 * * 8", "@reboot", ""] {
+            assert_eq!(describe(odd), "Custom times", "{odd}");
+        }
     }
 }

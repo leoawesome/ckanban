@@ -186,7 +186,7 @@ export function FaceStrip({ h, seats, open, onOpen, speaking = null }: {
             </span>
             <span className="hd-strip-text">
               <b>@{s.p.handle}{s.p.botId && " · " + s.p.role}</b>
-              {s.p.botId && <small>{aiName(s.p.ai?.now.provider)} · Session {h.participants.filter(p => p.kind === "agent").findIndex(p => p.handle === s.p.handle) + 1}</small>}
+              {s.p.botId && <small>{aiName(s.p.ai?.now.provider)} · Seat {h.participants.filter(p => p.kind === "agent").findIndex(p => p.handle === s.p.handle) + 1}</small>}
               <small className={s.v.tone}>{talk ? "speaking · " : ""}{s.v.status}</small>
             </span>
           </button>

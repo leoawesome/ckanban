@@ -112,7 +112,7 @@ export function MeetingSheet({ slug, ticketId, onStarted, onLook, onMore, onClos
           </div>
         )}
         {o && pick === "" && hand.length >= HAND_MAX && <p className="dk-note" role="status">{`${HAND_MAX} is the most that fit in one meeting.`}</p>}
-        {group && group.of > 0 && <p className="dk-note">{group.of} session{group.of === 1 ? "" : "s"} · {group.people.map(p => "@" + p.handle + (p.role && p.role !== p.name ? " · " + p.role : "")).join(", ")}. Each session uses its agent’s plan.</p>}
+        {group && group.of > 0 && <p className="dk-note">{group.of} seat{group.of === 1 ? "" : "s"} · {group.people.map(p => "@" + p.handle + (p.role && p.role !== p.name ? " · " + p.role : "")).join(", ")}. Each seat uses its agent’s plan.</p>}
         <button type="button" className="link-btn dk-more-form" onClick={go(() => onMore(squad?.name))}>Change who does what, or the spending limit</button>
       </div>
       <div className="dk-foot">

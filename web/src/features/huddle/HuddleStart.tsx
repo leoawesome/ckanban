@@ -85,7 +85,7 @@ export function StartHuddle({ slug, ticket, tickets, onError, onBack, onStarted,
         </label>
         {!!templates?.length && (
           <div className="hs-field hs-squad">
-            <span className="hs-label">Squad <span className="hs-hint">saved sessions</span></span>
+            <span className="hs-label">Squad <span className="hs-hint">saved seats</span></span>
             <SquadPicker templates={templates} draft={draft} setDraft={setDraft} disabled={busy} quiet />
           </div>
         )}
