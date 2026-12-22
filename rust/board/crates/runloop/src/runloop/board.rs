@@ -193,6 +193,8 @@ pub struct RunLoopOptions {
     pub claude_bin: String,
     /// Pause before the one automatic retry after a passing API error.
     pub retry_delay_ms: u64,
+    /// How often a schedule's ticket tries again while the online copy can't be reached (`online_wait.rs`).
+    pub online_retry_ms: f64,
     /// Stall watchdog time, overriding the board's stallMinutes (tests).
     pub stall_ms: Option<u64>,
     /// How long ask_ticket waits for an answer.
@@ -219,6 +221,7 @@ impl RunLoopOptions {
         RunLoopOptions {
             claude_bin: claude_bin.into(),
             retry_delay_ms: crate::runs::retry::RETRY_DELAY_MS,
+            online_retry_ms: super::online_wait::RETRY_MS,
             stall_ms: None,
             ask_timeout_ms: 5 * 60_000,
             key_env: Arc::new(|_| BTreeMap::new()),
@@ -231,9 +234,14 @@ impl RunLoopOptions {
         }
     }
 
-    /// From the environment, as the daemon reads it: `CKANBAN_CLAUDE_BIN` (else `claude`).
+    /// From the environment, as the daemon reads it: `CKANBAN_CLAUDE_BIN` (else `claude`), `CKANBAN_ONLINE_RETRY_MS`
+    /// (tests).
     pub fn from_env() -> Self {
-        RunLoopOptions::new(std::env::var("CKANBAN_CLAUDE_BIN").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "claude".into()))
+        let mut o = RunLoopOptions::new(std::env::var("CKANBAN_CLAUDE_BIN").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "claude".into()));
+        if let Some(ms) = std::env::var("CKANBAN_ONLINE_RETRY_MS").ok().and_then(|v| v.parse::<f64>().ok()).filter(|n| *n > 0.0) {
+            o.online_retry_ms = ms;
+        }
+        o
     }
 }
 
@@ -301,6 +309,8 @@ pub struct RunLoop {
     pub(super) work_now: Mutex<Option<(super::teammate::WorkKey, Arc<super::teammate::WorkNow>)>>,
     /// Chat guests working or waiting, by `<board>/<ticket>/<guest>` (`guest.rs`).
     pub(super) guest_jobs: Mutex<HashMap<String, super::guest::Slot>>,
+    /// The latest try of each ticket that waits for the online copy, by "slug/id" (`online_wait.rs`).
+    pub(super) online_tries: Mutex<HashMap<String, super::online_wait::Try>>,
 }
 
 /// A notice only on this Mac: (title, body, board, ticket a click opens).
@@ -405,6 +415,7 @@ impl RunLoop {
             catalog: std::sync::OnceLock::new(),
             team: std::sync::OnceLock::new(),
             guest_jobs: Mutex::new(HashMap::new()),
+            online_tries: Mutex::new(HashMap::new()),
             work_now: Mutex::new(None),
         })
     }
@@ -1230,6 +1241,14 @@ impl RunLoop {
             && let Some(t) = &t
         {
             p.extend(self.conversation_mark(slug, t));
+        }
+        // A message starts it: the ticket no longer waits for the online copy by itself.
+        if chat.as_ref().is_some_and(|c| !c.quiet)
+            && let Some(t) = &t
+        {
+            for (k, v) in crate::index::desk::leave_online(&t.json) {
+                p.entry(k).or_insert(v);
+            }
         }
         // Whatever starts the ticket's work again takes the messages that waited for the teammate along.
         let takes_held = chat.as_ref().is_none_or(|c| !c.quiet) && t.as_ref().is_some_and(|t| crate::index::desk::held(&t.json) > 0);

@@ -88,6 +88,9 @@ pub fn worktree_dir(board_path: &Path, slug: &str, id: &str) -> PathBuf {
 type Fetch = Shared<BoxFuture<'static, Result<String, String>>>;
 static FETCHES: LazyLock<Mutex<HashMap<(PathBuf, String), Fetch>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
+/// How the reason starts when origin can't be reached (`latest_base`): the run loop knows this failure by it.
+pub const UNREACHABLE: &str = "Couldn't reach the online copy of your project";
+
 /// `latestBase`: brings origin's copy of the base branch up to date and returns the ref new ticket branches start from
 /// (`origin/<base>`). Only remote-tracking refs change. Falls back to the local base when origin has no such branch.
 /// Err (the user-facing reason) when origin can't be reached.
@@ -146,7 +149,7 @@ async fn fetch_base(repo: &Path, base: &str, timeout: Duration) -> Result<String
             .map(str::to_string)
             .unwrap_or_else(|| format!("git fetch exited with {}", r.code));
         return Err(format!(
-            "Couldn't reach the online copy of your project to get its latest version (offline or signed out?). Check your connection or sign in, then send a message to retry.\n\n{last}"
+            "{UNREACHABLE} to get its latest version (offline or signed out?). Check your connection or sign in, then send a message to retry.\n\n{last}"
         ));
     }
     let origin = format!("origin/{name}");

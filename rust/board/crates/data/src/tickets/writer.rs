@@ -856,6 +856,7 @@ impl Tickets {
             {
                 clean.insert("queued".into(), q);
             }
+            clean.extend(crate::index::desk::leave_online(&current.json));
             if truthy(current.get("waitsForStart")) {
                 clean.insert("waitsForStart".into(), Value::Bool(false));
             }

@@ -1186,6 +1186,12 @@ What a fire does with it:
   (`{provider, why, limit, resetAt, since}`, `lastActivity` = `why`). The board checks every 30 seconds.
   History records why it waited. The ticket starts once its AI can run. Old account waits use the normal AI check.
   A reset time the user set still applies.
+- A ticket whose first start can't fetch the project's latest version (its online copy can't be reached) goes back to
+  Ready with `waitsForAi` (`{provider, online: true, why, since, until, error}`, `lastActivity` = `why`) and no outcome.
+  The board tries again every minute and starts it once the fetch works, until 4 hours after the schedule was due
+  (`scheduleDue`, a run started by hand: when it was started). Then it ends in Review, `blocked`, with the message any
+  other ticket gets at once. A message, a stop or a move ends the wait. The chat gets one note when it begins and one
+  when it ends. Nobody rests meanwhile: a message isn't kept, it starts the ticket.
 - A teammate that no longer exists: no ticket; an `error` History entry `Didn't run: @x no longer exists` and
   `lastError` with the same words.
 - Renaming a teammate (`POST /huddle-presets/:name/rename`) rewrites `teammate` on every schedule that names it, on the

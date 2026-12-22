@@ -515,10 +515,10 @@ impl Schedules {
         let _naming = self.d.tickets.team().map(|t| t.naming());
         let _g = self.fire_lock.lock();
         let s = self.get_schedule(slug, id)?;
-        Ok(self.fire(slug, &s, "manual", by))
+        Ok(self.fire(slug, &s, "manual", self.now(), by))
     }
 
-    fn fire(&self, slug: &str, s: &Obj, trigger: &str, by: Option<&str>) -> Value {
+    fn fire(&self, slug: &str, s: &Obj, trigger: &str, due: f64, by: Option<&str>) -> Value {
         let now = self.now();
         let at = ckanban_core::time::iso(now);
         let sid = st(s, "id").to_string();
@@ -527,7 +527,7 @@ impl Schedules {
         let mut fired = false;
         let mut entry = match prev {
             Some(p) => obj(json!({ "at": at, "kind": "skipped", "trigger": trigger, "ticketId": p })),
-            None => match self.fire_ticket(slug, s, now) {
+            None => match self.fire_ticket(slug, s, now, due) {
                 Ok((tid, note)) => {
                     last_error = Value::Null;
                     fired = true;
@@ -563,8 +563,9 @@ impl Schedules {
         Value::Object(entry)
     }
 
+    /// `due`: when it should have fired (its first start may wait for the online copy until 4 hours after).
     /// The schedule's ticket (a task of its feature when it has one), and the note when it got its own card instead.
-    fn fire_ticket(&self, slug: &str, s: &Obj, now: f64) -> Result<(String, Option<String>), String> {
+    fn fire_ticket(&self, slug: &str, s: &Obj, now: f64, due: f64) -> Result<(String, Option<String>), String> {
         match self.board_folder(slug) {
             Err((false, _)) => return Err(format!("board {slug} no longer exists")),
             Err((true, p)) => return Err(format!("board folder {p} does not exist")),
@@ -600,6 +601,7 @@ impl Schedules {
                 (provider, text("model"), text("effort"))
             }
         };
+        extra.insert(desk::SCHEDULE_DUE.into(), ckanban_core::time::iso(due).into());
         let wait = provider.as_deref().and_then(|p| self.d.runs.wait_for_ai(p));
         if let Some((w, why)) = &wait {
             extra.insert("waitsForAi".into(), w.clone());
@@ -664,7 +666,7 @@ impl Schedules {
                     eprintln!("[schedules] can't save {slug}/{}: {e}", st(&s, "id"));
                     continue;
                 }
-                self.fire(&slug, &moved, trigger, None);
+                self.fire(&slug, &moved, trigger, due, None);
             }
         }
     }

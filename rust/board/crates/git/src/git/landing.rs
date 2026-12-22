@@ -359,6 +359,25 @@ impl Git {
         self.setups.lock().contains_key(&key(slug, id))
     }
 
+    /// Whether the ticket's first start would get its latest version now: does the fetch `ensure_session` does for a new
+    /// copy, and nothing else. Ok too when that start wouldn't fetch (its copy or branch is there, no online copy).
+    pub async fn reach_online(&self, slug: &str, id: &str) -> Result<(), Failure> {
+        let profile = self.ops.profile(slug).ok_or_else(|| format!("board {slug} not found"))?;
+        let path = PathBuf::from(s(&profile, "path").unwrap_or(""));
+        if repo::repo_kind(&path, false).await != RepoKind::Remote || repo::worktree_dir(&path, slug, id).exists() {
+            return Ok(());
+        }
+        if let Some(b) = self.ops.ticket(slug, id).as_ref().and_then(|t| set(t, "branch"))
+            && repo::branch_exists(&path, b).await
+        {
+            return Ok(());
+        }
+        match repo::resolve_base_branch(&path, s(&profile, "baseBranch").unwrap_or("")).await {
+            Some(base) => repo::latest_base(&path, &base, repo::FETCH_TIMEOUT).await.map(|_| ()),
+            None => Ok(()),
+        }
+    }
+
     async fn ensure_session_now(self: &Arc<Self>, slug: &str, id: &str) -> Result<Session, Failure> {
         let profile = self.ops.profile(slug).ok_or_else(|| format!("board {slug} not found"))?;
         let path = PathBuf::from(s(&profile, "path").unwrap_or(""));

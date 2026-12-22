@@ -395,10 +395,12 @@ impl RunLoop {
             super::desk::keep_legacy_ultracode(&t, old.ai, to, &mut p);
         }
         p.insert("modelGone".into(), Value::Null);
-        if !start && t.status == "ready" && t.is("waitsForAi") {
+        // One that waits for the online copy waits on, whoever sits there.
+        let waits = t.is("waitsForAi") && !desk::waits_for_online(&t.json);
+        if !start && t.status == "ready" && waits {
             p.extend(obj(json!({ "status": "review", "outcome": "stopped" })));
         }
-        if t.is("waitsForAi") {
+        if waits {
             p.extend(obj(json!({ "waitsForAi": null, "lastActivity": null })));
         }
         let mut handoff = json!({ "from": from, "to": to, "at": at, "reason": reason });

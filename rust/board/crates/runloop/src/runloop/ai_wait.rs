@@ -9,6 +9,7 @@ use serde_json::{Map, Value, json};
 
 use super::board::{RunLoop, obj};
 use super::limit::clock_time;
+use crate::index::desk;
 use crate::index::ticket::Tk;
 use crate::provider::choice::AiInfo;
 use crate::provider::{CLAUDE, provider_name};
@@ -76,11 +77,19 @@ impl RunLoop {
             // Only a ticket still in Ready waits: one the user started, moved or finished meanwhile loses the mark.
             let (waiting, moved): (Vec<Arc<Tk>>, Vec<Arc<Tk>>) = marked.into_iter().partition(|t| t.status == "ready");
             for t in moved {
+                // Its start tries the online copy right now and may go back to waiting (`online_wait`).
+                if desk::waits_for_online(&t.json) && self.is_running(&slug, &t.id) {
+                    continue;
+                }
                 self.patch_quiet(&slug, &t.id, obj(json!({ "waitsForAi": null })));
             }
             let mut freed = false;
             for t in waiting {
                 if self.is_running(&slug, &t.id) {
+                    continue;
+                }
+                if desk::waits_for_online(&t.json) {
+                    self.online_wait_tick(&slug, &t);
                     continue;
                 }
                 let w = t.get("waitsForAi").cloned().unwrap_or(Value::Null);

@@ -11,6 +11,7 @@ use super::board::{ActiveRun, RunError, RunLoop, corrupt, now_iso, obj, ts, uuid
 use super::rules;
 use super::types::Chat;
 use ckanban_core::time::{iso as iso_ms, now_ms as epoch_ms};
+use crate::index::desk;
 use crate::index::family::feature_rows;
 use crate::index::ticket::Tk;
 
@@ -67,6 +68,14 @@ impl RunLoop {
             let _ = self.tickets.cancel_slot_wait(slug, id);
             return true;
         }
+        // Waits for the online copy before its first run: it won't start by itself any more.
+        if t.status == "ready" && desk::waits_for_online(&t.json) {
+            self.note(slug, id, "Run stopped by user.");
+            let mut p = obj(json!({ "status": "review", "outcome": "stopped", "error": null }));
+            p.extend(desk::leave_online(&t.json));
+            self.patch_quiet(slug, id, p);
+            return true;
+        }
         if t.status != "in_progress" {
             return false;
         }
@@ -89,7 +98,9 @@ impl RunLoop {
             return None;
         }
         if t.status == "ready" && !self.is_running(slug, id) {
-            return self.patch_quiet(slug, id, obj(json!({ "status": "backlog" }))).map(|_| true);
+            let mut p = obj(json!({ "status": "backlog" }));
+            p.extend(desk::leave_online(&t.json));
+            return self.patch_quiet(slug, id, p).map(|_| true);
         }
         self.stop(slug, id).then_some(false)
     }
@@ -113,7 +124,9 @@ impl RunLoop {
                         tools += 1;
                     }
                 } else if o.status == "ready" {
-                    self.patch_quiet(slug, &o.id, obj(json!({ "status": "backlog" })));
+                    let mut p = obj(json!({ "status": "backlog" }));
+                    p.extend(desk::leave_online(&o.json));
+                    self.patch_quiet(slug, &o.id, p);
                     queued += 1;
                 }
             }

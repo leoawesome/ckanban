@@ -267,7 +267,7 @@ impl Schedules {
             input.insert("waitsForStart".into(), true.into());
         }
         // Nobody picked: a copy of whoever is at the main ticket's desk, as for the main ticket's own tasks.
-        let picked = ["provider", "model"].iter().any(|k| !st(&input, k).is_empty()) || input.get(crate::tickets::writer::EXTRA_FIELDS).is_some();
+        let picked = ["provider", "model"].iter().any(|k| !st(&input, k).is_empty()) || input.get(crate::tickets::writer::EXTRA_FIELDS).and_then(|x| x.get("teammate")).is_some();
         if !picked && let Some(manager) = tickets.get(slug, &place.manager_id) {
             let profile = ckanban_core::DataDir::new(self.d.root.clone()).profile(slug).map(|p| p.record.0);
             let ask = crate::tickets::task_who::TaskAsk { kind: input.get("kind").and_then(Value::as_str), ..Default::default() };

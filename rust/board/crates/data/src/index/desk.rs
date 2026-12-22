@@ -67,14 +67,38 @@ pub fn set_state_of(t: &Map<String, Value>, from: &str, to: &str, which: impl Fn
     ))
 }
 
+/// When the schedule that made the ticket was due (ISO), until the ticket's first start got its copy of the project or
+/// somebody took the ticket over: only such a start waits when the online copy can't be reached (`runloop/online_wait.rs`).
+pub const SCHEDULE_DUE: &str = "scheduleDue";
+
+/// The ticket waits for the project's online copy before its first run (`waitsForAi` with `online`). Nobody rests then:
+/// a message starts it at once.
+pub fn waits_for_online(t: &Map<String, Value>) -> bool {
+    truthy(t.get("waitsForAi").and_then(|w| w.get("online")))
+}
+
+/// What goes from the ticket when somebody takes it over (a message, a stop, a move) or its first start has its copy:
+/// from then on it no longer waits or starts by itself. Empty for any other ticket.
+pub fn leave_online(t: &Map<String, Value>) -> Map<String, Value> {
+    let mut p = Map::new();
+    if truthy(t.get(SCHEDULE_DUE)) {
+        p.insert(SCHEDULE_DUE.into(), Value::Null);
+    }
+    if waits_for_online(t) {
+        p.insert("waitsForAi".into(), Value::Null);
+        p.insert("lastActivity".into(), Value::Null);
+    }
+    p
+}
+
 /// The ticket waits for its AI before its first run (`waitsForAi`, still in Ready).
 pub fn waits_to_start(t: &Tk) -> bool {
-    t.status == "ready" && t.get("waitsForAi").is_some_and(Value::is_object)
+    waits_to_start_json(&t.json)
 }
 
 /// `waits_to_start` for fields about to be written.
 pub fn waits_to_start_json(t: &Map<String, Value>) -> bool {
-    t.get("status").and_then(Value::as_str) == Some("ready") && t.get("waitsForAi").is_some_and(Value::is_object)
+    t.get("status").and_then(Value::as_str) == Some("ready") && t.get("waitsForAi").is_some_and(Value::is_object) && !waits_for_online(t)
 }
 
 /// The ticket's work waits for a usage limit.

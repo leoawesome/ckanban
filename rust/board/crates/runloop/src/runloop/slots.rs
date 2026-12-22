@@ -271,16 +271,21 @@ impl RunLoop {
             if super::ai_wait::waits_for_ai(&t) {
                 continue;
             }
-            // Its teammate rests, or nobody is signed in: it waits and starts by itself (`ai_waits_tick`).
-            if let Some(w) = self.start_wait(slug, &t) {
-                let why = w.get("why").and_then(Value::as_str).unwrap_or("").to_string();
-                if self.patch(slug, &t.id, obj(json!({ "waitsForAi": w, "lastActivity": why }))).is_ok() {
-                    self.note(slug, &t.id, &format!("{why}."));
-                }
+            if self.wait_for_seat(slug, &t) {
                 continue;
             }
             self.start(slug, &t.id, None, None);
         }
+    }
+
+    /// Its teammate rests, or nobody is signed in: it waits and starts by itself (`ai_waits_tick`). False: it can start.
+    pub(super) fn wait_for_seat(&self, slug: &str, t: &Tk) -> bool {
+        let Some(w) = self.start_wait(slug, t) else { return false };
+        let why = w.get("why").and_then(Value::as_str).unwrap_or("").to_string();
+        if self.patch(slug, &t.id, obj(json!({ "waitsForAi": w, "lastActivity": why }))).is_ok() {
+            self.note(slug, &t.id, &format!("{why}."));
+        }
+        true
     }
 
     /// `waitForSlot`: the card waits in In Progress with its queued message(s) until `dispatch` starts it.

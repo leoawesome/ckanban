@@ -50,4 +50,5 @@ pub mod branch;
 pub mod followwork;
 pub mod handoff;
 pub mod ai_wait;
+pub mod online_wait;
 pub mod teammate;

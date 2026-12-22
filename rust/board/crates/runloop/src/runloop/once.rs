@@ -16,6 +16,7 @@ use super::rules;
 use super::done_check;
 use crate::git::landing::Session;
 use crate::git::repo::RepoKind;
+use crate::index::desk;
 use crate::index::ticket::Tk;
 use crate::prompts::types::{self as pt, RunRole};
 use crate::quickchat::text::{Draft, DraftTracker, localize_attachments};
@@ -161,8 +162,12 @@ impl RunLoop {
                     let me = self.clone();
                     let r = run.clone();
                     let _ = tokio::task::spawn_blocking(move || {
+                        let fetch = msg.starts_with(crate::git::repo::UNREACHABLE);
+                        // A schedule's first start tries again by itself for a while.
+                        if fetch && me.wait_for_online(&r, &msg) {
+                            return;
+                        }
                         me.note(&r.slug, &r.id, &format!("Could not start: {msg}"));
-                        let fetch = msg.starts_with("Couldn't reach the online copy of your project");
                         let mut p = me.end_status(&r);
                         p.extend(obj(json!({ "outcome": if fetch { "blocked" } else { "failed" }, "error": msg, "lastActivity": null })));
                         if r.chat().is_some_and(|c| c.refine()) {
@@ -181,6 +186,11 @@ impl RunLoop {
             };
             if self.shutting_down() {
                 return;
+            }
+            // A schedule's ticket has its copy of the project now: nothing waits for the online copy any more.
+            if self.get(&slug, &id).is_some_and(|t| !desk::leave_online(&t.json).is_empty()) {
+                let (me, r) = (self.clone(), run.clone());
+                let _ = tokio::task::spawn_blocking(move || me.reached_online(&r)).await;
             }
             // The AI of this run: the ticket's (fixed once it has a conversation). One the board doesn't have yet
             // ends the run with plain words.
