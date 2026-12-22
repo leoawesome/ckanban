@@ -37,7 +37,7 @@ echo '{"method":"turn/completed","params":{"threadId":"abc","turn":{"status":"co
         };
         assert!(matches!(w.available(Kind::Outside, false).await, Err(Failure::Unavailable(_))));
         assert_eq!(d.path().join("start").exists(), isolated);
-        let alert = codex_alert(&p, crate::runs::side_call::SideCallInput {
+        let alert = codex_job(&p, crate::runs::side_call::SideCallInput {
             model: Some("test".into()), system: "Decide alerts".into(),
             prompt: r#"{"question":"Private question"}"#.into(),
             json_schema: Some(serde_json::json!({"type":"object"})),

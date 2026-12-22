@@ -99,15 +99,11 @@ fn a_job_runs_on_its_teammate_s_ai_with_a_light_model() {
 }
 
 #[test]
-fn codex_cannot_take_general_small_jobs() {
-    let w = world(&["claude", "codex", "gemini"]);
-    for (job, level) in [("small", Level::Board), ("small", Level::Global)] {
-        let e = w.team.set_job("a", job, "hoot", level).unwrap_err();
-        assert!(e.status == 409 && e.message.contains("text from outside") && e.message.contains("Codex"), "{}", e.message);
-    }
-    // Named anyway (its AI was switched since, or the file was edited): passed over for the default.
-    write(&w.at("teammates.json"), json!({ "default": "claude", "jobs": { "alerts": "hoot", "small": "hoot" } }));
-    assert_eq!((w.seat(None, "alerts").name, w.seat(Some("a"), "small").name), ("hoot".into(), "claude".into()));
+fn codex_needs_an_explicit_assignment_and_grok_stays_blocked() {
+    let w = world(&["claude", "codex", "gemini", "grok"]);
+    write(&w.at("profiles/a/huddle-presets.json"), json!([{ "name":"bird", "prompt":"Help.", "provider":"grok", "providerPicked":true }]));
+    let e = w.team.set_job("a", "small", "bird", Level::Board).unwrap_err();
+    assert!(e.status == 409 && e.message.contains("Grok"));
     // The default can't either: the first other one that is set up.
     write(&w.at("teammates.json"), json!({ "default": "hoot", "jobs": {} }));
     assert_eq!(w.seat(Some("a"), "small").ai, "claude");
@@ -126,12 +122,7 @@ fn a_job_is_off_with_the_reason_when_nobody_can_do_it() {
     write(&w.at("profiles/b/huddle-presets.json"), json!([]));
     write(&w.at("teammates.json"), json!({ "default": "hoot", "jobs": { "alerts": "hoot", "small": "hoot" } }));
     assert_eq!(w.seat(None, "alerts").ai, "codex");
-    {
-        let (slug, job) = (Some("a"), "small");
-        let JobRun::Off(why) = w.run(slug, job) else { panic!("not off") };
-        assert!(why.contains("text from outside"), "{why}");
-        assert_eq!(w.team.job_of(slug, job), None);
-    }
+    assert_eq!(w.seat(Some("a"), "small").ai, "codex");
     // Nobody yet, or not moved: the older setting.
     write(&w.at("huddle-presets.json"), json!([]));
     write(&w.at("teammates.json"), json!({}));
@@ -177,7 +168,7 @@ fn deleting_changes_every_place_that_names_it_once_and_comes_back_whole() {
     assert_eq!((t.level, t.boards.clone(), t.reset, t.with_own), (Level::Global, vec!["a".to_string()], false, false));
     let h = w.team.holds(&t);
     assert!(h.default_everywhere && h.alerts && h.small && h.default_on == ["a"] && h.small_on == ["a"] && h.last_on.is_empty(), "{h:?}");
-    assert_eq!(w.team.takers(&t, Some("a"), Some("small")), ["claude", "gem"], "nobody on Codex");
+    assert_eq!(w.team.takers(&t, Some("a"), Some("small")), ["claude", "gem", "hoot"]);
     assert_eq!(w.team.takers(&t, Some("a"), None), ["claude", "gem", "hoot"]);
     let to = Takers { default: Some("claude".into()), alerts: Some("gem".into()), small: Some("claude".into()), small_on: [("a".to_string(), "gem".to_string())].into() };
     let plan = w.team.plan_removal(&t, &to).unwrap();
@@ -243,5 +234,16 @@ fn codex_can_take_alerts_without_taking_small_jobs() {
     let w = world(&["claude", "codex"]);
     w.team.set_job("a", "alerts", "hoot", Level::Global).unwrap();
     assert_eq!(w.seat(None, "alerts").ai, "codex");
-    assert!(w.team.set_job("a", "small", "hoot", Level::Global).is_err());
+    assert_eq!(w.seat(Some("a"), "small").ai, "claude");
+}
+
+#[test]
+fn codex_small_job_assignment_respects_scope() {
+    let w = world(&["claude", "codex"]);
+    w.team.set_job("a", "small", "hoot", Level::Board).unwrap();
+    assert_eq!(w.seat(Some("a"), "small").ai, "codex");
+    assert_eq!(w.seat(Some("b"), "small").ai, "claude");
+    w.team.set_job("a", "small", "hoot", Level::Global).unwrap();
+    assert_eq!(w.seat(Some("b"), "small").ai, "codex");
+    assert_eq!(w.seat(None, "alerts").ai, "claude");
 }

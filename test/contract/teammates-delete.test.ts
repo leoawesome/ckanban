@@ -73,7 +73,7 @@ async function working(slug: string, name: string, title: string) {
 }
 
 describe("jobs", () => {
-  test("the list says who does what, and Codex can watch alerts but cannot take small jobs", async () => {
+  test("the list says who does what, and Codex can watch alerts and take small jobs", async () => {
     await add("one", "coder", { provider: "codex" });
     const v = await team("one");
     const who = v.default;
@@ -82,10 +82,15 @@ describe("jobs", () => {
       { id: "small", kind: "small", title: "Small jobs", note: expect.any(String), scope: "global", off: null, who },
     ]);
     expect(mate(v, who).jobs.map((j: any) => j.id)).toEqual(["alerts", "small"]);
-    expect(mate(v, "coder")).toMatchObject({ jobs: [], outsideJobs: { can: false, alerts: true, why: expect.stringContaining("Codex") }, counts: { desks: 0, visiting: 0, meetings: 0, tasks: 0, chats: 0, needsYou: 0 } });
-    const no = await d.api("PUT", `${P("one")}/jobs`, { jobs: { small: "coder" } });
+    expect(mate(v, "coder")).toMatchObject({ jobs: [], outsideJobs: { can: true, why: null }, counts: { desks: 0, visiting: 0, meetings: 0, tasks: 0, chats: 0, needsYou: 0 } });
+    await add("one", "grok-reader", { provider: "grok" });
+    const no = await d.api("PUT", `${P("one")}/jobs`, { jobs: { small: "grok-reader" } });
     expect(no.status).toBe(409);
-    expect(no.data.error).toContain("Codex");
+    expect(no.data.error).toContain("Grok");
+    await ok("PUT", `${P("one")}/jobs`, { jobs: { small: "coder" } });
+    expect((await team("one")).jobs[1].who).toBe("coder");
+    expect((await team("two")).jobs[1].who).toBe(who);
+    await ok("PUT", `${P("one")}/jobs`, { jobs: { small: who }, scope: "global" });
     await ok("PUT", `${P("one")}/jobs`, { jobs: { alerts: "coder" } });
     expect((await team("two")).jobs[0].who).toBe("coder");
     await ok("PUT", `${P("one")}/jobs`, { jobs: { alerts: who } });
@@ -153,11 +158,11 @@ describe("deleting", () => {
     expect(h).toMatchObject({ name: "parter", label: "Parter", scope: "global", canDelete: true, why: null, default: null, leaves: { meetings: [], visits: [] } });
     expect(keys(h)).toEqual([`desk:one/${own.id}`, `desk:two/${w.id}`, `schedule:two/${sc.id}`, "small:two"]);
     expect(h.desks.find((x: any) => x.ticketId === w.id)).toMatchObject({ board: "two", boardName: "Two", title: "parts", state: "working", running: true, suggested: (await team("two")).default });
-    // Codex may take desks and alerts, but not small jobs.
-    expect(h.jobs.find((j: any) => j.key === "small:two").takers).not.toContain("coder");
+    // Codex can take a small job at handover.
+    expect(h.jobs.find((j: any) => j.key === "small:two").takers).toContain("coder");
     expect(h.desks[0].takers).toContain("coder");
     expect(h.squads.map((q: any) => [q.name, q.goes])).toEqual([["pair", false], ["alone", true]]);
-    expect(h.people.find((p: any) => p.name === "coder").outsideJobs).toContain("Codex");
+    expect(h.people.find((p: any) => p.name === "coder").outsideJobs).toBeNull();
 
     const files = () => ["huddle-presets.json", "teammates.json", "huddle-templates.json"].map((f) => readFileSync(join(d.home, f), "utf8"));
     const before = files();
@@ -165,9 +170,9 @@ describe("deleting", () => {
     expect(none.status).toBe(409);
     expect([...none.data.missing].sort()).toEqual(keys(h));
     expect(keys(none.data.handover)).toEqual(keys(h));
-    const codex = await del("one", "parter", { takers: { ...suggested(h), "small:two": "coder" } });
-    expect(codex.status).toBe(409);
-    expect(codex.data.error).toContain("text from outside");
+    const grok = await del("one", "parter", { takers: { ...suggested(h), "small:two": "grok-reader" } });
+    expect(grok.status).toBe(409);
+    expect(grok.data.error).toContain("text from outside");
     // Something new between the question and the answer is asked about too.
     const late = await schedule("one", { name: "Late", teammate: "parter" });
     const r = await del("one", "parter", { takers: suggested(h) });
@@ -570,7 +575,7 @@ test("the only teammate can't be deleted", async () => {
   try {
     const v = await only.api("GET", "/api/profiles/solo/teammates");
     // Codex keeps the alert assignment even when it is the only teammate.
-    expect(v.data.jobs).toMatchObject([{ id: "alerts", who: "lone" }, { id: "small", who: null, off: expect.stringContaining("outside") }]);
+    expect(v.data.jobs).toMatchObject([{ id: "alerts", who: "lone" }, { id: "small", who: "lone" }]);
     const h = (await only.api("GET", "/api/profiles/solo/teammates/lone/handover")).data;
     expect([h.canDelete, h.why]).toEqual([false, "@lone is the only teammate on this board. Add another one first."]);
     for (const r of [await only.api("POST", "/api/profiles/solo/teammates/lone/delete", { default: "lone" }), await only.api("DELETE", "/api/profiles/solo/huddle-presets/lone")]) {
