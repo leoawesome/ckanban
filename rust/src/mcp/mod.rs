@@ -14,6 +14,7 @@ mod huddles;
 mod js;
 mod keys;
 mod proposals;
+mod reads;
 mod schedules;
 mod text;
 mod tickets;
@@ -394,6 +395,9 @@ async fn run_tool(name: &str, a: &Value, cx: &Ctx) -> R<String> {
     if let Some(r) = proposals::run(name, a, cx).await {
         return r;
     }
+    if let Some(r) = reads::run(name, a, cx).await {
+        return r;
+    }
     err(format!("unknown tool {name}"))
 }
 
@@ -726,8 +730,8 @@ mod tests {
     #[test]
     fn tools_json_is_complete() {
         let list: Vec<Value> = serde_json::from_str(&format!("[{}]", tools_list())).unwrap();
-        assert_eq!(list.len(), 77);
-        assert_eq!(flags().len(), 77);
+        assert_eq!(list.len(), 83);
+        assert_eq!(flags().len(), 83);
         for t in &list {
             assert!(flags().contains_key(t["name"].as_str().unwrap()));
         }

@@ -202,7 +202,7 @@ fn route(hs: &Huddles, r: &Req, ais: &[crate::provider::choice::AiInfo]) -> Out 
     if rest.is_empty() {
         if m == "GET" {
             let ticket = query(r.query, "ticket");
-            return Ok((200, Value::Array(hs.list(slug, ticket.as_deref(), query(r.query, "open").as_deref() == Some("1")))));
+            return Ok((200, Value::Array(hs.list(slug, ticket.as_deref(), query(r.query, "open").as_deref() == Some("1"), query(r.query, "limit").and_then(|n| n.parse().ok())))));
         }
         if m == "POST" {
             user_only("start a huddle (propose a roster with propose_huddle instead)")?;

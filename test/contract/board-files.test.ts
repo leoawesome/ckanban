@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
+import { startMcp } from "./mcp";
 import { sh } from "./runs";
 
 let d: Daemon;
@@ -268,3 +269,35 @@ describe("version history", () => {
     expect((await d.api("POST", "/api/version-history", { path: plain })).data).toEqual({ changed: false, sha: on.data.sha, ignored: [], repo: "local" });
   });
 });
+
+test("the MCP tools list and read a ticket's output files and its changes, and nothing outside them", async () => {
+  const id = "t_inplace";
+  const m = await startMcp(d);
+  try {
+    expect((await m.call("list_ticket_files", { id })).text).toBe(`${id} has no output files.`);
+    const out = join(d.home, "profiles", B, "tickets", id, "outputs");
+    write(out, "logs/run.log", "one\ntwo\nthree\n");
+    // The same name in the project folder: the tool must read the output file.
+    write(out, "src/app.ts", "from outputs\n");
+    write(out, "photo.png", "\0\0binary");
+    expect((await m.call("list_ticket_files", { id })).text).toContain("logs/run.log  (14 bytes, ");
+    expect((await m.call("read_ticket_file", { id, name: "logs/run.log", from: 2 })).text).toBe("two\nthree");
+    expect((await m.call("read_ticket_file", { id, name: "src/app.ts" })).text).toBe("from outputs");
+    expect((await m.call("read_ticket_file", { id, name: "photo.png" })).text).toContain("it isn't a text file");
+    for (const name of [".env", "../ticket.md", ".gitignore", join(d.project, ".env"), "nope.md"]) {
+      const r = await m.call("read_ticket_file", { id, name });
+      expect({ name, isError: r.isError }).toEqual({ name, isError: true });
+      expect(r.text).not.toContain("SECRET");
+    }
+
+    const list = await m.call("get_ticket_changes", { id: "t_copy" });
+    expect(list.text).toContain("M src/app.ts  +1 -1");
+    expect(list.text).toContain("src/new.ts");
+    const one = (await m.call("get_ticket_changes", { id: "t_copy", path: "src/app.ts" })).text;
+    expect(one).toContain("-export const app = 1;\n+export const app = 2;");
+    expect((await m.call("get_ticket_changes", { id: "t_copy", path: "nope.ts" })).isError).toBe(true);
+    expect((await m.call("get_ticket_changes", { profile: P, id: "t_plain" })).text).toContain("No version history");
+  } finally {
+    await m.close();
+  }
+}, 60_000);

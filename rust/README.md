@@ -81,7 +81,8 @@ and build the same answer texts, one file per tool group (`tickets`, `workflow`,
 `schedules`); `js.rs` has what the texts need from JavaScript (UTF-16 lengths, number printing, URL encoding, local time).
 
 Every tool runs in Rust since P3 (`keys.rs`: ask_keys and backup_file, `proposals.rs`: propose_automation and
-propose_helper_rule, `artifact.rs`: read_artifact and publish_artifact, the team tools in `huddles.rs`); `ckanban-rs
+propose_helper_rule, `artifact.rs`: read_artifact and publish_artifact, `reads.rs`: automations, ticket files and changes,
+usage and the huddle list, the team tools in `huddles.rs`); `ckanban-rs
 mcp` never starts Bun. `ckanban-rs mcp install` and the Connections panel's "Use the board from Claude Code / Codex"
 register `ckanban-rs mcp` (this binary). `test/contract/mcp.test.ts` and `mcp-parity.test.ts` check it.
 

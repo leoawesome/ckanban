@@ -204,6 +204,26 @@ describe("tickets group", () => {
     expect((await user.call("create_ticket", { title: "" })).text).toBe("title is required");
   });
 
+  test("update_ticket sets model and effort for the user's own AI, not from a board run", async () => {
+    const id = await newTicket("Model pick");
+    expect((await user.call("update_ticket", { id, model: "sonnet", effort: "low" })).isError).toBe(false);
+    expect(await ticket(id)).toMatchObject({ model: "sonnet", effort: "low" });
+    expect((await user.call("update_ticket", { id, effort: "huge" })).isError).toBe(true);
+    const refused = await run.call("update_ticket", { id, model: "opus" });
+    expect(refused.isError).toBe(true);
+    expect(await ticket(id)).toMatchObject({ model: "sonnet", effort: "low" });
+    expect((await user.call("update_ticket", { id, model: "", effort: "" })).isError).toBe(false);
+    const cleared = await ticket(id);
+    expect([cleared.model ?? null, cleared.effort ?? null]).toEqual([null, null]);
+  });
+
+  test("get_usage answers with today's spend, also when the plan can't be read", async () => {
+    const r = await run.call("get_usage");
+    expect(r.isError).toBe(false);
+    expect(r.text).toMatch(/^Claude plan usage/);
+    expect(r.text).toContain("Spend today on all boards, at API prices: $");
+  });
+
   test("review keeps the sent line comments and answer_review marks them, from the ticket's own run", async () => {
     const one = { id: "c_a1", path: "src/a.ts", line: 3, code: "x()", text: "Rename this", state: "sent" };
     const two = { ...one, id: "c_b2", line: 9, text: "Log it" };
@@ -582,6 +602,13 @@ describe("huddles group", () => {
     expect((await user.call("huddle_post", { huddle, text: "hello team" })).text).toMatch(/^Posted #\d+ as @you\.$/);
     expect((await user.call("huddle_findings", { huddle, action: "add", text: "a finding" })).text).toBe("- f1 [open] a finding (by @you)");
     expect((await user.call("huddle_brief", { huddle, text: "the brief" })).text).toBe("Pinned brief updated (9 characters).");
+
+    const listed = (await user.call("list_huddles")).text;
+    expect(listed).toContain(`${huddle}  [live]  `);
+    expect(listed).toContain(`; on ${t}; started `);
+    expect(listed).toContain("@reviewer; 1 open findings");
+    expect((await user.call("list_huddles", { ticket: host })).text).toBe(`No huddles on ${host}.`);
+    expect((await user.call("list_huddles", { ticket: t, limit: 1 })).text.split("\n")).toHaveLength(1);
 
     const view = await d.api("GET", `${P}/huddles/${huddle}?limit=60`);
     expect(view.status).toBe(200);

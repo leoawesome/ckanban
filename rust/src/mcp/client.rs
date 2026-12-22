@@ -338,6 +338,32 @@ impl Client {
         self.req("POST", &format!("{}/loops/test", Self::p(slug)), Some(&json!({ "script": script, "passes": passes })), vec![]).await
     }
 
+    // What reads.rs shows.
+    pub async fn list_automations(&self, slug: &str) -> R<Value> {
+        self.get(&format!("{}/loops", Self::p(slug)), vec![]).await
+    }
+    pub async fn ticket_outputs(&self, slug: &str, id: &str) -> R<Value> {
+        self.get(&format!("{}/outputs", Self::t(slug, Some(id))), vec![]).await
+    }
+    pub async fn ticket_file(&self, slug: &str, id: &str, path: &str) -> R<Value> {
+        self.get(&format!("{}/file?path={}", Self::t(slug, Some(id)), enc(path)), vec![]).await
+    }
+    pub async fn ticket_diff(&self, slug: &str, id: &str) -> R<Value> {
+        self.get(&format!("{}/diff", Self::t(slug, Some(id))), vec![]).await
+    }
+    pub async fn plan_usage(&self) -> R<Value> {
+        self.get("/api/usage", vec![]).await
+    }
+    pub async fn today_spend(&self) -> R<Value> {
+        self.get("/api/spend", vec![]).await
+    }
+    /// The newest `limit` huddles, oldest first: a ticket's, only the open ones, or all.
+    pub async fn list_huddles(&self, slug: &str, ticket: Option<&str>, open: bool, limit: usize) -> R<Value> {
+        let ticket = ticket.map(|t| format!("&ticket={}", enc(t))).unwrap_or_default();
+        let open = if open { "&open=1" } else { "" };
+        self.get(&format!("{}/huddles?limit={limit}{ticket}{open}", Self::p(slug)), vec![]).await
+    }
+
     // Schedules and jobs.
     pub async fn list_schedules(&self, slug: &str) -> R<Value> {
         self.get(&Self::s(slug, None), vec![]).await

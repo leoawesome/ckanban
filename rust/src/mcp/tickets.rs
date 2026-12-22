@@ -255,6 +255,12 @@ async fn update_ticket(a: &Value, cx: &Ctx) -> R<String> {
     if let Some(g) = tags_list(a, "addTags")? {
         patch.insert("addTags".into(), json!(g));
     }
+    // "" goes back to the board's own. The board says who may change these (a board run may not).
+    for key in ["model", "effort"] {
+        if let Some(v) = s(a, key) {
+            patch.insert(key.into(), if trim(v).is_empty() { Value::Null } else { json!(trim(v)) });
+        }
+    }
     if js::is_true(a, "release") {
         patch.insert("parentId".into(), Value::Null);
     }
@@ -268,7 +274,7 @@ async fn update_ticket(a: &Value, cx: &Ctx) -> R<String> {
         patch.insert("tracking".into(), json!(b));
     }
     if patch.is_empty() {
-        return err("nothing to change: pass title, body, status, mode, dependsOn, needs, tags, release, showOnBoard or tracking");
+        return err("nothing to change: pass title, body, status, mode, dependsOn, needs, tags, model, effort, release, showOnBoard or tracking");
     }
     let tk = cx.client.update_ticket(&slug, req_str(a, "id")?, &Value::Object(patch), cx.run_env()).await?;
     if sh(&tk, "oneSession") == "requested" {

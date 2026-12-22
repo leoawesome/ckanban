@@ -1684,7 +1684,7 @@ are `HuddleView` (huddle.ts); participant objects never include their `token`.
 | Method | Path | Request | Success | Errors |
 |---|---|---|---|---|
 | POST | `/huddles/auto` | `{reason, trigger: "user", squad?\|template?, roster?, maxCostUsd?, topic?}` from a reply to the user in the host ticket's chat | 201 `{waiting, template, huddle}` | 403, `HuddleError` |
-| GET | `/huddles` | query `ticket?`, `open=1` | 200 huddle list (`listSliced`) | |
+| GET | `/huddles` | query `ticket?`, `open=1`, `limit?` (the newest that many, still oldest first) | 200 huddle list (`listSliced`) | |
 | POST | `/huddles` | `{ticketId, roster?, squad?\|template?, maxParticipants?, maxCostUsd?, topic?\|question?, ownerHosts?, only?, waitUntil?, confirmParallel?}`; user only; see "Huddles: a meeting called from a desk" | 201 `HuddleView` | 403, 400 no ticketId, 409 with `confirm: "run-active"` (UI source only), `HuddleError` |
 | GET | `/huddles/:hid` | query `before?`, `since?`, `limit?` | 200 `{huddle, you, result?, ...messages page}` (`result`: the merged list, on the newest page only) | `HuddleError` |
 | POST | `/huddles/:hid/messages` | `{text, kind?: "finding", status?, reason?, lessons?}` | 201 posted message | `HuddleError` |

@@ -740,14 +740,18 @@ impl Huddles {
             .collect()
     }
 
-    /// `listSliced` (off the runtime): views of the board's huddles, or only the open ones, or a ticket's.
-    pub fn list(&self, slug: &str, ticket: Option<&str>, open: bool) -> Vec<Value> {
+    /// `listSliced` (off the runtime): views of the board's huddles, or only the open ones, or a ticket's;
+    /// with `limit` the newest that many (still oldest first), so a long history isn't built for a short list.
+    pub fn list(&self, slug: &str, ticket: Option<&str>, open: bool, limit: Option<usize>) -> Vec<Value> {
         let picked = if open { self.files.open(slug) } else { self.files.index(slug) };
-        picked
+        let mut newest: Vec<_> = picked
             .iter()
+            .rev()
             .filter(|h| ticket.is_none_or(|t| s(h, "hostTicket") == t || participants(h).iter().any(|p| opt_s(p, "ticketId") == Some(t))))
-            .map(|h| self.view(slug, h))
-            .collect()
+            .take(limit.unwrap_or(usize::MAX))
+            .collect();
+        newest.reverse();
+        newest.into_iter().map(|h| self.view(slug, h)).collect()
     }
 
     /// `messages`: newest page first; `before` pages back, `since` reads forward.
@@ -3020,7 +3024,7 @@ pub(super) fn spawn_blocking(f: impl FnOnce() + Send + 'static) {
 
 impl crate::api::HuddleInfo for Huddles {
     fn list(&self, slug: &str, ticket: Option<&str>, open: bool) -> Vec<Value> {
-        Huddles::list(self, slug, ticket, open)
+        Huddles::list(self, slug, ticket, open, None)
     }
     fn seats(&self, slug: &str) -> Vec<Value> {
         Huddles::seats(self, slug)

@@ -742,7 +742,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `search_chat` | GET `{p}/chat/search?q=&ticket=&tools=1` | search earlier chat messages of a ticket |
 | `read_chat` | GET `{p}/chat/read?ref=&before=&after=` | messages around a `search_chat` hit |
 | `create_ticket` | POST `{t}` | create a ticket (optionally a main ticket that gathers others) |
-| `update_ticket` | PATCH `{t}/{id}` | change title, body, status, mode, deps, needs, tags (addTags extends the list), pinned, plan link, showOnBoard, tracking; `oneSession` from a main ticket's own run asks to run as one session |
+| `update_ticket` | PATCH `{t}/{id}` | change title, body, status, mode, deps, needs, tags (addTags extends the list), model, effort (a board run gets a 403 for these two), pinned, plan link, showOnBoard, tracking; `oneSession` from a main ticket's own run asks to run as one session |
 | `move_ticket` | PATCH `{t}/{id}` body `{status}` | move a ticket to a column |
 | `suggest_tags` | GET `{t}/{id}`, PATCH `{t}/{id}` body `{suggestedTags}` | suggest tags the user keeps or drops |
 | `answer_review` | PATCH `{t}/{id}` body `{reviewAnswers}` | mark the user's sent line comments fixed or open |
@@ -812,8 +812,14 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `delete_huddle_preset` | GET `{p}/teammates/{name}/handover`, POST `{p}/teammates/{name}/delete` | delete a teammate; while a job or desk of it has nobody, or it is the default, it changes nothing and lists each with who can take it, to answer in `takers` (and `default`); in a floating chat nothing is sent and it answers "Nothing was deleted: ..." pointing the user to the Team tab |
 | `read_artifact` | none (local Claude Code helper session) | read a claude.ai artifact's HTML |
 | `publish_artifact` | none (writes the page under `CKANBAN_OUTPUT_DIR`, local helper session) | publish an HTML page as a claude.ai artifact |
+| `list_automations` | GET `{p}/loops` | list automations with their last check; `id` shows one with its script and last items |
+| `list_ticket_files` | GET `{t}/{id}/outputs` | list a ticket's output files |
+| `read_ticket_file` | GET `{t}/{id}`, GET `{t}/{id}/file?path=<outputs folder>/<name>` | read one text file of a ticket's outputs (never another folder's), a page at a time |
+| `get_ticket_changes` | GET `{t}/{id}/diff` | a ticket's changed files, or one file's changed lines |
+| `get_usage` | GET `/api/usage`, GET `/api/spend` | Claude plan limits and today's spend per board |
+| `list_huddles` | GET `{p}/huddles?limit=[&ticket=][&open=1]` | list huddles, newest first: open ones, a ticket's, or all |
 
-77 tools in total (the table above lists every one). Huddle, huddle preset, schedule run and job calls carry `x-ckanban-source: mcp` plus `x-ckanban-run` / `x-ckanban-huddle-agent` when set; most other changing calls carry `x-ckanban-run` when in a run.
+83 tools in total (the table above lists every one). Huddle, huddle preset, schedule run and job calls carry `x-ckanban-source: mcp` plus `x-ckanban-run` / `x-ckanban-huddle-agent` when set; most other changing calls carry `x-ckanban-run` when in a run.
 
 ### Tool arguments (`tools/list`)
 
@@ -828,7 +834,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `search_chat` | `profile` string, `query`* string, `ticket` string, `includeTools` boolean | yes |
 | `read_chat` | `profile` string, `ref`* string, `before` number, `after` number | yes |
 | `create_ticket` | `profile` string, `title`* string, `body` string, `status` string (backlog\|planning\|ready\|in_progress\|review\|done), `mode` string (interview\|auto), `key` string, `dependsOn` string[], `needs` string[], `tags` string[], `kind` string (explore\|design\|build\|test\|review\|fix\|group\|round\|with_you), `partOf` string, `model` string, `effort` string (low\|medium\|high\|xhigh\|max\|none\|minimal\|ultra), `provider` string (claude\|codex\|gemini\|grok), `teammate` string, `partOfThisTicket` boolean, `main` boolean, `gather` object[], `newGroup` string |  |
-| `update_ticket` | `profile` string, `id`* string, `title` string, `body` string, `status` string (backlog\|planning\|ready\|in_progress\|review\|done), `mode` string (interview\|auto), `dependsOn` string[], `needs` string[], `tags` string[], `release` boolean, `showOnBoard` boolean, `oneSession` boolean, `addTags` string[], `tracking` boolean |  |
+| `update_ticket` | `profile` string, `id`* string, `title` string, `body` string, `status` string (backlog\|planning\|ready\|in_progress\|review\|done), `mode` string (interview\|auto), `dependsOn` string[], `needs` string[], `tags` string[], `release` boolean, `showOnBoard` boolean, `oneSession` boolean, `addTags` string[], `tracking` boolean, `model` string, `effort` string |  |
 | `suggest_tags` | `tags`* string[], `profile` string, `id` string |  |
 | `answer_review` | `answers`* object[], `profile` string, `id` string |  |
 | `follow_up` | `after` string, `at` string, `note`* string, `cancelOnReply` boolean, `profile` string |  |
@@ -898,6 +904,12 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `update_job` | `profile` string, `id`* string, `name` string, `at` string, `action` object |  |
 | `cancel_job` | `profile` string, `id`* string |  |
 | `run_job_now` | `profile` string, `id`* string |  |
+| `list_automations` | `profile` string, `id` string | yes |
+| `list_ticket_files` | `profile` string, `id`* string | yes |
+| `read_ticket_file` | `profile` string, `id`* string, `name`* string, `from` number | yes |
+| `get_ticket_changes` | `profile` string, `id`* string, `path` string, `from` number | yes |
+| `get_usage` | none | yes |
+| `list_huddles` | `profile` string, `ticket` string, `all` boolean, `limit` number | yes |
 
 ## 7. Not covered here
 

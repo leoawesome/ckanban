@@ -75,5 +75,11 @@
 {"name":"list_jobs","changes":false,"allowInRun":false,"plannerScope":false},
 {"name":"update_job","changes":true,"allowInRun":true,"plannerScope":false},
 {"name":"cancel_job","changes":true,"allowInRun":true,"plannerScope":false},
-{"name":"run_job_now","changes":true,"allowInRun":true,"plannerScope":false}
+{"name":"run_job_now","changes":true,"allowInRun":true,"plannerScope":false},
+{"name":"list_automations","changes":false,"allowInRun":false,"plannerScope":false},
+{"name":"list_ticket_files","changes":false,"allowInRun":false,"plannerScope":false},
+{"name":"read_ticket_file","changes":false,"allowInRun":false,"plannerScope":false},
+{"name":"get_ticket_changes","changes":false,"allowInRun":false,"plannerScope":false},
+{"name":"get_usage","changes":false,"allowInRun":false,"plannerScope":false},
+{"name":"list_huddles","changes":false,"allowInRun":false,"plannerScope":false}
 ]

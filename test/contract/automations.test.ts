@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Daemon, until } from "./daemon";
+import { startMcp } from "./mcp";
 import { startRoomDaemon as startDaemon } from "./huddle-bots";
 
 import { phone, writeRemoteJson } from "./phone";
@@ -276,3 +277,18 @@ describe("an automation's life", () => {
     await asUser("DELETE", `${P}/loops/${l.id}`);
   }, 60_000);
 });
+
+test("list_automations shows them to an AI, one in full with its script, and changes nothing", async () => {
+  const made = await asUser("POST", `${P}/loops`, { name: "Mail check", script: SCRIPT, everyMinutes: 30, enabled: false });
+  expect(made.status).toBe(201);
+  const m = await startMcp(d, { env: { CKANBAN_TICKET: `${SLUG}/t_x` } });
+  try {
+    expect((await m.call("list_automations")).text).toContain(`${made.data.id}  [off]  Mail check: every 30 min; last checked `);
+    const one = (await m.call("list_automations", { id: made.data.id })).text;
+    expect(one).toContain("new tickets go to: backlog; start by themselves: no");
+    expect(one).toContain("check script:\n#!/bin/bash\ncat items.jsonl");
+    expect((await m.call("list_automations", { id: "nope" })).isError).toBe(true);
+  } finally {
+    await m.close();
+  }
+}, 60_000);
