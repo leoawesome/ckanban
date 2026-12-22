@@ -1,6 +1,7 @@
 //! `src/board/learn.ts`: the board's pile of lessons, which corrections are new, matching and promotion, the board's
 //! rules file, undo by note, the side calls' answers and prompts. Plain helpers on JSON values kept in Bun's key order
-//! (the pile and the change log are Bun's files, written byte for byte alike); the daemon side is `learner.rs`.
+//! (the pile and the change log are Bun's files, written byte for byte alike); the daemon side is `learner.rs`, the
+//! weekly clean-up `clean.rs`.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
@@ -9,8 +10,9 @@ use regex::Regex;
 use serde_json::{json, Map, Value};
 
 use crate::prompts::js::slice16;
-use crate::team::memory::{RULES, RULES_CAP};
-use crate::team::notes::{note_text, parse_notes, Note, Scope, ALL_ROLES, NOTE_MAX};
+use crate::team::facts::{self, Fact};
+use crate::team::memory::RULE_MAX;
+use crate::team::notes::{note_text, parse_notes, Note, Scope, ALL_ROLES};
 pub use crate::team::notes::serialize_rules;
 
 /// Candidates seen once are dropped after this many days.
@@ -19,15 +21,8 @@ pub const EXPIRE_DAYS: f64 = 60.0;
 pub const PILE_CAP: usize = 300;
 /// Candidates a matching call is shown.
 pub const SHORTLIST: usize = 25;
-/// Changes kept in the log.
-pub const CHANGES_CAP: usize = 500;
-/// Days between tidy passes.
+/// Days between clean-ups.
 pub const TIDY_DAYS: f64 = 7.0;
-/// Days before a board the tidy couldn't bring to `RULES_CAP` is tried again.
-pub const TRIM_RETRY_DAYS: f64 = 1.0;
-/// Longest lesson an answer may give: a new one, a merge or a sharpened one (`NOTE_MAX`). A longer text is refused
-/// whole, never cut (`whole`).
-pub const MERGED_MAX: usize = NOTE_MAX;
 pub const DAY: f64 = 86_400_000.0;
 
 // ---- small JSON helpers ----
@@ -81,23 +76,12 @@ pub fn candidates_mut(pile: &mut Value) -> &mut Vec<Value> {
 
 // ---- Which corrections are new ----
 
-/// `Corrections` (lessons.ts): session entries and the follow-up tickets as JSON.
+/// What the user wrote after a ticket's run that could be a correction (`lessons::corrections`), as session entries.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Corrections {
     pub messages: Vec<Value>,
+    /// The ticket was moved back to be reworked. Said beside the messages, never read alone.
     pub reopened: bool,
-    pub changes_requested: bool,
-    /// `{ id, title }`.
-    pub follow_ups: Vec<(String, String)>,
-}
-
-impl Corrections {
-    pub fn to_json(&self) -> Value {
-        json!({
-            "messages": self.messages, "reopened": self.reopened, "changesRequested": self.changes_requested,
-            "followUps": self.follow_ups.iter().map(|(id, title)| json!({ "id": id, "title": title })).collect::<Vec<_>>(),
-        })
-    }
 }
 
 /// `e.uuid || e.at`.
@@ -106,28 +90,15 @@ fn msg_key(e: &Value) -> String {
     format!("msg:{}", if u.is_empty() { s(e, "at") } else { u })
 }
 
-/// `correctionKeys`.
+/// `correctionKeys`: each message is read once.
 pub fn correction_keys(c: &Corrections) -> Vec<String> {
-    let mut out: Vec<String> = c.messages.iter().map(msg_key).collect();
-    if c.reopened {
-        out.push("reopen".into());
-    }
-    if c.changes_requested {
-        out.push("changes".into());
-    }
-    out.extend(c.follow_ups.iter().map(|(id, _)| format!("addon:{id}")));
-    out
+    c.messages.iter().map(msg_key).collect()
 }
 
 /// `newCorrections`.
 pub fn new_corrections(c: &Corrections, seen: &[String]) -> Corrections {
     let has: HashSet<&str> = seen.iter().map(String::as_str).collect();
-    Corrections {
-        messages: c.messages.iter().filter(|e| !has.contains(msg_key(e).as_str())).cloned().collect(),
-        reopened: c.reopened && !has.contains("reopen"),
-        changes_requested: c.changes_requested && !has.contains("changes"),
-        follow_ups: c.follow_ups.iter().filter(|(id, _)| !has.contains(format!("addon:{id}").as_str())).cloned().collect(),
-    }
+    Corrections { messages: c.messages.iter().filter(|e| !has.contains(msg_key(e).as_str())).cloned().collect(), reopened: c.reopened }
 }
 
 /// `ticketKey`: the first ticket of the follow-up chain. `tickets`: (id, madeFrom).
@@ -210,8 +181,8 @@ pub struct Learned {
     pub mistake: String,
     /// The learning call's `for`: Some(true) "replies" (how Claude talks to the user), Some(false) "work".
     pub replies: Option<bool>,
-    /// When `match` is a saved rule ("r3"): that rule made more concrete by this correction; "" otherwise.
-    pub sharper: String,
+    /// A meeting's lesson that is something true about this one project: its topic and title as a fact.
+    pub fact: Option<(String, String)>,
 }
 
 impl Learned {
@@ -220,8 +191,8 @@ impl Learned {
         if let Some(r) = self.replies {
             v["replies"] = Value::Bool(r);
         }
-        if !self.sharper.is_empty() {
-            v["sharper"] = Value::String(self.sharper.clone());
+        if let Some((topic, title)) = &self.fact {
+            v["fact"] = json!({ "topic": topic, "title": title });
         }
         v
     }
@@ -452,24 +423,20 @@ fn audience(v: Option<&Value>) -> Option<bool> {
     }
 }
 
-/// A lesson's text as one line, whole or refused: "" when it is over `MERGED_MAX`. A lesson is never shortened by
+/// A lesson's text as one line, whole or refused: "" when it is over `RULE_MAX`. A lesson is never shortened by
 /// cutting; the line it would have replaced stays.
-fn whole(v: Option<&Value>) -> String {
+pub(super) fn whole(v: Option<&Value>) -> String {
     let t = note_text(&str_trim(v));
-    if crate::prompts::js::len16(&t) > MERGED_MAX { String::new() } else { t }
+    if crate::prompts::js::len16(&t) > RULE_MAX { String::new() } else { t }
 }
 
-/// The lesson texts in an answer (the learning call's, the huddle one's or a tidy's) that are over `MERGED_MAX`.
+/// The rules in an answer (the learning call's, the meeting one's or a clean-up's) that are over `RULE_MAX`.
 pub fn over_limit(answer: &str) -> Vec<String> {
     let Some(v) = json_object(answer) else { return Vec::new() };
     let list = |k: &str| v.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
-    let mut texts: Vec<String> = Vec::new();
-    for l in list("lessons") {
-        texts.push(note_text(&str_trim(rule_or_text(&l))));
-        texts.push(note_text(&str_trim(l.get("sharper"))));
-    }
-    texts.extend(list("ops").iter().map(|o| note_text(&str_trim(o.get("text")))));
-    texts.retain(|t| crate::prompts::js::len16(t) > MERGED_MAX);
+    let mut texts: Vec<String> = list("lessons").iter().map(|l| note_text(&str_trim(rule_or_text(l)))).collect();
+    texts.extend(list("ops").iter().filter(|o| matches!(s(o, "op"), "merge" | "shorten")).map(|o| note_text(&str_trim(o.get("text")))));
+    texts.retain(|t| crate::prompts::js::len16(t) > RULE_MAX);
     texts
 }
 
@@ -477,13 +444,13 @@ pub fn over_limit(answer: &str) -> Vec<String> {
 pub fn too_long_note(long: &[String]) -> String {
     let list: Vec<String> = long.iter().map(|t| format!("- {} characters: {t}", crate::prompts::js::len16(t))).collect();
     format!(
-        "YOUR LAST ANSWER WAS REFUSED: these texts are over the limit of {MERGED_MAX} characters, and the board never cuts a lesson:\n{}\n\nGive the whole answer again, as the same JSON. Say each of these in fewer words, in two or three full sentences of at most {MERGED_MAX} characters together, keeping what to do and when. If one can't be said that shortly, leave that change out: the saved lesson then stays as it is.",
+        "YOUR LAST ANSWER WAS REFUSED: these rules are over the limit of {RULE_MAX} characters, and the board never cuts a rule:\n{}\n\nGive the whole answer again, as the same JSON. Say each of these in one or two full sentences of at most {RULE_MAX} characters together: what to do and when. If one can't be said that shortly, leave that change out: the saved line then stays as it is.",
         list.join("\n")
     )
 }
 
-/// `parseLearned`. A rule or sharper text over the limit comes back as "": a refused rule is still listed, so its
-/// correction is kept (without general words) and can come up again.
+/// `parseLearned`. A rule over the limit comes back as "": it is still listed, so its correction is kept (without
+/// general words) and can come up again.
 pub fn parse_learned(text: &str, ids: &[String], max: usize, keep_empty: bool) -> Option<Vec<Learned>> {
     let v = json_object(text)?;
     let lessons = v.get("lessons")?.as_array()?;
@@ -503,49 +470,42 @@ pub fn parse_learned(text: &str, ids: &[String], max: usize, keep_empty: bool) -
             evidence: slice16(&note_text(&str_trim(l.get("evidence"))), 300).to_string(),
             mistake: slice16(&note_text(&str_trim(l.get("mistake"))), 300).to_string(),
             replies: audience(l.get("for")),
-            sharper: whole(l.get("sharper")),
+            fact: l.get("fact").filter(|f| f.is_object()).map(|f| (str_trim(f.get("topic")), str_trim(f.get("title")))),
         });
     }
     out.truncate(max);
     Some(out)
 }
 
-/// One note in a tidy call's numbered list; `uid` stands in for the note object's identity in Bun.
-#[derive(Clone, Debug, PartialEq)]
-pub struct TidyNote {
-    pub role: String,
-    pub note: Note,
-    pub uid: usize,
+/// Most facts one answer can add.
+const FACTS_MAX: usize = 3;
+
+/// The learning call's facts, each with the user's words it comes from. `made`: a fact from its topic, title and text.
+pub fn parse_facts(text: &str, made: impl Fn(&str, &str, &str) -> Fact) -> Vec<(Fact, String)> {
+    let Some(v) = json_object(text) else { return Vec::new() };
+    let list = v.get("facts").and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut out = Vec::new();
+    for f in &list {
+        let t = str_trim(f.get("text"));
+        // A fact is saved whole or not at all, like a rule.
+        if t.is_empty() || crate::prompts::js::len16(&t) > facts::FACT_MAX {
+            continue;
+        }
+        out.push((made(&str_trim(f.get("topic")), &str_trim(f.get("title")), &t), str_trim(f.get("evidence"))));
+    }
+    out.truncate(FACTS_MAX);
+    out
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum TidyOp {
-    Merge { ids: Vec<usize>, text: String, to: String, why: String },
-    Rewrite { id: usize, text: String, to: String, why: String },
-    Remove { id: usize, why: String },
-}
+/// Titles of facts a learning call is shown, newest first.
+const KNOWN_MAX: usize = 150;
 
-impl TidyOp {
-    pub fn to_json(&self) -> Value {
-        match self {
-            TidyOp::Merge { ids, text, to, why } => json!({ "op": "merge", "ids": ids, "text": text, "to": to, "why": why }),
-            TidyOp::Rewrite { id, text, to, why } => json!({ "op": "rewrite", "id": id, "text": text, "to": to, "why": why }),
-            TidyOp::Remove { id, why } => json!({ "op": "remove", "id": id, "why": why }),
-        }
+/// The facts the board knows, as the learning call sees them: `- topic: title`.
+pub fn known_text(all: &[Fact]) -> String {
+    if all.is_empty() {
+        return "(none)".into();
     }
-    pub fn ids(&self) -> Vec<usize> {
-        match self {
-            TidyOp::Merge { ids, .. } => ids.clone(),
-            TidyOp::Rewrite { id, .. } | TidyOp::Remove { id, .. } => vec![*id],
-        }
-    }
-    /// The file its text goes to.
-    pub fn to(&self) -> Option<&str> {
-        match self {
-            TidyOp::Merge { to, .. } | TidyOp::Rewrite { to, .. } => Some(to),
-            TidyOp::Remove { .. } => None,
-        }
-    }
+    all.iter().take(KNOWN_MAX).map(|f| format!("- {}: {}", f.topic, f.title)).collect::<Vec<_>>().join("\n")
 }
 
 /// `Number.isInteger(n)` as a 1-based index.
@@ -554,163 +514,36 @@ fn int_of(v: &Value) -> Option<f64> {
     (f.is_finite() && f.fract() == 0.0).then_some(f)
 }
 
-/// JS SameValueZero for the values a Set keeps apart.
-fn same(a: &Value, b: &Value) -> bool {
-    match (a.as_f64(), b.as_f64()) {
-        (Some(x), Some(y)) => x == y,
-        _ => a == b && !a.is_object() && !a.is_array(),
-    }
-}
-
-/// `parseTidy`.
-pub fn parse_tidy(text: &str, list: &[TidyNote], roles: &[String]) -> Option<Vec<TidyOp>> {
-    let v = json_object(text)?;
-    let ops = v.get("ops")?.as_array()?;
-    let mut used: HashSet<usize> = list.iter().enumerate().filter(|(_, n)| n.note.by == "you").map(|(i, _)| i + 1).collect();
-    let ok = |n: &Value, used: &HashSet<usize>| int_of(n).is_some_and(|f| f >= 1.0 && f <= list.len() as f64 && !used.contains(&(f as usize)));
-    let role = |to: Option<&Value>, first: usize| match to.and_then(Value::as_str).map(crate::prompts::js::trim) {
-        Some(t) if roles.iter().any(|r| r == t) => t.to_string(),
-        _ => list[first - 1].role.clone(),
-    };
-    let mut out = Vec::new();
-    for o in ops {
-        let why = slice16(&note_text(&str_trim(o.get("why"))), 200).to_string();
-        // Over the limit: the step is left out and its notes stay.
-        let t = whole(o.get("text"));
-        let ids: Vec<Value> = match o.get("ids") {
-            Some(Value::Array(a)) => {
-                let mut u: Vec<Value> = Vec::new();
-                for x in a {
-                    if !u.iter().any(|y| same(x, y)) {
-                        u.push(x.clone());
-                    }
-                }
-                u
-            }
-            _ => match o.get("id") {
-                Some(x) => vec![x.clone()],
-                None => vec![],
-            },
-        };
-        fn to_of(o: &Value) -> Option<&Value> {
-            match o.get("to") {
-                Some(Value::Null) | None => o.get("file"),
-                x => x,
-            }
-        }
-        match o.get("op").and_then(Value::as_str) {
-            Some("merge") => {
-                if ids.len() < 2 || !ids.iter().all(|n| ok(n, &used)) || t.is_empty() {
-                    continue;
-                }
-                let ns: Vec<usize> = ids.iter().map(|n| int_of(n).unwrap() as usize).collect();
-                used.extend(ns.iter().copied());
-                let to = role(to_of(o), ns[0]);
-                out.push(TidyOp::Merge { ids: ns, text: t, to, why });
-            }
-            Some("rewrite") => {
-                if ids.len() != 1 || !ok(&ids[0], &used) || t.is_empty() {
-                    continue;
-                }
-                let id = int_of(&ids[0]).unwrap() as usize;
-                used.insert(id);
-                let to = role(to_of(o), id);
-                if t == note_text(&list[id - 1].note.text) && to == list[id - 1].role {
-                    continue;
-                }
-                out.push(TidyOp::Rewrite { id, text: t, to, why });
-            }
-            Some("remove") => {
-                if ids.len() != 1 || !ok(&ids[0], &used) {
-                    continue;
-                }
-                let id = int_of(&ids[0]).unwrap() as usize;
-                used.insert(id);
-                out.push(TidyOp::Remove { id, why });
-            }
-            _ => {}
-        }
-    }
-    Some(out)
-}
-
-/// Role files in key order, each note with its identity.
-pub type Files = Vec<(String, Vec<(usize, Note)>)>;
-
-fn file_of<'a>(files: &'a Files, role: &str) -> Option<&'a Vec<(usize, Note)>> {
-    files.iter().find(|(r, _)| r == role).map(|(_, v)| v)
-}
-
-/// `applyTidyOp`. `next_uid` gives the new note its identity.
-pub fn apply_tidy_op(files: &Files, op: &TidyOp, list: &[TidyNote], today: &str, next_uid: &mut usize) -> Files {
-    let ids = op.ids();
-    let refs: Vec<&TidyNote> = ids.iter().map(|n| &list[n - 1]).collect();
-    let gone: HashSet<usize> = refs.iter().map(|r| r.uid).collect();
-    let mut out: Files = files.iter().map(|(r, ns)| (r.clone(), ns.iter().filter(|(u, _)| !gone.contains(u)).cloned().collect())).collect();
-    let (text, to) = match op {
-        TidyOp::Remove { .. } => return out,
-        TidyOp::Merge { text, to, .. } | TidyOp::Rewrite { text, to, .. } => (text, to),
-    };
-    // A board's lessons (newest first by the date each was last confirmed): a merge keeps the newest one's place and
-    // date, so the file stays in that order. Teammate notes keep the first one's place and get today's date.
-    let rules = refs.iter().all(|r| r.role == RULES);
-    let first = if rules { ids.iter().zip(&refs).min_by_key(|(n, _)| **n).map_or(refs[0], |(_, r)| *r) } else { refs[0] };
-    let mut note = first.note.clone();
-    note.text = text.clone();
-    if matches!(op, TidyOp::Merge { .. }) {
-        let newest = refs.iter().filter_map(|r| r.note.date.clone().filter(|d| !d.is_empty())).max();
-        note.date = Some(if rules { newest.unwrap_or_else(|| today.to_string()) } else { today.to_string() });
-        // A merge says where one of its lessons came from when the kept one doesn't.
-        if note.ticket.is_none() && note.huddle.is_none() {
-            note.ticket = refs.iter().find_map(|r| r.note.ticket.clone());
-            note.huddle = if note.ticket.is_none() { refs.iter().find_map(|r| r.note.huddle.clone()) } else { None };
-        }
-        // Lessons for replies and for the work merged into one: the sort pass decides again.
-        if refs.iter().any(|r| r.note.replies != first.note.replies) {
-            note.replies = None;
-        }
-    }
-    *next_uid += 1;
-    let uid = *next_uid;
-    let first_file = file_of(files, &first.role).cloned().unwrap_or_default();
-    let at: isize = if *to == first.role { first_file.iter().position(|(u, _)| *u == first.uid).map_or(-1, |i| i as isize) } else { 0 };
-    let place = if at <= 0 { 0 } else { first_file[..at as usize].iter().filter(|(u, _)| !gone.contains(u)).count() };
-    match out.iter_mut().find(|(r, _)| r == to) {
-        Some((_, v)) => {
-            let place = place.min(v.len());
-            v.insert(place, (uid, note));
-        }
-        None => out.push((to.clone(), vec![(uid, note)])),
-    }
-    out
-}
-
 // ---- Prompts ----
 
-const GENERAL: &str = "A lesson is one short rule (at most 200 characters) that would help on a different task: what to do and when. No ticket or issue ids, ticket names, people, message numbers, counts, or paths and examples that only fit this one task (a command or file name only when the rule can't be followed without it).";
+const GENERAL: &str = "A lesson is one short rule about one thing (at most 200 characters, full sentences) that would help on a different task: what to do and when. No ticket or issue ids, ticket names, people, message numbers, counts, or paths and examples that only fit this one task (a command or file name only when the rule can't be followed without it).";
 
 /// How a lesson is sorted: the learning call and the sort pass both use it.
 const AUDIENCE: &str = "Set \"for\" to \"replies\" when the rule is only about how a teammate talks with the user (how it words, orders or shortens its replies and reports to the user, what it asks the user and when, when it waits for the user's yes) or about steps that only the run talking to the user takes (asking the user, getting approvals, marking tasks or tickets done, reporting progress, putting the work live, restarting the app, asking the user to pick new work). Set it to \"work\" when the rule is about doing the work itself (checks, tests, tools, files, finishing every part, trying a fix on the real screen), even when the mistake showed up in a reply. Drafts of messages, posts or documents written for other people (customers, colleagues, the public) are work too, so a rule about how to write them is \"work\". Teammates also run tasks that nobody talks to and that report to another teammate: they get the \"work\" rules only.";
 
-const PLAIN: &str = "Write for a person who is not technical: plain everyday words. No filler, no em dashes, no arrows standing in for words, no made-up abbreviations. Write in the language the user writes in.";
+pub(super) const PLAIN: &str = "Write for a person who is not technical: plain everyday words. No filler, no em dashes, no arrows standing in for words, no made-up abbreviations. Write in the language the user writes in.";
 
 pub static LEARN_SYSTEM: LazyLock<String> = LazyLock::new(|| {
     format!(
-        "You help an AI teammate stop repeating mistakes on a person's project. You get a finished task: what was asked, the conversation, the user's corrections, SAVED: the rules this board already gives every run, each as [r1] text, and PILE: lessons noted on earlier tasks, each as [id] text.
+        "You decide what a board of AI teammates remembers from a finished task. You get what was asked, the conversation, what the user wrote after a run, SAVED: the rules every run already gets, each as [r1] text, PILE: lessons noted on earlier tasks, each as [id] text, and FACTS: the titles of what the board already knows.
 
-Find mistakes the teammate made that the user had to correct. Only count one that would come back on other tasks in this project; skip one-off slips, changes of mind, and new wishes that were not mistakes. Return 0 to 3 lessons; fewer is better, and none is often the honest answer.
+Most of what a user writes teaches nothing: a question, a status check, a command, a wish or an idea, a yes or no, an answer, news (\"I deleted two\", \"it is restarted\"), impatience (\"why so slow\"). Return nothing for those. Nothing at all is the right answer for most tasks, and a wrong line costs every later run.
 
+LESSONS: a mistake the teammate made that the user corrected in their own words, saying or clearly implying what it should have done, and that would come back on other tasks. A like or dislike they state in general (\"I don't like long reports\") counts too. Skip one-off slips, changes of mind and new wishes. 0 to 2 lessons.
 {GENERAL} When the mistake can't be put that way, set rule to \"\".
-
-For each lesson, set match to the id of the SAVED rule or PILE lesson that says the same thing (following one makes following the other unnecessary), or \"\" when none does.
-When it matches a SAVED rule, the teammate had that rule and still made the mistake: set sharper to that rule rewritten to be more concrete about what to do and when, so it would have stopped this mistake. Keep every instruction the rule has, add nothing that isn't in the rule or this correction, at most {MERGED_MAX} characters in full sentences (a longer one is refused; say it in fewer words instead of adding one more clause each time). Otherwise set sharper to \"\".
-Set standing to the user's exact words, copied character for character from what they typed, only when they said the rule holds from now on (\"always\", \"never\", \"from now on\", \"every time\", or the same in their language); otherwise \"\".
+For each lesson, set match to the id of the SAVED rule or PILE lesson that says the same thing (following one makes following the other unnecessary), or \"\" when none does. A saved rule is never changed by this.
+Set standing to the user's exact words, copied character for character from what they typed, only when they said the rule holds from now on (\"always\", \"never\", \"from now on\", \"every time\", \"in future\", \"remember\", or the same in their language); otherwise \"\".
 {AUDIENCE}
 
+FACTS TO ADD: something true about this project that the user told the teammate because it had it wrong or couldn't know it, and that another task could get wrong too: what is offered and what isn't, a price or a size that stays, a name, an account, where something is, a decision that stays. This is where a true point goes that is too narrow for a rule. 0 to 3 facts. Leave out what only matters today or for this one task: what happened, what is done or still open, who replied or is away, what to do next, how this one text or picture should look. Leave out what FACTS already says; a fact that adds to one or changes it is new.
+
 Answer with JSON only, no other text:
-{{\"lessons\":[{{\"mistake\":\"...\",\"evidence\":\"...\",\"rule\":\"...\",\"for\":\"work\",\"match\":\"\",\"sharper\":\"\",\"standing\":\"\"}}]}}
+{{\"lessons\":[{{\"mistake\":\"...\",\"evidence\":\"...\",\"rule\":\"...\",\"for\":\"work\",\"match\":\"\",\"standing\":\"\"}}],\"facts\":[{{\"topic\":\"...\",\"title\":\"...\",\"text\":\"...\",\"evidence\":\"...\"}}]}}
 - mistake: what went wrong, one plain sentence.
-- evidence: the user's own words that corrected it, quoted exactly (shorten with … if long).
+- evidence: the user's own words it comes from, quoted exactly (shorten with … if long). Without such words there is no lesson and no fact.
+- topic: one or two words, one that FACTS already uses when it fits.
+- title: at most 100 characters, so a reader knows whether to open it.
+- text: the fact in one to four full sentences, with every number, name and exception the user gave.
 
 {PLAIN}"
     )
@@ -718,75 +551,19 @@ Answer with JSON only, no other text:
 
 pub static HUDDLE_LEARN_SYSTEM: LazyLock<String> = LazyLock::new(|| {
     format!(
-        "You keep the notes that AI teammates get in their instructions. An agent that finished its job proposed lessons for future agents. You also get PILE: lessons noted before, each as [id] text.
+        "You keep the memory that a board's AI teammates get in their instructions. An agent that finished its job in a meeting proposed lessons for every teammate. You also get PILE: lessons noted before, each as [id] text.
 
 For each proposed lesson, in order:
 - rule: the lesson rewritten as a general rule. {GENERAL} When it can't be put that way, \"\".
 - match: the id of the PILE lesson that says the same thing (following one makes following the other unnecessary), or \"\".
+- fact: only when it isn't a way of working but something true about this one project that other tasks need too (how a part works, a limit, where something is): {{\"topic\":\"one or two words\",\"title\":\"at most 100 characters, so a reader knows whether to open it\"}}; the lesson's own words are then kept as the fact's text. Otherwise null. What only mattered in that meeting is neither.
 
 Answer with JSON only, no other text, one entry per proposed lesson:
-{{\"lessons\":[{{\"rule\":\"...\",\"match\":\"\"}}]}}
+{{\"lessons\":[{{\"rule\":\"...\",\"match\":\"\",\"fact\":null}}]}}
 
 {PLAIN}"
     )
 });
-
-pub static TIDY_SYSTEM: LazyLock<String> = LazyLock::new(|| {
-    format!(
-        "You tidy the notes that AI teammates get in their instructions. Fewer, sharper notes are better: extra notes distract the agents. You get the notes as a numbered list, each with the file (role) it is in; \"_all\" is read by every role.
-
-For each note that should change, return one step:
-- \"rewrite\": the note in general words, or moved to another file with \"to\" (a general note in one role's file goes to \"_all\"). {GENERAL}
-- \"merge\": two or more notes that say the same thing become one, in \"to\" (\"_all\" when they come from different roles).
-- \"remove\": a note that only fit one task, a stale fact, or one another note already covers.
-Leave good notes out (no step means keep). Never invent a rule that isn't in the notes. Every step needs \"why\": one short plain sentence.
-
-Answer with JSON only, no other text:
-{{\"ops\":[{{\"op\":\"rewrite\",\"id\":3,\"text\":\"...\",\"to\":\"_all\",\"why\":\"...\"}},{{\"op\":\"merge\",\"ids\":[1,4],\"text\":\"...\",\"to\":\"_all\",\"why\":\"...\"}},{{\"op\":\"remove\",\"id\":2,\"why\":\"...\"}}]}}
-
-{PLAIN}"
-    )
-});
-
-/// The tidy pass for a board's lessons (`learned-rules.md`); `TIDY_SYSTEM` is for huddle teammates' notes.
-pub static RULES_TIDY_SYSTEM: LazyLock<String> = LazyLock::new(|| {
-    format!(
-        "You tidy the lessons the AI runs of a board learned from the user's corrections. Every run on the board gets them in its instructions, at most {RULES_CAP} of them. You get them as a numbered list, newest first, each with the date it was last confirmed (the latest correction that matched it), and ALREADY: the instructions every run on the board reads anyway.
-
-For each lesson that should change, return one step:
-- \"merge\": two or more lessons that say the same thing, or ask for the same behaviour in the same situation, become one. The result must read as one rule about one thing and keep every instruction of the lessons it replaces that still matters; lessons glued together into a list don't count. At most {MERGED_MAX} characters.
-- \"remove\": a lesson that only fit one past task, is no longer true, is already covered by another lesson, or only repeats something ALREADY says. A lesson that adds anything to ALREADY (a detail, a case, a when) stays.
-- \"rewrite\": only for a lesson that names one past task (ticket or issue ids, ticket names, people, examples that only fit that task) or doesn't say clearly what to do and when. Keep every instruction it has.
-Leave every other lesson out: no step means it stays word for word. Never reword a good lesson just to make it shorter or to change its style. Never invent a rule that isn't in the lessons. Lessons the user wrote can't be changed.
-
-When there are more than {RULES_CAP} lessons, bring them to {RULES_CAP} or fewer: first merge lessons that say the same thing, then remove the ones least likely to matter again: narrow ones first, and among those the ones last confirmed longest ago. Don't remove a lesson only because it is old: a lesson nobody had to correct again usually works.
-
-Every step needs \"why\": one short plain sentence about the lessons themselves, for the user. Name another lesson by what it says, never by its number.
-
-Answer with JSON only, no other text:
-{{\"ops\":[{{\"op\":\"merge\",\"ids\":[1,4],\"text\":\"...\",\"why\":\"...\"}},{{\"op\":\"remove\",\"id\":2,\"why\":\"...\"}},{{\"op\":\"rewrite\",\"id\":3,\"text\":\"...\",\"why\":\"...\"}}]}}
-
-{PLAIN}"
-    )
-});
-
-/// The board-lesson tidy's prompt: how many there are against the limit, the lessons numbered from 1 with the date each
-/// was last confirmed, then what every run reads anyway (`already_text`).
-pub fn rules_tidy_prompt(list: &[TidyNote], already: &str) -> String {
-    let notes: Vec<String> = list
-        .iter()
-        .enumerate()
-        .map(|(i, n)| {
-            let when = match n.note.date.as_deref().filter(|d| !d.is_empty()) {
-                Some(d) => format!("last confirmed {d}"),
-                None => "date unknown".into(),
-            };
-            let mine = if n.note.by == "you" { ", written by the user" } else { "" };
-            format!("{}. [{when}{mine}] {}", i + 1, note_text(&n.note.text))
-        })
-        .collect();
-    format!("{} lessons (limit {RULES_CAP}):\n{}\n\nALREADY:\n{already}", list.len(), notes.join("\n"))
-}
 
 // ---- What every run reads anyway ----
 
@@ -878,34 +655,14 @@ pub fn saved_index(id: &str, n: usize) -> Option<usize> {
 }
 
 /// A saved rule a new correction confirmed: dated `today` and moved to the top (the file is newest first by the date
-/// each rule was last confirmed), with `sharper` as its new text when it was made sharper. Unchanged when the rule
-/// isn't in the file any more (an undo or a tidy since).
-pub fn confirm_rule(notes: &[Note], rule: &str, sharper: Option<&str>, ticket: Option<&str>, today: &str) -> Vec<Note> {
+/// each rule was last confirmed). Its words never change: until Dec 2026 each repeat added a clause, and one rule grew
+/// on 17 tickets. Unchanged when the rule isn't in the file any more (an undo or a clean-up since).
+pub fn confirm_rule(notes: &[Note], rule: &str, today: &str) -> Vec<Note> {
     let k = note_text(rule).to_lowercase();
     let Some(i) = notes.iter().position(|n| note_text(&n.text).to_lowercase() == k) else { return notes.to_vec() };
-    let mut n = notes[i].clone();
-    n.date = Some(today.to_string());
-    if let Some(t) = sharper {
-        n.text = note_text(t);
-        // A line that never said where it came from now has a source: the ticket that made it sharper.
-        if n.ticket.is_none() && n.huddle.is_none() && n.by == "board" {
-            n.ticket = ticket.map(String::from);
-        }
-    }
-    let nk = note_text(&n.text).to_lowercase();
-    let mut out = vec![n];
-    out.extend(notes.iter().enumerate().filter(|(j, x)| *j != i && note_text(&x.text).to_lowercase() != nk).map(|(_, x)| x.clone()));
+    let mut out = vec![Note { date: Some(today.to_string()), ..notes[i].clone() }];
+    out.extend(notes.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, x)| x.clone()));
     out
-}
-
-/// Boards whose lessons are over `RULES_CAP`, leaving out one the tidy already tried in the last `TRIM_RETRY_DAYS` (`pile.trimTriedAt`).
-pub fn boards_to_trim(counts: &[(String, usize)], pile: &Value, now: f64) -> Vec<String> {
-    counts
-        .iter()
-        .filter(|(_, n)| *n > RULES_CAP)
-        .filter(|(b, _)| pile.get("trimTriedAt").and_then(|t| t.get(b)).and_then(Value::as_str).is_none_or(|at| now - ms(at) >= TRIM_RETRY_DAYS * DAY))
-        .map(|(b, _)| b.clone())
-        .collect()
 }
 
 pub static SORT_SYSTEM: LazyLock<String> = LazyLock::new(|| {
@@ -947,34 +704,23 @@ pub fn pile_text(cs: &[Value]) -> String {
 }
 
 /// `huddleLearnPrompt`: lessons as (text, evidence).
-pub fn huddle_learn_prompt(role: &str, lessons: &[(String, String)], pile: &[Value]) -> String {
+pub fn huddle_learn_prompt(lessons: &[(String, String)], pile: &[Value]) -> String {
     let list: Vec<String> = lessons
         .iter()
         .enumerate()
         .map(|(i, (t, e))| format!("{}. {t}{}", i + 1, if e.is_empty() { String::new() } else { format!(" (evidence: {e})") }))
         .collect();
-    [format!("Proposed by an agent in the role \"{role}\":"), list.join("\n"), format!("PILE:\n{}", pile_text(pile))].join("\n\n")
+    [format!("PROPOSED:\n{}", list.join("\n")), format!("PILE:\n{}", pile_text(pile))].join("\n\n")
 }
 
-/// `tidyPrompt`.
-pub fn tidy_prompt(list: &[TidyNote], roles: &[String]) -> String {
-    let notes: Vec<String> = list.iter().enumerate().map(|(i, n)| format!("{}. ({}) {}", i + 1, n.role, note_text(&n.note.text))).collect();
-    [format!("Files: {}", roles.join(", ")), format!("Notes:\n{}", notes.join("\n"))].join("\n\n")
+/// Where a line went, in plain words.
+pub fn where_text(rule: bool, scope: Scope) -> String {
+    format!("{} for {}", if rule { "Rule" } else { "Fact" }, if scope == Scope::General { "all boards" } else { "this board" })
 }
 
-/// `whereText`: where a lesson went, in plain words.
-pub fn where_text(d: &Value) -> String {
-    if s(d, "kind") == "rules" {
-        return "Rule for this board".into();
-    }
-    let role = s(d, "role");
-    let who = if role == ALL_ROLES { "every teammate" } else { role };
-    format!("Note for {who}{}", if s(d, "scope") == "general" { ", all boards" } else { "" })
-}
-
-/// A note's scope name.
+/// Which memory a candidate goes to. Every line is for every teammate, also one from before Dec 2026 that names a role.
 pub fn scope_of(d: &Value) -> Scope {
-    if s(d, "scope") == "general" { Scope::General } else { Scope::Repo }
+    if s(d, "kind") == "notes" && s(d, "scope") == "general" { Scope::General } else { Scope::Repo }
 }
 
 #[cfg(test)]
@@ -1023,42 +769,6 @@ mod tests {
     }
 
     #[test]
-    fn merging_a_lesson_about_replies_with_one_about_the_work_leaves_it_for_the_sort_pass() {
-        let a = note("Say it plainly", Some(true));
-        let b = note("Run the tests", Some(false));
-        let list = vec![TidyNote { role: RULES.into(), note: a.clone(), uid: 1 }, TidyNote { role: RULES.into(), note: b.clone(), uid: 2 }];
-        let files: Files = vec![(RULES.into(), vec![(1, a.clone()), (2, b)])];
-        let merge = TidyOp::Merge { ids: vec![1, 2], text: "Both".into(), to: RULES.into(), why: "same".into() };
-        let mut uid = 2;
-        let out = apply_tidy_op(&files, &merge, &list, "2026-12-07", &mut uid);
-        assert_eq!(out[0].1[0].1.replies, None);
-        let rewrite = TidyOp::Rewrite { id: 1, text: "Say it in plain words".into(), to: RULES.into(), why: "clearer".into() };
-        let out = apply_tidy_op(&files, &rewrite, &list, "2026-12-07", &mut uid);
-        assert_eq!(out[0].1[0].1.replies, Some(true));
-    }
-
-    #[test]
-    fn the_lesson_tidy_is_told_the_limit_the_dates_and_what_runs_read_anyway() {
-        let n = |t: &str, by: &str, date: Option<&str>| Note { text: t.into(), by: by.into(), date: date.map(String::from), ..Default::default() };
-        let list = vec![
-            TidyNote { role: RULES.into(), note: n("Test first", "board", Some("2026-12-01")), uid: 1 },
-            TidyNote { role: RULES.into(), note: n("Ask before posting", "you", None), uid: 2 },
-        ];
-        assert_eq!(
-            rules_tidy_prompt(&list, "<board-instructions>x</board-instructions>"),
-            "2 lessons (limit 30):\n1. [last confirmed 2026-12-01] Test first\n2. [date unknown, written by the user] Ask before posting\n\nALREADY:\n<board-instructions>x</board-instructions>"
-        );
-        let sys = RULES_TIDY_SYSTEM.as_str();
-        assert!(sys.contains("bring them to 30 or fewer") && sys.contains("lessons glued together into a list don't count"));
-        assert!(sys.contains("Never reword a good lesson just to make it shorter") && sys.contains("At most 600 characters"));
-        assert!(sys.contains("last confirmed longest ago") && sys.contains("Don't remove a lesson only because it is old"));
-        // Board rules have no roles or files: the steps' reasons can't talk about them.
-        for word in ["role", "file", "_all", "teammate"] {
-            assert!(!sys.contains(word), "{word} in the rules tidy prompt");
-        }
-    }
-
-    #[test]
     fn drafts_for_other_people_are_work_and_steps_only_the_user_facing_run_takes_are_replies() {
         for p in [SORT_SYSTEM.as_str(), LEARN_SYSTEM.as_str()] {
             assert!(p.contains("Drafts of messages, posts or documents written for other people (customers, colleagues, the public) are work too"), "{p}");
@@ -1067,79 +777,61 @@ mod tests {
     }
 
     #[test]
-    fn the_learning_call_can_match_a_saved_rule_and_make_it_sharper() {
+    fn the_learning_call_can_match_a_saved_rule() {
         let rules = vec![note("Report on a job", Some(true)), note("Run the tests", Some(false))];
         assert_eq!(saved_text(&rules), "[r1] Report on a job\n[r2] Run the tests");
         assert_eq!(saved_text(&[]), "(none)");
         let mut ids = vec!["c1".to_string()];
         ids.extend(saved_ids(rules.len()));
-        let text = r#"{"lessons":[{"rule":"x","match":"r2","sharper":"Run the related tests before saying it is done."},{"rule":"y","match":"r9"},{"rule":"z","match":"c1"}]}"#;
+        let text = r#"{"lessons":[{"rule":"x","match":"r2"},{"rule":"y","match":"r9"},{"rule":"z","match":"c1"}]}"#;
         let got = parse_learned(text, &ids, 3, false).unwrap();
-        assert_eq!(got[0].r#match.as_deref(), Some("r2"));
-        assert_eq!(got[0].sharper, "Run the related tests before saying it is done.");
-        assert_eq!(got[0].to_json()["sharper"], "Run the related tests before saying it is done.");
-        assert_eq!((got[1].r#match.as_deref(), got[1].sharper.as_str()), (None, ""));
-        assert!(got[1].to_json().get("sharper").is_none());
+        assert_eq!(got.iter().map(|l| l.r#match.as_deref()).collect::<Vec<_>>(), vec![Some("r2"), None, Some("c1")]);
         assert_eq!(saved_index("r2", 2), Some(1));
         assert_eq!((saved_index("r3", 2), saved_index("r0", 2), saved_index("c1", 2)), (None, None, None));
     }
 
     /// A lesson is a whole text or nothing: an answer over the limit is refused (the old line stays), never shortened
-    /// by cutting. Before 17 Dec 2026 a sharpened rule, a merge and a new rule were sliced at 400 or 300 characters.
+    /// by cutting. Before 17 Dec 2026 a merge and a new rule were sliced at 400 or 300 characters.
     #[test]
     fn an_answer_over_the_limit_is_refused_never_cut() {
-        let long = "When a job runs for long, say what it does now and when it should end. ".repeat(10).trim().to_string();
-        let ids = saved_ids(1);
-        for field in ["rule", "sharper"] {
-            let mut l = json!({ "mistake": "m", "evidence": "e", "match": "r1" });
-            l[field] = json!(long);
-            let got = parse_learned(&json!({ "lessons": [l] }).to_string(), &ids, 3, false).unwrap();
-            let text = if field == "rule" { &got[0].text } else { &got[0].sharper };
-            assert!(text.is_empty(), "{field} must be refused, not cut to: ...{}", &text[text.len().saturating_sub(40)..]);
-        }
-        let list = vec![TidyNote { role: RULES.into(), note: note("A", None), uid: 1 }, TidyNote { role: RULES.into(), note: note("B", None), uid: 2 }];
-        let ops = json!({ "ops": [{ "op": "merge", "ids": [1, 2], "text": long, "why": "same" }, { "op": "rewrite", "id": 1, "text": long, "why": "x" }] });
-        assert_eq!(parse_tidy(&ops.to_string(), &list, &[RULES.into()]).unwrap(), vec![], "both steps are refused, so A and B stay");
-        assert_eq!(over_limit(&ops.to_string()), vec![long.clone(), long.clone()]);
-        assert!(too_long_note(std::slice::from_ref(&long)).contains("over the limit of 600 characters"));
+        let long = "When a job runs for long, say what it does now and when it should end. ".repeat(4).trim().to_string();
         // A refused new rule keeps its correction; one at the limit is kept whole.
         let l = json!({ "lessons": [{ "rule": long, "evidence": "e" }] }).to_string();
-        assert_eq!(parse_learned(&l, &ids, 3, false).unwrap().len(), 1);
-        let full = "a".repeat(MERGED_MAX);
-        let l = json!({ "lessons": [{ "rule": full, "match": "r1", "sharper": full }] }).to_string();
-        let got = parse_learned(&l, &ids, 3, false).unwrap();
-        assert_eq!((got[0].text.len(), got[0].sharper.len()), (MERGED_MAX, MERGED_MAX));
+        let got = parse_learned(&l, &[], 3, false).unwrap();
+        assert_eq!((got.len(), got[0].text.as_str()), (1, ""));
+        assert_eq!(over_limit(&l), vec![long.clone()]);
+        assert!(too_long_note(std::slice::from_ref(&long)).contains("over the limit of 200 characters"));
+        let ops = json!({ "ops": [{ "op": "merge", "ids": ["r1", "r2"], "text": long }, { "op": "merge_facts", "ids": ["f1", "f2"], "text": long }] });
+        assert_eq!(over_limit(&ops.to_string()), vec![long.clone()], "a fact may be longer");
+        let full = "a".repeat(RULE_MAX);
+        let l = json!({ "lessons": [{ "rule": full }] }).to_string();
+        assert_eq!(parse_learned(&l, &[], 3, false).unwrap()[0].text.len(), RULE_MAX);
         assert!(over_limit(&l).is_empty());
+    }
+
+    #[test]
+    fn a_fact_is_read_with_the_words_it_comes_from() {
+        let made = |topic: &str, title: &str, text: &str| Fact::from_note(&note(text, None), topic, title, text);
+        let long = "a".repeat(facts::FACT_MAX + 1);
+        let text = json!({ "lessons": [], "facts": [
+            { "topic": "Products", "title": "Table tops", "text": "Quartz only.", "evidence": "only quartz" },
+            { "title": "", "text": "Visits are free. Always.", "evidence": "free" },
+            { "title": "Empty", "text": " " }, { "title": "Long", "text": long },
+        ] }).to_string();
+        let got = parse_facts(&text, made);
+        assert_eq!(got.iter().map(|(f, e)| (f.topic.as_str(), f.title.as_str(), e.as_str())).collect::<Vec<_>>(), vec![("Products", "Table tops", "only quartz"), ("Other", "Visits are free", "free")]);
+        assert_eq!(known_text(&[got[0].0.clone()]), "- Products: Table tops");
+        assert_eq!(known_text(&[]), "(none)");
+        assert!(parse_facts("no json", |_, _, _| Fact::default()).is_empty());
     }
 
     #[test]
     fn a_confirmed_rule_moves_to_the_top_with_todays_date() {
         let ns = vec![note("Newest", Some(false)), note("Report on a job", Some(true)), note("Say when it stalls", None)];
-        let out = confirm_rule(&ns, "report on a job", None, None, "2026-12-08");
+        let out = confirm_rule(&ns, "report on a job", "2026-12-08");
         assert_eq!(out.iter().map(|n| n.text.as_str()).collect::<Vec<_>>(), vec!["Report on a job", "Newest", "Say when it stalls"]);
         assert_eq!((out[0].date.as_deref(), out[0].replies), (Some("2026-12-08"), Some(true)));
-        // Sharpened: the new words, and a rule that already said them goes.
-        let out = confirm_rule(&ns, "Report on a job", Some("Say when it stalls"), Some("t_1"), "2026-12-08");
-        assert_eq!(out.iter().map(|n| n.text.as_str()).collect::<Vec<_>>(), vec!["Say when it stalls", "Newest"]);
-        assert_eq!(confirm_rule(&ns, "Gone", Some("x"), None, "2026-12-08"), ns);
-    }
-
-    #[test]
-    fn merging_board_lessons_keeps_the_newest_ones_place_and_date() {
-        let n = |t: &str, d: &str| Note { text: t.into(), by: "board".into(), date: Some(d.into()), replies: Some(false), ..Default::default() };
-        let ns = vec![n("A", "2026-12-05"), n("B", "2026-12-01"), n("C", "2026-11-20"), n("D", "2026-11-02")];
-        let list: Vec<TidyNote> = ns.iter().enumerate().map(|(i, x)| TidyNote { role: RULES.into(), note: x.clone(), uid: i + 1 }).collect();
-        let files: Files = vec![(RULES.into(), ns.iter().cloned().enumerate().map(|(i, x)| (i + 1, x)).collect())];
-        let merge = TidyOp::Merge { ids: vec![4, 2], text: "B and D".into(), to: RULES.into(), why: "same".into() };
-        let mut uid = 4;
-        let out = apply_tidy_op(&files, &merge, &list, "2026-12-13", &mut uid);
-        let got: Vec<(String, Option<String>)> = out[0].1.iter().map(|(_, x)| (x.text.clone(), x.date.clone())).collect();
-        assert_eq!(got, vec![("A".into(), Some("2026-12-05".into())), ("B and D".into(), Some("2026-12-01".into())), ("C".into(), Some("2026-11-20".into()))]);
-        // Teammate notes are as before: the first one's place, today's date.
-        let tl: Vec<TidyNote> = list.iter().map(|t| TidyNote { role: "qa".into(), ..t.clone() }).collect();
-        let tf: Files = vec![("qa".into(), files[0].1.clone())];
-        let out = apply_tidy_op(&tf, &TidyOp::Merge { ids: vec![4, 2], text: "B and D".into(), to: "qa".into(), why: "same".into() }, &tl, "2026-12-13", &mut uid);
-        assert_eq!((out[0].1[2].1.text.as_str(), out[0].1[2].1.date.as_deref()), ("B and D", Some("2026-12-13")));
+        assert_eq!(confirm_rule(&ns, "Gone", "2026-12-08"), ns);
     }
 
     #[test]
@@ -1158,13 +850,4 @@ mod tests {
     }
 
     const KEYS_PART: &str = "never print, echo, cat or log a value";
-
-    #[test]
-    fn only_boards_over_the_limit_are_trimmed_and_a_failed_try_waits_a_day() {
-        let counts = vec![("big".to_string(), 31), ("full".to_string(), 30), ("tried".to_string(), 55), ("old".to_string(), 40)];
-        let now = ms("2026-12-07T12:00:00.000Z");
-        let pile = json!({ "trimTriedAt": { "tried": "2026-12-07T01:00:00.000Z", "old": "2026-12-06T11:00:00.000Z" } });
-        assert_eq!(boards_to_trim(&counts, &pile, now), vec!["big".to_string(), "old".to_string()]);
-        assert_eq!(boards_to_trim(&counts, &json!({}), now).len(), 3);
-    }
 }

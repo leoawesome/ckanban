@@ -1,7 +1,8 @@
-//! `src/board/learner.ts`: reads corrected tickets once they settle in Review or Done, takes huddle agents' lessons,
-//! saves the ones that come back, tidies the notes once a week, and undoes any of it on the user's click. Every step
-//! holds one lock (`serial`), so the pile and the files are never written by two steps at once. The files are Bun's:
-//! `learned/pile.json`, `changes.json`, `scanned-at.json`, `profiles/<slug>/learned-rules.md` and the role notes.
+//! `src/board/learner.ts`: reads corrected tickets once they settle in Review or Done, takes the lessons of meetings,
+//! saves what comes back as a rule and what is true as a fact, cleans the memory up once a week and when the user asks
+//! (`clean.rs`), and undoes any of it on the user's click. Every step holds one lock (`serial`), so the pile and the
+//! memory are never written by two steps at once. Its own files: `learned/pile.json`, `scanned-at.json`; the memory and
+//! `changes.json` are written through `team/memory.rs`.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -13,27 +14,28 @@ use ckanban_core::DataDir;
 use parking_lot::Mutex;
 use serde_json::{json, Map, Value};
 
-use super::learn::{self, ms, s, Learned, TidyNote, TidyOp, CHANGES_CAP, DAY, PILE_CAP, SHORTLIST, TIDY_DAYS};
-use super::lessons;
-use super::SideFn;
+use super::clean::{self, Lines};
+use super::learn::{self, ms, s, Learned, DAY, PILE_CAP, SHORTLIST, TIDY_DAYS};
+use super::{lessons, noise, SideFn};
 use crate::api::{RunControl, SessionInfo};
 use crate::bus::Bus;
 use crate::index::store::Index;
 use crate::runs::side_call::{add_side_spend, SideCallInput, SideCallResult};
-use crate::team::memory::{self, RULES, RULES_CAP};
-use crate::team::notes::{note_key, note_text, parse_notes, Lesson, Note, Scope, ALL_ROLES};
+use crate::team::facts::{self, Fact};
+use crate::team::memory::{self, RULES, RULES_CAP, RULE_MAX};
+use crate::team::notes::{note_key, note_text, Lesson, Note, Scope, ALL_ROLES};
+use crate::team::store::Fail;
 
 pub const LEARN_MODEL: &str = "haiku";
 /// The model that sorts lessons into ones about replies and ones about the work.
 pub const SORT_MODEL: &str = "haiku";
 /// How long after a failed sort call the same board is tried again.
 const SORT_RETRY_DAYS: f64 = 1.0;
-pub const TIDY_MODEL: &str = "sonnet";
-const SAVED_DAYS: f64 = 7.0;
-const CLEANED_DAYS: f64 = 30.0;
-const WATCHING_MAX: usize = 50;
-/// Why a saved rule was made sharper (the Learned view shows it).
-const SHARPENED_WHY: &str = "The same mistake came back on another task, so the rule now says more exactly what to do and when.";
+pub const CLEAN_MODEL: &str = "sonnet";
+/// A saved line counts as new for this long, until the Memory page was opened.
+const NEW_DAYS: f64 = 7.0;
+/// Changes the Memory page lists.
+const SHOWN_MAX: usize = 100;
 /// Why a lesson wasn't saved when the check gave no reason.
 const REPEATS_WHY: &str = "Every run is already told this.";
 
@@ -62,6 +64,15 @@ pub struct LearnerOptions {
     // Claude-only: the user's Claude Code instructions; another provider has its own file.
     /// The user's own instructions every run reads (`~/.claude/CLAUDE.md`); a lesson that only repeats them isn't saved.
     pub user_rules: Option<PathBuf>,
+    /// Who does a board's clean-up (its @handle), for the Memory page; None without teammates.
+    pub cleaner: Arc<dyn Fn(&str) -> Option<String> + Send + Sync>,
+}
+
+/// A clean-up the user started from the Memory page.
+#[derive(Clone, Debug, Default)]
+struct ByHand {
+    running: bool,
+    error: Option<String>,
 }
 
 /// A random number (no `rand` crate here: the hasher's random keys and the clock).
@@ -98,10 +109,15 @@ pub struct Learner {
     bus: Arc<Bus>,
     o: LearnerOptions,
     serial: tokio::sync::Mutex<()>,
+    /// When the user last looked at a board's changes, until the pile has it: a clean-up may hold `serial` for minutes,
+    /// and no click waits for that.
+    seen: Mutex<HashMap<String, String>>,
     timers: Mutex<HashMap<String, tokio::task::AbortHandle>>,
     /// `scanned-at.json`, read once; and whether a write is due.
     scanned: Mutex<(Option<Map<String, Value>>, bool)>,
     jobs: Mutex<Vec<tokio::task::AbortHandle>>,
+    /// By board.
+    by_hand: Mutex<HashMap<String, ByHand>>,
 }
 
 fn iso(ms: f64) -> String {
@@ -116,9 +132,11 @@ impl Learner {
             bus,
             o,
             serial: tokio::sync::Mutex::new(()),
+            seen: Mutex::new(HashMap::new()),
             timers: Mutex::new(HashMap::new()),
             scanned: Mutex::new((None, false)),
             jobs: Mutex::new(Vec::new()),
+            by_hand: Mutex::new(HashMap::new()),
         })
     }
 
@@ -133,9 +151,6 @@ impl Learner {
     }
     fn pile_file(&self) -> PathBuf {
         self.learned_dir().join("pile.json")
-    }
-    fn changes_file(&self) -> PathBuf {
-        self.learned_dir().join("changes.json")
     }
     fn scanned_file(&self) -> PathBuf {
         self.learned_dir().join("scanned-at.json")
@@ -158,26 +173,18 @@ impl Learner {
     }
 
     pub fn changes(&self) -> Vec<Value> {
-        match std::fs::read_to_string(self.changes_file()).ok().and_then(|t| crate::runs::js::parse(&t)) {
-            Some(Value::Array(a)) => a,
-            _ => Vec::new(),
-        }
-    }
-
-    fn write_changes(&self, cs: &[Value]) {
-        let from = cs.len().saturating_sub(CHANGES_CAP);
-        self.write_pretty(&self.changes_file(), &Value::Array(cs[from..].to_vec()));
-    }
-
-    fn add_change(&self, c: Value) {
-        let mut cs = self.changes();
-        cs.push(c);
-        self.write_changes(&cs);
+        memory::changes(&self.dir)
     }
 
     /// The board's learned rules, newest first.
     pub fn rules(&self, slug: &str) -> Vec<Note> {
         memory::lines(&self.dir, slug, RULES, Scope::Repo)
+    }
+
+    /// The rules a run on the board gets, as the learning call sees them (`r1`..): the board's, then those for all boards.
+    fn saved_rules(&self, slug: &str) -> Vec<(Scope, Note)> {
+        let all = |scope: Scope| memory::lines(&self.dir, slug, ALL_ROLES, scope).into_iter().map(move |n| (scope, n));
+        all(Scope::Repo).chain(all(Scope::General)).collect()
     }
 
     /// The board's project folder.
@@ -194,24 +201,11 @@ impl Learner {
     /// read fresh each time: they change. Blocking.
     fn already(&self, slug: &str) -> String {
         let project = self.project(slug).map(|p| lessons::project_texts(&p)).unwrap_or_default();
-        let user = self.o.user_rules.as_ref().and_then(|p| std::fs::read_to_string(p).ok());
-        learn::already_text(&project, user.as_deref())
+        learn::already_text(&project, self.user_text().as_deref())
     }
 
-    /// None: no file. A file that can't be read is an error: nothing may be written over lines nobody saw.
-    fn read(file: &Path) -> Result<Option<String>, String> {
-        memory::read(file).map_err(|e| format!("can't read {}: {e}", file.display()))
-    }
-
-    fn put(file: &Path, text: Option<&str>) -> Result<(), String> {
-        let done = match text {
-            None => match std::fs::remove_file(file) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-                _ => Ok(()),
-            },
-            Some(t) => file.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| ckanban_core::atomic::atomic_write(file, t)),
-        };
-        done.map_err(|e| format!("can't write {}: {e}", file.display()))
+    fn user_text(&self) -> Option<String> {
+        self.o.user_rules.as_ref().and_then(|p| std::fs::read_to_string(p).ok())
     }
 
     /// One side call for lessons. An answer with a lesson over the limit is refused: the call is made once more with the
@@ -235,26 +229,25 @@ impl Learner {
         }
     }
 
-    /// One notes file changed through f, not written yet: the edit, the whole file before and after.
-    fn plan_edit(&self, slug: &str, role: &str, scope: Scope, f: impl FnOnce(Vec<Note>) -> Vec<Note>) -> Result<Value, String> {
-        let file = memory::file(&self.dir, slug, role, scope);
-        let before = Self::read(&file)?;
-        let after = memory::to_text(role, scope, &f(before.as_deref().map(parse_notes).unwrap_or_default()));
-        // In a saved change the board's file is "rules" (its path tells it from a teammate of that name).
-        let role = if role == RULES { "rules" } else { role };
-        Ok(json!({ "file": file.to_string_lossy(), "role": role, "scope": scope.name(), "slug": slug, "before": before, "after": after }))
-    }
-
-    fn write_edit(e: &Value) -> Result<(), String> {
-        Self::put(Path::new(s(e, "file")), e.get("after").and_then(Value::as_str))
-    }
-
-    /// `editNotes`: one notes file changed through f and written; the edit.
-    fn edit_notes(&self, slug: &str, role: &str, scope: Scope, f: impl FnOnce(Vec<Note>) -> Vec<Note>) -> Result<Value, String> {
+    /// A rules file changed through `f` in what nobody sees (a date, a mark): not a change to list or undo.
+    fn touch(&self, slug: &str, scope: Scope, f: impl FnOnce(Vec<Note>) -> Vec<Note>) -> Result<(), String> {
         let _l = memory::lock();
-        let e = self.plan_edit(slug, role, scope, f)?;
-        Self::write_edit(&e)?;
-        Ok(e)
+        let file = memory::file(&self.dir, slug, ALL_ROLES, scope);
+        let was = memory::read(&file).map_err(|e| format!("can't read {}: {e}", file.display()))?.as_deref().map(memory::every_line).unwrap_or_default();
+        let now = f(was.clone());
+        if now == was {
+            return Ok(());
+        }
+        ckanban_core::atomic::atomic_write(&file, memory::to_text(ALL_ROLES, scope, &now)).map_err(|e| format!("can't write {}: {e}", file.display()))
+    }
+
+    /// The start of a change's entry in the log: its id and time are the learner's own.
+    fn about(&self, kind: &str, text: &str, old: &[String]) -> Value {
+        json!({ "id": (self.o.new_id)(), "at": iso(self.now()), "kind": kind, "text": text, "old": old })
+    }
+
+    fn today(&self) -> String {
+        iso(self.now())[..10].to_string()
     }
 
     fn emit(&self, slug: Option<&str>) {
@@ -263,7 +256,7 @@ impl Learner {
 
     // ---- Watching tickets ----
 
-    /// `start`: tickets that settled while the board was down, then each ticket that settles, and the weekly tidy.
+    /// `start`: tickets that settled while the board was down, then each ticket that settles, and the weekly clean-up.
     /// Call from the runtime; the hooks stop with `stop`.
     pub fn start(self: &Arc<Self>) {
         let me = self.clone();
@@ -299,9 +292,7 @@ impl Learner {
                 tokio::time::sleep(Duration::from_millis(60_000)).await;
                 loop {
                     let Some(l) = me.upgrade() else { return };
-                    if let Err(e) = l.tidy_if_due().await {
-                        eprintln!("tidy pass failed: {e}");
-                    }
+                    l.clean_if_due().await;
                     l.trim_rules().await;
                     l.sort_rules().await;
                     drop(l);
@@ -407,15 +398,16 @@ impl Learner {
         }
     }
 
-    /// `scanTicket`: a settled ticket's new corrections (each read once) into the pile with one cheap call; saves a
-    /// lesson that came back or that the user made a standing rule (unless it only repeats what every run reads
-    /// anyway), and records a correction that matches a saved rule on that rule, making the rule sharper when the
-    /// repeat comes from a later ticket. The candidates it touched.
+    /// `scanTicket`: a settled ticket's new messages (each read once) go through one cheap call, unless none of them can
+    /// be a correction (`noise.rs`). A correction goes into the pile; one that came back or that the user made a
+    /// standing rule is saved, unless it only repeats what every run reads anyway; one that matches a saved rule only
+    /// dates that rule. Something true that fits this project only becomes a fact at once. Nothing is saved without the
+    /// user's own words for it. The candidates it touched.
     pub async fn scan_ticket(self: &Arc<Self>, slug: &str, id: &str) -> Result<Vec<Value>, String> {
         let _g = self.serial.lock().await;
         let me = self.clone();
         let (sl, i) = (slug.to_string(), id.to_string());
-        type Prep = (Map<String, Value>, Vec<Value>, Vec<Note>, String, Value, String, Vec<(String, Option<String>)>);
+        type Prep = (Map<String, Value>, Vec<Value>, Vec<(Scope, Note)>, String, Value, String, Vec<(String, Option<String>)>);
         let prep: Option<Prep> = tokio::task::spawn_blocking(move || {
             let t = me.index.ticket(&sl, &i)?;
             if !learnable(&t.status) || me.o.runs.is_running(&sl, &i) {
@@ -435,11 +427,10 @@ impl Learner {
             let k = format!("{sl}/{i}");
             me.note_scanned(&k, &t.updated_at);
             let list = me.index.list(&sl);
-            let maps: Vec<&Map<String, Value>> = list.tickets.iter().map(|x| &x.json).collect();
-            let all = lessons::corrections(&t.json, &entries, &maps);
+            let all = lessons::corrections(&t.json, &entries);
             let seen: Vec<String> = pile["scanned"].get(&k).and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
             let fresh = learn::new_corrections(&all, &seen);
-            if !lessons::has_corrections(&fresh) {
+            if fresh.messages.is_empty() {
                 return None;
             }
             let mut keys = seen.clone();
@@ -455,16 +446,19 @@ impl Learner {
             me.write_pile(&pile);
             let dest = json!({ "kind": "rules", "slug": sl });
             let said: String = fresh.messages.iter().map(|e| s(e, "text")).collect::<Vec<_>>().join("\n");
-            // Saved lessons are matched through the rules file itself (SAVED), which the weekly tidy may have reworded.
+            // Saved lessons are matched through the rules file itself (SAVED), which the clean-up may have reworded.
             let mut open = pile.clone();
             learn::candidates_mut(&mut open).retain(|c| s(c, "state") != "saved");
             let short = learn::shortlist(&open, "ticket", &dest, &format!("{} {said}", t.title), SHORTLIST);
-            let rules = me.rules(&sl);
+            let rules = me.saved_rules(&sl);
+            let texts: Vec<Note> = rules.iter().map(|(_, n)| n.clone()).collect();
+            let known: Vec<Fact> = [Scope::Repo, Scope::General].into_iter().flat_map(|x| facts::read(&facts::file(&me.dir, &sl, x)).unwrap_or_default()).collect();
             let prompt = format!(
-                "{}\n\nSAVED:\n{}\n\nPILE:\n{}",
+                "{}\n\nSAVED:\n{}\n\nPILE:\n{}\n\nFACTS:\n{}",
                 lessons::lessons_prompt(&t.json, &entries, &fresh, &me.existing_rules(&sl)),
-                learn::saved_text(&rules),
-                learn::pile_text(&short)
+                learn::saved_text(&texts),
+                learn::pile_text(&short),
+                learn::known_text(&known)
             );
             let chain: Vec<(String, Option<String>)> = list.tickets.iter().map(|x| (x.id.clone(), x.json.get("madeFrom").and_then(Value::as_str).map(str::to_string))).collect();
             Some((t.json.clone(), short, rules, said, dest, prompt, chain))
@@ -495,21 +489,38 @@ impl Learner {
             let _ = add_side_spend(&me.dir.side_spend_path(&sl, &i), "learn", cost, None);
             let mut ids: Vec<String> = short.iter().map(|c| s(c, "id").to_string()).collect();
             ids.extend(learn::saved_ids(rules.len()));
-            let found = learn::parse_learned(&text, &ids, 3, false).unwrap_or_default();
+            let mut found = learn::parse_learned(&text, &ids, 3, false).unwrap_or_default();
+            // The user's own words, or nothing.
+            found.retain(|l| noise::said(&l.evidence, &said));
+            let title = t.get("title").and_then(Value::as_str).unwrap_or("").to_string();
+            let source = |quote: &str, at: &str, key: &str| {
+                let quote = crate::prompts::js::slice16(&note_text(quote), 200).to_string();
+                json!({ "kind": "ticket", "slug": sl, "id": i, "title": title, "by": "you", "at": at, "quote": quote, "key": key })
+            };
+            let today = me.today();
+            let learned = |topic: &str, title: &str, text: &str| {
+                Fact::from_note(&Note { by: "board".into(), date: Some(today.clone()), ticket: Some(i.clone()), ..Default::default() }, topic, title, text)
+            };
+            let key = learn::ticket_key(&sl, &i, t.get("madeFrom").and_then(Value::as_str), &chain);
+            let mut saved = 0;
+            for (f, evidence) in learn::parse_facts(&text, learned) {
+                if noise::said(&evidence, &said) {
+                    saved += me.save_fact(&sl, Scope::Repo, f, &[source(&evidence, &iso(me.now()), &key)], &by) as usize;
+                }
+            }
             if found.is_empty() {
+                if saved > 0 {
+                    me.emit(Some(&sl));
+                }
                 return (Vec::new(), Vec::new());
             }
             let mut pile = me.read_pile();
             let at = iso(me.now());
-            let title = t.get("title").and_then(Value::as_str).unwrap_or("").to_string();
-            let key = learn::ticket_key(&sl, &i, t.get("madeFrom").and_then(Value::as_str), &chain);
             let (mut touched, mut due) = (Vec::new(), Vec::new());
             for l in found {
-                let raw = if l.evidence.is_empty() { &l.mistake } else { &l.evidence };
-                let quote = crate::prompts::js::slice16(&note_text(raw), 200).to_string();
-                let source = json!({ "kind": "ticket", "slug": sl, "id": i, "title": title, "by": "you", "at": at, "quote": quote, "key": key });
+                let source = source(&l.evidence, &at, &key);
                 if let Some(r) = l.r#match.as_deref().and_then(|m| learn::saved_index(m, rules.len())) {
-                    touched.push(me.confirm(&mut pile, &sl, &rules[r], &l, &source));
+                    touched.push(me.confirm(&mut pile, &sl, &rules[r], &source));
                     continue;
                 }
                 let idx = learn::add_to_pile(&mut pile, &l, "ticket", &dest, &source, Some(&said), &mut || (me.o.new_id)());
@@ -539,11 +550,36 @@ impl Learner {
         .map_err(|e| e.to_string())
     }
 
-    /// A correction that matched a saved rule: recorded on that rule's candidate (made for it when the rule has none,
-    /// say after a tidy reworded it), and the rule dated today, the date it was last confirmed. When the correction
-    /// comes from a ticket that hadn't confirmed the rule before, the rule didn't stop the mistake: it takes the
-    /// learning call's sharper wording, logged as its own change with Undo. The candidate's id.
-    fn confirm(&self, pile: &mut Value, slug: &str, rule: &Note, l: &Learned, source: &Value) -> String {
+    /// A fact goes to the memory at once, logged with Undo. False: it is known already, or can't be saved.
+    fn save_fact(&self, slug: &str, scope: Scope, f: Fact, sources: &[Value], by: &Option<Value>) -> bool {
+        let mut about = self.about("saved", &f.title, &[]);
+        about["where"] = learn::where_text(false, scope).into();
+        about["sources"] = json!(sources);
+        if let Some(by) = by {
+            about["by"] = by.clone();
+        }
+        let done = memory::change(&self.dir, slug, about, |m| {
+            let k = note_key(&f.text);
+            if [&m.board, &m.all].iter().any(|s| s.facts.iter().any(|x| facts::same(x, &f)) || s.rules.iter().any(|r| note_key(&r.text) == k)) {
+                return Err(Fail::new(409, "known"));
+            }
+            facts::add_by_date(&mut m.at_mut(scope).facts, f);
+            Ok(())
+        });
+        match done {
+            Ok(_) => true,
+            Err(e) if e.status == 409 => false,
+            Err(e) => {
+                eprintln!("saving a fact of {slug}: {}", e.message);
+                false
+            }
+        }
+    }
+
+    /// A correction that matched a saved rule: noted on that rule's candidate (made for it when the rule has none, say
+    /// after a clean-up reworded it), and the rule dated today, the date it was last confirmed. Its words stay as they
+    /// are. The candidate's id.
+    fn confirm(&self, pile: &mut Value, slug: &str, (scope, rule): &(Scope, Note), source: &Value) -> String {
         let key = note_text(&rule.text).to_lowercase();
         let dest = json!({ "kind": "rules", "slug": slug });
         let at = s(source, "at").to_string();
@@ -564,44 +600,23 @@ impl Learner {
         });
         let c = &mut learn::candidates_mut(pile)[i];
         let skey = s(source, "key");
-        let later = !c["sources"].as_array().is_some_and(|a| a.iter().any(|x| s(x, "key") == skey));
         if let Some(src) = c["sources"].as_array_mut()
             && !src.iter().any(|x| s(x, "key") == skey && s(x, "at") == at)
         {
             src.push(source.clone());
         }
         c["lastAt"] = Value::String(at.clone());
-        // A line the user wrote keeps their words.
-        let sharper = Some(note_text(&l.sharper)).filter(|t| later && rule.by != "you" && !t.is_empty() && t.to_lowercase() != key);
         let id = s(c, "id").to_string();
-        let _l = memory::lock();
-        let now = self.rules(slug);
-        let today = iso(self.now())[..10].to_string();
-        let after = learn::confirm_rule(&now, &rule.text, sharper.as_deref(), source.get("id").and_then(Value::as_str), &today);
-        if after == now {
-            return id;
-        }
-        let edit = match self.edit_notes(slug, RULES, Scope::Repo, |_| after.clone()) {
-            Ok(e) => e,
-            Err(e) => {
-                eprintln!("a lesson of {slug} stays as it was: {e}");
-                return id;
-            }
-        };
-        if let Some(t) = sharper {
-            c["text"] = Value::String(t.clone());
-            c["sharpenedAt"] = Value::String(at.clone());
-            self.add_change(json!({
-                "id": (self.o.new_id)(), "at": at, "kind": "sharpened", "slug": slug, "edits": [edit], "text": t,
-                "old": [note_text(&rule.text)], "why": SHARPENED_WHY, "where": learn::where_text(&dest), "sources": [source],
-            }));
+        let today = self.today();
+        if let Err(e) = self.touch(slug, *scope, |ns| learn::confirm_rule(&ns, &rule.text, &today)) {
+            eprintln!("a lesson of {slug} keeps its date: {e}");
         }
         id
     }
 
     /// Lessons ready to be saved to a board's rules (`due`, candidate ids), each checked first with one small call:
     /// a lesson that only repeats what every run reads anyway is dropped instead (its `repeats` says why). A failed
-    /// check saves it: the weekly tidy looks again.
+    /// check saves it: the weekly clean-up looks again.
     async fn save_unless_repeat(self: &Arc<Self>, slug: &str, ticket: &str, due: &[String]) {
         let me = self.clone();
         let sl = slug.to_string();
@@ -650,7 +665,7 @@ impl Learner {
                         c["state"] = Value::String("dropped".into());
                         c["repeats"] = Value::String(if why.is_empty() { REPEATS_WHY.into() } else { why });
                     }
-                    // Not saved: it keeps waiting in Learned, where the user can save it.
+                    // Not saved: it keeps waiting for the next time.
                     _ => me.promote(&mut c).unwrap_or_else(|e| eprintln!("saving a lesson of {sl}: {e}")),
                 }
                 learn::candidates_mut(&mut pile)[i] = c;
@@ -663,14 +678,15 @@ impl Learner {
 
     // ---- Huddle lessons ----
 
-    /// `addHuddleLessons`: lessons a huddle agent proposed when it turned done (`role`: where they would go).
-    pub async fn add_huddle_lessons(self: &Arc<Self>, slug: &str, huddle: &str, host_ticket: &str, handle: &str, role: &str, lessons: Vec<Lesson>) -> Vec<Value> {
+    /// `addHuddleLessons`: lessons an agent in a meeting proposed when it turned done. They are for every teammate: a
+    /// way of working once a second meeting says it too, something true about this project at once, as a fact.
+    pub async fn add_huddle_lessons(self: &Arc<Self>, slug: &str, huddle: &str, host_ticket: &str, handle: &str, lessons: Vec<Lesson>) -> Vec<Value> {
         let _g = self.serial.lock().await;
         if lessons.is_empty() {
             return Vec::new();
         }
         let pile = self.read_pile();
-        let dests: Vec<Value> = lessons.iter().map(|l| json!({ "kind": "notes", "role": role, "scope": l.scope, "slug": slug })).collect();
+        let dests: Vec<Value> = lessons.iter().map(|l| json!({ "kind": "notes", "role": ALL_ROLES, "scope": l.scope, "slug": slug })).collect();
         let mut short: Vec<Value> = Vec::new();
         for (i, d) in dests.iter().enumerate() {
             for c in learn::shortlist(&pile, "huddle", d, &lessons[i].text, SHORTLIST) {
@@ -684,7 +700,7 @@ impl Learner {
         let pairs: Vec<(String, String)> = lessons.iter().map(|l| (l.text.clone(), l.evidence.clone())).collect();
         let r = self.ask(SideCallInput {
             system: learn::HUDDLE_LEARN_SYSTEM.clone(),
-            prompt: learn::huddle_learn_prompt(role, &pairs, &short),
+            prompt: learn::huddle_learn_prompt(&pairs, &short),
             model: Some(LEARN_MODEL.into()),
             timeout_ms: Some(120_000),
             board: Some(slug.to_string()),
@@ -715,6 +731,15 @@ impl Learner {
                     "kind": "huddle", "slug": sl, "id": hid, "title": title, "by": handle, "at": at, "quote": l.text,
                     "key": learn::huddle_key(&sl, &hid), "ticket": host,
                 });
+                if let Some((topic, title)) = &learned.fact {
+                    let from = Note { by: handle.clone(), date: Some(me.today()), huddle: Some(hid.clone()), ..Default::default() };
+                    let by = match &r {
+                        SideCallResult::Ok { by, .. } => by.clone(),
+                        SideCallResult::Err { .. } => None,
+                    };
+                    me.save_fact(&sl, Scope::Repo, Fact::from_note(&from, topic, title, &l.text), &[source], &by);
+                    continue;
+                }
                 let idx = learn::add_to_pile(&mut pile, &learned, "huddle", &dests[i], &source, None, &mut || (me.o.new_id)());
                 if let SideCallResult::Ok { by, .. } = &r {
                     learn::written_by(&mut pile, idx, by);
@@ -737,112 +762,95 @@ impl Learner {
 
     // ---- Saving ----
 
-    /// `promote`: writes a candidate where it goes (newest first) and logs the change; the caller writes the pile.
-    /// On an error nothing changed and the candidate waits on.
+    /// `promote`: a candidate goes to the memory, for every teammate: a rule, or a fact when it is longer than a rule may
+    /// be. The caller writes the pile. On an error nothing changed and the candidate waits on.
     fn promote(&self, c: &mut Value) -> Result<(), String> {
-        let now = self.now();
-        let today = iso(now)[..10].to_string();
-        let last = c.get("sources").and_then(Value::as_array).and_then(|a| a.last()).cloned();
-        let d = c["dest"].clone();
+        let last = c.get("sources").and_then(Value::as_array).and_then(|a| a.last()).cloned().unwrap_or(Value::Null);
+        let dest = &c["dest"];
+        let (scope, slug) = (learn::scope_of(dest), s(dest, "slug").to_string());
         let ticket = s(c, "kind") == "ticket";
+        let id = Some(s(&last, "id")).filter(|x| !x.is_empty()).map(str::to_string);
+        let text = note_text(s(c, "text"));
         let note = Note {
-            text: s(c, "text").to_string(),
-            by: if ticket { "board".into() } else { last.as_ref().and_then(|l| l.get("by")).and_then(Value::as_str).unwrap_or("board").to_string() },
-            date: Some(today),
-            huddle: if s(c, "kind") == "huddle" { last.as_ref().and_then(|l| l.get("id")).and_then(Value::as_str).map(str::to_string) } else { None },
-            ticket: if ticket { last.as_ref().and_then(|l| l.get("id")).and_then(Value::as_str).map(str::to_string) } else { None },
-            // A meeting's lesson is about the work: in the board's file it needs no sorting, a teammate's own has no mark.
-            replies: if ticket { c.get("replies").and_then(Value::as_bool) } else { memory::in_board_file(s(&d, "role"), learn::scope_of(&d)).then_some(false) },
+            text: text.clone(),
+            by: if ticket { "board".into() } else { Some(s(&last, "by")).filter(|b| !b.is_empty()).unwrap_or("board").to_string() },
+            date: Some(self.today()),
+            huddle: id.clone().filter(|_| !ticket),
+            ticket: id.filter(|_| ticket),
+            // A meeting's lesson is about the work: it needs no sorting.
+            replies: if ticket { c.get("replies").and_then(Value::as_bool) } else { Some(false) },
             older: false,
         };
-        let text = note_text(s(c, "text")).to_lowercase();
-        let slug = s(&d, "slug").to_string();
-        let keep = |ns: Vec<Note>| {
-            let mut out = vec![note.clone()];
-            out.extend(ns.into_iter().filter(|n| note_text(&n.text).to_lowercase() != text));
-            out
-        };
-        let edit = if s(&d, "kind") == "rules" || memory::in_board_file(s(&d, "role"), learn::scope_of(&d)) {
-            self.edit_notes(&slug, RULES, Scope::Repo, keep)?
-        } else {
-            self.edit_notes(&slug, s(&d, "role"), learn::scope_of(&d), keep)?
-        };
-        let general = s(&d, "kind") == "notes" && s(&d, "scope") == "general";
-        let id = (self.o.new_id)();
-        let mut change = json!({
-            "id": id, "at": iso(self.now()), "kind": "saved", "slug": if general { Value::Null } else { Value::String(slug) },
-            "edits": [edit], "text": s(c, "text"), "old": [], "where": learn::where_text(&d), "candidateId": s(c, "id"), "sources": c.get("sources"),
-        });
+        let rule = crate::prompts::js::len16(&text) <= RULE_MAX;
+        let mut about = self.about("saved", &text, &[]);
+        about["where"] = learn::where_text(rule, scope).into();
+        about["candidateId"] = c["id"].clone();
+        about["sources"] = c["sources"].clone();
         if let Some(by) = c.get("by") {
-            change["by"] = by.clone();
+            about["by"] = by.clone();
         }
+        let change = about["id"].clone();
+        memory::change(&self.dir, &slug, about, |m| {
+            let shelf = m.at_mut(scope);
+            if rule {
+                shelf.rules.retain(|n| note_key(&n.text) != note_key(&text));
+                shelf.rules.insert(0, note);
+            } else {
+                facts::add_by_date(&mut shelf.facts, Fact::from_note(&note, "", "", &text));
+            }
+            Ok(())
+        })
+        .map_err(|e| e.message)?;
         c["state"] = Value::String("saved".into());
-        c["changeId"] = Value::String(id);
-        self.add_change(change);
+        c["changeId"] = change;
         Ok(())
-    }
-
-    fn dest_board(c: &Value) -> Option<String> {
-        let d = &c["dest"];
-        if s(d, "kind") == "notes" && s(d, "scope") == "general" { None } else { Some(s(d, "slug").to_string()) }
-    }
-
-    /// `saveNow`: the user saves a lesson seen once.
-    pub async fn save_now(self: &Arc<Self>, id: &str) -> Result<Value, LearnError> {
-        let _g = self.serial.lock().await;
-        let me = self.clone();
-        let id = id.to_string();
-        tokio::task::spawn_blocking(move || {
-            let mut pile = me.read_pile();
-            let Some(i) = learn::candidates(&pile).iter().position(|x| s(x, "id") == id) else { return Err(err(404, "that lesson is gone")) };
-            let mut c = learn::candidates(&pile)[i].clone();
-            let state = s(&c, "state").to_string();
-            if state != "watching" {
-                return Err(err(409, format!("that lesson was already {state}")));
-            }
-            if !ckanban_core::jsnum::truthy(c.get("general")) {
-                return Err(err(409, "that lesson isn't in general words yet; the board saves it once it comes up again"));
-            }
-            me.promote(&mut c).map_err(|e| err(500, format!("the lesson isn't saved: {e}")))?;
-            learn::candidates_mut(&mut pile)[i] = c.clone();
-            me.write_pile(&pile);
-            me.emit(Self::dest_board(&c).as_deref());
-            Ok(c)
-        })
-        .await
-        .map_err(|e| err(500, e.to_string()))?
-    }
-
-    /// `drop`: the user drops a lesson seen once (keep: puts it back).
-    pub async fn drop_lesson(self: &Arc<Self>, id: &str, keep: bool) -> Result<Value, LearnError> {
-        let _g = self.serial.lock().await;
-        let me = self.clone();
-        let id = id.to_string();
-        tokio::task::spawn_blocking(move || {
-            let mut pile = me.read_pile();
-            let Some(i) = learn::candidates(&pile).iter().position(|x| s(x, "id") == id) else { return Err(err(404, "that lesson is gone")) };
-            let state = s(&learn::candidates(&pile)[i], "state").to_string();
-            if state != if keep { "dropped" } else { "watching" } {
-                return Err(err(409, format!("that lesson is {state}")));
-            }
-            let c = &mut learn::candidates_mut(&mut pile)[i];
-            c["state"] = Value::String(if keep { "watching" } else { "dropped" }.into());
-            let c = c.clone();
-            me.write_pile(&pile);
-            Ok(c)
-        })
-        .await
-        .map_err(|e| err(500, e.to_string()))?
     }
 
     // ---- Undo and redo ----
 
-    /// `undo`: each file back to how it was when nothing else changed it since, else note by note.
+    /// `undo`: each file back to how it was when nothing else changed it since, else note by note. The files and the log
+    /// have their own lock, so it doesn't wait for a clean-up that is asking an AI; only the lesson's mark in the pile
+    /// may come later.
     pub async fn undo(self: &Arc<Self>, id: &str, redo: bool) -> Result<Value, LearnError> {
-        let _g = self.serial.lock().await;
+        let c = self.undo_files(id, redo).await?;
+        if let Some(cid) = c.get("candidateId").and_then(Value::as_str).filter(|x| !x.is_empty()).map(String::from) {
+            let state = if redo { "saved" } else { "undone" };
+            self.pile_soon(move |pile| {
+                if let Some(cand) = learn::candidates_mut(pile).iter_mut().find(|x| s(x, "id") == cid) {
+                    cand["state"] = state.into();
+                }
+            })
+            .await;
+        }
+        self.emit(c.get("slug").and_then(Value::as_str));
+        Ok(c)
+    }
+
+    /// A small change of the pile: now when no longer step has it, else as soon as that one is done.
+    async fn pile_soon(self: &Arc<Self>, f: impl FnOnce(&mut Value) + Send + 'static) {
+        let me = self.clone();
+        let write = move || {
+            let mut pile = me.read_pile();
+            f(&mut pile);
+            me.write_pile(&pile);
+        };
+        if let Ok(_g) = self.serial.try_lock() {
+            let _ = tokio::task::spawn_blocking(write).await;
+            return;
+        }
+        let me = self.clone();
+        tokio::spawn(async move {
+            let _g = me.serial.lock().await;
+            let _ = tokio::task::spawn_blocking(write).await;
+        });
+    }
+
+    async fn undo_files(self: &Arc<Self>, id: &str, redo: bool) -> Result<Value, LearnError> {
         let me = self.clone();
         let id = id.to_string();
         tokio::task::spawn_blocking(move || {
+            // Before the log is read: a change saved meanwhile would be written over.
+            let _l = memory::lock();
             let mut cs = me.changes();
             let Some(i) = cs.iter().position(|x| s(x, "id") == id) else { return Err(err(404, "that change is gone")) };
             let undone = ckanban_core::jsnum::truthy(cs[i].get("undoneAt"));
@@ -853,55 +861,57 @@ impl Learner {
             if !redo {
                 edits.reverse();
             }
-            let _l = memory::lock();
+            if !undoable(&cs[i]) {
+                return Err(err(409, "that change can't be undone here; change or forget the line itself"));
+            }
             let fail = |e: String| err(500, format!("couldn't change it back: {e}"));
             // All files can be read before one is written. A write that fails leaves the change as it is: trying again
             // finishes it.
-            let mut todo: Vec<(PathBuf, Option<String>)> = Vec::new();
+            let mut todo: Vec<(PathBuf, Back)> = Vec::new();
             for e in &edits {
-                let text = |k: &str| e.get(k).and_then(Value::as_str).map(str::to_string);
-                let (from, to) = if redo { (text("before"), text("after")) } else { (text("after"), text("before")) };
                 let scope = if s(e, "scope") == "general" { Scope::General } else { Scope::Repo };
-                let board = scope == Scope::Repo && Path::new(s(e, "file")).file_name().is_some_and(|f| f == "learned-rules.md");
-                let role = if board { RULES } else { s(e, "role") };
-                // A change from before a board's Notes for all moved into its own file is undone there.
-                let moved = role == ALL_ROLES && memory::in_board_file(role, scope);
-                let file = if moved { memory::file(&me.dir, s(e, "slug"), role, scope) } else { PathBuf::from(s(e, "file")) };
-                let now = match todo.iter().rev().find(|(f, _)| *f == file) {
-                    Some((_, t)) => t.clone(),
-                    None => Self::read(&file).map_err(fail)?,
-                };
-                let new = if now == from {
-                    to
+                let slug = s(e, "slug");
+                let (from, to) = if redo { ("before", "after") } else { ("after", "before") };
+                if s(e, "role") == "facts" {
+                    let read = |k: &str| serde_json::from_value::<Vec<Fact>>(e[k].clone()).map_err(|x| fail(x.to_string()));
+                    let file = facts::file(&me.dir, slug, scope);
+                    let now = facts::read(&file).map_err(|x| fail(x.to_string()))?;
+                    todo.push((file, Back::Facts(facts::shift(&now, &read(from)?, &read(to)?))));
+                    continue;
+                }
+                // Also a change from before the board's Notes for all moved into its own file.
+                let (from, to) = (e.get(from).and_then(Value::as_str), e.get(to).and_then(Value::as_str));
+                let file = memory::file(&me.dir, slug, ALL_ROLES, scope);
+                let now = memory::read(&file).map_err(|x| fail(x.to_string()))?;
+                let text = if now.as_deref() == from {
+                    to.unwrap_or("").to_string()
                 } else {
-                    let ns = learn::shift_notes(&now.as_deref().map(parse_notes).unwrap_or_default(), from.as_deref(), to.as_deref());
-                    if ns.is_empty() && to.is_none() { None } else { Some(memory::to_text(role, scope, &ns)) }
+                    memory::to_text(ALL_ROLES, scope, &learn::shift_notes(&now.as_deref().map(memory::every_line).unwrap_or_default(), from, to))
                 };
-                todo.push((file, new));
+                todo.push((file, Back::Rules(text)));
             }
-            for (file, text) in &todo {
-                Self::put(file, text.as_deref()).map_err(fail)?;
+            for (file, back) in &todo {
+                match back {
+                    Back::Rules(t) => ckanban_core::atomic::atomic_write(file, t),
+                    Back::Facts(f) => facts::write(file, f),
+                }
+                .map_err(|x| fail(x.to_string()))?;
             }
             cs[i]["undoneAt"] = if redo { Value::Null } else { Value::String(iso(me.now())) };
-            me.write_changes(&cs);
+            memory::write_changes(&me.dir, &cs).map_err(|x| fail(x.to_string()))?;
             let c = cs[i].clone();
-            if let Some(cid) = c.get("candidateId").and_then(Value::as_str).filter(|x| !x.is_empty()) {
-                let mut pile = me.read_pile();
-                if let Some(cand) = learn::candidates_mut(&mut pile).iter_mut().find(|x| s(x, "id") == cid) {
-                    cand["state"] = Value::String(if redo { "saved" } else { "undone" }.into());
-                    me.write_pile(&pile);
-                }
+            // A line that came back may be one too many.
+            if let Some(slug) = edits.first().map(|e| s(e, "slug").to_string())
+                && let Err(e) = memory::keep_cap(&me.dir, &slug)
+            {
+                eprintln!("[memory] {slug}: {}", e.message);
             }
-            me.emit(c.get("slug").and_then(Value::as_str));
             Ok(c)
         })
         .await
         .map_err(|e| err(500, e.to_string()))?
     }
 
-    // ---- Tidy ----
-
-    /// `tidyIfDue`.
     // ---- Sorting the board's rules ----
 
     /// Sorts each board's rules that have no tag yet into lessons about replies to the user and lessons about the
@@ -957,7 +967,7 @@ impl Learner {
                 }
                 // By text: the file may have changed since it was read (an undo); a lesson no longer there is skipped.
                 let tags: HashMap<String, bool> = sorted.iter().map(|(i, r)| (note_text(&open[i - 1].text).to_lowercase(), *r)).collect();
-                let r = me.edit_notes(&slug, RULES, Scope::Repo, |ns| {
+                let r = me.touch(&slug, Scope::Repo, |ns| {
                     ns.into_iter()
                         .map(|mut n| {
                             if n.replies.is_none() {
@@ -976,299 +986,312 @@ impl Learner {
         }
     }
 
-    /// Hourly: a board with more lessons than reach a run (`RULES_CAP`) gets them tidied now instead of at the weekly pass.
-    /// A board still over the limit afterwards waits `TRIM_RETRY_DAYS` before the next try (`pile.trimTriedAt`).
-    pub async fn trim_rules(self: &Arc<Self>) -> Vec<Value> {
+    // ---- The clean-up ----
+
+    fn boards(&self) -> Vec<String> {
+        self.dir.list_profiles().unwrap_or_default().iter().filter_map(|p| p.slug().map(str::to_string)).collect()
+    }
+
+    /// Hourly: a memory with more rules than may be there (an older file, a line written by hand) is cleaned now
+    /// instead of at the weekly time. Whatever comes of it, the oldest rules over the limit become facts.
+    pub async fn trim_rules(self: &Arc<Self>) {
         let _g = self.serial.lock().await;
         let me = self.clone();
-        // A handful of small files, one per board.
         let due = tokio::task::spawn_blocking(move || {
-            let boards: Vec<String> = me.dir.list_profiles().unwrap_or_default().iter().filter_map(|p| p.slug().map(str::to_string)).collect();
-            let counts: Vec<(String, usize)> = boards.into_iter().map(|b| {
-                let n = me.rules(&b).len();
-                (b, n)
-            }).collect();
-            learn::boards_to_trim(&counts, &me.read_pile(), me.now())
+            // A handful of small files, one per board.
+            let boards = me.boards();
+            let over = |b: &str, scope: Scope| memory::lines(&me.dir, b, ALL_ROLES, scope).len() > RULES_CAP;
+            let mut out: Vec<(String, Scope)> = boards.iter().filter(|b| over(b, Scope::Repo)).map(|b| (b.clone(), Scope::Repo)).collect();
+            out.extend(boards.first().filter(|b| over(b, Scope::General)).map(|b| (b.clone(), Scope::General)));
+            out
         })
         .await
         .unwrap_or_default();
-        let mut out = Vec::new();
-        for slug in due {
-            match self.tidy_group(&slug, Scope::Repo, &[RULES.to_string()]).await {
-                Ok(Some(steps)) => out.extend(steps),
-                Ok(None) => {}
-                Err(e) => eprintln!("trimming lessons of {slug}: {e}"),
+        for (slug, scope) in due {
+            if let Err(e) = self.clean_shelf(&slug, scope).await {
+                eprintln!("[memory] {slug}: too many rules, and the clean-up failed: {e}");
             }
             let me = self.clone();
             let _ = tokio::task::spawn_blocking(move || {
-                let over = me.rules(&slug).len() > RULES_CAP;
-                let mut pile = me.read_pile();
-                if !pile.get("trimTriedAt").is_some_and(Value::is_object) {
-                    pile["trimTriedAt"] = json!({});
+                if let Err(e) = memory::keep_cap(&me.dir, &slug) {
+                    eprintln!("[memory] {slug}: {}", e.message);
                 }
-                let map = pile["trimTriedAt"].as_object_mut().expect("an object");
-                if over {
-                    map.insert(slug.clone(), Value::String(iso(me.now())));
-                } else if map.remove(&slug).is_none() {
-                    return;
-                }
-                me.write_pile(&pile);
+                me.emit(None);
             })
             .await;
         }
-        if !out.is_empty() {
-            self.emit(None);
-        }
-        out
     }
 
-    pub async fn tidy_if_due(self: &Arc<Self>) -> Result<Vec<Value>, String> {
+    /// Once a week: every board's memory and the one for all boards, one after the other. One that is as the last
+    /// clean-up left it is skipped.
+    pub async fn clean_if_due(self: &Arc<Self>) {
         let last = s(&self.read_pile(), "tidyAt").to_string();
         if !last.is_empty() && self.now() - ms(&last) < TIDY_DAYS * DAY {
-            return Ok(Vec::new());
+            return;
         }
-        self.tidy().await
-    }
-
-    fn note_file_roles(&self, slug: &str, scope: Scope) -> Vec<String> {
-        let dir = if scope == Scope::General { self.dir.root.join("huddle-notes") } else { self.dir.profile_dir(slug).join("huddle-notes") };
-        let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
-        let mut out: Vec<String> = rd.flatten().filter_map(|e| e.file_name().into_string().ok()).filter_map(|f| f.strip_suffix(".md").map(String::from)).collect();
-        out.sort();
-        out
-    }
-
-    /// `tidy`: one call per group of notes; applied at once, one logged change per step.
-    pub async fn tidy(self: &Arc<Self>) -> Result<Vec<Value>, String> {
         let _g = self.serial.lock().await;
         let me = self.clone();
-        let groups = tokio::task::spawn_blocking(move || {
-            let mut groups: Vec<(String, Scope, Vec<String>)> = Vec::new();
-            let boards: Vec<String> = me.dir.list_profiles().unwrap_or_default().iter().filter_map(|p| p.slug().map(str::to_string)).collect();
-            if let Some(first) = boards.first() {
-                groups.push((first.clone(), Scope::General, me.note_file_roles(first, Scope::General)));
-            }
-            for b in &boards {
-                groups.push((b.clone(), Scope::Repo, me.note_file_roles(b, Scope::Repo)));
-                if me.dir.learned_rules(b).exists() {
-                    groups.push((b.clone(), Scope::Repo, vec![RULES.into()]));
-                }
-            }
-            groups
-        })
-        .await
-        .map_err(|e| e.to_string())?;
-        let mut out = Vec::new();
+        let boards = tokio::task::spawn_blocking(move || me.boards()).await.unwrap_or_default();
+        let mut todo: Vec<(String, Scope)> = boards.first().map(|b| (b.clone(), Scope::General)).into_iter().collect();
+        todo.extend(boards.into_iter().map(|b| (b, Scope::Repo)));
         let (mut called, mut failed) = (0, 0);
-        for (slug, scope, roles) in groups {
-            match self.tidy_group(&slug, scope, &roles).await {
-                Ok(Some(steps)) => {
-                    called += 1;
-                    out.extend(steps);
-                }
-                Ok(None) => {}
-                Err(e) => {
-                    called += 1;
-                    failed += 1;
-                    eprintln!("tidy {} {slug}: {e}", scope.name());
-                }
+        for (slug, scope) in todo {
+            let me = self.clone();
+            let sl = slug.clone();
+            if !tokio::task::spawn_blocking(move || me.changed_since(&sl, scope)).await.unwrap_or(true) {
+                continue;
+            }
+            called += 1;
+            if let Err(e) = self.clean_shelf(&slug, scope).await {
+                failed += 1;
+                eprintln!("[memory] {slug} ({}): the clean-up failed: {e}", scope.name());
             }
         }
         if failed > 0 && failed == called {
-            return Ok(out);
+            // Nobody could do it: tried again within the hour.
+            return;
         }
-        let mut pile = self.read_pile();
-        pile["tidyAt"] = Value::String(iso(self.now()));
-        self.write_pile(&pile);
-        if !out.is_empty() {
-            self.emit(None);
-        }
-        Ok(out)
-    }
-
-    async fn tidy_group(self: &Arc<Self>, slug: &str, scope: Scope, roles: &[String]) -> Result<Option<Vec<Value>>, String> {
-        let raw = |me: &Learner| roles.iter().map(|r| Self::read(&memory::file(&me.dir, slug, r, scope))).collect::<Result<Vec<_>, String>>();
-        let was = raw(self)?;
-        let mut uid = 0usize;
-        let mut files: learn::Files = Vec::new();
-        for (i, r) in roles.iter().enumerate() {
-            let ns = was[i].as_deref().map(parse_notes).unwrap_or_default();
-            files.push((r.clone(), ns.into_iter().map(|n| {
-                uid += 1;
-                (uid, n)
-            }).collect()));
-        }
-        let list: Vec<TidyNote> = files.iter().flat_map(|(role, ns)| ns.iter().map(move |(u, n)| TidyNote { role: role.clone(), note: n.clone(), uid: *u })).collect();
-        if !list.iter().any(|n| n.note.by != "you") {
-            return Ok(None);
-        }
-        let targets: Vec<String> = if roles.iter().any(|r| r == RULES) {
-            vec![RULES.into()]
-        } else {
-            let mut t: Vec<String> = Vec::new();
-            for r in roles.iter().map(String::as_str).chain([ALL_ROLES]) {
-                if !t.iter().any(|x| x == r) {
-                    t.push(r.to_string());
-                }
-            }
-            t
-        };
-        let (system, prompt) = if targets == [RULES] {
-            let me = self.clone();
-            let sl = slug.to_string();
-            let already = tokio::task::spawn_blocking(move || me.already(&sl)).await.unwrap_or_default();
-            (learn::RULES_TIDY_SYSTEM.clone(), learn::rules_tidy_prompt(&list, &already))
-        } else {
-            (learn::TIDY_SYSTEM.clone(), learn::tidy_prompt(&list, &targets))
-        };
-        let r = self.ask(SideCallInput {
-            system,
-            prompt,
-            model: Some(TIDY_MODEL.into()),
-            timeout_ms: Some(240_000),
-            board: Some(slug.to_string()),
-            ..Default::default()
+        let me = self.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            let mut pile = me.read_pile();
+            pile["tidyAt"] = Value::String(iso(me.now()));
+            me.write_pile(&pile);
+            me.emit(None);
         })
         .await;
+    }
+
+    /// "Clean up now" on a board's Memory page: that board's memory and the one for all boards, in the background. False:
+    /// one is running already.
+    pub fn clean_now(self: &Arc<Self>, slug: &str) -> bool {
+        {
+            let mut all = self.by_hand.lock();
+            let it = all.entry(slug.to_string()).or_default();
+            if it.running {
+                return false;
+            }
+            *it = ByHand { running: true, error: None };
+        }
+        self.emit(Some(slug));
+        let (me, slug) = (self.clone(), slug.to_string());
+        tokio::spawn(async move {
+            // The page must not wait for ever when the task ends early (a panic, a stop).
+            struct End(Arc<Learner>, String, Option<String>);
+            impl Drop for End {
+                fn drop(&mut self) {
+                    self.0.by_hand.lock().insert(self.1.clone(), ByHand { running: false, error: self.2.take() });
+                    self.0.emit(None);
+                }
+            }
+            let mut end = End(me.clone(), slug.clone(), Some("The clean-up stopped before it was done.".into()));
+            let _g = me.serial.lock().await;
+            let (a, b) = tokio::join!(me.clean_shelf(&slug, Scope::Repo), me.clean_shelf(&slug, Scope::General));
+            end.2 = a.err().or(b.err());
+            if let Some(e) = &end.2 {
+                eprintln!("[memory] {slug}: the clean-up failed: {e}");
+            }
+        });
+        true
+    }
+
+    /// What tells one state of a memory from another.
+    fn state_of(l: &Lines) -> String {
+        let mut t = String::new();
+        for n in l.rules.iter().chain(&l.also) {
+            t.push_str(&n.text);
+            t.push('\n');
+        }
+        for f in &l.facts {
+            t.push_str(&format!("{} {} {}\n{}\n", f.id, f.topic, f.title, f.text));
+        }
+        crate::chat::sha256::hex(t.as_bytes())[..16].to_string()
+    }
+
+    fn cleaned_key(slug: &str, scope: Scope) -> String {
+        // No board has this name: a slug has no `*`.
+        if scope == Scope::General { "*".into() } else { slug.to_string() }
+    }
+
+    /// Whether a memory has lines and isn't as the last clean-up left it.
+    fn changed_since(&self, slug: &str, scope: Scope) -> bool {
+        let Ok(m) = memory::load(&self.dir, slug) else { return true };
+        let l = Lines::of(&m, scope);
+        !l.is_empty() && self.read_pile()["cleaned"][Self::cleaned_key(slug, scope)]["state"].as_str() != Some(&Self::state_of(&l))
+    }
+
+    /// Cleans one memory: one call, and one more for what it left (`Lines::left`). Each step is written and logged by
+    /// itself; a line that changed meanwhile keeps its words. The caller holds `serial`.
+    async fn clean_shelf(self: &Arc<Self>, slug: &str, scope: Scope) -> Result<(), String> {
+        let Some(refused) = self.clean_once(slug, scope, None).await? else { return Ok(()) };
+        // What it left gets one more call. The memory is already better, so a failure here is only logged.
+        if let Err(e) = self.clean_once(slug, scope, Some(refused)).await {
+            eprintln!("[memory] {slug}: the second look of the clean-up failed: {e}");
+        }
+        let me = self.clone();
+        let sl = slug.to_string();
+        tokio::task::spawn_blocking(move || {
+            memory::keep_cap(&me.dir, &sl).map_err(|e| e.message)?;
+            let m = memory::load(&me.dir, &sl).map_err(|e| e.to_string())?;
+            // "Clean up now" cleans two memories at once, and both write here.
+            static ONE: Mutex<()> = Mutex::new(());
+            let _g = ONE.lock();
+            let mut pile = me.read_pile();
+            if !pile.get("cleaned").is_some_and(Value::is_object) {
+                pile["cleaned"] = json!({});
+            }
+            pile["cleaned"][Self::cleaned_key(&sl, scope)] = json!({ "at": iso(me.now()), "state": Self::state_of(&Lines::of(&m, scope)) });
+            me.write_pile(&pile);
+            Ok(())
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
+    /// One call and its steps; the steps that were left out, or None when there was nothing to ask. `second`: the first
+    /// call's left out steps, when this one is only for the lines it left.
+    async fn clean_once(self: &Arc<Self>, slug: &str, scope: Scope, second: Option<Vec<String>>) -> Result<Option<Vec<String>>, String> {
+        let me = self.clone();
+        let sl = slug.to_string();
+        let again = second.is_some();
+        let (lines, prompt) = tokio::task::spawn_blocking(move || {
+            let m = memory::load(&me.dir, &sl).map_err(|e| format!("The memory can't be read: {e}"))?;
+            let lines = Lines::of(&m, scope);
+            let mut left = Vec::new();
+            if let Some(refused) = second {
+                left = lines.left();
+                if left.is_empty() {
+                    return Ok((Lines::default(), String::new()));
+                }
+                left.extend(refused.iter().map(|r| format!("a step that was left out the last time: {r}")));
+            }
+            // What fits every board can't be said by one project's own files.
+            let already = if scope == Scope::Repo { me.already(&sl) } else { learn::already_text(&[], me.user_text().as_deref()) };
+            let prompt = clean::prompt(&lines, &already, &me.today(), &left);
+            Ok::<_, String>((lines, prompt))
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        if lines.is_empty() {
+            return Ok(None);
+        }
+        let r = self
+            .ask(SideCallInput { system: clean::SYSTEM.clone(), prompt, model: Some(CLEAN_MODEL.into()), timeout_ms: Some(420_000), board: Some(slug.to_string()), ..Default::default() })
+            .await;
         let (text, by) = match r {
             SideCallResult::Err { error, .. } => return Err(error),
             SideCallResult::Ok { text, by, .. } => (text, by),
         };
-        // From the check on, nobody else changes the files.
-        let _l = memory::lock();
-        if raw(self)? != was {
-            return Ok(Some(Vec::new()));
-        }
-        let ops = learn::parse_tidy(&text, &list, &targets).unwrap_or_default();
-        let today = iso(self.now())[..10].to_string();
-        let mut out = Vec::new();
-        let mut cur = files;
-        for op in ops {
-            let next = learn::apply_tidy_op(&cur, &op, &list, &today, &mut uid);
-            let notes_of = |f: &learn::Files, role: &str| f.iter().find(|(r, _)| r == role).map(|(_, v)| v.iter().map(|(_, n)| n.clone()).collect::<Vec<_>>());
-            let mut edits = Vec::new();
-            for (role, ns) in &next {
-                if role == ALL_ROLES && scope == Scope::Repo {
-                    // A note moved to every teammate on this board goes to the board's own file, which this call didn't
-                    // read: it is added there (each note once: no later step names it).
-                    let had = cur.iter().find(|(r, _)| r == role).map_or(0, |(_, v)| v.len());
-                    let new: Vec<Note> = ns.iter().take(ns.len().saturating_sub(had)).map(|(_, n)| Note { replies: n.replies.or(Some(false)), ..n.clone() }).collect();
-                    if !new.is_empty() {
-                        let e = self.plan_edit(slug, RULES, scope, |mut now| {
-                            for n in new {
-                                if !now.iter().any(|x| note_key(&x.text) == note_key(&n.text)) {
-                                    memory::add_by_date(&mut now, n);
-                                }
-                            }
-                            now
-                        })?;
-                        edits.insert(0, e);
-                    }
+        let me = self.clone();
+        let sl = slug.to_string();
+        tokio::task::spawn_blocking(move || {
+            let plan = clean::parse(&text, &lines, &me.today()).ok_or("The answer wasn't in the expected form; try again.")?;
+            for r in &plan.refused {
+                eprintln!("[memory] {sl}: left a step of the clean-up out: {r}");
+            }
+            let told = |kind: &str, text: &str, old: &[String], why: &str, rule: bool| {
+                let mut about = me.about(kind, text, old);
+                about["why"] = why.into();
+                about["where"] = learn::where_text(rule, scope).into();
+                if let Some(by) = &by {
+                    about["by"] = by.clone();
+                }
+                about
+            };
+            for p in &plan.steps {
+                let (kind, text, old) = p.step.told();
+                let about = told(kind, &text, &old, &p.why, p.step.is_rule());
+                match memory::change(&me.dir, &sl, about, |m| clean::apply(m, scope, &p.step)) {
+                    Ok(_) => {}
+                    Err(e) if e.status == 409 => {}
+                    Err(e) => return Err(e.message),
+                }
+            }
+            let log = memory::changes(&me.dir);
+            for c in plan.clashes.iter().filter(|_| !again) {
+                // Said once: it stays in the list until the user settles it.
+                if log.iter().any(|x| s(x, "kind") == "clash" && x["old"] == json!(c.texts)) {
                     continue;
                 }
-                let now: Vec<Note> = ns.iter().map(|(_, n)| n.clone()).collect();
-                if now != notes_of(&cur, role).unwrap_or_default() {
-                    let e = self.plan_edit(slug, role, scope, |_| now.clone())?;
-                    // The file the note goes to comes first: a stop after it leaves the note in both, never in neither.
-                    if op.to() == Some(role.as_str()) { edits.insert(0, e) } else { edits.push(e) }
-                }
+                let mut about = told("clash", &c.why, &c.texts, &c.why, true);
+                about["slug"] = if scope == Scope::General { Value::Null } else { sl.clone().into() };
+                about["edits"] = json!([]);
+                memory::log(&me.dir, about).map_err(|e| e.to_string())?;
             }
-            cur = next;
-            if edits.is_empty() {
-                continue;
-            }
-            out.push(self.tidy_step(&op, &list, edits, (slug, scope), by.clone())?);
-        }
-        Ok(Some(out))
+            Ok(Some(plan.refused))
+        })
+        .await
+        .map_err(|e| e.to_string())?
     }
 
-    /// Writes one tidy step. It is logged before its first file is written, with the files as they were, so Undo has the
-    /// old lines whatever happens next. A file that can't be written ends the tidy: the log keeps only what was done.
-    fn tidy_step(&self, op: &TidyOp, list: &[TidyNote], edits: Vec<Value>, (slug, scope): (&str, Scope), by: Option<Value>) -> Result<Value, String> {
-        let old: Vec<String> = op.ids().iter().map(|n| note_text(&list[n - 1].note.text)).collect();
-        let (kind, role, text, why) = match op {
-            TidyOp::Merge { to, text, why, .. } => ("merged", to.clone(), text.clone(), why.clone()),
-            TidyOp::Rewrite { to, text, why, .. } => ("rewrote", to.clone(), text.clone(), why.clone()),
-            TidyOp::Remove { id, why } => ("removed", list[id - 1].role.clone(), old[0].clone(), why.clone()),
-        };
-        let dest = if role == RULES { json!({ "kind": "rules", "slug": slug }) } else { json!({ "kind": "notes", "role": role, "scope": scope.name(), "slug": slug }) };
-        let change = super::linker::with_by(json!({
-            "id": (self.o.new_id)(), "at": iso(self.now()), "kind": kind, "slug": if scope == Scope::General { Value::Null } else { Value::String(slug.into()) },
-            "edits": edits, "text": text, "old": old, "why": why, "where": learn::where_text(&dest),
-        }), by);
-        self.add_change(change.clone());
-        let edits = change["edits"].as_array().map_or(&[][..], Vec::as_slice);
-        for (done, e) in edits.iter().enumerate() {
-            if let Err(why) = Self::write_edit(e) {
-                let mut cs = self.changes();
-                if done == 0 {
-                    cs.retain(|c| c["id"] != change["id"]);
-                } else if let Some(c) = cs.iter_mut().find(|c| c["id"] == change["id"]) {
-                    c["edits"] = json!(edits[..done]);
-                }
-                self.write_changes(&cs);
-                return Err(why);
-            }
-        }
-        Ok(change)
-    }
+    // ---- The Memory page's list of changes ----
 
-    // ---- The Learned view ----
-
-    /// `view`: one board's Learned view, its own and what every board shares.
+    /// `view`: what changed in a board's memory and in the one for all boards, newest first, and the clean-up's state.
     pub fn view(&self, slug: &str) -> Value {
         let now = self.now();
         let pile = self.read_pile();
-        let recent = |c: &Value, days: f64| now - ms(s(c, "at")) < days * DAY;
         let mut all: Vec<Value> = self.changes().into_iter().filter(|c| matches!(c.get("slug"), Some(Value::Null)) || c.get("slug").and_then(Value::as_str) == Some(slug)).collect();
         all.reverse();
-        let seen = pile.get("seen").and_then(|x| x.get(slug)).and_then(Value::as_str).filter(|x| !x.is_empty()).map(str::to_string);
-        let saved: Vec<Value> = all.iter().filter(|c| s(c, "kind") == "saved" && recent(c, SAVED_DAYS)).cloned().collect();
-        let cleaned: Vec<Value> = all.iter().filter(|c| s(c, "kind") != "saved" && recent(c, CLEANED_DAYS)).cloned().collect();
-        let mut watching: Vec<Value> = learn::candidates(&pile)
-            .iter()
-            .filter(|c| s(c, "state") == "watching" && (c["dest"].get("slug").and_then(Value::as_str) == Some(slug) || (s(&c["dest"], "kind") == "notes" && s(&c["dest"], "scope") == "general")))
-            .cloned()
-            .collect();
-        watching.sort_by(|a, b| crate::runs::js::locale_compare(s(b, "lastAt"), s(a, "lastAt")));
-        watching.truncate(WATCHING_MAX);
-        let new_count = saved.iter().filter(|c| !ckanban_core::jsnum::truthy(c.get("undoneAt")) && seen.as_deref().is_none_or(|x| s(c, "at") > x)).count();
-        json!({
-            "saved": saved, "cleaned": cleaned, "watching": watching, "newCount": new_count,
-            "tidyAt": match pile.get("tidyAt") { Some(Value::Null) | None => Value::Null, Some(x) => x.clone() },
-        })
+        let seen = pile.get("seen").and_then(|x| x.get(slug)).and_then(Value::as_str).filter(|x| !x.is_empty()).map(str::to_string).max(self.seen.lock().get(slug).cloned());
+        let is_new = |c: &Value| {
+            s(c, "kind") == "saved" && now - ms(s(c, "at")) < NEW_DAYS * DAY && !ckanban_core::jsnum::truthy(c.get("undoneAt")) && seen.as_deref().is_none_or(|x| s(c, "at") > x)
+        };
+        let new_count = all.iter().filter(|c| is_new(c)).count();
+        all.truncate(SHOWN_MAX);
+        for c in &mut all {
+            c["undo"] = undoable(c).into();
+            // The whole files before and after: for Undo only.
+            if let Some(o) = c.as_object_mut() {
+                o.remove("edits");
+            }
+        }
+        let last = [Some(&pile["tidyAt"]), Some(&pile["cleaned"][slug]["at"])].into_iter().flatten().filter_map(Value::as_str).max();
+        let hand = self.by_hand.lock().get(slug).cloned().unwrap_or_default();
+        json!({ "changes": all, "newCount": new_count, "cleanedAt": last, "cleaning": hand.running, "cleanError": hand.error, "cleaner": (self.o.cleaner)(slug) })
     }
 
     /// `markSeen`: what was saved so far counts as seen.
     pub async fn mark_seen(self: &Arc<Self>, slug: &str) {
-        let _g = self.serial.lock().await;
-        let me = self.clone();
-        let sl = slug.to_string();
-        let _ = tokio::task::spawn_blocking(move || {
-            let mut pile = me.read_pile();
+        let (sl, at) = (slug.to_string(), iso(self.now()));
+        self.seen.lock().insert(sl.clone(), at.clone());
+        self.pile_soon(move |pile| {
             if !pile.get("seen").is_some_and(Value::is_object) {
                 pile["seen"] = json!({});
             }
-            pile["seen"][&sl] = Value::String(iso(me.now()));
-            me.write_pile(&pile);
-            me.emit(Some(&sl));
+            pile["seen"][&sl] = at.into();
         })
         .await;
+        self.emit(Some(slug));
     }
 }
+
+/// A file as an undo leaves it.
+enum Back {
+    Rules(String),
+    Facts(Vec<Fact>),
+}
+
+/// Whether a change can be taken back: not one without edits (a clash), nor one from before Dec 2026 to the lines only
+/// one teammate had, which are facts now.
+fn undoable(c: &Value) -> bool {
+    let edits = c.get("edits").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    !edits.is_empty() && edits.iter().all(|e| matches!(s(e, "role"), "rules" | "facts" | ALL_ROLES))
+}
+
+#[cfg(test)]
+#[path = "learner_bugs.rs"]
+mod bugs;
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::api::StandIn;
 
-    const SLUG: &str = "bb";
-    const JOB_RULE: &str = "When a background job runs, say when it starts and what it checks, then report when it finishes. Do not wait for the user to ask.";
-    const SHARPER: &str = "When a background job runs, say when it starts and what it checks, check its real status before each update, say at once when it stalls and why, and report when it finishes. Do not wait for the user to ask.";
+    pub(super) const SLUG: &str = "bb";
+    pub(super) const JOB_RULE: &str = "When a background job runs, say when it starts and what it checks, then report when it finishes. Do not wait for the user to ask.";
 
     /// Sessions whose entries a test changes between scans.
     #[derive(Default)]
-    struct Chats(Mutex<HashMap<String, Vec<Value>>>);
+    pub(super) struct Chats(pub(super) Mutex<HashMap<String, Vec<Value>>>);
     impl SessionInfo for Chats {
         fn summary(&self, _: &str) -> Option<Value> {
             None
@@ -1281,20 +1304,20 @@ mod tests {
         }
     }
 
-    struct World {
+    pub(super) struct World {
         _dir: tempfile::TempDir,
-        root: PathBuf,
-        learner: Arc<Learner>,
-        chats: Arc<Chats>,
+        pub(super) root: PathBuf,
+        pub(super) learner: Arc<Learner>,
+        pub(super) chats: Arc<Chats>,
         now: Arc<Mutex<f64>>,
         /// (system, prompt) of every side call, in order.
-        calls: Arc<Mutex<Vec<(String, String)>>>,
+        pub(super) calls: Arc<Mutex<Vec<(String, String)>>>,
         /// The learning call's answers, first in first out.
-        answers: Arc<Mutex<Vec<String>>>,
+        pub(super) answers: Arc<Mutex<Vec<String>>>,
     }
 
     impl World {
-        fn new(rules: &str, pile: Value) -> World {
+        pub(super) fn new(rules: &str, pile: Value) -> World {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path().join("data");
             let project = dir.path().join("project");
@@ -1352,19 +1375,20 @@ mod tests {
                     settle_ms: 0,
                     tidy_check_ms: 0,
                     user_rules: Some(dir.path().join("user.md")),
+                    cleaner: Arc::new(|_| Some("claude".to_string())),
                 },
             );
             World { _dir: dir, root, learner, chats, now, calls, answers }
         }
 
-        fn ticket(&self, id: &str, updated: &str) {
+        pub(super) fn ticket(&self, id: &str, updated: &str) {
             let d = self.root.join("profiles").join(SLUG).join("tickets").join(id);
             std::fs::create_dir_all(&d).unwrap();
             std::fs::write(d.join("ticket.md"), format!("---\nid: {id}\ntitle: \"Work {id}\"\nstatus: done\nsessionId: s_{id}\nupdatedAt: {updated}\n---\nbody\n")).unwrap();
         }
 
         /// The user corrects the ticket's finished run (the run's result line, then their message).
-        fn correct(&self, id: &str, at: &str, text: &str) {
+        pub(super) fn correct(&self, id: &str, at: &str, text: &str) {
             let mut chats = self.chats.0.lock();
             let e = chats.entry(format!("s_{id}")).or_insert_with(|| {
                 vec![json!({ "role": "assistant", "kind": "text", "at": "2026-11-01T00:00:00.000Z", "text": "Started.\nCKANBAN_RESULT: {\"status\":\"done\",\"prUrl\":null,\"summary\":\"Started the job.\"}" })]
@@ -1372,109 +1396,87 @@ mod tests {
             e.push(json!({ "role": "user", "kind": "text", "at": at, "uuid": format!("u_{at}"), "text": text }));
         }
 
-        async fn scan(&self, id: &str, at: &str, answer: Value) -> Vec<Value> {
+        pub(super) async fn scan(&self, id: &str, at: &str, answer: Value) -> Vec<Value> {
             *self.now.lock() = ms(at);
             self.ticket(id, at);
             self.answers.lock().push(answer.to_string());
             self.learner.scan_ticket(SLUG, id).await.unwrap()
         }
 
-        fn rules(&self) -> Vec<Note> {
+        pub(super) fn rules(&self) -> Vec<Note> {
             self.learner.rules(SLUG)
         }
     }
 
-    fn rules_md(lines: &[(&str, &str)]) -> String {
+    pub(super) fn rules_md(lines: &[(&str, &str)]) -> String {
         let notes: Vec<Note> = lines.iter().map(|(t, d)| Note { text: t.to_string(), by: "board".into(), date: Some(d.to_string()), replies: Some(true), ..Default::default() }).collect();
         learn::serialize_rules(&notes)
     }
 
-    fn lesson(rule: &str, m: &str, sharper: &str, evidence: &str) -> Value {
-        json!({ "lessons": [{ "mistake": "m", "evidence": evidence, "rule": rule, "for": "replies", "match": m, "sharper": sharper, "standing": "" }] })
+    pub(super) fn lesson(rule: &str, m: &str, evidence: &str) -> Value {
+        json!({ "lessons": [{ "mistake": "m", "evidence": evidence, "rule": rule, "for": "replies", "match": m, "standing": "" }] })
     }
 
-    /// berry-best's four corrections about reporting on a background job (2026-11-18 to 2026-12-05): the second ticket
-    /// saves the rule, two more from that same ticket are only recorded on it, and the one from a later ticket makes
-    /// the rule sharper once. No near-copy is left watching.
+    /// Corrections about reporting on a background job: the second ticket saves the rule, later ones are only noted on
+    /// it. No near-copy is left watching.
     #[tokio::test]
-    async fn a_repeat_correction_sharpens_the_saved_rule_once_instead_of_adding_candidates() {
+    async fn the_second_ticket_saves_a_rule_and_later_ones_are_noted_on_it() {
         let pile = json!({
             "candidates": [{
                 "id": "c_job", "kind": "ticket", "text": JOB_RULE, "general": true, "dest": { "kind": "rules", "slug": SLUG },
-                "sources": [{ "kind": "ticket", "slug": SLUG, "id": "t_qdir", "title": "Debate", "by": "you", "at": "2026-11-17T09:00:00.000Z", "quote": "what is the status?", "key": "ticket:bb/t_qdir" }],
+                "sources": [{ "kind": "ticket", "slug": SLUG, "id": "t_qdir", "title": "Debate", "by": "you", "at": "2026-11-17T09:00:00.000Z", "quote": "tell me when it stalls", "key": "ticket:bb/t_qdir" }],
                 "firstAt": "2026-11-17T09:00:00.000Z", "lastAt": "2026-11-17T09:00:00.000Z", "state": "watching", "replies": true,
             }],
             "scanned": {}, "since": "2026-01-01T00:00:00.000Z",
         });
         let w = World::new("", pile);
         w.ticket("t_qdir", "2026-11-17T09:00:00.000Z");
-
-        w.correct("t_wwyj", "2026-11-18T10:00:00.000Z", "why this take so long? lol");
-        w.scan("t_wwyj", "2026-11-18T12:00:00.000Z", lesson(JOB_RULE, "c_job", "", "why this take so long? lol")).await;
+        w.correct("t_wwyj", "2026-11-18T10:00:00.000Z", "you should have told me it was stuck");
+        w.scan("t_wwyj", "2026-11-18T12:00:00.000Z", lesson(JOB_RULE, "c_job", "you should have told me it was stuck")).await;
         assert_eq!(w.rules().iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), vec![JOB_RULE]);
 
-        // The same ticket again, twice: recorded on the rule, which is dated with its latest correction.
-        w.correct("t_wwyj", "2026-11-20T10:00:00.000Z", "Done?");
-        w.scan("t_wwyj", "2026-11-20T12:00:00.000Z", lesson("Check a job's status before saying when it ends", "r1", SHARPER, "Done?")).await;
+        for (at, id) in [("2026-11-20", "t_wwyj"), ("2026-12-05", "t_6ig7")] {
+            w.correct(id, &format!("{at}T10:00:00.000Z"), "stuck again and you said nothing");
+            w.scan(id, &format!("{at}T12:00:00.000Z"), lesson("Check a job's status before saying when it ends", "r1", "stuck again and you said nothing")).await;
+            assert_eq!((w.rules()[0].text.as_str(), w.rules()[0].date.as_deref(), w.rules()[0].replies), (JOB_RULE, Some(at), Some(true)));
+        }
         let (system, prompt) = w.calls.lock().last().cloned().unwrap();
         assert_eq!(system, *learn::LEARN_SYSTEM);
-        assert!(prompt.contains(&format!("SAVED:\n[r1] {JOB_RULE}")), "{prompt}");
+        assert!(prompt.contains(&format!("SAVED:\n[r1] {JOB_RULE}")) && prompt.ends_with("FACTS:\n(none)"), "{prompt}");
         assert!(!prompt.contains("[c_job]"), "a saved lesson is matched as a SAVED rule, not from the pile");
-        w.correct("t_wwyj", "2026-11-29T10:00:00.000Z", "why this take so long? and Done?");
-        w.scan("t_wwyj", "2026-11-29T12:00:00.000Z", lesson("", "r1", SHARPER, "Done?")).await;
-        assert_eq!(w.rules()[0].text, JOB_RULE);
-        assert_eq!(w.rules()[0].date.as_deref(), Some("2026-11-29"));
-
-        // A later ticket: the rule didn't stop the mistake, so it gets sharper, once.
-        w.correct("t_6ig7", "2026-12-05T10:00:00.000Z", "Is it all good? Why stuck?");
-        w.scan("t_6ig7", "2026-12-05T12:00:00.000Z", lesson("Say when a job stalls", "r1", SHARPER, "Why stuck?")).await;
-        let rules = w.rules();
-        assert_eq!(rules.len(), 1);
-        assert_eq!(rules[0].text, SHARPER);
-        assert_eq!((rules[0].date.as_deref(), rules[0].replies), (Some("2026-12-05"), Some(true)));
-
         let pile = w.learner.read_pile();
         let cs = learn::candidates(&pile);
-        assert_eq!(cs.len(), 1, "no near-copies: {cs:?}");
-        assert_eq!((s(&cs[0], "state"), s(&cs[0], "text")), ("saved", SHARPER));
-        assert_eq!(cs[0]["sources"].as_array().unwrap().len(), 5);
+        assert_eq!((cs.len(), s(&cs[0], "state"), s(&cs[0], "text")), (1, "saved", JOB_RULE));
+        assert_eq!(cs[0]["sources"].as_array().unwrap().len(), 4);
+
         let changes = w.learner.changes();
-        assert_eq!(changes.iter().map(|c| s(c, "kind")).collect::<Vec<_>>(), vec!["saved", "sharpened"]);
-        assert_eq!(changes[1]["old"], json!([JOB_RULE]));
-        assert_eq!(s(&changes[1], "where"), "Rule for this board");
-        // The sharpening shows under Cleaned up and undoes like any change.
+        assert_eq!(changes.iter().map(|c| (s(c, "kind"), s(c, "where"))).collect::<Vec<_>>(), vec![("saved", "Rule for this board")]);
         let view = w.learner.view(SLUG);
-        assert_eq!(s(&view["cleaned"][0], "kind"), "sharpened");
-        w.learner.undo(s(&changes[1], "id"), false).await.unwrap();
-        assert_eq!(w.rules()[0].text, JOB_RULE);
-        // Every learning call checked once; the saved one went through the repeat check first.
-        let systems: Vec<String> = w.calls.lock().iter().map(|(s, _)| if *s == *learn::LEARN_SYSTEM { "learn".into() } else if *s == *learn::REPEAT_SYSTEM { "repeat".into() } else { "other".into() }).collect();
-        assert_eq!(systems, vec!["learn", "repeat", "learn", "learn", "learn"]);
+        assert_eq!((view["newCount"].as_u64(), s(&view["changes"][0], "kind"), view["changes"][0]["undo"].as_bool()), (Some(0), "saved", Some(true)));
+        assert!(view["changes"][0].get("edits").is_none(), "the page doesn't need the files");
+        w.learner.undo(s(&changes[0], "id"), false).await.unwrap();
+        assert!(w.rules().is_empty());
+        w.learner.undo(s(&changes[0], "id"), true).await.unwrap();
+        assert_eq!(w.rules().len(), 1);
+        // The saved one went through the repeat check first.
+        let systems: Vec<&str> = w.calls.lock().iter().map(|(s, _)| if *s == *learn::LEARN_SYSTEM { "learn" } else if *s == *learn::REPEAT_SYSTEM { "repeat" } else { "other" }).collect();
+        assert_eq!(systems, vec!["learn", "repeat", "learn", "learn"]);
     }
 
-    /// A sharpened rule over the limit is refused: one more call that names the limit, and when that is too long as
-    /// well the saved rule stays as it was. Never half a sentence (what "If a limit still blocks i" was, 17 Dec 2026).
+    /// A rule over the limit is asked for once more, with the limit named. Never half a sentence (what "If a limit still
+    /// blocks i" was, 17 Dec 2026).
     #[tokio::test]
-    async fn a_rule_sharpened_past_the_limit_is_asked_again_and_never_cut() {
-        let long = format!("{SHARPER} {}", "When it waits on something else, name that thing and say when you look again. ".repeat(6).trim());
-        assert!(long.len() > learn::MERGED_MAX);
-        let w = World::new(&rules_md(&[(JOB_RULE, "2026-11-17")]), json!({ "candidates": [], "scanned": {}, "since": "2026-01-01T00:00:00.000Z" }));
-        // The second answer fits.
-        w.correct("t_a", "2026-11-18T10:00:00.000Z", "Why stuck?");
-        w.answers.lock().push(lesson("", "r1", &long, "Why stuck?").to_string());
-        w.scan("t_a", "2026-11-18T12:00:00.000Z", lesson("", "r1", SHARPER, "Why stuck?")).await;
-        assert_eq!(w.rules()[0].text, SHARPER);
-        assert_eq!(w.rules()[0].ticket.as_deref(), Some("t_a"), "a line from before sources were kept now has one");
+    async fn a_rule_past_the_limit_is_asked_again_and_never_cut() {
+        let long = format!("{JOB_RULE} {}", "When it waits on something else, name that thing and say when you look again. ".repeat(2).trim());
+        assert!(long.len() > RULE_MAX);
+        let w = World::new("", json!({ "candidates": [], "scanned": {}, "since": "2026-01-01T00:00:00.000Z" }));
+        w.correct("t_a", "2026-11-18T10:00:00.000Z", "from now on tell me when it stalls");
+        let standing = |rule: &str| json!({ "lessons": [{ "mistake": "m", "evidence": "tell me when it stalls", "rule": rule, "for": "replies", "match": "", "standing": "from now on" }] });
+        w.answers.lock().push(standing(&long).to_string());
+        w.scan("t_a", "2026-11-18T12:00:00.000Z", standing(JOB_RULE)).await;
+        assert_eq!((w.rules()[0].text.as_str(), w.rules()[0].ticket.as_deref()), (JOB_RULE, Some("t_a")));
         let calls = w.calls.lock().clone();
-        assert_eq!(calls.len(), 2);
-        assert!(calls[1].1.starts_with(&calls[0].1) && calls[1].1.contains("over the limit of 600 characters") && calls[1].1.contains(&long), "{}", calls[1].1);
-        // Both answers are too long: the rule stays word for word, dated with the correction, after one retry.
-        w.correct("t_b", "2026-11-19T10:00:00.000Z", "Stuck again?");
-        w.answers.lock().push(lesson("", "r1", &long, "Stuck again?").to_string());
-        w.scan("t_b", "2026-11-19T12:00:00.000Z", lesson("", "r1", &long, "Stuck again?")).await;
-        assert_eq!((w.rules()[0].text.as_str(), w.rules()[0].date.as_deref()), (SHARPER, Some("2026-11-19")));
-        assert_eq!(w.calls.lock().len(), 4);
-        assert_eq!(w.learner.changes().len(), 1);
+        assert!(calls[1].1.starts_with(&calls[0].1) && calls[1].1.contains("over the limit of 200 characters") && calls[1].1.contains(&long), "{}", calls[1].1);
     }
 
     /// A new rule over the limit: its correction is kept without general words, so the next one can match it.
@@ -1483,57 +1485,55 @@ mod tests {
         let w = World::new("", json!({ "candidates": [], "scanned": {}, "since": "2026-01-01T00:00:00.000Z" }));
         let long = "Say what you do now and when it should end. ".repeat(16);
         w.correct("t_a", "2026-11-18T10:00:00.000Z", "always say when it ends");
-        w.answers.lock().push(lesson(&long, "", "", "always say when it ends").to_string());
-        let got = w.scan("t_a", "2026-11-18T12:00:00.000Z", lesson(&long, "", "", "always say when it ends")).await;
+        w.answers.lock().push(lesson(&long, "", "always say when it ends").to_string());
+        let got = w.scan("t_a", "2026-11-18T12:00:00.000Z", lesson(&long, "", "always say when it ends")).await;
         assert_eq!((got[0]["general"].as_bool(), s(&got[0], "state"), s(&got[0], "text")), (Some(false), "watching", "always say when it ends"));
         assert!(w.rules().is_empty());
     }
 
-    /// The lines the user wrote are in the board's file too now: a correction that matches one dates it, its words stay.
+    /// The lines the user wrote are in the board's file too, and the ones for all boards count as saved: a correction
+    /// that matches one dates it, its words stay.
     #[tokio::test]
-    async fn a_line_the_user_wrote_is_never_reworded() {
+    async fn a_line_the_user_wrote_and_one_for_all_boards_are_dated() {
         let w = World::new("- My own words. <!-- by you, 2026-11-10, for all runs -->\n- Other <!-- from @board, 2026-11-12, for all runs -->\n", json!({ "candidates": [], "scanned": {}, "since": "2026-01-01T00:00:00.000Z" }));
-        w.correct("t_a", "2026-11-18T10:00:00.000Z", "again!");
-        w.scan("t_a", "2026-11-18T12:00:00.000Z", lesson("", "r1", "Better words.", "again!")).await;
+        std::fs::create_dir_all(w.root.join("huddle-notes")).unwrap();
+        std::fs::write(w.root.join("huddle-notes/_all.md"), "- Everywhere <!-- from @board, 2026-11-01 -->\n").unwrap();
+        w.correct("t_a", "2026-11-18T10:00:00.000Z", "you forgot it a second time");
+        w.scan("t_a", "2026-11-18T12:00:00.000Z", lesson("", "r1", "you forgot it a second time")).await;
         assert_eq!((w.rules()[0].text.as_str(), w.rules()[0].by.as_str(), w.rules()[0].date.as_deref()), ("My own words.", "you", Some("2026-11-18")));
-        // Only lines of the user: the tidy has nothing to change and makes no call.
-        assert!(w.learner.tidy_group(SLUG, Scope::Repo, &[RULES.into()]).await.unwrap().is_some());
+        w.correct("t_b", "2026-11-19T10:00:00.000Z", "you forgot it a second time");
+        w.scan("t_b", "2026-11-19T12:00:00.000Z", lesson("", "r3", "you forgot it a second time")).await;
+        let all = memory::lines(&w.learner.dir, SLUG, ALL_ROLES, Scope::General);
+        assert_eq!((all[0].text.as_str(), all[0].date.as_deref()), ("Everywhere", Some("2026-11-19")));
+        assert!(w.learner.changes().is_empty());
     }
 
-    /// A lesson for every teammate on one board goes to the board's own file: from two meetings, from a tidy that moves
-    /// a teammate's note there, and when a change from before the move is undone.
+    /// Lessons of a meeting are for every teammate: a way of working once a second meeting says it, something true about
+    /// the project at once. A change from before the board had one file is undone in that file.
     #[tokio::test]
-    async fn what_every_teammate_on_a_board_learned_goes_to_the_boards_file() {
+    async fn what_a_meeting_learned_goes_to_the_shared_memory() {
         let w = World::new("- Newer <!-- from @board, 2026-11-25, for all runs -->\n- Older <!-- from @board, 2026-11-02, for runs with you -->\n", json!({ "candidates": [], "scanned": {} }));
-        let notes = w.root.join("profiles").join(SLUG).join("huddle-notes");
         let lesson = |t: &str| Lesson { text: t.into(), evidence: "#1".into(), scope: "repo" };
-        w.answers.lock().push(json!({ "lessons": [{ "rule": "Give a repro", "match": "" }] }).to_string());
-        w.learner.add_huddle_lessons(SLUG, "h_1", "t_x", "qa-1", ALL_ROLES, vec![lesson("Give a repro")]).await;
-        w.answers.lock().push(json!({ "lessons": [{ "rule": "Give a repro", "match": "id1" }] }).to_string());
-        w.learner.add_huddle_lessons(SLUG, "h_2", "t_x", "qa-2", ALL_ROLES, vec![lesson("Give a repro")]).await;
+        w.answers.lock().push(json!({ "lessons": [{ "rule": "Give a repro", "match": "", "fact": null }, { "rule": "", "match": "", "fact": { "topic": "Limits", "title": "Pages load 50 rows" } }] }).to_string());
+        w.learner.add_huddle_lessons(SLUG, "h_1", "t_x", "qa-1", vec![lesson("Give a repro"), lesson("The list loads 50 rows at a time.")]).await;
+        assert_eq!(w.rules().len(), 2, "a way of working waits for a second meeting");
+        let known = facts::read(&facts::file(&w.learner.dir, SLUG, Scope::Repo)).unwrap();
+        assert_eq!((known[0].title.as_str(), known[0].text.as_str(), known[0].huddle.as_deref()), ("Pages load 50 rows", "The list loads 50 rows at a time.", Some("h_1")));
+        let first = w.learner.read_pile()["candidates"][0]["id"].as_str().unwrap().to_string();
+        w.answers.lock().push(json!({ "lessons": [{ "rule": "Give a repro", "match": first }] }).to_string());
+        w.learner.add_huddle_lessons(SLUG, "h_2", "t_x", "qa-2", vec![lesson("Give a repro")]).await;
         let first = &w.rules()[0];
         assert_eq!((first.text.as_str(), first.by.as_str(), first.huddle.as_deref(), first.replies), ("Give a repro", "qa-2", Some("h_2"), Some(false)));
-        assert!(!notes.join("_all.md").exists());
 
-        std::fs::create_dir_all(&notes).unwrap();
-        std::fs::write(notes.join("qa.md"), "- For everyone <!-- from @qa, 2026-11-10, huddle h_0 -->\n- Only qa <!-- from @qa, 2026-11-11, huddle h_0 -->\n").unwrap();
-        w.answers.lock().push(r#"{"ops":[{"op":"rewrite","id":1,"text":"For every teammate","to":"_all","why":"It fits everyone."}]}"#.into());
-        let steps = w.learner.tidy_group(SLUG, Scope::Repo, &["qa".into()]).await.unwrap().unwrap();
-        let texts = |w: &World| w.rules().iter().map(|r| r.text.clone()).collect::<Vec<_>>();
-        assert_eq!(texts(&w), ["Give a repro", "Newer", "For every teammate", "Older"], "by its date, the rest as it was");
-        assert!(!notes.join("_all.md").exists() && !std::fs::read_to_string(notes.join("qa.md")).unwrap().contains("For every"));
-        w.learner.undo(s(&steps[0], "id"), false).await.unwrap();
-        assert_eq!(texts(&w), ["Give a repro", "Newer", "Older"]);
-        assert!(std::fs::read_to_string(notes.join("qa.md")).unwrap().contains("- For everyone <!-- from @qa, 2026-11-10, huddle h_0 -->"));
-
-        // A change of the board's old `_all.md`, undone after the move.
-        let old = notes.join("_all.md");
-        let change = json!([{ "id": "old1", "at": "2026-11-20T00:00:00.000Z", "kind": "removed", "slug": SLUG, "text": "Gone", "old": ["Gone"], "why": "x", "where": "y",
-            "edits": [{ "file": old.to_string_lossy(), "role": "_all", "scope": "repo", "slug": SLUG, "before": "- Gone <!-- by you, 2026-11-01 -->\n", "after": "" }] }]);
-        std::fs::write(w.root.join("learned/changes.json"), change.to_string()).unwrap();
+        let old = w.root.join("profiles").join(SLUG).join("huddle-notes/_all.md");
+        let edit = |role: &str| json!([{ "file": old.to_string_lossy(), "role": role, "scope": "repo", "slug": SLUG, "before": "- Gone <!-- by you, 2026-11-01 -->\n", "after": "" }]);
+        let change = |id: &str, role: &str| json!({ "id": id, "at": "2026-11-20T00:00:00.000Z", "kind": "removed", "slug": SLUG, "text": "Gone", "old": ["Gone"], "why": "x", "where": "y", "edits": edit(role) });
+        std::fs::write(w.root.join("learned/changes.json"), json!([change("old1", "_all"), change("old2", "qa")]).to_string()).unwrap();
         w.learner.undo("old1", false).await.unwrap();
-        assert!(!old.exists());
-        assert!(texts(&w).contains(&"Gone".to_string()) && texts(&w).len() == 4);
+        assert!(!old.exists() && w.rules().len() == 4 && w.rules().iter().any(|r| r.text == "Gone"));
+        // The lines only one teammate had are facts now: such a change can't go back into a file nobody reads.
+        assert_eq!(w.learner.undo("old2", false).await.unwrap_err().0, 409);
+        assert_eq!(w.learner.view(SLUG)["changes"].as_array().unwrap().iter().map(|c| c["undo"].as_bool().unwrap()).collect::<Vec<_>>(), vec![false, true]);
     }
 
     /// The repeat check sees the project's rules wherever they are: AGENTS.md, CLAUDE.md, or both without repeats.
@@ -1559,7 +1559,7 @@ mod tests {
     async fn a_lesson_that_only_repeats_what_runs_read_anyway_is_not_saved() {
         let w = World::new("", json!({ "candidates": [], "scanned": {}, "since": "2026-01-01T00:00:00.000Z" }));
         w.correct("t_a", "2026-11-18T10:00:00.000Z", "always lead with the answer: yes or no");
-        let only = json!({ "lessons": [{ "mistake": "m", "evidence": "always lead with the answer", "rule": "Lead with the answer: yes or no first.", "for": "replies", "match": "", "sharper": "", "standing": "always" }] });
+        let only = json!({ "lessons": [{ "mistake": "m", "evidence": "always lead with the answer", "rule": "Lead with the answer: yes or no first.", "for": "replies", "match": "", "standing": "always" }] });
         let got = w.scan("t_a", "2026-11-18T12:00:00.000Z", only).await;
         assert_eq!(s(&got[0], "state"), "dropped");
         assert_eq!(s(&got[0], "repeats"), "Your own instructions already say to lead with the yes or no.");
@@ -1569,88 +1569,129 @@ mod tests {
         assert!(prompt.contains("<board-instructions>") && prompt.contains("Run the tests before landing.") && prompt.contains("Lead with the answer: yes or no, the number"), "{prompt}");
 
         w.correct("t_b", "2026-11-19T10:00:00.000Z", "always say yes or no first, then the link to the live page");
-        let more = json!({ "lessons": [{ "mistake": "m", "evidence": "always say yes or no first", "rule": "When the user asks if a deploy is live, say yes or no first, then give the link to the live page.", "for": "replies", "match": "", "sharper": "", "standing": "always" }] });
+        let more = json!({ "lessons": [{ "mistake": "m", "evidence": "always say yes or no first", "rule": "When the user asks if a deploy is live, say yes or no first, then give the link to the live page.", "for": "replies", "match": "", "standing": "always" }] });
         let got = w.scan("t_b", "2026-11-19T12:00:00.000Z", more).await;
         assert_eq!(s(&got[0], "state"), "saved");
         assert_eq!(w.rules()[0].text, "When the user asks if a deploy is live, say yes or no first, then give the link to the live page.");
     }
 
-    /// A board over the limit is tidied within the hour with the board-rules instructions, and a merge keeps the
-    /// newest lesson's place and date.
-    #[tokio::test]
-    async fn a_board_over_the_limit_is_trimmed_with_the_rules_instructions() {
-        let lines: Vec<(String, String)> = (1..=32).map(|i| (format!("Lesson number {i} about step {i}."), format!("2026-11-{:02}", 30 - (i % 28)))).collect();
-        let refs: Vec<(&str, &str)> = lines.iter().map(|(t, d)| (t.as_str(), d.as_str())).collect();
-        let w = World::new(&rules_md(&refs), json!({ "candidates": [], "scanned": {} }));
-        *w.now.lock() = ms("2026-12-07T12:00:00.000Z");
-        let side_answer = r#"{"ops":[{"op":"merge","ids":[2,1],"text":"Lessons one and two as one rule.","why":"They ask for the same step."},{"op":"remove","id":32,"why":"It only fit one past task."}]}"#;
-        let calls = w.calls.clone();
-        // The tidy's answer for this test (the learning fake answers everything else).
-        let learner = Learner::new(
-            &w.root,
-            Index::new(&w.root),
-            Arc::new(Bus::new()),
-            LearnerOptions {
-                side: Arc::new(move |i: SideCallInput| {
-                    calls.lock().push((i.system.clone(), i.prompt.clone()));
-                    Box::pin(async move { SideCallResult::Ok { text: side_answer.to_string(), cost_usd: 0.0, model: "sonnet".into(), by: None } })
-                }),
-                sessions: w.chats.clone(),
-                runs: Arc::new(StandIn),
-                now: Arc::new(|| ms("2026-12-07T12:00:00.000Z")),
-                new_id: Arc::new(new_id),
-                settle_ms: 0,
-                tidy_check_ms: 0,
-                user_rules: Some(w._dir.path().join("user.md")),
-            },
-        );
-        let steps = learner.trim_rules().await;
-        assert_eq!(steps.iter().map(|c| s(c, "kind")).collect::<Vec<_>>(), vec!["merged", "removed"]);
-        let (system, prompt) = w.calls.lock().last().cloned().unwrap();
-        assert_eq!(system, *learn::RULES_TIDY_SYSTEM);
-        assert!(prompt.starts_with("32 lessons (limit 30):\n1. [last confirmed 2026-11-29] Lesson number 1"), "{prompt}");
-        assert!(prompt.contains("\n\nALREADY:\n<board-instructions>") && prompt.contains("<user-claude-md>"), "{prompt}");
-        let rules = learner.rules(SLUG);
-        assert_eq!(rules.len(), 30);
-        // Lesson 1 (2026-11-29) is newer than lesson 2 (2026-11-28): the merge takes its place and date.
-        assert_eq!((rules[0].text.as_str(), rules[0].date.as_deref()), ("Lessons one and two as one rule.", Some("2026-11-29")));
-        assert!(learner.read_pile().get("trimTriedAt").is_none());
-        // At the limit: nothing to trim.
-        assert!(learner.trim_rules().await.is_empty());
+    fn many(n: usize) -> String {
+        let lines: Vec<(String, String)> = (1..=n).map(|i| (format!("Rule number {i}."), format!("2026-11-{:02}", 31 - (i % 30).max(1)))).collect();
+        rules_md(&lines.iter().map(|(t, d)| (t.as_str(), d.as_str())).collect::<Vec<_>>())
     }
 
-    /// A note that moves to another file is written there first: when that file can't be written, or the board stops in
-    /// between, it is still where it was.
+    fn known(w: &World, scope: Scope) -> Vec<Fact> {
+        facts::read(&facts::file(&w.learner.dir, SLUG, scope)).unwrap()
+    }
+
+    /// A board over the limit is cleaned within the hour. When the clean-up can't do it, the oldest rules are facts.
+    #[tokio::test]
+    async fn a_board_over_the_limit_gets_back_under_it_and_loses_nothing() {
+        let w = World::new(&many(32), json!({ "candidates": [], "scanned": {} }));
+        w.answers.lock().push(r#"{"ops":[{"op":"merge","ids":["r2","r1"],"text":"Rules one and two as one.","why":"They ask for the same step."}]}"#.into());
+        w.learner.trim_rules().await;
+        let (system, prompt) = w.calls.lock().last().cloned().unwrap();
+        assert_eq!(system, *clean::SYSTEM);
+        assert!(prompt.contains("RULES (32, aim for 20, never over 30):\n[r1] (2026-11-30, from the user's correction) Rule number 1."), "{prompt}");
+        assert!(prompt.contains("ALREADY:\n<board-instructions>") && prompt.contains("<user-claude-md>"), "{prompt}");
+        assert_eq!(w.rules().len(), RULES_CAP);
+        assert_eq!((w.rules()[0].text.as_str(), w.rules()[0].date.as_deref()), ("Rules one and two as one.", Some("2026-11-30")));
+        // The merge lost two numbers, so its old words are a fact; and one rule was still over the limit.
+        assert_eq!(known(&w, Scope::Repo).len(), 2);
+        assert_eq!(w.learner.changes().iter().map(|c| s(c, "kind")).collect::<Vec<_>>(), vec!["merged", "moved"]);
+        w.learner.trim_rules().await;
+        assert_eq!(w.calls.lock().len(), 1, "at the limit there is nothing to do");
+    }
+
+    /// "Clean up now": this board's memory and the one for all boards, each step listed with who did it and its Undo.
+    #[tokio::test]
+    async fn clean_up_now_lists_each_step_with_undo() {
+        let long = "Check the price list before you quote. The list is in the shared folder and changes each month. Quartz is 300 a foot. Never quote from memory, not even for a small job, since a wrong price costs a customer. ".repeat(2);
+        let w = World::new(&rules_md(&[("Report on a job", "2026-11-20"), (&long, "2026-11-19"), ("Say how a job goes", "2026-11-18")]), json!({ "candidates": [], "scanned": {} }));
+        w.answers.lock().push(json!({ "ops": [
+            { "op": "merge", "ids": ["r1", "r3"], "text": "Say how a job goes and when it ends.", "why": "Same thing." },
+            { "op": "shorten", "id": "r2", "text": "Check the price list before you quote, never from memory.", "details": { "topic": "Prices", "title": "Where the price list is" }, "why": "Too long." },
+        ], "clashes": [{ "ids": ["r1", "r2"], "why": "They don't agree." }] }).to_string());
+        assert!(w.learner.clean_now(SLUG));
+        assert!(!w.learner.clean_now(SLUG), "one at a time");
+        assert_eq!(w.learner.view(SLUG)["cleaning"], json!(true));
+        while w.learner.view(SLUG)["cleaning"] == json!(true) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(w.rules().iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["Say how a job goes and when it ends.", "Check the price list before you quote, never from memory."]);
+        let f = known(&w, Scope::Repo);
+        assert_eq!((f.len(), f[0].topic.as_str(), f[0].title.as_str(), f[0].text.as_str()), (1, "Prices", "Where the price list is", long.trim()));
+        assert_eq!(w.calls.lock().len(), 1, "nothing for all boards, so no second call");
+        let v = w.learner.view(SLUG);
+        assert_eq!(v["cleanError"], Value::Null);
+        assert_eq!(v["changes"].as_array().unwrap().iter().map(|c| (s(c, "kind"), c["undo"].as_bool().unwrap(), s(c, "why"))).collect::<Vec<_>>(), vec![("clash", false, "They don't agree."), ("shortened", true, "Too long."), ("merged", true, "Same thing.")]);
+        // Undo brings the words back and takes the fact away.
+        let id = s(&v["changes"][1], "id").to_string();
+        w.learner.undo(&id, false).await.unwrap();
+        assert!(w.rules().iter().any(|r| r.text == long.trim()) && known(&w, Scope::Repo).is_empty());
+        w.learner.undo(&id, true).await.unwrap();
+        assert_eq!((w.rules().len(), known(&w, Scope::Repo).len()), (2, 1));
+    }
+
+    /// A clean-up asks an AI for minutes: a click on Undo, or on the list of changes, doesn't wait for it.
+    #[tokio::test]
+    async fn undo_and_seen_dont_wait_for_a_long_step() {
+        let changes = json!([{ "id": "c1", "at": "2026-11-18T11:00:00.000Z", "kind": "saved", "slug": SLUG, "text": "Old rule", "old": [], "candidateId": "x1",
+            "edits": [{ "role": "rules", "scope": "repo", "slug": SLUG, "before": null, "after": rules_md(&[("Old rule", "2026-11-17")]) }] }]);
+        let w = World::new(&rules_md(&[("Old rule", "2026-11-17")]), json!({ "candidates": [{ "id": "x1", "state": "saved" }], "scanned": {} }));
+        std::fs::write(w.root.join("learned/changes.json"), changes.to_string()).unwrap();
+        assert_eq!(w.learner.view(SLUG)["newCount"], 1);
+        let long = w.learner.serial.lock().await;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            w.learner.mark_seen(SLUG).await;
+            assert_eq!(w.learner.view(SLUG)["newCount"], 0);
+            w.learner.undo("c1", false).await.unwrap();
+        })
+        .await
+        .expect("no wait");
+        assert!(w.rules().is_empty());
+        drop(long);
+        // The pile follows once the long step is done.
+        let pile = || { let p = w.learner.read_pile(); (s(&p["candidates"][0], "state").to_string(), p["seen"][SLUG].is_string()) };
+        for _ in 0..200 {
+            if pile() == ("undone".into(), true) { break }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(pile(), ("undone".into(), true));
+    }
+
+    /// Once a week, and only where something changed since the last clean-up.
+    #[tokio::test]
+    async fn the_weekly_clean_up_skips_a_memory_that_is_as_it_left_it() {
+        let w = World::new(&rules_md(&[("Report on a job", "2026-11-17")]), json!({ "candidates": [], "scanned": {} }));
+        w.learner.clean_if_due().await;
+        assert_eq!(w.calls.lock().len(), 1);
+        assert_eq!(s(&w.learner.view(SLUG), "cleanedAt"), "2026-11-18T12:00:00.000Z");
+        *w.now.lock() += 3.0 * DAY;
+        w.learner.clean_if_due().await;
+        *w.now.lock() += 5.0 * DAY;
+        w.learner.clean_if_due().await;
+        assert_eq!(w.calls.lock().len(), 1, "not a week yet, then nothing new");
+        w.correct("t_a", "2026-11-26T13:00:00.000Z", "always use plain words");
+        let standing = json!({ "lessons": [{ "mistake": "m", "evidence": "always use plain words", "rule": "Use plain words.", "for": "work", "match": "", "standing": "always" }] });
+        w.scan("t_a", "2026-12-04T12:00:00.000Z", standing).await;
+        let before = w.calls.lock().len();
+        w.learner.clean_if_due().await;
+        assert_eq!(w.calls.lock().len(), before + 1);
+    }
+
+    /// A step that can't be written changes nothing and is not listed.
     #[cfg(unix)]
     #[tokio::test]
-    async fn a_tidy_that_cant_write_the_new_place_keeps_the_note_where_it_was() {
+    async fn a_clean_up_that_cant_write_changes_nothing() {
         use std::os::unix::fs::PermissionsExt;
-        let w = World::new(&rules_md(&[("Shared", "2026-11-25")]), json!({ "candidates": [], "scanned": {} }));
+        let w = World::new(&rules_md(&[("Marble is out of stock", "2026-11-25")]), json!({ "candidates": [], "scanned": {} }));
         let board = w.root.join("profiles").join(SLUG);
-        std::fs::create_dir_all(board.join("huddle-notes")).unwrap();
-        let qa = "- For everyone <!-- from @qa, 2026-11-10, huddle h_0 -->\n";
-        std::fs::write(board.join("huddle-notes/qa.md"), qa).unwrap();
-        let answer = r#"{"ops":[{"op":"rewrite","id":1,"text":"For every teammate","to":"_all","why":"It fits everyone."}]}"#;
-        w.answers.lock().push(answer.into());
+        w.answers.lock().push(r#"{"ops":[{"op":"to_fact","id":"r1","topic":"Stock","title":"Marble","why":"It is only true."}]}"#.into());
         std::fs::set_permissions(&board, std::fs::Permissions::from_mode(0o555)).unwrap();
-        let r = w.learner.tidy_group(SLUG, Scope::Repo, &["qa".into()]).await;
+        let r = w.learner.clean_shelf(SLUG, Scope::Repo).await;
         std::fs::set_permissions(&board, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(std::fs::read_to_string(board.join("huddle-notes/qa.md")).unwrap(), qa);
-        assert!(r.is_err() && w.learner.changes().is_empty(), "nothing happened, so nothing is listed: {r:?}");
-        // The other way round: the note is in the new place and the old file can't be changed. It is in both, never in neither.
-        w.answers.lock().push(answer.into());
-        std::fs::set_permissions(board.join("huddle-notes"), std::fs::Permissions::from_mode(0o555)).unwrap();
-        let r = w.learner.tidy_group(SLUG, Scope::Repo, &["qa".into()]).await;
-        std::fs::set_permissions(board.join("huddle-notes"), std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(r.is_err());
-        assert_eq!(w.rules().iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["Shared", "For every teammate"]);
-        assert_eq!(std::fs::read_to_string(board.join("huddle-notes/qa.md")).unwrap(), qa);
-        // What did happen is listed, and can be undone.
-        let cs = w.learner.changes();
-        assert_eq!(cs.len(), 1);
-        w.learner.undo(s(&cs[0], "id"), false).await.unwrap();
-        assert_eq!(w.rules().len(), 1);
-        assert_eq!(std::fs::read_to_string(board.join("huddle-notes/qa.md")).unwrap(), qa);
+        assert!(r.is_err() && w.learner.changes().is_empty() && w.rules().len() == 1 && known(&w, Scope::Repo).is_empty(), "{r:?}");
     }
 
     /// A file that can't be read (say a hand edit that isn't text any more) is never written over.
@@ -1662,11 +1703,11 @@ mod tests {
         let mut bytes = b"- Saved line <!-- by you -->\n".to_vec();
         bytes.push(0xff);
         std::fs::write(&file, &bytes).unwrap();
-        assert!(w.learner.save_now("c_1").await.is_err());
+        let mut c = w.learner.read_pile()["candidates"][0].clone();
+        assert!(w.learner.promote(&mut c).is_err());
+        assert_eq!(s(&c, "state"), "watching", "it can still be saved later");
+        assert!(w.learner.clean_shelf(SLUG, Scope::Repo).await.is_err() && w.calls.lock().is_empty());
         assert_eq!(std::fs::read(&file).unwrap(), bytes);
-        let pile = w.learner.read_pile();
-        assert_eq!(s(&learn::candidates(&pile)[0], "state"), "watching", "it can still be saved later");
-        assert!(w.learner.tidy_group(SLUG, Scope::Repo, &[RULES.into()]).await.is_err());
         let change = json!([{ "id": "x1", "at": "2026-11-20T00:00:00.000Z", "kind": "saved", "slug": SLUG, "text": "A", "old": [], "where": "y",
             "edits": [{ "file": file.to_string_lossy(), "role": "rules", "scope": "repo", "slug": SLUG, "before": null, "after": "- A\n" }] }]);
         std::fs::write(w.root.join("learned/changes.json"), change.to_string()).unwrap();
@@ -1675,62 +1716,80 @@ mod tests {
         assert!(w.learner.changes()[0].get("undoneAt").is_none());
     }
 
-    /// The move of Notes for all can put a board over the limit: the hourly pass then tidies the merged file back under it,
-    /// and every line keeps its place by date.
-    #[tokio::test]
-    async fn a_board_over_the_limit_after_the_move_is_trimmed_and_stays_in_order() {
-        let lines: Vec<(String, String)> = (1..=29).map(|i| (format!("Lesson number {i}."), format!("2026-11-{:02}", 30 - i))).collect();
-        let refs: Vec<(&str, &str)> = lines.iter().map(|(t, d)| (t.as_str(), d.as_str())).collect();
-        let w = World::new(&rules_md(&refs), json!({ "candidates": [], "scanned": {} }));
-        let notes = w.root.join("profiles").join(SLUG).join("huddle-notes");
-        std::fs::create_dir_all(&notes).unwrap();
-        std::fs::write(notes.join("_all.md"), "- For all one <!-- from @qa, 2026-11-28, huddle h_a -->\n- For all two <!-- from @qa, 2026-11-15, huddle h_a -->\n- For all three <!-- from @qa, 2026-10-01, huddle h_a -->\n").unwrap();
-        assert_eq!(memory::move_shared(&w.learner.dir, SLUG).unwrap(), 3);
-        let dates = |w: &World| w.rules().iter().map(|r| r.date.clone().unwrap()).collect::<Vec<_>>();
-        assert!(w.rules().len() == 32 && dates(&w).windows(2).all(|d| d[0] >= d[1]), "{:?}", dates(&w));
-        w.answers.lock().push(r#"{"ops":[{"op":"remove","id":31,"why":"Old."},{"op":"remove","id":32,"why":"Old."}]}"#.into());
-        assert_eq!(w.learner.trim_rules().await.len(), 2);
-        assert!(w.rules().len() == 30 && dates(&w).windows(2).all(|d| d[0] >= d[1]));
-        assert!(w.rules().iter().any(|r| r.text == "For all one" && r.huddle.as_deref() == Some("h_a")));
-        assert!(w.learner.trim_rules().await.is_empty());
-    }
-
-    /// By hand, with real side calls, on a copy of a data folder (never the live one): one forced tidy and sort pass,
-    /// printing every board's rules before and after. `CKANBAN_LIVE_ROOT=<copy> cargo test -p ckanban-board --lib
-    /// live_tidy -- --ignored --nocapture`.
+    /// By hand, with real side calls, on a copy of a data folder (never the live one): one clean-up of every board (or of
+    /// `CKANBAN_LIVE_BOARD`), printing the rules and facts before and after. `CKANBAN_LIVE_ROOT=<copy> cargo test -p
+    /// ckanban-board-sessions --lib live_clean -- --ignored --nocapture`.
     #[tokio::test]
     #[ignore]
-    async fn live_tidy_and_sort_on_a_copy() {
+    async fn live_clean_up_of_a_copy() {
         let root = PathBuf::from(std::env::var("CKANBAN_LIVE_ROOT").expect("CKANBAN_LIVE_ROOT: a copy of the data folder"));
         assert!(!root.starts_with(ckanban_core::home::home_dir().join(".claude-kanban")), "use a copy, not the live data folder");
-        let learner = Learner::new(
-            &root,
-            Index::new(&root),
+        let learner = live_learner(&root, Arc::new(StandIn));
+        let only = std::env::var("CKANBAN_LIVE_BOARD").ok();
+        let boards = learner.boards();
+        let mut todo: Vec<(String, Scope)> = vec![(boards[0].clone(), Scope::General)];
+        todo.extend(boards.into_iter().filter(|b| only.as_ref().is_none_or(|o| o == b)).map(|b| (b, Scope::Repo)));
+        let show = |b: &str, scope: Scope| {
+            let m = memory::load(&learner.dir, b).unwrap();
+            let shelf = m.at(scope);
+            let rules: Vec<String> = shelf.rules.iter().map(|r| format!("  - ({}) {}", r.text.chars().count(), r.text)).collect();
+            let facts: Vec<String> = shelf.facts.iter().map(|f| format!("  * {} | {}\n      {}", f.topic, f.title, f.text.replace('\n', "\n      "))).collect();
+            format!("{} rules, {} facts\n{}\n{}", rules.len(), facts.len(), rules.join("\n"), facts.join("\n"))
+        };
+        let one = |b: String, scope: Scope| {
+            let (l, before) = (learner.clone(), show(&b, scope));
+            async move { (b.clone(), scope, before, l.clean_shelf(&b, scope).await) }
+        };
+        for (b, scope, before, r) in futures_util::future::join_all(todo.into_iter().map(|(b, x)| one(b, x))).await {
+            println!("=== {b} ({}) {r:?}\nBEFORE: {before}\nAFTER: {}", scope.name(), show(&b, scope));
+        }
+        for c in learner.changes().iter().filter(|c| c.get("why").is_some() && s(c, "at") > "2026-12-22") {
+            println!("STEP {} [{}] {}\n  why: {}\n  old: {}", s(c, "kind"), c["slug"], s(c, "text"), s(c, "why"), c["old"]);
+        }
+    }
+
+    fn live_learner(root: &Path, sessions: Arc<dyn SessionInfo>) -> Arc<Learner> {
+        Learner::new(
+            root,
+            Index::new(root),
             Arc::new(Bus::new()),
             LearnerOptions {
                 side: super::super::side_caller(None),
-                sessions: Arc::new(StandIn),
+                sessions,
                 runs: Arc::new(StandIn),
                 now: Arc::new(ckanban_core::time::now_ms),
                 new_id: Arc::new(new_id),
                 settle_ms: 0,
                 tidy_check_ms: 0,
                 user_rules: Some(crate::provider::claude::history::files::config_dir().join(lessons::USER_RULES_FILE)),
+                cleaner: Arc::new(|_| None),
             },
-        );
-        let boards: Vec<String> = learner.dir.list_profiles().unwrap().iter().filter_map(|p| p.slug().map(str::to_string)).collect();
-        let show = |l: &Learner, b: &str| l.rules(b).iter().map(|r| format!("  - {} <!-- {:?}, {:?} -->", r.text, r.date, r.replies)).collect::<Vec<_>>().join("\n");
-        let before: Vec<String> = boards.iter().map(|b| show(&learner, b)).collect();
-        let steps = learner.tidy().await.unwrap();
-        learner.sort_rules().await;
-        for (i, b) in boards.iter().enumerate() {
-            println!("=== {b}: {} before, {} after\nBEFORE:\n{}\nAFTER:\n{}", before[i].lines().count(), learner.rules(b).len(), before[i], show(&learner, b));
-        }
-        for c in &steps {
-            println!("STEP {} [{}] {}\n  why: {}\n  old: {}", s(c, "kind"), c["slug"], s(c, "text"), s(c, "why"), c["old"]);
-        }
+        )
     }
 
+    /// By hand, with real side calls: the messages of `CKANBAN_LIVE_MESSAGES` (JSON: a list of `{text, before?}`, what
+    /// the user typed and the teammate's message before it), each on a ticket of its own. Prints what each one saved.
+    #[tokio::test]
+    #[ignore]
+    async fn live_replay_of_messages() {
+        let list: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(std::env::var("CKANBAN_LIVE_MESSAGES").expect("CKANBAN_LIVE_MESSAGES: a JSON file")).unwrap()).unwrap();
+        let w = World::new("", json!({ "candidates": [], "scanned": {}, "since": "2026-01-01T00:00:00.000Z" }));
+        let live = live_learner(&w.root, w.chats.clone());
+        for (i, m) in list.iter().enumerate() {
+            let id = format!("t_{i}");
+            if let Some(b) = m["before"].as_str() {
+                w.chats.0.lock().entry(format!("s_{id}")).or_default().push(json!({ "role": "assistant", "kind": "text", "at": "2026-11-18T09:00:00.000Z", "text": format!("{b}\nCKANBAN_RESULT: {{\"status\":\"done\",\"prUrl\":null,\"summary\":\"x\"}}") }));
+            }
+            w.correct(&id, "2026-11-18T10:00:00.000Z", s(m, "text"));
+            w.ticket(&id, "2026-11-18T12:00:00.000Z");
+            let read = !lessons::corrections(&Map::new(), &w.chats.entries(&format!("s_{id}"))).messages.is_empty();
+            let (rules, known) = (live.rules(SLUG).len(), facts::read(&facts::file(&live.dir, SLUG, Scope::Repo)).unwrap());
+            let got = live.scan_ticket(SLUG, &id).await.unwrap();
+            let now = facts::read(&facts::file(&live.dir, SLUG, Scope::Repo)).unwrap();
+            let new: Vec<String> = now.iter().filter(|f| !known.iter().any(|k| k.id == f.id)).map(|f| format!("{} | {}: {}", f.topic, f.title, f.text)).collect();
+            println!("{} [{}] {}\n    noted: {:?}\n    facts: {new:?}", if !read { "SKIPPED" } else if live.rules(SLUG).len() > rules || !new.is_empty() { "SAVED" } else { "nothing" }, i, s(m, "text"), got.iter().map(|c| s(c, "text")).collect::<Vec<_>>());
+        }
+    }
 
     /// By hand, with real side calls: the sort pass puts a lesson about drafting a customer message with the work, and
     /// the repeat check drops a lesson the user's own CLAUDE.md already says but keeps one that adds a detail.

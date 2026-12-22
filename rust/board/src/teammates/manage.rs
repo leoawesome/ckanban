@@ -1,6 +1,6 @@
 //! Team actions only. The caller supplies fields, never an HTTP method or path.
 use super::{Refused, Teammates, refused};
-use crate::team::{layers::Level, memory};
+use crate::team::layers::Level;
 use crate::tickets::files;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -23,14 +23,13 @@ impl Teammates {
         files::save_avatars(&self.core.root, &next).map_err(|(_, e)| e)
     }
 
-    pub(super) fn manage(self: &Arc<Self>, slug: &str, b: &Value, agent: Option<&str>) -> Result<Value, Refused> {
+    pub(super) fn manage(self: &Arc<Self>, slug: &str, b: &Value) -> Result<Value, Refused> {
         let text = |k: &str| b.get(k).and_then(Value::as_str).filter(|s| !s.trim().is_empty()).ok_or_else(|| refused(400, format!("{k} is required")));
         let name = || text("name").map(|s| s.trim().trim_start_matches('@'));
         let scope = b.get("scope").map(|v| Level::of(Some(v)).ok_or_else(|| refused(400, "scope must be board or global"))).transpose()?;
         let level = scope.map(|s| s.name());
         // An omitted scope never authorizes a change to all boards.
         let level = level.or(Some("board"));
-        let dir = self.team.data_dir();
         let action = text("action")?;
         if self.team.personal_enabled() {
             match action {
@@ -151,19 +150,6 @@ impl Teammates {
                 Ok(result)
             }
             "undo_delete" => self.undo_delete(slug, b),
-            "memory" if b.get("name").is_none() => Ok(memory::view(dir, slug)),
-            "memory" => Ok(memory::view_of(dir, slug, name()?)?),
-            "remember" => {
-                let mut line = b["line"].clone();
-                if let Some(agent) = agent {
-                    let by = crate::team::presets::preset_name(agent);
-                    let fields = line.as_object_mut().ok_or_else(|| refused(400, "line is required"))?;
-                    fields.insert("source".into(), serde_json::json!({"by":format!("agent-{by}")}));
-                }
-                Ok(memory::add(dir, slug, name()?, &line)?)
-            }
-            "edit_memory" => Ok(memory::edit(dir, slug, name()?, text("id")?, &b["line"])?),
-            "forget" => Ok(memory::forget(dir, slug, name()?, text("id")?)?),
             _ => Err(refused(400, "Unknown teammate action.")),
         }
     }

@@ -20,8 +20,9 @@
 pub use ckanban_board_base::team::jsv;
 pub mod ai;
 pub mod ai_rows;
-pub mod bot_activity;
+pub mod asks;
 pub mod bots;
+pub mod facts;
 pub mod first;
 pub mod gallery;
 pub mod handed_on;

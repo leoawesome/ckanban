@@ -55,7 +55,7 @@ const noSubmit = (e: KeyboardEvent) => {
 const runsOf = (d: EditorDraft): RunsOn | null => (d.provider ? { provider: d.provider, model: d.model, effort: d.effort } : null);
 const sameRuns = (a: EditorDraft, b: EditorDraft) => a.provider === b.provider && a.model === b.model && a.effort === b.effort;
 
-export function TeammateEditor({ slug, boardName, initial, isNew, scope: initialScope, current, ais, taken = [], from, saveLabel, onSaved, onDelete, onDirty, onAvatar, learned, children }: {
+export function TeammateEditor({ slug, boardName, initial, isNew, scope: initialScope, current, ais, taken = [], from, saveLabel, onSaved, onDelete, onDirty, onAvatar, children }: {
   slug: string;
   boardName: string;
   initial: EditorDraft;
@@ -77,8 +77,6 @@ export function TeammateEditor({ slug, boardName, initial, isNew, scope: initial
   /** Whether the form differs from what it opened with. */
   onDirty?: (dirty: boolean) => void;
   onAvatar?: () => void;
-  /** A last plain row under the settings (none today). */
-  learned?: ReactNode;
   /** More under the fields (notes, recent huddles), above the dock. */
   children?: ReactNode;
 }) {
@@ -161,7 +159,6 @@ export function TeammateEditor({ slug, boardName, initial, isNew, scope: initial
           { value: "global", label: "All boards", hint: current?.source === "board" ? "replaces this board's own version" : "unless a board has its own version" },
           { value: "board", label: "This board", hint: `only ${boardName}` },
         ]} />
-      {learned}
     </div>
   );
 

@@ -1,4 +1,4 @@
-/** Where a lesson the board learned came from (src/board/learn.ts). */
+/** Where a lesson the board learned came from (rust sessions/src/extras/learn.rs). */
 export interface LearnSource {
   kind: "ticket" | "huddle";
   slug: string;
@@ -13,41 +13,35 @@ export interface LearnSource {
   ticket?: string;
 }
 
-/** A lesson in the board's pile, seen once so far. */
-export interface LearnCandidate {
-  id: string;
-  kind: "ticket" | "huddle";
-  text: string;
-  general: boolean;
-  dest: { kind: "rules"; slug: string } | { kind: "notes"; role: string; scope: "general" | "repo"; slug: string };
-  sources: LearnSource[];
-  firstAt: string;
-  lastAt: string;
-  state: "watching" | "saved" | "undone" | "dropped";
-}
-
-/** A lesson the board saved, one step of its weekly tidy, or a saved rule made sharper after the same correction came back, with its undo state. */
-export interface LearnChange {
+/** One change of the memory, with its undo state (contracts/api.md "Memory"). */
+export interface MemoryChange {
   id: string;
   at: string;
-  kind: "saved" | "merged" | "rewrote" | "removed" | "sharpened";
+  /** The last two are from before Dec 2026. */
+  kind: "saved" | "added" | "edited" | "forgot" | "moved" | "merged" | "shortened" | "to_fact" | "renamed" | "removed" | "clash" | "sharpened" | "rewrote";
   slug: string | null;
   text: string;
   old: string[];
   why?: string;
-  where: string;
-  candidateId?: string;
+  /** Who changed it: "you", "chat" (a teammate, because the user said so), else the teammate that cleaned up. */
+  by?: string;
   sources?: LearnSource[];
+  /** Rules that became facts to make room. */
+  moved?: string[];
   undoneAt?: string | null;
+  /** Whether it can be undone here. */
+  undo: boolean;
 }
 
-/** The Team page's Learned view (src/board/learner.ts). */
-export interface LearnedView {
-  saved: LearnChange[];
-  cleaned: LearnChange[];
-  watching: LearnCandidate[];
+/** What changed in the memory, newest first, and the weekly clean-up. */
+export interface MemoryChanges {
+  changes: MemoryChange[];
   newCount: number;
-  tidyAt: string | null;
+  cleanedAt: string | null;
+  cleaning: boolean;
+  cleanError: string | null;
+  /** The teammate that has the small background jobs. */
+  cleaner: string | null;
 }
 
 /** Phone access over Tailscale (src/integrations/remote.ts). local: this page is open on the Mac, not the phone. */

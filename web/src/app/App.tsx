@@ -98,7 +98,6 @@ import { SetupChecklist } from "../features/board/SetupChecklist";
 import { boardIsNew } from "../features/board/setupSteps";
 
 import type { HuddleSeed, TeamRequest } from "../features/team/Team";
-import type { MemoryAt } from "../features/team/MemoryPage";
 import { PageTakesBack } from "../components/Modal";
 import { liveHuddleCount, useBoardHuddles, useHuddleIdleTick } from "../features/huddle/huddle";
 import { runCounts } from "../features/board/boardStats";
@@ -141,7 +140,6 @@ interface PageFrom {
   routine: "schedules" | "automations" | null;
   /** What that page showed, when it was Team or Memory itself. */
   team: TeamRequest;
-  memory: MemoryAt;
   /** The address of the ticket or alert the page was opened from, one history entry below. */
   over: string | null;
   /** Where that page itself had been opened from. */
@@ -417,19 +415,15 @@ export function App() {
     if (from.over) afterBackSteps(() => history.back());
   }), { keep: true });
   const [teamRequest, setTeamRequest] = useState<(TeamRequest & { n: number }) | null>(null);
-  const [memoryRequest, setMemoryRequest] = useState<{ at: MemoryAt; n: number } | null>(null);
   const cameFrom = useRef<PageFrom | null>(null);
-  /** What Team and Memory show now (they report it). */
+  /** What Team shows now (it reports it). */
   const teamPlace = useRef<TeamRequest>({ action: "show", view: "teammates" });
-  const memoryPlace = useRef<MemoryAt>("all");
   const onTeamPlace = useCallback((p: TeamRequest) => { teamPlace.current = p; }, []);
-  const onMemoryPlace = useCallback((p: MemoryAt) => { memoryPlace.current = p; }, []);
   const phoneTabRef = useRef(phoneTab);
   phoneTabRef.current = phoneTab;
   const returnTo = useRef((from: PageFrom) => {
     cameFrom.current = from.prev;
     if (from.tab === "team") setTeamRequest({ ...from.team, n: Date.now() });
-    if (from.tab === "memory") setMemoryRequest({ at: from.memory, n: Date.now() });
     changeRoutine(from.routine);
     setPhoneTab(from.tab);
   });
@@ -1087,7 +1081,7 @@ export function App() {
   // A huddle that has sat finished-looking for hours asks "Finished?" and stops counting as live.
   useHuddleIdleTick();
   const liveHuddles = liveHuddleCount(huddles);
-  // Lessons the board saved on its own since the user last looked (Memory, Recent changes).
+  // Lessons the board saved on its own since the user last looked (Memory, Clean-up and changes).
   const [learnedNew, setLearnedNew] = useState(0);
   useEffect(() => {
     setLearnedNew(0);
@@ -1185,7 +1179,6 @@ export function App() {
     setRoutine(null);
     if (!phone && panels.state.open) panels.close();
     if (t === "team") setTeamRequest(again ? { action: "show", view: "teammates", n: Date.now() } : liveHuddles ? { action: "huddles", n: Date.now() } : null);
-    if (t === "memory") setMemoryRequest(null);
     if (msgRoute && backToBoard(history, hashFor(slug)) === "replace") hashMoved();
     setPhoneTab(t);
   }));
@@ -1198,7 +1191,7 @@ export function App() {
     const over = msgRoute || openId ? location.hash : null;
     const go = () => {
       if (!here || over) {
-        cameFrom.current = { tab: phoneTab, routine, team: teamPlace.current, memory: memoryPlace.current, over, prev: isPage(phoneTab) && !routine ? cameFrom.current : null };
+        cameFrom.current = { tab: phoneTab, routine, team: teamPlace.current, over, prev: isPage(phoneTab) && !routine ? cameFrom.current : null };
       }
       if (over) {
         // Only the page's own layer goes along (always the lowest): a teammate open under the ticket closes with it.
@@ -1246,13 +1239,12 @@ export function App() {
       default: return withoutTicket(() => showPhoneTab(page));
     }
   });
-  const openMemory = (at: MemoryAt = "all") => openPage("memory", () => setMemoryRequest({ at, n: Date.now() }));
+  const openMemory = () => openPage("memory", () => {});
   // Alerts opened over Team or Memory keep the page underneath, so Back returns to it.
   const openAlerts = () => {
     if (!isPage(phoneTab) || openId || msgRoute) { location.hash = MESSAGES_HASH; return; }
     // The page is built again on the way back: it shows what it shows now, not what it was last asked for.
     setTeamRequest({ ...teamPlace.current, n: Date.now() });
-    setMemoryRequest({ at: memoryPlace.current, n: Date.now() });
     const previous = location.href;
     history.pushState({ ckLayers: keptLayers(history.state).slice(0, 1) }, "", MESSAGES_HASH);
     hashMoved(previous);
@@ -1524,10 +1516,10 @@ export function App() {
             <Suspense fallback={<div className="empty"><span className="spinner" /> Loading {PHONE_TAB_NAMES[phoneTab]}…</div>}>
               {phoneTab === "team" ? (
                 <TeamPage key={profile.slug} slug={profile.slug} boardName={profile.name} onDirty={setSettingsDirty} request={teamRequest} onPlace={onTeamPlace}
-                  onOpenMemory={(name) => openMemory(`@${name}`)} onOpenHuddle={(id, huddleId) => openHuddle(id, huddleId, true)} onOpenTicket={(id) => openTicket(id, slug, true)}
+                  onOpenMemory={openMemory} onOpenHuddle={(id, huddleId) => openHuddle(id, huddleId, true)} onOpenTicket={(id) => openTicket(id, slug, true)}
                   onStartHuddle={(seed) => void startHuddle(seed)} huddles={huddles} meetingHistory={meetingHistory} />
               ) : (
-                <MemoryPage key={profile.slug} slug={profile.slug} onDirty={setSettingsDirty} request={memoryRequest} onPlace={onMemoryPlace}
+                <MemoryPage key={profile.slug} slug={profile.slug}
                   onOpenHuddle={(id, huddleId) => openHuddle(id, huddleId, true)} onOpenTicket={(id) => openTicket(id, slug, true)} />
               )}
             </Suspense>

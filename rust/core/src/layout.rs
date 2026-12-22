@@ -148,6 +148,11 @@ impl DataDir {
         self.level_dir(level).join("huddle-notes").join(format!("{role}.md"))
     }
 
+    /// `memory-facts.json`: what the teammates know as facts (`contracts/data-files.md`).
+    pub fn memory_facts(&self, level: Level) -> PathBuf {
+        self.level_dir(level).join("memory-facts.json")
+    }
+
     // ---- root files ----
     /// A file directly in the data folder, by its name in `contracts/data-files.md` (e.g. "notify.json").
     pub fn root_file(&self, name: &str) -> PathBuf {

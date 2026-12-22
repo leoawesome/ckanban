@@ -93,7 +93,8 @@ fn for_job(row: &Obj, ais: &[AiInfo]) -> Obj {
 
 /// The teammate that has `job`, its AI settled on `ais`: the saved one, also when its AI can't do it (`job_run` is off
 /// then). With nobody saved the default, else the first other one that is set up (then any), in the AIs' usual order; each
-/// only if the board may pick it by itself. None: nobody.
+/// only if the board may pick it by itself. Personal teammates: the board's default, else the one for all boards. None:
+/// nobody.
 fn does_job(who: &Who, job: &str, ais: &[AiInfo]) -> Option<Obj> {
     let settled = |r: &Obj| runs_on(r, ais);
     let may = |r: &Obj| !ONLY_WHEN_PICKED.contains(&ai_of_row(r));
@@ -102,8 +103,9 @@ fn does_job(who: &Who, job: &str, ais: &[AiInfo]) -> Option<Obj> {
     }
     if who.personal {
         if who.has_job(job) { return None; }
-        let row = who.starter().and_then(|id| who.choice(id));
-        return row.map(settled).filter(may);
+        // The board's default, else the one for all boards; a default that is gone is never replaced by itself.
+        let everywhere = who.starter().and(who.core_agent.as_deref());
+        return who.starter().into_iter().chain(everywhere).filter_map(|id| who.choice(id)).map(settled).find(may);
     }
     let first = who.default().map(settled).filter(may);
     first.or_else(|| {
@@ -194,6 +196,11 @@ impl Team {
     /// `{ name, label, face }` of who has `job`, for what the board itself writes for it; None without one.
     pub fn job_card(&self, slug: Option<&str>, job: &str) -> Option<Value> {
         self.job_of(slug, job).map(|r| people::card(&r, &people::faces(&self.dir.root)))
+    }
+
+    /// The @handle of the teammate that does `job` for board `slug`.
+    pub fn job_handle(&self, slug: Option<&str>, job: &str) -> Option<String> {
+        self.job_of(slug, job).map(|r| handle_of(&r).to_string())
     }
 
     /// The teammate `name` on board `slug` for `job` at `level`, if it may do it: else why not.

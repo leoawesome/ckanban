@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { UsageResult } from "../usage/usage";
 import {
   cardNow, cardTag, deskStepText, handoverNote, everyoneResting, filterMates, handleHint, jobOff, leavesText, newDefault, nobodyCanWork, nowhereText, placeNote, placesNote, placeState, runsOnText,
-  sourceText, startTakers, teamOrder, whereWords, type MateFacts, type PlaceFacts,
+  startTakers, teamOrder, whereWords, type MateFacts, type PlaceFacts,
 } from "./teamPageText";
 
 const clock = (iso: string) => iso.slice(11, 16);
@@ -111,10 +111,8 @@ describe("the hand-over", () => {
   });
 });
 
-test("words: handle hint and where a line came from", () => {
+test("words: the handle hint", () => {
   expect(handleHint("scout", null)).toBe("Write @scout to call them");
-  expect(sourceText({ kind: "user" })).toBe("You wrote this");
-  expect(sourceText({ kind: "teammate", by: "qa" })).toBe("From @qa");
 });
 
 test("a job for all boards isn't offered to somebody of one board, nor outside text to one who can't read it", () => {

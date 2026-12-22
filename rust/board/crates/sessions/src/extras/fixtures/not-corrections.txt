@@ -1,0 +1,102 @@
+Working?
+---
+Haven done?
+---
+Still working?
+---
+Status?
+---
+Done?
+---
+done?
+---
+Fully done?
+---
+not yet done?
+---
+is it done?
+---
+is this done?
+---
+is it all done?
+---
+It is done or not yet.
+---
+How's it
+---
+What's the status now?
+---
+what is the status of this again?
+---
+what is the status? so slow.
+---
+what about now
+---
+what now? why so slow?
+---
+why so slow again?
+---
+still doing?
+---
+Can you continue
+---
+continue
+---
+check.
+---
+Check again.
+---
+Do it
+---
+Fix it
+---
+Go ahead and implement it?
+---
+Yes, run it and go live
+---
+restart now
+---
+Restart now anyway
+---
+do restart now.
+---
+restart it please
+---
+Just restart now
+---
+Force restart please
+---
+restart it now. force restart.
+---
+it is restarted.
+---
+already restart. all good?
+---
+is it landed? can we mark it done?
+---
+Wait for it and mark this done
+---
+Yes, force it now (not your pick: No, wait until idle)
+---
+Leave the date out (not your pick: Thu 24 Dec)
+---
+yes, keep it like this
+---
+That run stopped with an error. Please try again from where you stopped.
+---
+Read the link and suggest what to do next.
+---
+Look again at this idea: "Test servers stop when a test run is cut off" (So nothing stays behind.). Does it make sense? If yes, do it on this ticket now, without asking me again. If not, tell me why in a line or two.
+---
+Look again at these 2 ideas:
+1. "Show the reset time"
+2. "Say it in one line"
+
+For each, say in a line whether it makes sense. Do the ones that do on this ticket right away, without asking me again, and say briefly why you skipped the others.
+---
+This change is already 1,234 lines, past my review limit of 400. Please don't add more to it. Keep what's done as it is and suggest splitting the rest of the work into tasks I can review one at a time.
+---
+My answers:
+- Force the server restart now? → No, let work finish
+---
+/compact

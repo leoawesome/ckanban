@@ -261,20 +261,6 @@ export function handleHint(handle: string, problem: string | null): string {
   return problem ?? `Write @${handle} to call them`;
 }
 
-/** Where a memory line came from, in plain words: "You wrote this", "From @qa", "From a meeting", "From a ticket". */
-export function sourceText(s: { kind: string; by?: string | null }): string {
-  switch (s.kind) {
-    case "user": return "You wrote this";
-    case "teammate": return s.by ? `From @${s.by}` : "From a teammate";
-    case "meeting": return s.by ? `From a meeting, by @${s.by}` : "From a meeting";
-    case "ticket": return "From your correction on a ticket";
-    default: return "Older line";
-  }
-}
-
-/** "15 Nov" from "2026-11-15". */
-export const shortDate = (d: string): string => new Date(`${d}T12:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
-
 /** Where a desk being handed over stands. */
 export function deskStepText(i: { status?: string; state?: string; running?: boolean; step?: number | null; steps?: number | null }): string {
   if (i.steps) return `From step ${Math.min(i.steps, (i.step ?? 0) + 1)} of ${i.steps}`;

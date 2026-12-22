@@ -74,7 +74,7 @@ and HTTP calls, as `contracts/cli.md` writes them. The CLI contract tests run it
 ## The MCP server (`ckanban-rs mcp`)
 
 The port of `ckanban mcp` (`src/mcp/` in Bun): newline-delimited JSON-RPC 2.0 on stdin/stdout, the same protocol
-answers, and the same 69 tools. `src/mcp/tools.json` (what `tools/list` answers) and `tool-flags.json` (which tools a
+answers, and its tools (`contracts/cli.md` lists them). `src/mcp/tools.json` (what `tools/list` answers) and `tool-flags.json` (which tools a
 board run may call) were generated from Bun's `TOOLS`; since P4 they are the source (edit them by hand). The tools call the
 daemon over HTTP like Bun's (`client.rs`: same paths, bodies and headers, CKANBAN_PORT or `config.json` for the port)
 and build the same answer texts, one file per tool group (`tickets`, `workflow`, `family`, `forms`, `huddles`,

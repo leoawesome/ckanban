@@ -62,7 +62,8 @@ test("one pair, board-local drafts, guarded writes, no tickets", async () => {
       const v = await get();
       return !v[job].running && v[job].last ? v : null;
     });
-    expect((await get()).memory.enabled).toBe(true);
+    // Memory upkeep is gone: the board has one memory with one weekly clean-up.
+    expect((await get()).memory).toBeUndefined();
     expect((await get("blue")).look.enabled).toBe(false);
     const cli = await d.cli(["ticket", "routines", id, "--profile", "red"]);
     expect(cli.stdout, cli.stderr).toContain("cadence");
@@ -74,12 +75,13 @@ test("one pair, board-local drafts, guarded writes, no tickets", async () => {
       await m.close();
     }
     await run("memory", 400);
+    expect((await get()).look.enabled).toBe(false);
     expect((await d.api("POST", "/api/profiles/red/bot-homes" + path, {}, { "x-ckanban-run": "red/t_1" })).status).toBe(403);
     for (const board of ["red", "blue"]) {
       await post("/" + id + "/message", { text: "Release in " + board }, 200, board);
       await until(async () => (await post("/" + id, {}, 200, board)).activity.cursor === 1);
     }
-    expect((await post(path, { action: "check" })).modes).toEqual({ look: null, memory: null, outside: null });
+    expect((await post(path, { action: "check" })).modes).toEqual({ look: null, outside: null });
     await run("look", 400);
     await set(true);
     await run("look");
@@ -119,20 +121,6 @@ test("one pair, board-local drafts, guarded writes, no tickets", async () => {
     const dismissed=await done("look");
     expect(dismissed.suggestions).toEqual([]);
     expect(dismissed.look.last.sources).toEqual([]);
-    await run("memory");
-    const mem = await done("memory");
-    expect(mem.memory.last.error, JSON.stringify(mem)).toBeUndefined();
-    expect(mem.memory.last.target).toBe(1);
-    const page = "boardMemory";
-    const snapshot = async (board: string) => (await post("/" + id, {}, 200, board)).snapshot.boardMemory;
-    const red = await snapshot("red");
-    expect(red.text).toContain("Release in red");
-    expect((await snapshot("blue")).text).toBe("\n- Release in blue");
-    await run("memory");
-    expect((await done("memory")).memory.last.sources).toEqual([]);
-    await post("/" + id + "/edit", { page, revision: 1, text: red.text + "\nManual" });
-    expect((await post("/" + id + "/undo", { page, revision: 2, target: 1 })).text).toContain("Manual");
-    expect((await snapshot("red")).text).not.toContain("Release");
     for (const board of ["red", "blue"]) {
       const r = await d.api("GET", "/api/profiles/" + board + "/tickets?scope=list");
       expect(r.data.tickets).toEqual([]);
@@ -149,6 +137,7 @@ test("timer coalesces missed slots, recovers interrupted progress and never repe
     before: ({ home }) => writeRemoteJson(home, true),
   });
   try {
+    project(d.project, "red");
     await d.api("POST", "/api/profiles", { name: "red", path: d.project });
     const base = "/api/profiles/red/bot-homes";
     const post = async (path: string, body = {}) => {
@@ -158,30 +147,32 @@ test("timer coalesces missed slots, recovers interrupted progress and never repe
     };
     const profile = { name: "pip", label: "Pip", does: "Help", agent: { provider: "claude", model: "sonnet", effort: null } };
     const { id } = await post("/create", { revision: (await post("")).revision, profile });
-    await post("/" + id + "/message", { text: "This is a new fact" });
+    // It looks only at boards the user talked to it on.
+    await post("/" + id + "/message", { text: "Hello" });
     await until(async () => (await post("/" + id)).activity.cursor === 1);
     const path = "/" + id + "/routines";
     d.kill();
     await d.exited();
     const file = join(d.home, "bots-v1", "active", id, "routines.json");
     const state = await Bun.file(file).json();
-    state.look.slot = state.memory.slot = "2020-03-01 03:00:00";
-    state.running = { board: "red", job: "memory" };
+    state.look.slot = "2020-03-01 03:00:00";
+    state.running = { board: "red", job: "look" };
+    // An older version's Memory upkeep, due for years: it stays in the file and does nothing.
+    state.memory = { enabled: true, cadence: "weekly", slot: "2020-03-01 03:00:00" };
     writeFileSync(file, JSON.stringify(state));
     await d.respawn();
     const v = await until(async () => {
       const view = await post(path);
-      return view.memory.history?.length === 2 && !view.memory.running ? view : null;
+      return view.look.history?.length === 2 && !view.look.running ? view : null;
     });
-    expect(v.memory.history[1].error).toContain("Interrupted");
-    expect(v.memory.last.manual).toBe(false);
-    expect(v.look.history.length).toBe(1);
-    expect(v.memory.last.target, JSON.stringify(v.memory)).toBe(1);
+    expect(v.look.history[1].error).toContain("Interrupted");
+    expect(v.look.last.manual).toBe(false);
+    expect(v.look.last.error, JSON.stringify(v.look)).toBeUndefined();
+    expect(v.memory).toBeUndefined();
     d.kill();
     await d.exited();
     await d.respawn();
     const after = await post(path);
-    expect(after.memory.history).toEqual(v.memory.history);
     expect(after.look.history).toEqual(v.look.history);
   } finally {
     await d.stop();
@@ -382,86 +373,6 @@ test("Look reads only open GitHub reviews on the allowed board, rechecks and for
   }
 }, 90000);
 
-test("Memory waits only for its own bot across boards and discards stale drafts", async () => {
-  const gate = mkdtempSync(join(tmpdir(), "upkeep-"));
-  const held = join(gate, "hold");
-  const collected = join(gate, "collected");
-  const controlled = claude.replace("await Bun.sleep(350);", `
-    if (await Bun.file(${JSON.stringify(held)}).exists()) {
-      await Bun.write(${JSON.stringify(collected)}, "ready");
-      while (await Bun.file(${JSON.stringify(held)}).exists()) await Bun.sleep(20);
-    }`);
-  const d = await startDaemon({
-    stubs: { claude: controlled },
-    env: { FAKE_TRANSCRIPT: "1", FAKE_STREAM_DELAY: "800", CKANBAN_TICK_MS: "150" },
-    before: ({ home }) => writeRemoteJson(home, true),
-  });
-  try {
-    for (const name of ["red", "blue"]) {
-      const path = join(d.project, name);
-      mkdirSync(path);
-      expect((await d.api("POST", "/api/profiles", { name, path })).status).toBe(201);
-    }
-    const post = async (path: string, body = {}, board = "red", status = 200) => {
-      const r = await phone(d, "POST", "/api/profiles/" + board + "/bot-homes" + path, body);
-      expect(r.status, JSON.stringify(r.data)).toBe(status);
-      return r.data;
-    };
-    const create = async (name: string) => "/" + (await post("/create", {
-      revision: (await post("")).revision,
-      routines: { look: { enabled: false }, memory: { cadence: "weekly" } },
-      profile: { name, label: name, does: "Help", agent: { provider: "claude", model: "sonnet", effort: null } },
-    })).id;
-    const pip = await create("pip");
-    const sam = await create("sam");
-    const path = pip + "/routines";
-    const run = (status = 200) => post(path, { action: "run", job: "memory" }, "red", status);
-    const done = () => until(async () => {
-      const v = (await post(path)).memory;
-      return !v.running && v.last;
-    });
-    await post(pip + "/message", { text: "First fact" });
-    await until(async () => (await post(pip)).activity.idle);
-    await post(sam + "/message", { text: "Unrelated" }, "blue");
-    expect((await post(sam, {}, "blue")).activity.idle).toBe(false);
-    expect((await run()).memory.running).toBe(true);
-    expect((await done()).target).toBe(1);
-    expect((await post(sam, {}, "blue")).activity.idle).toBe(false);
-    await post(pip + "/message", { text: "Second fact" });
-    await until(async () => (await post(pip)).activity.idle);
-    d.kill();
-    await d.exited();
-    const file = join(d.home, "bots-v1", "active", pip.slice(1), "routines.json");
-    const state = await Bun.file(file).json();
-    const missed = "2020-03-02 03:00:00";
-    state.memory.slot = missed;
-    writeFileSync(file, JSON.stringify(state));
-    writeFileSync(held, "hold");
-    await d.respawn();
-    await until(() => Bun.file(collected).exists());
-    expect((await run(400)).error).toContain("already running");
-    await post(pip + "/message", { text: "Blue fact" }, "blue");
-    rmSync(held);
-    expect((await done()).error).toContain("changed");
-    expect((await run(400)).error).toContain("idle");
-    expect((await post(pip)).snapshot.boardMemory.revision).toBe(1);
-    expect((await post(path)).memory.slot).toBe(missed);
-    const retried = await until(async () => {
-      const v = (await post(path)).memory;
-      return !v.running && v.last.target === 2 && v;
-    });
-    expect(retried.last.manual).toBe(false);
-    expect(retried.history.length).toBe(3);
-    expect((await post(pip, {}, "blue")).snapshot.boardMemory.text).toBe("\n- Blue fact");
-    expect((await post(pip)).snapshot.boardMemory.text).toBe("\n- First fact\n- Second fact");
-    await run();
-    expect((await done()).sources).toEqual([]);
-  } finally {
-    rmSync(gate, { recursive: true, force: true });
-    await d.stop();
-  }
-}, 60000);
-
 test("Look defers a full board and retries overflow across restart", async () => {
   const signals = mkdtempSync(join(tmpdir(), "look-save-"));
   const d = await startDaemon({
@@ -582,105 +493,5 @@ test("Look defers a full board and retries overflow across restart", async () =>
   } finally {
     rmSync(signals, { recursive: true, force: true });
     await d.stop();
-  }
-}, 90000);
-
-test("Memory batches whole home turns across restarts and provider changes", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "memory-boundary-"));
-  const log = join(dir, "calls");
-  const stub = claude.replace("await Bun.sleep(350);", `
-    const file = Bun.file("${log}");
-    const calls = await file.exists() ? await file.json() : [];
-    calls.push(input.sources.map(s => s.text));
-    await Bun.write(file, JSON.stringify(calls));
-    row.fact = calls.length === 6 ? "invalid draft" : x.text.slice(0, 10);
-  `);
-  const d = await startDaemon({
-    stubs: { claude: stub },
-    env: { FAKE_TRANSCRIPT: "1", CKANBAN_TICK_MS: "600000" },
-    before: ({ home }) => writeRemoteJson(home, true),
-  });
-  try {
-    await d.api("POST", "/api/profiles", { name: "red", path: d.project });
-    const post = async (path: string, body = {}) => {
-      const r = await phone(d, "POST", "/api/profiles/red/bot-homes" + path, body);
-      expect(r.status, JSON.stringify(r.data)).toBe(200);
-      return r.data;
-    };
-    const profile = { name: "pip", label: "Pip", does: "Help", agent: { provider: "claude", model: "sonnet", effort: null } };
-    const { id } = await post("/create", { revision: (await post("")).revision, profile });
-    const bot = "/" + id;
-    const change = async (local: boolean) => {
-      const edit = { revision: (await post(bot)).revision, profile: local
-        ? { ...profile, agent: { provider: "codex", model: null, effort: null } } : profile };
-      await post(bot + "/save", { ...edit, confirm: await post(bot + "/preview", edit) });
-    };
-    await post(bot + "/message", { text: "seed" });
-    await until(async () => (await post(bot)).activity.cursor === 1);
-    d.kill();
-    await d.exited();
-    const base = join(d.home, "profiles/red/chats", "home" + id);
-    const chat = await Bun.file(base + ".json").json();
-    const turn = await Bun.file(base + ".turns/1.json").json();
-    const prefix = "abcdefghij";
-    const turns = [
-      "界".repeat(39990), prefix + "\n[private] secret",
-      "b".repeat(39990), prefix + "\n[role] temporary",
-      "c".repeat(39990), prefix + "\n> quoted",
-      "d".repeat(39990), prefix + "🌕",
-      "e".repeat(39990), "🌕".repeat(10),
-      "z".repeat(40001), "After skip",
-    ];
-    turns.forEach((user, i) => writeFileSync(base + ".turns/" + (i + 1) + ".json", JSON.stringify({ ...turn, user })));
-    writeFileSync(base + ".json", JSON.stringify({ ...chat, homeTurns: turns.length, homeRows: turns.length }));
-    await d.respawn();
-    const state = join(d.home, "bots-v1", "active", id, "routines.json");
-    const cursor = async () => (await Bun.file(state).json()).boards.red.memory.cursor;
-    let calls = 0;
-    const run = async (end: number, ...sent: number[]) => {
-      const path = bot + "/routines";
-      await post(path, { action: "run", job: "memory" });
-      const last = await until(async () => {
-        const v = await post(path);
-        return v.memory.running ? null : v.memory.last;
-      });
-      expect(await cursor(), JSON.stringify(last)).toBe(end);
-      const actual = await Bun.file(log).json();
-      if (sent.length) {
-        calls++;
-        expect(actual.at(-1)).toEqual(sent.map(n => turns[n - 1]));
-      }
-      expect(actual.length).toBe(calls);
-      return last;
-    };
-    await run(1, 1);
-    d.kill();
-    await d.exited();
-    await d.respawn();
-    expect(await cursor()).toBe(1);
-    await run(2);
-    await run(3, 3);
-    await run(4);
-    await run(5, 5);
-    await change(true);
-    expect((await run(5)).error).toContain("cannot process outside text");
-    await change(false);
-    await run(6, 6);
-    await run(7, 7);
-    expect((await run(7, 8)).error).toContain("InvalidAnswer");
-    d.kill();
-    await d.exited();
-    await d.respawn();
-    expect(await cursor()).toBe(7);
-    await run(8, 8);
-    await run(10, 9, 10);
-    const last = await run(12, 12);
-    expect(last.error).toContain("40,000 characters (11)");
-    expect(last.count).toBe(1);
-    expect((await Bun.file(base + ".turns/11.json").json()).user).toBe(turns[10]);
-    await run(12);
-  } finally {
-    await d.stop();
-    rmSync(dir, { recursive: true, force: true });
   }
 }, 90000);

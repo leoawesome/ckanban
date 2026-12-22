@@ -1,5 +1,5 @@
 // A teammate's page: its face, name and what it runs on, Chat and Start a meeting; Right now (every place it is, with
-// Answer where the user is needed), How it works (Agent, Soul, Memory), Routines, Jobs, Meetings, and Make default / Delete
+// Answer where the user is needed), How it works (what it runs on, its instructions, Memory), Routines, Jobs, Meetings, and Make default / Delete
 // at the end. Every change opens a sheet that the Team page owns (TeamSheets.tsx) or the profile does (BotProfile.tsx).
 import { useEffect, useState, type ReactNode } from "react";
 import { api, type TeamAi, type Teammate, type TeammateJob, type TeammatePlace, type TeamUsage } from "../../lib/api";
@@ -15,7 +15,7 @@ import { DeskFace } from "../desk/DeskFace";
 import { deskMate } from "../desk/desk";
 import { SOFTWARE } from "../joining/joinText";
 import { BotProfile } from "./BotProfile";
-import { nowhereText, placeNeeds, placeNote, placesNote, placeState, plural, runsOnText, stepText } from "./teamPageText";
+import { nowhereText, placeNeeds, placeNote, placesNote, placeState, runsOnText, stepText } from "./teamPageText";
 
 const clock = (iso: string) => clockTime(iso);
 /** The page asks again where the teammate is this often while it is open (a cheap read from memory on the server). */
@@ -25,7 +25,7 @@ export interface PageActions {
   onEdit: () => void;
   onRunsOn: () => void;
   onJob: (job: TeammateJob) => void;
-  /** Opens the Memory page on this teammate. */
+  /** Opens the Memory page, which every teammate shares. */
   onMemory: () => void;
   onMakeDefault: () => void;
   onInherit?: () => void;
@@ -126,7 +126,7 @@ export function TeammatePage({ slug, mate: m, only, boardJobs, usage, refresh, a
           {rightNow}
           <Section title="How it works">
             <RunsOnLine m={m} phone={phone} onChange={a.onRunsOn} />
-            <MemoryLine sub={m.learned ? `Learned ${plural(m.learned, "thing")} only it gets` : "Nothing of its own learned yet"} onClick={a.onMemory} />
+            <MemoryLine onClick={a.onMemory} />
           </Section>
           <Section title="What it does"><Prompt text={m.prompt || m.does} /></Section>
           {rest}
@@ -152,9 +152,9 @@ export function Section({ title, children, right }: { title: string; children: R
   );
 }
 
-/** The row that leads to a teammate's own memory. */
-export function MemoryLine({ sub, onClick }: { sub: string; onClick: () => void }) {
-  return <Line title="Memory" sub={`${sub}. Opens on the Memory page`} onClick={onClick} />;
+/** The row that leads to the memory: one for every teammate. */
+export function MemoryLine({ onClick }: { onClick: () => void }) {
+  return <Line title="Memory" sub="Shared with every teammate. Opens the Memory page." onClick={onClick} />;
 }
 
 /** One row of a section: something on the left, a title and a grey line, a chevron or a button on the right. */

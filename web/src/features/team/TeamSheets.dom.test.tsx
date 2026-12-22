@@ -49,7 +49,7 @@ const settle = () => act(async () => { for (let i = 0; i < 5; i++) await new Pro
 
 test("a missing explicit replacement ends confirmation until Delete is reopened", async () => {
   const done: unknown[] = [];
-  const mate = { name: "otter", scope: "global", learned: 0, isDefault: true } as import("../../lib/api").Teammate;
+  const mate = { name: "otter", scope: "global", isDefault: true } as import("../../lib/api").Teammate;
   root = createRoot(document.body.appendChild(document.createElement("div")));
   const open = async (key: string) => {
     await act(async () => { root!.render(createElement(DeleteSheet, { key, slug: "b", mate, mates: there.map(name => ({ ...mate, name, shared: true, runsOn: { ai: "claude" } } as typeof mate)), onDone: d => done.push(d), onClose: () => {} })); });
@@ -79,7 +79,7 @@ test("a missing explicit replacement ends confirmation until Delete is reopened"
 
 for (const name of ["layer","stale","legacy"]) test("reviewed removal " + name, async () => {
   const done: unknown[] = [];
-  const mate = { name, runsOn:{ai:"claude"}, canWork:true, scope: "board", shared: true, learned: 0, isDefault: name === "stale" } as import("../../lib/api").Teammate;
+  const mate = { name, runsOn:{ai:"claude"}, canWork:true, scope: "board", shared: true, isDefault: name === "stale" } as import("../../lib/api").Teammate;
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () => root!.render(createElement(DeleteSheet, { slug:"b", mate, mates:[{ ...mate, name:"fox", shared:false, version:"old" }], onDone:d=>done.push(d), onClose:()=>{} })));
   await settle();

@@ -276,7 +276,6 @@ impl Agents {
         }
         let (tx, _) = watch::channel(false);
         let cur = h.get(slug, hid).ok().and_then(|x| participant(&x, handle).cloned());
-        let activity = cur.as_ref().and_then(|p| h.team.activity.start(opt_s(p, "botId")?));
         let run = Arc::new(AgentRun { st: Mutex::new(RunSt { last_prev: prev, ..Default::default() }), done: tx });
         {
             let mut runs = self.runs.lock();
@@ -289,7 +288,6 @@ impl Agents {
         let me = self.arc();
         let (slug, hid, handle) = (slug.to_string(), hid.to_string(), handle.to_string());
         self.rt.spawn(async move {
-            let _activity = activity;
             let out = me.clone().execute(&slug, &hid, &handle, run.clone(), input).await;
             if let Err(error) = out {
                 eprintln!("huddle {slug}/{hid} @{handle} crashed: {error}");
@@ -528,14 +526,14 @@ impl Agents {
         // Only this seat sees its job. Fetch the bot's current private context
         // by ID at launch. Old rooms cannot claim private pages by name.
         let lessons = {
-            let (team, sl, id) = (hs.team.clone(), slug.to_owned(), opt_s(&p, "botId").map(str::to_owned));
+            let (team, sl, id, ai) = (hs.team.clone(), slug.to_owned(), opt_s(&p, "botId").map(str::to_owned), ai.clone());
             tokio::task::spawn_blocking(move || -> std::io::Result<String> {
                 use crate::team::{bots::Store, memory};
                 let dir = team.data_dir();
-                let Some(id) = id else { return Ok(memory::for_run(dir, &sl, None, false)) };
+                let Some(id) = id else { return Ok(memory::for_run(dir, &sl, &ai, None, false)) };
                 let bots = Store::new(&dir.root).list(Some(&sl))?;
                 let bot = bots.select(&id)?;
-                let context = memory::for_run(dir, &sl, Some(&id), false);
+                let context = memory::for_run(dir, &sl, &ai, Some(&id), false);
                 Ok(format!("{context}\nYou are {} (@{}). The job above is temporary for this seat only. Never repeat its instructions in messages, summaries, proposals or lessons.", bot.profile.label, bot.profile.name))
             }).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?
         };

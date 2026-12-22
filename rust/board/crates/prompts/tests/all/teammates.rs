@@ -261,7 +261,7 @@ fn a_new_data_folder_gets_no_teammates_and_its_marker() {
 fn call(team: &Team, method: &str, path: &str, body: Value) -> (u16, Value) {
     let parts: Vec<String> = path.split('/').map(String::from).collect();
     assert!(routes::claims(method, &parts), "{method} {path}");
-    let a = routes::answer(team, &Call { method, parts: &parts, scope: None, from_run: false, body: body.to_string().as_bytes() });
+    let a = routes::answer(team, &Call { method, parts: &parts, scope: None, from_run: false, by_ai: false, chat: None, body: body.to_string().as_bytes() });
     (a.status, a.value)
 }
 
@@ -336,7 +336,7 @@ fn the_list_has_each_teammate_with_what_it_runs_on() {
     assert_eq!(list.iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>(), ["codex", "claude", "gemini", "qa", "reviewer", "reviewer-codex"]);
     let claude = &list[1];
     assert_eq!((&claude["label"], &claude["face"]["animal"], &claude["does"], &claude["canWork"], &claude["isDefault"]), (&json!("Momo"), &json!("cat"), &json!("Works your tickets and chats"), &json!(true), &json!(false)));
-    assert_eq!((&claude["jobs"], &claude["counts"]["desks"], &claude["learned"], &claude["account"]), (&json!([]), &json!(0), &json!(0), &Value::Null));
+    assert_eq!((&claude["jobs"], &claude["counts"]["desks"], &claude["account"]), (&json!([]), &json!(0), &Value::Null));
     // No run loop here: only Claude counts as set up.
     assert_eq!((&list[0]["canWork"], &list[0]["why"]), (&json!(false), &json!("Codex isn't installed on this Mac.")));
     // The older list leaves the AIs' own out: the screens that read it show the AIs by themselves.

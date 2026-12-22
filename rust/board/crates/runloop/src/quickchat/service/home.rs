@@ -170,9 +170,7 @@ impl QuickChats {
             "history" | "edit" | "forget" | "undo" => {
                 let page = match body["page"].as_str() {
                     Some("soul") => Page::Soul,
-                    Some("memory") => Page::Memory,
                     Some("boardSoul") => Page::BoardSoul(slug),
-                    Some("boardMemory") => Page::BoardMemory(slug),
                     _ => return Err(Error::other("Unknown page")),
                 };
                 let doc = match action {
@@ -382,7 +380,7 @@ impl QuickChats {
             bot.profile.name,
             bot.profile.does,
             notes.context(),
-            crate::team::memory::for_run(&self.dir, slug, None, true)
+            crate::team::memory::for_run(&self.dir, slug, &bot.profile.agent.provider, None, true)
         );
         if c.get("homeStamp") == Some(&stamp) {
             return Ok((c.clone(), memory));
@@ -400,64 +398,6 @@ impl QuickChats {
             .patch(slug, cid, patch)
             .ok_or_else(|| Error::other("Could not save home session"))?;
         Ok((saved, memory))
-    }
-}
-
-pub(super) struct HomeBatch {
-    pub idle: bool,
-    pub cursor: u64,
-    pub sources: Vec<crate::provider::routines::Source>,
-    pub oversized: Vec<String>,
-}
-
-impl QuickChats {
-    /// One board, only the owner's input, never provider text or role prompts.
-    /// Cursor advances past discarded (pre-edit) sources too.
-    pub(super) fn home_sources(&self, slug: &str, id: &str, after: u64) -> io::Result<HomeBatch> {
-        use crate::provider::routines::{Kind, Source};
-        let notes = Store::new(&self.dir.root).snapshot(id, slug)?;
-        let cid = format!("home{id}");
-        let idle = !self.is_running(slug, &cid);
-        let n = self.get(slug, &cid).map_or(0, |c| count(&c));
-        let mut cursor = after;
-        let mut sources = vec![];
-        const LIMIT: usize = 40_000;
-        let mut oversized = vec![];
-        let mut remaining = LIMIT;
-        while cursor < n && cursor - after < 20 && remaining > 0 {
-            let t = self.turn(slug, &cid, cursor + 1)?;
-            let at = number(&t["sourceMs"])?;
-            if at <= notes.cutoff {
-                cursor += 1;
-                continue;
-            }
-            // A suffix can change eligibility or provider access for the entire turn.
-            let text = t["user"].as_str().unwrap_or("");
-            let size = text.chars().take(LIMIT + 1).count();
-            if size > LIMIT {
-                cursor += 1;
-                oversized.push(cursor.to_string());
-                continue;
-            }
-            if size > remaining {
-                break;
-            }
-            cursor += 1;
-            remaining -= size;
-            sources.push(Source {
-                board: slug.into(),
-                id: format!("{cid}/{cursor}"),
-                revision: at.to_string(),
-                kind: Kind::OwnerChat,
-                text: text.into(),
-            });
-        }
-        Ok(HomeBatch {
-            idle,
-            cursor,
-            sources,
-            oversized,
-        })
     }
 }
 
@@ -501,46 +441,7 @@ async fn home_profile_limit_finishing_during_read() -> io::Result<()> {
 
 #[cfg(test)]
 #[tokio::test]
-async fn owner_sources_skip_forgotten_turns_and_stop_at_cursor() -> io::Result<()> {
-    use super::tests::{SLUG, chats};
-    let d = tempfile::tempdir()?;
-    let c = chats(d.path());
-    let store = Store::new(d.path());
-    let id = super::tests::test_bot(&store)?;
-    store.edit(&id, Page::Memory, 0, "".into(), true)?;
-    let cutoff = store.snapshot(&id, SLUG)?.cutoff;
-    let cid = format!("home{id}");
-    c.save(SLUG, obj(json!({"id":cid,"botId":id,"homeTurns":21})));
-    for n in 1..=21 {
-        let turn = json!({"user":format!("Owner {n}"),"assistant":"Do not learn this","sourceMs":cutoff+n-1});
-        ckanban_core::datafile::write_text(
-            &c.turn_path(SLUG, &cid, n),
-            &serde_json::to_vec(&turn)?,
-            ckanban_core::datafile::Replace::Atomic,
-            true,
-        )?;
-    }
-    let HomeBatch {
-        idle,
-        cursor,
-        sources: batch,
-        ..
-    } = c.home_sources(SLUG, &id, 0)?;
-    assert!(idle);
-    assert_eq!(cursor, 20);
-    assert_eq!(batch.len(), 19);
-    assert_eq!(batch[0].text, "Owner 2");
-    assert_eq!(
-        c.home_sources(SLUG, &id, cursor)?.sources[0].text,
-        "Owner 21"
-    );
-    assert!(c.home_sources("elsewhere", &id, 0)?.sources.is_empty());
-    Ok(())
-}
-
-#[cfg(test)]
-#[tokio::test]
-async fn retry_publishes_only_original_owner_input_once_and_respects_edits() -> io::Result<()> {
+async fn a_retry_keeps_the_original_question_once_and_an_edit_ends_the_handover() -> io::Result<()> {
     use super::tests::{SLUG, chats};
     let d = tempfile::tempdir()?;
     let chats = chats(d.path());
@@ -551,7 +452,6 @@ async fn retry_publishes_only_original_owner_input_once_and_respects_edits() -> 
     let question = "  Exact question?  ";
     chats.begin_question(SLUG, &cid, &mut chat, question, None)?;
     chats.save(SLUG, chat.clone());
-    assert!(chats.home_sources(SLUG, &id, 0)?.sources.is_empty());
     assert!(
         chats
             .handover(SLUG, &cid, &Arc::new(chat.clone()), 0)?
@@ -566,71 +466,21 @@ async fn retry_publishes_only_original_owner_input_once_and_respects_edits() -> 
     chats.record_turn(SLUG, &cid, &Arc::new(chat.clone()), "Answer", &mut patch)?;
     chat.extend(patch);
     chats.save(SLUG, chat.clone());
-    let HomeBatch {
-        cursor,
-        sources: batch,
-        ..
-    } = chats.home_sources(SLUG, &id, 0)?;
-    assert_eq!((cursor, batch.len()), (1, 1));
-    assert_eq!(batch[0].text, question);
+    assert_eq!(chats.turn(SLUG, &cid, 1)?["user"], question);
     assert_eq!(chats.turn(SLUG, &cid, 1)?["sourceMs"], source);
-    assert!(chats.home_sources(SLUG, &id, cursor)?.sources.is_empty());
+    assert_eq!(home::count(&chat), 1);
     chats.begin_question(SLUG, &cid, &mut chat, "Before edit", None)?;
-    store.edit(&id, Page::Memory, 0, "".into(), true)?;
+    store.edit(&id, Page::Soul, 0, "".into(), true)?;
     let token = chat["homePending"]["token"].clone();
     chats.begin_question(SLUG, &cid, &mut chat, "Before edit", token.as_str())?;
     let mut patch = Map::new();
     chats.record_turn(SLUG, &cid, &Arc::new(chat.clone()), "Later", &mut patch)?;
     chat.extend(patch);
     let saved = chats.save(SLUG, chat);
-    let HomeBatch {
-        cursor,
-        sources: batch,
-        ..
-    } = chats.home_sources(SLUG, &id, cursor)?;
-    assert_eq!((cursor, batch.len()), (2, 0));
     assert!(
         chats
             .handover(SLUG, &cid, &saved, store.snapshot(&id, SLUG)?.cutoff)?
             .is_empty()
-    );
-    Ok(())
-}
-
-#[cfg(test)]
-#[tokio::test]
-async fn owner_sources_defer_whole_turns() -> io::Result<()> {
-    use super::tests::{SLUG, chats};
-    let d = tempfile::tempdir()?;
-    let c = chats(d.path());
-    let store = Store::new(d.path());
-    let id = super::tests::test_bot(&store)?;
-    let cutoff = store.snapshot(&id, SLUG)?.cutoff;
-    let cid = format!("home{id}");
-    c.save(SLUG, obj(json!({"id":cid,"botId":id,"homeTurns":2})));
-    for (n, text) in [
-        (1, "界".repeat(39990)),
-        (2, "abcdefghij\n[private] hidden".into()),
-    ] {
-        ckanban_core::datafile::write_text(
-            &c.turn_path(SLUG, &cid, n),
-            &serde_json::to_vec(&json!({"user":text,"sourceMs":cutoff+n}))?,
-            ckanban_core::datafile::Replace::Atomic,
-            true,
-        )?;
-    }
-    let HomeBatch {
-        cursor,
-        sources: batch,
-        ..
-    } = c.home_sources(SLUG, &id, 0)?;
-    assert_eq!(
-        (
-            cursor,
-            batch.len(),
-            batch.last().unwrap().text.chars().count()
-        ),
-        (1, 1, 39990)
     );
     Ok(())
 }

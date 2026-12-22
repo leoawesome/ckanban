@@ -122,7 +122,9 @@ beforeAll(async () => {
     ok(await d.api("POST", p("/huddle-presets"), { name: `checker-${scope}`, role: "checker", prompt: "check it", scope }), 201, `${scope} preset`);
     ok(await d.api("POST", p("/huddle-templates"), { name: `pair-${scope}`, label: "Pair", roster: [{ role: "reviewer" }], scope }), 201, `${scope} template`);
   }
-  for (const scope of ["general", "repo"]) ok(await d.api("PUT", p(`/huddle-notes/_all/${scope}`), { notes: [{ text: "Keep it short" }] }), 200, `${scope} notes`);
+  for (const scope of ["all", "board"]) for (const kind of ["rule", "fact"]) {
+    ok(await d.api("POST", p("/memory"), { scope, kind, text: `Keep the ${kind} short on ${scope}` }), 201, `${scope} ${kind}`);
+  }
   const att = await fetch(`${d.url}/api/attachments`, { method: "POST", headers: { "content-type": "image/png", "x-file-name": "a.png" }, body: PNG });
   ok({ status: att.status, text: "" }, 201, "attachment");
   attachmentName = ((await att.json()) as any).url.split("/").pop();
@@ -270,7 +272,7 @@ test("every saved file matches its schema and is written in its documented style
   expect(checked).toBeGreaterThanOrEqual(CHECKS.filter((c) => !c.notMade).length);
 });
 
-test("files without a JSON schema: attachment, automation script, huddle notes", () => {
+test("files without a JSON schema: attachment, automation script, the memory", () => {
   // attachments/<32 hex>.<ext>: the uploaded bytes as they were.
   expect(attachmentName).toMatch(/^[0-9a-f]{32}\.png$/);
   expect(Buffer.from(readFileSync(join(d.home, "attachments", attachmentName))).equals(PNG)).toBe(true);
@@ -278,10 +280,15 @@ test("files without a JSON schema: attachment, automation script, huddle notes",
   const scripts = readdirSync(join(d.home, "profiles", SLUG, "loops")).filter((f) => f.endsWith(".sh"));
   expect(scripts.length).toBe(1);
   expect(readFileSync(join(d.home, "profiles", SLUG, "loops", scripts[0]), "utf8")).toBe(SCRIPT);
-  // huddle-notes/<role>.md, and the board's file, which holds what every teammate on this board knows.
+  // The rules of all boards and of this one, and their facts.
   const notes = (file: string) => readFileSync(join(d.home, file), "utf8");
-  expect(notes("huddle-notes/_all.md")).toMatch(/^# Huddle notes: all roles, all repos\n<!-- [^\n]* -->\n\n- Keep it short <!-- by you -->\n$/);
-  expect(notes(`profiles/${SLUG}/learned-rules.md`)).toMatch(/^# Lessons learned on this board\n<!-- [^\n]* -->\n\n- Keep it short <!-- by you, for all runs -->\n$/);
+  expect(notes("huddle-notes/_all.md")).toMatch(/^# Huddle notes: all roles, all repos\n<!-- [^\n]* -->\n\n- Keep the rule short on all <!-- by you, \d{4}-\d\d-\d\d, for all runs -->\n$/);
+  expect(notes(`profiles/${SLUG}/learned-rules.md`)).toMatch(/^# Lessons learned on this board\n<!-- [^\n]* -->\n\n- Keep the rule short on board <!-- by you, \d{4}-\d\d-\d\d, for all runs -->\n$/);
+  for (const [file, scope] of [["memory-facts.json", "all"], [`profiles/${SLUG}/memory-facts.json`, "board"]]) {
+    const text = notes(file);
+    expect(JSON.parse(text).facts).toMatchObject([{ id: expect.stringMatching(/^f_/), text: `Keep the fact short on ${scope}`, by: "you" }]);
+    expect(text).toBe(JSON.stringify(JSON.parse(text), null, 2) + "\n");
+  }
 });
 
 test("the schedule's run log has the lines its run and pause made", () => {

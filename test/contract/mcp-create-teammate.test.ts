@@ -105,10 +105,8 @@ test("long handles stay stable and management changes only existing teammates", 
     await act("now", who);
     expect(await act("avatar", { ...who, animal: "fox", tile: "teal" })).toMatchObject({ animal: "fox", tile: "teal" });
     await act("gallery");
-    const line = await act("remember", { ...who, line: { text: "Use dark mode." } });
-    const edited = await act("edit_memory", { ...who, id: line.id, line: { text: "Use light mode." } });
-    expect(JSON.stringify(await act("memory", who))).toContain("Use light mode.");
-    await act("forget", { ...who, id: edited.id });
+    // A teammate has no memory of its own: the board's is open_memory and change_memory.
+    for (const action of ["memory", "remember", "forget"]) expect((await m.call("manage_teammate", { action, ...who, line: { text: "Use dark mode." } })).isError).toBe(true);
     await act("handover", who);
     const removed = await act("delete", { ...who, takers: {} });
     expect((await looks()).contrast).toBeUndefined();

@@ -330,8 +330,13 @@ describe("a key has no rights a board run lacks", () => {
     expect(await run("create_teammate", { prompt: "Read carefully.", scope: "global" })).toContain("on all boards");
     await run("manage_teammate", { action: "edit", settings: { prompt: "Review." }, scope: "global" });
     expect(await run("manage_teammate", { action: "settings" })).toContain("Review.");
-    await run("manage_teammate", { action: "remember", line: { text: "Use the team style." } });
-    expect(await run("manage_teammate", { action: "memory" })).toContain("agent-team-editor");
+    // The memory is for the board's own teammates: a program outside neither reads nor changes it.
+    const tools = (await mcp(rpc("tools/list"), { key })).data.result.tools.map((t: any) => t.name);
+    for (const [tool, args] of [["open_memory", {}], ["change_memory", { action: "add", kind: "rule", text: "Use the team style." }]] as const) {
+      expect(tools).not.toContain(tool);
+      expect((await call(key, tool, args)).data.result.isError).toBe(true);
+    }
+    expect((await asUser(d.url, "GET", `/api/profiles/${slug}/memory`)).data.rules).toEqual([]);
     await run("manage_teammate", { action: "delete", scope: "global", takers: {} });
   });
 

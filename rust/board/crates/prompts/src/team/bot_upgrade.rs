@@ -137,7 +137,7 @@ fn seed(dir: &Path, g: &Scope) -> io::Result<Vec<Bot>> {
     }
     Ok(bots)
 }
-fn import(dir: &Path, backup: &Path, slug: Option<&str>, g: &Scope, s: &Scope, bots: &[Bot]) -> io::Result<()> {
+fn import(dir: &Path, slug: Option<&str>, s: &Scope, bots: &[Bot]) -> io::Result<()> {
     for bot in bots {
         let a = bot.origin.as_deref().unwrap();
         let local = own(&s.rows, a);
@@ -153,32 +153,6 @@ fn import(dir: &Path, backup: &Path, slug: Option<&str>, g: &Scope, s: &Scope, b
                     text: prompt.into(),
                 },
             )?;
-        }
-        // Without a board row, only inherit the exact unshadowed global identity.
-        let row = local.or_else(|| own(&g.rows, a).filter(|r| layers::find(&s.rows, field(r, "name").unwrap()).is_none()));
-        if let Some(name) = row.and_then(|r| field(r, "name")) {
-            // A previous holder may still own this file. Never attach ambiguous
-            // notes to the new holder, even when it now has aiOf.
-            if slug.is_some() && layers::find(&g.rows, name).is_some_and(|r| presets::ai_of(r) != Some(a)) {
-                continue;
-            }
-            if g.rows
-                .iter()
-                .chain(&s.rows)
-                .any(|r| presets::ai_of(r) != Some(a) && presets::renamed_from(r).any(|(old, _)| old == name))
-            {
-                continue;
-            }
-            let file = backup.join(NOTES).join(format!("{name}.md"));
-            if file.try_exists()? {
-                save(
-                    &home.join("memory.json"),
-                    &Document {
-                        revision: 1,
-                        text: fs::read_to_string(file)?,
-                    },
-                )?;
-            }
         }
     }
     Ok(())
@@ -243,13 +217,13 @@ impl Store {
         }
         checkpoint("backed up")?;
         let bots = if upgraded { seed(dir, &g)? } else { vec![] };
-        import(dir, &backup, None, &g, &g, &bots)?;
+        import(dir, None, &g, &bots)?;
         let boards = backup.join("profiles");
         if boards.try_exists()? {
             for entry in fs::read_dir(&boards)? {
                 let e = entry?;
                 let scope: Scope = read(&e.path().join("scope.json"))?;
-                import(dir, &e.path(), e.file_name().to_str(), &g, &scope, &bots)?;
+                import(dir, e.file_name().to_str(), &scope, &bots)?;
                 checkpoint("imported")?;
             }
         }

@@ -56,7 +56,7 @@ export function DeleteSheet({ slug, mate, mates, invalid, onDone, onClose }: {
   onClose: () => void;
 }) {
   const saved = useSavedAvatars();
-  const { name, learned } = mate;
+  const { name } = mate;
   const [choice, setChoice] = useState<{ name: string; options: Handover["default"] } | null>(null);
   const [changed, setChanged] = useState(false);
   const live = useRef(false);
@@ -138,7 +138,7 @@ export function DeleteSheet({ slug, mate, mates, invalid, onDone, onClose }: {
   };
   const n = items.length;
   const title = !h ? `Delete @${name}?` : !h.canDelete ? `@${name} can't be deleted` : n ? `Who takes over from @${name}?` : `Delete @${name}?`;
-  const sub = !h ? null : !h.canDelete ? h.why : `${def ? `@${def} is the new default. ` : ""}${n ? `Everything goes to @${main} unless you pick someone else. ` : "It has no jobs or desks of its own. "}${learned ? "What it learned is kept for 30 days." : ""}`;
+  const sub = !h ? null : !h.canDelete ? h.why : `${def ? `@${def} is the new default. ` : ""}${n ? `Everything goes to @${main} unless you pick someone else. ` : "It has no jobs or desks of its own. "}`;
   const row = (i: HandoverItem, desk: boolean) => (
     <div className="tp-give" key={i.key}>
       <span className="tp-ico" aria-hidden="true">{desk ? <BoardIcon size={16} /> : i.kind === "alerts" ? <BellIcon size={16} /> : i.kind === "small" ? <PenIcon size={16} /> : <ClockIcon size={16} />}</span>

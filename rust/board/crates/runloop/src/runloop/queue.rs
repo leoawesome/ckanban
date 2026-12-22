@@ -13,6 +13,15 @@ use crate::index::ticket::Tk;
 use crate::quickchat::text::localize_attachments;
 use crate::runs::js;
 
+/// Scheduling only, as `needs_team_turn`: the user asks to remember or forget something, which only a reply to their
+/// own message may do.
+fn needs_memory_turn(text: &str) -> bool {
+    static ASKS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)\b(?:remember\s+(?:that|this|it|to)|remember[:,]|forget\s+(?:that|this|the\s+(?:rule|fact|line))|(?:save|add|put|keep)\b[^.!?\n]{0,60}\b(?:memory|as\s+a\s+(?:rule|fact))\b)").expect("memory request")
+    });
+    ASKS.is_match(text)
+}
+
 /// Scheduling only. A possible Team request or approval needs a fresh user turn
 /// to discover the tools. Ordinary corrections can still interrupt ongoing work.
 /// No message text can grant a pass or elevate a running process.
@@ -143,7 +152,11 @@ impl RunLoop {
             // Keep messages from other callers out of a privileged reply.
             // The queue starts a fresh turn with its own identity in drain_queue.
             let privileged = st.chat.as_ref().is_some_and(|c| c.team_chat);
-            if privileged != b("teamChat") && (privileged || needs_team_turn(text_in, &st.draft)) {
+            if privileged != b("teamChat") && (privileged || needs_team_turn(text_in, &st.draft) || needs_memory_turn(text_in)) {
+                return false;
+            }
+            // A reply to a ready reply can't change the memory: what the user typed since starts one that can.
+            if b("typed") && !st.chat.as_ref().is_some_and(|c| c.typed) && needs_memory_turn(text_in) {
                 return false;
             }
             st.handle.clone()
@@ -390,6 +403,19 @@ impl RunLoop {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+
+    use super::needs_memory_turn;
+
+    /// Asking to remember or forget something starts a turn of its own; talk about memory in the code doesn't.
+    #[test]
+    fn a_request_to_remember_gets_its_own_turn() {
+        for yes in ["Remember that we close at 6", "remember: no dashes", "Please forget the rule about tests", "Save this to the memory", "add it as a fact"] {
+            assert!(needs_memory_turn(yes), "{yes}");
+        }
+        for no in ["Do you remember where we stopped?", "I forget which file", "The memory page looks fine", "Fix the memory leak", "Done?"] {
+            assert!(!needs_memory_turn(no), "{no}");
+        }
+    }
 
     /// Take back and Edit while the board decides: the rest ends at this very moment and takes the message along.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

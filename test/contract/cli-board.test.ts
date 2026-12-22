@@ -461,9 +461,9 @@ describe("ckanban mcp (stdio)", () => {
     expect(byId.get(3)).toEqual({ jsonrpc: "2.0", id: 3, error: { code: -32601, message: "method not found: nope" } });
     expect(byId.get(4)).toEqual({ jsonrpc: "2.0", id: 4, result: {} });
     const names = byId.get(5).result.tools.map((t: any) => t.name);
-    expect(names).toHaveLength(84);
-    // Every tool the contract's table lists, and no other.
-    expect([...names].sort()).toEqual(contractTools().sort());
+    expect(names).toHaveLength(85);
+    // Every tool the contract's table lists, and no other; the one that changes the memory only in a board chat.
+    expect([...names, "change_memory"].sort()).toEqual(contractTools().sort());
   });
 
   test("tools/call: a read goes to the board; a changing tool is refused inside a run; unknown tool", async () => {

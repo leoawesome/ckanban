@@ -317,8 +317,7 @@ pub struct RunLoop {
 pub type MacOnly = Arc<dyn Fn(&str, &str, &str, &str) + Send + Sync>;
 
 /// R12's recall: the block a run's first prompt gets for a ticket of a board ("" for none). The flag is false for a run
-/// nobody talks to (an unattended tool ticket), which gets less of it; the last is the teammate that works it
-/// (`RunLoop::at_desk`), whose memory goes in. Blocking.
+/// nobody talks to (an unattended tool ticket), which gets less of it; the last is the AI it runs on. Blocking.
 pub type Recall = Arc<dyn Fn(&str, &Map<String, Value>, bool, &str) -> String + Send + Sync>;
 
 /// What runs need from the scheduler (R10). Blocking.
@@ -872,13 +871,6 @@ impl RunLoop {
                 return Some(reason);
             }
         }
-        let activity = ticket.as_ref().and_then(|t| {
-            let team = self.team.get()?;
-            if let Some(id) = t.s("teammate").filter(|id| crate::team::memory::personal_id(id)) {
-                return team.activity.start(id);
-            }
-            team.activity.start(&self.at_desk(slug, t)?.name)
-        });
         let no_edit = ticket.is_some_and(|t| t.main);
         // Version history is being turned on for the folder this run would edit in place: not now (dispatch and
         // queued replies wait through `folder_busy`; this catches the direct starts).
@@ -915,7 +907,6 @@ impl RunLoop {
         let me = self.arc();
         let r = run.clone();
         self.rt.spawn(async move {
-            let _activity = activity;
             let out = tokio::spawn(me.clone().execute(r.clone())).await;
             if let Err(e) = out {
                 eprintln!("[board] run {}/{} crashed: {e}", r.slug, r.id);

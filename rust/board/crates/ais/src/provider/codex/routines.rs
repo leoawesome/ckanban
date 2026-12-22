@@ -21,7 +21,7 @@ read -r turn
 echo "$turn" >"$dir/turn"
 echo '{"id":3,"result":{}}'
 echo '{"method":"thread/tokenUsage/updated","params":{"threadId":"abc","tokenUsage":{"total":{"totalTokens":15}}}}'
-echo '{"method":"item/completed","params":{"threadId":"abc","item":{"type":"agentMessage","text":"[{\"source\":\"a\",\"fact\":\"Private fact\"}]"}}}'
+echo '{"method":"item/completed","params":{"threadId":"abc","item":{"type":"agentMessage","text":"[{\"source\":\"a\",\"action\":\"Private fact\",\"reason\":\"Kept\"}]"}}}'
 echo '{"method":"turn/completed","params":{"threadId":"abc","turn":{"status":"completed"}}}'
 "#.replace("ISOLATED", if isolated {"true"}else{"false"});
         std::fs::write(&bin, program).unwrap();
@@ -35,7 +35,7 @@ echo '{"method":"turn/completed","params":{"threadId":"abc","turn":{"status":"co
                 effort: Some("low"),
             },
         };
-        assert!(matches!(w.available(Kind::Outside, false).await, Err(Failure::Unavailable(_))));
+        assert!(matches!(w.available(Kind::Outside).await, Err(Failure::Unavailable(_))));
         assert_eq!(d.path().join("start").exists(), isolated);
         let alert = codex_job(&p, crate::runs::side_call::SideCallInput {
             model: Some("test".into()), system: "Decide alerts".into(),
@@ -54,27 +54,16 @@ echo '{"method":"turn/completed","params":{"threadId":"abc","turn":{"status":"co
         }
         let source = Source {
             board: "b".into(),
-            kind: Kind::OwnerChat,
+            kind: Kind::Board,
             id: "a".into(),
             revision: "2".into(),
             text: "Private fact".into(),
         };
-        let r = w
-            .memory(
-                Notes {
-                    outside: false,
-                    board: "b",
-                    revision: "3",
-                    text: "",
-                    protected: &[],
-                },
-                &[source],
-            )
-            .await;
+        let r = w.look_around("b", &[source]).await;
         let start = std::fs::read_to_string(d.path().join("start")).unwrap();
         assert!(start.contains("\"isolatedDynamicTools\":true") && start.contains("\"dynamicTools\":[]") && !start.contains("Private"));
         if isolated {
-            assert_eq!(r.result.unwrap().additions[0].fact, "Private fact");
+            assert_eq!(r.result.unwrap()[0].action, "Private fact");
             assert_eq!(r.usage.tokens, Some(15));
             let turn = std::fs::read_to_string(d.path().join("turn")).unwrap();
             assert!(turn.contains("Private fact") && turn.contains("\"effort\":\"low\""));

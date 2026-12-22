@@ -3,40 +3,41 @@ import { afterAll, expect, test } from "bun:test";
 
 GlobalRegistrator.register({ width: 390, height: 844 });
 afterAll(() => GlobalRegistrator.unregister());
-const { MemoryPage } = await import("./MemoryPage");
-const { undoLatest } = await import("../../components/toast");
+const { MemoryPage, useBoardRead } = await import("./MemoryPage");
+const { Toaster, undoLatest } = await import("../../components/toast");
 const { createRoot } = await import("react-dom/client");
 const { flushSync } = await import("react-dom");
 
 const settle = async () => { await Bun.sleep(20); };
-const retries = () => [...document.querySelectorAll<HTMLButtonElement>(".load-banner button")];
-const line = (text: string) => ({ lines: [{ id: text, text, source: { kind: "user" } }], cap: 5 });
-
 type Answer = (url: string, method: string, body: any) => unknown;
 const USER = { kind: "user", by: "you", ticket: null, huddle: null };
+const rule = (id: string, text: string, over = {}) => ({ id, kind: "rule", text, scope: "board", source: USER, date: "2026-12-17", withUser: false, ...over });
+const fact = (id: string, topic: string, title: string, over = {}) => ({ id, kind: "fact", topic, title, text: `${title}. The whole of it.`, scope: "board", source: USER, date: null, opened: 0, ...over });
+const view = (over = {}) => ({ rules: [], facts: [], claude: [], cap: 30, ruleMax: 200, factMax: 4000, titleMax: 120, topicMax: 40, ...over });
+const learned = (over = {}) => ({ newCount: 0, changes: [], cleanedAt: null, cleaning: false, cleanError: null, cleaner: "claude", ...over });
 
 /** The page over a stand-in server; what it was asked to change is in `writes`. */
 async function page(answer: Answer, props: Partial<Parameters<typeof MemoryPage>[0]> = {}) {
   const originals = [globalThis.fetch, globalThis.EventSource] as const;
-  const writes: string[] = [];
+  const writes: [string, string, unknown?][] = [];
   globalThis.EventSource = class extends EventTarget { close() {} } as unknown as typeof EventSource;
   globalThis.fetch = (async (path: string, init?: RequestInit) => {
     const url = path.replace("/api/profiles/sample/", ""), method = init?.method ?? "GET";
     const body = init?.body ? JSON.parse(String(init.body)) : null;
-    // The teammate's own page is read with an empty POST.
-    if (method !== "GET" && !(url.startsWith("bot-homes") && !Object.keys(body ?? {}).length)) writes.push([method, url, body?.text ?? ""].join(" ").trim());
+    if (method !== "GET") writes.push(body ? [method, url, body] : [method, url]);
     const v = answer(url, method, body);
     return v instanceof Response ? v : Response.json(v ?? {});
   }) as typeof fetch;
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
-  const show = (more: typeof props = {}) => flushSync(() => root.render(<MemoryPage slug="sample" {...props} {...more} />));
-  show();
+  flushSync(() => root.render(<><MemoryPage slug="sample" {...props} /><Toaster /></>));
   await settle();
-  const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.includes(name))!;
+  const button = (name: string, within: ParentNode = document) => [...within.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes(name))!;
   return {
-    host, writes, show, button,
-    click: async (name: string) => { button(name).click(); await settle(); },
+    host, writes, button,
+    titles: () => [...host.querySelectorAll(".mem-line .mem-t")].map((l) => l.textContent),
+    click: async (name: string, within?: ParentNode) => { button(name, within).click(); await settle(); },
+    dialog: () => document.querySelector<HTMLElement>("[role=dialog]")!,
     type: async (selector: string, value: string) => {
       const el = document.querySelector<HTMLTextAreaElement>(selector)!;
       Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")!.set!.call(el, value);
@@ -50,203 +51,178 @@ async function page(answer: Answer, props: Partial<Parameters<typeof MemoryPage>
     },
   };
 }
-const learned = (over = {}) => ({ newCount: 0, saved: [], cleaned: [], watching: [], ...over });
-const lines = (...all: object[]) => ({ cap: 30, maxLength: 600, lines: all.map((l, i) => ({ id: String(i + 1), scope: "board", source: USER, date: null, withUser: false, ...l })) });
 
-test("Every teammate: lines by board, the limit per group, the ticket only where there is one, and Find", async () => {
+test("rules by board, facts by topic, and a search opens what it finds", async () => {
   const opened: string[] = [];
-  const p = await page(url => url === "memory" ? { ...lines({ text: "Older correction", source: { ...USER, kind: "ticket", ticket: "t_old" } }, { text: "Too many" }, { text: "Everywhere", scope: "all", withUser: true }), cap: 1 }
-    : url === "teammates" ? { teammates: [] } : learned(), { onOpenTicket: id => opened.push(id) });
+  const memory = view({
+    rules: [...[1, 2, 3, 4, 5].map((n) => rule(`r${n}`, `Rule ${n}`)), rule("r6", "Everywhere", { scope: "all", source: { ...USER, kind: "ticket", by: "board", ticket: "t_old" } })],
+    facts: [fact("f_1", "Prices", "Stone tops", { opened: 6, source: { ...USER, kind: "meeting" }, date: "2026-12-16" }), fact("f_2", "Shop", "Hours", { scope: "all" }), fact("f_3", "prices", "Delivery")],
+  });
+  const p = await page((url) => (url === "memory" ? memory : learned()), { onOpenTicket: (id) => opened.push(id) });
   try {
-    expect([...p.host.querySelectorAll(".tp-sec h3")].map(h => h.textContent)).toEqual(["This board", "All boards"]);
-    expect([...p.host.querySelectorAll(".mem-line.past .mem-t")].map(l => l.textContent)).toEqual(["Too many"]);
-    expect(p.button("Everywhere").textContent).toContain("Only when you’re there");
-    await p.click("Too many");
-    expect(p.button("Open the ticket")).toBeUndefined();
-    await p.click("Older correction");
+    expect([...p.host.querySelectorAll(".mem-h")].map((h) => h.textContent)).toEqual(["Rules 6", "Facts 3"]);
+    // A phone shows the first five; the topics are closed.
+    expect(p.titles()).toEqual(["Rule 1", "Rule 2", "Rule 3", "Rule 4", "Rule 5"]);
+    await p.click("Show all 6");
+    expect([...p.host.querySelectorAll(".mem-pin")].map((h) => h.textContent)).toEqual(["This board", "All boards"]);
+    expect(p.button("Everywhere").textContent).toBe("EverywhereYour correction, 17 Dec");
+    await p.click("Everywhere");
     await p.click("Open the ticket");
     expect(opened).toEqual(["t_old"]);
-    await p.type(".mem-find", "every");
-    expect([...p.host.querySelectorAll(".mem-t")].map(l => l.textContent)).toEqual(["Everywhere"]);
+    await p.click("Prices 2");
+    expect(p.button("Stone tops").textContent).toBe("Stone topsFrom a meeting, 16 Dec, opened 6 times");
+    await p.click("Stone tops");
+    expect(p.host.textContent).toContain("Stone tops. The whole of it.");
+    await p.type(".mem-tools input", "hours");
+    expect(p.titles()).toEqual(["Hours"]);
+    expect(p.button("Hours").textContent).toBe("HoursYou wrote it, all boards, not opened yet");
+    expect(p.host.textContent).toContain("Nothing found.");
+    expect(p.button("Clean-up and changes")).toBeUndefined();
   } finally { p.close(); }
 });
 
-test("a line can be added, edited, forgotten and brought back with Undo", async () => {
-  let view = lines({ text: "First" });
-  const p = await page((url, method, body) => {
-    if (url === "teammates") return { teammates: [] };
-    if (!url.startsWith("memory")) return learned();
-    const id = url.split("/")[2];
-    if (method === "POST") view = { ...view, lines: [...view.lines, { ...view.lines[0], source: USER, ...body, id: "new" + view.lines.length }] } as typeof view;
-    if (method === "PUT") view = { ...view, lines: view.lines.map(l => l.id === id ? { ...l, ...body } : l) };
-    if (method === "DELETE") {
-      const gone = view.lines.find(l => l.id === id);
-      view = { ...view, lines: view.lines.filter(l => l.id !== id) };
-      return gone;
-    }
-    return view;
-  });
-  const shown = () => [...p.host.querySelectorAll(".mem-t")].map(l => l.textContent);
+test("Claude's own memory is there to read, and only when there is some", async () => {
+  const own = { id: "c_1", kind: "claude", title: "Kitchen rates", about: "Per foot", opened: 1 };
+  let some = true;
+  const p = await page((url) => (url === "memory" ? view({ claude: some ? [own] : [] }) : url === "memory/c_1" ? { ...own, text: "RM330." } : learned()));
   try {
-    await p.click("Add a line");
-    await p.type("#tp-line", "Second");
-    [...document.querySelectorAll<HTMLButtonElement>("[role=dialog] button")].find(b => b.textContent === "Add")!.click();
+    await p.click("From Claude’s own memory 1");
+    expect(p.host.textContent).not.toContain("RM330.");
+    await p.click("Kitchen rates");
+    expect(p.host.querySelector(".mem-text")!.textContent).toBe("RM330.");
+    expect(p.button("Forget")).toBeUndefined();
+    expect(p.button("Edit")).toBeUndefined();
+  } finally { p.close(); }
+  some = false;
+  const q = await page((url) => (url === "memory" ? view() : learned()));
+  try { expect(q.host.textContent).not.toContain("Claude’s own memory"); } finally { q.close(); }
+});
+
+test("a line is added, edited and forgotten, each with Undo", async () => {
+  let rules = [rule("r1", "First")];
+  const p = await page((url, method, body) => {
+    if (url === "memory" && method === "POST") { rules = [rule("r2", body.text), ...rules]; return { ...rules[0], changeId: "c_add", moved: ["An old one"] }; }
+    if (method === "PUT") { rules = rules.map((r) => (r.id === "r2" ? { ...r, ...body } : r)); return { ...rules[0], changeId: "c_edit", moved: [] }; }
+    if (method === "DELETE") { const gone = rules[0]; rules = rules.slice(1); return { ...gone, changeId: "c_gone" }; }
+    return url === "memory" ? view({ rules }) : learned();
+  });
+  try {
+    await p.click("Add");
+    expect(p.dialog().textContent).toContain("What should every teammate know?");
+    await p.type("#mem-text", "x".repeat(201));
+    expect(p.dialog().textContent).toContain("201 of 200 characters. Say it shorter, or save it as a fact.");
+    const add = () => [...p.dialog().querySelectorAll<HTMLButtonElement>(".tp-foot button")][0];
+    expect(add().disabled).toBe(true);
+    await p.type("#mem-text", "Second");
+    add().click();
     await settle();
-    expect(shown()).toEqual(["First", "Second"]);
+    expect(p.titles()).toEqual(["Second", "First"]);
+    expect(document.body.textContent).toContain("Added. To make room, “An old one” is a fact now.");
     await p.click("Second");
     await p.click("Edit");
-    await p.type("#tp-line", "Third");
+    await p.type("#mem-text", "Third");
     await p.click("Save");
-    expect(shown()).toEqual(["First", "Third"]);
+    expect(p.titles()).toEqual(["Third", "First"]);
     await p.click("Forget");
-    expect(shown()).toEqual(["First"]);
+    expect(p.titles()).toEqual(["First"]);
     expect(undoLatest()).toBe(true);
     await settle();
-    expect(shown()).toEqual(["First", "Third"]);
-    expect(p.writes).toEqual(["POST memory/_all Second", "PUT memory/_all/new1 Third", "DELETE memory/_all/new1", "POST memory/_all Third"]);
+    expect(p.writes).toEqual([
+      ["POST", "memory", { kind: "rule", text: "Second", scope: "board" }],
+      ["PUT", "memory/r2", { text: "Third" }],
+      ["DELETE", "memory/r2"],
+      ["POST", "learned/changes/c_gone/undo", {}],
+    ]);
   } finally { p.close(); }
 });
 
-test("a teammate's button shows its notes; an unsaved one asks before another view opens", async () => {
-  const note = (text: string) => ({ text, revision: 1 });
-  const home = { snapshot: { memory: note("Likes tea"), boardMemory: note("Lands on main"), soul: note(""), boardSoul: note("") } };
-  const dirty: boolean[] = [];
-  const p = await page((url, _method, body) => {
-    if (url.endsWith("/edit")) { home.snapshot.memory = { text: body.text, revision: 2 }; return {}; }
-    return url === "teammates" ? { teammates: [{ name: "b1", botId: "b1", handle: "pip", learned: 0, runsOn: { ai: "codex" } }] }
-      : url === "memory" ? lines() : url.startsWith("bot-homes") ? home : learned();
-  }, { request: { at: "@b1", n: 1 }, onDirty: v => dirty.push(v) });
+test("a fact gets a title and a topic, and a rule can become one", async () => {
+  const p = await page((url, method, body) => (method !== "GET" ? { ...fact("f_9", "Prices", "T"), ...body, changeId: "c" } : url === "memory" ? view({ rules: [rule("r1", "The shop opens at nine")], facts: [fact("f_1", "Shop", "Where")] }) : learned()));
   try {
-    expect(p.host.querySelector(".tp-title")!.textContent).toBe("Only @pip knows");
-    expect(p.host.textContent).toContain("Likes tea");
-    expect(p.host.textContent).toContain("Lands on main");
+    await p.click("The shop opens");
     await p.click("Edit");
-    await p.type(".mem-note textarea", "Likes coffee");
-    expect(dirty.at(-1)).toBe(true);
-    await p.click("Seen once");
-    expect(document.body.textContent).toContain("Discard changes?");
-    expect(p.host.querySelector(".tp-title")!.textContent).toBe("Only @pip knows");
-    document.querySelector<HTMLButtonElement>(".confirm .ghost")!.click();
+    p.dialog().querySelector<HTMLInputElement>("input[value=fact]")!.click();
     await settle();
-    [...p.host.querySelectorAll("button")].find(b => b.textContent === "Save")!.click();
-    await settle();
-    expect(p.writes.filter(w => w.includes("/edit"))).toEqual(["POST bot-homes/b1/edit Likes coffee"]);
-    expect(p.host.textContent).toContain("Likes coffee");
-    expect(dirty.at(-1)).toBe(false);
-    await p.click("Seen once");
-    expect(p.host.querySelector(".tp-title")!.textContent).toBe("Seen once");
+    expect([...p.dialog().querySelectorAll("option")].map((o) => o.value)).toEqual(["Shop"]);
+    await p.type("#mem-title", "Opening hours");
+    await p.type("#mem-topic", "Shop");
+    await p.click("Save");
+    expect(p.writes).toEqual([["PUT", "memory/r1", { kind: "fact", title: "Opening hours", topic: "Shop" }]]);
   } finally { p.close(); }
 });
 
-test("the new-lesson count stays until Recent changes is opened", async () => {
-  let count = 2;
+test("the changes: new ones counted until opened, Undo where it can be, and Clean up now", async () => {
+  let state = learned({ newCount: 2, cleanedAt: "2026-12-20T03:00:00.000Z", changes: [
+    { id: "a", at: "2026-12-20T10:00:00.000Z", kind: "saved", slug: "sample", text: "Look twice", old: [], by: "board", undo: true, sources: [{ kind: "ticket", slug: "sample", id: "t_1", title: "Doors", by: "you", at: "", quote: "", key: "t_1" }] },
+    { id: "b", at: "2026-12-19T10:00:00.000Z", kind: "merged", slug: "sample", text: "Both in one", old: ["One", "Two"], why: "They say the same.", by: "claude", undo: true },
+    { id: "c", at: "2026-12-19T10:00:00.000Z", kind: "clash", slug: "sample", text: "x", old: ["Ask first", "Never ask"], why: "One says ask.", by: "claude", undo: false },
+  ] });
   const p = await page((url) => {
-    if (url === "learned/seen") count = 0;
-    return url === "teammates" ? { teammates: [] } : url === "memory" ? lines() : learned({ newCount: count });
+    if (url === "learned/seen") state = { ...state, newCount: 0 };
+    if (url === "learned/clean") state = { ...state, cleaning: true };
+    if (url === "learned/changes/b/undo") state = { ...state, changes: state.changes.map((c: any) => (c.id === "b" ? { ...c, undoneAt: "now" } : c)) as never[] };
+    return url === "memory" ? view() : state;
   });
   try {
-    expect(p.button("Recent changes").textContent).toBe("Recent changes2 new");
-    await p.click("Seen once");
-    expect(count).toBe(2);
-    await p.click("Recent changes");
-    expect(p.button("Recent changes").textContent).toBe("Recent changes");
-    expect(p.writes).toEqual(["POST learned/seen"]);
+    expect(p.button("Clean-up and changes").textContent).toBe("Clean-up and changes2 new");
+    expect(p.writes).toEqual([]);
+    await p.click("Clean-up and changes");
+    expect(p.button("Clean-up and changes").textContent).toBe("Clean-up and changes");
+    expect(p.host.textContent).toContain("Runs every week. @claude merges repeats");
+    const rows = [...p.host.querySelectorAll<HTMLElement>(".mem-change")];
+    expect(rows.map((r) => r.querySelector(".mem-t")!.textContent)).toEqual(["Saved “Look twice”", "Merged 2 lines into “Both in one”", "These two rules don’t agree. Change or forget one of them."]);
+    expect(rows[0].querySelector(".tp-muted")!.textContent).toBe("20 Dec, you corrected this on “Doors”");
+    expect(rows[1].querySelector(".tp-muted")!.textContent).toBe("19 Dec, clean-up: They say the same.");
+    expect(p.button("Undo", rows[2])).toBeUndefined();
+    await p.click("Undo", rows[1]);
+    expect(p.button("Redo", p.host.querySelectorAll<HTMLElement>(".mem-change")[1])).toBeTruthy();
+    await p.click("Clean up now");
+    expect(p.button("Cleaning up…").disabled).toBe(true);
+    expect(document.body.textContent).toContain("Clean-up started. It takes about a minute.");
+    expect(p.writes.map((w) => w[1])).toEqual(["learned/seen", "learned/changes/b/undo", "learned/clean"]);
   } finally { p.close(); }
 });
 
-test("Memory retries what everyone knows and who is here on their own", async () => {
+test("a memory that can't be read says so and tries again", async () => {
   let ok = false;
-  const p = await page((url) => (url === "teammates" || url === "memory") && !ok ? Response.json({ error: "Offline" }, { status: 400 })
-    : url === "teammates" ? { teammates: [{ name: "alex", learned: 2, runsOn: { ai: "codex" } }] } : url === "memory" ? lines() : learned());
+  const p = await page((url) => (url === "memory" && !ok ? Response.json({ error: "Offline" }, { status: 400 }) : url === "memory" ? view() : learned()));
   try {
-    expect(retries()).toHaveLength(2);
-    retries()[0]!.click();
-    await settle();
-    expect(retries()).toHaveLength(2);
+    expect(p.host.textContent).toContain("Offline");
+    expect(p.button("Add").disabled).toBe(true);
     ok = true;
-    for (const b of retries()) b.click();
+    p.host.querySelector<HTMLButtonElement>(".load-banner button")!.click();
     await settle();
-    expect(retries()).toHaveLength(0);
-    expect(p.button("@alex")).toBeTruthy();
-    expect(p.host.textContent).toContain("Nothing yet");
+    expect(p.host.textContent).toContain("No rules yet.");
   } finally { p.close(); }
 });
 
-test("personal Retry follows board and handle and ignores late or closed views", async () => {
-  const { MateLines } = await import("./MemoryPage");
+test("a background read keeps the last answer, and one for another board is ignored", async () => {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
-  const original = globalThis.fetch;
-  const pending: ((r: Response) => void)[] = [];
-  const calls: string[] = [];
-  globalThis.fetch = ((url: string) => {
-    calls.push(url);
-    return new Promise<Response>(resolve => pending.push(resolve));
-  }) as typeof fetch;
-  const show = (slug: string, name: string) => flushSync(() => root.render(
-    <MateLines slug={slug} name={name} />
-  ));
-  try {
-    show("a", "alex");
-    show("b", "alex");
-    pending[1]!(Response.json({ error: "Failed" }, { status: 400 }));
-    await settle();
-    expect(host.textContent).not.toContain("Loading");
-    retries()[0]!.click();
-    await settle();
-    expect(calls[2]).toBe("/api/profiles/b/memory/alex");
-    pending[2]!(Response.json(line("current")));
-    pending[0]!(Response.json(line("obsolete")));
-    await settle();
-    expect(host.textContent).toContain("current");
-    expect(retries()).toHaveLength(0);
-    show("b", "sam");
-    expect(host.textContent).not.toContain("current");
-    show("b", "lee");
-    flushSync(() => root.render(null));
-    show("b", "lee");
-    for (const i of [5, 4, 3]) pending[i]!(Response.json(i === 5 ? { lines: [] } : line("late")));
-    await settle();
-    expect(host.textContent).toContain("Nothing yet");
-    expect(host.textContent).not.toContain("late");
-  } finally {
-    root.unmount();
-    host.remove();
-    globalThis.fetch = original;
-  }
-});
-
-test("shared refresh retains rows and failures only on the same board", async () => {
-  const { useMemory } = await import("./MemoryPage");
-  const host = document.body.appendChild(document.createElement("div"));
-  const root = createRoot(host);
-  const original = globalThis.fetch;
-  const pending: ((r: Response) => void)[] = [];
-  globalThis.fetch = (() => new Promise<Response>(resolve => pending.push(resolve))) as typeof fetch;
+  const pending: { ok: (v: string) => void; fail: (e: Error) => void }[] = [];
+  const get = () => new Promise<string>((ok, fail) => pending.push({ ok, fail }));
   function Shared({ slug }: { slug: string }) {
-    const { view, error, load } = useMemory(slug);
-    return <button onClick={() => void load()}>{view?.lines[0]?.text}{error}</button>;
+    const { value, error, load } = useBoardRead(slug, get);
+    return <button onClick={() => void load()}>{value}{error}</button>;
   }
   const render = (slug: string) => flushSync(() => root.render(<Shared slug={slug} />));
   try {
     render("a");
-    pending[0]!(Response.json(line("first")));
+    pending[0].ok("first");
     await settle();
     host.querySelector("button")!.click();
-    pending[1]!(Response.json({ error: "Unavailable" }, { status: 400 }));
+    pending[1].fail(new Error("Unavailable"));
     await settle();
     expect(host.textContent).toBe("firstUnavailable");
     host.querySelector("button")!.click();
-    expect(host.textContent).toBe("firstUnavailable");
     render("b");
     expect(host.textContent).toBe("");
-    pending[3]!(Response.json(line("second")));
-    pending[2]!(Response.json(line("late")));
+    pending[3].ok("second");
+    pending[2].ok("late");
     await settle();
     expect(host.textContent).toBe("second");
   } finally {
     root.unmount();
     host.remove();
-    globalThis.fetch = original;
   }
 });

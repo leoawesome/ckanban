@@ -29,7 +29,7 @@ test("the dock counts only visible Need me cards and marks the page that shows: 
     root.render(createElement(App));
     await wait(".dock-board .dock-badge");
     get(".dock-memory")!.click();
-    await wait(".team-page .mem-tabs");
+    await wait(".team-page .mem-tools");
     expect(get(".tp-tabs")).toBeNull();
     expect(get(".board.bento")).toBeNull();
     const current = () => [...document.querySelectorAll(".dock [aria-current]")].map(b => b.getAttribute("aria-label"));
@@ -42,11 +42,11 @@ test("the dock counts only visible Need me cards and marks the page that shows: 
     get(".dock-team")!.click();
     await wait(".team-page .tp-tabs");
     expect(current()).toEqual(["Team"]);
-    expect(get(".mem-tabs")).toBeNull();
+    expect(get(".mem-tools")).toBeNull();
     expect(get(".side-panels, .panel-team")).toBeNull();
     // Back goes page by page to the board.
     history.back();
-    await wait(".team-page .mem-tabs");
+    await wait(".team-page .mem-tools");
     expect(current()).toEqual(["Memory"]);
     history.back();
     await wait(".board.bento");

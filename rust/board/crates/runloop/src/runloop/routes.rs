@@ -420,10 +420,14 @@ fn chat(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str) -> Res
             ChatOptions { from_planner: true, from: Some(json!({ "ticketId": x.id, "title": x.title })), fresh, keep, ..Default::default() },
         ),
         // A remote agent's message says whose it is in the text Claude reads too, so it is never taken for the user's.
-        None => (match &req.agent {
+        None => {
+            let from_user = users_own && (req.from_user)();
+            let typed = b.get("typed") != Some(&Value::Bool(false)) && !text.starts_with(super::rules::ANSWER_PREFIX);
+            (match &req.agent {
             Some(name) => format!("Message from the remote agent \"{name}\" (not the user): {text}"),
             None => text.clone(),
-        }, ChatOptions { team_chat: users_own && (req.from_user)(), fresh, keep, outside: outside.as_ref().map(|h| json!({ "host": h })), msg_id: qid.clone(), ..Default::default() }),
+        }, ChatOptions { team_chat: from_user, typed: from_user && typed, fresh, keep, outside: outside.as_ref().map(|h| json!({ "host": h })), msg_id: qid.clone(), ..Default::default() })
+        }
     };
     // Before the message is written, so the message in the conversation is never older than its mark.
     let at = super::board::now_iso();

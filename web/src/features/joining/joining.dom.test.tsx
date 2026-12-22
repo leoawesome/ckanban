@@ -60,7 +60,7 @@ const NAMES = { claude: "Claude", codex: "Codex", gemini: "Gemini", grok: "Grok"
 const ais = (...ready: string[]) => Object.entries(NAMES).map(([id, name]) => ({ id, name, ready: ready.includes(id), canRun: ready.includes(id), why: ready.includes(id) ? null : "Not installed", atLimit: false, resetAt: null, models: [{ id: `${id}-1`, label: `${name} One`, default: true, efforts: [] }], efforts: [] }));
 const entry = (name: string, o = {}) => ({ name, prompt: `The ${name} prompt`, about: `Does ${name}`, avatar: null, mode: "tagged", workspace: "shared", lead: false, canEdit: name === "engineer", provider: "claude", model: null, effort: null, standIn: null, have: null, ...o });
 const gallery = (provider: string, ready: string[], entries: unknown[] = []) => ({ default: { provider, model: null, effort: null, reason: "" }, ais: ais(...ready), entries });
-const mate = (name: string, ai: string, o: Partial<Teammate> = {}) => ({ name, label: name[0].toUpperCase() + name.slice(1), does: "", face: null, runsOn: { ai, aiName: ai, model: null, effort: null, modelLabel: ai }, aiOf: ai, isDefault: false, canWork: true, restsTill: null, why: null, learned: 0, ...o }) as unknown as Teammate;
+const mate = (name: string, ai: string, o: Partial<Teammate> = {}) => ({ name, label: name[0].toUpperCase() + name.slice(1), does: "", face: null, runsOn: { ai, aiName: ai, model: null, effort: null, modelLabel: ai }, aiOf: ai, isDefault: false, canWork: true, restsTill: null, why: null, ...o }) as unknown as Teammate;
 const providers = (...ready: string[]) => setProviders(Object.entries(NAMES).map(([id, name]) => ({ id, name, installed: ready.includes(id), signedIn: ready.includes(id), models: [], capabilities: {} })) as never);
 
 const listPath = "GET /api/profiles/b/teammates";
@@ -719,7 +719,7 @@ test("Team Make default and Use core agent refresh the selected teammate after e
   providers("claude", "codex");
   answers[defaultsGet] = choices("claude");
   answers["GET /api/profiles/demo/teammate-gallery"] = gallery("claude", ["claude", "codex"]);
-  answers["GET /api/profiles/demo/memory"] = { lines: [] };
+  answers["GET /api/profiles/demo/memory"] = { rules: [], facts: [], claude: [] };
   answers["GET /api/team-usage"] = { teammates: {}, templates: {} };
   for (const name of ["claude", "codex"]) answers[`${defaultsGet}/${name}/now`] = { places: [] };
   await render(createElement(TeamPage, { slug: "demo", boardName: "Demo", onStartHuddle() {}, onOpenMemory() {} }));

@@ -60,7 +60,6 @@ export function BotEditor({
     old?.agent ?? { provider: ais?.find((a) => a.ready)?.id ?? "claude", model: null, effort: null },
   );
   const [look, setLook] = useState(true),
-    [memory, setMemory] = useState(true),
     [soul, setSoul] = useState("");
   const [preview, setPreview] = useState<Preview>();
   const [created, setCreated] = useState("");
@@ -87,7 +86,7 @@ export function BotEditor({
             await post<{ id: string }>(path + "/create", {
               profile,
               revision,
-              routines: { look: { enabled: look }, memory: { enabled: memory } },
+              routines: { look: { enabled: look } },
             })
           ).id;
           setCreated(id);
@@ -117,7 +116,7 @@ export function BotEditor({
             <h3>After saving</h3>
             <AccessList value={preview.to} />
             <p>
-              After an Agent change, {label} starts fresh with a short handover from this board. Home chat, Soul and Memory stay
+              After an Agent change, {label} starts fresh with a short handover from this board. Its home chat and instructions stay
               with {label}. New work and schedules following this teammate use the new Agent across boards. Active work and other
               chats keep theirs.
             </p>
@@ -126,7 +125,7 @@ export function BotEditor({
             </button>
           </>
         ) : created ? (
-          <p>Teammate created. Soul hasn’t been confirmed. Retry or close and check Soul.</p>
+          <p>The teammate is added, but its instructions may not be saved. Try again, or close this and check them.</p>
         ) : (
           <>
             {!old && (
@@ -182,23 +181,20 @@ export function BotEditor({
             {!old && (
               <>
                 <label>
-                  Soul
+                  Instructions only it gets
                   <textarea rows={3} className="tp-field" value={soul} onChange={(e) => setSoul(e.target.value)} />
                 </label>
                 <label>
                   <input type="checkbox" checked={look} onChange={(e) => setLook(e.target.checked)} /> Look around
                 </label>
-                <label>
-                  <input type="checkbox" checked={memory} onChange={(e) => setMemory(e.target.checked)} /> Memory upkeep
-                </label>
-                <small>Both use your AI plan after your first chat. Settings apply across boards.</small>
+                <small>It uses your AI plan after your first chat. The setting applies across boards.</small>
               </>
             )}
           </>
         )}
         {error && <p role="alert">{error}</p>}
         <button className="btn primary" disabled={busy || !profile.label} onClick={save}>
-          {created ? "Retry Soul" : old ? (preview ? "Save Agent" : "Preview access") : "Add teammate"}
+          {created ? "Save its instructions again" : old ? (preview ? "Save Agent" : "Preview access") : "Add teammate"}
         </button>
       </div>
     </Modal>
@@ -206,23 +202,13 @@ export function BotEditor({
 }
 
 type History = { changes: (Note & { kind: string; at: number })[]; next: string | null };
-/**
- * One page of notes: its text, Save, and its history with Undo. With `reading` (the Memory page) it shows the text first,
- * and Edit opens the box; `onDirty` tells that page about unsaved text.
- */
-export function Notes({ path, page, note, saved, reading, onDirty }: {
-  path: string; page: Page; note: Note; saved: () => void; reading?: boolean; onDirty?: (page: Page, dirty: boolean) => void;
-}) {
+/** A teammate's instructions for one place: the text, Save, and its history with Undo. */
+function Notes({ path, page, note, saved }: { path: string; page: Page; note: Note; saved: () => void }) {
   const [text, setText] = useState(note.text),
-    [editing, setEditing] = useState(!reading),
     [history, setHistory] = useState<History>();
   const { run, busy, error } = useAction();
   const dirty = text !== note.text;
   useFormDirty(dirty);
-  useEffect(() => {
-    onDirty?.(page, dirty);
-    return () => onDirty?.(page, false);
-  }, [onDirty, page, dirty]);
   const where = page.startsWith("board") ? "This board only" : "All boards";
   function load(before?: string | null) {
     void run(async () => setHistory(await post<History>(path + "/history", { page, before })));
@@ -235,28 +221,15 @@ export function Notes({ path, page, note, saved, reading, onDirty }: {
   }
   return (
     <div className="bot-stack">
-      {!editing ? (
-        <div className={note.text.trim() ? "bot-text" : "tp-muted"}>{note.text.trim() || "Nothing yet"}</div>
-      ) : reading ? (
-        <textarea className="tp-field" aria-label={where} rows={8} value={text} onChange={(e) => setText(e.target.value)} autoFocus />
-      ) : (
-        <label>
-          {where}
-          <textarea className="tp-field" rows={5} value={text} onChange={(e) => setText(e.target.value)} />
-        </label>
-      )}
+      <label>
+        {where}
+        <textarea className="tp-field" rows={5} value={text} onChange={(e) => setText(e.target.value)} />
+      </label>
       <div className="bot-actions">
-        {editing ? (
-          <button type="button" className="btn primary" disabled={busy || !dirty} onClick={() => write("edit")}>
-            Save
-          </button>
-        ) : (
-          <button type="button" className="btn" aria-label={`Edit: ${where}`} onClick={() => setEditing(true)}>Edit</button>
-        )}
-        {reading && editing && (
-          <button type="button" className="btn ghost" disabled={busy} onClick={() => { setText(note.text); setEditing(false); }}>Cancel</button>
-        )}
-        <button type="button" className="btn" disabled={busy} aria-label={reading ? `History: ${where}` : undefined} onClick={() => load()}>
+        <button type="button" className="btn primary" disabled={busy || !dirty} onClick={() => write("edit")}>
+          Save
+        </button>
+        <button type="button" className="btn" disabled={busy} onClick={() => load()}>
           History
         </button>
       </div>
@@ -432,7 +405,7 @@ function Chat({ slug, id, home, onClose, reload }: Target & { home: Home; onClos
 }
 
 /**
- * A shared teammate's profile inside its page (TeammatePage.tsx): the head with Chat, How it works (Agent, Soul, Memory),
+ * A shared teammate's profile inside its page (TeammatePage.tsx): the head with Chat, How it works (what it runs on, its instructions, Memory),
  * Routines, and Access and activity. `now` and `children` are the page's own parts between them; they show while the
  * profile loads, and when it can't be read.
  */
@@ -495,12 +468,16 @@ export function BotProfile({ slug, id, ais, refreshTeam, onMemory, head, now, ch
         <>
           <Section title="How it works">
             <Line
-              title="Agent"
+              title="Runs on"
               sub={[AI_NAMES[home.profile.agent.provider], home.profile.agent.model, home.profile.agent.effort].filter(Boolean).join(" · ")}
               onClick={open("agent")}
             />
-            <Line title="Soul" sub={home.snapshot.soul.text.slice(0, 90) || "Who I am and how I work"} onClick={open("soul")} />
-            <MemoryLine sub="What only it knows" onClick={onMemory} />
+            <div className="bot-own">
+              <b>Instructions only @{home.profile.name} gets</b>
+              <p className="tp-muted tp-clamp6">{[home.snapshot.soul.text, home.snapshot.boardSoul.text].map((t) => t.trim()).filter(Boolean).join("\n\n") || "None yet."}</p>
+              <button type="button" className="btn" onClick={open("soul")}>Edit</button>
+            </div>
+            <MemoryLine onClick={onMemory} />
           </Section>
           <div className="tp-sec">
             <BotRoutines key={tick + "/" + home.activity.cursor} slug={slug} id={id} refresh={reload} />
@@ -543,7 +520,7 @@ export function BotProfile({ slug, id, ais, refreshTeam, onMemory, head, now, ch
       {home && panel === "soul" && (
         <Modal
           guardKind="changes"
-          title={home.profile.label + " · Soul"}
+          title={"Instructions only @" + home.profile.name + " gets"}
           onClose={() => {
             close();
             reload();

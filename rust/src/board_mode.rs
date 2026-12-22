@@ -23,7 +23,7 @@
 //! chat search and read, the board folder's sessions); a ticket's outputs, the files its chat mentions, its Changes
 //! tab, the board's Files panel, `detect-setup` and `/api/version-history` (R6, `ckanban_board::git::routes`); the browsers,
 //! devices and terminal routes (R9, `ckanban_board::browsers::routes`); the team routes (R11b:
-//! `/api/profiles/:p/huddle-presets`, `/huddle-templates`, `POST /squads`, `/huddle-notes`, after the same Host,
+//! `/api/profiles/:p/huddle-presets`, `/huddle-templates`, `POST /squads`, `/memory`, after the same Host,
 //! Origin and JSON type checks Bun makes); the quick chat routes (R8: `/api/profiles/:p/chats...`; quick chats
 //! replying when board mode stops are continued at the next start); the ticket and board writes (R2a,
 //! `ckanban_board::tickets::routes`: create, change, delete, move, comments, snooze, seen, the chat's cards, boards
@@ -545,13 +545,13 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     // Teammates and the gallery: which AI can run, and each AI's models and efforts, from the hand-off's readiness.
     team.set_ais(runs.clone());
     // R12: the learner watches tickets settle; new tickets get a parent suggestion.
-    let extras = ckanban_board::extras::Extras::new(&core, ckanban_board::extras::side_caller(Some(team.clone())));
+    let extras = ckanban_board::extras::Extras::new(&core, ckanban_board::extras::side_caller(Some(team.clone())), Some(team.clone()));
     extras.start();
     let x = extras.clone();
     runs.set_recall(Arc::new(move |slug: &str, t: &serde_json::Map<String, Value>, with_user: bool, who: &str| x.recall(slug, t, with_user, who)));
     // A huddle agent's lessons go to the learner's pile (Bun's `learn` option of Huddles).
     let learner = extras.learner.clone();
-    huddles.set_learn(Arc::new(move |slug, h, p, role, lessons| {
+    huddles.set_learn(Arc::new(move |slug, h, p, lessons| {
         let text = |v: &serde_json::Value, k: &str| v.get(k).and_then(serde_json::Value::as_str).unwrap_or("").to_string();
         let lessons: Vec<ckanban_board::team::notes::Lesson> = lessons
             .iter()
@@ -562,10 +562,10 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
             })
             .collect();
         let get = |o: &serde_json::Map<String, serde_json::Value>, k: &str| o.get(k).and_then(serde_json::Value::as_str).unwrap_or("").to_string();
-        let (l, slug, hid, host, handle, role) = (learner.clone(), slug.to_string(), get(h, "id"), get(h, "hostTicket"), get(p, "handle"), role.to_string());
+        let (l, slug, hid, host, handle) = (learner.clone(), slug.to_string(), get(h, "id"), get(h, "hostTicket"), get(p, "handle"));
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
             rt.spawn(async move {
-                l.add_huddle_lessons(&slug, &hid, &host, &handle, &role, lessons).await;
+                l.add_huddle_lessons(&slug, &hid, &host, &handle, lessons).await;
             });
         }
     }));
@@ -1218,19 +1218,33 @@ impl BoardMode {
         {
             return Ok(self.json(403, &serde_json::json!({"error": "Only a current user chat can create teammates here."}), false));
         }
+        // The memory goes into every later run. A teammate may change it only in a reply to what the user typed (the
+        // pass of that reply says so); a run nobody talks to, a meeting, a visitor and an outside program may not.
+        let by_ai = from_run || [QUICK_CHAT_HEADER, ASK_HEADER, write_routes::AGENT_HEADER, "x-ckanban-team-pass"].iter().any(|n| has(n));
+        let of_memory = parts.get(2).is_some_and(|p| p == "memory");
+        let mut chat = None;
+        if of_memory && mutation && by_ai {
+            let (pass, run, quick) = (request::header_text(h, "x-ckanban-team-pass").unwrap_or_default(), request::header_text(h, RUN_HEADER), request::header_text(h, QUICK_CHAT_HEADER));
+            if via != Listener::Local || has(HUDDLE_HEADER) || has(ASK_HEADER) || has(write_routes::AGENT_HEADER)
+                || !ckanban_board::runloop::team_pass::matches(&pass, &parts[1], run.as_deref(), quick.as_deref())
+                || !ckanban_board::runloop::team_pass::typed(&pass)
+            {
+                return Ok(self.json(403, &serde_json::json!({ "error": "Only a reply to a message the user typed can change the memory. If something here is worth remembering, say so in your answer." }), false));
+            }
+            chat = Some(run.as_deref().and_then(|r| r.split_once('/')).map(|(_, id)| id.to_string()).unwrap_or_default());
+        }
         // The teammates and what they remember go into every later run, and who works at all is the user's to say, so a run
         // can't change them by leaving its header out (`from_user`).
-        if mutation && !from_run && !chat_create && !agent_team && !self.from_user(h, peer, via).await {
+        if mutation && !from_run && !chat_create && !agent_team && chat.is_none() && !self.from_user(h, peer, via).await {
             let what = if teammates::only_user(&method, &parts) {
                 "Deleting teammates or changing who does what"
-            } else if parts.get(2).is_some_and(|p| p == "memory" || p == "huddle-notes") {
+            } else if of_memory {
                 "Changing what the teammates know"
             } else {
                 "Changing the teammates"
             };
             return Ok(self.json(403, &serde_json::json!({ "error": crate::guard::refusal(what) }), false));
         }
-        let agent = agent_team.then(|| percent_encoding::percent_decode_str(&request::header_text(h, write_routes::AGENT_HEADER).unwrap_or_default()).decode_utf8_lossy().into_owned());
         let scope = query_param(req.uri().query().unwrap_or(""), "scope");
         let body: Bytes = if wants_body {
             match Limited::new(req.into_body(), MAX_BODY).collect().await {
@@ -1244,6 +1258,7 @@ impl BoardMode {
             Bytes::new()
         };
         let (t, mates) = (self.team.clone(), self.mates.clone());
+        let board = parts.get(1).cloned();
         let answer = tokio::task::spawn_blocking(move || {
             // Old tabs can submit a different selection. Proposal edits have a separate
             // explicit rename marker and save via POST rather than Edit's PUT.
@@ -1260,10 +1275,14 @@ impl BoardMode {
                     status: 409, success: false, value: serde_json::json!({ "error": "Refresh this page before changing a teammate." }),
                 };
             }
-            let call = team::routes::Call { method: &method, parts: &parts, scope, from_run: from_run && !chat_create, body: &body };
-            if of_mates { mates.answer(&call, agent.as_deref()) } else { team::routes::answer(&t, &call) }
+            let call = team::routes::Call { method: &method, parts: &parts, scope, from_run: from_run && !chat_create && chat.is_none(), by_ai, chat, body: &body };
+            if of_mates { mates.answer(&call) } else { team::routes::answer(&t, &call) }
         })
         .await;
+        if of_memory && mutation && answer.as_ref().is_ok_and(|a| a.success) {
+            // Every open Memory page loads again.
+            self.core.bus.emit_json(serde_json::json!({ "type": "learned.updated", "profile": board }));
+        }
         Ok(match answer {
             Ok(a) => self.json(a.status, &a.value, a.success),
             Err(e) => self.json(500, &serde_json::json!({ "error": e.to_string() }), false),
@@ -1375,8 +1394,8 @@ impl BoardMode {
         }
         let has = |n: &str| request::has(h, n);
         let from_run = has(RUN_HEADER) || has(HUDDLE_HEADER);
-        // Saving, dropping or undoing a lesson (opening the page, `seen`, changes none): as the memory itself.
-        if mutation && !from_run && parts.get(2).is_some_and(|p| p == "learned") && parts.len() > 4 && !self.from_user(h, peer, via).await {
+        // Cleaning up or undoing a change (opening the page, `seen`, changes none): as the memory itself.
+        if mutation && !from_run && parts.get(2).is_some_and(|p| p == "learned") && parts.get(3).is_none_or(|p| p != "seen") && !self.from_user(h, peer, via).await {
             return Ok(self.json(403, &json!({ "error": guard::refusal("Changing what the teammates know") }), false));
         }
         let count_only = query_param(req.uri().query().unwrap_or(""), "count").as_deref() == Some("1");

@@ -895,10 +895,6 @@ impl QuickChats {
     fn start(&self, slug: &str, profile: Map<String, Value>, c: Chat, prompt: String, recipient: Option<(String, &'static str)>) {
         let id = s(&c, "id").unwrap_or("").to_string();
         let (done, _) = watch::channel(false);
-        let activity = self.team.get().and_then(|team| {
-            let bot = s(&c, "botId").or_else(|| s(&c, "teammate"))?;
-            team.activity.start(bot)
-        });
         let run = Arc::new(ActiveChat {
             recipient,
             home_cursor: c.contains_key("botId").then(|| home::count(&c)),
@@ -922,7 +918,6 @@ impl QuickChats {
         self.runs.lock().insert(key(slug, &id), run.clone());
         let me = self.arc();
         self.rt.spawn(async move {
-            let _activity = activity;
             if let Err(e) = me.clone().execute(run.clone(), profile, c, Again::default()).await {
                 eprintln!("[board] quick chat {}/{}: {e}", run.slug, run.id);
                 let (m, r) = (me.clone(), run.clone());
@@ -1061,7 +1056,12 @@ impl QuickChats {
                 let (sl, p, c0, t) = (slug.clone(), profile.clone(), c.clone(), talk.clone());
                 tokio::task::spawn_blocking(move || me.run_setup(&sl, &p, &c0, &t, resume)).await.map_err(|e| e.to_string())??
             };
-            let _team_pass = crate::runloop::team_pass::TeamPass::issue(&mut setup.identity);
+            // A box's answer or a board note starts a reply too: only what the user typed lets it change the memory.
+            let typed = {
+                let own = prompt_in.strip_prefix(CONTINUE_TEXT).unwrap_or(&prompt_in);
+                !own.trim().is_empty() && crate::sessions::markers::user_text(&json!(own)).is_some_and(|t| t.kind != "board" && !t.text.is_empty())
+            };
+            let _team_pass = crate::runloop::team_pass::TeamPass::issue(&mut setup.identity, typed);
             setup.cwd = PathBuf::from(profile.get("path").and_then(Value::as_str).unwrap_or("."));
             // The chat gets the ckanban connections on for its AI and board, under a claim that ends with this reply's run.
             let conn_key = format!("chat:{slug}/{id}");
@@ -1088,8 +1088,7 @@ impl QuickChats {
                 String::new()
             } else {
                 let (root, sl) = (self.dir.root.clone(), slug.clone());
-                let name = talk.row.as_ref().and_then(|r| s(r, "name")).unwrap_or(ai).to_string();
-                tokio::task::spawn_blocking(move || crate::team::memory::for_run(&DataDir::new(root), &sl, Some(&name), true)).await.unwrap_or_default()
+                tokio::task::spawn_blocking(move || crate::team::memory::for_run(&DataDir::new(root), &sl, ai, None, true)).await.unwrap_or_default()
             };
             let prompt = match carried {
                 Some(t) => format!("{prompt_in}\n\n{}", crate::prompts::chat::quick_lost_block(&t.text)),

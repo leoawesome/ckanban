@@ -14,20 +14,20 @@
       "additionalProperties": { "type": "array", "items": { "type": "string" } }
     },
     "since": { "type": "string", "format": "date-time", "description": "Tickets updated before this aren't read. Set on the first start." },
-    "tidyAt": { "type": ["string", "null"], "format": "date-time", "description": "Last tidy pass." },
+    "tidyAt": { "type": ["string", "null"], "format": "date-time", "description": "The last weekly clean-up." },
     "sortTriedAt": {
       "type": "object",
       "description": "When sorting a board's untagged rules (for runs with you, or for all runs) last failed or left some unsorted, by board slug; that board is tried again a day later.",
       "additionalProperties": { "type": "string", "format": "date-time" }
     },
-    "trimTriedAt": {
+    "cleaned": {
       "type": "object",
-      "description": "When the hourly trim last left a board with more than 30 lessons (the most a run gets), by board slug; that board is tried again a day later. Removed once the board is at 30 or fewer.",
-      "additionalProperties": { "type": "string", "format": "date-time" }
+      "description": "The last clean-up of each memory: by board slug, and \"*\" for the one for all boards. state tells whether a line changed since.",
+      "additionalProperties": { "type": "object", "required": ["at", "state"], "properties": { "at": { "type": "string", "format": "date-time" }, "state": { "type": "string" } } }
     },
     "seen": {
       "type": "object",
-      "description": "When the user last opened the Learned view, by board slug.",
+      "description": "When the user last opened Clean-up and changes on the Memory page, by board slug.",
       "additionalProperties": { "type": "string", "format": "date-time" }
     }
   },
@@ -49,7 +49,7 @@
         "standing": { "type": "boolean", "description": "The user's words made it a standing rule: saved without a repeat." },
         "replies": { "type": "boolean", "description": "Board lessons: true when it is only for runs the user talks to (how Claude replies, asks and reports, or putting the work live), false when every run needs it. Missing: not sorted yet. Saved into the rules file as its tag." },
         "repeats": { "type": "string", "description": "Board lessons: why it was dropped instead of saved (it only repeats the board's instructions, the project's AGENTS.md or CLAUDE.md, or the user's own CLAUDE.md)." },
-        "sharpenedAt": { "type": "string", "format": "date-time", "description": "Board lessons: when a repeat correction from a later ticket last made its rule sharper (the text follows the rule)." },
+        "sharpenedAt": { "type": "string", "format": "date-time", "description": "Board lessons: when a repeat correction from a later ticket last made its rule sharper (until Dec 2026)." },
         "changeId": { "type": "string", "description": "The learned/changes.json entry that saved it." },
         "by": { "type": "object", "description": "The teammate that wrote it, as it was then: { name, label, face }. Missing on older ones.", "additionalProperties": true, "required": ["name"], "properties": { "name": { "type": "string" }, "label": { "type": "string" } } }
       }

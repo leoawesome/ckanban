@@ -35,7 +35,7 @@ fn fresh_empty_and_corrupt_are_distinct() -> io::Result<()> {
     assert!(put(&s, 2, None, profile("pip", "grok")).is_err());
     assert!(put(&s, 2, Some("unknown"), profile("new", "grok")).is_err());
     assert!(s.get("../", Page::Soul).is_err());
-    assert!(s.get(&id, Page::BoardMemory("../")).is_err());
+    assert!(s.get(&id, Page::BoardSoul("../")).is_err());
     s.initialize()?;
     assert_eq!(s.list(None)?.bots.len(), 1);
     let file = s.path().join("index.json");
@@ -127,9 +127,6 @@ fn two_boards_crash_replay_recovery_and_user_edit() -> io::Result<()> {
         (Page::Soul, "personal"),
         (Page::BoardSoul("red"), "red only"),
         (Page::BoardSoul("blue"), ""),
-        (Page::Memory, "one"),
-        (Page::BoardMemory("red"), "two"),
-        (Page::BoardMemory("blue"), "three"),
     ] {
         assert!(s.get(id, page)?.text == expected);
     }
@@ -157,17 +154,17 @@ fn two_boards_crash_replay_recovery_and_user_edit() -> io::Result<()> {
     assert_eq!(put(&s, 3, Some(id), profile("pip", "claude"))?, *id);
     assert!(s.list(Some("red"))?.select(id)?.profile.agent.model.is_none());
     let other = put(&s, 4, None, profile("fox", "grok"))?;
-    assert!(s.get(&other, Page::Memory)?.text.is_empty());
+    assert!(s.get(&other, Page::Soul)?.text.is_empty());
     let editor = put(&s, 5, None, profile("editor", "gemini"))?;
-    assert!(s.get(&editor, Page::Memory)?.text.is_empty());
+    assert!(s.get(&editor, Page::Soul)?.text.is_empty());
     assert!(s.enable(3, false).is_err());
-    s.update(id, Page::Memory, 1, "new".into())?;
-    assert!(s.update(id, Page::Memory, 1, "stale".into()).is_err());
+    s.update(id, Page::Soul, 1, "new".into())?;
+    assert!(s.update(id, Page::Soul, 1, "stale".into()).is_err());
     let s = Store::new(root);
     s.initialize()?;
     assert_eq!(s.list(None)?.select(id)?.profile.name, "pip");
-    assert!(s.get(id, Page::Memory)?.text == "new");
-    assert!(s.get(id, Page::BoardMemory("red"))?.text == "two");
+    assert!(s.get(id, Page::Soul)?.text == "new");
+    assert!(s.get(id, Page::BoardSoul("red"))?.text == "red only");
     for (path, v) in files {
         assert_eq!(fs::read(path)?, serde_json::to_vec(&v)?)
     }
@@ -226,7 +223,7 @@ fn changed_sources_and_reused_alias_are_private() -> io::Result<()> {
     assert!(changed.is_err());
     s.initialize()?;
     for b in s.list(None)?.bots {
-        assert!(s.get(&b.id, Page::Memory)?.text.is_empty())
+        assert!(s.get(&b.id, Page::Soul)?.text.is_empty())
     }
     assert!(s.path().join("backup/huddle-notes/fox.md").exists());
     Ok(())
@@ -246,29 +243,16 @@ fn assignment_uses_ids_even_after_rename() -> io::Result<()> {
 }
 
 #[test]
-fn scoped_pages_selective_undo_and_stale_draft() -> io::Result<()> {
+fn scoped_pages_and_selective_undo() -> io::Result<()> {
     let tmp = tempfile::tempdir()?;
     let store = Store::new(tmp.path());
     store.initialize()?;
     let id = put(&store, 1, None, profile("pip", "codex"))?;
-    let red = Page::BoardMemory("red");
+    let red = Page::BoardSoul("red");
     store.update(&id, red, 0, "red only".into())?;
-    let snapshot = store.snapshot(&id, "red")?;
-    store.update(&id, Page::Memory, 0, "mint tea".into())?;
-    assert!(
-        store
-            .append_draft(&id, "red", &snapshot, snapshot.cutoff + 1, "stale")
-            .is_err()
-    );
-    let snapshot = store.snapshot(&id, "red")?;
-    assert!(
-        store
-            .append_draft(&id, "red", &snapshot, snapshot.cutoff, "old")
-            .is_err()
-    );
-    store.append_draft(&id, "red", &snapshot, snapshot.cutoff + 1, "one")?;
-    let snapshot = store.snapshot(&id, "red")?;
-    store.append_draft(&id, "red", &snapshot, snapshot.cutoff + 1, "two")?;
+    store.update(&id, Page::Soul, 0, "mint tea".into())?;
+    store.update(&id, red, 1, "red only\none".into())?;
+    store.update(&id, red, 2, "red only\none\ntwo".into())?;
     assert_eq!(store.undo(&id, red, 3, 2)?.text, "red only\ntwo");
     assert_eq!(
         store.page_history(&id, red, None)?["changes"][1]["text"],
@@ -276,9 +260,9 @@ fn scoped_pages_selective_undo_and_stale_draft() -> io::Result<()> {
     );
     assert!(store.undo(&id, red, 3, 2).is_err());
     let dir = ckanban_core::DataDir::new(tmp.path());
-    let blue = super::super::memory::for_run(&dir, "blue", Some(&id), true);
+    let blue = super::super::memory::for_run(&dir, "blue", "codex", Some(&id), true);
     assert!(blue.contains("mint tea") && !blue.contains("red only"));
-    assert!(super::super::memory::for_run(&dir, "red", Some(&id), true).contains("red only"));
+    assert!(super::super::memory::for_run(&dir, "red", "codex", Some(&id), true).contains("red only"));
     assert!(store.page_history(&id, red, Some("../blue")).is_err());
     Ok(())
 }
@@ -291,15 +275,15 @@ fn personal_unattended_respects_imported_replies_only() -> io::Result<()> {
     let id = put(&store, 1, None, profile("pip", "codex"))?;
     store.update(
         &id,
-        Page::Memory,
+        Page::Soul,
         0,
         "My preference\n- Ask me <!-- by you, for runs with you -->".into(),
     )?;
     let dir = ckanban_core::DataDir::new(tmp.path());
-    let unattended = super::super::memory::for_run(&dir, "red", Some(&id), false);
+    let unattended = super::super::memory::for_run(&dir, "red", "codex", Some(&id), false);
     assert!(unattended.contains("My preference"));
     assert!(!unattended.contains("Ask me"));
-    assert!(super::super::memory::for_run(&dir, "red", Some(&id), true).contains("Ask me"));
+    assert!(super::super::memory::for_run(&dir, "red", "codex", Some(&id), true).contains("Ask me"));
     Ok(())
 }
 
@@ -310,5 +294,47 @@ fn profile_alone_does_not_create_teammates() -> io::Result<()> {
     save(&tmp.path().join("profiles/red/profile.json"), &json!({"provider":"codex"}))?;
     s.initialize()?;
     assert!(s.list(None)?.bots.is_empty());
+    Ok(())
+}
+
+struct ClaudeAndCodex;
+impl super::super::ai::AiSource for ClaudeAndCodex {
+    fn ais(&self) -> Vec<crate::provider::choice::AiInfo> {
+        let mut all = crate::provider::choice::offline_ais();
+        for a in &mut all {
+            a.ready = matches!(a.id, "claude" | "codex");
+        }
+        all
+    }
+}
+
+/// A board whose own default is on Codex still learns and gets its clean-up: Codex has a job that reads text from
+/// outside only when somebody picks it, so the default for all boards does it.
+#[test]
+fn a_board_with_codex_as_its_default_keeps_its_small_jobs() -> io::Result<()> {
+    use super::super::jobs::JobRun;
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    for b in ["red", "blue"] {
+        save(&root.join(format!("profiles/{b}/profile.json")), &json!({"name":b,"slug":b,"path":"/tmp/x","createdAt":"2026-11-01T00:00:00.000Z"}))?;
+    }
+    let s = Store::new(root);
+    s.initialize()?;
+    let claude = put(&s, 1, None, profile("pip", "claude"))?;
+    let codex = put(&s, 2, None, profile("fox", "codex"))?;
+    let team = super::super::store::Team::new(root);
+    team.set_ais(std::sync::Arc::new(ClaudeAndCodex));
+    let ok = |r: Result<(), super::super::store::Fail>| r.map_err(|e| io::Error::other(e.message));
+    ok(team.save_defaults("red", "core", &claude, None, None))?;
+    ok(team.save_defaults("red", "board", &codex, None, None))?;
+    let seat = |b: &str| match team.job_run(Some(b), "small") {
+        JobRun::On(s) => s.name,
+        other => format!("{other:?}"),
+    };
+    assert_eq!((seat("red"), seat("blue")), (claude.clone(), claude.clone()));
+    assert_eq!(team.job_handle(Some("red"), "small").as_deref(), Some("pip"));
+    // Codex for all boards: nobody the board may pick by itself, never just the first other one.
+    ok(team.save_defaults("red", "core", &codex, None, None))?;
+    assert!(matches!(team.job_run(Some("red"), "small"), JobRun::Off(_)));
     Ok(())
 }

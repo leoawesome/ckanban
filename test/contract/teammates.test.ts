@@ -196,8 +196,8 @@ describe("an older data folder", () => {
     expect(r.status).toBe(200);
     for (const m of ["@codex again", "@hoot again"]) expect(await ask(m)).toMatchObject({ status: "done", key: "codex", ai: "codex", resumed: true });
     expect(mate(await people(d, "beta"), "hoot")).toMatchObject({ aiOf: "codex", label: "Codex" });
-    // What it remembers is under its name now: a ticket on Codex and a visit in another chat both get it.
-    expect((await d.api("POST", "/api/profiles/beta/memory/hoot", { text: "Owls look twice." })).status).toBe(201);
+    // What the board remembers: a ticket on Codex and a visit in another chat both get it.
+    expect((await d.api("POST", "/api/profiles/beta/memory", { text: "Owls look twice." })).status).toBe(201);
     const told = () => readFileSync(d.env.FAKE_CODEX_LOG!, "utf8").split("Owls look twice.").length - 1;
     const n = (await d.api("POST", "/api/profiles/beta/tickets", { title: "On Codex", body: "Do it.", status: "in_progress", provider: "codex" })).data;
     await until(async () => { const x = (await d.api("GET", `/api/profiles/beta/tickets/${n.id}`)).data; return x.outcome && !x.running; }, 40_000, "the run's end");
@@ -499,8 +499,10 @@ for (const state of ["doing", "undoing"]) {
       expect(fox.id).not.toBe(claude.id);
       expect(fox.profile.agent).not.toHaveProperty("account");
       expect(read(join(active, "backup/huddle-presets.json")).find((r: any) => r.name === "fox").account).toBe("home");
-      const note = join(active, fox.id, "memory.json");
-      expect(read(note).text).toBe("Private note");
+      // What only it knew is in the shared memory, for every teammate.
+      const facts = () => read(join(d.home, "memory-facts.json")).facts.map((f: any) => f.text);
+      expect(facts()).toEqual(["Private note"]);
+      const note = join(active, fox.id, "soul.json");
       await restart(d);
       const edited = { revision: 2, text: "Edited later" };
       write(note, edited);
@@ -511,6 +513,7 @@ for (const state of ["doing", "undoing"]) {
       await until(() => d.log().split("bot setup deferred").length === 3, 45_000, "second deferral with active store");
       expect(read(botsFile(d))).toEqual(index);
       expect(read(note)).toEqual(edited);
+      expect(facts()).toEqual(["Private note"]);
     } finally {
       chmodSync(pending(d.home), 0o755);
       await d.stop();

@@ -7,27 +7,18 @@ fn source() -> Source {
     Source {
         board: "one".into(),
         id: "a".into(),
-        kind: Kind::OwnerChat,
+        kind: Kind::Board,
         revision: "7".into(),
         text: "Blue walls. Red doors. Tall trees.".into(),
-    }
-}
-fn notes() -> Notes<'static> {
-    Notes {
-        outside: false,
-        board: "one",
-        revision: "4",
-        text: "Blue walls.",
-        protected: &["red doors"],
     }
 }
 #[test]
 fn bounded_and_grounded() {
     let mut x = source();
-    assert!(!batch("two", &[x.clone()], true));
-    assert!(!batch("one", &[x.clone(), x.clone()], false));
+    assert!(!batch("two", &[x.clone()]));
+    assert!(!batch("one", &[x.clone(), x.clone()]));
     x.text = "a".repeat(40001);
-    assert!(!batch("one", &[x], true));
+    assert!(!batch("one", &[x]));
     let s = [source()];
     let a = json!({"source":"a","action":"Paint walls","reason":"Blue"});
     let b = json!({"source":"a","action":"paint walls.","reason":"Blue"});
@@ -42,25 +33,6 @@ fn bounded_and_grounded() {
         assert!(ideas(&bad.to_string(), &s).is_err());
     }
     assert!(ideas("[]", &s).unwrap().is_empty());
-    let d = draft(
-        r#"[{"source":"a","fact":"Blue walls"},{"source":"a","fact":"Red doors."},{"source":"a","fact":"Tall trees."}]"#,
-        &s,
-        &notes(),
-    )
-    .unwrap();
-    assert_eq!(d.additions.len(), 1);
-    assert_eq!(
-        (&d.notes_revision[..], &d.additions[0].revision[..], &d.additions[0].fact[..]),
-        ("4", "7", "Tall trees.")
-    );
-    for bad in [
-        r#"[{"source":"a","fact":"Tall trees.","board":"other"}]"#,
-        r#"[{"source":"a","fact":"Invented"}]"#,
-        "null",
-        "[] extra",
-    ] {
-        assert!(draft(bad, &s, &notes()).is_err());
-    }
 }
 fn fake(root: &Path, script: &str) -> Providers {
     let file = root.join("fake");
@@ -130,19 +102,14 @@ async fn errors_keep_cost_and_refusals_never_spawn() {
 echo '{"result":"bad","total_cost_usd":0.1}'"#,
     );
     let mut w = worker(&p);
-    let r = w.memory(notes(), &[source()]).await;
+    let r = w.look_around("one", &[source()]).await;
     assert_eq!(r.result.unwrap_err(), Failure::InvalidAnswer);
     assert_eq!(r.usage.cost_usd, Some(0.1));
-    for k in [Kind::Role, Kind::Board, Kind::Outside] {
-        assert_eq!(
-            w.memory(notes(), &[Source { kind: k, ..source() }]).await.result.unwrap_err(),
-            Failure::InvalidInput
-        )
-    }
+    assert_eq!(w.look_around("one", &[Source { kind: Kind::Role, ..source() }]).await.result.unwrap_err(), Failure::InvalidInput);
     for id in [CODEX, GROK, GEMINI, "missing"] {
         w.agent.provider = id;
-        assert!(matches!(w.available(Kind::Outside, false).await, Err(Failure::Unavailable(_))));
-        assert!(matches!(w.available(Kind::OwnerChat, true).await, Err(Failure::Unavailable(_))));
+        assert!(matches!(w.available(Kind::Outside).await, Err(Failure::Unavailable(_))));
+        assert!(matches!(w.available(Kind::Board).await, Err(Failure::Unavailable(_))));
     }
     let p = fake(
         d.path(),
@@ -150,7 +117,7 @@ echo '{"result":"bad","total_cost_usd":0.1}'"#,
 echo '{"result":"[]","total_cost_usd":0.2}'
 exit 1"#,
     );
-    let r = worker(&p).memory(notes(), &[source()]).await;
+    let r = worker(&p).look_around("one", &[source()]).await;
     assert_eq!(r.result.unwrap_err(), Failure::Provider);
     assert_eq!(r.usage.cost_usd, Some(0.2));
 }
@@ -162,7 +129,7 @@ async fn deadline_stops_a_stuck_call() {
     let mut w = worker(&p);
     w.limit = std::time::Duration::from_secs(3);
     let started = std::time::Instant::now();
-    let r = w.memory(notes(), &[source()]).await;
+    let r = w.look_around("one", &[source()]).await;
     assert_eq!(r.result.unwrap_err(), Failure::Timeout);
     assert!(started.elapsed() < std::time::Duration::from_secs(60), "{:?}", started.elapsed());
 }

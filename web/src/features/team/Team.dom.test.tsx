@@ -54,7 +54,7 @@ for (const scenario of ["narrow", "clean", "removed", "scope", "save", "rename",
     }
     if (failed && url.endsWith("teammates")) throw new Error("offline");
     return Response.json(url.endsWith("teammates") ? { teammates }
-    : { lines: [], places: [], teammates: {}, templates: {}, saved: [], cleaned: [], watching: [] });
+    : { rules: [], facts: [], claude: [], changes: [], places: [], teammates: {}, templates: {} });
   }) as unknown as typeof fetch;
   const settle = () => settled(25);
   const render = async (slug: string) => {

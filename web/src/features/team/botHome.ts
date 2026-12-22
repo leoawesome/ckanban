@@ -10,7 +10,7 @@ export interface Access {
   outsideRoutineReason: string | null;
 }
 export type Profile = { name: string; label: string; does: string; agent: RunsOn };
-export type Page = "soul" | "memory" | "boardSoul" | "boardMemory";
+export type Page = "soul" | "boardSoul";
 export type Note = { revision: number; text: string };
 export type Home = {
   revision: number;

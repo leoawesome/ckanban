@@ -1008,13 +1008,11 @@ impl RunLoop {
             }
             return Err(e);
         }
-        let activity = self.team.get().and_then(|team| team.activity.start(&job.pick.key));
         slot.current = Some(turn.clone());
         drop(jobs);
         let me = self.arc();
         let (s, i) = (slug.to_string(), id.to_string());
         self.rt.spawn(async move {
-            let _activity = activity;
             me.guest_worker(s, i, full, job).await
         });
         Ok(turn)
@@ -1059,13 +1057,11 @@ impl RunLoop {
             slot.queue.push_back(job);
             return Ok(());
         }
-        let activity = self.team.get().and_then(|team| team.activity.start(&job.pick.key));
         slot.current = Some(job.turn.clone());
         drop(jobs);
         let me = self.arc();
         let (s, i) = (slug.to_string(), id.to_string());
         self.rt.spawn(async move {
-            let _activity = activity;
             me.guest_worker(s, i, full, job).await
         });
         Ok(())
@@ -1228,13 +1224,13 @@ impl RunLoop {
         };
         // What this guest remembers: in the first message of its conversation here, never again on a resume.
         let memory = {
-            let (me, s, who) = (self.clone(), slug.to_string(), pick.who.clone());
+            let (me, s, who, ai) = (self.clone(), slug.to_string(), pick.who.clone(), on.ai);
             tokio::task::spawn_blocking(move || {
                 let name = match who {
-                    GuestWho::Ai(ai) => me.who(&s).map_or_else(|| ai.to_string(), |w| w.name_of_ai(ai)),
+                    GuestWho::Ai(own) => me.who(&s).map_or_else(|| own.to_string(), |w| w.name_of_ai(own)),
                     GuestWho::Teammate(n) => n,
                 };
-                crate::team::memory::for_run(&ckanban_core::DataDir::new(me.root.clone()), &s, Some(&name), true)
+                crate::team::memory::for_run(&ckanban_core::DataDir::new(me.root.clone()), &s, ai, Some(&name), true)
             }).await.unwrap_or_default()
         };
         let ctx = PromptCtx {

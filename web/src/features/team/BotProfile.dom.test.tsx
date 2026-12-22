@@ -17,14 +17,14 @@ async function until<T>(read: () => T | null | undefined | false) {
   throw Error(document.body.innerText);
 }
 
-test("Both routines start enabled and can be changed independently", async () => {
+test("a new teammate looks around unless that is switched off", async () => {
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   try {
     flushSync(() => root.render(<BotEditor slug="red" ais={[]} saved={() => {}} onClose={() => {}} />));
     const checks = [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
-    expect(checks.map((c) => c.checked)).toEqual([true, true]);
-    checks[1].click();
-    expect(checks.map((c) => c.checked)).toEqual([true, false]);
+    expect(checks.map((c) => c.checked)).toEqual([true]);
+    checks[0].click();
+    expect(checks.map((c) => c.checked)).toEqual([false]);
   } finally {
     root.unmount();
   }
@@ -39,7 +39,7 @@ test("Team and Schedules share the routine revision and open only an editable dr
   const page = { text: "", revision: 0 };
   const home = {
     profile,
-    snapshot: { soul: page, memory: page, boardSoul: page, boardMemory: page },
+    snapshot: { soul: { text: "Try the phone first.", revision: 1 }, boardSoul: page },
     access: { agent, connections: [] },
     activity: { idle: true, cursor: 0 },
     revision: 17,
@@ -55,7 +55,6 @@ test("Team and Schedules share the routine revision and open only an editable dr
   const view = {
     revision: 3,
     look: { enabled: true, cadence: "4h" },
-    memory: { enabled: true, cadence: "daily" },
     sources: { details: [] },
     suggestions: [suggestion, { ...suggestion, board: "blue", action: "Private" }],
   };
@@ -90,6 +89,11 @@ test("Team and Schedules share the routine revision and open only an editable dr
     await until(() => toggles().length === 2);
     expect(document.body.innerText).not.toContain("Private");
     expect(document.body.innerText).toContain("Fix filters");
+    // Its instructions are on the page; what it knows is the memory every teammate shares.
+    expect(document.body.innerText).toContain("Instructions only @pip gets");
+    expect(document.body.innerText).toContain("Try the phone first.");
+    expect(document.body.innerText).toContain("Shared with every teammate. Opens the Memory page.");
+    expect(document.querySelectorAll('[role="switch"]')).toHaveLength(2);
     toggles()[1].click();
     await until(() => toggles().every((b) => b.getAttribute("aria-checked") === "false"));
     expect(requests.find((r) => r.body.action === "set")?.body).toEqual({
@@ -131,10 +135,10 @@ test("home retry sends only the saved token and replaces the incomplete status",
           : { text: "Reply incomplete.", incomplete: true, retry: "attempt" }) },
       ],
     });
-    if (path.endsWith("/routines")) return Response.json({ look: {}, memory: {}, sources: { details: [] }, suggestions: [] });
+    if (path.endsWith("/routines")) return Response.json({ look: {}, sources: { details: [] }, suggestions: [] });
     return Response.json({
       profile: { name: "pip", label: "Pip", agent, does: "" },
-      snapshot: { soul: page, memory: page, boardSoul: page, boardMemory: page },
+      snapshot: { soul: { text: "Try the phone first.", revision: 1 }, boardSoul: page },
       access: { agent, connections: [] },
       activity: { idle: true, cursor: Number(complete) },
       chat: { id: "homebot1", homeRetry: complete ? undefined : "attempt" },

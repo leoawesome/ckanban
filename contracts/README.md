@@ -161,10 +161,10 @@ After bringing in new main commits, repeat related checks even when conflicts ne
   local https fake push service, and an old Telegram part in `notify.json` (loaded, never shown or used, kept in the
   file; the Telegram routes are gone). Nothing reaches a real service.
 - `huddle-team.test.ts`: brief, status, adding participants, mode, stop and restart one, invite, seen, close request,
-  learnings, user-requested huddles (fake Claude in `call` mode), `learned`, role notes and
-  `/api/team-usage`.
-- `memory.test.ts`: the move of a board's Notes for all at start, the `/memory` routes, and which lines reach a ticket's
-  run, a visitor, a meeting seat and a floating chat.
+  learnings, user-requested huddles (fake Claude in `call` mode), `learned` and `/api/team-usage`.
+- `memory.test.ts`: the move of older notes into the shared memory at start, the `/memory` routes with Undo, which rules
+  and titles reach a ticket's run, a visitor, a meeting seat and a floating chat, opening a fact or a file of Claude's own
+  memory (never changed), and who may change the memory.
 
 Run them with `bun test test/contract` (each file starts its own daemon, about half a second); `bun run test --full` runs them
 with everything else.

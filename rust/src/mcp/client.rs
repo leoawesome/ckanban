@@ -161,6 +161,10 @@ impl Client {
         let base = format!("{}/tickets", Self::p(slug));
         id.map_or(base.clone(), |id| format!("{base}/{}", enc(id)))
     }
+    fn m(slug: &str, id: Option<&str>) -> String {
+        let base = format!("{}/memory", Self::p(slug));
+        id.map_or(base.clone(), |id| format!("{base}/{}", enc(id)))
+    }
     fn s(slug: &str, id: Option<&str>) -> String {
         let base = format!("{}/schedules", Self::p(slug));
         id.map_or(base.clone(), |id| format!("{base}/{}", enc(id)))
@@ -494,6 +498,15 @@ impl Client {
         }
         let action = if manage { "manage" } else { "create" };
         self.req("POST", &format!("{}/teammates/{action}", Self::p(slug)), Some(input), headers).await
+    }
+    /// The memory's list, or one fact whole.
+    pub async fn memory(&self, slug: &str, id: Option<&str>, c: &Caller) -> R<Value> {
+        self.get(&Self::m(slug, id), Self::as_caller(c)).await
+    }
+    pub async fn change_memory(&self, method: &str, slug: &str, id: Option<&str>, body: Option<&Value>, c: &Caller, pass: Option<&str>) -> R<Value> {
+        let mut headers = Self::as_caller(c);
+        headers.extend(pass.map(|p| ("x-ckanban-team-pass", p.to_owned())));
+        self.req(method, &Self::m(slug, id), body, headers).await
     }
     pub async fn save_huddle_preset(&self, slug: &str, preset: &Value, c: &Caller) -> R<Value> {
         self.req("POST", &Self::hp(slug, None), Some(preset), Self::as_caller(c)).await

@@ -7,16 +7,18 @@ The Team page has three tabs (saved in `ckanban.team.view`):
 - **Teammates**: a card each (`TeammateList.tsx`: default first, then A to Z; All, Busy and Resting; Find from 13 teammates). A card opens the teammate at full width (`TeammatePage.tsx`: head with Chat and Start a meeting, Right now, How it works, Routines, Jobs, Meetings, Access and activity, Make default, Delete); a shared teammate's own parts are in `BotProfile.tsx`. The cards stay mounted out of sight, so going back finds the same scroll and keyboard place. When no AI is signed in it shows "Nobody can work yet" with a Sign in row per AI.
 - **Squads**: `../huddle/HuddleTemplates.tsx` (each squad's purpose and faces, a sheet with who is in it, Start a meeting, Edit or Copy to change, Reset or Delete), then past meetings (`../huddle/HuddleList`), which used to be the Huddles segment.
 
-The Memory page is one column with a row of buttons on top:
-- **Every teammate**: the lines all of them get, This board then All boards, with Find, Add a line, Edit, Open the ticket, and Forget with Undo.
-- **@name**: what only that teammate knows: its notes for all boards and for this one (`Notes` in `BotProfile.tsx`), or its learned lines for an older kind of teammate.
-- **Recent changes** and **Seen once** (`Learned.tsx`): 20 at a time, with Undo and Redo, Save now and Drop. Opening Recent changes marks them seen, which clears the count on Memory.
+The Memory page (`MemoryPage.tsx`) is the one memory all teammates share, on one page: Find and Add, then two columns (one on phones):
+- **Rules**: always in the prompt, This board then All boards. A row opens to Edit, Open the ticket and Forget with Undo.
+- **Facts**: by topic, only titles in the prompt, with how often each was opened. The last group is Claude's own memory of the project, to read only.
+- **Clean-up and changes** (`CleanUp.tsx`): Clean up now, and every change with Undo and Redo, 20 at a time. Opening it clears the count on Memory.
 
-Both pages report an unsaved edit through `onDirty` (App asks before leaving) and what they show through `onPlace` (so Back can show it again).
+`LineSheet.tsx` is the dialog for Add and Edit; `memoryText.ts` has the words (where a line came from, what a change did), tested in `memoryText.test.ts`.
+
+The Team page reports an unsaved edit through `onDirty` (App asks before leaving) and what it shows through `onPlace` (so Back can show it again).
 
 Sheets (all `Modal.tsx`) live in `TeamSheets.tsx`: `EditSheet` (face, name with the handle shown while typing, what it does, its instructions, and under More: files, meetings, lead, which boards), `JobSheet` (give a job to someone else), `DeleteSheet` (who takes each job and desk, prefilled; what it leaves; Undo afterwards), `NewDefaultSheet` (pick a new default before deleting the default). What it runs on uses `RunsOnSheet.tsx`.
 
-- `teamPageText.ts`: the pages' pure rules and words (order, filters, a card's line and tag, a place's words, the hand-over's prefill, memory sources), tested in `teamPageText.test.ts`.
+- `teamPageText.ts`: the pages' pure rules and words (order, filters, a card's line and tag, a place's words, the hand-over's prefill), tested in `teamPageText.test.ts`.
 - `TeammateEditor.tsx`: the full editor, now only for a teammate an AI proposes in a chat (`propose_teammate`).
 - `RunsOnSheet.tsx`: `RunsOnCard`, `RunsOnPicker` (every AI with its state and models, then efforts) and `RunsOnSheet` (the picker in a Modal). Rules mirrored from the server in `runsOn.ts`.
 - "Add a teammate" opens "Who joins next?" (`../joining/AddTeammate.tsx`); `galleryText.ts` has the gallery's groups, titles and free names.

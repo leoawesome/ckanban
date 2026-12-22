@@ -1,6 +1,6 @@
 //! The team routes in board mode, as `huddleConfigRoutes` in `src/api/huddle-config.ts` answers them (the
 //! `/learned` part is R12's): `/api/profiles/:p/huddle-presets[/:name]`, `/huddle-templates[/:name]`, `POST /squads`
-//! and `/huddle-notes[/:role/:scope]`; the memory's two parts, `/memory[/:name[/:id]]` (`memory.rs`); the teammate
+//! and the shared memory, `/memory[/:id]` (`memory.rs`); the teammate
 //! gallery, `GET /teammate-gallery` and `POST /teammate-gallery/:name` (add a teammate from an entry); and the one
 //! teammates list, `GET /teammates`, `POST /teammates/default` and `POST /teammates/first` (setup). Anyone reads; only the user changes them (a board run
 //! or huddle helper, which sends `x-ckanban-run` or `x-ckanban-huddle-agent`, gets 403 and proposes instead).
@@ -13,7 +13,6 @@ use serde_json::{Value, json};
 use super::jsv;
 use super::layers::Level;
 use super::memory;
-use super::notes::NOTES_CAP;
 use super::store::{Fail, Team};
 use ckanban_core::datafile::parse_json;
 
@@ -26,6 +25,10 @@ pub struct Call<'a> {
     pub scope: Option<String>,
     /// A board run or huddle helper sent it (`x-ckanban-run` or `x-ckanban-huddle-agent` not empty).
     pub from_run: bool,
+    /// An AI sent it (a run, a huddle helper, a chat or another program's AI), not the page.
+    pub by_ai: bool,
+    /// It is part of a reply to a message the user typed, checked by the server: that chat's ticket, "" for none.
+    pub chat: Option<String>,
     /// The body as sent (read only for POST, PUT and PATCH).
     pub body: &'a [u8],
 }
@@ -53,7 +56,7 @@ fn err(status: u16, msg: &str) -> Answer {
 pub fn claims(method: &str, parts: &[String]) -> bool {
     parts.len() >= 3
         && parts[0] == "profiles"
-        && (matches!(parts[2].as_str(), "huddle-roles" | "huddle-presets" | "huddle-templates" | "huddle-notes" | "memory" | "teammate-gallery") || claims_teammates(method, &parts[2..]) || (parts[2] == "squads" && parts.len() == 3 && method == "POST"))
+        && (matches!(parts[2].as_str(), "huddle-roles" | "huddle-presets" | "huddle-templates" | "memory" | "teammate-gallery") || claims_teammates(method, &parts[2..]) || (parts[2] == "squads" && parts.len() == 3 && method == "POST"))
 }
 
 /// `GET teammates`, `POST teammates/default` and `POST teammates/first`; the rest under `teammates/` belongs to other parts of the board.
@@ -225,44 +228,27 @@ pub fn answer(team: &Team, call: &Call) -> Answer {
             }
             err(404, "not found")
         }
-        "huddle-notes" => {
-            if p.len() == 3 && m == "GET" {
-                return match team.notes(slug) {
-                    Ok(n) => ok(200, json!({ "notes": n, "cap": NOTES_CAP })),
-                    Err(f) => fail(f),
-                };
-            }
-            if call.from_run {
-                return err(403, "only the user changes huddle role notes (the Team tab)");
-            }
-            if p.len() == 5 && m == "PUT" {
-                let b = match body(call) {
-                    Ok(b) => b,
-                    Err(a) => return a,
-                };
-                return done(200, team.set_notes(slug, &p[3], &p[4], get(&b, "notes")).map(|ns| serde_json::to_value(ns).unwrap_or(Value::Null)));
-            }
-            err(404, "not found")
-        }
         "memory" => {
             let dir = team.data_dir();
             match (p.len(), m) {
-                (3, "GET") => return ok(200, memory::view(dir, slug)),
-                (4, "GET") => return done(200, memory::view_of(dir, slug, &p[3])),
+                (3, "GET") => return done(200, memory::view(dir, slug)),
+                (4, "GET") => return done(200, memory::open(dir, slug, &p[3], call.by_ai)),
                 _ => {}
             }
-            if call.from_run {
-                return err(403, "only the user changes what the teammates know (the Team tab)");
+            // A run changes it only in a reply to what the user typed (`chat`, checked by the server's gate).
+            if call.from_run && call.chat.is_none() {
+                return err(403, "only the user changes what the teammates know, on the Memory page or by saying so in a chat");
             }
-            if p.len() == 5 && m == "DELETE" {
-                return done(200, memory::forget(dir, slug, &p[3], &p[4]));
+            let who = memory::Author { chat: call.chat.is_some(), ticket: call.chat.clone().filter(|t| !t.is_empty()) };
+            if p.len() == 4 && m == "DELETE" {
+                return done(200, memory::forget(dir, slug, &p[3], &who));
             }
-            if (p.len() == 4 && m == "POST") || (p.len() == 5 && m == "PUT") {
+            if (p.len() == 3 && m == "POST") || (p.len() == 4 && m == "PUT") {
                 let b = match body(call) {
                     Ok(b) => b,
                     Err(a) => return a,
                 };
-                return if m == "POST" { done(201, memory::add(dir, slug, &p[3], &b)) } else { done(200, memory::edit(dir, slug, &p[3], &p[4], &b)) };
+                return if m == "POST" { done(201, memory::add(dir, slug, &b, &who)) } else { done(200, memory::edit(dir, slug, &p[3], &b, &who)) };
             }
             err(404, "not found")
         }

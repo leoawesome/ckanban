@@ -268,7 +268,7 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
   const log = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const side = useSideWidth(body);
-  // Only proposed teammates and squads wait here: lessons go to the board's pile and show in Team, Learned once they come back.
+  // Only proposed teammates and squads wait here: lessons go to the board's pile and show on the Memory page once they come back.
   const learnings = (h.learnings ?? []).filter((l) => l.status !== "discarded" && (!!l.teammate || !!l.squad));
   // "Save as squad…": Open only the reusable setup returned by the server.
   const [savingSquad, setSavingSquad] = useState(false);
@@ -602,7 +602,7 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
 
 /**
  * Learnings to review, in a drawer over the feed: teammates agents proposed. Nothing is saved until the user picks
- * where and presses Save. (Lessons agents note when they turn done go to the board's pile, see Team, Learned.)
+ * where and presses Save. (Lessons agents note when they turn done go to the board's pile, see the Memory page.)
  */
 function Learnings({ slug, huddle: h, onClose, onError, onOpenTeam }: {
   slug: string; huddle: Huddle; onClose: () => void; onError: (m: string) => void; onOpenTeam?: (r: TeamRequest) => void;

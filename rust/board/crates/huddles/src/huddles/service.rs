@@ -202,8 +202,8 @@ pub struct NoRunner;
 impl HuddleRunner for NoRunner {}
 
 /// Lessons an agent proposed when it turned done, for the board's pile (R12's learner): (board, huddle,
-/// participant, role, lessons).
-pub type Learn = Arc<dyn Fn(&str, &Obj, &Obj, &str, &[Value]) + Send + Sync>;
+/// participant, lessons).
+pub type Learn = Arc<dyn Fn(&str, &Obj, &Obj, &[Value]) + Send + Sync>;
 
 type Later = Box<dyn FnOnce(&Huddles) + Send>;
 type HostStates = Arc<BTreeMap<String, Value>>;
@@ -1484,19 +1484,11 @@ impl Huddles {
         Ok(participant(&self.get(slug, hid)?, &handle).cloned().unwrap_or_default())
     }
 
-    /// Lessons go to the board's pile (R12's learner), aimed at the agent's own role when it has one.
+    /// Lessons go to the learner (R12): they are for every teammate, whoever in the meeting wrote them.
     fn add_learnings(&self, slug: &str, hid: &str, p: &Obj, lessons: &[Value]) {
-        let names: Vec<String> = self.preset_map(slug).iter().map(|x| s(x, "name").to_string()).collect();
-        let target = if let Some(id) = opt_s(p, "botId") {
-            if !self.team.room_catalogue(slug).is_ok_and(|c| c.bots.select(id).is_ok()) { return; }
-            id.to_owned()
-        } else {
-            let Some(name) = opt_s(p, "preset").filter(|x| *x != presets::MAIN_PRESET && names.iter().any(|n| n == x)) else { return };
-            name.to_owned()
-        };
         let learn = self.learn.read().clone();
         if let (Some(l), Ok(h)) = (learn, self.get(slug, hid)) {
-            l(slug, &h, p, &target, lessons);
+            l(slug, &h, p, lessons);
         }
     }
 
@@ -2428,7 +2420,7 @@ impl Huddles {
         Ok(next)
     }
 
-    /// `saveLearning`: a proposed teammate or squad saved as itself, or a lesson as a role note.
+    /// `saveLearning`: a proposed teammate or squad saved as itself, or a lesson in the shared memory.
     pub fn save_learning(&self, slug: &str, hid: &str, id: &str, patch: &Obj) -> R<Value> {
         let h = self.get(slug, hid)?;
         let l = self.patched(slug, Self::learning(&h, id, false)?, patch)?;
@@ -2446,28 +2438,26 @@ impl Huddles {
             self.set_learning(slug, hid, id, saved.clone())?;
             return Ok(Value::Object(saved));
         }
-        let mut role = s(&l, "target").to_string();
-        if role == "new" {
-            let p = participant(&h, s(&l, "from")).cloned();
-            let name = presets::preset_name(s(&l, "role"));
-            let Some(p) = p.filter(|_| !name.is_empty()) else { return fail(400, format!("can't make a role from \"{}\"", s(&l, "role"))) };
-            let input = json!({ "name": name, "role": s(&l, "role"), "prompt": format!("Help as {}.", s(&l,"role")), "model": p.get("model"), "mode": p.get("mode"),
-                "workspace": p.get("workspace"), "lead": false, "canEdit": p.get("canEdit") });
-            self.team.create_lesson_role(slug, &input)?;
-            role = name;
-        }
+        // A lesson goes to the memory every teammate gets, whichever role it was about.
+        use crate::team::memory;
+        let text = s(&l, "text").to_string();
         let scope = notes::Scope::of(s(&l, "scope")).unwrap_or(notes::Scope::General);
-        let note = json!({ "text": s(&l, "text"), "by": s(&l, "from"), "date": js::slice16(&now(), 10), "huddle": s(&h, "id") });
-        let _l = crate::team::memory::lock();
-        let mut all = vec![note];
-        all.extend(self.team.read_notes(slug, &role, scope).iter().map(|n| serde_json::to_value(n).unwrap_or(Value::Null)));
-        self.team.set_notes(slug, &role, s(&l, "scope"), Some(&Value::Array(all)))?;
+        let note = notes::Note { by: s(&l, "from").into(), date: Some(js::slice16(&now(), 10).into()), huddle: Some(s(&h, "id").into()), replies: Some(false), text, ..Default::default() };
+        let about = json!({ "kind": "added", "text": note.text, "old": [], "by": "you", "huddle": s(&h, "id") });
+        memory::change(&self.team.data_dir().clone(), slug, about, |m| {
+            let shelf = m.at_mut(scope);
+            let key = notes::note_key(&note.text);
+            if js::len16(&note.text) <= memory::RULE_MAX {
+                shelf.rules.retain(|n| notes::note_key(&n.text) != key);
+                shelf.rules.insert(0, note);
+            } else {
+                shelf.facts.insert(0, memory::rule_to_fact(&note, "", ""));
+            }
+            Ok(())
+        })?;
         let mut saved = l.clone();
         saved.insert("status".into(), "saved".into());
-        saved.insert("target".into(), role.into());
-        if s(&l, "target") == "new" {
-            saved.insert("newRole".into(), true.into());
-        }
+        saved.insert("target".into(), notes::ALL_ROLES.into());
         self.set_learning(slug, hid, id, saved.clone())?;
         Ok(Value::Object(saved))
     }

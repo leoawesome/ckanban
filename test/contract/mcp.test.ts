@@ -104,10 +104,14 @@ function argText(name: string, v: any, required: boolean): string {
 
 describe("tools/list", () => {
   test("names, argument schemas and read-only hints match contracts/cli.md", async () => {
-    const r = await outside.request("tools/list");
-    const tools: any[] = r.result.tools;
     const doc = docTools();
-    expect(tools.map((t) => t.name)).toEqual(doc.map((t) => t.name));
+    const names = (r: any) => r.result.tools.map((t: any) => t.name);
+    // Only a reply in a board chat (its pass) has the tool that changes the memory.
+    expect(names(await outside.request("tools/list"))).toEqual(doc.map((t) => t.name).filter((n) => n !== "change_memory"));
+    const chat = await startMcp(d, { env: { CKANBAN_TICKET: `${SLUG}/${host}`, CKANBAN_TEAM_TOKEN: "not-a-live-pass" } });
+    const r = await chat.request("tools/list").finally(() => chat.close());
+    const tools: any[] = r.result.tools;
+    expect(names(r)).toEqual(doc.map((t) => t.name));
     const count = readFileSync(resolve(import.meta.dir, "..", "..", "contracts", "cli.md"), "utf8").match(/(\d+) tools in total/)?.[1];
     expect(Number(count)).toBe(tools.length);
     for (const t of tools) {

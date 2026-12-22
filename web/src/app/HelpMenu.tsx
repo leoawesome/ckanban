@@ -147,7 +147,7 @@ function CardMeta({ card }: { card: HelpCard }) {
 
 /** One answer in the chat: blue left border, heading, the answer, and its plan share in small grey text. */
 export function HelpCardView({ card }: { card: HelpCard }) {
-  // Old "Learn from this ticket" cards: the board learns on its own now (Team, Learned).
+  // Old "Learn from this ticket" cards: the board learns on its own now (Memory).
   if (card.kind === "lessons") return null;
   return (
     <div className="help-card">

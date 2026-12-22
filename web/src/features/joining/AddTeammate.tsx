@@ -167,7 +167,7 @@ function Setup({ slug, onClose, onJoined, onOpen }: Props) {
       return (
         <button key={e.name} type="button" className="jn-role have" disabled={!onOpen} onClick={() => dirty ? setOpening(e.have!.name) : onOpen?.(e.have!.name)}>
           <DeskFace mate={{ handle: e.have.name, look: avatarFor(e.have.name, saved) }} size={phone ? 36 : 40} still />
-          <span><b>{entryTitle(e.name)}</b><small>On your team as @{e.have.name}{m?.learned ? `, learned ${m.learned}` : ""}</small></span>
+          <span><b>{entryTitle(e.name)}</b><small>On your team as @{e.have.name}</small></span>
         </button>
       );
     }

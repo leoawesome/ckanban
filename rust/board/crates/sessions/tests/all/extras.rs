@@ -3,10 +3,10 @@
 
 use std::sync::Arc;
 
-use ckanban_board_sessions::extras::learn::{self, Corrections, Learned, TidyNote};
+use ckanban_board_sessions::extras::learn::{self, Corrections, Learned};
 use ckanban_board_sessions::extras::linker::{self, LinkTicket};
 use ckanban_board_sessions::extras::recall::{self, RecallQuery, RecallRow, RecallTicket};
-use ckanban_board_sessions::extras::{lessons, mockups, usage};
+use ckanban_board_sessions::extras::{clean, lessons, mockups, usage};
 use ckanban_board_sessions::team::notes::Note;
 use ckanban_core::datafile::{to_text, Layout};
 use serde_json::{json, Map, Value};
@@ -38,12 +38,13 @@ fn corrections(v: &Value) -> Corrections {
     Corrections {
         messages: arr(&v["messages"]),
         reopened: v["reopened"].as_bool().unwrap_or(false),
-        changes_requested: v["changesRequested"].as_bool().unwrap_or(false),
-        follow_ups: arr(&v["followUps"]).iter().map(|f| (st(&f["id"]), st(&f["title"]))).collect(),
     }
 }
+fn corrections_json(c: &Corrections) -> Value {
+    json!({ "messages": c.messages, "reopened": c.reopened })
+}
 fn learned(v: &Value) -> Learned {
-    Learned { text: st(&v["text"]), r#match: opt(&v["match"]), standing: opt(&v["standing"]), evidence: st(&v["evidence"]), mistake: st(&v["mistake"]), replies: v["replies"].as_bool(), sharper: st(&v["sharper"]) }
+    Learned { text: st(&v["text"]), r#match: opt(&v["match"]), standing: opt(&v["standing"]), evidence: st(&v["evidence"]), mistake: st(&v["mistake"]), replies: v["replies"].as_bool(), fact: None }
 }
 fn link_ticket(v: &Value) -> LinkTicket {
     LinkTicket {
@@ -63,31 +64,11 @@ fn rows(v: &Value) -> Vec<RecallRow> {
 fn notes_json(ns: &[Note]) -> Value {
     serde_json::to_value(ns).unwrap()
 }
-fn tidy_run(files: &Value, answer: &str, roles: &[String]) -> Value {
-    let mut uid = 0;
-    let mut f: learn::Files = Vec::new();
-    for (role, ns) in files.as_object().unwrap() {
-        f.push((role.clone(), notes(ns).into_iter().map(|n| {
-            uid += 1;
-            (uid, n)
-        }).collect()));
-    }
-    let list: Vec<TidyNote> = f.iter().flat_map(|(r, ns)| ns.iter().map(move |(u, n)| TidyNote { role: r.clone(), note: n.clone(), uid: *u })).collect();
-    let ops = learn::parse_tidy(answer, &list, roles);
-    let mut cur = f;
-    let mut steps = Vec::new();
-    for op in ops.clone().unwrap_or_default() {
-        cur = learn::apply_tidy_op(&cur, &op, &list, "2026-11-17", &mut uid);
-        steps.push(Value::Object(cur.iter().map(|(r, ns)| (r.clone(), notes_json(&ns.iter().map(|(_, n)| n.clone()).collect::<Vec<_>>()))).collect()));
-    }
-    json!({ "ops": ops.map(|o| o.iter().map(|x| x.to_json()).collect::<Vec<_>>()), "steps": steps })
-}
-
 fn run(f: &str, a: &[Value]) -> Value {
     let n = |i: usize| a.get(i).cloned().unwrap_or(Value::Null);
     match f {
         "correctionKeys" => json!(learn::correction_keys(&corrections(&a[0]))),
-        "newCorrections" => learn::new_corrections(&corrections(&a[0]), &strs(&a[1])).to_json(),
+        "newCorrections" => corrections_json(&learn::new_corrections(&corrections(&a[0]), &strs(&a[1]))),
         "ticketKey" => {
             let chain: Vec<(String, Option<String>)> = arr(&a[2]).iter().map(|t| (st(&t["id"]), opt(&t["madeFrom"]))).collect();
             json!(learn::ticket_key(&st(&a[0]), &st(&a[1]["id"]), a[1]["madeFrom"].as_str(), &chain))
@@ -119,25 +100,16 @@ fn run(f: &str, a: &[Value]) -> Value {
             let keep = o["keepEmpty"].as_bool().unwrap_or(false);
             learn::parse_learned(&st(&a[0]), &strs(&a[1]), max, keep).map_or(Value::Null, |v| json!(v.iter().map(Learned::to_json).collect::<Vec<_>>()))
         }
-        "tidyRun" => tidy_run(&a[0], &st(&a[1]), &strs(&a[2])),
         "pileText" => json!(learn::pile_text(&arr(&a[0]))),
         "huddleLearnPrompt" => {
             let ls: Vec<(String, String)> = arr(&a[1]).iter().map(|l| (st(&l["text"]), st(&l["evidence"]))).collect();
-            json!(learn::huddle_learn_prompt(&st(&a[0]), &ls, &arr(&a[2])))
-        }
-        "tidyPrompt" => {
-            let list: Vec<TidyNote> = arr(&a[0]).iter().enumerate().map(|(i, x)| TidyNote { role: st(&x["role"]), note: note(&x["note"]), uid: i }).collect();
-            json!(learn::tidy_prompt(&list, &strs(&a[1])))
+            json!(learn::huddle_learn_prompt(&ls, &arr(&a[2])))
         }
         "texts" => json!({
-            "learn": *learn::LEARN_SYSTEM, "huddle": *learn::HUDDLE_LEARN_SYSTEM, "tidy": *learn::TIDY_SYSTEM, "rulesTidy": *learn::RULES_TIDY_SYSTEM,
+            "learn": *learn::LEARN_SYSTEM, "huddle": *learn::HUDDLE_LEARN_SYSTEM, "clean": *clean::SYSTEM,
             "suggest": linker::SUGGEST_SYSTEM, "find": linker::FIND_SYSTEM,
         }),
-        "corrections" => {
-            let ts: Vec<Map<String, Value>> = arr(&a[2]).iter().map(map).collect();
-            let refs: Vec<&Map<String, Value>> = ts.iter().collect();
-            lessons::corrections(&map(&a[0]), &arr(&a[1]), &refs).to_json()
-        }
+        "corrections" => corrections_json(&lessons::corrections(&map(&a[0]), &arr(&a[1]))),
         "lessonsPrompt" => {
             let i = &a[0];
             json!(lessons::lessons_prompt(&map(&i["ticket"]), &arr(&i["entries"]), &corrections(&i["corrections"]), &strs(&i["existing"])))

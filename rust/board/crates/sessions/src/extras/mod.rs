@@ -2,11 +2,13 @@
 //! `mockups.ts`, `src/usage/ticket-usage.ts` and the team usage of `src/huddle/huddle-usage.ts`. `Extras` holds the
 //! services; `routes.rs` answers `/learned`, `find-links`, a ticket's `usage` and `/api/team-usage` in board mode.
 
+pub mod clean;
 pub mod learn;
 pub mod learner;
 pub mod lessons;
 pub mod linker;
 pub mod mockups;
+pub mod noise;
 pub mod plan;
 pub mod recall;
 pub mod routes;
@@ -120,8 +122,8 @@ pub fn suggest_parent(slug: &str, id: &str) {
 }
 
 impl Extras {
-    /// The extras on the board's core; `start` begins the learner's watching.
-    pub fn new(core: &Arc<Core>, side: SideFn) -> Arc<Extras> {
+    /// The extras on the board's core; `start` begins the learner's watching. `team`: whose teammates do the small jobs.
+    pub fn new(core: &Arc<Core>, side: SideFn, team: Option<Arc<crate::team::Team>>) -> Arc<Extras> {
         let root = core.root.clone();
         let now: Arc<dyn Fn() -> f64 + Send + Sync> = Arc::new(ckanban_core::time::now_ms);
         let learner = learner::Learner::new(
@@ -137,6 +139,7 @@ impl Extras {
                 settle_ms: std::env::var("CKANBAN_LEARN_SETTLE_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(120_000),
                 tidy_check_ms: 3_600_000,
                 user_rules: Some(crate::provider::claude::history::files::config_dir().join(lessons::USER_RULES_FILE)),
+                cleaner: Arc::new(move |slug: &str| team.as_ref()?.job_handle(Some(slug), SMALL)),
             },
         );
         let linker = Arc::new(linker::Linker { index: core.index.clone(), tickets: core.tickets.clone(), side, now: now.clone() });
@@ -168,9 +171,9 @@ impl Extras {
     /// `Board.recall`: "What we did before" for a ticket's first prompt, the rules the board learned and the project's
     /// lessons a run in another folder can't see yet; "" for none (blocking: reads changed tickets' summaries).
     /// `with_user` false is a run nobody talks to (an unattended tool ticket): its brief already says what to do, so it
-    /// gets no "What we did before" and none of the lessons about replies to the user. `teammate`: who works it
-    /// (`RunLoop::at_desk`); the lessons are the memory of that one (`team::memory::for_run`).
-    pub fn recall(&self, slug: &str, ticket: &serde_json::Map<String, serde_json::Value>, with_user: bool, teammate: &str) -> String {
+    /// gets no "What we did before" and none of the lessons about replies to the user. `ai`: what it runs on (Claude reads its
+    /// own memory of the project itself, `team::memory::for_run`).
+    pub fn recall(&self, slug: &str, ticket: &serde_json::Map<String, serde_json::Value>, with_user: bool, ai: &str) -> String {
         let picked = if with_user { self.picked(slug, ticket) } else { String::new() };
         let id = ticket.get("id").and_then(serde_json::Value::as_str).unwrap_or("");
         let dir = ckanban_core::DataDir::new(&self.root);
@@ -180,7 +183,7 @@ impl Extras {
             Some(project) => lessons::lessons_block(&project, folder("worktree").or_else(|| folder("workdir")).as_deref()),
             None => String::new(),
         };
-        [picked, crate::team::memory::for_run(&dir, slug, (!crate::team::memory::personal_id(teammate)).then_some(teammate), with_user), lessons].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n")
+        [picked, crate::team::memory::for_run(&dir, slug, ai, None, with_user), lessons].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n")
     }
 
     /// "What we did before": related tickets of the board, found by matching words.

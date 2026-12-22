@@ -29,9 +29,9 @@ import type { AgentStatus, Connection, ConnectionInput, ConnectionPatch, Connect
 import type { FileContent, FileEntry, FileRootName, OutputFile, TicketDiff, TicketFile } from "./types/files";
 import type { RecapAnswer } from "./types/recap";
 import type { DroppedPushDevice, InboxItem, NotifyPatch, NotifyState, PushDevice } from "./types/helper";
-import type { GenericSquadResult, HandIn, Huddle, HuddleFinding, HuddleLearning, HuddleMessage, HuddleMode, HuddleParticipant, HuddlePreset, HuddleTemplate, LayerInfo, MeetingOptions, MeetingResult, TeammateGallery, Teammate, Teammates, TeammateNow, Handover, MemoryLine, MemoryView, Level, ParticipantSession, RosterEntry, SquadCardRef, SquadCardState, SquadDraft, TeammateCardState } from "./types/huddle";
+import type { GenericSquadResult, HandIn, Huddle, HuddleFinding, HuddleLearning, HuddleMessage, HuddleMode, HuddleParticipant, HuddlePreset, HuddleTemplate, LayerInfo, MeetingOptions, MeetingResult, TeammateGallery, Teammate, Teammates, TeammateNow, Handover, MemoryLine, MemoryOwn, MemoryPatch, MemoryView, Level, ParticipantSession, RosterEntry, SquadCardRef, SquadCardState, SquadDraft, TeammateCardState } from "./types/huddle";
 import type { AllBoards, BoardCount, BoardItem, CronPreview, Job, LoopListRow, Schedule, ScheduleHistoryItem, ScheduleInput, ScheduleListRow } from "./types/schedules";
-import type { BugBlock, BugBlockId, BugReportResult, LearnCandidate, LearnChange, LearnedView, RemoteState, CfState, RemoteAgentsState, RemoteAgent, RemoteAgentLog } from "./types/settings";
+import type { BugBlock, BugBlockId, BugReportResult, MemoryChange, MemoryChanges, RemoteState, CfState, RemoteAgentsState, RemoteAgent, RemoteAgentLog } from "./types/settings";
 import type { RunStepsEntry } from "../../features/board/runSteps";
 import type { ActivityEntry, Comment, FamilyViewRow, FeatureStatus, Handoff, HandoffInfo, Proposal, RewindResult, RewindUndoState, RunUndo, RunUndoResult, SentComment, Ticket, TicketMode, UndoRewindResult, Workspace } from "./types/ticket";
 import type { PlanTotals, TeamUsage, TodaySpend } from "./types/usage";
@@ -298,17 +298,13 @@ export const api = {
       { scope: checkedScope(m), expectedVersion: m.version ?? null, expectedDefault: review.default, expectedSharedVersion: review.sharedVersion, takers, ...(def ? { default: def } : {}) }),
   undoDeleteTeammate: (slug: string, id: string) =>
     req<Teammates & { restored: { name: string; desksKept: { title: string; who: string }[] } }>("POST", `/api/profiles/${encodeURIComponent(slug)}/teammates/undo-delete`, { id }),
-  /** What every teammate knows (`_all`'s lines) and who learned something of its own. */
+  /** The shared memory: the rules, the facts, and the titles of Claude's own memory of the project. */
   memory: (slug: string) => req<MemoryView>("GET", `/api/profiles/${encodeURIComponent(slug)}/memory`),
-  /** What only this teammate learned. */
-  teammateMemory: (slug: string, name: string) => req<MemoryView>("GET", `/api/profiles/${encodeURIComponent(slug)}/memory/${encodeURIComponent(name)}`),
-  /** Adds a line (`name` "_all": every teammate), or puts back a line DELETE gave back. */
-  addMemory: (slug: string, name: string, line: { text: string; scope?: "board" | "all"; withUser?: boolean } | MemoryLine) =>
-    req<MemoryLine>("POST", `/api/profiles/${encodeURIComponent(slug)}/memory/${encodeURIComponent(name)}`, line),
-  editMemory: (slug: string, name: string, id: string, patch: { text?: string; withUser?: boolean }) =>
-    req<MemoryLine>("PUT", `/api/profiles/${encodeURIComponent(slug)}/memory/${encodeURIComponent(name)}/${encodeURIComponent(id)}`, patch),
-  forgetMemory: (slug: string, name: string, id: string) =>
-    req<MemoryLine>("DELETE", `/api/profiles/${encodeURIComponent(slug)}/memory/${encodeURIComponent(name)}/${encodeURIComponent(id)}`),
+  /** One file of Claude's own memory, with its text. */
+  openMemory: (slug: string, id: string) => req<MemoryOwn & { text: string }>("GET", `/api/profiles/${encodeURIComponent(slug)}/memory/${encodeURIComponent(id)}`),
+  addMemory: (slug: string, line: MemoryPatch) => req<MemoryLine>("POST", `/api/profiles/${encodeURIComponent(slug)}/memory`, line),
+  editMemory: (slug: string, id: string, patch: MemoryPatch) => req<MemoryLine>("PUT", `/api/profiles/${encodeURIComponent(slug)}/memory/${encodeURIComponent(id)}`, patch),
+  forgetMemory: (slug: string, id: string) => req<MemoryLine>("DELETE", `/api/profiles/${encodeURIComponent(slug)}/memory/${encodeURIComponent(id)}`),
   /** How every teammate and template was used, from the huddles on every board. */
   teamUsage: () => req<{ teammates: Record<string, TeamUsage>; templates: Record<string, TeamUsage> }>("GET", "/api/team-usage"),
   /** Every huddle on the board (live, stopped and closed). */
@@ -386,18 +382,17 @@ export const api = {
     req<HuddleLearning>("POST", `${hud(slug, id)}/learnings/${encodeURIComponent(lid)}/save`, patch),
   discardLearning: (slug: string, id: string, lid: string) => req<HuddleLearning>("POST", `${hud(slug, id)}/learnings/${encodeURIComponent(lid)}/discard`, {}),
   /** Every role's notes (general and this board's repo notes); cap: lines per file that go into instructions. */
-  /** What the board learned on its own: saved this week, cleaned up, seen once. */
-  learned: (slug: string) => req<LearnedView>("GET", `/api/profiles/${encodeURIComponent(slug)}/learned`),
-  /** Only how many lessons are new (the Team badge). */
+  /** What changed in the memory, and the weekly clean-up. */
+  learned: (slug: string) => req<MemoryChanges>("GET", `/api/profiles/${encodeURIComponent(slug)}/learned`),
+  /** Only how many lessons are new (the count on Memory). */
   learnedCount: (slug: string) => req<{ newCount: number }>("GET", `/api/profiles/${encodeURIComponent(slug)}/learned?count=1`),
-  /** The user opened the Learned view: the new count goes back to 0. */
-  learnedSeen: (slug: string) => req<LearnedView>("POST", `/api/profiles/${encodeURIComponent(slug)}/learned/seen`),
-  /** Undo (or redo) a saved lesson or a tidy step. */
+  /** The user opened the list of changes: the new count goes back to 0. */
+  learnedSeen: (slug: string) => req<MemoryChanges>("POST", `/api/profiles/${encodeURIComponent(slug)}/learned/seen`),
+  /** Starts a clean-up now; `learned.updated` comes when it is done. */
+  cleanMemory: (slug: string) => req<MemoryChanges>("POST", `/api/profiles/${encodeURIComponent(slug)}/learned/clean`),
+  /** Undo (or redo) a change of the memory. */
   undoLearned: (slug: string, id: string, redo = false) =>
-    req<LearnChange>("POST", `/api/profiles/${encodeURIComponent(slug)}/learned/changes/${encodeURIComponent(id)}/${redo ? "redo" : "undo"}`),
-  /** A lesson seen once: save it now, drop it, or keep it after a drop. */
-  learnedLesson: (slug: string, id: string, act: "save" | "drop" | "keep") =>
-    req<LearnCandidate>("POST", `/api/profiles/${encodeURIComponent(slug)}/learned/lessons/${encodeURIComponent(id)}/${act}`),
+    req<Omit<MemoryChange, "undo">>("POST", `/api/profiles/${encodeURIComponent(slug)}/learned/changes/${encodeURIComponent(id)}/${redo ? "redo" : "undo"}`),
   inviteToHuddle: (slug: string, id: string, ticketId: string) => req<HuddleParticipant>("POST", `${hud(slug, id)}/invite`, { ticketId }),
   huddleFindings: (slug: string, id: string, action: "add" | "resolve", arg: { text?: string; id?: string }) =>
     req<HuddleFinding[]>("POST", `${hud(slug, id)}/findings`, { action, ...arg }),

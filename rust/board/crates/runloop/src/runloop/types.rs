@@ -11,6 +11,8 @@ use serde_json::{Map, Value, json};
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Chat {
     pub team_chat: bool,
+    /// The user typed it: no ready reply, no form's answer.
+    pub typed: bool,
     pub text: String,
     /// "refine" (Backlog/Planning: no file edits) or "act".
     pub mode: String,
@@ -83,6 +85,8 @@ impl Chat {
 pub struct ChatOptions {
     /// Only the chat route verifies who sent the message.
     pub team_chat: bool,
+    /// ...and that they typed it themselves (`team_pass::typed`).
+    pub typed: bool,
     /// Checked right before the message is queued: false refuses it (`StillRefused`) and nothing is queued.
     pub still: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>,
     pub peer: bool,
@@ -127,6 +131,7 @@ impl ChatOptions {
     pub fn flags(&self) -> Map<String, Value> {
         let mut m = Map::new();
         if self.team_chat { m.insert("teamChat".into(), true.into()); }
+        if self.typed { m.insert("typed".into(), true.into()); }
         if let Some(a) = &self.automation {
             m.insert("automation".into(), a.clone());
         }
@@ -169,6 +174,7 @@ impl ChatOptions {
         let o = |k: &str| m.get(k).filter(|v| v.is_object()).cloned();
         ChatOptions {
             team_chat: b("teamChat"),
+            typed: b("typed"),
             peer: b("peer"),
             from_planner: b("fromPlanner"),
             from: o("from"),

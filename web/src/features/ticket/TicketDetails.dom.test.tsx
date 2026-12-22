@@ -411,7 +411,7 @@ async function newDraft(close: () => void, submit: () => Promise<void>, key = "f
     key, slug: profile.slug, mates: { default: "a".repeat(32), teammates: [{
       name: "a".repeat(32), botId: "a".repeat(32), handle: "pip", label: "Pip", does: "", face: null, aiOf: null,
       runsOn: { ai: "claude", aiName: "Claude", model: null, effort: null, modelLabel: null },
-      scope: "global", gallery: null, canWork: true, isDefault: true, why: null, restsTill: null, learned: 0,
+      scope: "global", gallery: null, canWork: true, isDefault: true, why: null, restsTill: null,
     }] }, onClose: close, onCreate: submit, onSetup() {}, onAddMate() {},
   })));
 }

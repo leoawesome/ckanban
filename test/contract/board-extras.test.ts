@@ -1,6 +1,6 @@
 // Outside-in contract for the board extras on files written before the start (no runs), so the same file runs on any
 // server, the Rust board in board mode included (Rust port R12, docs/rust-port-board-plan.md): what the board learned
-// (`/learned`: the view, seen, save, drop and keep, undo and redo), Find links (`POST /find-links`, the fake Claude's
+// (`/learned`: the changes, seen, undo and redo, also of one an older version saved), Find links (`POST /find-links`, the fake Claude's
 // side call answers), a ticket's Usage tab (`GET .../usage` from its run log and side calls) and `GET /api/team-usage`.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -89,35 +89,26 @@ const rules = () => readFileSync(join(d.home, "profiles", SLUG, "learned-rules.m
 const pile = () => JSON.parse(readFileSync(join(d.home, "learned", "pile.json"), "utf8"));
 
 describe("learned", () => {
-  test("the view: this week's saved lessons, lessons seen once newest first, the new count; seen clears it", async () => {
+  test("the changes, the new count and who cleans up; seen clears the count", async () => {
     const v = await d.api("GET", `${base}/learned`);
     expect(v.status).toBe(200);
-    expect(v.data.saved.map((c: any) => c.id)).toEqual(["ch_1"]);
-    expect(v.data.watching.map((c: any) => c.id)).toEqual(["c_raw", "c_save"]);
-    expect(v.data).toMatchObject({ cleaned: [], newCount: 1, tidyAt: null });
+    expect(v.data.changes).toEqual([expect.objectContaining({ id: "ch_1", kind: "saved", text: "Run the tests first", undo: true })]);
+    // The whole files before and after stay out of the answer, and so do lessons seen once.
+    expect(v.data.changes[0].edits).toBeUndefined();
+    expect(v.text).not.toContain("the user said no");
+    expect(v.data).toMatchObject({ newCount: 1, cleanedAt: null, cleaning: false, cleanError: null });
     expect((await d.api("GET", `${base}/learned?count=1`)).data).toEqual({ newCount: 1 });
     expect((await d.api("POST", `${base}/learned/seen`, {})).data.newCount).toBe(0);
     expect(pile().seen[SLUG]).toEqual(expect.any(String));
     expect((await d.api("GET", "/api/profiles/nope/learned")).status).toBe(404);
   });
 
-  test("save now, drop and keep: the user's only; a lesson not in general words waits", async () => {
-    expect((await d.api("POST", `${base}/learned/lessons/c_save/save`, {}, { [RUN]: `${SLUG}/${A}` })).status).toBe(403);
-    expect((await d.api("POST", `${base}/learned/lessons/c_raw/save`, {})).status).toBe(409);
-    expect((await d.api("POST", `${base}/learned/lessons/gone/save`, {})).status).toBe(404);
-    const saved = await d.api("POST", `${base}/learned/lessons/c_save/save`, {});
-    expect(saved.status).toBe(200);
-    expect(saved.data).toMatchObject({ id: "c_save", state: "saved", changeId: expect.any(String) });
-    expect(rules()).toStartWith("# Lessons learned on this board\n");
-    expect(rules()).toContain("\n\n- Ask before deleting files <!-- from @board, ");
-    expect((await d.api("POST", `${base}/learned/lessons/c_save/drop`, {})).status).toBe(409);
-    expect((await d.api("POST", `${base}/learned/lessons/c_raw/drop`, {})).data.state).toBe("dropped");
-    expect((await d.api("POST", `${base}/learned/lessons/c_raw/keep`, {})).data.state).toBe("watching");
-    expect((await d.api("GET", `${base}/learned/lessons/c_raw/keep`)).status).toBe(404);
-    expect((await d.api("POST", `${base}/learned/lessons/c_raw/whatever`, {})).status).toBe(404);
-  }, MANY_USER_REQUESTS_MS);
-
-  test("undo and redo a saved lesson: the file goes back, the lesson is marked undone", async () => {
+  test("undo and redo a saved lesson: only its line goes, the lesson is marked undone; a run can't", async () => {
+    expect((await d.api("POST", `${base}/learned/changes/ch_1/undo`, {}, { [RUN]: `${SLUG}/${A}` })).status).toBe(403);
+    expect((await d.api("POST", `${base}/learned/lessons/c_save/save`, {})).status).toBe(404);
+    // A line that came later stays.
+    const later = await d.api("POST", `${base}/memory`, { text: "Ask before deleting files" });
+    expect(later.status).toBe(201);
     const was = rules();
     const undone = await d.api("POST", `${base}/learned/changes/ch_1/undo`, {});
     expect(undone.status).toBe(200);

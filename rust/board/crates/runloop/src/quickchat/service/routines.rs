@@ -3,14 +3,15 @@
 //! covers short read/change/publish operations, including pause and dismissal.
 mod sources;
 use super::*;
-use crate::provider::routines::{Agent, Kind, Notes, Source, Worker};
+use crate::provider::routines::{Agent, Kind, Source, Worker};
 use crate::team::bots::Store;
 use chrono::{Datelike, Local, NaiveDateTime, TimeZone};
 use std::{
     fs::{self, File},
     io::{Error, Result},
 };
-const JOBS: [&str; 2] = ["look", "memory"];
+/// Saved files may still have a "memory" entry (Memory upkeep, until Dec 2026): it stays in the file and does nothing.
+const JOBS: [&str; 1] = ["look"];
 pub(super) struct Context {
     index: Arc<crate::index::Index>,
     ticking: AtomicBool,
@@ -51,12 +52,8 @@ fn times(c: &str, now: NaiveDateTime) -> (String, Value) {
     }
     (last, Value::Null)
 }
-fn configure(j: &mut Value, k: &str, v: &Value) -> Result<()> {
-    let opts: &[&str] = if k == "look" {
-        &["4h", "2h", "morning"]
-    } else {
-        &["daily", "weekly"]
-    };
+fn configure(j: &mut Value, v: &Value) -> Result<()> {
+    let opts: &[&str] = &["4h", "2h", "morning"];
     let map = v
         .as_object()
         .ok_or_else(|| bad("Expected routine settings"))?;
@@ -71,13 +68,17 @@ fn configure(j: &mut Value, k: &str, v: &Value) -> Result<()> {
     Ok(())
 }
 pub(super) fn initial(v: Option<&Value>) -> Result<Value> {
-    let mut x = json!({"revision":0,"look":{"enabled":true,"cadence":"4h"},"memory":{"enabled":true,"cadence":"daily"},"boards":{},"ideas":[]});
+    let mut x = json!({"revision":0,"look":{"enabled":true,"cadence":"4h"},"boards":{},"ideas":[]});
     if let Some(v) = v {
         for (k, val) in v.as_object().ok_or_else(|| bad("Expected routines"))? {
+            // An older page still sends the settings of Memory upkeep.
+            if k == "memory" {
+                continue;
+            }
             if !JOBS.contains(&k.as_str()) {
                 return Err(bad("Unknown routine"));
             }
-            configure(&mut x[k], k, val)?;
+            configure(&mut x[k], val)?;
         }
     }
     Ok(x)
@@ -147,34 +148,16 @@ impl State {
         }
         row
     }
-    fn recover(&mut self, store: &Store, id: &str) -> Result<()> {
+    fn recover(&mut self) -> Result<()> {
         let r = self.v["running"].take();
         if r.is_object() && r["board"].is_null() {
             return self.save();
         }
         if let (Some(k), Some(slug)) = (r["job"].as_str(), r["board"].as_str()) {
-            // A published draft and its cursor must never be replayed after a crash.
-            if let Some(cursor) = r.get("applying")
-                && k == "memory"
-                && store.page_history(id, crate::team::bots::Page::BoardMemory(slug), None)?["changes"]
-                    .as_array().is_some_and(|rows| rows.iter().any(|change|
-                        change["kind"] == "upkeep" && number(&change["revision"]) == number(&r["before"]).saturating_add(1)))
-            {
-                self.v["boards"][slug][k]["cursor"] = cursor.clone();
+            if !JOBS.contains(&k) {
+                return self.save();
             }
-            let row = if k == "look" {
-                self.interrupted_look(&r)
-            } else {
-                let mut error =
-                    "Interrupted. Check Memory history for any saved change.".to_owned();
-                if let Some(warning) = r["warning"].as_str()
-                    && r["applying"] == self.v["boards"][slug][k]["cursor"]
-                {
-                    error.push(' ');
-                    error.push_str(warning);
-                }
-                json!({"at":iso(now_ms()),"error":error})
-            };
+            let row = self.interrupted_look(&r);
             self.record(slug, k, row);
             self.save()?;
         }
@@ -235,7 +218,7 @@ impl QuickChats {
         let job = body["job"].as_str().unwrap_or("");
         let action = body["action"].as_str().unwrap_or("view");
         if matches!(action, "run" | "set") && !JOBS.contains(&job) {
-            return Err(bad("Choose look or memory"));
+            return Err(bad("Choose look"));
         }
         if action == "run" {
             self.launch(id, Some((slug, job)))?;
@@ -246,7 +229,7 @@ impl QuickChats {
         let activity = self.activity(slug, &config, false, &pending);
         let lease = file(dir.join("routine.lease"))?;
         if state.v["running"].is_object() && lease.try_lock().is_ok() {
-            state.recover(&Store::new(&self.dir.root), id)?;
+            state.recover()?;
         }
         drop(lease);
         let v = &mut state.v;
@@ -257,7 +240,7 @@ impl QuickChats {
                 if body["revision"].as_f64() != Some(rev as f64) {
                     return Err(bad("Routine settings changed"));
                 }
-                configure(&mut v[job], job, &body["settings"])?;
+                configure(&mut v[job], &body["settings"])?;
                 v[job]["slot"] = json!(slot(&v[job], clock()).0);
                 v["revision"] = json!(rev + 1);
                 state.save()?;
@@ -338,17 +321,13 @@ impl QuickChats {
         out["access"] = self.access(slug, &roster.select(id)?.profile.agent);
         if action == "check" {
             let worker = self.worker(&config);
-            for (name, kind, memory) in [
-                ("look", Kind::Board, false),
-                ("memory", Kind::OwnerChat, true),
-                ("outside", Kind::Outside, false),
-            ] {
+            for (name, kind) in [("look", Kind::Board), ("outside", Kind::Outside)] {
                 out["modes"][name] = if config["error"].is_string() {
                     config["error"].clone()
                 } else {
                     json!(
                         self.rt
-                            .block_on(worker.available(kind, memory))
+                            .block_on(worker.available(kind))
                             .err()
                             .map(|e| format!("{e:?}"))
                     )
@@ -378,7 +357,7 @@ impl QuickChats {
             };
         }
         let mut state = State::open(&dir)?;
-        state.recover(&Store::new(&self.dir.root), id)?;
+        state.recover()?;
         let now = clock();
         let selected = |k: &str| {
             manual.map_or_else(
@@ -427,9 +406,6 @@ impl QuickChats {
         let me = self.me.upgrade().ok_or_else(|| bad("Stopping"))?;
         let id = id.to_owned();
         let manual = manual.is_some();
-        if manual && jobs.contains(&"memory") && self.idle_bot(&id).is_none() {
-            return Err(bad("Wait until idle"));
-        }
         let mut state = State::open(&dir)?;
         if number(&state.v["revision"]) != rev {
             return Err(bad("Routine settings changed"));
@@ -445,9 +421,7 @@ impl QuickChats {
             if initialized {
                 state.save()?;
             }
-            jobs.retain(|k| {
-                due(&state.v[k], now) && (*k != "memory" || self.idle_bot(&id).is_some())
-            });
+            jobs.retain(|k| due(&state.v[k], now));
             if jobs.is_empty() {
                 return Ok(());
             }
@@ -463,9 +437,6 @@ impl QuickChats {
         });
         Ok(())
     }
-    fn idle_bot(&self, id: &str) -> Option<crate::team::bot_activity::Watch> {
-        self.team.get()?.activity.idle(id)
-    }
     fn process(
         &self,
         id: &str,
@@ -477,10 +448,6 @@ impl QuickChats {
     ) -> Result<()> {
         let dir = self.routine_dir(id);
         for &k in jobs {
-            let watch = (k == "memory").then(|| self.idle_bot(id)).flatten();
-            if k == "memory" && !manual && watch.is_none() {
-                continue;
-            }
             let mut state = State::open(&dir)?;
             if number(&state.v["revision"]) != rev {
                 break;
@@ -489,10 +456,8 @@ impl QuickChats {
             if !manual && !due(&state.v[k], now) {
                 continue;
             }
-            // Reserve before a provider call, even across restart. Only an explicit
-            // deferral under the same lease and settings can return this slot.
-            let previous_slot = state.v[k]["slot"].clone();
-            if slot.as_str() > previous_slot.as_str().unwrap_or("") {
+            // Reserve before a provider call, even across restart.
+            if slot.as_str() > state.v[k]["slot"].as_str().unwrap_or("") {
                 state.v[k]["slot"] = json!(slot)
             }
             state.v["running"] = json!({"job":k,"board":boards[0]});
@@ -503,32 +468,19 @@ impl QuickChats {
                 if number(&state.v["revision"]) != rev {
                     break;
                 }
-                state.v["running"] = json!({"job":k,"board":slug,"at":iso(now_ms())});
-                if k == "look" {
-                    state.v["running"]["attempt"] = json!(text::random_uuid());
-                }
+                state.v["running"] = json!({"job":k,"board":slug,"at":iso(now_ms()),"attempt":text::random_uuid()});
                 state.save()?;
-                let prev = state.v["boards"][slug][k].clone();
                 drop(state);
                 let mut row = json!({"at":iso(now_ms()),"manual":manual,"slot":slot});
-                let result = self.batch(id, slug, k, rev, &prev, &mut row, watch.as_ref());
+                let result = self.batch(id, slug, k, rev, &mut row);
                 if let Err(e) = result {
-                    let deferred = k == "memory" && e.kind() == std::io::ErrorKind::WouldBlock;
                     let mut state = State::open(&dir)?;
-                    if deferred && number(&state.v["revision"]) == rev {
-                        state.v[k]["slot"] = previous_slot.clone();
-                    }
-                    if k == "look" {
-                        row["count"] = json!(0);
-                    }
+                    row["count"] = json!(0);
                     row["error"] = json!(e.to_string());
                     row["finished"] = json!(iso(now_ms()));
                     state.record(slug, k, row);
                     state.v["running"] = json!({"job":k});
                     state.save()?;
-                    if deferred {
-                        break;
-                    }
                 }
             }
         }
@@ -594,74 +546,39 @@ impl QuickChats {
         slug: &str,
         k: &str,
         rev: u64,
-        prev: &Value,
         row: &mut Value,
-        watch: Option<&crate::team::bot_activity::Watch>,
     ) -> Result<()> {
         let store = Store::new(&self.dir.root);
         let config = self.resolve(id, slug)?;
-        let snapshot = store.snapshot(id, slug)?;
-        let memory = k == "memory";
-        let mut cursor = number(&prev["cursor"]);
         let dir = self.routine_dir(id);
-        let (pending, attempt) = if memory {
-            (vec![], Value::Null)
-        } else {
+        let (pending, attempt) = {
             let state = State::open(&dir)?;
             state.index_processed(&dir)?;
-            (
-                pending_cards(&state.v, slug),
-                state.v["running"]["attempt"].clone(),
-            )
+            (pending_cards(&state.v, slug), state.v["running"]["attempt"].clone())
         };
-        let mut activity = sources::Activity::default();
-        let mut sources = if memory {
-            let home::HomeBatch {
-                idle,
-                cursor: n,
-                sources,
-                oversized,
-            } = self.home_sources(slug, id, cursor)?;
-            if !idle || watch.and_then(|w| w.publication()).is_none() {
-                return Err(Error::new(
-                    std::io::ErrorKind::WouldBlock,
-                    "Waiting until idle",
-                ));
-            }
-            if !oversized.is_empty() {
-                row["error"] = json!(format!(
-                    "Skipped home messages over 40,000 characters ({}). The originals remain in chat.",
-                    oversized.join(", ")
-                ));
-            }
-            cursor = n;
-            sources
-        } else {
-            if let Some(e) = config["error"].as_str() {
-                return Err(bad(e));
-            }
-            activity = self.activity(slug, &config, true, &pending);
-            if !activity.scopes.is_null()
-                && (self.resolve(id, slug)? != config
-                    || self.activity(slug, &config, false, &pending).scopes != activity.scopes)
+        if let Some(e) = config["error"].as_str() {
+            return Err(bad(e));
+        }
+        let mut activity = self.activity(slug, &config, true, &pending);
+        if !activity.scopes.is_null()
+            && (self.resolve(id, slug)? != config
+                || self.activity(slug, &config, false, &pending).scopes != activity.scopes)
+        {
+            return Err(bad("Connection or Agent changed"));
+        }
+        row["details"] = json!(activity.details);
+        // Check capacity against current evidence, including expiry on
+        // other boards. Repeat under the publication lock after generation.
+        let mut list = State::open(&dir)?.v["ideas"].as_array().unwrap().clone();
+        prune(&mut list, slug, &activity);
+        let mut sources = vec![];
+        for x in activity.items.iter().filter(|_| list.len() < 5) {
+            if !marker(&dir, slug, &x.id, "dismiss").try_exists()?
+                && !marker(&dir, slug, &x.id, &x.revision).try_exists()?
             {
-                return Err(bad("Connection or Agent changed"));
+                sources.push(x.clone());
             }
-            row["details"] = json!(activity.details);
-            // Check capacity against current evidence, including expiry on
-            // other boards. Repeat under the publication lock after generation.
-            let mut list = State::open(&dir)?.v["ideas"].as_array().unwrap().clone();
-            prune(&mut list, slug, &activity);
-            let mut changed = vec![];
-            for x in activity.items.iter().filter(|_| list.len() < 5) {
-                if !marker(&dir, slug, &x.id, "dismiss").try_exists()?
-                    && !marker(&dir, slug, &x.id, &x.revision).try_exists()?
-                {
-                    changed.push(x.clone());
-                }
-            }
-            changed
-        };
+        }
         sources.retain(|x| !x.text.trim().is_empty() && eligible(&x.text));
         // Free text can draw on any supplied review, regardless of the
         // cited card. Capture only connections actually sent in this call.
@@ -674,49 +591,22 @@ impl QuickChats {
         row["sources"] = json!(sources.iter().map(|x| &x.id).collect::<Vec<_>>());
         row["agent"] =
             json!({"provider":config["ai"],"model":config["model"],"effort":config["effort"]});
-        let mut facts = vec![];
         let mut ideas = vec![];
         if !sources.is_empty() {
-            if let Some(e) = config["error"].as_str() {
-                return Err(bad(e));
-            }
             let worker = self.worker(&config);
-            if memory {
-                let protected = store.protected(id, slug)?;
-                let phrases = protected.iter().map(String::as_str).collect::<Vec<_>>();
-                let doc = &snapshot.board_memory;
-                let revision = doc.revision.to_string();
-                let visible = doc
-                    .text
-                    .lines()
-                    .filter(|line| eligible(line))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                let notes = Notes {
-                    board: slug,
-                    revision: &revision,
-                    text: &visible,
-                    protected: &phrases,
-                    outside: outside(&visible) || sources.iter().any(|x| outside(&x.text)),
-                };
-                let reply = self.rt.block_on(worker.memory(notes, &sources));
-                row["usage"] = json!(reply.usage);
-                facts = reply.result.map_err(|e| bad(&format!("{e:?}")))?.additions;
-            } else {
-                // The bot lease allows just one outstanding call. Keep one
-                // replaceable receipt outside the routines.json rename, with
-                // no source text, answers or processed revisions. If the
-                // receipt fails, still try to publish the normal history.
-                let seen = dir.join("seen");
-                fs::create_dir_all(&seen)?;
-                let reply = self.rt.block_on(worker.look_around(slug, &sources));
-                row["usage"] = json!(reply.usage);
-                let receipt = json!({"attempt":attempt, "usage":&row["usage"]});
-                let _ = atomic_write(&seen.join("look-usage.json"), serde_json::to_vec(&receipt)?);
-                ideas = reply.result.map_err(|e| bad(&format!("{e:?}")))?;
-            }
+            // The bot lease allows just one outstanding call. Keep one
+            // replaceable receipt outside the routines.json rename, with
+            // no source text, answers or processed revisions. If the
+            // receipt fails, still try to publish the normal history.
+            let seen = dir.join("seen");
+            fs::create_dir_all(&seen)?;
+            let reply = self.rt.block_on(worker.look_around(slug, &sources));
+            row["usage"] = json!(reply.usage);
+            let receipt = json!({"attempt":attempt, "usage":&row["usage"]});
+            let _ = atomic_write(&seen.join("look-usage.json"), serde_json::to_vec(&receipt)?);
+            ideas = reply.result.map_err(|e| bad(&format!("{e:?}")))?;
         }
-        if !memory && !sources.is_empty() {
+        if !sources.is_empty() {
             let fresh = self.activity(slug, &config, true, &pending);
             if fresh.scopes != activity.scopes {
                 return Err(bad("Connection changed"));
@@ -741,78 +631,46 @@ impl QuickChats {
             return Err(bad("Routine or Agent changed"));
         }
         let _profile = store.guard_revision(number(&config["revision"]))?;
-        let _publication;
-        if memory {
-            let changed =
-                || Error::new(std::io::ErrorKind::WouldBlock, "Activity or notes changed");
-            _publication = watch.and_then(|w| w.publication()).ok_or_else(changed)?;
-            if store.snapshot(id, slug)? != snapshot {
-                return Err(changed());
-            }
-            if !facts.is_empty() {
-                let oldest = sources
-                    .iter()
-                    .filter_map(|x| x.revision.parse::<u64>().ok())
-                    .min()
-                    .unwrap_or(0);
-                let text = facts
-                    .iter()
-                    .map(|a| format!("- {}", a.fact))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                state.v["running"]["before"] = json!(snapshot.board_memory.revision);
-                state.v["running"]["applying"] = json!(cursor);
-                if let Some(warning) = row.get("error") {
-                    state.v["running"]["warning"] = warning.clone();
-                }
-                state.save()?;
-                let doc = store.append_draft(id, slug, &snapshot, oldest, &text)?;
-                row["target"] = json!(doc.revision);
-            }
-            row["count"] = json!(facts.len());
-            state.v["boards"][slug][k]["cursor"] = json!(cursor);
-        } else {
-            let preview = self.activity(slug, &config, false, &pending);
-            if preview.scopes != activity.scopes {
-                return Err(bad("Connection changed"));
-            }
-            let list = state.v["ideas"].as_array_mut().unwrap();
-            prune(list, slug, &activity);
-            list.retain(|a| a["board"] != slug || preview.current(a, true));
-            let mut deferred = std::collections::HashSet::new();
-            let mut added = 0;
-            for idea in ideas {
-                if list.len() >= 5 {
-                    deferred.insert(idea.source);
-                    continue;
-                }
-                if marker(&dir, slug, &idea.source, "dismiss").try_exists()? {
-                    continue;
-                }
-                let mut value = json!(idea);
-                value["inputs"] = inputs.clone();
-                value["reference"] = activity.refs[&idea.source].clone();
-                if let Some(conn) = value["reference"]["connection"].as_str() {
-                    value["scope"] = activity.scopes[conn].clone();
-                }
-                if preview.current(&value, true)
-                    && !list
-                        .iter()
-                        .any(|a| a["board"] == slug && a["source"] == idea.source)
-                {
-                    list.push(value);
-                    added += 1;
-                }
-            }
-            state.v["processed"] = json!(
-                sources
-                    .iter()
-                    .filter(|x| !deferred.contains(&x.id))
-                    .map(|x| (slug, &x.id, &x.revision))
-                    .collect::<Vec<_>>()
-            );
-            row["count"] = json!(added);
+        let preview = self.activity(slug, &config, false, &pending);
+        if preview.scopes != activity.scopes {
+            return Err(bad("Connection changed"));
         }
+        let list = state.v["ideas"].as_array_mut().unwrap();
+        prune(list, slug, &activity);
+        list.retain(|a| a["board"] != slug || preview.current(a, true));
+        let mut deferred = std::collections::HashSet::new();
+        let mut added = 0;
+        for idea in ideas {
+            if list.len() >= 5 {
+                deferred.insert(idea.source);
+                continue;
+            }
+            if marker(&dir, slug, &idea.source, "dismiss").try_exists()? {
+                continue;
+            }
+            let mut value = json!(idea);
+            value["inputs"] = inputs.clone();
+            value["reference"] = activity.refs[&idea.source].clone();
+            if let Some(conn) = value["reference"]["connection"].as_str() {
+                value["scope"] = activity.scopes[conn].clone();
+            }
+            if preview.current(&value, true)
+                && !list
+                    .iter()
+                    .any(|a| a["board"] == slug && a["source"] == idea.source)
+            {
+                list.push(value);
+                added += 1;
+            }
+        }
+        state.v["processed"] = json!(
+            sources
+                .iter()
+                .filter(|x| !deferred.contains(&x.id))
+                .map(|x| (slug, &x.id, &x.revision))
+                .collect::<Vec<_>>()
+        );
+        row["count"] = json!(added);
         row["finished"] = json!(iso(now_ms()));
         state.record(slug, k, row.clone());
         state.v["running"] = json!({"job":k});
@@ -908,62 +766,27 @@ mod tests {
             "2026-03-08 03:00:00"
         );
     }
+    /// A stop in the middle of a look is in the history once; a run of the old memory upkeep leaves nothing.
     #[test]
-    fn lease_and_crash_between_page_and_cursor() -> Result<()> {
+    fn a_crash_is_recorded_once_and_only_one_run_at_a_time() -> Result<()> {
         let tmp = tempfile::tempdir()?;
-        let store = Store::new(tmp.path());
-        fs::create_dir_all(tmp.path().join("profiles/red"))?;
-        fs::write(
-            tmp.path().join("profiles/red/profile.json"),
-            r#"{"slug":"red","name":"Red"}"#,
-        )?;
-        let id = &super::super::tests::test_bot(&store)?;
+        let id = &super::super::tests::test_bot(&Store::new(tmp.path()))?;
         let dir = tmp.path().join("bots-v1/active").join(id);
         let lease = file(dir.join("routine.lease"))?;
         lease.try_lock().unwrap();
         assert!(file(dir.join("routine.lease"))?.try_lock().is_err());
         let mut state = State::open(&dir)?;
-        state.v["running"] = json!({"job":"memory","board":"red","applying":3,"before":0,"warning":"Skipped oversized message 2."});
-        state.v["memory"]["slot"] = json!("2026-12-18 03:00:00");
+        state.v["running"] = json!({"job":"look","board":"red","at":"2026-12-18T03:00:00.000Z","attempt":"a"});
         state.save()?;
         drop(state);
-        let before = store.snapshot(id, "red")?;
-        store.append_draft(id, "red", &before, before.cutoff + 1, "- Red only")?;
-        drop(lease);
-        let lease = file(dir.join("routine.lease"))?;
-        lease.try_lock().unwrap();
         let mut state = State::open(&dir)?;
-        state.recover(&store, id)?;
-        assert_eq!(state.v["boards"]["red"]["memory"]["cursor"], 3);
-        assert!(state.v["boards"]["blue"].is_null());
-        assert!(!due(&state.v["memory"], at("2026-12-18 13:00")));
-        assert!(
-            state.v["boards"]["red"]["memory"]["history"][0]["error"]
-                .as_str()
-                .unwrap()
-                .contains("Skipped oversized message 2.")
-        );
-        store.edit(
-            id,
-            crate::team::bots::Page::BoardMemory("red"),
-            1,
-            "".into(),
-            true,
-        )?;
-        // An owner edit after a crash is not evidence of a published draft.
-        state.v["running"] = json!({"job":"memory","board":"red","applying":4,"before":1});
-        state.recover(&store, id)?;
-        assert_eq!(state.v["boards"]["red"]["memory"]["cursor"], 3);
-        assert!(
-            store
-                .protected(id, "red")?
-                .contains(&"- Red only".to_owned())
-        );
-        assert!(
-            !store
-                .protected(id, "blue")?
-                .contains(&"- Red only".to_owned())
-        );
+        state.recover()?;
+        state.recover()?;
+        assert_eq!(state.v["boards"]["red"]["look"]["history"].as_array().unwrap().len(), 1);
+        assert!(state.v["boards"]["blue"].is_null() && state.v["running"].is_null());
+        state.v["running"] = json!({"job":"memory","board":"red","applying":3,"before":0});
+        state.recover()?;
+        assert!(state.v["running"].is_null() && state.v["boards"]["red"]["memory"].is_null());
         Ok(())
     }
     #[test]

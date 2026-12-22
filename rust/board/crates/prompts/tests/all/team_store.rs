@@ -19,7 +19,7 @@ fn call(team: &Team, method: &str, path: &str, body: Value, from_run: bool) -> (
     let parts: Vec<String> = path.split('/').filter(|p| !p.is_empty()).map(String::from).collect();
     assert!(routes::claims(method, &parts), "{method} {path} is a team route");
     let text = if body.is_null() { String::new() } else { body.to_string() };
-    let a = routes::answer(team, &Call { method, parts: &parts, scope: None, from_run, body: text.as_bytes() });
+    let a = routes::answer(team, &Call { method, parts: &parts, scope: None, from_run, by_ai: from_run, chat: None, body: text.as_bytes() });
     (a.status, a.value)
 }
 
@@ -163,37 +163,6 @@ fn teammates_move_between_levels_and_reset() {
     assert!(v.as_array().unwrap().iter().all(|t| t["source"] == "builtin"));
 }
 
-#[test]
-fn role_notes_are_markdown_files_by_scope() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path();
-    board(root, "b");
-    let team = Team::new(root);
-    let (s, v) = call(&team, "PUT", "profiles/b/huddle-notes/reviewer/general", json!({ "notes": [{ "text": "Read the tests first." }] }), false);
-    assert_eq!((s, v), (200, json!([{ "text": "Read the tests first.", "by": "you", "date": null, "huddle": null }])));
-    assert_eq!(
-        fs::read_to_string(root.join("huddle-notes/reviewer.md")).unwrap(),
-        "# Huddle notes: role reviewer, all repos\n<!-- Newest first. The first 30 lines go into new agents' instructions. -->\n\n- Read the tests first. <!-- by you -->\n"
-    );
-    call(&team, "PUT", "profiles/b/huddle-notes/_all/repo", json!({ "notes": [{ "text": "No git here." }] }), false);
-    // Files that aren't a role's are left out; index-like names come first, as in a JS object.
-    fs::write(root.join("huddle-notes/Bad Name.md"), "- x\n").unwrap();
-    fs::write(root.join("huddle-notes/123.md"), "- y\n").unwrap();
-    let parts: Vec<String> = ["profiles", "b", "huddle-notes"].map(String::from).to_vec();
-    let a = routes::answer(&team, &Call { method: "GET", parts: &parts, scope: None, from_run: false, body: b"" });
-    let text = ckanban_core::datafile::to_text(&a.value, ckanban_core::datafile::Layout::Compact);
-    assert!(text.starts_with(r#"{"notes":{"123":{"general":[{"text":"y""#), "{text}");
-    assert!(text.contains(r#""_all":{"general":[],"repo":[{"text":"No git here.""#));
-    assert!(!text.contains("Bad Name"));
-    assert!(text.ends_with(r#""cap":30}"#));
-    assert_eq!(call(&team, "PUT", "profiles/b/huddle-notes/reviewer/everywhere", json!({ "notes": [] }), false).0, 400);
-    assert_eq!(call(&team, "PUT", "profiles/b/huddle-notes/Bad Role!/general", json!({ "notes": [] }), false).0, 400);
-    assert_eq!(call(&team, "PUT", "profiles/b/huddle-notes/reviewer/general", json!({ "x": 1 }), false), (400, json!({ "error": "notes must be a list" })));
-    assert_eq!(call(&team, "PUT", "profiles/b/huddle-notes/reviewer/general", json!({ "notes": [] }), true).0, 403);
-    // A board name can't walk out of profiles/.
-    assert_eq!(call(&team, "GET", "profiles/../huddle-notes", Value::Null, false).0, 404);
-}
-
 /// The AIs as a test board sees them: Claude ready or not, Codex ready with two models.
 struct Ais {
     claude: bool,
@@ -321,7 +290,7 @@ fn the_gallery_lists_entries_with_this_boards_ai_and_adds_teammates_from_them() 
     assert_eq!(designer["have"], json!({ "name": "designer", "scope": "board" }));
     // Undo is a plain delete.
     let parts: Vec<String> = ["profiles", "b", "huddle-presets", "designer-2"].map(String::from).to_vec();
-    let a = routes::answer(&team, &Call { method: "DELETE", parts: &parts, scope: Some("global".into()), from_run: false, body: b"" });
+    let a = routes::answer(&team, &Call { method: "DELETE", parts: &parts, scope: Some("global".into()), from_run: false, by_ai: false, chat: None, body: b"" });
     assert_eq!(a.status, 200, "{}", a.value);
     assert_eq!(read(&root.join("huddle-presets.json")), json!([]));
 
@@ -499,8 +468,12 @@ fn renaming_a_teammate_moves_its_notes_in_both_scopes_and_merges_onto_existing_o
     let team = Team::new(root);
     let save = |slug: &str, name: &str, scope: &str| assert_eq!(call(&team, "POST", &format!("profiles/{slug}/huddle-presets"), json!({ "name": name, "prompt": "Help.", "scope": scope }), false).0, 201);
     let notes = |slug: &str, role: &str, scope: &str, texts: &[&str]| {
-        let ns: Vec<Value> = texts.iter().map(|t| json!({ "text": t })).collect();
-        assert_eq!(call(&team, "PUT", &format!("profiles/{slug}/huddle-notes/{role}/{scope}"), json!({ "notes": ns }), false).0, 200);
+        use ckanban_board_prompts::team::{memory, notes::{Note, Scope}};
+        let scope = if scope == "repo" { Scope::Repo } else { Scope::General };
+        let ns: Vec<Note> = texts.iter().map(|t| Note { text: t.to_string(), by: "you".into(), ..Default::default() }).collect();
+        let file = memory::file(team.data_dir(), slug, role, scope);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, memory::to_text(role, scope, &ns)).unwrap();
     };
     let g = |name: &str| root.join(format!("huddle-notes/{name}.md"));
     let at = |slug: &str, name: &str| root.join(format!("profiles/{slug}/huddle-notes/{name}.md"));

@@ -156,7 +156,7 @@ impl Activity {
                 .map(|d| d["id"].clone())
                 .collect::<Vec<_>>()
         };
-        json!({"look":ids("local"),"memory":["home"],"connections":ids("connection"),"details":details})
+        json!({"look":ids("local"),"connections":ids("connection"),"details":details})
     }
 }
 

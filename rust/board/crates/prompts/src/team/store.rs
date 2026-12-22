@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ckanban_core::DataDir;
-use ckanban_core::datafile::{Replace, formats, parse_json, write_json, write_text};
+use ckanban_core::datafile::{formats, parse_json, write_json};
 use parking_lot::{Mutex, RwLock};
 use serde_json::{Value, json};
 
@@ -19,7 +19,7 @@ use super::gallery;
 use super::jsv::{self, Obj};
 use super::layers::{self, Level};
 use super::memory;
-use super::notes::{self, Note, RoleNotes, Scope};
+
 use super::presets::{self, preset_name};
 use super::seats;
 use super::templates;
@@ -71,7 +71,6 @@ pub type RenameHook = Arc<dyn Fn(&str, &str, &[String]) -> Vec<String> + Send + 
 
 pub struct Team {
     pub(super) require_registry: bool,
-    pub activity: Arc<super::bot_activity::Activity>,
     pub(super) dir: DataDir,
     /// Each board's teammates as last read (`Team::who`).
     pub(super) kept_who: super::ai_rows::KeptWho,
@@ -97,7 +96,7 @@ fn safe_part(s: &str) -> bool {
 
 impl Team {
     pub fn new(root: &Path) -> Self {
-        Team { require_registry: false, activity: Default::default(), naming: RwLock::new(()), dir: DataDir::new(root.to_path_buf()), kept_who: Default::default(), ai_hooks: Default::default(), rename_hook: RwLock::new(None), tickets: RwLock::new(None), learnings: RwLock::new(None), ais: RwLock::new(None) }
+        Team { require_registry: false, naming: RwLock::new(()), dir: DataDir::new(root.to_path_buf()), kept_who: Default::default(), ai_hooks: Default::default(), rename_hook: RwLock::new(None), tickets: RwLock::new(None), learnings: RwLock::new(None), ais: RwLock::new(None) }
     }
 
     /// A running board uses ID routing even if publication fails. Only an
@@ -321,22 +320,6 @@ impl Team {
         new.insert("source".into(), json!(level.name()));
         self.teammate_changed(slug, level, None);
         Ok((true, new))
-    }
-
-    /// Saving a lesson as a new role must not overwrite a teammate created
-    /// between the huddle's lookup and the write.
-    pub fn create_lesson_role(&self, slug: &str, input: &Value) -> Result<(), Fail> {
-        let ais = self.ais();
-        let name = presets::input_name(Some(input));
-        {
-            let _w = WRITES.lock();
-            if layers::find(&self.presets(slug), &name).is_some() {
-                return Err(Fail::new(409, format!("a role \"{name}\" already exists; save the lesson to it instead")));
-            }
-            self.save_checked(slug, Some(input), None, &ais, true)?;
-        }
-        self.teammate_changed(slug, Level::Board, None);
-        Ok(())
     }
 
     pub fn edit_teammate(&self, slug: &str, input: &Value) -> Result<Obj, Fail> {
@@ -899,84 +882,5 @@ impl Team {
             t.mark_saved(slug, id, uuid, state).map_err(|e| Fail::new(500, e))?;
         }
         Ok(json!({ "squad": saved, "teammates": teammates }))
-    }
-
-    // ---- role notes ----
-
-    fn notes_dir(&self, slug: &str, scope: Scope) -> PathBuf {
-        match scope {
-            Scope::General => self.dir.root.join("huddle-notes"),
-            Scope::Repo => self.dir.profile_dir(slug).join("huddle-notes"),
-        }
-    }
-
-    fn notes_file(&self, slug: &str, role: &str, scope: Scope) -> PathBuf {
-        memory::file(&self.dir, slug, role, scope)
-    }
-
-    /// `Store.readHuddleNotes`: a role's notes, newest first (`_all` on one board: the board's own file, `memory.rs`).
-    pub fn read_notes(&self, slug: &str, role: &str, scope: Scope) -> Vec<Note> {
-        std::fs::read_to_string(self.notes_file(slug, role, scope)).map(|t| notes::parse_notes(&t)).unwrap_or_default()
-    }
-
-    /// `Store.noteFileRoles`: roles with a notes file in one scope.
-    fn note_file_roles(&self, slug: &str, scope: Scope) -> Vec<String> {
-        let Ok(rd) = std::fs::read_dir(self.notes_dir(slug, scope)) else { return Vec::new() };
-        let mut out: Vec<String> = rd
-            .flatten()
-            .filter_map(|e| e.file_name().into_string().ok())
-            .filter_map(|f| f.strip_suffix(".md").map(String::from))
-            .collect();
-        out.sort();
-        out
-    }
-
-    /// `Huddles.notes`: every role's notes that exist on disk, general and this board's repo notes, by role.
-    pub fn notes(&self, slug: &str) -> Result<Value, Fail> {
-        self.need_board(slug)?;
-        let mut roles = self.note_file_roles(slug, Scope::General);
-        roles.extend(self.note_file_roles(slug, Scope::Repo));
-        if self.notes_file(slug, notes::ALL_ROLES, Scope::Repo).exists() {
-            roles.push(notes::ALL_ROLES.into());
-        }
-        roles.sort();
-        roles.dedup();
-        let mut out = Obj::new();
-        for role in roles {
-            if notes::note_role(Some(&Value::from(role.as_str()))).as_deref() != Some(role.as_str()) {
-                continue;
-            }
-            let r = RoleNotes { general: self.read_notes(slug, &role, Scope::General), repo: self.read_notes(slug, &role, Scope::Repo) };
-            out.insert(role, serde_json::to_value(r).unwrap_or(Value::Null));
-        }
-        Ok(Value::Object(out))
-    }
-
-    /// `Huddles.setNotes`: replace a role's notes in one scope (the user added, edited or deleted lines).
-    pub fn set_notes(&self, slug: &str, role: &str, scope: &str, notes_in: Option<&Value>) -> Result<Vec<Note>, Fail> {
-        let _w = WRITES.lock();
-        self.need_board(slug)?;
-        let r = notes::note_role(Some(&Value::from(role))).ok_or_else(|| Fail::new(400, format!("\"{role}\" is not a role name")))?;
-        let scope = Scope::of(scope).ok_or_else(|| Fail::new(400, "scope must be general or repo"))?;
-        let mut ns = notes::clean_notes(notes_in).map_err(|e| Fail::new(400, e))?;
-        let _l = memory::lock();
-        // What the sender doesn't know about a line it kept (its ticket, its mark, that it is an older one) stays.
-        let have = self.read_notes(slug, &r, scope);
-        for n in &mut ns {
-            let k = notes::note_key(&n.text);
-            match have.iter().find(|h| notes::note_key(&h.text) == k) {
-                Some(h) => {
-                    n.ticket = n.ticket.take().or_else(|| h.ticket.clone());
-                    n.replies = n.replies.or(h.replies);
-                    n.older = h.older && n.by == "you";
-                }
-                // A line written for every teammate needs no sorting.
-                None if memory::in_board_file(&r, scope) => n.replies = n.replies.or(Some(false)),
-                None => {}
-            }
-        }
-        let text = memory::to_text(&r, scope, &ns);
-        write_text(&self.notes_file(slug, &r, scope), text.as_bytes(), Replace::Atomic, false).map_err(|e| Fail::new(500, e.to_string()))?;
-        Ok(self.read_notes(slug, &r, scope))
     }
 }

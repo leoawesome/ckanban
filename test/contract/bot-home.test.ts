@@ -38,10 +38,19 @@ test("one home across Agent changes, separate projects across restart", async ()
     };
     const preview = await request(home + "/preview", { revision: (await request(home)).revision, profile: profile("claude", "missing") });
     expect(preview.to.agent).not.toHaveProperty("account");
-    for (const [page, text] of [["soul", "Speak quietly"], ["memory", "I prefer mint tea"], ["boardMemory", "Project vermilion"]]) {
+    for (const [page, text] of [["soul", "Speak quietly"], ["boardSoul", "Project vermilion"]]) {
       await request(home + "/edit", { page, text, revision: 0 });
       await request(home + "/edit", { page, text, revision: 0 }, 409);
     }
+    // What it remembers is the shared memory: this board's and the one for all boards.
+    await request(home + "/edit", { page: "memory", text: "x", revision: 0 }, 400);
+    const remember = async (text: string, scope: string) => {
+      const r = await phone(d, "POST", "/api/profiles/red/memory", { text, scope });
+      expect(r.status, r.text).toBe(201);
+      return r.data.id;
+    };
+    const tea = await remember("I prefer mint tea", "all");
+    await remember("The shed is in Ipoh", "board");
     const send = (text: string, board = "red") => request(home + "/message", { text }, 200, board);
     const idle = (cursor: number, board = "red") => until(async () => {
       const p = await request(home, {}, 200, board);
@@ -58,7 +67,7 @@ test("one home across Agent changes, separate projects across restart", async ()
     expect(b.provider).toBe("codex");
     expect(b.sessionId).not.toBe(a.sessionId);
     const input = JSON.stringify(readJsonl(d.env.FAKE_CODEX_LOG).filter(x => x.method === "turn/start").at(-1));
-    for (const fact of ["Tuesday", "mint tea", "vermilion", "Speak quietly"]) expect(input).toContain(fact);
+    for (const fact of ["Tuesday", "mint tea", "Ipoh", "vermilion", "Speak quietly"]) expect(input).toContain(fact);
     d.kill();
     await d.exited();
     await d.respawn();
@@ -78,16 +87,17 @@ test("one home across Agent changes, separate projects across restart", async ()
     expect(blue.sessionId).not.toBe(c.sessionId);
     const prompt = readJsonl(d.env.FAKE_ARGS_FILE).filter(x => !x.side).at(-1).prompt;
     expect(prompt).toContain("mint tea");
-    expect(prompt).not.toMatch(/vermilion|Tuesday|Which day/);
+    expect(prompt).not.toMatch(/vermilion|Ipoh|Tuesday|Which day/);
     await send("Blue follow up", "blue");
     expect((await idle(2, "blue")).sessionId).toBe(blue.sessionId);
-    await request(home + "/forget", { page: "memory", revision: 1, text: "" });
+    await request(home + "/forget", { page: "soul", revision: 1, text: "" });
+    expect((await phone(d, "DELETE", "/api/profiles/blue/memory/" + tea)).status).toBe(200);
     await send("Blue again", "blue");
     expect((await idle(3, "blue")).sessionId).not.toBe(blue.sessionId);
-    expect(readJsonl(d.env.FAKE_ARGS_FILE).filter(x => !x.side).at(-1).prompt).not.toContain("mint tea");
-    const history = await request(home + "/history", { page: "memory" });
+    expect(readJsonl(d.env.FAKE_ARGS_FILE).filter(x => !x.side).at(-1).prompt).not.toMatch(/mint tea|Speak quietly/);
+    const history = await request(home + "/history", { page: "soul" });
     expect(history.changes[0].kind).toBe("forget");
-    expect((await request(home + "/undo", { page: "memory", revision: 2, target: 2 })).text).toContain("mint tea");
+    expect((await request(home + "/undo", { page: "soul", revision: 2, target: 2 })).text).toContain("Speak quietly");
 
     // Seed the exact saved states left by shutdown on both boards.
     d.kill();

@@ -1,4 +1,4 @@
-//! `src/board/lessons.ts`: the user's corrections on a finished ticket and the prompt that shows them to a learning
+//! `src/board/lessons.ts`: what the user typed on a finished ticket and the prompt that shows them to a learning
 //! call, plus the "## Lessons" section of a project's rules files (AGENTS.md, CLAUDE.md). The conversation is read as R5's session entries
 //! (JSON with Bun's field names); `transcript` is `src/chat/explain.ts`'s.
 
@@ -8,6 +8,7 @@ use std::path::Path;
 use serde_json::{Map, Value};
 
 use super::learn::{s, Corrections};
+use super::noise;
 use crate::prompts::js::{len16, slice16, trim};
 use crate::runs::js::tail16;
 use crate::runs::result::parse_result;
@@ -38,30 +39,21 @@ fn run_end(e: &Value) -> bool {
     s(e, "role") == "assistant" && s(e, "kind") == "text" && parse_result(s(e, "text")).is_some()
 }
 
-/// `corrections`. `tickets`: the board's tickets (front matter as JSON).
-pub fn corrections(t: &Map<String, Value>, entries: &[Value], tickets: &[&Map<String, Value>]) -> Corrections {
-    let first = entries.iter().position(run_end);
-    let id = t.get("id").and_then(Value::as_str).unwrap_or("");
-    Corrections {
-        messages: match first {
-            None => Vec::new(),
-            Some(i) => entries[i + 1..].iter().filter(|e| typed_by_user(e) && !trim(s(e, "text")).is_empty()).cloned().collect(),
-        },
-        reopened: truthy(t.get("reopenedFrom")),
-        changes_requested: t.get("pr").and_then(|p| p.get("reviewDecision")).and_then(Value::as_str) == Some("CHANGES_REQUESTED"),
-        follow_ups: tickets
-            .iter()
-            .filter(|o| o.get("madeFrom").and_then(Value::as_str) == Some(id))
-            .map(|o| {
-                let f = |k: &str| o.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-                (f("id"), f("title"))
-            })
-            .collect(),
+/// What the user typed after the ticket's first finished run and that could be a correction (`noise.rs`). Moving a
+/// ticket back or asking for follow-up work says nothing about a mistake by itself: only their words count.
+pub fn corrections(t: &Map<String, Value>, entries: &[Value]) -> Corrections {
+    let mut offered = HashSet::new();
+    let mut ended = false;
+    let mut messages = Vec::new();
+    for e in entries {
+        noise::note_offered(e, &mut offered);
+        if !ended {
+            ended = run_end(e);
+        } else if typed_by_user(e) && !trim(s(e, "text")).is_empty() && noise::may_correct(e, &offered) {
+            messages.push(e.clone());
+        }
     }
-}
-
-pub fn has_corrections(c: &Corrections) -> bool {
-    !c.messages.is_empty() || c.reopened || c.changes_requested || !c.follow_ups.is_empty()
+    Corrections { messages, reopened: truthy(t.get("reopenedFrom")) }
 }
 
 /// One entry as a transcript line (`line` in explain.ts).
@@ -153,19 +145,15 @@ pub fn lessons_prompt(t: &Map<String, Value>, entries: &[Value], c: &Corrections
         .map(|e| format!("- [{}] The user wrote after a run: \"{}\"", s(e, "at"), clip(trim(s(e, "text")), CORRECTION_MAX)))
         .collect();
     if c.reopened {
-        said.push("- The user moved the ticket back to be reworked after it was finished.".into());
+        said.push("- (The user also moved the ticket back to be reworked after it was finished.)".into());
     }
-    if c.changes_requested {
-        said.push("- A reviewer asked for changes on the pull request.".into());
-    }
-    said.extend(c.follow_ups.iter().map(|(_, title)| format!("- The user asked for follow-up work: \"{title}\"")));
     let title = t.get("title").and_then(Value::as_str).unwrap_or("");
     let body = t.get("body").and_then(Value::as_str).unwrap_or("");
     let tr = transcript(entries);
     let parts = [
         format!("Task: \"{title}\""),
         if trim(body).is_empty() { String::new() } else { format!("What was asked:\n<description>\n{}\n</description>", clip(trim(body), 3_000)) },
-        format!("The user's corrections:\n{}", said.join("\n")),
+        format!("What the user wrote after a run (some of it may be corrections, most is not):\n{}", said.join("\n")),
         summary.map(|s| format!("The teammate's own summary of its last run: {s}")).unwrap_or_default(),
         if existing.is_empty() {
             String::new()

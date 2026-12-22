@@ -77,8 +77,8 @@ export function TeamPage({ onDirty, slug, boardName, request, onPlace, onStartHu
   onOpenHuddle?: (ticketId: string, huddleId?: string) => void;
   /** Open a ticket (a desk). */
   onOpenTicket?: (id: string) => void;
-  /** Open the Memory page on what only this teammate knows. */
-  onOpenMemory: (teammate: string) => void;
+  /** Open the Memory page. */
+  onOpenMemory: () => void;
   /** The board's huddles (kept live by the App), for the past meetings. */
   huddles?: Huddle[];
   onDirty?: (v: boolean) => void;
@@ -338,7 +338,7 @@ export function TeamPage({ onDirty, slug, boardName, request, onPlace, onStartHu
                       onEdit: () => setSheet({ kind: "edit", slug, mate: cur }),
                       onRunsOn: () => startAction("runs", cur),
                       onJob: (job) => setSheet({ kind: "job", job }),
-                      onMemory: () => onOpenMemory(cur.name),
+                      onMemory: onOpenMemory,
                       onMakeDefault: () => void makeDefault(cur),
                       onInherit: team?.boardOverride === cur.name ? () => void makeDefault(cur, true) : undefined,
                       onDelete: () => startAction("delete", cur),

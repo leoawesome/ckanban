@@ -243,7 +243,7 @@ fn deleting_changes_every_place_that_names_it_once_and_comes_back_whole() {
     for _ in 0..2 {
         w.team.undo_removal("a", Level::Global, &mut [plan.clone()], 0).unwrap();
         assert_eq!(read(&w.at("teammates.json")), json!({ "default": "nova", "jobs": { "alerts": "claude", "small": "nova" } }));
-        assert!(fs::read_to_string(w.at("profiles/a/huddle-notes/nova.md")).unwrap().contains("Knows the footer."));
+        assert!(fs::read_to_string(w.at("profiles/a/memory-facts.json")).unwrap().contains("Knows the footer."), "a fact for every teammate now");
         let row = read(&w.at("huddle-presets.json")).as_array().unwrap().iter().find(|r| r["name"] == "nova").cloned().unwrap();
         assert_eq!((&row["odd"], &row["account"]), (&json!(1), &json!("b")), "also what this version doesn't know");
         let a = read(&w.at("profiles/a/profile.json"));

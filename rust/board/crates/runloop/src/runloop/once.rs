@@ -576,10 +576,9 @@ impl RunLoop {
         // A tool ticket that runs unattended reports to its main ticket, not to the user: no chat, no "with you" step.
         let with_user = chat.is_some() || !matches!(&role, Some(RunRole::Tool(r)) if !r.with_you());
         let seat = self.at_desk(slug, &t).map(|s| s.name).or_else(|| t.s("teammate").map(str::to_string));
-        let teammate = crate::team::memory::whose(seat.as_deref(), provider.id());
         let personal = seat.as_deref().filter(|n| crate::team::memory::personal_id(n));
         let recall = match (wants_recall, self.recall.get()) {
-            (true, Some(f)) => f(slug, &t.json, with_user, &teammate),
+            (true, Some(f)) => f(slug, &t.json, with_user, provider.id()),
             _ => String::new(),
         };
         // A chat message that starts a new conversation anywhere else (a fresh chat in Review, a hand-off, a tool
@@ -587,7 +586,7 @@ impl RunLoop {
         // sent as written unless it carries the fresh-chat context anyway.
         let chat_memory = match &chat {
             Some(c) if resume.is_none() && !session.existed && (!c.raw || fresh_chat) && (!wants_recall || matches!(&role, Some(RunRole::Tool(_)))) => {
-                crate::prompts::chat::memory_block(&crate::team::memory::for_run(&ckanban_core::DataDir::new(self.root.clone()), slug, personal.is_none().then_some(teammate.as_str()), with_user))
+                crate::prompts::chat::memory_block(&crate::team::memory::for_run(&ckanban_core::DataDir::new(self.root.clone()), slug, provider.id(), None, with_user))
             }
             _ => String::new(),
         };
@@ -879,10 +878,13 @@ impl RunLoop {
         };
         if chat.as_ref().is_some_and(|c| c.team_chat) {
             add(&mut prep.system_prompt, crate::prompts::rules::CREATE_TEAMMATE.into());
+            if chat.as_ref().is_some_and(|c| c.typed) {
+                add(&mut prep.system_prompt, crate::prompts::rules::CHANGE_MEMORY.into());
+            }
         }
         let mut setup = self.run_setup(&slug, &t, &prep.profile, prep.refine, &session.session_id, session.existed, prep.system_prompt.clone(), browsers.as_ref(), &prep.output_dir.to_string_lossy());
-        if chat.as_ref().is_some_and(|c| c.team_chat) {
-            live.lock().team_pass = super::team_pass::TeamPass::issue(&mut setup.identity);
+        if let Some(c) = chat.as_ref().filter(|c| c.team_chat) {
+            live.lock().team_pass = super::team_pass::TeamPass::issue(&mut setup.identity, c.typed);
         }
         // The first claude.ai connector call is saved too (`usedConnections`): a hand-off warns that another AI can't.
         let mut saw_connection = t.is("usedConnections");
@@ -2033,7 +2035,7 @@ mod one_session_prompt_tests {
         }, &[]).unwrap();
         let rev = store.get(&id, Page::Soul).unwrap().revision;
         store.update(&id, Page::Soul, rev, "Speak quietly".into()).unwrap();
-        store.update(&id, Page::BoardMemory("elsewhere"), 0, "Other project".into()).unwrap();
+        store.update(&id, Page::BoardSoul("elsewhere"), 0, "Other project".into()).unwrap();
         let ticket = make(&core, json!({"status":"review","teammate":id,"runCount":1}));
         let (first, _) = prompt_of(&runs, &ticket, Some(act("Hi")), false).await;
         assert!(first.contains("Speak quietly") && !first.contains("Other project"), "{first}");
@@ -2042,10 +2044,10 @@ mod one_session_prompt_tests {
         assert!(next.contains("Use short words") && !next.contains("Speak quietly"), "{next}");
     }
 
-    /// A run gets the memory of the ticket's teammate, else of the AI that works it. A chat message that starts a new
-    /// conversation outside Planning gets it once, with the lines for runs with the user only where the user is there.
+    /// A run gets the board's memory, the same whoever works it. A chat message that starts a new conversation outside
+    /// Planning gets it once, with the lines for runs with the user only where the user is there.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_new_conversation_gets_its_teammates_memory_once() {
+    async fn a_new_conversation_gets_the_boards_memory_once() {
         let (d, core, runs) = board();
         let put = |f: &str, t: &str| {
             let p = d.path().join(f);
@@ -2053,26 +2055,25 @@ mod one_session_prompt_tests {
             std::fs::write(p, t).unwrap();
         };
         put("profiles/b/learned-rules.md", "- Shared line <!-- by you, for all runs -->\n- Ask first <!-- by you, for runs with you -->\n");
-        put("huddle-notes/claude.md", "- Claude line <!-- by you -->\n");
-        put("huddle-notes/mia.md", "- Mia line <!-- by you -->\n");
-        runs.set_recall(Arc::new(|_: &str, _: &Map<String, Value>, _: bool, teammate: &str| format!("RECALL for {teammate}")));
+        put("profiles/b/memory-facts.json", r#"{"version":1,"facts":[{"id":"f_1","topic":"Shop","title":"Opening hours","text":"Nine to six.","by":"you"}]}"#);
+        runs.set_recall(Arc::new(|_: &str, _: &Map<String, Value>, _: bool, ai: &str| format!("RECALL for {ai}")));
         let ai = make(&core, json!({ "status": "in_progress" }));
         assert!(prompt_of(&runs, &ai, None, false).await.0.contains("RECALL for claude"));
         let mia = make(&core, json!({ "status": "in_progress", "teammate": "mia" }));
-        assert!(prompt_of(&runs, &mia, None, false).await.0.contains("RECALL for mia"));
+        assert!(prompt_of(&runs, &mia, None, false).await.0.contains("RECALL for claude"), "whoever sits there: the AI it runs on");
 
         // A fresh chat in Review: in the first message only.
         let review = make(&core, json!({ "status": "review", "runCount": 1, "teammate": "mia" }));
         let (first, _) = prompt_of(&runs, &review, Some(act("Hi")), false).await;
-        assert!(first.contains("- Shared line\n- Ask first") && first.contains("# What only @mia learned") && first.contains("- Mia line"), "{first}");
-        assert!(!first.contains("Claude line"), "{first}");
+        assert!(first.contains("- Shared line\n- Ask first") && first.contains("- [f_1] Opening hours"), "{first}");
+        assert!(!first.contains("Nine to six"), "{first}");
         let (next, _) = prompt_of(&runs, &review, Some(act("And?")), true).await;
-        assert!(!next.contains("Shared line") && !next.contains("Mia line"), "{next}");
+        assert!(!next.contains("Shared line") && !next.contains("Opening hours"), "{next}");
         // The user's message to a tool ticket: the user is there.
         let main = make(&core, json!({ "main": true, "status": "in_progress" }));
         let tool = make(&core, json!({ "tool": true, "parentId": main, "kind": "build", "status": "in_progress" }));
         let (p, _) = prompt_of(&runs, &tool, Some(act("Why did you stop?")), false).await;
-        assert!(p.contains("- Ask first") && p.contains("- Claude line") && !p.contains("RECALL"), "{p}");
+        assert!(p.contains("- Ask first") && p.contains("[f_1]") && !p.contains("RECALL"), "{p}");
         // Planning has it in the block of its first prompt: not twice.
         let plan = make(&core, json!({ "status": "planning" }));
         let refine = Chat { text: "Plan it".into(), mode: "refine".into(), user: true, ..Default::default() };

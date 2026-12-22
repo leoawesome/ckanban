@@ -9,7 +9,6 @@ use super::ai_rows::runs_on;
 use super::first::needs_first;
 use super::gallery;
 use super::jsv::Obj;
-use super::notes::Scope;
 use super::presets;
 use super::store::{Fail, Team};
 use crate::provider::choice::{self, AiInfo};
@@ -53,7 +52,7 @@ pub fn faces(root: &std::path::Path) -> Map<String, Value> {
     v.and_then(|v| v.as_object().cloned()).unwrap_or_default()
 }
 
-fn one(p: &Obj, ais: &[AiInfo], faces: &Map<String, Value>, work: &Work, default: Option<&str>, learned: usize) -> Value {
+fn one(p: &Obj, ais: &[AiInfo], faces: &Map<String, Value>, work: &Work, default: Option<&str>) -> Value {
     let name = text(p, "name").unwrap_or("");
     let ai = text(p, "provider").and_then(choice::ai_id).unwrap_or(CLAUDE);
     let model = text(p, "model");
@@ -73,7 +72,6 @@ fn one(p: &Obj, ais: &[AiInfo], faces: &Map<String, Value>, work: &Work, default
         "canWork": work.can,
         "restsTill": work.rests_till,
         "why": work.why,
-        "learned": learned,
         // What the Team page's editor needs for any teammate, an AI's own too (GET /huddle-presets leaves those out).
         "prompt": text(p, "prompt").unwrap_or(""),
         "mode": text(p, "mode").unwrap_or("tagged"),
@@ -119,8 +117,7 @@ impl Team {
             .iter()
             .map(|p| {
                 let name = text(p, "name").unwrap_or("");
-                let learned = if who.personal { 0 } else { self.read_notes(slug, name, Scope::General).len() + self.read_notes(slug, name, Scope::Repo).len() };
-                let mut out = one(p, &ais, &faces, &self.work_of(p), default.as_deref(), learned);
+                let mut out = one(p, &ais, &faces, &self.work_of(p), default.as_deref());
                 if who.personal {
                     out["botId"] = name.into();
                     out["origin"] = p["origin"].clone();

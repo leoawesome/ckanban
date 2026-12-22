@@ -1,7 +1,7 @@
 // Outside-in contract, the rest of the huddle room and the team: brief, a participant's status (and lessons), adding
 // participants, mode, stop and restart one, close-request, seen, learnings (a helper's proposed teammate: edit, save,
 // discard), inviting another ticket, starts requested in chat, what the board learned
-// (`/learned`), role notes (`/huddle-notes`) and `/api/team-usage`. huddle.test.ts covers presets, squads, start,
+// (`/learned`) and `/api/team-usage`. huddle.test.ts covers presets, squads, start,
 // posts, findings, hand-ins, close and the budget stop. See contracts/api.md ("Team", "Huddles", "System and misc").
 //
 // The start tool needs a real host run, so it gets its own daemon whose fake Claude runs in `call` mode:
@@ -70,14 +70,14 @@ describe("huddle room", () => {
     const active = await d.api("POST", `${base}/huddles/${h.id}/status`, { status: "active" }, reviewer);
     expect(["idle", "working"]).toContain(active.data.status);
     expect(active.data.statusReason).toBeNull();
-    // Lessons go with done, from helpers only; they wait in the board's pile (Team, Learned).
+    // Lessons go with done, from helpers only; they wait in the board's pile until a second meeting says the same.
     expect((await d.api("POST", `${base}/huddles/${h.id}/status`, { status: "active", lessons: [{ text: "x" }] }, reviewer)).status).toBe(400);
     const lesson = "Check the login page on a phone before saying done.";
     const done = await d.api("POST", `${base}/huddles/${h.id}/status`, { status: "done", reason: "reviewed", lessons: [{ text: lesson, evidence: "it broke" }] }, reviewer);
     expect(done.data).toMatchObject({ status: "done", statusReason: "reviewed" });
     expect(messages(h.id).at(-1).text).toStartWith("@reviewer is done: reviewed. It noted 1 lesson for future huddles");
-    await until(async () => JSON.stringify((await d.api("GET", `${base}/learned`)).data.watching).includes(lesson), 20_000, "the lesson in the pile");
-    expect(existsSync(join(d.home, "learned", "pile.json"))).toBe(true);
+    await until(async () => existsSync(join(d.home, "learned", "pile.json")) && readFileSync(join(d.home, "learned", "pile.json"), "utf8").includes(lesson), 20_000, "the lesson in the pile");
+    expect((await d.api("GET", `${base}/memory`)).text).not.toContain(lesson);
 
     // Adding participants: the user, @main or a lead; a helper can't.
     expect((await d.api("POST", `${base}/huddles/${h.id}/participants`, { preset: "qa" }, reviewer)).status).toBe(403);
@@ -233,8 +233,10 @@ describe("team", () => {
   test("learned: the view, ?count=1 and seen; only the user changes it", async () => {
     const v = await d.api("GET", `${base}/learned`);
     expect(v.status).toBe(200);
-    expect(v.data).toMatchObject({ saved: expect.any(Array), cleaned: expect.any(Array), watching: expect.any(Array), newCount: expect.any(Number) });
-    expect("tidyAt" in v.data).toBe(true);
+    expect(v.data).toMatchObject({ changes: expect.any(Array), newCount: expect.any(Number), cleaning: false, cleanError: null });
+    expect("cleanedAt" in v.data).toBe(true);
+    // The handle of the teammate with the small background jobs, which the page names.
+    expect(v.data.cleaner).toBe("pip");
     const count = await d.api("GET", `${base}/learned?count=1`);
     expect(count.data).toEqual({ newCount: v.data.newCount });
     expect((await d.api("POST", `${base}/learned/seen`, {}, { [RUN]: `${SLUG}/t_1` })).status).toBe(403);
@@ -244,40 +246,6 @@ describe("team", () => {
     expect(readJson(join(d.home, "learned", "pile.json")).seen[SLUG]).toEqual(expect.any(String));
     expect((await d.api("POST", `${base}/learned/changes/nope/undo`, {})).status).toBe(404);
     expect((await d.api("GET", `${base}/learned/whatever`)).status).toBe(404);
-  });
-
-  test("role notes: GET /huddle-notes and PUT one role's notes in one scope, written as Markdown", async () => {
-    const empty = await d.api("GET", `${base}/huddle-notes`);
-    expect(empty.status).toBe(200);
-    expect(typeof empty.data.cap).toBe("number");
-    expect(typeof empty.data.notes).toBe("object");
-
-    const put = await d.api("PUT", `${base}/huddle-notes/reviewer/general`, { notes: [{ text: "Read the tests first." }, { text: "Name the file.", by: "qa-1", date: "2026-11-10", huddle: "h_abc" }] });
-    expect(put.status).toBe(200);
-    expect(put.data).toEqual([
-      { text: "Read the tests first.", by: "you", date: null, huddle: null },
-      { text: "Name the file.", by: "qa-1", date: "2026-11-10", huddle: "h_abc" },
-    ]);
-    const general = readFileSync(join(d.home, "huddle-notes", "reviewer.md"), "utf8");
-    expect(general).toStartWith("# Huddle notes: role reviewer, all repos\n<!-- ");
-    expect(general).toContain("\n\n- Read the tests first. <!-- by you -->\n- Name the file. <!-- from @qa-1, 2026-11-10, huddle h_abc -->\n");
-    expect(general.endsWith("-->\n")).toBe(true);
-    const repo = await d.api("PUT", `${base}/huddle-notes/_all/repo`, { notes: [{ text: "This repo has no git." }] });
-    expect(repo.status).toBe(200);
-    // What every teammate on one board knows is the board's own file (the Memory's shared part).
-    expect(repo.data).toEqual([{ text: "This repo has no git.", by: "you", date: null, huddle: null, replies: false }]);
-    expect(readFileSync(join(d.home, "profiles", SLUG, "learned-rules.md"), "utf8")).toEndWith("\n\n- This repo has no git. <!-- by you, for all runs -->\n");
-    expect(existsSync(join(d.home, "profiles", SLUG, "huddle-notes", "_all.md"))).toBe(false);
-
-    const all = (await d.api("GET", `${base}/huddle-notes`)).data.notes;
-    expect(all.reviewer.general.map((n: any) => n.text)).toEqual(["Read the tests first.", "Name the file."]);
-    expect(all._all.repo.map((n: any) => n.text)).toEqual(["This repo has no git."]);
-
-    expect((await d.api("PUT", `${base}/huddle-notes/reviewer/everywhere`, { notes: [] })).status).toBe(400);
-    expect((await d.api("PUT", `${base}/huddle-notes/Bad Role!/general`, { notes: [] })).status).toBe(400);
-    expect((await d.api("PUT", `${base}/huddle-notes/reviewer/general`, { notes: [{ text: " " }] })).status).toBe(400);
-    expect((await d.api("PUT", `${base}/huddle-notes/reviewer/general`, { notes: "x" })).status).toBe(400);
-    expect((await d.api("PUT", `${base}/huddle-notes/reviewer/general`, { notes: [] }, { [AGENT]: "h_x/qa/tok" })).status).toBe(403);
   });
 
   test("GET /api/team-usage counts each teammate's and squad's huddles", async () => {

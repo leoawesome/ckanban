@@ -1346,24 +1346,16 @@ Prefix `/api/profiles/:slug`. Writes here refuse `x-ckanban-run` and `x-ckanban-
 | PUT | `/huddle-templates/:name` | same | 200 | 403, `HuddleError` |
 | DELETE | `/huddle-templates/:name` | query `scope?` | 200 `{reset, templates}` | 403, 404 not at this level, 409 a built-in |
 | POST | `/squads` | `{squad, scope?, replace?, card?: {ticketId, uuid} \| {huddleId, learningId}}` | 201 `{squad, teammates, ...}`; a ticket card is marked saved | 403, 400 bad card, 404 card ticket, 409 name taken without `replace` |
-| GET | `/learned` | query `count=1` | 200 `Learner.view()` `{saved, cleaned, watching, newCount, tidyAt}`, or `{newCount}` with `count=1` | |
-| POST | `/learned/seen` | | 200 view (writes `learned/pile.json` `seen[<slug>]`, `newCount` 0) | 403, `LearnError` |
-| POST | `/learned/changes/:id/undo` | | 200 result | 403, `LearnError` |
-| POST | `/learned/changes/:id/redo` | | 200 result | 403, `LearnError` |
-| POST | `/learned/lessons/:id/save` | | 200 result | 403, `LearnError` |
-| POST | `/learned/lessons/:id/drop` | | 200 result | 403, `LearnError` |
-| POST | `/learned/lessons/:id/keep` | | 200 result | 403, `LearnError` |
-| GET | `/huddle-notes` | | 200 `{notes, cap}` | |
-| GET | `/memory` | | 200 `{lines, teammates, cap, maxLength}`: what every teammate knows (see "Memory" below) | 404 board |
-| GET | `/memory/:name` | | 200 `{name, lines, cap, maxLength}`: what only that teammate learned | 400 not a name, 404 board |
-| POST | `/memory/:name` | `{text, scope?, withUser?}`; or a line as DELETE gave it back (`source` and `date` with it), to put it back | 201 the line | 403 run/huddle header, 400 empty, over `maxLength` (never cut) or bad scope, 409 already there |
-| PUT | `/memory/:name/:id` | `{text?, withUser?}` | 200 the line (a new `id` when its text changed) | same, 404 gone or changed meanwhile |
-| DELETE | `/memory/:name/:id` | | 200 the line that is gone | 403, 404 |
-| PUT | `/huddle-notes/:role/:scope` | `{notes: [{text, by?, date?, huddle?}]}`; `scope` `general` (root `huddle-notes/<role>.md`) or `repo` (`profiles/<slug>/huddle-notes/<role>.md`) | 200 the saved list `{text, by, date, huddle}` (`by` defaults to `you`; a bad date or huddle id becomes null) | 403, 400 bad role, scope, empty note or notes not a list |
-
-`/huddle-notes/_all/repo` is the board's own file (`learned-rules.md`) since Dec 2026, so its answer also has a line's
-`replies` and `ticket` when it has them; a PUT keeps those of lines it doesn't name them for. A text over 600 characters
-is a 400.
+| GET | `/learned` | query `count=1` | 200 `{changes, newCount, cleanedAt, cleaning, cleanError, cleaner}` (see "Changes and the clean-up"), or `{newCount}` with `count=1` | |
+| POST | `/learned/seen` | | 200 the same (writes `learned/pile.json` `seen[<slug>]`, `newCount` 0) | 403 |
+| POST | `/learned/clean` | | 200 the same with `cleaning: true`: the clean-up of this board's memory and of the one for all boards started in the background (one that is running goes on) | 403 |
+| POST | `/learned/changes/:id/undo` | | 200 the change | 403, 404 no such change, 409 already undone or it can't be |
+| POST | `/learned/changes/:id/redo` | | 200 the change | same |
+| GET | `/memory` | | 200 `{rules, facts, claude, cap, ruleMax, factMax, titleMax, topicMax}` (see "Memory" below) | 404 board |
+| GET | `/memory/:id` | | 200 the line with its whole `text`: a rule, a fact or a file of Claude's own memory (`c_...`). Opened by a teammate it counts (`opened`) | 404 board or line |
+| POST | `/memory` | `{kind?, text, title?, topic?, scope?}` (`kind` `rule` (default) or `fact`, `scope` `board` (default) or `all`) | 201 the line, with `changeId` and `moved` | 403 (see "Who may change it"), 400 empty, over the limit (never cut) or a bad field, 409 the memory says it already |
+| PUT | `/memory/:id` | any of `{text, title, topic, kind, scope, withUser}`; another `kind` or `scope` moves it there | 200 the line (a rule has a new `id` when its text changed), with `changeId` and `moved` | same, 404 gone or changed meanwhile |
+| DELETE | `/memory/:id` | | 200 the line that is gone, with `changeId` | 403, 404 |
 
 ### One list of teammates
 
@@ -1529,30 +1521,65 @@ Its jobs and desks get somebody else first, in one step with the deletion. `GET 
   in any order; a squad deleted, made new or filled up since stays. Possible
   for 30 days, while nobody new has the name. A message a deleted teammate hadn't read goes to whoever takes the desk
   (or to it again after Undo). One that waits for a visitor who was deleted stays held with a line that says so (its stub
-  has `gone: true`, Send now is 409) and waits as before after Undo. Somebody new under the name starts with nothing learned.
+  has `gone: true`, Send now is 409) and waits as before after Undo. What the board remembers is shared, so nothing of it goes with a deleted teammate.
 - User only, like every write here; nothing the board started may, with or without its run header.
 
 ### Memory
 
-What the teammates remember is one memory in two parts: what every teammate knows (`:name` is `_all`: the board's lines,
-then the ones for all boards) and what only one teammate learned. A line:
+A board has one memory, which every teammate on it gets, and there is one more for all boards. Both have two kinds of
+lines. **Rules** say how to work and are in every prompt in full. **Facts** say what is true about the project: only
+their titles are in the prompt, by topic, and a teammate opens the ones it needs (`GET /memory/:id`, MCP `open_memory`).
 
 ```json
-{"id": "3f9a1c20b7de", "text": "Run the tests before saying done.", "scope": "board",
+{"id": "3f9a1c20b7de", "kind": "rule", "text": "Run the tests before saying done.", "scope": "board",
  "source": {"kind": "ticket", "by": "board", "ticket": "t_20261217_ab12", "huddle": null}, "date": "2026-12-17", "withUser": false}
+{"id": "f_mxyx6gcu", "kind": "fact", "topic": "Prices", "title": "Kitchen rates per foot", "text": "...", "scope": "board",
+ "source": {"kind": "user", "by": "you", "ticket": null, "huddle": null}, "date": "2026-12-20", "opened": 4}
 ```
 
-- `scope`: `board` (this board) or `all` (every board). `POST` defaults to `board`.
-- `source.kind`: `user` (the user wrote it), `teammate` (`by` is who), `meeting` (`huddle`), `ticket` (`ticket`), or
-  `older` for a line from before sources were kept.
-- `withUser`: only for runs the user talks to. Other runs don't get the line.
-- `teammates`: `[{name, learned}]`, only those who learned something. `cap`: how many lines of one file reach a run
-  (30). `maxLength`: the longest line (600 characters); a longer one is refused, never cut.
+- `rules`: this board's first, then the ones for all boards, newest first. `ruleMax` 200 characters; a line from before
+  that limit stays whole until it is edited or cleaned up. `cap` 30 rules per memory: a rule over it is never lost, the
+  oldest one becomes a fact (`moved`, in the answer of the change that did it, lists them).
+- `facts`: `factMax` 4,000 characters, `titleMax` 120, `topicMax` 40. Without a title it gets its first sentence.
+  `opened`: how often a teammate opened it.
+- `scope`: `board` (this board) or `all` (every board).
+- `source.kind`: `user` (the user wrote it), `chat` (a teammate saved it because the user said so, `ticket` is where),
+  `teammate` (`by` is who), `meeting` (`huddle`), `ticket` (a correction the board learned), or `older` for a line from
+  before sources were kept.
+- `withUser`: a rule only for runs the user talks to. Other runs don't get it.
+- `claude`: Claude Code's own memory of this project (`<Claude's settings folder>/projects/<project>/memory/*.md`,
+  `MEMORY.md` left out), `[{id, kind: "claude", title, about, opened}]`, `[]` when there is none. The board only ever
+  reads these files, only inside that folder (a link out of it isn't followed), and has no way to change one.
 
-<a id="from-the-user"></a>Who may change it (here and with `PUT /huddle-notes`): the user's browser or phone, or a program on this Mac the board
+**Which run gets it.** Every conversation gets the rules and the titles once, at its start: tickets, tasks, planning
+chats, schedules, visitors in a ticket chat, meeting seats and floating chats. Meeting seats and unattended tasks go
+without the `withUser` rules; a schedule's ticket gets them, as it reports to the user. A teammate that isn't Claude also
+gets the titles of Claude's own memory; Claude has them already. Small background calls (titles, notes, learning) get none.
+
+**Who may change it.** The user (as below). A teammate only in a reply to a message the user typed (its chat pass, MCP
+`change_memory`); a run nobody talks to, a meeting seat, a schedule, a job or a program from outside gets a 403.
+
+#### Changes and the clean-up
+
+`changes`: the newest 100 changes of this board's memory and of the one for all boards, newest first:
+`{id, at, kind, slug, text, old, why?, where?, by?, ticket?, sources?, moved?, undoneAt?, undo}`. `kind` is `added`,
+`edited`, `forgot` (by hand or in a chat), `saved` (learned from a correction or a meeting), `merged`, `shortened`,
+`to_fact`, `renamed`, `removed` (the clean-up), `moved` (over the limit), `clash`, or `rewrote` and `sharpened` from
+before Dec 2026. `undo`: whether it can be taken back. Undo changes only the lines that change touched, so what came
+later stays; it never waits for a clean-up that is going on. A `clash` changes nothing: two rules say opposite things and one of them would let a teammate send, post,
+pay or delete without asking, so both stay until the user settles it. `newCount`: learned lines since the user last
+looked, at most 7 days old.
+
+The clean-up runs once a week, and for one board with `POST /learned/clean`. The teammate with the small background jobs
+does it (`cleaner`, its handle). It merges repeats, shortens long rules (the old words stay as a fact), turns narrow
+rules into facts, gives facts better titles and removes a line only when another line says it, a newer one replaced it or
+its own date has passed. It never removes what the user wrote and never loosens a rule about asking first. `cleanedAt`:
+the last one; `cleanError`: why the last one by hand stopped.
+
+<a id="from-the-user"></a>The user means: the user's browser or phone, or a program on this Mac the board
 didn't start (the user's own terminal). Anything the board started (a run, a job's command, a check script, a floating
 chat, the board's Terminal panel) gets a 403, with or without its run header. The same check guards every change of the teammates and squads
-(`/huddle-presets`, `/huddle-templates`, `/squads`, `/teammates/default`, `/teammate-gallery/:name`, a huddle's `learnings/:id`, `/learned/changes|lessons/...`) and, on a ticket,
+(`/huddle-presets`, `/huddle-templates`, `/squads`, `/teammates/default`, `/teammate-gallery/:name`, a huddle's `learnings/:id`, `/learned/clean`, `/learned/changes/...`) and, on a ticket,
 `POST desk/...`, `POST limit`, `POST handoff` and `POST`/`PATCH`/`DELETE queued/:id`; and a `PATCH` that changes the board's AI
 (`PATCH /api/profiles/:p` with a `provider` other than the one it has: 403 "only the user can change the board's AI (who works
 its new tickets)", also with a run's or huddle helper's header) or sends a ticket's `provider` (403 "only the user can change
@@ -1567,12 +1594,6 @@ open, and a browser's first request on a connection (any request with `Origin`, 
 agent) starts the look at once, so later clicks on it don't wait. A look that finds nobody, or is too slow (3 s, then once
 more 30 s), isn't kept; too slow twice refuses. `CKANBAN_CALLER_LOOKUP_DELAY_MS` (contract tests only) makes every look
 wait that long first.
-
-Which run gets it: every run gets the first part and its own teammate's second part, once, at the start of its
-conversation. A ticket's teammate is who sits at its desk (see "One list of teammates"; on a board without teammates the
-AI that works it: `claude`, `codex`...). Tickets,
-tasks, planning chats, schedules, visitors in a ticket chat, meeting seats and floating chats all get it. Meeting seats
-and unattended tasks go without the `withUser` lines; a schedule's ticket gets them, as it reports to the user. Small background calls (titles, notes, learning) get none.
 
 ### Teammates: AI, model and effort, and the gallery
 
@@ -2610,12 +2631,13 @@ Responses are 200, errors are {error} (403 for caller, 409 for changed revisions
 * /:id/preview {revision,profile} returns {revision,profile,from,to} with both access objects.
   /:id/save {revision,profile,confirm} takes that entire preview as confirm for Agent changes. Returns
   {id,revision}. Refresh after success or a conflict. Existing runs and explicit assignments keep their settings.
-* Snapshot is {botId,board,soul,memory,boardSoul,boardMemory,cutoff}. Each page is {revision,text}.
-  /:id/edit and /:id/forget take {page,revision,text} with the resulting whole page (64,000 bytes max).
+* Snapshot is {botId,board,soul,boardSoul,cutoff}. Each page is {revision,text}: the instructions only this teammate gets.
+  What it remembers is the shared memory ("Memory" above).
+  /:id/edit and /:id/forget take {page,revision,text} (page soul or boardSoul) with the resulting whole page (64,000 bytes max).
   /:id/history {page,before?} returns {changes:[{revision,text,at,kind}],next}, ten newest first, opaque next
   or null. /:id/undo {page,revision,target} reverses a change by its resulting revision within the last 20
   changes, preserving later independent appended lines. Overlapping edits fail. Writes return the new page.
-  Manual changes and Undo move the source cutoff forward. Forget keeps history available for deliberate Undo.
+  A change moves the cutoff forward. Forget keeps history available for deliberate Undo.
 * /:id/message {text} returns a quick chat view or {accountBlock}. Chat in profile is null before first send.
   A preflight block leaves the draft unsent. After acceptance the exact question stays in history even if
   the Agent stops, fails or reaches a limit. Its assistant slot has incomplete:true until success. When idle,
@@ -2623,8 +2645,7 @@ Responses are 200, errors are {error} (403 for caller, 409 for changed revisions
   This starts a fresh session with the currently selected Agent. A stale token returns 409. Sending a new
   question instead keeps the previous incomplete pair in history and retires its retry token.
   Wait for activity.idle before sending again. Activity.cursor counts successful home exchanges on this board.
-  The Memory cursor is the one-based completion number (zero initially), independent of display positions.
-  Each completed file keeps the original sourceMs across attempts. Incomplete pairs never enter handover or upkeep.
+  Each completed file keeps the original sourceMs across attempts. Incomplete pairs never enter the handover.
   Use the owner's GET /api/profiles/:slug/chats/:chatId/conversation?before=N&limit=N for {entries,start,total}
   (up to 40 messages, use start as next before). Ordinary Stop and connection cards work. Changing the home
   Agent goes through the profile. Homes stay out of the Ask list and cannot be converted, forked or rewound.
@@ -2638,7 +2659,7 @@ These rules take precedence over the older teammate rules while the personal reg
 * `GET teammates` returns `{teammates,default,defaultProblem,coreAgent,coreRevision,boardOverride,needsFirst,legacyOwners,jobs}`. Only `teammates` may be picked. The default comes first. Search `label`, `handle` and `does` locally. `name` and `botId` both hold the permanent 32-character lowercase hex ID. Use `handle` for @mentions. The nullable `origin` links an imported face to the original bot, even after changing providers. Use the ID for face edits. Agent name and face writes return 409. `runsOn.{ai,model,effort}` describes the board's effective choice. `canWork`, `restsTill` and `why` show availability. Keep resting bots visible. Filter default choices by `eligibleDefault` and small jobs by `outsideJobs.can`. Alerts also allow `outsideJobs.alerts`. Display `defaultProblem` when set. Never select the first result in place of a stale default.
 * A fresh installation starts empty with `needsFirst:true`. Use `POST teammates/first` with `{ai,name?}` to choose one, then add others explicitly. An upgrade imports saved global aiOf teammates only. Connecting software never adds a teammate. An intentionally emptied list stays empty. Show Add bot in either case. Use the bot home create and preview/save flow above for the full profile. The flat equivalent for approved creation is `POST teammates/create` with `{scope:"global",name,provider,label?,does?,model?,effort?,revision?}`. The response is 201 with `{created:true,teammate:{name,botId,handle,...}}`. A gallery role is a separate object.
 * `POST teammates/manage` accepts `{action:"edit",scope:"global",name:botId,revision:coreRevision,settings:{handle?,label?,does?,provider?,model?,effort?}}`. Agent fields may only repeat the saved global values. A provider, model or effort change (including clearing a setting) rejects the entire edit with 409, including through `manage_teammate`. The owner must use `POST bot-homes/:id/preview` and send the current result as `confirm` to `POST bot-homes/:id/save`. A connection change can invalidate confirmation even at the same revision. Use the same envelope with action `rename` and `newName`, or `hide` or `restore`. These return Team. Hiding keeps all assignments. For ID display on historical rows use `legacyOwners[]` with `name,label,hidden`. A historical name has hidden=false. Only hidden=true entries support restore. A saved owner absent from both lists needs a new choice. Never match a label to an owner.
-* `POST teammates/default` takes `{scope:"core"|"board"|"inherit",name:botId,expected:{coreRevision,boardOverride,default}}`. Omit name for inherit. Core accepts `boardOverride` as a second optional ID or null. Use `PUT jobs` with `{scope,jobs:{alerts:botId,small:botId}}`. Existing jobs keep their saved owners. The outside-text restriction still applies. An unavailable or missing explicit owner stops the affected job.
+* `POST teammates/default` takes `{scope:"core"|"board"|"inherit",name:botId,expected:{coreRevision,boardOverride,default}}`. Omit name for inherit. Core accepts `boardOverride` as a second optional ID or null. Use `PUT jobs` with `{scope,jobs:{alerts:botId,small:botId}}`. Existing jobs keep their saved owners. With nobody picked, `small` is done by the board's default, or by the default for all boards when the board's own is on an AI that takes such jobs only when picked (Codex, Grok). The outside-text restriction still applies. An unavailable or missing explicit owner stops the affected job.
 * Pass `teammate:botId` to ticket creation, task creation, schedule creation and taskModels rows. Desk carry takes `who:botId`. Ordinary chats take `ai:"teammate:<botId>"`. Linking a Claude conversation requires a teammate using Claude. A provider alone cannot assign or hand off work. Historical provider references resolve only through an immutable origin link. An unpinned named schedule resolves its Agent on every fire. A pinned schedule stops on a conflict. A schedule may keep its existing archived name during an edit. A missing owner or pin blocks a fire before a ticket is saved.
 * Read the response's `error` for refusals. 400 covers malformed fields, an invalid schedule or taskModels pick, or an incompatible linked session provider. 403 keeps the existing access checks. 404 covers an unknown ticket or task owner. 409 covers a changed revision, duplicate profile, stale default, ambiguous Agent, unavailable job or missing task setting. Reload before retrying a stale pick. Schedules also expose `teammateGone`, `lastError` and the fire history. No action should retry without the user's chosen owner.
 
@@ -2646,33 +2667,29 @@ These rules take precedence over the older teammate rules while the personal reg
 
 Use the same permanent id in Team and Schedules. POST JSON to
 `/api/profiles/:slug/bot-homes/:id/routines`. Owner browser, phone or standalone local owner process only.
-On POST `bot-homes/create`, optional `routines:{look:{enabled,cadence},memory:{enabled,cadence}}` beside
-profile sets either or both before publication. All fields optional. Defaults are both enabled, look
-`4h` (weekdays 08,12,16,20), memory `daily` (03). Other local choices are `2h` (08 through 20 on weekdays),
-`morning` (08 weekdays) and memory `weekly` (Monday 03). One local wall slot survives a repeated hour.
-Sleep coalesces missed checks into one. Changing settings skips catch-up. Memory waits for this bot to be idle across all boards.
-Ticket runs, guest visits, quick chats, home replies and each active huddle seat count by permanent bot ID.
-Other bots can keep working. Run now returns 400 with `Wait until idle` while this bot works.
-If activity or notes change during a draft, the board gets an error in history, keeps its cursor and
-discards the draft. A deferred due slot stays eligible on the next idle tick.
+On POST `bot-homes/create`, optional `routines:{look:{enabled,cadence}}` beside
+profile sets it before publication. All fields optional. Look around is on, `4h` (weekdays 08,12,16,20).
+Other local choices are `2h` (08 through 20 on weekdays) and `morning` (08 weekdays). `memory` (Memory upkeep,
+until Dec 2026) is accepted from an older page and ignored: the board cleans its one shared memory. One local wall slot survives a repeated hour.
+Sleep coalesces missed checks into one. Changing settings skips catch-up.
 
-* Send {} to view. Response `{revision,hasChat,access,sources,look,memory,suggestions}`. Settings and running
+* Send {} to view. Response `{revision,hasChat,access,sources,look,suggestions}`. Settings and running
   state are shared. Chat eligibility, access (as in the profile), history and suggestions belong to this board.
   Each job returns `{enabled,cadence,next,slot?,running,last,history}`. Next is ISO with offset or null when
   paused or awaiting first completed chat. Slot is the last reserved local date and time. Last and history
   are null until recorded. History holds the latest 20 rows, newest first, with `at,finished?,manual?,slot?,
   agent?:{provider,model,effort},sources?:string[],usage?:{model,cost_usd,tokens},count?,target?,error?`.
-  Times are ISO. Count is saved suggestions or facts. A null cost or token count was unavailable.
+  Times are ISO. Count is saved suggestions. A null cost or token count was unavailable.
   Interrupted Look around checks report zero saved suggestions and an error. History includes measured
   usage once when recoverable. If the call may have run but usage is unknown, the error says so and
   usage is absent. Interrupted slots do not automatically repeat.
-* Send `{action:"check"}` for the view plus `modes:{look,memory,outside}`. Each value is null on
+* Send `{action:"check"}` for the view plus `modes:{look,outside}`. Each value is null on
   success or a reason. This probes the selected program without sending content. Actual runs recheck isolation.
-* Send `{action:"set",revision,job:"look"|"memory",settings:{enabled?,cadence?}}`. Use this endpoint's revision.
+* Send `{action:"set",revision,job:"look",settings:{enabled?,cadence?}}`. Use this endpoint's revision.
   Send `{action:"run",job}` to queue the enabled job, current board first, then other boards with a home chat.
   Poll view while running. Set, run and dismiss return the view. Errors use {error}, 400 invalid, paused, busy
   or no chat, 403 access, 409 changed. Check last.error after execution. No automatic Agent substitution.
-* `sources:{look:string[],memory:["home"],connections:string[],details}`. Look lists usable local IDs
+* `sources:{look:string[],connections:string[],details}`. Look lists usable local IDs
   (`board`, `project`). Connections lists usable connection IDs. Details and `look.history[].details`
   are arrays of `{kind:"local"|"connection",id,available:boolean,error:string|null}`. Match connection
   names by ID. View checks local access and includes the last read error. Only Run or the timer reads
@@ -2695,13 +2712,6 @@ discards the draft. A deferred due slot stays eligible on the next idle tick.
   `{action:"dismiss",key}` removes that suggestion. `{action:"draft",key}` returns
   `{profile,teammate,title,body,source,reference}` for editable New ticket. Only the user submits.
   Neither action creates or starts work.
-* Upkeep uses up to 20 completed owner turns or 40,000 characters per board since its cursor and cutoff.
-  A turn that exceeds the remaining space waits intact for the next batch. Privacy, role and
-  outside-content rules apply to whole messages. A single turn over 40,000 Unicode scalar values
-  stays in chat and is skipped in full. The run lists skipped completion numbers in memory.last.error
-  and history, even when later messages yield additions. Failed drafts leave the cursor unchanged.
-  Only boardMemory gets additions. For target use home /history and /undo above with page boardMemory,
-  current page revision and target from the run. Refresh after manual edits. No shared learner writes.
 
 Standalone `ckanban ticket routines ID '[JSON object]'` (omit the final argument to view) and MCP
 `bot_routines` (same body plus id and optional profile) use this endpoint. Board runs cannot operate it.

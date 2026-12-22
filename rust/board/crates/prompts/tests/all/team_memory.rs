@@ -1,12 +1,12 @@
-//! The teammates' memory (`team::memory`): the one-time move of a board's Notes for all, what a run gets, the routes of
-//! the Memory screens, and a teammate's own lines when it is renamed, deleted and put back.
+//! The shared memory (`team::memory`): the one-time moves into it, what a run gets, the routes of the Memory page, the
+//! log of changes, and a teammate's own lines when it is renamed, deleted and put back.
 
 use std::fs;
 use std::path::Path;
 
 use ckanban_board_prompts::team::layers::Level;
 use ckanban_board_prompts::team::notes::{Scope, parse_notes};
-use ckanban_board_prompts::team::{Team, memory, routes};
+use ckanban_board_prompts::team::{Team, facts, memory, routes};
 use ckanban_core::DataDir;
 use serde_json::{Value, json};
 
@@ -39,15 +39,19 @@ impl World {
     fn texts(&self, f: &str) -> Vec<String> {
         parse_notes(&self.get(f)).into_iter().map(|n| n.text).collect()
     }
-    fn call_as(&self, method: &str, path: &str, body: Value, from_run: bool) -> (u16, Value) {
+    fn facts(&self, scope: Scope) -> Vec<facts::Fact> {
+        facts::read(&facts::file(&self.dir, "b", scope)).unwrap()
+    }
+    /// `chat`: None is the page, Some(None) a run nobody talks to, Some(Some(ticket)) a reply to what the user typed.
+    fn call_as(&self, method: &str, path: &str, body: Value, chat: Option<Option<&str>>) -> (u16, Value) {
         let parts: Vec<String> = format!("profiles/b/memory{path}").split('/').map(String::from).collect();
         assert!(routes::claims(method, &parts));
         let body = if body.is_null() { Vec::new() } else { body.to_string().into_bytes() };
-        let a = routes::answer(&self.team, &routes::Call { method, parts: &parts, scope: None, from_run, body: &body });
+        let a = routes::answer(&self.team, &routes::Call { method, parts: &parts, scope: None, from_run: chat.is_some(), by_ai: chat.is_some(), chat: chat.flatten().map(String::from), body: &body });
         (a.status, a.value)
     }
     fn call(&self, method: &str, path: &str, body: Value) -> (u16, Value) {
-        self.call_as(method, path, body, false)
+        self.call_as(method, path, body, None)
     }
 }
 
@@ -122,35 +126,35 @@ fn a_board_file_that_cant_be_read_is_never_written_over() {
     assert!(memory::move_shared(&w.dir, "b").is_err());
     assert_eq!(fs::read(w.dir.root.join(RULES)).unwrap(), [0xff, 0xfe, b'x']);
     assert!(w.has(ALL));
-    assert!(memory::for_run(&w.dir, "b", None, false).contains("- B"), "runs still get the lines of a board that couldn't move");
-    assert_eq!(w.call("POST", "/_all", json!({ "text": "New" })).0, 500);
+    assert!(memory::for_run(&w.dir, "b", "claude", None, false).contains("- B"), "runs still get the lines of a board that couldn't move");
+    assert_eq!(w.call("POST", "", json!({ "text": "New" })).0, 500);
+}
+
+fn fact(id: &str, topic: &str, title: &str, text: &str) -> Value {
+    json!({ "id": id, "topic": topic, "title": title, "text": text, "by": "you", "date": "2026-12-01" })
 }
 
 #[test]
-fn a_run_gets_what_everyone_knows_and_only_its_own_teammates_lines() {
+fn a_run_gets_the_rules_in_full_and_only_the_titles_of_the_facts() {
     let w = world(&["b", "c"]);
     w.put(RULES, "- Board line <!-- from @board, 2026-12-01, for all runs -->\n- Say it plainly <!-- from @board, 2026-12-01, for runs with you -->\n");
     w.put("profiles/c/learned-rules.md", "- Other board <!-- from @board, 2026-12-01 -->\n");
     w.put("huddle-notes/_all.md", "- Everywhere <!-- by you -->\n- board LINE <!-- by you -->\n");
-    w.put("huddle-notes/reviewer.md", "- Reviewer everywhere <!-- by you -->\n- Ask the user first <!-- by you, for runs with you -->\n");
-    w.put("profiles/b/huddle-notes/reviewer.md", "- Reviewer here <!-- by you -->\n");
-    w.put("huddle-notes/qa.md", "- Only qa <!-- by you -->\n");
-    let got = memory::for_run(&w.dir, "b", Some("reviewer"), true);
+    w.put("profiles/b/memory-facts.json", &json!({ "version": 1, "facts": [fact("f_1", "Prices", "Stone tops", "Two kinds only."), fact("f_2", "Shop", "Opening hours", "Nine to six."), fact("f_3", "prices", "Delivery", "Free.")] }).to_string());
+    w.put("memory-facts.json", &json!({ "version": 1, "facts": [fact("f_9", "Mac", "Which shell", "zsh.")] }).to_string());
+    let got = memory::for_run(&w.dir, "b", "codex", None, true);
     let lines: Vec<&str> = got.lines().filter(|l| l.starts_with("- ")).collect();
-    assert_eq!(lines, ["- Board line", "- Say it plainly", "- Everywhere", "- Reviewer here", "- Reviewer everywhere", "- Ask the user first"]);
-    assert!(got.contains("# Lessons learned on this board\n") && got.contains("# What only @reviewer learned\n"));
-    let alone = memory::for_run(&w.dir, "b", Some("reviewer"), false);
-    assert!(!alone.contains("Say it plainly") && !alone.contains("Ask the user first") && alone.contains("- Reviewer here"), "{alone}");
-    // A one-off seat, a teammate with nothing of its own, a name that is none.
-    for who in [None, Some("engineer"), Some("_all"), Some("../x")] {
-        let got = memory::for_run(&w.dir, "b", who, true);
-        assert!(got.contains("- Everywhere") && !got.contains("What only"), "{who:?}: {got}");
-    }
-    assert_eq!(memory::for_run(&world(&["b"]).dir, "b", Some("reviewer"), true), "");
+    assert_eq!(lines, ["- Board line", "- Say it plainly", "- Everywhere", "- [f_1] Stone tops", "- [f_3] Delivery", "- [f_2] Opening hours", "- [f_9] Which shell"]);
+    assert!(got.contains("# Lessons learned on this board\n") && got.contains("# Facts the board knows\n") && got.contains("open_memory") && got.contains("\n\nPrices\n- [f_1]"), "{got}");
+    assert!(!got.contains("Two kinds only") && !got.contains("Other board"), "{got}");
+    assert_eq!(memory::for_run(&w.dir, "b", "claude", None, true), got, "this project has no memory of Claude's own");
+    let alone = memory::for_run(&w.dir, "b", "codex", None, false);
+    assert!(!alone.contains("Say it plainly") && alone.contains("- Board line") && alone.contains("[f_1]"), "{alone}");
+    assert_eq!(memory::for_run(&world(&["b"]).dir, "b", "codex", None, true), "");
     // The cap counts the lines this run may get.
     let many: String = (0..40).map(|i| format!("- Line {i} <!-- from @board, 2026-12-01, {} -->\n", if i < 5 { "for runs with you" } else { "for all runs" })).collect();
     w.put(RULES, &many);
-    let got = memory::for_run(&w.dir, "b", None, false);
+    let got = memory::for_run(&w.dir, "b", "codex", None, false);
     assert!(got.contains("- Line 5\n") && got.contains("- Line 34\n") && !got.contains("- Line 35") && !got.contains("- Line 4\n"), "{got}");
 }
 
@@ -162,17 +166,14 @@ fn a_run_s_memory_is_the_one_of_who_sits_there_else_of_its_ai() {
 }
 
 #[test]
-fn the_memory_routes_list_add_edit_and_forget_lines() {
+fn the_memory_routes_list_add_edit_and_forget_rules() {
     let w = world(&["b"]);
     w.put(RULES, "- From a ticket <!-- from @board, 2026-12-10, ticket t_20261210_ab, for runs with you -->\n- From before <!-- from @board, 2026-11-01, for all runs -->\n- By hand\n");
     w.put("huddle-notes/_all.md", "- From a meeting <!-- from @qa, 2026-11-10, huddle h_a -->\n");
-    w.put("huddle-notes/qa.md", "- One <!-- by you -->\n");
-    w.put("profiles/b/huddle-notes/qa.md", "- Two <!-- by you -->\n");
-    w.put("profiles/b/huddle-notes/empty.md", "# Huddle notes: role empty, this repo\n");
     let (s, v) = w.call("GET", "", Value::Null);
     assert_eq!(s, 200);
-    assert_eq!((&v["cap"], &v["maxLength"], &v["teammates"]), (&json!(30), &json!(600), &json!([{ "name": "qa", "learned": 2 }])));
-    let l = v["lines"].as_array().unwrap();
+    assert_eq!((&v["cap"], &v["ruleMax"], &v["facts"], &v["claude"]), (&json!(30), &json!(200), &json!([]), &json!([])));
+    let l = v["rules"].as_array().unwrap();
     assert_eq!(l.iter().map(|x| (x["text"].as_str().unwrap(), x["scope"].as_str().unwrap(), x["source"]["kind"].as_str().unwrap(), x["withUser"].as_bool().unwrap())).collect::<Vec<_>>(), [
         ("From a ticket", "board", "ticket", true),
         ("From before", "board", "older", false),
@@ -182,77 +183,213 @@ fn the_memory_routes_list_add_edit_and_forget_lines() {
     assert_eq!(l[0]["source"], json!({ "kind": "ticket", "by": "board", "ticket": "t_20261210_ab", "huddle": null }));
     assert_eq!(l[3]["source"], json!({ "kind": "meeting", "by": "qa", "ticket": null, "huddle": "h_a" }));
 
-    // Add: at the top, by the user, for every run unless marked.
-    let (s, a) = w.call("POST", "/_all", json!({ "text": " New \n line ", "scope": "all", "withUser": true }));
-    assert_eq!((s, a["text"].as_str(), a["source"]["kind"].as_str(), a["withUser"].as_bool()), (201, Some("New line"), Some("user"), Some(true)));
+    // Add: at the top, by the user, for every run.
+    let (s, a) = w.call("POST", "", json!({ "text": " New \n line ", "scope": "all" }));
+    assert_eq!((s, a["text"].as_str(), a["source"]["kind"].as_str(), a["kind"].as_str(), a["moved"].clone()), (201, Some("New line"), Some("user"), Some("rule"), json!([])));
     assert_eq!(w.texts("huddle-notes/_all.md"), ["New line", "From a meeting"]);
-    assert_eq!(w.call("POST", "/_all", json!({ "text": "new LINE" })).0, 409);
-    let (s, own) = w.call("POST", "/qa", json!({ "text": "Three" }));
-    assert_eq!(s, 201);
-    assert_eq!(w.texts("profiles/b/huddle-notes/qa.md"), ["Three", "Two"]);
-    assert!(w.get("profiles/b/huddle-notes/qa.md").starts_with("# Huddle notes: role qa, this repo\n"));
+    assert_eq!(w.call("POST", "", json!({ "text": "new LINE" })).0, 409);
 
     // Edit: place, date and source stay; the old id is gone.
     let id = l[0]["id"].as_str().unwrap();
-    let (s, e) = w.call("PUT", &format!("/_all/{id}"), json!({ "text": "Better words" }));
+    let (s, e) = w.call("PUT", &format!("/{id}"), json!({ "text": "Better words" }));
     assert_eq!(s, 200, "{e}");
     assert!(w.get(RULES).contains("- Better words <!-- from @board, 2026-12-10, ticket t_20261210_ab, for runs with you -->\n- From before"));
-    assert_eq!(w.call("PUT", &format!("/_all/{id}"), json!({ "text": "Again" })).0, 404);
+    assert_eq!(w.call("PUT", &format!("/{id}"), json!({ "text": "Again" })).0, 404);
     let id = e["id"].as_str().unwrap();
-    assert_eq!(w.call("PUT", &format!("/_all/{id}"), json!({ "withUser": false })).1["withUser"], false);
-    assert_eq!(w.call("PUT", &format!("/_all/{id}"), json!({ "text": "From before" })).0, 409);
+    assert_eq!(w.call("PUT", &format!("/{id}"), json!({ "withUser": false })).1["withUser"], false);
+    assert_eq!(w.call("PUT", &format!("/{id}"), json!({ "text": "From before" })).0, 409);
 
-    // Forget, and put back as it was.
+    // Forget. Everything so far is in the log, each with the file as it was.
     let before = w.get(RULES);
-    let (s, gone) = w.call("DELETE", &format!("/_all/{id}"), Value::Null);
+    let (s, gone) = w.call("DELETE", &format!("/{id}"), Value::Null);
     assert_eq!((s, w.texts(RULES)), (200, vec!["From before".to_string(), "By hand".into()]));
-    assert_eq!(w.call("DELETE", &format!("/_all/{id}"), Value::Null).0, 404);
-    assert_eq!(w.call("POST", "/_all", gone).0, 201);
-    assert_eq!(w.get(RULES), before);
+    assert_eq!(w.call("DELETE", &format!("/{id}"), Value::Null).0, 404);
+    let log = memory::changes(&w.dir);
+    assert_eq!(log.iter().map(|c| c["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["added", "edited", "edited", "forgot"]);
+    let last = log.last().unwrap();
+    assert_eq!((&last["id"], &last["old"], &last["by"], &last["slug"]), (&gone["changeId"], &json!(["Better words"]), &json!("you"), &json!("b")));
+    assert_eq!(last["edits"][0]["before"], json!(before));
 
-    let (s, v) = w.call("GET", "/qa", Value::Null);
-    assert_eq!((s, v["name"].as_str(), v["lines"].as_array().unwrap().len()), (200, Some("qa"), 3));
-    assert_eq!(v["lines"][0], own);
-
-    // Refusals: a run or a meeting seat, bad input, a name that walks out.
-    for (m, p, b) in [("POST", "/_all".to_string(), json!({ "text": "x" })), ("PUT", format!("/_all/{id}"), json!({ "text": "x" })), ("DELETE", format!("/_all/{id}"), Value::Null), ("POST", "/qa".into(), json!({ "text": "x" }))] {
-        assert_eq!(w.call_as(m, &p, b, true).0, 403, "{m} {p}");
+    // Refusals: a run nobody talks to, bad input, a name that walks out.
+    let id = w.call("GET", "", Value::Null).1["rules"][0]["id"].as_str().unwrap().to_string();
+    let as_is = w.get(RULES);
+    for (m, p, b) in [("POST", String::new(), json!({ "text": "x" })), ("PUT", format!("/{id}"), json!({ "text": "x" })), ("DELETE", format!("/{id}"), Value::Null)] {
+        assert_eq!(w.call_as(m, &p, b, Some(None)).0, 403, "{m} {p}");
     }
-    assert_eq!(w.call_as("GET", "", Value::Null, true).0, 200);
-    for b in [json!({}), json!({ "text": " " }), json!({ "text": 3 }), json!({ "text": "a".repeat(601) }), json!({ "text": "x", "scope": "everywhere" }), json!({ "text": "x", "scope": 3 }), json!({ "text": "x", "withUser": "yes" })] {
-        assert_eq!(w.call("POST", "/_all", b.clone()).0, 400, "{b}");
+    assert_eq!(w.call_as("GET", "", Value::Null, Some(None)).0, 200);
+    for b in [json!({}), json!({ "text": " " }), json!({ "text": 3 }), json!({ "text": "a".repeat(201) }), json!({ "text": "x", "scope": "everywhere" }), json!({ "text": "x", "scope": 3 }), json!({ "text": "x", "kind": "note" }), json!({ "text": "a".repeat(4001), "kind": "fact" })] {
+        assert_eq!(w.call("POST", "", b.clone()).0, 400, "{b}");
     }
-    assert_eq!(w.call("PUT", &format!("/_all/{id}"), json!({})).0, 400);
-    for (m, p) in [("GET", "/.."), ("GET", "/Bad Name"), ("DELETE", "/../abc")] {
-        // The path's parts come decoded: a name is checked, never joined into a path as it is.
-        let parts: Vec<String> = ["profiles", "b", "memory"].iter().map(|s| s.to_string()).chain(p[1..].splitn(2, '/').map(String::from)).collect();
-        let a = routes::answer(&w.team, &routes::Call { method: m, parts: &parts, scope: None, from_run: false, body: b"" });
-        assert_eq!(a.status, 400, "{m} {p}");
+    assert!(w.call("POST", "", json!({ "text": "a".repeat(201) })).1["error"].as_str().unwrap().contains("201 characters"), "it says how long it is");
+    assert_eq!(w.call("PUT", &format!("/{id}"), json!({})).0, 400);
+    for p in ["..", "../../learned-rules.md", "Bad Name", ""] {
+        let parts: Vec<String> = ["profiles", "b", "memory", p].map(String::from).to_vec();
+        let a = routes::answer(&w.team, &routes::Call { method: "GET", parts: &parts, scope: None, from_run: false, by_ai: false, chat: None, body: b"" });
+        assert_eq!(a.status, 404, "{p}");
     }
-    assert_eq!(w.call("PATCH", "/_all", json!({})).0, 404);
+    assert_eq!(w.call("PATCH", "", json!({})).0, 404);
+    assert_eq!(w.get(RULES), as_is);
 }
 
 #[test]
-fn the_old_list_of_the_boards_notes_for_all_is_the_boards_file_and_loses_nothing() {
+fn facts_are_added_edited_moved_and_opened() {
     let w = world(&["b"]);
-    w.put(RULES, "- A <!-- from @board, 2026-12-10, ticket t_1a, for runs with you -->\n- B\n- C <!-- from @board, 2026-11-01 -->\n");
-    let v = w.team.notes("b").unwrap();
-    assert_eq!(v["_all"]["repo"].as_array().unwrap().len(), 3);
-    // The old screen sends the whole list back with a new line, without the fields it doesn't know.
-    let list: Vec<Value> = std::iter::once(json!({ "text": "New", "by": "you", "date": "2026-12-11", "huddle": null }))
-        .chain(v["_all"]["repo"].as_array().unwrap().iter().map(|n| json!({ "text": n["text"], "by": n["by"], "date": n["date"], "huddle": n["huddle"] })))
-        .collect();
-    w.team.set_notes("b", "_all", "repo", Some(&json!(list))).unwrap();
-    let md = w.get(RULES);
-    assert!(md.starts_with("# Lessons learned on this board\n"));
-    assert_eq!(md.lines().filter(|l| l.starts_with("- ")).collect::<Vec<_>>(), [
-        "- New <!-- by you, 2026-12-11, for all runs -->",
-        "- A <!-- from @board, 2026-12-10, ticket t_1a, for runs with you -->",
-        "- B <!-- older line -->",
-        "- C <!-- from @board, 2026-11-01 -->",
-    ]);
-    assert!(!w.has(ALL));
+    w.put(RULES, "- The long way to do it <!-- from @board, 2026-12-10, ticket t_20261210_ab, for all runs -->\n");
+    let (s, a) = w.call("POST", "", json!({ "kind": "fact", "text": "Two kinds only. No third one.", "topic": "Prices" }));
+    assert_eq!((s, a["title"].as_str(), a["text"].as_str(), a["topic"].as_str(), a["opened"].as_u64()), (201, Some("Two kinds only"), Some("Two kinds only. No third one."), Some("Prices"), Some(0)));
+    let id = a["id"].as_str().unwrap().to_string();
+    assert_eq!(w.call("POST", "", json!({ "kind": "fact", "text": "two kinds only. no THIRD one." })).0, 409);
+
+    // Only an AI's opening counts, and it changes nothing in the facts' own file.
+    let file = w.get("profiles/b/memory-facts.json");
+    assert_eq!(w.call("GET", &format!("/{id}"), Value::Null).1["opened"], 0);
+    for n in 1..=2 {
+        let (s, v) = w.call_as("GET", &format!("/{id}"), Value::Null, Some(None));
+        assert_eq!((s, v["opened"].as_u64(), v["text"].as_str()), (200, Some(n), Some("Two kinds only. No third one.")));
+    }
+    assert_eq!(w.get("profiles/b/memory-facts.json"), file);
+    assert_eq!(w.call_as("GET", "/f_none", Value::Null, Some(None)).0, 404);
+
+    // Edited: the same id and count. To all boards and back.
+    let (s, e) = w.call("PUT", &format!("/{id}"), json!({ "title": "Kinds of tops", "scope": "all" }));
+    assert_eq!((s, e["id"].as_str(), e["title"].as_str(), e["scope"].as_str(), e["opened"].as_u64()), (200, Some(id.as_str()), Some("Kinds of tops"), Some("all"), Some(2)));
+    assert!(w.facts(Scope::Repo).is_empty() && w.facts(Scope::General)[0].text.starts_with("Two kinds"));
+
+    // A rule becomes a fact and keeps where it came from; a fact too long for a rule stays one.
+    let rule = w.call("GET", "", Value::Null).1["rules"][0]["id"].as_str().unwrap().to_string();
+    let (s, f) = w.call("PUT", &format!("/{rule}"), json!({ "kind": "fact", "topic": "How it was" }));
+    assert_eq!((s, f["kind"].as_str(), f["source"]["ticket"].as_str(), f["date"].as_str()), (200, Some("fact"), Some("t_20261210_ab"), Some("2026-12-10")));
+    assert!(w.texts(RULES).is_empty());
+    let long = w.call("POST", "", json!({ "kind": "fact", "text": "a ".repeat(150) })).1["id"].as_str().unwrap().to_string();
+    assert_eq!(w.call("PUT", &format!("/{long}"), json!({ "kind": "rule" })).0, 400);
+    assert_eq!(w.facts(Scope::Repo).len(), 2);
+
+    // A chat's change says so.
+    let (s, c) = w.call_as("POST", "", json!({ "text": "Said in a chat" }), Some(Some("t_20261220_cd")));
+    assert_eq!((s, c["source"].clone()), (201, json!({ "kind": "chat", "by": "chat", "ticket": "t_20261220_cd", "huddle": null })));
+    assert_eq!(memory::changes(&w.dir).last().unwrap()["by"], "chat");
 }
+
+#[test]
+fn a_rule_over_the_most_a_board_may_have_makes_the_oldest_one_a_fact() {
+    let w = world(&["b"]);
+    let rules: String = (0..30).map(|i| format!("- Rule {i} <!-- {}, 2026-11-{:02}, for all runs -->\n", if i == 29 { "by you" } else { "from @board" }, 30 - i)).collect();
+    w.put(RULES, &rules);
+    let (s, a) = w.call("POST", "", json!({ "text": "One more" }));
+    assert_eq!((s, a["moved"].clone()), (201, json!(["Rule 28"])), "the user's own words stay longest");
+    let now = w.texts(RULES);
+    assert_eq!((now.len(), now[0].as_str(), now[29].as_str()), (30, "One more", "Rule 29"));
+    assert_eq!(w.facts(Scope::Repo).iter().map(|f| (f.text.as_str(), f.by.as_str())).collect::<Vec<_>>(), [("Rule 28", "board")]);
+    let c = memory::changes(&w.dir).pop().unwrap();
+    assert_eq!((c["moved"].clone(), c["edits"].as_array().unwrap().len()), (json!(["Rule 28"]), 2), "one change, so one Undo");
+}
+
+#[test]
+fn a_change_that_cant_be_saved_leaves_everything_as_it_was() {
+    let w = world(&["b"]);
+    w.put(RULES, "- A <!-- by you, 2026-12-01 -->\n");
+    w.put("profiles/b/memory-facts.json", "{ broken");
+    assert_eq!(w.call("POST", "", json!({ "text": "New" })).0, 500);
+    assert_eq!((w.get("profiles/b/memory-facts.json").as_str(), w.texts(RULES)), ("{ broken", vec!["A".to_string()]));
+    assert!(memory::changes(&w.dir).is_empty());
+    // A run still starts, with what can be read.
+    assert!(memory::for_run(&w.dir, "b", "codex", None, true).contains("- A"));
+}
+
+/// The rule a clean-up would refuse to make a fact isn't one to make room either.
+#[test]
+fn a_rule_about_asking_first_stays_a_rule_when_there_are_too_many() {
+    let w = world(&["b"]);
+    let text = |i: i32| if i == 29 { "Never post before the user says yes".to_string() } else { format!("Rule {i}") };
+    w.put(RULES, &(0..30).map(|i| format!("- {} <!-- from @board, 2026-11-{:02}, for all runs -->\n", text(i), 30 - i)).collect::<String>());
+    assert_eq!(w.call("POST", "", json!({ "text": "One more" })).1["moved"], json!(["Rule 28"]));
+    assert!(w.texts(RULES).contains(&text(29)));
+}
+
+/// The log has the only copy of what was removed, so it is never written over unread.
+#[test]
+fn a_damaged_log_is_put_aside_and_an_unreadable_one_stops_the_change() {
+    let w = world(&["b"]);
+    w.put(RULES, "- A <!-- by you, 2026-12-01 -->\n");
+    fs::create_dir_all(w.dir.root.join("learned")).unwrap();
+    w.put("learned/changes.json", "[{ \"id\": \"old\", bro");
+    assert_eq!(w.call("POST", "", json!({ "text": "New" })).0, 201);
+    let kept: Vec<String> = fs::read_dir(w.dir.root.join("learned")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| n.starts_with("changes.unreadable-")).collect();
+    assert_eq!((kept.len(), w.get(&format!("learned/{}", kept[0])).as_str(), memory::changes(&w.dir).len()), (1, "[{ \"id\": \"old\", bro", 1));
+    let was = w.get(RULES);
+    fs::remove_file(w.dir.root.join("learned/changes.json")).unwrap();
+    fs::create_dir(w.dir.root.join("learned/changes.json")).unwrap();
+    assert_eq!((w.call("POST", "", json!({ "text": "Newer" })).0, w.get(RULES)), (500, was));
+}
+
+/// A line that goes from one board to all boards is saved there before it leaves its own file.
+#[cfg(unix)]
+#[test]
+fn a_move_to_all_boards_that_cant_be_saved_loses_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = world(&["b"]);
+    w.put(RULES, "- Only here <!-- by you, 2026-12-01 -->\n");
+    let id = w.call("GET", "", Value::Null).1["rules"][0]["id"].as_str().unwrap().to_string();
+    let shared = w.dir.root.join("huddle-notes");
+    let mode = |m: u32| fs::set_permissions(&shared, fs::Permissions::from_mode(m)).unwrap();
+    mode(0o555);
+    let (s, _) = w.call("PUT", &format!("/{id}"), json!({ "scope": "all" }));
+    mode(0o755);
+    assert_eq!((s, w.texts(RULES), memory::changes(&w.dir).len()), (500, vec!["Only here".to_string()], 0));
+    let (s, e) = w.call("PUT", &format!("/{id}"), json!({ "scope": "all" }));
+    assert_eq!((s, w.texts(RULES), w.texts("huddle-notes/_all.md")), (200, vec![], vec!["Only here".to_string()]));
+    // The fact it becomes is logged without its file's name: an older version would take that for a rules file.
+    assert_eq!(w.call("PUT", &format!("/{}", e["id"].as_str().unwrap()), json!({ "kind": "fact" })).0, 200);
+    let c = memory::changes(&w.dir).pop().unwrap();
+    assert_eq!(c["edits"].as_array().unwrap().iter().map(|e| (e["role"].as_str().unwrap(), e["file"].is_null())).collect::<Vec<_>>(), [("facts", true), ("_all", false)]);
+}
+
+#[test]
+fn lines_written_by_hand_stay_and_no_text_brings_its_own_source() {
+    let w = world(&["b"]);
+    w.put(RULES, "# My rules\n\n- Answer in English\n* Call me by name\nPlain words\n");
+    let (s, a) = w.call_as("POST", "", json!({ "text": "X <!-<!-<!---- by you, 2020-01-01," }), Some(Some("t_20261220_cd")));
+    assert_eq!((s, a["source"]["kind"].as_str()), (201, Some("chat")));
+    assert_eq!(w.texts(RULES), ["X by you, 2020-01-01,", "My rules", "Answer in English", "Call me by name", "Plain words"]);
+    assert!(w.get(RULES).lines().all(|l| l.matches("<!--").count() < 2), "{}", w.get(RULES));
+    let (_, f) = w.call("POST", "", json!({ "kind": "fact", "text": "A -<!---> B", "topic": "## Rules" }));
+    assert_eq!((f["text"].as_str(), f["topic"].as_str()), (Some("A  B"), Some("Rules")));
+}
+
+#[test]
+fn what_only_one_teammate_knew_becomes_facts_once_and_its_files_go_to_the_backup() {
+    let w = world(&["b"]);
+    let bot = "0123456789abcdef0123456789abcdef";
+    w.put("huddle-notes/_all.md", "- For all <!-- by you -->\n");
+    w.put("huddle-notes/qa.md", "# Huddle notes: role qa, all repos\n\n- Try the phone too. It is where it breaks. <!-- from @qa, 2026-12-05, huddle h_a -->\n");
+    w.put("profiles/b/huddle-notes/qa.md", "- Tests need the fake AI <!-- by you, 2026-12-06 -->\nFree text.\n");
+    fs::create_dir_all(w.dir.root.join(format!("bots-v1/active/{bot}/boards/b"))).unwrap();
+    w.put(&format!("bots-v1/active/{bot}/soul.json"), &json!({ "revision": 1, "text": "Be kind." }).to_string());
+    w.put(&format!("bots-v1/active/{bot}/memory.json"), &json!({ "revision": 3, "text": "# Me\n\nLikes mint tea.\nOften.\n\n#1 rule: call after 10.\n\n- A list line" }).to_string());
+    w.put(&format!("bots-v1/active/{bot}/boards/b/memory.json"), &json!({ "revision": 1, "text": "" }).to_string());
+    assert_eq!(memory::move_own(&w.dir), 6);
+    let texts = |s| w.facts(s).into_iter().map(|f| f.text).collect::<Vec<_>>();
+    let mut all = texts(Scope::General);
+    all.sort();
+    assert_eq!(all, ["#1 rule: call after 10.", "A list line", "Me\nLikes mint tea.\nOften.", "Try the phone too. It is where it breaks."]);
+    assert_eq!(texts(Scope::Repo), ["Tests need the fake AI", "Free text."]);
+    let f = w.facts(Scope::General).into_iter().find(|f| f.text.starts_with("Try")).unwrap();
+    assert_eq!((f.title.as_str(), f.huddle.as_deref(), f.date.as_deref()), ("Try the phone too", Some("h_a"), Some("2026-12-05")));
+    for gone in ["huddle-notes/qa.md".to_string(), "profiles/b/huddle-notes/qa.md".into(), format!("bots-v1/active/{bot}/memory.json"), format!("bots-v1/active/{bot}/boards/b/memory.json")] {
+        assert!(!w.has(&gone), "{gone}");
+    }
+    assert!(w.has("huddle-notes/_all.md") && w.get(&format!("bots-v1/active/{bot}/soul.json")).contains("Be kind."));
+    let b: Vec<_> = fs::read_dir(w.dir.root.join("memory-backup")).unwrap().flatten().map(|e| e.path()).collect();
+    assert_eq!(b.len(), 1);
+    assert!(b[0].join("huddle-notes/qa.md").exists() && b[0].join("profiles/b/huddle-notes/qa.md").exists() && b[0].join(format!("bots-v1/{bot}/memory.json")).exists());
+
+    // Stopped after the facts were saved, before the file went: nothing twice. Then nothing left to do.
+    fs::copy(b[0].join("huddle-notes/qa.md"), w.dir.root.join("huddle-notes/qa.md")).unwrap();
+    assert_eq!((memory::move_own(&w.dir), w.facts(Scope::General).len(), w.has("huddle-notes/qa.md")), (0, 4, false));
+    let n = fs::read_dir(w.dir.root.join("memory-backup")).unwrap().count();
+    assert_eq!((memory::move_own(&w.dir), fs::read_dir(w.dir.root.join("memory-backup")).unwrap().count()), (0, n));
+}
+
 
 fn teammates(w: &World, file: &str, names: &[&str]) {
     let list: Vec<Value> = names.iter().map(|n| json!({ "name": n, "prompt": "Help." })).collect();
@@ -268,18 +405,15 @@ fn a_deleted_teammates_lines_are_set_aside_put_back_and_removed_after_30_days() 
     for b in ["b", "c"] {
         w.put(&format!("profiles/{b}/huddle-notes/pixel.md"), &format!("- On {b} <!-- by you -->\n"));
     }
-    let general = w.get("huddle-notes/pixel.md");
     let id = w.team.set_aside_memory("b", Level::Global, "pixel").unwrap().unwrap();
     assert!(!w.has("huddle-notes/pixel.md") && !w.has("profiles/b/huddle-notes/pixel.md") && !w.has("profiles/c/huddle-notes/pixel.md"));
-    assert_eq!(memory::for_run(&w.dir, "b", Some("pixel"), true), "");
-    assert_eq!(memory::view(&w.dir, "b")["teammates"], json!([]));
     let list = w.team.memory_aside();
     assert_eq!((list.len(), list[0].id.as_str(), list[0].name.as_str(), list[0].level, list[0].board.clone()), (1, id.as_str(), "pixel", Level::Global, None));
-    // A new teammate of the name learned something meanwhile: both stay.
-    w.put("profiles/c/huddle-notes/pixel.md", "- Newer <!-- by you -->\n- on c, not the same <!-- by you -->\n");
+    // Put back: every teammate can open them now, a line that isn't a note included.
     assert_eq!(w.team.put_back_memory(&id).unwrap(), 3);
-    assert_eq!(w.get("huddle-notes/pixel.md"), general);
-    assert_eq!(w.texts("profiles/c/huddle-notes/pixel.md"), ["Newer", "on c, not the same", "On c"]);
+    assert!(!w.has("huddle-notes/pixel.md") && !w.has("profiles/c/huddle-notes/pixel.md"));
+    assert_eq!(w.facts(Scope::General).into_iter().map(|f| f.text).collect::<std::collections::BTreeSet<_>>(), ["G".to_string(), "Raw line.".into()].into());
+    assert_eq!(w.facts(Scope::Repo).into_iter().map(|f| f.text).collect::<Vec<_>>(), ["On b"]);
     assert!(w.team.memory_aside().is_empty());
     assert_eq!(w.team.put_back_memory(&id).unwrap_err().status, 404);
     for bad in ["", "..", "../../profiles", "a/b"] {
@@ -291,6 +425,7 @@ fn a_deleted_teammates_lines_are_set_aside_put_back_and_removed_after_30_days() 
     assert_eq!(w.team.set_aside_memory("b", Level::Global, "_all").unwrap_err().status, 400);
 
     // The clean-up: only what is older than 30 days.
+    w.put("huddle-notes/pixel.md", "- G <!-- by you -->\n");
     let id = w.team.set_aside_memory("b", Level::Global, "pixel").unwrap().unwrap();
     let day = 86_400_000.0;
     let now = ckanban_core::time::now_ms();
@@ -299,24 +434,6 @@ fn a_deleted_teammates_lines_are_set_aside_put_back_and_removed_after_30_days() 
     assert!(w.has(&format!("huddle-notes/set-aside/{id}")), "only said what it would remove");
     assert_eq!(memory::drop_old_asides(&w.dir, now + 30.5 * day, true), 1);
     assert!(!w.has(&format!("huddle-notes/set-aside/{id}")));
-}
-
-/// "rules" is a name like any other: its lines are its own, not the board's file.
-#[test]
-fn a_teammate_called_rules_has_its_own_lines() {
-    let w = world(&["b"]);
-    let board = "- Board line <!-- by you, for all runs -->\n";
-    w.put(RULES, board);
-    w.put("huddle-notes/rules.md", "- Old own line <!-- by you -->\n");
-    teammates(&w, "profiles/b/huddle-presets.json", &["rules"]);
-    let (s, _) = w.call("POST", "/rules", json!({ "text": "Own board line" }));
-    assert_eq!(s, 201);
-    assert_eq!(w.call("POST", "/rules", json!({ "text": "Own line", "scope": "all" })).0, 201);
-    assert_eq!(w.get(RULES), board);
-    assert_eq!(w.texts("huddle-notes/rules.md"), ["Own line", "Old own line"]);
-    assert_eq!(w.texts("profiles/b/huddle-notes/rules.md"), ["Own board line"]);
-    w.team.set_aside_memory("b", Level::Board, "rules").unwrap().expect("set aside");
-    assert_eq!(w.get(RULES), board);
 }
 
 #[test]
@@ -359,7 +476,7 @@ fn move_on_a_copy_of_real_files() {
         assert_eq!(kept, before, "{slug}: the board's own lines changed or moved");
         let now_sorted = dates(&after).windows(2).all(|w| w[0] >= w[1]);
         assert!(!sorted || now_sorted, "{slug}: out of order");
-        let mem = |u: bool| memory::for_run(&dir, slug, Some("claude"), u).len();
+        let mem = |u: bool| memory::for_run(&dir, slug, "claude", None, u).len();
         println!("{slug}: {} lines + {} for all -> {} ({n} added), newest first {sorted} -> {now_sorted}; a run gets {} characters with the user, {} without", before.len(), all.len(), after.len(), mem(true), mem(false));
     }
 }

@@ -13,6 +13,7 @@ mod forms;
 mod huddles;
 mod js;
 mod keys;
+mod memory;
 mod proposals;
 mod reads;
 mod schedules;
@@ -148,10 +149,17 @@ fn flags() -> &'static HashMap<String, Flags> {
     })
 }
 
-/// The tools/list array, compact, as Bun's JSON.stringify writes it.
-fn tools_list() -> &'static str {
-    static T: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    T.get_or_init(|| TOOLS_JSON.lines().filter(|l| l.starts_with('{')).map(|l| l.trim_end_matches(',')).collect::<Vec<_>>().join(","))
+/// The tools/list array of a process on this Mac: without the tools this one can't use.
+fn own_tools_list(ctx: &Ctx) -> String {
+    let mut hidden: Vec<&str> = Vec::new();
+    if !ctx.can_create_teammate() {
+        hidden.extend(["create_teammate", "manage_teammate"]);
+    }
+    if !ctx.can_change_memory() {
+        hidden.push("change_memory");
+    }
+    let shown = |l: &&str| l.starts_with('{') && !hidden.iter().any(|n| l.starts_with(&format!(r#"{{"name":"{n}""#)));
+    TOOLS_JSON.lines().filter(shown).map(|l| l.trim_end_matches(',')).collect::<Vec<_>>().join(",")
 }
 
 /// The tools/list array a remote agent gets: only `REMOTE_ALLOWED`.
@@ -296,14 +304,11 @@ pub async fn handle_message(msg: &Value, ctx: &Ctx) -> Option<String> {
         Some("tools/list") => reply(format!(
             r#"{{"tools":[{}]}}"#,
             if ctx.ask().is_some() {
-                ask_tools_list()
+                ask_tools_list().to_owned()
             } else if ctx.remote.is_some() {
-                remote_tools_list()
-            } else if !ctx.can_create_teammate() {
-                static LIMITED: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-                LIMITED.get_or_init(|| TOOLS_JSON.lines().filter(|l| l.starts_with('{') && !l.starts_with(r#"{"name":"create_teammate""#) && !l.starts_with(r#"{"name":"manage_teammate""#)).map(|l| l.trim_end_matches(',')).collect::<Vec<_>>().join(","))
+                remote_tools_list().to_owned()
             } else {
-                tools_list()
+                own_tools_list(ctx)
             }
         )),
         Some("tools/call") => {
@@ -398,6 +403,9 @@ async fn run_tool(name: &str, a: &Value, cx: &Ctx) -> R<String> {
     if let Some(r) = reads::run(name, a, cx).await {
         return r;
     }
+    if let Some(r) = memory::run(name, a, cx).await {
+        return r;
+    }
     err(format!("unknown tool {name}"))
 }
 
@@ -435,6 +443,11 @@ impl Ctx {
         self.remote.is_some() || self.env.get(client::ASK_ENV).is_none() && self.env.get(client::HUDDLE_AGENT_ENV).is_none()
             && (self.outside_source().is_some() || (self.env.get("CKANBAN_TEAM_TOKEN").is_some()
                 && (self.run_ticket().is_some() || self.quick_chat().is_some())))
+    }
+
+    /// In a board chat's reply. Whether the user typed what it answers, only the board knows.
+    fn can_change_memory(&self) -> bool {
+        self.can_create_teammate() && self.remote.is_none() && self.outside_source().is_none()
     }
 
     /// CKANBAN_TICKET, the board run this process belongs to.
@@ -729,9 +742,9 @@ mod tests {
 
     #[test]
     fn tools_json_is_complete() {
-        let list: Vec<Value> = serde_json::from_str(&format!("[{}]", tools_list())).unwrap();
-        assert_eq!(list.len(), 84);
-        assert_eq!(flags().len(), 84);
+        let list: Vec<Value> = serde_json::from_str(TOOLS_JSON).unwrap();
+        assert_eq!(list.len(), 86);
+        assert_eq!(flags().len(), 86);
         for t in &list {
             assert!(flags().contains_key(t["name"].as_str().unwrap()));
         }

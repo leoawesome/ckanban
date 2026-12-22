@@ -1,6 +1,6 @@
 //! The R12 routes in board mode, after Bun's gate (Host, Origin, JSON body type: `rust/src/board_mode.rs`):
-//! - `GET /api/profiles/:p/learned[?count=1]`, `POST .../learned/seen`, `.../learned/changes/:id/undo|redo`,
-//!   `.../learned/lessons/:id/save|drop|keep` (`src/api/huddle-config.ts`): anyone reads, only the user changes.
+//! - `GET /api/profiles/:p/learned[?count=1]` (what changed in the memory), `POST .../learned/seen`, `.../learned/clean`
+//!   (a clean-up now), `.../learned/changes/:id/undo|redo`: anyone reads, only the user changes.
 //! - `POST /api/profiles/:p/find-links` (`src/api/profiles.ts`): the user only.
 //! - `GET /api/profiles/:p/tickets/:id/usage` and `.../activity[?before=<byte>]` (`src/api/ticket-info.ts`).
 //! - `GET /api/team-usage` (`src/api/system.ts`).
@@ -134,10 +134,14 @@ async fn learned(x: &Arc<Extras>, c: &Call<'_>, slug: &str) -> Answer {
         return fail(404, "not found");
     }
     if c.from_run {
-        return fail(403, "only the user changes what the board learned (Team, Learned)");
+        return fail(403, "only the user cleans the memory up or takes a change back (Memory page)");
     }
-    if n == 4 && c.parts[3] == "seen" {
-        l.mark_seen(slug).await;
+    if n == 4 && matches!(c.parts[3].as_str(), "seen" | "clean") {
+        if c.parts[3] == "clean" {
+            l.clean_now(slug);
+        } else {
+            l.mark_seen(slug).await;
+        }
         let (l2, s2) = (l.clone(), slug.to_string());
         return ok(tokio::task::spawn_blocking(move || l2.view(&s2)).await.unwrap_or(Value::Null));
     }
@@ -147,12 +151,15 @@ async fn learned(x: &Arc<Extras>, c: &Call<'_>, slug: &str) -> Answer {
     let (what, id, act) = (c.parts[3].as_str(), c.parts[4].as_str(), c.parts[5].as_str());
     let r = match (what, act) {
         ("changes", "undo" | "redo") => l.undo(id, act == "redo").await,
-        ("lessons", "save") => l.save_now(id).await,
-        ("lessons", "drop" | "keep") => l.drop_lesson(id, act == "keep").await,
         _ => return fail(404, "not found"),
     };
     match r {
-        Ok(v) => ok(v),
+        Ok(mut v) => {
+            if let Some(o) = v.as_object_mut() {
+                o.remove("edits");
+            }
+            ok(v)
+        }
         Err(e) => fail(e.0, e.1),
     }
 }

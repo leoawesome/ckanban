@@ -121,8 +121,6 @@ pub struct Document {
 #[derive(Clone,Copy)]
 pub enum Page<'a> {
     Soul,
-    Memory,
-    BoardMemory(&'a str),
     BoardSoul(&'a str),
 }
 pub struct Role {
@@ -386,8 +384,6 @@ impl Store {
         }
         Ok(self.path().join(id).join(match page {
             Page::Soul => "soul.json".into(),
-            Page::Memory => "memory.json".into(),
-            Page::BoardMemory(s) => format!("boards/{}/memory.json", key(s)?),
             Page::BoardSoul(s) => format!("boards/{}/soul.json", key(s)?),
         }))
     }

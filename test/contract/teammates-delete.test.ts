@@ -153,7 +153,6 @@ describe("deleting", () => {
     const w = await working("two", "parter", "parts");
     oldSquad({ name: "pair", roster: [{ preset: "parter" }, { preset: "helper", lead: true }], scope: "global" });
     oldSquad({ name: "alone", roster: [{ preset: "parter" }], scope: "board" });
-    await ok("POST", `${P("one")}/memory/parter`, { text: "Parter knows the footer is blue." }, 201);
     const h = await handover("one", "parter");
     expect(h).toMatchObject({ name: "parter", label: "Parter", scope: "global", canDelete: true, why: null, default: null, leaves: { meetings: [], visits: [] } });
     expect(keys(h)).toEqual([`desk:one/${own.id}`, `desk:two/${w.id}`, `schedule:two/${sc.id}`, "small:two"]);
@@ -194,9 +193,8 @@ describe("deleting", () => {
     expect((await ok("GET", `${P("two")}/schedules`)).find((x: any) => x.id === sc.id).teammate).toBe((await team("two")).default);
     expect(read(join(d.home, "huddle-templates.json")).find((q: any) => q.name === "pair").roster.map((p: any) => p.preset)).toEqual(["helper"]);
     expect((await ok("GET", `${P("one")}/huddle-templates`)).some((q: any) => q.name === "alone")).toBe(false);
-    // A new one under the name starts with nothing.
+    // A new one may take the name.
     await add("two", "parter", { scope: "board" });
-    expect((await ok("GET", `${P("two")}/memory/parter`)).lines ?? []).toEqual([]);
     expect((await undo("one", done.data.deleted.id)).status).toBe(200);
   }, 120_000);
 
@@ -206,7 +204,6 @@ describe("deleting", () => {
     const session = (await view(d, "three", w.id)).sessionId;
     const sc = await schedule("three", { provider: "claude", model: "haiku" });
     await ok("PUT", `${P("three")}/jobs`, { jobs: { alerts: "comer", small: "comer" }, scope: "global" });
-    await ok("POST", `${P("three")}/memory/comer`, { text: "Comer knows the header is green." }, 201);
     await ok("POST", `${P("three")}/teammates/default`, { name: "comer", scope: "global" });
     const was = ["teammates.json", join("profiles", "three", "profile.json")].map((f) => read(join(d.home, f)));
     const list = await team("three");
@@ -227,7 +224,6 @@ describe("deleting", () => {
     expect(back.data.restored).toMatchObject({ name: "comer", desksKept: [] });
     expect(["teammates.json", join("profiles", "three", "profile.json")].map((f) => read(join(d.home, f)))).toEqual(was);
     expect(back.data.jobs).toEqual(list.jobs);
-    expect(JSON.stringify(await ok("GET", `${P("three")}/memory/comer`))).toContain("header is green");
     expect(records()).toEqual([]);
     const v = await settled(d, "three", w.id, (x) => x.outcome === "done");
     expect([v.sessionId, v.desk.who]).toEqual([session, "comer"]);

@@ -123,9 +123,19 @@ pub fn note_role(s: Option<&Value>) -> Option<String> {
     (!n.is_empty() && n == s).then_some(n)
 }
 
+/// Comment marks out, also those that only form once others are gone ("<!-<!---"): what is saved behind a line's text
+/// says who wrote it, so no text may bring its own.
+pub fn no_marks(s: &str) -> String {
+    let mut s = s.to_string();
+    while COMMENT.is_match(&s) {
+        s = COMMENT.replace_all(&s, "").into_owned();
+    }
+    s
+}
+
 /// `noteText`: one line of text: comment markers out, white space runs as one space, trimmed.
 pub fn note_text(s: &str) -> String {
-    let no_comments = COMMENT.replace_all(s, "");
+    let no_comments = no_marks(s);
     let one_line = SPACES.replace_all(&no_comments, " ");
     js::trim(&one_line).to_string()
 }
@@ -205,7 +215,7 @@ pub fn serialize_rules(notes: &[Note]) -> String {
 
 /// The heading of `learned-rules.md`.
 pub const RULES_HEAD: &str =
-    "# Lessons learned on this board\n<!-- Newest first. Every run on this board gets these. Undo them from the Team tab's Learned view. -->\n\n";
+    "# Lessons learned on this board\n<!-- Newest first. Every run on this board gets these. Change or undo them on the Memory page. -->\n\n";
 
 /// What makes two lines the same one: the text, spaces, capitals and the last full stop aside.
 pub fn note_key(text: &str) -> String {

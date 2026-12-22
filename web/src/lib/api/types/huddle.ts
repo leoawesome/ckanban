@@ -515,7 +515,6 @@ export interface Teammate {
   restsTill: string | null;
   /** Why it can't work now, one plain line. */
   why: string | null;
-  learned: number;
   /** Its instructions and how it joins meetings (what the editor needs; older servers leave them out). */
   prompt?: string;
   mode?: "tagged" | "monitor";
@@ -626,23 +625,39 @@ export interface Handover {
   people: HandoverPerson[];
 }
 
-/** One line of what the teammates remember (contracts/api.md "Memory"). */
-export interface MemoryLine {
+/** Where a line of the memory came from: the user on the page or in a chat, a correction on a ticket, a meeting. */
+export interface MemorySource { kind: "user" | "chat" | "teammate" | "meeting" | "ticket" | "older"; by?: string | null; ticket?: string | null; huddle?: string | null }
+
+interface MemoryBase {
   id: string;
   text: string;
   scope: "board" | "all";
-  source: { kind: "user" | "teammate" | "meeting" | "ticket" | "older"; by?: string | null; ticket?: string | null; huddle?: string | null };
+  source: MemorySource;
   date: string | null;
-  withUser: boolean;
+  /** Only in the answer of a change: what Undo takes back, and the titles of rules that became facts to make room. */
+  changeId?: string | null;
+  moved?: string[];
 }
+/** How to work: always in the prompt in full. */
+export interface MemoryRule extends MemoryBase { kind: "rule"; withUser?: boolean }
+/** Something true about the project: only its title is in the prompt. */
+export interface MemoryFact extends MemoryBase { kind: "fact"; topic: string; title: string; opened: number }
+/** One line of the shared memory (contracts/api.md "Memory"). */
+export type MemoryLine = MemoryRule | MemoryFact;
+/** A file of Claude's own memory of the project, to read only. */
+export interface MemoryOwn { id: string; kind: "claude"; title: string; about: string; opened: number }
 
 export interface MemoryView {
-  lines: MemoryLine[];
-  /** Only those who learned something. */
-  teammates?: { name: string; learned: number }[];
+  rules: MemoryRule[];
+  facts: MemoryFact[];
+  claude: MemoryOwn[];
   cap: number;
-  maxLength: number;
+  ruleMax: number;
+  factMax: number;
+  titleMax: number;
+  topicMax: number;
 }
+export interface MemoryPatch { kind?: "rule" | "fact"; text?: string; title?: string; topic?: string; scope?: "board" | "all" }
 
 export interface HuddleRoles {
   bots: { botId: string; name: string; label: string }[];

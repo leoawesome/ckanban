@@ -809,6 +809,8 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `list_huddle_presets` | GET `{p}/huddle-presets`, GET `{p}/huddle-templates`, GET `{p}/teammate-gallery` | list the teammates (with AI, model, effort and gallery link), the gallery (the AI new ones get and why, who fills each entry), every AI with its models and efforts, and the squads |
 | `create_teammate` | POST `{p}/teammates/create` | create a shared bot with explicit approval |
 | `manage_teammate` | POST `{p}/teammates/manage` | direct user chats on this board, standalone or keyed MCP on the selected board. Changes require an explicit request or clear approval. Use core with global scope for the shared agent and inherit to reset the current board. Avatar with just the handle resets its appearance. Rename moves the face and deletion clears it. |
+| `open_memory` | GET `{p}/memory`, GET `{p}/memory/{id}` | list the rules and fact titles that have the words of `query`, or open one by its `id`: a rule, a fact or a file of Claude's own memory (read only). A teammate's opening counts on the Memory page |
+| `change_memory` | POST `{p}/memory`, PUT or DELETE `{p}/memory/{id}` | add, edit or forget a rule or a fact, only in a reply to a message the user typed (its chat pass); elsewhere it is refused with 403 |
 | `save_huddle_preset` | POST `{p}/huddle-presets` | With a live chat pass use create_teammate or manage_teammate for approved changes. Legacy saves remain outside runs, proposals use ticket cards or huddle learnings. |
 | `delete_huddle_preset` | GET `{p}/teammates/{name}/handover`, POST `{p}/teammates/{name}/delete` | delete a teammate; while a job or desk of it has nobody, or it is the default, it changes nothing and lists each with who can take it, to answer in `takers` (and `default`); in a floating chat nothing is sent and it answers "Nothing was deleted: ..." pointing the user to the Team tab |
 | `read_artifact` | none (local Claude Code helper session) | read a claude.ai artifact's HTML |
@@ -820,7 +822,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `get_usage` | GET `/api/usage`, GET `/api/spend` | Claude plan limits and today's spend per board |
 | `list_huddles` | GET `{p}/huddles?limit=[&ticket=][&open=1]` | list huddles, newest first: open ones, a ticket's, or all |
 
-84 tools in total (the table above lists every one). Huddle, huddle preset, schedule run and job calls carry `x-ckanban-source: mcp` plus `x-ckanban-run` / `x-ckanban-huddle-agent` when set; most other changing calls carry `x-ckanban-run` when in a run.
+86 tools in total (the table above lists every one). Huddle, huddle preset, schedule run and job calls carry `x-ckanban-source: mcp` plus `x-ckanban-run` / `x-ckanban-huddle-agent` when set; most other changing calls carry `x-ckanban-run` when in a run.
 
 ### Tool arguments (`tools/list`)
 
@@ -885,11 +887,13 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `huddle_allow_changes` | `handle`* string, `huddle` string, `profile` string |  |
 | `propose_huddle` | `roster` object[], `squad` string, `template` string, `topic` string, `reason` string, `maxCostUsd` number | yes |
 | `start_huddle` | `trigger`* string (user), `reason`* string, `squad` string, `template` string, `topic` string, `roster` object[], `maxCostUsd` number, `profile` string |  |
-| `bot_routines` | `profile` string, `id`* string, `action` string (view\|check\|set\|run\|dismiss\|draft), `job` string (look\|memory), `key` string, `revision` integer, `settings` object |  |
+| `bot_routines` | `profile` string, `id`* string, `action` string (view\|check\|set\|run\|dismiss\|draft), `job` string (look), `key` string, `revision` integer, `settings` object |  |
 | `list_bots` | `profile` string |  |
 | `list_huddle_presets` | `profile` string | yes |
 | `create_teammate` | `name`* string, `provider`* string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `profile` string, `does` string, `label` string, `scope`* string (global) |  |
-| `manage_teammate` | `action`* string (list\|settings\|gallery\|add_gallery\|first\|edit\|rename\|default\|core\|inherit\|jobs\|now\|memory\|remember\|edit_memory\|forget\|avatar\|hide\|restore), `name` string, `profile` string, `scope` string (board\|global), `settings` object, `newName` string, `jobs` object, `id` string, `line` object, `ai` string, `animal` string, `tile` string, `revision` integer |  |
+| `manage_teammate` | `action`* string (list\|settings\|gallery\|add_gallery\|first\|edit\|rename\|default\|core\|inherit\|jobs\|now\|avatar\|hide\|restore), `name` string, `profile` string, `scope` string (board\|global), `settings` object, `newName` string, `jobs` object, `id` string, `ai` string, `animal` string, `tile` string, `revision` integer |  |
+| `open_memory` | `id` string, `query` string, `profile` string | yes |
+| `change_memory` | `action`* string (add\|edit\|forget), `id` string, `kind` string (rule\|fact), `text` string, `title` string, `topic` string, `scope` string (board\|all), `profile` string |  |
 | `save_huddle_preset` | `name`* string, `prompt`* string, `provider` string (claude\|codex\|gemini\|grok), `model` string, `effort` string, `mode` string (tagged\|monitor), `lead` boolean, `canEdit` boolean, `workspace` string (shared\|own), `scope` string (board\|global), `profile` string |  |
 | `delete_huddle_preset` | `name`* string, `scope` string (board\|global), `takers` object, `default` string, `profile` string |  |
 | `read_artifact` | `url`* string | yes |

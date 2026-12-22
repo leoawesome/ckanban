@@ -247,7 +247,7 @@ the squad save plan, the "Save as squad…" prompt and the plan review file (`sr
 `huddle-templates*.ts`, `huddle-notes.ts`, `huddle-roster.ts` checks, `squad.ts`, `teammate-proposal.ts`,
 `plan-review-file.ts`, `src/core/layers.ts`). `store.rs` (`Team`) reads and writes the files with Bun's checks and
 statuses; `routes.rs` answers `/api/profiles/:p/huddle-presets`, `/huddle-templates`, `POST /squads` and
-`/huddle-notes` and `/memory` in board mode (`rust/src/board_mode.rs` runs Bun's Host, Origin and JSON type checks first).
+`/memory` in board mode (`rust/src/board_mode.rs` runs Bun's Host, Origin and JSON type checks first).
 `/learned` and `/api/team-usage` are R12's.
 
 Every AI is an ordinary teammate: a row with `aiOf` (`presets.rs` `ai_of`, `own_prompt`) for each AI in use, one
@@ -267,13 +267,17 @@ Every AI is an ordinary teammate: a row with `aiOf` (`presets.rs` `ai_of`, `own_
   who can work now (`runloop/teammate.rs` `work_now`, refreshed with the 30 s limit pass).
 - Tests: `tests/all/teammates.rs`, `test/contract/teammates.test.ts`.
 
-- `memory.rs`: what the teammates remember, one memory in two parts (every teammate knows: the board's
-  `learned-rules.md` and the root `huddle-notes/_all.md`; only this one: `huddle-notes/<name>.md`). `for_run(dir, slug,
-  teammate, with_user)` is the only place that gives it to a run; whose it is comes from `RunLoop::at_desk`. Its
-  callers: `Extras::recall` (a ticket's, task's, planning chat's or schedule's first prompt), `runloop/once.rs` (a chat message that
-  starts a new conversation elsewhere), `runloop/guest.rs`, `quickchat/service.rs` and the huddles' `agents.rs`. Every
-  writer holds `memory::lock()` over its read and write. Also here: the one-time move of a board's `_all.md`, the
-  `/memory` routes' work, and a deleted or renamed teammate's lines.
+- `memory.rs`: the one memory of a board and the one for all boards, each with rules (every prompt has them in full:
+  `learned-rules.md`, root `huddle-notes/_all.md`) and facts (`facts.rs`, `memory-facts.json`: titles in the prompt, the
+  text through `open`). `change(dir, slug, about, |memory| ...)` is the only writer: it holds the lock, logs the change in
+  `learned/changes.json` first and then writes the files, so every change has Undo, also one cut off halfway; over
+  `RULES_CAP` rules the oldest becomes a fact. `for_run(dir, slug, ai, teammate, with_user)` is the only place that gives
+  the memory to a run. Its callers: `Extras::recall` (a ticket's, task's, planning chat's or schedule's first prompt),
+  `runloop/once.rs` (a chat message that starts a new conversation elsewhere), `runloop/guest.rs`, `quickchat/service.rs`
+  and the huddles' `agents.rs`. Also here: the `/memory` routes' work, and the moves at start (a board's `_all.md`; lines
+  only one teammate had, `move_own`, with a copy in `memory-backup/`).
+- `facts.rs` also reads Claude's own memory of a project (its settings folder's `projects/<project>/memory`), read only
+  and never outside that folder; `learned/opened.json` counts how often a teammate opened a fact.
 - The built-in teammates and squads and the long texts are `src/team/builtins.json`, written by Bun.
 - A squad card on a ticket (R2a) and a huddle's proposed squad (R11a) are marked saved through
   `Team::set_ticket_cards` and `set_learning_cards`; without them such a save answers 503 before writing anything.
@@ -543,21 +547,23 @@ open in the board's own terminal on Take over (R9).
 What the board learns on its own, Find links, recall, mockups and usage, ported from `src/board/learner.ts`,
 `learn.ts`, `lessons.ts`, `linker.ts`, `recall.ts`, `mockups.ts`, `src/usage/ticket-usage.ts` and
 `src/huddle/huddle-usage.ts`. `Extras` (`mod.rs`) is built in `board_mode.rs` and started there.
-- `learn.rs`, `lessons.rs`: the pile of lessons (matching, promotion, pruning), the board's rules file, undo note by
+- `learn.rs`, `lessons.rs`: the pile of lessons (matching, promotion, pruning), undo note by
   note, the side calls' answers and prompts, the user's corrections and the learning prompt (with `transcript` of
   `src/chat/explain.ts`), the "## Lessons" bullets of a project's AGENTS.md and CLAUDE.md. Values kept in Bun's key order: `learned/pile.json` and
   `changes.json` are written like Bun's.
+- `noise.rs`: which of the user's messages can teach nothing (questions about the state, commands, the board's own
+  button texts), so no call is made for them.
 - `learner.rs`: `Learner`: tickets that settle in Review or Done are read after 2 minutes (`CKANBAN_LEARN_SETTLE_MS`)
-  with one cheap side call, which also sees the board's rules (SAVED): a correction that matches one is recorded on it
-  and dates it, and one from a later ticket makes it sharper (`confirm`, change kind `sharpened`); a lesson about to be
-  saved first gets a small repeat check against what every run reads anyway (`save_unless_repeat`, `already`: the
-  board's instructions, the project's AGENTS.md and CLAUDE.md, the user's `~/.claude/CLAUDE.md`); huddle lessons (`add_huddle_lessons`); the weekly tidy pass (board lessons get their own
-  instructions, `RULES_TIDY_SYSTEM`, with the 30-lesson limit `RULES_CAP`: only that many reach a run); the hourly trim
-  that tidies a board over the limit at once (`trim_rules`, a failed try waits a day); the hourly sort pass that
-  tags the board's untagged rules "for runs with you" or "for all runs" (`sort_rules`); save now, drop, keep, undo,
-  redo, seen and the Learned view. A lesson over the limit (`MERGED_MAX`, 600 characters) is never cut: `ask` sends the call
-  once more naming the limit, and an answer still too long leaves the saved line as it was. A file that can't
-  be read is never written over, and a tidy step is logged first and writes the file a note goes to before the one it leaves. One step at a time (one lock held across the side call).
+  with one cheap side call, which also sees the board's rules (SAVED) and the titles of its facts. A correction becomes a
+  rule on its second ticket, or at once when the user said always, never or from now on; one that matches a saved rule
+  only dates it (`confirm_rule`: its words never grow). A true but narrow point is saved as a fact. A lesson about to be
+  saved first gets a small repeat check against what every run reads anyway (`save_unless_repeat`, `already`). Meetings'
+  lessons (`add_huddle_lessons`) go the same way. The hourly sort pass tags rules "for runs with you" (`sort_rules`); the
+  hourly `trim_rules` cleans a memory over the cap at once. An answer over the limit is asked once more, then left out,
+  never cut. One step at a time (one lock held across the side call).
+- `clean.rs`: the clean-up, weekly (`clean_if_due`) or by hand (`clean_now`): one call per memory, one more for what it
+  left (`Lines::left`). Each step of the answer is checked in code (no number lost, old words kept as a fact, nothing the
+  user wrote removed, no rule about asking first loosened), then written and logged on its own.
 - `linker.rs`: parent suggestions for tickets the user creates (R2a's `suggest_parent` hook calls
   `extras::suggest_parent`) and Find links.
 - `recall.rs`: the "What we did before" index per board, scored exactly as Bun; `Extras::recall` gives the whole block

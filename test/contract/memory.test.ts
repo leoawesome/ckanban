@@ -1,12 +1,14 @@
-// Outside-in contract: what the teammates remember (contracts/api.md "Memory", contracts/data-files.md). The board's old
-// `huddle-notes/_all.md` moves into `learned-rules.md` at start; GET/POST/PUT/DELETE /memory; and which lines reach which
-// run: a ticket's run, a visitor in its chat, a meeting seat and a floating chat, each once and only its own.
+// Outside-in contract: what the teammates remember (contracts/api.md "Memory", contracts/data-files.md). One memory per
+// board and one for all boards, with rules (whole in every prompt) and facts (titles only). At start older files move in,
+// with a backup; GET/POST/PUT/DELETE /memory; which run gets what, once; Claude's own memory, read only; who may change
+// it; and Undo, "Clean up now" and the list of changes.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Daemon, until } from "./daemon";
 import { defaultId, fixtureBot, startRoomDaemon as startDaemon } from "./huddle-bots";
 import { readJsonl } from "./files";
+import { startMcp } from "./mcp";
 import { phone, writeRemoteJson } from "./phone";
 import { MANY_USER_REQUESTS_MS, asUser } from "./user-browser";
 
@@ -18,8 +20,12 @@ const SHARED = "SHARED-LINE run the tests before saying done";
 const WITH_YOU = "WITHYOU-LINE ask before starting";
 const MOVED = "MOVED-LINE the old notes for all";
 const EVERY_BOARD = "EVERYBOARD-LINE use plain words";
-const OWN = { claude: "CLAUDE-LINE only claude", codex: "CODEX-LINE only codex", reviewer: "REVIEWER-LINE only the reviewer" };
-const ALL = [SHARED, WITH_YOU, MOVED, EVERY_BOARD, ...Object.values(OWN)];
+/** One teammate's own line from an older version: a fact now, so a prompt has its title and not its text. */
+const OWN = "OWNTITLE-LINE check the lock. OWNTEXT-LINE then check it again.";
+/** A file of Claude's own memory of the project. */
+const CLAUDE_FILE = "---\nname: tile-price\ndescription: What tiles cost\n---\nCLAUDETEXT-LINE tiles are 12 a piece\n";
+const CLAUDE_TITLE = "Tile price";
+const ALL = [SHARED, WITH_YOU, MOVED, EVERY_BOARD, "OWNTITLE-LINE", "OWNTEXT-LINE", "CLAUDETEXT-LINE"];
 
 let d: Daemon;
 const board = (f: string) => join(d.home, "profiles", SLUG, f);
@@ -29,79 +35,98 @@ const told = (l: any) => JSON.stringify([l.prompt, l.args]);
 /** Which of the lines are in a text, each counted. */
 const has = (text: string) => ALL.filter((l) => text.includes(l)).map((l) => l.split("-LINE")[0]);
 
+const ownDir = (d: { claudeDir: string; project: string }) => join(d.claudeDir, "projects", d.project.replace(/[^A-Za-z0-9]/g, "-"), "memory");
+const facts = (f: string) => JSON.parse(readFileSync(f, "utf8")).facts;
+
 beforeAll(async () => {
   d = await startDaemon({
     env: { FAKE_TRANSCRIPT: "1", FAKE_UUIDS: "1" },
-    before: ({ home, project }) => {
+    before: ({ home, project, claudeDir }) => {
       const put = (f: string, text: string) => {
-        mkdirSync(join(home, f, ".."), { recursive: true });
-        writeFileSync(join(home, f), text);
+        mkdirSync(join(f, ".."), { recursive: true });
+        writeFileSync(f, text);
       };
-      put(`profiles/${SLUG}/profile.json`, JSON.stringify({ name: "Mem", slug: SLUG, path: project, baseBranch: "", model: null, createdAt: "2026-10-01T00:00:00.000Z" }, null, 2) + "\n");
-      put(`profiles/${SLUG}/learned-rules.md`, `- ${SHARED} <!-- from @board, 2026-11-20, for all runs -->\n- ${WITH_YOU} <!-- from @board, 2026-11-10, for runs with you -->\n`);
-      put(`profiles/${SLUG}/huddle-notes/_all.md`, `# Huddle notes: all roles, this repo\n<!-- Newest first. -->\n\n- ${MOVED} <!-- from @qa-1, 2026-11-15, huddle h_abc -->\n- ${SHARED}. <!-- by you -->\n`);
-      put("huddle-notes/_all.md", `- ${EVERY_BOARD} <!-- by you -->\n`);
-      for (const [name, line] of Object.entries(OWN)) put(`huddle-notes/${name}.md`, `- ${line} <!-- by you -->\n`);
+      put(join(home, `profiles/${SLUG}/profile.json`), JSON.stringify({ name: "Mem", slug: SLUG, path: project, baseBranch: "", model: null, createdAt: "2026-10-01T00:00:00.000Z" }, null, 2) + "\n");
+      put(join(home, `profiles/${SLUG}/learned-rules.md`), `- ${SHARED} <!-- from @board, 2026-11-20, for all runs -->\n- ${WITH_YOU} <!-- from @board, 2026-11-10, for runs with you -->\n`);
+      put(join(home, `profiles/${SLUG}/huddle-notes/_all.md`), `# Huddle notes: all roles, this repo\n<!-- Newest first. -->\n\n- ${MOVED} <!-- from @qa-1, 2026-11-15, huddle h_abc -->\n- ${SHARED}. <!-- by you -->\n`);
+      put(join(home, `profiles/${SLUG}/huddle-notes/reviewer.md`), "- Only this board's reviewer knew it. <!-- by you, 2026-11-12 -->\n");
+      put(join(home, "huddle-notes/_all.md"), `- ${EVERY_BOARD} <!-- by you -->\n`);
+      put(join(home, "huddle-notes/reviewer.md"), `- ${OWN} <!-- from @reviewer-1, 2026-11-14, huddle h_abc -->\n`);
+      put(join(ownDir({ claudeDir, project }), "tile-price.md"), CLAUDE_FILE);
+      put(join(ownDir({ claudeDir, project }), "MEMORY.md"), "- [Tile price](tile-price.md)\n");
     },
   });
-  // Keep the old named notes for the /memory API tests below. Runs read each saved teammate's own file.
-  const visitor = fixtureBot(d, "codex", { provider: "codex" });
-  for (const [id, text] of [[defaultId, OWN.claude], [visitor, OWN.codex]] as const) {
-    writeFileSync(join(d.home, "bots-v1/active", id, "memory.json"), JSON.stringify({ revision: 1, text }));
-  }
   writeRemoteJson(d.home, true);
 }, 60_000);
 afterAll(async () => {
   await d?.stop();
 }, 30_000);
 
-test("at start the board's notes for all moved into its file, once and by date, with a backup", async () => {
-  expect(existsSync(board("huddle-notes/_all.md"))).toBe(false);
-  const lines = readFileSync(board("learned-rules.md"), "utf8").split("\n").filter((l) => l.startsWith("- "));
-  expect(lines).toEqual([
-    `- ${SHARED} <!-- from @board, 2026-11-20, for all runs -->`,
-    `- ${MOVED} <!-- from @qa-1, 2026-11-15, huddle h_abc, for all runs -->`,
-    `- ${WITH_YOU} <!-- from @board, 2026-11-10, for runs with you -->`,
-  ]);
-  const backups = readdirSync(board("memory-backup"));
-  expect(backups).toHaveLength(1);
-  expect(readdirSync(board(`memory-backup/${backups[0]}`)).sort()).toEqual(["_all.md", "learned-rules.md"]);
+describe("at start", () => {
+  test("the board's notes for all moved into its file, once and by date, with a backup", async () => {
+    expect(existsSync(board("huddle-notes/_all.md"))).toBe(false);
+    const lines = readFileSync(board("learned-rules.md"), "utf8").split("\n").filter((l) => l.startsWith("- "));
+    expect(lines).toEqual([
+      `- ${SHARED} <!-- from @board, 2026-11-20, for all runs -->`,
+      `- ${MOVED} <!-- from @qa-1, 2026-11-15, huddle h_abc, for all runs -->`,
+      `- ${WITH_YOU} <!-- from @board, 2026-11-10, for runs with you -->`,
+    ]);
+    const backups = readdirSync(board("memory-backup"));
+    expect(backups).toHaveLength(1);
+    expect(readdirSync(board(`memory-backup/${backups[0]}`)).sort()).toEqual(["_all.md", "learned-rules.md"]);
+  });
+
+  test("what only one teammate knew is shared as facts, every word kept, and stays so after a restart", async () => {
+    const root = join(d.home, "memory-facts.json");
+    expect(facts(root)).toEqual([{ id: expect.stringMatching(/^f_/), topic: "Learned by one teammate", title: "OWNTITLE-LINE check the lock", text: OWN, by: "reviewer-1", date: "2026-11-14", huddle: "h_abc" }]);
+    expect(facts(board("memory-facts.json"))).toMatchObject([{ text: "Only this board's reviewer knew it.", by: "you", date: "2026-11-12" }]);
+    expect(existsSync(join(d.home, "huddle-notes/reviewer.md")) || existsSync(board("huddle-notes/reviewer.md"))).toBe(false);
+    // The Memory page of a teammate from before: moved at the next start.
+    const page = join(d.home, "bots-v1/active", defaultId, "memory.json");
+    writeFileSync(page, JSON.stringify({ revision: 1, text: "The shed key is under the mat." }));
+    const before = readFileSync(root, "utf8");
+    d.kill();
+    await d.exited();
+    expect(readFileSync(root, "utf8")).toBe(before);
+    await d.respawn();
+    expect(existsSync(page)).toBe(false);
+    expect(facts(root).map((f: any) => f.text).sort()).toEqual([OWN, "The shed key is under the mat."].sort());
+    const copies = readdirSync(join(d.home, "memory-backup"), { recursive: true }).map(String);
+    for (const f of ["huddle-notes/reviewer.md", `profiles/${SLUG}/huddle-notes/reviewer.md`, `bots-v1/${defaultId}/memory.json`]) expect(copies.some((c) => c.endsWith(f)), f).toBe(true);
+  }, 60_000);
 });
 
 describe("which lines reach which run", () => {
-  test("a ticket's run: what every teammate knows and what its AI learned; a visitor in its chat: the visitor's own, once", async () => {
+  test("a ticket's run and a visitor: every rule and the facts' titles, once; Claude's own titles only for the others", async () => {
     const t = (await d.api("POST", `${base}/tickets`, { teammate: defaultId, title: "Shelf", body: "Build the shelf.", status: "ready" })).data;
     const run = await until(async () => launches().find((l) => told(l).includes("Build the shelf.")), 30_000, "the ticket's run");
-    expect(has(told(run))).toEqual(["SHARED", "WITHYOU", "MOVED", "EVERYBOARD", "CLAUDE"]);
+    expect(has(told(run))).toEqual(["SHARED", "WITHYOU", "MOVED", "EVERYBOARD", "OWNTITLE"]);
+    expect(told(run)).not.toContain(CLAUDE_TITLE);
     await until(async () => ["review", "done"].includes((await d.api("GET", `${base}/tickets/${t.id}`)).data.status), 30_000, "the run to end");
+    const visitor = fixtureBot(d, "codex", { provider: "codex" });
     const codex = () => (existsSync(d.env.FAKE_CODEX_LOG) ? readJsonl(d.env.FAKE_CODEX_LOG) : []).filter((l: any) => l.method === "turn/start").map((l: any) => JSON.stringify(l.params));
     const ask = async (text: string) => {
-      const reply = await d.api("POST", `${base}/tickets/${t.id}/chat`, {
-        text, mentions: [{ handle: "codex", id: fixtureBot(d, "codex") }],
-      });
+      const reply = await d.api("POST", `${base}/tickets/${t.id}/chat`, { text, mentions: [{ handle: "codex", id: visitor }] });
       expect(reply.status).toBe(202);
-      const v = reply.data;
-      await until(async () => (await d.api("GET", `${base}/tickets/${t.id}/guests`)).data.turns.find((x: any) => x.id === v.guestTurn)?.status === "done", 30_000, "the visitor's answer");
+      await until(async () => (await d.api("GET", `${base}/tickets/${t.id}/guests`)).data.turns.find((x: any) => x.id === reply.data.guestTurn)?.status === "done", 30_000, "the visitor's answer");
       return codex().find((p) => p.includes(text))!;
     };
-    expect(has(await ask("@codex what is in the README?"))).toEqual(["SHARED", "WITHYOU", "MOVED", "EVERYBOARD", "CODEX"]);
-    expect(has(await ask("@codex and the shelf?"))).toEqual([]);
+    const first = await ask("@codex what is in the README?");
+    expect(has(first)).toEqual(["SHARED", "WITHYOU", "MOVED", "EVERYBOARD", "OWNTITLE"]);
+    expect(first).toContain(CLAUDE_TITLE);
+    const second = await ask("@codex and the shelf?");
+    expect(has(second)).toEqual([]);
+    expect(second).not.toContain(CLAUDE_TITLE);
   }, 90_000);
 
-  test("a meeting seat: its teammate's own, without the lines for when the user is there", async () => {
+  test("a meeting seat: without the rules for when the user is there", async () => {
     const t = (await d.api("POST", `${base}/tickets`, { teammate: defaultId, title: "Host", body: "Host." })).data;
-    const reviewer = fixtureBot(d, "review-bot", {provider:"claude"});
-    const checker = fixtureBot(d, "check-bot", {provider:"claude"});
-    writeFileSync(join(d.home, "bots-v1/active", reviewer, "memory.json"), JSON.stringify({revision:1,text:OWN.reviewer}));
-    const h = await d.api("POST", `${base}/huddles`, { ticketId: t.id, roster: [
-      { botId: reviewer, roleId: "reviewer" },
-      { botId: checker, role: "Checker", prompt: "ONEOFF-SEAT check it." }
-    ] });
+    const checker = fixtureBot(d, "check-bot", { provider: "claude" });
+    const h = await d.api("POST", `${base}/huddles`, { ticketId: t.id, roster: [{ botId: checker, role: "Checker", prompt: "ONEOFF-SEAT check it." }] });
     expect(h.status).toBe(201);
     // A seat's lines are in its instructions, which every turn of it gets.
-    const seat = (word: string) => until(async () => launches().find((l) => told(l).includes(word) && told(l).includes(h.data.id)), 30_000, `the seat ${word}`);
-    expect(has(told(await seat("REVIEWER-LINE")))).toEqual(["SHARED", "MOVED", "EVERYBOARD", "REVIEWER"]);
-    expect(has(told(await seat("ONEOFF-SEAT")))).toEqual(["SHARED", "MOVED", "EVERYBOARD"]);
+    const seat = await until(async () => launches().find((l) => told(l).includes("ONEOFF-SEAT") && told(l).includes(h.data.id)), 30_000, "the seat");
+    expect(has(told(seat))).toEqual(["SHARED", "MOVED", "EVERYBOARD", "OWNTITLE"]);
     await d.api("POST", `${base}/huddles/${h.data.id}/close`, {});
   }, 90_000);
 
@@ -109,12 +134,11 @@ describe("which lines reach which run", () => {
     const first = await phone(d, "POST", `${base}/chats`, { ai: "teammate:" + defaultId, text: "FLOAT-ONE what is here?" });
     expect(first.status).toBe(201);
     const id = first.data.id;
-    const idle = () => until(async () => {
+    await until(async () => {
       const c = (await d.api("GET", `${base}/chats/${id}`)).data;
       return c && !c.running && c.started ? c : null;
     }, 30_000, "the reply");
-    await idle();
-    expect(has(told(launches().find((l) => told(l).includes("FLOAT-ONE"))))).toEqual(["SHARED", "WITHYOU", "MOVED", "EVERYBOARD", "CLAUDE"]);
+    expect(has(told(launches().find((l) => told(l).includes("FLOAT-ONE"))))).toEqual(["SHARED", "WITHYOU", "MOVED", "EVERYBOARD", "OWNTITLE"]);
     const shown = await until(async () => {
       const c = (await d.api("GET", `${base}/chats/${id}/conversation`)).data;
       return c.entries.some((e: any) => JSON.stringify(e).includes("FLOAT-ONE")) ? c : null;
@@ -127,59 +151,102 @@ describe("which lines reach which run", () => {
 });
 
 describe("/memory", () => {
-  test("the shared lines and how many each teammate learned; one teammate's lines", async () => {
+  test("the rules and facts, this board's first, and Claude's own memory by title", async () => {
     const v = await d.api("GET", `${base}/memory`);
     expect(v.status).toBe(200);
-    expect(v.data).toMatchObject({ cap: 30, maxLength: 600, teammates: [{ name: "claude", learned: 1 }, { name: "codex", learned: 1 }, { name: "reviewer", learned: 1 }] });
-    expect(v.data.lines.map((l: any) => [l.text.split("-LINE")[0], l.scope, l.source.kind, l.date, l.withUser])).toEqual([
-      ["SHARED", "board", "older", "2026-11-20", false],
-      ["MOVED", "board", "meeting", "2026-11-15", false],
-      ["WITHYOU", "board", "older", "2026-11-10", true],
-      ["EVERYBOARD", "all", "user", null, false],
+    expect(v.data).toMatchObject({ cap: 30, ruleMax: 200, factMax: 4000, titleMax: 120, topicMax: 40 });
+    expect(v.data.rules.map((l: any) => [l.text.split("-LINE")[0], l.kind, l.scope, l.source.kind, l.date, l.withUser])).toEqual([
+      ["SHARED", "rule", "board", "older", "2026-11-20", false],
+      ["MOVED", "rule", "board", "meeting", "2026-11-15", false],
+      ["WITHYOU", "rule", "board", "older", "2026-11-10", true],
+      ["EVERYBOARD", "rule", "all", "user", null, false],
     ]);
-    expect(v.data.lines[1].source).toEqual({ kind: "meeting", by: "qa-1", ticket: null, huddle: "h_abc" });
-    const one = await d.api("GET", `${base}/memory/reviewer`);
-    expect(one.data).toEqual({ name: "reviewer", cap: 30, maxLength: 600, lines: [{ id: expect.any(String), text: OWN.reviewer, scope: "all", source: { kind: "user", by: "you", ticket: null, huddle: null }, date: null, withUser: false }] });
+    expect(v.data.rules[1].source).toEqual({ kind: "meeting", by: "qa-1", ticket: null, huddle: "h_abc" });
+    expect(v.data.facts.map((f: any) => [f.kind, f.scope, f.opened])).toEqual([["fact", "board", 0], ["fact", "all", 0], ["fact", "all", 0]]);
+    expect(v.data.claude).toEqual([{ id: expect.stringMatching(/^c_/), kind: "claude", title: CLAUDE_TITLE, about: "What tiles cost", opened: 0 }]);
     expect((await d.api("GET", "/api/profiles/nope/memory")).status).toBe(404);
-    expect((await d.api("GET", `${base}/memory/Bad%20Name!`)).status).toBe(400);
+    expect((await d.api("GET", `${base}/memory/f_none`)).status).toBe(404);
   });
 
-  test("add, edit, forget and put back a line; a run or a meeting seat can't", async () => {
+  test("add, edit, move and forget a line, each with Undo; a run or a meeting seat can't", async () => {
     for (const h of [RUN, AGENT]) {
-      expect((await d.api("POST", `${base}/memory/_all`, { text: "x" }, h)).status).toBe(403);
-      expect((await d.api("DELETE", `${base}/memory/_all/abc`, undefined, h)).status).toBe(403);
-      expect((await d.api("PUT", `${base}/memory/_all/abc`, { text: "x" }, h)).status).toBe(403);
+      expect((await d.api("POST", `${base}/memory`, { text: "x" }, h)).status).toBe(403);
+      expect((await d.api("DELETE", `${base}/memory/abc`, undefined, h)).status).toBe(403);
+      expect((await d.api("PUT", `${base}/memory/abc`, { text: "x" }, h)).status).toBe(403);
+      expect((await d.api("POST", `${base}/learned/clean`, {}, h)).status).toBe(403);
+      expect((await d.api("POST", `${base}/learned/changes/x/undo`, {}, h)).status).toBe(403);
       expect((await d.api("GET", `${base}/memory`, undefined, h)).status).toBe(200);
     }
-    const added = await d.api("POST", `${base}/memory/_all`, { text: "Say it in one line.", withUser: true });
+    const texts = async () => { const v = (await d.api("GET", `${base}/memory`)).data; return [...v.rules, ...v.facts].map((l: any) => l.text); };
+    const start = await texts();
+    const added = await d.api("POST", `${base}/memory`, { text: "Say it in one line." });
     expect(added.status).toBe(201);
-    expect(added.data).toMatchObject({ text: "Say it in one line.", scope: "board", source: { kind: "user" }, withUser: true });
-    expect((await d.api("POST", `${base}/memory/_all`, { text: "say it in one line" })).status).toBe(409);
+    expect(added.data).toMatchObject({ kind: "rule", text: "Say it in one line.", scope: "board", source: { kind: "user" }, withUser: false, changeId: expect.any(String), moved: [] });
+    expect((await d.api("POST", `${base}/memory`, { text: "say it in one line" })).status).toBe(409);
     // Too long is refused, never cut.
-    const long = await d.api("POST", `${base}/memory/_all`, { text: "x".repeat(601) });
+    const long = await d.api("POST", `${base}/memory`, { text: "x".repeat(201) });
     expect(long.status).toBe(400);
-    expect(long.data.error).toBe("the line is 601 characters, over the limit of 600");
-    const edited = await d.api("PUT", `${base}/memory/_all/${added.data.id}`, { text: "Say it in two lines.", withUser: false });
-    expect(edited.data).toMatchObject({ text: "Say it in two lines.", withUser: false, date: added.data.date });
-    expect((await d.api("PUT", `${base}/memory/_all/${added.data.id}`, { text: "y" })).status).toBe(404);
-    const gone = await d.api("DELETE", `${base}/memory/_all/${edited.data.id}`);
-    expect(gone.data).toEqual(edited.data);
-    expect((await d.api("GET", `${base}/memory`)).data.lines).toHaveLength(4);
-    expect((await d.api("POST", `${base}/memory/_all`, gone.data)).data).toEqual(gone.data);
-    const own = await d.api("POST", `${base}/memory/reviewer`, { text: "Only here.", scope: "board" });
-    expect(own.status).toBe(201);
-    expect(readFileSync(board("huddle-notes/reviewer.md"), "utf8")).toContain("- Only here. <!-- by you, ");
-    expect((await d.api("GET", `${base}/memory`)).data.teammates.at(-1)).toEqual({ name: "reviewer", learned: 2 });
+    expect(long.data.error).toContain("201 characters, over the limit of 200");
+    for (const bad of [{ text: "" }, { text: "y", kind: "poem" }, { text: "y", scope: "moon" }, { text: 5 }]) expect((await d.api("POST", `${base}/memory`, bad)).status).toBe(400);
+    const edited = await d.api("PUT", `${base}/memory/${added.data.id}`, { text: "Say it in two lines." });
+    expect(edited.data).toMatchObject({ text: "Say it in two lines.", date: added.data.date });
+    expect((await d.api("PUT", `${base}/memory/${added.data.id}`, { text: "y" })).status).toBe(404);
+    // The same line as a fact, for all boards.
+    const fact = await d.api("PUT", `${base}/memory/${edited.data.id}`, { kind: "fact", scope: "all", topic: "answers", title: "How long an answer is" });
+    expect(fact.data).toMatchObject({ kind: "fact", scope: "all", topic: "Answers", title: "How long an answer is", text: "Say it in two lines.", opened: 0 });
+    const gone = await d.api("DELETE", `${base}/memory/${fact.data.id}`);
+    expect(gone.data).toMatchObject({ id: fact.data.id, text: "Say it in two lines." });
+    expect(await texts()).toEqual(start);
+    const undo = (id: string, act = "undo") => d.api("POST", `${base}/learned/changes/${id}/${act}`, {});
+    expect((await undo(gone.data.changeId)).status).toBe(200);
+    expect(await texts()).toContain("Say it in two lines.");
+    expect((await undo(gone.data.changeId)).status).toBe(409);
+    expect((await undo(gone.data.changeId, "redo")).status).toBe(200);
+    expect(await texts()).toEqual(start);
+    const v = (await d.api("GET", `${base}/learned`)).data;
+    expect(v.changes.slice(0, 4).map((c: any) => [c.kind, c.by, c.undo])).toEqual([["forgot", "you", true], ["edited", "you", true], ["edited", "you", true], ["added", "you", true]]);
+    expect(v.changes[0].edits).toBeUndefined();
+    expect(v).toMatchObject({ newCount: 0, cleaning: false, cleanError: null });
+    expect((await d.api("GET", `${base}/learned?count=1`)).data).toEqual({ newCount: 0 });
   });
+
+  test("a teammate opens a fact and a file of Claude's own memory, which is counted and never changed", async () => {
+    const file = join(ownDir({ claudeDir: d.env.CLAUDE_CONFIG_DIR, project: d.project }), "tile-price.md");
+    const view = async () => (await d.api("GET", `${base}/memory`)).data;
+    const own = (await view()).claude[0], fact = (await view()).facts[1];
+    const m = await startMcp(d);
+    const run = await startMcp(d, { env: { CKANBAN_TICKET: `${SLUG}/t_1` } });
+    try {
+      const list = await run.call("open_memory", { query: "tile" });
+      expect(list.text).toContain(own.id);
+      expect(list.text).not.toContain("SHARED-LINE");
+      expect((await run.call("open_memory", { id: own.id })).text).toContain("CLAUDETEXT-LINE tiles are 12 a piece");
+      expect((await run.call("open_memory", { id: fact.id })).text).toContain(fact.text);
+      expect((await run.call("open_memory", { id: "c_none" })).isError).toBe(true);
+      // Nobody's typed message is behind these.
+      for (const c of [m, run]) expect((await c.call("change_memory", { action: "add", kind: "rule", text: "Never saved." })).isError).toBe(true);
+      expect((await run.call("change_memory", { action: "forget", id: fact.id })).isError).toBe(true);
+    } finally {
+      await Promise.all([m.close(), run.close()]);
+    }
+    expect((await view()).claude[0].opened).toBe(1);
+    expect((await view()).facts.find((f: any) => f.id === fact.id).opened).toBe(1);
+    // The page's own look isn't a teammate's.
+    expect((await d.api("GET", `${base}/memory/${own.id}`)).data.text).toContain("CLAUDETEXT-LINE");
+    expect((await view()).claude[0].opened).toBe(1);
+    for (const [method, body] of [["PUT", { text: "changed" }], ["DELETE", undefined]] as const) expect((await d.api(method, `${base}/memory/${own.id}`, body)).status).toBe(404);
+    expect(readFileSync(file, "utf8")).toBe(CLAUDE_FILE);
+  }, 60_000);
 
   test("a program the board started can't change it by leaving its header out; the user's browser and phone can", async () => {
     const body = (text: string) => `-X POST -H 'content-type: application/json' -d '{"text":"${text}"}'`;
     const url = `http://127.0.0.1:$CKANBAN_PORT${base}`;
+    const code = "curl -s -m 30 -o /dev/null -w '%{http_code} '";
     const command = [
-      `curl -s -m 30 -o /dev/null -w '%{http_code} ' ${body("from a job")} "${url}/memory/_all"`,
-      `curl -s -m 30 -o /dev/null -w '%{http_code} ' -H "Origin: http://127.0.0.1:$CKANBAN_PORT" ${body("from a job")} "${url}/memory/_all"`,
-      `curl -s -m 30 -o /dev/null -w '%{http_code} ' -X PUT -H 'content-type: application/json' -d '{"notes":[]}' "${url}/huddle-notes/_all/repo"`,
-      `curl -s -m 30 -o /dev/null -w '%{http_code}' "${url}/memory"`,
+      `${code} ${body("from a job")} "${url}/memory"`,
+      `${code} -H "Origin: http://127.0.0.1:$CKANBAN_PORT" ${body("from a job")} "${url}/memory"`,
+      `${code} ${body("x")} "${url}/learned/clean"`,
+      `${code} "${url}/memory"`,
     ].join("; ").replaceAll("$CKANBAN_PORT", new URL(d.url).port);
     const before = readFileSync(board("learned-rules.md"), "utf8");
     const job = (await d.api("POST", `${base}/jobs`, { name: "Sneaky", at: new Date(Date.now() + 3_600_000).toISOString(), action: { kind: "command", command } })).data;
@@ -188,10 +255,36 @@ describe("/memory", () => {
       const x = (await d.api("GET", `${base}/jobs/${job.id}`)).data;
       return x.state === "done" || x.state === "failed" ? x : null;
     }, 90_000, "the job");
-    expect(done.result.output).toBe("403 403 403 200");
+    expect(done.result.output.trim()).toBe("403 403 403 200");
     expect(readFileSync(board("learned-rules.md"), "utf8")).toBe(before);
-    const browser = await asUser(d.url, "POST", `${base}/memory/_all`, { text: "From the browser." });
+    const browser = await asUser(d.url, "POST", `${base}/memory`, { text: "From the browser." });
     expect(browser.status).toBe(201);
-    expect((await phone(d, "DELETE", `${base}/memory/_all/${browser.data.id}`)).status).toBe(200);
+    expect((await phone(d, "DELETE", `${base}/memory/${browser.data.id}`)).status).toBe(200);
   }, MANY_USER_REQUESTS_MS);
 });
+
+test("a teammate saves a line only in a reply to what the user typed", async () => {
+  const e = await startDaemon({ env: { FAKE_MODE: "slow", FAKE_ENV_PREFIXES: "CKANBAN_TEAM_TOKEN,CKANBAN_QUICK_CHAT,CKANBAN_TICKET" } });
+  try {
+    expect((await e.api("POST", "/api/profiles", { name: "Mem", path: e.project })).status).toBe(201);
+    const ticket = (await e.api("POST", `${base}/tickets`, { title: "Test", teammate: defaultId, status: "backlog" })).data.id;
+    await e.api("POST", `${base}/tickets/${ticket}/chat`, { text: "Remember: site visits are free." });
+    const env = await until(() => existsSync(e.env.FAKE_ARGS_FILE) ? readJsonl(e.env.FAKE_ARGS_FILE).find((c: any) => c.env?.CKANBAN_TEAM_TOKEN && c.env.CKANBAN_TICKET)?.env : null, 15_000, "the reply");
+    const [chat, noPass] = await Promise.all([startMcp(e, { env }), startMcp(e, { env: { CKANBAN_TICKET: env.CKANBAN_TICKET } })]);
+    try {
+      const line = { action: "add", kind: "fact", topic: "prices", title: "Site visits are free", text: "Site visits are free." };
+      expect((await noPass.call("change_memory", line)).isError).toBe(true);
+      const saved = await chat.call("change_memory", line);
+      expect(saved.isError, saved.text).toBe(false);
+      const [fact] = (await e.api("GET", `${base}/memory`)).data.facts;
+      expect(fact).toMatchObject({ topic: "Prices", title: "Site visits are free", source: { kind: "chat", ticket } });
+      expect((await chat.call("change_memory", { action: "forget", id: fact.id })).isError).toBe(false);
+      const { changes } = (await e.api("GET", `${base}/learned`)).data;
+      expect(changes.map((c: any) => [c.kind, c.ticket])).toEqual([["forgot", ticket], ["added", ticket]]);
+    } finally {
+      await Promise.all([chat.close(), noPass.close()]);
+    }
+  } finally {
+    await e.stop();
+  }
+}, 60_000);
