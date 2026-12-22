@@ -12,8 +12,6 @@ export interface MenuItem {
   /** Right-aligned extra, e.g. a count or a need-chip. */
   badge?: ReactNode;
   title?: string;
-  /** Draw a divider after this item. */
-  separator?: boolean;
   /** Destructive (red), e.g. Stop agents in the huddle's phone sheet. */
   danger?: boolean;
   /** Why it can't be picked (e.g. the ticket's AI has no / menu): phone sheets (MoreSheet) show the row greyed with this
@@ -77,7 +75,6 @@ export function HeaderMenu({ items, footer, alert, keyHint, icon, disabled, labe
                   {it.badge}
                   {it.hint && <kbd>{it.hint}</kbd>}
                 </button>
-                {it.separator && <div className="menu-sep" role="separator" />}
               </Fragment>
             ))}
             {theme && <ThemePicker />}

@@ -216,7 +216,7 @@ test("with the chat list open in Ask, the first Back closes the list and the sec
   expect(notes).toBe(1);
 });
 
-test("Team from the More sheet takes over the sheet's entry: one Back goes to the Board tab", async () => {
+test("A tab opened from the Menu takes over the sheet's entry: one Back goes to the Board tab", async () => {
   tap();
   main = false;
   const closeSheet = openBackEntry(() => {});

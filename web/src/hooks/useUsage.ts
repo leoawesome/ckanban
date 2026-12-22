@@ -14,7 +14,7 @@ export interface UsageState {
 
 /**
  * Claude plan usage (loads once on page open, then only on Refresh) and the plan's totals the board keeps checking
- * (usePlanTotals). Shared by the header pill and the phone More sheet.
+ * (usePlanTotals). Shared by the header pill and the phone Menu.
  */
 export function useUsage(): UsageState {
   const [usage, setUsage] = useState<UsageResult | null>(null);

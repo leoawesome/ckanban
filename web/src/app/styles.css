@@ -229,6 +229,7 @@
   /* The header plan usage popup and its two window columns. */
   --usage-pop-w: 452px;
   --usage-cell-w: 112px;
+  --usage-name-w: 72px;
   /* The desktop Alerts bell popover (AlertsBell.tsx): its width and how tall it grows before it scrolls. */
   --alerts-pop-w: 380px;
   --alerts-pop-max-h: 70vh;
@@ -3230,7 +3231,7 @@ button.badge.job-chip:hover { filter: brightness(0.96); text-decoration: underli
 .menu-icon { display: inline-flex; width: 16px; color: var(--muted); }
 .menu-label { flex: 1; }
 .menu-footer { border-top: 1px solid var(--border); margin-top: var(--sp-2); padding: var(--sp-3) var(--sp-3) var(--sp-2); }
-/* Theme: System / Light / Dark (⋯ menu and phone More sheet) */
+/* Theme: System / Light / Dark (⋯ menu and phone Menu) */
 .theme-picker { display: flex; flex-direction: column; align-items: stretch; gap: var(--sp-2h); border-top: 1px solid var(--border); margin-top: var(--sp-2); padding: var(--sp-3) var(--sp-3) var(--sp-2h); }
 .theme-picker-label { font-size: var(--fs-sm); color: var(--muted); }
 .theme-seg { display: flex; padding: var(--sp-1); gap: var(--sp-1); background: var(--surface-2); border-radius: var(--r-sm); }
@@ -3241,8 +3242,6 @@ button.badge.job-chip:hover { filter: brightness(0.96); text-decoration: underli
 .theme-opt:hover { color: var(--text); }
 .theme-opt.on { background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm); font-weight: 600; }
 .theme-opt:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
-.sheet .theme-picker { padding: var(--sp-4); }
-.sheet .theme-opt { padding: var(--sp-3) var(--sp-4); font-size: var(--fs-md); }
 @media (max-width: 1280px) { .brand-tagline { display: none; } }
 @media (max-width: 1360px) { .topbar .icon-label .label { display: none; } }
 @media (max-width: 1180px) { .brand-name { display: none; } }
@@ -3574,7 +3573,7 @@ button.pill:hover { color: var(--text); }
 /* "Waiting for chrome-whatsapp · 3 min" can be wider than a card: it wraps instead of running past the edge. */
 .card-meta .res-chip { max-width: 100%; white-space: normal; border-radius: var(--r-md); }
 .res-chip.wait { border-color: color-mix(in srgb, var(--warn) 35%, transparent); color: var(--warn); background: var(--warn-soft); }
-/* More, Devices: the shared device list (DevicesDialog.tsx). */
+/* The shared device list (DevicesDialog.tsx). */
 .devices { display: flex; flex-direction: column; gap: var(--sp-3h); padding: var(--sp-2) var(--sp-5) var(--sp-5); }
 .devices-intro { margin: 0 0 var(--sp-1); }
 .device { border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-3h) var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-2); }
@@ -5194,9 +5193,6 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .pn-dot { position: absolute; top: -2px; right: -4px; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
   /* The Inbox tab's number turns red while an urgent alert waits. */
   .pn-badge.urgent { background: var(--err); color: var(--surface); }
-  /* More sheet: Team's "2 live" and "new" chips sit at the row's end. */
-  .sheet-item .tab-counts { display: inline-flex; gap: var(--sp-2); }
-
 }
   /* The Inbox tab (InboxPage.tsx): urgent alerts, then tickets that need you, as cards on the page background. */
   .phone-inbox {
@@ -5226,7 +5222,7 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .phone-inbox-history { align-self: center; min-height: var(--tap); font-size: var(--fs-md); }
 
 @media (max-width: 720px) {
-  /* More sheet */
+  /* Bottom sheets: the Menu and the plain action lists (PhoneNav.tsx). */
   .sheet-wrap { position: fixed; inset: 0; z-index: var(--z-sheet); background: var(--scrim); display: flex; align-items: flex-end; }
   .sheet {
     width: 100%; background: var(--surface); border-radius: var(--r-md) var(--r-md) 0 0; padding: var(--sp-2h) var(--sp-3) max(var(--sp-4), env(safe-area-inset-bottom));
@@ -5240,7 +5236,6 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .sheet-item[aria-disabled="true"] { cursor: default; }
   .sheet-item[aria-disabled="true"] > .sheet-icon, .sheet-item[aria-disabled="true"] .sheet-off-label { opacity: 0.5; }
   .sheet-off { display: block; font-size: var(--fs-xs); color: var(--muted); }
-  .sheet-item.sep { border-bottom: 1px solid var(--border); border-radius: var(--r-md) var(--r-md) 0 0; }
   .sheet-label { flex: 1; }
   .sheet-foot { text-align: center; padding: var(--sp-3) 0 0; }
   /* Dropdown menus wrapped in MenuSheet: the menu itself becomes the sheet (overrides its desktop
@@ -5263,17 +5258,21 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .menu-sheet .menu-label .menu-sub { font-size: var(--fs-sm); }
   .menu-sheet .tm-q { min-height: 64px; font-size: var(--fs-sm); }
   .menu-sheet .select-item { align-items: center; white-space: normal; padding: var(--sp-3) var(--sp-4) var(--sp-3) var(--sp-3); }
-  /* More sheet: the separate plan usage list; rows stack (face, name and chips, then the two cells). */
-  .usage-box { border: 1px solid var(--border); border-radius: var(--r-md); margin: 0 var(--sp-2) var(--sp-2h); padding: var(--sp-2) var(--sp-4) var(--sp-3h); }
-  .usage-box .plan-head { margin-bottom: var(--sp-2); }
+  /* The Menu's plan usage: the head, then one box with a line per AI (name and chips, then the two cells; the plan's name shows in the desktop popup). */
+  .usage-box .plan-head { margin: 0 0 0 var(--sp-3); }
+  .usage-box .plan-head h4 { font-size: var(--fs-sm); color: var(--muted); }
   .usage-box .plan-refresh { width: var(--tap); height: var(--tap); }
-  .usage-box .plan-rows { gap: var(--sp-3); }
-  .usage-box .plan-row-body { grid-template-columns: 1fr 1fr; column-gap: var(--sp-5); row-gap: var(--sp-3); padding: var(--sp-3h) var(--sp-4); border-color: var(--border); }
-  .usage-box .plan-who { grid-column: 1 / -1; }
+  .usage-box-list { padding: var(--sp-2) var(--sp-4); background: var(--bg); border: 1px solid var(--border); border-radius: var(--r-md); }
+  .usage-box-list > .plan-note, .usage-box-list > p { margin-block: var(--sp-3); }
+  .usage-box .plan-rows { gap: 0; }
+  .usage-box .plan-row-body { grid-template-columns: var(--usage-name-w) 1fr 1fr; column-gap: var(--sp-4); align-items: start; padding: var(--sp-3h) 0; border: 0; border-radius: 0; }
+  .usage-box .plan-plan { display: none; }
+  .usage-box .plan-row + .plan-row, .usage-box .plan-sep + .plan-row { border-top: 1px solid var(--border); }
   .usage-box .plan-sep { display: none; }
-  .usage-box .plan-cell-top { font-size: var(--fs-sm); }
-  .usage-box .plan-cell-reset { font-size: var(--fs-xs); }
-  .usage-box .plan-foot { flex-direction: column-reverse; align-items: stretch; border-top: 0; padding-top: 0; }
+  .usage-box .plan-name { font-size: var(--fs-md); }
+  .usage-box .plan-chip { white-space: normal; }
+  .usage-box .plan-cell-reset { font-size: var(--fs-xs); white-space: normal; }
+  .usage-box .plan-foot { margin-top: 0; padding-block: var(--sp-3); }
 
   /* Shared phone sheets. */
   .sheet-grip { width: 40px; height: 5px; background: color-mix(in srgb, var(--muted) 45%, transparent); }
@@ -5283,30 +5282,23 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .sheet-item { min-height: 44px; padding: var(--sp-3h) var(--sp-4); }
   .sheet-icon { width: 18px; flex: none; display: inline-flex; justify-content: center; color: var(--muted); }
 
-  /* Keep the grip and Close outside the scrolling list, including on long usage pages. */
-  .phone-more { height: 80dvh; overflow: hidden; }
-  .phone-more .sheet-head { border-bottom: 1px solid var(--border); }
-  .more-content { overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-4) var(--sp-3); }
-  .more-content h3 { margin: var(--sp-5) var(--sp-2) var(--sp-2h); color: var(--muted); font-size: var(--fs-sm); }
-  .more-content .sheet-item { width: 100%; gap: var(--sp-3); padding: var(--sp-3) var(--sp-2); min-height: var(--tap); border-radius: 0; border-bottom: 1px solid var(--border); }
-  .more-content .sheet-item > svg { color: var(--muted); flex: none; }
-  .more-content .sheet-label { overflow-wrap: anywhere; }
-  .more-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3); }
-  .more-grid .sheet-item, .more-content .more-usage { background: var(--bg); border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-3h); font-size: var(--fs-md); font-weight: 600; }
-  .more-grid .sheet-item { min-height: calc(var(--tap) + var(--sp-3)); flex-wrap: wrap; }
-  .more-grid .sheet-label { flex: auto; }
-  .more-grid .tab-counts { flex-wrap: wrap; }
-  .more-grid .tab-count { margin: 0; }
-  .more-content .more-usage { margin-top: var(--sp-4); }
-  .more-usage small { display: block; font-size: var(--fs-xs); }
-  .more-usage small:first-child { color: var(--muted); font-weight: 400; }
-  .more-usage .need-chip { margin-top: var(--sp-2); width: fit-content; }
-  .phone-more .sheet-item:is(:hover, :active) { background: var(--accent-soft); }
-  .phone-more button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-  .phone-more .theme-seg { flex-wrap: wrap; }
-  .phone-more .theme-opt { padding-inline: var(--sp-2); }
-  .phone-more .usage-box { border: 0; margin: 0; padding: 0; }
-  .phone-more .plan-head h4 { display: none; }
+  /* The Menu: the grip and Close stay outside the scrolling list. */
+  .phone-menu { max-height: 88dvh; overflow: hidden; }
+  .menu-content { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .menu-content > h4 { margin: var(--sp-5) var(--sp-3) var(--sp-2); color: var(--muted); font-size: var(--fs-sm); }
+  .menu-content .sheet-item { width: 100%; padding-inline: var(--sp-3); }
+  .menu-content .sheet-item > svg { color: var(--muted); flex: none; }
+  .menu-content .sheet-label { overflow-wrap: anywhere; }
+  .menu-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3); margin-top: var(--sp-4); }
+  .menu-tiles .sheet-item { min-height: calc(var(--tap) + var(--sp-3)); padding: var(--sp-3h); display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: center; gap: 0 var(--sp-3h); background: var(--bg); border: 1px solid var(--border); font-size: var(--fs-md); font-weight: 600; }
+  /* A count or "to fix" sits under the tile's name. */
+  .menu-tiles .sheet-item > :nth-child(3) { grid-column: 2; justify-self: start; }
+  .phone-menu .sheet-item:is(:hover, :active) { background: var(--accent-soft); }
+  .phone-menu button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .phone-menu .theme-picker { flex-direction: row; align-items: center; justify-content: space-between; margin: 0; padding: var(--sp-1) var(--sp-3); border: 0; }
+  .phone-menu .theme-picker-label { font-size: var(--fs-lg); color: inherit; }
+  .phone-menu .theme-opt { min-height: var(--tap); padding: 0 var(--sp-3h); font-size: var(--fs-sm); }
+  .phone-menu .theme-opt svg { display: none; }
 
   /* Board: the top bar 🔍 opens the search and filter panel under the top bar (field + Done, the chips, then search
      everywhere); a dot on 🔍 while a search or filter is on and the panel is closed. */
@@ -6982,7 +6974,7 @@ button.fc-chip:hover, button.fc-chip[aria-expanded="true"] { color: var(--text);
 .panel-tip-more { display: none; }
 .panel-icon:is(:hover, :focus-visible) .panel-tip { opacity: 1; visibility: visible; transition: opacity var(--dur-fast) var(--ease-out) var(--dur-base), visibility 0s linear var(--dur-base); }
 @media (prefers-reduced-motion: reduce) { .panel-icon, .panel-tip, .panel-icon:is(:hover, :focus-visible) .panel-tip { transition: none; } }
-/* Phones: the panel picked in More fills the screen, one at a time. Layer 48: above the board, the ticket
+/* Phones: the panel picked in the Menu fills the screen, one at a time. Layer 48: above the board, the ticket
    (.drawer-wrap 40) and the task sheet (45/46), below dialogs (.overlay 50, which a panel can open on document.body,
    e.g. the avatar editor), menus and toasts. */
 .phone-panels {

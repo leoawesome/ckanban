@@ -295,7 +295,7 @@ function PtyUnsupported() {
 }
 
 /**
- * Phones: the panel picked in the More sheet fills the screen, one at a time, with Back to the board. Nothing runs on
+ * Phones: the panel picked in the Menu fills the screen, one at a time, with Back to the board. Nothing runs on
  * from here once closed but the shell, which keeps running on the server and shows again when Terminal reopens.
  */
 export function PhonePanels(props: PanelsProps & { shown: PanelId; onShow: (id: PanelId | null) => void }) {

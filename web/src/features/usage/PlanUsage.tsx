@@ -4,7 +4,7 @@ import { machine } from "../../lib/host";
 import { useNow } from "../../hooks/useNow";
 import type { UsageState } from "../../hooks/useUsage";
 import { reloadProviders, useProviders } from "../../hooks/useProviders";
-import { cellReset, claudeRows, foldMeters, meterPercent, meterSays, meterText, meterTip, moreUsageAlert, noteText, otherRows, rowChips, runsLine, settleRows, type PlanCell, type PlanRow } from "./planRows";
+import { cellReset, claudeRows, foldMeters, meterPercent, meterSays, meterText, meterTip, noteText, otherRows, rowChips, runsLine, settleRows, usageAlert, type PlanCell, type PlanRow } from "./planRows";
 import { staleNote, usageError, usageTone } from "./usage";
 
 /** What the board's runs line says; null while its tickets load. */
@@ -26,9 +26,9 @@ export function usePlanRows(state: UsageState): { rows: PlanRow[] } {
   return { rows: settleRows([...claudeRows(state.usage, state.plan), ...otherRows(providers, now)], now) };
 }
 
-export function useUsageSummary(state: UsageState) {
-  const { rows } = usePlanRows(state);
-  return { alert: moreUsageAlert(rows), count: rows.length };
+/** "Claude is full" for the phone Menu tab's dot and name; null while no plan is full. */
+export function useUsageAlert(state: UsageState): string | null {
+  return usageAlert(usePlanRows(state).rows);
 }
 
 export const reloadAll = (state: UsageState) => { state.load(); reloadProviders(); };

@@ -9,7 +9,7 @@ import { timeAgo } from "../../lib/time";
 import { useNow } from "../../hooks/useNow";
 
 /**
- * More → Devices: the shared device list every board's runs take from (server: devices.ts). Each device has a
+ * Devices (from the ⌘K search): the shared device list every board's runs take from (server: devices.ts). Each device has a
  * description and how many tickets may use it at once; the screen shows who uses it and who waits, live, and the
  * user can free a stuck hold.
  */

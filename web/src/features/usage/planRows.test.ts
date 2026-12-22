@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { claudeRows, foldMeters, meterPercent, meterSays, meterText, meterTip, moreUsageAlert, noteText, otherRows, resetWords, rowChips, runsLine, cellReset, settleRows, type PlanRow } from "./planRows";
+import { claudeRows, foldMeters, meterPercent, meterSays, meterText, meterTip, usageAlert, noteText, otherRows, resetWords, rowChips, runsLine, cellReset, settleRows, type PlanRow } from "./planRows";
 import type { ProviderInfo } from "../../lib/api/types/providers";
 import type { UsageResult } from "./usage";
 
@@ -114,9 +114,9 @@ test("a 100% window whose reset passed is not full and reads Reset, updating", (
 
 test("Claude waits for its plan window to reset", () => {
   const rows = claudeRows(A, null);
-  expect(moreUsageAlert(rows)).toBe("Claude is full");
+  expect(usageAlert(rows)).toBe("Claude is full");
   expect(noteText(rows, NOW)).toBe("Claude's week is used up. Claude tickets wait until Sun 02:59.");
   const reset = settleRows(rows, Date.parse(at(14, 0, 0)));
-  expect(moreUsageAlert(reset)).toBeNull();
+  expect(usageAlert(reset)).toBeNull();
   expect(noteText(reset, NOW)).toBeNull();
 });

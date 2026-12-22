@@ -413,7 +413,7 @@ impl Browsers {
         if has(req.headers(), RUN_HEADER) || has(req.headers(), HUDDLE_HEADER) {
             return Err(http(
                 403,
-                "only the user changes or frees devices (More, Devices); a run takes and lets go of its own with take_devices and release_devices",
+                "only the user changes or frees devices (⌘K, Devices); a run takes and lets go of its own with take_devices and release_devices",
             ));
         }
         let text = |v: Option<&Value>| match v {

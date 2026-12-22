@@ -4,7 +4,7 @@ import { planPct, usdToPlanPct } from "../lib/plan";
 
 /**
  * The plan's own totals (GET /api/plan: 5-hour and weekly %, each window's % per dollar, tickets working), shared by
- * the header pill, the phone More sheet and the chat's run footers. One copy for the page: the first screen that
+ * the header pill, the phone Menu and the chat's run footers. One copy for the page: the first screen that
  * needs it loads it, then it refreshes as tickets and huddles change (at most once a minute: the server reads it from
  * memory, its own plan check runs every 10 minutes), every 5 minutes, and after the live connection comes back.
  */

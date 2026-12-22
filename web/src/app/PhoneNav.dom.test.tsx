@@ -7,46 +7,38 @@ afterAll(() => GlobalRegistrator.unregister());
 globalThis.fetch = (async () => Response.json([])) as typeof fetch;
 const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { PhoneTools, MoreSheet, PhoneNav } = await import("./PhoneNav");
+const { menuTabSays, PhoneMenu, MoreSheet, PhoneNav } = await import("./PhoneNav");
 const host = document.body.appendChild(document.createElement("div"));
 let root: ReturnType<typeof createRoot>;
 afterEach(() => act(() => root.unmount()));
 const click = (selector: string) => act(() => host.querySelector<HTMLButtonElement>(selector)!.click());
-const shortcuts = ["Terminal", "Files", "Connections"];
-const names = [...shortcuts, "Schedules", "Automations", "Board settings"];
+const labels = (selector: string) => Array.from(host.querySelectorAll(selector), (el) => el.textContent);
+const tiles = ["Terminal", "Files", "Schedules", "Connections"];
+const boardOnly = ["Terminal", "Files", "Schedules", "Board settings", "Snippets"];
+const every = [...boardOnly, "Connections", "Phone access", "Notifications", "Keyboard shortcuts", "Report a bug"];
 
-for (const [scheduleFails, connections, ais] of [[0, 0, 1], [1, 0, 2], [0, 13, 5], [1, 13, 24]]) {
-  test(`Tools with ${ais} ais, ${scheduleFails} failed schedules and ${connections} connection issues`, () => {
-    root = createRoot(host);
-    const calls: string[] = [];
-    const items = names.map((label) => ({ label, onSelect: () => calls.push(label), badge: label === "Terminal" ? "board folder" : null }));
-    act(() => root.render(createElement(PhoneTools, {
-      items, scheduleFails, connections, ais, runs: 1, warning: ais > 1 ? "Claude is full" : null,
-      usage: "Usage details", onClose: () => calls.push("close"),
-    })));
-    const labels = (selector: string) => Array.from(host.querySelectorAll(selector), (el) => el.textContent);
-    expect(labels(".more-grid .sheet-label")).toEqual(shortcuts.filter(name => !connections || name !== "Connections"));
-    expect(labels(".sheet-label").filter((name) => !name?.startsWith("Plan usage")).sort()).toEqual([...names].sort());
-    expect(host.textContent).toContain("board folder");
-    expect(host.textContent?.includes("Needs attention")).toBe(!!(scheduleFails || connections));
-    const before = host.textContent!.split("Plan usage")[0];
-    expect(before.includes("Schedules")).toBe(!!scheduleFails);
-    expect(before.includes("Connections")).toBe(true);
-    expect(host.textContent).toContain(`${ais} AI${ais === 1 ? "" : "s"} · 1 run`);
-    expect(host.textContent?.includes("Claude is full")).toBe(ais > 1);
-    const content = host.querySelector<HTMLElement>(".more-content")!;
-    content.scrollTop = 80;
-    click(".more-usage");
-    expect(content.textContent).toBe("Usage details");
-    expect(content.scrollTop).toBe(0);
-    expect(document.activeElement?.getAttribute("aria-label")).toBe("Back to Tools");
-    click('[aria-label="Back to Tools"]');
-    expect(document.activeElement).toBe(host.querySelector(".more-usage"));
-    expect(content.scrollTop).toBe(80);
-    click(".more-grid button");
-    expect(calls).toEqual(["close", "Terminal"]);
-  });
-}
+test("Menu: plan usage on top, then its 8 items in order and the version, nothing else", () => {
+  root = createRoot(host);
+  const calls: string[] = [];
+  const items = every.map((label) => ({ label, onSelect: () => calls.push(label), badge: label === "Schedules" ? "2 failed" : null }));
+  act(() => root.render(createElement(PhoneMenu, { items, usage: "Usage details", footer: "ckanban v1", onClose: () => calls.push("close") })));
+  expect(host.querySelector("[role=dialog]")?.getAttribute("aria-label")).toBe("Menu");
+  expect(labels(".menu-tiles .sheet-label")).toEqual(tiles);
+  expect(labels(".menu-content :is(.sheet-label, .theme-picker-label)")).toEqual([...tiles, "Board settings", "Notifications", "Theme", "Report a bug"]);
+  const text = host.querySelector(".menu-content")!.textContent!;
+  expect(text.startsWith("Usage details")).toBe(true);
+  expect(text.endsWith("ckanban v1")).toBe(true);
+  expect(labels(".menu-tiles .sheet-item")[2]).toBe("Schedules2 failed");
+  click(".menu-tiles button");
+  expect(calls).toEqual(["close", "Terminal"]);
+});
+
+test("Menu without a board leaves out what needs one", () => {
+  root = createRoot(host);
+  const items = every.filter((l) => !boardOnly.includes(l)).map((label) => ({ label, onSelect() {} }));
+  act(() => root.render(createElement(PhoneMenu, { items, usage: null, onClose() {} })));
+  expect(labels(".sheet-label")).toEqual(["Connections", "Notifications", "Report a bug"]);
+});
 
 for (const label of ["Chat actions", "Add"]) {
   test(`${label} keeps plain actions and disabled reasons`, () => {
@@ -56,7 +48,7 @@ for (const label of ["Chat actions", "Add"]) {
     act(() => root.render(createElement(MoreSheet, { label, onClose: () => calls.push("close"),
       items: [item, { ...item, label: "Unavailable", off: "Disabled" }] })));
     expect(host.querySelector("[role=dialog]")?.getAttribute("aria-label")).toBe(label);
-    expect(host.querySelector(".phone-more")).toBeNull();
+    expect(host.querySelector(".phone-menu")).toBeNull();
     click("[aria-disabled=true]");
     expect(calls).toEqual([]);
     click(".sheet-item");
@@ -64,26 +56,28 @@ for (const label of ["Chat actions", "Add"]) {
   });
 }
 
-test("Tools omits an unknown AI count and keeps the run count", () => {
-  root = createRoot(host);
-  act(() => root.render(createElement(PhoneTools, {
-    items: [], scheduleFails: 0, connections: 0, ais: null, runs: 1, warning: null,
-    usage: "Usage details", onClose() {},
-  })));
-  expect(host.querySelector(".more-usage small")?.textContent).toBe("1 run");
+test("the Menu tab says why it shows its dot", () => {
+  expect(menuTabSays(0, 0, null)).toBeUndefined();
+  expect(menuTabSays(1, 0, null)).toBe("1 connection needs attention");
+  expect(menuTabSays(2, 1, null)).toBe("2 connections need attention and 1 schedule failed");
+  expect(menuTabSays(1, 2, "Codex, Grok are full")).toBe("1 connection needs attention, 2 schedules failed and Codex, Grok are full");
 });
 
-test("the bottom bar: Board, Inbox with its count spelled out, Team, Tools, More", () => {
+test("the bottom bar: Board, Inbox with its count spelled out, Team, Menu", () => {
   root = createRoot(host);
   const tabs: string[] = [];
   act(() => root.render(createElement(PhoneNav, {
-    tab: "inbox", alerts: 2, inbox: 5, onTab: (t: string) => tabs.push(t), onTools() {}, onMore() {}, toolsAlert: false,
+    tab: "inbox", alerts: 2, inbox: 5, onTab: (t: string) => tabs.push(t), onMenu: () => tabs.push("menu"), menuNews: "Claude is full",
   })));
-  expect(Array.from(host.querySelectorAll(".pn-label"), (l) => l.textContent)).toEqual(["Board", "Inbox", "Team", "Tools", "More"]);
+  expect(Array.from(host.querySelectorAll(".pn-label"), (l) => l.textContent)).toEqual(["Board", "Inbox", "Team", "Menu"]);
   const inbox = host.querySelector<HTMLButtonElement>(".pn-item:nth-child(2)")!;
   expect(inbox.getAttribute("aria-label")).toBe("Inbox, 2 urgent alerts and 5 tickets need you");
   expect(inbox.getAttribute("aria-current")).toBe("page");
   expect(inbox.querySelector(".pn-badge.urgent")?.textContent).toBe("7");
   click(".pn-item:nth-child(2)");
-  expect(tabs).toEqual(["inbox"]);
+  const menu = host.querySelector<HTMLButtonElement>(".pn-item:last-child")!;
+  expect(menu.getAttribute("aria-label")).toBe("Menu, Claude is full");
+  expect(menu.querySelector(".pn-dot")).toBeTruthy();
+  click(".pn-item:last-child");
+  expect(tabs).toEqual(["inbox", "menu"]);
 });

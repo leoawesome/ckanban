@@ -106,7 +106,7 @@ test("Back that pops a layer the page is closing anyway doesn't close the layer 
   expect(closed).toEqual(["dialog"]);
 });
 
-test("a sheet item that opens a dialog in the same moment: the dialog takes over the sheet's entry (More sheet)", async () => {
+test("a sheet item that opens a dialog in the same moment: the dialog takes over the sheet's entry (the Menu)", async () => {
   const closed: string[] = [];
   const closeSheet = openBackEntry(() => closed.push("sheet"));
   expect(env.h.index).toBe(1);
@@ -212,10 +212,10 @@ test("a layer without keep is never carried onto a ticket", () => {
   expect(keptLayers(env.h.state)).toEqual([]);
 });
 
-test("jobs opened during the Tools back step survive Back from their source ticket", async () => {
+test("jobs opened during the Menu back step survive Back from their source ticket", async () => {
   const closed: string[] = [];
-  const closeTools = openBackEntry(() => closed.push("tools"));
-  closeTools();
+  const closeMenu = openBackEntry(() => closed.push("menu"));
+  closeMenu();
   await Promise.resolve(); // flush issued go(-1), its popstate hasn't landed
   expect(env.h.pending).toBe(1);
   openBackEntry(() => closed.push("jobs"), true);
@@ -233,17 +233,17 @@ test("jobs opened during the Tools back step survive Back from their source tick
   expect(env.h.index).toBe(0);
 });
 
-test("leaving jobs before Tools finishes closing leaves no extra Back step", async () => {
+test("leaving jobs before the Menu finishes closing leaves no extra Back step", async () => {
   openBackEntry(() => {})();
   await Promise.resolve();
   const closeJobs = openBackEntry(() => {}, true);
   closeJobs();
   await tick();
   expect(env.h.index).toBe(0);
-  expect(env.h.length).toBe(2); // base and the original Tools entry in forward history
+  expect(env.h.length).toBe(2); // base and the original Menu entry in forward history
 });
 
-test("a source opened before the Tools popstate sees the jobs entry as soon as it lands", async () => {
+test("a source opened before the Menu popstate sees the jobs entry as soon as it lands", async () => {
   openBackEntry(() => {})();
   await Promise.resolve();
   openBackEntry(() => {}, true);

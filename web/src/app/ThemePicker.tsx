@@ -8,7 +8,7 @@ const CHOICES: { value: ThemeChoice; label: string; icon: JSX.Element; title: st
   { value: "dark", label: "Dark", icon: <MoonIcon />, title: "Always dark" },
 ];
 
-/** "Theme: System / Light / Dark" row for the ⋯ menu and the phone More sheet. Picking keeps the menu open. */
+/** "Theme: System / Light / Dark" row for the ⋯ menu and the phone Menu. Picking keeps the menu open. */
 export function ThemePicker() {
   const [choice, setChoice] = useState(savedThemeChoice);
   return (

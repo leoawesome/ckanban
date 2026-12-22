@@ -133,8 +133,8 @@ export const MinusIcon = (p: IconProps) => svg(<path d="M3.5 8h9" />, p);
 /** A drag handle (the floating AIs chooser's rows). */
 export const GripIcon = (p: IconProps) => svg(<><circle cx="6" cy="4" r=".6" /><circle cx="10" cy="4" r=".6" /><circle cx="6" cy="8" r=".6" /><circle cx="10" cy="8" r=".6" /><circle cx="6" cy="12" r=".6" /><circle cx="10" cy="12" r=".6" /></>, p);
 export const RestoreIcon = (p: IconProps) => svg(<path d="M13.5 6.5h-4v-4M9.5 6.5L14 2M2.5 9.5h4v4M6.5 9.5L2 14" />, p);
-/** The side panel column (the Panels button). */
-export const PanelsIcon = (p: IconProps) => svg(<><rect x="2" y="2.5" width="12" height="11" rx="1.8" /><path d="M9.5 2.5v11M9.5 8H14" /></>, p);
+/** The phone bottom bar's Menu: three lines. */
+export const MenuIcon = (p: IconProps) => svg(<path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" />, p);
 /** A ticket's changes (the Changes panel). */
 export const DiffIcon = (p: IconProps) => svg(<path d="M5 2.5v6M2 5.5h6M2 12.5h6M11.5 2.5v11M9.5 11.5l2 2 2-2" />, p);
 

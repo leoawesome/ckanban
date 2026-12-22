@@ -4,7 +4,7 @@
 // Back pops the top entry: every layer whose token is no longer in the current entry closes, others stay.
 // Closing a layer any other way (its ×, Esc, swipe down, Save) goes back over its entry, so none is left behind;
 // several layers closing at once (a confirm and the dialog under it) go back over all of theirs in one step. A layer
-// that opens as another closes (a More sheet item opening its dialog) reuses the closing layer's entry.
+// that opens as another closes (a Menu item opening its dialog) reuses the closing layer's entry.
 // Kept free of DOM types (history and window come from globalThis) so the root typecheck and bun tests can load it.
 import { useEffect, useRef, useState } from "react";
 

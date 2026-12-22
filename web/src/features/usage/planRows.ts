@@ -1,4 +1,4 @@
-// Pure helpers for plan usage at a glance: the header meters, the popup's rows and note, the phone More dot.
+// Pure helpers for plan usage at a glance: the header meters, the popup's rows and note, the phone Menu dot.
 import type { PlanTotals } from "../../lib/api/types/usage";
 import type { ProviderInfo } from "../../lib/api/types/providers";
 import type { NamedBot } from "../avatar/avatarLook";
@@ -82,7 +82,7 @@ const passed = (c: PlanCell, now: number) => c.reset === true || (!!c.resetsAt &
 
 /**
  * Rows as of `now`: a window whose reset time has passed counts as reset (0%, `reset`) until fresh numbers arrive with
- * a new reset time, so it is not full, has no chip, doesn't raise the meter, the note, Switch by itself or the More dot.
+ * a new reset time, so it is not full, has no chip, doesn't raise the meter, the note, Switch by itself or the Menu dot.
  */
 export function settleRows(rows: PlanRow[], now = Date.now()): PlanRow[] {
   const settle = (c: PlanCell | null): PlanCell | null => (c && passed(c, now) ? { ...c, percent: 0, reset: true } : c);
@@ -227,7 +227,7 @@ export function runsLine(b: { runs: number; slots: number; queued: number; agent
   return parts.join(" · ");
 }
 
-export function moreUsageAlert(rows: PlanRow[]): string | null {
+export function usageAlert(rows: PlanRow[]): string | null {
   const full = rows.filter(isFull);
   if (!full.length) return null;
   return `${full.map((r) => r.name).join(", ")} ${full.length === 1 ? "is" : "are"} full`;

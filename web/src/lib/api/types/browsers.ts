@@ -11,7 +11,7 @@ export interface TicketDevices {
 /** A ticket using or waiting for a device, on any board. */
 export interface DeviceUser { kind?: "chat"; slug: string; id: string; since: string; title: string | null; board: string }
 
-/** More, Devices: a shared device with who uses it and who waits. */
+/** Devices: a shared device with who uses it and who waits. */
 /** A Chrome a run listed on this Mac (server: chromes.ts). Keyed by deviceId; name is the user's ("" until named). */
 export interface ChromeBrowser {
   deviceId: string;

@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { useLayer } from "../../lib/layers";
 import { firstLine, listKey, matchSnippets, replaceQuery, snippetQuery } from "./snippetText";
 import { useSnippets } from "./snippets";
+import { usePhone } from "../../hooks/usePhone";
 
 /**
  * A row listed before the snippets (the ticket chat's guests: other AIs, then teammates). `insert` replaces the typed
@@ -35,6 +36,7 @@ export function useSnippetPicker({ slug, ref, setValue, lead }: {
   /** Rows listed before the snippets, under their own headings (the ticket chat's guests). */
   lead?: Lead;
 }) {
+  const phone = usePhone();
   const snippets = useSnippets(slug);
   const [q, setQ] = useState<{ start: number; query: string } | null>(null);
   const [active, setActive] = useState(0);
@@ -117,7 +119,7 @@ export function useSnippetPicker({ slug, ref, setValue, lead }: {
         {empty ? (
           <div className="snippet-empty">
             <b>No snippets yet</b>
-            <span>Save reusable prompt text under <b>⋯ → Snippets</b>, then type <code>@name</code> here to insert it.</span>
+            <span>Save reusable prompt text under <b>{phone ? "Search → All boards → Snippets" : "⋯ → Snippets"}</b>, then type <code>@name</code> here to insert it.</span>
           </div>
         ) : (
           <>

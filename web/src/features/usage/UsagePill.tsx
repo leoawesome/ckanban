@@ -11,7 +11,7 @@ export type UsageRequest = { at: number };
 
 /**
  * Header status: the board's run count ("6 working") then one meter per AI that reports
- * plan windows (phones hide it and show the list in the More sheet). A click on either opens the popup: every AI's
+ * plan windows (phones hide it and show the list at the top of the Menu). A click on either opens the popup: every AI's
  * 5-hour and longer window, a note when Claude is full and the board runs.
  * `board`: undefined without a board, null while its tickets load (no count is shown then).
  */
@@ -80,12 +80,14 @@ function PopList({ state, rows, board }: {
   );
 }
 
+/** The same list at the top of the phone's Menu; mounted only while Menu is open, as PopList. */
 export function UsageBox({ state, board }: { state: UsageState; board?: BoardRuns | null }) {
+  useWantUsage();
   const { rows } = usePlanRows(state);
   return (
-    <div className="usage-box">
+    <section className="usage-box" aria-label="Plan usage">
       <PlanHead state={state} />
-      <PlanList state={state} rows={rows} board={board} />
-    </div>
+      <div className="usage-box-list"><PlanList state={state} rows={rows} board={board} /></div>
+    </section>
   );
 }

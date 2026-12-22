@@ -9,7 +9,7 @@ const { createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { App } = await import("./App");
 
-/** Opens the top bar's ⋯ menu and picks an item (Automations, Connections and the rest live there on computers). */
+/** Opens the top bar's ⋯ menu and picks an item (Connections, Snippets and the rest live there on computers). */
 async function menuPick(label: string) {
   document.querySelector<HTMLButtonElement>('.silver-header .header-menu .more-btn')!.click();
   for (let i = 0; i < 100 && ![...document.querySelectorAll(".menu-item")].some((b) => b.textContent?.includes(label)); i++) await Bun.sleep(10);
@@ -26,6 +26,7 @@ test("Done search keeps partial results and retries without reporting a false ze
   globalThis.fetch = (async (path: string) => {
     const url = new URL(path, location.href);
     if (url.pathname === "/api/profiles") return Response.json(["east", "west"].map(slug => ({ slug, name: slug, path: "/" + slug })));
+    if (url.searchParams.get("scope") === "open") return Response.json([]);
     if (url.searchParams.get("scope") === "search") return new Promise<Response>(reply => requests.push({ url, reply }));
     if (url.pathname.endsWith("/tickets")) return page([local]);
     return new Promise(() => {});
@@ -100,7 +101,7 @@ test("Done search keeps partial results and retries without reporting a false ze
     await wait(() => tab() === "Schedules");
     const lit = dockOn();
     expect(lit).toBeTruthy();
-    await menuPick("Automations");
+    document.querySelectorAll<HTMLButtonElement>('.routine-scope .segmented button').forEach((b) => { if (b.textContent === "Automations") b.click(); });
     await wait(() => tab() === "Automations");
     expect(dockOn()).toBe(lit!);
     await menuPick("Connections");
@@ -114,6 +115,12 @@ test("Done search keeps partial results and retries without reporting a false ze
     document.querySelector<HTMLButtonElement>(".board-search-btn")!.click();
     await wait(() => !!document.querySelector(".silver-header.searching"));
     expect(document.querySelector(".silver-header .phone-only.topbar-icon") === null).toBe(true);
+    // All boards opens the command bar, where the windows the Menu doesn't list are found by name.
+    [...document.querySelectorAll<HTMLButtonElement>(".silver-header button")].find((b) => b.textContent === "All boards")!.click();
+    await wait(() => !!document.querySelector(".cmdbar"));
+    const actions = [...document.querySelectorAll(".cmdbar [role=option]")].map((o) => o.textContent ?? "");
+    for (const name of ["Browsers", "Devices", "Snippets", "Automations", "Phone access", "Choose floating chats", "Keyboard shortcuts"])
+      expect(actions.some((a) => a.startsWith(name))).toBe(true);
   } finally {
     window.happyDOM.setInnerWidth(1280);
     root.unmount();
@@ -145,6 +152,7 @@ test("phone chat Back keeps the current routine and list position", async () => 
   globalThis.fetch = (async (path: string) => {
     const p = new URL(path, location.href).pathname;
     if (p === "/api/profiles") return Response.json([{ slug: "west", name: "West", path: "/west" }]);
+    if (p === "/api/tickets") return Response.json([]);
     if (p.endsWith("/tickets")) return Response.json({ tickets: [], doneTotal: 0 });
     if (p.endsWith("/teammates")) return Response.json({ teammates: [{ name: "sam", runsOn: { ai: "claude" } }] });
     if (p === "/api/floating-ais") return Response.json({ ais: [{ id: "teammate:sam", name: "Sam", kind: "claude", floating: true }] });
@@ -164,11 +172,11 @@ test("phone chat Back keeps the current routine and list position", async () => 
     window.happyDOM.setInnerWidth(390);
     await find(".phone-nav");
     list.scrollTop = 250;
-    // The faces float over the board only: from Schedules a chat opens from More, Chat with….
-    (await find(".pn-item:last-child")).click();
-    await find(".sheet-item");
-    [...document.querySelectorAll<HTMLButtonElement>(".sheet-item")].find((b) => b.textContent === "Chat with…")!.click();
-    (await find(".modal .ai-menu-row")).click();
+    // The faces float over the board only: from Schedules a chat opens from the top bar search.
+    (await find('[aria-label="Search tickets and actions"]')).click();
+    const chat = () => [...document.querySelectorAll<HTMLElement>(".cmdbar [role=option]")].find((b) => b.textContent?.startsWith("Chat with "));
+    for (let i = 0; i < 100 && !chat(); i++) await Bun.sleep(10);
+    chat()!.click();
     (await find('.ask-route [aria-label="Back to Schedules"]')).click();
     await find(".app:not(.ask-route)");
     expect(document.querySelector(".routine-list")?.scrollTop).toBe(250);
@@ -204,7 +212,7 @@ test("phone: the faces float over the board only, a face opens its chat, and Inb
     window.happyDOM.setInnerWidth(390);
     root.render(createElement(App));
     await find(".phone-nav");
-    expect([...document.querySelectorAll(".phone-nav .pn-label")].map((l) => l.textContent)).toEqual(["Board", "Inbox", "Team", "Tools", "More"]);
+    expect([...document.querySelectorAll(".phone-nav .pn-label")].map((l) => l.textContent)).toEqual(["Board", "Inbox", "Team", "Menu"]);
     expect(document.querySelector('.silver-header [aria-label^="Inbox"]')).toBeNull();
     (await find('.ai-fab[data-ai="teammate:sam"]')).click();
     await find(".app.ask-route");
@@ -246,8 +254,11 @@ test("the dock names activity and failures, the ⋯ menu flags Connections, and 
     await find('.dock [aria-label="Team, 3 new lessons"]');
     document.querySelector<HTMLButtonElement>('.silver-header .header-menu .more-btn')!.click();
     expect((await find(".menu-item .need-chip")).textContent).toBe("1 to fix");
+    expect([...document.querySelectorAll(".header-menu-list :is(.menu-label, .theme-picker-label)")].map((l) => l.textContent))
+      .toEqual(["Snippets", "Connections", "Phone access", "Notifications", "Keyboard shortcuts", "Report a bug", "Theme"]);
     window.happyDOM.setInnerWidth(390);
     expect((await find(".pn-item:nth-child(3)")).getAttribute("aria-label")).toBe("Team, 3 new lessons");
+    expect(document.querySelector(".pn-item:last-child")?.getAttribute("aria-label")).toBe("Menu, 1 connection needs attention and 1 schedule failed");
   } finally {
     root.unmount();
     window.happyDOM.setInnerWidth(1280);

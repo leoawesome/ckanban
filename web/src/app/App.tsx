@@ -19,7 +19,7 @@ import { HeaderMenu, type MenuItem } from "./HeaderMenu";
 import { ThemePicker } from "./ThemePicker";
 import { boardTags, hasTags, parseSearch, tagStyle } from "../features/board/tagText";
 
-import { BoardIcon, PanelsIcon, MoreIcon, GearIcon, AtIcon, BellIcon, BugIcon, ChatIcon, CheckIcon, ClockIcon, CloseIcon, CopyIcon, DeviceIcon, DevicesIcon, GlobeIcon, FolderIcon, InboxIcon, SlidersIcon, KeyboardIcon, LinkIcon, LoopIcon, Logo, PlugIcon, PlusIcon, SearchIcon, TeamIcon, TerminalIcon } from "../components/icons";
+import { MoreIcon, AtIcon, BellIcon, BugIcon, ChatIcon, CheckIcon, ClockIcon, CloseIcon, CopyIcon, DeviceIcon, DevicesIcon, GlobeIcon, FolderIcon, InboxIcon, SlidersIcon, KeyboardIcon, LinkIcon, LoopIcon, Logo, PlugIcon, PlusIcon, SearchIcon, TeamIcon, TerminalIcon } from "../components/icons";
 import { type InboxHelper } from "../features/helper/Inbox";
 import { InboxPage } from "../features/helper/InboxPage";
 import type { SnoozeLength } from "../lib/snooze";
@@ -33,7 +33,7 @@ import { OPEN_BROWSERS_EVENT } from "../features/browsers/BrowserChoice";
 import { startPushClient } from "../features/helper/push";
 import { PushPrompt } from "../features/helper/PushPrompt";
 import { PhoneAccessDialog } from "../features/settings/PhoneAccessDialog";
-import { MoreSheet, PhoneTools, PHONE_TAB_NAMES, PhoneNav, type PhoneTab } from "./PhoneNav";
+import { menuTabSays, PhoneMenu, PHONE_TAB_NAMES, PhoneNav, type PhoneTab } from "./PhoneNav";
 import { PanelButtons } from "./PanelButtons";
 import { Dock } from "../features/dock/Dock";
 import { useAppBadge } from "../features/helper/appBadge";
@@ -50,7 +50,7 @@ import { aiName, askFace, cantLine, chatBots } from "../features/quickchat/float
 import { copyHistoricFaces, loadAvatars, useSavedAvatars } from "../features/avatar/AvatarFace";
 import { usePhone } from "../hooks/usePhone";
 import { StatusPill, UsageBox, type UsageRequest } from "../features/usage/UsagePill";
-import { useUsageSummary } from "../features/usage/PlanUsage";
+import { useUsageAlert } from "../features/usage/PlanUsage";
 import { LowDiskBanner } from "../features/disk/LowDiskBanner";
 import { UpdateBanner } from "../features/update/UpdateBanner";
 import { BoardDownStrip, useBoardDown } from "../features/offline/BoardDownStrip";
@@ -217,11 +217,10 @@ export function App() {
   const [bugReport, setBugReport] = useState(false);
   // ⌘K command bar and usage popover.
   const [commandBar, setCommandBar] = useState(false);
-  const [sheet, setSheet] = useState<"Tools" | "Settings" | null>(null);
   const [usageRequest, setUsageRequest] = useState<UsageRequest | null>(null);
-  // Plan usage and the plan's totals: the header pill, and the More sheet on phones.
+  // Plan usage and the plan's totals: the header pill, and the Menu on phones.
   const usage = useUsage();
-  const { alert: usageAlert, count: aiCount } = useUsageSummary(usage);
+  const usageAlert = useUsageAlert(usage);
   const [boardSwitcher, setBoardSwitcher] = useState(false);
   // Command to type into the Terminal panel (e.g. "claude mcp login x"); n makes repeats count.
   const [panelCommand, setPanelCommand] = useState<{ board: string; text: string; n: number } | null>(null);
@@ -379,11 +378,10 @@ export function App() {
   // between them keeps it, the tab bar's Board goes back over it. `keep`: a ticket opened from the tab carries it.
   useBackEntry(phone && phoneTab !== "board", () => leavePage.current(() => setPhoneTab("board")), { keep: true });
   const [phoneTeamRequest, setPhoneTeamRequest] = useState<(TeamRequest & { n: number }) | null>(null);
-  const [moreOpen, setMoreOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   useEffect(() => {
     if (!phone) {
-      setMoreOpen(false);
-      setSheet(null);
+      setMenuOpen(false);
       setPhoneSearch(false);
       setPhoneTab(tab => tab === "ask" ? "board" : tab);
     }
@@ -1017,74 +1015,38 @@ export function App() {
     return next;
   });
 
-  const toolItems: MenuItem[] = profile ? [
-    { label: "Terminal", icon: <TerminalIcon size={14} />, onSelect: () => openPanel("terminal") },
-    { label: "Files", icon: <FolderIcon size={14} />, separator: true, onSelect: () => openPanel("files") },
-  ] : [];
-  const aiItems: MenuItem[] = profile ? [
-    { label: "Chat with…", icon: <ChatIcon size={14} />, hint: phone ? undefined : "C", title: "Chat with any teammate in this board's folder", onSelect: () => openAiChat(undefined, true) },
-    { label: "Choose floating chats…", icon: <ChatIcon size={14} />, separator: true, title: "Which teammates float as chats, and their order", onSelect: () => setAiChooser(true) },
-  ] : [];
-  const connectionStatus = mcpAttention === 1 ? "1 connection needs attention" : `${mcpAttention} connections need attention`;
+  // One entry per menu item; the phone Menu (PhoneNav.tsx) and the desktop ⋯ each pick theirs. Everything else is in ⌘K.
   const menuItems: MenuItem[] = [
-    ...toolItems,
-    ...aiItems,
-          ...(profile ? [{
-            label: "Schedules", icon: <ClockIcon />, onSelect: () => openSchedules(),
-            title: scheduleFails ? `${scheduleFails} schedule${scheduleFails === 1 ? "" : "s"} could not start their last run`
-              : "Upcoming one-time jobs and recurring tickets",
-            badge: scheduleFails > 0 ? <span className="need-chip">{scheduleFails} failed</span>
-              : schedules && schedules.total > 0 ? <span className="muted small">{schedules.enabled} active</span> : null,
-          }, {
-            label: "Automations", icon: <LoopIcon />, onSelect: () => setRoutine("automations"),
-            title: "Check a service on a timer, without using AI, and turn new items into tickets on this board",
-          }, {
-            label: "Snippets", icon: <AtIcon />, onSelect: () => setSnippetsOpen(true),
-            title: "Reusable prompt text: type @name in a ticket or the chat to insert it",
-          }] : []),
-          { label: "Devices", icon: <DevicesIcon />, onSelect: () => setDevicesOpen(true), title: "Shared devices (a phone, a WhatsApp Web tab): who uses each one and who waits" },
-          {
-            label: "Connections", icon: <PlugIcon />, onSelect: () => showPhoneTab("connections"), separator: true,
-            title: mcpAttention ? connectionStatus : "Services your teammates can use, like Notion or Linear",
-            badge: mcpAttention > 0 ? <span className="need-chip">{mcpAttention} to fix</span> : null,
-          },
-          ...(profile ? [{ label: "Board settings", icon: <SlidersIcon />, onSelect: () => showPhoneTab("settings") }] : []),
-          { label: "Phone access", icon: <DeviceIcon />, onSelect: () => setPhoneAccess(true), title: "Open this board from your phone, over Tailscale or at your own web address" },
-          {
-            label: "Alerts", icon: <InboxIcon />, onSelect: () => { location.hash = MESSAGES_HASH; },
-            title: "Urgent things that wait on you",
-            badge: alerts > 0 ? <span className="need-chip">{alerts} waiting</span> : null,
-          },
-          { label: "Notifications", icon: <BellIcon />, onSelect: () => setNotifications(true), title: `Who tells you what needs you, and where: this ${machine()}, your phone, ntfy` },
-          { label: "Keyboard shortcuts", hint: "?", icon: <KeyboardIcon />, onSelect: () => setShortcuts(true) },
-          { label: "Report a bug", icon: <BugIcon />, onSelect: () => setBugReport(true) },
+    ...(profile ? [
+      { label: "Terminal", icon: <TerminalIcon />, onSelect: () => openPanel("terminal") },
+      { label: "Files", icon: <FolderIcon />, onSelect: () => openPanel("files") },
+      {
+        label: "Schedules", icon: <ClockIcon />, onSelect: () => openSchedules(),
+        title: scheduleFails ? `${scheduleFails} schedule${scheduleFails === 1 ? "" : "s"} could not start their last run`
+          : "Upcoming one-time jobs and recurring tickets",
+        badge: scheduleFails > 0 ? <span className="need-chip">{scheduleFails} failed</span>
+          : schedules && schedules.total > 0 ? <span className="muted small">{schedules.enabled} active</span> : null,
+      },
+      {
+        label: "Snippets", icon: <AtIcon />, onSelect: () => setSnippetsOpen(true),
+        title: "Reusable prompt text: type @name in a ticket or the chat to insert it",
+      },
+    ] : []),
+    {
+      label: "Connections", icon: <PlugIcon />, onSelect: () => showPhoneTab("connections"),
+      title: menuTabSays(mcpAttention, 0, null) ?? "Services your teammates can use, like Notion or Linear",
+      badge: mcpAttention > 0 ? <span className="need-chip">{mcpAttention} to fix</span> : null,
+    },
+    ...(profile ? [{ label: "Board settings", icon: <SlidersIcon />, onSelect: () => showPhoneTab("settings") }] : []),
+    { label: "Phone access", icon: <DeviceIcon />, onSelect: () => setPhoneAccess(true), title: "Open this board from your phone, over Tailscale or at your own web address" },
+    { label: "Notifications", icon: <BellIcon />, onSelect: () => setNotifications(true), title: `Who tells you what needs you, and where: this ${machine()}, your phone, ntfy` },
+    { label: "Keyboard shortcuts", hint: "?", icon: <KeyboardIcon />, onSelect: () => setShortcuts(true) },
+    { label: "Report a bug", icon: <BugIcon />, onSelect: () => setBugReport(true) },
   ];
   const browsersTitle = "Add board browsers, sign in, and pick which browsers each board uses";
-  const browsersItem: MenuItem = { label: "Browsers", icon: <GlobeIcon />, onSelect: () => setBrowsersOpen(true), title: browsersTitle };
   const teamNews = liveHuddles > 0 || learnedNew > 0;
-  const phoneItems: MenuItem[] = [
-    ...menuItems,
-    { label: "Settings", icon: <GearIcon />, onSelect: () => setSheet("Settings") },
-    ...(profile ? [{
-      label: "Team", icon: <TeamIcon />, onSelect: () => showPhoneTab("team"), title: "Teammates, squads, huddles and lessons",
-      badge: teamNews ? (
-        <span className="tab-counts">
-          {liveHuddles > 0 && <span className="tab-count ok">{liveHuddles} live</span>}
-          {learnedNew > 0 && <span className="tab-count">new</span>}
-        </span>
-      ) : null,
-    }] : []),
-    { label: "Search", icon: <SearchIcon />, onSelect: () => setCommandBar(true), title: "Find tickets on every board, actions and boards" },
-    browsersItem,
-  ];
-  const settingsNames = ["Snippets", "Devices", "Phone access"];
-  const settingsItems = menuItems.filter(it => settingsNames.includes(it.label));
-  const tools = ["Terminal", "Files", "Connections", "Schedules", "Automations", "Board settings"];
-  const toolMenu = tools.flatMap(name => phoneItems.filter(it => it.label === name));
-  const phoneMore = ["Browsers", "Search", "Settings", "Notifications", "Chat with…", "Choose floating chats…", "Keyboard shortcuts", "Report a bug"]
-    .flatMap(name => phoneItems.filter(it => it.label === name));
-  // The desktop top bar's ⋯: everything without its own button (the dock, Inbox, Alerts, Terminal, Files, Browsers).
-  const desktopMore = menuItems.filter(it => !["Terminal", "Files", "Schedules", "Alerts", "Board settings"].includes(it.label));
+  // The desktop top bar's ⋯: what has no button of its own there or in the dock.
+  const desktopMore = menuItems.filter((it) => !["Terminal", "Files", "Schedules", "Board settings"].includes(it.label));
   const menuFooter = version && version.version !== "dev" ? `ckanban v${version.version} · by Leo` : "by Leo";
   const {
     inboxDone, inboxSnooze, inboxSnoozeAll, inboxTrack, openFrom: openInboxTicket,
@@ -1271,7 +1233,7 @@ export function App() {
                   #{g} <CloseIcon size={12} />
                 </button>
               ))}
-              <input ref={searchRef} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={tagFilter.length ? "Search" : phone ? "Search this board · #tag" : "Search tickets · #tag"}
+              <input ref={searchRef} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={tagFilter.length ? "Search" : phone ? "Search this board" : "Search tickets · #tag"}
                 aria-label="Search tickets on this board (#tag filters by tag)" aria-keyshortcuts="/"
                 onKeyDown={(e) => {
                   if (e.key === "Escape") { e.preventDefault(); if (query || tagFilter.length) clearSearch(); else { e.currentTarget.blur(); setPhoneSearch(false); } }
@@ -1286,6 +1248,7 @@ export function App() {
               <KeyHint keys="/" />
             </div>
         )}
+        {compactSearch && <button className="link-btn board-search-done" onClick={() => setCommandBar(true)}>All boards</button>}
         {compactSearch && <button className="link-btn board-search-done" onClick={() => setPhoneSearch(false)}>Done</button>}
         {phone && !compactSearch && <>
           {!msgRoute && !routine && phoneTab === "board" && profile ? (
@@ -1462,15 +1425,10 @@ export function App() {
       )}
       {phone && profile && (
         <PhoneNav tab={msgRoute || routine ? null : phoneTab} alerts={alerts} inbox={inbox.length} onTab={showPhoneTab}
-          onTools={() => setSheet("Tools")} onMore={() => setMoreOpen(true)} toolsAlert={mcpAttention > 0 || scheduleFails > 0 || !!usageAlert}
-          teamNews={teamNews ? teamButtonText(liveHuddles, learnedNew).label.replace(/^Team, /, "") : undefined} toolsNews={usageAlert ?? undefined} />
+          onMenu={() => setMenuOpen(true)} menuNews={menuTabSays(mcpAttention, scheduleFails, usageAlert)}
+          teamNews={teamNews ? teamButtonText(liveHuddles, learnedNew).label.replace(/^Team, /, "") : undefined} />
       )}
-      {phone && sheet === "Settings" && <MoreSheet label="Settings" items={settingsItems}
-        onClose={() => setSheet(null)} after={<ThemePicker />} />}
-      {phone && moreOpen && <MoreSheet items={phoneMore} footer={menuFooter} onClose={() => setMoreOpen(false)} />}
-      {phone && sheet === "Tools" && <PhoneTools items={toolMenu} scheduleFails={scheduleFails} connections={mcpAttention}
-        ais={aiCount} runs={ticketsLoaded ? running.runs : null} warning={usageAlert}
-        onClose={() => setSheet(null)}
+      {phone && menuOpen && <PhoneMenu items={menuItems} footer={menuFooter} onClose={() => setMenuOpen(false)}
         usage={<UsageBox state={usage} board={!profile ? undefined : !ticketsLoaded ? null : { ...running, queued, awake }} />} />}
       {phoneAccess && (
         <PhoneAccessDialog onClose={() => setPhoneAccess(false)}
