@@ -5,14 +5,14 @@
 
 /* Colours, light theme. The second selector re-themes a pinned card on a dark board (it shows as a light card). */
 :root, :root[data-theme="dark"] .card.is-pinned {
-  --shell-height: 78px;
-  --shell-phone: 64px;
+  --shell-height: 56px;
+  --shell-phone: 56px;
   --nav-height: 40px;
   /* The phone bar's height, measured by PhoneNav.tsx while it shows (0 without one); short screens pin above it. */
   --phone-nav-h: 0px;
   /* The phone's floating faces' height (FloatingChats.tsx sets it while they show): the board ends with that much room. */
   --ai-stack-h: 0px;
-  /* Orca: deep navy ink on a cool white page, white tiles, one lime pop (New ticket, the dock's selected dot). */
+  /* Orca: deep navy ink on a cool white page, white tiles, one lime pop (New ticket). */
   --bg: #f6f7f9;
   /* The black avatar tile's edge: none on light pages, faint on dark ones (AvatarFrame.tsx). */
   --av-dark-edge: transparent;
@@ -34,7 +34,7 @@
   --accent-text: #121826;
   --on-accent: #ffffff;
   --accent-soft: #e6e9f0;
-  /* The one bright pop: only New ticket and the dock's selected dot, always with --on-lime (ink) on it. Never text. */
+  /* The one bright pop: only New ticket, always with --on-lime (ink) on it. Never text. */
   --lime: #c6f24e;
   --on-lime: #121826;
   /* Status colours (text on white and on their tint, 4.5:1 or more): green done, amber needs you, blue working, red errors. */
@@ -59,20 +59,11 @@
   --st-done: var(--ok);
   /* How strongly a tinted bento tile (Need you, In progress) takes its colour. */
   --tile-mix: 9%;
-  /* The desktop dock (features/dock): frosted bar, and one soft gradient per place. Icons on them are --on-lime ink
-     (5.6:1 or more on every stop, both themes). */
-  --dock-bg: rgba(255, 255, 255, 0.82);
-  --dock-board-a: #86c7ef;
-  --dock-board-b: #6a8ff0;
-  --dock-sched-a: #ffbd85;
-  --dock-sched-b: #f2875c;
-  --dock-team-a: #8edcad;
-  --dock-team-b: #4cb47f;
-  --dock-mem-a: #d3b6f5;
-  --dock-mem-b: #a27fe6;
-  --dock-set-a: #d2d0dc;
-  --dock-set-b: #9c99ae;
-  --dock-shine: rgba(255, 255, 255, 0.35);
+  /* The desktop dock (features/dock): frosted pill, its soft gradient edge, and the raised pill of the place showing. */
+  --dock-bg: rgba(240, 243, 250, 0.88);
+  --dock-edge: linear-gradient(110deg, #86c7ef, #a27fe6, #f2875c, #c6f24e);
+  --dock-hover: rgba(255, 255, 255, 0.7);
+  --dock-on: #ffffff;
   --star: #a67800;
   /* Behind dialogs, sheets and confirms; the soft one behind the desktop ticket panel and task sheet. */
   --scrim: rgba(20, 18, 15, 0.42);
@@ -140,8 +131,10 @@
   --st-planning: var(--plan);
   --st-done: var(--ok);
   --tile-mix: 8%;
-  --dock-bg: rgba(22, 27, 37, 0.85);
-  --dock-shine: transparent;
+  --dock-bg: rgba(22, 27, 37, 0.88);
+  --dock-edge: linear-gradient(110deg, #4f86ab, #7a60b3, #b3654a, #8faf3c);
+  --dock-hover: rgba(255, 255, 255, 0.08);
+  --dock-on: #323b52;
   --star: #e8b23a;
   --scrim: rgba(0, 0, 0, 0.55);
   --scrim-soft: rgba(0, 0, 0, 0.35);
@@ -280,13 +273,15 @@
   /* The floating AI chats (FloatingChats.tsx): a face, the chat window and its bigger width, and the room kept above
      the window (the top bar and the gaps). */
   --ai-face: 52px;
-  /* A dock tile (features/dock): the board keeps --dock-room under itself for the dock. */
-  --dock-tile: 48px;
-  --dock-room: calc(var(--dock-tile) + var(--sp-7) + var(--sp-5));
+  /* A dock button and the dock's gradient edge (features/dock). The board keeps --dock-room under itself: the button,
+     the dock's padding and edge, its gap to the window's bottom, and 12px of air above it. */
+  --dock-tile: 46px;
+  --dock-rim: 2px;
+  --dock-room: calc(var(--dock-tile) + 2 * (var(--sp-2h) + var(--dock-rim)) + var(--sp-5) + var(--sp-4));
   --ai-chat-w: 400px;
   --ai-chat-h: 620px;
   --ai-chat-big-w: 680px;
-  --ai-chat-top: 92px;
+  --ai-chat-top: calc(var(--shell-height) + var(--sp-5));
   /* The desk (features/desk): its edge, which is the progress line, the face that sits at it and a visitor's. */
   --desk-edge: 4px;
   --seat: 44px;
@@ -9366,13 +9361,19 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .bset-scope > * { min-width: 0; }
 /* Silver navigation. Keep overlays in viewport coordinates. */
 .silver-page { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: auto; }
-.silver-header { min-height: var(--shell-height); padding-inline: var(--sp-6); border: 0; }
+/* 40px buttons (44px on phones) plus the padding above and below make exactly --shell-height (--shell-phone). */
+.silver-header { min-height: var(--shell-height); padding: var(--sp-3) var(--sp-6); border: 0; }
 .silver-header strong { font-size: var(--fs-xl); font-weight: 600; }
 .silver-crumb { min-width: var(--sp-6); min-height: var(--sp-7); color: var(--muted); max-width: 20%; flex-shrink: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .silver-header .search { flex-shrink: 1; min-width: 0; max-width: 32%; }
 .silver-header .search input { width: 100%; min-width: 0; background: var(--surface-2); border-color: transparent; border-radius: var(--r-md); }
+/* Every control in the bar is at least 40px to click (phones: 44px, below). The usage pill keeps its slim look: the
+   extra height is a clear border. */
+.silver-header :is(.select-trigger, .search input) { min-height: var(--tap-desk); }
+.silver-header .more-btn { width: var(--tap-desk); height: var(--tap-desk); }
+.silver-header .usage-pill { min-width: var(--tap-desk); min-height: var(--tap-desk); border-block: var(--sp-3) solid transparent; background-clip: padding-box; }
 .silver-header .search.has-tags { overflow-x: auto; flex-wrap: nowrap; }
-.silver-header .search.has-tags input { min-width: var(--shell-height); }
+.silver-header .search.has-tags input { min-width: calc(var(--tap) + var(--sp-7)); }
 .silver-results { display: flex; align-items: center; gap: var(--sp-3); padding-inline: var(--sp-5); color: var(--muted); }
 .silver-header button:active, .btn:enabled:active, .pn-item:active { opacity: .75; }
 :is(.silver-header,.phone-nav,.dock) :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -9385,7 +9386,7 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
   .silver-header .silver-crumb, .silver-header > .muted, .silver-header strong { display: none; }
 }
 @media (max-width: 720px) {
-  .silver-header { min-height: var(--shell-phone); }
+  .silver-header { min-height: calc(var(--shell-phone) + env(safe-area-inset-top)); padding-block: calc(var(--sp-2h) + env(safe-area-inset-top)) var(--sp-2h); }
   .silver-header.searching > :is(svg,.profile-select,.topbar-icon,.spacer) { display: none; }
   .silver-header .search { flex: 1; max-width: none; }
   .silver-header .search-clear { width: var(--tap); height: var(--tap); right: 0; }
@@ -9425,7 +9426,7 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
    neither covers a dock tile (nor the dock a file). */
 .app:has(.dock):has(.side-panels:not([hidden])) :is(.side-panels, .ai-stack) { bottom: var(--dock-room); }
 .board.bento {
-  display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.35fr) minmax(0, 1fr); align-items: start; gap: var(--sp-4);
+  display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.3fr) minmax(0, 1.15fr); align-items: start; gap: var(--sp-4);
   overflow-x: hidden; overflow-y: auto; padding: var(--sp-2) var(--sp-6) var(--sp-5);
 }
 .app:has(.ai-fab) .board.bento { padding-right: calc(var(--ai-face) + var(--sp-5) + var(--sp-5)); }
@@ -9520,41 +9521,41 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 }
 .topbar-count.urgent { background: var(--badge); color: var(--on-badge); }
 
-/* The dock (desktop): a frosted bar at the bottom centre with one soft tile per place, then New ticket in lime. */
+/* The dock (desktop): a frosted pill with a soft gradient edge. Places are icons, the one showing is a raised pill with
+   its name, then New ticket in lime. */
 .dock {
   position: fixed; left: 50%; bottom: var(--sp-5); transform: translateX(-50%); z-index: var(--z-panel);
-  display: flex; align-items: center; gap: var(--sp-3h); padding: var(--sp-3h) var(--sp-4);
-  background: var(--dock-bg); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
-  border: 1px solid var(--border); border-radius: var(--r-bubble); box-shadow: var(--shadow-pop);
+  display: flex; align-items: center; gap: var(--sp-2); padding: calc(var(--sp-2h) + var(--dock-rim)); border-radius: var(--r-pill);
+  background: var(--dock-bg); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); box-shadow: var(--shadow-pop);
+}
+/* The edge: the gradient cut to a ring by the mask, so the glass inside stays see-through. */
+.dock::before {
+  content: ""; position: absolute; inset: 0; padding: var(--dock-rim); border-radius: inherit; background: var(--dock-edge); pointer-events: none;
+  -webkit-mask: linear-gradient(black 0 0) content-box exclude, linear-gradient(black 0 0);
+  mask: linear-gradient(black 0 0) content-box exclude, linear-gradient(black 0 0);
 }
 .dock-item {
-  position: relative; width: var(--dock-tile); height: var(--dock-tile); display: grid; place-items: center; border: 0; padding: 0; cursor: pointer;
-  border-radius: var(--r-md); color: var(--on-lime); background: linear-gradient(135deg, var(--g-a), var(--g-b));
-  box-shadow: inset 0 1px 0 var(--dock-shine); transition: transform var(--dur-fast) var(--ease-out);
+  position: relative; min-width: var(--dock-tile); height: var(--dock-tile); display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-3);
+  padding: 0; border: 0; border-radius: var(--r-pill); background: none; color: var(--muted); cursor: pointer;
+  font-size: var(--fs-sm); font-weight: 700; line-height: 1; white-space: nowrap;
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
-.dock-board { --g-a: var(--dock-board-a); --g-b: var(--dock-board-b); }
-.dock-schedules { --g-a: var(--dock-sched-a); --g-b: var(--dock-sched-b); }
-.dock-team { --g-a: var(--dock-team-a); --g-b: var(--dock-team-b); }
-.dock-memory { --g-a: var(--dock-mem-a); --g-b: var(--dock-mem-b); }
-.dock-settings { --g-a: var(--dock-set-a); --g-b: var(--dock-set-b); }
-.dock-new { --g-a: var(--lime); --g-b: var(--lime); box-shadow: inset 0 0 0 1px var(--border-strong); }
-.dock-item svg { width: 22px; height: 22px; }
-@media (hover: hover) { .dock-item:hover { transform: translateY(-4px) scale(1.08); } }
+@media (hover: hover) { .dock-item:not(.on, .dock-new):hover { background: var(--dock-hover); color: var(--text); } }
+.dock-item.on { padding: 0 var(--sp-5); background: var(--dock-on); color: var(--text); box-shadow: var(--shadow-sm); }
+.dock-item.dock-new { padding: 0 var(--sp-5) 0 var(--sp-4); gap: var(--sp-2h); background: var(--lime); color: var(--on-lime); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--on-lime) 15%, transparent); }
+@media (hover: hover) { .dock-new:hover { filter: brightness(1.05); } }
 .dock-item:active { transform: scale(0.95); }
-.dock-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.dock-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* An open floating chat may cover the dock (short screens, a wide chat): a dock button with keyboard focus lifts the
    whole dock above the chat, so focus never moves through controls nobody can see (pass 10). */
 .dock:has(:focus-visible) { z-index: calc(var(--z-ai-float) + 1); }
-/* The place showing: a lime dot with an ink edge under its tile (the edge keeps it 3:1 on the light dock). */
-.dock-item.on::after {
-  content: ""; position: absolute; bottom: calc(-1 * var(--sp-3)); left: calc(50% - 3px); width: 6px; height: 6px; border-radius: 50%;
-  background: var(--lime); box-shadow: 0 0 0 1.5px var(--text);
-}
 .dock-badge {
-  position: absolute; top: calc(-1 * var(--sp-2h)); right: calc(-1 * var(--sp-2h)); min-width: 20px; padding: 0 var(--sp-2h); border-radius: var(--r-pill);
-  background: var(--badge); color: var(--on-badge); font-size: var(--fs-2xs); font-weight: 700; line-height: 20px; text-align: center; box-shadow: 0 0 0 2px var(--surface);
+  position: absolute; top: var(--sp-1); right: var(--sp-1); min-width: 18px; padding: 0 var(--sp-2); border-radius: var(--r-pill);
+  background: var(--badge); color: var(--on-badge); font-size: var(--fs-2xs); font-weight: 700; line-height: 18px; text-align: center; box-shadow: 0 0 0 2px var(--surface);
 }
-.dock-sep { width: 1px; height: 36px; background: var(--border); }
+/* Beside the name, so it never covers it. */
+.dock-item.on .dock-badge { position: static; box-shadow: none; }
+.dock-sep { width: 1px; height: 24px; margin: 0 var(--sp-2); background: color-mix(in srgb, var(--text) 16%, transparent); }
 .dock-tip {
   position: absolute; bottom: calc(100% + var(--sp-3h)); left: 50%; transform: translateX(-50%); z-index: var(--z-tip); pointer-events: none;
   display: inline-flex; gap: var(--sp-2h); align-items: center; padding: var(--sp-2) var(--sp-3); border-radius: var(--r-sm);
@@ -9567,7 +9568,7 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .app:has(.dock) .ai-stack { bottom: var(--sp-5); }
 @media (prefers-reduced-motion: reduce) {
   .dock-item, .dock-tip, .board.bento .card { transition: none; }
-  .dock-item:hover, .board.bento .card:hover { transform: none; }
+  .dock-item:active, .board.bento .card:hover { transform: none; }
   .need-trace { animation: none; }
   .need-clear-row { animation: none; }
 }

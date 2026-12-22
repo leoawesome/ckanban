@@ -35,6 +35,13 @@ function show(key: string, ...statuses: Status[]) {
 const open = (id: string) => !!document.querySelector(".col-" + id + ":not(.collapsed)");
 const settle = () => Bun.sleep(300);
 
+test("desktop tiles run in the order work moves, with Planning right above Backlog", () => {
+  show("", "backlog", "planning", "review");
+  const stacks = [...document.querySelectorAll(".bento-stack")].map((s) =>
+    [...s.querySelectorAll(".column")].map((c) => /col-(\w+)/.exec(c.className)![1]));
+  expect(stacks).toEqual([["planning", "backlog"], ["in_progress"], ["review", "done"]]);
+});
+
 test("late Done matches open temporarily and clear restores the strip", async () => {
   show("whatsapp");
   await settle();

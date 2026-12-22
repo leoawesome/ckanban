@@ -27,3 +27,9 @@ test("the board scrolls clear of the floating dock without a reserved strip", ()
   expect(rule(css, ".app:has(.dock) .app-row")).toHaveLength(0);
   expect(rule(css, ".app:has(.dock) .board.bento").some(r => r.includes("padding-bottom: var(--dock-room)"))).toBe(true);
 });
+
+test("the top bar is 56px on computers and phones, with full-size buttons inside", () => {
+  expect(css).toMatch(/--shell-height: 56px;\s*--shell-phone: 56px;/);
+  expect(rule(css, ".silver-header .more-btn").some(r => /width: var\(--tap-desk\); height: var\(--tap-desk\)/.test(r))).toBe(true);
+  expect(css).toMatch(/--ai-chat-top: calc\(var\(--shell-height\)/);
+});

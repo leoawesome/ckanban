@@ -847,9 +847,10 @@ export function Board({ tickets, loading = false, onOpen, onMove, onAdd, filtere
           <div className="bento-minis" role="group" aria-label="More tiles">{PHONE_MINIS.map(mini)}</div>
           {phoneOpen && columnOf(phoneOpen)}
         </> : <>
-          <div className="bento-stack">{columnOf("review")}{columnOf("backlog")}</div>
+          {/* In the order work moves, so dragging Backlog to Planning is a short move up. */}
+          <div className="bento-stack">{columnOf("planning")}{columnOf("backlog")}</div>
           <div className="bento-stack wide">{columnOf("in_progress")}</div>
-          <div className="bento-stack">{columnOf("planning")}{columnOf("done")}</div>
+          <div className="bento-stack">{columnOf("review")}{columnOf("done")}</div>
         </>}
       </main>
       <DragOverlay>{dragging ? <Card ticket={dragging} dragging /> : null}</DragOverlay>

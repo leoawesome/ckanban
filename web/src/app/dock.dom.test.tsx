@@ -32,6 +32,11 @@ test("the dock counts only visible Need me cards and follows the selected Team t
     await wait('.tp-tabs [aria-selected=true]:last-child');
     const current = () => [...document.querySelectorAll(".dock [aria-current]")].map(b => b.getAttribute("aria-label"));
     expect(current()).toEqual(["Memory"]);
+    // Only the place showing spells its name out (and needs no tip for it); New ticket always does.
+    const names = () => [...document.querySelectorAll(".dock .dock-label")].map(b => b.textContent);
+    expect(names()).toEqual(["Memory", "New ticket"]);
+    expect(get(".dock-memory .dock-tip")).toBeNull();
+    expect(get(".dock-settings .dock-tip")?.textContent).toBe("Board settings");
     get(".tp-tabs button:first-child")!.click();
     await wait(".dock-team.on");
     get(".tp-tabs button:last-child")!.click();
