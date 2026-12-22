@@ -17,7 +17,12 @@ pub struct Agent<'a> {
 pub struct Worker<'a> {
     pub providers: &'a Providers,
     pub agent: Agent<'a>,
+    /// A test's own limit for one call instead of `LIMIT`.
+    #[cfg(test)]
+    limit: std::time::Duration,
 }
+/// How long one call may take, from the start of the Agent's program (the check of its options included) to its answer.
+const LIMIT: std::time::Duration = std::time::Duration::from_secs(90);
 #[derive(Clone, Copy, PartialEq, Debug, Serialize)]
 pub enum Kind {
     OwnerChat,
@@ -221,16 +226,11 @@ impl Worker<'_> {
             model: self.agent.model.into(),
             ..Default::default()
         };
-        let result = match tokio::time::timeout(
-            if cfg!(test) {
-                std::time::Duration::from_secs(3)
-            } else {
-                std::time::Duration::from_secs(90)
-            },
-            transport::call(self, outside, input, &mut usage),
-        )
-        .await
-        {
+        #[cfg(not(test))]
+        let limit = LIMIT;
+        #[cfg(test)]
+        let limit = self.limit;
+        let result = match tokio::time::timeout(limit, transport::call(self, outside, input, &mut usage)).await {
             Ok(r) => r.and_then(|t| if t.len() > 32768 { Err(Failure::InvalidAnswer) } else { parse(&t) }),
             Err(_) => Err(Failure::Timeout),
         };

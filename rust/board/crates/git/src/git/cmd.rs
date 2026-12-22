@@ -303,9 +303,13 @@ mod tests {
         let r = run(&["no-such-command-ckanban"], d.path(), &[], None).await;
         assert_eq!(r.code, -1);
         assert!(r.stderr.contains("not found"), "{}", r.stderr);
-        let r = run(&["sh", "-c", "echo partial >&2; sleep 5"], d.path(), &[], Some(Duration::from_millis(200))).await;
+        // The limit counts from the start of the process, and on a busy Mac `sh` alone can take over 200 ms to get to its
+        // `echo`: a limit with room for that, on a command that would run far past it.
+        let started = Instant::now();
+        let r = run(&["sh", "-c", "echo partial >&2; exec sleep 100"], d.path(), &[], Some(Duration::from_secs(5))).await;
         assert_eq!(r.code, -1);
-        assert_eq!(r.stderr, "partial\ntimed out after 0s");
+        assert_eq!(r.stderr, "partial\ntimed out after 5s");
+        assert!(started.elapsed() < Duration::from_secs(60), "{:?}", started.elapsed());
     }
 
     #[tokio::test]

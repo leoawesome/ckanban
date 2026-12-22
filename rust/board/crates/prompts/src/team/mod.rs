@@ -14,9 +14,8 @@
 //! - `plan_review`: `outputs/huddles/<id>/proposal.md`.
 //! - `store`: the files and operations (`Team`); `routes`: the HTTP routes over it.
 //!
-//! The built-in teammates and squads, and the long texts, are `builtins.json`, written by Bun's
-//! `test/rust-team-fixtures.test.ts` from `BUILTIN_PRESETS` and `BUILTIN_TEMPLATES`, so they can't drift: that test
-//! fails when Bun's change and the file differ. `tests/fixtures/team.json` is the fixture table of every pure helper.
+//! The built-in teammates and squads, and the long texts, are `builtins.json`, first written from
+//! Bun's; change them there. `tests/fixtures/team.json` is the fixture table of every pure helper.
 
 pub use ckanban_board_base::team::jsv;
 pub mod ai;

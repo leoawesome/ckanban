@@ -1,9 +1,11 @@
-//! The session markers against Bun's answers in `tests/fixtures/sessions/markers.json` (filled by
-//! `test/rust-board-markers-fixtures.test.ts`). Each `expect` is `{ "value": ... }`, `{}` when Bun's answer is
+//! The session markers against Bun's answers in `tests/fixtures/sessions/markers.json` (`UPDATE_RUST_FIXTURES=1` records new
+//! ones, see `fixture_update`). Each `expect` is `{ "value": ... }`, `{}` when Bun's answer is
 //! undefined. Answers are compared as JSON text, so key order and number spelling count too.
 
 use ckanban_board_sessions::sessions::{cards, markers, text};
 use serde_json::{Map, Value, json};
+
+use crate::fixture_update::{record, updating};
 
 fn opt<T: Into<Value>>(v: Option<T>) -> Value {
     v.map(Into::into).unwrap_or(Value::Null)
@@ -86,9 +88,12 @@ fn markers_match_bun() {
         if let Some(v) = got {
             wrapped.insert("value".into(), v);
         }
-        let got = serde_json::to_string(&Value::Object(wrapped)).unwrap();
+        let wrapped = Value::Object(wrapped);
+        let got = serde_json::to_string(&wrapped).unwrap();
         let want = serde_json::to_string(&c["expect"]).unwrap();
-        if got != want {
+        if got != want && updating() {
+            record("sessions/markers.json", &format!("/cases/{n}/expect"), &wrapped);
+        } else if got != want {
             failed.push(format!("case {n} {f}({})\n  want {want}\n  got  {got}", c.get("input").map(Value::to_string).unwrap_or_default()));
         }
     }

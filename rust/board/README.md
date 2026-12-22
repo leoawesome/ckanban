@@ -125,9 +125,8 @@ A library for the run loop (R7a); nothing calls it at run time yet except `LiveC
 - `js`: the JavaScript rules the ports need to give Bun's exact bytes (UTF-16 lengths and cuts, `trim`, `Number`,
   `String`, `JSON.parse` with lone surrogates, `JSON.stringify` key order and numbers).
 
-Checked against Bun: `tests/fixtures/runs.json` holds 252 inputs with Bun's answers (written by
-`test/rust-board-runs-fixtures.test.ts`, part of `bun run test`; `UPDATE_RUST_FIXTURES=1` rewrites them) and
-`tests/all/runs.rs` checks Rust gives the same JSON text. `tests/all/runner_fake.rs` runs `start_run` against the fake Claude
+Checked against Bun: `tests/fixtures/runs.json` holds 252 inputs with their answers, first written by Bun, and
+`tests/all/runs.rs` checks Rust gives the same JSON text (new answers: "Fixture tables" below). `tests/all/runner_fake.rs` runs `start_run` against the fake Claude
 (`test/fixtures/fake-claude.ts`, needs Bun; skipped without it), never the real `claude`.
 
 Every dependency the tasks are expected to need is already in `Cargo.toml` (referenced in `lib.rs` until used), so
@@ -163,8 +162,7 @@ are `serde_json` maps with Bun's key order. `sessions/` works only on the common
 - `service.rs`: `Sessions`, the `SessionInfo` the other modules use (summaries from the watcher, no file read).
 
 Parity with Bun: `tests/all/sessions_markers.rs`, `sessions_agents.rs`, `sessions_parse.rs` read the fixtures in
-`tests/fixtures/sessions/` (inputs with Bun's answers, filled by `test/rust-board-*-fixtures.test.ts`; after a
-deliberate change to Bun's code: `UPDATE_RUST_FIXTURES=1 bun test test/rust-board-<name>-fixtures.test.ts`). Parse
+`tests/fixtures/sessions/` (inputs with their answers, first written by Bun; new answers: "Fixture tables" below). Parse
 speed: `R5_BENCH=<transcript> cargo test --release -p ckanban-board-sessions --test all sessions_parse:: -- --ignored --nocapture`.
 
 ## Gate, system routes and the satellite edge (R13, `src/gate/`)
@@ -194,8 +192,8 @@ checks); their user-only checks look at the caller (`tailscale serve`) and refus
   (report-only to `rust-board-dryrun.log` with `CKANBAN_RUST_DELETE=0`).
 - `cron/preview` uses `schedules::cron` (brought in here; R10 builds the scheduler on it).
 - `tests/fixtures/gate.json`: Bun's answers for `requestRefusal`, `isAllowedSocket`, `cronError`, `describeCron`,
-  `nextRuns` (in America/Los_Angeles, DST days included) and `isNewer`, written by
-  `test/rust-board-gate-fixtures.test.ts`; `tests/all/gate.rs` checks Rust gives the same.
+  `nextRuns` (in America/Los_Angeles, DST days included) and `isNewer`;
+  `tests/all/gate.rs` checks Rust gives the same (new answers: "Fixture tables" below).
 
 ## Quick chats (R8, `src/quickchat/`)
 
@@ -221,7 +219,7 @@ Undo rewind, Fork and Make ticket are R7b's (`src/chat/`). User actions from the
 until R13.
 
 Checked: `tests/all/quickchat_text.rs` against Bun's answers in `tests/fixtures/quickchat.json`
-(`test/rust-board-quickchat-fixtures.test.ts`); `tests/all/quickchat_fake.rs` runs whole chats against the fake Claude;
+(new answers: "Fixture tables" below); `tests/all/quickchat_fake.rs` runs whole chats against the fake Claude;
 `test/contract/quickchat-read.test.ts` in board mode. A title cut through an emoji keeps half of it in Bun and drops it
 in Rust (the same known gap as R3 and R5).
 
@@ -279,9 +277,9 @@ Every AI is an ordinary teammate: a row with `aiOf` (`presets.rs` `ai_of`, `own_
 - The built-in teammates and squads and the long texts are `src/team/builtins.json`, written by Bun.
 - A squad card on a ticket (R2a) and a huddle's proposed squad (R11a) are marked saved through
   `Team::set_ticket_cards` and `set_learning_cards`; without them such a save answers 503 before writing anything.
-- `tests/fixtures/team.json` is the parity table (about 400 cases with Bun's answer or error text);
-  `test/rust-team-fixtures.test.ts` checks Bun, `tests/all/team.rs` Rust, `tests/all/team_store.rs` the files and routes.
-  After a deliberate change in Bun: `UPDATE_RUST_FIXTURES=1 bun test test/rust-team-fixtures.test.ts`.
+- `tests/fixtures/team.json` is the parity table (about 400 cases with their answer or error text, first written by
+  Bun); `tests/all/team.rs` checks it (new answers: "Fixture tables" below), `tests/all/team_store.rs` the files and
+  routes.
 
 ## Huddle rooms (R11a)
 
@@ -442,8 +440,8 @@ Ported from `src/board/board-families.ts`, `board-plans.ts`, `board-main.ts` (wi
   "old plans" fail, so board mode falls back to Bun (fallback 2), whose one-time migration (`retire-plans.ts`)
   turns it into main tickets; the next start finds none. Only real boards (a readable profile.json) count, and the
   refusal names the ticket file. The step waits for the start-up load.
-- Checked against Bun: `tests/fixtures/families.json` (written by `test/rust-board-families-fixtures.test.ts`,
-  `UPDATE_RUST_FIXTURES=1`; `tests/all/families.rs`), and `test/contract/board-family-writes.test.ts` (one script of
+- Checked against Bun: `tests/fixtures/families.json` (`tests/all/families.rs`; new answers: "Fixture tables"
+  below), and `test/contract/board-family-writes.test.ts` (one script of
   family writes on both servers: the same answers and the same bytes of ticket.md, comments, status.json, status.md).
 
 ## R6: git, copies of the folder, landing, files (`src/git/`)
@@ -479,8 +477,8 @@ Ported from `src/board/board-families.ts`, `board-plans.ts`, `board-main.ts` (wi
   in the project folder. Package and build folders (`SKIP_DIRS`) are never copied back.
 - Background deletes delete (`src/dryrun.rs`); with `CKANBAN_RUST_DELETE=0` the sweep, the Done cleanup, the trim and
   the build free only append their decisions to `<data>/rust-board-dryrun.log` (plan 5.3).
-- Pure logic is checked against Bun: `tests/fixtures/git.json` (written by `test/rust-git-fixtures.test.ts`,
-  `UPDATE_RUST_FIXTURES=1`).
+- Pure logic is checked against Bun: `tests/fixtures/git.json` (`tests/all/git_fixtures.rs`; new answers:
+  "Fixture tables" below).
 
 ## R7a: the run loop (`src/runloop/`)
 
@@ -513,7 +511,7 @@ once the ticket writes, families and R6's `landing::Git` exist.
   `ai_wait.rs` (`start_wait`: a ticket about to start while its teammate rests or no AI is signed in waits). The
   block itself is built from memory in the data crate's `index/desk.rs`.
 - `rules.rs`, `limit.rs`, `followup.rs`: the pure rules, checked against Bun by `tests/fixtures/runloop.json`
-  (written by `test/rust-board-runloop-fixtures.test.ts`, `UPDATE_RUST_FIXTURES=1`; `tests/all/runloop_rules.rs`).
+  (`tests/all/runloop_rules.rs`; new answers: "Fixture tables" below).
 - `wiring.rs`: `LateRuns` (the `RunControl` the services made before the loop ask), `PlanRuns` for R2b, `RunHooks`
   (the run half of the ticket writes' hooks: run rights, a move asked in the chat, Stop on a move, key cards, Close
   question), `RunActions` (comments), the run log compressor's board.
@@ -573,7 +571,7 @@ What the board learns on its own, Find links, recall, mockups and usage, ported 
   owner's phone too), `GET .../tickets/:id/usage`, `GET /api/team-usage` and `GET /api/plan`.
 
 Huddle agents' lessons come from R11a's `Huddles::set_learn` hook (wired in `board_mode.rs`). Checked: `tests/all/extras.rs` against Bun's
-answers in `tests/fixtures/extras.json` (`test/rust-extras-fixtures.test.ts`, `UPDATE_RUST_FIXTURES=1`), and
+answers in `tests/fixtures/extras.json` (new answers: "Fixture tables" below), and
 `test/contract/board-extras.test.ts` in board mode.
 
 ## R10: schedules, one-time jobs and automations (`src/schedules/`)
@@ -626,8 +624,31 @@ test program per crate it touches, not one per file (45 test programs became 26,
 tests with `cargo test -p ckanban-board-prompts --test all prompts::`. A new test file goes in `tests/all/` with a
 `mod` line in `main.rs`; only a test that sets a process-wide environment variable other tests of its crate read stays
 a file of its own (`crates/base/tests/provider_fork.rs` and `crates/data/tests/shared_photos.rs` set
-`CLAUDE_CONFIG_DIR`). Tests that set `TZ` share one program only with tests that set the same zone. Their fixture tables stay in `tests/fixtures/` (written by Bun's fixture tests), read
+`CLAUDE_CONFIG_DIR`). Tests that set `TZ` share one program only with tests that set the same zone. Their fixture tables stay in `tests/fixtures/`, read
 as `../../tests/fixtures/` from a crate's folder.
+
+### Fixture tables
+
+The answers in these tables were first written by Bun's fixture tests, which went with its server (P4). After a
+deliberate change of an answer, record the new one from Rust, in `rust/`:
+
+| Table in `tests/fixtures/` | Command |
+| --- | --- |
+| `runs.json` | `UPDATE_RUST_FIXTURES=1 cargo test -p ckanban-board-base --test all runs::` |
+| `team.json` | `UPDATE_RUST_FIXTURES=1 cargo test -p ckanban-board-prompts --test all team::` |
+| `prompts.json` | `UPDATE_PROMPT_FIXTURES=1 cargo test -p ckanban-board-prompts --test all prompts::` |
+| `extras.json` | `UPDATE_RUST_FIXTURES=1 cargo test -p ckanban-board-sessions --test all extras::` |
+| `sessions/*.json` | `UPDATE_RUST_FIXTURES=1 cargo test -p ckanban-board-sessions --test all sessions_` |
+| `helper.json`, `helper_runner.json` | `UPDATE_RUST_FIXTURES=1 cargo test -p ckanban-board-helper --test all helper` |
+| `gate.json` | `UPDATE_RUST_FIXTURES=1 cargo test -p ckanban-board-helper --test all gate::` |
+| `launch_args.json` | `CKANBAN_GOLDEN_UPDATE=1 cargo test -p ckanban-board-helper --test all launch_args::` |
+| `families.json` | `UPDATE_RUST_FIXTURES=1 cargo test -p ckanban-board-data --test all families::` |
+| `git.json` | `UPDATE_RUST_FIXTURES=1 cargo test -p ckanban-board-git --test all git_fixtures::` |
+| `runloop.json`, `quickchat.json` | `UPDATE_RUST_FIXTURES=1 cargo test -p ckanban-board-runloop --test all` |
+
+Only the answers that differ are written, each in its place (`tests/fixtures/update.rs`), so a table nothing changed in
+keeps its bytes. Read the diff before committing: every changed case should be one your change was meant to touch. A new
+case is added by hand with its input and any answer (`"expect": ""`, or the table's own key), then recorded the same way.
 
 `contract-files.txt` lists the contract test files (or `file | test name pattern`) that pass in board mode; a listed
 one that fails, fails the run. Each task adds what it makes pass; the flip needs every file listed whole.
@@ -701,9 +722,9 @@ writer of `notify.json`; every file is written in Bun's bytes, so a switch back 
   would get every message.
 
 - Checked against Bun: `tests/fixtures/helper.json` (about 3,400 cases of the pure rules and two store scripts, in
-  America/Los_Angeles; `test/rust-board-helper-fixtures.test.ts`) and `tests/fixtures/helper_runner.json` (six
+  America/Los_Angeles) and `tests/fixtures/helper_runner.json` (six
   scenarios replayed step by step with a fixed clock, fake channels and fake answers; every step's files must be
-  Bun's bytes; `test/rust-board-helper-runner-fixtures.test.ts`). `UPDATE_RUST_FIXTURES=1` rewrites them. Known gap:
+  the recorded bytes). New answers: "Fixture tables" above. Known gap:
   a cut through an emoji keeps half of it in Bun and drops it in Rust (as R3 and R5). The helper's input to the model
   writes local times without the zone's long name ("GMT-0800" only); only the model reads them.
 

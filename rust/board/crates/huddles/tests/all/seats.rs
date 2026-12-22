@@ -51,6 +51,11 @@ struct Board {
 }
 
 fn board() -> Board {
+    board_with(json!([{"name":"codex","aiOf":"codex","provider":"codex","model":"gpt-6.1-sol","effort":"medium"}]))
+}
+
+/// A board whose saved teammates are `rows`: the setup turns exactly those into bots, and adds none for the other AIs.
+fn board_with(rows: Value) -> Board {
     let d = tempfile::tempdir().unwrap();
     let root = d.path().join("data");
     let project = d.path().join("project");
@@ -60,7 +65,7 @@ fn board() -> Board {
     fs::write(root.join("profiles/b/profile.json"), profile.to_string()).unwrap();
     let tickets = Tickets::new(Index::new(&root), Arc::new(Bus::new()), Arc::new(StandIn), Arc::new(|s: &str| s.to_string()));
     fs::write(root.join("teammates.json"), r#"{"coreAgent":"codex"}"#).unwrap();
-    fs::write(root.join("huddle-presets.json"), r#"[{"name":"codex","aiOf":"codex","provider":"codex","model":"gpt-6.1-sol","effort":"medium"}]"#).unwrap();
+    fs::write(root.join("huddle-presets.json"), rows.to_string()).unwrap();
     ckanban_board_huddles::team::bots::Store::new(&root).initialize().unwrap();
     let team = Arc::new(Team::new(&root));
     team.set_ais(Arc::new(CodexOnly));
@@ -117,7 +122,10 @@ fn important_squad_preserves_its_host_modes_and_budget_without_creating_teammate
 
 #[test]
 fn a_swap_keeps_the_gallery_job_and_uses_only_the_selected_bot() {
-    let b=board();
+    let b=board_with(json!([
+        {"name":"codex","aiOf":"codex","provider":"codex","model":"gpt-6.1-sol","effort":"medium"},
+        {"name":"claude","aiOf":"claude","provider":"claude"},
+    ]));
     let t=ticket(&b,"Swap");
     let catalogue=b.team.room_catalogue("b").unwrap();
     let id=&catalogue.bots.bots.iter().find(|b| b.profile.name=="claude").unwrap().id;

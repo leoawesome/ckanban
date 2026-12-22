@@ -1,5 +1,5 @@
-//! R12 parity: every case of the extras fixture table (`tests/fixtures/extras.json`, written by Bun's
-//! `test/rust-extras-fixtures.test.ts`) gives Bun's answer in Rust, as the same JSON text.
+//! R12 parity: every case of the extras fixture table (`tests/fixtures/extras.json`, first written by
+//! Bun; `UPDATE_RUST_FIXTURES=1` records new ones, see `fixture_update`) gives Bun's answer in Rust, as the same JSON text.
 
 use std::sync::Arc;
 
@@ -10,6 +10,8 @@ use ckanban_board_sessions::extras::{lessons, mockups, usage};
 use ckanban_board_sessions::team::notes::Note;
 use ckanban_core::datafile::{to_text, Layout};
 use serde_json::{json, Map, Value};
+
+use crate::fixture_update::{record, updating};
 
 fn st(v: &Value) -> String {
     v.as_str().unwrap_or("").to_string()
@@ -180,7 +182,9 @@ fn extras_match_bun() {
         let f = c["fn"].as_str().unwrap();
         let got = run(f, c["args"].as_array().unwrap());
         let (want, have) = (text(&c["json"]), text(&got));
-        if want != have {
+        if want != have && updating() {
+            record("extras.json", &format!("/{i}/json"), &ckanban_core::jsnum::normalize(got));
+        } else if want != have {
             bad.push(format!("#{i} {f}\n  bun:  {want}\n  rust: {have}"));
         }
     }

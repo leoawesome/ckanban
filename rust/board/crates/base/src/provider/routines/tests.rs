@@ -76,6 +76,9 @@ fn worker<'a>(p: &'a Providers) -> Worker<'a> {
             model: "sonnet",
             effort: Some("high"),
         },
+        // One call starts the fake program twice (its options, then the answer), which takes seconds on a busy Mac:
+        // the real limit, so only a call that hangs reaches it.
+        limit: LIMIT,
     }
 }
 #[tokio::test]
@@ -156,6 +159,10 @@ exit 1"#,
 async fn deadline_stops_a_stuck_call() {
     let d = tempfile::tempdir().unwrap();
     let p = fake(d.path(), "exec /bin/sleep 100");
-    let r = worker(&p).memory(notes(), &[source()]).await;
+    let mut w = worker(&p);
+    w.limit = std::time::Duration::from_secs(3);
+    let started = std::time::Instant::now();
+    let r = w.memory(notes(), &[source()]).await;
     assert_eq!(r.result.unwrap_err(), Failure::Timeout);
+    assert!(started.elapsed() < std::time::Duration::from_secs(60), "{:?}", started.elapsed());
 }

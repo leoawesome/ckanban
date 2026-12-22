@@ -2,7 +2,7 @@
 //! Host and Origin may reach the board (`requestRefusal`, `isAllowedSocket`), the JSON-only rule for changes, and the
 //! "this Mac only" check of `POST /api/debug/profile`. Pure functions over header text; the server reads the headers
 //! (`header_text`) and `remote.json` (`remote::RemoteFile`) and passes them in. Checked against Bun's own functions
-//! on a shared table (`tests/fixtures/gate.json`, written by `test/rust-board-gate-fixtures.test.ts`).
+//! on a shared table (`tests/fixtures/gate.json`, first written by Bun).
 
 use hyper::header::{HeaderMap, HeaderName};
 

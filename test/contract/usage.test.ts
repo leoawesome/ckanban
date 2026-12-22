@@ -7,7 +7,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Daemon, startDaemon } from "./daemon";
+import type { Daemon } from "./daemon";
+import { startRoomDaemon as startDaemon } from "./huddle-bots";
 
 // ---------- a fake of Anthropic's usage endpoint ----------
 

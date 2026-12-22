@@ -8,6 +8,7 @@ const { createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { flushSync } = await import("react-dom");
 const { Board, useCollapsedColumns } = await import("./Board");
+const { settled, until } = await import("../../lib/pageWait");
 
 function Fixture({ tickets, query }: { tickets: Ticket[]; query: string }) {
   const { setColumnCollapsed, ...columns } = useCollapsedColumns();
@@ -33,7 +34,8 @@ function show(key: string, ...statuses: Status[]) {
   flushSync(() => root!.render(createElement(Fixture, { tickets, query: key })));
 }
 const open = (id: string) => !!document.querySelector(".col-" + id + ":not(.collapsed)");
-const settle = () => Bun.sleep(300);
+// A search settles 250 ms after the last key; then the page still has to draw what that changes.
+const settle = () => settled(300);
 
 test("desktop tiles run in the order work moves, with Planning right above Backlog", () => {
   show("", "backlog", "planning", "review");
@@ -133,6 +135,7 @@ test("a search folds tiles with no match to their header and brings the first ma
   Element.prototype.scrollIntoView = function (this: Element) { seen.push(this); };
   try {
     show("check", "backlog");
+    await until(() => seen.length > 0);
     await settle();
     expect(document.querySelector(".col-in_progress.no-match")).not.toBeNull();
     expect(document.querySelector(".col-in_progress .column-body")).toBeNull();
@@ -160,10 +163,8 @@ test("a board refresh cannot leave invisible moved notices taking up space in Ne
   render("review");
   render("planning");
   render("planning");
-  await Bun.sleep(50);
-  expect(document.querySelector(".need-trace")).not.toBeNull();
-  await Bun.sleep(2600);
-  expect(document.querySelector(".need-trace") === null).toBe(true);
+  await until(() => document.querySelector(".need-trace"));
+  await until(() => !document.querySelector(".need-trace"));
 });
 
 test("empty Need me is one calm row, and folds to it only after its last card's leave has played", async () => {
@@ -185,8 +186,7 @@ test("empty Need me is one calm row, and folds to it only after its last card's 
   expect(row()).toBeNull();
   expect(document.querySelector(".col-review .tile-count")?.textContent).toBe("0");
   expect(document.querySelector(".col-review .column-body")?.textContent).toBe("");
-  await Bun.sleep(1200);
-  expect(row()).not.toBeNull();
+  await until(row);
   // A search with no match in Need me keeps saying so.
   render("done", "zzz");
   expect(row()).toBeNull();
@@ -213,8 +213,7 @@ test("empty In Progress is one calm blue row that stays a drop target, and a sta
   render("done");
   expect(row()).toBeNull();
   expect(document.querySelector(".col-in_progress .column-body")?.textContent).toBe("");
-  await Bun.sleep(1200);
-  expect(row()).not.toBeNull();
+  await until(row);
   // A search keeps the full tile with its "No matching tickets".
   render("done", "zzz");
   expect(row()).toBeNull();

@@ -1,5 +1,5 @@
 {
-  "note": "Inputs for the run engine (src/runs/) with the answer Bun gives in expect (JSON text). Bun: test/rust-board-runs-fixtures.test.ts; Rust: rust/board/tests/runs.rs. Rewrite expect with UPDATE_RUST_FIXTURES=1 bun test test/rust-board-runs-fixtures.test.ts.",
+  "note": "Inputs for the run engine (src/runs/) with the answer Bun gives in expect (JSON text). Checked by rust/board/crates/base/tests/all/runs.rs; new answers: Fixture tables in rust/board/README.md.",
   "groups": {
     "parseResult": [
       {

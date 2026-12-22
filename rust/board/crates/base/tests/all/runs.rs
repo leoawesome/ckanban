@@ -1,11 +1,13 @@
-//! The run engine against Bun's answers (`tests/fixtures/runs.json`, written by
-//! `test/rust-board-runs-fixtures.test.ts`): every case's output, as JSON text, must equal Bun's byte for byte.
+//! The run engine against Bun's answers (`tests/fixtures/runs.json`; `UPDATE_RUST_FIXTURES=1` records
+//! new ones, see `fixture_update`): every case's output, as JSON text, must equal Bun's byte for byte.
 
 use std::ffi::CString;
 use std::path::Path;
 
 use ckanban_board_base::runs::{activity, activity_digest, claude, connectors, js, live_cut, model_versions, result, retry, runner, side_call};
 use serde_json::{Value, json};
+
+use crate::fixture_update::{record, updating};
 
 fn doc() -> Value {
     let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/runs.json")).expect("fixture file");
@@ -216,7 +218,9 @@ fn run_engine_gives_buns_answers() {
             count += 1;
             let got = js::stringify(&run_case(group, c));
             let want = c["expect"].as_str().unwrap();
-            if got != want {
+            if got != want && updating() {
+                record("runs.json", &format!("/groups/{group}/{i}/expect"), &got.into());
+            } else if got != want {
                 failures.push(format!("{group}[{i}]\n  input: {}\n  bun:   {want}\n  rust:  {got}", js::stringify(c)));
             }
         }

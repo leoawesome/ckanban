@@ -1,5 +1,5 @@
 {
- "note": "Bun's answers for the R13 gate and cron (test/rust-board-gate-fixtures.test.ts writes expect; rust/board/tests/gate.rs checks Rust gives the same).",
+ "note": "Bun's answers for the R13 gate and cron (checked by rust/board/crates/helper/tests/all/gate.rs; new answers: Fixture tables in rust/board/README.md).",
  "port": 7777,
  "tz": "America/Los_Angeles",
  "groups": {

@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Daemon, until } from "./daemon";
-import { startAgentDaemon as startDaemon } from "./huddle-bots";
+import { fixtureBot, startAgentDaemon as startDaemon } from "./huddle-bots";
 
 let d: Daemon;
 const SLUG = "acpnow";
@@ -21,6 +21,11 @@ afterAll(async () => {
   await d?.stop();
 }, 30_000);
 
+const newTicket = async (body: Record<string, unknown>) => {
+  const r = await d.api("POST", `${P}/tickets`, body);
+  expect(r.status).toBe(201);
+  return r.data;
+};
 const ticket = async (id: string) => (await d.api("GET", T(id))).data;
 const activity = (id: string) => {
   const f = join(d.home, "profiles", SLUG, "tickets", id, "activity.jsonl");
@@ -36,7 +41,7 @@ describe("Send now on a Gemini or Grok message waiting for the turn", () => {
 
   for (const provider of ["gemini", "grok"]) {
     test(`${provider}: the turn ends early and the message goes next`, async () => {
-      const t = (await d.api("POST", `${P}/tickets`, { title: `Long turn SLEEP (${provider})`, provider, status: "ready", mode: "auto" })).data;
+      const t = await newTicket({ title: `Long turn SLEEP (${provider})`, teammate: fixtureBot(d, provider), status: "ready", mode: "auto" });
       await until(async () => (await ticket(t.id)).lastActivity === "Running sleep", 30_000, "the card to show the running command");
       const text = `read me now ${provider}`;
       expect((await d.api("POST", `${T(t.id)}/chat`, { text })).status).toBe(202);

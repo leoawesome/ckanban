@@ -1,5 +1,5 @@
-//! R11b parity: every case of the team fixture table (`tests/fixtures/team.json`, first written by Bun's
-//! `test/rust-team-fixtures.test.ts`; since teammates got their own AI it is rewritten with `rewrite` below) gives
+//! R11b parity: every case of the team fixture table (`tests/fixtures/team.json`, first written by Bun,
+//! rewritten with `rewrite` below) gives
 //! the recorded answer in Rust: the same JSON, or the same error text. One
 //! exception: a JSON syntax error in "Save as squad…"'s answer is worded by each side's parser, so only the start of
 //! that message is compared.
@@ -149,14 +149,14 @@ fn every_case_matches_bun() {
             bad.push(format!("case {i} {f} {}\n  bun:  {want:?}\n  rust: {got:?}", c["args"]));
         }
     }
-    if std::env::var("CKANBAN_REWRITE_TEAM_FIXTURE").is_ok_and(|v| v == "1") {
+    if std::env::var("UPDATE_RUST_FIXTURES").is_ok_and(|v| v == "1") {
         rewrite(&cases, &bad);
         return;
     }
     assert!(bad.is_empty(), "{} of {} cases differ:\n{}", bad.len(), cases.len(), bad.join("\n"));
 }
 
-/// `CKANBAN_REWRITE_TEAM_FIXTURE=1 cargo test -p ckanban-board-prompts every_case`: writes each case's answer as Rust
+/// `UPDATE_RUST_FIXTURES=1 cargo test -p ckanban-board-prompts --test all team::`: writes each case's answer as Rust
 /// gives it now, one case per line as before. For a deliberate change of the teammate rules (Bun's generator is gone):
 /// read the diff of `team.json` before committing it.
 fn rewrite(cases: &[Value], bad: &[String]) {

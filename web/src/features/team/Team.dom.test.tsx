@@ -6,6 +6,7 @@ afterAll(() => GlobalRegistrator.unregister());
 const { TeamTab } = await import("./Team");
 const { createRoot } = await import("react-dom/client");
 const { flushSync } = await import("react-dom");
+const { settled } = await import("../../lib/pageWait");
 
 for (const scenario of ["narrow", "clean", "removed", "scope", "save", "rename", "late", "board", "wide", "wideClean", "choice", "loading", "replacement", "override", "older", "face", "partial", "faceRetry", "savedFace"]) test("Team refresh: " + scenario, async () => {
   window.happyDOM.setInnerWidth(scenario.startsWith("wide") || scenario === "choice" ? 1280 : scenario === "narrow" ? 740 : 390);
@@ -54,7 +55,7 @@ for (const scenario of ["narrow", "clean", "removed", "scope", "save", "rename",
     return Response.json(url.endsWith("teammates") ? { teammates }
     : { lines: [], places: [], teammates: {}, templates: {}, saved: [], cleaned: [], watching: [] });
   }) as unknown as typeof fetch;
-  const settle = () => Bun.sleep(25);
+  const settle = () => settled(25);
   const render = async (slug: string) => {
     flushSync(() => root.render(<TeamTab slug={slug} boardName={slug} active openTicket={null} onStartHuddle={() => {}} />));
     await settle();

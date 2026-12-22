@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Daemon, until } from "./daemon";
-import { startAgentDaemon as startDaemon } from "./huddle-bots";
+import { fixtureBot, startAgentDaemon as startDaemon } from "./huddle-bots";
 import { parseTicketFile, readJsonl } from "./files";
 
 let d: Daemon;
@@ -23,6 +23,11 @@ afterAll(async () => {
 }, 30_000);
 
 const meta = (id: string) => parseTicketFile(readFileSync(join(d.home, "profiles", SLUG, "tickets", id, "ticket.md"), "utf8")).meta;
+const newTicket = async (body: Record<string, unknown>) => {
+  const r = await d.api("POST", `${P}/tickets`, body);
+  expect(r.status).toBe(201);
+  return r.data;
+};
 const ticket = async (id: string) => (await d.api("GET", T(id))).data;
 const runs = (id: string) => readJsonl(join(d.home, "profiles", SLUG, "tickets", id, "activity.jsonl")).filter((l: any) => l.event.type === "ckanban_run").length;
 const stopped = (id: string) =>
@@ -37,7 +42,7 @@ describe("Stop leaves a Gemini or Grok run's unread message unsent, and a restar
 
   for (const provider of ["gemini", "grok"]) {
     test(`${provider}: a message sent while it works, then Stop`, async () => {
-      const t = (await d.api("POST", `${P}/tickets`, { title: `Mid-run message SLEEP (${provider})`, provider, status: "ready", mode: "auto" })).data;
+      const t = await newTicket({ title: `Mid-run message SLEEP (${provider})`, teammate: fixtureBot(d, provider), status: "ready", mode: "auto" });
       await until(async () => (await ticket(t.id)).lastActivity === "Running sleep", 30_000, "the card to show the running command");
       expect((await d.api("POST", `${T(t.id)}/chat`, { text: `stop after this ${provider}` })).status).toBe(202);
       expect((await d.api("POST", `${T(t.id)}/stop`, {})).status).toBeLessThan(300);
@@ -48,7 +53,7 @@ describe("Stop leaves a Gemini or Grok run's unread message unsent, and a restar
     }, 70_000);
 
     test(`${provider}: the message that starts a reply, stopped before the agent is ready`, async () => {
-      const t = (await d.api("POST", `${P}/tickets`, { title: `Early stop (${provider})`, provider, status: "review" })).data;
+      const t = await newTicket({ title: `Early stop (${provider})`, teammate: fixtureBot(d, provider), status: "review" });
       const text = `Run SLEEP now ${provider}`;
       expect((await d.api("POST", `${T(t.id)}/chat`, { text })).status).toBe(202);
       expect((await d.api("POST", `${T(t.id)}/stop`, {})).status).toBeLessThan(300);

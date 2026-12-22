@@ -790,14 +790,19 @@ mod tests {
     #[tokio::test]
     async fn the_silence_limit_counts_from_the_last_output() {
         let t = tempfile::tempdir().unwrap();
-        // Quiet for less than the limit each time (with room for a busy Mac), longer than it in all: runs to the end.
-        let chatty = run_shell(t.path(), "echo a; sleep 0.8; echo b; sleep 0.8; echo c", Limit::Silence(Duration::from_millis(1500)), Some("/bin/sh"), &[], None).await;
+        // The first line counts from the start of the process, which can take a while on a busy Mac: the limit has room
+        // for that. Both commands at once, so the test waits only once.
+        let limit = Limit::Silence(Duration::from_millis(5500));
+        let (chatty, quiet) = tokio::join!(
+            // Quiet for less than the limit each time, longer than it in all: runs to the end.
+            run_shell(t.path(), "echo a; sleep 3; echo b; sleep 3; echo c", limit, Some("/bin/sh"), &[], None),
+            // Quiet too long: stopped, with the reason after its output.
+            run_shell(t.path(), "echo hi; sleep 100", limit, Some("/bin/sh"), &[], None),
+        );
         assert!(chatty.ok && chatty.output == "a\nb\nc", "{chatty:?}");
-        // Quiet too long: stopped, with the reason after its output.
-        let quiet = run_shell(t.path(), "echo hi; sleep 30", Limit::Silence(Duration::from_millis(300)), Some("/bin/sh"), &[], None).await;
-        assert!(!quiet.ok && quiet.timed_out && quiet.duration_ms < 5000, "{quiet:?}");
-        // The shell may report its killed `sleep` ("Terminated: 15  sleep 30") before it dies itself.
-        assert!(quiet.output.starts_with("hi\n") && quiet.output.ends_with("\n(stopped: no output for 300ms)"), "{quiet:?}");
+        assert!(!quiet.ok && quiet.timed_out && quiet.duration_ms < 60_000, "{quiet:?}");
+        // The shell may report its killed `sleep` ("Terminated: 15  sleep 100") before it dies itself.
+        assert!(quiet.output.starts_with("hi\n") && quiet.output.ends_with("\n(stopped: no output for 5500ms)"), "{quiet:?}");
         assert_eq!((span_text(SETUP_SILENCE), span_text(Duration::from_secs(90)), span_text(Duration::from_secs(1))), ("15 minutes".into(), "90 seconds".into(), "1 second".into()));
     }
 

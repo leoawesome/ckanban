@@ -12,6 +12,10 @@ function install(mode: string, os = "Darwin", port = "7790", menu = "") {
   try {
     stub("uname", 'if [ "$1" = -s ]; then echo "$OS"; else echo arm64; fi');
     stub("sleep", "exit 0");
+    // The real xattr removing com.apple.quarantine sets off the Mac's security alerts, so it is never run here. Its
+    // calls go to a file of their own: the tests compare `events` exactly.
+    stub("xattr", 'echo "$*" >> "$HOME/xattr-calls"');
+    writeFileSync(join(home, "xattr-calls"), "");
     stub("asset", 'if [ "$1" = install ]; then echo "Board: $EXPECTED"; else echo test; fi');
     const hash = new Bun.CryptoHasher("sha256").update(readFileSync(join(home, "asset"))).digest("hex");
     const app = join(home, "Applications", "ckanban status.app");
@@ -60,10 +64,19 @@ echo "$url" >> "$HOME/events"`);
     return { kept: existsSync(join(app, "keep")), linked: lstatSync(app, { throwIfNoEntry: false })?.isSymbolicLink(),
       opened: result.exitCode === 0 && readFileSync(join(home, "events"), "utf8").includes("open " + app),
       code: result.exitCode, output: result.stdout.toString() + result.stderr.toString(),
-      events: readFileSync(join(home, "events"), "utf8").trim().split("\n") };
+      events: readFileSync(join(home, "events"), "utf8").trim().split("\n"),
+      xattr: readFileSync(join(home, "xattr-calls"), "utf8").split("\n").filter(Boolean) };
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
+}
+
+/** Checks which files the installer asked to take com.apple.quarantine off: the download, then the menu bar app. */
+function expectUnquarantined(calls: string[], menuApp = false) {
+  expect(calls).toEqual([
+    expect.stringMatching(/^-d com\.apple\.quarantine \/\S*\/ckanban\.\w+$/),
+    ...(menuApp ? [expect.stringMatching(/^-dr com\.apple\.quarantine \/\S*\/ckanban status\.app$/)] : []),
+  ]);
 }
 
 for (const port of ["7777", "7790"]) {
@@ -73,6 +86,7 @@ for (const port of ["7777", "7790"]) {
     expect(result.code).toBe(0);
     expect(result.events).toEqual([url + "/api/health", url + "/", "open " + url]);
     expect(result.output).toContain("Done. Board: " + url);
+    expectUnquarantined(result.xattr);
   });
 }
 
@@ -83,11 +97,14 @@ for (const mode of ["down", "broken"]) {
     expect(result.code).toBe(1);
     expect(result.output).toContain("daemon.log");
     expect(result.output).not.toContain("Done. Board:");
+    expectUnquarantined(result.xattr);
   });
 }
 
 test("Linux still opens the configured address", () => {
-  expect(install("slow", "Linux").events.at(-1)).toBe("open http://localhost:7790");
+  const result = install("slow", "Linux");
+  expect(result.events.at(-1)).toBe("open http://localhost:7790");
+  expect(result.xattr).toEqual([]);
 });
 
 for (const menu of ["folder", "link", "nested", "skip", "fresh", "upgrade"]) {
@@ -99,6 +116,8 @@ for (const menu of ["folder", "link", "nested", "skip", "fresh", "upgrade"]) {
     expect(result.linked).toBe(menu === "link");
     expect(result.opened).toBe(installed);
     if (!installed) expect(result.events).not.toContain("quit");
+    // Every case but "skip" unpacks the app and clears it before looking at what is already in Applications.
+    expectUnquarantined(result.xattr, menu !== "skip");
     expect(result.events.at(-1)).toBe("open http://localhost:7790");
   });
 }

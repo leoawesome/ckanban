@@ -1,5 +1,5 @@
 //! Parity with Bun for subagents, workflows, tool details and chat search: every case in
-//! `tests/fixtures/sessions/agents.json` (filled by `test/rust-board-agents-fixtures.test.ts`) must give exactly the
+//! `tests/fixtures/sessions/agents.json` (`UPDATE_RUST_FIXTURES=1` records new ones, see `fixture_update`) must give exactly the
 //! recorded `expect`, keys in the same order. Cases with `files` build a temp folder; "$TMP" stands for it.
 
 use ckanban_board_sessions::sessions::search::{self, ChatMatch, ChatSource, ReadLine};
@@ -12,6 +12,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
+
+use crate::fixture_update::{record, updating};
 
 const MTIME: f64 = 1794736800.0;
 
@@ -250,7 +252,9 @@ fn rust_gives_buns_answers() {
             got = map_strings(&got, &|s| s.replace(&root, "$TMP"));
         }
         let (g, e) = (serde_json::to_string(&got).unwrap(), serde_json::to_string(&c["expect"]).unwrap());
-        if g != e {
+        if g != e && updating() {
+            record("sessions/agents.json", &format!("/cases/{n}/expect"), &got);
+        } else if g != e {
             failed.push(format!("case {n} ({f}):\n  rust: {}\n  bun:  {}", &g[..g.len().min(3000)], &e[..e.len().min(3000)]));
         }
     }

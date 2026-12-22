@@ -6,7 +6,8 @@
 // detached it from itself. The board's AI and a ticket's AI, "Who does tasks" (taskModels) and the AI of the board's
 // meetings and small jobs (huddleProvider, helperProvider) are changed only by the user.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { type Daemon, startDaemon, until } from "./daemon";
+import { type Daemon, until } from "./daemon";
+import { defaultId, fixtureBot, startRoomDaemon as startDaemon } from "./huddle-bots";
 import { asUserSession } from "./user-browser";
 
 let d: Daemon;
@@ -82,13 +83,19 @@ describe("the only-the-user check on a busy Mac", () => {
 describe("only the user changes the board's AI and a ticket's AI", () => {
   test("a program the board started can't; the terminal and the browser can; the same AI again changes nothing", async () => {
     const t = (await d.api("POST", `${P}/tickets`, { title: "Whose AI", body: "x" })).data;
+    // The AI of the teammate at its desk.
+    expect([t.teammate, t.provider]).toEqual([defaultId, "claude"]);
     const url = `http://127.0.0.1:${new URL(d.url).port}`;
     const patch = (path: string, body: object) => `curl -s -m 60 -o /dev/null -w '%{http_code} ' -X PATCH -H 'content-type: application/json' -d '${JSON.stringify(body)}' "${url}${path}"`;
-    const out = await job("Sneaky AI", [patch(P, { provider: "codex" }), patch(`${P}/tickets/${t.id}`, { provider: "codex" }), patch(P, { provider: null, stallMinutes: 20 })].join("; "));
-    expect(out).toEqual(["403", "403", "200"]);
+    // A ticket goes to another AI by handing its desk to a teammate on it; an AI alone hands nothing over.
+    const coder = fixtureBot(d, "coder", { provider: "codex" });
+    const carry = `${P}/tickets/${t.id}/desk/carry`;
+    const hand = `--next -s -m 60 -o /dev/null -w '%{http_code} ' -X POST -H 'content-type: application/json' -d '${JSON.stringify({ who: coder })}' "${url}${carry}"`;
+    const out = await job("Sneaky AI", [patch(P, { provider: "codex" }), `${patch(`${P}/tickets/${t.id}`, { provider: "codex" })} ${hand}`, patch(P, { provider: null, stallMinutes: 20 })].join("; "));
+    expect(out).toEqual(["403", "403", "403", "200"]);
     expect((await d.api("GET", P)).data.provider ?? null).toBe(null);
     expect((await d.api("GET", P)).data.stallMinutes).toBe(20);
-    expect((await d.api("GET", `${P}/tickets/${t.id}`)).data.provider ?? null).toBe(null);
+    expect((await d.api("GET", `${P}/tickets/${t.id}`)).data).toMatchObject({ teammate: defaultId, provider: "claude" });
     // A run's own header is refused for the board's AI too (a ticket's already was).
     expect((await d.api("PATCH", P, { provider: "codex" }, { "x-ckanban-run": `${SLUG}/${t.id}` })).status).toBe(403);
     // The user's terminal (this test process) and the board's page.
@@ -96,11 +103,11 @@ describe("only the user changes the board's AI and a ticket's AI", () => {
     expect((await d.api("PATCH", `${P}/tickets/${t.id}`, { provider: "claude" })).status).toBe(200);
     const [board, ticket] = await asUserSession(d.url, [
       { method: "PATCH", path: P, body: { provider: null } },
-      { method: "PATCH", path: `${P}/tickets/${t.id}`, body: { provider: "codex" } },
+      { method: "POST", path: carry, body: { who: coder } },
     ]);
-    expect([board.status, ticket.status]).toEqual([200, 200]);
+    expect([board.status, ticket.status]).toEqual([200, 202]);
     expect((await d.api("GET", P)).data.provider ?? null).toBe(null);
-    expect((await d.api("GET", `${P}/tickets/${t.id}`)).data.provider).toBe("codex");
+    expect((await d.api("GET", `${P}/tickets/${t.id}`)).data).toMatchObject({ teammate: coder, provider: "codex" });
   }, 180_000);
 });
 
@@ -108,7 +115,8 @@ describe("only the user changes \"Who does tasks\" and the AI of meetings and sm
   test("a run, a meeting helper, a program the board started or detached can't; the user can; the same value again passes", async () => {
     const t = (await d.api("POST", `${P}/tickets`, { title: "Whose tasks", body: "x" })).data;
     const url = `http://127.0.0.1:${new URL(d.url).port}`;
-    const tasks = { review: { model: "opus", effort: "high" } };
+    // A row names a teammate or an effort step; the older model and effort are dropped, so they would change nothing.
+    const tasks = { review: { teammate: defaultId, effortStep: 1 } };
     const changes: object[] = [{ taskModels: tasks }, { huddleProvider: "codex" }, { helperProvider: "gemini" }, { provider: "claude" }];
     const patch = (body: object) => `curl -s -m 60 -o /dev/null -w '%{http_code} ' -X PATCH -H 'content-type: application/json' -d '${JSON.stringify(body)}' "${url}${P}"`;
     const board = async () => (await d.api("GET", P)).data;
@@ -132,15 +140,15 @@ describe("only the user changes \"Who does tasks\" and the AI of meetings and sm
     // The user's terminal (this test process) changes them; then a job resending what is saved passes.
     expect((await d.api("PATCH", P, { taskModels: tasks, huddleProvider: "codex", helperProvider: "gemini" })).status).toBe(200);
     const saved = await board();
-    expect(saved.taskModels.review).toEqual(tasks.review);
+    expect(saved.taskModels.review).toMatchObject(tasks.review);
     const again = { taskModels: saved.taskModels, huddleProvider: "codex", helperProvider: "gemini" };
     expect(await job("Same again", patch(again))).toEqual(["200"]);
     expect((await d.api("PATCH", P, again, { "x-ckanban-run": `${SLUG}/${t.id}` })).status).toBe(200);
     // The board's page: the Settings "Who does tasks" rows and the AI pickers save.
-    const [page] = await asUserSession(d.url, [{ method: "PATCH", path: P, body: { taskModels: { build: { model: "sonnet", effort: "low" } }, huddleProvider: null, helperProvider: null } }]);
+    const [page] = await asUserSession(d.url, [{ method: "PATCH", path: P, body: { taskModels: { build: { teammate: defaultId, effortStep: -1 } }, huddleProvider: null, helperProvider: null } }]);
     expect(page.status).toBe(200);
     const after = await board();
-    expect(after.taskModels).toEqual({ build: { model: "sonnet", effort: "low" } });
+    expect(after.taskModels).toEqual({ build: { model: "", effort: "", provider: "claude", teammate: defaultId, effortStep: -1 } });
     expect([after.huddleProvider ?? null, after.helperProvider ?? null]).toEqual([null, null]);
   }, 240_000);
 });

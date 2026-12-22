@@ -1,5 +1,4 @@
-//! The run loop's pure rules (R7a) against Bun's answers (`tests/fixtures/runloop.json`, written by
-//! `test/rust-board-runloop-fixtures.test.ts`): every case's output, as JSON text, must equal Bun's. Local time is
+//! The run loop's pure rules (R7a) against Bun's answers (`tests/fixtures/runloop.json`; `UPDATE_RUST_FIXTURES=1` records new ones, see `fixture_update`): every case's output, as JSON text, must equal Bun's. Local time is
 //! the file's zone (America/New_York), set for this whole test binary.
 
 use ckanban_board_runloop::runloop::followup::{self, follow_up_spend, follow_up_time, format_at, log_follow_up, parse_at, parse_delay};
@@ -9,6 +8,8 @@ use ckanban_board_runloop::runloop::types::Chat;
 use ckanban_core::jsnum::num;
 use ckanban_core::time::iso;
 use serde_json::{Map, Value, json};
+
+use crate::fixture_update::{record, updating};
 
 fn doc() -> Value {
     let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/runloop.json")).expect("fixture file");
@@ -25,9 +26,14 @@ fn check(group: &str, f: impl Fn(&Value) -> Value) {
     assert!(!cases.is_empty());
     let bad: Vec<String> = cases
         .iter()
-        .filter_map(|c| {
+        .enumerate()
+        .filter_map(|(i, c)| {
             let got = serde_json::to_string(&f(c)).unwrap();
             let want = c["expect"].as_str().unwrap();
+            if got != want && updating() {
+                record("runloop.json", &format!("/groups/{group}/{i}/expect"), &got.into());
+                return None;
+            }
             (got != want).then(|| format!("{c}\n  rust: {got}\n  bun:  {want}"))
         })
         .collect();

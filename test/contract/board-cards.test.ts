@@ -3,8 +3,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Daemon, startDaemon } from "./daemon";
+import type { Daemon } from "./daemon";
 import { parseTicketFile, readJsonl } from "./files";
+import { startRoomDaemon as startDaemon } from "./huddle-bots";
 import { schemaProblems } from "./schema";
 
 let d: Daemon;

@@ -4,7 +4,8 @@
 // sends everything a phone sends (the tailnet Host, the owner's Tailscale login, the tailnet Origin, a visitor address)
 // straight to 127.0.0.1:<phone port>, and every user-only route refuses it. Reads still pass the phone's gate.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { type Daemon, startDaemon } from "./daemon";
+import type { Daemon } from "./daemon";
+import { defaultId, startRoomDaemon as startDaemon } from "./huddle-bots";
 import { phone, writeRemoteJson } from "./phone";
 
 let d: Daemon;
@@ -28,7 +29,7 @@ test("reads: the phone's gate still lets the forged headers read the board", asy
 test("a program of this macOS user calling the phone port with forged headers is refused at every user-only route", async () => {
   const ticket = await d.api("POST", `${base}/tickets`, { title: "Keys wanted" });
   expect(ticket.status).toBe(201);
-  const schedule = await d.api("POST", `${base}/schedules`, { name: "Nightly", title: "Nightly", body: "Check.", cron: "0 3 * * *" });
+  const schedule = await d.api("POST", `${base}/schedules`, { teammate: defaultId, name: "Nightly", title: "Nightly", body: "Check.", cron: "0 3 * * *" });
   expect(schedule.status).toBe(201);
   const calls: [string, string, string, unknown?][] = [
     ["schedules", "DELETE", `${base}/schedules/${schedule.data.id}`],

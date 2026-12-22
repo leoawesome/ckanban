@@ -1,10 +1,11 @@
-//! The R13 gate and cron against Bun's answers (`tests/fixtures/gate.json`, written by
-//! `test/rust-board-gate-fixtures.test.ts`): every case's output, as JSON text, must equal Bun's.
+//! The R13 gate and cron against Bun's answers (`tests/fixtures/gate.json`; `UPDATE_RUST_FIXTURES=1` records new ones, see `fixture_update`): every case's output, as JSON text, must equal Bun's.
 
 use ckanban_board_helper::gate::request::{self, Listener, RemoteConfig, Seen};
 use ckanban_board_helper::gate::update::is_newer;
 use ckanban_board_helper::schedules::cron;
 use serde_json::Value;
+
+use crate::fixture_update::{record, updating};
 
 fn doc() -> Value {
     let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/gate.json")).expect("fixture file");
@@ -34,9 +35,14 @@ fn check(group: &str, f: impl Fn(&Value) -> String) {
     assert!(!cases.is_empty());
     let bad: Vec<String> = cases
         .iter()
-        .filter_map(|c| {
+        .enumerate()
+        .filter_map(|(i, c)| {
             let got = f(c);
             let want = c["expect"].as_str().unwrap();
+            if got != want && updating() {
+                record("gate.json", &format!("/groups/{group}/{i}/expect"), &got.into());
+                return None;
+            }
             (got != want).then(|| format!("{c}\n  rust: {got}\n  bun:  {want}"))
         })
         .collect();

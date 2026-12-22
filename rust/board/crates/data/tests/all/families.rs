@@ -1,5 +1,4 @@
-//! The R2b family rules, plan engine and feature status against Bun's answers (`tests/fixtures/families.json`,
-//! written by `test/rust-board-families-fixtures.test.ts`): every case's output, as JSON text, must equal Bun's.
+//! The R2b family rules, plan engine and feature status against Bun's answers (`tests/fixtures/families.json`; `UPDATE_RUST_FIXTURES=1` records new ones, see `fixture_update`): every case's output, as JSON text, must equal Bun's.
 
 use std::sync::Arc;
 
@@ -9,6 +8,8 @@ use ckanban_board_data::families::status::{SubFacts, apply_patch, clip_text, sta
 use ckanban_board_data::index::store::BoardList;
 use ckanban_board_data::index::ticket::Tk;
 use serde_json::{Map, Value, json};
+
+use crate::fixture_update::{record, updating};
 
 fn doc() -> Value {
     let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/families.json")).expect("fixture file");
@@ -37,9 +38,14 @@ fn check(group: &str, f: impl Fn(&Value) -> String) {
     assert!(!cases.is_empty());
     let bad: Vec<String> = cases
         .iter()
-        .filter_map(|c| {
+        .enumerate()
+        .filter_map(|(i, c)| {
             let got = f(c);
             let want = c["expect"].as_str().unwrap();
+            if got != want && updating() {
+                record("families.json", &format!("/groups/{group}/{i}/expect"), &got.into());
+                return None;
+            }
             (got != want).then(|| format!("{c}\n  rust: {got}\n  bun:  {want}"))
         })
         .collect();

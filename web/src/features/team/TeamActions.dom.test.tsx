@@ -7,6 +7,7 @@ const { undoLatest } = await import("../../components/toast");
 const { TeamTab } = await import("./Team");
 const { createRoot } = await import("react-dom/client");
 const { flushSync } = await import("react-dom");
+const { settled, until } = await import("../../lib/pageWait");
 
 for (const refreshFirst of [true, false]) test(refreshFirst ? "Undo survives a list change before the delete receipt" : "a changed teammate cannot inherit Delete, default lookup or Runs on", async () => {
   window.happyDOM.setInnerWidth(390);
@@ -32,15 +33,14 @@ for (const refreshFirst of [true, false]) test(refreshFirst ? "Undo survives a l
     }
     return Response.json(url.endsWith("/teammates") ? { teammates } : { lines:[], places:[], teammates:{}, templates:{}, saved:[], cleaned:[], watching:[], ais:["claude","codex"].map(id => ({ id, canRun:true, ready:true, efforts:["high"], models:[{ id, label:id, default:true, efforts:["high"] }] })) });
   }) as typeof fetch;
-  const settle = () => Bun.sleep(30);
+  const settle = () => settled(30);
   const render = async (slug = "sample") => {
     flushSync(() => root.render(<TeamTab slug={slug} boardName={slug} active openTicket={null} onStartHuddle={() => {}} />));
     await settle();
   };
   const refresh = async (list: typeof rows) => { teammates = list; document.dispatchEvent(new Event("visibilitychange")); await settle(); };
   const click = async (selector:string, word="") => {
-    const button = [...document.querySelectorAll<HTMLButtonElement>(selector)].find(b => b.textContent?.includes(word));
-    if (!button) throw Error(selector + word + document.body.textContent);
+    const button = await until(() => [...document.querySelectorAll<HTMLButtonElement>(selector)].find(b => b.textContent?.includes(word)));
     button.click(); await settle();
   };
   const pick = (name:string) => click(".tp-rows button",name);
@@ -48,7 +48,7 @@ for (const refreshFirst of [true, false]) test(refreshFirst ? "Undo survives a l
   const close = () => click(".tp-foot .ghost");
   const h = (name:string) => Response.json({ name, scope:"board", reset:false, canDelete:true, default:name==="amber" ? { takers:["birch","cedar"], suggested:"birch", versions:{birch:["board",false,null], cedar:["board",false,null]}, effective:{}, boards:[{ board: "sample" }] } : null,
     jobs:[], desks:[], people:[], leaves:{meetings:[], visits:[]} });
-  const resolve = async (r:Response) => { pending.shift()!(r); await settle(); };
+  const resolve = async (r:Response) => { await until(() => pending.length); pending.shift()!(r); await settle(); };
   try {
     await render();
     await pick("birch");

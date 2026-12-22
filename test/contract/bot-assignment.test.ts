@@ -205,7 +205,10 @@ test("CLI and MCP pick saved IDs, board defaults and alerts reject stale or rest
         settings: { provider: "claude" },
       });
       expect(refused.text).toContain("preview");
-      expect((await d.api("PUT", p + "/jobs", { jobs: { alerts: writer } })).status).toBe(409);
+      // Grok can't read text from outside, so it can't watch the alerts; Codex can when it is picked.
+      const grok = (await d.api("POST", p + "/teammates/create", { name: "reader", provider: "grok", scope: "global" })).data.teammate.name;
+      expect((await d.api("PUT", p + "/jobs", { jobs: { alerts: grok } })).status).toBe(409);
+      expect((await d.api("PUT", p + "/jobs", { jobs: { alerts: writer } })).status).toBe(200);
       expect((await d.api("PUT", p + "/jobs", { jobs: { alerts: bot, small: bot } })).status).toBe(200);
       expect((await d.api("POST", p + "/teammates/default", { name: writer, scope: "board" })).data.default).toBe(writer);
       const old = { coreRevision: first.coreRevision, boardOverride: null, default: bot };

@@ -1,5 +1,5 @@
-//! Parity with Bun for whole transcripts: every case in `tests/fixtures/sessions/parse.json` (filled by
-//! `test/rust-board-parse-fixtures.test.ts`) must parse to exactly Bun's `parseSession` answer, keys in the same order,
+//! Parity with Bun for whole transcripts: every case in `tests/fixtures/sessions/parse.json` (`UPDATE_RUST_FIXTURES=1`
+//! records new ones, see `fixture_update`) must parse to exactly Bun's `parseSession` answer, keys in the same order,
 //! whether the transcript is read at once or fed in pieces cut anywhere (inside a line or a character), and the
 //! session cache must give Bun's summary.
 
@@ -8,6 +8,8 @@ use std::sync::Arc;
 use ckanban_board_sessions::sessions::cache::SessionCache;
 use ckanban_board_sessions::provider::claude::history::parser::{SessionParser, parse_session};
 use serde_json::Value;
+
+use crate::fixture_update::{record, updating};
 
 fn cases() -> Vec<Value> {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/sessions/parse.json");
@@ -25,14 +27,25 @@ fn same(got: &Value, want: &Value, what: &str) {
     }
 }
 
+/// `got` checked against the recorded answer, or recorded in its place (`UPDATE_RUST_FIXTURES=1`).
+fn answer(i: usize, key: &str, got: Value, want: &Value, what: &str) -> Value {
+    if updating() && got.to_string() != want.to_string() {
+        record("sessions/parse.json", &format!("/cases/{i}/expect/{key}"), &got);
+    } else {
+        same(&got, want, what);
+    }
+    got
+}
+
 #[test]
 fn parses_like_bun() {
     let cases = cases();
     assert!(cases.len() > 200);
     for (i, c) in cases.iter().enumerate() {
         let raw = c["raw"].as_str().unwrap();
-        let want = &c["expect"]["parsed"];
-        same(&parse_session(raw).to_json(), want, &format!("case {i} (whole)"));
+        let whole = parse_session(raw).to_json();
+        let want = answer(i, "parsed", whole, &c["expect"]["parsed"], &format!("case {i} (whole)"));
+        let want = &want;
         // Fed in pieces: cuts at every 7th, 61st and 997th byte, and one byte at a time for small ones.
         for step in [1usize, 7, 61, 997] {
             if step == 1 && raw.len() > 3000 {
@@ -66,7 +79,7 @@ fn summarises_like_bun() {
             s.as_object_mut().unwrap().shift_remove("updatedAt");
             s
         });
-        same(&got.unwrap_or(Value::Null), &c["expect"]["summary"], &format!("case {i} summary"));
+        answer(i, "summary", got.unwrap_or(Value::Null), &c["expect"]["summary"], &format!("case {i} summary"));
     }
 }
 

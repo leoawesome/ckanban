@@ -1,5 +1,5 @@
-//! The Rust helper runner against Bun's, step by step (`tests/fixtures/helper_runner.json`, written by
-//! `test/rust-board-helper-runner-fixtures.test.ts`): the same scenarios on the same clock, fake channels and fake
+//! The Rust helper runner against Bun's, step by step (`tests/fixtures/helper_runner.json`, `UPDATE_RUST_FIXTURES=1`
+//! records new ones, see `fixture_update`): the same scenarios on the same clock, fake channels and fake
 //! helper answers, and after each step the same files byte for byte (message and feedback ids numbered).
 
 use std::collections::{HashMap, HashSet};
@@ -19,6 +19,8 @@ use ckanban_board_helper::runs::side_call::SideCallResult;
 use futures_util::future::BoxFuture;
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
+
+use crate::fixture_update::{record, updating};
 
 const BASE: &str = "http://localhost:4000";
 
@@ -298,7 +300,12 @@ async fn runner_writes_what_bun_writes() {
         let got = run(sc, n).await;
         for (k, want) in sc["expect"].as_array().unwrap().iter().enumerate() {
             let want = want.as_str().unwrap();
-            if got.get(k).map(String::as_str) != Some(want) {
+            if got.get(k).map(String::as_str) == Some(want) {
+                continue;
+            }
+            if updating() {
+                record("helper_runner.json", &format!("/scenarios/{n}/expect/{k}"), &got[k].clone().into());
+            } else {
                 failed.push(format!("{} step {k} ({}):\n{}", s(&sc["name"]), s(&sc["steps"][k]["op"]), around(want, got.get(k).map(String::as_str).unwrap_or(""))));
                 break;
             }

@@ -7,8 +7,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import { type Daemon, startDaemon, until } from "./daemon";
+import { type Daemon, until } from "./daemon";
 import { dropRunTemp, Golden } from "./golden";
+import { startLegacyDaemon as startDaemon } from "./legacy-team";
 
 const SLUG = "fam";
 

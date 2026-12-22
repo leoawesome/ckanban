@@ -303,24 +303,33 @@ test("ticket settings reject a stale handoff and same-seat save without touching
   expect(await ticket(t.id)).toMatchObject({ running: false, runCount: t.runCount });
 }, 60_000);
 
-test("ticket settings preserve legacy Ultracode on a model edit and Claude teammate switch", async () => {
-  expect((await d.api("PATCH", P, { ultracode: false })).status).toBe(200);
+// A ticket keeps the Ultracode choice it was saved with, but runs use only the board's (contracts/api.md): each round sets
+// the board to the opposite of its ticket.
+test("ticket settings preserve legacy Ultracode on a model edit and Claude teammate switch; the run uses the board's", async () => {
   expect((await d.api("POST", `${P}/huddle-presets`, { name: "pencil", provider: "claude", prompt: "Draw." })).status).toBe(201);
   for (const [i, who] of ["claude", "pencil", "pencil"].entries()) {
     const key = "legacy-" + i;
     const t = (await d.api("POST", `${P}/tickets`, { title: key, body: s.set(key, [{ summary: "ok" }]), mode: "auto", effort: "high" })).data;
     const file = join(d.home, "profiles", SLUG, "tickets", t.id, "ticket.md");
+    // The board looks for a related ticket in the background and writes its answer to this file, on an empty board a
+    // moment after the ticket is made: a hand edit at that moment would be lost. "Not related" ends that check first.
+    expect((await d.api("PATCH", T(t.id), { parentSuggestion: null })).status).toBe(200);
+    expect(meta(t.id).parentChecked).toBe(true);
     writeFileSync(file, readFileSync(file, "utf8").replace(/^effort: high$/m, "effort: ultracode" + (i === 2 ? "\nultracode: false" : "")));
     await until(async () => (await ticket(t.id)).effort === "ultracode" || null, 10_000, "legacy ticket");
+    const board = i === 2;
+    expect((await d.api("PATCH", P, { ultracode: board })).status).toBe(200);
     const saved = await d.api("POST", `${T(t.id)}/desk/settings`, { who, model: "sonnet", effort: i ? null : "xhigh" });
     expect(saved.status).toBe(200);
     expect(saved.data).toMatchObject({ running: false, ultracode: i !== 2 });
     expect(s.runs(key)).toHaveLength(0);
     await d.api("PATCH", T(t.id), { status: "ready" });
     const run = await until(() => s.runs(key)[0] ?? null, 30_000, "next Claude run");
-    expect(JSON.parse(run.args[run.args.indexOf("--settings") + 1]).ultracode ?? false).toBe(i !== 2);
+    expect(JSON.parse(run.args[run.args.indexOf("--settings") + 1]).ultracode ?? false).toBe(board);
+    expect(meta(t.id).ultracode).toBe(!board);
+    expect((await d.api("GET", P)).data.ultracode).toBe(board);
   }
-  expect((await d.api("GET", P)).data.ultracode).toBe(false);
+  expect((await d.api("PATCH", P, { ultracode: false })).status).toBe(200);
 }, 120_000);
 
 test("ticket settings use only supported inherited effort on a restricted model and reset", async () => {

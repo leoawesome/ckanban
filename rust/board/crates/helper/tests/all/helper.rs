@@ -1,5 +1,5 @@
-//! The helper's pure rules and file bytes against Bun's answers (`tests/fixtures/helper.json`, written by
-//! `test/rust-board-helper-fixtures.test.ts`), in the time zone the file names.
+//! The helper's pure rules and file bytes against Bun's answers (`tests/fixtures/helper.json`, `UPDATE_RUST_FIXTURES=1`
+//! records new ones, see `fixture_update`), in the time zone the file names.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -14,6 +14,8 @@ use ckanban_board_helper::helper::{channels, notify_settings, runner, text};
 use ckanban_board_helper::runs::js;
 use ckanban_core::jsnum::num;
 use serde_json::{Map, Value, json};
+
+use crate::fixture_update::{record, updating};
 
 fn s(v: &Value) -> String {
     v.as_str().unwrap_or("").to_string()
@@ -330,7 +332,9 @@ fn helper_matches_bun() {
         if want.contains("\\ud83") {
             continue;
         }
-        if got != want {
+        if got != want && updating() {
+            record("helper.json", &format!("/cases/{i}/expect"), &got.into());
+        } else if got != want {
             failed.push(format!("#{i} {fun}\n  args: {}\n  want: {want}\n  got:  {got}", js::stringify(&Value::Array(args))));
         }
     }
