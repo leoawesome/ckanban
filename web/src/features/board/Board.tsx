@@ -262,11 +262,12 @@ const todayStart = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return 
 interface Trace { id: string; title: string; to: Status; expires: number }
 
 /**
- * Need me with nothing waiting folds to one calm row. When its last card leaves, the full tile stays until that card's
- * shipping moment has played (its "moved to" trace keeps the tile open by itself), then shrinks softly to the row.
- * Returns whether to show the row, and a ref for the tile so the shrink starts from the tile's height.
+ * Need me with nothing waiting, and In Progress with nothing running or queued, fold to one calm row. When the last card
+ * leaves, the full tile stays until that card's shipping moment has played (Need me's "moved to" trace keeps it open by
+ * itself), then shrinks softly to the row; when a card arrives the row grows softly back to the full tile.
+ * Returns whether to show the row, and a ref for the tile so the change starts from the tile's height.
  */
-function useNeedClear(on: boolean, empty: boolean, count: number) {
+function useCalmRow(on: boolean, empty: boolean, count: number) {
   const prev = useRef(count);
   const [holding, setHolding] = useState(false);
   useLayoutEffect(() => {
@@ -282,16 +283,31 @@ function useNeedClear(on: boolean, empty: boolean, count: number) {
   const clear = on && empty && !holding;
   const tile = useRef<HTMLElement | null>(null);
   const fullHeight = useRef(0);
+  const rowHeight = useRef(0);
   useLayoutEffect(() => {
     const el = tile.current;
     if (!on || !el) return;
-    // The full tile's height just before it folds (by then it holds only its header, and a "moved to" trace if any).
-    if (!clear) { fullHeight.current = count === 0 ? el.offsetHeight : 0; return; }
+    const grow = (from: number) => {
+      if (!from || reducedMotion() || typeof el.animate !== "function") return;
+      const to = el.offsetHeight;
+      if (from === to) return;
+      el.style.overflow = "hidden";
+      const a = el.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration: tokenMs("--dur-slow", 240), easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
+      a.onfinish = a.oncancel = () => { el.style.overflow = ""; };
+    };
+    if (!clear) {
+      // A card arrived on the calm row: grow from the row's height to the full tile.
+      const from = rowHeight.current;
+      rowHeight.current = 0;
+      if (from && count > 0) grow(from);
+      // The full tile's height just before it folds (by then it holds only its header, and a "moved to" trace if any).
+      fullHeight.current = count === 0 ? el.offsetHeight : 0;
+      return;
+    }
+    rowHeight.current = el.offsetHeight;
     const from = fullHeight.current;
     fullHeight.current = 0;
-    if (!from || reducedMotion() || typeof el.animate !== "function") return;
-    const to = el.offsetHeight;
-    if (from !== to) el.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration: tokenMs("--dur-slow", 240), easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
+    grow(from);
   }, [on, clear, holding, empty, count]);
   return { clear, tile };
 }
@@ -363,8 +379,9 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
     if (grew && !reducedMotion()) countRef.current?.animate?.([{ transform: "scale(1)" }, { transform: "scale(1.15)" }, { transform: "scale(1)" }], { duration: 200, easing: "ease-out" });
   }, [count]);
   const empty = !loading && !incomplete && count === 0 && !traces?.length;
-  const need = useNeedClear(id === "review", empty && !filtered, count);
-  const tileRef = (n: HTMLElement | null) => { setNodeRef(n); need.tile.current = n; };
+  // Need me and In Progress fold to a calm row when empty (not while a search filters them).
+  const calm = useCalmRow(id === "review" || id === "in_progress", empty && !filtered, count);
+  const tileRef = (n: HTMLElement | null) => { setNodeRef(n); calm.tile.current = n; };
   const unknown = loading || (incomplete && id === "done" && !count);
   const countBadge = (
     <span ref={countRef} data-ship-count={id === "done" || undefined} className={`count tile-count${needYou > 0 ? " needs-you" : ""}`} role="img"
@@ -384,10 +401,24 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
       <div className="tile-drop-label"><b>{id === "review" ? "Not a drop spot" : `Move to ${label}`}</b><span>{DROP_SAYS[id]}</span></div>
     </div>
   );
-  if (need.clear) {
+  if (calm.clear && id === "in_progress") {
+    // Nothing running or queued: one calm row on the blue tile (also when In Progress was folded). It stays a drop
+    // target: while a card is dragged it grows into the usual drop area.
+    return (
+      <section ref={tileRef} className={`column tile col-in_progress calm-clear run-clear ${isOver ? "over" : ""}${dragging ? " drag-on" : ""}`} aria-label={label}>
+        <div className="need-clear-row" role="status">
+          <span className="run-clear-count" aria-hidden>0</span>
+          <span className="need-clear-title">Nothing running</span>
+          <span className="need-clear-hint">{label}</span>
+        </div>
+        {drop}
+      </section>
+    );
+  }
+  if (calm.clear) {
     // Nothing waits for the user: one calm row (also when Need me was folded), still showing the drop label while dragging.
     return (
-      <section ref={tileRef} className={`column tile col-review need-clear${dragging ? " drag-on" : ""}`} aria-label={label}>
+      <section ref={tileRef} className={`column tile col-review calm-clear need-clear${dragging ? " drag-on" : ""}`} aria-label={label}>
         <div className="need-clear-row" role="status">
           <span className="need-clear-ok" aria-hidden><CheckIcon size={16} /></span>
           <span className="need-clear-title">Nothing needs you</span>
@@ -456,8 +487,8 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
             <button className="link-btn tile-more" onClick={() => onCollapse(false)}>See all {count}</button>
           )}
           {!peek && !loading && done && more > 0 && <MoreDone paging={done} loaded={tickets.length} />}
-          {/* Need me, empty: only while its last card's shipping moment plays (just the header), then its calm row. */}
-          {empty && phone && (filtered ? <div className="col-empty"><div className="col-empty-title">No matching tickets</div></div> : id !== "review" && (
+          {/* Need me and In Progress, empty: only while the last card's shipping moment plays (just the header), then their calm row. */}
+          {empty && phone && (filtered ? <div className="col-empty"><div className="col-empty-title">No matching tickets</div></div> : id !== "review" && id !== "in_progress" && (
             <div className="col-empty">
               <div className="col-empty-icon" aria-hidden>{PHONE_EMPTY_ICON[id]}</div>
               <div className="col-empty-title">{PHONE_EMPTY[id].title}</div>
@@ -465,7 +496,7 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
               {id === "backlog" && <button className="btn primary" onClick={() => onAdd(id)}>New ticket</button>}
             </div>
           ))}
-          {empty && !phone && (filtered || id !== "review") && (
+          {empty && !phone && (filtered || (id !== "review" && id !== "in_progress")) && (
             <div className={claude ? "column-drop-hint" : "column-empty"}>{filtered || id === "review" ? "No matching tickets" : EMPTY_HINT[id]}</div>
           )}
         </div>

@@ -184,3 +184,31 @@ test("empty Need me is one calm row, and folds to it only after its last card's 
   render("done", "zzz");
   expect(row()).toBeNull();
 });
+
+test("empty In Progress is one calm blue row that stays a drop target, and a started card brings back the full tile", async () => {
+  localStorage.setItem("ckanban.collapsedColumns", "[]");
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  const render = (status: Status | null, query = "") => flushSync(() => root!.render(createElement(Fixture, {
+    tickets: status ? [{ id: "one", title: "Work", status, order: 1, createdAt: new Date().toISOString() } as Ticket] : [],
+    query,
+  })));
+  const row = () => document.querySelector(".col-in_progress.run-clear [role=status]");
+  render(null);
+  expect(row()?.textContent).toBe("0Nothing runningIn Progress");
+  // The big empty hint is gone with it.
+  expect(document.querySelector(".col-in_progress .column-drop-hint")).toBeNull();
+  render("in_progress");
+  expect(row()).toBeNull();
+  expect(document.querySelector(".col-in_progress .tile-count")?.textContent).toBe("1");
+  render("ready");
+  expect(row()).toBeNull();
+  // Finished: the full tile stays (header only) while its shipping moment plays, then folds.
+  render("done");
+  expect(row()).toBeNull();
+  expect(document.querySelector(".col-in_progress .column-body")?.textContent).toBe("");
+  await Bun.sleep(1200);
+  expect(row()).not.toBeNull();
+  // A search keeps the full tile with its "No matching tickets".
+  render("done", "zzz");
+  expect(row()).toBeNull();
+});

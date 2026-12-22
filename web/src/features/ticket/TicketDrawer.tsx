@@ -47,7 +47,7 @@ import { PrBox } from "./PrBox";
 import { FixChecksBanner } from "./FixChecks";
 import { PrList } from "./PrList";
 import { MoveBoardDialog, type MoveTo } from "./MoveBoardDialog";
-import { phoneStatus, tasksUnderWay, turnReason, turnStep } from "./phoneStatus";
+import { phoneStatus, phoneStatusRow, tasksUnderWay, turnReason, turnStep } from "./phoneStatus";
 import { DeskName } from "./DeskName";
 import { DeskFace, EmptySeat } from "../desk/DeskFace";
 import { deskMate } from "../desk/desk";
@@ -898,29 +898,28 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     </div>
   );
   const reason = turnReason(att, attLabel);
-  const runTime = ps.own && ticket.runStartedAt ? <Elapsed since={ticket.runStartedAt} /> : null;
   const activity = ps.label;
   const titleLine = <span className="ticket-title-line"><b className="pw-title">{title || ticket.title}</b><ChevronDownIcon size={14} aria-hidden /></span>;
   const face = !settings.who ? <EmptySeat size={28} /> : <DeskFace mate={{ ...deskMate(settings.who, { ai: ai.id, saved: settings.saved }), handle: sits }} size={28} ai={false}
                 state={deskView(ticket, ai.id, { phone, now: Date.now(), need: need?.found === null ? need : null, found: need?.found }).state} />;
   const who = <span className="ticket-teammate">{teammate}</span>;
-  // Phones: the title on up to two lines, then only the status words (dot, words, run time or the question link); the
-  // teammate and the ⋯ menu are in the details sheet the title opens.
+  // Phones: the title on up to two lines, then only the status words (dot, words, run time or the question link), left
+  // out while the ticket's own run replies (the chat shows that); the teammate and the ⋯ menu are in the details sheet the title opens.
   const phoneDot = <span className={`pw-dot${ps.icon ? " mark" : ""}`} aria-hidden>{ps.icon}</span>;
   const phoneWho = (
     <div className={`phone-who tone-${questionLink ? "warn" : ps.tone}`}>
       <button ref={headerTitle} type="button" className="ticket-title" onClick={() => setSheet("open")} aria-haspopup="dialog"
         aria-label={`Ticket details: ${title || ticket.title}`}><b className="pw-title">{title || ticket.title}</b></button>
-      <span className="pw-status">
+      {phoneStatusRow(ps, !!questionLink) && <span className="pw-status">
         {questionLink ? <>{phoneDot}{questionLink}</> : (
           <button type="button" className="pw-details" onClick={() => setSheet("open")} aria-haspopup="dialog"
             aria-label={`${resume ? activity : `${colLabel}, ${activity}`}. Ticket details`}>
             {phoneDot}
-            <span className="pw-word" role={ps.count ? "status" : undefined}>{activity}{runTime && <> {runTime}</>}</span>
+            <span className="pw-word" role={ps.count ? "status" : undefined}>{activity}</span>
             <ChevronDownIcon size={12} aria-hidden />
           </button>
         )}
-      </span>
+      </span>}
     </div>
   );
   // Review follows the result on both sizes. Phone prompts that still need action stay above the composer.

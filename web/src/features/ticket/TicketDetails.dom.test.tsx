@@ -202,12 +202,13 @@ test("phone: Escape in the title's edit box cancels the edit and keeps the sheet
   expect(writes).toEqual([]);
 });
 
-test("phone header: two-line title and status words only; the sheet has pin, ⋯ and × above the title and the teammate's activity", async () => {
+test("phone header: two-line title, no status row while its own run works; the sheet has pin, ⋯ and × above the title and the teammate's activity", async () => {
   const running = { ...ticket, status: "in_progress", runStartedAt: new Date(Date.now() - 180_000).toISOString(), lastActivity: "Editing Chat.tsx" } as Ticket;
   await mount(390, undefined, running);
   expect(find(".phone-who .ticket-face")).toBeNull();
   expect(find(".phone-who").textContent).not.toContain("@claude");
-  expect(find(".phone-who .pw-status").textContent).toContain("Running");
+  // The chat shows the run working, so the header has no status row under the title.
+  expect(find(".phone-who .pw-status")).toBeNull();
   expect(find(".head-row1 .ticket-menu-wrap")).toBeNull();
   await click(".phone-who .ticket-title");
   const sheet = find(".ticket-sheet");

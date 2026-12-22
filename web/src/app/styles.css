@@ -9494,13 +9494,17 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 /* Need me with nothing waiting: one calm row on a plain tile (no amber, no count). It keeps its height while dragging, so
    the tiles under it don't move under the finger; its drop label fits the row. */
 .board.bento .col-review.need-clear { --tile-c: var(--muted); background: var(--surface); border-color: var(--border); overflow: hidden; }
+/* In Progress with nothing running or queued: the same row on its blue tile, with a 0. It takes drops, so while a card
+   is dragged it grows to the usual drop area (the 120px every tile gets above). */
+.board.bento .col-in_progress.run-clear { overflow: hidden; }
+.run-clear-count { flex: none; min-width: 28px; text-align: center; font-size: var(--fs-2xl); font-weight: 700; line-height: 1; letter-spacing: -0.03em; color: var(--tile-c); font-variant-numeric: tabular-nums; }
 .need-clear-row { display: flex; align-items: center; gap: var(--sp-4); min-height: 56px; padding: 0 var(--sp-5) 0 var(--sp-5); animation: need-clear-in var(--dur-slow) var(--ease-out); }
 .need-clear-ok { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--ok-soft); color: var(--ok); }
 .need-clear-title { font-size: var(--fs-lg); font-weight: 700; color: var(--text); white-space: nowrap; }
 .need-clear-hint { margin-left: auto; font-size: var(--fs-xs); font-weight: 500; color: var(--muted); white-space: nowrap; }
-.need-clear .tile-drop { justify-content: center; padding: 0 var(--sp-4); }
-.need-clear.drag-on .need-clear-row { visibility: hidden; }
-.need-clear .tile-drop-label { position: static; gap: 0; }
+.calm-clear .tile-drop { justify-content: center; padding: 0 var(--sp-4); }
+.calm-clear.drag-on .need-clear-row { visibility: hidden; }
+.calm-clear .tile-drop-label { position: static; gap: 0; }
 .need-clear .tile-drop b { font-size: var(--fs-md); }
 .need-clear .tile-drop span { font-size: var(--fs-xs); }
 @keyframes need-clear-in { from { opacity: 0; } to { opacity: 1; } }
