@@ -465,6 +465,40 @@ for (const start of [false, true]) for (const override of [false, true]) {
   });
 }
 
+for (const start of ["now", "later", "waits"] as const) {
+  test(`New ticket: only a link (${start})`, async () => {
+    const { NewTicketDialog } = await import("../board/NewTicketDialog");
+    answers["GET /api/profiles/demo/commands"] = []; answers["GET /api/snippets?profile=demo"] = [];
+    providers("claude");
+    const claude = mate("claude", "claude", { isDefault: true, ...(start === "waits" && { canWork: false, why: "Not signed in" }) });
+    const created: unknown[] = [];
+    await render(createElement(NewTicketDialog, {
+      slug: "demo", mates: { default: "claude", needsFirst: false, teammates: [claude] }, onClose() {}, onAddMate() {}, onSetup() {},
+      async onCreate(input) { created.push(input); },
+    }));
+    const title = document.querySelector<HTMLInputElement>("#new-ticket-title")!;
+    const url = "https://respondio.slack.com/archives/D01/p17";
+    const note = () => document.querySelector(".new-ticket-link")!.textContent;
+    await type(title, "Help me reply");
+    await click(button("Just do it"));
+    expect(note()).toBe("");
+    await type(title, ` ${url} `);
+    expect(note()).toBe("Slack link. @claude reads it, names the ticket and suggests what to do.");
+    expect(button("Just do it")).toBeUndefined();
+    // A title again: the choice comes back as it was.
+    await type(title, `Help me reply ${url}`);
+    expect(note()).toBe("");
+    expect(button("Just do it").getAttribute("aria-checked")).toBe("true");
+    await type(title, url);
+    await type(document.querySelector<HTMLTextAreaElement>("#new-ticket-note")!, "Say no politely");
+    await click(button(start === "later" ? /^Save for later/ : start === "waits" ? /^Wait for @claude/ : /^Read it with @claude/));
+    expect(created).toEqual([{
+      title: "Slack link", body: `${url}\n\nSay no politely`, mode: "interview", fromLink: url,
+      status: start === "now" ? "planning" : start === "later" ? "backlog" : "ready",
+    }]);
+  });
+}
+
 test("Board settings saves the default for this board only, with Save", async () => {
   const { BoardSettingsDialog } = await import("../settings/BoardSettingsDialog");
   providers("claude", "codex");

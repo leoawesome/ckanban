@@ -1951,7 +1951,7 @@ up the waiting jobs itself and only the user's click cancels anything.
 
 **POST body.** `title` (required), `body`, `status` (one of `STATUSES`, default `backlog`), `mode` (`auto` or
 `interview`, default interview), `parentId`, `planKey`, `dependsOn: string[]`, `needs: string[]`, `tags: string[]`,
-`partOf`, `kind` (`TICKET_KINDS`), `provider` (see "Which AI" below), `model`, `effort`, `main: boolean` (the user's own new ticket, with no run header, `parentId`, `partOf` or `sessionId`, is a main ticket even with `main: false`), `gather: {id, group}[]` (only with
+`partOf`, `kind` (`TICKET_KINDS`), `provider` (see "Which AI" below), `model`, `effort`, `main: boolean` (the user's own new ticket, with no run header, `parentId`, `partOf` or `sessionId`, is a main ticket even with `main: false`), `fromLink` (a web link; the user only, without `partOf`, `parentId` or `sessionId`, else 400: the ticket is only this link, so it is a plain ticket in interview mode and its teammate reads the link, names the ticket and suggests the next step; `body` should hold the link too), `gather: {id, group}[]` (only with
 `main: true`), `newGroup`, `sessionId` (link an existing Claude session). Rules: `main: true` from a run
 needs a run answering the user's typed message (else 403) and refuses `parentId` and `sessionId` (400). A main
 ticket's (or tool group's) run adds tool tickets to its own family (400 unknown dependency). A plain ticket's own

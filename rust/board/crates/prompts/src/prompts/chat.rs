@@ -5,6 +5,7 @@ use chrono::{DateTime, Datelike, Local, Timelike};
 
 use super::deps::{self, checkin_setup_prompt};
 use super::js::{self, plural, some_text};
+use super::link;
 use super::main_role::{PARALLEL_RULE, automation_note, main_chat_rules, main_where, tool_chat_prompt, tool_rules};
 use super::planning::{MAIN_FIRST_REPLY, MAIN_ONE_SESSION_PLANNING, MAIN_PLANNING, PUSHBACK_RULE, main_planned_rule};
 use super::rules::*;
@@ -107,7 +108,7 @@ pub fn first_run_prompt(t: &Ticket, ctx: &PromptContext) -> String {
             notes_section(&notes),
             "\n",
             recall_section(ctx.recall.as_deref()),
-            if interview { format!("{}\n\n", *INTERVIEW) } else { String::new() },
+            if interview { format!("{}\n\n", link::work_rule(t).unwrap_or_else(|| INTERVIEW.clone())) } else { String::new() },
             "# Rules\n- ",
             match main {
                 Some(m) => main_where(m),
@@ -175,7 +176,7 @@ pub fn resume_prompt(
         user.iter().map(|c| format!("- {}", c.text)).collect::<Vec<_>>().join("\n")
     };
     let interview = if t.is_interview() && role.is_none() {
-        let text = if t.interviewed.unwrap_or(false) { AFTER_ANSWERS.clone() } else { interview_later() };
+        let text = link::work_rule(t).unwrap_or_else(|| if t.interviewed.unwrap_or(false) { AFTER_ANSWERS.clone() } else { interview_later() });
         format!("{text}\n\n")
     } else {
         String::new()
@@ -446,7 +447,11 @@ pub fn fresh_session_prompt(t: &Ticket, ctx: &FreshContext) -> String {
             state,
             "\n\n",
             recall_section(ctx.recall.as_deref()),
-            if t.is_interview() && !t.interviewed.unwrap_or(false) { format!("{}\n\n", interview_later()) } else { String::new() },
+            match link::work_rule(t) {
+                Some(rule) => format!("{rule}\n\n"),
+                None if t.is_interview() && !t.interviewed.unwrap_or(false) => format!("{}\n\n", interview_later()),
+                None => String::new(),
+            },
             "# Rules\n- ",
             land_rule(&ctx.repo, in_place, true, ctx.home.as_ref()),
             "\n- ",
@@ -562,8 +567,11 @@ pub fn chat_prompt(
     let planned = main.and_then(|m| some_text(&m.planned));
     let follow_ups = if main.is_some() { String::new() } else { follow_up_rule(t, follow_up) };
     if mode == "refine" {
+        let from_link = if main.is_none() && follow_ups.is_empty() { link::planning_rule(t) } else { None };
         let start = if !typed.is_empty() {
             String::new()
+        } else if from_link.is_some() {
+            format!("{}\n\n", link::START)
         } else {
             cat!(
                 planning_start(t),
@@ -595,6 +603,7 @@ pub fn chat_prompt(
             if recall.is_empty() { String::new() } else { format!("\n{recall}\n") },
             if t.automation_setup.unwrap_or(false) { format!("\n{AUTOMATION_SETUP}\n") } else { String::new() },
             if t.checkin_setup.unwrap_or(false) { format!("\n{}\n", checkin_setup_prompt()) } else { String::new() },
+            from_link.as_ref().map(|r| format!("\n{r}\n")).unwrap_or_default(),
             "\nHow to help:\n- Before your first questions or proposal, restate in one sentence what the user is really after and the problem behind it.\n- ",
             PUSHBACK_RULE.replace('\n', " "),
             "\n- Interview the user about what is still unclear: goal and why, who it is for, scope (must-haves vs nice-to-haves), constraints, how we know it's done. Ask only what matters for this ticket, in small rounds.\n- ",
@@ -621,7 +630,7 @@ pub fn chat_prompt(
             HELPER_RULE_RULE,
             "\n- ",
             SELF_MOVE_RULE,
-            if main.is_some() || !follow_ups.is_empty() { String::new() } else { format!(" {PLANNING_GO_AHEAD_RULE}") },
+            if main.is_some() || !follow_ups.is_empty() || from_link.is_some() { String::new() } else { format!(" {PLANNING_GO_AHEAD_RULE}") },
             " Keep project files unchanged while planning.\n",
             bug_report_rule(t),
             "\n\n",
@@ -655,6 +664,7 @@ pub fn chat_prompt(
         );
         let asked = match &t.ai_name {
             _ if !typed.is_empty() => String::new(),
+            _ if from_link.is_some() => "Board asked for this link to be read".to_string(),
             Some(ai) => format!("Board asked {ai} to help refine this ticket"),
             None => "Board asked for help refining this ticket".to_string(),
         };
@@ -683,6 +693,7 @@ pub fn chat_prompt(
             " ",
             *CHAT_PLAIN_WORDS,
             if t.shape_on() { format!(" {}", shape_rule(t)) } else { String::new() },
+            link::work_rule(t).map(|r| format!("\n\n{r}\n")).unwrap_or_default(),
         ),
     };
     let tail = if main.is_some() {

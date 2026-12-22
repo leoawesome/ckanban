@@ -12,6 +12,7 @@
 //! - `review`: the Changes tab's sent line comments (`review`) and the answers that mark them fixed or open.
 
 pub mod files;
+pub mod from_link;
 pub mod hooks;
 pub mod huddle_gate;
 pub mod norm;

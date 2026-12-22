@@ -27,6 +27,8 @@ pub struct Ticket {
     pub seen_at: Option<String>,
     pub automation_setup: Option<bool>,
     pub checkin_setup: Option<bool>,
+    /// Made from a link alone: the teammate reads it and suggests the next step (`link`).
+    pub from_link: Option<FromLink>,
     /// The shape check is on: show a rough version before the details (`rules::shape_rule`).
     pub shape_check: Option<bool>,
     /// The remote agent that created the ticket (its name), when one did through the board's `/mcp` address.
@@ -60,6 +62,14 @@ impl Ticket {
     pub fn has_tags(&self) -> bool {
         self.tags.as_ref().is_some_and(|t| !t.is_empty())
     }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct FromLink {
+    pub url: String,
+    /// The name the board or the teammate last gave the ticket.
+    pub title: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

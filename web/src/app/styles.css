@@ -5849,6 +5849,8 @@ a.tk-link:hover { text-decoration-style: solid; }
 }
 /* New ticket keeps the note and attachments together, above the avatar and mode choices. */
 .new-ticket-modal .form { gap: var(--sp-3h); padding-top: var(--sp-2); }
+.new-ticket-link:empty { display: none; }
+.new-ticket-link p { margin: 0; padding: var(--sp-3) var(--sp-3h); border-radius: var(--r-sm); background: var(--surface-2); font-size: var(--fs-md); overflow-wrap: anywhere; }
 .new-ticket-description { display: flex; flex-direction: column; gap: var(--sp-2); }
 .new-ticket-description .muted { font-weight: 400; }
 .new-ticket-modal .desc-editor textarea { font-size: var(--fs-lg); resize: none; }

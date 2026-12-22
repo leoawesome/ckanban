@@ -64,7 +64,18 @@ fn needs_design(title: &str, body: &str) -> bool {
     legacy(title) || legacy(body)
 }
 
-pub(super) fn design(title: &str, body: &str, dir: &Path) -> Result<(), String> {
+/// A ticket made from a link (`from_link`) holds other people's words, so only its scope line says it changes a screen.
+pub(super) fn design_for(link: bool, title: &str, body: &str, dir: &Path) -> Result<(), String> {
+    if link && !dir.is_dir() && super::from_link::screen_changes(body) != Some(true) {
+        return Ok(());
+    }
+    if link && !body.lines().any(|l| l.trim_start_matches('#').trim().eq_ignore_ascii_case("target design")) {
+        return Err(NEED_DESIGN.into());
+    }
+    design(title, body, dir)
+}
+
+fn design(title: &str, body: &str, dir: &Path) -> Result<(), String> {
     let mut lines = body.lines();
     let target = lines.any(|line| line.trim_start_matches('#').trim().eq_ignore_ascii_case("target design"));
     if !target {
@@ -102,7 +113,7 @@ pub(super) fn design(title: &str, body: &str, dir: &Path) -> Result<(), String> 
 
 impl Tickets {
     pub fn check_design(&self, slug: &str, t: &Tk) -> Result<(), String> {
-        design(&t.title, &t.body, &self.ticket_dir(slug, &t.id).join("outputs/mockups"))
+        design_for(super::from_link::on(&t.json), &t.title, &t.body, &self.ticket_dir(slug, &t.id).join("outputs/mockups"))
     }
 
     pub fn check_task(&self, slug: &str, parent: Option<&str>, kind: Option<&str>) -> Result<(), String> {
@@ -155,6 +166,18 @@ mod tests {
         assert!(design("Chat", "## Goal\nRemove the folder row from chat", &dir).is_err());
         std::fs::create_dir(&dir).unwrap();
         assert!(design("Chat", "Screen changes: no", &dir).is_err());
+    }
+
+    #[test]
+    fn a_link_ticket_needs_a_design_only_when_its_scope_says_so() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("mockups");
+        let quoted = "Kinza wrote:\nChange the button color.\n\n## Scope\nScreen changes: no";
+        assert!(design_for(false, "Reply to Kinza", quoted, &dir).is_err());
+        assert!(design_for(true, "Reply to Kinza", quoted, &dir).is_ok());
+        assert!(design_for(true, "Change the button color", "## Scope\nScreen changes: yes", &dir).is_err());
+        std::fs::create_dir(&dir).unwrap();
+        assert!(design_for(true, "Reply to Kinza", quoted, &dir).is_err());
     }
 
     #[test]

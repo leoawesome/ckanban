@@ -21,18 +21,21 @@ export function faceRow(mates: Teammate[], first: Teammate | null, max: number):
   return { shown: ordered.slice(0, max), all: mates.length > max };
 }
 
+/** What comes before the work: nothing, questions, or reading the pasted link. */
+export type Asks = boolean | "link";
+
 /** A sentence in pieces, so the one who starts can be bold. */
 export interface Sentence { who: string; rest: string }
 
 /**
  * What will happen when the ticket is created, for the line under the faces. `clock` writes a time as the board does.
- * `asks`: the ticket starts with questions ("Interview me first").
+ * `asks`: the ticket starts with questions ("Interview me first"); "link": it reads the pasted link first.
  */
-export function startSentence(mates: Teammate[], m: Teammate, clock: (iso: string) => string, asks = false): Sentence {
+export function startSentence(mates: Teammate[], m: Teammate, clock: (iso: string) => string, asks: Asks = false): Sentence {
   const who = `@${m.handle ?? m.name}`;
   const at = (x: Teammate) => (x.restsTill ? ` at ${clock(x.restsTill)}` : "");
   if (m.canWork) {
-    const now = asks ? " asks first, then does the work." : " starts now.";
+    const now = asks === "link" ? " reads it first, then waits for your pick." : asks ? " asks first, then does the work." : " starts now.";
     return { who, rest: `${now} ${mates.length === 1 ? `Add a teammate and someone can carry on when ${who} rests.` : "Others can visit or carry on later."}` };
   }
   // Not signed in, not installed, or out of credit without a time: the board says why.
@@ -48,9 +51,9 @@ export function startSentence(mates: Teammate[], m: Teammate, clock: (iso: strin
 export const everyoneRests = (mates: Teammate[]): boolean => mates.length > 1 && mates.every((m) => !m.canWork && !!m.restsTill);
 
 /** The main button: what it does. */
-export const startLabel = (m: Teammate | null, clock: (iso: string) => string, asks: boolean): string => {
+export const startLabel = (m: Teammate | null, clock: (iso: string) => string, asks: Asks): string => {
   if (!m) return "Create and start";
-  if (m.canWork) return asks ? `Ask @${m.handle ?? m.name}` : `Start with @${m.handle ?? m.name}`;
+  if (m.canWork) return asks === "link" ? `Read it with @${m.handle ?? m.name}` : asks ? `Ask @${m.handle ?? m.name}` : `Start with @${m.handle ?? m.name}`;
   return m.restsTill ? `@${m.handle ?? m.name} starts at ${clock(m.restsTill)}` : `Wait for @${m.handle ?? m.name}`;
 };
 

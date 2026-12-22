@@ -397,6 +397,14 @@ impl Writes {
         } else if !matches!(b.get("gather"), None | Some(Value::Null)) {
             return Err(bad("gather only works with main: true (use gather_tickets to add tickets to an existing feature)"));
         }
+        // A ticket the user made from a link alone: the teammate reads it first, on one plain ticket.
+        let link = match b.get(super::from_link::FIELD) {
+            None | Some(Value::Null) => None,
+            Some(_) if req.not_user() || req.huddle || want_main || ["partOf", "parentId", "sessionId"].iter().any(|k| truthy(b.get(*k))) => {
+                return Err(bad("fromLink is only for a new ticket the user makes on its own"));
+            }
+            Some(u) => Some(super::from_link::field(u, &title, &js_string(b.get("body"), "")).map_err(bad)?),
+        };
         let mut gather: Option<Vec<(String, Option<String>)>> = None;
         if want_main && !matches!(b.get("gather"), None | Some(Value::Null)) {
             let Some(Value::Array(items)) = b.get("gather") else { return Err(bad("gather must list { id, group } entries")) };
@@ -500,7 +508,7 @@ impl Writes {
         let planner = if want_main { None } else { step_of.clone().or_else(|| rights.planner.clone()) };
         let runner = rights.runner.clone().or_else(|| if want_main { rights.planner.clone() } else { None });
         let mut status = b.get("status").and_then(Value::as_str).filter(|s| STATUSES.contains(s)).unwrap_or("backlog").to_string();
-        let mut mode = if b.get("mode").and_then(Value::as_str) == Some("auto") { "auto" } else { "interview" }.to_string();
+        let mut mode = if b.get("mode").and_then(Value::as_str) == Some("auto") && link.is_none() { "auto" } else { "interview" }.to_string();
         let mut parent_id = b.get("parentId").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
         let plan_key = b.get("planKey").and_then(Value::as_str).map(js_trim).filter(|s| !s.is_empty()).map(str::to_string);
         let depends_on = strings(b.get("dependsOn"));
@@ -631,7 +639,7 @@ impl Writes {
             _ => None,
         };
         let session = b.get("sessionId").filter(|v| truthy(Some(v))).cloned();
-        let main = want_main || (from_run.is_none() && rights.agent.is_none() && parent_id.is_none() && part_of.is_none() && session.is_none());
+        let main = want_main || (link.is_none() && from_run.is_none() && rights.agent.is_none() && parent_id.is_none() && part_of.is_none() && session.is_none());
         let main_ticket = promote.clone().or_else(|| planner.as_ref().and_then(|pl| self.tickets.main_of(slug, pl)));
         let start_from = if tool {
             main_ticket.as_ref().filter(|m| truthy(m.get("worktree"))).and_then(|m| m.get("branch").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string))
@@ -672,6 +680,9 @@ impl Writes {
         let mut seated: Map<String, Value> = super::task_who::EXTRA.iter().filter_map(|k| seat.as_ref()?.get(*k).filter(|v| !v.is_null()).map(|v| (k.to_string(), v.clone()))).collect();
         if let Some(by) = started_by {
             seated.insert("startedBy".into(), by);
+        }
+        if let Some(l) = &link {
+            seated.insert(super::from_link::FIELD.into(), l.clone());
         }
         if !seated.is_empty() {
             input.insert(super::writer::EXTRA_FIELDS.into(), Value::Object(seated));
@@ -756,7 +767,8 @@ impl Writes {
                 }),
             });
         }
-        if from_run.is_none() && parent_id.is_none() && part_of.is_none() {
+        // A link says nothing yet about which feature it belongs to.
+        if from_run.is_none() && parent_id.is_none() && part_of.is_none() && link.is_none() {
             self.hooks().suggest_parent(slug, &tid);
         }
         if let Some(sid) = session.filter(|_| planner.is_none()) {
@@ -887,6 +899,14 @@ impl Writes {
         {
             return Ok(reply);
         }
+        if deferred == Some("ready") || deferred == Some("in_progress") {
+            let body = b.get("body").and_then(Value::as_str).unwrap_or(&target.body);
+            if matches!(target.status.as_str(), "planning" | "backlog")
+                && let Some(why) = super::from_link::start_refusal(&target.json, body, self.who().user_asked_run(slug, id))
+            {
+                return Err((409, why.into()));
+            }
+        }
         let who = self.who();
         let rights = if own && only_own { Rights::default() } else { who.rights(req.run.as_deref(), req.agent.as_deref(), req.huddle, slug, Some(&target))? };
         let mut patch = Map::new();
@@ -927,6 +947,17 @@ impl Writes {
         for k in ["expectedBody", "title", "body"] {
             if let Some(Value::String(s)) = b.get(k) {
                 patch.insert(k.into(), s.clone().into());
+            }
+        }
+        if patch.contains_key("title") && super::from_link::on(&target.json) {
+            // Its own run: the message came when the run started. Another ticket's: the user asked there just now.
+            let at = if own && who.user_asked_run(slug, id) {
+                target.get("runStartedAt").cloned()
+            } else {
+                rights.requester.is_some().then(|| now().into())
+            };
+            if let Some(at) = at {
+                patch.insert(super::writer::TITLE_ASKED.into(), at);
             }
         }
         if deferred.is_none() && truthy(b.get("status")) {
@@ -1161,7 +1192,8 @@ impl Writes {
         if changer {
             let what: Vec<String> = patch
                 .iter()
-                .filter(|(k, _)| k.as_str() != "freshChat" && k.as_str() != "oneSession")
+                .filter(|(k, v)| !(k.as_str() == "title" && super::from_link::on(&t.json) && v.as_str() != Some(&t.title)))
+                .filter(|(k, _)| k.as_str() != super::writer::TITLE_ASKED && k.as_str() != "freshChat" && k.as_str() != "oneSession")
                 .map(|(k, v)| match k.as_str() {
                     "addTags" => "changed tags".into(),
                     "status" => format!("moved it to {}", js_string(Some(v), "")),
@@ -2384,6 +2416,58 @@ mod huddle_gate_route_tests {
         }
         assert_eq!(patch(&b, &id, json!({"status":"wrong","tags":[]}), Some(&run), None).0, 400);
         assert_eq!(b.core.tickets.get("b", &id).unwrap().tags, ["enquiry", "met"]);
+    }
+
+    fn make(b: &Board, body: Value, run: Option<&str>) -> (u16, Value) {
+        let req = Req {
+            method: "POST".into(),
+            path: "/api/profiles/b/tickets".into(),
+            query: String::new(),
+            run: run.map(str::to_string),
+            huddle: false,
+            source: None,
+            agent: None, agent_id: None,
+            content_type: "application/json".into(),
+            file_name: None,
+            body: body.to_string().into_bytes(),
+            user: Arc::new(|| true),
+            from_user: Arc::new(|| true),
+        };
+        match b.writes.answer(&req) {
+            Some(Reply::Json(st, v)) => (st, v),
+            _ => panic!("no JSON answer"),
+        }
+    }
+
+    #[test]
+    fn a_link_ticket_gets_its_name_from_the_teammate_until_the_user_gives_one() {
+        let (b, _) = board(QUIET, false);
+        let url = "https://a.slack.com/archives/D1/p1";
+        let link = json!({ "title": "Slack link", "body": format!("{url}\n\nFix the button."), "status": "backlog", "mode": "auto", "fromLink": url });
+        let (code, v) = make(&b, link.clone(), None);
+        assert_eq!(code, 201, "{v}");
+        assert_eq!((&v["mode"], &v["fromLink"]), (&json!("interview"), &json!({ "url": url, "title": "Slack link", "said": true })));
+        assert!(!truthy(v.get("main")), "{v}");
+        let id = v["id"].as_str().unwrap().to_string();
+        let run = format!("b/{id}");
+        assert_eq!(make(&b, link, Some(&run)).0, 400);
+        let title = |x: &str, run: Option<&str>| patch(&b, &id, json!({ "title": x }), run, None).1["title"].clone();
+        assert_eq!(title("Reply to Kinza", Some(&run)), "Reply to Kinza");
+        assert_eq!(title("Reply to Kinza about QA", Some(&run)), "Reply to Kinza about QA");
+        assert_eq!(title("Kinza", None), "Kinza");
+        assert_eq!(title("Reply to Kinza", Some(&run)), "Kinza");
+        // Text behind the link never starts the work: only the user's words do.
+        b.hooks.live.lock().clear();
+        patch(&b, &id, json!({ "body": url }), None, None);
+        let (code, v) = patch(&b, &id, json!({ "body": "## Scope\nScreen changes: no", "status": "ready" }), Some(&run), None);
+        assert_eq!(code, 409, "{v}");
+        assert!(v["error"].as_str().unwrap().contains("hasn't picked a step"), "{v}");
+        // The rest of the same change is still saved.
+        let (code, v) = patch(&b, &id, json!({ "title": "Reply", "body": "the plan" }), Some(&run), None);
+        assert_eq!((code, &v["title"], &v["body"]), (200, &json!("Kinza"), &json!("the plan")));
+        // Only a link: a typed title makes the same ticket as before.
+        let (_, v) = make(&b, json!({ "title": "Reply", "body": url, "status": "backlog" }), None);
+        assert!(truthy(v.get("main")) && v.get("fromLink").is_none(), "{v}");
     }
 
     fn status(b: &Board, id: &str) -> String {

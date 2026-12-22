@@ -118,6 +118,9 @@ fn record(t: &Ticket, mut c: Value) -> Value {
 /// left is kept in `cardWrite.title`), or earlier (`keptTitle`: a rename sticks for the cards after it).
 fn renamed(t: &Ticket) -> bool {
     let c = t.meta.get(FIELD);
+    if c.is_none_or(Value::is_null) && super::from_link::renamed(&t.meta) {
+        return true;
+    }
     let left = c.and_then(|c| c.get("title")).and_then(Value::as_str);
     left.is_some_and(|l| s(&t.meta, "title").unwrap_or("") != l) || c.is_some_and(|c| truthy(c.get("keptTitle")))
 }
@@ -481,6 +484,18 @@ mod tests {
         assert!(!auto_write(&after_undo, &prop("X", "Y"), "u4", "e").unwrap().contains_key("title"));
         // "Update ticket" is the user's own choice: it writes the title.
         assert_eq!(user_write(&renamed, &prop("Card title 2", "Body 2"), "u2", "b")["title"], "Card title 2");
+    }
+
+    #[test]
+    fn the_first_card_keeps_the_name_the_user_gave_a_link_ticket() {
+        let link = json!({ "url": "https://a.b/c", "title": "Slack link" });
+        for (title, want) in [("Slack link", "Reply to Kinza"), ("Kinza", "Kinza")] {
+            let t = ticket(json!({ "status": "planning", "title": title, "fromLink": link }), "https://a.b/c");
+            let next = apply(&t, &auto_write(&t, &prop("Reply to Kinza", "plan"), "u1", "2026-12-22").unwrap());
+            assert_eq!(next.meta["title"], want);
+            let again = apply(&next, &auto_write(&next, &prop("Other", "plan 2"), "u2", "2026-12-22").unwrap());
+            assert_eq!(again.meta["title"], if title == want { "Kinza" } else { "Other" });
+        }
     }
 
     #[test]

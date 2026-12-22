@@ -1389,10 +1389,19 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
             ) : ticket.status === "planning" ? (
               <>
                 {/* Only shown if the automatic start didn't happen (e.g. session was open in a terminal). */}
-                <p><b>Shape this ticket with {claude}.</b> Describe your idea below, or let {claude} start the interview.</p>
-                <button className="btn" onClick={() => send("Help me refine this ticket. Interview me about what's unclear, then propose an improved title and description.")}>
-                  Start the interview
-                </button>
+                {ticket.fromLink ? (
+                  <>
+                    <p><b>The link isn't read yet.</b> Let {claude} read it and suggest what to do, or say what you want below.</p>
+                    <button className="btn" onClick={() => send("Read the link and suggest what to do next.")}>Read the link</button>
+                  </>
+                ) : (
+                  <>
+                    <p><b>Shape this ticket with {claude}.</b> Describe your idea below, or let {claude} start the interview.</p>
+                    <button className="btn" onClick={() => send("Help me refine this ticket. Interview me about what's unclear, then propose an improved title and description.")}>
+                      Start the interview
+                    </button>
+                  </>
+                )}
               </>
             ) : (
               <p className="muted">{nowView.who ? <>No conversation yet. Move the card to In Progress to let {sitter} work on it, or send a message.</> : "No conversation yet. Choose a teammate to start."}</p>
@@ -1514,6 +1523,9 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         {/* Held for Claude: sent while it works, or waiting for a slot or a restart. */}
         {userQueued.filter((q) => q.state === "queued" || q.state === "held").map(userBubble)}
         {/* Under the messages Claude is answering (the reply's own, steering ones, ones sent again after Stop). */}
+        {workingRow && ticket.fromLink && ticket.status === "planning" && !live && !entries.some((e) => e.role === "assistant" && e.kind === "text") && (
+          <div className="chat-note">Reading the link. You can close this: {claude} asks for you on the board when it is ready.</div>
+        )}
         {workingRow && (
           <WorkingRow start={tailStart()} startedAt={ticket.runStartedAt} stalled={stalled} activity={activity}>
             {stalled && <StallActions slug={slug} ticket={ticket} onError={onError} small />}

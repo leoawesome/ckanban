@@ -11,6 +11,7 @@ pub mod chat;
 pub mod deps;
 pub mod huddle;
 pub use ckanban_board_base::prompts::js;
+pub mod link;
 pub mod main_role;
 pub mod planning;
 pub mod question_forms;

@@ -34,6 +34,9 @@ use crate::index::ticket::Tk;
 /// The chat note when the user asks for one session with a move that doesn't start the work from Planning or Backlog.
 pub const ONE_SESSION_NOT_STARTING: &str = "Couldn't run it as one session: it switches only when its work starts from Planning or Backlog.";
 
+/// In `update`'s patch: the run answers a message the user typed, so its title may replace one the user gave before that time.
+pub const TITLE_ASKED: &str = "titleAsked";
+
 /// A refusal: the HTTP status and Bun's message.
 pub type Refusal = (u16, String);
 
@@ -249,7 +252,8 @@ impl Tickets {
             return Err((409, "Ticket number already in use. Try again.".into()));
         }
         if input.status == "ready" && !input.tool {
-            super::start::design(&input.title, &input.body, &self.ticket_dir(slug, &id).join("outputs/mockups")).map_err(bad)?;
+            let link = input.extra.as_ref().is_some_and(super::from_link::on);
+            super::start::design_for(link, &input.title, &input.body, &self.ticket_dir(slug, &id).join("outputs/mockups")).map_err(bad)?;
         }
         let order = self.entry_order(slug, &input.status);
         let t = tfile::new_ticket(input, &id, order, &at);
@@ -793,7 +797,7 @@ impl Tickets {
             if from_plan {
                 if clean.contains_key("title") || clean.contains_key("body") {
                     let field = |k: &str| clean.get(k).and_then(Value::as_str);
-                    super::start::design(field("title").unwrap_or(&current.title), field("body").unwrap_or(&current.body), &self.ticket_dir(slug, id).join("outputs/mockups")).map_err(bad)?;
+                    super::start::design_for(super::from_link::on(&current.json), field("title").unwrap_or(&current.title), field("body").unwrap_or(&current.body), &self.ticket_dir(slug, id).join("outputs/mockups")).map_err(bad)?;
                 }
                 status = Some("ready".into());
             }
@@ -892,11 +896,24 @@ impl Tickets {
             }
             let check_plan = from_plan || request.is_some();
             let edit_tags = ["tags", "addTags", "suggestedTags"].iter().any(|k| patch.contains_key(*k));
-            if check_plan || edit_tags {
+            // A link ticket's name: the teammate gives it one until the user does. Its own change keeps the user's name.
+            let edits_link = super::from_link::on(&current.json) && (clean.contains_key("title") || clean.contains_key("body"));
+            if check_plan || edit_tags || edits_link {
                 self.update_with_file(slug, id, |file| {
                     if check_plan && (request.is_some_and(|token| file.meta.get("startRequested").unwrap_or(&Value::Null) != token)
                         || file.body != current.body || file.meta.get("title") != current.get("title") || file.meta.get("status") != current.get("status")) {
                         return Err((409, "The plan changed. Check this ticket before starting work.".into()));
+                    }
+                    if edits_link && by_user {
+                        if let Some(link) = super::from_link::by_user(&file.meta, &clean, &now()) {
+                            clean.insert(super::from_link::FIELD.into(), link);
+                        }
+                    } else if edits_link {
+                        if !super::from_link::may_rename(&file.meta, patch.get(TITLE_ASKED).and_then(Value::as_str)) {
+                            clean.remove("title");
+                        } else if let Some(link) = clean.get("title").and_then(Value::as_str).and_then(|x| super::from_link::named(&file.meta, x)) {
+                            clean.insert(super::from_link::FIELD.into(), link);
+                        }
                     }
                     if edit_tags {
                         // Both the union and suggestion removal depend on the latest locked file.

@@ -492,6 +492,8 @@ export const api = {
     provider?: ProviderId;
     /** Who starts at the desk (its handle): the AI, model and effort come with it. */
     teammate?: string;
+    /** The ticket is only this web link: the teammate reads it, names the ticket and suggests the next step. */
+    fromLink?: string;
   }, signal?: AbortSignal) => req<Ticket>("POST", t(slug), input, signal),
   /** The feature's "Where we are" status (on any ticket of its family). */
   featureStatus: (slug: string, id: string) => req<FeatureStatus>("GET", `${t(slug, id)}/status`),

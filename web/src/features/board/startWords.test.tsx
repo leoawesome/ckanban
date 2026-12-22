@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 import type { Teammate } from "../../lib/api/types/huddle";
-import { everyoneRests, faceRow, findMates, restsText, startLabel, startSentence, startsFirst } from "./startWords";
+import { type Asks, everyoneRests, faceRow, findMates, restsText, startLabel, startSentence, startsFirst } from "./startWords";
 
 const m = (name: string, o: Partial<Teammate> = {}): Teammate => ({ name, label: name, does: "", canWork: !o.restsTill && !o.why, restsTill: null, why: null, isDefault: false, aiOf: null, ...o }) as Teammate;
 const clock = (iso: string) => iso.slice(11, 16);
 const at = (t: string) => `2026-12-16T${t}:00.000Z`;
-const say = (list: Teammate[], who = list[0], asks = false) => { const s = startSentence(list, who, clock, asks); return s.who + s.rest; };
+const say = (list: Teammate[], who = list[0], asks: Asks = false) => { const s = startSentence(list, who, clock, asks); return s.who + s.rest; };
 
 test("the default teammate is picked, else the first legacy teammate", () => {
   expect(startsFirst([m("a"), m("b", { isDefault: true })])?.name).toBe("b");
@@ -42,6 +42,7 @@ test("the sentence says what will happen", () => {
   const rest = m("claude", { restsTill: at("16:00") });
   expect(say([m("claude"), m("codex")])).toBe("@claude starts now. Others can visit or carry on later.");
   expect(say([m("claude"), m("codex")], undefined, true)).toBe("@claude asks first, then does the work. Others can visit or carry on later.");
+  expect(say([m("claude"), m("codex")], undefined, "link")).toBe("@claude reads it first, then waits for your pick. Others can visit or carry on later.");
   expect(say([m("claude")])).toBe("@claude starts now. Add a teammate and someone can carry on when @claude rests.");
   expect(say([rest, m("codex")])).toBe("@claude is resting and starts by itself at 16:00. Pick someone else to start now.");
   expect(say([rest])).toBe("@claude is resting and starts by itself at 16:00.");
@@ -65,6 +66,7 @@ test("everyone rests only when nobody can work and all come back by themselves",
 test("the button and the list say when", () => {
   expect(startLabel(m("a"), clock, true)).toBe("Ask @a");
   expect(startLabel(m("a"), clock, false)).toBe("Start with @a");
+  expect(startLabel(m("a"), clock, "link")).toBe("Read it with @a");
   expect(startLabel(m("a", { restsTill: at("16:00") }), clock, false)).toBe("@a starts at 16:00");
   expect(startLabel(m("a", { why: "x" }), clock, false)).toBe("Wait for @a");
   expect(restsText(m("a"), clock)).toBeUndefined();

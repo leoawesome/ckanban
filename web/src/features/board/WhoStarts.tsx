@@ -11,7 +11,7 @@ import { deskMate } from "../desk/desk";
 import { EmptySeat } from "../desk/DeskFace";
 import { FaceRow, TeammateRow } from "../desk/rows";
 import { clockTime } from "../usage/limitText";
-import { everyoneRests, faceRow, findMates, restsText, ROW_DESKTOP, ROW_PHONE, startsFirst, startSentence } from "./startWords";
+import { type Asks, everyoneRests, faceRow, findMates, restsText, ROW_DESKTOP, ROW_PHONE, startsFirst, startSentence } from "./startWords";
 
 const clock = (iso: string) => clockTime(iso);
 
@@ -21,7 +21,7 @@ export function WhoStarts({ mates, boardAi, only, picked, asks, onPick, onAdd, o
   /** Left out of the row: they can't take this ticket (a linked Claude Code chat goes on with a teammate on Claude). */
   only?: (m: Teammate) => boolean;
   picked: Teammate | null;
-  asks: boolean;
+  asks: Asks;
   onPick: (m: Teammate) => void;
   onAdd: () => void;
   onSetup: () => void;
