@@ -16,7 +16,7 @@ use crate::index::view::attention_of;
 use crate::provider::{conversation_provider, known_provider};
 use crate::schedules::{cron, runs_on};
 use crate::team::ai_rows::runs_on as settle;
-use crate::team::jobs::{ALERTS, SMALL, outside_refusal};
+use crate::team::jobs::{ALERTS, SMALL, job_refusal};
 use crate::team::layers::Level;
 use crate::team::removal::{Holds, Target};
 
@@ -302,7 +302,7 @@ impl Teammates {
                 v["canWork"] = json!(w.can);
                 v["restsTill"] = json!(w.rests_till);
                 v["why"] = json!(w.why);
-                v["outsideJobs"] = json!(outside_refusal(r.get("provider").and_then(Value::as_str).unwrap_or("")));
+                v["outsideJobs"] = json!(job_refusal(SMALL, r.get("provider").and_then(Value::as_str).unwrap_or("")));
                 out.push(v);
             }
         }

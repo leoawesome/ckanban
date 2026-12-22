@@ -5,6 +5,7 @@ export interface BoardTeammate {
   botId?: string;
   handle?: string;
   eligibleDefault?: boolean;
+  outsideJobs?: { can: boolean; why: string | null };
   /** Permanent ID for saved bots. */
   name: string;
   /** Its plain name ("Claude", "QA lead"). */

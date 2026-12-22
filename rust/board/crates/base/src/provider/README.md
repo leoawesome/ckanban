@@ -85,7 +85,7 @@ are the places that pick the provider.
 and `helperProvider` (`HELPER_AI_KEYS`, read with `board_pick`; missing or null: Claude) pick the AI of its huddle
 helpers (`huddles/agents.rs`: the participant saves it as `provider` and keeps it once its conversation started; an
 AI that picks its own ids has its id saved as the participant's `sessionId` at `init`) and its side calls (`extras::side_caller`: by `SideCallInput::board`; a call without a board, like the global helper's,
-stays Claude). An explicit Codex alert assignment uses `routines::codex_alert` and requires a confirmed isolated temporary thread with no tools or environments. Other side calls take outside text, so they never run on Codex (read-only shell commands
+stays Claude). Codex alerts and Small jobs use `routines::codex_job` with a confirmed isolated temporary thread and no command environment. Only explanations with a project folder may request bounded text reads through `read_project_file`. Other side calls take outside text, so they never run on Codex (read-only shell commands
 with the network on) or Grok (commands without asking): `NO_OUTSIDE_TEXT`, `pick_refusal`. On Gemini the ACP
 `Rights::ReadOnly` answers allow reads outside secret files (`acp::rpc::secret_path`), no web fetch, and the board's
 own tools. A huddle helper on another AI has no steps in its session view yet (`stepsNote`). Another AI uses the board's model and effort for it (`board_model`).

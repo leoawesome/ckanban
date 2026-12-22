@@ -2,7 +2,7 @@
 //! "small" (lessons from corrections, simpler words, explanations, related tickets), and who runs each background
 //! call (`Team::job_run`, asked by `extras::side_caller`). Schedules are jobs too; they keep their teammate themselves.
 //!
-//! - Codex alerts use an isolated thread. General small jobs still require a provider safe for outside text.
+//! - Explicit Codex assignments use isolated threads for both jobs. Automatic choices stay unchanged.
 //! - On Claude a call keeps the model it asks for (Haiku, or Sonnet for the few that had it); on another AI it gets
 //!   that AI's light model, never more than the board's own setting for it (`choice::light`).
 //! - "alerts" is one job for all boards, so its teammate is one all boards have. "small" is for all boards too, and a
@@ -63,7 +63,7 @@ pub fn ai_of_row(p: &Obj) -> &'static str {
 
 /// Why a teammate on `ai` can't do the jobs that read text from outside; None when it may.
 pub fn job_refusal(job: &str, ai: &str) -> Option<String> {
-    if job == ALERTS && ai == crate::provider::CODEX {
+    if matches!(job, ALERTS | SMALL) && ai == crate::provider::CODEX {
         return None;
     }
     outside_refusal(ai)
@@ -78,13 +78,13 @@ pub fn outside_refusal(ai: &str) -> Option<String> {
     Some(format!("This job reads text from outside, and {name} {why}. So nobody on {name} can do it."))
 }
 
-const NOBODY: &str = "Choose a saved bot on Claude or Gemini for this job. Its owner is missing or cannot read text from outside.";
+const NOBODY: &str = "Choose a saved bot on Claude, Codex or Gemini for this job. Its owner is missing or cannot read text from outside.";
 
 /// The teammate that does `job`, its AI settled on `ais`: the saved one, else the default, else the first other one that
 /// is set up (then any), in the AIs' usual order; each only if it may. None: nobody may.
 fn does_job(who: &Who, job: &str, ais: &[AiInfo]) -> Option<Obj> {
     let settled = |r: &Obj| runs_on(r, ais);
-    // Only an assigned watcher may use the isolated Codex path. Keep automatic choices unchanged.
+    // Only an assigned teammate may use the isolated Codex path. Keep automatic choices unchanged.
     let may = |r: &Obj| outside_refusal(ai_of_row(r)).is_none();
     if let Some(row) = who.saved_job(job).map(settled).filter(|r| job_refusal(job, ai_of_row(r)).is_none()) {
         return Some(row);
@@ -156,7 +156,7 @@ impl Team {
             let profile = slug.and_then(|s| self.dir.work_profile(s).map(|p| p.record.0));
             let (m, e) = board_model(profile.as_ref(), ai);
             let (model, effort) = choice::light(info, m.as_deref(), e.as_deref());
-            if job == ALERTS && ai == crate::provider::CODEX {
+            if matches!(job, ALERTS | SMALL) && ai == crate::provider::CODEX {
                 (model.or_else(|| info?.default_model().or_else(|| info?.models.first()).map(|m| m.id.clone())), effort)
             } else {
                 (model, effort)

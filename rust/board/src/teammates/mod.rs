@@ -23,7 +23,7 @@ use crate::core::Core;
 use crate::runloop::RunLoop;
 use crate::schedules::Schedules;
 use crate::team::Team;
-use crate::team::jobs::{ALERTS, JobRun, outside_refusal};
+use crate::team::jobs::{ALERTS, JobRun, SMALL, job_refusal};
 use crate::team::routes::{self, Answer, Call};
 use crate::team::store::Fail;
 
@@ -193,8 +193,8 @@ impl Teammates {
             t["counts"] = now::counts(&places, &name);
             t["outsideJobs"] = json!({ "can": true, "why": null });
             let ai = t["runsOn"]["ai"].as_str().unwrap_or("");
-            let alerts = crate::team::jobs::job_refusal(ALERTS, ai).is_none();
-            if let Some(why) = outside_refusal(ai) {
+            let alerts = job_refusal(ALERTS, ai).is_none();
+            if let Some(why) = job_refusal(SMALL, ai) {
                 t["outsideJobs"] = json!({ "can": false, "why": why, "alerts": alerts });
             }
         }

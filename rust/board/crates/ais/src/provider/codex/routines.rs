@@ -37,7 +37,7 @@ echo '{"method":"turn/completed","params":{"threadId":"abc","turn":{"status":"co
         };
         assert!(matches!(w.available(Kind::Outside, false).await, Err(Failure::Unavailable(_))));
         assert_eq!(d.path().join("start").exists(), isolated);
-        let alert = codex_alert(&p, crate::runs::side_call::SideCallInput {
+        let alert = codex_job(&p, crate::runs::side_call::SideCallInput {
             model: Some("test".into()), system: "Decide alerts".into(),
             prompt: r#"{"question":"Private question"}"#.into(),
             json_schema: Some(serde_json::json!({"type":"object"})),
@@ -82,5 +82,39 @@ echo '{"method":"turn/completed","params":{"threadId":"abc","turn":{"status":"co
             assert!(matches!(r.result, Err(Failure::Unavailable(_))));
             assert!(!d.path().join("turn").exists());
         }
+    }
+}
+
+#[tokio::test]
+async fn small_explanation_can_read_one_file_but_other_jobs_cannot() {
+    use crate::runs::side_call::{SideCallInput, SideCallResult};
+    let d = tempfile::tempdir().unwrap();
+    let bin = d.path().join("codex");
+    std::fs::write(d.path().join("note.txt"), "seven retries").unwrap();
+    std::fs::write(&bin, r#"#!/bin/sh
+set -eu
+read -r init
+echo '{"id":1,"result":{}}'
+read -r ready
+read -r start
+echo '{"id":2,"result":{"isolatedDynamicTools":true,"thread":{"id":"abc","ephemeral":true,"model":"test","environments":[]}}}'
+read -r turn
+echo '{"id":3,"result":{}}'
+echo '{"id":11,"method":"item/tool/call","params":{"threadId":"abc","tool":"read_project_file","arguments":{"path":"note.txt"}}}'
+read -r answer
+case "$start" in *read_project_file*) ;; *) exit 1;; esac
+case "$answer" in *"seven retries"*) ;; *) exit 1;; esac
+echo '{"method":"item/completed","params":{"threadId":"abc","item":{"type":"agentMessage","text":"Seven."}}}'
+echo '{"method":"turn/completed","params":{"threadId":"abc","turn":{"status":"completed"}}}'
+"#).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let p = Providers::with(vec![Arc::new(CodexProvider::new(bin.to_str().unwrap()))]);
+    for (job, read, allowed) in [(None, true, true), (None, false, false), (Some("alerts"), true, false)] {
+        let result = codex_job(&p, SideCallInput {
+            model: Some("test".into()), system: "Explain".into(), prompt: "How many?".into(),
+            cwd: Some(d.path().to_owned()), job, tools: if read { vec!["Read".into()] } else { vec![] },
+            ..Default::default()
+        }).await;
+        assert_eq!(matches!(result, SideCallResult::Ok { ref text, .. } if text == "Seven."), allowed, "{result:?}");
     }
 }

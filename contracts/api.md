@@ -1395,9 +1395,9 @@ first, and each teammate's own in its `jobs`. `who` null: nobody does it, and `o
 - **Who does it**: the one picked, else the default teammate, else the first other one that is set up. A schedule: its
   own teammate, else the teammate of the AI it names, else the default (`named: false`). `GET /schedules` gives the same
   name as `runsAs`.
-- **Alert eligibility** uses `outsideJobs.can || outsideJobs.alerts`. Codex may take an explicit alert assignment.
+- **Alert eligibility** uses `outsideJobs.can || outsideJobs.alerts`. Codex may take explicit alert and Small jobs assignments.
   It receives the board's alert data only after confirming a temporary thread with no tools or environments.
-  Small jobs still require `outsideJobs.can`. Grok is unavailable for both. Ineligible assignments return 409.
+  Small jobs require `outsideJobs.can`. Codex explanations can read project text files without shell access. Grok is unavailable for both. Ineligible assignments return 409.
 - **On what**: the teammate's AI. A call on Claude keeps its own model (Haiku, Sonnet for the few
   that had it before); on another AI it gets that AI's light model, never more than the board's own setting for it. Its
   teammate out of usage: the call fails as it does at any limit. Its AI not signed in: the job is off with the reason.

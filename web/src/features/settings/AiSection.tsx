@@ -142,7 +142,7 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, sh
 
   return (
     <>
-      {team.list && <Group title="New tickets" foot="Existing tickets keep their teammates. Small jobs use Claude or Gemini for summaries and quick checks.">
+      {team.list && <Group title="New tickets" foot="Existing tickets keep their teammates. Small jobs include summaries and quick checks.">
         <Row label="Default teammate" help={starter ? `New tickets start with @${handle(starter)}.` : undefined}>
           <Select ariaLabel="Default teammate" value={shared ? core : local} onChange={shared ? onCore : onStarter}
             renderValue={option => option?.label ?? `@${handle(shared ? core : local)} (unavailable)`}
@@ -156,7 +156,7 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, sh
           <Select ariaLabel="Small jobs" value={job} onChange={setSmall}
             renderValue={option => option?.label ?? `@${handle(job)} (unavailable)`}
             options={[{ value: "", label: inherit(sharedSmall && `@${handle(sharedSmall)}`, "Default teammate") },
-              ...team.list.teammates.filter(m => !NO_OUTSIDE_TEXT.includes(m.runsOn.ai))
+              ...team.list.teammates.filter(m => (!shared || m.shared) && (m.outsideJobs?.can ?? !NO_OUTSIDE_TEXT.includes(m.runsOn.ai)))
                 .map(m => ({ value: m.name, label: `@${handle(m.name)}`, hint: m.runsOn.aiName }))]} />
         </Row>
       </Group>}
@@ -205,7 +205,7 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, sh
 
       {!embedded && <Group title="Meetings" foot={<>
         A teammate with an AI of its own keeps it. One that already started keeps the AI it has. Changes apply from the next run.
-        {!small && ` Small jobs read text from outside, so they run only on Claude or Gemini, and on Gemini they can only read (no secret files, no web) and use the board's tools.`}
+        {!small && ` Choose a teammate for Small jobs in Team Defaults.`}
       </>}>
         <Row label={MEETING_LABEL} help="If that AI can't work, the first one that can takes its place.">
           <Select ariaLabel={MEETING_LABEL} value={f.helperAis.huddleProvider} onChange={(p) => f.setHelperAis({ ...f.helperAis, huddleProvider: p })} options={helperOptions("huddleProvider")} />
