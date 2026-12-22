@@ -2,6 +2,7 @@ import { SendRecovery, useSendRecovery } from "../chat/SendRecovery";
 import { uploadTokens } from "../../lib/attachText";
 import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { gapOf } from "../chat/chatFollow";
+import { JumpLatest } from "../chat/JumpLatest";
 import { useChatFollow } from "../../hooks/useChatFollow";
 import { ContextChip } from "../chat/ContextPanel";
 import { api, onReconnect, subscribe, type AccountBlock, type ChatTicketDraft, type FloatingAi, type Profile, type QuickChat, type RewindResult, type SessionEntry, type Ticket } from "../../lib/api";
@@ -13,7 +14,7 @@ import { browserStore, save } from "../../lib/drafts";
 import { FeatureChoice, useFeatureChoice } from "../board/FeatureChoice";
 import { Modal } from "../../components/Modal";
 import { enterSends } from "../../lib/enterSends";
-import { ArrowDownIcon, PenIcon, ChevronLeftIcon, ClockIcon, CloseIcon, MaximizeIcon, MinusIcon, MoreIcon, PlusIcon, RestoreIcon, TicketIcon, TrashIcon } from "../../components/icons";
+import { PenIcon, ChevronLeftIcon, ClockIcon, CloseIcon, MaximizeIcon, MinusIcon, MoreIcon, PlusIcon, RestoreIcon, TicketIcon, TrashIcon } from "../../components/icons";
 import { HeaderMenu } from "../../app/HeaderMenu";
 import { afterBackSteps } from "../../app/backEntry";
 import { useImagePaste } from "../../lib/imagePaste";
@@ -641,7 +642,7 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
   const scroller = useRef<HTMLDivElement>(null);
   const keepOffset = useRef<number | null>(null);
   const [jump, setJump] = useState<{ fresh: boolean } | null>(null);
-  // Follow layout changes, but the jump button itself grows the log. Only message data can mark it fresh.
+  // Follow layout changes, but a growing message box changes the gap too. Only message data can mark it fresh.
   const { stickToBottom, lastGap, pressing, noteScroll } = useChatFollow(scroller, () => {});
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -1165,11 +1166,7 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
           </div>
         )}
       </div>
-      {jump && (
-        <button className={`jump-latest${jump.fresh ? " fresh" : ""}`} onClick={toBottom}>
-          <ArrowDownIcon size={12} /> {jump.fresh ? "New messages" : "Jump to latest"}
-        </button>
-      )}
+      <div className="chat-jump">{jump && <JumpLatest fresh={jump.fresh} onClick={toBottom} />}</div>
       {tailFailed && (
         <div className="banner warn inline recovery qc-read-error" role="status">
           <span>{page ? "Couldn't refresh messages." : "Couldn't load messages."}</span>

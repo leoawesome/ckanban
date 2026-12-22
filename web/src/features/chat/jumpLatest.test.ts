@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 
 test("ticket jump floats above the composer without reserving a row", () => {
   const css = readFileSync(new URL("../../app/styles.css", import.meta.url), "utf8");
-  expect(css).toMatch(/\.ticket-jump \{[^}]*position: relative;[^}]*height: 0;/);
-  expect(css).toMatch(/\.ticket-jump > \.jump-latest \{[^}]*position: absolute;[^}]*bottom: var\(--sp-/);
+  expect(css).toMatch(/\.chat-jump \{[^}]*position: relative;[^}]*height: 0;/);
+  expect(css).toMatch(/\.chat-jump > \.jump-latest \{[^}]*position: absolute;[^}]*bottom: var\(--sp-/);
   const desktop = css.match(/\.jump-latest \{([^}]*)\}/)?.[1] ?? "";
   expect(desktop).toContain("height: 36px");
   expect(desktop).toContain("flex: none");
@@ -21,5 +21,5 @@ test("the waiting button floats without blocking the log beside it", () => {
   expect(wrap).toContain("position: absolute");
   expect(wrap).toContain("pointer-events: none");
   expect(css.includes(".waiting-wrap > * { pointer-events: auto; }")).toBe(true);
-  expect(css.includes(".chat-log:has(+ .ticket-jump .waiting-wrap)")).toBe(true);
+  expect(css.includes(".chat-log:has(+ .chat-jump .waiting-wrap)")).toBe(true);
 });

@@ -101,10 +101,11 @@ export function holdHidden(ids: number[]) {
 }
 
 /** Small message at the bottom of the screen. Info goes after 4s, one with Undo after 8s; errors stay until closed. */
-export function toast(text: ReactNode, opts: { tone?: Tone; action?: Toast["action"]; ms?: number } = {}): number {
+export function toast(text: ReactNode, opts: { tone?: Tone; action?: Toast["action"]; ms?: number; always?: boolean } = {}): number {
   const tone = opts.tone ?? "info";
   // The board isn't answering: its strip under the header says so once, instead of an error per failed request.
-  if (tone === "error" && boardDown.state() !== "up") return 0;
+  // `always`: shown anyway, for an edit that was lost (nothing else on the screen says so).
+  if (tone === "error" && !opts.always && boardDown.state() !== "up") return 0;
   const id = nextId++;
   // 0 = stays until closed (errors, MASTER §9 Toasts).
   const ms = opts.ms ?? (tone === "error" ? 0 : opts.action ? 8000 : 4000);

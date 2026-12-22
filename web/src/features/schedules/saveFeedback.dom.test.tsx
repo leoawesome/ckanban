@@ -1,0 +1,179 @@
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { afterAll, expect, test } from "bun:test";
+
+GlobalRegistrator.register({ url: "http://localhost:4000/" });
+Object.assign(globalThis, { EventSource: class { addEventListener() {} close() {} }, BroadcastChannel: undefined });
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+afterAll(() => GlobalRegistrator.unregister());
+const { act, createElement } = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { AutomationsDialog } = await import("./AutomationsDialog");
+const { SchedulesDialog } = await import("./SchedulesDialog");
+const { Toaster, dismissToast } = await import("../../components/toast");
+
+const loop = (over = {}) => ({ id: "mail", name: "Mail watcher", enabled: true, state: "ok", problems: [], everyMinutes: 5, lastCheckedAt: null, lastError: null,
+  service: "Mail", script: "echo", passes: [], passViews: [], lastItems: [], lastFound: 0, instructions: "Look", column: "backlog", askClaude: { on: false, prompt: "" }, ...over });
+const schedule = { id: "digest", name: "Digest", title: "Digest", body: "", mode: "auto", cron: "0 9 * * *", summary: "Daily", enabled: true,
+  skipIfRunning: true, tags: [], active: false, lastError: null, lastFiredAt: null, nextRunAt: null, teammate: null, provider: "claude", model: null, effort: null, partOf: null, browsers: null };
+
+type Kind = "loops" | "schedules";
+type Write = { method: string; path: string; body: any; reply: (r: Response) => Promise<void>; drop: () => Promise<void> };
+
+/** One tab with its list; every save waits until the test answers it. `slowReads`: lists asked for from then on never answer. */
+async function open(kind: Kind, run: (t: {
+  writes: Write[]; click: (label: string) => Promise<void>; type: (selector: string, value: string) => Promise<void>; submit: () => Promise<void>;
+  save: () => HTMLButtonElement | null; toasts: () => (string | null)[]; text: () => string; slowReads: () => void; saved: (over: object) => void;
+}) => Promise<void>, first: object = {}) {
+  const original = globalThis.fetch;
+  const writes: Write[] = [];
+  let row: any = kind === "loops" ? loop(first) : { ...schedule, ...first };
+  let slow = false;
+  const settle = () => act(async () => { await Bun.sleep(5); });
+  globalThis.fetch = (async (path: string, init: RequestInit = {}) => {
+    const url = new URL(path, location.href);
+    const method = init.method ?? "GET";
+    if (method !== "GET") return new Promise<Response>((resolve, reject) => writes.push({ method, path: url.pathname, body: JSON.parse(String(init.body)),
+      reply: r => { resolve(r); return settle(); }, drop: () => { reject(new TypeError("Failed to fetch")); return settle(); } }));
+    if (url.pathname.endsWith("/" + kind)) return slow ? new Promise(() => {}) : Response.json({ rows: [row], detail: row, total: 1, finished: 0, offset: 0, batch: null });
+    if (url.pathname === "/api/passes") return Response.json({ passes: [] });
+    if (url.pathname === "/api/cron/preview") return Response.json({ valid: true, summary: "Daily at nine", next: [], error: null });
+    if (url.pathname.endsWith("/teammates")) return Response.json({ teammates: [{ name: "pip", handle: "pip", runsOn: { ai: "claude" }, isDefault: true }] });
+    if (url.searchParams.get("scope") === "routine") return Response.json({ total: 0, tickets: [] });
+    return new Promise(() => {});
+  }) as unknown as typeof fetch;
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const shared = { profile: { slug: "fern", name: "Fern" } as any, boards: [{ slug: "fern", name: "Fern" }] as any, tickets: [], onOpenTicket() {} };
+  const button = (label: string) => [...document.querySelectorAll<HTMLElement>("button")].filter(b => (b.getAttribute("aria-label") ?? b.textContent?.trim()) === label).at(-1);
+  try {
+    await act(async () => {
+      root.render(createElement("div", null, createElement(Toaster), kind === "loops"
+        ? createElement(AutomationsDialog, { ...shared, refreshKey: 0, onOpenConnections() {} })
+        : createElement(SchedulesDialog, { ...shared, scheduleTick: 0, jobTick: 0, jobFilter: null, onJobFilter() {} })));
+      await Bun.sleep(5);
+    });
+    await run({
+      writes, slowReads: () => { slow = true; }, saved: over => { row = { ...row, ...over }; },
+      click: async label => { const b = button(label); if (!b) throw Error(`no button ${label}`); await act(async () => { b.click(); await Bun.sleep(5); }); },
+      type: (selector, value) => act(async () => {
+        const el = document.querySelector<HTMLInputElement>(selector)!;
+        Object.getOwnPropertyDescriptor(el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, "value")!.set!.call(el, value);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      }),
+      submit: () => act(async () => { document.querySelector(".modal form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); }),
+      save: () => document.querySelector<HTMLButtonElement>('.modal button[type="submit"]'),
+      toasts: () => [...document.querySelectorAll(".toast-text")].map(e => e.textContent),
+      text: () => document.body.textContent ?? "",
+    });
+  } finally {
+    await act(async () => root.unmount());
+    for (let i = 0; i < 200; i++) dismissToast(i);
+    await Bun.sleep(130);
+    host.remove();
+    globalThis.fetch = original;
+  }
+}
+
+const NAME: Record<Kind, string> = { loops: '[aria-label="Automation name"]', schedules: '[placeholder="Nightly dependency audit"]' };
+const HEAD: Record<Kind, string> = { loops: "automation", schedules: "schedule" };
+const answer = (kind: Kind, over = {}) => Response.json(kind === "loops" ? loop(over) : { ...schedule, ...over });
+const failed = () => Response.json({ error: "Disk is full" }, { status: 500 });
+
+for (const kind of ["loops", "schedules"] as const) for (const make of [false, true]) {
+  const what = `${make ? "new" : "edited"} ${HEAD[kind]}`;
+  const start = async (t: { click: (l: string) => Promise<void>; type: (s: string, v: string) => Promise<void> }) => {
+    if (!make) await t.click("Edit");
+    else if (kind === "schedules") await t.click("New schedule");
+    else { await t.click("New automation"); await act(async () => { [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(b => b.textContent?.includes("Write it yourself"))!.click(); await Bun.sleep(5); }); }
+    await t.type(NAME[kind], "Morning round");
+    if (make && kind === "schedules") await t.type('[placeholder="Dependency audit {date}"]', "Round");
+    await act(async () => { await Bun.sleep(240); }); // the timing check
+  };
+
+  test(`${what}: Save spins at once, sends once, then closes and says it saved without waiting for the list`, () => open(kind, async t => {
+    await start(t);
+    t.slowReads();
+    await t.submit();
+    const save = t.save()!;
+    expect(save.textContent).toBe("Saving…");
+    expect(save.querySelector(".spinner")).not.toBeNull();
+    expect(save.getAttribute("aria-busy")).toBe("true");
+    expect(save.disabled).toBe(false); // stays readable, and keeps the keyboard's place
+    expect(document.activeElement).toBe(save);
+    await act(async () => save.click());
+    await t.submit();
+    expect(t.writes).toHaveLength(1);
+    expect(t.writes[0]!.method).toBe(make ? "POST" : "PATCH");
+    expect(t.toasts()).toEqual([]);
+    await t.writes[0]!.reply(answer(kind, { name: "Morning round" }));
+    expect(document.querySelector(".modal")).toBeNull();
+    expect(t.toasts()).toEqual(['Saved "Morning round"']);
+    expect(t.text()).not.toContain("Discard changes?");
+  }));
+
+  test(`${what}: a failed save keeps the window, the edits and the error, and Save works again`, () => open(kind, async t => {
+    await start(t);
+    await t.submit();
+    await t.writes[0]!.reply(failed());
+    expect(document.querySelector<HTMLInputElement>(NAME[kind])!.value).toBe("Morning round");
+    expect(document.querySelector(".modal")!.textContent).toContain("Disk is full");
+    expect(t.toasts()).toEqual([]);
+    expect(t.save()!.querySelector(".spinner")).toBeNull();
+    // Still unsaved: closing asks.
+    await t.click("Close");
+    expect(t.text()).toContain("Discard changes?");
+    await act(async () => { [...document.querySelectorAll<HTMLElement>("button")].filter(b => b.textContent?.startsWith("Cancel")).at(-1)!.click(); });
+    expect(t.text()).not.toContain("Discard changes?");
+    await t.submit();
+    expect(t.writes).toHaveLength(2);
+    await t.writes[1]!.reply(answer(kind, { name: "Morning round" }));
+    expect(document.querySelector(".modal")).toBeNull();
+    expect(t.toasts()).toEqual(['Saved "Morning round"']);
+  }));
+
+  test(`${what}: closed while saving, the result still shows`, () => open(kind, async t => {
+    for (const end of ["ok", "error", "no answer"] as const) {
+      await start(t);
+      await t.submit();
+      await t.click("Close");
+      expect(document.querySelector(".modal")).toBeNull();
+      const write = t.writes.at(-1)!;
+      if (end === "ok") {
+        // Another window opened meanwhile stays open.
+        await t.click("Edit");
+        await write.reply(answer(kind));
+        expect(document.querySelector(".modal")).not.toBeNull();
+        expect(t.toasts()).toEqual(['Saved "Morning round"']);
+        await t.click("Close");
+      } else if (end === "error") {
+        await write.reply(failed());
+        expect(t.toasts().at(-1)).toBe('Couldn\'t save "Morning round": Disk is full');
+      } else {
+        await write.drop();
+        expect(t.toasts().at(-1)).toStartWith('Couldn\'t save "Morning round": ');
+        expect(t.toasts().at(-1)).not.toContain("Disk is full");
+      }
+    }
+  }));
+}
+
+for (const kind of ["loops", "schedules"] as const) test(`the page behind shows a saved ${HEAD[kind]}'s new values`, () => open(kind, async t => {
+  await t.click("Edit");
+  await t.type(NAME[kind], "Evening round");
+  await act(async () => { await Bun.sleep(240); });
+  await t.submit();
+  t.saved({ name: "Evening round" });
+  await t.writes[0]!.reply(answer(kind, { name: "Evening round" }));
+  expect(document.querySelector(".routine-item strong")).not.toBeNull();
+  expect([...document.querySelectorAll(".routine-item strong")].map(e => e.textContent)).toContain("Evening round");
+  expect(document.querySelector(".routine-content h2")!.textContent).toBe("Evening round");
+}));
+
+test("Save this version closes and confirms too", () => open("loops", async t => {
+  await t.click("Edit");
+  expect(t.save()!.textContent).toBe("Save this version");
+  await t.submit();
+  await t.writes[0]!.reply(answer("loops"));
+  expect(document.querySelector(".modal")).toBeNull();
+  expect(t.toasts()).toEqual(['Saved "Mail watcher"']);
+}, { state: "script_changed", problems: ["The script changed"] }));

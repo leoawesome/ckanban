@@ -1,4 +1,4 @@
-import { useEffect, useState, type InputHTMLAttributes, type ReactNode } from "react";
+import { useEffect, useRef, useState, type InputHTMLAttributes, type ReactNode } from "react";
 import { EyeIcon, EyeOffIcon, RefreshIcon } from "./icons";
 
 /** A save or load error: announced by screen readers when it appears (MASTER §9 Forms). */
@@ -59,6 +59,21 @@ export function EmptyState({ icon, title, children, actions }: { icon?: ReactNod
       {children && <div className="empty-state-text">{children}</div>}
       {actions && <div className="empty-state-actions">{actions}</div>}
     </div>
+  );
+}
+
+/**
+ * A form's Save. While `busy` it spins and says "Saving…" at full strength; it is not disabled then, so it stays readable
+ * and keeps the keyboard's place (it takes the focus from the field that sent the form). The form ignores a second submit.
+ */
+export function SaveButton({ busy, disabled, title, children }: { busy: boolean; disabled?: boolean; title?: string; children: ReactNode }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (busy) ref.current?.focus(); }, [busy]);
+  return (
+    <button ref={ref} type="submit" className="btn primary save-btn" disabled={!busy && disabled} title={title}
+      aria-disabled={busy || undefined} aria-busy={busy || undefined}>
+      {busy ? <><span className="spinner" aria-hidden />Saving…</> : children}
+    </button>
   );
 }
 

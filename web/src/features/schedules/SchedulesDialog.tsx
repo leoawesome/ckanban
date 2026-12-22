@@ -13,7 +13,8 @@ import { ListFeedback, Pager, useRoutinePage, RoutinePage, RoutineItem, RoutineD
 import { ALL_BOARDS, BoardErrors, BoardMark, boardOf, byBoard, itemKey, itemOf, ownBoard, useAskBoard, useBoardTickets } from "./boards";
 import { ClockIcon, PlusIcon, SparkIcon } from "../../components/icons";
 import { PhoneBar } from "./AutomationsDialog";
-import { EmptyState, FormError, LoadState } from "../../components/formParts";
+import { useSaveSend } from "./saveSend";
+import { EmptyState, FormError, SaveButton, LoadState } from "../../components/formParts";
 import { useDiscardAsk } from "../../hooks/useDiscardAsk";
 import { afterPendingBack, useBackEntry } from "../../app/backEntry";
 import { ModeToggle } from "../../components/ModeToggle";
@@ -325,7 +326,7 @@ export function SchedulesDialog({ head, scope: shown, boards: known, onDirty, ro
         <div className={phone ? "auto-scroll sched-form-scroll" : undefined}>
           <ScheduleForm key={editingSchedule ? itemKey(editingSchedule) : "new"} slug={itemBoard} initial={editingSchedule ?? undefined} knownTags={boardTags(formTickets)} tickets={formTickets}
             browserState={browserState} boardPicks={ownPicks(boards.find(b => b.slug === itemBoard) ?? profile)} whoData={whoData}
-            onDirty={setFormDirty} onCancel={closeForm} onDone={() => setForm(current => current === form ? null : current)} />
+            onDirty={setFormDirty} onCancel={closeForm} onSaved={open => { if (open) { setForm(null); setFormDirty(false); } scheduleRead.refresh(); }} />
         </div>
         {ask.dialog}
       </Modal>
@@ -541,8 +542,10 @@ function History({ slug, schedule, tickets, onOpenTicket }: {
   );
 }
 
-function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPicks, whoData, onDone, onCancel, onDirty }: {
-  slug: string; initial?: Schedule; knownTags: { name: string; count: number }[]; tickets: Ticket[]; onDone: () => void;
+function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPicks, whoData, onSaved, onCancel, onDirty }: {
+  slug: string; initial?: Schedule; knownTags: { name: string; count: number }[]; tickets: Ticket[];
+  /** `open`: this form is still showing, so it can close now. */
+  onSaved: (open: boolean) => void;
   whoData: WhoData;
   /** The Chromes and board browsers to pick from (null: still loading); `boardPicks`: the board's own choice. */
   browserState: BrowsersState | null; boardPicks: BrowserPick[] | null;
@@ -572,7 +575,7 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
   /** Its own browser pick (copied onto every ticket it creates, only from the board's browsers), or the board's (or feature's) choice. */
   const [browsers, setBrowsers] = useState(() => choiceDraft(initial?.browsers, true));
   const timingRef = useRef<HTMLInputElement>(null);
-  const saving = useRef(false);
+  const send = useSaveSend();
   const expr = cron.trim();
   const [attempt, setAttempt] = useState(0);
   // Even returning to the same expression after an edit needs a fresh result.
@@ -589,8 +592,6 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
   const [formOpened] = useState(formNow);
   // Once sent, leaving the form cannot discard the request. Restore the guard on failure.
   useEffect(() => { onDirty(!busy && formNow !== formOpened); }, [busy, formNow]);
-  const saveStatus = useRef<HTMLSpanElement>(null);
-  useEffect(() => { if (busy) saveStatus.current?.focus(); }, [busy]);
 
   useEffect(() => {
     if (!request.expr) return;
@@ -621,24 +622,17 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
     : initial && !selected && !modelEdit ? null
     : whoProblem(who, whoData.ais) ? `Runs on: ${whoProblem(who, whoData.ais)}` : null;
 
-  const submit = async (e: React.FormEvent) => {
+  const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (saving.current) return;
+    if (busy) return;
     if (blocker) { setCronTouched(true); return; }
     const input: ScheduleInput = { name: name.trim(), title: title.trim(), body, mode, cron: expr, skipIfRunning, tags, quiet, ...(!initial || picked ? whoInput(who) : { model: modelEdit }), partOf: partOf || null,
       browsers: browserState ? choicePicks(browsers, browserState) : choicePicks(browsers) };
-    saving.current = true;
-    setBusy(true);
-    setErr(null);
-    try {
-      if (initial) await api.updateSchedule(slug, initial.id, input);
-      else await api.createSchedule(slug, input);
-      onDone();
-    } catch (e: any) {
-      saving.current = false;
-      setErr(e.message);
-      setBusy(false);
-    }
+    void send(input.name!, () => initial ? api.updateSchedule(slug, initial.id, input) : api.createSchedule(slug, input), {
+      start: () => { setBusy(true); setErr(null); },
+      failed: m => { setErr(m); setBusy(false); },
+      saved: onSaved,
+    });
   };
 
   return (
@@ -746,12 +740,10 @@ function ScheduleForm({ slug, initial, knownTags, tickets, browserState, boardPi
       </fieldset>
       <FormError>{err}</FormError>
       <div className="form-actions">
-        {busy && <span ref={saveStatus} tabIndex={-1} role="status" className="why-off sched-why">Saving continues if you close this form.</span>}
+        {busy && <span role="status" className="why-off sched-why">Saving continues if you close this form.</span>}
         {blocker && !busy && <span className="why-off sched-why">{blocker}</span>}
         <button type="button" className="btn ghost" onClick={onCancel}>{busy ? "Close" : "Cancel"}</button>
-        <button type="submit" className="btn primary" disabled={busy || !!blocker} title={blocker ?? undefined}>
-          {busy ? "Saving…" : initial ? "Save" : "Create schedule"}
-        </button>
+        <SaveButton busy={busy} disabled={!!blocker} title={blocker ?? undefined}>{initial ? "Save" : "Create schedule"}</SaveButton>
       </div>
     </form>
   );

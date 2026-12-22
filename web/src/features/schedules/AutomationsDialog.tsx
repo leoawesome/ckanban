@@ -4,7 +4,7 @@ import { COLUMN_LABEL, COLUMN_MEANING, EVERY_CHOICES, everyLabel, groupLastItems
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { FeaturePicker } from "../board/FeaturePicker";
 import { ChevronDownIcon, ChevronLeftIcon, LoopIcon, MoreIcon, PenIcon, PlusIcon, SparkIcon } from "../../components/icons";
-import { EmptyState, FormError, LoadState } from "../../components/formParts";
+import { EmptyState, FormError, LoadState, SaveButton } from "../../components/formParts";
 import { useDiscardAsk } from "../../hooks/useDiscardAsk";
 import { tabKeys } from "../../lib/tabKeys";
 import { MenuSheet } from "../../components/MenuSheet";
@@ -17,6 +17,7 @@ import { timeAgo } from "../../lib/time";
 import { KeyHint } from "../../components/KeyHint";
 import { usePhone } from "../../hooks/usePhone";
 import { useBackEntry } from "../../app/backEntry";
+import { useSaveSend } from "./saveSend";
 
 type Tab = "settings" | "last" | "how";
 /** Its state in the page's words, the same as a schedule's. */
@@ -102,11 +103,10 @@ export function AutomationsDialog({ head, scope: shown, onDirty, profile, boards
     }
   });
 
-  const [justMade, setJustMade] = useState<string | null>(null);
   /** The board a new automation is being made on. */
   const [creating, setCreating] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
-  const closeEditor = () => { setJustMade(null); setCreating(null); setEditing(false); setDirty(false); };
+  const closeEditor = () => { setCreating(null); setEditing(false); setDirty(false); };
   const back = () => setPhoneOpen(false);
   useBackEntry(phone && phoneOpen, back, { keep: true });
   const loop = data?.detail && (!selected || selected === itemKey(data.detail)) ? data.detail : undefined;
@@ -205,10 +205,13 @@ export function AutomationsDialog({ head, scope: shown, onDirty, profile, boards
         <LoopEditor key={editor ? itemKey(editor) : "new"} onDirty={setDirty} slug={editBoard} passes={data.passes} tickets={editTickets} loop={editor}
           otherBoards={boards.filter(b => b.slug !== editBoard)} phone={phone} onBack={() => ask.leave(closeEditor)}
           onOpenTicket={id => ask.leave(() => { closeEditor(); setTimeout(() => onOpenTicket(id, editBoard)); })} onOpenConnections={onOpenConnections}
-          justSaved={editor != null && editor.id === justMade}
-          onSaved={async l => {
-            if (creating) { setCreating(null); setJustMade(l.id); choose(itemKey({ board: creating, id: l.id })); }
-            else await reload();
+          onChecked={async () => { await reload(); }}
+          onSaved={(l, open) => {
+            if (open) {
+              closeEditor();
+              if (creating) choose(itemKey({ board: creating, id: l.id }));
+            }
+            read.refresh();
           }}
           onDeleted={deleted} />}
       {ask.dialog}
@@ -251,21 +254,22 @@ function statusChip(l: Loop): { label: string; tone: string } {
   return st;
 }
 
-function LoopEditor({ slug, passes, tickets, loop, otherBoards = [], phone, justSaved, onBack, onSaved, onDeleted, onOpenTicket, onOpenConnections, onDirty }: {
+function LoopEditor({ slug, passes, tickets, loop, otherBoards = [], phone, onBack, onChecked, onSaved, onDeleted, onOpenTicket, onOpenConnections, onDirty }: {
   slug: string;
   passes: Pass[];
   tickets: Ticket[];
   loop: Loop | null;
   otherBoards?: Profile[];
   phone: boolean;
-  /** Opened right after it was created here: show "Saved" until the first edit. */
-  justSaved?: boolean;
   onBack: () => void;
-  onSaved: (l: Loop) => Promise<void>;
+  /** After "Check now": show what it found. */
+  onChecked: () => Promise<void>;
+  /** `open`: this window is still showing, so it can close now. */
+  onSaved: (l: Loop, open: boolean) => void;
   onDeleted: () => void | Promise<void>;
   onOpenTicket: (id: string) => void;
   onOpenConnections: () => void;
-  /** Whether the form differs from what was last saved (or opened). */
+  /** Whether the form has edits that aren't sent. */
   onDirty?: (dirty: boolean) => void;
 }) {
   const ids = useId();
@@ -290,8 +294,6 @@ function LoopEditor({ slug, passes, tickets, loop, otherBoards = [], phone, just
   const [busy, setBusy] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [menu, setMenu] = useState<null | "main" | "boards">(null);
-  /** The form as last saved here (set right after Save; a new automation reopens with justSaved). */
-  const [savedSnap, setSavedSnap] = useState<string | null>(null);
   useEffect(() => { if (changed) setTab("how"); }, [changed]);
   const svc = service.trim() || passes.find((p) => p.id === passIds[0])?.name || "the service";
   const everyOptions = [...new Set([...EVERY_CHOICES, every])].sort((a, b) => a - b).map((m) => ({ value: String(m), label: everyLabel(m) }));
@@ -316,14 +318,16 @@ function LoopEditor({ slug, passes, tickets, loop, otherBoards = [], phone, just
     partOf: partOf || null,
   });
 
-  const save = (e?: React.FormEvent) => {
-    e?.preventDefault();
-    if (blocker) return;
-    return act("save", async () => {
-      const sent = input();
-      const l = loop ? await api.updateLoop(slug, loop.id, sent) : await api.createLoop(slug, sent);
-      setSavedSnap(JSON.stringify(sent));
-      await onSaved(l);
+  const send = useSaveSend();
+  const save = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (blocker || busy) return;
+    const sent = input();
+    let l: Loop;
+    void send(sent.name, async () => { l = loop ? await api.updateLoop(slug, loop.id, sent) : await api.createLoop(slug, sent); }, {
+      start: () => { setBusy("save"); setErr(null); setNote(null); },
+      failed: m => { setErr(m); setBusy(null); },
+      saved: open => onSaved(l, open),
     });
   };
 
@@ -332,7 +336,7 @@ function LoopEditor({ slug, passes, tickets, loop, otherBoards = [], phone, just
     setNote(`Copied to ${otherBoards.find((b) => b.slug === to)?.name ?? to}, switched off. Switch it on there.`);
   });
 
-  const checkNow = () => act("check", async () => { await onSaved(await api.checkLoop(slug, loop!.id)); });
+  const checkNow = () => act("check", async () => { await api.checkLoop(slug, loop!.id); await onChecked(); });
 
   const pickColumn = (c: LoopColumn) => {
     setColumn(c);
@@ -347,23 +351,21 @@ function LoopEditor({ slug, passes, tickets, loop, otherBoards = [], phone, just
     { id: "how", label: "How it checks" },
   ];
   const chip = loop && statusChip(loop);
-  // "✓ Saved" until the next edit: the form as it was saved, compared with the form now.
+  // Unsaved: differs from the form as it opened. Once sent, closing can't discard it; a failed save brings the question back.
+  const saving = busy === "save";
   const snap = JSON.stringify(input());
-  useEffect(() => { if (justSaved) setSavedSnap(snap); }, []);
-  const saved = !err && !note && !busy && savedSnap === snap;
-  // The form as it opened: unsaved = differs from the last save (or from that, before any save).
   const [openedSnap] = useState(snap);
-  const unsaved = snap !== (savedSnap ?? openedSnap);
+  const unsaved = !saving && snap !== openedSnap;
   useEffect(() => { onDirty?.(unsaved); }, [unsaved]);
   useEffect(() => () => onDirty?.(false), []);
-  const footNote = err ?? note ?? (busy ? null : blocker) ?? (saved ? "✓ Saved" : "Changes apply after you save.");
+  const footNote = err ?? note ?? (busy ? null : blocker) ?? (saving ? "Saving continues if you close this window." : "Changes apply after you save.");
 
   return (
     <form className="auto-form" onSubmit={save}>
       {phone && (
         <PhoneBar title={loop?.name || "New automation"} onBack={onBack}>
           {loop && (
-            <button type="button" className="icon-btn" aria-label="More" aria-haspopup="menu" aria-expanded={!!menu} onClick={() => setMenu("main")}>
+            <button type="button" className="icon-btn" aria-label="More" aria-haspopup="menu" aria-expanded={!!menu} disabled={saving} onClick={() => setMenu("main")}>
               <MoreIcon size={20} />
             </button>
           )}
@@ -397,6 +399,8 @@ function LoopEditor({ slug, passes, tickets, loop, otherBoards = [], phone, just
         </MenuSheet>
       )}
 
+      {/* What was sent is what is saved: no edits while it saves. */}
+      <fieldset disabled={saving} style={{ display: "contents" }} {...(saving && { inert: "" })}>
       <div className="auto-scroll">
         <div className="auto-top">
           <label className="field-label auto-name-label" htmlFor={`${ids}-name`}>Name<span className="req" aria-hidden>*</span></label>
@@ -546,16 +550,17 @@ function LoopEditor({ slug, passes, tickets, loop, otherBoards = [], phone, just
         </div>
       </div>
 
+      </fieldset>
       <div className="auto-foot">
-        <span className={`auto-foot-note${err ? " err" : note ? "" : !busy && blocker ? " why" : saved ? " saved" : " idle"}`} role="status">{footNote}</span>
-        {!phone && loop && otherBoards.length > 0 && (
-          <Select<string> value="" ariaLabel="Copy to another board" options={otherBoards.map((b) => ({ value: b.slug, label: b.name }))}
-            renderValue={() => "Copy to board…"} onChange={copyTo} />
-        )}
-        {!phone && loop && <button type="button" className="btn ghost danger" onClick={() => setConfirm(true)}>Delete</button>}
-        <button type="submit" className="btn primary" disabled={!!busy || !!blocker} title={blocker ?? undefined}>
-          {busy === "save" ? "Saving…" : changed ? "Save this version" : "Save"}
-        </button>
+        <span className={`auto-foot-note${err ? " err" : note ? "" : !busy && blocker ? " why" : " idle"}`} role="status">{footNote}</span>
+        {!phone && loop && <fieldset disabled={saving} style={{ display: "contents" }}>
+          {otherBoards.length > 0 && (
+            <Select<string> value="" ariaLabel="Copy to another board" options={otherBoards.map((b) => ({ value: b.slug, label: b.name }))}
+              renderValue={() => "Copy to board…"} onChange={copyTo} />
+          )}
+          <button type="button" className="btn ghost danger" onClick={() => setConfirm(true)}>Delete</button>
+        </fieldset>}
+        <SaveButton busy={saving} disabled={!!busy || !!blocker} title={blocker ?? undefined}>{changed ? "Save this version" : "Save"}</SaveButton>
       </div>
       {confirm && loop && <DeleteLoop slug={slug} loop={loop} onCancel={() => setConfirm(false)} onDeleted={onDeleted} />}
     </form>

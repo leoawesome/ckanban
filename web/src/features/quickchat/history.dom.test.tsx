@@ -146,37 +146,52 @@ test("a refresh error shrinking the log is not a new message", async () => {
   reconnect();
   await fail();
   await act(async () => scroller.dispatchEvent(new Event("load")));
-  expect(log()).not.toContain("New messages");
+  expect(host.querySelector(".jump-latest.fresh")).toBeNull();
 });
 
-test("the jump button and composer can grow the gap without a new reply", async () => {
+test("the jump arrow floats over the log, and a growing composer is not a new reply", async () => {
   await open();
   await reply("Latest");
   const scroller = host.querySelector(".chat-log")!;
   let height = 480;
   Object.defineProperties(scroller, {
     scrollHeight: { value: 1200 },
-    clientHeight: { get: () => height - (host.querySelector(".jump-latest") ? 44 : 0) },
+    clientHeight: { get: () => height },
   });
   Object.defineProperty(scroller, "scrollTop", { writable: true, value: 720 });
+  // The ticket chat's zero-height anchor, there with and without the arrow.
+  const anchor = scroller.nextElementSibling!;
+  const arrow = () => anchor.querySelector("button");
+  expect(anchor.className).toBe("chat-jump");
   act(() => scroller.dispatchEvent(new Event("scroll")));
+  expect(arrow()).toBeNull();
   scroller.scrollTop = 180;
   await act(async () => scroller.dispatchEvent(new Event("scroll")));
-  expect(log()).toContain("Jump to latest");
-  expect(scroller.nextElementSibling?.className).toBe("jump-latest");
+  expect(scroller.nextElementSibling).toBe(anchor);
+  const plain = () => {
+    expect(arrow()?.className).toBe("jump-latest");
+    expect(arrow()?.textContent).toBe("");
+    expect(arrow()?.getAttribute("aria-label")).toBe("Jump to the latest message");
+  };
+  plain();
   height = 380;
   await act(async () => scroller.dispatchEvent(new Event("load")));
-  expect(log()).toContain("Jump to latest");
+  plain();
   reconnect();
   await reply("Latest");
-  expect(log()).toContain("Jump to latest");
+  plain();
   reconnect();
   await act(async () => reads.at(-1)!.resolve(Response.json({ start: 0, entries: [
     { uuid: "Latest", role: "user", text: "Latest", kind: "text" },
     { uuid: "reply", role: "assistant", text: "Roses", kind: "text" },
   ] })));
-  expect(log()).toContain("New messages");
+  expect(arrow()?.className).toBe("jump-latest fresh");
+  expect(arrow()?.textContent).toBe("New");
+  expect(arrow()?.getAttribute("aria-label")).toBe("New messages: jump to the latest");
   expect(scroller.scrollTop).toBe(180);
+  scroller.scrollTop = 800;
+  await act(async () => scroller.dispatchEvent(new Event("scroll")));
+  expect(arrow()).toBeNull();
 });
 
 test("unlinked history needs an explicit teammate before continuing", async () => {

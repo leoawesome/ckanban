@@ -154,6 +154,8 @@ export function useRoutinePage<T extends { offset: number }>(
   }, [key, refresh, turn, enabled]);
   return {
     page, current: loadedKey === key, load, failed, retrying, retry: () => load(true),
+    /** Reads again for whatever is shown now (a load kept by an older render would read what was shown then). */
+    refresh() { setTurn(n => n + 1); },
     move(to: number) { offset.current = to; setTurn(n => n + 1); },
   };
 }

@@ -39,7 +39,8 @@ import type { ProviderId } from "../../lib/models";
 import { avatarColor } from "../avatar/avatar";
 import { WorkflowBlocks } from "./WorkflowBlock";
 import { ToolRows } from "./ToolRows";
-import { ArrowDownIcon, ArrowUpIcon, BranchIcon, CheckIcon, ClockIcon, CloseIcon, FileCodeIcon, TerminalIcon } from "../../components/icons";
+import { JumpLatest } from "./JumpLatest";
+import { ArrowUpIcon, BranchIcon, CheckIcon, ClockIcon, CloseIcon, FileCodeIcon, TerminalIcon } from "../../components/icons";
 import type { MenuItem } from "../../app/HeaderMenu";
 import { useTypeTrigger } from "../../lib/typeTrigger";
 import { useImagePaste } from "../../lib/imagePaste";
@@ -1563,14 +1564,9 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           </button>
         )}
       </div>
-      <div className="ticket-jump">
+      <div className="chat-jump">
         {waiting.length > 0 && <WaitingButton items={waiting} onPick={pickWaiting} />}
-        {jump && !docked && (
-          <button className={`jump-latest${jump.fresh ? " fresh" : ""}`} onClick={toBottom}
-            aria-label={jump.fresh ? "New messages: jump to the latest" : "Jump to the latest message"} title={jump.fresh ? "New messages" : "Jump to latest"}>
-            <ArrowDownIcon size={14} />{jump.fresh && <span>New</span>}
-          </button>
-        )}
+        {jump && !docked && <JumpLatest fresh={jump.fresh} onClick={toBottom} />}
       </div>
 
       {ticket.terminalOpen && !running && caps.terminal && (
