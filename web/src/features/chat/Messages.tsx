@@ -98,7 +98,7 @@ const isAlertMessage = (m: Message) => m.level === "urgent" || m.level === "remi
 /**
  * #/~messages/<id>: the full text in large type, why, each ticket with Open, what was sent where (the reminder trail),
  * a "Tell @scout" box and, on urgent ones, its buttons: Open ticket and ⋯ (Stop reminders, Not urgent) for an alert
- * about one ticket; Signed in, carry on, Open window, Open task and ⋯ for a sign-in alert; Stop reminders and Not urgent
+ * about one ticket; Sign in (I'm signed in while its window is open), Open task and ⋯ for a sign-in alert; Stop reminders and Not urgent
  * for one with nothing else to tap. Opening the page only marks the message read.
  */
 export function MessagePage({ id, draft, onBack, onOpenTicket }: { id: string; draft: React.MutableRefObject<{ id: string; text: string }>; onBack: (alert: boolean) => void; onOpenTicket: (board: string, ticketId: string) => void }) {
@@ -258,9 +258,9 @@ export function MessagePage({ id, draft, onBack, onOpenTicket }: { id: string; d
             {signItem ? (
               <>
                 {(sign.gone ?? sign.failed) && <p className="alert-gone" role="alert">{sign.gone ?? sign.failed}</p>}
-                {!sign.gone && <button className="btn primary big" disabled={off} onClick={() => void sign.carryOn()}>{sign.busy === "carry" ? "Carrying on…" : "Signed in, carry on"}</button>}
+                {sign.words && !sign.gone && <p className="alert-task" role="status"><b>{sign.words.title}.</b> {sign.words.text}</p>}
+                {!sign.gone && <button className={`btn big${sign.primary ? " primary" : ""}`} disabled={off || sign.off} onClick={() => void sign.act()}>{sign.label}</button>}
                 <div className="msg-actions-row">
-                  {!sign.gone && <button className="btn big" disabled={off} onClick={() => void sign.openWindow()}>{sign.busy === "window" ? "Opening…" : "Open window"}</button>}
                   <button className={`btn big${sign.gone ? " primary" : ""}`} data-alert-control="primary" onClick={() => open(signItem, "primary")}>Open task</button>
                   <CardMenu disabled={off} onStop={() => void stop("got-it")} onNotUrgent={() => void stop("not-urgent")} />
                 </div>

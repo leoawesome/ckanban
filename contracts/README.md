@@ -120,7 +120,8 @@ After bringing in new main commits, repeat related checks even when conflicts ne
   runs), merges requests, and exits once the last run ends; with the quiet wait shortened
   (`CKANBAN_RESTART_QUIET_MAX_MS`) the backstop holds new runs until the active one ends, then the daemon exits and the
   held ticket runs after the next start; `POST /api/restart/now` refuses a non-user caller; a daemon stopped mid-run resumes a work run in its session, a follow-up
-  wake as a follow-up, and wakes a main ticket from its saved events.
+  wake as a follow-up, and wakes a main ticket from its saved events; a sign-in window goes on after the daemon is killed,
+  and an ordinary restart waits until it is over.
 - `mcp-parity.test.ts`: two `ckanban mcp` servers against one daemon; the first must give Bun's recorded answers
   (`golden/mcp-parity.json`) and the second the same as the first: `initialize`, `tools/list`, and about 100 calls
   across every group, in and outside a run, refusals and argument errors included (ids and times masked).

@@ -7339,15 +7339,17 @@ button.composer-old:hover { color: var(--text); }
 .browser-keep > span { display: flex; flex-direction: column; font-size: var(--fs-sm); }
 .browser-start { display: flex; align-items: center; gap: var(--sp-3); }
 .browser-start input { width: 220px; }
-/* Who holds a board browser now (BrowserHolders): one line per holder, then what Open window does meanwhile. */
+/* Who holds a board browser now (BrowserHolders): one line per holder, then what a sign-in does meanwhile. */
 .browser-use { display: flex; flex-direction: column; gap: var(--sp-1); background: var(--surface-2); border-radius: var(--r-md); padding: var(--sp-3) var(--sp-3h); font-size: var(--fs-sm); overflow-wrap: anywhere; }
 /* Inline in its sentence on a phone too (the .auto-modal phone rule would make it a 44px block line); the shared ::after keeps a 44px tap area. */
-.browser-use .link-btn, .bw-plain .link-btn { display: inline; min-height: 0; }
-/* The window without AI is open (mockup c, state 3): tasks waiting, then "Done, give back to AI". */
-.bw-plain { display: flex; flex-direction: column; gap: var(--sp-2); background: var(--info-soft); border-radius: var(--r-md); padding: var(--sp-3) var(--sp-3h); font-size: var(--fs-sm); overflow-wrap: anywhere; }
-.bw-plain .browser-acts { margin: 0; }
-/* "Site won't let you sign in?": small, under Open window; a 44px block line on a phone (the .auto-modal rule). */
-.bw-plain-link { font-weight: 500; text-decoration: underline; }
+.browser-use .link-btn, .bw-note .link-btn { display: inline; min-height: 0; }
+/* A browser's window: open for a sign-in, open to look around, or queued behind a task (mockup b). */
+.bw-note { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-3h); background: var(--info-soft); border-radius: var(--r-md); padding: var(--sp-4); font-size: var(--fs-md); overflow-wrap: anywhere; }
+.bw-note strong { display: block; }
+.bw-note .browser-acts { margin: 0; }
+.bw-note .btn, .bw-two .btn { min-height: var(--tap); padding: var(--sp-3) var(--sp-5); font-size: var(--fs-md); }
+.bw-two { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-4); }
+.bw-two > div { display: grid; gap: var(--sp-2h); align-content: start; }
 .browser-msg { background: var(--ok-soft); color: var(--ok); border-radius: var(--r-sm); padding: var(--sp-2) var(--sp-3); align-self: flex-start; }
 /* The whole id, wrapped (never cut mid-way): it is how the board tells two Chromes apart. */
 .browser-id { font-family: var(--mono); font-size: var(--fs-2xs); overflow-wrap: anywhere; }
@@ -8326,12 +8328,10 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 .bw-signed-site { min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
 .bw-signed-sub { color: var(--muted); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 /* Its state and, when signed out or ending, the fix (Copy again / Sign in). */
-.bw-signed-side { display: flex; flex-direction: column; align-items: flex-end; gap: var(--sp-2h); flex: none; }
+.bw-signed-side { display: flex; align-items: center; gap: var(--sp-3); flex: none; }
 .bw-signed-side .browser-tag { margin: 0; }
 .bw-signed-side .btn.small { min-height: 40px; padding: var(--sp-2) var(--sp-4); font-size: var(--fs-sm); }
 .browser-tag.err { background: var(--err-soft); color: var(--err); }
-.bw-out-banner { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-3) var(--sp-4); border: 1px solid var(--warn); border-radius: var(--r-md); background: var(--warn-soft); color: var(--text); }
-.bw-out-banner strong { color: var(--warn); }
 .bw-copy-all { align-self: flex-start; }
 .bw-acts { margin-top: var(--sp-3); }
 .bw-switch { margin-top: 0; }
@@ -8381,6 +8381,7 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 .bw-board-tick-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .bw-show-all { align-self: flex-start; margin-top: var(--sp-2); }
 @media (max-width: 720px) {
+  .bw-two { grid-template-columns: 1fr; }
   .bw-side { width: 100%; }
   .bw-list-intro { border-bottom: 1px solid var(--border); }
   .bw-side-note { margin: var(--sp-4) var(--sp-5); }
@@ -8408,25 +8409,23 @@ ul.family-tab-tree { list-style: none; margin: 0; }
   .bw-foot .why-off { flex-basis: 100%; }
 }
 
-/* Sign-in pause (SignInPause.tsx): a task waits for the user to sign in to a site in a board browser. The banner on
-   top of the ticket and the same card in its chat; two full-size buttons that share a row and wrap on a phone. */
-.sign-in-pause {
-  display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4); margin: var(--sp-3) var(--sp-4) 0;
-  background: var(--warn-soft); color: var(--text); border: 1px solid var(--warn); border-radius: var(--r-md);
-}
+/* Sign-in pause (SignInPause.tsx, mockup a): a task waits for the user to sign in to a site in a board browser. The
+   banner on top of the ticket and the same card in its chat: amber to do, blue while the window is open, green after. */
+.sign-in-pause { display: grid; gap: var(--sp-3h); padding: var(--sp-4); margin: var(--sp-3) var(--sp-4) 0; color: var(--text); border-radius: var(--r-md); overflow-wrap: anywhere; }
+.sign-in-pause.sip-warn { background: var(--warn-soft); }
+.sign-in-pause.sip-info { background: var(--info-soft); }
+.sign-in-pause.sip-ok { background: var(--ok-soft); }
 .sign-in-pause.sip-chat { margin: var(--sp-3) 0; max-width: var(--thread-max); }
-.sip-head { display: flex; align-items: center; gap: var(--sp-3); color: var(--warn); font-size: var(--fs-lg); overflow-wrap: anywhere; }
-.sip-head .icon { flex: none; }
+.sip-words { display: grid; gap: var(--sp-3h); }
+.sip-title { font-size: var(--fs-lg); }
 .sip-text { margin: 0; font-size: var(--fs-md); }
 .sip-actions { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
-.sip-actions .btn { min-height: var(--tap); padding: var(--sp-3) var(--sp-5); font-size: var(--fs-md); flex: 0 1 auto; }
-.sip-meta { font-size: var(--fs-xs); color: var(--muted); }
-.sip-said:empty { display: none; }
-.sip-said { font-size: var(--fs-sm); }
+.sip-actions .btn { min-height: var(--tap); padding: var(--sp-3) var(--sp-5); font-size: var(--fs-md); }
+.sip-meta { font-size: var(--fs-sm); color: var(--muted); }
 @media (max-width: 720px) {
   .sign-in-pause { margin: var(--sp-3) var(--sp-3) 0; }
   .sign-in-pause.sip-chat { margin: var(--sp-3) 0; }
-  .sip-actions .btn { flex: 1 1 0; }
+  .sip-actions .btn { flex: 1 1 100%; }
 }
 
 /* The shipping moment (features/ship): a card reaching Done gets a stamp and a few sparks, then flies into Done; a
@@ -9714,4 +9713,9 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
   .file-viewer-head { padding-top: 0; padding-bottom: 0; }
   .output-row .share-wrap { right: 0; }
   .output-row .output-file { padding-right: calc(var(--tap-desk) + var(--sp-2)); }
+}
+/* A phone on its side is wider than 720px but still a touch screen: an alert's ⋯ and a Sites row's button take a finger. */
+@media (min-width: 721px) and (pointer: coarse) {
+  .alert-more-btn { width: var(--tap); height: var(--tap); }
+  .bw-signed-side .btn.small { min-height: var(--tap); }
 }

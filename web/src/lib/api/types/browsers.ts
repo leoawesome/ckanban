@@ -49,9 +49,9 @@ export interface BoardBrowserView {
   startUrl: string | null;
   /** stopped, starting, hidden (running for tasks, no window), visible (a window on the Mac), closing. */
   state: "stopped" | "starting" | "hidden" | "visible" | "closing";
-  /** The window without AI (no AI connection, so Google accepts a sign-in) while it is open: since when, and the tasks
-   * waiting for this browser meanwhile. Close window ("Done, give back to AI") ends it. Null for the normal window. */
-  plainWindow: { since: string; waiting: BrowserHolder[] } | null;
+  /** The sign-in window while it is open: since when, whether it is closing (the browser starts again), and the tasks
+   * waiting for this browser meanwhile. "I'm signed in" ends it. Null for the Look around window. */
+  plainWindow: { since: string; closing?: boolean; waiting: BrowserHolder[] } | null;
   /** What the last look at its pages said; "Not checked" when it hasn't been looked at yet. */
   signIn: "Signed in" | "Needs sign-in" | "Not checked";
   /** The login page's site when it needs sign-in. */
@@ -62,8 +62,12 @@ export interface BoardBrowserView {
   inUse: number;
   /** Who uses it now: a task's run, or a huddle helper on a task (`id` is that task). */
   holders: BrowserHolder[];
-  /** Open window was asked while a task used it: it opens once that task is done. */
+  /** A window was asked for while a task used it: it opens once that task is done. */
   windowPending: boolean;
+  /** That window is a sign-in window. */
+  signInPending?: boolean;
+  /** Tasks waiting for a sign-in in it now. */
+  signInWaits?: number;
   /** Last start or close problem, in plain words. */
   error: string | null;
   folder: string;
@@ -112,6 +116,8 @@ export interface LoginHealth { state: "in" | "endsSoon" | "out" | "unknown"; end
 export interface HandSignIn { site: string; at: string; loggedOut: boolean }
 
 export interface BrowserHolder {
+  /** It waits for the user to sign in (left out otherwise). */
+  paused?: boolean;
   kind: "task" | "huddle" | "chat";
   /** The board's slug and the ticket's id. */
   slug: string;

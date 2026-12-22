@@ -201,9 +201,8 @@ describe("board browsers (/api/board-browsers)", () => {
     expect(d.chromeStarts()).toEqual([]);
   });
 
-  test("open with plain starts the window without AI on the browser's own folder (no debugging port), then the browser as usual", async () => {
-    expect((await user("POST", `/api/board-browsers/${id}/open`, { url: "example.com/login", plain: "yes" })).status).toBe(400);
-    const r = await user("POST", `/api/board-browsers/${id}/open`, { url: "example.com/login", plain: true });
+  test("sign-in starts the window without AI on the browser's own folder (no debugging port), then the browser as usual", async () => {
+    const r = await user("POST", `/api/board-browsers/${id}/sign-in`, { url: "example.com/login" });
     expect(r.status).toBe(200);
     expect(r.data.opened).toBe(true);
     // The stub writes down its arguments once it runs: a moment after the answer.
@@ -231,9 +230,9 @@ describe("board browsers (/api/board-browsers)", () => {
     expect((await user("POST", "/api/board-browsers/nope/open", {})).status).toBe(404);
   });
 
-  test("open routes: the normal window (with its port, tasks keep working) unless the site refuses sign-in under AI", async () => {
-    // No page or an ordinary site: the browser's Chrome with a window and its port (the stub dies at once: 502).
-    for (const body of [{}, { url: "example.com/login" }]) {
+  test("open (Look around) starts the normal window with its port, whatever the site; nothing is queued to cancel", async () => {
+    // The stub dies at once: 502.
+    for (const body of [{}, { url: "example.com/login" }, { url: "accounts.google.com" }]) {
       const n = d.chromeStarts().length;
       const r = await user("POST", `/api/board-browsers/${id}/open`, body);
       expect(r.status).toBe(502);
@@ -241,16 +240,12 @@ describe("board browsers (/api/board-browsers)", () => {
       expect(argv).toContain("--remote-debugging-port=0");
       expect(argv.some((a) => a.startsWith("--headless"))).toBe(false);
     }
-    // Google: the window without AI straight away (no port).
-    const n = d.chromeStarts().length;
-    const g = await user("POST", `/api/board-browsers/${id}/sign-in`, { url: "accounts.google.com" });
-    expect(g.status).toBe(200);
-    expect(g.data.opened).toBe(true);
-    await until(() => d.chromeStarts().length > n, 10_000, "the window without AI");
-    const plain = d.chromeStarts()[n];
-    expect(plain.some((a) => a.startsWith("--remote-debugging") || a.startsWith("--headless"))).toBe(false);
-    expect(plain.at(-1)).toBe("https://accounts.google.com/");
-    await until(async () => (await d.api("GET", "/api/board-browsers")).data.boardBrowsers.find((x: any) => x.id === id).plainWindow === null, 10_000, "the window without AI to end");
+    expect((await d.api("POST", `/api/board-browsers/${id}/cancel-window`, {}, origin())).status).toBe(403);
+    const c = await user("POST", `/api/board-browsers/${id}/cancel-window`);
+    expect(c.status).toBe(200);
+    expect(c.data.cancelled).toBe(false);
+    // No task waits for a sign-in in it.
+    expect((await user("POST", `/api/board-browsers/${id}/signed-in`)).status).toBe(404);
   });
 
   test("the sign-in screen and its input need a running browser that needs sign-in", async () => {
@@ -430,7 +425,7 @@ describe("board browsers (/api/board-browsers)", () => {
     expect((await user("GET", live)).status).toBe(204);
   }, MANY_USER_REQUESTS_MS);
 
-  test("sign-in pause: a run's tools ask, the ticket shows it, Open window and Done, carry on answer it; the run's end clears it", async () => {
+  test("sign-in pause: a run's tools ask, the ticket shows it, Sign in opens the window without AI and its end answers it; the run's end clears it", async () => {
     const t = await ticket("Needs a sign-in");
     const calls = () => readFileSync(d.env.FAKE_ARGS_FILE, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
     const sent = existsSync(d.env.FAKE_ARGS_FILE) ? calls().length : 0;
@@ -457,6 +452,7 @@ describe("board browsers (/api/board-browsers)", () => {
     const pause = (await getTicket(t)).signInPause;
     expect(pause).toMatchObject({ browser: "everyday", browserName: "Everyday", site: "notion.so", siteName: "notion.so", url: "https://www.notion.so/login" });
     expect(Date.parse(pause.endsAt) - Date.parse(pause.since)).toBe(30 * 60_000);
+    expect(pause).toMatchObject({ again: false, window: null, windowSite: null, busyWith: [] });
 
     // The buttons are the user's; a wrong ticket or a bad body is refused.
     const done = "/api/board-browsers/everyday/sign-in-pause/done";
@@ -465,22 +461,25 @@ describe("board browsers (/api/board-browsers)", () => {
     expect((await user("POST", done, { slug: SLUG, ticket: "t_none" })).status).toBe(404);
     expect((await user("POST", "/api/board-browsers/everyday/sign-in-pause/open", { slug: SLUG, ticket: "t_none" })).status).toBe(404);
 
-    // Open window: the browser starts with a window at the sign-in page, though the paused run holds it.
+    // Sign in: the window without AI at the sign-in page, whatever the site, though the paused run holds the browser.
+    // The stub quits at once, as if the user quit that Chrome: the waiting call hears it and the banner goes.
     const before = d.chromeStarts().length;
-    await user("POST", "/api/board-browsers/everyday/sign-in-pause/open", { slug: SLUG, ticket: t });
-    await until(() => d.chromeStarts().length > before, 10_000, "a Chrome start with a window");
-    const shown = d.chromeStarts()[before];
-    expect(shown.some((a) => a.startsWith("--headless"))).toBe(false);
-    // An ordinary site: the normal window, with its port (Google's would be the window without AI).
-    expect(shown).toContain("--remote-debugging-port=0");
-    expect(shown[shown.length - 1]).toBe("https://www.notion.so/login");
-
-    // A waiting call answers as soon as the user presses Done, carry on; the ticket's banner goes.
     const waiting = d.api("POST", url, { token, waitMs: 20_000 });
-    await Bun.sleep(300);
-    expect((await user("POST", done, { slug: SLUG, ticket: t })).status).toBe(200);
+    await user("POST", "/api/board-browsers/everyday/sign-in-pause/open", { slug: SLUG, ticket: t });
     const answer = await waiting;
     expect(answer.data.state).toBe("done");
+    const shown = d.chromeStarts()[before];
+    expect(shown.some((a) => a.startsWith("--headless") || a.startsWith("--remote-debugging"))).toBe(false);
+    expect(shown[shown.length - 1]).toBe("https://www.notion.so/login");
+    expect((await getTicket(t)).signInPause).toBe(null);
+    // Still signed out: the task asks again, and its 30 minutes count from the first ask.
+    expect((await d.api("POST", url, { token, url: "https://www.notion.so/login", waitMs: 0 })).data.state).toBe("waiting");
+    expect((await getTicket(t)).signInPause).toMatchObject({ again: true, since: pause.since, endsAt: pause.endsAt });
+    // "I'm signed in" with no window open: the waiting call answers at once.
+    const second = d.api("POST", url, { token, waitMs: 20_000 });
+    await Bun.sleep(300);
+    expect((await user("POST", done, { slug: SLUG, ticket: t })).status).toBe(200);
+    expect((await second).data.state).toBe("done");
     expect((await getTicket(t)).signInPause).toBe(null);
     // Done again (from an old alert): a plain-words error the page can show.
     const again = await user("POST", done, { slug: SLUG, ticket: t });

@@ -37,9 +37,9 @@ const MAX_SITES: usize = 500;
 const BATCH: usize = 100;
 /// Session cookies (no expiry) are given this long, so they outlive the board browser's next close: the user's own
 /// Chrome keeps them across restarts too.
-const SESSION_DAYS: f64 = 30.0;
+pub(super) const SESSION_DAYS: f64 = 30.0;
 /// Seconds between 1601-01-01 (Chrome's cookie clock) and 1970-01-01.
-const WINDOWS_EPOCH_S: f64 = 11_644_473_600.0;
+pub(super) const WINDOWS_EPOCH_S: f64 = 11_644_473_600.0;
 const CDP_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Board browsers with a copy going on now: one copy per browser at a time.
@@ -221,7 +221,7 @@ pub(super) fn query(db: &Path, sql: &str) -> Result<Vec<Map<String, Value>>, Cop
     Ok(v.as_array().map(|a| a.iter().filter_map(|r| r.as_object().cloned()).collect()).unwrap_or_default())
 }
 
-fn sqlite3_bin() -> &'static str {
+pub(super) fn sqlite3_bin() -> &'static str {
     if Path::new("/usr/bin/sqlite3").exists() { "/usr/bin/sqlite3" } else { "sqlite3" }
 }
 

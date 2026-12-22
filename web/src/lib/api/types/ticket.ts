@@ -634,9 +634,15 @@ export interface SignInPause {
   /** The sign-in page's site ("notion.so") and how it reads ("WhatsApp"); null when unknown. */
   site: string | null;
   siteName: string;
-  /** The sign-in page Open window shows; null when unknown. */
+  /** The sign-in page Sign in opens; null when unknown. */
   url: string | null;
   since: string;
   /** When the run stops waiting (30 minutes after since). */
   endsAt: string;
+  /** It asked before, went on, and still sees the sign-in page. */
+  again?: boolean;
+  /** The sign-in window: queued behind the tasks in `busyWith` (titles), open at `windowSite`, or closing. */
+  window?: "queued" | "open" | "closing" | null;
+  windowSite?: string | null;
+  busyWith?: string[];
 }

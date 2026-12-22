@@ -302,19 +302,24 @@ impl Browsers {
             bb.remove(&id).await.map_err(be)?;
             return ctx.ok(view());
         }
+        // Look around (`open`: the normal window, tasks keep working) and Sign in to a site (`sign-in`: the window
+        // without AI, whatever the site; tasks wait until it closes).
         if p.len() == 3 && (p[2] == "open" || p[2] == "sign-in") && m == Method::POST {
             let b = body_or_empty(req).await?;
-            // `plain: true`: the window without AI for any site ("Site won't let you sign in?"). Without it, a site
-            // known to refuse sign-in under AI control (Google) gets that window too, any other the normal window.
-            let plain = match field(&b, "plain") {
-                None | Some(Value::Null) => false,
-                Some(Value::Bool(v)) => *v,
-                Some(_) => return Err(http(400, "plain must be true or false.")),
-            };
-            let (opened, message) = bb.open_window_as(&id, field(&b, "url").unwrap_or(&Value::Null), plain).await.map_err(be)?;
+            let (opened, message) = bb.open_window_as(&id, field(&b, "url").unwrap_or(&Value::Null), p[2] == "sign-in").await.map_err(be)?;
             return ctx.ok(merge(view(), json!({ "opened": opened, "message": message })));
         }
-        // The ticket's sign-in pause: "Open window" (the browser's window at the sign-in page) and "Done, carry on".
+        // Cancel: a window queued behind a working task won't open.
+        if p.len() == 3 && p[2] == "cancel-window" && m == Method::POST {
+            let cancelled = bb.cancel_window(&id);
+            return ctx.ok(merge(view(), json!({ "cancelled": cancelled })));
+        }
+        // "I'm signed in" on the browser's page (signed in by picture, no window open): every task waiting there.
+        if p.len() == 3 && p[2] == "signed-in" && m == Method::POST {
+            bb.signed_in(&id).map_err(be)?;
+            return ctx.ok(view());
+        }
+        // The ticket's sign-in pause: "Sign in" (the window without AI at the sign-in page) and "I'm signed in".
         if p.len() == 4 && p[2] == "sign-in-pause" && (p[3] == "open" || p[3] == "done") && m == Method::POST {
             let b = body_or_empty(req).await?;
             let s = |k: &str| field(&b, k).and_then(Value::as_str).unwrap_or("").to_string();

@@ -105,10 +105,10 @@ export function NewBrowserDialog({ importInto, onClose, onDone }: {
       madeNow = true;
       const list = [...ticked];
       const r = await api.copyLogins(id, profile, list);
-      let message = r.message;
+      const message = r.message;
       if (googleTicked) {
-        const o = await api.openBoardBrowser(id, GOOGLE_SIGN_IN);
-        message = `${message} ${o.message}`.trim();
+        // Its page says that the window is open and what closing it does.
+        await api.signInBoardBrowser(id, GOOGLE_SIGN_IN);
       }
       onDone(id, message, await api.browsers());
     } catch (e) {

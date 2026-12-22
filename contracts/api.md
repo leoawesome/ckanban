@@ -139,7 +139,9 @@ also has `pendingProposalId`, the card's id), `links`, `outputDir`, `shareJobs`,
 artifact URLs from the ticket's session, its huddle teammates' sessions (`huddle:@<handle>`) and its `ai` comments
 (`result`; label from the Markdown link text, else `claude.ai artifact`), plus its share links (`share`).
 `signInPause` is null unless its run (or a huddle helper working on it) waits in a sign-in pause:
-`{browser, browserName, site, siteName, url, since, endsAt}` (see Browsers and devices).
+`{browser, browserName, site, siteName, url, since, endsAt, again, window, windowSite, busyWith}` (see Browsers and
+devices). `again`: it asked before for this site and still sees the sign-in page. `window`: `null`, `"queued"` (behind
+the tasks titled in `busyWith`), `"open"` (at `windowSite`) or `"closing"` (the task carries on in a moment).
 
 ### Event stream
 
@@ -549,9 +551,11 @@ place in the device queue, whose device is named as the browser's id: `{usedBy: 
 waiting: <tasks in line>}`; `null` for a `shared` browser), and `signedInByHand` (sites the user signed in to by hand in
 its window, newest first: `[{site, at, loggedOut}]`, from `handSignIns` in the file, which the view doesn't show as is;
 `loggedOut` when the sign-in check now reads that site, or the site of its login page such as `accounts.google.com`
-for `google.com`, as `"out"`; `[]` when none), and `plainWindow` (`{since, waiting}` while the window without AI is open,
+for `google.com`, as `"out"`; `[]` when none), and `plainWindow` (`{since, closing, waiting}` while the window without AI is open,
 else `null`; `state` is then `"visible"`; `waiting` is the tasks holding the browser, which wait for that window to
-close: `holders`' entries with `title` and `board`). The sign-in check records one when, while the window is open (not a
+close: `holders`' entries with `title` and `board`; `closing`: it ends and the browser starts again), `signInPending`
+(the window of `windowPending` is a sign-in) and `signInWaits` (tasks waiting for a sign-in in it). A holder in a
+sign-in pause has `paused: true` (left out otherwise). The sign-in check records one when, while the window is open (not a
 task's hidden Chrome), a tab that showed a site's login page later shows that site signed in (a login page on
 `accounts.google.com` counts for `google.com` and its subdomains); that site's `"out"` entries in `sites` then read
 `"in"`. Site names and times only, never cookies. How these are first set is in
@@ -611,13 +615,16 @@ data-files.md (`board-browsers.json`, one-time setup); a new install starts with
   told once (an urgent notice on every channel that is on, linking to the ticket); after 30
   minutes the pause runs out and the run is told to stop as blocked; a run still holding it 3 minutes later is stopped
   by the board with a note. The run's end clears its pause. Only the site's name is logged, never the address.
-- Open window routing (open and sign-in take `{url?, plain?}`; `plain` not a boolean or null: 400): `plain: true`, or
-  a `url` on a site in `REFUSES_AI` (`browsers/sign_in_switch.rs`, today `google.com`, `openai.com` and `chatgpt.com`
-  with their subdomains, matched by sign-in family), opens the window without AI (below); anything else the normal window: the browser's Chrome with a
-  window and its port, so runs keep using it (a hidden Chrome is closed cleanly and started with a window; a window
-  already open is shown). `sign-in-pause/open` routes its sign-in page the same way. While a run that isn't paused
-  holds the browser, open waits (`windowPending`) and opens the window asked for (without AI and its page kept, or the
-  normal one) once the last holder lets go; for the window without AI this holds for a normal window runs joined too.
+  The end of the sign-in window answers `done` to every run in a pause on that browser, once the browser runs again; each
+  checks its own page. `site` is the run's own word only when `url` is on that site or a subdomain of it, else `url`'s
+  host, so the user reads the site the window opens at. A run that asks again for the same site (as shown, or as the run named it) within 10 minutes of a done answer gets `again: true` and
+  keeps the first ask's `since` and `endsAt`, so its 30 minutes don't start over.
+- Its two windows. sign-in (and `sign-in-pause/open`) always opens the window without AI (below), whatever the site.
+  open is Look around: the normal window, the browser's Chrome with a window and its port, so runs keep using it (a
+  hidden Chrome is closed cleanly and started with a window; a window already open is shown). While a run that isn't
+  paused holds the browser, both wait (`windowPending`) and the window asked for opens once the last such run lets go or
+  pauses; for a sign-in this holds for a normal window runs joined too. A queued sign-in isn't replaced by a Look
+  around. cancel-window drops the queued window (`cancelled: false` when none was).
 - Google sign-in switch (`browsers/sign_in_switch.rs`), while a normal window is open: the board keeps one connection
   to its Chrome, catches main-frame document requests to Google's sign-in pages on `accounts.google.com`
   (`/ServiceLogin*`, `/signin`, `/v3/signin/*`, `/signin/v2/*`, `/AddSession`, `/AccountChooser`, `/InteractiveLogin`;
@@ -627,20 +634,36 @@ data-files.md (`board-browsers.json`, one-time setup); a new install starts with
   names them (titles) with Continue (reopens without AI; those runs wait for it) and Go back (the previous page). Google's
   refusal page (`/v3/signin/rejected`, which comes without a page load) in such a tab sends it to the same page.
   The reopen is the window without AI below (the board's Chrome quits before the plain one starts).
-- The plain window (window without AI, `browsers/plain_window.rs`): Google refuses a sign-in in a Chrome with a debugging port ("This
-  browser or app may not be secure"), so open and sign-in routed to it (and the sign-in switch's reopen), when no run holds
-  the browser (runs in a sign-in pause don't count; the switch's Continue goes ahead anyway), close the browser's Chrome cleanly and start the same Chrome on the same
-  `--user-data-dir` with the same flags (`--use-mock-keychain` included) but no `--remote-debugging-port`, never
-  headless, at the given URL (else `startUrl`, else the last site, else Chrome's new tab page). 200 `opened: true`
-  once it started (a Chrome that can't start: 502). Asked again while open: 200, nothing new starts. While it is open:
-  claim and ensure wait up to 80 s for it to end, then 409 with words for the run (its tools pass them on: wait and
-  try again); DELETE 409; close ends it; the upkeep tick leaves it alone. It ends when its Chrome quits, when its
-  person-sized windows drop below the count seen in its first seconds after its first window showed (macOS window
-  list: the user closed the window), on close, or after 30 minutes; the board then quits that Chrome (SIGTERM), waits
-  until it is gone, starts the browser hidden as usual, and reads only the cookie names for `accounts.google.com`
-  (`Network.getCookies`): `SID` or `__Secure-1PSID` records `google.com` in `signedInByHand` and turns Google sites'
-  `"out"` in `sites` (and a Google `check`) to `"in"`. A window with the port that is already open (picked up after
-  a restart) is shown as before.
+- The plain window (window without AI, `browsers/plain_window.rs`): Google and others refuse a sign-in in a Chrome with a
+  debugging port ("This browser or app may not be secure"), so a sign-in (and the sign-in switch's reopen), when no run
+  holds the browser (runs in a sign-in pause don't count; the switch's Continue goes ahead anyway), closes the browser's
+  Chrome cleanly and starts the same Chrome on the same `--user-data-dir` with the same flags (`--use-mock-keychain`
+  included) but no `--remote-debugging-port`, never headless, at the given URL (else `startUrl`, else the last site, else
+  Chrome's new tab page). 200 `opened: true` once it started (a Chrome that can't start: 502). Asked again while open:
+  200, nothing new starts. While it is open: claim and ensure wait up to 80 s for it to end, then 409 with words for the
+  run (its tools pass them on: wait and try again); DELETE 409; the upkeep tick leaves it alone. It ends when its Chrome
+  quits, when its person-sized windows drop below the count seen in its first seconds after its first window showed
+  (macOS window list: the user closed the window; without that list, only the other ways), on close or `sign-in-pause/done`,
+  or after 30 minutes. The board then quits that Chrome (SIGTERM), waits until it is gone, keeps the logins (next
+  point), starts the browser hidden as usual and lets the waiting runs carry on. If that Chrome won't quit, the browser
+  isn't started, its `error` says so and the runs keep waiting; its logins are kept once it has quit, before the next
+  Chrome starts. Then it notes what was signed in: the asked site and
+  others with a login cookie saved since the window opened (names and dates only) go in `signedInByHand`, and their
+  `"out"` in `sites` and signed-out marks turn to `"in"`; `google.com` needs `SID` or `__Secure-1PSID`. A window with
+  the port that is already open (picked up after a restart) is shown as before.
+- Keeping logins (`browsers/keep_logins.rs`): Chrome drops cookies without an end date when it quits, so between those
+  two Chromes each of them gets an end date 30 days ahead, in one all-or-nothing `sqlite3` change to the browser's own
+  cookie file. It runs only once no live process has the folder's lock or uses the folder (at most 10 s wait), under the
+  browser's own turn, so no Chrome can start meanwhile. If it can't (still in use, locked, too slow, no `sqlite3`), the
+  file stays as it was, one log line says so, and the browser starts as usual (the same when the cookie file isn't where
+  Chrome keeps it). Cookie values are never read or logged.
+- The window and a board restart: `ckanban-sign-in-window.json` sits in the browser's folder from the window's start
+  until its logins are kept: `{since, site, windows}` (when it opened, the site, how many windows it counted), no login
+  data. An ordinary restart waits while a window is open or closing, at most 30 minutes from its opening (`waiting` in
+  `GET /api/restart` counts it). A board that starts and finds the file holds that browser as signing in from its first
+  moment (claim and ensure wait, `plainWindow` is set) and looks in the background: the window's Chrome still runs: it
+  is watched on, with its first `since`; none runs: the logins are kept, then the browser may start; the browser's own
+  Chrome runs, or the file is damaged: the file just goes.
 - close on a browser that isn't running: 200 `closed: true`. screen and input: 404 unknown, 409 when it isn't
   running or doesn't need sign-in; input checks its shape first (400 for a tap outside 0..1, an unknown key or type).
 - DELETE moves its folder out of `browsers/` at once and deletes it in the background.
@@ -718,14 +741,16 @@ a ticket's list, by `browsers` or by `chrome` (both 403 for a run, a huddle help
 | POST | `/api/board-browsers/:id/claim` | `{token}`: the run's secret from its `browser-mcp --claim` | 200 `{ok: true, port, single}` (`single`: one task at a time now) | 403 no live run has that secret, its run didn't pick this browser, or the browser is off its board's list, 404 unknown browser, 409 a `single` browser whose device the run's ticket doesn't hold, `BrowserError` when Chrome can't start |
 | POST | `/api/board-browsers/:id/tab` | `{token, target}`: the run's secret and the id of the tab its tools work in now (sent by `browser-mcp` when it selects a tab: on a shared browser only a tab it opened) | 200 `{ok: true}`; kept in memory until the run ends | 400 not a tab id, 403 no live run has that secret or its run didn't pick this browser |
 | POST | `/api/board-browsers/:id/sign-in-pause` | `{token, site?, url?, waitMs?}`: the run's secret from its `browser-mcp --claim`; `url` an http(s) sign-in page | 200 `{state: "waiting" \| "done" \| "expired", site, siteName, browser, waitedMs, url}` | 403 no live run has that secret or its run didn't pick this browser, 404 unknown browser |
-| POST | `/api/board-browsers/:id/sign-in-pause/open` | `{slug, ticket}`; user only | 200 `{ok: true, opened, message}` (`openWindow()` at the pause's page) | 400 bad slug or ticket, 403, 404 no pause of that ticket on this browser, `BrowserError` |
+| POST | `/api/board-browsers/:id/sign-in-pause/open` | `{slug, ticket}`; user only | 200 `{ok: true, opened, message}` (the window without AI at the pause's page) | 400 bad slug or ticket, 403, 404 no pause of that ticket on this browser, `BrowserError` |
 | POST | `/api/board-browsers/:id/sign-in-pause/done` | `{slug, ticket}`; user only | 200 `{ok: true}`: the run's waiting call answers `done` | 400, 403, 404 no pause of that ticket on this browser (`error`: "This task isn't waiting for a sign-in any more."); the end settles the ticket's sign-in alert |
 | POST | `/api/board-browsers` | `{name, note?, sharing?}`; user only | 200 `BrowsersView` plus `added` (new id) | 403, `BrowserError` status |
 | PATCH | `/api/board-browsers` | `{ownChrome: boolean}`; user only | 200 `BrowsersView` | 403, 400 |
 | PATCH | `/api/board-browsers/:id` | `{name?, keepRunning?, startUrl?, note?, sharing?, default?}`; user only | 200 `BrowsersView` | 403, `BrowserError` |
 | DELETE | `/api/board-browsers/:id` | user only | 200 `BrowsersView` | 403, 409 the only browser, `BrowserError` |
-| POST | `/api/board-browsers/:id/open` | `{url?}`; user only | 200 `BrowsersView` plus `openWindow()` result | 403, `BrowserError` |
-| POST | `/api/board-browsers/:id/sign-in` | same as open | same | same |
+| POST | `/api/board-browsers/:id/open` | `{url?}`; user only | Look around, the normal window: 200 `BrowsersView` plus `opened` and `message` | 403, `BrowserError` |
+| POST | `/api/board-browsers/:id/sign-in` | `{url?}`; user only | the window without AI: same as open | same |
+| POST | `/api/board-browsers/:id/cancel-window` | user only | 200 `BrowsersView` plus `cancelled`: the queued window won't open | 403, 404 unknown browser |
+| POST | `/api/board-browsers/:id/signed-in` | user only | 200 `BrowsersView`: every run waiting for a sign-in in it hears `done` | 403, 404 unknown browser or no run waits |
 | POST | `/api/board-browsers/:id/screen` | user only | 200 `image/jpeg` of the login tab, `cache-control: no-store`, header `x-page-site` | 403, `BrowserError` |
 | POST | `/api/board-browsers/:id/input` | tap or typing object passed to `BoardBrowsers.input`; user only | 200 `{ok: true}` | 403, `BrowserError` |
 | POST | `/api/board-browsers/:id/close` | user only | 200 `BrowsersView` plus `closed` and `message` | 403, 409 a run uses it, `BrowserError` |
@@ -816,7 +841,7 @@ deleted (`removed`). A sign-in alert (a task waited 2 minutes in a sign-in pause
 `<board>/<ticket>|signin:<browserId>`, one per browser, so two pauses on one ticket (its run and a huddle helper) are
 two alerts (kind `message`, told `direct`), message item `{key, board, boardName, ticketId, title}` and a top-level
 `signIn: {browserId, browserName, site}` on the message (and on its card). It is sent only while the pause still waits.
-When that browser's pause ends (Done, carry on; the 30-minute stop; its run ends) it settles as `stopped` (record
+When that browser's pause ends (the sign-in window closed or I'm signed in; the 30-minute stop; its run ends) it settles as `stopped` (record
 closed `cleared`: "No longer waiting" on Alerts and Details), or `opened` when the ticket is opened. Alerts
 from before per-browser keys (`<board>/<ticket>|signin`) settle once the ticket waits on no sign-in. Older sign-in
 alerts still have `items: []` and no `signIn`, and stay alerts about no ticket.
@@ -2401,7 +2426,7 @@ Run facts the contract tests pin down (`test/contract/runs-*.test.ts`):
     backstop or Restart now: new work waits, except replies to messages the user types, and the daemon exits once no
     run is active, at most 2 minutes later; runs cut off carry on after the restart).
   - `pending`: true only while holding (it no longer means "a restart is wanted": `mode` says that).
-  - `waiting`: the work active now (runs, huddle helpers mid-turn, quick chat replies); updated while a restart waits.
+  - `waiting`: the work active now (runs, huddle helpers mid-turn, quick chat replies, open sign-in windows); updated while a restart waits.
   - `since`: when the restart was asked for; `holdAt`: when a quiet wait turns into holding (`since` + 6 hours,
     `RESTART_QUIET_MAX_MS`; `CKANBAN_RESTART_QUIET_MAX_MS` overrides it, for tests). ISO strings, null without one.
   - Requests while one waits merge into it; Restart now and the backstop win over a quiet wait.

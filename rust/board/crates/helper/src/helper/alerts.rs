@@ -369,7 +369,7 @@ fn pass(newest: &[Msg], recs: &[Rec], now: f64, title: &dyn Fn(&str, &str) -> Op
                 if g.practice {
                     row.insert("practice".into(), true.into());
                 }
-                // A sign-in alert: its browser, for the card's Open window and Signed in, carry on.
+                // A sign-in alert: its browser, for the card's Sign in and I'm signed in.
                 if let Some(by) = g.alert.get("by") {
                     row.insert("by".into(), by.clone());
                 }

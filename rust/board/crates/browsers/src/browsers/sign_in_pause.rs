@@ -1,11 +1,16 @@
 //! Sign-in pause: a run's tab in a board browser reached a sign-in page it can't pass, so the run asks the user and
 //! waits (`browser_ask_sign_in` in the run's browser tools, `POST /api/board-browsers/:id/sign-in-pause`). The ticket
-//! shows a banner and a chat card ("Sign in to <site> in <browser>", Open window / Done, carry on) and its card a chip.
+//! shows a banner and a chat card ("Sign in to <site>", with Sign in) and its card a chip.
 //!
 //! - The run's tools wait in calls of at most `PAUSE_WAIT_MS` each and call again, so no AI's tool time limit cuts a
 //!   call off; each call keeps the run's hold on the browser (a paused run never lets go for being idle).
-//! - "Open window" opens the browser's own window at the sign-in page even while the paused run holds it (only runs
-//!   that aren't paused keep it shut). "Done, carry on" ends the wait: the run's tools reload its page and go on.
+//! - "Sign in" opens the window without AI (`plain_window.rs`) at the sign-in page, whatever the site, even while the
+//!   paused run holds the browser. A run that is working in it is never cut off: the window is queued, the banner names
+//!   that run's task, and Cancel (`cancel_window`) drops it.
+//! - Closing that window, quitting it or "I'm signed in" ends the sign-in: once the browser runs again, every run
+//!   paused on it goes on (`finish_pauses`), reloads its own page and checks it.
+//! - A run that still sees the site's sign-in page asks again: the banner says it is still signed out (`Pause::again`),
+//!   and the 30 minutes go on counting from its first ask.
 //! - After `PAUSE_NOTIFY_MS` the user is told once (the board's notify path: phone, the Mac). After
 //!   `PAUSE_LIMIT_MS` the pause ends and the run is told to stop as needing the user; a run still holding it
 //!   `PAUSE_GRACE_MS` later is stopped by the board (`PauseHooks::expired`), so a pause always ends.
@@ -18,7 +23,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::{BoardBrowsers, BrowserError, Holder, Mode, err};
+use super::{BoardBrowsers, BrowserError, Holder, err};
 use crate::browsers::sign_in;
 
 /// How long the user waits before a reminder goes out.
@@ -29,6 +34,9 @@ pub const PAUSE_LIMIT_MS: f64 = 30.0 * 60_000.0;
 pub const PAUSE_GRACE_MS: f64 = 3.0 * 60_000.0;
 /// One wait call's longest wait (the run calls again): as long as `take_devices` waits in line.
 pub const PAUSE_WAIT_MS: f64 = 4.0 * 60_000.0;
+/// A run asking for the same site again within this long after it was told to go on never got in: the same sign-in goes
+/// on (`Pause::again`). Later than that it worked signed in for a while, so it is a new one.
+const AGAIN_MS: f64 = 10.0 * 60_000.0;
 /// The longest sign-in page address kept (longer ones are left out; the window opens at the site instead).
 const URL_MAX: usize = 4000;
 
@@ -36,7 +44,7 @@ const URL_MAX: usize = 4000;
 pub enum PauseState {
     /// Waiting for the user.
     Waiting,
-    /// The user pressed "Done, carry on": the run's next call hears it.
+    /// The user finished signing in: the run's next call hears it.
     Done,
     /// Nobody came within `PAUSE_LIMIT_MS`: the run's next call is told to stop.
     Expired,
@@ -61,12 +69,20 @@ pub struct Pause {
     pub holder: Holder,
     pub browser: String,
     pub browser_name: String,
-    /// The sign-in page's site ("notion.so"), when known.
+    /// The site the user is asked to sign in to ("notion.so"), when known: never another one than `url`'s (`shown_site`).
     pub site: Option<String>,
-    /// The sign-in page, where "Open window" opens. Kept in memory only, never logged.
+    /// The site the run named, only to know the same sign-in when it asks again.
+    pub named: Option<String>,
+    /// The sign-in page, where "Sign in" opens. Kept in memory only, never logged.
     pub url: Option<String>,
-    /// When it started (the board's clock, ms).
+    /// When it started (the board's clock, ms); kept when the run asks again for the same site.
     pub since: f64,
+    /// When the run asked this time: the reminder counts from here.
+    pub asked: f64,
+    /// It asked before, went on, and still sees the sign-in page.
+    pub again: bool,
+    /// When the user finished (state `Done`).
+    pub done_at: f64,
     pub state: PauseState,
     /// The 2-minute reminder went out.
     pub notified: bool,
@@ -121,6 +137,16 @@ fn clean_site(v: Option<&str>) -> Option<String> {
     sign_in::site_of(&full).filter(|s| s.len() <= 100)
 }
 
+/// The site the user is shown for a sign-in at `url`: the run's own word for it (`named`) only when the address is that
+/// site or one of its subdomains ("notion.so" at login.notion.so), else the address's. A page can trick a run into
+/// naming another site, and the window opens at the address.
+fn shown_site(named: Option<&str>, url: Option<&str>) -> Option<String> {
+    use super::super::login_health::site_key;
+    let Some(at) = url.and_then(sign_in::site_of) else { return named.map(str::to_string) };
+    // The same registrable name too, so "com" or "co.uk" never stands for a site.
+    Some(named.filter(|n| sign_in::in_family(&at, n) && site_key(&at) == site_key(n)).map_or(at.clone(), str::to_string))
+}
+
 impl BoardBrowsers {
     /// The board's answers to pauses (the ticket's card, the reminder, the stop at the end).
     pub fn set_pause_hooks(&self, hooks: PauseHooks) {
@@ -159,19 +185,20 @@ impl BoardBrowsers {
     /// The run's tools ask the user to sign in, and wait (`browser_ask_sign_in`): starts the pause (or goes on with the
     /// run's pause already open) and waits until the user is done, the pause runs out, or `wait_ms` (at most
     /// `PAUSE_WAIT_MS`) passes. `{state: waiting|done|expired, site, siteName, browser, waitedMs, url}`. After a done
-    /// answer the next ask starts a new pause; the 30-minute limit is the run's: once expired, every later ask is
+    /// answer the next ask starts a new pause (for the same site it goes on from the first ask); the 30-minute limit is the run's: once expired, every later ask is
     /// answered "expired", and an ask after the run was told stops it (`PauseHooks::expired`). Only the secret
     /// `grant` gave a run that picked the browser works.
     pub async fn ask_sign_in(self: &Arc<Self>, token: &str, id: &str, site: Option<&str>, url: Option<&str>, wait_ms: f64) -> Result<Value, BrowserError> {
         let url = clean_url(url);
-        let site = clean_site(site).or_else(|| url.as_deref().and_then(sign_in::site_of));
+        let named = clean_site(site);
+        let site = shown_site(named.as_deref(), url.as_deref());
         let started = {
             let mut s = self.state.lock();
             let Some((key, g)) = s.grants.iter().find(|(_, g)| !token.is_empty() && g.token == token).map(|(k, g)| (k.clone(), g.clone())) else {
                 return Err(err(403, "Only the browser tools of a task that picked this browser can ask for a sign-in."));
             };
             if g.holder.kind == "chat" {
-                return Err(err(403, "Quick chats have no sign-in banner. Ask the user to sign in from Browsers, Open window."));
+                return Err(err(403, "Quick chats have no sign-in banner. Ask the user to sign in from Browsers, Sign in to a site."));
             }
             if !g.ids.contains(id) {
                 return Err(err(403, "This task didn't pick this browser."));
@@ -188,11 +215,11 @@ impl BoardBrowsers {
                 (key, None, answered)
             } else if old.is_some_and(|(b, st, _)| b && st == PauseState::Waiting) {
                 let p = s.pauses.get_mut(&key).expect("checked");
-                // A later ask may know the page better.
-                if p.url.is_none() {
+                // A later ask may know the page better: its address and site change together.
+                if p.url.is_none() && url.is_some() {
                     p.url = url.clone();
-                }
-                if p.site.is_none() {
+                    p.site = site.clone();
+                } else if p.site.is_none() {
                     p.site = site.clone();
                 }
                 (key, None, false)
@@ -200,7 +227,25 @@ impl BoardBrowsers {
                 // Done, not read yet: answered below without waiting.
                 (key, None, false)
             } else {
-                let p = Pause { key: key.clone(), holder: g.holder.clone(), browser: id.to_string(), browser_name: name, site: site.clone(), url: url.clone(), since: now, state: PauseState::Waiting, notified: false, answered: false, stopped: false };
+                let key_of = |s: &Option<String>| s.as_deref().map(super::super::login_health::site_key);
+                let before = s.pauses.get(&key).filter(|p| p.browser == id && p.state == PauseState::Done && now - p.done_at < AGAIN_MS && (key_of(&p.site) == key_of(&site) || (named.is_some() && key_of(&p.named) == key_of(&named)))).map(|p| p.since);
+                let p = Pause {
+                    key: key.clone(),
+                    holder: g.holder.clone(),
+                    browser: id.to_string(),
+                    browser_name: name,
+                    site: site.clone(),
+                    named: named.clone(),
+                    url: url.clone(),
+                    since: before.unwrap_or(now),
+                    asked: now,
+                    again: before.is_some(),
+                    done_at: 0.0,
+                    state: PauseState::Waiting,
+                    notified: false,
+                    answered: false,
+                    stopped: false,
+                };
                 s.pauses.insert(key.clone(), p.clone());
                 (key, Some(p), false)
             }
@@ -222,6 +267,12 @@ impl BoardBrowsers {
         if let Some(p) = started {
             self.sign_in_pause_started(id, p.site.as_deref());
             self.pause_changed(&p);
+            // The last working run stopped here: a window queued behind it opens now.
+            let open = {
+                let s = self.state.lock();
+                s.in_use_unpaused(id) == 0 && s.pending.contains_key(id)
+            };
+            self.after_drop(open.then(|| id.to_string()).into_iter().collect(), true);
         }
         let wait = Duration::from_millis(wait_ms.clamp(0.0, PAUSE_WAIT_MS) as u64);
         let end = tokio::time::Instant::now() + wait;
@@ -280,9 +331,21 @@ impl BoardBrowsers {
         self.pause_for(slug, ticket, id).is_some()
     }
 
-    /// The ticket view's `signInPause`: `{browser, browserName, site, siteName, url, since, endsAt}`, None without one.
+    /// The ticket view's `signInPause`: `{browser, browserName, site, siteName, url, since, endsAt, again, window,
+    /// windowSite, busyWith}`, None without one. `window`: null (none asked for), `queued` (it opens once the tasks in
+    /// `busyWith`, by title, are done with the browser), `open` or `closing` (the browser starts again, then the run
+    /// goes on). `windowSite`: the site that window opened at.
     pub fn sign_in_pause_view(&self, slug: &str, ticket: &str) -> Option<Value> {
         let p = self.pause_for(slug, ticket, None)?;
+        let (window, at) = {
+            let s = self.state.lock();
+            match s.plain.get(&p.browser) {
+                Some(w) => (Some(if w.done { "closing" } else { "open" }), w.site.clone()),
+                None => (s.pending.get(&p.browser).filter(|w| w.plain).map(|_| "queued"), None),
+            }
+        };
+        // Titles are read from the few holders' tickets, outside the lock.
+        let busy = if window == Some("queued") { self.holder_titles(&p.browser, true) } else { Vec::new() };
         let iso = |ms: f64| ckanban_core::time::iso(ms.max(0.0));
         Some(json!({
             "browser": p.browser,
@@ -292,39 +355,106 @@ impl BoardBrowsers {
             "url": p.url,
             "since": iso(p.since),
             "endsAt": iso(p.since + PAUSE_LIMIT_MS),
+            "again": p.again,
+            "window": window,
+            "windowSite": at.map(|s| sign_in::site_name(Some(&s))),
+            "busyWith": busy,
         }))
     }
 
-    /// "Done, carry on": the ticket's pause on this browser ends, its run's tools reload the page and go on.
+    /// The runs waiting for a sign-in in this browser.
+    fn waiting_pauses(&self, id: &str) -> Vec<Pause> {
+        self.state.lock().pauses.values().filter(|p| p.browser == id && p.state == PauseState::Waiting).cloned().collect()
+    }
+
+    /// The browser's window was queued, opened, is closing or was dropped: its waiting tasks' banners show it.
+    pub(super) fn pauses_touched(&self, id: &str) {
+        for p in self.waiting_pauses(id) {
+            self.pause_changed(&p);
+        }
+    }
+
+    /// Who uses a browser changed: banners that name the task a queued sign-in waits for.
+    pub(super) fn queue_touched(&self) {
+        let ids: Vec<String> = self.state.lock().pending.iter().filter(|(_, w)| w.plain).map(|(id, _)| id.clone()).collect();
+        for id in ids {
+            self.pauses_touched(&id);
+        }
+    }
+
+    /// Under the lock: the sign-in is over for every run paused on this browser; each hears it on its next call.
+    pub(super) fn finish_pauses(s: &mut super::State, id: &str, now: f64) -> Vec<Pause> {
+        s.pauses
+            .values_mut()
+            .filter(|p| p.browser == id && p.state == PauseState::Waiting)
+            .map(|p| {
+                p.state = PauseState::Done;
+                p.done_at = now;
+                p.clone()
+            })
+            .collect()
+    }
+
+    /// Under the lock: `p` ended (its run ended or its time ran out): a sign-in window still queued for it goes, unless
+    /// another run waits for a sign-in in that browser too.
+    pub(super) fn drop_pending_of(s: &mut super::State, p: &Pause) {
+        let mine = s.pending.get(&p.browser).is_some_and(|w| w.by.as_deref() == Some(p.key.as_str()));
+        let others = s.pauses.values().any(|q| q.key != p.key && q.browser == p.browser && q.state == PauseState::Waiting);
+        if mine && !others {
+            s.pending.remove(&p.browser);
+        }
+    }
+
+    /// Cancel: drops the window queued behind a working task. False when none is queued.
+    pub fn cancel_window(&self, id: &str) -> bool {
+        if self.state.lock().pending.remove(id).is_none() {
+            return false;
+        }
+        self.note(id, "the queued window was cancelled by the user");
+        (self.on_change)();
+        self.pauses_touched(id);
+        true
+    }
+
+    /// "I'm signed in" on a task: `signed_in` for its browser. 404 once the task no longer waits.
     pub fn sign_in_done(&self, slug: &str, ticket: &str, id: &str) -> Result<(), BrowserError> {
-        let p = {
+        if self.pause_for(slug, ticket, Some(id)).is_none() {
+            return Err(err(404, "This task isn't waiting for a sign-in any more."));
+        }
+        self.signed_in(id)
+    }
+
+    /// "I'm signed in": the sign-in window is quit and every run paused on the browser goes on once it runs again
+    /// (`end_plain`). With no sign-in window open (signed in by picture, or while looking around) they go on at once.
+    pub fn signed_in(&self, id: &str) -> Result<(), BrowserError> {
+        if self.close_plain(id) {
+            self.note(id, "sign-in: the user says they are signed in");
+            return Ok(());
+        }
+        let done = {
             let mut s = self.state.lock();
-            let key = s
-                .pauses
-                .iter()
-                .find(|(_, p)| p.state == PauseState::Waiting && p.holder.slug == slug && p.holder.id == ticket && p.browser == id)
-                .map(|(k, _)| k.clone());
-            let Some(key) = key else { return Err(err(404, "This task isn't waiting for a sign-in any more.")) };
-            let p = s.pauses.get_mut(&key).expect("found");
-            p.state = PauseState::Done;
-            p.clone()
+            let done = Self::finish_pauses(&mut s, id, (self.d.now)());
+            if !done.is_empty() && s.pending.get(id).is_some_and(|w| w.plain) {
+                s.pending.remove(id);
+            }
+            done
         };
-        self.note(id, &format!("sign-in: the user says they signed in to {}", p.site_name()));
-        // Their plain window is quit, and the browser starts again with its port for the task.
-        self.close_plain(id);
-        self.pause_changed(&p);
+        if done.is_empty() {
+            return Err(err(404, "No task is waiting for a sign-in in this browser."));
+        }
+        self.note(id, "sign-in: the user says they are signed in");
+        (self.on_change)();
+        for p in &done {
+            self.pause_changed(p);
+        }
         Ok(())
     }
 
-    /// "Open window": the browser's own window, at the sign-in page (the site's home page when the page isn't known).
+    /// "Sign in": the window without AI at the sign-in page (the site's home page when the page isn't known).
     pub async fn sign_in_open(self: &Arc<Self>, slug: &str, ticket: &str, id: &str) -> Result<(bool, String), BrowserError> {
         let Some(p) = self.pause_for(slug, ticket, Some(id)) else { return Err(err(404, "This task isn't waiting for a sign-in any more.")) };
         let page = p.url.clone().or(p.site.as_ref().map(|s| format!("https://{s}/")));
-        let visible = self.state.lock().rt(id).is_some_and(|r| r.mode == Mode::Visible);
-        if !visible {
-            self.note(id, "sign-in: opening its window for a paused task (its hidden Chrome closes first; the task's tab reopens when it carries on)");
-        }
-        self.open_window(id, &page.map(Value::String).unwrap_or(Value::Null)).await
+        self.open_window_for(id, &page.map(Value::String).unwrap_or(Value::Null), true, Some(p.key)).await
     }
 
     /// Each upkeep tick: the 2-minute reminder, the 30-minute end, and the stop of a run that didn't end by itself.
@@ -335,7 +465,7 @@ impl BoardBrowsers {
             let mut s = self.state.lock();
             for p in s.pauses.values_mut() {
                 let age = now - p.since;
-                if p.state == PauseState::Waiting && !p.notified && age >= PAUSE_NOTIFY_MS && age < PAUSE_LIMIT_MS {
+                if p.state == PauseState::Waiting && !p.notified && now - p.asked >= PAUSE_NOTIFY_MS && age < PAUSE_LIMIT_MS {
                     p.notified = true;
                     remind.push(p.clone());
                 }
@@ -343,6 +473,9 @@ impl BoardBrowsers {
                     p.state = PauseState::Expired;
                     ended.push(p.clone());
                 }
+            }
+            for p in &ended {
+                Self::drop_pending_of(&mut s, p);
             }
             let late: Vec<String> = s.pauses.iter().filter(|(_, p)| p.state != PauseState::Waiting && now - p.since >= PAUSE_LIMIT_MS + PAUSE_GRACE_MS).map(|(k, _)| k.clone()).collect();
             for k in late {
@@ -386,7 +519,11 @@ mod tests {
     const ID: &str = "biz-whatsapp";
 
     async fn board(d: &std::path::Path, clock: Arc<Mutex<f64>>, started: Arc<Mutex<Vec<Vec<String>>>>) -> Arc<BoardBrowsers> {
-        let bb = BoardBrowsers::new(d, Arc::new(|| {}), running_deps(d, clock, started));
+        let mut deps = running_deps(d, clock, started);
+        // A window the stand-in Chrome opens stays open.
+        let alive = deps.alive.clone();
+        deps.alive = Arc::new(move |pid| pid == 4_000_000 || alive(pid));
+        let bb = BoardBrowsers::new(d, Arc::new(|| {}), deps);
         bb.init().await;
         bb
     }
@@ -431,8 +568,8 @@ mod tests {
         assert_eq!(v["url"], "https://www.notion.so/login");
         assert!(bb.sign_in_pause_view("b", "t2").is_none());
 
-        // Open window doesn't wait for the paused run: its hidden Chrome closes and one starts with a window at the
-        // sign-in page (the test's stand-in Chrome doesn't come up again: 502).
+        // Sign in doesn't wait for the paused run: its hidden Chrome closes and one starts with a window at the
+        // sign-in page.
         assert!(started.lock().is_empty());
         let _ = bb.sign_in_open("b", "t1", ID).await;
         assert!(!bb.view().0[0]["windowPending"].as_bool().unwrap(), "not left waiting for the paused run");
@@ -473,7 +610,7 @@ mod tests {
         assert!(!bb.state.lock().pauses.contains_key("b/t2"));
     }
 
-    /// Two calls waiting at once (a retried call) both hear "Done, carry on".
+    /// Two calls waiting at once (a retried call) both hear "I'm signed in".
     #[tokio::test]
     async fn two_waiting_calls_both_hear_done() {
         let d = tempfile::tempdir().unwrap();
@@ -490,7 +627,7 @@ mod tests {
         }
     }
 
-    /// "Done, carry on" answers the waiting call at once; the run's end clears its pause.
+    /// "I'm signed in" answers the waiting call at once; the run's end clears its pause.
     #[tokio::test]
     async fn done_wakes_the_waiting_call_and_the_runs_end_clears_the_pause() {
         let d = tempfile::tempdir().unwrap();

@@ -6,12 +6,13 @@
 // follow-up, a main ticket woken again from its saved events. See contracts/api.md (System: /api/restart) and
 // contracts/data-files.md (ticket.md, comments.jsonl).
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Daemon, until } from "./daemon";
 import { startAgentDaemon as startDaemon } from "./huddle-bots";
 import { parseTicketFile, readJsonl } from "./files";
+import { asUser } from "./user-browser";
 import { events, Scripts, scriptDir, startedFeature, running, sessionSaved, settled, view } from "./runs";
 
 let d: Daemon;
@@ -227,4 +228,57 @@ describe("runs cut off by a daemon stop resume after the next start", () => {
     expect(wake.ticket).toBe(`${SLUG}/${main.id}`);
     expect(wake.prompt ?? "").toContain(NOTE);
   }, 600_000);
+});
+
+// A stand-in Chrome that stays open as a window without a port, with Chrome's lock on its folder; the browser's own
+// start (with a port) exits at once.
+const WINDOW_CHROME = `#!/bin/sh
+for a in "$@"; do
+  case "$a" in
+    --remote-debugging*) exit 1 ;;
+    --user-data-dir=*) dir="\${a#--user-data-dir=}" ;;
+  esac
+done
+ln -sfn "mac-$$" "$dir/SingletonLock"
+echo $$ > "$dir/window-pid"
+while :; do sleep 0.2; done
+`;
+
+describe("a sign-in window and the restart", () => {
+  test("a killed daemon's window goes on after the next start; an ordinary restart waits until it is over", async () => {
+    root = mkdtempSync(join(tmpdir(), "ck-contract-restart-"));
+    const chrome = join(root, "window-chrome");
+    writeFileSync(chrome, WINDOW_CHROME);
+    chmodSync(chrome, 0o755);
+    d = await startDaemon({ env: { CKANBAN_CHROME_BIN: chrome } });
+    const browser = async () => (await d.api("GET", "/api/board-browsers")).data.boardBrowsers[0];
+    await until(async () => !!(await browser()), WAIT, "the Everyday browser");
+    const { id } = await browser();
+    const folder = join(d.home, "browsers", id);
+    const marker = join(folder, "ckanban-sign-in-window.json");
+    expect((await asUser(d.url, "POST", `/api/board-browsers/${id}/sign-in`, { url: "example.com/login" })).status).toBe(200);
+    await until(() => existsSync(join(folder, "window-pid")), WAIT, "the window");
+    const pid = Number(readFileSync(join(folder, "window-pid"), "utf8"));
+    try {
+      const { since } = (await browser()).plainWindow;
+      expect(JSON.parse(readFileSync(marker, "utf8"))).toMatchObject({ site: "example.com" });
+
+      d.kill("SIGKILL");
+      await d.exited();
+      await d.respawn();
+      expect((await browser()).plainWindow).toMatchObject({ since, closing: false });
+      process.kill(pid, 0);
+
+      expect((await d.api("POST", "/api/restart", {})).data).toEqual({ running: 1, alreadyPending: false });
+      expect(await Promise.race([d.exited(), Bun.sleep(1_500).then(() => "still running")])).toBe("still running");
+      expect((await d.api("GET", "/api/restart")).data).toMatchObject({ mode: "quiet", waiting: 1 });
+
+      expect((await asUser(d.url, "POST", `/api/board-browsers/${id}/close`, {})).status).toBe(200);
+      expect(await Promise.race([d.exited(), Bun.sleep(WAIT).then(() => "still running")])).toBe(0);
+      expect(existsSync(marker)).toBe(false);
+      expect(() => process.kill(pid, 0)).toThrow();
+    } finally {
+      try { process.kill(pid); } catch {}
+    }
+  }, 300_000);
 });

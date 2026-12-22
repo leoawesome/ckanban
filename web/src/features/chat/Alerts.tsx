@@ -129,8 +129,8 @@ export function AlertsPage({ onBack, onSetupPush, backText = "Board" }: { onBack
 /**
  * One alert still waiting: its full text, board, how long it waited (red) and reminders; Open ticket and ⋯ (Stop
  * reminders, Not urgent, Details). An alert about no ticket (practice, "Browser logged out") has Stop reminders as its
- * main button and no board in its line. A sign-in alert names its task and has Open window, Open task and Signed in,
- * carry on (after which the server moves it to Handled).
+ * main button and no board in its line. A sign-in alert names its task and has Open task and Sign in (I'm signed in
+ * while the window is open, after which the server moves it to Handled).
  */
 function WaitingCard({ card: c, now, onDone, fromInbox, onNavigate }: { card: AlertCard; now: number; onDone: () => void; fromInbox: boolean; onNavigate?: () => void }) {
   const [busy, setBusy] = useState<"got-it" | "not-urgent" | null>(null);
@@ -186,14 +186,14 @@ function WaitingCard({ card: c, now, onDone, fromInbox, onNavigate }: { card: Al
           {reminded && <> · {reminded}</>}
         </p>
         {signInCard && c.title && <p className="alert-task"><span>Task:</span> {c.title}</p>}
+        {sign.words && !sign.gone && <p className="alert-task" role="status"><b>{sign.words.title}.</b> {sign.words.text}</p>}
         {(sign.gone ?? sign.failed) && <p className="alert-gone" role="alert">{sign.gone ?? sign.failed}</p>}
       </div>
       <div className="alert-acts">
         {signInCard ? (
           <>
-            {!sign.gone && <button className="btn" disabled={off || !signIn} onClick={() => void sign.openWindow()}>{sign.busy === "window" ? "Opening…" : "Open window"}</button>}
             <button className={`btn${sign.gone ? " primary alert-open" : ""}`} data-alert-control={c.id} onClick={open}>Open task</button>
-            {!sign.gone && <button className="btn primary alert-open" disabled={off || !signIn} onClick={() => void sign.carryOn()}>{sign.busy === "carry" ? "Carrying on…" : "Signed in, carry on"}</button>}
+            {!sign.gone && <button className={`btn${sign.primary ? " primary" : ""} alert-open`} disabled={off || sign.off || !signIn} onClick={() => void sign.act()}>{sign.label}</button>}
           </>
         ) : solo ? (
           <button className="btn primary alert-open" disabled={off} onClick={() => void stop("got-it")}>{busy === "got-it" ? "Stopping…" : "Stop reminders"}</button>

@@ -348,10 +348,15 @@ routes.
 - `own_chrome.rs`: the board's own copy of Chrome ("Board Chrome", `<data>/browser-chrome/<version>/`), a renamed
   clone board browsers run from, so the Dock's Chrome icon never wakes a hidden board browser instead of the user's
   Chrome. Logins use `--use-mock-keychain`, since the copy is signed for this Mac only.
-- `plain_window.rs` (a child module of `board_browsers.rs`): Open window with no task holding the browser opens its
-  profile as a plain window (no debugging port: Google refuses a sign-in in a Chrome with one); tasks wait, and the
-  browser starts again as usual once the window is closed, quit or Close window is pressed; Google's sign-in cookie
-  then shows `google.com` signed in.
+- `plain_window.rs` (a child module of `board_browsers.rs`): every Sign in opens the browser's profile as a plain
+  window (no debugging port: sites refuse a sign-in in a Chrome with one); tasks wait, and once the window is closed,
+  quit or I'm signed in is pressed, the logins are kept, the browser starts again as usual and the tasks that waited for
+  a sign-in carry on. Look around (`open_window`) is the normal window, which tasks keep using. An ordinary restart
+  waits for an open window (`restart_busy`). A marker in the folder (`ckanban-sign-in-window.json`) lets the next board go
+  on with the window, or keep its logins, before anything else starts the browser (`hold_marked`, `recover_plain`).
+- `keep_logins.rs`: between those two Chromes, cookies without an end date get 30 days (Chrome drops them when it quits);
+  called at the window's end, or before the next Chrome start when the marker is still there, once no process uses the
+  profile. Never reads values.
 - `sign_in_pause.rs` (a child module of `board_browsers.rs`): a run's tab hit a sign-in page and it waits for the user
   (`ask_sign_in`, the ticket's banner, the 2-minute notice, the 30-minute end; `sign_in_pause_started` is the hook for
   "a pause started").

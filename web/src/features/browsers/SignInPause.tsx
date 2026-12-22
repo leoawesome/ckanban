@@ -1,68 +1,86 @@
 // A task waiting for the user to sign in to a site in a board browser (Ticket.signInPause): the banner on top of the
-// ticket, the same card in its chat, and the chip on its board card. Its own file, apart from the ticket page's other
-// banners, so other work on the ticket page doesn't clash with it.
-import { useState } from "react";
+// ticket, the same card in its chat, the buttons an alert shows, and the chip on its board card. Its own file, apart
+// from the ticket page's other banners, so other work on the ticket page doesn't clash with it.
+import { useEffect, useRef, useState } from "react";
 import { api, type Ticket } from "../../lib/api";
 import { GlobeIcon } from "../../components/icons";
 import { useNow } from "../../hooks/useNow";
+import { usePhone } from "../../hooks/usePhone";
+import { machine } from "../../lib/host";
 import { heldFor } from "../helper/Needs";
+import { signInWords } from "./signInWords";
 
-/** "Sign in to notion.so in “Everyday”": the one line the banner, the chat card and the notice share. */
-export function signInLine(p: NonNullable<Ticket["signInPause"]>): string {
-  return `Sign in to ${p.siteName} in “${p.browserName}”`;
+type Pause = NonNullable<Ticket["signInPause"]>;
+
+/** How long "The task is carrying on" stays after the sign-in ended. */
+const DONE_MS = 8000;
+
+/**
+ * The pause to show: the ticket's own, or for a moment after its window closed the last one, as done. A wait that ended
+ * another way (its 30 minutes ran out, the run stopped) just goes.
+ */
+function useShownPause(ticket: Ticket): { pause: Pause | null; done: boolean } {
+  const pause = ticket.signInPause ?? null;
+  const last = useRef<Pause | null>(null);
+  const [over, setOver] = useState<Pause | null>(null);
+  const running = ticket.status === "in_progress";
+  useEffect(() => {
+    if (pause) {
+      last.current = pause;
+      setOver(null);
+      return;
+    }
+    const was = last.current;
+    last.current = null;
+    if (!was || !running || (was.window !== "open" && was.window !== "closing") || Date.now() >= Date.parse(was.endsAt)) return;
+    setOver(was);
+    const t = setTimeout(() => setOver(null), DONE_MS);
+    return () => clearTimeout(t);
+  }, [pause, running]);
+  return pause ? { pause, done: false } : { pause: running ? over : null, done: true };
 }
 
 /**
- * The banner (`place` "banner", on top of the ticket) or the chat card (`place` "chat"): what to do, Open window (the
- * board browser's own window at the sign-in page) and Done, carry on (the task reloads its page and goes on).
+ * The banner (`place` "banner", on top of the ticket) or the chat card (`place` "chat"). One button at a time: Sign in
+ * (the sign-in window at the site's page), Cancel while that window waits for a working task, I'm signed in while it is
+ * open (closing the window does the same).
  */
 export function SignInPauseBanner({ slug, ticket, onError, place = "banner" }: {
   slug: string; ticket: Ticket; onError: (msg: string) => void; place?: "banner" | "chat";
 }) {
   useNow();
-  const p = ticket.signInPause;
-  const [busy, setBusy] = useState<"open" | "done" | null>(null);
-  const [said, setSaid] = useState<string | null>(null);
+  const phone = usePhone();
+  const { pause: p, done } = useShownPause(ticket);
+  const [busy, setBusy] = useState(false);
   if (!p) return null;
-  const open = async () => {
-    setBusy("open");
+  const w = signInWords(p, machine(), heldFor(p.since), done);
+  const act = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
     try {
-      setSaid((await api.signInPauseOpen(p.browser, slug, ticket.id)).message);
-    } catch (e: any) {
-      onError(e.message);
+      await fn();
+    } catch (e) {
+      onError((e as Error).message);
     } finally {
-      setBusy(null);
+      setBusy(false);
     }
   };
-  const done = async () => {
-    setBusy("done");
-    try {
-      await api.signInPauseDone(p.browser, slug, ticket.id);
-    } catch (e: any) {
-      onError(e.message);
-    } finally {
-      setBusy(null);
-    }
-  };
-  const site = p.siteName;
   return (
-    <section className={`sign-in-pause sip-${place}`} aria-label={signInLine(p)}>
-      <div className="sip-head">
-        <GlobeIcon size={16} strokeWidth={1.8} aria-hidden="true" />
-        <strong>{signInLine(p)}</strong>
+    <section className={`sign-in-pause sip-${place} sip-${w.tone}`} aria-label={w.title}>
+      {/* Read out when the state changes; the waiting time below isn't. */}
+      <div className="sip-words" role="status">
+        <strong className="sip-title">{w.title}</strong>
+        <p className="sip-text">{w.text}</p>
       </div>
-      {place === "banner" ? (
-        <p className="sip-text">The task reached {site}'s sign-in page and stopped. Sign in once in that browser's window, then let it carry on.</p>
-      ) : (
-        <p className="sip-text">The task waits here until you sign in to {site}.</p>
+      {w.stage !== "done" && (
+        <div className="sip-actions">
+          {w.stage === "queued"
+            ? <button className="btn" disabled={busy} onClick={() => void act(() => api.cancelBoardBrowserWindow(p.browser))}>Cancel</button>
+            : w.stage === "open" || w.stage === "closing"
+              ? <button className="btn primary" disabled={busy || w.stage === "closing"} onClick={() => void act(() => api.signInPauseDone(p.browser, slug, ticket.id))}>{w.stage === "closing" ? "Carrying on…" : "I'm signed in"}</button>
+              : <button className="btn primary" disabled={busy} onClick={() => void act(() => api.signInPauseOpen(p.browser, slug, ticket.id))}>{busy ? "Opening…" : w.stage === "again" ? "Try again" : phone ? `Sign in on the ${machine()}` : "Sign in"}</button>}
+        </div>
       )}
-      <div className="sip-actions">
-        <button className="btn primary" disabled={!!busy} onClick={open}>{busy === "open" ? "Opening…" : "Open window"}</button>
-        <button className="btn" disabled={!!busy} onClick={done}>{busy === "done" ? "Carrying on…" : "Done, carry on"}</button>
-      </div>
-      <div className="sip-meta">Waiting {heldFor(p.since)} · the task stops by itself after 30 min</div>
-      {/* What Open window did ("The window is open on this Mac."), read out once. */}
-      <div className="sip-said" role="status">{said}</div>
+      {w.meta && <div className="sip-meta">{w.meta}</div>}
     </section>
   );
 }
@@ -72,7 +90,7 @@ export function SignInPauseChip({ ticket }: { ticket: Ticket }) {
   const p = ticket.signInPause;
   if (!p) return null;
   return (
-    <span className="res-chip wait" title={`${signInLine(p)}: the task waits for you`}>
+    <span className="res-chip wait" title={`Sign in to ${p.siteName} in “${p.browserName}”: the task waits for you`}>
       <GlobeIcon size={12} strokeWidth={1.7} aria-hidden="true" /> Sign in to {p.siteName}
     </span>
   );

@@ -301,7 +301,7 @@ fn board_browsers_note(list: &[BoardBrowserChoice], with_chrome: bool, ai: &str,
         r#"
 - Wait for a page to be ready with `browser_wait_for` (a text or element you expect), not a fixed delay. Right after a browser starts, sites like WhatsApp Web can take up to a minute."#,
         if chat {
-            "\n- If sign-in is required, don't sign in yourself. Ask the user to sign in from Browsers, Open window, naming the site and browser, then reply here to continue.".to_string()
+            "\n- If sign-in is required, don't sign in yourself. Ask the user to sign in from Browsers, Sign in to a site, naming the site and browser, then reply here to continue.".to_string()
         } else {
             let example = if claude {
                 let server = list.iter().find(|b| b.available).map(|b| b.server.as_str()).unwrap_or("browser-<id>");
@@ -309,7 +309,7 @@ fn board_browsers_note(list: &[BoardBrowserChoice], with_chrome: bool, ai: &str,
             } else {
                 String::new()
             };
-            format!("\n- If a site shows a sign-in page or a QR code instead of the account and you can't go on without it, don't sign in yourself: call that browser's `browser_ask_sign_in` tool{example} and wait. The user sees a banner on this task with Open window and Done, carry on. Each call waits up to 4 minutes; while it says the user is still away, call it again and do nothing else. When the user is done it reloads your page: carry on. If it says 30 minutes passed, stop and end your run as blocked, saying which site needs a sign-in in which browser (\"{named}\").")
+            format!("\n- If a site shows a sign-in page or a QR code instead of the account and you can't go on without it, don't sign in yourself: call that browser's `browser_ask_sign_in` tool{example} and wait. The user sees a banner on this task with a Sign in button; you go on when they close that window. Each call waits up to 4 minutes; while it says the user is still away, call it again and do nothing else. When the user is done it reloads your page: carry on. If it says 30 minutes passed, stop and end your run as blocked, saying which site needs a sign-in in which browser (\"{named}\").")
         },
     )
 }

@@ -17,7 +17,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
-use super::login_copy::{self, ChromeProfile};
+use super::login_copy::{self, ChromeProfile, WINDOWS_EPOCH_S};
 use super::sign_in;
 
 /// Sites a task found signed out, in the board browser's own folder (removed with it).
@@ -28,13 +28,16 @@ const ENDS_SOON_MS: f64 = 7.0 * 86_400_000.0;
 const FRESH_COPY_MS: f64 = 2.0 * 60_000.0;
 /// Most marks kept (a few dozen sites at most in practice); the oldest go first.
 const MARKS_MAX: usize = 200;
-/// Seconds between 1601-01-01 (Chrome's cookie clock) and 1970-01-01.
-const WINDOWS_EPOCH_S: f64 = 11_644_473_600.0;
 
 /// Cookie names that usually carry a login (session ids, auth tokens, "logged in" flags). A site with none of these
 /// is judged on all its cookies.
 static LOGIN_NAME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)sess|sid|auth|token|login|logged|remember|jwt|user|account|li_at|^c_user$|^xs$|^id$|^uid$").unwrap());
+
+/// Whether a cookie of this name usually carries a login.
+pub(super) fn is_login_name(name: &str) -> bool {
+    LOGIN_NAME.is_match(name)
+}
 
 /// The key a site is matched by: its registrable name, after a login page's site is turned into the site it signs in
 /// to ("accounts.google.com" -> "google.com", "app.notion.so" -> "notion.so", "web.whatsapp.com" -> "whatsapp.com").
@@ -100,7 +103,7 @@ pub struct SiteCookies {
 }
 
 /// The board browser's cookie file (its one profile, "Default").
-fn board_cookies_file(folder: &Path) -> Option<PathBuf> {
+pub(super) fn board_cookies_file(folder: &Path) -> Option<PathBuf> {
     let p = folder.join("Default");
     [p.join("Network").join("Cookies"), p.join("Cookies")].into_iter().find(|f| f.is_file())
 }

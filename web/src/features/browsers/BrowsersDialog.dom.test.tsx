@@ -38,7 +38,7 @@ test("only a successful empty read says no sign-ins and each Retry reads the sel
       await act(async () => retry.click());
       expect(reads).toEqual(Array(attempt + 1).fill(path));
       expect(document.body.textContent).toContain("Loading");
-      expect(document.activeElement?.textContent).toBe("Signed in to");
+      expect(document.activeElement?.textContent).toBe("Sites");
     }
     await act(async () => reply(Response.json({ sites: [] })));
     expect(document.body.textContent).toContain("No sign-ins yet");

@@ -487,6 +487,9 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
     runs.on_restart_busy(Arc::new(move || c.restart_busy()));
     let h = core.services.huddles.clone();
     runs.on_restart_busy(Arc::new(move || h.restart_busy()));
+    // A sign-in window open in a board browser, or closing: at most 30 minutes each.
+    let bb = browsers.board_browsers.clone();
+    runs.on_restart_busy(Arc::new(move || bb.restart_busy()));
     // recover(): what the last daemon left (Bun's or Rust's), once every board's tickets are loaded.
     let mates = teammates::Teammates::new(core.clone(), team.clone(), runs.clone(), schedules.clone());
     let m = mates.clone();
@@ -642,7 +645,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
                 }
             });
         }));
-        // The pause ended (Done, carry on; the 30-minute stop; its run ended): its sign-in alert moves to Handled, and
+        // The pause ended (the user signed in; the 30-minute stop; its run ended): its sign-in alert moves to Handled, and
         // once the ticket waits on no browser, any older alert of it too. Weak: the hook lives inside the browsers it asks.
         let before = hooks.changed.take();
         hooks.changed = Some(Arc::new(move |p: &browsers::board_browsers::Pause| {
@@ -666,7 +669,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
                 return;
             }
             let (slug, id) = (p.holder.slug.as_str(), p.holder.id.as_str());
-            r.note(slug, id, &format!("Stopped: waited 30 minutes for a sign-in to {} in the board browser \"{}\". Sign in there (Browsers, Open window), then run it again.", p.site_name(), p.browser_name));
+            r.note(slug, id, &format!("Stopped: waited 30 minutes for a sign-in to {} in the board browser \"{}\". Sign in there (Browsers, Sign in to a site), then run it again.", p.site_name(), p.browser_name));
             r.stop(slug, id);
         }));
         bb.set_pause_hooks(hooks);

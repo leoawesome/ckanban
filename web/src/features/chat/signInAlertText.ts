@@ -1,6 +1,6 @@
 /** A sign-in alert's words when its buttons fail (plain code, no React: tests and the root type check load it). */
 
-/** What a failed carry on shows: its words, and whether the task no longer waits (then Open task replaces the buttons). */
+/** What a failed Sign in or I'm signed in shows: its words, and whether the task no longer waits (then Open task replaces the buttons). */
 export function carryOnFailure(e: unknown): { text: string; gone: boolean } {
   return { text: plainError(e), gone: (e as { status?: number })?.status === 404 };
 }

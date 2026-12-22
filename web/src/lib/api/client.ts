@@ -143,14 +143,18 @@ export const api = {
   /** Deletes its folder and logins; refused while a task uses it. */
   removeBoardBrowser: (id: string) => req<BrowsersState>("DELETE", `/api/board-browsers/${encodeURIComponent(id)}`),
   forgetBoardBrowserSite: (id: string, site: string) => req<BrowsersState>("DELETE", `/api/board-browsers/${encodeURIComponent(id)}/sites/${encodeURIComponent(site)}`),
-  /** Sign in / Open window: a visible window on the Mac (url: the site to open). opened false: it opens once the task using it is done. */
-  /** A paused task's "Open window": the board browser's own window at the sign-in page. */
+  /** A paused task's "Sign in": the sign-in window at its page. opened false: it opens once the task using the browser is done. */
   signInPauseOpen: (id: string, slug: string, ticket: string) => req<{ ok: true; opened: boolean; message: string }>("POST", `/api/board-browsers/${encodeURIComponent(id)}/sign-in-pause/open`, { slug, ticket }),
-  /** A paused task's "Done, carry on": its run reloads its page and goes on. */
+  /** A paused task's "I'm signed in": the window closes and every task waiting on that browser goes on. */
   signInPauseDone: (id: string, slug: string, ticket: string) => req<{ ok: true }>("POST", `/api/board-browsers/${encodeURIComponent(id)}/sign-in-pause/done`, { slug, ticket }),
-  /** Open window: the normal window (tasks keep working), or the window without AI when `plain` is true or `url` is on a
-   * site that refuses sign-in under AI control (Google; the server decides). `opened: false`: it waits for a task. */
-  openBoardBrowser: (id: string, url?: string, plain?: boolean) => req<BrowsersState & { opened: boolean; message: string }>("POST", `/api/board-browsers/${encodeURIComponent(id)}/open`, { ...(url ? { url } : {}), ...(plain ? { plain: true } : {}) }),
+  /** Look around: the normal window, where tasks keep working. `opened: false`: it waits for a task. */
+  openBoardBrowser: (id: string) => req<BrowsersState & { opened: boolean; message: string }>("POST", `/api/board-browsers/${encodeURIComponent(id)}/open`, {}),
+  /** Sign in to a site: the sign-in window at `url`; tasks wait until it closes. `opened: false`: it waits for a task. */
+  signInBoardBrowser: (id: string, url?: string) => req<BrowsersState & { opened: boolean; message: string }>("POST", `/api/board-browsers/${encodeURIComponent(id)}/sign-in`, url ? { url } : {}),
+  /** Cancel: a window queued behind a working task won't open. */
+  cancelBoardBrowserWindow: (id: string) => req<BrowsersState & { cancelled: boolean }>("POST", `/api/board-browsers/${encodeURIComponent(id)}/cancel-window`, {}),
+  /** "I'm signed in" with no window open (signed in by picture): every task waiting on that browser goes on. */
+  boardBrowserSignedIn: (id: string) => req<BrowsersState>("POST", `/api/board-browsers/${encodeURIComponent(id)}/signed-in`, {}),
   /** A live picture of a logged-out browser's login tab (an object URL; revoke it when replaced). */
   boardBrowserScreen: async (id: string): Promise<string> => {
     const r = await fetch(`/api/board-browsers/${encodeURIComponent(id)}/screen`, {

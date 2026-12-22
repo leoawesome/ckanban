@@ -572,7 +572,7 @@ impl BrowserMcp {
         let mins = (body.get("waitedMs").and_then(Value::as_f64).unwrap_or(0.0) / 60_000.0).floor() as u64;
         match body.get("state").and_then(Value::as_str) {
             Some("waiting") => Ok(format!(
-                "Still waiting for the user to sign in to {site_name} in the board browser \"{browser}\" ({mins} min so far). The task's page shows them Open window and Done, carry on. Call browser_ask_sign_in again now to keep waiting; don't use this browser or do other work meanwhile."
+                "Still waiting for the user to sign in to {site_name} in the board browser \"{browser}\" ({mins} min so far). The task's page shows them a Sign in button. Call browser_ask_sign_in again now to keep waiting; don't use this browser or do other work meanwhile."
             )),
             Some("done") => {
                 // The window may have restarted Chrome: connect again and find the tab, else open the page anew.
@@ -600,10 +600,10 @@ impl BrowserMcp {
                     }
                     None => String::new(),
                 };
-                Ok(format!("The user says they signed in to {site_name}. {what}{place}\nCarry on with the task. If the page still asks for a sign-in, call browser_ask_sign_in again."))
+                Ok(format!("The user finished signing in to {site_name}. {what}{place}\nCarry on with the task. If the page still asks for a sign-in, call browser_ask_sign_in again."))
             }
             _ => Ok(format!(
-                "Nobody signed in to {site_name} in the board browser \"{browser}\" within 30 minutes. Stop now and don't try other ways in: end your run as blocked (needs the user), saying in plain words that the task needs a sign-in to {site_name} in the board browser \"{browser}\" (Browsers, Open window) and should be run again after that."
+                "Nobody signed in to {site_name} in the board browser \"{browser}\" within 30 minutes. Stop now and don't try other ways in: end your run as blocked (needs the user), saying in plain words that the task needs a sign-in to {site_name} in the board browser \"{browser}\" (Browsers, Sign in to a site) and should be run again after that."
             )),
         }
     }

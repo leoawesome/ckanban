@@ -13,6 +13,7 @@ import { PhoneBar } from "../schedules/AutomationsDialog";
 import { allowedText, BoardBrowsersDialog, boardAllowed, cleanPicks, goneName, goneText, isGone, ownPicks, realPicks } from "./BrowserChoice";
 import { NewBrowserDialog, SharingChoice } from "./NewBrowserDialog";
 import { handUrl, signedRows, type SiteRow } from "./signedSites";
+import { queuedLine } from "./signInWords";
 
 /** What the right side (on a phone: its own screen) shows: one board browser, your own Chrome, or each board's choice. */
 type Pane = { kind: "browser"; id: string } | { kind: "own" } | { kind: "boards" };
@@ -59,8 +60,8 @@ function listLine(b: BoardBrowserView): string {
 
 /**
  * the Browsers window (mockup b, the Automations frame): the board's browsers in a list (default first in its own order,
- * your own Chrome as one row, each board's choice), then the picked one's page: name, what it is for, sharing,
- * signed-in sites, Open window, Import more logins, Make default, Remove. A phone shows the list, then one page.
+ * your own Chrome as one row, each board's choice), then the picked one's page: name, Sign in to a site and Look
+ * around, its sites, what it is for, sharing, Import more logins, Make default, Remove. A phone shows the list, then one page.
  */
 export function BrowsersDialog({ onClose, onOpenTicket }: {
   onClose: () => void;
@@ -247,6 +248,12 @@ function BrowserPage({ browser: b, state, only, chromeInstalled, setState, onOpe
     });
   };
   useEffect(loadCopied, [b.id]);
+  // The sign-in window closed: what it saved shows at once.
+  const wasSigningIn = useRef(false);
+  useEffect(() => {
+    if (wasSigningIn.current && !b.plainWindow) loadCopied();
+    wasSigningIn.current = !!b.plainWindow;
+  }, [!!b.plainWindow]);
 
   const run = async <T extends BrowsersState>(what: string, fn: () => Promise<T>): Promise<T | null> => {
     setBusy(what);
@@ -262,13 +269,11 @@ function BrowserPage({ browser: b, state, only, chromeInstalled, setState, onOpe
       setBusy(null);
     }
   };
-  /** Open window. The server picks which one: the window without AI for `plain` or a site that refuses sign-in under
-   * AI control (Google), else the normal window where tasks keep working. */
-  const open = async (url?: string, plain?: boolean) => {
-    setMessage(null);
-    const r = await run(plain ? "plain" : "open", () => api.openBoardBrowser(b.id, url, plain));
-    if (r) setMessage(r.message);
-  };
+  /** Sign in to a site: the sign-in window (tasks wait until it closes), at `url` when the site is known. The page's
+   * own note says that it is open or queued. */
+  const signIn = (url?: string) => { setMessage(null); void run("signin", () => api.signInBoardBrowser(b.id, url)); };
+  /** Look around: the normal window, where tasks keep working. */
+  const look = () => { setMessage(null); void run("look", () => api.openBoardBrowser(b.id)); };
   const close = async () => {
     setMessage(null);
     const r = await run("close", () => api.closeBoardBrowser(b.id));
@@ -293,16 +298,18 @@ function BrowserPage({ browser: b, state, only, chromeInstalled, setState, onOpe
   };
 
   const needsSignIn = b.signIn === "Needs sign-in";
-  /** The window without AI is open: tasks wait for it (mockup c, state 3). */
-  const plainOpen = !!b.plainWindow;
+  /** The sign-in window is open: tasks wait for it. */
+  const signingIn = !!b.plainWindow;
+  const looking = b.state === "visible" && !signingIn;
+  /** The site it is signed out of, else its start page. */
+  const signInAt = needsSignIn && b.signInSite ? handUrl(b.signInSite) : undefined;
   const running = b.state === "hidden" || b.state === "visible";
   const inUse = b.inUse > 0;
   const users = usersOf(b);
   const waiting = b.turn?.waiting ?? 0;
-  const stateText = plainOpen ? `Window without AI open on your ${machine()}` : b.state === "visible" ? `Window open on your ${machine()}` : b.state === "hidden" ? "Window hidden"
+  const stateText = b.state === "visible" ? `Window open on your ${machine()}` : b.state === "hidden" ? "Window hidden"
     : b.state === "starting" ? "Starting…" : b.state === "closing" ? "Closing…" : "Not running";
   const used = b.lastUsedAt ? `used ${timeAgo(b.lastUsedAt)}` : "not used yet";
-  const onMac = phone ? ` on the ${machine()}` : "";
   const ids = `bw-${b.id}`;
   // Signed in to: each copied site, then each site signed in to by hand in its window (newest first), plus the site it
   // is logged out of when that isn't one of them (a Google login page counts for google.com); each with "Signed in",
@@ -334,8 +341,7 @@ function BrowserPage({ browser: b, state, only, chromeInstalled, setState, onOpe
     if (!r.fix) return null;
     const primary = r.tone === "out" ? " primary" : "";
     if (r.fix.kind === "hand") {
-      // The server picks the window: Google opens the window without AI at once (tasks wait), other sites the normal one.
-      return <button className={`btn small${primary}`} disabled={!chromeInstalled || !!busy || !!redo} onClick={() => void open(handUrl(r.site))}>Sign in</button>;
+      return <button className="btn small" aria-label={`Sign in to ${r.site}`} disabled={!chromeInstalled || !!busy || !!redo || signingIn || b.windowPending} onClick={() => signIn(handUrl(r.site))}>Sign in</button>;
     }
     return (
       <button className={`btn small${primary}`} disabled={!chromeInstalled || !!busy || !!redo} onClick={() => void copyAgain([r], r.site)}>
@@ -357,26 +363,45 @@ function BrowserPage({ browser: b, state, only, chromeInstalled, setState, onOpe
         <span className={`browser-tag${needsSignIn ? " warn" : b.signIn === "Not checked" ? " off" : ""}`}>{b.signIn}</span>
         {stateText} · {used}
       </div>
-      {plainOpen ? (
-        <PlainWindowNote waiting={b.plainWindow?.waiting ?? []} busy={!!busy} closing={busy === "close"} onDone={() => void close()} onOpenTicket={onOpenTicket} />
+      {signingIn ? (
+        <SignInNote waiting={b.plainWindow?.waiting ?? []} closing={busy === "close" || !!b.plainWindow?.closing} onDone={() => void close()} onOpenTicket={onOpenTicket} />
       ) : (inUse || users.length > 0 || waiting > 0) && (
-        <BrowserHolders holders={users} inUse={inUse} waiting={waiting} pending={b.windowPending} windowOpen={b.state === "visible"} onOpenTicket={onOpenTicket} />
+        <BrowserHolders holders={users} inUse={inUse} waiting={waiting} windowOpen={looking} pending={b.windowPending} onOpenTicket={onOpenTicket} />
       )}
-      {needsSignIn && running && <SignInScreen id={b.id} site={b.signInSite} />}
+      {!signingIn && b.windowPending ? (
+        <div className="bw-note" role="status">
+          <span>
+            <strong>{b.signInPending ? "Your sign-in is next" : "Your window is next"}</strong>{" "}
+            {queuedLine(users.filter((h) => !h.paused).map((h) => (h.kind === "chat" ? "a quick chat" : h.title ?? "a task that was deleted")), machine())}
+          </span>
+          <button className="btn" disabled={!!busy} onClick={() => void run("cancel", () => api.cancelBoardBrowserWindow(b.id))}>Cancel</button>
+        </div>
+      ) : looking ? (
+        <div className="bw-note" role="status">
+          <span><strong>The window is open on your {machine()}</strong> Tasks keep working. To sign in to something, use Sign in to a site.</span>
+          <div className="browser-acts">
+            <button className="btn primary" disabled={!chromeInstalled || !!busy} onClick={() => signIn(signInAt)}>{busy === "signin" ? "Opening…" : "Sign in to a site"}</button>
+            {!inUse && <button className="btn" disabled={!!busy} onClick={() => void close()}>{busy === "close" ? "Closing…" : "Close window"}</button>}
+          </div>
+        </div>
+      ) : !signingIn && (
+        <div className="bw-two">
+          <div>
+            <button className="btn primary" aria-describedby={`${ids}-signin-hint`} disabled={!chromeInstalled || !!busy} onClick={() => signIn(signInAt)}>{busy === "signin" ? "Opening…" : "Sign in to a site"}</button>
+            <span className="muted small" id={`${ids}-signin-hint`}>Tasks wait until you close the window.</span>
+          </div>
+          <div>
+            <button className="btn" aria-describedby={`${ids}-look-hint`} disabled={!chromeInstalled || !!busy} onClick={look}>{busy === "look" ? "Opening…" : "Look around"}</button>
+            <span className="muted small" id={`${ids}-look-hint`}>Tasks keep working while it's open.</span>
+          </div>
+        </div>
+      )}
+      {message && <span className="browser-msg small" role="status">{message}</span>}
+      {(error || b.error) && <span className="form-error small" role="alert">{error ?? b.error}</span>}
+      {needsSignIn && running && <SignInScreen id={b.id} site={b.signInSite} onDone={!signingIn && b.signInWaits ? () => void run("signedin", () => api.boardBrowserSignedIn(b.id)) : undefined} />}
       {copyMsg && <span className="browser-msg small">{copyMsg}</span>}
 
-      <h4 className="bw-h"><label htmlFor={`${ids}-note`}>What it is for</label></h4>
-      <input id={`${ids}-note`} value={note} maxLength={120} placeholder="e.g. General web work, GitHub, Google Docs" onChange={(e) => setNote(e.target.value)}
-        onBlur={() => void saveNote()} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
-      <span className="muted small">Every AI reads this to choose the right browser.</span>
-
-      {state.boards.length > 0 && <BoardsThatUse browser={b} state={state} setState={setState} />}
-
-      <h4 className="bw-h" id={`${ids}-sharing`}>Sharing</h4>
-      <SharingChoice name={`${ids}-sharing`} labelledBy={`${ids}-sharing`} value={b.sharing} disabled={!!busy}
-        onChange={async (v) => { if (await run("sharing", () => api.updateBoardBrowser(b.id, { sharing: v }))) saved.flash(); }} />
-
-      <h4 className="bw-h" ref={sitesHeading} tabIndex={-1}>Signed in to</h4>
+      <h4 className="bw-h" ref={sitesHeading} tabIndex={-1}>Sites</h4>
       {readStatus === "loading" && <span className="muted small" role="status"><span className="spinner" /> Loading…</span>}
       {readStatus === "failed" && (
         <div className="load-banner err" role="alert">
@@ -387,14 +412,8 @@ function BrowserPage({ browser: b, state, only, chromeInstalled, setState, onOpe
           }}>Retry</button>
         </div>
       )}
-      {copied !== null && outRows.length > 0 && (
-        <div className="bw-out-banner" role="status">
-          <strong>{outRows.length === 1 ? "1 site is signed out" : `${outRows.length} sites are signed out`}</strong>
-          <span className="small">{outRows.length === 1 ? "Its login ended." : "Their logins ended."} Copy {outRows.length === 1 ? "it" : "them"} again or sign in below.</span>
-        </div>
-      )}
       {rows.length ? (
-          <ul className="bw-signed" aria-label="Signed in to">
+          <ul className="bw-signed" aria-label="Sites">
             {rows.map((r) => (
               <li key={r.site}>
                 <span className="bw-signed-main">
@@ -414,45 +433,31 @@ function BrowserPage({ browser: b, state, only, chromeInstalled, setState, onOpe
               </li>
             ))}
           </ul>
-        ) : readStatus === "ready" && <span className="muted small">No sign-ins yet. Sign in to sites in its window, or import them from a Chrome profile.</span>}
+        ) : readStatus === "ready" && <span className="muted small">No sign-ins yet. Use Sign in to a site, or import them from a Chrome profile.</span>}
       {copyOut.length > 1 && (
         <button className="btn bw-copy-all" disabled={!chromeInstalled || !!busy || !!redo} onClick={() => void copyAgain(copyOut, "all")}>
           {redo === "all" ? "Copying…" : "Copy all signed-out sites again"}
         </button>
       )}
       {anyCopy && <span className="muted small">Copying again reads the same Chrome profile as before; your {machine()} may ask for its password once.</span>}
-      {rows.some((r) => r.fix?.kind === "hand" && r.tone !== "ok") && (
-        <span className="muted small">Sign in next to Google opens the window without AI straight away (tasks wait). Other sites open the normal window.</span>
-      )}
-      {copied !== null && <span className="muted small">A site you sign in to in its window (like Google) shows here within a minute.</span>}
+
+      <h4 className="bw-h"><label htmlFor={`${ids}-note`}>What it is for</label></h4>
+      <input id={`${ids}-note`} value={note} maxLength={120} placeholder="e.g. General web work, GitHub, Google Docs" onChange={(e) => setNote(e.target.value)}
+        onBlur={() => void saveNote()} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
+      <span className="muted small">Every AI reads this to choose the right browser.</span>
+
+      {state.boards.length > 0 && <BoardsThatUse browser={b} state={state} setState={setState} />}
+
+      <h4 className="bw-h" id={`${ids}-sharing`}>Sharing</h4>
+      <SharingChoice name={`${ids}-sharing`} labelledBy={`${ids}-sharing`} value={b.sharing} disabled={!!busy}
+        onChange={async (v) => { if (await run("sharing", () => api.updateBoardBrowser(b.id, { sharing: v }))) saved.flash(); }} />
 
       <div className="browser-acts bw-acts">
-        {needsSignIn
-          ? <button className="btn primary" disabled={!chromeInstalled || !!busy} onClick={() => void open(b.signInSite ? handUrl(b.signInSite) : undefined)}>{busy === "open" ? "Opening…" : phone ? `Sign in on the ${machine()}` : `Sign in on your ${machine()}`}</button>
-          : <button className={`btn${plainOpen ? "" : " primary"}`} disabled={!chromeInstalled || !!busy} onClick={() => void open()}>{busy === "open" ? "Opening…" : `Open window${onMac}`}</button>}
-        {b.state === "visible" && !inUse && !plainOpen && (
-          <button className="btn" disabled={!!busy} onClick={() => void close()}>{busy === "close" ? "Closing…" : "Close window"}</button>
-        )}
         <button className="btn" disabled={!chromeInstalled || !!busy} onClick={() => setImporting(true)}>Import more logins</button>
         {!b.default && <button className="btn" disabled={!!busy} onClick={async () => { if (await run("default", () => api.updateBoardBrowser(b.id, { default: true }))) saved.flash(); }}>Make default</button>}
         {!inUse && !only && <button className="btn ghost danger" disabled={!!busy} onClick={() => setConfirming(true)}>Remove</button>}
       </div>
-      {message && <span className="browser-msg small">{message}</span>}
-      {(error || b.error) && <span className="form-error small" role="alert">{error ?? b.error}</span>}
-      <span className="muted small">
-        {phone ? `Open window opens Chrome on the ${machine()}, not on this phone. ` : ""}
-        Look around, check a site or sign in. Tasks keep working while it's open.
-        {only && " It is your only browser, so it can't be removed."}
-      </span>
-      {!plainOpen && (
-        <div>
-          <button type="button" className="link-btn bw-plain-link" disabled={!chromeInstalled || !!busy}
-            title="Opens it for a moment without AI, so sites like Google accept your sign-in. Tasks wait meanwhile."
-            onClick={() => void open(undefined, true)}>
-            {busy === "plain" ? "Opening…" : "Site won't let you sign in?"}
-          </button>
-        </div>
-      )}
+      {only && <span className="muted small">It is your only browser, so it can't be removed.</span>}
 
       <h4 className="bw-h">In the background</h4>
       <label className="browser-keep">
@@ -650,14 +655,15 @@ function BoardsThatUse({ browser: b, state, setState }: { browser: BoardBrowserV
 
 /**
  * Who holds a board browser now, one line each ("Used now by <task> (<board>)", the task a link to it; a huddle
- * helper or a quick chat gets a plain label), then what Open window does meanwhile.
+ * helper or a quick chat gets a plain label), then what a sign-in does meanwhile.
  */
 function BrowserHolders({ holders, inUse, waiting, pending, windowOpen, onOpenTicket }: {
   holders: BrowserHolder[];
-  /** A task runs in it now (not only holds its turn): Open window waits for it. */
+  /** A task runs in it now (not only holds its turn): a sign-in waits for it. */
   inUse: boolean;
   /** Tasks waiting for a one-at-a-time browser's turn. */
   waiting: number;
+  /** A window is queued: its own note says when it opens. */
   pending: boolean;
   /** Its normal window is open: tasks work in it alongside the user, nothing waits. */
   windowOpen: boolean;
@@ -669,17 +675,16 @@ function BrowserHolders({ holders, inUse, waiting, pending, windowOpen, onOpenTi
       ? <button className="link-btn browser-use-task" onClick={() => onOpenTicket(h.slug, h.id)}>{title}</button>
       : <span className="browser-use-task">{title}</span>;
   };
-  // Hidden (no window): Open window waits for the task; meanwhile its live picture is on the task's card.
+  // Hidden (no window): its live picture is on the task's card.
   const live = holders.some((h) => h.kind === "chat") ? "" : " Meanwhile you can watch the task live on its card.";
-  const after = windowOpen ? null : pending
-    ? `Its window opens on your ${machine()} once it is done with the browser.${live}`
-    : `Open window waits until it is done with the browser.${live}`;
+  const working = holders.some((h) => !h.paused);
+  const after = windowOpen || pending || !working ? null : `A sign-in waits until it is done with the browser.${live}`;
   return (
     <div className="browser-use">
       {holders.length === 0 && inUse && <span>A task is using it now.</span>}
       {holders.map((h) => (
         <span key={`${h.kind}:${h.slug}/${h.id}`}>
-          Used now by {h.kind === "chat" ? "a quick chat" : h.kind === "huddle" ? <>a huddle on {task(h, false)}</> : task(h, true)}
+          {h.paused ? "Waiting for your sign-in: " : "Used now by "}{h.kind === "chat" ? "a quick chat" : h.kind === "huddle" ? <>a huddle on {task(h, false)}</> : task(h, true)}
           {" "}<span className="muted">({h.board})</span>
         </span>
       ))}
@@ -690,12 +695,11 @@ function BrowserHolders({ holders, inUse, waiting, pending, windowOpen, onOpenTi
 }
 
 /**
- * The window without AI is open (mockup c, state 3): how many tasks wait for it, each a link to its card, and "Done,
- * give back to AI" (Close window). Closing the window or 30 minutes does the same.
+ * The sign-in window is open (mockup b, Signing in): the tasks waiting for it, each a link to its card, and I'm signed
+ * in, which closes it. Closing the window or 30 minutes does the same.
  */
-function PlainWindowNote({ waiting, busy, closing, onDone, onOpenTicket }: {
+function SignInNote({ waiting, closing, onDone, onOpenTicket }: {
   waiting: BrowserHolder[];
-  busy: boolean;
   closing: boolean;
   onDone: () => void;
   onOpenTicket?: (board: string, id: string) => void;
@@ -707,20 +711,18 @@ function PlainWindowNote({ waiting, busy, closing, onDone, onOpenTicket }: {
       : <span className="browser-use-task">{title}</span>;
   };
   return (
-    <div className="bw-plain" role="status">
+    <div className="bw-note" role="status">
       <span>
-        Tasks wait while this window is open without AI.{" "}
-        {waiting.length === 0 ? "None is waiting now." : <>
-          {waiting.length} waiting:{" "}
+        <strong>Sign in, then close the window</strong> It is open on your {machine()}.
+        {waiting.length > 0 && <>
+          {" "}{waiting.length === 1 ? "One task is" : `${waiting.length} tasks are`} waiting:{" "}
           {waiting.map((h, i) => (
             <span key={`${h.kind}:${h.slug}/${h.id}`}>{i > 0 && ", "}{name(h)}</span>
           ))}.
         </>}
       </span>
-      <div className="browser-acts">
-        <button className="btn primary" disabled={busy} onClick={onDone}>{closing ? "Giving back…" : "Done, give back to AI"}</button>
-      </div>
-      <span className="muted small">Closing the window does the same. After 30 minutes it goes back by itself.</span>
+      <button className="btn primary" disabled={closing} onClick={onDone}>{closing ? "Closing…" : "I'm signed in"}</button>
+      <span className="muted small">It closes by itself after 30 minutes.</span>
     </div>
   );
 }
@@ -731,9 +733,10 @@ const SCREEN_MS = 3000;
 /**
  * A logged-out browser's login page, live (a new picture every few seconds while the card is open), so sign-in works
  * without the Mac: scan a WhatsApp QR code with the phone that has the account, or tap the picture and type (for
- * "Link with phone number instead"). Taps and typing go to that page only. Pictures are never saved.
+ * "Link with phone number instead"). Taps and typing go to that page only. Pictures are never saved. `onDone`: tasks
+ * wait for this sign-in, and no window closes to tell them, so I'm signed in does.
  */
-function SignInScreen({ id, site }: { id: string; site: string | null }) {
+function SignInScreen({ id, site, onDone }: { id: string; site: string | null; onDone?: () => void }) {
   const [src, setSrc] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [text, setText] = useState("");
@@ -817,6 +820,7 @@ function SignInScreen({ id, site }: { id: string; site: string | null }) {
         <button className="btn" disabled={sending || !text} onClick={() => void typeIt()}>Type</button>
       </div>
       <div className="browser-acts">
+        {onDone && <button className="btn primary" onClick={onDone}>I'm signed in</button>}
         <button className="btn ghost" disabled={sending} onClick={() => void send({ type: "key", key: "Enter" })}>Press Enter</button>
         <button className="btn ghost" disabled={sending} onClick={() => void send({ type: "key", key: "Backspace" })}>Delete a letter</button>
         <button className="btn ghost" aria-pressed={big} onClick={() => setBig(!big)}>{big ? "Smaller" : "Bigger"}</button>

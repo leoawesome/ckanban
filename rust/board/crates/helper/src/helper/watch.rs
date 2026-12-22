@@ -631,7 +631,7 @@ impl Watcher {
 
     /// A task has waited 2 minutes in a sign-in pause: its tab in a board browser reached a site's sign-in page and it
     /// waits for the user (every channel that is on). A click opens the ticket, where the banner has
-    /// "Open window" and "Done, carry on". None: sent; Some: the first channel error.
+    /// "Sign in". None: sent; Some: the first channel error.
     ///
     /// It is an alert about its task, like an urgent notify_user: a wait record `<slug>/<id>|signin:<browserId>` (one
     /// per browser, so two pauses on one ticket are two alerts; already told, so
@@ -649,7 +649,7 @@ impl Watcher {
         let board_name = self.core.board.board_name(slug);
         let body = format!("A task is waiting for you: sign in to {site} in the board browser \"{browser}\".");
         let task = if title.is_empty() { String::new() } else { format!("\n\nTask: {title}") };
-        let text = format!("{body}{task}\n\nOpen the task and press Open window, sign in there, then press Done, carry on. It stops by itself after 30 minutes.");
+        let text = format!("{body}{task}\n\nOpen the task and press Sign in, sign in there, then close the window: the task carries on. It stops by itself after 30 minutes.");
         let wait = NewWait {
             board: slug.into(),
             ticket_id: id.into(),

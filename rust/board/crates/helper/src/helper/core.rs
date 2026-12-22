@@ -462,7 +462,7 @@ impl HelperCore {
         pending
     }
 
-    /// The task's sign-in pause in this browser ended ("Done, carry on" from the banner or the alert, the 30-minute
+    /// The task's sign-in pause in this browser ended (the user signed in, the 30-minute
     /// stop, or its run ended): its sign-in alert moves to Handled and its reminders stop. It closes "cleared", which
     /// every place shows as "No longer waiting" (not "opened": the user didn't open the ticket). `browser` None: the
     /// ticket waits on no sign-in at all, so every sign-in alert of the ticket settles, old `|signin` ones included.

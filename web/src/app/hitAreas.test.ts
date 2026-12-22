@@ -184,6 +184,15 @@ for (const selector of [
   });
 }
 
+test("an alert's ⋯ and a Sites row's button keep the full tap on a wide touch screen (a phone on its side)", () => {
+  const at = css.indexOf("@media (min-width: 721px) and (pointer: coarse) {");
+  // After the 40px desktop squares, or those would win.
+  expect(at).toBeGreaterThan(css.lastIndexOf("width: var(--tap-desk); height: var(--tap-desk)"));
+  const touch = css.slice(at, css.indexOf("\n}", at));
+  expect(touch).toMatch(/\.alert-more-btn \{ width: var\(--tap\); height: var\(--tap\); \}/);
+  expect(touch).toMatch(/\.bw-signed-side \.btn\.small \{ min-height: var\(--tap\); \}/);
+});
+
 test("the ticket title gives way before the 40px head buttons do", () => {
   expect(rulesFor(wide, ".head-row1 > .head-who").some(rule => rule.includes("min-width: 0"))).toBe(true);
   expect(rulesFor(wide, ".head-row1 .ticket-nav").some(rule => /flex-shrink: 0|flex: none/.test(rule))).toBe(true);

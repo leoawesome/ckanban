@@ -1,50 +1,59 @@
 import { useEffect, useState } from "react";
-import { api, type SignInInfo } from "../../lib/api";
+import { api, subscribe, type SignInInfo, type SignInPause } from "../../lib/api";
 import { helperApi } from "../helper/helper";
+import { heldFor } from "../helper/Needs";
 import { toast } from "../../components/toast";
-import { carryOnFailure, plainError } from "./signInAlertText";
+import { machine } from "../../lib/host";
+import { signInWords, type SignInWords } from "../browsers/signInWords";
+import { carryOnFailure } from "./signInAlertText";
 
+/** The waiting task's sign-in as it stands now (its window queued, open or closing), kept up to date by the board. */
+function useTaskPause(board: string | null, ticketId: string | null, browserId: string | null): SignInPause | null {
+  const [pause, setPause] = useState<SignInPause | null>(null);
+  useEffect(() => {
+    if (!board || !ticketId || !browserId) return;
+    let live = true;
+    const take = (p: SignInPause | null | undefined) => live && setPause(p?.browser === browserId ? p : null);
+    api.ticket(board, ticketId).then((t) => take(t.signInPause), () => {});
+    const off = subscribe((e) => { if (e.type === "ticket.updated" && e.profile === board && e.ticket.id === ticketId) take(e.ticket.signInPause); });
+    return () => { live = false; off(); };
+  }, [board, ticketId, browserId]);
+  return pause;
+}
 
 /**
- * A sign-in alert's buttons (the alert card and its Details page): Open window brings the board browser's window up,
- * Signed in, carry on tells the waiting task to go on (the server then moves the alert to Handled). Both go through the
- * sign-in pause routes the task's own banner uses. When carry on fails because the pause is already over (404), `gone`
- * holds the server's words and the page offers Open task instead; any other failure (the board not answering) puts its
- * words in `failed` and keeps the buttons, so the user can try again.
+ * A sign-in alert's one button (the alert card and its Details page), the same as on the task's own banner: Sign in,
+ * then I'm signed in while the window is open, or Cancel while it waits for a working task; `words` says so once the
+ * window was asked for. When the task no longer waits (404), `gone` holds the server's words and the page offers Open
+ * task instead; any other failure puts its words in `failed` and keeps the button, so the user can try again.
  */
 export function useSignInActions(signIn: SignInInfo | null, board: string | null, ticketId: string | null, onCarriedOn: () => void) {
-  const [busy, setBusy] = useState<"window" | "carry" | null>(null);
+  const [busy, setBusy] = useState(false);
   const [gone, setGone] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
-  const ready = !!signIn && !!board && !!ticketId;
-  const openWindow = async () => {
-    if (!ready || busy) return;
-    setBusy("window");
-    try {
-      const r = await api.signInPauseOpen(signIn!.browserId, board!, ticketId!);
-      toast(r.message, { tone: "ok" });
-    } catch (e) {
-      toast(plainError(e), { tone: "error" });
-    } finally {
-      setBusy(null);
-    }
-  };
-  const carryOn = async () => {
-    if (!ready || busy) return;
-    setBusy("carry");
+  const pause = useTaskPause(board, ticketId, signIn?.browserId ?? null);
+  const all: SignInWords | null = pause && signInWords(pause, machine(), heldFor(pause.since));
+  const stage = all?.stage ?? "need";
+  const act = async () => {
+    if (!signIn || !board || !ticketId || busy) return;
+    setBusy(true);
     setFailed(null);
     try {
-      await api.signInPauseDone(signIn!.browserId, board!, ticketId!);
-      toast("Carrying on: the task picks up where it stopped.", { tone: "ok" });
-      onCarriedOn();
+      if (stage === "queued") await api.cancelBoardBrowserWindow(signIn.browserId);
+      else if (stage === "open") {
+        await api.signInPauseDone(signIn.browserId, board, ticketId);
+        toast("Carrying on: the task picks up where it stopped.", { tone: "ok" });
+        onCarriedOn();
+      } else await api.signInPauseOpen(signIn.browserId, board, ticketId);
     } catch (e) {
       const f = carryOnFailure(e);
       (f.gone ? setGone : setFailed)(f.text);
     } finally {
-      setBusy(null);
+      setBusy(false);
     }
   };
-  return { busy, gone, failed, openWindow, carryOn };
+  const label = stage === "queued" ? "Cancel" : stage === "closing" ? "Carrying on…" : stage === "open" ? "I'm signed in" : busy ? "Opening…" : stage === "again" ? "Try again" : "Sign in";
+  return { busy, gone, failed, act, label, primary: stage !== "queued", off: busy || stage === "closing", words: stage === "need" ? null : all };
 }
 
 /**

@@ -35,12 +35,6 @@ use super::cdp::Cdp;
 use super::{BoardBrowsers, Mode, Runtime, new_token};
 use crate::browsers::sign_in;
 
-/// Sites known to refuse a sign-in in a browser an AI controls: their "Sign in" opens the window without AI at once.
-/// Matched with their sign-in family (`sign_in::login_family`), so "accounts.google.com" counts for "google.com" and
-/// "auth.openai.com" for "openai.com". OpenAI's Cloudflare check challenges a browser an AI controls. Only routing
-/// reads this list: the request catch below stays on Google's sign-in host (`SIGN_IN_HOST`).
-pub const REFUSES_AI: &[&str] = &["google.com", "openai.com", "chatgpt.com"];
-
 /// The host whose sign-in pages the switch catches.
 const SIGN_IN_HOST: &str = "accounts.google.com";
 /// The board's own addresses on that host (never a real Google page).
@@ -52,17 +46,6 @@ const NEW_TAB_WAIT: Duration = Duration::from_secs(3);
 /// The most open one-time ids kept per window (older ones are dropped).
 const CATCHES_MAX: usize = 50;
 const CALL: Duration = Duration::from_secs(5);
-
-/// A site that refuses sign-in under AI control (`REFUSES_AI`).
-pub fn refuses_ai(site: &str) -> bool {
-    let fam = sign_in::login_family(site);
-    REFUSES_AI.iter().any(|f| sign_in::in_family(&fam, f))
-}
-
-/// An address on a site that refuses sign-in under AI control.
-pub fn url_refuses_ai(url: &str) -> bool {
-    sign_in::site_of(url).is_some_and(|s| refuses_ai(&s))
-}
 
 /// Google's sign-in pages (signed out, adding an account, choosing an account, the refusal).
 pub fn is_sign_in_path(path: &str) -> bool {
@@ -293,9 +276,14 @@ impl BoardBrowsers {
 
     /// The tasks using or waiting for the browser, by title (a ticket whose title can't be read by its id).
     fn waiting_titles(&self, id: &str) -> Vec<String> {
+        self.holder_titles(id, false)
+    }
+
+    /// The titles of the browser's holders; `working`: only those not waiting in a sign-in pause on it.
+    pub(super) fn holder_titles(&self, id: &str, working: bool) -> Vec<String> {
         let holders: Vec<super::Holder> = {
             let s = self.state.lock();
-            let mut keys: Vec<&String> = s.leases.get(id).map(|l| l.keys().collect()).unwrap_or_default();
+            let mut keys: Vec<&String> = s.leases.get(id).map(|l| l.keys().filter(|k| !working || !s.paused_on(k, id)).collect()).unwrap_or_default();
             keys.sort();
             keys.into_iter().filter_map(|k| s.grants.get(k)).map(|g| g.holder.clone()).collect()
         };
@@ -440,34 +428,6 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn refusing_sites_are_google_and_its_family() {
-        assert!(refuses_ai("google.com"));
-        assert!(refuses_ai("accounts.google.com"));
-        assert!(refuses_ai("mail.google.com"));
-        assert!(!refuses_ai("notion.so"));
-        assert!(!refuses_ai("notgoogle.com"));
-        assert!(url_refuses_ai("https://accounts.google.com/v3/signin/identifier?x=1"));
-        assert!(!url_refuses_ai("https://example.com/login"));
-    }
-
-    #[test]
-    fn openai_and_chatgpt_refuse_ai_but_are_never_caught() {
-        for s in ["openai.com", "auth.openai.com", "platform.openai.com", "chatgpt.com", "www.chatgpt.com"] {
-            assert!(refuses_ai(s), "{s}");
-        }
-        for s in ["notopenai.com", "openai.com.evil.example", "chatgpt.co", "x.com", "github.com"] {
-            assert!(!refuses_ai(s), "{s}");
-        }
-        assert!(url_refuses_ai("https://auth.openai.com/log-in"));
-        assert!(url_refuses_ai("https://platform.openai.com/login"));
-        assert!(url_refuses_ai("https://chatgpt.com/auth/login"));
-        // The request catch stays on Google's sign-in pages only.
-        assert_eq!(catch_of("https://auth.openai.com/log-in"), None);
-        assert_eq!(catch_of("https://chatgpt.com/auth/login"), None);
-        assert_eq!(catch_of("https://accounts.google.com/signin"), Some(Caught::SignIn));
-    }
-
-    #[test]
     fn only_google_sign_in_pages_are_caught() {
         for u in [
             "https://accounts.google.com/ServiceLogin?service=mail&continue=https://mail.google.com/mail/u/0/",
@@ -495,6 +455,8 @@ mod tests {
             "http://accounts.google.com/ServiceLogin",
             "https://accounts.google.com.evil.example/ServiceLogin",
             "https://example.com/ServiceLogin",
+            "https://auth.openai.com/log-in",
+            "https://buildkite.com/login",
         ] {
             assert_eq!(catch_of(u), None, "{u}");
         }
