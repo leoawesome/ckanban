@@ -42,7 +42,7 @@ export function whoLine(w: ScheduleWho, ais: RunsOnAi[] | null, teammates: Teamm
 
 /** What happens when it runs, under the card in the form. */
 export function whoHint(w: ScheduleWho): string {
-  if (w.teammate) return `Each run uses @${w.teammate}'s instructions and AI. Change its AI on the Team tab.`;
+  if (w.teammate) return `Each run uses @${w.teammate}'s instructions and AI. Change its AI on the Team page.`;
   const name = AI_NAMES[w.provider];
   return `When ${name} can't run (not signed in or at its limit), the run waits for it.`;
 }

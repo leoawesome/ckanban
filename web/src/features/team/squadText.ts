@@ -1,4 +1,4 @@
-// Plain helpers for squads (saved huddles: the Team tab, squad cards, the topic box), kept apart from the components
+// Plain helpers for squads (saved huddles: the Team page, squad cards, the topic box), kept apart from the components
 // so tests can import them. No import from api.ts: the server's typecheck (no DOM types) reaches this file through its tests.
 import { pctAndDollars } from "../../lib/plan";
 

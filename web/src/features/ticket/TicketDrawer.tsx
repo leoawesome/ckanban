@@ -114,9 +114,9 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   beside?: { right: number; top: number } | null;
   /** Show this tab (e.g. a card's huddle badge); `n` changes for each new request. */
   tabRequest?: { tab: "huddle"; n: number; huddleId?: string } | null;
-  /** The Team tab's Start huddle: fill this roster in on the Huddle tab; `n` changes for each new request. */
+  /** The Team page's Start huddle: fill this roster in on the Huddle tab; `n` changes for each new request. */
   huddleSeed?: { seed: HuddleSeed; n: number } | null;
-  /** Open the dock's Team tab on a teammate or a proposal to edit (teammate cards). */
+  /** Open the Team page on a teammate or a proposal to edit (teammate cards). */
   onOpenTeam?: (r: TeamRequest) => void;
   /** The board's one-time scheduled jobs: this ticket's chip. */
   jobs?: BadgeReader;

@@ -96,12 +96,12 @@ test("the squad that started this room is not a second request to start it", asy
   act(() => root.unmount());
 });
 
-test("squad editor errors wrap in the narrow Team panel", async () => {
+test("squad editor errors wrap on the Team page", async () => {
   const style = document.head.appendChild(document.createElement("style"));
   style.textContent = await Bun.file(new URL("../../app/styles.css", import.meta.url)).text();
   const team = document.body.appendChild(document.createElement("div"));
   team.className = "team tp";
-  team.innerHTML = '<p class="team-err tp-pad-s" role="alert">Saving this squad is for the user only.</p><div class="tp-single"><div class="tt-edit"></div></div>';
+  team.innerHTML = '<p class="tp-alert tp-pad-s" role="alert">Saving this squad is for the user only.</p><div class="tp-single"><div class="tt-edit"></div></div>';
   expect(getComputedStyle(team.querySelector("p")!).whiteSpace).not.toBe("nowrap");
   team.remove();
   style.remove();

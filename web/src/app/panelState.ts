@@ -1,14 +1,13 @@
 /**
- * The floating panel's state (SidePanels.tsx): which one panel shows over the board (Team, Terminal or Files) and its
+ * The floating panel's state (SidePanels.tsx): which one panel shows over the board (Terminal or Files) and its
  * width. Only the width is kept per board in the browser; the panel starts closed on every page load. Pure, so it is
  * tested (panelState.test.ts).
  */
 
-export type PanelId = "team" | "terminal" | "files";
+export type PanelId = "terminal" | "files";
 
 /** The panels in their top bar order. */
 export const PANELS: { id: PanelId; label: string; keys: string }[] = [
-  { id: "team", label: "Team", keys: "T" },
   { id: "terminal", label: "Terminal", keys: "Ctrl+`" },
   { id: "files", label: "Files", keys: "F" },
 ];

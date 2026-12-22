@@ -4,7 +4,7 @@ import { afterAll, expect, test } from "bun:test";
 GlobalRegistrator.register({ width: 390, height: 844 });
 afterAll(() => GlobalRegistrator.unregister());
 const { undoLatest } = await import("../../components/toast");
-const { TeamTab } = await import("./Team");
+const { TeamPage } = await import("./Team");
 const { createRoot } = await import("react-dom/client");
 const { flushSync } = await import("react-dom");
 const { settled, until } = await import("../../lib/pageWait");
@@ -35,7 +35,7 @@ for (const refreshFirst of [true, false]) test(refreshFirst ? "Undo survives a l
   }) as typeof fetch;
   const settle = () => settled(30);
   const render = async (slug = "sample") => {
-    flushSync(() => root.render(<TeamTab slug={slug} boardName={slug} active openTicket={null} onStartHuddle={() => {}} />));
+    flushSync(() => root.render(<TeamPage slug={slug} boardName={slug} onStartHuddle={() => {}} onOpenMemory={() => {}} />));
     await settle();
   };
   const refresh = async (list: typeof rows) => { teammates = list; document.dispatchEvent(new Event("visibilitychange")); await settle(); };
@@ -43,8 +43,8 @@ for (const refreshFirst of [true, false]) test(refreshFirst ? "Undo survives a l
     const button = await until(() => [...document.querySelectorAll<HTMLButtonElement>(selector)].find(b => b.textContent?.includes(word)));
     button.click(); await settle();
   };
-  const pick = (name:string) => click(".tp-rows button",name);
-  const back = () => click("[aria-label='Back to the list']");
+  const pick = (name:string) => click(".tp-cards button",name);
+  const back = () => click(".tp-back");
   const close = () => click(".tp-foot .ghost");
   const h = (name:string) => Response.json({ name, scope:"board", reset:false, canDelete:true, default:name==="amber" ? { takers:["birch","cedar"], suggested:"birch", versions:{birch:["board",false,null], cedar:["board",false,null]}, effective:{}, boards:[{ board: "sample" }] } : null,
     jobs:[], desks:[], people:[], leaves:{meetings:[], visits:[]} });
@@ -52,7 +52,7 @@ for (const refreshFirst of [true, false]) test(refreshFirst ? "Undo survives a l
   try {
     await render();
     await pick("birch");
-    await click(".tp-link.del");
+    await click(".tp-tail .danger-text");
     await resolve(h("birch"));
     expect(document.querySelector(".tp-foot .danger")).toBeTruthy();
     if (refreshFirst) {
@@ -69,10 +69,10 @@ for (const refreshFirst of [true, false]) test(refreshFirst ? "Undo survives a l
     await refresh(rows.filter(m=>m.name!=="birch"));
     expect(document.body.textContent).toContain("Reopen");
     expect(document.querySelector(".tp-foot .danger")).toBeNull();
-    await close(); if (host.querySelector("[aria-label='Back to the list']")) await back(); await pick("cedar");
+    await close(); if (host.querySelector(".tp-back")) await back(); await pick("cedar");
     expect(document.querySelector(".tp-sheet")).toBeNull();
-    await refresh(rows); await back(); await pick("amber"); await click(".tp-link.del");
-    await render("other"); await render(); await pick("amber"); await click(".tp-link.del");
+    await refresh(rows); await back(); await pick("amber"); await click(".tp-tail .danger-text");
+    await render("other"); await render(); await pick("amber"); await click(".tp-tail .danger-text");
     await resolve(h("amber"));
     expect(document.querySelector(".tp-opts")).toBeNull();
     await resolve(h("amber"));
@@ -82,9 +82,9 @@ for (const refreshFirst of [true, false]) test(refreshFirst ? "Undo survives a l
     await refresh(rows.map(m=>({...m,isDefault:m.name==="birch"})));
     expect(document.querySelector(".tp-foot .danger")).toBeNull();
     await close(); await refresh(rows);
-    await click(".tp-link.del"); await resolve(h("amber")); await click(".tp-opts button","cedar"); await resolve(h("amber"));
+    await click(".tp-tail .danger-text"); await resolve(h("amber")); await click(".tp-opts button","cedar"); await resolve(h("amber"));
     await click(".tp-foot .danger");
-    await render("other"); await pick("birch"); await click(".tp-link.del");
+    await render("other"); await pick("birch"); await click(".tp-tail .danger-text");
     await resolve(Response.json({deleted:{id:"old"}}));
     expect(undoLatest()).toBe(true);
     await settle();
@@ -95,7 +95,7 @@ for (const refreshFirst of [true, false]) test(refreshFirst ? "Undo survives a l
     await refresh(rows.map(m=>({...m,scope:"global",shared:true})));
     expect(document.querySelector(".tp-foot .danger")).toBeNull();
     await close();
-    await click("button","Claude");
+    await click(".tp-side button","Claude");
     await click(".ro-model","Codex");
     await refresh(rows);
     expect(document.querySelector<HTMLButtonElement>(".ro-foot .primary")?.disabled).toBe(true);
@@ -106,7 +106,7 @@ for (const refreshFirst of [true, false]) test(refreshFirst ? "Undo survives a l
     await render("other");
     expect(document.querySelector(".ro-model.on")?.textContent).toContain("Codex");
     expect(document.querySelector<HTMLButtonElement>(".ro-foot .primary")?.disabled).toBe(true);
-    const openRuns = async () => { await pick("birch"); await click("button","Claude"); await click(".ro-model","Codex"); };
+    const openRuns = async () => { await pick("birch"); await click(".tp-side button","Claude"); await click(".ro-model","Codex"); };
     const save = () => click(".ro-foot .primary");
     root.render(null); await settle(); await render(); await openRuns(); await save();
     await render("other"); await render(); await openRuns();
@@ -122,7 +122,7 @@ for (const refreshFirst of [true, false]) test(refreshFirst ? "Undo survives a l
     expect(document.querySelector(".ro-sheet")).toBeNull();
     expect(requests.slice(8)).toEqual(Array(4).fill("/api/profiles/sample/huddle-presets/birch"));
     expect(writes.slice(1)).toEqual(Array(4).fill(expect.objectContaining({scope:"checked-board", provider:"codex", expectedVersion:null})));
-    await click(".tp-link.del"); await close(); await back(); await pick("cedar"); await click(".tp-link.del");
+    await click(".tp-tail .danger-text"); await close(); await back(); await pick("cedar"); await click(".tp-tail .danger-text");
     await resolve(Response.json({error:"late"}, {status:409}));
     expect(document.querySelector(".tp-foot .danger")).toBeNull();
     await resolve(h("cedar"));
@@ -132,7 +132,7 @@ for (const refreshFirst of [true, false]) test(refreshFirst ? "Undo survives a l
     window.happyDOM.setInnerWidth(1280);
     await settle();
     await pick("birch");
-    await click(".tp-link.del");
+    await click(".tp-tail .danger-text");
     await refresh(rows.filter(m => m.name !== "birch"));
     await resolve(h("birch"));
     expect(document.querySelector(".tp-foot .danger")).toBeNull();
@@ -140,13 +140,13 @@ for (const refreshFirst of [true, false]) test(refreshFirst ? "Undo survives a l
     await close();
     await refresh(rows);
     await pick("amber");
-    await click(".tp-link.del");
+    await click(".tp-tail .danger-text");
     await resolve(h("amber"));
     await refresh(rows.map(m => ({ ...m, isDefault: m.name === "cedar" })));
     expect(document.querySelector(".tp-opts")).toBeNull();
     await close();
     await pick("birch");
-    await click(".tp-page button","Change");
+    await click(".tp-side button","Change");
     await click(".ro-model","Codex");
     await refresh(rows.filter(m => m.name !== "birch"));
     expect(document.querySelector(".ro-sheet h3")?.textContent).toContain("@birch");

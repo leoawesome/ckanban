@@ -30,7 +30,7 @@ export function StartHuddle({ slug, ticket, tickets, onError, onBack, onStarted,
   const templates = useTemplates(slug);
   const rate = usePlanRate();
   const [draft, setDraft] = useState<RosterDraft>(() => rosterDraft([]));
-  // Start huddle from the Team tab: that teammate alone, or the squad's people and rules (once they load).
+  // Start huddle from the Team page: that teammate alone, or the squad's people and rules (once they load).
   const seeded = useRef(0);
   useEffect(() => {
     if (!data || !seed || seeded.current === seed.n) return;

@@ -1,5 +1,5 @@
 import { BotRoster, rosterProblem, sessionName, useCatalogue } from "./BotRoster";
-import { useEffect, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { api, type HuddlePreset, type HuddleTemplate, type Level, type SquadCardRef, type SquadDraft, type TeamUsage } from "../../lib/api";
 import { draftError, rosterDraft, templateRules, type RosterDraft } from "./HuddleRoster";
 import { DEFAULT_BUDGET } from "./huddleText";
@@ -41,11 +41,11 @@ type Editing = {
 };
 
 /**
- * The Team tab's Squads view: saved huddles to start on any ticket (people with their focus, how the host runs it,
+ * The Team page's Squads view: saved huddles to start on any ticket (people with their focus, how the host runs it,
  * rounds, budget and report format), each with Start huddle. Saved for all boards (default) or this board only, like
  * teammates. Saves right away.
  */
-export function TeamSquads({ slug, squads, loading, filtered, presets, usage, startHint, newRequest, editRequest, onChanged, onError, onStart }: {
+export function TeamSquads({ slug, squads, loading, filtered, presets, usage, startHint, newRequest, editRequest, onChanged, onError, onStart, onDirty }: {
   slug: string;
   /** The squads to list (filtered). */
   squads: HuddleTemplate[];
@@ -61,8 +61,15 @@ export function TeamSquads({ slug, squads, loading, filtered, presets, usage, st
   onChanged: () => void;
   onError: (m: string | null) => void;
   onStart: (name: string) => void;
+  /** The editor holds unsaved changes. */
+  onDirty?: (v: boolean) => void;
 }) {
   const [editing, setEditing] = useState<Editing | null>(null);
+  /** The draft as the editor opened: anything else is unsaved. */
+  const opening = useRef<Draft | null>(null);
+  const start = (e: Editing) => { opening.current = e.draft; setEditing(e); };
+  const dirty = !!editing && JSON.stringify(editing.draft) !== JSON.stringify(opening.current);
+  useEffect(() => { onDirty?.(dirty); return () => onDirty?.(false); }, [onDirty, dirty]);
   const [opened, setOpened] = useState<string | null>(null);
   const saved = useSavedAvatars();
   const rate = usePlanRate();
@@ -72,7 +79,7 @@ export function TeamSquads({ slug, squads, loading, filtered, presets, usage, st
 
   const edit = (t: HuddleTemplate | null) => {
     onError(null);
-    setEditing({ draft: toDraft(t), isNew: !t, scope: t?.source === "board" ? "board" : "global", current: t, fromCard: false });
+    start({ draft: toDraft(t), isNew: !t, scope: t?.source === "board" ? "board" : "global", current: t, fromCard: false });
   };
   useEffect(() => {
     if (newRequest) edit(null);
@@ -80,7 +87,7 @@ export function TeamSquads({ slug, squads, loading, filtered, presets, usage, st
   useEffect(() => {
     if (!editRequest) return;
     onError(null);
-    setEditing({ draft: toDraft(editRequest.draft), isNew: true, scope: "board", current: null, fromCard: true, card: editRequest.card });
+    start({ draft: toDraft(editRequest.draft), isNew: true, scope: "board", current: null, fromCard: true, card: editRequest.card });
   }, [editRequest?.n]);
 
   const save = async () => {

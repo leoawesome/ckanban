@@ -715,14 +715,14 @@ test("Settings refreshes the revision on conflict and retains the draft for expl
 });
 
 test("Team Make default and Use core agent refresh the selected teammate after each save", async () => {
-  const { TeamTab } = await import("../team/Team");
+  const { TeamPage } = await import("../team/Team");
   providers("claude", "codex");
   answers[defaultsGet] = choices("claude");
   answers["GET /api/profiles/demo/teammate-gallery"] = gallery("claude", ["claude", "codex"]);
   answers["GET /api/profiles/demo/memory"] = { lines: [] };
   answers["GET /api/team-usage"] = { teammates: {}, templates: {} };
   for (const name of ["claude", "codex"]) answers[`${defaultsGet}/${name}/now`] = { places: [] };
-  await render(createElement(TeamTab, { slug: "demo", boardName: "Demo", active: true, openTicket: null, onStartHuddle() {} }));
+  await render(createElement(TeamPage, { slug: "demo", boardName: "Demo", onStartHuddle() {}, onOpenMemory() {} }));
   await click(button(/codex/i));
   answers[defaultsPost] = answers[defaultsGet] = choices("claude", "codex");
   await click(button("Make default"));

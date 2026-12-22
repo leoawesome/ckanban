@@ -10,18 +10,18 @@ const mem = (o: Record<string, string> = {}) => {
   return { data, get: (k: string) => data.get(k) ?? null, set: (k: string, v: string) => void data.set(k, v), remove: (k: string) => void data.delete(k) };
 };
 
-test("the panels are Team, Terminal and Files, in that order", () => {
-  expect(PANELS.map((p) => p.id)).toEqual(["team", "terminal", "files"]);
+test("the panels are Terminal and Files, in that order; Team has a page of its own", () => {
+  expect(PANELS.map((p) => p.id)).toEqual(["terminal", "files"]);
 });
 
 test("one panel at a time: opening another swaps it, its own icon closes it", () => {
   let s = openPanel(NO_PANELS, "terminal");
   expect(s.open).toBe("terminal");
-  s = togglePanel(s, "team");
-  expect(s.open).toBe("team");
-  s = togglePanel(s, "team");
+  s = togglePanel(s, "files");
+  expect(s.open).toBe("files");
+  s = togglePanel(s, "files");
   expect(s.open).toBeNull();
-  s = closePanel(openPanel(s, "files"));
+  s = closePanel(openPanel(s, "terminal"));
   expect(s.open).toBeNull();
 });
 
@@ -45,7 +45,7 @@ test("loadPanels starts closed, keeps the board's width and clears the old keys 
 });
 
 test("savedPanels saves the width only", () => {
-  expect(JSON.parse(savedPanels({ open: "team", width: 500 }))).toEqual({ width: 500 });
+  expect(JSON.parse(savedPanels({ open: "files", width: 500 }))).toEqual({ width: 500 });
 });
 
 test("panelPlace sits left of the ticket panel and keeps the width within its limits", () => {
@@ -66,7 +66,6 @@ test("whereHint: Terminal and Files work in the board folder even with a ticket 
   expect(whereHint("terminal", null)).toBe("board folder");
   expect(whereHint("files", { worktree: "/x" })).toBe("board folder");
   expect(whereHint("files", { worktree: null })).toBe("board folder");
-  expect(whereHint("team", { worktree: "/x" })).toBe("");
 });
 
 test("a page ends at an open panel, and keeps 640px on a narrow window", () => {

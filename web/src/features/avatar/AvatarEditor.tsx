@@ -45,7 +45,7 @@ const hasSavedLook = (saved: SavedAvatars, who: string) => {
 const failed = (e: unknown) => toast(`Couldn't save the avatar: ${(e as Error)?.message || "the board didn't answer"}. The saved one is back.`, { tone: "error" });
 
 /** Team Edit stages changes in its own draft. Only that form can submit a checked face. */
-type FaceDraft = { look: AvatarLook; unavailable: string | null; stacked: boolean; pick: (look: AvatarLook | null) => void };
+type FaceDraft = { look: AvatarLook; unavailable: string | null; pick: (look: AvatarLook | null) => void };
 
 export function AvatarEditor({ slug, initial, extra, onClose, draft }: { draft?: FaceDraft; slug: string | null; initial: string; extra: AvatarPerson[]; onClose: () => void }) {
   const phone = usePhone();
@@ -108,7 +108,7 @@ export function AvatarEditor({ slug, initial, extra, onClose, draft }: { draft?:
 
   // On document.body: the Team page sits in panels that may clip or transform a fixed overlay.
   return createPortal(
-    <Modal stackedBack={draft?.stacked} title={draft ? `Face for @${initial}` : "Avatars"} wide={!draft} className="ave-modal" onClose={onClose}>
+    <Modal title={draft ? `Face for @${initial}` : "Avatars"} wide={!draft} className="ave-modal" onClose={onClose}>
       <p className="ave-sub" role={draft?.unavailable ? "alert" : undefined}>{draft
         ? draft.unavailable ?? "Close to return to Edit. Save there to change the face for this handle on every board."
         : "Shared by every board."}</p>

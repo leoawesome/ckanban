@@ -23,7 +23,7 @@ const MAIN = "main";
 /** TeammateProposal in api.ts. */
 type Proposal = Pick<TeammateDraft, "name" | "prompt"> & Partial<TeammateDraft> & { why?: string };
 
-/** What "Edit first" opens: the Team tab's editor, prefilled with the proposal; card: the chat card its save answers. */
+/** What "Edit first" opens: the Team page's editor, prefilled with the proposal; card: the chat card its save answers. */
 export interface TeammateEditRequest {
   draft: TeammateDraft;
   isNew: boolean;

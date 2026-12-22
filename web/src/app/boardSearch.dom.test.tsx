@@ -251,14 +251,15 @@ test("the dock names activity and failures, the ⋯ menu flags Connections, and 
   try {
     root.render(createElement(App));
     expect((await find('.dock [aria-label="Schedules, 1 schedule had an error on the last run"] .dock-badge')).textContent).toBe("1");
-    await find('.dock [aria-label="Team, 3 new lessons"]');
+    await find('.dock [aria-label="Memory, 3 new lessons"]');
     document.querySelector<HTMLButtonElement>('.silver-header .header-menu .more-btn')!.click();
     expect((await find(".menu-item .need-chip")).textContent).toBe("1 to fix");
     expect([...document.querySelectorAll(".header-menu-list :is(.menu-label, .theme-picker-label)")].map((l) => l.textContent))
       .toEqual(["Snippets", "Connections", "Phone access", "Notifications", "Keyboard shortcuts", "Report a bug", "Theme"]);
     window.happyDOM.setInnerWidth(390);
-    expect((await find(".pn-item:nth-child(3)")).getAttribute("aria-label")).toBe("Team, 3 new lessons");
-    expect(document.querySelector(".pn-item:last-child")?.getAttribute("aria-label")).toBe("Menu, 1 connection needs attention and 1 schedule failed");
+    const team = await find(".pn-item:nth-child(3)");
+    expect([team.textContent, team.getAttribute("aria-label")]).toEqual(["Team", null]);
+    expect(document.querySelector(".pn-item:last-child")?.getAttribute("aria-label")).toBe("Menu, 1 connection needs attention, 1 schedule failed and 3 new lessons");
   } finally {
     root.unmount();
     window.happyDOM.setInnerWidth(1280);

@@ -12,7 +12,7 @@ export interface MateFacts {
   canWork: boolean;
   restsTill: string | null;
   why: string | null;
-  jobs?: { id: string }[];
+  jobs?: { id: string; kind?: string; title?: string }[];
   counts?: { desks: number; visiting: number; meetings: number; tasks: number; chats?: number; needsYou: number };
 }
 
@@ -39,6 +39,19 @@ const placeCount = (m: MateFacts) => {
   const c = m.counts;
   return c ? c.desks + c.visiting + c.meetings + c.tasks + (c.chats ?? 0) : 0;
 };
+
+/** ["2 desks", "visiting 1", "1 meeting"]: everywhere it is right now. */
+function placesWords(m: MateFacts): string[] {
+  const c = m.counts;
+  if (!c) return [];
+  return [
+    c.desks ? plural(c.desks, "desk") : "",
+    c.visiting ? (c.desks ? `visiting ${c.visiting}` : `Visiting ${plural(c.visiting, "desk")}`) : "",
+    c.meetings ? plural(c.meetings, "meeting") : "",
+    c.tasks ? plural(c.tasks, "task") : "",
+    c.chats ? plural(c.chats, "chat") : "",
+  ].filter(Boolean);
+}
 
 /** Somewhere right now and able to work. */
 export const isBusy = (m: MateFacts) => m.canWork && placeCount(m) > 0;
@@ -81,19 +94,49 @@ export interface WhereWords {
 
 /** A list row's right side, as the design words it: free teammates say nothing. */
 export function whereWords(m: MateFacts, clock: (iso: string) => string, now = Date.now()): WhereWords {
-  const c = m.counts ?? { desks: 0, visiting: 0, meetings: 0, tasks: 0, chats: 0, needsYou: 0 };
-  const needs = c.needsYou ? `${c.needsYou} needs you` : undefined;
+  const needs = m.counts?.needsYou ? `${m.counts.needsYou} needs you` : undefined;
   if (!m.canWork) return { where: restText(m, clock, now), quiet: true, needs, state: needs ? "choose" : "resting" };
-  const parts = [
-    c.desks ? plural(c.desks, "desk") : "",
-    c.visiting ? (c.desks ? `visiting ${c.visiting}` : `Visiting ${plural(c.visiting, "desk")}`) : "",
-    c.meetings ? plural(c.meetings, "meeting") : "",
-    c.tasks ? plural(c.tasks, "task") : "",
-    c.chats ? plural(c.chats, "chat") : "",
-  ].filter(Boolean);
+  const parts = placesWords(m);
   if (parts.length) return { where: parts.join(", "), needs, state: needs ? "needs" : "working" };
   const jobs = m.jobs?.length ?? 0;
   return jobs ? { where: plural(jobs, "job"), quiet: true, state: "plain" } : { state: "plain" };
+}
+
+/** What a teammate runs on: "Opus 5.5, high effort", or "Codex default" when its model follows the AI's own. */
+export function runsOnText(r: { aiName: string; model: string | null; modelLabel: string | null; effort: string | null }): string {
+  return [r.model ? r.modelLabel ?? r.model : `${r.aiName} default`, r.effort && `${r.effort} effort`].filter(Boolean).join(", ");
+}
+
+/** A card's tag: its desks and jobs ("2 desks, 1 job"), or "Free". */
+export function cardTag(m: MateFacts): string | null {
+  const jobs = m.jobs?.length ?? 0;
+  const parts = [...placesWords(m), jobs ? plural(jobs, "job") : ""].filter(Boolean);
+  return parts.join(", ") || (m.canWork ? "Free" : null);
+}
+
+/** Whether a card can name what it is doing: only then are its places asked for. */
+export const hasPlaces = (m: MateFacts) => placeCount(m) > 0;
+
+/** A card's line: what it is doing now, one thing in words. `places` is null until they are loaded. */
+export function cardNow(m: MateFacts, places: (PlaceFacts & { title: string })[] | null, clock: (iso: string) => string, now = Date.now()): string {
+  const rest = m.canWork ? null : restText(m, clock, now);
+  // The one the user is needed at first, then real work, then anything else.
+  const rank = (p: PlaceFacts) => (placeNeeds(p) ? 0 : p.state === "working" ? 1 : p.kind === "meeting" ? 2 : 3);
+  const p = [...(places ?? [])].sort((a, b) => rank(a) - rank(b))[0];
+  if (p && placeNeeds(p)) return `Needs you on “${p.title}”`;
+  if (rest) return rest;
+  if (p) {
+    if (p.kind === "chat") return "Chatting with you";
+    const what = p.kind === "meeting" ? "In a meeting on" : p.kind === "visit" ? "Visiting" : p.state === "working" ? "Working on" : "At the desk of";
+    return `${what} “${p.title}”`;
+  }
+  // Busy, but its places are still loading or couldn't be read: the tag already counts them.
+  if (hasPlaces(m)) return "Busy right now";
+  const jobs = m.jobs ?? [];
+  const schedules = jobs.filter((j) => j.kind === "schedule").length;
+  const own = jobs.filter((j) => j.kind !== "schedule" && j.title).map((j) => j.title!);
+  if (schedules) return own.length ? `${own.join(", ")}, and ${plural(schedules, "schedule")}` : `Runs ${plural(schedules, "schedule")}`;
+  return own.join(", ") || "Nothing right now";
 }
 
 /** "Everyone is resting": the one back first, or null while someone can work (or there is only one). */

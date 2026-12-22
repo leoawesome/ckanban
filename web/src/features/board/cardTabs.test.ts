@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { lockCardTabs, unlockCardTabs } from "./cardTabs";
-import { teamButtonText } from "../huddle/huddleText";
+import { huddlesLive } from "../huddle/huddleText";
 
 /** A tiny stand-in for a card's controls: attribute maps, matched by the two selectors cardTabs uses. */
 function fakeCard(controls: Record<string, string>[]) {
@@ -31,12 +31,8 @@ test("lockCardTabs takes the card's controls out of the Tab order and unlock giv
   expect(card.els.some((e) => e.hasAttribute("data-card-tab"))).toBe(false);
 });
 
-test("teamButtonText puts the counts in the name and writes the tooltip without a double full stop", () => {
-  expect(teamButtonText(0, 0)).toEqual({ label: "Team", title: "Teammates, squads and huddles (T)" });
-  expect(teamButtonText(1, 1)).toEqual({
-    label: "Team, 1 huddle live, 1 new lesson",
-    title: "Teammates, squads and huddles (T). 1 huddle live. 1 new lesson.",
-  });
-  expect(teamButtonText(2, 0).label).toBe("Team, 2 huddles live");
-  expect(teamButtonText(0, 3).title).toBe("Teammates, squads and huddles (T). 3 new lessons.");
+test("huddlesLive names the count, and says nothing at none", () => {
+  expect(huddlesLive(0)).toBeUndefined();
+  expect(huddlesLive(1)).toBe("1 huddle live");
+  expect(huddlesLive(2)).toBe("2 huddles live");
 });

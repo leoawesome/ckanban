@@ -158,7 +158,7 @@ export function stepTab<T>(tabs: T[], current: T, delta: number): T | null {
 type PlainKeys = { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; isComposing?: boolean };
 const plain = (e: PlainKeys) => !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing;
 
-/** Focus is inside the floating panel (Terminal, Files, Team), the AI chat window or a phone panel: the board's single
+/** Focus is inside the floating panel (Terminal, Files), the AI chat window or a phone panel: the board's single
  *  keys stay quiet there. */
 export function inDock(e: { target: EventTarget | null }): boolean {
   const el = e.target as { closest?: (sel: string) => unknown } | null;
@@ -167,7 +167,7 @@ export function inDock(e: { target: EventTarget | null }): boolean {
 
 /**
  * N, ? and B also work while a ticket panel has the keyboard (not while typing): new ticket, this list, board picker;
- * F and T open the Files and Team panel beside the ticket, and C the first floating AI's chat.
+ * F opens the Files panel beside the ticket, T the Team page, and C the first floating AI's chat.
  */
 export type PanelBoardKey = "new" | "shortcuts" | "boards" | "files" | "team" | "chat";
 export function panelBoardKey(e: PlainKeys): PanelBoardKey | null {

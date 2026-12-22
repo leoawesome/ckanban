@@ -83,7 +83,7 @@ test("Team and Schedules share the routine revision and open only an editable dr
           connections() {},
         }}
       >
-        <BotProfile slug="red" id="bot1" ais={[]} refreshTeam={() => {}} />
+        <BotProfile slug="red" id="bot1" ais={[]} refreshTeam={() => {}} onMemory={() => {}} head={(chat) => chat} now={null}>{null}</BotProfile>
         <ScheduleRoutines slug="red" boardName="Red" bots={[{ value: "bot1", label: "Pip", name: "bot1", handle: "pip" }]} initial="bot1" />
       </BotNavigation.Provider>,
     );
@@ -142,7 +142,7 @@ test("home retry sends only the saved token and replaces the incomplete status",
   }) as any;
   const button = (label: string) => [...document.querySelectorAll("button")].find((b) => b.textContent === label);
   try {
-    root.render(<BotProfile slug="red" id="bot1" ais={[]} refreshTeam={() => {}} />);
+    root.render(<BotProfile slug="red" id="bot1" ais={[]} refreshTeam={() => {}} onMemory={() => {}} head={(chat) => chat} now={null}>{null}</BotProfile>);
     (await until(() => button("Chat"))).click();
     (await until(() => button("Retry last question with Claude"))).click();
     await until(() => document.body.innerText.includes("Finished reply"));

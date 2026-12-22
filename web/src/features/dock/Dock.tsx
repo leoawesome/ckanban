@@ -1,19 +1,14 @@
 import type { ReactNode } from "react";
-import { BoardIcon, ClockIcon, GearIcon, PlusIcon, TeamIcon } from "../../components/icons";
+import { BoardIcon, ClockIcon, GearIcon, MemoryIcon, PlusIcon, TeamIcon } from "../../components/icons";
 
 /** Where a dock button leads; `on` marks the place showing (a raised pill with its name). */
 export interface DockPlace { id: "board" | "schedules" | "team" | "memory" | "settings"; label: string; on: boolean; onSelect: () => void; badge?: number; says?: string }
 
-const MemoryIcon = () => (
-  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-    <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" /><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" />
-  </svg>
-);
 const ICONS: Record<DockPlace["id"], () => ReactNode> = {
   board: () => <BoardIcon size={20} />,
   schedules: () => <ClockIcon size={20} />,
   team: () => <TeamIcon size={20} />,
-  memory: () => <MemoryIcon />,
+  memory: () => <MemoryIcon size={20} />,
   settings: () => <GearIcon size={20} />,
 };
 

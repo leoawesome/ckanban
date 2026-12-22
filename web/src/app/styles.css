@@ -470,7 +470,6 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
 .queue-sep,
 .form-section > span,
 .slash-group,
-.ln-head,
 .huddle-side h3,
 .usage-table th { font-size: var(--fs-xs); font-weight: 600; color: var(--muted); letter-spacing: 0; text-transform: none; }
 
@@ -2818,8 +2817,6 @@ button.your-turn.go:focus-visible { outline: 2px solid currentColor; outline-off
 .swipe-row.dragging .swipe-face { transition: none; }
 .inbox-older-head { display: flex; align-items: center; gap: var(--sp-2h); padding-right: var(--sp-2); }
 .inbox-older-head .inbox-snoozed-toggle { flex: 1; }
-.phone-team { flex: 1; min-height: 0; display: flex; overflow: hidden; }
-.phone-team .segmented { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 @media (prefers-reduced-motion: reduce) { .inbox-entry { transition: none; } }
 .inbox-snoozed-toggle { display: block; min-height: var(--sp-6); width: 100%; text-align: left; border: 0; background: none; cursor: pointer; border-radius: var(--r-sm); }
 .inbox-snoozed-toggle:hover, .inbox-snoozed-toggle:focus-visible { background: var(--surface-2); }
@@ -3948,9 +3945,8 @@ button.device-ticket { min-height: var(--sp-6); }
 .image-pick-group { display: inline-flex; align-items: center; gap: var(--sp-2); flex: none; }
 .cmd-chip.mention { font-size: var(--fs-sm); padding: 0 var(--sp-2h); cursor: help; white-space: nowrap; }
 
-/* Team tab (Team.tsx, HuddleTemplates.tsx): teammates, templates and the notes every teammate gets */
+/* Team page (Team.tsx, HuddleTemplates.tsx): teammates, templates and the notes every teammate gets */
 .team { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.team-err { font-size: var(--fs-xs); color: var(--err); max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tm-pane { padding: var(--sp-4) var(--sp-5) var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-3h); }
 .tm-head { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
 .tm-head h3 { margin: 0 var(--sp-2) 0 var(--sp-1); font-size: var(--fs-lg); }
@@ -3958,8 +3954,6 @@ button.device-ticket { min-height: var(--sp-6); }
 .tm-scope { display: flex; align-items: center; gap: var(--sp-3h); flex-wrap: wrap; }
 /* Squad scope and the schedule presets (Custom): a full desktop click; phones get --tap below. */
 .tm-scope .segmented button, .sched-presets button { min-height: var(--tap-desk); }
-.team-notes { padding: var(--sp-3h) var(--sp-5) var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-3); }
-.team-notes p { margin: 0; }
 /* The teammate editor (TeammateEditor.tsx): face, name, Runs on, who it is, plain rows; Save in the dock. */
 .tme { display: flex; flex-direction: column; min-height: 100%; }
 .tme-from { font-size: var(--fs-xs); color: var(--muted); padding: var(--sp-4) var(--sp-5) 0; }
@@ -3984,11 +3978,6 @@ button.device-ticket { min-height: var(--sp-6); }
 .tme-row-k { flex: none; font-size: var(--fs-sm); color: var(--muted); }
 .tme-select { flex: 1; min-width: 0; display: flex; justify-content: flex-end; }
 .tme-select .select-trigger { border-color: transparent; background: transparent; min-height: var(--tap); max-width: 100%; }
-/* The Learned row (LearnedSheet.tsx): one tap opens the list. */
-/* The Learned list: a sheet on a phone, a dialog on a desktop. */
-.ln-text { flex: 1; min-width: 0; font-size: var(--fs-md); }
-.ln-text small { display: block; margin-top: var(--sp-1); color: var(--muted); font-size: var(--fs-xs); }
-.ln-text small .link-btn { font-size: var(--fs-xs); color: var(--accent); }
 .tme-dock { position: sticky; bottom: 0; z-index: var(--z-raised); display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-3); margin-top: auto;
   padding: var(--sp-3h) var(--sp-5) calc(var(--sp-3h) + env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--border); }
 .tme-dock .form-error { flex-basis: 100%; }
@@ -4067,7 +4056,7 @@ button.ro-card:hover { background: var(--surface-2); }
   .tme-field textarea { font-size: var(--fs-lg); }
   .tme-select .select-trigger { font-size: var(--fs-md); }
 }
-/* The Team panel can be a narrow side panel: the list and the editor follow their own width, not the screen's. */
+/* The editor follows its own width, not the screen's. */
 @container (max-width: 600px) {
   .tme-grid { grid-template-columns: minmax(0, 1fr); }
   /* One column: face, then name, Runs on and who it is, then the plain rows (as on a phone). */
@@ -4077,55 +4066,22 @@ button.ro-card:hover { background: var(--surface-2); }
   .tme-grid .tme-rows { order: 2; }
   .ro-cols { grid-template-columns: minmax(0, 1fr); }
 }
-.tt-list { display: flex; flex-direction: column; padding: var(--sp-2) 0 var(--sp-3h); }
-.tt-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "main actions" "desc actions" "meta actions"; gap: var(--sp-1) var(--sp-4); padding: var(--sp-3) var(--sp-5); border-bottom: 1px solid var(--border); }
-.tt-main { grid-area: main; display: flex; align-items: baseline; gap: var(--sp-3); min-width: 0; flex-wrap: wrap; }
-.tt-label { font-weight: 600; font-size: var(--fs-sm); }
-.tt-desc { grid-area: desc; font-size: var(--fs-sm); }
-.tt-meta { grid-area: meta; font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
-.tt-actions { grid-area: actions; display: flex; align-items: center; gap: var(--sp-2); }
-.tt-foot { padding: var(--sp-3) var(--sp-5); }
-/* Squads: the people as chips with each teammate's face and AI badge, on desktop and phone; the grey people line is hidden since the chips say it. */
-.tt-row { grid-template-areas: "main actions" "desc actions" "people actions" "meta actions"; }
-.tt-people { grid-area: people; display: flex; flex-wrap: wrap; gap: var(--sp-2); min-width: 0; padding: var(--sp-1) 0; }
-.tt-person { display: inline-flex; align-items: center; gap: var(--sp-2); font: var(--fs-xs) var(--mono); padding: var(--sp-1) var(--sp-3) var(--sp-1) var(--sp-1); border-radius: var(--r-pill); background: var(--surface-2); max-width: 100%; overflow-wrap: anywhere; }
-.tt-person.host { background: var(--accent-soft); color: var(--accent-text); }
-.tt-meta-people { display: none; }
-.tt-meta.no-rules { display: none; }
-/* Phone: each squad is a stacked card, people as chips, buttons in a row underneath. */
-.phone-team .tt-list { padding: var(--sp-3) var(--sp-4) var(--sp-4); gap: var(--sp-3); }
-.phone-team .tt-row { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); min-width: 0; }
-.phone-team .tt-label { font-size: var(--fs-lg); min-width: 0; overflow-wrap: anywhere; }
-.phone-team .tt-desc { font-size: var(--fs-md); overflow-wrap: anywhere; }
-.phone-team .tt-people { display: flex; flex-wrap: wrap; gap: var(--sp-2); min-width: 0; }
-.phone-team .tt-person.host { background: var(--accent-soft); color: var(--accent-text); }
-.phone-team .tt-meta-people { display: none; }
-.phone-team .tt-meta.no-rules { display: none; }
-.phone-team .tt-actions { gap: var(--sp-3); }
-.phone-team .tt-actions .btn { flex: 1; min-width: 0; min-height: var(--tap); padding: 0 var(--sp-4); font-size: var(--fs-md); white-space: normal; }
-.phone-team .tt-actions .btn.ghost { flex: 0 0 auto; }
-.phone-team .tt-actions .btn.ghost:not(.danger) { color: var(--muted); }
-.phone-team .tt-foot { padding: 0 var(--sp-1); }
 .hp-checks { display: flex; flex-direction: column; justify-content: flex-end; gap: var(--sp-2h); }
 .hp-checks label.check-row { flex-direction: row; align-items: center; gap: var(--sp-3); font-weight: 500; }
 .hp-checks label.check-row input { width: auto; flex: none; margin: 0; }
 .cmdbar-hint { color: var(--muted); }
-/* Team, Learned: what the board learned on its own (Learned.tsx) */
-.ln-head { margin: var(--sp-3h) 0 0; }
-.ln-row { display: flex; gap: var(--sp-3h); align-items: flex-start; padding: var(--sp-3h) var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); }
+/* Memory, Recent changes and Seen once (Learned.tsx): rows in a .tp-box. */
+.ln-row { display: flex; gap: var(--sp-4); align-items: flex-start; padding: var(--sp-4) 0; }
+.ln-row + .ln-row { border-top: 1px solid var(--border); }
 .ln-main { flex: 1; min-width: 0; }
 .ln-text { font-size: var(--fs-md); overflow-wrap: anywhere; }
-.ln-src { margin-top: var(--sp-1); font-size: var(--fs-xs); color: var(--muted); }
-.ln-src .link-btn { font-size: var(--fs-xs); font-weight: 500; }
-.ln-row.undone .ln-text { text-decoration: line-through; opacity: 0.5; }
-.ln-row.undone .ln-src { opacity: 0.5; }
-.ln-pill { font-size: var(--fs-2xs); padding: var(--sp-1) var(--sp-3); border-radius: var(--r-pill); white-space: nowrap; background: var(--surface-2); color: var(--muted); align-self: center; }
-.ln-old { margin-top: var(--sp-2); font-size: var(--fs-xs); color: var(--muted); }
-.ln-old summary { cursor: pointer; }
+.ln-src { margin-top: var(--sp-1); font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
+.ln-src .link-btn { font-size: var(--fs-sm); font-weight: 500; }
+.ln-row.undone .ln-text { text-decoration: line-through; color: var(--muted); }
+.ln-acts { display: flex; flex-wrap: wrap; gap: var(--sp-3); flex: none; }
+.ln-old { margin-top: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
+.ln-old summary { display: inline-flex; align-items: center; min-height: var(--sp-6); cursor: pointer; }
 .ln-old ul { margin: var(--sp-2) 0 0; padding-left: var(--sp-5); }
-.ln-watching > summary { min-height: var(--sp-6); align-content: center; cursor: pointer; color: var(--muted); font-size: var(--fs-sm); margin: var(--sp-3h) 0 var(--sp-2h); }
-.ln-watching .ln-row + .ln-row { margin-top: var(--sp-3); }
-.ln-empty { padding: var(--sp-2) var(--sp-1); }
 .hp-roster { display: flex; flex-direction: column; gap: var(--sp-2); }
 .hp-roster .roster { border: 1px solid var(--border); border-radius: var(--r-sm); overflow-x: auto; }
 
@@ -5351,14 +5307,6 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .col-empty-title { font-size: var(--fs-lg); font-weight: 600; color: var(--text); }
   .col-empty-text { margin-top: var(--sp-2); font-size: var(--fs-md); }
   .col-empty .btn { margin-top: var(--sp-5); min-height: 44px; padding: 0 var(--sp-5); font-size: var(--fs-lg); }
-  /* Rows that scroll sideways (useEdgeFade.ts): fade the edge that has more. */
-  .phone-team .segmented[data-more-right] { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); }
-  .phone-team .segmented[data-more-left] { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent); }
-  .phone-team .segmented[data-more-left][data-more-right] {
-    -webkit-mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent);
-  }
-
-
   /* Messages: one header (the board's top bar steps aside), rows of one or two lines, unread as a dot. */
   .app.msg-route > .topbar { display: none; }
   .messages-top { padding: calc(var(--sp-2h) + env(safe-area-inset-top)) var(--sp-4) var(--sp-2h); min-height: 52px; }
@@ -5379,9 +5327,10 @@ a.btn.pa-link { align-self: flex-start; color: var(--text); text-decoration: non
   .new-ticket-actions .btn.primary:disabled { opacity: 1; background: var(--surface-2); border-color: var(--border); color: var(--muted); }
   .new-ticket-actions .btn.ghost:disabled { opacity: 0.55; }
 
-  /* Team: Undo / Redo go under their lesson instead of squeezing it into a narrow column. */
-  .phone-team .ln-row { flex-wrap: wrap; }
-  .phone-team .ln-main { flex-basis: 100%; }
+  /* Memory: a change's buttons go under it instead of squeezing it into a narrow column. */
+  .ln-row { flex-wrap: wrap; }
+  .ln-main { flex-basis: 100%; }
+  .ln-row .btn, .ln-old summary, .ln-src .link-btn { min-height: var(--tap); }
 
   /* dialogs fill the width */
   .overlay { padding: var(--sp-4); align-items: flex-end; }
@@ -6898,7 +6847,7 @@ button.fc-chip:hover, button.fc-chip[aria-expanded="true"] { color: var(--text);
   .alert-msg.open > .result-head .result-chev { margin-left: auto; }
 }
 
-/* ---- The floating panel (SidePanels.tsx): Team, Terminal or Files, one at a time, over the board on the right, or just
+/* ---- The floating panel (SidePanels.tsx): Terminal or Files, one at a time, over the board on the right, or just
    left of the open ticket panel (App sets right and top). The board keeps its full width under it, undimmed;
    the other pages end at it (--page-cover). ---- */
 .side-panels {
@@ -6931,8 +6880,6 @@ button.fc-chip:hover, button.fc-chip[aria-expanded="true"] { color: var(--text);
 .menu-sheet .sp-menu { position: static; width: auto; }
 .sp-body { flex: 1; min-height: 0; display: flex; position: relative; overflow: hidden; }
 .sp-body > * { flex: 1; min-width: 0; }
-/* Team in the narrow panel: its tab bar (Teammates … Learned) is wider than the panel, so the tabs and the filter wrap
-   instead of widening .team past the panel, which let focus scroll the clipped body sideways and cut off every line. */
 .sp-empty { flex: 1; padding: var(--sp-6) var(--sp-5); color: var(--muted); font-size: var(--fs-sm); line-height: 1.5; }
 .sp-terminals, .sp-terminal { display: flex; flex: 1; min-width: 0; min-height: 0; }
 .sp-terminal[hidden] { display: none; }
@@ -7715,7 +7662,7 @@ button.composer-old:hover { color: var(--text); }
 @media (max-width: 720px), (pointer: coarse) {
   .tstat-note + .tstat-more { margin-top: var(--sp-2); }
   button.badge.job-chip, button.device-ticket, .msg-sum .btn, .tell-helper .btn, .find-links-foot .btn,
-  .btn.small.share-btn, .btn.small[data-alert-control], .ln-watching > summary, .device-free,
+  .btn.small.share-btn, .btn.small[data-alert-control], .device-free,
   .icon-btn.pin-toggle, .hd-brief-edit, .ft-actions .mini-link, .ws-act.tstat-more, .ws-act.tstat-note, .sched-ticket {
     min-height: var(--tap);
     min-width: var(--tap);
@@ -7865,7 +7812,6 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 .snippets-modal .snippet-help { margin-top: calc(-1 * var(--sp-3)); }
 .snippets-modal .auto-item-name.mono { font-family: var(--mono); }
 @media (max-width: 720px) { .snippets-modal .snippet-hint { padding: var(--sp-4) var(--sp-5) 0; } }
-.phone-team .auto-phone-bar .icon-btn { width: var(--tap); height: var(--tap); }
 .tm-loading { min-height: 0; padding: var(--sp-3) var(--sp-4); }
 .board-why { flex: 1; align-self: center; }
 /* Delete board: type its name to unlock Delete. */
@@ -8936,38 +8882,54 @@ button.jn-door:is(:hover, :focus-visible) .jn-door-face { transform: translateX(
   .modal-overlay > .modal.who-all { height: 100%; }
 }
 
-/* ---- Team screen (features/team: Team.tsx, TeammateList, TeammatePage, TeamSheets, MemoryTab; squads in huddle/HuddleTemplates.tsx).
-   The design: f-final-teammates.html. Rows and faces are the desk kit's (.dk-*). ---- */
-.tp { min-height: 0; background: var(--surface); }
+/* ---- Team and Memory pages (features/team: Team.tsx, TeammateList, TeammatePage, TeamSheets, MemoryPage, Learned; squads in
+   huddle/HuddleTemplates.tsx). Rows and faces are the desk kit's (.dk-*). ---- */
+.team-page { flex: 1; min-width: 0; min-height: 0; display: flex; overflow: hidden; background: var(--surface); }
+.mem { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.tp { min-height: 0; }
 .tp-top { display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-3) var(--sp-5); border-bottom: 1px solid var(--border); flex: none; }
-.tp-top.stacked { flex-direction: column; align-items: stretch; gap: var(--sp-2); padding: var(--sp-3) var(--sp-5) 0; border-bottom: 0; }
-.tp-top-row { display: flex; align-items: center; justify-content: space-between; }
-.tp-name { font-size: var(--fs-lg); font-weight: 600; }
-.tp-top.stacked .tp-name { font-size: var(--fs-xl); }
-.tp-add { width: var(--tap); height: var(--tap); }
-.tp-tabs { display: flex; gap: var(--sp-2); overflow-x: auto; scrollbar-width: none; }
-.tp-tabs button { display: inline-flex; align-items: center; gap: var(--sp-2h); min-height: calc(var(--sp-7) + var(--sp-2)); padding: 0 var(--sp-3h); border: 0; border-radius: var(--r-pill); background: none; color: var(--muted); font-weight: 600; cursor: pointer; white-space: nowrap; touch-action: manipulation; transition: background var(--dur-fast), color var(--dur-fast); }
-.tp-tabs button:hover { color: var(--text); }
-.tp-tabs button:focus-visible { outline-offset: -2px; }
-.tp-tabs button[aria-selected="true"] { background: var(--accent-soft); color: var(--accent-text); }
-.tp-top.stacked .tp-tabs { gap: var(--sp-1); flex-wrap: wrap; }
-.tp-top.stacked .tp-tabs button { min-height: var(--tap); padding: 0 var(--sp-3); }
+/* Rows that scroll sideways (useEdgeFade.ts) fade the edge that has more. */
+.tp-tabs, .mem-tabs { min-width: 0; overflow-x: auto; scrollbar-width: none; }
+:is(.tp-tabs, .mem-tabs)[data-more-right] { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); }
+:is(.tp-tabs, .mem-tabs)[data-more-left] { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent); }
+:is(.tp-tabs, .mem-tabs)[data-more-left][data-more-right] {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent);
+}
+.tp-tabs button { display: inline-flex; align-items: center; gap: var(--sp-2h); min-height: var(--tap-desk); flex: none; touch-action: manipulation; }
+:is(.tp-tabs, .mem-tabs) button:focus-visible { outline-offset: -2px; }
+.tp-tabs .tab-count { margin-left: 0; }
+.tp-add { display: inline-flex; align-items: center; gap: var(--sp-2h); flex: none; }
 .tp-team { flex: 1; min-height: 0; display: flex; }
-.tp-team.stacked { flex-direction: column; }
-.tp-list { width: 40%; min-width: 300px; max-width: 460px; border-right: 1px solid var(--border); overflow: auto; overscroll-behavior: contain; }
-.tp-team.stacked .tp-list { width: auto; min-width: 0; max-width: none; border-right: 0; flex: 1; }
-.tp-side { flex: 1; min-width: 0; overflow: auto; overscroll-behavior: contain; display: flex; flex-direction: column; }
-.tp-single { flex: 1; min-height: 0; overflow: auto; padding-bottom: var(--sp-7); }
-.tp-fil { display: flex; gap: var(--sp-5); padding: var(--sp-3) var(--sp-5) 0; border-bottom: 1px solid var(--border); }
+.tp-list, .tp-side, .tp-single { flex: 1; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.tp-list[hidden] { display: none; }
+/* The cards: as many in a row as fit. */
+.tp-wide { max-width: 1080px; margin: 0 auto; padding: var(--sp-5) var(--sp-5) var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-5); }
+.tp-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--sp-4); }
+.tp-cards > div { display: grid; min-width: 0; }
+.tp-card {
+  display: flex; flex-direction: column; gap: var(--sp-3h); min-width: 0; padding: var(--sp-5); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface);
+  color: inherit; font: inherit; text-align: left; cursor: pointer; touch-action: manipulation; box-shadow: var(--shadow-sm); transition: border-color var(--dur-fast), background var(--dur-fast);
+}
+.tp-card:hover { border-color: var(--border-strong); }
+.tp-card:active { background: var(--surface-2); }
+.tp-card-who { display: flex; align-items: center; gap: var(--sp-4); min-width: 0; }
+.tp-card-n { min-width: 0; }
+.tp-card-n b { display: block; font-size: var(--fs-lg); font-weight: 600; overflow-wrap: anywhere; }
+.tp-card-n small { display: block; color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.tp-card-now { overflow-wrap: anywhere; }
+.tp-card-tags { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: auto; }
+.tp-card-tags .dk-tag { margin-left: 0; }
+.dk-tag.need { color: var(--warn); border-color: currentColor; }
+.tp-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-5); }
+.tp-fil { display: flex; gap: var(--sp-5); }
 .tp-fil button { min-height: var(--tap); min-width: var(--tap); padding: 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); font-size: var(--fs-sm); font-weight: 500; font-variant-numeric: tabular-nums; cursor: pointer; touch-action: manipulation; }
 .tp-fil button[aria-pressed="true"] { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
-.tp-find { padding: var(--sp-3) var(--sp-5); }
+.tp-field.tp-find { flex: 1 1 220px; width: auto; max-width: 360px; }
 .tp-field { width: 100%; min-height: var(--tap); padding: var(--sp-3) var(--sp-3h); border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--surface); color: var(--text); font: inherit; font-size: var(--fs-md); }
 textarea.tp-field { resize: vertical; line-height: 1.45; }
 .tp-field:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
-.tp-say { margin: var(--sp-3) var(--sp-5); padding: var(--sp-4); border-radius: var(--r-md); background: var(--surface-2); }
+.tp-say { padding: var(--sp-4); border-radius: var(--r-md); background: var(--surface-2); }
 .tp-say p { margin: var(--sp-1) 0 0; color: var(--muted); font-size: var(--fs-sm); }
-.tp-rows .dk-row-n b { overflow-wrap: anywhere; }
 .tp-muted { color: var(--muted); margin: 0; }
 .tp-quiet { color: var(--muted); margin: 0; padding: var(--sp-3) 0; }
 .tp-pad { padding: var(--sp-6) var(--sp-5); }
@@ -8975,20 +8937,30 @@ textarea.tp-field { resize: vertical; line-height: 1.45; }
 .tp-one { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-5); }
 .tp-one p { max-width: 34ch; }
 .tp-empty { flex: 1; overflow: auto; }
-.tp-top.stacked + .tp-empty { margin-top: var(--sp-3); }
 .tp-empty .tp-pad { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-3); }
 .tp-ais { list-style: none; margin: var(--sp-3) 0 0; padding: 0; width: 100%; max-width: 560px; }
 
 /* A teammate's page. */
-.tp-page { min-width: 0; }
-.tp-in { padding: var(--sp-5) var(--sp-6) var(--sp-7); max-width: 760px; margin: 0 auto; }
-.tp-hd { display: flex; align-items: flex-start; gap: var(--sp-4); padding-bottom: var(--sp-5); border-bottom: 1px solid var(--border); }
+.tp-in { padding: var(--sp-5) var(--sp-6) var(--sp-7); max-width: 800px; margin: 0 auto; }
+.tp-back { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: var(--tap); margin: 0 0 var(--sp-2) calc(-1 * var(--sp-2)); padding: 0 var(--sp-3) 0 var(--sp-2); border: 0; border-radius: var(--r-sm); background: none; color: var(--accent-text); font: inherit; font-weight: 500; cursor: pointer; touch-action: manipulation; }
+.tp-back:hover { background: var(--surface-2); }
+/* A page's head: face, name, and its buttons on the right; on a phone they go under the name at full width. */
+.tp-hd { display: flex; align-items: center; gap: var(--sp-4) var(--sp-5); }
 .tp-grow { flex: 1; min-width: 0; }
+.tp-face { flex: none; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; }
+.tp-face:hover { box-shadow: 0 0 0 3px var(--accent-soft); }
+.tp-acts { display: flex; flex-wrap: wrap; gap: var(--sp-3); flex: none; }
+.tp-acts .btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2h); }
 .tp-title { margin: 0; font-size: var(--fs-xl); font-weight: 600; overflow-wrap: anywhere; text-wrap: balance; }
-.tp-hd .tp-muted { margin-top: var(--sp-1); }
-.tp-sec { display: grid; grid-template-columns: 128px 1fr; gap: var(--sp-5); padding: var(--sp-4) 0; border-bottom: 1px solid var(--border); }
-.tp-sec > h4 { margin: 0; padding-top: var(--sp-3h); font-size: var(--fs-sm); font-weight: 600; color: var(--muted); }
-.tp-sec > div { min-width: 0; }
+.tp-title:focus { outline: none; }
+.tp-hd .tp-muted { margin-top: var(--sp-1); overflow-wrap: anywhere; }
+.tp-alert { margin: var(--sp-3) 0 0; color: var(--err); overflow-wrap: anywhere; }
+.tp-alert.tp-pad-s { margin: 0; }
+.tp-sec { margin-top: var(--sp-6); }
+.tp-sec-h { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); margin-bottom: var(--sp-3); }
+.tp-sec-h h3 { margin: 0; font-size: var(--fs-md); font-weight: 600; }
+.tp-box { padding: 0 var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); }
+.tp-box > .tp-note { padding-bottom: var(--sp-3h); }
 .tp-ln { display: flex; align-items: center; gap: var(--sp-4); width: 100%; min-height: 52px; padding: var(--sp-2h) 0; border: 0; border-bottom: 1px solid var(--border); background: none; color: inherit; font: inherit; text-align: left; touch-action: manipulation; }
 .tp-ln:last-child { border-bottom: 0; }
 button.tp-ln { cursor: pointer; transition: background var(--dur-fast); }
@@ -9006,12 +8978,13 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
 .tp-note { margin: var(--sp-2) 0 0; color: var(--muted); font-size: var(--fs-sm); }
 .tp-act { padding-top: var(--sp-3); }
 .tp-act .btn { display: inline-flex; align-items: center; gap: var(--sp-2h); max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
-.tp-prompt p { margin: 0; padding-top: var(--sp-3h); max-width: 64ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tp-prompt { padding: var(--sp-3h) 0; }
+.tp-prompt p { margin: 0; max-width: 64ch; white-space: pre-wrap; overflow-wrap: anywhere; }
 .tp-prompt p.clamp { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
 .tp-link { position: relative; padding: var(--sp-3) 0; border: 0; background: none; color: var(--accent-text); font: inherit; font-weight: 500; cursor: pointer; touch-action: manipulation; }
 .tp-link:hover { text-decoration: underline; }
 .tp-link.del { color: var(--err); }
-.tp-tail { display: flex; flex-wrap: wrap; gap: var(--sp-6); padding-top: var(--sp-5); }
+.tp-tail { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); padding-top: var(--sp-6); }
 
 /* Sheets (Modal.tsx): its title bar has its own padding, the rest gets the dialog's. */
 .modal.tp-sheet { padding-bottom: var(--sp-5); }
@@ -9046,48 +9019,52 @@ button.tp-ln:focus-visible { outline-offset: -2px; }
 .modal.tp-sheet > .tp-scope:not(.modal-head):not(.modal-grip) { width: fit-content; }
 .btn.danger-text { color: var(--err); }
 
-/* Memory and Squads. */
-.tp-mem, .tp-squads { padding: 0 var(--sp-5); max-width: 860px; }
-.tp-squads { padding: var(--sp-3) var(--sp-5) 0; }
-.tp-squads .tp-pad-s { padding-left: 0; padding-right: 0; }
-.tp-h { display: flex; align-items: center; gap: var(--sp-3); margin: var(--sp-6) 0 var(--sp-2); font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
-.tp-meetings { padding: 0 var(--sp-5); }
-.tp-meetings .team-huddles { padding: 0; }
-.tp-mline { display: flex; align-items: flex-start; gap: var(--sp-2); border-bottom: 1px solid var(--border); }
-.tp-mline.past { opacity: 0.6; }
-.tp-mline-main { flex: 1; min-width: 0; min-height: var(--tap); padding: var(--sp-3) 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.tp-mline-main:hover .tp-mline-t { text-decoration: underline; text-decoration-color: var(--border-strong); }
-.tp-mline-t { display: block; overflow-wrap: anywhere; }
-.tp-mline-main small { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-top: var(--sp-1); color: var(--muted); font-size: var(--fs-sm); }
-.tp-mline-main small .dk-tag { margin-left: 0; }
-.tp-mline-src { flex: none; font-size: var(--fs-sm); }
-.tp-forget { flex: none; width: var(--tap); height: var(--tap); }
-.tp-mem .team-notes { padding: 0; }
+/* Squads and Memory. */
+.tp-h { display: flex; align-items: center; gap: var(--sp-3); margin: var(--sp-6) 0 var(--sp-2); font-size: var(--fs-md); font-weight: 600; }
+.tp-squads .tp-pad-s, .tp-meetings .team-huddles { padding-inline: 0; }
+.mem-tabs { display: flex; gap: var(--sp-3); margin-bottom: var(--sp-5); }
+.mem-tabs button { display: inline-flex; align-items: center; flex: none; min-height: var(--tap-desk); padding: 0 var(--sp-4); border: 0; border-radius: var(--r-pill); background: var(--surface-2); color: var(--muted); font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer; touch-action: manipulation; }
+.mem-tabs button:hover { color: var(--text); }
+.mem-tabs button[aria-pressed="true"] { background: var(--accent-strong); color: var(--on-accent); }
+.mem-tabs button:focus-visible { outline-offset: -4px; }
+.mem-tabs button[aria-pressed="true"]:focus-visible { outline-color: var(--on-accent); }
+.tp-field.mem-find { margin-top: var(--sp-5); }
+.mem-find + .sr-only + .tp-sec, .mem-find + .tp-quiet { margin-top: var(--sp-4); }
+.mem-line + .mem-line { border-top: 1px solid var(--border); }
+.mem-line-b { display: block; width: calc(100% + 2 * var(--sp-4)); min-height: var(--tap); margin: 0 calc(-1 * var(--sp-4)); padding: var(--sp-3h) var(--sp-4); border: 0; border-radius: var(--r-md); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; touch-action: manipulation; }
+.mem-line-b:hover { background: var(--surface-2); }
+.mem-line-b:focus-visible { outline-offset: -2px; }
+.mem-t { overflow-wrap: anywhere; }
+.mem-t:not(.tp-clamp2) { display: block; }
+.mem-line-b small { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); margin-top: var(--sp-1); color: var(--muted); font-size: var(--fs-sm); }
+.mem-line-b small .dk-tag { margin-left: 0; }
+.mem-line.past .mem-t { color: var(--muted); }
+.mem-acts { display: flex; flex-wrap: wrap; gap: var(--sp-3); padding: var(--sp-2) 0 var(--sp-4); }
+.mem-note { padding-block: var(--sp-4); }
+.mem-view .routine-pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--sp-3); margin-top: var(--sp-4); }
+.mem-view > .tp-box { margin-top: var(--sp-5); }
 
 @media (max-width: 720px) {
-  .tp-in { padding: var(--sp-5) var(--sp-5) var(--sp-7); }
-  .tp-sec { grid-template-columns: 1fr; gap: var(--sp-2); }
-  .tp-sec > h4 { padding-top: 0; }
-  .tp-field, .tp-top.stacked .tp-tabs button { font-size: var(--fs-lg); }
+  .tp-in, .tp-wide { padding: var(--sp-4) var(--sp-4) var(--sp-6); }
+  .tp-top { padding: var(--sp-3) var(--sp-4); gap: var(--sp-3); }
+  .tp-tabs button { min-height: var(--tap); padding-inline: var(--sp-3); }
+  .tp-add { min-width: var(--tap); min-height: var(--tap); justify-content: center; padding: 0; }
+  .tp-hd { flex-wrap: wrap; }
+  .tp-acts { flex: 1 0 100%; }
+  .tp-acts .btn { flex: 1; min-height: var(--tap); }
+  .tp-tail .btn, .mem-acts .btn, .mem-view .btn, .tp-ln .btn, .tp-alert .btn { min-height: var(--tap); }
+  .tp-tail .btn { flex: 1 0 100%; }
+  .mem-tabs button { min-height: var(--tap); }
+  .tp-field { font-size: var(--fs-lg); }
+  .tp-field.tp-find { flex-basis: 100%; max-width: none; }
   .modal-overlay:not(.kb-open) > .modal.tp-sheet:not(.auto-modal) { padding-bottom: calc(var(--sp-5) + env(safe-area-inset-bottom)); }
   .tp-sheet .tp-foot .btn { flex: 1 1 100%; min-height: var(--tap); justify-content: center; }
   .tp-to { flex: 0 1 auto; min-width: 0; max-width: 100%; }
   .tp-link { min-height: var(--tap); }
-  .tp-mline { display: grid; row-gap: var(--sp-3); grid-template-columns: minmax(0, 1fr) auto; }
-  .tp-mline-src { grid-row: 2; justify-self: start; }
-  .tp-forget { grid-column: 2; grid-row: 1; }
 }
 @media (pointer: coarse) {
-  .tp-tabs button, .tp-link { min-height: var(--tap); }
+  .tp-tabs button, .mem-tabs button, .tp-link { min-height: var(--tap); }
 }
-/* A narrow side (a tablet at 834px, the panel at its smallest two-column width): headings go above, as on a phone. */
-.tp-side { container: tp-side / inline-size; }
-@container tp-side (max-width: 500px) {
-  .tp-sec { grid-template-columns: 1fr; gap: var(--sp-2); }
-  .tp-sec > h4 { padding-top: 0; }
-}
-/* A phone on its side: the desk leaves room for the page below it. */
-@media (max-height: 500px) { .tp-page > .dk-close { max-height: 112px; } }
 .tp-ln-n small.tp-clamp2, .tp-clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 
 .card-face { display: inline-flex; flex: none; }
@@ -9311,8 +9288,6 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
   .send-recovery .btn { min-height: var(--tap); }
 }
 
-.team:has(.tt-edit) .team-err { white-space: normal; overflow-wrap: anywhere; max-width: 100%; flex-shrink: 0; }
-
 /* Huddle sessions fit the ticket pane, including when a second pane is open. */
 .br { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(7 * var(--tap))), 1fr)); align-items: start; gap: var(--sp-5); min-width: 0; margin: 0; padding: 0; border: 0; overflow-wrap: anywhere; }
 .br-col { display: grid; gap: var(--sp-3); min-width: 0; }
@@ -9345,7 +9320,7 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .bot-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-2) var(--sp-4); }
 .bot-card > .tp-ln:last-child { border-bottom: none; }
 .bot-actions { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; }
-.bot-actions h3 { flex: 1; }
+.bot-actions h3 { flex: 1; font-size: var(--fs-md); font-weight: 600; }
 .bot-text { white-space: pre-wrap; }
 .bot-stack [role="alert"] { color: var(--err); }
 .bot-stack .tp-ln button.tp-ln { border-bottom: none; min-width: 0; }
@@ -9428,15 +9403,23 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 /* Every page reaches the window's right and bottom edges and scrolls behind the dock and the faces. Each scroller ends
    with room for what floats over it: --dock-room, and where it reaches the right edge --faces-end (the faces' measured
    height). The fixed footers (Save, a message's buttons) keep their controls above the dock and left of the faces. */
-.app:has(.dock) .app-col :is(.routine-list, .bset-side, .phone-team .tp-list) { padding-bottom: var(--dock-room); scroll-padding-bottom: var(--dock-room); }
-.app:has(.dock) .app-col :is(.routine-content, .phone-team .tp-side, .phone-team .tp-single, .phone-inbox, .messages-page, .connections-page > .form.mcp, .connections-page .cx-body) {
+.app:has(.dock) .app-col :is(.routine-list, .bset-side) { padding-bottom: var(--dock-room); scroll-padding-bottom: var(--dock-room); }
+.app:has(.dock) .app-col :is(.routine-content, .tp-list, .tp-side, .tp-single, .phone-inbox, .messages-page, .connections-page > .form.mcp, .connections-page .cx-body) {
   padding-bottom: max(var(--dock-room), var(--faces-end)); scroll-padding-bottom: max(var(--dock-room), var(--faces-end));
 }
 .app:has(.dock) .app-col .bset-pane { padding-bottom: max(var(--sp-7), calc(var(--faces-end) - var(--dock-room))); }
 .app:has(.dock) .app-col .bset-foot { padding-bottom: var(--dock-room); }
 .app:has(.dock):has(.ai-fab) .app-col .bset-foot { padding-right: calc(var(--right-cover, 0px) - var(--page-cover) + var(--sp-5) + var(--ai-face) + var(--sp-5)); }
+/* The Defaults page: its top row and Save line up with the settings between them; Save moves aside only for the
+   faces the free room beside the column doesn't already clear. */
+@media (min-width: 721px) {
+  .team-page { --defaults-w: calc(800px + 2 * var(--sp-5)); }
+  .team-page :is(.bset-scope, .bset-foot) { width: 100%; max-width: var(--defaults-w); margin-inline: auto; }
+  .team-page .bset-foot { padding-inline: var(--sp-5); }
+  .app:has(.dock):has(.ai-fab) .team-page .bset-foot { padding-right: max(var(--sp-5), calc(var(--right-cover, 0px) - var(--page-cover) + var(--sp-5) + var(--ai-face) + var(--sp-5) - max(0px, (100% - var(--defaults-w)) / 2))); }
+}
 /* Beside an open side panel a page's content ends at the panel, its background still reaches the window's edge. */
-.app:has(.dock) .app-col > :is(.routine-page, .settings-page, .messages-page) { padding-right: var(--page-cover); }
+.app:has(.dock) .app-col > :is(.routine-page, .settings-page, .team-page, .messages-page) { padding-right: var(--page-cover); }
 .app:has(.dock) .app-col > .phone-inbox { --inbox-w: 780px; width: min(calc(100% - var(--page-cover)), var(--inbox-w)); margin-right: max(var(--page-cover), calc((100% - var(--inbox-w)) / 2)); }
 .app:has(.dock) .app-col .messages-page:has(.msg-actions) { padding-bottom: 0; }
 .app:has(.dock) .app-col .msg-actions { padding-bottom: var(--dock-room); }
@@ -9445,7 +9428,7 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .app:has(.dock) .board.bento { padding-bottom: var(--dock-room); scroll-padding-bottom: var(--dock-room); }
 /* The open chat window sits above the dock's strip too (the faces stay on the dock's line). */
 .app:has(.dock) { --chat-floor: var(--dock-room); }
-/* With Files, Terminal or Team open, the panel and the faces left of it stop above the dock line, so on a narrow window
+/* With Files or Terminal open, the panel and the faces left of it stop above the dock line, so on a narrow window
    neither covers a dock tile (nor the dock a file). */
 .app:has(.dock):has(.side-panels:not([hidden])) :is(.side-panels, .ai-stack) { bottom: var(--dock-room); }
 .board.bento {
@@ -9659,19 +9642,19 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
   /* The phone bar sits after the board in the same column: it stays pinned at the bottom while the board scrolls. */
   .app-col:has(> .board.bento) > .phone-nav { position: sticky; bottom: 0; z-index: var(--z-raised); }
 }
-/* Short screens, the other pages (Schedules, Automations, Board settings, Connections, Team): the same one scroller.
+/* Short screens, the other pages (Schedules, Automations, Board settings, Connections, Team, Memory): the same one scroller.
    Notices scroll away, and each page's title, tabs and filters scroll with its list and detail, so the content always
    gets the height. Board settings keeps its footer (Save) pinned just above the phone bar; --phone-nav-h is the bar's
    measured height (PhoneNav.tsx), 0 on computers, where the board handles dock spacing. */
 @media (max-height: 480px) {
-  .app-col:has(> :is(.routine-page, .settings-page, .phone-team)) {
+  .app-col:has(> :is(.routine-page, .settings-page, .team-page)) {
     overflow-y: auto; overscroll-behavior: contain;
     scroll-padding-bottom: calc(var(--phone-nav-h) + var(--tap) + var(--sp-6));
   }
-  .app-col > :is(.routine-page, .settings-page, .phone-team) { flex: none; min-height: calc(100% - var(--phone-nav-h)); overflow: visible; }
-  .app-col > .phone-team .tp-list { overflow: visible; }
-  .app-col > :is(.settings-page, .phone-team) .bset-foot { position: sticky; bottom: var(--phone-nav-h); z-index: var(--z-raised); }
-  .app-col:has(> :is(.routine-page, .settings-page, .phone-team)) > .phone-nav { position: sticky; bottom: 0; z-index: var(--z-raised); }
+  .app-col > :is(.routine-page, .settings-page, .team-page) { flex: none; min-height: calc(100% - var(--phone-nav-h)); overflow: visible; }
+  .app-col > .team-page :is(.tp-list, .tp-side, .tp-single) { overflow: visible; }
+  .app-col > :is(.settings-page, .team-page) .bset-foot { position: sticky; bottom: var(--phone-nav-h); z-index: var(--z-raised); }
+  .app-col:has(> :is(.routine-page, .settings-page, .team-page)) > .phone-nav { position: sticky; bottom: 0; z-index: var(--z-raised); }
 }
 /* Phone widths show the list or one schedule: it flows with the page. Computers show both side by side: once the
    notices scroll away the page fills the column and each pane scrolls on its own, so a schedule picked low in a long

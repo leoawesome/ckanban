@@ -5,7 +5,6 @@ import { digitBoards } from "../lib/boardOrder";
 import { boardDigit, cardDir, cardKey, inDock, isBoardPickerKey, isInboxKey, isTyping, isUndoKey, panelBoardKey, stepBoard, stepCard } from "./keynav";
 import type { PanelId } from "./panelState";
 import { undoLatest } from "../components/toast";
-import type { TeamRequest } from "../features/team/Team";
 import { cardGrid, focusedCard, focusedCardId, focusCard } from "./hash";
 
 /** The board's window-wide keyboard shortcuts (moved from App.tsx). */
@@ -20,7 +19,7 @@ export function useAppKeys({
   /** C: the first floating AI's chat window. */
   openChat: () => void;
   openId: string | null;
-  openPanel: (id: PanelId, team?: TeamRequest | undefined) => void;
+  openPanel: (id: PanelId) => void;
   profileDialog: "new" | "edit" | null;
   profiles: Profile[] | null;
   schedulesOpen: boolean;
@@ -35,9 +34,9 @@ export function useAppKeys({
   tickets: Ticket[];
 }) {
   // Latest values for the window key handler below, which is bound once per dialog state.
-  const live = useRef({ openChat, profiles, tickets, markDone: (_id: string) => {}, togglePin: (_id: string) => {}, openInbox: () => {}, search: () => {} });
+  const live = useRef({ openChat, profiles, tickets, markDone: (_id: string) => {}, togglePin: (_id: string) => {}, openInbox: () => {}, openTeam: () => {}, search: () => {} });
 
-  // Shortcuts: N new ticket, / search, ? cheatsheet, Ctrl+` Terminal, F Files, T Team (each opens or focuses its panel over the board),
+  // Shortcuts: N new ticket, / search, ? cheatsheet, Ctrl+` Terminal and F Files (each opens or focuses its panel over the board), T the Team page,
   // C the first floating AI's chat window,
   // ⌘K command bar (tickets on every board, actions, boards), I the Inbox, U the newest toast's Undo,
   // B or ⌘B board picker, [ ] previous / next board, 1…9 board N, J/K/H/L or arrows select a card;
@@ -84,7 +83,8 @@ export function useAppKeys({
         e.preventDefault();
         if (k === "new") { if (slug) setNewTicket(true); }
         else if (k === "shortcuts") setShortcuts(true);
-        else if (k === "files" || k === "team") { if (slug) openPanel(k); }
+        else if (k === "files") { if (slug) openPanel(k); }
+        else if (k === "team") { if (slug) live.current.openTeam(); }
         else if (k === "chat") { if (slug) live.current.openChat(); }
         else if (boards.length) setBoardSwitcher(true);
         return;
@@ -140,7 +140,7 @@ export function useAppKeys({
         openPanel("files");
       } else if (e.key === "t" || e.key === "T") {
         e.preventDefault();
-        if (slug) openPanel("team");
+        if (slug) live.current.openTeam();
       } else if (e.key === "c" || e.key === "C") {
         if (!slug) return;
         e.preventDefault();

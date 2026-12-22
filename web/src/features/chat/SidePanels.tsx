@@ -1,7 +1,5 @@
-import { SheetsInPage } from "../../components/Modal";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { MeetingHistory } from "../huddle/huddle";
-import type { Huddle, Profile, Ticket } from "../../lib/api";
+import type { Profile } from "../../lib/api";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { FilesView } from "../files/FilesView";
 import { ChevronLeftIcon, CloseIcon, MoreIcon } from "../../components/icons";
@@ -9,7 +7,6 @@ import { isTyping } from "../../app/keynav";
 import { useLayer } from "../../lib/layers";
 import { MenuSheet } from "../../components/MenuSheet";
 import { PANEL_MIN, panelLabel, panelPlace, PANELS, whereHint, type PanelId } from "../../app/panelState";
-import { TeamTab, type HuddleSeed, type TeamRequest } from "../team/Team";
 import { TerminalView } from "../browsers/TerminalView";
 import type { Panels } from "../../hooks/usePanels";
 
@@ -19,27 +16,16 @@ export interface PanelsProps {
   /** The daemon can run a terminal. */
   pty: boolean;
   panels: Panels;
-  /** The ticket open in the ticket panel: Team can link to it. */
-  ticket: Ticket | null;
   /** Put the keyboard in this panel; `n` changes for each request. */
   focus: { id: PanelId; n: number } | null;
   /** Typed into the Terminal and run (e.g. from Connections); `n` changes for each new request. */
   command: { text: string; n: number } | null;
   onCommandSent: () => void;
-  /** What the Team shows (the new-teammate editor, the huddles…); `n` changes for each new request. */
-  onMemoryChange?: (open: boolean) => void;
-  teamRequest: { team: TeamRequest; n: number } | null;
-  huddles: Huddle[];
-  meetingHistory: MeetingHistory;
-  onOpenHuddle: (ticketId: string, huddleId?: string) => void;
-  onOpenTicket: (id: string) => void;
-  onStartHuddle: (seed: HuddleSeed) => void;
 }
 
 /** Where the keyboard lands when a panel opens (the Terminal focuses itself): the first match in its body. */
 const FOCUS_ON_OPEN: Record<Exclude<PanelId, "terminal">, string[]> = {
   files: [".tree-row.selected", ".tree-row", ".file-filter input"],
-  team: ["[role=tablist] [aria-selected=true]", "button"],
 };
 /**
  * Focuses the first match of `selectors` in `root()` once the panel's content is there. Content may still be loading
@@ -72,10 +58,10 @@ function useLandFocus(n: number | null | undefined, root: () => HTMLElement | nu
 }
 
 /**
- * The one panel (Team, Terminal or Files) floating over the board on computers: on the right, or just left of the
+ * The one panel (Terminal or Files) floating over the board on computers: on the right, or just left of the
  * open ticket panel (`ticketWidth`). The board keeps its full width under it, undimmed and clickable. Drag its left
  * edge to change its width (saved per board). Each panel stays mounted (hidden) once opened, so switching or closing
- * stops nothing: the shell keeps running, Team and Files keep where they were. Esc in it (not in the Terminal) first
+ * stops nothing: the shell keeps running, Files keeps where it was. Esc in it (not in the Terminal) first
  * leaves a text box, then closes it; Esc on the board closes it too, after the ticket panel.
  */
 export default function SidePanels(props: PanelsProps & { windowWidth: number; ticketWidth: number; top: number }) {
@@ -189,16 +175,11 @@ function usePanelActions(id: PanelId, props: PanelsProps) {
   const [restart, setRestart] = useState(0);
   const [confirmRestart, setConfirmRestart] = useState(false);
   const [refresh, setRefresh] = useState(0);
-  const [team, setTeam] = useState<{ team: TeamRequest; n: number } | null>(null);
   const menu: MenuItem[] = id === "terminal" && props.pty ? [{ label: "Restart the shell…", onSelect: () => setConfirmRestart(true) }]
-    : id === "files" ? [{ label: "Refresh", onSelect: () => setRefresh((n) => n + 1) }]
-    : id === "team" ? [
-      { label: "Past meetings", onSelect: () => setTeam({ team: { action: "huddles" }, n: Date.now() }) },
-      { label: "New teammate…", onSelect: () => setTeam({ team: { action: "new" }, n: Date.now() }) },
-    ] : [];
+    : id === "files" ? [{ label: "Refresh", onSelect: () => setRefresh((n) => n + 1) }] : [];
   const folder = "the board folder";
   return {
-    restart, refresh, team, menu,
+    restart, refresh, menu,
     dialogs: confirmRestart ? (
       <ConfirmDialog title="Restart the shell?" confirmLabel="Restart" busyLabel="Restarting…"
         onCancel={() => setConfirmRestart(false)} onConfirm={() => { setConfirmRestart(false); setRestart((n) => n + 1); }}>
@@ -264,8 +245,7 @@ function PanelBody({ id, props, visible, extra, phonePanel }: {
   visible: boolean;
   extra: ReturnType<typeof usePanelActions>;
 }) {
-  const { profile, ticket } = props;
-  const slug = profile.slug;
+  const { slug } = props.profile;
   if (id === "terminal") {
     if (!props.pty) return <PtyUnsupported />;
     return <div className="sp-terminals"><div className="sp-terminal">
@@ -273,13 +253,7 @@ function PanelBody({ id, props, visible, extra, phonePanel }: {
       restartSignal={extra.restart} command={props.command} onCommandSent={props.onCommandSent} />
     </div></div>;
   }
-  if (id === "files") return <FilesView key={slug} slug={slug} ticket={null} refreshSignal={extra.refresh} phonePanel={phonePanel} narrow />;
-  const request = extra.team && (!props.teamRequest || extra.team.n > props.teamRequest.n) ? extra.team : props.teamRequest;
-  return (
-    <SheetsInPage.Provider value><TeamTab onMemoryChange={props.onMemoryChange} key={slug} slug={slug} boardName={profile.name} active={visible} openTicket={ticket ? { id: ticket.id, title: ticket.title } : null}
-      onOpenHuddle={props.onOpenHuddle} onOpenTicket={props.onOpenTicket} request={request ? { ...request.team, n: request.n } : null}
-      onStartHuddle={props.onStartHuddle} huddles={props.huddles} meetingHistory={props.meetingHistory} /></SheetsInPage.Provider>
-  );
+  return <FilesView key={slug} slug={slug} ticket={null} refreshSignal={extra.refresh} phonePanel={phonePanel} narrow />;
 }
 
 function Empty({ children }: { children: ReactNode }) {

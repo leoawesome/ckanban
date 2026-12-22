@@ -6,7 +6,7 @@ import { firstSentence, proposedRunsOnText, proposedTeammate, savedText, teammat
 
 /**
  * Claude proposed a teammate (propose_teammate). The user saves it with one click for all boards (default) or this board,
- * opens it in the Team tab's editor first, or dismisses it. A proposal for an existing handle shows what it changes.
+ * opens it in the Team page's editor first, or dismisses it. A proposal for an existing handle shows what it changes.
  * answered: what the user did (the ticket's teammateCards); presets: the board's teammates (null while loading).
  */
 export function TeammateCard({ slug, proposal, presets, answered, onSave, onEdit, onDismiss, onOpenTeam }: {

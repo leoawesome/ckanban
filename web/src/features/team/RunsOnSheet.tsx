@@ -191,7 +191,7 @@ function ModelRows({ ai, value, onChange, unpicked }: { ai: RunsOnAi; value: Run
  * start-huddle screen: "Changes @qa on every board it's used on"). `doneLabel` (default "Done") and `secondary` (e.g.
  * "Open teammate") set the foot. A choice the AI would refuse can't be confirmed.
  */
-export function RunsOnSheet({ title, ais, value, onDone, onClose, note, doneLabel = "Done", secondary, busy, head, remove, error, invalid, stackedBack, teammates }: {
+export function RunsOnSheet({ title, ais, value, onDone, onClose, note, doneLabel = "Done", secondary, busy, head, remove, error, invalid, teammates }: {
   title: string;
   ais: RunsOnAi[] | null;
   value: RunsOn;
@@ -209,7 +209,6 @@ export function RunsOnSheet({ title, ais, value, onDone, onClose, note, doneLabe
   /** The parent's save failed. */
   error?: string | null;
   invalid?: string;
-  stackedBack?: boolean;
   /** The teammates to pick from (null while loading) and the one picked (null: the AI below). */
   teammates?: { list: TeammateOption[] | null; value: string | null; note?: ReactNode };
 }) {
@@ -220,7 +219,7 @@ export function RunsOnSheet({ title, ais, value, onDone, onClose, note, doneLabe
     && mate === (teammates?.value ?? null);
   const pickAi = (x: RunsOn) => { setMate(null); setV(x); };
   return (
-    <Modal stackedBack={stackedBack} title={title} onClose={onClose} className="ro-sheet" guard={!same} guardKind="changes">
+    <Modal title={title} onClose={onClose} className="ro-sheet" guard={!same} guardKind="changes">
       <div className="ro-body">
         {head}
         {invalid && <p className="form-error" role="alert">{invalid}</p>}
@@ -253,7 +252,7 @@ export function RunsOnSheet({ title, ais, value, onDone, onClose, note, doneLabe
 /** The teammates as radio rows: face with its AI's badge, @handle, what it does and what it runs on. */
 function TeammateRows({ ais, list, value, onPick }: { ais: RunsOnAi[] | null; list: TeammateOption[] | null; value: string | null; onPick: (name: string) => void }) {
   if (!list) return <p className="muted small">Loading the teammates…</p>;
-  if (!list.length) return <p className="muted small">No teammates yet. Make one on the Team tab.</p>;
+  if (!list.length) return <p className="muted small">No teammates yet. Make one on the Team page.</p>;
   return (
     <div role="radiogroup" aria-label="Teammate">
       {list.map((t) => {

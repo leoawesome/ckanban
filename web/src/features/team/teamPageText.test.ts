@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { UsageResult } from "../usage/usage";
 import {
-  deskStepText, handoverNote, everyoneResting, filterMates, handleHint, jobOff, leavesText, newDefault, nobodyCanWork, nowhereText, placeNote, placesNote, placeState,
+  cardNow, cardTag, deskStepText, handoverNote, everyoneResting, filterMates, handleHint, jobOff, leavesText, newDefault, nobodyCanWork, nowhereText, placeNote, placesNote, placeState, runsOnText,
   sourceText, startTakers, teamOrder, whereWords, type MateFacts, type PlaceFacts,
 } from "./teamPageText";
 
@@ -12,6 +12,29 @@ const mate = (name: string, over: Partial<MateFacts> = {}): MateFacts => ({
   counts: { desks: 0, visiting: 0, meetings: 0, tasks: 0, needsYou: 0 }, ...over,
 });
 const place = (over: Partial<PlaceFacts>): PlaceFacts => ({ kind: "desk", state: "working", note: null, step: null, steps: null, restsTill: null, ...over });
+
+describe("a card", () => {
+  const at = (over: object) => ({ desks: 0, visiting: 0, meetings: 0, tasks: 0, needsYou: 0, ...over });
+  const on = (title: string, over: Partial<PlaceFacts> = {}) => ({ ...place(over), title });
+  test("the tag counts its places and jobs, or says Free", () => {
+    expect(cardTag(mate("a", { counts: at({ desks: 2 }), jobs: [{ id: "alerts" }] }))).toBe("2 desks, 1 job");
+    expect(cardTag(mate("a"))).toBe("Free");
+    expect(cardTag(mate("a", { canWork: false }))).toBeNull();
+  });
+  test("the line names one thing: what needs you first, then its work, then its jobs", () => {
+    const busy = mate("a", { counts: at({ desks: 2 }) });
+    expect(cardNow(busy, [on("Fix login"), on("Pick a colour", { state: "need" })], clock, NOW)).toBe("Needs you on “Pick a colour”");
+    expect(cardNow(busy, [on("Fix login")], clock, NOW)).toBe("Working on “Fix login”");
+    expect(cardNow(busy, null, clock, NOW)).toBe("Busy right now");
+    expect(cardNow(mate("a", { jobs: [{ id: "s", kind: "schedule" }] }), null, clock, NOW)).toBe("Runs 1 schedule");
+    expect(cardNow(mate("a"), null, clock, NOW)).toBe("Nothing right now");
+    expect(cardNow(mate("a", { canWork: false, restsTill: "2026-12-17T16:00:00Z", counts: at({ desks: 1 }) }), [on("Fix login")], clock, NOW)).toContain("16:00");
+  });
+  test("what it runs on", () => {
+    expect(runsOnText({ aiName: "Codex", model: null, modelLabel: null, effort: null })).toBe("Codex default");
+    expect(runsOnText({ aiName: "Claude", model: "opus", modelLabel: "Opus 5.5", effort: "high" })).toBe("Opus 5.5, high effort");
+  });
+});
 
 describe("the list", () => {
   test("default first, then A to Z", () => {

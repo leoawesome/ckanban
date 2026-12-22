@@ -41,7 +41,7 @@ export interface LearnChange {
   undoneAt?: string | null;
 }
 
-/** The Team tab's Learned view (src/board/learner.ts). */
+/** The Team page's Learned view (src/board/learner.ts). */
 export interface LearnedView {
   saved: LearnChange[];
   cleaned: LearnChange[];

@@ -1,5 +1,4 @@
 import { createContext, useCallback, useContext, useEffect, useId, useImperativeHandle, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { createPortal } from "react-dom";
 import { KeyHint } from "./KeyHint";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { CloseIcon } from "./icons";
@@ -8,8 +7,8 @@ import { useBackdropClose, useCalmTouchFocus, useKeyboardFit, useSwipeClose } fr
 import { useBackEntry } from "../app/backEntry";
 import { usePhone } from "../hooks/usePhone";
 
-/** Dialogs opened from inside render into the page itself. For a side panel (Team), whose own layer is under the floating chats. */
-export const SheetsInPage = createContext(false);
+/** On a page with its own Back step (Team, Memory), Back closes the dialog on top first, on a computer too. */
+export const PageTakesBack = createContext(false);
 
 /** Inside a Modal: close it the same way × and Esc do (asks first when the dialog has a `guard`). For Cancel buttons. */
 const CloseCtx = createContext<() => void>(() => {});
@@ -59,16 +58,12 @@ export function PageForms({ onDirty, onClose, children }: {
  * On a phone it is a bottom sheet (sheet.ts): grab handle, swipe down to close, sized to what the keyboard leaves,
  * and it doesn't open the keyboard by itself unless it has a single field. The phone's Back gesture closes it (backEntry.ts).
  */
-export function Modal({ stackedBack, dirtyRef, title, hideTitle, subtitle, onClose, children, wide, guard, guardKind = "draft", focusDialog, onKeys, className, bare, beforeClose, action, covered }: {
-  /** Also take Back over a stacked desktop detail page. */
-  stackedBack?: boolean;
+export function Modal({ dirtyRef, title, hideTitle, subtitle, onClose, children, wide, guard, guardKind = "draft", focusDialog, onKeys, className, bare, beforeClose, action }: {
   /** Lets board navigation consult the same guard as Close. */
   dirtyRef?: React.Ref<boolean>;
   title: string;
   /** Keep the title bar's buttons but not its words: `title` stays the dialog's name for screen readers. */
   hideTitle?: boolean;
-  /** Supply a boolean for sheets that stay in history underneath a ticket, true while covered. */
-  covered?: boolean;
   /** A muted line under the title (e.g. Board settings: the board's name and folder). */
   subtitle?: ReactNode;
   /** Shown at the title bar's right instead of the × (e.g. a Done button that closes it). */
@@ -93,7 +88,7 @@ export function Modal({ stackedBack, dirtyRef, title, hideTitle, subtitle, onClo
   onKeys?: (e: KeyboardEvent<HTMLDivElement>) => void;
 }) {
   const id = useId();
-  const inPage = useContext(SheetsInPage);
+  const pageBack = useContext(PageTakesBack);
   const box = useRef<HTMLDivElement>(null);
   const overlay = useRef<HTMLDivElement>(null);
   const [asking, setAsking] = useState(false);
@@ -102,15 +97,15 @@ export function Modal({ stackedBack, dirtyRef, title, hideTitle, subtitle, onClo
   useImperativeHandle(dirtyRef, () => guarded, [guarded]);
   const kind = guard ? guardKind : "changes";
   const tryClose = () => (guarded ? setAsking(true) : onClose());
-  useLayer(tryClose, { active: !covered });
-  useBackEntry(usePhone() || !!stackedBack, tryClose, { keep: covered !== undefined });
+  useLayer(tryClose);
+  useBackEntry(usePhone() || pageBack, tryClose);
   useFocusTrap(box, focusDialog);
   useCalmTouchFocus(box);
   useKeyboardFit(overlay, box);
   const backdrop = useBackdropClose(tryClose);
   const swipe = useSwipeClose(box, tryClose);
-  const sheet = (
-    <div ref={overlay} hidden={covered} className="overlay modal-overlay" {...backdrop}>
+  return (
+    <div ref={overlay} className="overlay modal-overlay" {...backdrop}>
       <div ref={box} className={`modal ${wide ? "wide" : ""} ${className ?? ""}`} role="dialog" aria-modal="true"
         aria-labelledby={bare ? undefined : id} aria-label={bare ? title : undefined} tabIndex={-1}
         onKeyDown={onKeys && ((e) => { if ((e.target as HTMLElement).closest(".modal") === e.currentTarget) onKeys(e); })}>
@@ -131,5 +126,4 @@ export function Modal({ stackedBack, dirtyRef, title, hideTitle, subtitle, onClo
       )}
     </div>
   );
-  return inPage ? createPortal(sheet, document.body) : sheet;
 }

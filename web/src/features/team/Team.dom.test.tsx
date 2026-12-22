@@ -3,7 +3,8 @@ import { afterAll, expect, test } from "bun:test";
 
 GlobalRegistrator.register({ width: 390, height: 844 });
 afterAll(() => GlobalRegistrator.unregister());
-const { TeamTab } = await import("./Team");
+const { TeamPage } = await import("./Team");
+const { PageTakesBack } = await import("../../components/Modal");
 const { createRoot } = await import("react-dom/client");
 const { flushSync } = await import("react-dom");
 const { settled } = await import("../../lib/pageWait");
@@ -57,13 +58,13 @@ for (const scenario of ["narrow", "clean", "removed", "scope", "save", "rename",
   }) as unknown as typeof fetch;
   const settle = () => settled(25);
   const render = async (slug: string) => {
-    flushSync(() => root.render(<TeamTab slug={slug} boardName={slug} active openTicket={null} onStartHuddle={() => {}} />));
+    flushSync(() => root.render(<PageTakesBack.Provider value><TeamPage slug={slug} boardName={slug} onStartHuddle={() => {}} onOpenMemory={() => {}} /></PageTakesBack.Provider>));
     await settle();
   };
   const find = () => host.querySelector<HTMLInputElement>("input[type=search]")!;
-  const row = () => [...host.querySelectorAll<HTMLButtonElement>(".tp-rows button")].find(b => b.textContent?.includes("zeta-9"))!;
+  const row = () => [...host.querySelectorAll<HTMLButtonElement>(".tp-cards button")].find(b => b.textContent?.includes("zeta-9"))!;
   const busy = () => host.querySelector<HTMLButtonElement>(".tp-fil button:nth-child(2)")!;
-  const back = () => host.querySelector<HTMLButtonElement>("[aria-label='Back to the list']")!;
+  const back = () => host.querySelector<HTMLButtonElement>(".tp-back")!;
   try {
     await render("sample");
     busy().click();
@@ -82,10 +83,10 @@ for (const scenario of ["narrow", "clean", "removed", "scope", "save", "rename",
     const button = (name: string) => [...document.querySelectorAll("button")].find(b => b.textContent === name)!;
     const refresh = async () => { document.dispatchEvent(new Event("visibilitychange")); await settle(); };
     if (scenario === "wideClean") {
-      row().focus();
       teammates = teammates.filter(m => m.name !== "zeta-9");
       await refresh();
-      expect(document.activeElement?.getAttribute("aria-current")).toBe("true");
+      expect(back()).toBeNull();
+      expect(host.querySelector<HTMLElement>(".tp-list")!.hidden).toBe(false);
       return;
     }
     if (scenario !== "clean") {
@@ -246,18 +247,13 @@ for (const scenario of ["narrow", "clean", "removed", "scope", "save", "rename",
       }
       button("Cancel").click();
       await settle();
-      if (scenario === "wide") {
-        expect(document.activeElement?.closest(".tp-rows")).toBeTruthy();
-        expect(button("Edit")).toBeTruthy();
-      } else {
-        if (scenario === "removed") {
-          expect(document.activeElement?.textContent?.includes("zeta-7")).toBe(true);
-          expect(list.scrollTop).toBe(389);
-        } else expect(document.activeElement === find()).toBe(true);
-        host.querySelector<HTMLButtonElement>(".tp-rows button")!.click();
-        await settle();
-        expect(document.querySelector(".tp-edit")).toBeNull();
-      }
+      if (scenario === "removed") {
+        expect(document.activeElement?.textContent?.includes("zeta-7")).toBe(true);
+        expect(list.scrollTop).toBe(389);
+      } else expect(document.activeElement === find()).toBe(true);
+      host.querySelector<HTMLButtonElement>(".tp-cards button")!.click();
+      await settle();
+      expect(document.querySelector(".tp-edit")).toBeNull();
       return;
     }
     expect(back()).toBeTruthy();
@@ -276,7 +272,7 @@ for (const scenario of ["narrow", "clean", "removed", "scope", "save", "rename",
     expect(back() === null).toBe(true);
     expect(row()).toBeUndefined();
     expect(document.activeElement === find()).toBe(true);
-    host.querySelector<HTMLButtonElement>(".tp-rows button")!.click();
+    host.querySelector<HTMLButtonElement>(".tp-cards button")!.click();
     await settle();
     await render("other");
     expect(back() === null).toBe(true);
@@ -286,6 +282,40 @@ for (const scenario of ["narrow", "clean", "removed", "scope", "save", "rename",
     root.unmount();
     host.remove();
     globalThis.ResizeObserver = observer;
+    globalThis.fetch = original;
+    globalThis.EventSource = source;
+  }
+});
+
+
+test("a link straight to a teammate adds no Back step of its own; one opened from its card does", async () => {
+  const { keptLayers } = await import("../../app/backEntry");
+  const original = globalThis.fetch, source = globalThis.EventSource;
+  globalThis.EventSource = class extends EventTarget { close() {} } as unknown as typeof EventSource;
+  const mates = ["amber", "birch"].map(name => ({ name, label: name, does: "Checks", prompt: "Check it", isDefault: false, canWork: true, runsOn: { ai: "codex", aiName: "Codex" } }));
+  globalThis.fetch = (async (url: string) => Response.json(url.endsWith("teammates") ? { teammates: mates }
+    : { places: [], teammates: {}, templates: {} })) as unknown as typeof fetch;
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const layers = () => keptLayers(history.state).length;
+  const places: unknown[] = [];
+  const onPlace = (p: unknown) => places.push(p);
+  try {
+    const before = layers();
+    flushSync(() => root.render(<TeamPage slug="sample" boardName="Sample" request={{ action: "open", name: "birch", n: 1 }} onPlace={onPlace} onStartHuddle={() => {}} onOpenMemory={() => {}} />));
+    await settled(25);
+    expect(host.querySelector(".tp-title")?.textContent).toBe("@birch");
+    expect(layers()).toBe(before);
+    expect(places.at(-1)).toEqual({ action: "open", name: "birch", cards: false });
+    host.querySelector<HTMLButtonElement>(".tp-back")!.click();
+    await settled(25);
+    host.querySelector<HTMLButtonElement>(".tp-card")!.click();
+    await settled(25);
+    expect(layers()).toBe(before + 1);
+    expect(places.at(-1)).toEqual({ action: "open", name: "amber", cards: true });
+  } finally {
+    root.unmount();
+    host.remove();
     globalThis.fetch = original;
     globalThis.EventSource = source;
   }

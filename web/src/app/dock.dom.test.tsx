@@ -9,7 +9,7 @@ const { createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { App } = await import("./App");
 
-test("the dock counts only visible Need me cards and follows the selected Team tab", async () => {
+test("the dock counts only visible Need me cards and marks the page that shows: Team, then Memory", async () => {
   const original = globalThis.fetch;
   const ticket = { id: "t_one", title: "Opal", status: "review", tags: [], createdAt: new Date().toISOString(), body: "" };
   globalThis.fetch = (async (path: string) => {
@@ -29,7 +29,9 @@ test("the dock counts only visible Need me cards and follows the selected Team t
     root.render(createElement(App));
     await wait(".dock-board .dock-badge");
     get(".dock-memory")!.click();
-    await wait('.tp-tabs [aria-selected=true]:last-child');
+    await wait(".team-page .mem-tabs");
+    expect(get(".tp-tabs")).toBeNull();
+    expect(get(".board.bento")).toBeNull();
     const current = () => [...document.querySelectorAll(".dock [aria-current]")].map(b => b.getAttribute("aria-label"));
     expect(current()).toEqual(["Memory"]);
     // Only the place showing spells its name out (and needs no tip for it); New ticket always does.
@@ -37,10 +39,19 @@ test("the dock counts only visible Need me cards and follows the selected Team t
     expect(names()).toEqual(["Memory", "New ticket"]);
     expect(get(".dock-memory .dock-tip")).toBeNull();
     expect(get(".dock-settings .dock-tip")?.textContent).toBe("Board settings");
-    get(".tp-tabs button:first-child")!.click();
-    await wait(".dock-team.on");
-    get(".tp-tabs button:last-child")!.click();
-    await wait(".dock-memory.on");
+    get(".dock-team")!.click();
+    await wait(".team-page .tp-tabs");
+    expect(current()).toEqual(["Team"]);
+    expect(get(".mem-tabs")).toBeNull();
+    expect(get(".side-panels, .panel-team")).toBeNull();
+    // Back goes page by page to the board.
+    history.back();
+    await wait(".team-page .mem-tabs");
+    expect(current()).toEqual(["Memory"]);
+    history.back();
+    await wait(".board.bento");
+    expect(get(".team-page")).toBeNull();
+    expect(current()).toEqual(["Board, 1 ticket needs you"]);
     expect(get(".dock-board .dock-badge")?.textContent).toBe("1");
     expect(get(".dock-board .dock-tip")?.textContent).toBe("Board · 1 ticket needs you");
     expect(get(".dock-schedules .dock-badge")?.textContent).toBe("99+");

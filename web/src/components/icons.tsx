@@ -61,6 +61,7 @@ export const PenIcon = (p: IconProps) => svg(<path d="M10.8 2.8l2.4 2.4-7.6 7.6-
 export const DiceIcon = (p: IconProps) => svg(<path d="M3.5 2.5h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1zM5.5 5.5h.01M10.5 5.5h.01M8 8h.01M5.5 10.5h.01M10.5 10.5h.01" strokeWidth={1.9} />, p);
 /** Teammates (the Team side panel). */
 export const TeamIcon = (p: IconProps) => svg(<><circle cx="6" cy="5.4" r="2.2" /><path d="M2 13.2c0-2.2 1.8-3.9 4-3.9s4 1.7 4 3.9" /><path d="M10.4 3.4a2.1 2.1 0 0 1 0 4.1M11.6 9.5c1.4.4 2.4 1.9 2.4 3.7" /></>, p);
+export const MemoryIcon = (p: IconProps) => svg(<path d="M8 2l5.3 3v6L8 14l-5.3-3V5zM8 8l5.3-3M8 8v6M8 8L2.7 5" />, p);
 export const RefreshIcon = (p: IconProps) => svg(<><path d="M13 8a5 5 0 1 1-1.5-3.6" /><path d="M13 2.5v3h-3" /></>, p);
 export const KeyboardIcon = (p: IconProps) => svg(<><rect x="1.8" y="4" width="12.4" height="8" rx="1.5" /><path d="M4.5 6.6h.01M7 6.6h.01M9.5 6.6h.01M12 6.6h.01M5 9.4h6" /></>, p);
 /** A shared device or other exclusive resource a ticket needs (Ticket.needs). */

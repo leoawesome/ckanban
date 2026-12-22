@@ -5,6 +5,8 @@ The shell of the web UI: the entry point (`main.tsx`), `App.tsx`, the header, ph
 
 `PhoneNav.tsx`: the phone's bottom bar (Board, Inbox, Team, Menu), the Menu (`PhoneMenu`: plan usage, tiles, settings) and the plain action sheet other features use (`MoreSheet`). `App.tsx` makes one list of menu items; the Menu and the desktop ⋯ (`HeaderMenu.tsx`) each show part of it, and the command bar has everything (on a phone: the board search's All boards button).
 
+Team and Memory are pages in the board's place (`openTeam`, `openMemory` in `App.tsx`; `phoneTab` says which page shows, on every width). Every way in goes through those two: dock, T, command bar, phone bar and Menu, notifications, chat cards, huddles, Board settings. `cameFrom` keeps where the user came from, so Back (one history entry for both pages) returns there, and an unsaved edit asks first. Only Terminal and Files are side panels (`panelState.ts`).
+
 `liveEvents.ts`: one live connection per browser. The tab holding the "ckanban-events" Web Lock opens `/api/events`, relays every event on a BroadcastChannel and sends a heartbeat each second; a visible tab that hears nothing for 5 s takes the lock over (`steal`), the leader lets go when the page freezes or is put away, reopens a connection that gave up, and every take-over makes each tab refetch once.
 
 `Shortcuts.tsx` also holds the B / ⌘B board switcher: main boards first, then a folded "Less used" group (the board's `lessUsed` flag, set from each row's ⋯ menu through `PATCH /api/profiles/:slug`). The order comes from `lib/boardOrder.ts`, which the header menu, ⌘K and the 1…9 and `[` `]` keys share.

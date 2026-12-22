@@ -1,4 +1,4 @@
-import { useCallback, useState, useEffect, useContext } from "react";
+import { useCallback, useState, useEffect, useContext, type ReactNode } from "react";
 import { Modal, useFormDirty } from "../../components/Modal";
 import { aiHere, GetAi } from "../joining/GetAi";
 import { useProviders } from "../../hooks/useProviders";
@@ -7,9 +7,7 @@ import { KeysBox } from "../connections/KeysBox";
 import { api, subscribe, type TeamAi, type SessionEntry } from "../../lib/api";
 import { AI_NAMES } from "../../lib/models";
 import { RunsOnPicker, type RunsOn } from "./RunsOnSheet";
-import { openAvatarEditor } from "../avatar/AvatarEditor";
-import { TeammateAvatar } from "./Team";
-import { Line } from "./TeammatePage";
+import { Line, MemoryLine, Section } from "./TeammatePage";
 import {
   BotNavigation,
   post,
@@ -208,11 +206,24 @@ export function BotEditor({
 }
 
 type History = { changes: (Note & { kind: string; at: number })[]; next: string | null };
-function Notes({ path, page, note, saved }: { path: string; page: Page; note: Note; saved: () => void }) {
+/**
+ * One page of notes: its text, Save, and its history with Undo. With `reading` (the Memory page) it shows the text first,
+ * and Edit opens the box; `onDirty` tells that page about unsaved text.
+ */
+export function Notes({ path, page, note, saved, reading, onDirty }: {
+  path: string; page: Page; note: Note; saved: () => void; reading?: boolean; onDirty?: (page: Page, dirty: boolean) => void;
+}) {
   const [text, setText] = useState(note.text),
+    [editing, setEditing] = useState(!reading),
     [history, setHistory] = useState<History>();
   const { run, busy, error } = useAction();
-  useFormDirty(text !== note.text);
+  const dirty = text !== note.text;
+  useFormDirty(dirty);
+  useEffect(() => {
+    onDirty?.(page, dirty);
+    return () => onDirty?.(page, false);
+  }, [onDirty, page, dirty]);
+  const where = page.startsWith("board") ? "This board only" : "All boards";
   function load(before?: string | null) {
     void run(async () => setHistory(await post<History>(path + "/history", { page, before })));
   }
@@ -224,15 +235,28 @@ function Notes({ path, page, note, saved }: { path: string; page: Page; note: No
   }
   return (
     <div className="bot-stack">
-      <label>
-        {page.startsWith("board") ? "This board only" : "All boards"}
-        <textarea className="tp-field" rows={5} value={text} onChange={(e) => setText(e.target.value)} />
-      </label>
+      {!editing ? (
+        <div className={note.text.trim() ? "bot-text" : "tp-muted"}>{note.text.trim() || "Nothing yet"}</div>
+      ) : reading ? (
+        <textarea className="tp-field" aria-label={where} rows={8} value={text} onChange={(e) => setText(e.target.value)} autoFocus />
+      ) : (
+        <label>
+          {where}
+          <textarea className="tp-field" rows={5} value={text} onChange={(e) => setText(e.target.value)} />
+        </label>
+      )}
       <div className="bot-actions">
-        <button className="btn primary" disabled={busy || text === note.text} onClick={() => write("edit")}>
-          Save
-        </button>
-        <button className="btn" disabled={busy} onClick={() => load()}>
+        {editing ? (
+          <button type="button" className="btn primary" disabled={busy || !dirty} onClick={() => write("edit")}>
+            Save
+          </button>
+        ) : (
+          <button type="button" className="btn" aria-label={`Edit: ${where}`} onClick={() => setEditing(true)}>Edit</button>
+        )}
+        {reading && editing && (
+          <button type="button" className="btn ghost" disabled={busy} onClick={() => { setText(note.text); setEditing(false); }}>Cancel</button>
+        )}
+        <button type="button" className="btn" disabled={busy} aria-label={reading ? `History: ${where}` : undefined} onClick={() => load()}>
           History
         </button>
       </div>
@@ -248,7 +272,7 @@ function Notes({ path, page, note, saved }: { path: string; page: Page; note: No
             <div className="bot-text">{c.text}</div>
             <button
               className="btn"
-              disabled={busy || text !== note.text || note.revision - c.revision >= 20}
+              disabled={busy || dirty || note.revision - c.revision >= 20}
               onClick={() => write("undo", c.revision)}
             >
               Undo this change
@@ -407,13 +431,25 @@ function Chat({ slug, id, home, onClose, reload }: Target & { home: Home; onClos
   );
 }
 
-export function BotProfile({ slug, id, ais, refreshTeam }: Target & { ais: TeamAi[] | null; refreshTeam: () => void }) {
+/**
+ * A shared teammate's profile inside its page (TeammatePage.tsx): the head with Chat, How it works (Agent, Soul, Memory),
+ * Routines, and Access and activity. `now` and `children` are the page's own parts between them; they show while the
+ * profile loads, and when it can't be read.
+ */
+export function BotProfile({ slug, id, ais, refreshTeam, onMemory, head, now, children }: Target & {
+  ais: TeamAi[] | null;
+  refreshTeam: () => void;
+  onMemory: () => void;
+  head: (chat: ReactNode) => ReactNode;
+  now: ReactNode;
+  children: ReactNode;
+}) {
   const path = homePath(slug, id);
   const nav = useContext(BotNavigation);
   const [home, setHome] = useState<Home>(),
     [error, setError] = useState(""),
     [tick, setTick] = useState(0);
-  const [panel, setPanel] = useState<"agent" | "chat" | "soul" | "memory">(),
+  const [panel, setPanel] = useState<"agent" | "chat" | "soul">(),
     [notice, setNotice] = useState("");
   const reload = useCallback(() => setTick((t) => t + 1), []);
   useEffect(() => {
@@ -437,79 +473,56 @@ export function BotProfile({ slug, id, ais, refreshTeam }: Target & { ais: TeamA
       clearTimeout(t);
     };
   }, [path, tick]);
-  if (error && !home)
-    return (
-      <p role="alert">
-        {error}{" "}
-        <button className="btn" onClick={reload}>
-          Retry
-        </button>
-      </p>
-    );
-  if (!home) return <p>Opening profile…</p>;
-  const { profile: p, snapshot: s } = home;
   const close = () => setPanel(undefined);
+  const open = (p: "agent" | "soul") => () => {
+    reload();
+    setPanel(p);
+  };
   return (
-    <div className="bot-stack">
-      <section className="bot-card">
-        <div className="tp-ln">
-          <button type="button" className="btn ghost" aria-label={"Change face for " + p.label} title="Change face" onClick={() => openAvatarEditor(id)}><TeammateAvatar name={id} size={40} /></button>
-          <div className="tp-ln-n">
-            <h3 className="tp-title">{p.label}</h3>
-            <small>@{p.name} · All boards · Only you</small>
-          </div>
-          <button className="btn primary" onClick={() => setPanel("chat")}>
-            Chat
+    <>
+      {head(<button type="button" className="btn primary" disabled={!home} onClick={() => setPanel("chat")}>Chat</button>)}
+      {error && (
+        <p role="alert" className="tp-alert">
+          {error}{" "}
+          <button className="btn" onClick={reload}>
+            Retry
           </button>
-        </div>
-        {error && (
-          <p role="alert">
-            {error}{" "}
-            <button className="btn" onClick={reload}>
-              Retry
-            </button>
-          </p>
-        )}
-        {notice && <p role="status">{notice}</p>}
-        <Line
-          title="Agent"
-          sub={[AI_NAMES[p.agent.provider], p.agent.model, p.agent.effort].filter(Boolean).join(" · ")}
-          onClick={() => {
-            reload();
-            setPanel("agent");
-          }}
-        />
-        <Line
-          title="Soul"
-          sub={s.soul.text.slice(0, 90) || "Who I am and how I work"}
-          onClick={() => {
-            reload();
-            setPanel("soul");
-          }}
-        />
-        <Line
-          title="Memory"
-          sub={"Personal preferences and notes for " + slug}
-          onClick={() => {
-            reload();
-            setPanel("memory");
-          }}
-        />
-      </section>
-      <BotRoutines key={tick + "/" + home.activity.cursor} slug={slug} id={id} refresh={reload} />
-      <details>
-        <summary>Access and activity</summary>
-        <AccessList value={home.access} />
-        <p>
-          {home.activity.cursor} completed home turns · {home.activity.idle ? "Home chat idle" : "Replying"}
         </p>
-        {nav && (
-          <button className="btn" onClick={nav.connections}>
-            Connections
-          </button>
-        )}
-      </details>
-      {panel === "agent" && (
+      )}
+      {notice && <p role="status" className="tp-note">{notice}</p>}
+      {now}
+      {home ? (
+        <>
+          <Section title="How it works">
+            <Line
+              title="Agent"
+              sub={[AI_NAMES[home.profile.agent.provider], home.profile.agent.model, home.profile.agent.effort].filter(Boolean).join(" · ")}
+              onClick={open("agent")}
+            />
+            <Line title="Soul" sub={home.snapshot.soul.text.slice(0, 90) || "Who I am and how I work"} onClick={open("soul")} />
+            <MemoryLine sub="What only it knows" onClick={onMemory} />
+          </Section>
+          <div className="tp-sec">
+            <BotRoutines key={tick + "/" + home.activity.cursor} slug={slug} id={id} refresh={reload} />
+          </div>
+        </>
+      ) : !error && <p className="tp-quiet" role="status">Opening profile…</p>}
+      {children}
+      {home && (
+        <details className="tp-sec bot-stack">
+          <summary>Access and activity</summary>
+          <AccessList value={home.access} />
+          <p>
+            {home.activity.cursor} completed home turns · {home.activity.idle ? "Home chat idle" : "Replying"}
+          </p>
+          {nav && (
+            <button className="btn" onClick={nav.connections}>
+              Connections
+            </button>
+          )}
+        </details>
+      )}
+      {home && panel === "agent" && (
         <BotEditor
           slug={slug}
           existing={{ id, home }}
@@ -526,23 +539,23 @@ export function BotProfile({ slug, id, ais, refreshTeam }: Target & { ais: TeamA
           }}
         />
       )}
-      {panel === "chat" && <Chat slug={slug} id={id} home={home} reload={reload} onClose={close} />}
-      {(panel === "memory" || panel === "soul") && (
+      {home && panel === "chat" && <Chat slug={slug} id={id} home={home} reload={reload} onClose={close} />}
+      {home && panel === "soul" && (
         <Modal
           guardKind="changes"
-          title={p.label + " · " + (panel === "memory" ? "Memory" : "Soul")}
+          title={home.profile.label + " · Soul"}
           onClose={() => {
             close();
             reload();
           }}
         >
           <div className="bot-stack">
-            {([panel, panel === "memory" ? "boardMemory" : "boardSoul"] as Page[]).map((page) => (
-              <Notes key={page + s[page].revision} page={page} note={s[page]} path={path} saved={reload} />
+            {(["soul", "boardSoul"] as const).map((page) => (
+              <Notes key={page + home.snapshot[page].revision} page={page} note={home.snapshot[page]} path={path} saved={reload} />
             ))}
           </div>
         </Modal>
       )}
-    </div>
+    </>
   );
 }

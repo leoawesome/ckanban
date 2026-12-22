@@ -47,12 +47,11 @@ function NewDefaultSheet({ name, takers, mates, onPick, onClose }: { name: strin
 }
 
 /** Who takes each job and desk, already filled in; what it still does; who rests; Hand over and delete. */
-export function DeleteSheet({ stacked, slug, mate, mates, invalid, onDone, onClose }: {
+export function DeleteSheet({ slug, mate, mates, invalid, onDone, onClose }: {
   slug: string;
   mate: Teammate;
   mates: Teammate[];
   invalid?: boolean;
-  stacked?: boolean;
   onDone: (deleted: { id: string; name: string }) => void;
   onClose: () => void;
 }) {
@@ -103,13 +102,13 @@ export function DeleteSheet({ stacked, slug, mate, mates, invalid, onDone, onClo
     if (stale || choice) safeButton.current?.focus({ preventScroll: true });
   }, [stale, choice]);
   if (stale) return (
-    <Modal stackedBack={stacked} title={`Delete @${name}?`} onClose={onClose} className="tp-sheet">
+    <Modal title={`Delete @${name}?`} onClose={onClose} className="tp-sheet">
       <p role="alert" className="tp-sub">The team or default choices changed. Reopen Delete to review who takes over.</p>
       <div className="tp-foot"><button ref={safeButton} type="button" className="btn ghost" onClick={onClose}>Close</button></div>
     </Modal>
   );
   if (h?.canDelete && h.default && !choice) return (
-    <Modal stackedBack={stacked} title="Pick a new default first" onClose={onClose} className="tp-sheet">
+    <Modal title="Pick a new default first" onClose={onClose} className="tp-sheet">
       {scopeNote}
       <NewDefaultSheet name={name} takers={h.default.takers} mates={mates} onClose={onClose}
         onPick={(n) => { setH(null); setPick({}); setChoice({ name: n, options: h.default }); }} />
@@ -150,7 +149,7 @@ export function DeleteSheet({ stacked, slug, mate, mates, invalid, onDone, onClo
     </div>
   );
   return (
-    <Modal stackedBack={stacked} title={title} onClose={onClose} className="tp-sheet">
+    <Modal title={title} onClose={onClose} className="tp-sheet">
       {h?.canDelete && scopeNote}
       {sub && <p className="tp-sub">{sub}</p>}
       {!h && !err && <p className="tp-muted">Looking at what @{name} does…</p>}
@@ -216,9 +215,8 @@ export function JobSheet({ job, mates, onPick, onClose }: { job: TeammateJob; ma
 }
 
 /** Edit: face, name (the handle shows while typing), what it does, its instructions, and the rest under More. */
-export function EditSheet({ rename, onRename, stacked, unavailable, slug, mate: m, taken, onSaved, onClose }: {
+export function EditSheet({ rename, onRename, unavailable, slug, mate: m, taken, onSaved, onClose }: {
   slug: string;
-  stacked: boolean;
   unavailable: string | null;
   rename?: { name: string; target?: string };
   onRename: (rename?: { name: string; target?: string }) => void;
@@ -311,7 +309,7 @@ export function EditSheet({ rename, onRename, stacked, unavailable, slug, mate: 
   };
   const id = `tp-edit-${m.name}`;
   return (
-    <Modal stackedBack={stacked} title={`Edit @${rename?.target ? rename.name : m.name}`} onClose={() => { if (!busy) onClose(); }} className="tp-sheet tp-edit" guard={changed && !busy} guardKind="changes">
+    <Modal title={`Edit @${rename?.target ? rename.name : m.name}`} onClose={() => { if (!busy) onClose(); }} className="tp-sheet tp-edit" guard={changed && !busy} guardKind="changes">
       <FormError>{unavailable}</FormError>
       {rename?.target && <p className="tp-hint" role="status">Renamed to @{rename.name}. Save to finish the remaining changes.</p>}
       {faceReceipt && <p className="tp-hint" role="status">Face saved. Cancel won’t undo it.</p>}
@@ -325,7 +323,7 @@ export function EditSheet({ rename, onRename, stacked, unavailable, slug, mate: 
         setFacesOpen(false);
         if (unavailable) cancel.current?.focus();
       }}
-        draft={{ stacked, unavailable, look, pick: next => { setReset(!next); setLook(next ?? defaultAvatar(handle || m.name)); } }} />}
+        draft={{ unavailable, look, pick: next => { setReset(!next); setLook(next ?? defaultAvatar(handle || m.name)); } }} />}
       <label className="tp-lab" htmlFor={`${id}-n`}>Name</label>
       <input id={`${id}-n`} className="tp-field" readOnly={busy || !!rename?.target} value={label} maxLength={MAX_NAME} autoComplete="off" onChange={(e) => setLabel(e.target.value)} aria-describedby={`${id}-h`} />
       <p id={`${id}-h`} className={`tp-hint${problem || !label.trim() ? " bad" : ""}`} aria-live="polite">{label.trim() ? handleHint(handle, problem) : "Give them a name with letters or numbers"}</p>

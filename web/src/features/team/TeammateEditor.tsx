@@ -1,6 +1,6 @@
 // The teammate editor: the big face (tap for its look), one name (the @handle), the Runs on card, "Who it is and what it
 // does" (the prompt) and plain rows for files, when it joins, lead, where it is used. Save sits in the dock at the
-// bottom. The Team tab opens it for a proposed teammate (a chat card's Edit first).
+// bottom. The Team page opens it for a proposed teammate (a chat card's Edit first).
 // On a phone Runs on opens a sheet (RunsOnSheet); on a desktop it opens in place as three columns.
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api, type HuddlePreset, type Level } from "../../lib/api";

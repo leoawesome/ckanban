@@ -1,21 +1,21 @@
+// The Team page: three tabs, Teammates, Squads and Defaults. Teammates is a card each (TeammateList.tsx); a card opens
+// that teammate at full width (TeammatePage.tsx) with a way back to the cards. Every change goes through a sheet
+// (TeamSheets.tsx, RunsOnSheet.tsx). Squads lists who is invited to a meeting and the past meetings under them; Defaults
+// is the settings editor. What teammates know has a page of its own (MemoryPage.tsx).
 import { TeamDefaults } from "../settings/BoardSettingsDialog";
-import { BotEditor, BotProfile } from "./BotProfile";
-// The Team tab: three tabs, Teammates, Squads and Memory. Teammates is one list (TeammateList.tsx) and a teammate's page
-// (TeammatePage.tsx) side by side on a desktop, the list then the page on a phone or in a narrow panel. Every change
-// goes through a sheet (TeamSheets.tsx, MemoryTab.tsx, RunsOnSheet.tsx). Squads lists who is invited to a meeting and
-// the past meetings under them; Memory is what every teammate knows, what only one knows, and the recent changes.
+import { BotEditor } from "./BotProfile";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api, subscribe, type Huddle, type HuddlePreset, type HuddleTemplate, type LearnedView, type Level, type SquadCardRef, type SquadDraft, type TeamUsage, type Teammate, type TeammateGallery, type TeammateJob } from "../../lib/api";
+import { api, type Huddle, type HuddlePreset, type HuddleTemplate, type Level, type SquadCardRef, type SquadDraft, type TeamUsage, type Teammate, type TeammateGallery, type TeammateJob } from "../../lib/api";
 import { useAvatar } from "../avatar/AvatarFace";
 import type { FaceMood } from "../avatar/avatarLook";
 import { AvatarFace } from "../avatar/AvatarFace";
 import { TeamSquads } from "../huddle/HuddleTemplates";
 import { HuddleList } from "../huddle/HuddleList";
 import { liveHuddleCount, useAllHuddles, type MeetingHistory } from "../huddle/huddle";
-import { PhoneBar } from "../schedules/AutomationsDialog";
 import { LoadState } from "../../components/formParts";
-import { PlusIcon } from "../../components/icons";
+import { ChevronLeftIcon, PlusIcon } from "../../components/icons";
 import { useDiscardAsk } from "../../hooks/useDiscardAsk";
+import { useEdgeFade } from "../../hooks/useEdgeFade";
 import { useBackEntry } from "../../app/backEntry";
 import { usePhone } from "../../hooks/usePhone";
 import { useProviders } from "../../hooks/useProviders";
@@ -32,18 +32,15 @@ import type { TeammateEditRequest } from "./teammateText";
 import { TeammateList } from "./TeammateList";
 import { TeammatePage } from "./TeammatePage";
 import { DeleteSheet, EditSheet, JobSheet } from "./TeamSheets";
-import { MemorySheet, MemoryTab, useMemory } from "./MemoryTab";
 import { nobodyCanWork, plural, teamOrder } from "./teamPageText";
 
 const VIEW_KEY = "ckanban.team.view";
-/** Below this width the Team panel shows the list, then one teammate (as on a phone). */
-const STACK_BELOW = 760;
-/** The list is read again this often while the tab is shown (where everyone is: a cheap read from memory). */
+/** The list is read again this often while the page is shown (where everyone is: a cheap read from memory). */
 const LIST_EVERY_MS = 20_000;
 
-type View = "defaults" | "teammates" | "squads" | "memory";
-/** Today's tab from what an older version saved (five segments then). */
-const viewOf = (v: string | null): View => v === "defaults" ? "defaults" : (v === "templates" || v === "huddles" || v === "squads" ? "squads" : v === "notes" || v === "learned" || v === "memory" ? "memory" : "teammates");
+export type TeamView = "teammates" | "squads" | "defaults";
+/** Today's tab from what an older version saved (Memory was one, before it had its own page). */
+const viewOf = (v: string | null): TeamView => v === "defaults" ? "defaults" : (v === "templates" || v === "huddles" || v === "squads" ? "squads" : "teammates");
 
 /** What Start huddle opens: a roster with one teammate, or a squad (`template`: its name). */
 export type HuddleSeed = { preset: string } | { template: string };
@@ -51,10 +48,10 @@ export type HuddleSeed = { preset: string } | { template: string };
 export type UsageMap = Record<string, TeamUsage>;
 
 /**
- * What the Team tab is asked to show: Who joins next?, the editor filled in (a proposal's Edit first), a teammate, the
- * past meetings, the memory, the squads, or the squad editor filled in (a squad card's Edit first, "Save as squad…").
+ * What the Team page is asked to show: one of its tabs, Who joins next?, the editor filled in (a proposal's Edit first), a
+ * teammate (`cards`: it was opened from its card, so Back goes to the cards first), the past meetings, the squads, or the squad editor filled in (a squad card's Edit first, "Save as squad…").
  */
-export type TeamRequest = { action: "new" } | ({ action: "edit" } & TeammateEditRequest) | { action: "open"; name: string } | { action: "huddles" } | { action: "learned" }
+export type TeamRequest = { action: "show"; view: TeamView } | { action: "new" } | ({ action: "edit" } & TeammateEditRequest) | { action: "open"; name: string; cards?: boolean } | { action: "huddles" }
   | { action: "squads" } | { action: "squad"; draft: SquadDraft; card?: SquadCardRef };
 
 /** One teammate's saved or default face. */
@@ -63,46 +60,39 @@ export function TeammateAvatar({ name, big, size, mood, live }: { name: string; 
 }
 
 type Sheet =
-  | { kind: "edit"; slug: string; mate: Teammate; lost?: boolean; rename?: { name: string; target?: string } } | { kind: "job"; job: TeammateJob } | { kind: "learned"; name: string }
+  | { kind: "edit"; slug: string; mate: Teammate; lost?: boolean; rename?: { name: string; target?: string } } | { kind: "job"; job: TeammateJob }
   | { kind: "delete" | "runs"; id: number; slug: string; mate: Teammate; roster: Teammate[]; invalid?: boolean; saving?: boolean };
 
-export function TeamTab({ onMemoryChange, onDirty, slug, boardName, active, openTicket, request, onStartHuddle, onOpenHuddle, onOpenTicket, huddles = [], meetingHistory }: {
+export function TeamPage({ onDirty, slug, boardName, request, onPlace, onStartHuddle, onOpenHuddle, onOpenTicket, onOpenMemory, huddles = [], meetingHistory }: {
   slug: string;
   boardName: string;
-  /** The tab is visible: lists refresh each time it is shown again. */
-  active: boolean;
-  onMemoryChange?: (open: boolean) => void;
-  /** The ticket open in the drawer: Start a meeting goes there (else to a new ticket in Planning). */
-  openTicket: { id: string; title: string } | null;
   /** `n` changes for each request. */
   request?: (TeamRequest & { n: number }) | null;
+  /** Told what shows (a teammate or a tab), as the request that shows it again, so coming Back to this page can. */
+  onPlace?: (place: TeamRequest) => void;
+  /** Start a meeting: always on a new ticket in Planning. */
   onStartHuddle: (seed: HuddleSeed) => void;
   /** Open a ticket's Huddle tab (a meeting on this board). */
   onOpenHuddle?: (ticketId: string, huddleId?: string) => void;
-  /** Open a ticket (a desk, where a lesson came from). */
+  /** Open a ticket (a desk). */
   onOpenTicket?: (id: string) => void;
+  /** Open the Memory page on what only this teammate knows. */
+  onOpenMemory: (teammate: string) => void;
   /** The board's huddles (kept live by the App), for the past meetings. */
   huddles?: Huddle[];
   onDirty?: (v: boolean) => void;
   meetingHistory?: MeetingHistory;
 }) {
-  const [view, setView] = useState<View>(() => {
+  const [view, setView] = useState<TeamView>(() => {
     try { return viewOf(localStorage.getItem(VIEW_KEY)); } catch { return "teammates"; }
   });
   useEffect(() => { try { localStorage.setItem(VIEW_KEY, view); } catch {} }, [view]);
-  useLayoutEffect(() => {
-    if (!active || view !== "memory" || !onMemoryChange) return;
-    onMemoryChange(true);
-    return () => onMemoryChange(false);
-  }, [active, view, onMemoryChange]);
-  const { mates: team, reload, error: ownersError, retry: retryOwners } = useTeammates(active ? slug : null);
+  const { mates: team, reload, error: listError, retry: retryList } = useTeammates(slug);
   const mates = useMemo(() => teamOrder(team?.teammates ?? []), [team]);
   const [presets, setPresets] = useState<HuddlePreset[] | null>(null);
   const [templates, setTemplates] = useState<HuddleTemplate[] | null>(null);
   const [usage, setUsage] = useState<{ teammates: UsageMap; templates: UsageMap } | null>(null);
   const [gallery, setGallery] = useState<TeammateGallery | null>(null);
-  const memory = useMemory(slug, undefined, active);
-  const [learned, setLearned] = useState<LearnedView | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [adding, setAdding] = useState(false);
@@ -110,43 +100,36 @@ export function TeamTab({ onMemoryChange, onDirty, slug, boardName, active, open
   const [proposal, setProposal] = useState<{ draft: EditorDraft; isNew: boolean; scope: Level; card?: TeammateEditRequest["card"] } | null>(null);
   const [proposalDirty, setProposalDirty] = useState(false);
   const [defaultsDirty, setDefaultsDirty] = useState(false);
+  const [squadDirty, setSquadDirty] = useState(false);
+  const dirty = defaultsDirty || squadDirty || (!!proposal && proposalDirty);
   useEffect(() => {
-    onDirty?.(defaultsDirty || (!!proposal && proposalDirty));
+    onDirty?.(dirty);
     return () => onDirty?.(false);
-  }, [onDirty, defaultsDirty, proposal, proposalDirty]);
-  const ask = useDiscardAsk(defaultsDirty || (!!proposal && proposalDirty));
+  }, [onDirty, dirty]);
+  const ask = useDiscardAsk(dirty);
   const [newSquad, setNewSquad] = useState(0);
   const [squadEdit, setSquadEdit] = useState<{ draft: SquadDraft; card?: SquadCardRef; n: number } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
   const phone = usePhone();
-  const [phoneOpen, setPhoneOpen] = useState(false);
+  /** The page shows `selected` (or a proposal); closed, the cards remember it for the keyboard. */
+  const [opened, setOpened] = useState(false);
+  /** A link from elsewhere opened the teammate: Back leaves for there instead of stopping at the cards. */
+  const [direct, setDirect] = useState(false);
   const [listBoard, setListBoard] = useState(slug);
   if (listBoard !== slug) {
     setListBoard(slug);
     setSelected(null);
-    setPhoneOpen(false);
+    setOpened(false);
   }
-  // A narrow Team panel (a side panel on a desktop) works like the phone: the list, then the teammate on its own.
-  const [root, setRoot] = useState<HTMLDivElement | null>(null);
-  const [narrow, setNarrow] = useState(false);
-  useEffect(() => {
-    if (!root) return;
-    const ro = new ResizeObserver(([e]) => setNarrow(e.contentRect.width < STACK_BELOW));
-    ro.observe(root);
-    return () => ro.disconnect();
-  }, [root]);
-  const stacked = phone || narrow;
+  const root = useRef<HTMLDivElement>(null);
   const fail = (e: unknown) => setErr((e as Error).message);
 
   const loadPresets = () => api.huddlePresets(slug).then(setPresets).catch(fail);
   const loadTemplates = () => api.huddleTemplates(slug).then(setTemplates).catch(fail);
   const loadGallery = () => api.teammateGallery(slug).then(setGallery).catch(fail);
-  const loadMemory = memory.load;
-  const loadLearned = () => api.learned(slug).then(setLearned).catch(fail);
   const reloadMates = async () => { await reload(); setRefresh((n) => n + 1); };
   useEffect(() => {
-    if (!active) return;
     loadPresets();
     loadGallery();
     loadTemplates();
@@ -154,47 +137,47 @@ export function TeamTab({ onMemoryChange, onDirty, slug, boardName, active, open
     // Where everyone is changes with the work on the board: read the list again now and then while it is shown.
     const t = setInterval(() => { if (document.visibilityState === "visible") void reload(); }, LIST_EVERY_MS);
     return () => clearInterval(t);
-  }, [slug, active]);
-  useEffect(() => {
-    if (!active) return;
-    loadLearned();
-    return subscribe((e) => {
-      if (e.type === "learned.updated" && (e.profile === slug || e.profile === null)) { loadLearned(); loadMemory(); }
-    });
-  }, [slug, active]);
-  // Opening Memory counts the recent changes as seen (the Team button's "new" goes away).
-  useEffect(() => {
-    if (active && view === "memory" && learned?.newCount) api.learnedSeen(slug).then(setLearned).catch(() => {});
-  }, [slug, active, view, learned?.newCount]);
+  }, [slug]);
 
-  const openMate = (name: string) => { setView("teammates"); setProposal(null); setSelected(name); setPhoneOpen(true); };
+  const openMate = (name: string, link = false) => { setDirect(link); setView("teammates"); setProposal(null); setSelected(name); setOpened(true); };
   const addTeammate = () => ask.leave(() => { setErr(null); setAdding(true); });
-  const back = () => ask.leave(() => { setSheet(s => s?.kind === "delete" || s?.kind === "runs" ? null : s); setProposal(null); setProposalDirty(false); setPhoneOpen(false); });
-  useBackEntry(stacked && phoneOpen && view === "teammates", back);
+  const back = () => ask.leave(() => { setSheet(s => s?.kind === "delete" || s?.kind === "runs" ? null : s); setProposal(null); setProposalDirty(false); setOpened(false); });
+  const showPage = view === "teammates" && opened;
+  // `keep`: a ticket opened from the teammate carries it, so a dialog closing over that ticket doesn't close the teammate.
+  useBackEntry(showPage && !direct, back, { keep: true });
+  const place = showPage && !proposal ? selected : null;
+  useEffect(() => { onPlace?.(place ? { action: "open", name: place, cards: !direct } : { action: "show", view }); }, [onPlace, place, view, direct]);
+  const tabFade = useEdgeFade<HTMLDivElement>();
+
+  const answer = (r: NonNullable<typeof request>) => {
+    setErr(null);
+    setProposal(null);
+    setProposalDirty(false);
+    if (r.action === "open") {
+      openMate(r.name, !r.cards);
+      void reload();
+    } else if (r.action === "edit") {
+      setDirect(true);
+      setView("teammates");
+      setOpened(true);
+      const fallback = { provider: gallery?.default.provider ?? "claude", model: gallery?.default.model ?? null, effort: gallery?.default.effort ?? null } as const;
+      setProposal({ draft: draftFromProposal(r.draft, fallback), isNew: r.isNew, scope: r.scope, card: r.card });
+    } else {
+      setOpened(false);
+      setView(r.action === "show" ? r.view : "squads");
+      if (r.action === "huddles") setTimeout(() => document.getElementById(`tp-meetings-${slug}`)?.scrollIntoView({ block: "start" }), 50);
+      if (r.action === "squad") setSquadEdit({ draft: r.draft, card: r.card, n: r.n });
+      if (r.action === "squad" || r.action === "squads") loadTemplates();
+    }
+  };
+  // An effect, so a teammate asked for adds its Back step after the page's own (App.tsx).
   useEffect(() => {
     if (!request) return;
-    setErr(null);
-    if (request.action === "new") return addTeammate();
-    if (request.action === "huddles") { setView("squads"); setTimeout(() => document.getElementById(`tp-meetings-${slug}`)?.scrollIntoView({ block: "start" }), 50); return; }
-    if (request.action === "learned") return setView("memory");
-    if (request.action === "squads" || request.action === "squad") {
-      setView("squads");
-      if (request.action === "squad") setSquadEdit({ draft: request.draft, card: request.card, n: request.n });
-      loadTemplates();
-      return;
-    }
-    if (request.action === "edit") {
-      setView("teammates");
-      setPhoneOpen(true);
-      setProposalDirty(false);
-      const fallback = { provider: gallery?.default.provider ?? "claude", model: gallery?.default.model ?? null, effort: gallery?.default.effort ?? null } as const;
-      return setProposal({ draft: draftFromProposal(request.draft, fallback), isNew: request.isNew, scope: request.scope, card: request.card });
-    }
-    openMate(request.name);
-    void reload();
+    if (request.action === "new") addTeammate();
+    else ask.leave(() => answer(request));
   }, [request?.n]);
 
-  const cur: Teammate | null = mates.find((m) => m.name === selected) ?? (stacked ? null : mates[0] ?? null);
+  const cur: Teammate | null = mates.find((m) => m.name === selected) ?? null;
   const action = sheet?.kind === "runs" || sheet?.kind === "delete" ? sheet : null;
   const edit = sheet?.kind === "edit" ? sheet : null;
   // A replacement with the same handle must never revive an invalidated draft.
@@ -213,8 +196,8 @@ export function TeamTab({ onMemoryChange, onDirty, slug, boardName, active, open
   const [recovering, setRecovering] = useState(false);
   const recoverSelection = () => {
     previous.current = null;
-    setSelected(stacked ? null : cur?.name ?? null);
-    setPhoneOpen(false);
+    setSelected(null);
+    setOpened(false);
     setRecovering(true);
   };
   useLayoutEffect(() => {
@@ -225,26 +208,22 @@ export function TeamTab({ onMemoryChange, onDirty, slug, boardName, active, open
     } else {
       previous.current = cur ? { slug, name: cur.name } : null;
     }
-  }, [team, proposal, view, edit, action, cur, slug, selected, mates, stacked]);
+  }, [team, proposal, view, edit, action, cur, slug, selected, mates]);
   // Run after the dialog has returned focus to its opener, which may also have disappeared.
   useEffect(() => {
     if (!recovering) return;
     setRecovering(false);
-    if (!active || sheet || !root || (document.activeElement !== document.body && !root.contains(document.activeElement))) return;
-    if (stacked && document.activeElement?.closest(".tp-list")) return;
-    const row = !stacked && root.querySelector<HTMLElement>(".tp-rows [aria-current]");
-    if (row) row.focus();
-    else {
-      const fallback = root.querySelector<HTMLElement>(".tp-find input")
-        ?? root.querySelector<HTMLElement>(".tp-rows button, .tp-empty button")
-        ?? root.querySelector<HTMLElement>(".tp-top button");
-      fallback?.focus({ preventScroll: true });
-    }
-  }, [recovering, active, root, sheet, stacked]);
-  const pick = (name: string) => ask.leave(() => { setSelected(name); setProposal(null); setProposalDirty(false); setErr(null); setPhoneOpen(true); });
+    const el = root.current;
+    if (sheet || !el || (document.activeElement !== document.body && !el.contains(document.activeElement))) return;
+    if (document.activeElement?.closest(".tp-list")) return;
+    const next = el.querySelector<HTMLElement>("input.tp-find") ?? el.querySelector<HTMLElement>(".tp-cards button, .tp-empty button")
+      ?? el.querySelector<HTMLElement>(".tp-top button");
+    next?.focus({ preventScroll: true });
+  }, [recovering, sheet]);
+  const pick = (name: string) => ask.leave(() => { setDirect(false); setSelected(name); setProposal(null); setProposalDirty(false); setErr(null); setOpened(true); });
   const liveCount = liveHuddleCount(huddles);
-  useAllHuddles(view === "squads" && active, meetingHistory?.load);
-  const startHint = openTicket ? `Starts on the open ticket “${openTicket.title}”.` : "No ticket open: a new one is made in Planning.";
+  useAllHuddles(view === "squads", meetingHistory?.load);
+  const startHint = "A new ticket is made in Planning.";
 
   const makeDefault = async (m: Teammate, inherit = false) => {
     if (!team) return;
@@ -268,7 +247,7 @@ export function TeamTab({ onMemoryChange, onDirty, slug, boardName, active, open
   const sameRow = (a: Teammate, b: Teammate | null) => a.name === b?.name && a.scope === b.scope
     && !!a.shared === !!b.shared && a.version === b.version;
   if (action) {
-    if (!active || view !== "teammates" || proposal || adding || (action.slug !== slug && (action.kind === "delete" || action.saving))) {
+    if (view !== "teammates" || proposal || adding || (action.slug !== slug && (action.kind === "delete" || action.saving))) {
       setSheet(null);
     } else if (!action.invalid && (action.slug !== slug || !sameRow(action.mate, cur) || (action.kind === "delete" &&
       (mates.length !== action.roster.length || action.roster.some((m, i) => !sameRow(m, mates[i]) || m.isDefault !== mates[i].isDefault))))) {
@@ -285,7 +264,7 @@ export function TeamTab({ onMemoryChange, onDirty, slug, boardName, active, open
     if (current.current?.id === action.id) {
       setSheet(null);
       setSelected(null);
-      setPhoneOpen(false);
+      setOpened(false);
       void reloadMates();
       loadPresets();
       loadTemplates();
@@ -299,35 +278,31 @@ export function TeamTab({ onMemoryChange, onDirty, slug, boardName, active, open
   };
 
   const bots = team?.coreRevision != null || !!team?.legacyOwners || mates.some(m => m.botId);
-  const tabs = (
-    <div className="tp-tabs" role="tablist" aria-label="Team">
-      {([["teammates", "Teammates"], ["defaults", "Defaults"], ["squads", "Squads"], ["memory", "Memory"]] as const).map(([id, label]) => (
-        <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => ask.leave(() => { setView(id); setErr(null); setProposal(null); setPhoneOpen(false); })}>
-          {label}
-          {id === "squads" && liveCount > 0 && <span className="tab-count ok">{liveCount} live</span>}
-          {id === "memory" && !!learned?.newCount && <span className="tab-count">{learned.newCount} new</span>}
-        </button>
-      ))}
-    </div>
-  );
-  const showPage = view === "teammates" && stacked && phoneOpen;
   const nobody = !bots && team && nobodyCanWork(team.teammates);
 
   return (
-    <div className="team tp" ref={setRoot}>
+    <div className="team tp" ref={root}>
       {!showPage && (
-        <div className={`tp-top${stacked ? " stacked" : ""}`}>
-          {phone ? <div className="tp-top-row"><b className="tp-name">Team</b><button type="button" className="icon-btn tp-add" onClick={addTeammate} aria-label="Add teammate"><PlusIcon size={20} /></button></div>
-            : null}
-          {stacked && !phone ? <div className="tp-top-row">{tabs}<button type="button" className="icon-btn tp-add" onClick={addTeammate} aria-label="Add teammate"><PlusIcon size={20} /></button></div> : tabs}
-          {!stacked && <><span className="spacer" />{err && <span className="team-err" role="alert" title={err}>{err}</span>}<button type="button" className="btn primary" onClick={addTeammate}>Add teammate</button></>}
+        <div className="tp-top">
+          <h2 className="sr-only">Team</h2>
+          <div className="segmented tp-tabs" role="tablist" aria-label="Team" {...tabFade}>
+            {([["teammates", "Teammates"], ["squads", "Squads"], ["defaults", "Defaults"]] as const).map(([id, label]) => (
+              <button key={id} type="button" role="tab" aria-selected={view === id} className={view === id ? "on" : undefined}
+                onClick={() => ask.leave(() => { setView(id); setErr(null); setProposal(null); setOpened(false); })}>
+                {label}
+                {id === "squads" && liveCount > 0 && <span className="tab-count ok">{liveCount} live</span>}
+              </button>
+            ))}
+          </div>
+          <span className="spacer" />
+          <button type="button" className="btn primary tp-add" onClick={addTeammate} aria-label="Add teammate"><PlusIcon size={16} />{!phone && " Add teammate"}</button>
         </div>
       )}
-      {stacked && err && !showPage && <p className="team-err tp-pad-s" role="alert">{err}</p>}
+      {err && <p className="tp-alert tp-pad-s" role="alert">{err}</p>}
 
       {view === "defaults" && <TeamDefaults key={slug} slug={slug} reload={reload} onDirty={setDefaultsDirty} />}
       {view === "teammates" && (
-        team === null ? <LoadState error={null} onRetry={() => void reload()} rows={4} className="tm-loading" />
+        team === null ? <LoadState error={listError} onRetry={retryList} rows={4} className="tm-loading" />
         : nobody ? <NobodyCanWork count={team.teammates.length} gallery={gallery} onRetry={async () => { await reloadMates(); await loadGallery(); }} />
         : !mates.length ? (
           <div className="tp-empty">
@@ -335,12 +310,11 @@ export function TeamTab({ onMemoryChange, onDirty, slug, boardName, active, open
             <div className="tp-pad"><p className="tp-muted">No teammates on this board yet.</p><button type="button" className="btn primary" onClick={addTeammate}>Add teammate</button></div>
           </div>
         ) : (
-          <div className={`tp-team${stacked ? " stacked" : ""}`}>
-            <TeammateList key={slug} mates={mates} hidden={showPage} editing={!!edit} selected={proposal ? null : cur?.name ?? null}
-              onPick={pick} onAdd={addTeammate} />
-            {(!stacked || showPage) && (
-              <div className="tp-side">
-                {stacked && <PhoneBar title="Team" onBack={back} />}
+          <div className="tp-team">
+            <TeammateList key={slug} slug={slug} mates={mates} hidden={showPage} editing={!!edit} selected={selected} onPick={pick} onAdd={addTeammate} />
+            {showPage && (
+              <div className="tp-side"><div className="tp-in">
+                <button type="button" className="tp-back" onClick={back}><ChevronLeftIcon size={16} /> All teammates</button>
                 {proposal ? (
                   <TeammateEditor key={proposal.isNew ? "new" : proposal.draft.name} slug={slug} boardName={boardName} initial={proposal.draft} isNew={proposal.isNew}
                     scope={proposal.scope} ais={gallery?.ais ?? null} current={presets?.find((p) => p.name === proposal.draft.name) ?? null} taken={mates.map((p) => p.name)}
@@ -357,55 +331,47 @@ export function TeamTab({ onMemoryChange, onDirty, slug, boardName, active, open
                     <div className="tme-cancel"><button type="button" className="btn ghost small" onClick={() => ask.leave(() => { setProposal(null); setProposalDirty(false); })}>Cancel</button></div>
                   </TeammateEditor>
                 ) : cur ? (
-                  <TeammatePage profile={cur.botId ? <BotProfile key={slug + "/" + cur.botId} slug={slug} id={cur.botId} ais={gallery?.ais ?? null} refreshTeam={() => void reloadMates()} /> : null} key={cur.name} slug={slug} mate={cur} only={mates.length === 1} boardJobs={team.jobs ?? []} shared={memory.view?.lines.length ?? null}
-                    usage={usage?.teammates[cur.name]} refresh={refresh}
+                  <TeammatePage key={cur.name} slug={slug} mate={cur} only={mates.length === 1} boardJobs={team.jobs ?? []}
+                    usage={usage?.teammates[cur.name]} refresh={refresh} ais={gallery?.ais ?? null} refreshTeam={() => void reloadMates()}
                     actions={{
                       onEdit: () => setSheet({ kind: "edit", slug, mate: cur }),
                       onRunsOn: () => startAction("runs", cur),
                       onJob: (job) => setSheet({ kind: "job", job }),
-                      onLearned: () => setSheet({ kind: "learned", name: cur.name }),
-                      onShared: () => { setView("memory"); setPhoneOpen(false); },
+                      onMemory: () => onOpenMemory(cur.name),
                       onMakeDefault: () => void makeDefault(cur),
                       onInherit: team?.boardOverride === cur.name ? () => void makeDefault(cur, true) : undefined,
                       onDelete: () => startAction("delete", cur),
                       onOpenTicket, onOpenHuddle,
                       onStartMeeting: () => onStartHuddle({ preset: cur.name }),
                     }} />
-                ) : null}
-              </div>
+                ) : <p className="tp-muted" role="status">This teammate isn’t on this board.</p>}
+              </div></div>
             )}
           </div>
         )
       )}
 
       {view === "squads" && (
-        <div className="tp-single">
+        <div className="tp-single"><div className="tp-in">
           <TeamSquads slug={slug} squads={templates ?? []} loading={templates === null} filtered={false} presets={presets} usage={usage?.templates ?? null}
-            startHint={startHint} newRequest={newSquad} editRequest={squadEdit} onChanged={() => { loadTemplates(); loadPresets(); }} onError={setErr}
+            startHint={startHint} newRequest={newSquad} editRequest={squadEdit} onChanged={() => { loadTemplates(); loadPresets(); }} onError={setErr} onDirty={setSquadDirty}
             onStart={(name) => onStartHuddle({ template: name })} />
           <section id={`tp-meetings-${slug}`} className="tp-meetings" aria-label="Meetings">
-            <h4 className="tp-h">Meetings{liveCount > 0 && <span className="tab-count ok">{liveCount} live</span>}</h4>
+            <h3 className="tp-h">Meetings{liveCount > 0 && <span className="tab-count ok">{liveCount} live</span>}</h3>
             <HuddleList huddles={huddles} history={meetingHistory} onOpen={onOpenHuddle} />
           </section>
-        </div>
-      )}
-
-      {view === "memory" && (
-        <div className="tp-single">
-          <MemoryTab key={slug} slug={slug} mates={team ? mates : null} ownersError={ownersError} retryOwners={retryOwners} memory={memory} learned={learned} onChanged={() => { loadMemory(); void reload(); }} onLearnedChanged={() => { loadLearned(); loadMemory(); }}
-            onOpenTicket={onOpenTicket} onOpenHuddle={onOpenHuddle} onError={setErr} />
-        </div>
+        </div></div>
       )}
 
       {ask.dialog}
       {adding && bots && <BotEditor key={slug} slug={slug} ais={gallery?.ais ?? null} onClose={() => setAdding(false)}
-        saved={(id) => { setAdding(false); void reloadMates(); loadGallery(); openMate(id); }} />}
+        saved={(id) => { setAdding(false); loadGallery(); void reloadMates().then(() => openMate(id)); }} />}
       {adding && team && !bots && (
-        <AddTeammate slug={slug} onClose={() => setAdding(false)} onJoined={(name) => { void reloadMates(); loadPresets(); loadGallery(); if (name) { setAdding(false); openMate(name); } }}
+        <AddTeammate slug={slug} onClose={() => setAdding(false)} onJoined={(name) => { loadPresets(); loadGallery(); if (name) setAdding(false); void reloadMates().then(() => { if (name) openMate(name); }); }}
           onOpen={(name) => { setAdding(false); openMate(name); }} />
       )}
       {edit && (
-        <EditSheet slug={edit.slug} mate={edit.mate} stacked={stacked}
+        <EditSheet slug={edit.slug} mate={edit.mate}
           rename={edit.rename} onRename={(rename) => {
             setSheet(s => s?.kind === "edit" && s.mate === edit.mate ? { ...s, rename } : s);
             if (rename?.target) { setSelected(rename.name); void reload(); }
@@ -428,7 +394,7 @@ export function TeamTab({ onMemoryChange, onDirty, slug, boardName, active, open
           }} />
       )}
       {action?.kind === "runs" && (
-        <RunsOnSheet key={action.id} stackedBack={stacked} title={`What does @${action.mate.name} run on?`} ais={gallery?.ais ?? null} note="It keeps its name, jobs and memory."
+        <RunsOnSheet key={action.id} title={`What does @${action.mate.name} run on?`} ais={gallery?.ais ?? null} note="It keeps its name, jobs and memory."
           value={{ provider: action.mate.runsOn.ai, model: action.mate.runsOn.model, effort: action.mate.runsOn.effort }} onClose={() => setSheet(null)}
           busy={action.saving} invalid={action.invalid ? "The board or teammate changed. Reopen Runs on to make changes." : undefined}
           onDone={async (v) => {
@@ -464,11 +430,8 @@ export function TeamTab({ onMemoryChange, onDirty, slug, boardName, active, open
             toast(`@${mates.find(m => m.name === name)?.handle ?? name} does “${sheet.job.title}” now`, { tone: "ok" });
           }} />
       )}
-      {sheet && sheet.kind === "learned" && (
-        <MemorySheet slug={slug} name={sheet.name} onClose={() => setSheet(null)} onChanged={() => { void reload(); loadMemory(); }} onOpenTicket={onOpenTicket} />
-      )}
       {action?.kind === "delete" && (
-        <DeleteSheet key={action.id} stacked={stacked} slug={action.slug} mate={action.mate} mates={action.roster} invalid={action.invalid}
+        <DeleteSheet key={action.id} slug={action.slug} mate={action.mate} mates={action.roster} invalid={action.invalid}
           onClose={() => setSheet(null)} onDone={deleted} />
       )}
     </div>

@@ -7,10 +7,10 @@ import { useBackdropClose, useSwipeClose } from "../lib/sheet";
 import { usePhone } from "../hooks/usePhone";
 import { ThemePicker } from "./ThemePicker";
 
-/** The screens the bottom bar switches between, and "ask": a teammate's full-screen chat, opened from its face. */
-export type PhoneTab = "board" | "inbox" | "ask" | "team" | "settings" | "connections";
+/** The pages both layouts share, and "ask": a teammate's full-screen chat on a phone, opened from its face. */
+export type PhoneTab = "board" | "inbox" | "ask" | "team" | "memory" | "settings" | "connections";
 /** Each screen's name, for back buttons that return to it ("‹ Inbox"). */
-export const PHONE_TAB_NAMES: Record<PhoneTab, string> = { board: "Board", inbox: "Inbox", ask: "Ask", team: "Team", settings: "Board settings", connections: "Connections" };
+export const PHONE_TAB_NAMES: Record<PhoneTab, string> = { board: "Board", inbox: "Inbox", ask: "Ask", team: "Team", memory: "Memory", settings: "Board settings", connections: "Connections" };
 
 /** "Inbox, 2 urgent alerts and 5 tickets need you": the Inbox tab's name with its badge spelled out. */
 export function inboxTabSays(alerts: number, tickets: number): string | undefined {
@@ -21,12 +21,16 @@ export function inboxTabSays(alerts: number, tickets: number): string | undefine
   return parts.length ? parts.join(" and ") : undefined;
 }
 
+/** "3 new lessons": what the count on Memory means. */
+export const lessonsText = (n: number) => `${n} new ${n === 1 ? "lesson" : "lessons"}`;
+
 /** "1 connection needs attention, 2 schedules failed and Claude is full": why the Menu tab shows its dot. */
-export function menuTabSays(connections: number, scheduleFails: number, usage: string | null): string | undefined {
+export function menuTabSays(connections: number, scheduleFails: number, usage: string | null, lessons = 0): string | undefined {
   const parts = [
     ...(connections ? [connections === 1 ? "1 connection needs attention" : `${connections} connections need attention`] : []),
     ...(scheduleFails ? [`${scheduleFails} ${scheduleFails === 1 ? "schedule" : "schedules"} failed`] : []),
     ...(usage ? [usage] : []),
+    ...(lessons ? [lessonsText(lessons)] : []),
   ];
   return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0];
 }
@@ -128,7 +132,7 @@ export function MoreSheet({ items, footer, onClose, label, children }: SheetProp
 }
 
 /** Menu's items in order: the tiles, then the rows under Settings (the theme picker sits before the last one). */
-export const PHONE_MENU_TILES = ["Terminal", "Files", "Schedules", "Connections"];
+export const PHONE_MENU_TILES = ["Terminal", "Files", "Schedules", "Memory", "Connections"];
 export const PHONE_MENU_ROWS = ["Board settings", "Notifications", "Report a bug"];
 
 /** The bottom bar's Menu: plan usage on top, then tiles, settings and the version. An item missing from `items` (no board open) is left out. */

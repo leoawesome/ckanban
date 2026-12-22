@@ -34,7 +34,7 @@ const GROUPS: { title: string; keys: [string[], string][] }[] = [
       [["U"], "Undo, while a note with Undo shows (Moved…, Snoozed…, Pinned…)"],
       [["Ctrl", "`"], "Terminal panel: opens it, or puts the keyboard in it (in the board folder)"],
       [["F"], "Files panel (also with a ticket open)"],
-      [["T"], "Team panel: teammates, squads, huddles (also with a ticket open)"],
+      [["T"], "Team page: teammates, squads, huddles (also with a ticket open)"],
       [["Esc"], "In the panel: leave a text box, again to close the panel (not in the Terminal)"],
       [["C"], "Chat with the first floating AI (also with a ticket open)"],
       [[MOD, "Shift", "O"], "In a chat window: start a new chat (even while typing)"],

@@ -152,7 +152,7 @@ export function HuddlePanel({ slug, ticket, tickets, state, onError, onOpenChat,
   onSelect: (id: string | null) => void;
   /** Show a file of the ticket's outputs (a huddle's summary). */
   onOpenOutput: (name: string) => void;
-  /** The Team tab's Start huddle: a roster to fill in (a new huddle, or + Add teammate on an open one); `n` changes per request. */
+  /** The Team page's Start huddle: a roster to fill in (a new huddle, or + Add teammate on an open one); `n` changes per request. */
   seed?: { seed: HuddleSeed; n: number } | null;
   onError: (m: string) => void;
   /** The session viewer's link for @main (the ticket's own chat) and for invited tickets. */
@@ -168,7 +168,7 @@ export function HuddlePanel({ slug, ticket, tickets, state, onError, onOpenChat,
   // already consumed the request, including when reopening the Huddle tab.
   if (seed && state.latest && Date.parse(state.latest.createdAt) >= seed.n) seed = null;
   useEffect(() => setFresh(false), [h?.id]);
-  // The current huddle is closed: Start huddle from the Team tab starts a new one.
+  // The current huddle is closed: Start huddle from the Team page starts a new one.
   useEffect(() => {
     if (seed && state.latest?.status === "closed") setFresh(true);
   }, [seed?.n, state.latest?.id]);
@@ -258,7 +258,7 @@ function HuddleRoom({ slug, ticket, tickets, huddle: h, state, onError, onNew, o
     if (next) setViewing(next.handle);
   };
   const [adding, setAdding] = useState(false);
-  // Start huddle with @x from the Team tab while this huddle is open: add @x to it instead.
+  // Start huddle with @x from the Team page while this huddle is open: add @x to it instead.
   const addSeed = seed && "preset" in seed.seed ? seed.seed.preset : null;
   useEffect(() => {
     if (!seed || h.status === "closed") return;

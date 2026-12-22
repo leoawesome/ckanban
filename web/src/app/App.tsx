@@ -18,7 +18,7 @@ import { HeaderMenu, type MenuItem } from "./HeaderMenu";
 import { ThemePicker } from "./ThemePicker";
 import { boardTags, hasTags, parseSearch, tagStyle } from "../features/board/tagText";
 
-import { MoreIcon, AtIcon, BellIcon, BugIcon, ChatIcon, ClockIcon, CloseIcon, DeviceIcon, DevicesIcon, GlobeIcon, FolderIcon, InboxIcon, SlidersIcon, KeyboardIcon, LinkIcon, LoopIcon, Logo, PlugIcon, PlusIcon, SearchIcon, TeamIcon, TerminalIcon } from "../components/icons";
+import { MemoryIcon, MoreIcon, AtIcon, BellIcon, BugIcon, ChatIcon, ClockIcon, CloseIcon, DeviceIcon, DevicesIcon, GlobeIcon, FolderIcon, InboxIcon, SlidersIcon, KeyboardIcon, LinkIcon, LoopIcon, Logo, PlugIcon, PlusIcon, SearchIcon, TeamIcon, TerminalIcon } from "../components/icons";
 import { type InboxHelper } from "../features/helper/Inbox";
 import { InboxPage } from "../features/helper/InboxPage";
 import type { SnoozeLength } from "../lib/snooze";
@@ -32,7 +32,7 @@ import { OPEN_BROWSERS_EVENT } from "../features/browsers/BrowserChoice";
 import { startPushClient } from "../features/helper/push";
 import { PushPrompt } from "../features/helper/PushPrompt";
 import { PhoneAccessDialog } from "../features/settings/PhoneAccessDialog";
-import { menuTabSays, PhoneMenu, PHONE_TAB_NAMES, PhoneNav, type PhoneTab } from "./PhoneNav";
+import { lessonsText, menuTabSays, PhoneMenu, PHONE_TAB_NAMES, PhoneNav, type PhoneTab } from "./PhoneNav";
 import { PanelButtons } from "./PanelButtons";
 import { Dock } from "../features/dock/Dock";
 import { useAppBadge } from "../features/helper/appBadge";
@@ -81,7 +81,7 @@ import { BoardSwitcher, ShortcutsDialog } from "./Shortcuts";
 import { CommandBar, type CommandAction } from "./CommandBar";
 import { requestChatJump } from "../features/chatsearch/chatJump";
 import { HintLegend, KeyHint, useHintReveal } from "../components/KeyHint";
-import { teamButtonText } from "../features/huddle/huddleText";
+import { huddlesLive } from "../features/huddle/huddleText";
 import { TicketDrawer } from "../features/ticket/TicketDrawer";
 import { pageCover, panelPlace, type PanelId } from "./panelState";
 import { usePanels, useWindowWidth } from "../hooks/usePanels";
@@ -98,6 +98,8 @@ import { SetupChecklist } from "../features/board/SetupChecklist";
 import { boardIsNew } from "../features/board/setupSteps";
 
 import type { HuddleSeed, TeamRequest } from "../features/team/Team";
+import type { MemoryAt } from "../features/team/MemoryPage";
+import { PageTakesBack } from "../components/Modal";
 import { liveHuddleCount, useBoardHuddles, useHuddleIdleTick } from "../features/huddle/huddle";
 import { runCounts } from "../features/board/boardStats";
 import { ParallelConfirm } from "../features/ticket/ParallelConfirm";
@@ -122,10 +124,28 @@ takeReadFromHash();
 
 // xterm.js and highlight.js only load once the panel is opened. After an upgrade the old chunk is gone:
 // reload once to get the new build instead of blanking the whole page.
-// The phone's Team tab (the panel's Team on computers).
-const PhoneTeam = lazy(() => import("../features/team/Team").then((m) => ({ default: m.TeamTab }), () => ({
+// The Team and Memory pages.
+const TeamPage = lazy(() => import("../features/team/Team").then((m) => ({ default: m.TeamPage }), () => ({
   default: () => <div className="empty">Couldn't load Team. Reload the page.</div>,
 })));
+const MemoryPage = lazy(() => import("../features/team/MemoryPage").then((m) => ({ default: m.MemoryPage }), () => ({
+  default: () => <div className="empty">Couldn't load Memory. Reload the page.</div>,
+})));
+/** The two pages with a Back step of their own on computers too: Back returns to where they were opened from. */
+const isPage = (tab: PhoneTab): tab is "team" | "memory" => tab === "team" || tab === "memory";
+/** Where Team or Memory was opened from. */
+interface PageFrom {
+  tab: PhoneTab;
+  routine: "schedules" | "automations" | null;
+  /** What that page showed, when it was Team or Memory itself. */
+  team: TeamRequest;
+  memory: MemoryAt;
+  /** The address of the ticket or alert the page was opened from, one history entry below. */
+  over: string | null;
+  /** Where that page itself had been opened from. */
+  prev: PageFrom | null;
+}
+
 type PanelsModule = Pick<typeof import("../features/chat/SidePanels"), "default" | "PhonePanels">;
 const panelsModule = (): Promise<PanelsModule> => import("../features/chat/SidePanels").then((m) => {
   sessionStorage.removeItem("ckanban.chunkReload");
@@ -149,7 +169,7 @@ export function App() {
   // The board whose tickets are in `tickets`: until it matches the board shown, the list is still loading (not empty).
   const [loadedSlug, setLoadedSlug] = useState<string | null>(null);
   const [health, setHealth] = useState<Health | null>(null);
-  // The one panel floating over the board on computers (SidePanels.tsx): Team, Terminal or Files; its width is kept per board.
+  // The one panel floating over the board on computers (SidePanels.tsx): Terminal or Files; its width is kept per board.
   const panels = usePanels(slug);
   const [selectedId, setOpenId] = useState<string | null>(parseHash().ticket);
   // The Messages pages (#/~messages, #/~messages/<id>): shown in place of the board, under the same top bar.
@@ -223,18 +243,15 @@ export function App() {
   const [boardSwitcher, setBoardSwitcher] = useState(false);
   // Command to type into the Terminal panel (e.g. "claude mcp login x"); n makes repeats count.
   const [panelCommand, setPanelCommand] = useState<{ board: string; text: string; n: number } | null>(null);
-  // The panel to put the keyboard in, and what the Team panel should show; n makes repeats count.
+  // The panel to put the keyboard in; n makes repeats count.
   const [panelFocus, setPanelFocus] = useState<{ id: PanelId; n: number } | null>(null);
-  const [memoryOpen, setMemoryOpen] = useState(false);
-  const [teamRequest, setTeamRequest] = useState<{ team: TeamRequest; n: number } | null>(null);
   // Phones show the panel full screen instead (PhonePanels), or null.
   const [phonePanel, setPhonePanel] = useState<PanelId | null>(null);
   /**
    * Shows a panel over the board (in place of the one showing) and puts the keyboard in it; on a phone, shows it full
-   * screen. team: what the Team shows (the new-teammate editor, a proposal to edit, a teammate, the huddles).
+   * screen.
    */
-  const openPanel = (id: PanelId, team?: TeamRequest) => {
-    if (team) setTeamRequest({ team, n: Date.now() });
+  const openPanel = (id: PanelId) => {
     if (phoneRef.current) setPhonePanel(id);
     else {
       panels.open(id);
@@ -244,7 +261,7 @@ export function App() {
   /** A top bar panel icon: shows its panel, or closes it when it is the one showing. */
   const togglePanelIcon = (id: PanelId) => {
     if (panels.state.open === id) return panels.close();
-    openPanel(id, id === "team" && learnedNew ? { action: "learned" } : undefined);
+    openPanel(id);
   };
   // Who floats as a chat (app wide), the chat window open on a computer, who the phone chat talks to.
   const floating = useFloatingAis(slug);
@@ -325,12 +342,13 @@ export function App() {
   const [routine, changeRoutine] = useState<"schedules" | "automations" | null>(null);
   const setRoutine = useCallback((page: typeof routine) => {
     if (!page) changeRoutine(null);
-    else leavePage.current(() => {
+    else leavePage.current(() => offTicket.current(() => {
       // Alerts or a message page covers these pages: leave it as ‹ Board does.
       if (messagesRoute(location.hash) && backToBoard(history, hashFor(slugRef.current)) === "replace") hashMoved();
+      cameFrom.current = null;
       setPhoneTab("board");
       changeRoutine(page);
-    });
+    }));
   }, []);
   const schedulesOpen = routine === "schedules";
   const automationsOpen = routine === "automations";
@@ -372,7 +390,7 @@ export function App() {
   const phone = usePhone();
   const phoneRef = useRef(phone);
   phoneRef.current = phone;
-  // Inbox is shared. Team and chat also have full-screen phone routes.
+  // The page showing, on both layouts ("ask", the full-screen chat, only on phones).
   const [phoneTab, setPhoneTab] = useState<PhoneTab>("board");
   // The phone chat's message box stays above the phone keyboard (the page takes the height the keyboard leaves).
   const appRef = useRef<HTMLDivElement>(null);
@@ -381,8 +399,35 @@ export function App() {
   // Phone Back (the gesture, browser Back, Ask's ‹) from any tab but Board goes to the Board tab, so the board is always
   // the last screen before leaving the app (exitGuard.ts takes over there). One entry for every other tab: switching
   // between them keeps it, the tab bar's Board goes back over it. `keep`: a ticket opened from the tab carries it.
-  useBackEntry(phone && phoneTab !== "board", () => leavePage.current(() => setPhoneTab("board")), { keep: true });
-  const [phoneTeamRequest, setPhoneTeamRequest] = useState<(TeamRequest & { n: number }) | null>(null);
+  // Team and Memory have one on computers too, and go back to where they were opened from (openPage below).
+  useBackEntry(isPage(phoneTab) || (phone && phoneTab !== "board"), () => leavePage.current(() => {
+    const from = cameFrom.current;
+    // Another address replaced the page's own (a link to an alert): that is no Back, so only leave the page.
+    if (!from || location.hash !== hashFor(slugRef.current)) {
+      cameFrom.current = null;
+      return setPhoneTab("board");
+    }
+    returnTo.current(from);
+    // The ticket or alert it was opened from is one entry further down.
+    if (from.over) afterBackSteps(() => history.back());
+  }), { keep: true });
+  const [teamRequest, setTeamRequest] = useState<(TeamRequest & { n: number }) | null>(null);
+  const [memoryRequest, setMemoryRequest] = useState<{ at: MemoryAt; n: number } | null>(null);
+  const cameFrom = useRef<PageFrom | null>(null);
+  /** What Team and Memory show now (they report it). */
+  const teamPlace = useRef<TeamRequest>({ action: "show", view: "teammates" });
+  const memoryPlace = useRef<MemoryAt>("all");
+  const onTeamPlace = useCallback((p: TeamRequest) => { teamPlace.current = p; }, []);
+  const onMemoryPlace = useCallback((p: MemoryAt) => { memoryPlace.current = p; }, []);
+  const phoneTabRef = useRef(phoneTab);
+  phoneTabRef.current = phoneTab;
+  const returnTo = useRef((from: PageFrom) => {
+    cameFrom.current = from.prev;
+    if (from.tab === "team") setTeamRequest({ ...from.team, n: Date.now() });
+    if (from.tab === "memory") setMemoryRequest({ at: from.memory, n: Date.now() });
+    changeRoutine(from.routine);
+    setPhoneTab(from.tab);
+  });
   const [menuOpen, setMenuOpen] = useState(false);
   useEffect(() => {
     if (!phone) {
@@ -490,6 +535,12 @@ export function App() {
       try {
         prev = new URL(e.oldURL).hash;
       } catch {}
+      // Back on the ticket or alert Team or Memory was opened from: the page under it is the one from before, too.
+      const from = cameFrom.current;
+      if (from?.over === location.hash && isPage(phoneTabRef.current)) {
+        if (pageDirty.current && !window.confirm("Discard unsaved changes?")) return history.forward();
+        returnTo.current(from);
+      }
       settleMessagesEntry(history, location.hash, prev, hashFor(slugRef.current));
       setMsgRoute(messagesRoute(location.hash));
       if (location.hash.startsWith("#/~")) return;
@@ -542,11 +593,11 @@ export function App() {
     const origin = typeof source === "string" ? source : phoneRef.current ? history.state?.ckTicketFrom : undefined;
     // returns: closing it goes back to the page it was opened from, also when it is another board's.
     const ckDepth = origin || returns ? (history.state?.ckDepth ?? 0) + 1 : openDepth(history.state, parseHash().slug, board);
-    // The phone tab under the ticket (Ask, Inbox, Team) stays open while a dialog over the ticket comes and goes.
+    // The page under the ticket (Team, Memory; on a phone Ask and Inbox too) stays open while a dialog over the ticket comes and goes.
     const kept = keptLayers(history.state);
     const state = { ckDepth, ckBoard: board, ...(origin ? { ckTicketFrom: origin } : messagesRoute(location.hash) ? { ckTicketFrom: "message" } : {}), ...(kept.length ? { ckLayers: kept } : {}) };
-    if (source || origin) {
-      // Setting location.hash fires popstate before replaceState can preserve Team and its Memory sheet.
+    if (source || origin || isPage(phoneTabRef.current)) {
+      // Setting location.hash fires popstate before replaceState can preserve the page underneath.
       const previous = location.href;
       history.pushState(state, "", target);
       hashMoved(previous);
@@ -576,14 +627,14 @@ export function App() {
     });
   }, [slug]);
 
-  // A huddle badge or the Team panel's Huddles list: open the ticket on its Huddle tab.
+  // A huddle badge or the Team page's meetings: open the ticket on its Huddle tab.
   const [huddleTab, setHuddleTab] = useState<{ id: string; n: number; huddleId?: string } | null>(null);
   const openHuddle = useCallback((id: string, huddleId?: string, fromTeam = false) => {
     setHuddleTab({ id, n: Date.now(), huddleId });
     if (id !== openId) openTicket(id, slug, fromTeam);
   }, [openId, openTicket, slug]);
   const { huddles, history: meetingHistory } = useBoardHuddles(slug);
-  // The Team tab's Start huddle: the drawer's ticket (or a new one) opens on its Huddle tab with this roster filled in.
+  // The Team page's Start a meeting: a new ticket opens on its Huddle tab with this roster filled in.
   const [huddleSeed, setHuddleSeed] = useState<{ id: string; seed: HuddleSeed; n: number } | null>(null);
 
   // Close returns to the page beneath the ticket chain. Browser Back still steps through tickets.
@@ -598,6 +649,22 @@ export function App() {
       setOpenId(null);
     }
   }, [slug]);
+
+  // Leaving Team or Memory with a ticket open over it (its dock buttons stay in reach on a computer): close the ticket
+  // first, so its history entry and the page's go in order.
+  const afterTicket = useRef<(() => void) | null>(null);
+  const offTicket = useRef((fn: () => void) => fn());
+  offTicket.current = (fn) => {
+    if (!openId || !isPage(phoneTab)) return fn();
+    afterTicket.current = fn;
+    closeTicket();
+  };
+  useEffect(() => {
+    if (openId || !afterTicket.current) return;
+    const fn = afterTicket.current;
+    afterTicket.current = null;
+    fn();
+  }, [openId]);
 
   // After the daemon restarts or the laptop wakes, events were missed: reload everything.
   // A daemon restart waits for a quiet moment (new work keeps going) or, at its backstop or after Restart now, holds
@@ -872,35 +939,29 @@ export function App() {
     if (openId) clearArrival(openId);
   }, [openId, open?.status]);
 
-  /** Start huddle from the Team tab: on the ticket open in the drawer, else on a new ticket in Planning. No picker. */
+  /** Start a meeting from the Team page: always on a new ticket in Planning. Closing it returns to the page. */
   const startHuddle = async (seed: HuddleSeed) => {
     if (!profile) return;
-    let id = open?.id;
-    if (!id) {
-      try {
-        const what = "preset" in seed ? `@${seed.preset}` : `the ${seed.template} squad`;
-        const t = await api.createTicket(profile.slug, {
-          title: "preset" in seed ? `Huddle with @${seed.preset}` : `Huddle: ${seed.template}`,
-          body: `Started from the Team tab: a huddle with ${what}. Say what it should work on.`, status: "planning",
-        });
-        setTickets((ts) => (ts.some((x) => x.id === t.id) ? ts : [...ts, t]));
-        id = t.id;
-      } catch (e) {
-        toast(`Couldn't create the ticket: ${(e as Error).message}`, { tone: "error" });
-        return;
-      }
+    const who = "preset" in seed ? `@${mates?.teammates.find((m) => m.name === seed.preset)?.handle ?? seed.preset}` : null;
+    let id: string;
+    try {
+      const t = await api.createTicket(profile.slug, {
+        title: "template" in seed ? `Huddle: ${seed.template}` : `Huddle with ${who}`,
+        body: `Started from the Team page: a huddle with ${who ?? `the ${"template" in seed ? seed.template : ""} squad`}. Say what it should work on.`, status: "planning",
+      });
+      setTickets((ts) => (ts.some((x) => x.id === t.id) ? ts : [...ts, t]));
+      id = t.id;
+    } catch (e) {
+      toast(`Couldn't create the ticket: ${(e as Error).message}`, { tone: "error" });
+      return;
     }
     setHuddleSeed({ id, seed, n: Date.now() });
-    openHuddle(id);
+    openHuddle(id, undefined, true);
   };
-  /** What the side column and the phone's panel screen show: they follow the open ticket. */
+  /** What the side panel and the phone's panel screen show. */
   const panelProps = (p: Profile) => ({
-    profile: p, pty: health?.pty ?? true, panels, ticket: open, focus: panelFocus,
-    command: panelCommand?.board === slug ? panelCommand : null, onCommandSent: () => setPanelCommand(null), teamRequest, onMemoryChange: setMemoryOpen, huddles, meetingHistory,
-    // On a phone the panel covers the ticket: showing a ticket from it goes back to the board first (the panel stays open).
-    onOpenHuddle: (id: string, huddleId?: string) => { setPhonePanel(null); openHuddle(id, huddleId); },
-    onOpenTicket: (id: string) => { setPhonePanel(null); openTicket(id); },
-    onStartHuddle: (seed: HuddleSeed) => { setPhonePanel(null); void startHuddle(seed); },
+    profile: p, pty: health?.pty ?? true, panels, focus: panelFocus,
+    command: panelCommand?.board === slug ? panelCommand : null, onCommandSent: () => setPanelCommand(null),
   });
   // The drawer has taken the Huddle tab request (as its first tab, or switched to it): forget it.
   useEffect(() => {
@@ -995,7 +1056,7 @@ export function App() {
   } = useCardMoves({
     live, loadTickets, setError, setTickets, slug, slugRef, tickets,
   });
-  live.current = { openChat: () => openAiChat(), profiles, tickets, markDone, togglePin, openInbox: () => showPhoneTab("inbox"),
+  live.current = { openChat: () => openAiChat(), profiles, tickets, markDone, togglePin, openInbox: () => showPhoneTab("inbox"), openTeam: () => openTeam(),
     search: () => {
       showPhoneTab("board");
       if (phone) setPhoneSearch(true);
@@ -1011,7 +1072,7 @@ export function App() {
   // A huddle that has sat finished-looking for hours asks "Finished?" and stops counting as live.
   useHuddleIdleTick();
   const liveHuddles = liveHuddleCount(huddles);
-  // Lessons the board saved on its own since the user last looked (Team, Learned).
+  // Lessons the board saved on its own since the user last looked (Memory, Recent changes).
   const [learnedNew, setLearnedNew] = useState(0);
   useEffect(() => {
     setLearnedNew(0);
@@ -1049,6 +1110,10 @@ export function App() {
           : schedules && schedules.total > 0 ? <span className="muted small">{schedules.enabled} active</span> : null,
       },
       {
+        label: "Memory", icon: <MemoryIcon />, onSelect: () => openMemory(), title: "What your teammates know",
+        badge: learnedNew > 0 ? <span className="need-chip" aria-label={lessonsText(learnedNew)}>{learnedNew} new</span> : null,
+      },
+      {
         label: "Snippets", icon: <AtIcon />, onSelect: () => setSnippetsOpen(true),
         title: "Reusable prompt text: type @name in a ticket or the chat to insert it",
       },
@@ -1065,9 +1130,8 @@ export function App() {
     { label: "Report a bug", icon: <BugIcon />, onSelect: () => setBugReport(true) },
   ];
   const browsersTitle = "Add board browsers, sign in, and pick which browsers each board uses";
-  const teamNews = liveHuddles > 0 || learnedNew > 0;
   // The desktop top bar's ⋯: what has no button of its own there or in the dock.
-  const desktopMore = menuItems.filter((it) => !["Terminal", "Files", "Schedules", "Board settings"].includes(it.label));
+  const desktopMore = menuItems.filter((it) => !["Terminal", "Files", "Schedules", "Memory", "Board settings"].includes(it.label));
   const menuFooter = version && version.version !== "dev" ? `ckanban v${version.version} · by Leo` : "by Leo";
   const {
     inboxDone, inboxSnooze, inboxSnoozeAll, inboxTrack, openFrom: openInboxTicket,
@@ -1098,15 +1162,61 @@ export function App() {
     onSnoozeAll: (l: InboxItem[]) => void inboxSnoozeAll(l),
     onTrack: (i: InboxItem) => void inboxTrack(i),
   };
-  // A navigation tab: Team opens on what is new (live huddles first, then lessons the board saved), and
-  // Alerts or a message page covering the tabs is left the way ‹ Board does.
-  const showPhoneTab = (t: PhoneTab) => leavePage.current(() => {
+  // A navigation tab. Alerts or a message page covering the tabs is left the way ‹ Board does. The phone's Team page
+  // opens on the meetings while one is live, and on its cards when it is tapped again.
+  const showPhoneTab = (t: PhoneTab) => leavePage.current(() => offTicket.current(() => {
+    const again = t === phoneTab && !msgRoute && !routine;
+    cameFrom.current = null;
     setRoutine(null);
     if (!phone && panels.state.open) panels.close();
-    if (t === "team" && (phoneTab !== "team" || msgRoute)) setPhoneTeamRequest(liveHuddles ? { action: "huddles", n: Date.now() } : learnedNew ? { action: "learned", n: Date.now() } : null);
+    if (t === "team") setTeamRequest(again ? { action: "show", view: "teammates", n: Date.now() } : liveHuddles ? { action: "huddles", n: Date.now() } : null);
+    if (t === "memory") setMemoryRequest(null);
     if (msgRoute && backToBoard(history, hashFor(slug)) === "replace") hashMoved();
     setPhoneTab(t);
-  });
+  }));
+  /**
+   * Opens Team or Memory from a button, key or link and notes where from, so Back returns there. `show` tells the page
+   * what to show. From a ticket or an alert the page gets an entry of its own above that one.
+   */
+  const openPage = (tab: "team" | "memory", show: () => void) => {
+    const here = phoneTab === tab && !routine;
+    const over = msgRoute || openId ? location.hash : null;
+    const go = () => {
+      if (!here || over) {
+        cameFrom.current = { tab: phoneTab, routine, team: teamPlace.current, memory: memoryPlace.current, over, prev: isPage(phoneTab) && !routine ? cameFrom.current : null };
+      }
+      if (over) {
+        // Only the page's own layer goes along (always the lowest): a teammate open under the ticket closes with it.
+        const previous = location.href, layer = keptLayers(history.state).slice(0, 1);
+        history.pushState(layer.length ? { ckLayers: layer } : null, "", hashFor(slug));
+        hashMoved(previous);
+      }
+      changeRoutine(null);
+      setPhonePanel(null);
+      if (!phone && panels.state.open) panels.close();
+      show();
+      setPhoneTab(tab);
+    };
+    // The page itself asks about its own unsaved edits when it is only told to show something else.
+    if (here) over ? afterBackSteps(go) : go();
+    else leavePage.current(() => (over ? afterBackSteps(go) : go()));
+  };
+  const openTeam = (r: TeamRequest = { action: "show", view: "teammates" }) => {
+    // Already on Team: the teammate opens over its cards, so Back shows them again.
+    const cards = phoneTab === "team" && !routine && !msgRoute && !openId;
+    openPage("team", () => setTeamRequest({ ...r, ...(r.action === "open" && cards ? { cards } : {}), n: Date.now() }));
+  };
+  const openMemory = (at: MemoryAt = "all") => openPage("memory", () => setMemoryRequest({ at, n: Date.now() }));
+  // Alerts opened over Team or Memory keep the page underneath, so Back returns to it.
+  const openAlerts = () => {
+    if (!isPage(phoneTab) || openId || msgRoute) { location.hash = MESSAGES_HASH; return; }
+    // The page is built again on the way back: it shows what it shows now, not what it was last asked for.
+    setTeamRequest({ ...teamPlace.current, n: Date.now() });
+    setMemoryRequest({ at: memoryPlace.current, n: Date.now() });
+    const previous = location.href;
+    history.pushState({ ckLayers: keptLayers(history.state).slice(0, 1) }, "", MESSAGES_HASH);
+    hashMoved(previous);
+  };
 
   // ⌘K actions run the same handlers as their buttons, keys and menu items. An open ticket's own entries come first
   // (ticketActions.ts); with a card focused on the board, that card's.
@@ -1133,9 +1243,10 @@ export function App() {
       { id: "ai-chooser", label: "Choose floating chats…", icon: <ChatIcon size={14} />, hint: "which teammates float, their order", run: () => setAiChooser(true) },
     ] : []),
     ...(profile ? [
-      { id: "team", label: "Open Team", keys: ["T"], icon: <TeamIcon size={14} />, hint: "teammates, squads, huddles", run: () => openPanel("team") },
-      { id: "huddles", label: liveHuddles ? `Huddles (${liveHuddles} live)` : "Huddles", icon: <TeamIcon size={14} />, hint: "in Team", run: () => openPanel("team", { action: "huddles" }) },
-      { id: "new-teammate", label: "Add teammate…", icon: <PlusIcon size={14} />, run: () => openPanel("team", { action: "new" }) },
+      { id: "team", label: "Open Team", keys: ["T"], icon: <TeamIcon size={14} />, hint: "teammates, squads, defaults", run: () => openTeam() },
+      { id: "memory", label: "Open Memory", icon: <MemoryIcon size={14} />, hint: learnedNew ? lessonsText(learnedNew) : "what your teammates know", run: () => openMemory() },
+      { id: "huddles", label: liveHuddles ? `Huddles (${liveHuddles} live)` : "Huddles", icon: <TeamIcon size={14} />, hint: "in Team", run: () => openTeam({ action: "huddles" }) },
+      { id: "new-teammate", label: "Add teammate…", icon: <PlusIcon size={14} />, run: () => openTeam({ action: "new" }) },
     ] : []),
     { id: "inbox", label: "Open Inbox", keys: ["I"], run: () => showPhoneTab("inbox") },
     ...(profile ? [{ id: "schedules", label: "Schedules", icon: <ClockIcon size={14} />, run: () => openSchedules() }] : []),
@@ -1148,7 +1259,7 @@ export function App() {
     { id: "usage", label: "Usage", run: () => setUsageRequest({ at: Date.now() }) },
     ...(profile ? [{ id: "settings", label: "Board settings", icon: <SlidersIcon size={14} />, run: () => setProfileDialog("edit") }] : []),
     { id: "new-board", label: "New board", icon: <PlusIcon size={14} />, run: () => setProfileDialog("new") },
-    { id: "messages", label: alerts ? `Alerts (${alerts} waiting)` : "Alerts", icon: <InboxIcon size={14} />, hint: "urgent things that wait on you", run: () => { location.hash = MESSAGES_HASH; } },
+    { id: "messages", label: alerts ? `Alerts (${alerts} waiting)` : "Alerts", icon: <InboxIcon size={14} />, hint: "urgent things that wait on you", run: openAlerts },
     { id: "notifications", label: "Notifications", icon: <BellIcon size={14} />, hint: "on your phone when a ticket needs you", run: () => setNotifications(true) },
     { id: "phone", label: "Phone access", icon: <DeviceIcon size={14} />, hint: "open the board from your phone", run: () => setPhoneAccess(true) },
     { id: "shortcuts", label: "Keyboard shortcuts", keys: ["?"], icon: <KeyboardIcon size={14} />, run: () => setShortcuts(true) },
@@ -1181,7 +1292,6 @@ export function App() {
   // The dock's red count: cards in this board's Need me.
   // Tracked tickets (Tracking only) keep their place in the column but never count as needing you.
   const needMe = useMemo(() => visibleTickets.filter(t => boardColumnOf(t) === "review" && !t.tracking?.on).length, [visibleTickets]);
-  const teamOpen = active === "team" || phoneTab === "team";
   const compactSearch = phone && !msgRoute && !routine && phoneSearch && phoneTab === "board";
   return (
     <BotNavigation.Provider value={{
@@ -1196,6 +1306,7 @@ export function App() {
     <BotNames.Provider value={names}>
     <SetupNavigation.Provider value={setupVisit}>
     <TicketLinkContext.Provider value={ticketLinks}>
+    <PageTakesBack.Provider value={isPage(phoneTab)}>
     {/* A phone's Messages pages draw their own header (‹ Board · Messages), so the board's top bar steps aside. */}
     <div ref={appRef} className={`app${phone && msgRoute ? " msg-route" : ""}${phone && phoneTab === "ask" && !msgRoute ? " ask-route" : ""}`}
       style={{ "--right-cover": `${rightCover}px`, "--page-cover": `${panelOpen ? pageCover(rightCover, windowWidth) : 0}px` } as CSSProperties}>
@@ -1205,7 +1316,7 @@ export function App() {
         {phone ? <><Logo />{boardPicker}</> : <>
           <span className="brand"><Logo /><span>ckanban</span></span>
           {boardPicker}
-          {profile && (msgRoute || (!routine && phoneTab !== "board")) && <><span className="muted" aria-hidden>/</span><strong>{msgRoute ? "Alerts" : PHONE_TAB_NAMES[phoneTab]}</strong></>}
+          {profile && (msgRoute || (!routine && phoneTab !== "board" && !isPage(phoneTab))) && <><span className="muted" aria-hidden>/</span><strong>{msgRoute ? "Alerts" : PHONE_TAB_NAMES[phoneTab]}</strong></>}
         </>}
         <div className="spacer" />
         <StatusPill state={usage} openRequest={usageRequest}
@@ -1247,7 +1358,7 @@ export function App() {
           ) : (
             <button className="btn ghost phone-only topbar-icon" aria-label="Search tickets and actions" onClick={() => setCommandBar(true)}><SearchIcon size={20} /></button>
           )}
-          <button className="btn ghost phone-only topbar-icon" aria-label={alerts ? `Alerts, ${alerts} waiting` : "Alerts"} onClick={() => { location.hash = MESSAGES_HASH; }}>
+          <button className="btn ghost phone-only topbar-icon" aria-label={alerts ? `Alerts, ${alerts} waiting` : "Alerts"} onClick={openAlerts}>
             <BellIcon size={20} />{alerts > 0 && <span className="topbar-dot" aria-hidden />}
           </button>
           {profile && <button className="btn phone-only topbar-icon new-ticket-btn" aria-label="New ticket" onClick={() => setNewTicket(true)}><PlusIcon size={20} /></button>}
@@ -1258,11 +1369,11 @@ export function App() {
             <InboxIcon size={16} />{!!total && <span className={`topbar-count${alerts > 0 ? " urgent" : ""}`} aria-hidden>{total > 99 ? "99+" : total}</span>}
           </button>}
           <button className="icon-btn topbar-btn" aria-label={alerts ? `Alerts, ${alerts} waiting` : "Alerts"} title="Alerts: urgent things that wait on you"
-            onClick={() => { location.hash = MESSAGES_HASH; }}>
+            onClick={openAlerts}>
             <BellIcon size={16} />{alerts > 0 && <span className="topbar-count urgent" aria-hidden>{alerts}</span>}
           </button>
-          <PanelButtons open={active} board={!!profile} onToggle={togglePanelIcon} liveHuddles={liveHuddles} learnedNew={learnedNew}
-            onBrowsers={() => setBrowsersOpen(true)} browsersTitle={browsersTitle} skip={["team"]} />
+          <PanelButtons open={active} board={!!profile} onToggle={togglePanelIcon}
+            onBrowsers={() => setBrowsersOpen(true)} browsersTitle={browsersTitle} />
           <HeaderMenu icon={<MoreIcon />} items={desktopMore} footer={menuFooter} />
         </>}
       </header>
@@ -1364,11 +1475,17 @@ export function App() {
               onSaved={(_, starterChanged) => { if (starterChanged) void reloadMates(); else loadProfiles(); }}
               onDeleted={() => { setPhoneTab("board"); setSlug(null); loadProfiles(); }} />
           </main>
-        ) : phoneTab === "team" ? (
-          <main className="phone-team">
-            <Suspense fallback={<div className="empty"><span className="spinner" /> Loading Team…</div>}>
-              <PhoneTeam onMemoryChange={setMemoryOpen} onDirty={setSettingsDirty} key={profile.slug} slug={profile.slug} boardName={profile.name} active openTicket={null} request={phoneTeamRequest}
-                onOpenHuddle={(id, huddleId) => openHuddle(id, huddleId, true)} onOpenTicket={(id) => openTicket(id, slug, true)} onStartHuddle={(seed) => void startHuddle(seed)} huddles={huddles} meetingHistory={meetingHistory} />
+        ) : isPage(phoneTab) ? (
+          <main className="team-page" aria-label={PHONE_TAB_NAMES[phoneTab]}>
+            <Suspense fallback={<div className="empty"><span className="spinner" /> Loading {PHONE_TAB_NAMES[phoneTab]}…</div>}>
+              {phoneTab === "team" ? (
+                <TeamPage key={profile.slug} slug={profile.slug} boardName={profile.name} onDirty={setSettingsDirty} request={teamRequest} onPlace={onTeamPlace}
+                  onOpenMemory={(name) => openMemory(`@${name}`)} onOpenHuddle={(id, huddleId) => openHuddle(id, huddleId, true)} onOpenTicket={(id) => openTicket(id, slug, true)}
+                  onStartHuddle={(seed) => void startHuddle(seed)} huddles={huddles} meetingHistory={meetingHistory} />
+              ) : (
+                <MemoryPage key={profile.slug} slug={profile.slug} onDirty={setSettingsDirty} request={memoryRequest} onPlace={onMemoryPlace}
+                  onOpenHuddle={(id, huddleId) => openHuddle(id, huddleId, true)} onOpenTicket={(id) => openTicket(id, slug, true)} />
+              )}
             </Suspense>
           </main>
         ) : <>
@@ -1411,8 +1528,8 @@ export function App() {
       )}
       {phone && profile && (
         <PhoneNav tab={msgRoute || routine ? null : phoneTab} alerts={alerts} inbox={inbox.length} onTab={showPhoneTab}
-          onMenu={() => setMenuOpen(true)} menuNews={menuTabSays(mcpAttention, scheduleFails, usageAlert)}
-          teamNews={teamNews ? teamButtonText(liveHuddles, learnedNew).label.replace(/^Team, /, "") : undefined} />
+          onMenu={() => setMenuOpen(true)} menuNews={menuTabSays(mcpAttention, scheduleFails, usageAlert, learnedNew)}
+          teamNews={huddlesLive(liveHuddles)} />
       )}
       {phone && menuOpen && <PhoneMenu items={menuItems} footer={menuFooter} onClose={() => setMenuOpen(false)}
         usage={<UsageBox state={usage} board={!profile ? undefined : !ticketsLoaded ? null : { ...running, queued, awake }} />} />}
@@ -1433,7 +1550,7 @@ export function App() {
           }} />
       )}
       {notifications && <NotificationsDialog profile={profile?.slug ?? null} start={notifications === "push" ? "push" : undefined} onClose={() => setNotifications(false)}
-        onOpenTeam={profile ? (name) => { setNotifications(false); openPanel("team", { action: "open", name }); } : undefined} />}
+        onOpenTeam={profile ? (name) => { setNotifications(false); openTeam({ action: "open", name }); } : undefined} />}
       {recap && <RecapDialog shown={recap} onClose={closeRecap} onOpen={(r) => {
         // Always return one step, even across boards or when the recap appeared over another ticket.
         const previous = location.href;
@@ -1454,14 +1571,14 @@ export function App() {
       )}
       {profile && !phone && (
         <Dock onNew={() => setNewTicket(true)} places={[
-          { id: "board", label: "Board", on: !routine && !active && !msgRoute && phoneTab === "board" && !schedulesOpen && !automationsOpen && !connections,
+          { id: "board", label: "Board", on: !routine && !msgRoute && phoneTab === "board" && !schedulesOpen && !automationsOpen && !connections,
             onSelect: () => showPhoneTab("board"), badge: needMe, says: needMe ? `${needMe} ${needMe === 1 ? "ticket needs" : "tickets need"} you` : undefined },
-          { id: "schedules", label: "Schedules", on: !!routine && !teamOpen, onSelect: () => openSchedules(),
+          { id: "schedules", label: "Schedules", on: !!routine && !msgRoute, onSelect: () => openSchedules(),
             badge: scheduleFails || undefined, says: scheduleFails ? `${scheduleFails} ${scheduleFails === 1 ? "schedule" : "schedules"} had an error on the last run` : undefined },
-          { id: "team", label: teamButtonText(liveHuddles, learnedNew).label.replace(/,.*/, ""), on: teamOpen && !memoryOpen, onSelect: () => togglePanelIcon("team"),
-            says: teamNews ? teamButtonText(liveHuddles, learnedNew).label.replace(/^Team, /, "") : undefined },
-          { id: "memory", label: "Memory", on: teamOpen && memoryOpen, onSelect: () => openPanel("team", { action: "learned" }) },
-          { id: "settings", label: "Board settings", on: phoneTab === "settings" && !teamOpen, onSelect: () => showPhoneTab("settings") },
+          { id: "team", label: "Team", on: phoneTab === "team" && !routine && !msgRoute, onSelect: () => openTeam(), says: huddlesLive(liveHuddles) },
+          { id: "memory", label: "Memory", on: phoneTab === "memory" && !routine && !msgRoute, onSelect: () => openMemory(),
+            badge: learnedNew || undefined, says: learnedNew ? lessonsText(learnedNew) : undefined },
+          { id: "settings", label: "Board settings", on: phoneTab === "settings" && !routine && !msgRoute, onSelect: () => showPhoneTab("settings") },
         ]} />
       )}
       {/* Phones: the faces float over the board only (not over a ticket, a chat or another page); a tap opens that chat full screen. */}
@@ -1566,7 +1683,7 @@ export function App() {
         onWidth={setTicketWidth} top={panelOpen ? topbarBottom : undefined}
         tabRequest={huddleTab?.id === open.id ? { tab: "huddle", n: huddleTab.n, huddleId: huddleTab.huddleId } : null}
         huddleSeed={huddleSeed?.id === open.id ? { seed: huddleSeed.seed, n: huddleSeed.n } : null}
-        onOpenTeam={(r) => openPanel("team", r)} onPin={(on) => pin(open.id, on)} />}
+        onOpenTeam={openTeam} onPin={(on) => pin(open.id, on)} />}
       {profileDialog === "new" && (
         <ProfileDialog
           onClose={() => setProfileDialog(null)}
@@ -1584,7 +1701,7 @@ export function App() {
           onClose={() => setProfileDialog(null)}
           // The window stays open and says "Saved"; the board list picks up the new name and settings.
           onSaved={(_, starterChanged) => { if (starterChanged) void reloadMates(); else loadProfiles(); }}
-          onOpenTeam={(name) => { setProfileDialog(null); openPanel("team", { action: "open", name }); }}
+          onOpenTeam={(name) => { setProfileDialog(null); openTeam({ action: "open", name }); }}
           onDeleted={() => {
             setProfileDialog(null);
             setSlug(null);
@@ -1623,6 +1740,7 @@ export function App() {
       <AvatarEditorHost slug={slug} />
       <Toaster />
     </div>
+    </PageTakesBack.Provider>
     </TicketLinkContext.Provider>
     </SetupNavigation.Provider>
     </BotNames.Provider>

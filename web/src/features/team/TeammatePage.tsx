@@ -1,20 +1,21 @@
-import { clockTime } from "../usage/limitText";
-// A teammate's page: the close-up desk, then Right now (every place it is, with Answer where the user is needed), Jobs,
-// Runs on, What it does, Memory, its meetings, and Make default / Delete at the end. Every change opens a sheet that the
-// Team tab owns (TeamSheets.tsx); this page only reads.
+// A teammate's page: its face, name and what it runs on, Chat and Start a meeting; Right now (every place it is, with
+// Answer where the user is needed), How it works (Agent, Soul, Memory), Routines, Jobs, Meetings, and Make default / Delete
+// at the end. Every change opens a sheet that the Team page owns (TeamSheets.tsx) or the profile does (BotProfile.tsx).
 import { useEffect, useState, type ReactNode } from "react";
-import { api, type Teammate, type TeammateJob, type TeammatePlace, type TeamUsage } from "../../lib/api";
+import { api, type TeamAi, type Teammate, type TeammateJob, type TeammatePlace, type TeamUsage } from "../../lib/api";
 import { BellIcon, ChevronRightIcon, ClockIcon, PenIcon } from "../../components/icons";
 import { usePhone } from "../../hooks/usePhone";
 import { useNow } from "../../hooks/useNow";
 import { fullTime, timeAgo } from "../../lib/time";
+import { clockTime } from "../usage/limitText";
+import { openAvatarEditor } from "../avatar/AvatarEditor";
 import { useSavedAvatars } from "../avatar/AvatarFace";
-import { CloseUpDesk } from "../desk/CloseUpDesk";
 import { DeskEdge } from "../desk/DeskEdge";
 import { DeskFace } from "../desk/DeskFace";
 import { deskMate } from "../desk/desk";
 import { SOFTWARE } from "../joining/joinText";
-import { nowhereText, placeNeeds, placeNote, placesNote, placeState, plural, stepText } from "./teamPageText";
+import { BotProfile } from "./BotProfile";
+import { nowhereText, placeNeeds, placeNote, placesNote, placeState, plural, runsOnText, stepText } from "./teamPageText";
 
 const clock = (iso: string) => clockTime(iso);
 /** The page asks again where the teammate is this often while it is open (a cheap read from memory on the server). */
@@ -24,8 +25,8 @@ export interface PageActions {
   onEdit: () => void;
   onRunsOn: () => void;
   onJob: (job: TeammateJob) => void;
-  onLearned: () => void;
-  onShared: () => void;
+  /** Opens the Memory page on this teammate. */
+  onMemory: () => void;
   onMakeDefault: () => void;
   onInherit?: () => void;
   onDelete: () => void;
@@ -34,20 +35,19 @@ export interface PageActions {
   onStartMeeting: () => void;
 }
 
-export function TeammatePage({ profile, slug, mate: m, only, boardJobs, shared, usage, refresh, actions: a }: {
+export function TeammatePage({ slug, mate: m, only, boardJobs, usage, refresh, ais, refreshTeam, actions: a }: {
   slug: string;
-  profile?: ReactNode;
   mate: Teammate;
   /** The board's only teammate: it can't be deleted. */
   only: boolean;
   /** The board's jobs (for each job's note). */
   boardJobs: TeammateJob[];
-  /** How many lines every teammate knows (null while loading). */
-  shared: number | null;
   /** The meetings it was in, on every board. */
   usage: TeamUsage | undefined;
   /** Changes when the list was read again: the places are read again too. */
   refresh: number;
+  ais: TeamAi[] | null;
+  refreshTeam: () => void;
   actions: PageActions;
 }) {
   const phone = usePhone();
@@ -63,87 +63,98 @@ export function TeammatePage({ profile, slug, mate: m, only, boardJobs, shared, 
     return () => { live = false; clearInterval(t); };
   }, [slug, m.name, refresh]);
   const now = useNow();
-  const resting = !m.canWork;
+  const handle = m.handle ?? m.name;
   const jobs = (m.jobs ?? []).map((j) => ({ ...j, note: j.note ?? boardJobs.find((b) => b.id === j.id)?.note }));
-  const doesLine = m.isDefault ? `${m.does.replace(/[.\s]+$/, "")}. Starts at every new desk.` : m.does;
+  // The usage counts every board; a teammate every board shares lists only this board's here.
+  const meetings = (usage?.recent ?? []).filter((r) => !m.botId || r.board === slug).slice(0, 5);
 
-  return (
-    <div className="tp-page">
-      {!profile && <CloseUpDesk mate={mate} state={resting ? "resting" : "plain"} height={phone ? 150 : 208} />}
-      <div className="tp-in">
-        {profile || <div className="tp-hd">
-          <div className="tp-grow">
-            <h3 className="tp-title">@{m.handle ?? m.name}{m.isDefault && <>{" "}<span className="dk-tag">Default</span></>}</h3>
-            <p className="tp-muted">{doesLine}</p>
-          </div>
-          <button type="button" className="btn" onClick={a.onEdit}>Edit</button>
-        </div>}
-
-        <Section title="Right now">
-          {places === null ? <p className="tp-muted">Looking…</p> : places.length ? (
-            <>
-              {places.map((p, i) => <PlaceRow key={`${p.kind}:${p.ticketId}:${p.huddleId}:${p.chatId}:${i}`} p={p} mate={mate} phone={phone} now={now} actions={a} />)}
-              {placesNote(places) && <p className="tp-note">{placesNote(places)}</p>}
-            </>
-          ) : <p className="tp-quiet">{nowhereText(m, clock, now)}</p>}
-        </Section>
-
-        {jobs.length > 0 && (
-          <Section title="Jobs">
-            {jobs.map((j) => (
-              <Line key={j.id} lead={<JobIcon kind={j.kind} />} title={j.title} sub={j.off ?? j.note} onClick={() => a.onJob(j)} warn={!!j.off} />
-            ))}
-          </Section>
-        )}
-
-        {!profile && <><Section title="Runs on">
-          <RunsOnLine m={m} phone={phone} onChange={a.onRunsOn} />
-        </Section>
-
-        <Section title="What it does">
-          <Prompt text={m.prompt || m.does} />
-        </Section>
-
-        <Section title="Memory">
-          <Line title={m.learned ? `Learned ${plural(m.learned, "thing")}` : "Nothing learned yet"}
-            sub={m.learned ? `Only @${m.name} gets these` : "It learns from your corrections and meetings"} onClick={a.onLearned} />
-          <Line title={shared === null ? "Knows what every teammate knows" : `Knows ${plural(shared, "shared thing")}`} sub="Every teammate gets these" onClick={a.onShared} />
-        </Section>
-
-        </>}
-        <Section title="Meetings">
-          {usage?.recent.some(r => !profile || r.board === slug) ? usage.recent.filter(r => !profile || r.board === slug).slice(0, 5).map((r) => {
-            const here = r.board === slug;
-            return (
-              <Line key={`${r.board}/${r.huddle}`} title={r.title ?? r.ticket}
-                sub={<><time dateTime={r.at} title={fullTime(r.at)}>{timeAgo(r.at)}</time>{here ? "" : ` · on ${r.board}`}</>}
-                onClick={here && a.onOpenHuddle ? () => a.onOpenHuddle!(r.ticket, r.huddle) : undefined} />
-            );
-          }) : <p className="tp-quiet">Not in a meeting yet.</p>}
-          <div className="tp-act"><button type="button" className="btn" onClick={a.onStartMeeting}>Start a meeting with @{m.handle ?? m.name}</button></div>
-        </Section>
-
-        <div className="tp-tail">
-          {a.onInherit && <button type="button" className="tp-link" onClick={a.onInherit}>Use core agent</button>}
-          {only ? <p className="tp-muted">@{m.handle ?? m.name} is your only teammate, so it can't be deleted.</p> : (
-            <>
-              {!m.isDefault && <button type="button" className="tp-link" onClick={a.onMakeDefault}>Make default</button>}
-              <button type="button" className="tp-link del" onClick={a.onDelete}>Delete @{m.handle ?? m.name}</button>
-            </>
-          )}
-        </div>
+  const head = (main: ReactNode) => (
+    <div className="tp-hd">
+      {m.botId ? (
+        <button type="button" className="tp-face" aria-label={`Change face for @${handle}`} title="Change face" onClick={() => openAvatarEditor(m.botId!)}>
+          <DeskFace mate={mate} state={m.canWork ? "plain" : "resting"} size={64} ai={false} />
+        </button>
+      ) : <DeskFace mate={mate} state={m.canWork ? "plain" : "resting"} size={64} ai={false} />}
+      <div className="tp-grow">
+        <h2 className="tp-title">@{handle}{m.isDefault && <span className="dk-tag">Default</span>}</h2>
+        <p className="tp-muted">{m.label && m.label.toLowerCase() !== handle.toLowerCase() ? `${m.label} · ` : ""}Runs on {runsOnText(m.runsOn)}</p>
+        {m.isDefault && <p className="tp-muted">Starts at every new desk.</p>}
+      </div>
+      <div className="tp-acts">
+        {main}
+        <button type="button" className="btn" onClick={a.onStartMeeting}>Start a meeting</button>
       </div>
     </div>
   );
+  const rightNow = (
+    <Section title="Right now">
+      {places === null ? <p className="tp-quiet">Looking…</p> : places.length
+        ? places.map((p, i) => <PlaceRow key={`${p.kind}:${p.ticketId}:${p.huddleId}:${p.chatId}:${i}`} p={p} mate={mate} phone={phone} now={now} actions={a} />)
+        : <p className="tp-quiet">{nowhereText(m, clock, now)}</p>}
+      {places && placesNote(places) && <p className="tp-note">{placesNote(places)}</p>}
+    </Section>
+  );
+  const rest = (
+    <>
+      {jobs.length > 0 && (
+        <Section title="Jobs">
+          {jobs.map((j) => (
+            <Line key={j.id} lead={<JobIcon kind={j.kind} />} title={j.title} sub={j.off ?? j.note} onClick={() => a.onJob(j)} warn={!!j.off} />
+          ))}
+        </Section>
+      )}
+      <Section title="Meetings">
+        {meetings.length ? meetings.map((r) => {
+          const here = r.board === slug;
+          return (
+            <Line key={`${r.board}/${r.huddle}`} title={r.title ?? r.ticket}
+              sub={<><time dateTime={r.at} title={fullTime(r.at)}>{timeAgo(r.at)}</time>{here ? "" : ` · on ${r.board}`}</>}
+              onClick={here && a.onOpenHuddle ? () => a.onOpenHuddle!(r.ticket, r.huddle) : undefined} />
+          );
+        }) : <p className="tp-quiet">Not in a meeting yet.</p>}
+      </Section>
+    </>
+  );
+
+  return (
+    <>
+      {m.botId ? (
+        <BotProfile key={`${slug}/${m.botId}`} slug={slug} id={m.botId} ais={ais} refreshTeam={refreshTeam} onMemory={a.onMemory} head={head} now={rightNow}>{rest}</BotProfile>
+      ) : (
+        <>
+          {head(<button type="button" className="btn primary" onClick={a.onEdit}>Edit</button>)}
+          {rightNow}
+          <Section title="How it works">
+            <RunsOnLine m={m} phone={phone} onChange={a.onRunsOn} />
+            <MemoryLine sub={m.learned ? `Learned ${plural(m.learned, "thing")} only it gets` : "Nothing of its own learned yet"} onClick={a.onMemory} />
+          </Section>
+          <Section title="What it does"><Prompt text={m.prompt || m.does} /></Section>
+          {rest}
+        </>
+      )}
+      <div className="tp-tail">
+        {a.onInherit && <button type="button" className="btn" onClick={a.onInherit}>Use core agent</button>}
+        {!only && !m.isDefault && <button type="button" className="btn" onClick={a.onMakeDefault}>Make default</button>}
+        {only ? <p className="tp-muted">@{handle} is your only teammate, so it can't be deleted.</p>
+          : <button type="button" className="btn danger-text" onClick={a.onDelete}>Delete @{handle}</button>}
+      </div>
+    </>
+  );
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+/** A titled group of rows in one box. */
+export function Section({ title, children, right }: { title: string; children: ReactNode; right?: ReactNode }) {
   return (
     <section className="tp-sec" aria-label={title}>
-      <h4>{title}</h4>
-      <div>{children}</div>
+      <div className="tp-sec-h"><h3>{title}</h3>{right}</div>
+      <div className="tp-box">{children}</div>
     </section>
   );
+}
+
+/** The row that leads to a teammate's own memory. */
+export function MemoryLine({ sub, onClick }: { sub: string; onClick: () => void }) {
+  return <Line title="Memory" sub={`${sub}. Opens on the Memory page`} onClick={onClick} />;
 }
 
 /** One row of a section: something on the left, a title and a grey line, a chevron or a button on the right. */
