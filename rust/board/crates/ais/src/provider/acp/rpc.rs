@@ -17,6 +17,7 @@
 
 use serde_json::{Value, json};
 
+use super::dialect::Dialect;
 use crate::provider::run::RUN_IDENTITY_ENV;
 use crate::provider::{BoardTools, Identity, RunSetup};
 
@@ -131,6 +132,15 @@ pub fn session_params(s: &RunSetup, resume: Option<&str>, daemon: &[(String, Str
         p["sessionId"] = id.into();
     }
     p
+}
+
+/// The session's tool servers under the names this agent takes them by (`Dialect::server_name`).
+pub fn name_servers(d: &dyn Dialect, params: &mut Value) {
+    for s in params.get_mut("mcpServers").and_then(Value::as_array_mut).into_iter().flatten() {
+        if let Some(n) = s.get("name").and_then(Value::as_str).map(|n| d.server_name(n)) {
+            s["name"] = n.into();
+        }
+    }
 }
 
 /// The marker the board's instructions are wrapped in: the chat shows only what comes before it (the user's words),

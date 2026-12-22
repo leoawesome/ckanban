@@ -235,7 +235,9 @@ async fn grok_signs_in_runs_tools_takes_a_message_and_stops() {
     assert_eq!(f.sent("authenticate")[0]["params"]["methodId"], "cached_token");
     let new = &f.sent("session/new")[0];
     assert_eq!(new["argv"], serde_json::json!(["--no-auto-update", "agent", "--always-approve", "stdio"]));
-    assert!(new["params"]["mcpServers"].as_array().unwrap().iter().any(|s| s["name"] == "ckanban"));
+    assert!(new["params"]["mcpServers"].as_array().unwrap().iter().any(|s| s["name"] == "board-ckanban"));
+    let prompt = f.sent("session/prompt")[0]["params"]["prompt"][0]["text"].as_str().unwrap().to_string();
+    assert!(prompt.contains("`board-ckanban__set_note`"), "{prompt}");
     assert_eq!(f.sent("session/set_model")[0]["params"]["modelId"], "grok-fake-low");
     let events = &out.events;
     let init = events.iter().find(|e| e["subtype"] == "init").unwrap();

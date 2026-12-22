@@ -230,7 +230,10 @@ fn the_last_answer_is_timed_by_the_transcripts_last_change() {
     std::fs::File::options().write(true).open(&file).unwrap().set_modified(written).unwrap();
     let cache = SessionCache::with_files(Arc::new(GeminiFiles::new_for_tests(t.path().to_path_buf())), None, Arc::new(ckanban_core::time::now_ms), Arc::new(|s: &str| s.to_string()));
     let last = &cache.summary(id).unwrap()["lastMessage"];
-    assert_eq!((last["text"].as_str(), last["at"].as_str()), (Some("yes"), Some("2026-12-10T20:04:28Z")));
+    assert_eq!((last["text"].as_str(), last["at"].as_str()), (Some("yes"), Some("2026-12-10T20:04:28.000Z")));
+    // The board's own times carry milliseconds and the chat compares them as text: a card of the run that ended later in
+    // the same second comes after the answer.
+    assert!(last["at"].as_str().unwrap() < "2026-12-10T20:04:28.950Z");
     // Read whole, as the chat search reads it, nothing changes.
-    assert_eq!(parse_transcript(TRANSCRIPT).last_message["at"], "2026-12-10T20:04:13Z");
+    assert_eq!(parse_transcript(TRANSCRIPT).last_message["at"], "2026-12-10T20:04:13.000Z");
 }

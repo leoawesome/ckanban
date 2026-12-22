@@ -198,6 +198,12 @@ impl Run {
         self.idle_timer = Some(Instant::now() + Duration::from_millis(self.keep_ms));
     }
 
+    fn session_params(&self, resume: Option<&str>) -> Value {
+        let mut p = rpc::session_params(&self.s, resume, &self.daemon);
+        rpc::name_servers(&*self.d, &mut p);
+        p
+    }
+
     fn start_prompt(&mut self, text: String) {
         let sent = self.tr.sent(&text);
         let full = rpc::prompt_text(&text, self.instructions.take().as_deref());
@@ -349,7 +355,7 @@ impl Run {
                 if let Some(e) = err {
                     // agy: "Failed to read session <id>; retry, or load it with session/load".
                     if let (false, Some(Conversation::Resume(id))) = (load, &self.s.conversation) {
-                        let p = rpc::session_params(&self.s, Some(id), &self.daemon);
+                        let p = self.session_params(Some(id));
                         self.loading = true;
                         return self.ask("session/load", p, Ask::Session { load: true }, Some(START_WAIT));
                     }
@@ -422,7 +428,7 @@ impl Run {
             Some(Conversation::Resume(id)) => Some(id.clone()),
             _ => None,
         };
-        let p = rpc::session_params(&self.s, resume.as_deref(), &self.daemon);
+        let p = self.session_params(resume.as_deref());
         self.ask(if resume.is_some() { "session/resume" } else { "session/new" }, p, Ask::Session { load: false }, Some(START_WAIT));
     }
 
@@ -577,7 +583,12 @@ async fn run(d: Arc<dyn Dialect>, program: String, mut s: RunSetup, w: RunWatch,
     if s.prompt.is_none() {
         ctl.shared.lock().open = false;
     }
-    let instructions = s.instructions.take();
+    let mut instructions = s.instructions.take();
+    if s.tools.is_some()
+        && let Some(note) = d.tools_note()
+    {
+        instructions = Some(format!("{}\n\n{note}", instructions.as_deref().unwrap_or("").trim()).trim().to_string());
+    }
     let provider = d.id();
     let mut r = Run {
         d,

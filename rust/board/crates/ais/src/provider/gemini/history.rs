@@ -238,7 +238,7 @@ impl TranscriptParser {
     }
 
     fn step(&mut self, step: &Value) {
-        let at = s(step, "created_at").to_string();
+        let at = crate::provider::acp::last_write::board_time(s(step, "created_at"));
         let n = step.get("step_index").and_then(Value::as_u64).unwrap_or(self.entries.len() as u64);
         match s(step, "type") {
             "USER_INPUT" => {

@@ -54,6 +54,16 @@ pub trait Dialect: Send + Sync + 'static {
     fn permission_call(&self, call: &Value) -> Value {
         call.clone()
     }
+    /// The name one of the board's tool servers gets with this agent (Grok: `board-<name>`, or it is skipped when the
+    /// user has a server of the same name). What reads the agent's calls takes it off again (`tool`,
+    /// `permission_call`, the history).
+    fn server_name(&self, name: &str) -> String {
+        name.to_string()
+    }
+    /// A line for a run with tool servers about how their names read with this agent, after the board's instructions.
+    fn tools_note(&self) -> Option<&'static str> {
+        None
+    }
     /// Extra variables for the agent's process, set before the run's own (`RunSetup::env` wins). Default none.
     fn env(&self) -> Vec<(String, String)> {
         Vec::new()

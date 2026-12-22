@@ -278,7 +278,10 @@ Grok (`grok/`): `grok --no-auto-update agent [--always-approve] stdio` (the upda
 user's (the sign-in is `~/.grok/auth.json`). Runs get `GROK_CURSOR_MCPS_ENABLED=false` and
 `GROK_CLAUDE_MCPS_ENABLED=false` (`Dialect::run_env`), so Grok loads only the board's tool servers and none of the
 user's Cursor or Claude ones, each of which would start its own sign-in (a browser tab) on every run; Grok's inner
-agent host still reads `~/.cursor/mcp.json` on its own, which no switch turns off. After `initialize` the run calls `authenticate` with `cached_token`
+agent host still reads `~/.cursor/mcp.json` on its own, which no switch turns off. Every server the board passes is named
+`board-<name>` (`Dialect::server_name`): with the Claude import off Grok skips a passed server whose name is also in
+`~/.claude.json`, and the board's own `ckanban` usually is. Calls, asks and transcripts are read back to the plain name,
+and the run is told so (`Dialect::tools_note`). After `initialize` the run calls `authenticate` with `cached_token`
 (`xai.api_key` when `XAI_API_KEY` is set). Without `--always-approve` Grok asks only before edits (it offers "allow
 edits for this session" first, which a limited run never picks). `setup()` runs `grok whoami` and `grok models` (only
 Grok's own `grok-*` models; the account also lists other companies'). The effort rides on the id (`grok-4.7-low`, low

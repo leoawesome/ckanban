@@ -70,6 +70,8 @@ const keep = (id: string) => {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "session.sqlite"), "");
 };
+/** The board's own tool server as this session was given it ("board-ckanban" on Grok). */
+let boardServer = "ckanban";
 let authed = !grok;
 let effort = "high";
 const send = (m: unknown) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...(m as object) }) + "\n");
@@ -140,7 +142,7 @@ async function prompt(id: unknown, sessionId: string, text: string) {
     update(sessionId, { sessionUpdate: "tool_call_update", ...base, status: "completed", rawOutput: output, content: [{ type: "content", content: { type: "text", text: output } }] });
   };
   if (grok) {
-    if (text.includes("CALL-TOOL")) await tool("use_tool", { tool_name: "ckanban__update_status", tool_input: { next: "fake" } }, "other", "ckanban__update_status", "ok");
+    if (text.includes("CALL-TOOL")) await tool("use_tool", { tool_name: `${boardServer}__update_status`, tool_input: { next: "fake" } }, "other", `${boardServer}__update_status`, "ok");
     if (text.includes("SHELL")) await tool("run_terminal_command", { command: "echo fake-shell", description: "Run echo" }, "execute", "Execute `echo fake-shell`", "fake-shell\n");
     if (text.includes("EDIT")) await tool("write", { file_path: "/etc/fake-agy.txt", content: "x" }, "edit", "Write `/etc/fake-agy.txt`", "Created file.");
   } else {
@@ -188,6 +190,7 @@ rl.on("line", (line) => {
     return;
   }
   const p = m.params ?? {};
+  boardServer = p.mcpServers?.find((s: any) => s.name.endsWith("ckanban"))?.name ?? boardServer;
   switch (m.method) {
     case "initialize":
       if (grok) send({ method: "_x.ai/settings/update", params: {} });

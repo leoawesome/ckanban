@@ -427,7 +427,9 @@ describe("a Grok ticket runs on Grok (grok agent stdio over ACP)", () => {
     expect(done.resumeCommand.endsWith(` --resume ${done.sessionId}`)).toBe(true);
     expect(log().slice(0, 3).map((l) => l.method)).toEqual(["initialize", "authenticate", "session/new"]);
     const started = log().find((l) => l.method === "session/new")!;
-    expect(started.params.mcpServers.find((s: any) => s.name === "ckanban").env.some((e: any) => e.name === "CKANBAN_TICKET" && e.value === `${SLUG}/${t.id}`)).toBe(true);
+    // Under names of their own: Grok skips a passed server whose name is also in the user's ~/.claude.json.
+    expect(started.params.mcpServers.every((s: any) => s.name.startsWith("board-"))).toBe(true);
+    expect(started.params.mcpServers.find((s: any) => s.name === "board-ckanban").env.some((e: any) => e.name === "CKANBAN_TICKET" && e.value === `${SLUG}/${t.id}`)).toBe(true);
     // A main ticket: no --always-approve; Grok asks only before the edit, and the board refuses it outside outputs.
     expect(done.main).toBe(true);
     expect(started.argv).toEqual(["--no-auto-update", "agent", "stdio"]);

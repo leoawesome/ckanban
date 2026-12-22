@@ -5,7 +5,8 @@
 //! - Command line: `--no-auto-update agent [--always-approve] stdio` (`--no-auto-update` is a top-level flag and must
 //!   come before `agent`). `--always-approve` for a run that may change anything; without it Grok asks before an edit
 //!   (`session/request_permission`, kind `edit`, the path in `rawInput.file_path`) and the board answers by its rules.
-//! - Tool servers: only the board's (`RUN_ENV` turns off Grok's Cursor and Claude imports).
+//! - Tool servers: only the board's (`RUN_ENV` turns off Grok's Cursor and Claude imports), each named `board-<name>`
+//!   (`SERVER_PREFIX`); calls, asks and transcripts read as the board's own names again (`own_server`).
 //! - Sign-in: `initialize` lists `authMethods`; the run calls `authenticate` with the cached sign-in (`cached_token`,
 //!   `~/.grok/auth.json`, or `xai.api_key` when `XAI_API_KEY` is set). HOME stays the user's: the sign-in lives there.
 //! - Models: Grok's own (`grok-*`) only, from `grok models` (the list also offers other companies' models through the
@@ -56,6 +57,18 @@ const NO_UPDATE: &str = "--no-auto-update";
 /// on every run. Grok's inner agent host still reads `~/.cursor/mcp.json` itself (as `user-<name>`); no switch turns
 /// that off short of another HOME, which would lose the user's own git and tools.
 pub const RUN_ENV: [(&str, &str); 2] = [("GROK_CURSOR_MCPS_ENABLED", "false"), ("GROK_CLAUDE_MCPS_ENABLED", "false")];
+
+/// Put before the name of every tool server the board passes. With its Claude import off, Grok also skips a session
+/// server whose name is in the user's `~/.claude.json` (grok 2.0.25): where Claude has the board's own `ckanban`, a run
+/// got none of the board's tools. A board browser or a connection can share a name with one of the user's too.
+const SERVER_PREFIX: &str = "board-";
+/// Told to every run with tool servers: the board's instructions name them without the prefix.
+const TOOLS_NOTE: &str = "In this run the board's tool servers have `board-` in front of their names: the ckanban tool `set_note` (`mcp__ckanban__set_note`) is `board-ckanban__set_note`, and a server `browser-x` is `board-browser-x`. Find a tool with `search_tool`, then call it with `use_tool` and that full name.";
+
+/// A server's name in a call, without the board's prefix (a chat from before it has none).
+fn own_server(name: &str) -> &str {
+    name.strip_prefix(SERVER_PREFIX).unwrap_or(name)
+}
 
 /// Grok's own limit on how long it waits for its tool servers before the first model call (its default is 60 s, and it
 /// also starts servers it finds itself, such as `~/.cursor/mcp.json`'s: one that never answers held every run for a
@@ -252,6 +265,14 @@ impl Dialect for GrokDialect {
         RUN_ENV.to_vec()
     }
 
+    fn server_name(&self, name: &str) -> String {
+        format!("{SERVER_PREFIX}{name}")
+    }
+
+    fn tools_note(&self) -> Option<&'static str> {
+        Some(TOOLS_NOTE)
+    }
+
     /// A Grok home of its own in its ticket's folder (about 15 MB), where the guest's conversation is kept apart from
     /// the ticket's own; it shares the sign-in.
     fn guest_env(&self, ticket: Option<&Path>) -> Vec<(String, String)> {
@@ -297,7 +318,7 @@ impl Dialect for GrokDialect {
             && let Some((server, tool)) = name.split_once("__")
             && let Some(input) = c.get_mut("rawInput").and_then(Value::as_object_mut)
         {
-            input.insert("ServerName".into(), server.into());
+            input.insert("ServerName".into(), own_server(server).into());
             input.insert("ToolName".into(), tool.into());
         }
         c
@@ -359,7 +380,7 @@ impl Dialect for GrokDialect {
                     _ => json!({}),
                 };
                 match full.split_once("__") {
-                    Some((server, tool)) => (format!("mcp__{server}__{tool}"), input),
+                    Some((server, tool)) => (format!("mcp__{}__{tool}", own_server(server)), input),
                     None => (if full.is_empty() { "Tool".into() } else { full }, input),
                 }
             }

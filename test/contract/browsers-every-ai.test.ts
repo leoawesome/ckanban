@@ -73,7 +73,9 @@ test("same board choice: all four AIs get the same board browsers", async () => 
 
 const rows = (file: string): any[] => existsSync(file) ? readJsonl(file) : [];
 const acpFile = (ai: string) => ai === "gemini" ? d.env.FAKE_AGY_LOG : d.env.FAKE_GROK_LOG;
-const acpServers = (row: any) => Object.fromEntries(row.params.mcpServers.map((s: any) => [s.name, s]));
+/** An ACP session's tool servers by the board's own names (Grok gets each as `board-<name>`). */
+const plainName = (name: string) => name.replace(/^board-/, "");
+const acpServers = (row: any) => Object.fromEntries(row.params.mcpServers.map((s: any) => [plainName(s.name), s]));
 
 for (const ai of ["gemini", "grok"]) {
   test(`${ai} ticket inherits only the selected browser`, async () => {
@@ -94,7 +96,7 @@ function launches(ai: string, id: string) {
   if (ai === "codex") return rows(d.env.FAKE_CODEX_LOG).filter(l => l.params?.config?.mcp_servers?.ckanban?.env?.CKANBAN_QUICK_CHAT === `${SLUG}/${id}`)
     .map(l => ({ servers: l.params.config.mcp_servers, prompt: JSON.stringify(l.params), resume: l.method === "thread/resume" }));
   const log = rows(acpFile(ai));
-  return log.flatMap((l, i) => l.params?.mcpServers?.some((s: any) => s.name === "ckanban" && s.env.some((e: any) => e.name === "CKANBAN_QUICK_CHAT" && e.value === `${SLUG}/${id}`))
+  return log.flatMap((l, i) => l.params?.mcpServers?.some((s: any) => plainName(s.name) === "ckanban" && s.env.some((e: any) => e.name === "CKANBAN_QUICK_CHAT" && e.value === `${SLUG}/${id}`))
     ? [{ servers: acpServers(l), prompt: JSON.stringify(log.slice(i).find(r => r.method === "session/prompt")), resume: l.method !== "session/new" }] : []);
 }
 const idle = (id: string) => until(async () => (await d.api("GET", `${base}/${id}`)).data.running === false, 30000, "chat idle");

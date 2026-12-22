@@ -24,6 +24,8 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
+use super::own_server;
+
 use crate::provider::claude::history::parser::{SessionParser, last_message, pending_since};
 use crate::provider::claude::history::subagents::tool_label;
 use crate::provider::history::{ChatHistory, HelperSteps, HistoryFiles, HistoryReader, Obj, Parsed};
@@ -134,7 +136,8 @@ pub fn user_query(text: &str) -> String {
     }
 }
 
-/// Grok's `<timestamp>Friday, Dec 11, 2026, 9:30 AM (UTC+8)</timestamp>` as an ISO time ("2026-12-11T01:30:00Z").
+/// Grok's `<timestamp>Friday, Dec 11, 2026, 9:30 AM (UTC+8)</timestamp>` as an ISO time ("2026-12-11T01:30:00.000Z",
+/// milliseconds as the board writes them: `acp::last_write`).
 pub fn timestamp(text: &str) -> Option<String> {
     let a = text.find("<timestamp>")? + "<timestamp>".len();
     let b = a + text[a..].find("</timestamp>")?;
@@ -155,7 +158,7 @@ pub fn timestamp(text: &str) -> Option<String> {
         sign * (h.parse::<i64>().ok()? * 3600 + m.parse::<i64>().ok()? * 60)
     };
     let utc = local - chrono::Duration::seconds(secs);
-    Some(utc.format("%Y-%m-%dT%H:%M:%SZ").to_string())
+    Some(utc.format("%Y-%m-%dT%H:%M:%S.000Z").to_string())
 }
 
 /// A transcript tool call (Cursor's names) as Claude's tool name and input.
@@ -173,14 +176,14 @@ pub fn named(name: &str, input: &Value) -> (String, Value) {
         "Glob" => ("Glob".into(), json!({ "pattern": text(&["glob_pattern", "pattern"]) })),
         "WebSearch" => ("WebSearch".into(), json!({ "query": text(&["search_term", "query"]) })),
         "WebFetch" => ("WebFetch".into(), json!({ "url": text(&["url"]) })),
-        "GetDynamicTools" => ("ToolSearch".into(), json!({ "query": format!("{}__{}", text(&["namespace"]), text(&["toolName"])) })),
+        "GetDynamicTools" => ("ToolSearch".into(), json!({ "query": format!("{}__{}", own_server(&text(&["namespace"])), text(&["toolName"])) })),
         "CallDynamicTool" | "CallMcpTool" => {
             let args = match input.get("arguments") {
                 Some(Value::String(t)) => serde_json::from_str(t).unwrap_or_else(|_| json!({})),
                 Some(v @ Value::Object(_)) => v.clone(),
                 _ => json!({}),
             };
-            (format!("mcp__{}__{}", text(&["namespace", "server"]), text(&["toolName", "tool_name"])), args)
+            (format!("mcp__{}__{}", own_server(&text(&["namespace", "server"])), text(&["toolName", "tool_name"])), args)
         }
         _ => (name.to_string(), input.clone()),
     }

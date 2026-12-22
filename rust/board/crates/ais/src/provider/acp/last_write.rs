@@ -3,6 +3,10 @@
 //! card showed 02:59:00 for an answer written at 03:00:10). Transcripts are only ever appended to, so the file's last
 //! change is when its last line was written: a reader that knows its file gives the last entry that time when it is
 //! an answer (an assistant text or card) and its own time is earlier. Entries before it keep their own times.
+//!
+//! Every time is written with milliseconds, as the board writes its own (`board_time`): the chat and the server compare
+//! times as text, where "10:00:10Z" comes after "10:00:10.869Z", so a finished run's cards showed above the answer
+//! they belong to when both fell in the same second.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -53,14 +57,14 @@ pub fn settle(p: &Arc<Parsed>, written_ms: Option<f64>) -> Arc<Parsed> {
     let Some(last) = p.entries.last() else { return p.clone() };
     let answer = last.get("role").and_then(Value::as_str) == Some("assistant") && last.get("kind").and_then(Value::as_str) == Some("text");
     let own = last.get("at").and_then(Value::as_str).and_then(ckanban_core::time::parse_date);
-    // Whole seconds, as the transcripts write their times.
+    // The start of that second, as the transcripts write their times: never after the run's own end.
     let written = (written / 1000.0).floor() * 1000.0;
     if !answer || own.is_some_and(|o| o >= written) {
         return p.clone();
     }
     let mut entries = (*p.entries).clone();
     if let Some(Value::Object(e)) = entries.last_mut() {
-        e.insert("at".into(), Value::String(iso_seconds(written)));
+        e.insert("at".into(), Value::String(ckanban_core::time::iso(written)));
     }
     let mut out = (**p).clone();
     out.last_message = last_message(&entries);
@@ -68,13 +72,10 @@ pub fn settle(p: &Arc<Parsed>, written_ms: Option<f64>) -> Arc<Parsed> {
     Arc::new(out)
 }
 
-/// "2026-12-11T03:00:10Z", as Grok's and agy's entry times read.
-fn iso_seconds(ms: f64) -> String {
-    let full = ckanban_core::time::iso(ms);
-    match full.find('.') {
-        Some(dot) => format!("{}Z", &full[..dot]),
-        None => full,
-    }
+/// A transcript's time ("2026-12-11T03:00:10Z") as the board writes times ("2026-12-11T03:00:10.000Z"); one that isn't
+/// a time stays as it is.
+pub fn board_time(at: &str) -> String {
+    ckanban_core::time::parse_date(at).map(ckanban_core::time::iso).filter(|t| !t.is_empty()).unwrap_or_else(|| at.to_string())
 }
 
 #[cfg(test)]
@@ -98,9 +99,9 @@ mod tests {
             json!({ "uuid": "a", "role": "assistant", "kind": "text", "text": "done", "at": "2026-12-11T02:59:00Z" }),
         ]);
         let out = settle(&p, Some(ms("2026-12-11T03:00:10.700Z")));
-        assert_eq!(out.last_message["at"], json!("2026-12-11T03:00:10Z"));
+        assert_eq!(out.last_message["at"], json!("2026-12-11T03:00:10.000Z"));
         assert_eq!(out.last_message["text"], json!("done"));
-        assert_eq!(out.entries[1]["at"], json!("2026-12-11T03:00:10Z"));
+        assert_eq!(out.entries[1]["at"], json!("2026-12-11T03:00:10.000Z"));
         assert_eq!(out.entries[0]["at"], json!("2026-12-11T02:59:00Z"), "earlier entries keep their times");
     }
 

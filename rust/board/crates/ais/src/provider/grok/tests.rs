@@ -136,6 +136,40 @@ fn permission_asks_read_as_the_board_rules_read_them() {
     assert_eq!(pick(huddle, &main), "allow-once");
 }
 
+/// Grok skips a tool server the board passes when the user's `~/.claude.json` has one of the same name (found with grok
+/// 2.0.25): every server goes out as `board-<name>`, and everything that reads a call sees the board's own name.
+#[test]
+fn the_boards_tool_servers_never_share_a_name_with_the_users() {
+    use crate::provider::acp::rpc::{Rights, answer, name_servers};
+    let d = d();
+    let mut p = json!({ "mcpServers": [{ "name": "browser-work" }, { "name": "google-sheets" }, { "name": "ckanban" }] });
+    name_servers(&d, &mut p);
+    assert_eq!(p["mcpServers"], json!([{ "name": "board-browser-work" }, { "name": "board-google-sheets" }, { "name": "board-ckanban" }]));
+    let tool = |name: &str| d.tool("use_tool", &json!({ "tool_name": name, "tool_input": {} })).unwrap().0;
+    assert_eq!(tool("board-ckanban__set_note"), "mcp__ckanban__set_note");
+    assert_eq!(tool("board-browser-work__browser_click"), "mcp__browser-work__browser_click");
+    // A chat from before the new names, and a server Grok found itself.
+    assert_eq!(tool("ckanban__set_note"), "mcp__ckanban__set_note");
+    assert_eq!(tool("user-figma__get"), "mcp__user-figma__get");
+    // The stored transcript, both of its shapes.
+    assert_eq!(super::history::named("CallDynamicTool", &json!({ "namespace": "board-ckanban", "toolName": "ask_questions", "arguments": {} })).0, "mcp__ckanban__ask_questions");
+    assert_eq!(super::history::named("GetDynamicTools", &json!({ "namespace": "board-ckanban", "toolName": "set_note" })).1, json!({ "query": "ckanban__set_note" }));
+    // The board's rules: no huddle from a Planning chat, board tools but not the script runner when read-only.
+    let pick = |name: &str, r: &Rights| {
+        let call = d.permission_call(&json!({ "rawInput": { "tool_name": name, "tool_input": {} }, "_meta": { "x.ai/tool": { "name": "use_tool", "kind": "use_tool" } } }));
+        let ask = json!({ "toolCall": call, "options": [{ "optionId": "yes", "kind": "allow_once" }, { "optionId": "no", "kind": "reject_once" }] });
+        answer("session/request_permission", &ask, r).unwrap()["outcome"]["optionId"].clone()
+    };
+    let planning = Rights::Outputs { dir: Some("/o".into()), planning: true };
+    assert_eq!(pick("board-ckanban__start_huddle", &planning), "no");
+    assert_eq!(pick("board-ckanban__set_note", &planning), "yes");
+    assert_eq!(pick("board-ckanban__create_ticket", &Rights::ReadOnly), "yes");
+    assert_eq!(pick("board-ckanban__test_automation_script", &Rights::ReadOnly), "no");
+    assert_eq!(pick("board-browser-work__browser_click", &Rights::ReadOnly), "no");
+    // The board's words name the servers as every AI's do: the run is told how they read here.
+    assert!(d.tools_note().unwrap().contains("`board-ckanban__set_note`"));
+}
+
 #[test]
 fn limits_passing_errors_and_a_lost_conversation() {
     let d = d();
@@ -158,7 +192,7 @@ fn the_stored_transcript_reads_as_a_chat() {
     let kinds: Vec<(String, String)> = e.iter().map(|x| (x["role"].as_str().unwrap().to_string(), x["kind"].as_str().unwrap().to_string())).collect();
     assert_eq!(kinds[0], ("user".into(), "text".into()));
     assert!(e[0]["text"].as_str().unwrap().starts_with("Read note.txt"), "{}", e[0]["text"]);
-    assert_eq!(e[0]["at"], "2026-12-11T01:30:00Z");
+    assert_eq!(e[0]["at"], "2026-12-11T01:30:00.000Z");
     let tools: Vec<&str> = e.iter().filter(|x| x["kind"] == "tool").map(|x| x["text"].as_str().unwrap()).collect();
     assert_eq!(tools, vec!["Read: /w/note.txt", "Bash: echo probe-ok", "Write: /w/out.txt", "ToolSearch: ckanban__set_note", "mcp__ckanban__set_note", "Bash: sleep 60"]);
     let users: Vec<&str> = e.iter().filter(|x| x["role"] == "user").map(|x| x["text"].as_str().unwrap()).collect();
@@ -205,9 +239,9 @@ fn transcripts_are_found_by_id_without_a_walk() {
 fn user_words_and_times() {
     assert_eq!(user_query("<timestamp>x</timestamp>\n<user_query>\nHi\n</user_query>"), "Hi");
     assert_eq!(user_query("<timestamp>x</timestamp>\nHi"), "Hi");
-    assert_eq!(timestamp("<timestamp>Friday, Dec 11, 2026, 9:30 AM (UTC+8)</timestamp>").as_deref(), Some("2026-12-11T01:30:00Z"));
-    assert_eq!(timestamp("<timestamp>Monday, Jan 5, 2026, 11:05 PM (UTC-5:30)</timestamp>").as_deref(), Some("2026-01-06T04:35:00Z"));
-    assert_eq!(timestamp("<timestamp>Monday, Jan 5, 2026, 11:05 PM (UTC)</timestamp>").as_deref(), Some("2026-01-05T23:05:00Z"));
+    assert_eq!(timestamp("<timestamp>Friday, Dec 11, 2026, 9:30 AM (UTC+8)</timestamp>").as_deref(), Some("2026-12-11T01:30:00.000Z"));
+    assert_eq!(timestamp("<timestamp>Monday, Jan 5, 2026, 11:05 PM (UTC-5:30)</timestamp>").as_deref(), Some("2026-01-06T04:35:00.000Z"));
+    assert_eq!(timestamp("<timestamp>Monday, Jan 5, 2026, 11:05 PM (UTC)</timestamp>").as_deref(), Some("2026-01-05T23:05:00.000Z"));
     assert_eq!(timestamp("no time"), None);
 }
 
@@ -258,9 +292,9 @@ fn the_last_answer_is_timed_by_the_transcripts_last_change() {
     std::fs::File::options().write(true).open(&file).unwrap().set_modified(written).unwrap();
     let cache = SessionCache::with_files(Arc::new(GrokFiles::new_for_tests(projects)), None, Arc::new(ckanban_core::time::now_ms), Arc::new(|s: &str| s.to_string()));
     let last = &cache.summary(id).unwrap()["lastMessage"];
-    assert_eq!((last["text"].as_str(), last["at"].as_str()), (Some("done"), Some("2026-12-11T01:32:10Z")));
+    assert_eq!((last["text"].as_str(), last["at"].as_str()), (Some("done"), Some("2026-12-11T01:32:10.000Z")));
     // The user's own message keeps Grok's time.
     let p = cache.get(id).unwrap();
     let user = p.entries.iter().rev().find(|e| e["role"] == "user").unwrap();
-    assert_eq!(user["at"], "2026-12-11T01:31:00Z");
+    assert_eq!(user["at"], "2026-12-11T01:31:00.000Z");
 }
