@@ -61,7 +61,8 @@ import { useUsage } from "../hooks/useUsage";
 import { Board, useCollapsedColumns } from "../features/board/Board";
 import { doneNotDrawn, joinsBoard } from "../features/board/donePaging";
 import { pruneCardMemory } from "../features/board/Card";
-import { boardColumnOf, columnNeighbours, columnOrder, nextInColumn, STATUS_MENU } from "../features/board/columns";
+import { boardColumnOf, columnNeighbours, columnOrder, nextInColumn, STATUS_MENU, type Place } from "../features/board/columns";
+import { isOwnAction } from "../features/helper/sounds";
 import { ColumnPicker } from "../components/ColumnPicker";
 import { setThemeChoice, type ThemeChoice } from "./theme";
 import { afterBar, ticketActions } from "../features/board/ticketActions";
@@ -110,9 +111,10 @@ import { backFromMessage, backToBoard, settleMessagesEntry } from "../features/c
 import { HelperNotice, MessagePage } from "../features/chat/Messages";
 import { AlertsPage } from "../features/chat/Alerts";
 import { ASK_AI_KEY, LAST_PROFILE, setupSkipped, skipSetup, NO_VIA, sameMap, FILTERS, type FilterId, DISMISSED, readDismissed, quiet, readLast, checkinOffer } from "./appState";
-import { parseHash, hashFor, refocusCard } from "./hash";
+import { focusedCardId, parseHash, hashFor, refocusCard } from "./hash";
 import { useInboxActions } from "./useInboxActions";
 import { useCardMoves } from "./useCardMoves";
+import { useTracking } from "./useTracking";
 import { useAppKeys } from "./useAppKeys";
 import { goKeys, type GoPage } from "./keynav";
 import { GoTo } from "./GoTo";
@@ -187,7 +189,7 @@ export function App() {
   // The open ticket was reached with prev/next: the drawer stays put instead of sliding in again.
   const stepped = useRef(false);
   // Column and ticket order prev/next follow, frozen when the drawer opens (see below).
-  const [navOrder, setNavOrder] = useState<{ column: Status; ids: string[] } | null>(null);
+  const [navOrder, setNavOrder] = useState<{ column: Place; ids: string[] } | null>(null);
   const [inbox, setInbox] = useState<InboxItem[]>([]);
   const [inboxLoaded, setInboxLoaded] = useState(false);
   const [query, setQuery] = useState("");
@@ -881,7 +883,9 @@ export function App() {
             if (i < 0) return joinsBoard(e.ticket) ? [...ts, merged] : ts;
             // Claude moved it to another column (the board's own moves already show it there): show the move.
             if (boardColumnOf(ts[i]) !== boardColumnOf(merged)) {
-              noteServerMove(merged.id, boardColumnOf(merged));
+              // Tracking only that the user just switched has its own message, so the card isn't marked as moved by a teammate.
+              const mine = !!ts[i].tracking?.on !== !!merged.tracking?.on && isOwnAction(`${slug}/${merged.id}`);
+              if (!mine) noteServerMove(merged.id, boardColumnOf(merged));
               // Reaching Done: its card is copied as it leaves, for the shipping moment (ship/).
               if (boardColumnOf(merged) === "done") markLeaving([merged.id]);
             }
@@ -1056,10 +1060,11 @@ export function App() {
     },
   }), [profiles, slug]);
 
+  const track = useTracking({ loadInbox, loadTickets, setError, setTickets, slugRef });
   const {
     markDone, move, parkAsk, pin, setParkAsk, togglePin,
   } = useCardMoves({
-    live, loadTickets, setError, setTickets, slug, slugRef, tickets,
+    live, loadTickets, setError, setTickets, slug, slugRef, tickets, track,
   });
   live.current = { openChat: () => openAiChat(), profiles, tickets, markDone, togglePin, openInbox: () => showPhoneTab("inbox"), openTeam: () => openTeam(),
     goPage: (page) => goPage(page), addNew: () => addNew(), needsYou: () => { if (boardShown) toggleFilter("you"); },
@@ -1146,7 +1151,7 @@ export function App() {
   const {
     inboxDone, inboxSnooze, inboxSnoozeAll, inboxTrack, openFrom: openInboxTicket,
   } = useInboxActions({
-    loadInbox, loadTickets, move, setError, setInbox, setSlug, setSnoozed, setTickets, slug, slugRef,
+    loadInbox, loadTickets, move, setError, setInbox, setSlug, setSnoozed, setTickets, slug, slugRef, track,
     openTicket: (id, board) => openTicket(id, board, phone && (msgRoute ? "message" : "inbox")),
   });
 
@@ -1325,8 +1330,7 @@ export function App() {
   const active = panels.state.open;
   const total = alerts + inbox.length;
   // The dock's red count: cards in this board's Need me.
-  // Tracked tickets (Tracking only) keep their place in the column but never count as needing you.
-  const needMe = useMemo(() => visibleTickets.filter(t => boardColumnOf(t) === "review" && !t.tracking?.on).length, [visibleTickets]);
+  const needMe = useMemo(() => visibleTickets.filter(t => boardColumnOf(t) === "review").length, [visibleTickets]);
   const compactSearch = phone && !msgRoute && !routine && phoneSearch && phoneTab === "board";
   return (
     <BotNavigation.Provider value={{
@@ -1541,7 +1545,12 @@ export function App() {
               }}>Retry</button>
             )}
           </div>
-          <Board tickets={boardTickets} ai={ticketProvider(null, profile)} usual={mates ? starter?.name ?? ticketProvider(null, profile) : undefined} loading={!ticketsLoaded} done={{ more: filtering ? 0 : doneUnseen + (doneWaiting?.size ?? 0), loading: doneLoading, loadMore: loadMoreDone }} filtered={filtering} onOpen={openCard} onMove={move} onPin={pin} onAdd={() => setNewTicket(true)} restartPending={restart.pending}
+          <Board tickets={boardTickets} ai={ticketProvider(null, profile)} usual={mates ? starter?.name ?? ticketProvider(null, profile) : undefined} loading={!ticketsLoaded} done={{ more: filtering ? 0 : doneUnseen + (doneWaiting?.size ?? 0), loading: doneLoading, loadMore: loadMoreDone }} filtered={filtering} onOpen={openCard} onMove={move} onPin={pin} onAdd={() => setNewTicket(true)}
+            onTrack={(id, on) => {
+              // Bring back pressed with the keyboard: the card keeps the focus in its new place.
+              const keys = focusedCardId() === id && !!document.activeElement?.matches(":focus-visible");
+              void track(slug!, id, on).then(() => { if (keys) refocusCard(id); });
+            }} restartPending={restart.pending}
             collapsed={collapsed} temporary={temporary} setTemporary={setTemporary} onCollapse={setColumnCollapsed}
             slug={slug ?? undefined} jobs={jobs ?? undefined} onOpenJobs={openSchedules} via={searchVia}
             filter={filtering ? { incomplete: !!doneStatus, key: JSON.stringify([slug, q, tagKey, [...filters]]), all: visibleTickets, doneMore: doneUnseen, clear: () => { clearSearch(); setFilters(new Set()); } } : undefined}
@@ -1720,7 +1729,8 @@ export function App() {
         onDirty={setTicketDirty} onWidth={setTicketWidth} top={panelOpen ? topbarBottom : undefined}
         tabRequest={huddleTab?.id === open.id ? { tab: "huddle", n: huddleTab.n, huddleId: huddleTab.huddleId } : null}
         huddleSeed={huddleSeed?.id === open.id ? { seed: huddleSeed.seed, n: huddleSeed.n } : null}
-        onOpenTeam={openTeam} onPin={(on) => pin(open.id, on)} />}
+        onOpenTeam={openTeam} onPin={(on) => pin(open.id, on)} onTrack={(on) => void track(profile.slug, open.id, on)}
+        onLeaveTracking={(status) => void move(open.id, status, undefined, true, true)} />}
       {profileDialog === "new" && (
         <ProfileDialog
           onClose={() => setProfileDialog(null)}

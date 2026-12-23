@@ -1191,7 +1191,7 @@ textarea { resize: vertical; font-size: var(--fs-md); }
 .topbar .profile-select .select-trigger:hover { border-color: var(--border); }
 .status-select .select-trigger { padding: var(--sp-2) var(--sp-3h); font-weight: 600; }
 /* The column pill in the desktop ticket header's status line (StatusPill.tsx): the column's colour (--st-*), a click opens Move to. */
-.sp-col-backlog { --pill-c: var(--muted); }
+.sp-col-backlog, .sp-col-tracking { --pill-c: var(--muted); }
 .sp-col-planning { --pill-c: var(--st-planning); }
 .sp-col-ready, .sp-col-in_progress { --pill-c: var(--st-running); }
 .sp-col-review { --pill-c: var(--st-review); }
@@ -9551,7 +9551,7 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .tile-drop span { font-size: var(--fs-sm); color: var(--muted); }
 .column.over .tile-drop { background: color-mix(in srgb, var(--tile-c) 16%, var(--surface)); border-style: solid; }
 .tile-drop.no-drop { border-color: var(--border-strong); background: color-mix(in srgb, var(--surface-2) 88%, transparent); }
-.board.bento.dragging .column:not(.need-clear) { min-height: 120px; }
+.board.bento.dragging .column:not(.need-clear, .col-tracking) { min-height: 120px; }
 /* Need me with nothing waiting: one calm row on a plain tile (no amber, no count). It keeps its height while dragging, so
    the tiles under it don't move under the finger; its drop label fits the row. */
 .board.bento .col-review.need-clear { --tile-c: var(--muted); background: var(--surface); border-color: var(--border); overflow: hidden; }
@@ -9568,6 +9568,26 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .calm-clear .tile-drop-label { position: static; gap: 0; }
 .need-clear .tile-drop b { font-size: var(--fs-md); }
 .need-clear .tile-drop span { font-size: var(--fs-xs); }
+/* Tickets on Tracking only: a calm row under In Progress that opens to their cards. Like calm Need me it keeps its
+   height while a card is dragged. */
+.track-title { margin: 0; border-radius: inherit; font: inherit; }
+.track-head {
+  display: flex; align-items: center; gap: var(--sp-4); width: 100%; min-height: 56px; padding: 0 var(--sp-4) 0 var(--sp-5); border: 0;
+  border-radius: inherit; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.track-head:active { background: var(--surface-2); }
+.track-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (hover: hover) { .track-head:hover { background: var(--surface-2); } .track-head:hover .track-eye { background: var(--surface); } }
+.track-eye { background: var(--surface-2); color: var(--muted); }
+.track-count { margin-left: calc(-1 * var(--sp-2)); font-size: var(--fs-lg); font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
+.track-head .need-clear-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.track-chev { flex: none; display: grid; color: var(--muted); transition: transform var(--dur-base) var(--ease-out); }
+.need-clear-hint + .track-chev { margin-left: calc(-1 * var(--sp-2)); }
+.track-count + .track-chev { margin-left: auto; }
+.track-head[aria-expanded="true"] .track-chev { transform: rotate(180deg); }
+.calm-clear.drag-on .track-head { visibility: hidden; }
+.col-tracking.calm-clear .tile-drop b { font-size: var(--fs-md); }
 @keyframes need-clear-in { from { opacity: 0; } to { opacity: 1; } }
 
 

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Status } from "./columns";
-import { boardColumnOf, COLUMNS, columnHint, columnNeighbours, columnOrder, dropOrder, groupByColumn, menuPick, nextInColumn, regroupByColumn, STATUS_MENU } from "./columns";
+import { boardColumnOf, COLUMNS, columnHint, columnNeighbours, columnOrder, dropOrder, groupByColumn, leavesTracking, menuPick, nextCheck, nextInColumn, regroupByColumn, STATUS_MENU } from "./columns";
 import { opensNewTab } from "../../lib/links";
 
 const tk = (id: string, status: Status, order: number, extra: { slotWait?: { at: string }; pinnedAt?: string | null } = {}) => ({ id, status, order, ...extra });
@@ -155,4 +155,49 @@ test("Need me holds every card that waits on the user, blocking ones first", () 
   expect(g.get("planning")!.map((t) => t.id)).toEqual(["plan"]);
   expect(boardColumnOf(ts[1])).toBe("review");
   expect(COLUMNS.find((c) => c.id === "review")!.label).toBe("Need me");
+});
+
+const eye = { tracking: { on: true as const, since: "2026-12-22T00:00:00.000Z" } };
+const asks = { attention: { kind: "reply", since: "2026-12-23T00:00:00.000Z" } };
+const at = (status: Status, extra: object = {}) => boardColumnOf({ ...tk("t", status, 0), ...eye, ...extra });
+
+test("a quiet Tracking only card from Planning sits in Tracking, not in Planning", () => {
+  expect(at("planning")).toBe("tracking");
+});
+
+test("a quiet Tracking only card in Review sits in Tracking, not in Need me", () => {
+  expect(at("review")).toBe("tracking");
+});
+
+test("a Tracking only card leaves Tracking while it works, is queued or a follow-up asks; Done stays in Done", () => {
+  expect(at("backlog")).toBe("tracking");
+  expect(at("done")).toBe("done");
+  expect(at("ready")).toBe("in_progress");
+  expect(at("planning", { running: true })).toBe("in_progress");
+  expect(at("review", { running: true })).toBe("in_progress");
+  expect(at("review", { main: true, familyWorking: 1 })).toBe("in_progress");
+  expect(at("in_progress", { slotWait: { at: "2026-12-23T00:00:00.000Z" } })).toBe("in_progress");
+  expect(at("planning", asks)).toBe("review");
+  expect(at("planning", { ...asks, running: true })).toBe("in_progress");
+});
+
+test("Tracking lists the soonest check first, cards without one last, and says the earliest", () => {
+  const due = (dueAt: string, missedAt?: string) => ({ followUp: { dueAt, missedAt } });
+  const list = [
+    { ...tk("none", "planning", 0), ...eye }, { ...tk("mon", "review", 1), ...eye, ...due("2026-12-28T09:00:00.000Z") },
+    { ...tk("sat", "backlog", 9), ...eye, ...due("2026-12-26T10:00:00.000Z") }, { ...tk("missed", "review", 2), ...eye, ...due("2026-12-01T10:00:00.000Z", "2026-12-02T10:00:00.000Z") },
+  ];
+  expect(columnOrder(list, "tracking")).toEqual(["sat", "mon", "none", "missed"]);
+  expect(nextCheck(groupByColumn(list).get("tracking")!)).toBe("2026-12-26T10:00:00.000Z");
+  expect(nextCheck([list[0], list[3]])).toBeNull();
+  expect(columnNeighbours(columnOrder(list, "tracking"), "tracking", "mon", list)).toEqual({ prev: "sat", next: "none" });
+  expect(nextInColumn(list, "sat")).toBe("mon");
+});
+
+test("moving a tracked card by hand to another place turns Tracking only off; a reorder where it shows doesn't", () => {
+  const card = { ...tk("t", "planning", 0), ...eye };
+  for (const to of ["planning", "backlog", "ready", "done"] as Status[]) expect(leavesTracking(card, to)).toBe(true);
+  expect(leavesTracking({ ...card, running: true }, "ready")).toBe(false);
+  expect(leavesTracking(tk("t", "planning", 0), "done")).toBe(false);
+  expect(menuPick(card, "planning")).toBe("planning");
 });

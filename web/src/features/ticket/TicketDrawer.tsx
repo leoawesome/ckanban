@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { setCoveredFrom } from "../board/cardMotion";
 import { parkNeedsConfirm, parkText, parkTitle, runningTools, stopTitle } from "../family/familyActions";
 import { api, COLUMNS, NotStarted, safeHref, startWorkTarget, type ClaudeSession, type Profile, type Status, type Ticket } from "../../lib/api";
-import { boardColumnOf, columnHint, menuPick, STATUS_MENU } from "../board/columns";
+import { boardColumnOf, columnHint, leavesTracking, menuPick, placeLabel, STATUS_MENU } from "../board/columns";
 import { StatusPill } from "../../components/StatusPill";
 import { PANEL_LEAVE_MS, reducedMotion } from "../../lib/motion";
 import { Elapsed, finishBadge, huddleBadge, outcomeBadge, quietActivity, useFinishMark } from "../board/Card";
@@ -94,7 +94,7 @@ import { useDrawerTabs } from "./useDrawerTabs";
 import { timeAgo } from "../../lib/time";
 
 /** Ticket view: details on the left, the chat with Claude filling the right side. */
-export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: closeNow, backLabel, nav, slideIn = true, beside = null, tabRequest, huddleSeed, onOpenTeam, jobs, onOpenJobs, moveTo, onPin, onWidth, onDirty, top }: {
+export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: closeNow, backLabel, nav, slideIn = true, beside = null, tabRequest, huddleSeed, onOpenTeam, jobs, onOpenJobs, moveTo, onPin, onTrack, onLeaveTracking, onWidth, onDirty, top }: {
   profile: Profile;
   ticket: Ticket;
   /** The board's tickets, for the planner/child links. */
@@ -127,6 +127,10 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   jobs?: BadgeReader;
   /** The chip was clicked: open Schedules → Upcoming for this ticket. */
   onOpenJobs?: (ticketId: string) => void;
+  /** Turn Tracking only on or off (with the message and Undo). */
+  onTrack: (on: boolean) => void;
+  /** A move that also turns Tracking only off, in one save (with the message and Undo). */
+  onLeaveTracking: (status: Status) => void;
   /** 📌 Pin (true) or unpin this ticket (with the board's Undo note). */
   onPin?: (on: boolean) => void;
 }) {
@@ -490,9 +494,14 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const [confirmPark, setConfirmPark] = useState<"backlog" | "done" | null>(null);
   const setStatus = (status: Status, confirmed = false) => {
     if (!confirmed && parkNeedsConfirm(ticket, status)) return setConfirmPark(status as "backlog" | "done");
+    // A tracked ticket: Need me brings it back, another column takes it off Tracking only with the move.
+    if (status === "review" && ticket.tracking?.on) return onTrack(false);
+    const leaves = leavesTracking(ticket, status);
+    if (leaves) onLeaveTracking(status);
+    if (leaves && status !== "done") return;
     if (status !== "done" || ticket.status === "done") return act(() => api.updateTicket(slug, ticket.id, { status }));
     const title = ticket.title;
-    api.updateTicket(slug, ticket.id, { status }).catch((e) => toast(<>Couldn't mark <b>{title}</b> done: {e.message}</>, { tone: "error" }));
+    if (!leaves) api.updateTicket(slug, ticket.id, { status }).catch((e) => toast(<>Couldn't mark <b>{title}</b> done: {e.message}</>, { tone: "error" }));
     const next = nav?.afterDone ? nav.afterDone(ticket.id) : nav?.next;
     if (next) step(next, true);
     else if (!editing) onClose();
@@ -653,7 +662,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const restsHere = ticket.desk?.state === "rest" || ticket.desk?.state === "pick";
   // Nor while a meeting looks at the work: there is nothing to check until it answers.
   const inMeeting = !!ticket.desk?.meeting;
-  const colLabel = STATUS_MENU.find((c) => c.id === boardColumnOf(ticket))?.label ?? col?.label ?? ticket.status;
+  const colLabel = placeLabel(boardColumnOf(ticket));
   const shortStatus = att && !resume ? "Your turn" : ps.label;
   // The details sheet's line under the teammate: what it does now. Its own run: the time and the current step (as the
   // card shows it, quiet lines left out); tasks or a huddle at work: the status words; else Paused, Waiting to start or Idle.
@@ -704,7 +713,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const menu = <TicketMenu ticket={ticket} working={working} onPick={phone ? () => setSheet(null) : undefined} live={!!(ticket.terminalOpen || linked?.live)}
     runSettings={{ value: settings.effective.text, disabled: locked, pause: pause && !pending && !stopping ? changeRun : undefined, onOpen: () => setDeskPanel("switch") }}
     doneCheck={profile.doneCheck?.trim() ? () => act(() => api.updateTicket(slug, ticket.id, { skipDoneCheck: !ticket.skipDoneCheck })) : undefined}
-    tracking={ticket.tool ? undefined : () => act(() => api.updateTicket(slug, ticket.id, { tracking: !ticket.tracking?.on }))}
+    tracking={ticket.tool ? undefined : () => onTrack(!ticket.tracking?.on)}
     onBranch={() => setConfirmBranch(true)} canBranch={ai.capabilities.branch}
     onMoveToBoard={moveTo?.boards.length ? () => setMoving(ticket.id) : undefined}
     onCheckPr={() => act(() => api.checkPr(slug, ticket.id))}

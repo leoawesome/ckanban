@@ -36,12 +36,14 @@ interface Props {
   bar?: Bar | null;
   /** The card's one button, at the end of the line. */
   action?: ReactNode;
+  /** No status at all: the Tracking row's cards ask for nothing. */
+  quiet?: boolean;
   onDelivered?: () => void;
   /** After the status: a follow-up, plan use. They wrap under it when the line is full. */
   children?: ReactNode;
 }
 
-export function CardFoot({ desk: d, ai, id, title, status, bar, action, onDelivered, children }: Props) {
+export function CardFoot({ desk: d, ai, id, title, status, bar, action, quiet, onDelivered, children }: Props) {
   const mate = useMate(d.who, ai);
   const working = d.state === "working";
   return <>
@@ -57,9 +59,9 @@ export function CardFoot({ desk: d, ai, id, title, status, bar, action, onDelive
         {working && onDelivered && (
           <svg aria-hidden="true" width="16" height="16" viewBox="144 86 50 50" className="card-delivery" onAnimationEnd={onDelivered}><Letter /></svg>
         )}
-        <span className={`card-state${status ? "" : working ? " card-working" : d.warn ? " warn" : ""}`} id={id} title={title}>
+        {!quiet && <span className={`card-state${status ? "" : working ? " card-working" : d.warn ? " warn" : ""}`} id={id} title={title}>
           {status ?? (working && d.note ? d.note[0].toUpperCase() + d.note.slice(1) : <>{d.word}{d.note && ` · ${d.note}`}</>)}
-        </span>
+        </span>}
         {children}
       </div>
       {action ?? (working && bar && <TimeWords bar={bar} id={id && `${id}-time`} short />)}

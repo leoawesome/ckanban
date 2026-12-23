@@ -1,5 +1,5 @@
 import type { Status, Ticket } from "../lib/api";
-import { boardColumnOf, menuPick, STATUS_MENU } from "../features/board/columns";
+import { boardColumnOf, menuPick, placeLabel, STATUS_MENU, type Place } from "../features/board/columns";
 import { CheckIcon } from "./icons";
 import { Select } from "./Select";
 
@@ -13,13 +13,13 @@ const hintOf = (id: Status, hint: string) => (id === "done" ? "Finished, then on
  */
 export function StatusPill({ ticket, onPick, paused, details }: { details?: boolean; ticket: Ticket; paused?: boolean; onPick: (status: Status) => void }) {
   const here = boardColumnOf(ticket);
-  const label = paused ? "Paused" : STATUS_MENU.find((c) => c.id === here)?.label ?? here;
+  const label = paused ? "Paused" : placeLabel(here);
   const pick = (id: Status) => {
     if (id !== here) onPick(menuPick(ticket, id));
   };
   return (
-    <Select className={`status-pill sp-col-${here}`} menuClassName="status-pill-menu" menuMaxHeight={480} ariaLabel={details ? `Change status: ${label}` : paused ? "Paused. Move to" : `Column: ${label}. Move to`} value={here}
-      options={STATUS_MENU.map((c) => ({ value: c.id, label: c.label, hint: hintOf(c.id, c.hint) }))} onChange={pick}
+    <Select<Place> className={`status-pill sp-col-${here}`} menuClassName="status-pill-menu" menuMaxHeight={480} ariaLabel={details ? `Change status: ${label}` : paused ? "Paused. Move to" : `Column: ${label}. Move to`} value={here}
+      options={STATUS_MENU.map((c) => ({ value: c.id, label: c.label, hint: hintOf(c.id, c.hint) }))} onChange={(id) => pick(id as Status)}
       renderValue={() => details ? <><span>Change status</span><span>{label}</span></> : <><span className="sp-dot" aria-hidden />{label}</>}
       renderOption={(o, selected) => (
         <span className={`sp-opt sp-col-${o.value}${selected ? " current" : ""}`}>

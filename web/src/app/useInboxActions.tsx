@@ -4,9 +4,9 @@ import { toast } from "../components/toast";
 import { noteOwnAction } from "../features/helper/sounds";
 import { snoozeBody, snoozeUntil, snoozeWords, type SnoozeLength } from "../lib/snooze";
 
-/** Inbox triage on any board: Done, snooze, snooze all, track only and open (moved from App.tsx). */
+/** Inbox triage on any board: Done, snooze, snooze all, Tracking only and open (moved from App.tsx). */
 export function useInboxActions({
-  loadInbox, loadTickets, move, openTicket, setError, setInbox, setSlug, setSnoozed, setTickets, slug, slugRef,
+  loadInbox, loadTickets, move, openTicket, setError, setInbox, setSlug, setSnoozed, setTickets, slug, slugRef, track,
 }: {
   loadInbox: () => void;
   loadTickets: (board: string, touched?: string[], full?: boolean) => Promise<void>;
@@ -19,6 +19,7 @@ export function useInboxActions({
   setTickets: Dispatch<SetStateAction<Ticket[]>>;
   slug: string | null;
   slugRef: MutableRefObject<string | null>;
+  track: (board: string, id: string, on: boolean) => Promise<void>;
 }) {
   // Inbox triage on any board: the entry leaves the list (and the counts) at once, the server confirms.
   const inboxDone = async (i: InboxItem) => {
@@ -28,11 +29,12 @@ export function useInboxActions({
     if (i.profile === slug) return move(i.id, "done").finally(loadInbox);
     try {
       const before = await api.ticket(i.profile, i.id).catch(() => null);
-      await api.updateTicket(i.profile, i.id, { status: "done" });
+      const tracked = !!before?.tracking?.on;
+      await api.updateTicket(i.profile, i.id, { status: "done", ...(tracked ? { tracking: false } : {}) });
       toast(<>Moved <b>{i.title}</b> to Done</>, before && before.status !== "done" ? {
         action: {
           label: "Undo",
-          run: () => { noteOwnAction(`${i.profile}/${i.id}`); void api.updateTicket(i.profile, i.id, { status: before.status, order: before.order }).then(loadInbox,
+          run: () => { noteOwnAction(`${i.profile}/${i.id}`); void api.updateTicket(i.profile, i.id, { status: before.status, order: before.order, ...(tracked ? { tracking: true } : {}) }).then(loadInbox,
             (e: any) => setError(`Couldn't move the ticket back: ${e.message}`)); },
         },
       } : undefined);
@@ -64,24 +66,11 @@ export function useInboxActions({
     }
     loadInbox();
   };
-  /** Track only (a Need me row's ⋯): the row leaves at once; Undo turns tracking off again, with no alert. */
-  const inboxTrack = async (i: InboxItem) => {
-    const id = `${i.profile}/${i.id}`;
-    noteOwnAction(id);
+  /** Tracking only (a Need me row's ⋯): the row leaves at once; the message's Undo brings it back, with no alert. */
+  const inboxTrack = (i: InboxItem) => {
     setInbox((l) => l.filter((x) => x !== i));
     setSnoozed((l) => l.filter((x) => x !== i));
-    const merge = (t: Ticket) => { if (i.profile === slugRef.current) setTickets((ts) => ts.map((x) => (x.id === t.id ? { ...x, ...t } : x))); };
-    if (i.profile === slug) setTickets((ts) => ts.map((t) => (t.id === i.id ? { ...t, attention: null } : t)));
-    try {
-      merge(await api.updateTicket(i.profile, i.id, { tracking: true }));
-      toast(<>Tracking only: <b>{i.title}</b> stays on the board and won't ask for you.</>, {
-        action: { label: "Undo", run: () => { noteOwnAction(id); void api.updateTicket(i.profile, i.id, { tracking: false }).then((t) => { merge(t); loadInbox(); }, (e: any) => setError(`Couldn't turn tracking off: ${e.message}`)); } },
-      });
-    } catch (e: any) {
-      setError(`Couldn't track the ticket: ${e.message}`);
-      if (i.profile === slugRef.current) loadTickets(i.profile).catch(() => {});
-    }
-    loadInbox();
+    return track(i.profile, i.id, true);
   };
   /** Snooze all (the Inbox's Older group): each for a day, one toast with one Undo. */
   const inboxSnoozeAll = async (list: InboxItem[]) => {

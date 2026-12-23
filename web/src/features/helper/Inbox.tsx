@@ -290,7 +290,7 @@ export function InboxList({ inboxState, retryInbox, items, snoozed = [], onPick,
     const longer = [
       { label: "Snooze for a week", title: "Hide it for a week, or until something changes", run: () => clear(key, () => onSnooze(i, true, "week")) },
       { label: "Snooze until I unsnooze", title: "Hide it until you unsnooze it, or until something changes", run: () => clear(key, () => onSnooze(i, true, "forever")) },
-      ...(onTrack ? [{ label: "Track only", sub: "Keep it on the board, stop asking until I turn it off", sep: true, title: "Tracking only: it stays on the board and never asks for you; follow-ups still come", run: () => clear(key, () => onTrack(i)) }] : []),
+      ...(onTrack ? [{ label: "Tracking only", sub: "Keep it on the board, stop asking until I turn it off", sep: true, title: "Tracking only: it stays on the board and never asks for you; follow-ups still come", run: () => clear(key, () => onTrack(i)) }] : []),
     ];
     const primary = marksDone(i) ? markDone : open;
     const line = helper?.status?.on ? helper.status.lines[key] : undefined;

@@ -118,7 +118,7 @@ test("Tracking only is a switch in the This ticket group", () => {
     expect([...menu.querySelectorAll(".tm-head")].pop()!.textContent).toBe("This ticket");
     const sw = mine.querySelector<HTMLButtonElement>("[role=menuitemcheckbox]")!;
     expect(sw.textContent).toContain("Tracking only");
-    expect(sw.textContent).toContain("Stays on the board, never asks for you. Follow-ups still come.");
+    expect(sw.textContent).toContain("Moves to Tracking and never asks for you. Follow-ups still come.");
     expect(sw.getAttribute("aria-checked")).toBe("true");
     expect(sw.querySelector(".tm-switch.on")).not.toBeNull();
     act(() => sw.click());

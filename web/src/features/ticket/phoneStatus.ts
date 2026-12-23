@@ -1,5 +1,5 @@
 import { canResume } from "./deskLock";
-import { COLUMNS, familyBusy, waitsForSlot, type Status } from "../board/columns";
+import { boardColumnOf, COLUMNS, familyBusy, placeLabel, waitsForSlot, type Status } from "../board/columns";
 import { HUDDLE_WAIT, waitsForHuddle, HUDDLE_WORKING, type FinishMark } from "../board/cardState";
 
 /** The colour of the phone header's status button. */
@@ -32,6 +32,7 @@ interface StatusTicket {
   main?: boolean;
   familyWorking?: number;
   stepsRunning?: number;
+  tracking?: { on: boolean } | null;
 }
 
 const columnLabel = (s: Status) => COLUMNS.find((c) => c.id === (s === "ready" ? "in_progress" : s))?.label ?? s;
@@ -62,6 +63,8 @@ export function phoneStatus(t: StatusTicket, finish: FinishMark | null, att: { k
   if (t.running) return { label: "Replying", tone: "info", busy: true, own: true };
   if (t.error?.startsWith("corrupt")) return { label: "Corrupt file", tone: "err" };
   if (t.status === "done") return column;
+  // Tracking only: its place on the board, not an outcome that would seem to ask for something.
+  if (boardColumnOf({ id: "", order: 0, ...t }) === "tracking") return { label: placeLabel("tracking"), tone: "neutral" };
   switch (t.outcome) {
     case "blocked": return { label: "Blocked", tone: "warn" };
     case "needs_input": return { label: "Needs your input", tone: "warn" };

@@ -1,10 +1,16 @@
 export type Status = "backlog" | "planning" | "ready" | "in_progress" | "review" | "done";
 
+/** Where a card shows: a column, or the Tracking row under In Progress (Tracking only is on and nothing asks or works). */
+export type Place = Status | "tracking";
+
 /** The ticket fields that place a card on the board (kept apart from api.ts so tests can load this file). */
 interface Placed {
   id: string; status: Status; order: number; pinnedAt?: string | null; slotWait?: { at: string } | null; running?: boolean; main?: boolean; familyWorking?: number; stepsRunning?: number;
   /** Why it waits on the user (server-computed, api.ts Attention): its card shows in Need me. */
   attention?: { kind: string; since: string } | null;
+  /** Tracking only: it never asks for the user, except when a follow-up comes due (the server then sends `attention`). */
+  tracking?: { on: boolean } | null;
+  followUp?: { dueAt: string; missedAt?: string | null } | null;
 }
 
 /** Kinds that stop the AI until the user acts: they lead Need me (inboxOrder.ts WAITING_KINDS, kept in step). */
@@ -13,7 +19,7 @@ const BLOCKING = new Set(["questions", "blocked", "proposal", "failed", "stalled
 /**
  * Need me (status `review`'s column) is a view, not a status: every Review card, and every card that waits on the
  * user whatever its status (Planning asking questions, a stopped, failed, blocked, stalled or limit run). Done cards never show there,
- * and a card whose own run is working stays where it works.
+ * and a card whose own run is working stays where it works. Cards on Tracking only have rules of their own (placeOf).
  */
 export const needsMe = (t: Placed): boolean => t.status === "review" || (!!t.attention && t.status !== "done" && !t.running);
 
@@ -50,12 +56,13 @@ export function waitsForSlot(t: Placed): boolean {
   return t.status === "in_progress" && !!t.slotWait && !t.running;
 }
 
-/** Tickets per column (in `COLUMNS` order), each column sorted the way the board shows it. */
-export function groupByColumn<T extends Placed>(tickets: T[]): Map<Status, T[]> {
-  const m = new Map<Status, T[]>(COLUMNS.map((c) => [c.id, []]));
+/** Tickets per place (the columns in `COLUMNS` order, then Tracking), each sorted the way the board shows it. */
+export function groupByColumn<T extends Placed>(tickets: T[]): Map<Place, T[]> {
+  const m = new Map<Place, T[]>(COLUMNS.map((c) => [c.id, []]));
+  m.set("tracking", []);
   // Replies waiting for a slot sit in the queue, first in line (oldest first), like the server starts them.
   for (const t of tickets) m.get(placeOf(t))?.push(t);
-  for (const [id, list] of m) list.sort(id === "review" ? byNeed : byPlace);
+  for (const [id, list] of m) list.sort(id === "review" ? byNeed : id === "tracking" ? byCheck : byPlace);
   return m;
 }
 
@@ -65,7 +72,7 @@ const sameItems = <T>(a: T[], b: T[]): boolean => a.length === b.length && a.eve
  * groupByColumn, keeping the previous array of every column whose cards didn't change (same ticket objects in the same
  * order), so a live update to one card leaves the other columns' lists, and their drag and drop lists, as they were.
  */
-export function regroupByColumn<T extends Placed>(tickets: T[], prev: Map<Status, T[]> | null): Map<Status, T[]> {
+export function regroupByColumn<T extends Placed>(tickets: T[], prev: Map<Place, T[]> | null): Map<Place, T[]> {
   const next = groupByColumn(tickets);
   if (prev) {
     for (const [id, list] of next) {
@@ -76,8 +83,29 @@ export function regroupByColumn<T extends Placed>(tickets: T[], prev: Map<Status
   return next;
 }
 
-/** The column list a ticket joins: the queue, Need me, In Progress for a busy feature, else its status. */
-const placeOf = (t: Placed): Status => (waitsForSlot(t) ? "ready" : needsMe(t) ? "review" : familyBusy(t) ? "in_progress" : t.status);
+/** The list a ticket joins: the queue, Tracking, Need me, In Progress for a busy feature, else its status. */
+function placeOf(t: Placed): Place {
+  if (waitsForSlot(t)) return "ready";
+  if (t.tracking?.on && t.status !== "done") {
+    if (t.attention && !t.running) return "review";
+    if (t.status === "ready") return "ready";
+    return t.running || t.status === "in_progress" || familyBusy(t) ? "in_progress" : "tracking";
+  }
+  return needsMe(t) ? "review" : familyBusy(t) ? "in_progress" : t.status;
+}
+
+/** When a card is checked next: its follow-up's set time (a missed one has none). */
+const checkAt = (t: Placed): string | null => (t.followUp && !t.followUp.missedAt ? t.followUp.dueAt : null);
+
+/** The earliest set check among these cards, for the Tracking row's "next check Sat 10:00". */
+export const nextCheck = (list: Placed[]): string | null =>
+  list.reduce<string | null>((first, t) => { const at = checkAt(t); return at && (!first || at < first) ? at : first; }, null);
+
+/** Tracking's order: the soonest check first, cards without one last. */
+function byCheck(a: Placed, b: Placed): number {
+  const x = checkAt(a), y = checkAt(b);
+  return x && y ? x.localeCompare(y) || a.order - b.order : x ? -1 : y ? 1 : a.order - b.order;
+}
 
 /** Need me's order: pinned first, then cards that block the AI, then cards to check; newest wait first in each. */
 function byNeed(a: Placed, b: Placed): number {
@@ -121,23 +149,29 @@ export function dropOrder<T extends Placed>(ticket: T, targetStatus: Status, lis
 }
 
 /** What a board column shows: In Progress also lists the queued (`ready`) tickets, under the running ones. */
-const shownIn = <T extends Placed>(byColumn: Map<Status, T[]>, id: Status): T[] =>
+const shownIn = <T extends Placed>(byColumn: Map<Place, T[]>, id: Place): T[] =>
   id === "in_progress" ? [...(byColumn.get("in_progress") ?? []), ...(byColumn.get("ready") ?? [])] : byColumn.get(id) ?? [];
 
-/** The board column a ticket's card sits in: queued tickets and replies waiting for a slot show under In Progress. */
-export const boardColumnOf = (t: Placed): Status => {
+/** The place a ticket's card sits in: queued tickets and replies waiting for a slot show under In Progress. */
+export const boardColumnOf = (t: Placed): Place => {
   const at = placeOf(t);
   return at === "ready" ? "in_progress" : at;
 };
 
+/** A place's name on the board. */
+export const placeLabel = (p: Place): string => (p === "tracking" ? "Tracking" : BOARD_COLUMNS.find((c) => c.id === (p === "ready" ? "in_progress" : p))!.label);
+
+/** Whether the user moving this card to a status takes it off Tracking only (else it would jump back to the row). */
+export const leavesTracking = (t: Placed, to: Status): boolean => !!t.tracking?.on && boardColumnOf(t) !== (to === "ready" ? "in_progress" : to);
+
 /** Ids of the tickets in one board column, top to bottom. */
-export const columnOrder = (tickets: Placed[], column: Status): string[] => shownIn(groupByColumn(tickets), column).map((t) => t.id);
+export const columnOrder = (tickets: Placed[], column: Place): string[] => shownIn(groupByColumn(tickets), column).map((t) => t.id);
 
 /**
  * Prev/next of the open ticket in a column order captured earlier. Tickets deleted or moved out of that column
  * since are skipped; the open ticket keeps its place wherever it went. No wrapping at either end.
  */
-export function columnNeighbours(order: string[], column: Status, openId: string, tickets: Placed[]): { prev: string | null; next: string | null } {
+export function columnNeighbours(order: string[], column: Place, openId: string, tickets: Placed[]): { prev: string | null; next: string | null } {
   const byId = new Map(tickets.map((t) => [t.id, t]));
   const ids = order.filter((id) => {
     const t = byId.get(id);

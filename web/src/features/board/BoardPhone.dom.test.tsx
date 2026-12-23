@@ -8,7 +8,7 @@ const { createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { flushSync } = await import("react-dom");
 const { Board } = await import("./Board");
-const { settled } = await import("../../lib/pageWait");
+const { settled, until } = await import("../../lib/pageWait");
 
 let root: ReturnType<typeof createRoot>;
 /** A board of its own per test: the page remembers the open tile while it is on one board. */
@@ -94,4 +94,27 @@ test("Backlog opens in view the same way, once", async () => {
   show(0, 41);
   await settled();
   expect(scrolls.map((s) => [s.el === row(), s.block])).toEqual([[true, "start"]]);
+});
+
+test("on a phone the Tracking row sits under In Progress and above the count tiles", () => {
+  const tickets = [...cards("review", 1), { ...cards("planning", 1)[0], tracking: { on: true, since: "2026-12-01T00:00:00.000Z" } } as Ticket];
+  flushSync(() => root.render(createElement(Board, {
+    slug: `b${board}`, tickets, collapsed: new Set<Status>(), temporary: null, setTemporary() {}, onCollapse() {}, onOpen() {}, onAdd() {}, onMove() {},
+  })));
+  const places = [...document.querySelector(".board")!.children].map((c) => /col-\w+|bento-minis/.exec(c.className)![0]);
+  expect(places).toEqual(["col-review", "col-in_progress", "col-tracking", "bento-minis"]);
+  expect(tile("planning").textContent).toContain("0");
+});
+
+test("a card picked up by a long press keeps the page from scrolling under the finger, else the phone ends the drag", async () => {
+  show(0, 0);
+  const el = document.querySelector<HTMLElement>(".col-review .sortable-card")!;
+  const swipe = () => { const e = new Event("touchmove", { bubbles: true, cancelable: true }); el.dispatchEvent(e); return e.defaultPrevented; };
+  expect(swipe()).toBe(false);
+  flushSync(() => { el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, isPrimary: true, button: 0, clientX: 5, clientY: 5 })); });
+  await until(() => document.querySelector(".board.dragging"));
+  expect(swipe()).toBe(true);
+  flushSync(() => { document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, isPrimary: true, clientX: 5, clientY: 5 })); });
+  await until(() => !document.querySelector(".board.dragging"));
+  expect(swipe()).toBe(false);
 });

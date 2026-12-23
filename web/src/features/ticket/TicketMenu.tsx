@@ -184,7 +184,7 @@ export function TicketMenu({ onPick, runSettings, ticket, working, live, onBranc
                 <button role="menuitemcheckbox" aria-checked={!!ticket.tracking?.on} className="menu-item" onClick={tracking}
                   title="Keep it on the board without Need me or alerts until you turn it off">
                   <span className="menu-icon" aria-hidden><EyeIcon size={14} /></span>
-                  <span className="menu-label">Tracking only<small className="menu-sub">Stays on the board, never asks for you. Follow-ups still come.</small></span>
+                  <span className="menu-label">Tracking only<small className="menu-sub">Moves to Tracking and never asks for you. Follow-ups still come.</small></span>
                   <span className={`tm-switch${ticket.tracking?.on ? " on" : ""}`} aria-hidden />
                 </button>
               )}

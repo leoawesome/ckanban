@@ -4,12 +4,13 @@ import { api, COLUMNS, NotStarted, type Status, type Ticket } from "../lib/api";
 import { parkNeedsConfirm } from "../features/family/familyActions";
 import { toast } from "../components/toast";
 import { clearArrival } from "../features/board/arrivals";
+import { boardColumnOf, leavesTracking, placeLabel } from "../features/board/columns";
 import { noteOwnAction } from "../features/helper/sounds";
 import { markLeaving } from "../features/ship/shipFx";
 import { cardGrid, focusedCard, focusCard } from "./hash";
 
 /** Moving, marking done, starring and pinning cards, with the feature park confirm (moved from App.tsx). */
-export function useCardMoves({ live, loadTickets, setError, setTickets, slug, slugRef, tickets }: {
+export function useCardMoves({ live, loadTickets, setError, setTickets, slug, slugRef, tickets, track }: {
   live: ReturnType<typeof useAppKeys>["live"];
   loadTickets: (board: string, touched?: string[], full?: boolean) => Promise<void>;
   setError: (msg: string) => number;
@@ -17,12 +18,17 @@ export function useCardMoves({ live, loadTickets, setError, setTickets, slug, sl
   slug: string | null;
   slugRef: MutableRefObject<string | null>;
   tickets: Ticket[];
+  /** Tracking only on or off (useTracking.tsx). */
+  track: (board: string, id: string, on: boolean) => Promise<void>;
 }) {
   // A feature card (main ticket with tool tickets) dragged to Backlog or Done: one confirm first (familyActions.ts).
   const [parkAsk, setParkAsk] = useState<{ id: string; status: "backlog" | "done"; order?: number } | null>(null);
-  const move = async (id: string, status: Status, order?: number, undo = true, confirmed = false) => {
+  // tracking: Undo of a move that turned Tracking only off turns it on again in the same save.
+  const move = async (id: string, status: Status, order?: number, undo = true, confirmed = false, tracking?: true) => {
     const board = slug!;
     const before = tickets.find((t) => t.id === id);
+    // Need me picked for a tracked card: the same as Bring back.
+    if (status === "review" && !tracking && before?.tracking?.on) return track(board, id, false);
     if (!confirmed && before && parkNeedsConfirm(before, status)) {
       setParkAsk({ id, status: status as "backlog" | "done", order });
       return;
@@ -32,14 +38,24 @@ export function useCardMoves({ live, loadTickets, setError, setTickets, slug, sl
     noteOwnAction(`${board}/${id}`);
     // Into Done: its card is copied as it leaves, for the shipping moment (ship/).
     if (status === "done") markLeaving([id]);
-    setTickets((ts) => ts.map((t) => (t.id === id ? { ...t, status, ...(order === undefined ? {} : { order }) } : t)));
+    // A tracked card moved by hand leaves Tracking only, in the same save: else it would jump back to the Tracking row.
+    const leaves = !tracking && !!before && leavesTracking(before, status);
+    setTickets((ts) => ts.map((t) => (t.id === id ? {
+      ...t, status, ...(order === undefined ? {} : { order }),
+      ...(leaves ? { tracking: null } : tracking ? { attention: null, tracking: { on: true, since: new Date().toISOString() } } : {}),
+    } : t)));
     try {
-      await api.updateTicket(board, id, order === undefined ? { status } : { status, order });
-      if (undo && before && before.status !== status) {
-        const label = COLUMNS.find((c) => c.id === status)?.label ?? status;
+      const saved = await api.updateTicket(board, id, { status, ...(order === undefined ? {} : { order }), ...(leaves ? { tracking: false } : tracking ? { tracking } : {}) });
+      if ((leaves || tracking) && slugRef.current === board) {
+        setTickets((ts) => ts.map((t) => (t.id === id ? { ...t, ...saved } : t)));
+        clearArrival(id);
+      }
+      if (undo && before && (leaves || before.status !== status)) {
+        // Off Tracking only, a card that asks for the user shows in Need me whatever column was picked: name that place.
+        const label = leaves ? placeLabel(boardColumnOf(saved)) : COLUMNS.find((c) => c.id === status)?.label ?? status;
         // Done is a shipping moment (ship/ShipMoment.tsx): this toast is its "Shipped", with Undo.
         toast(status === "done" ? <>Shipped: <b>{before.title}</b></> : <>Moved <b>{before.title}</b> to {label}</>, {
-          action: { label: "Undo", run: () => { if (slugRef.current === board) move(id, before.status, before.order, false); } },
+          action: { label: "Undo", run: () => { if (slugRef.current === board) move(id, before.status, before.order, false, false, leaves || undefined); } },
         });
       }
     } catch (e: any) {

@@ -282,3 +282,67 @@ test("empty In Progress is one calm blue row that stays a drop target, and a sta
   render("done", "zzz");
   expect(row()).toBeNull();
 });
+
+const inDays = (n: number) => { const d = new Date(); d.setDate(d.getDate() + n); d.setHours(10, 0, 0, 0); return d.toISOString(); };
+const track = (over: Partial<Ticket>) => card({ status: "planning", outcome: "needs_input", session: said("Sent. Waiting for the refund."), desk: { who: "claude", state: "need" }, tracking: { on: true, since: "2026-12-22T00:00:00.000Z" }, ...over } as Partial<Ticket>);
+const trackHead = () => document.querySelector<HTMLButtonElement>(".col-tracking .track-head");
+
+test("tracked cards have a folded row of their own under In Progress; open, Bring back is their one button", () => {
+  localStorage.removeItem("ckanban.trackingOpen");
+  const sent: unknown[] = [];
+  const over = { onTrack: (id: string, on: boolean) => sent.push([id, on]) };
+  const tickets = [track({ id: "late", title: "No date" }), track({ id: "one", status: "review", followUp: { dueAt: inDays(1), note: "n" } as Ticket["followUp"] })];
+  draw([card({ status: "planning" })], over);
+  expect(trackHead()).toBeNull();
+  draw(tickets, over);
+  expect([...document.querySelectorAll(".bento-stack")][1].lastElementChild?.className).toContain("col-tracking");
+  expect(trackHead()?.getAttribute("aria-expanded")).toBe("false");
+  expect(trackHead()?.textContent).toBe("Tracking2next check tomorrow 10:00");
+  expect(document.querySelector(".sortable-card")).toBeNull();
+  flushSync(() => trackHead()!.click());
+  expect([...document.querySelectorAll<HTMLElement>(".col-tracking .sortable-card")].map((c) => c.dataset.ticket)).toEqual(["one", "late"]);
+  const first = document.querySelector<HTMLElement>('[data-ticket="one"]')!;
+  expect(first.querySelector(".follow-up")?.textContent).toContain("tomorrow 10:00");
+  expect([...first.querySelectorAll(".card-act")].map((b) => b.textContent)).toEqual(["Bring back"]);
+  // It asks for nothing, so no "Review" or "Needs your input".
+  expect(first.querySelector(".card-state, .need-kind, .card-meta")?.outerHTML).toBeUndefined();
+  expect(first.querySelector(".card-foot")?.textContent).toBe("@claude Follows up tomorrow 10:00Bring back");
+  flushSync(() => first.querySelector<HTMLButtonElement>(".card-act")!.click());
+  expect(sent).toEqual([["one", false]]);
+  // The next visit finds it open.
+  expect(localStorage.getItem("ckanban.trackingOpen")).toBe("1");
+});
+
+test("a search that matches a tracked card opens the row until it is cleared", async () => {
+  localStorage.setItem("ckanban.trackingOpen", "0");
+  localStorage.setItem("ckanban.collapsedColumns", "[]");
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  const render = (query: string) => flushSync(() => root!.render(createElement(Fixture, { tickets: [track({})], query })));
+  const isOpen = () => trackHead()?.getAttribute("aria-expanded");
+  render("");
+  expect(isOpen()).toBe("false");
+  render("ship");
+  expect(isOpen()).toBe("true");
+  flushSync(() => trackHead()!.click());
+  expect(isOpen()).toBe("false");
+  render("shi");
+  expect(isOpen()).toBe("true");
+  render("");
+  expect(isOpen()).toBe("false");
+  await settled();
+});
+
+test("a card a teammate puts on Tracking only leaves a trace in Need me; the user's own switch leaves none", async () => {
+  const asking = card({ attention: { kind: "review", label: "Review", since: new Date().toISOString() } as Ticket["attention"] });
+  draw([asking]);
+  draw([track({})]);
+  await until(() => document.querySelector(".need-trace"));
+  expect(document.querySelector(".need-trace")?.textContent).toBe("Ship moved to Tracking");
+  root!.unmount(); root = undefined;
+  const { noteOwnAction } = await import("../helper/sounds");
+  draw([asking]);
+  noteOwnAction("b/one");
+  draw([track({})]);
+  await settled();
+  expect(document.querySelector(".need-trace")).toBeNull();
+});

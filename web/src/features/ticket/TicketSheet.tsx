@@ -4,6 +4,7 @@ import { chipText, type ContextView } from "../chat/contextText";
 import { HELP_ITEMS, type HelpState } from "../../app/HelpMenu";
 import { messageHash, useHelper } from "../helper/helper";
 import { PinIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon } from "../../components/icons";
+import { placeLabel, type Place } from "../board/columns";
 import { Modal } from "../../components/Modal";
 import { useLayer } from "../../lib/layers";
 
@@ -43,7 +44,7 @@ export function TicketSheet({ title, desk, details, columns, current, onMove, on
   desk?: ReactNode;
   details?: ReactNode;
   columns: { value: string; label: string; hint?: string }[];
-  current: string;
+  current: Place;
   onMove: (column: string) => void;
   onRename: (title: string) => Promise<void>;
   focusMove?: boolean;
@@ -85,7 +86,7 @@ export function TicketSheet({ title, desk, details, columns, current, onMove, on
       setSaving(false);
     }
   };
-  const column = columns.find(c => c.value === current)?.label ?? current;
+  const column = columns.find(c => c.value === current)?.label ?? placeLabel(current);
   return (
     // The top row holds only pin, ⋯ and ×; the title is the dialog's name and sits under them, a tap to edit it.
     <Modal title={title} hideTitle onClose={onClose} className="ticket-sheet" focusDialog

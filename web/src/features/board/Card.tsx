@@ -210,7 +210,9 @@ export function cardOwnWorking(ticket: Ticket) {
  * (Backlog, when it isn't the board's usual teammate) or the time (Done). Chips that ask for attention add a line.
  * Memoised: a live update redraws only the cards whose ticket (or props) changed.
  */
-export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queued, held, limit, jobs, onOpenJobs, via, onPin, onOpenTicket, need, usual }: {
+export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queued, held, limit, jobs, onOpenJobs, via, onPin, onOpenTicket, need, onBack, usual }: {
+  /** In the Tracking row: its one button, Bring back (Tracking only off). */
+  onBack?: () => void;
   /** In Need me: the card's one button (open: Answer/Open, done: Mark done). */
   need?: { open: () => void; done?: () => void };
   /** The board's usual teammate: a Backlog row shows a face only for another one. Missing: not known yet, no face. */
@@ -363,14 +365,16 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   // The card's one status, in the bottom line: Sign-in needed, the end-of-run mark, what the teammate does now, Need me's
   // kind chip, a badge ("Queued · #2"), else the desk's own word ("Waiting"). A row has no bottom line unless its
   // teammate is at work or rests.
+  // In the Tracking row nothing asks for the user: no status but work under way (a meeting), only the follow-up.
+  const quietRow = column === "tracking";
   const atWork = desk.state === "working" || desk.state === "meeting" || (desk.state === "resting" && !att);
   const kind = column === "review" ? needKind(ticket) : null;
-  const status = signInChip || (finish ? finishBadge(finish) : atWork ? null
+  const status = quietRow ? null : signInChip || (finish ? finishBadge(finish) : atWork ? null
     : kind ? <><span className={`need-kind ${kind.tone}`}>{kind.text}</span>{(desk.state === "choose" || desk.state === "resting") && desk.note && <span> {desk.note}</span>}</>
     : badge) || null;
   const foot = !row || (column === "backlog" && atWork);
   // What the bottom line had no room for goes in the chips under it.
-  const pill = (!foot ? status : !status && badge && desk.state !== "meeting" ? badge : null) || shareChip || planPill || null;
+  const pill = (!foot ? status : !status && !quietRow && badge && desk.state !== "meeting" ? badge : null) || shareChip || planPill || null;
   // Something on this card moves (a face, spinner, pulse, the arrival ring): watched so its motion
   // pauses while it is off screen or under the open ticket (cardMotion.ts). Generous on purpose: a card left out
   // only keeps moving where nobody sees it, as before.
@@ -397,6 +401,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   const footDesk = taskProgress ? { ...desk, state: "working" as const, word: "Working", note: taskProgress } : desk;
   const stalled = !!limit && !dragging && stallWait(ticket);
   const action = dragging ? null
+    : onBack ? <button type="button" className="btn small card-act" onClick={(e) => { e.stopPropagation(); onBack(); }} onPointerDown={stop} onKeyDown={stop}>Bring back</button>
     : limit && desk.pick ? <button type="button" className="btn small primary card-act" onClick={(e) => { e.stopPropagation(); setPicking(true); }} onPointerDown={stop} onKeyDown={stop}>Pick</button>
     : need ? <NeedButton ticket={ticket} need={need} />
     : stalled && foot ? <StallActions slug={limit.slug} ticket={ticket} onError={limit.onError} small secondary={false} /> : null;
@@ -458,7 +463,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
       ) : note && !att ? <div className="card-note" title={note.text}>{note.text}</div> : null)}
 
       {foot && (
-        <CardFoot desk={footDesk} ai={ai} bar={bar} status={status} action={action} onDelivered={onDelivered} id={a11yId && `${a11yId}-turn`}
+        <CardFoot desk={footDesk} quiet={quietRow && !atWork} ai={ai} bar={bar} status={status} action={action} onDelivered={onDelivered} id={a11yId && `${a11yId}-turn`}
           title={att ? attWhy : taskProgress ? workingNames.join(", ") : undefined}>
           {followUp}
           {factsLine}
