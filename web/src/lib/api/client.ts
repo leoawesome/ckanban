@@ -34,7 +34,7 @@ import type { GenericSquadResult, HandIn, Huddle, HuddleFinding, HuddleLearning,
 import type { AllBoards, BoardCount, BoardItem, CronPreview, Job, LoopListRow, Schedule, ScheduleHistoryItem, ScheduleInput, ScheduleListRow } from "./types/schedules";
 import type { BugBlock, BugBlockId, BugReportResult, MemoryChange, MemoryChanges, RemoteState, CfState, RemoteAgentsState, RemoteAgent, RemoteAgentLog } from "./types/settings";
 import type { RunStepsEntry } from "../../features/board/runSteps";
-import type { ActivityEntry, Comment, FamilyViewRow, FeatureStatus, Handoff, HandoffInfo, Proposal, RewindResult, RewindUndoState, RunUndo, RunUndoResult, SentComment, Ticket, TicketMode, UndoRewindResult, Workspace } from "./types/ticket";
+import type { ActivityEntry, AlwaysOk, Comment, FamilyViewRow, FeatureStatus, Handoff, HandoffInfo, Proposal, RewindResult, RewindUndoState, RunUndo, RunUndoResult, SendCard, SentComment, SentMessage, Ticket, TicketMode, UndoRewindResult, Workspace } from "./types/ticket";
 import type { PlanTotals, TeamUsage, TodaySpend } from "./types/usage";
 
 const inTicket = (ticket?: string | null) => (ticket ? `&ticket=${encodeURIComponent(ticket)}` : "");
@@ -684,6 +684,16 @@ export const api = {
   createSnippet: (input: SnippetInput) => req<Snippet>("POST", "/api/snippets", input),
   updateSnippet: (id: string, patch: Partial<SnippetInput>) => req<Snippet>("PATCH", `/api/snippets/${encodeURIComponent(id)}`, patch),
   deleteSnippet: (id: string) => req<void>("DELETE", `/api/snippets/${encodeURIComponent(id)}`),
+  /** The user's Send on a message's card: the version they saw, and the text if they changed it. Undo works for 10 seconds. */
+  sendMessage: (slug: string, id: string, card: string, body: { version: number; text?: string; always?: boolean; via: "ticket" | "phone" }) =>
+    req<{ card: SendCard; ticket: Ticket }>("POST", `${t(slug, id)}/send-cards/${encodeURIComponent(card)}/send`, body),
+  /** Undo a Send, put the card away (Not now) or bring it back. */
+  answerMessage: (slug: string, id: string, card: string, what: "undo" | "dismiss" | "restore") =>
+    req<{ card: SendCard; ticket: Ticket }>("POST", `${t(slug, id)}/send-cards/${encodeURIComponent(card)}/${what}`),
+  /** The messages that went out on every board, newest first, a page at a time. */
+  sentMessages: (before?: number | null) => req<{ rows: SentMessage[]; before: number | null }>("GET", `/api/sent-messages${before ? `?before=${before}` : ""}`),
+  alwaysOk: () => req<AlwaysOk[]>("GET", "/api/always-ok"),
+  removeAlwaysOk: (id: string) => req<AlwaysOk>("DELETE", `/api/always-ok/${encodeURIComponent(id)}`),
   passes: () => req<{ passes: Pass[]; automations: number }>("GET", "/api/passes"),
   addPass: (input: { kind: Pass["kind"]; name?: string; claudeName?: string | null; url?: string; envName?: string; secret?: string; board?: string }) =>
     req<Pass>("POST", "/api/passes", input),

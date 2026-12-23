@@ -23,6 +23,7 @@ pub mod notify_settings;
 pub mod push;
 pub mod routes;
 pub mod runner;
+pub mod send_alerts;
 pub mod settings;
 pub mod summary;
 pub mod text;
@@ -135,6 +136,10 @@ impl Helper {
                             core.route(wait).await;
                         }
                     });
+                }
+                for sent in me.watch.went_out() {
+                    let core = me.core.clone();
+                    tokio::spawn(async move { core.tell_sent(sent).await });
                 }
                 // One safety-net tick at a time (a slow send must not let the next one send the same digest).
                 if !core_busy.swap(true, std::sync::atomic::Ordering::SeqCst) {

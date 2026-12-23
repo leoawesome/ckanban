@@ -72,6 +72,8 @@ import { DoneCheckCard } from "./DoneCheckCard";
 import { TryItCard } from "./TryItCard";
 import { IdeasCard } from "../ideas/IdeasCard";
 import { SnippetOfferCard } from "./SnippetOfferCard";
+import { SendAll, SendCard } from "./SendCard";
+import { placeSendCards } from "./sendCards";
 import { ideaGroups } from "../ideas/ideasText";
 import { ShapeCard } from "./ShapeCard";
 import { shapeWaiting } from "./shapeText";
@@ -1016,6 +1018,14 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   const offer = ticket.snippetOffer;
   const offerAt = placeByTime(offer?.at ? [{ at: offer.at }] : [], blockAts, page, ready);
   const offerView = (i: number) => offerAt.has(i) && <SnippetOfferCard slug={slug} ticketId={ticket.id} offer={offer!} onError={onError} />;
+  // The messages an AI has ready for someone else, each where it was offered; "Send all" follows the last waiting one.
+  const { at: sendsAt, last: lastSend } = placeSendCards(ticket.sendCards ?? [], (cards) => placeByTime(cards, blockAts, page, ready), ready && page ? blocks.length : null);
+  const sendView = (i: number) => sendsAt.get(i)?.map((c) => (
+    <Fragment key={c.id}>
+      <SendCard slug={slug} ticket={ticket} card={c} running={running} onError={onError} />
+      {c.id === lastSend && <SendAll slug={slug} ticketId={ticket.id} cards={ticket.sendCards!} onError={onError} />}
+    </Fragment>
+  ));
   // Each shape check (a rough version waiting for the user's look), after that run's reply; the current one has its answer buttons.
   const shapesAt = placeByTime(ticket.shapeChecks ?? [], blockAts, page, ready);
   const shapeView = (i: number) => shapesAt.get(i)?.map((x) => (
@@ -1336,6 +1346,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         {tryView(i)}
         {ideasView(i)}
         {offerView(i)}
+        {sendView(i)}
         {shapeView(i)}
         {sideView(i)}
         {guestView(i)}
@@ -1429,6 +1440,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
         {tryView(blocks.length)}
         {ideasView(blocks.length)}
         {offerView(blocks.length)}
+        {sendView(blocks.length)}
         {shapeView(blocks.length)}
         {sideView(blocks.length)}
         {guestView(blocks.length)}

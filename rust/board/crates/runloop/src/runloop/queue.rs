@@ -41,7 +41,7 @@ fn left_queue(meta: &Map<String, Value>, gone: &[Value]) -> Option<Value> {
 
 /// What the user changes in a waiting message they also change in the ones Undo would put back (`deskUndo.queued`), so an
 /// undone carry on never brings back a message they took back, or its old words. None: nothing to undo here.
-fn in_undo(meta: &Map<String, Value>, change: impl Fn(&mut Vec<Value>)) -> Option<(String, Value)> {
+pub(super) fn in_undo(meta: &Map<String, Value>, change: impl Fn(&mut Vec<Value>)) -> Option<(String, Value)> {
     let mut undo = meta.get(crate::index::desk::UNDO)?.as_object()?.clone();
     change(undo.get_mut("queued")?.as_array_mut()?);
     Some((crate::index::desk::UNDO.to_string(), Value::Object(undo)))

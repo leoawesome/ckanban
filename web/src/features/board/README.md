@@ -21,3 +21,5 @@ Dragging keeps the drop on the tile the user aimed at (`steadyDrop.ts`): a tile 
 On phones, tapping a small tile scrolls the row of tiles to the top, so the list that opens under it starts in view (`Board.tsx`, `opening`).
 
 While a card is held on a phone, `Board.tsx` stops the page from scrolling under the finger (a `touchmove` listener that is there before the touch starts); otherwise the phone would scroll and end the drag.
+
+`SentMessagesDialog.tsx` (Menu, Sent messages): what goes out without asking, each with Remove, and the messages that went out on every board, a page at a time.

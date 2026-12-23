@@ -1291,6 +1291,8 @@ textarea { resize: vertical; font-size: var(--fs-md); }
 
 /* card: last session message */
 .card-last { margin-top: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+/* A message that waits for the user's Send (needMe.ts messageLine): one line, the ticket shows it whole. */
+.card-last.card-message { display: block; white-space: nowrap; text-overflow: ellipsis; }
 .card-last .who { font-weight: 600; }
 /* "Try this": the last run's one thing to try, under its last message; amber when it named none. */
 .card-try { margin-top: var(--sp-2); font-size: var(--fs-sm); color: var(--text); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
@@ -1740,6 +1742,58 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .snippet-offer .proposal-actions .btn { min-height: 40px; padding: 0 var(--sp-5); }
 @media (max-width: 720px) {
   .snippet-offer .proposal-actions .btn { min-height: var(--tap); font-size: var(--fs-sm); }
+}
+/* offer_message: a message for someone else that waits for the user's Send (SendCard.tsx) */
+.send-card { gap: var(--sp-3h); max-width: 560px; overflow-wrap: anywhere; }
+.proposal.send-card.done { border-color: var(--border); }
+.send-head { display: flex; flex-direction: column; gap: var(--sp-1); }
+.send-meta { font-size: var(--fs-sm); color: var(--muted); }
+.send-link { display: inline-flex; align-items: center; color: var(--accent-text); font-size: var(--fs-sm); text-underline-offset: 2px; }
+.send-text { background: var(--bg); border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-3h) var(--sp-4); font-size: var(--fs-md); line-height: 1.5; white-space: pre-wrap; }
+.send-edit { display: flex; flex-direction: column; gap: var(--sp-3); }
+.send-edit textarea { width: 100%; min-height: 96px; max-height: 50vh; font-size: var(--fs-md); line-height: 1.5; padding: var(--sp-3h) var(--sp-4); }
+.send-files { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--sp-2h); }
+.send-files li { display: inline-flex; align-items: center; gap: var(--sp-2h); max-width: 100%; padding: var(--sp-2) var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-sm); font-size: var(--fs-sm); }
+.send-files span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.send-note { font-size: var(--fs-sm); border-radius: var(--r-sm); padding: var(--sp-3) var(--sp-3h); }
+.send-note.warn { background: var(--warn-soft); }
+.send-note.err { background: var(--err-soft); color: var(--err); }
+.send-note .send-text { margin-top: var(--sp-3); }
+.send-always { display: flex; align-items: center; gap: var(--sp-3); min-height: var(--tap-desk); font-size: var(--fs-sm); cursor: pointer; }
+.send-always input { width: 20px; height: 20px; flex: none; margin: 0; accent-color: var(--accent); }
+.send-card .proposal-actions { gap: var(--sp-3); }
+.send-card .proposal-actions .btn { min-height: var(--tap-desk); padding: 0 var(--sp-5); }
+.send-card .proposal-actions .btn.primary { order: 1; margin-left: auto; }
+.send-count { flex: 1; font-variant-numeric: tabular-nums; }
+.send-card.done:not(.proposal) { display: flex; flex-direction: column; margin-top: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); padding: var(--sp-3h) var(--sp-4); }
+.send-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
+.send-ok { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-md); font-weight: 600; color: var(--ok); }
+.send-all { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); max-width: 560px; margin-top: var(--sp-3); font-size: var(--fs-sm); }
+.send-all .btn { min-height: var(--tap-desk); padding: 0 var(--sp-5); }
+@media (max-width: 720px) {
+  .send-card, .send-all { max-width: none; }
+  .send-text, .send-edit textarea { font-size: var(--fs-lg); }
+  .send-link { min-height: var(--tap); }
+  .send-always { min-height: var(--tap); }
+  .send-card .proposal-actions .btn, .send-all .btn { min-height: var(--tap); font-size: var(--fs-md); }
+  .send-card .proposal-actions .btn.primary { width: 100%; margin-left: 0; }
+}
+/* Sent messages (SentMessagesDialog.tsx): what is always OK, and what went out */
+.sent-body { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5) var(--sp-5); }
+.sent-body h3 { margin: 0; font-size: var(--fs-sm); font-weight: 600; color: var(--muted); }
+.sent-body h3:not(:first-child) { margin-top: var(--sp-4); }
+.sent-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-3); }
+.sent-row { display: flex; align-items: center; gap: var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); padding: var(--sp-4); overflow-wrap: anywhere; }
+.sent-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
+.sent-top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--sp-1) var(--sp-4); font-size: var(--fs-md); }
+.sent-text { font-size: var(--fs-md); white-space: pre-wrap; }
+.sent-text:not(.open) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.sent-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-4); }
+.sent-foot .link-btn { font-size: var(--fs-sm); min-height: var(--sp-6); }
+.sent-row .btn { min-height: var(--tap-desk); }
+.sent-more { align-self: center; min-height: var(--tap-desk); }
+@media (max-width: 720px) {
+  .sent-foot .link-btn, .sent-row .btn, .sent-more { min-height: var(--tap); }
 }
 /* propose_teammate: a teammate the user saves with one click */
 .teammate-card.done { border-color: var(--border); }

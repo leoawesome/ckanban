@@ -20,6 +20,11 @@ export const ASKED_IN_WORDS = new Set(["Needs your answer", "Answer Claude"]);
 /** The button for such a question. */
 export const REPLY = "Reply";
 
+/** The button for a message that waits for the user's Send: the words are too long to approve on the board. */
+export const CHECK = "Check";
+/** The labels of a message's card (data/src/tickets/send_cards.rs `waiting_label`). */
+const MESSAGE_LABEL = /^(Send (to .+|\d+ messages)\?|A message was not sent|Check if a message went out)$/s;
+
 /** The thing to do for a ticket that waits on the user, or null when there is nothing to lead to. */
 export function attentionGoal(att: { kind: string; label: string } | null | undefined): AttentionGoal | null {
   if (!att) return null;
@@ -31,6 +36,7 @@ export function attentionGoal(att: { kind: string; label: string } | null | unde
       // A key box or a connect box waits in the chat: its own words, and the box itself (the newest open one).
       if (att.label === "Connect a service") return { button: "Connect a service", tab: "chat", targets: [".connect-box:not(.done)", ".reply-text"] };
       if (att.label === "Add keys") return { button: "Add keys", tab: "chat", targets: [".keys-box:not(.done):not(.connect-box)", ".reply-text"] };
+      if (MESSAGE_LABEL.test(att.label)) return { button: CHECK, tab: "chat", targets: [".send-card:not(.done)", ".reply-text"] };
       return { button: "Answer questions", tab: "chat", targets: [".qcard:not(.answered)", ".task-card", ".reply-text"] };
     case "proposal":
       return { button: att.label, tab: "chat", targets: [".proposal:not(.applied)", ".reply-text"] };

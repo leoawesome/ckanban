@@ -57,6 +57,11 @@ fn main() -> ExitCode {
         eprintln!("This connector is unavailable on this board.");
         return ExitCode::from(2);
     }
+    // Internal Claude PreToolUse hook on Slack's send: only a text the user didn't approve, in a place where they
+    // approved another one, is stopped (`mcp::send_cards::check`).
+    if args.first().is_some_and(|arg| arg == "--check-send") {
+        return mcp::send_cards::check_main();
+    }
     // `ckanban-rs mcp`: the board's stdio MCP server (src/mcp/, the port of `ckanban mcp`).
     if args.len() == 1 && args[0] == "mcp" {
         return mcp::main();

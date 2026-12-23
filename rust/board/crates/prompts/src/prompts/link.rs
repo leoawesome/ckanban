@@ -21,7 +21,7 @@ const FIRST_MESSAGE: &str = "Your first message, in a few short sentences: what 
 - If the source is unclear, say what is unclear and ask. Don't guess what people decided.
 - If nothing seems left to do, say why and ask the user what they want. Prefer to leave the ticket open: the user pastes links they need to work on.";
 
-const MESSAGES: &str = "Picking a step never approves sending anything by itself, and a sent message can't be taken back. When the result is a message to someone (a reply, a post, an email), prefer to show its full text in the ticket and ask there what to do with it, with the quick replies <ckanban-replies>[\"Send it\", \"Save it as a draft\", \"Change it\"]</ckanban-replies>. When the user's own words already ask you to send it, send it.";
+const MESSAGES: &str = "Picking a step never approves sending anything by itself, and a sent message can't be taken back. When the result is a message to someone (a reply, a post, an email), prefer to show it with offer_message, whose card lets the user send, edit or turn it down; a post nobody receives as a message can be shown as text. When the user's own words already ask you to send it, send it.";
 
 fn naming(t: &Ticket, temporary: &str) -> String {
     if t.title == temporary {

@@ -386,6 +386,8 @@ export interface Ticket {
   wayOfWorking?: string;
   /** The ticket's one offer to save its steps as a snippet. */
   snippetOffer?: SnippetOffer;
+  /** Messages an AI has ready for someone else, oldest first: every open one and the newest that are over. */
+  sendCards?: SendCard[];
   /** Made from a link alone: the link, and the name the board or the teammate last gave the ticket. */
   fromLink?: { url: string; title: string; renamedAt?: string; said?: boolean } | null;
   /** The shape check is on: runs show a rough version and wait for the user's look before the details (standalone tickets). */
@@ -525,6 +527,77 @@ export interface SnippetOffer {
   at?: string;
   snippetId?: string;
   answeredAt?: string;
+}
+
+/** A message an AI has ready to send for the user (offer_message; contracts: ticket.schema.json sendCard). */
+export interface SendCard {
+  id: string;
+  /**
+   * waiting (for the user), counting (Send pressed, Undo until goAt), approved (the AI has its yes), sent, failed,
+   * dismissed (Not now), withdrawn (by the AI).
+   */
+  state: "waiting" | "counting" | "approved" | "sent" | "failed" | "dismissed" | "withdrawn";
+  /** Goes up with every change of what would be sent; an answer names the version it saw. */
+  version: number;
+  at: string;
+  to: string;
+  where: string;
+  /** Where exactly, such as the Slack channel and thread. */
+  place?: string;
+  /** What it is about, one line. */
+  about?: string;
+  /** The conversation it goes to. */
+  link?: string;
+  text: string;
+  files?: string[];
+  kind?: "status" | "message";
+  slack?: { channel: string; thread?: string };
+  /** The hidden task that offered it. */
+  from?: string;
+  goAt?: string;
+  given?: string;
+  /** The AI's run ended without saying whether the message went out. */
+  unsure?: boolean;
+  via?: "ticket" | "phone" | "alert" | "always";
+  /** This Send also made the thread always OK. */
+  alwaysAdded?: boolean;
+  error?: string;
+  /** A Slack message with another text was held back, since the approved one had not gone out yet. */
+  stopped?: string;
+  sentAt?: string;
+  sentLink?: string;
+  /** What stands in the chat, only when it isn't the approved text. */
+  sentText?: string;
+}
+
+/** One message that went out (sent-messages.jsonl). */
+export interface SentMessage {
+  id: string;
+  at: string;
+  board: string;
+  ticketId: string;
+  title: string;
+  to: string;
+  where: string;
+  place?: string;
+  text: string;
+  link?: string;
+  via?: "ticket" | "phone" | "alert" | "always" | "none";
+  files?: string[];
+  edited?: boolean;
+  approvedText?: string;
+}
+
+/** What goes out without asking: status replies in one Slack thread. */
+export interface AlwaysOk {
+  id: string;
+  kind: "status";
+  where: string;
+  to: string;
+  place?: string;
+  at: string;
+  used: number;
+  lastAt?: string;
 }
 
 /** One thing the user can try that behaves differently since a run (contracts: ticket.schema.json tryIt). */

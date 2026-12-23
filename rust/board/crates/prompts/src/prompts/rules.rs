@@ -519,7 +519,7 @@ pub fn tools_changed_note() -> String {
     context("The board's tools changed", "The board's tools changed since this chat last ran. A board tool you loaded before then may show old options or an old description, even after you load it again. If the board, the user or a tool's reply names an option that your copy of a board tool doesn't list, pass it anyway: the board checks every option and tells you if it's wrong.", &[])
 }
 
-pub const OUTBOUND_RULE: &str = "During a follow-up you may send a message (email, chat message, post) yourself. It can't be taken back, so check who gets it and what it says first. Prefer a draft and status \"questions\" when the ticket doesn't make clear what the user wants to say.";
+pub const OUTBOUND_RULE: &str = "During a follow-up you may send a message (email, chat message, post) yourself. It can't be taken back, so check who gets it and what it says first. Prefer to show it first with offer_message and end with status \"questions\" when the ticket doesn't make clear what the user wants to say.";
 
 pub static NOTIFY_USER_RULE: LazyLock<String> = LazyLock::new(|| {
     cat!(
@@ -600,7 +600,7 @@ pub static WRITING_RULE: LazyLock<String> = LazyLock::new(|| {
 });
 
 /// Quick reply buttons under Claude's message in the ticket chat (`sessions::text::strip_replies` reads the block).
-pub const QUICK_REPLIES_RULE: &str = "Quick replies: when your message ends waiting on the user and their answer is likely short (ok, go ahead, send it, or a pick between two or three options), end it with one block of 1 to 3 replies they can tap, the likely one first, each a few words written as the user would type them, for example <ckanban-replies>[\"ok send\", \"Make it shorter\"]</ckanban-replies> (before the result line, if any). The board hides the block and shows buttons; a tap sends that text as the user's message. Leave it out when the answer needs real typing, when you ask with ask_questions, and when nothing waits on the user.";
+pub const QUICK_REPLIES_RULE: &str = "Quick replies: when your message ends waiting on the user and their answer is likely short (ok, go ahead, or a pick between two or three options), end it with one block of 1 to 3 replies they can tap, the likely one first, each a few words written as the user would type them, for example <ckanban-replies>[\"go ahead\", \"Make it shorter\"]</ckanban-replies> (before the result line, if any). The board hides the block and shows buttons; a tap sends that text as the user's message. Leave it out when the answer needs real typing, when you ask with ask_questions, and when nothing waits on the user.";
 
 pub static REPLY_RULE: LazyLock<String> = LazyLock::new(|| cat!("# How to write your reply\n", *WRITING_RULE, "\n", QUICK_REPLIES_RULE));
 
@@ -769,8 +769,12 @@ pub const FILE_LINK_RULE: &str = "When you point the user to a file, write its p
 /// only for those places; elsewhere it is refused.
 pub const SEND_FILE_RULE: &str = "To show the user a file right in this ticket's chat (a PDF to check, a photo), call send_file with its path in the outputs folder or this ticket's folder: it shows there as a photo or a file card they open, also on a phone. send_file works only in a ticket's run and a ticket's chat, so only plan a step like \"show the file in the ticket chat (send_file)\" for those.";
 
+/// Messages for other people go through a Send card (`tickets::send_cards`). Advice, not a gate: a run may send without.
+pub const MESSAGE_CARD_RULE: &str = "When a message to someone else is ready (WhatsApp, Slack, email, any chat) and the user hasn't already asked for it to go out, prefer to show it with offer_message: the user gets a card with the exact text and sends, edits or turns it down with one tap, also from their phone. Don't quote the text in your reply as well, and don't add quick replies for sending it. When they press Send you get a message with the approved text: send exactly that, once, then read it back and call update_message. A message they already told you to send just goes out, and so do posts a schedule makes. Use kind status only for a short progress reply in a Slack thread; prices, money, promised dates and a first message to someone new are always kind message.";
+
+/// What a ticket's run and chat are told about showing things to the user: files, and messages for others.
 pub fn review_file_rule(output_dir: &str) -> String {
-    format!("When you ask the user to read or review a file, also copy it into {output_dir} (keep the original where it is) and say it is in the Outputs tab. {FILE_LINK_RULE} {SEND_FILE_RULE}")
+    format!("When you ask the user to read or review a file, also copy it into {output_dir} (keep the original where it is) and say it is in the Outputs tab. {FILE_LINK_RULE} {SEND_FILE_RULE} {MESSAGE_CARD_RULE}")
 }
 
 pub fn deliverable_rule(output_dir: &str) -> String {

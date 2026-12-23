@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ckanban.dev/contracts/schemas/always-ok.schema.json",
+  "title": "AlwaysOk",
+  "description": "always-ok.json (data folder root): what goes out without asking the user, status replies in one Slack thread each. Pretty JSON, 2-space indent, final newline, atomic; written by tickets/send_cards.rs. Only the user adds a line. A file that is not an array reads as empty.",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "additionalProperties": true,
+    "required": [
+      "id",
+      "kind",
+      "where",
+      "to",
+      "slack",
+      "board",
+      "ticketId",
+      "at",
+      "used"
+    ],
+    "properties": {
+      "where": {
+        "type": "string"
+      },
+      "to": {
+        "type": "string"
+      },
+      "place": {
+        "type": "string"
+      },
+      "board": {
+        "type": "string"
+      },
+      "ticketId": {
+        "type": "string"
+      },
+      "id": {
+        "type": "string",
+        "pattern": "^ok_"
+      },
+      "kind": {
+        "const": "status"
+      },
+      "slack": {
+        "type": "object",
+        "required": [
+          "channel",
+          "thread"
+        ],
+        "properties": {
+          "channel": {
+            "type": "string"
+          },
+          "thread": {
+            "type": "string"
+          }
+        }
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "lastAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "used": {
+        "type": "integer",
+        "minimum": 0
+      }
+    }
+  }
+}

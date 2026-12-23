@@ -29,7 +29,7 @@ import { IdeasChip } from "../ideas/IdeasChip";
 import { aiWaitLine, cardFamily, cardNote, folderShareText, folderWaitPill, familyLineText, partChip, cardHuddleLine, HUDDLE_WAIT, waitsForHuddle, HUDDLE_WORKING, huddleLineText, familyWorkingNames, finishMark, foldChips, previewShown, taskCount, tryLine, signInError, stepAge, stepsShown, stepsText, type FinishMark } from "./cardState";
 import { boardColumnOf } from "./columns";
 import { ASKED_IN_WORDS } from "./attentionGoal";
-import { needAction, needKind } from "./needMe";
+import { messageLine, needAction, needKind } from "./needMe";
 import { shapeChip } from "../chat/shapeText";
 import { usePhone } from "../../hooks/usePhone";
 import { ChatTeammate, ClaudeFace } from "../chat/ConvTurn";
@@ -402,6 +402,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   // Asked in words: its last message, below, is the question.
   const asked = att?.kind === "questions" && ASKED_IN_WORDS.has(att.label) && !!last && !signIn;
   const needsDetail = question || !asked && att && desk.state === "needs" && desk.note && (att.kind === "blocked" || att.kind === "questions");
+  const message = messageLine(ticket);
   const footDesk = taskProgress ? { ...desk, state: "working" as const, word: "Working", note: taskProgress } : desk;
   const stalled = !!limit && !dragging && stallWait(ticket);
   const action = dragging ? null
@@ -451,7 +452,9 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
       {aiWait && (
         <div className="card-ai-wait" title={aiWait}><ClockIcon size={12} strokeWidth={1.8} /><span>{aiWait}</span></div>
       )}
-      {!aiWait && (needsDetail ? (
+      {!aiWait && (message ? (
+        <div className="card-last card-message" title={message} id={a11yId && `${a11yId}-line`}>{message}</div>
+      ) : needsDetail ? (
         <div className="card-note" id={a11yId && `${a11yId}-line`}>{question || attWhy || desk.note}</div>
       ) : tryIt && (!att || att.kind === "review") ? (
         <div className={`card-try${tryIt.warn ? " warn" : ""}`} title={tryIt.text}>

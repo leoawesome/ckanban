@@ -12,6 +12,7 @@ use super::family::{ask_closed, feature_rows, form_closed};
 use super::store::BoardList;
 use super::text::{clip, js_trim};
 use super::ticket::Tk;
+use crate::tickets::send_cards;
 
 pub const STUCK_ON_QUESTIONS: &str = "there are questions for you";
 
@@ -273,6 +274,13 @@ fn own_attention(t: &Tk, s: Option<&Value>, running: bool, o: &Opts) -> Option<A
     if truthy(t.get("stalled")) && running {
         let st = t.get("stalled");
         return Some(Attention::new("stalled", format!("Stalled · no output for {} min", num_text(get(st, "minutes"))), or_empty(get(st, "at"))));
+    }
+    // A message for someone else waits for the user's Send, also while the run goes on.
+    if let Some(label) = send_cards::waiting_label(&t.json, running) {
+        return Some(Attention::new("questions", label, since));
+    }
+    if send_cards::on_its_way(&t.json) {
+        return None;
     }
     let closed_ask = get_str(t.get("plan"), "reason") == Some(STUCK_ON_QUESTIONS) && ask_closed(t);
     if t.plan_state() == Some("stuck") && (!o.plan_complete.unwrap_or(false) || t.main) && !closed_ask {

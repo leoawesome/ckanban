@@ -16,13 +16,14 @@ use serde_json::{Value, json};
 use super::core::{HelperCore, OutBody};
 use super::messages::NewMessage;
 use super::notify_settings::kind_on;
-use super::waits::{NewWait, rs, sign_in_identity, wait_identity};
+use super::waits::{NewWait, rs, send_identity, sign_in_identity, wait_identity};
 use crate::bus::BusEvent;
 use crate::index::attention::{step_wait, ticket_attention, tracking_on, tracking_quiet};
 use crate::index::family::{feature_rows, form_closed};
 use crate::index::store::BoardList;
 use crate::index::ticket::Tk;
 use crate::runs::js;
+use crate::tickets::send_cards;
 
 pub const DEBOUNCE_MS: f64 = 5000.0;
 pub const CLAUDE_MESSAGE_MAX: usize = 200;
@@ -98,6 +99,10 @@ struct WatchState {
     dirty: Vec<String>,
     events: Vec<Arc<BusEvent>>,
     started: bool,
+    /// Messages the user sent from an alert whose outcome isn't known yet, by "board/ticket/card" (`send_alerts.rs`).
+    from_alert: HashSet<String>,
+    /// The ones that went out since the last tick, for a "Sent" alert.
+    went_out: Vec<super::send_alerts::WentOut>,
 }
 
 pub struct Watcher {
@@ -155,6 +160,10 @@ impl Watcher {
                     let id = t.get("id").and_then(Value::as_str).unwrap_or("").to_string();
                     let mut st = self.st.lock();
                     add_dirty(&mut st.dirty, format!("{profile}/{id}"));
+                    if let Some(t) = t.as_object() {
+                        let WatchState { from_alert, went_out, .. } = &mut *st;
+                        super::send_alerts::follow(&profile, &id, t, from_alert, went_out);
+                    }
                     if js::truthy(t.get("tool")) {
                         drop(st);
                         if let Some(main) = main_ticket_of(&self.core.board.list(&profile), &id) {
@@ -247,6 +256,23 @@ impl Watcher {
             w.label = att.label.clone();
             return Some(w);
         }
+        // Messages for someone else that wait for the user's Send.
+        if att.kind == "questions"
+            && send_cards::waiting_label(&t.json, running).as_deref() == Some(att.label.as_str())
+            && let Some(cards) = send_cards::waiting_key(&t.json)
+        {
+            return Some(NewWait {
+                board: slug.into(),
+                ticket_id: id.into(),
+                kind: att.kind.clone(),
+                identity: send_identity(&cards),
+                question: super::send_alerts::question(&t.json, &att.label),
+                label: att.label.clone(),
+                since: att.since.clone(),
+                urgent: false,
+                why: None,
+            });
+        }
         let form = if att.kind == "questions" { open_form(&t, s.as_ref()) } else { None };
         let ask = form.as_ref().filter(|f| !f.is_empty()).and_then(|_| s.as_ref().and_then(|s| s.get("openAsk")).cloned());
         Some(NewWait {
@@ -304,6 +330,8 @@ impl Watcher {
                 let asks = self.step_asks(&slug, &id);
                 {
                     let mut st = self.st.lock();
+                    let WatchState { from_alert, went_out, .. } = &mut *st;
+                    super::send_alerts::follow(&slug, &id, &t.json, from_alert, went_out);
                     let key = format!("{slug}/{id}");
                     if tracking_quiet(t) {
                         st.tracked.insert(key.clone());
@@ -376,6 +404,11 @@ impl Watcher {
         }
         let settings = self.core.settings();
         fire.into_iter().filter(|w| kind_on(&settings, &w.kind) && self.core.board.ticket(&w.board, &w.ticket_id).is_some() && self.core.board.has_profile(&w.board)).collect()
+    }
+
+    /// Messages sent from an alert that went out since the last call.
+    pub fn went_out(&self) -> Vec<super::send_alerts::WentOut> {
+        std::mem::take(&mut self.st.lock().went_out)
     }
 
     /// Tracking only, per look: remembers a quiet tracked ticket; when the user or the AI turns tracking off, what it

@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ckanban.dev/contracts/schemas/sent-message.schema.json",
+  "title": "SentMessage",
+  "description": "One line of sent-messages.jsonl (data folder root): a message that went out from a card (offer_message), on any board. Appended by tickets/send_cards.rs, never rewritten.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "id",
+    "at",
+    "board",
+    "ticketId",
+    "title",
+    "to",
+    "where",
+    "text",
+    "via",
+    "files"
+  ],
+  "properties": {
+    "id": {
+      "type": "string"
+    },
+    "board": {
+      "type": "string"
+    },
+    "ticketId": {
+      "type": "string"
+    },
+    "title": {
+      "type": "string"
+    },
+    "to": {
+      "type": "string"
+    },
+    "where": {
+      "type": "string"
+    },
+    "place": {
+      "type": "string"
+    },
+    "text": {
+      "type": "string"
+    },
+    "approvedText": {
+      "type": "string"
+    },
+    "at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "link": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "via": {
+      "enum": [
+        "ticket",
+        "phone",
+        "alert",
+        "always",
+        "none"
+      ]
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "edited": {
+      "const": true
+    }
+  }
+}

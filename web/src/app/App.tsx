@@ -18,7 +18,7 @@ import { HeaderMenu, type MenuItem } from "./HeaderMenu";
 import { ThemePicker } from "./ThemePicker";
 import { boardTags, hasTags, parseSearch, tagStyle } from "../features/board/tagText";
 
-import { BoardIcon, MemoryIcon, MoreIcon, AtIcon, BellIcon, BugIcon, ChatIcon, ClockIcon, CloseIcon, DeviceIcon, DevicesIcon, GlobeIcon, FolderIcon, InboxIcon, SlidersIcon, KeyboardIcon, LinkIcon, LoopIcon, Logo, PlugIcon, PlusIcon, SearchIcon, TeamIcon, TerminalIcon } from "../components/icons";
+import { BoardIcon, MemoryIcon, MoreIcon, AtIcon, BellIcon, BugIcon, ChatIcon, ClockIcon, CloseIcon, DeviceIcon, DevicesIcon, GlobeIcon, FolderIcon, InboxIcon, SlidersIcon, KeyboardIcon, LinkIcon, LoopIcon, Logo, PlugIcon, PlusIcon, SearchIcon, SendIcon, TeamIcon, TerminalIcon } from "../components/icons";
 import { type InboxHelper } from "../features/helper/Inbox";
 import { InboxPage } from "../features/helper/InboxPage";
 import type { SnoozeLength } from "../lib/snooze";
@@ -76,6 +76,7 @@ import { ProfileDialog } from "../features/settings/ProfileDialog";
 import { BoardSettingsDialog } from "../features/settings/BoardSettingsDialog";
 import { SchedulesPage } from "../features/schedules/SchedulesPage";
 import { SnippetsDialog } from "../features/board/SnippetsDialog";
+import { SentMessagesDialog } from "../features/board/SentMessagesDialog";
 import { OPEN_SNIPPETS_EVENT } from "../features/board/snippets";
 import { FindLinksDialog } from "../features/ticket/FindLinksDialog";
 import { BoardPicker } from "./BoardPicker";
@@ -367,6 +368,7 @@ export function App() {
     setRoutine("schedules");
   }, []);
   const [snippetsOpen, setSnippetsOpen] = useState(false);
+  const [sentOpen, setSentOpen] = useState(false);
   useEffect(() => {
     const on = () => setSnippetsOpen(true);
     window.addEventListener(OPEN_SNIPPETS_EVENT, on);
@@ -1133,6 +1135,7 @@ export function App() {
         title: "Reusable prompt text: type @name in a ticket or the chat to insert it",
       },
     ] : []),
+    { label: "Sent messages", icon: <SendIcon />, onSelect: () => setSentOpen(true), title: "What your teammates sent for you, and what goes out without asking" },
     {
       label: "Connections", hint: "G then C", icon: <PlugIcon />, onSelect: () => showPhoneTab("connections"),
       title: menuTabSays(mcpAttention, 0, null) ?? "Services your teammates can use, like Notion or Linear",
@@ -1295,6 +1298,7 @@ export function App() {
     { id: "devices", label: "Devices", icon: <DevicesIcon size={14} />, hint: "who uses each shared device", run: () => setDevicesOpen(true) },
     { id: "browsers", label: "Browsers", icon: <GlobeIcon size={14} />, hint: "board browsers, sign in, pick each board's", run: () => setBrowsersOpen(true) },
     ...(profile ? [{ id: "snippets", label: "Snippets", icon: <AtIcon size={14} />, run: () => setSnippetsOpen(true) }] : []),
+    { id: "sent-messages", label: "Sent messages", icon: <SendIcon size={14} />, hint: "what went out, and what is always OK", run: () => setSentOpen(true) },
     ...(profile ? [{ id: "find-links", label: "Find links", icon: <LinkIcon size={14} />, hint: "tickets that belong together", run: () => setFindLinksOpen(true) }] : []),
     { id: "usage", label: "Usage", keys: goKeys("usage"), run: () => setUsageRequest({ at: Date.now() }) },
     ...(profile ? [{ id: "settings", label: "Board settings", keys: goKeys("settings"), icon: <SlidersIcon size={14} />, run: () => showPhoneTab("settings") }] : []),
@@ -1676,6 +1680,14 @@ export function App() {
             if (hit.board !== slug && !switchBoard(hit.board)) return;
             requestChatJump({ board: hit.board, ticket: hit.ticketId, openIn, uuid: hit.uuid, query });
             openTicket(openIn, hit.board);
+          }} />
+      )}
+      {sentOpen && (
+        <SentMessagesDialog onClose={() => setSentOpen(false)}
+          onOpenTicket={(board, id) => {
+            if (board !== slug && !switchBoard(board)) return;
+            setSentOpen(false);
+            openTicket(id, board);
           }} />
       )}
       {snippetsOpen && profile && <SnippetsDialog profile={profile} onClose={() => setSnippetsOpen(false)} />}

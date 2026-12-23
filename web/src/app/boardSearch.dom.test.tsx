@@ -233,7 +233,7 @@ test("the dock names activity and failures, the ⋯ menu flags Connections, and 
     document.querySelector<HTMLButtonElement>('.silver-header .header-menu .more-btn')!.click();
     expect((await find(".menu-item .need-chip")).textContent).toBe("1 to fix");
     expect([...document.querySelectorAll(".header-menu-list :is(.menu-label, .theme-picker-label)")].map((l) => l.textContent))
-      .toEqual(["Snippets", "Connections", "Phone access", "Notifications", "Keyboard shortcuts", "Report a bug", "Theme"]);
+      .toEqual(["Snippets", "Sent messages", "Connections", "Phone access", "Notifications", "Keyboard shortcuts", "Report a bug", "Theme"]);
     window.happyDOM.setInnerWidth(390);
     const team = await find(".pn-item:nth-child(3)");
     expect([team.textContent, team.getAttribute("aria-label")]).toEqual(["Team", null]);

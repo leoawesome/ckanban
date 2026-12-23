@@ -325,6 +325,8 @@ pub struct RunLoop {
     pub(super) guest_jobs: Mutex<HashMap<String, super::guest::Slot>>,
     /// The latest try of each ticket that waits for the online copy, by "slug/id" (`online_wait.rs`).
     pub(super) online_tries: Mutex<HashMap<String, super::online_wait::Try>>,
+    /// The tickets with an approved message on its way to their AI (`send_cards.rs`).
+    pub(super) send_due: super::send_cards::Due,
 }
 
 /// A notice only on this Mac: (title, body, board, ticket a click opens).
@@ -433,6 +435,7 @@ impl RunLoop {
             team: std::sync::OnceLock::new(),
             guest_jobs: Mutex::new(HashMap::new()),
             online_tries: Mutex::new(HashMap::new()),
+            send_due: Default::default(),
             work_now: Mutex::new(None),
         })
     }

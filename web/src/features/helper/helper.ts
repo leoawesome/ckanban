@@ -37,6 +37,7 @@ export interface HelperStatus {
   today?: { checks: number; costUsd: number };
 }
 
+import { takeCardFromHash } from "../chat/sendCards";
 import { readFromHash, type Message } from "./helperText";
 export type { Message, MessageItem, MessageLevel, MessageSend } from "./helperText";
 
@@ -112,6 +113,7 @@ export const READ_TAKEN = "ck:read-taken";
  * The bell isn't set from this answer: it races the seen call, and messages.updated brings the settled number.
  */
 export function takeReadFromHash() {
+  takeCardFromHash();
   const r = readFromHash(location.hash);
   if (!r) return;
   history.replaceState({ ...history.state, ckAlertLink: true }, "", r.hash);

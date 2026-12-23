@@ -45,7 +45,7 @@ pub fn normalize(raw: &Value, base: &Value) -> Result<Value, String> {
     if let Some(f @ ("auto" | "ntfy" | "json")) = r.get("format").and_then(Value::as_str) {
         o.insert("format".into(), f.into());
     }
-    for k in ["mac", "helper", "push", "webhookOn"] {
+    for k in ["mac", "helper", "push", "webhookOn", "sendFromAlerts"] {
         if let Some(b) = r.get(k).and_then(Value::as_bool) {
             o.insert(k.into(), b.into());
         }
@@ -111,6 +111,12 @@ pub fn channel_enabled(s: &Value, name: &str) -> bool {
         "webhook" => s.get("webhookUrl").and_then(Value::as_str).is_some_and(|u| !u.is_empty()) && b(s, "webhookOn"),
         _ => false,
     }
+}
+
+/// A phone's alert about a message carries Send and Edit. Off unless the file says so: on some phones it may work while
+/// the phone is locked, which is the user's choice.
+pub fn send_from_alerts(s: &Value) -> bool {
+    b(s, "sendFromAlerts")
 }
 
 /// Channels that are on, in order.

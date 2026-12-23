@@ -31,6 +31,8 @@ export const DownloadIcon = (p: IconProps) => svg(<path d="M8 2.5v7.5M4.8 7l3.2 
 export const LinkIcon = (p: IconProps) => svg(<path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2.1-2.1a2.6 2.6 0 0 0-3.7-3.7l-.8.8M9.2 6.8a2.6 2.6 0 0 0-3.7 0L3.4 8.9a2.6 2.6 0 0 0 3.7 3.7l.8-.8" />, p);
 export const ClipIcon = (p: IconProps) => svg(<path d="M12.5 7.5l-4.6 4.6a3 3 0 0 1-4.2-4.2l4.9-4.9a2 2 0 0 1 2.8 2.8L6.6 10.6a1 1 0 0 1-1.4-1.4l4.3-4.3" />, p);
 export const HashIcon = (p: IconProps) => svg(<path d="M6.3 2.5l-1.3 11M11 2.5l-1.3 11M3 6h10.5M2.5 10H13" />, p);
+/** A paper plane: messages that went out. */
+export const SendIcon = (p: IconProps) => svg(<><path d="M14 2L1.8 6.6l4.9 2.7L14 2z" /><path d="M14 2L9.4 14.2 6.7 9.3" /></>, p);
 export const FileIcon = (p: IconProps) => svg(<><path d="M9 2H4.8c-.7 0-1.3.6-1.3 1.3v9.4c0 .7.6 1.3 1.3 1.3h6.4c.7 0 1.3-.6 1.3-1.3V5.5L9 2z" /><path d="M9 2v3.5h3.5" /></>, p);
 export const FileTextIcon = (p: IconProps) => svg(<><path d="M9 2H4.8c-.7 0-1.3.6-1.3 1.3v9.4c0 .7.6 1.3 1.3 1.3h6.4c.7 0 1.3-.6 1.3-1.3V5.5L9 2z" /><path d="M9 2v3.5h3.5M5.8 8.5h4.4M5.8 11h4.4" /></>, p);
 export const FileCodeIcon = (p: IconProps) => svg(<><path d="M9 2H4.8c-.7 0-1.3.6-1.3 1.3v9.4c0 .7.6 1.3 1.3 1.3h6.4c.7 0 1.3-.6 1.3-1.3V5.5L9 2z" /><path d="M6.8 8.3L5.5 9.8l1.3 1.5M9.2 8.3l1.3 1.5-1.3 1.5" /></>, p);

@@ -54,15 +54,47 @@ self.addEventListener("push", (e) => {
   } catch {
     data = { body: e.data ? e.data.text() : "" };
   }
+  const send = data.send && typeof data.send === "object" ? data.send : null;
   e.waitUntil(badgeFrom(data).then(() => self.registration.showNotification(data.title || "ckanban", {
     body: data.body || "A ticket needs you",
     tag: data.tag || undefined,
     renotify: !!data.tag,
     icon: "/icon-192.png",
     badge: "/icon-192.png",
-    data: { url: data.url || "/", messageId: data.messageId || null },
+    // Send and Edit only where the whole text shows above them: Android's opened alert. A Mac's cuts the text off, and
+    // an iPhone's has no buttons; there a tap opens the ticket's card.
+    ...(send && send.buttons && /Android/.test(self.navigator ? self.navigator.userAgent : "") ? { actions: [{ action: "send", title: "Send" }, { action: "edit", title: "Edit" }] } : {}),
+    data: { url: data.url || "/", messageId: data.messageId || null, ...(send ? { send } : {}) },
   })));
 });
+
+// The user's answer to a message's card on the board. The version is the one the alert showed: a card that was changed,
+// withdrawn or sent since then sends nothing, and the board says why.
+async function answerCard(send, what) {
+  try {
+    const path = [send.board, "tickets", send.ticketId, "send-cards", send.id, what].map(encodeURIComponent).join("/");
+    const res = await fetch(`/api/profiles/${path}`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(what === "send" ? { version: send.version, via: "alert" } : {}),
+    });
+    if (res.ok) return { ok: true };
+    const b = await res.json().catch(() => null);
+    return { ok: false, why: (b && b.error) || "The board didn't answer. Open the ticket to see if it went out." };
+  } catch {
+    return { ok: false, why: "The board can't be reached. Open the ticket to see if it went out." };
+  }
+}
+
+// Send, or Undo right after it, tapped on an alert. The new alert takes the old one's place.
+async function sendFromAlert(n, what) {
+  const { send } = n.data;
+  const show = (title, body, actions = []) => self.registration.showNotification(title, {
+    body, tag: n.tag, icon: "/icon-192.png", badge: "/icon-192.png", actions, silent: true, data: n.data,
+  });
+  const r = await answerCard(send, what);
+  if (!r.ok) return show(`Message to ${send.to}`, r.why);
+  if (what === "undo") return show(`Not sent to ${send.to}`, "The message waits in its ticket.");
+  return show(`Sending to ${send.to}`, "Goes out in 10 seconds.", [{ action: "undo", title: "Undo" }]);
+}
 
 // Tap: the link's page (the message's page, or for an urgent alert about one ticket that ticket with "?read=<id>"),
 // on this board's own address (the link may name another one, e.g. the Mac's localhost). A stored message whose link
@@ -70,11 +102,19 @@ self.addEventListener("push", (e) => {
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
   const data = e.notification.data || {};
+  if (data.send && (e.action === "send" || e.action === "undo")) {
+    e.waitUntil(sendFromAlert(e.notification, e.action));
+    return;
+  }
   let hash = "";
   try {
     hash = new URL(data.url, location.origin).hash;
   } catch {}
-  if (data.messageId && !/^#\/~messages\/|\?read=/.test(hash)) hash = `#/~messages/${encodeURIComponent(data.messageId)}`;
+  // A message's card: its ticket, with the text open to change after Edit.
+  if (data.send) {
+    const q = new URLSearchParams({ card: data.send.id, ...(e.action === "edit" ? { edit: "1" } : {}), ...(data.messageId ? { read: data.messageId } : {}) });
+    hash = `#/${encodeURIComponent(data.send.board)}/${encodeURIComponent(data.send.ticketId)}?${q}`;
+  } else if (data.messageId && !/^#\/~messages\/|\?read=/.test(hash)) hash = `#/~messages/${encodeURIComponent(data.messageId)}`;
   // ?from=notif: the app launched by this tap puts the board under the message, so Back lands there (App.tsx).
   const target = `${location.origin}/?from=notif${hash}`;
   e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (list) => {

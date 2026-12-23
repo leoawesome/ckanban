@@ -132,7 +132,7 @@ export function MoreSheet({ items, footer, onClose, label, children }: SheetProp
 }
 
 /** Menu's items in order: the tiles, then the rows under Settings (the theme picker sits before the last one). */
-export const PHONE_MENU_TILES = ["Terminal", "Files", "Schedules", "Memory", "Connections"];
+export const PHONE_MENU_TILES = ["Terminal", "Files", "Schedules", "Memory", "Connections", "Sent messages"];
 export const PHONE_MENU_ROWS = ["Board settings", "Notifications", "Report a bug"];
 
 /** The bottom bar's Menu: plan usage on top, then tiles, settings and the version. An item missing from `items` (no board open) is left out. */

@@ -307,6 +307,14 @@ impl HelperCore {
             let was_urgent = existed && before.as_ref().is_some_and(|b| rb(b, "urgent"));
             (st.waits.add_seen(&w, false, None, seen), existed, was_urgent)
         };
+        // A message to send is shown whole, with its Send: nobody has to word or group it first. At night it waits like
+        // any other question.
+        if super::waits::send_cards_of(&w.identity).is_some() && self.night_hold(&settings).is_none() {
+            if ro(&rec, "toldAt").is_none() {
+                self.send_message_alerts(&rec, &settings).await;
+            }
+            return rec;
+        }
         if self.active(&settings) {
             if !existed {
                 self.emit(&rec, if w.kind == "message" { Reason::Message } else { Reason::New });

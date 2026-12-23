@@ -156,6 +156,7 @@ pub fn wanted(method: &str, path: &str) -> bool {
         ("POST", ["attachments"]) | ("GET", ["attachments", _]) | ("GET", ["attachments", _, "info"]) => true,
         ("PUT", ["avatars", _, "teammate"]) | ("GET", ["avatars"]) | ("PUT" | "DELETE", ["avatars", _]) | ("PUT", ["avatars", "claude" | "codex" | "gemini" | "grok", "name"]) => true,
         ("GET" | "POST", ["snippets"]) | ("PATCH" | "DELETE", ["snippets", _]) => true,
+        ("GET", ["sent-messages" | "always-ok"]) | ("DELETE", ["always-ok", _]) => true,
         ("POST", ["tickets", "lookup"]) => true,
         ("POST", ["profiles"]) | ("PATCH" | "DELETE", ["profiles", _]) => true,
         ("POST", ["profiles", _, "tickets"]) | ("PATCH" | "DELETE", ["profiles", _, "tickets", _]) => true,
@@ -344,6 +345,7 @@ impl Writes {
             "attachments" => self.attachments(req, &p),
             "avatars" => self.avatars(req, &p),
             "snippets" => self.snippets(req, &p),
+            "sent-messages" | "always-ok" => self.sent_messages(req, &p).unwrap_or_else(err),
             "tickets" => match body(req) {
                 Ok(b) => {
                     let (status, v) = crate::index::lookup::answer(&self.reads.index, &b);
@@ -2064,6 +2066,25 @@ impl Writes {
         match r {
             Ok(m) => Reply::Json(200, Value::Object(m)),
             Err(e) => err(e),
+        }
+    }
+
+    /// What went out to other people, a page at a time, and what goes out without asking (`send_cards.rs`). A run may
+    /// take an Always OK away; only the user's own tap on a card adds one.
+    fn sent_messages(&self, req: &Req, p: &[&str]) -> Result<Reply, Refusal> {
+        use super::send_cards as sc;
+        let root = self.root();
+        match (req.method.as_str(), p) {
+            ("GET", ["sent-messages"]) => {
+                let n = |k: &str| param(&req.query, k).and_then(|v| v.parse::<u64>().ok());
+                let page = sc::record_page(&root, n("before"), n("limit").map_or(sc::PAGE, |l| l.min(1000) as usize));
+                page.map(|v| Reply::Json(200, v)).map_err(|e| (500, format!("The sent messages can't be read: {e}")))
+            }
+            ("GET", _) => Ok(Reply::Json(200, Value::Array(sc::rules(&root)))),
+            _ => {
+                req.no_strangers("Removing an Always OK")?;
+                sc::remove_rule(&self.tickets, &root, p[1]).map(|v| Reply::Json(200, v))
+            }
         }
     }
 

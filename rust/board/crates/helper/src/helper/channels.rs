@@ -168,6 +168,10 @@ pub fn push_payload(n: &Value) -> Map<String, Value> {
 
 /// The phone push payload: a tap opens tap_url's page (sw.js), the one line below the title.
 pub fn payload_of(m: &Map<String, Value>) -> Value {
+    // A message waiting for the user's Send: its whole text, with the buttons (sw.js) where a tap can send it.
+    if let Some(send) = m.get("send").filter(|s| s.is_object()) {
+        return json!({ "title": m.get("title"), "body": m.get("body"), "url": m.get("url"), "tag": m.get("tag"), "messageId": m.get("messageId"), "send": send });
+    }
     let mut p = if truthy(m.get("notify")) {
         push_payload(&legacy(m))
     } else {

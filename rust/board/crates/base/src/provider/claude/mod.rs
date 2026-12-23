@@ -72,6 +72,9 @@ pub fn launch_options(s: &RunSetup) -> (Vec<String>, BTreeMap<String, String>) {
     (run_args(s, connectors.disallowed, connectors.selected), run_env(s, connectors.env))
 }
 
+/// Slack's "send a message" tools, whatever the connection is called; not its drafts or scheduled messages.
+const SLACK_SEND: &str = "^mcp__.*[sS]lack.*__(slack_)?(send|post)_message$";
+
 fn run_args(s: &RunSetup, denied: Vec<String>, selected: Option<Vec<String>>) -> Vec<String> {
     let mut disallowed = Vec::new();
     if s.no_commands {
@@ -99,6 +102,20 @@ fn run_args(s: &RunSetup, denied: Vec<String>, selected: Option<Vec<String>>) ->
         hooks["PreToolUse"].as_array_mut().expect("board PreToolUse hooks").push(json!({
             "matcher": "^mcp__claude_ai_", "hooks": [{"type":"command", "command":command}]
         }));
+    }
+    // A ticket's own run: a Slack message is looked at right before it goes out, in case the user approved another text
+    // for that very place (`tickets::send_cards::check`). A check that can't run lets the message go.
+    if s.identity.ticket.is_some() && s.tools.is_some() && !s.no_commands {
+        if let Some(exe) = std::env::current_exe().ok().and_then(|p| p.to_str().map(|p| format!("'{}'", p.replace('\'', "'\\''")))) {
+            let settings = narrow.settings.get_or_insert_default();
+            let hooks = settings.entry("hooks").or_insert_with(|| json!({}));
+            if hooks["PreToolUse"].is_null() {
+                hooks["PreToolUse"] = json!([]);
+            }
+            hooks["PreToolUse"].as_array_mut().expect("board PreToolUse hooks").push(json!({
+                "matcher": SLACK_SEND, "hooks": [{"type":"command", "command": format!("{exe} --check-send"), "timeout": 10}]
+            }));
+        }
     }
     disallowed.extend(narrow.denied);
     let (session_id, resume) = match &s.conversation {

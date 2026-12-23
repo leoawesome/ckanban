@@ -518,6 +518,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
             eprintln!("ckanban-rs: personal bots unavailable until next start: {e}");
         }
         r.recover();
+        r.recover_sends();
         (ready && rollback && !moving::done(&folder), desks)
     })
     .await.map_err(|e| e.to_string())?;
@@ -801,6 +802,9 @@ fn start_run_timers(core: &Arc<Core>, runs: &Arc<RunLoop>, ops: Arc<TicketOps>, 
         }
     });
     core.on_stop("follow-up-looks", move || looks.abort());
+    // The user's Send on a message, once its Undo is over: looks only at the tickets that have one on its way.
+    let r = runs.clone();
+    every("send-cards", tick_ms.unwrap_or(500).min(500), Arc::new(move || r.sends_tick()));
     // Runs past their late point get their one note, and features at work their time.
     let r = runs.clone();
     every("late-runs", tick_ms.unwrap_or(30_000), Arc::new(move || {

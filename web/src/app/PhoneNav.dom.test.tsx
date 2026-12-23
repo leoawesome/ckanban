@@ -13,11 +13,11 @@ let root: ReturnType<typeof createRoot>;
 afterEach(() => act(() => root.unmount()));
 const click = (selector: string) => act(() => host.querySelector<HTMLButtonElement>(selector)!.click());
 const labels = (selector: string) => Array.from(host.querySelectorAll(selector), (el) => el.textContent);
-const tiles = ["Terminal", "Files", "Schedules", "Connections"];
+const tiles = ["Terminal", "Files", "Schedules", "Connections", "Sent messages"];
 const boardOnly = ["Terminal", "Files", "Schedules", "Board settings", "Snippets"];
-const every = [...boardOnly, "Connections", "Phone access", "Notifications", "Keyboard shortcuts", "Report a bug"];
+const every = [...boardOnly, "Connections", "Sent messages", "Phone access", "Notifications", "Keyboard shortcuts", "Report a bug"];
 
-test("Menu: plan usage on top, then its 8 items in order and the version, nothing else", () => {
+test("Menu: plan usage on top, then its 9 items in order and the version, nothing else", () => {
   root = createRoot(host);
   const calls: string[] = [];
   const items = every.map((label) => ({ label, onSelect: () => calls.push(label), badge: label === "Schedules" ? "2 failed" : null }));
@@ -37,7 +37,7 @@ test("Menu without a board leaves out what needs one", () => {
   root = createRoot(host);
   const items = every.filter((l) => !boardOnly.includes(l)).map((label) => ({ label, onSelect() {} }));
   act(() => root.render(createElement(PhoneMenu, { items, usage: null, onClose() {} })));
-  expect(labels(".sheet-label")).toEqual(["Connections", "Notifications", "Report a bug"]);
+  expect(labels(".sheet-label")).toEqual(["Connections", "Sent messages", "Notifications", "Report a bug"]);
 });
 
 for (const label of ["Chat actions", "Add"]) {

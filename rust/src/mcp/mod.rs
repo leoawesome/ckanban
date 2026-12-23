@@ -18,6 +18,7 @@ mod memory;
 mod proposals;
 mod reads;
 mod schedules;
+pub mod send_cards;
 mod text;
 mod tickets;
 mod workflow;
@@ -370,6 +371,9 @@ async fn run_tool(name: &str, a: &Value, cx: &Ctx) -> R<String> {
         return r;
     }
     if let Some(r) = family::run(name, a, cx).await {
+        return r;
+    }
+    if let Some(r) = send_cards::run(name, a, cx).await {
         return r;
     }
     if let Some(r) = forms::run(name, a, cx).await {
@@ -732,7 +736,7 @@ mod tests {
     #[test]
     fn tools_json_is_complete() {
         let list: Vec<Value> = serde_json::from_str(TOOLS_JSON).unwrap();
-        assert_eq!(list.len(), 89);
+        assert_eq!(list.len(), 92);
         assert!(["update_board", "restart_board", "run_control"].iter().all(|n| known_tool(n)));
         let own: Vec<Value> = serde_json::from_str(&format!("[{}]", own_tools_list(true))).unwrap();
         assert_eq!(own, list, "a run sees every tool");

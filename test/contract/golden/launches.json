@@ -21,6 +21,20 @@
           "--settings",
           {
             "json": {
+              "hooks": {
+                "PreToolUse": [
+                  {
+                    "matcher": "^mcp__.*[sS]lack.*__(slack_)?(send|post)_message$",
+                    "hooks": [
+                      {
+                        "type": "command",
+                        "command": "'<server>' --check-send",
+                        "timeout": 10
+                      }
+                    ]
+                  }
+                ]
+              },
               "skillOverrides": {
                 "code-review": "user-invocable-only",
                 "security-review": "user-invocable-only",
@@ -129,6 +143,20 @@
           "--settings",
           {
             "json": {
+              "hooks": {
+                "PreToolUse": [
+                  {
+                    "matcher": "^mcp__.*[sS]lack.*__(slack_)?(send|post)_message$",
+                    "hooks": [
+                      {
+                        "type": "command",
+                        "command": "'<server>' --check-send",
+                        "timeout": 10
+                      }
+                    ]
+                  }
+                ]
+              },
               "skillOverrides": {
                 "code-review": "user-invocable-only",
                 "security-review": "user-invocable-only",
@@ -235,6 +263,20 @@
           "--settings",
           {
             "json": {
+              "hooks": {
+                "PreToolUse": [
+                  {
+                    "matcher": "^mcp__.*[sS]lack.*__(slack_)?(send|post)_message$",
+                    "hooks": [
+                      {
+                        "type": "command",
+                        "command": "'<server>' --check-send",
+                        "timeout": 10
+                      }
+                    ]
+                  }
+                ]
+              },
               "skillOverrides": {
                 "code-review": "user-invocable-only",
                 "security-review": "user-invocable-only",
@@ -343,6 +385,20 @@
           "--settings",
           {
             "json": {
+              "hooks": {
+                "PreToolUse": [
+                  {
+                    "matcher": "^mcp__.*[sS]lack.*__(slack_)?(send|post)_message$",
+                    "hooks": [
+                      {
+                        "type": "command",
+                        "command": "'<server>' --check-send",
+                        "timeout": 10
+                      }
+                    ]
+                  }
+                ]
+              },
               "skillOverrides": {
                 "code-review": "user-invocable-only",
                 "security-review": "user-invocable-only",
@@ -491,6 +547,20 @@
           "--settings",
           {
             "json": {
+              "hooks": {
+                "PreToolUse": [
+                  {
+                    "matcher": "^mcp__.*[sS]lack.*__(slack_)?(send|post)_message$",
+                    "hooks": [
+                      {
+                        "type": "command",
+                        "command": "'<server>' --check-send",
+                        "timeout": 10
+                      }
+                    ]
+                  }
+                ]
+              },
               "skillOverrides": {
                 "code-review": "user-invocable-only",
                 "security-review": "user-invocable-only",
@@ -587,6 +657,20 @@
           "--settings",
           {
             "json": {
+              "hooks": {
+                "PreToolUse": [
+                  {
+                    "matcher": "^mcp__.*[sS]lack.*__(slack_)?(send|post)_message$",
+                    "hooks": [
+                      {
+                        "type": "command",
+                        "command": "'<server>' --check-send",
+                        "timeout": 10
+                      }
+                    ]
+                  }
+                ]
+              },
               "skillOverrides": {
                 "code-review": "user-invocable-only",
                 "security-review": "user-invocable-only",
@@ -695,6 +779,20 @@
           "--settings",
           {
             "json": {
+              "hooks": {
+                "PreToolUse": [
+                  {
+                    "matcher": "^mcp__.*[sS]lack.*__(slack_)?(send|post)_message$",
+                    "hooks": [
+                      {
+                        "type": "command",
+                        "command": "'<server>' --check-send",
+                        "timeout": 10
+                      }
+                    ]
+                  }
+                ]
+              },
               "skillOverrides": {
                 "code-review": "user-invocable-only",
                 "security-review": "user-invocable-only",
@@ -796,6 +894,20 @@
           "--settings",
           {
             "json": {
+              "hooks": {
+                "PreToolUse": [
+                  {
+                    "matcher": "^mcp__.*[sS]lack.*__(slack_)?(send|post)_message$",
+                    "hooks": [
+                      {
+                        "type": "command",
+                        "command": "'<server>' --check-send",
+                        "timeout": 10
+                      }
+                    ]
+                  }
+                ]
+              },
               "skillOverrides": {
                 "code-review": "user-invocable-only",
                 "security-review": "user-invocable-only",
@@ -1187,6 +1299,20 @@
           "--settings",
           {
             "json": {
+              "hooks": {
+                "PreToolUse": [
+                  {
+                    "matcher": "^mcp__.*[sS]lack.*__(slack_)?(send|post)_message$",
+                    "hooks": [
+                      {
+                        "type": "command",
+                        "command": "'<server>' --check-send",
+                        "timeout": 10
+                      }
+                    ]
+                  }
+                ]
+              },
               "skillOverrides": {
                 "code-review": "user-invocable-only",
                 "security-review": "user-invocable-only",
@@ -1290,6 +1416,20 @@
           "--settings",
           {
             "json": {
+              "hooks": {
+                "PreToolUse": [
+                  {
+                    "matcher": "^mcp__.*[sS]lack.*__(slack_)?(send|post)_message$",
+                    "hooks": [
+                      {
+                        "type": "command",
+                        "command": "'<server>' --check-send",
+                        "timeout": 10
+                      }
+                    ]
+                  }
+                ]
+              },
               "skillOverrides": {
                 "code-review": "user-invocable-only",
                 "security-review": "user-invocable-only",
@@ -1396,6 +1536,20 @@
           "--settings",
           {
             "json": {
+              "hooks": {
+                "PreToolUse": [
+                  {
+                    "matcher": "^mcp__.*[sS]lack.*__(slack_)?(send|post)_message$",
+                    "hooks": [
+                      {
+                        "type": "command",
+                        "command": "'<server>' --check-send",
+                        "timeout": 10
+                      }
+                    ]
+                  }
+                ]
+              },
               "skillOverrides": {
                 "code-review": "user-invocable-only",
                 "security-review": "user-invocable-only",
@@ -1504,6 +1658,20 @@
           "--settings",
           {
             "json": {
+              "hooks": {
+                "PreToolUse": [
+                  {
+                    "matcher": "^mcp__.*[sS]lack.*__(slack_)?(send|post)_message$",
+                    "hooks": [
+                      {
+                        "type": "command",
+                        "command": "'<server>' --check-send",
+                        "timeout": 10
+                      }
+                    ]
+                  }
+                ]
+              },
               "skillOverrides": {
                 "code-review": "user-invocable-only",
                 "security-review": "user-invocable-only",

@@ -663,6 +663,10 @@ sign-in and no service address. A refused or failed `tools/call` is a tool error
 own words ("Notion is off for Codex on this board. Turn it on in Connections."); a refused `tools/list` is an empty
 list (the reason goes to stderr). Requests are answered as they finish. Ends when its input closes, exit 0.
 
+### `ckanban --check-send`
+
+Claude's hook right before a Slack send tool in a ticket's run or chat (set by the board when it starts the run, never by hand). Reads the hook's JSON on stdin, asks `POST .../send-cards/check` with `CKANBAN_TICKET`, and exits 2 with the reason on stderr only when the board answers `stopped: true`. Anything else, also a board that doesn't answer within 4 seconds, exits 0 and the message goes.
+
 ### `ckanban browser-mcp --id <id> --dir <data folder> [--name <name>] [--out <folder>]`
 
 With `--quick-chat`, every action requires a successful claim, including on shared browsers.
@@ -770,6 +774,9 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `take_devices` | POST `{t}/{own}/devices` `{action:"take"}` (long) | take shared devices, waits up to about 4 min |
 | `release_devices` | POST `{t}/{own}/devices` `{action:"release"}`; with `ticket` POST `/api/devices/{name}/free` | let go of devices, or free ones another ticket holds |
 | `send_file` | in a ticket's run or chat POST `{t}/{own}/send-file` `{path}` | show the user a file: in a ticket's run or chat it posts into that ticket's own chat (answer ends with the board link line `[name](/api/attachments/<file>)`, `![name](...)` for a photo, which the chat shows with the call's `caption`); elsewhere refused with the reason and the file's path |
+| `offer_message` | in a ticket's run or chat POST `{t}/{own}/send-cards` | card: a message ready for someone else, with Send, Edit and Not now; the user's yes comes back as a message with the exact text; elsewhere refused with the reason |
+| `update_message` | in a ticket's run or chat POST `{t}/{own}/send-cards/{id}/report` | what became of that message: sent (with the text read back), failed or withdrawn |
+| `always_ok` | GET `/api/always-ok`, DELETE `/api/always-ok/{remove}` | list what goes out without asking, or take one away; only the user adds one |
 | `report_bug` | POST `/api/bug-report` | file a ckanban bug on GitHub (source `ai`) |
 | `list_schedules` | GET `{p}/schedules` | list schedules |
 | `create_schedule` | POST `{p}/schedules`, GET `/api/cron/preview?expr=` | create a cron schedule and show its next runs |
@@ -831,7 +838,7 @@ Automation check scripts get a clean env: only `HOME, USER, LOGNAME, LANG, LC_AL
 | `restart_board` | POST `/api/restart`, or `/api/restart/now` with `now: true` | restart the board when it is quiet, or at once; the answer then lists everything it cut off and what does not carry on; asked again within 10 minutes it needs `again: true` |
 | `run_control` | by `action`, all under `{t}/{id}`: POST `/done-check`, `/pr/merge`, `/pr/resolve-conflicts`, `/pr/send-failures`, `/run-undo/{run}/undo` or `/redo`, `/stall`, `/limit`, `/desk/carry`, `/desk/undo`, `/fresh-chat`; GET, PATCH, POST, DELETE of a waiting message `/queued/{message}` | what the board's buttons on a ticket do: done anyway, retry the done check, merge a pull request, undo a run, handle a quiet run, continue after the usage limit, hand over, waiting messages |
 
-89 tools in total (the table above lists every one). Every call carries `x-ckanban-team-pass` when `CKANBAN_TEAM_TOKEN` is set. Huddle, huddle preset, schedule run and job calls carry `x-ckanban-source: mcp` plus `x-ckanban-run` / `x-ckanban-huddle-agent` when set; most other changing calls carry `x-ckanban-run` when in a run.
+92 tools in total (the table above lists every one). Every call carries `x-ckanban-team-pass` when `CKANBAN_TEAM_TOKEN` is set. Huddle, huddle preset, schedule run and job calls carry `x-ckanban-source: mcp` plus `x-ckanban-run` / `x-ckanban-huddle-agent` when set; most other changing calls carry `x-ckanban-run` when in a run.
 
 ### Tool arguments (`tools/list`)
 
@@ -868,6 +875,9 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `merge_into_main` | `profile` string |  |
 | `land_milestone` | `profile` string, `summary`* string |  |
 | `send_file` | `path`* string, `caption` string |  |
+| `offer_message` | `id` string, `to` string, `where` string, `place` string, `about` string, `text` string, `link` string, `files` string[], `kind` string (status\|message), `slack` object |  |
+| `update_message` | `id`* string, `state`* string (sent\|failed\|withdrawn), `text` string, `link` string, `error` string |  |
+| `always_ok` | `remove` string |  |
 | `stop_ticket` | `profile` string, `id`* string |  |
 | `comment_ticket` | `profile` string, `id`* string, `text`* string |  |
 | `delete_ticket` | `profile` string, `id`* string, `force` boolean, `cancelJobs` boolean\|array |  |

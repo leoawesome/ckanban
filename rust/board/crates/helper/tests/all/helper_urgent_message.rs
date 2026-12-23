@@ -67,6 +67,14 @@ impl HelperBoard for FakeBoard {
     }
 }
 
+/// A ticket with two messages waiting for the user's Send.
+fn send_ticket() -> Arc<Tk> {
+    let card = |id: &str, to: &str, text: &str| json!({ "id": id, "to": to, "where": "WhatsApp", "text": text, "files": ["/x/cabinet-plan.pdf"], "state": "waiting", "version": 2, "at": "2026-11-28T10:00:00.000Z" });
+    let t = json!({ "id": "t3", "title": "Cabinet", "status": "review", "outcome": "needs_input", "createdAt": "2026-11-28T10:00:00.000Z", "updatedAt": "2026-11-28T10:00:00.000Z",
+        "sendCards": [card("m_1", "Mei Ling", "The 12th works."), card("m_2", "Ah Seng", &"long ".repeat(100))] });
+    Arc::new(Tk::from_json(t.as_object().unwrap().clone(), false))
+}
+
 #[derive(Clone, Debug)]
 struct Sent {
     out: Value,
@@ -142,7 +150,7 @@ impl Rig {
         let now: Arc<dyn Fn() -> f64 + Send + Sync> = Arc::new(move || c.load(Ordering::SeqCst) as f64);
         let tk = |id: &str, title: &str| Arc::new(Tk::from_json(json!({ "id": id, "title": title, "status": "in_progress", "createdAt": "2026-11-28T10:00:00.000Z", "updatedAt": "2026-11-28T10:00:00.000Z" }).as_object().unwrap().clone(), false));
         let mut lists = HashMap::new();
-        lists.insert("p".to_string(), Arc::new(BoardList::new("p", vec![tk("t2", "Kitchen quote")], 0)));
+        lists.insert("p".to_string(), Arc::new(BoardList::new("p", vec![tk("t2", "Kitchen quote"), send_ticket()], 0)));
         let board = Arc::new(FakeBoard { lists, comments: Mutex::new(Vec::new()) });
         let replies: Arc<Mutex<Vec<SideCallResult>>> = Arc::new(Mutex::new(Vec::new()));
         let r = replies.clone();
@@ -436,4 +444,32 @@ async fn an_old_sign_in_alert_settles_when_no_pause_is_left() {
     rig.h.core.sign_in_ended("p", "t2", None);
     let rec = rig.h.core.lock().waits.get("p/t2|signin").cloned().expect("the old record");
     assert_eq!(rec.get("closedWhy"), Some(&json!("cleared")), "{rec:?}");
+}
+
+#[tokio::test]
+async fn a_message_to_send_is_alerted_once_whole_with_send_only_when_the_user_allowed_it() {
+    use ckanban_board_helper::helper::waits::{NewWait, send_identity};
+    let rig = Rig::new("send", true, None);
+    let wait = |cards: &str| NewWait {
+        board: "p".into(), ticket_id: "t3".into(), kind: "questions".into(), identity: send_identity(cards), question: "q".into(),
+        label: "Send 2 messages?".into(), since: START.into(), urgent: false, why: None,
+    };
+    rig.h.core.route(wait("m_1:2")).await;
+    // The helper is on and still nobody had to word it first.
+    let sent = rig.sends("direct");
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!(sent[0].out["title"], json!("Send to Mei Ling on WhatsApp?"));
+    assert_eq!(sent[0].out["body"], json!("The 12th works.\n\nWith cabinet-plan.pdf"));
+    assert_eq!(sent[0].out["send"]["buttons"], json!(false), "off until the user decided");
+    // Told already: a second look, or one more card beside it, doesn't send them again.
+    rig.h.core.route(wait("m_1:2")).await;
+    rig.h.core.route(wait("m_1:2,m_2:2")).await;
+    assert_eq!(rig.sends("direct").iter().filter(|s| s.out["title"] == json!("Send to Mei Ling on WhatsApp?")).count(), 1);
+
+    let rig = Rig::new("send-on", true, None);
+    std::fs::write(rig.dir.join("notify.json"), json!({ "mac": true, "push": true, "sendFromAlerts": true }).to_string()).unwrap();
+    rig.h.core.route(wait("m_1:2,m_2:2")).await;
+    let sent = rig.sends("direct");
+    assert_eq!((&sent[0].out["send"]["buttons"], &sent[0].out["send"]["version"]), (&json!(true), &json!(2)));
+    assert_eq!(sent[1].out["send"]["buttons"], json!(false), "a text the alert can't show whole has no Send");
 }

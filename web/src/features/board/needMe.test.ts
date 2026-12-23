@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { needAction, needKind } from "./needMe";
+import { messageLine, needAction, needKind } from "./needMe";
 
 test("review cards say Mark done, never Approve", () => {
   expect(needAction({ status: "review", attention: { kind: "review", label: "Ready" } })).toEqual({ label: "Mark done", done: true });
@@ -25,4 +25,16 @@ test("a wait that isn't a question form says Your turn, and the button says what
   }
   expect(needAction({ status: "planning", attention: { kind: "questions", label: "Needs your answer" } }).label).toBe("Reply");
   expect(needKind({ status: "in_progress", attention: { kind: "reply", label: "Reply" } })).toEqual({ text: "Your turn", tone: "ask" });
+});
+
+test("a message to send says who and what in one line, and Check opens it", () => {
+  const card = { state: "waiting" as const, to: "Mei Ling", where: "WhatsApp", text: "Hi Mei Ling,\n\nyour cabinets are ready." };
+  const t = { status: "review", attention: { kind: "questions", label: "Send to Mei Ling?" }, sendCards: [{ ...card, state: "sent" as const, to: "Tan" }, card] };
+  expect(needKind(t)).toEqual({ text: "Send?", tone: "ask" });
+  expect(needAction(t)).toEqual({ label: "Check", done: false });
+  expect(messageLine(t)).toBe("To Mei Ling on WhatsApp: Hi Mei Ling, your cabinets are ready.");
+  expect(messageLine({ ...t, attention: { kind: "questions", label: "3 questions" } })).toBeNull();
+  expect(needKind({ ...t, attention: { kind: "questions", label: "Send 2 messages?" } }).text).toBe("Send?");
+  expect(needKind({ ...t, attention: { kind: "questions", label: "A message was not sent" } }).text).toBe("Not sent");
+  expect(needKind({ ...t, attention: { kind: "questions", label: "Check if a message went out" } }).text).toBe("Sent?");
 });

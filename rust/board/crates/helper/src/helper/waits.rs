@@ -137,6 +137,20 @@ pub fn is_sign_in_key(key: &str) -> bool {
     key.split('#').next().unwrap_or(key).rsplit_once('|').is_some_and(|(_, i)| i == SIGN_IN_IDENTITY || i.starts_with(&format!("{SIGN_IN_IDENTITY}:")))
 }
 
+/// Messages that wait for the user's Send (`send_alerts.rs`): the cards, as `send_cards::waiting_key` names them.
+const SEND_IDENTITY: &str = "send:";
+
+pub fn send_identity(cards: &str) -> String {
+    format!("{SEND_IDENTITY}{cards}")
+}
+
+/// The cards a wait's identity or a record's key is about; None for any other wait.
+pub fn send_cards_of(identity: &str) -> Option<Vec<&str>> {
+    let i = identity.split('#').next().unwrap_or(identity);
+    let i = i.rsplit_once('|').map_or(i, |(_, i)| i);
+    i.strip_prefix(SEND_IDENTITY).map(|l| l.split(',').collect())
+}
+
 pub fn wait_identity(kind: &str, question: Option<&str>) -> String {
     match question.filter(|q| !q.is_empty()) {
         Some(q) if kind == "questions" => format!("q:{}", question_hash(q)),

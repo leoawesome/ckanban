@@ -53,6 +53,8 @@ export interface NotifyState {
   push: boolean;
   /** The web address channel (ntfy or JSON); the address is kept while it is off. */
   webhookOn: boolean;
+  /** Send and Edit show on the alert of a message that waits for the user (Android). Missing: off. */
+  sendFromAlerts?: boolean;
   channels: ChannelState[];
   phoneReady: boolean;
   /** "I can only reach you on this Mac" until a phone channel works. */
@@ -71,7 +73,7 @@ export interface ChannelState {
   detail: string;
 }
 
-export type NotifyPatch = Partial<Pick<NotifyState, "webhookUrl" | "format" | "mac" | "helper" | "push" | "webhookOn">> & {
+export type NotifyPatch = Partial<Pick<NotifyState, "webhookUrl" | "format" | "mac" | "helper" | "push" | "webhookOn" | "sendFromAlerts">> & {
   kinds?: Partial<Record<NotifyKind, boolean>>;
 }
 

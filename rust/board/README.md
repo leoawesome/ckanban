@@ -792,3 +792,5 @@ Before `finish`, the board lists the files the ticket's change touches (`review_
 comparison as the review size; in a plain folder, the files Claude's edit tools wrote) and keeps the entry as `shape`
 (the one waiting) and in `shapeChecks` (newest 10). A later run that ends without one clears `shape`. The user answers
 in the chat ("Shape is right, finish it" or what to change); the prompt says what to do with each.
+
+Messages an AI has ready for someone else: `crates/data/src/tickets/send_cards.rs` keeps the cards, the Always OK list and the record of what went out; `crates/runloop/src/runloop/send_cards.rs` has their routes and hands the user's yes to the AI once, after the 10 seconds of Undo; `rust/src/mcp/send_cards.rs` has the tools and Claude's check right before a Slack message.

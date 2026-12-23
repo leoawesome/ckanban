@@ -362,6 +362,22 @@ impl Client {
     pub async fn send_ticket_file(&self, slug: &str, id: &str, path: &str, run: Option<&str>) -> R<Value> {
         self.req("POST", &format!("{}/send-file", Self::t(slug, Some(id))), Some(&json!({ "path": path })), Self::by(run)).await
     }
+    /// offer_message, and the Slack check of a Claude run (`runloop/send_cards.rs`).
+    pub async fn offer_message(&self, slug: &str, id: &str, input: &Value, run: Option<&str>) -> R<Value> {
+        self.req("POST", &format!("{}/send-cards", Self::t(slug, Some(id))), Some(input), Self::by(run)).await
+    }
+    pub async fn check_message(&self, slug: &str, id: &str, input: &Value, run: Option<&str>) -> R<Value> {
+        self.req("POST", &format!("{}/send-cards/check", Self::t(slug, Some(id))), Some(input), Self::by(run)).await
+    }
+    pub async fn update_message(&self, slug: &str, id: &str, card: &str, input: &Value, run: Option<&str>) -> R<Value> {
+        self.req("POST", &format!("{}/send-cards/{}/report", Self::t(slug, Some(id)), enc(card)), Some(input), Self::by(run)).await
+    }
+    pub async fn always_ok(&self) -> R<Value> {
+        self.get("/api/always-ok", vec![]).await
+    }
+    pub async fn remove_always_ok(&self, rule: &str, run: Option<&str>) -> R<Value> {
+        self.req("DELETE", &format!("/api/always-ok/{}", enc(rule)), None, Self::by(run)).await
+    }
     pub async fn report_bug(&self, input: &Value) -> R<Value> {
         self.req("POST", "/api/bug-report", Some(input), vec![]).await
     }

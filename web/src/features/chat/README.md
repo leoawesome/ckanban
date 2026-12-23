@@ -12,3 +12,5 @@ The desk in the chat (the bar and its sheets are in `features/ticket`):
 - A finished meeting's answer is one numbered list (`features/huddle/MeetingResult.tsx`) with "Fix both" and "Pick which"; they send a normal message.
 
 Components are PascalCase `.tsx`, the rest camelCase. Unit tests sit next to their source (`*.test.ts`).
+
+Messages an AI has ready for someone else (the ticket's `sendCards`): `SendCard.tsx` draws one card each and "Send all"; `sendCards.ts` keeps what the user typed or ticked on them, places them in the timeline and takes `?card=<id>&edit=1` from an alert's address.

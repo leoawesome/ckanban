@@ -212,6 +212,17 @@ export function NotificationsDialog({ profile, onClose, onOpenTeam, start }: {
             <ChannelRow ch={ch("push")} title="Phone push" onToggle={(on) => void save({ push: on })}>
               {state.push && <PushSection profile={profile} />}
             </ChannelRow>
+            {state.push && (
+              <div className="ch-row">
+                <div className="ch-head">
+                  <div className="grow">
+                    <div className="ch-ttl">Send messages from the alert</div>
+                    <div className="muted small">When a teammate has a message ready for someone, its alert on an Android phone shows Send and Edit. Send may work while the phone is locked.</div>
+                  </div>
+                  <Switch on={!!state.sendFromAlerts} label="Send messages from the alert" onChange={(on) => void save({ sendFromAlerts: on })} />
+                </div>
+              </div>
+            )}
           </section>
         );
       case "ntfy":

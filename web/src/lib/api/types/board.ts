@@ -150,6 +150,7 @@ export type BusEvent =
   | { type: "draft"; profile: string; id: string; text: string; final?: string }
   | { type: "mcp.updated"; state: McpState }
   | { type: "snippets.updated" }
+  | { type: "sent-messages.updated" }
   | { type: "devices.updated" }
   | { type: "browsers.updated" }
   | { type: "schedule.updated"; profile: string; id: string; schedule: Omit<Schedule, "summary" | "active"> | null }

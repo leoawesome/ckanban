@@ -1,5 +1,6 @@
 // Need me (the Review tile): what kind of wait each card is, and its one button. Pure: no React, no api.ts.
-import { attentionGoal } from "./attentionGoal";
+import type { SendCard } from "../../lib/api";
+import { CHECK, attentionGoal } from "./attentionGoal";
 
 interface Waiting { status: string; attention?: { kind: string; label: string } | null; }
 
@@ -14,8 +15,19 @@ export function needKind(t: Waiting): { text: string; tone: "check" | "plan" | "
   const tone = t.status === "planning" ? "plan" : "ask";
   if (kind === "huddle") return { text: "Huddle", tone };
   if (kind === "proposal") return { text: "Proposal", tone };
+  const button = kind === "questions" ? attentionGoal(t.attention)?.button : undefined;
+  if (button === CHECK) return { text: t.attention!.label.startsWith("Send") ? "Send?" : t.attention!.label.startsWith("Check") ? "Sent?" : "Not sent", tone };
   // Something else than a form asks (keys, a sign-in, a question in words): the button or the line above says what.
-  return { text: kind === "questions" && attentionGoal(t.attention)?.button === "Answer questions" ? "Questions" : "Your turn", tone };
+  return { text: button === "Answer questions" ? "Questions" : "Your turn", tone };
+}
+
+/** A message waits for the user's Send: "To Mei Ling on WhatsApp: Hi Mei Ling, …" for the card's one line. */
+export function messageLine(t: Waiting & { sendCards?: Pick<SendCard, "state" | "to" | "where" | "text">[] }): string | null {
+  if (t.attention?.kind !== "questions" || attentionGoal(t.attention)?.button !== CHECK) return null;
+  const open = (t.sendCards ?? []).filter((c) => c.state === "waiting" || c.state === "failed" || c.state === "approved");
+  const c = open.find((x) => x.state === "waiting") ?? open[0];
+  // Only the start shows on the card's one line.
+  return c ? `To ${c.to} on ${c.where}: ${c.text.slice(0, 200).replace(/\s+/g, " ")}` : null;
 }
 
 /** Shorter words than the open ticket's button, so the button fits beside the teammate and the status. */

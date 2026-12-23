@@ -95,6 +95,10 @@ fn route(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, rest:
         }
         ["queued", msg] => {
             req.no_strangers("Changing, taking back or sending a waiting message")?;
+            // The user's yes to a message holds the very text they approved: its card is where it changes.
+            if m != "POST" && super::send_cards::is_yes(msg) {
+                return Err((409, "This is the user's yes to a message. It changes only on the message's card.".into()));
+            }
             let did = match m {
                 "PATCH" => "Waiting message changed",
                 "POST" => "Waiting message sent",
@@ -310,6 +314,7 @@ fn route(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, rest:
             let out = block(runs.git.run_setup(slug, id)).map_err(|e| (500, e))?;
             Ok(Reply::Json(200, out))
         }
+        ["send-cards", rest @ ..] => super::send_cards::answer(runs, w, req, slug, id, rest),
         ["send-file"] => {
             // It posts into the caller's own chat: the user attaches files themselves, and a file for another ticket goes
             // with a message there.
