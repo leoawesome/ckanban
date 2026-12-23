@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import { familyLineText, partChip } from "./cardState";
 import { linkHints } from "../../lib/linkHints";
 import { groupByColumn } from "./columns";
-import { searchBoard } from "../ticket/toolTickets";
+import { searchBoard, textMatch } from "../ticket/toolTickets";
 
 const tk = (id: string, x: Record<string, unknown> = {}) => ({ id, title: id, body: "", status: "review", createdAt: `2026-11-10T10:0${id.length}:00Z`, updatedAt: "2026-11-10T10:00:00Z", ...x });
 
@@ -37,6 +37,17 @@ test("search: a shown task matches as itself, a hidden one through its main card
   // Filters treat a shown task like any card.
   const r4 = searchBoard(all, () => true, (t) => !!t.tool);
   expect(r4.shown.map((t) => t.id)).toEqual(["T1"]);
+});
+
+test("search: the exact ID names the card its column shows first", () => {
+  const all = board() as any[];
+  const find = (q: string, keep = (_: any) => true) => searchBoard(all, (t) => textMatch(t, q), keep, true, q);
+  expect(find("s").lead).toBe("S");
+  expect(find("t1").lead).toBe("T1");
+  const hidden = find("t2");
+  expect([hidden.shown.map((t) => t.id), hidden.lead, hidden.via.get("M")]).toEqual([["M"], "M", "Check reply rates"]);
+  // Not a whole ID, no such ID, and a card the filters hide.
+  expect([find("t").lead, find("t9").lead, find("s", () => false).lead]).toEqual([null, null, null]);
 });
 
 test("turning Show on board off hides the card again", () => {

@@ -11,9 +11,7 @@
  */
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-
-/** Claude Code's folder name for a project path (`encodeProjectDir`). */
-const encodeProjectDir = (path: string) => path.replace(/[^a-zA-Z0-9]/g, "-");
+import { chatLine, encodeProjectDir, ticketText } from "./sample-files";
 
 const args = process.argv.slice(2);
 const arg = (name: string) => {
@@ -44,13 +42,6 @@ writeFileSync(join(HOME, "profiles", SLUG, "profile.json"),
 // the page, and the steps hit that window instead of the board.
 writeFileSync(join(HOME, "huddle-presets.json"), JSON.stringify([{ name: "claude", aiOf: "claude", provider: "claude" }], null, 2) + "\n");
 const TD = join(HOME, "profiles", SLUG, "tickets");
-/** A new ticket's file as the board writes it (frontmatter, then the description). */
-const first = { id: "t_20261101_0000" };
-const tpl = [
-  "---", `id: ${first.id}`, "title: T0", "status: done", "mode: interview", "order: 0", "sessionId: null", "worktree: null", "branch: null",
-  "prUrl: null", "outcome: null", "lastActivity: null", "lastRunAt: null", "runCount: 0", "error: null",
-  "createdAt: 2026-11-01T00:00:00.000Z", "updatedAt: 2026-11-01T00:00:00.000Z", "---", "",
-].join("\n");
 
 const L = (o: unknown) => JSON.stringify(o);
 const VOCAB = "board ticket recall summary freeze daemon slice index token search chat phone layout cache run log spend inbox huddle schedule automation feature review button modal theme sync upload".split(" ");
@@ -62,17 +53,7 @@ let order = 0;
 function mk(id: string, title: string, status: string, extra: Record<string, unknown> = {}, at = "2026-11-01T00:00:00.000Z") {
   const dir = join(TD, id);
   mkdirSync(dir, { recursive: true });
-  let t = tpl.replace(`id: ${first.id}`, `id: ${id}`).replace(/^title: .*$/m, `title: ${JSON.stringify(title)}`).replace(/^status: .*$/m, `status: ${status}`)
-    .replace(/^order: .*$/m, `order: ${order++}`).replace(/^createdAt: .*$/m, `createdAt: ${at}`).replace(/^updatedAt: .*$/m, `updatedAt: ${at}`);
-  const add: string[] = [];
-  for (const [k, v] of Object.entries(extra)) {
-    const re = new RegExp(`^${k}: .*$`, "m");
-    const line = `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`;
-    if (re.test(t)) t = t.replace(re, line);
-    else add.push(line);
-  }
-  if (add.length) t = t.replace(/\n---\n/, `\n${add.join("\n")}\n---\n`);
-  writeFileSync(join(dir, "ticket.md"), t);
+  writeFileSync(join(dir, "ticket.md"), ticketText(id, title, status, order++, at, extra));
   return dir;
 }
 
@@ -126,16 +107,16 @@ function session(sid: string, rounds: number, ask = false) {
   let t = Date.UTC(2026, 9, 1, 8, 0);
   const at = () => new Date((t += 37_000)).toISOString();
   for (let r = 0; r < rounds; r++) {
-    lines.push(L({ type: "user", uuid: `${sid}-u${r}`, sessionId: sid, cwd: FOLDER, timestamp: at(), message: { role: "user", content: `Question ${r}: can you look at **item ${r}** and tell me what changed in \`src/file${r % 40}.ts\`?` } }));
-    lines.push(L({ type: "assistant", uuid: `${sid}-a${r}`, sessionId: sid, timestamp: at(), message: { role: "assistant", content: [{ type: "text", text: `Looking at item ${r}. ${said(r, 30)}` }] } }));
-    lines.push(L({ type: "assistant", uuid: `${sid}-t${r}`, sessionId: sid, timestamp: at(), message: { role: "assistant", content: [{ type: "tool_use", id: `${sid}-tu${r}`, name: "Bash", input: { command: `grep -n thing src/file${r % 40}.ts` } }] } }));
-    lines.push(L({ type: "user", uuid: `${sid}-r${r}`, sessionId: sid, timestamp: at(), message: { role: "user", content: [{ type: "tool_result", tool_use_id: `${sid}-tu${r}`, content: `12: thing ${r}\n40: other thing` }] } }));
-    lines.push(L({ type: "assistant", uuid: `${sid}-b${r}`, sessionId: sid, timestamp: at(), message: { role: "assistant", content: [{ type: "text", text: `Done with item ${r}: the change is on line 12.` }] } }));
+    lines.push(chatLine(sid, `${sid}-u${r}`, at(), "user", `Question ${r}: can you look at **item ${r}** and tell me what changed in \`src/file${r % 40}.ts\`?`, FOLDER));
+    lines.push(chatLine(sid, `${sid}-a${r}`, at(), "assistant", [{ type: "text", text: `Looking at item ${r}. ${said(r, 30)}` }]));
+    lines.push(chatLine(sid, `${sid}-t${r}`, at(), "assistant", [{ type: "tool_use", id: `${sid}-tu${r}`, name: "Bash", input: { command: `grep -n thing src/file${r % 40}.ts` } }]));
+    lines.push(chatLine(sid, `${sid}-r${r}`, at(), "user", [{ type: "tool_result", tool_use_id: `${sid}-tu${r}`, content: `12: thing ${r}\n40: other thing` }]));
+    lines.push(chatLine(sid, `${sid}-b${r}`, at(), "assistant", [{ type: "text", text: `Done with item ${r}: the change is on line 12.` }]));
   }
   if (ask) {
-    lines.push(L({ type: "user", uuid: `${sid}-uq`, sessionId: sid, cwd: FOLDER, timestamp: at(), message: { role: "user", content: "Which colour should the button be?" } }));
-    lines.push(L({ type: "assistant", uuid: `${sid}-aq`, sessionId: sid, timestamp: at(), message: { role: "assistant", content: [{ type: "tool_use", id: `${sid}-q`, name: "mcp__ckanban__ask_questions", input: { questions: [{ question: "Which colour should the button be?", multiSelect: false, options: [{ label: "Blue", description: "Matches the header", recommended: true }, { label: "Green" }] }] } }] } }));
-    lines.push(L({ type: "user", uuid: `${sid}-rq`, sessionId: sid, timestamp: at(), message: { role: "user", content: [{ type: "tool_result", tool_use_id: `${sid}-q`, content: "Questions shown to the user." }] } }));
+    lines.push(chatLine(sid, `${sid}-uq`, at(), "user", "Which colour should the button be?", FOLDER));
+    lines.push(chatLine(sid, `${sid}-aq`, at(), "assistant", [{ type: "tool_use", id: `${sid}-q`, name: "mcp__ckanban__ask_questions", input: { questions: [{ question: "Which colour should the button be?", multiSelect: false, options: [{ label: "Blue", description: "Matches the header", recommended: true }, { label: "Green" }] }] } }]));
+    lines.push(chatLine(sid, `${sid}-rq`, at(), "user", [{ type: "tool_result", tool_use_id: `${sid}-q`, content: "Questions shown to the user." }]));
   }
   writeFileSync(join(PROJ, `${sid}.jsonl`), lines.join("\n") + "\n");
 }

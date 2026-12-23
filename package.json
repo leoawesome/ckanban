@@ -15,7 +15,8 @@
     "build:web": "cd web && bun install && bun run build",
     "typecheck": "tsc --noEmit",
     "build:bin": "bun scripts/build-bin.ts",
-    "speedcheck": "bun scripts/speedcheck/run.ts"
+    "speedcheck": "bun scripts/speedcheck/run.ts",
+    "practice-board": "bun scripts/practice-board.ts"
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "^21.0.4",

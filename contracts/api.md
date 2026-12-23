@@ -2067,7 +2067,7 @@ Prefix `/api/profiles/:slug/tickets`. Ticket ids look like `t_...`. A route with
   card) only with `tool=1`.
 - `scope=board`: query `done` (how many Done), `ids` (comma list), `after`.
 - `scope=done`: query `offset`, `limit` (default `DONE_PAGE`), `after`.
-- `scope=search`: query `q`, `tags`; searches Done tickets only.
+- `scope=search`: query `q`, `tags`; searches Done tickets only, in the title, description and id. The ticket whose id is exactly `q` always comes along, also past the newest 100 matches.
 - `scope=ids`: query `ids`.
 - board, done, search and ids answer `{tickets: TicketView[], doneTotal, doneHead?}`.
 

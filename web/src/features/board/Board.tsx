@@ -7,7 +7,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BOARD_COLUMNS, type Status, type Ticket } from "../../lib/api";
 import { Card } from "./Card";
-import { boardColumnOf, dropOrder, groupByColumn, leavesTracking, placeLabel, regroupByColumn, type Place } from "./columns";
+import { boardColumnOf, dropOrder, groupByColumn, leadFirst, leavesTracking, placeLabel, regroupByColumn, type Place } from "./columns";
 import { TrackingRow, useTrackingOpen, type TrackDrop } from "./TrackingRow";
 import { isOwnAction } from "../helper/sounds";
 import type { ProviderId } from "../../lib/models";
@@ -88,9 +88,10 @@ interface Props {
   onCollapse: (id: Status, v: boolean) => void;
   /**
    * Phones, while a search or filter is on: every ticket the board shows unfiltered (and Done's cards not loaded yet),
-   * for the "N of M match" line at the top of each column, and Clear filters.
+   * for the "N of M match" line at the top of each column, and Clear filters. lead: the card whose id was searched in
+   * full: it comes first in its tile, and its tile opens.
    */
-  filter?: { incomplete?: boolean; key: string; all: Ticket[]; doneMore: number; clear: () => void };
+  filter?: { incomplete?: boolean; lead?: string | null; key: string; all: Ticket[]; doneMore: number; clear: () => void };
   /** 📌 Pin (true) or unpin a ticket (the card's pin button). */
   onPin?: (id: string, on: boolean) => void;
   /** Done loads in pages: `more` cards aren't loaded yet (counted in its badge), loadMore fetches the next page. */
@@ -239,6 +240,8 @@ export const DONE_PEEK = 5;
 const TRACE_MS = 2500;
 /** The three small tiles a phone shows as counts under Need me and In progress; a tap opens one's list. */
 const PHONE_MINIS: Status[] = ["planning", "backlog", "done"];
+/** The user picked or folded a tile during this search: it opens none by itself any more. */
+const BY_USER = "by user";
 
 /**
  * The end of Done's loaded cards: once it scrolls into view (the tile open), the next page loads (20 a page,
@@ -323,7 +326,7 @@ function useCalmRow(on: boolean, empty: boolean, count: number) {
   return { clear, tile };
 }
 
-function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = false, onOpen, onAdd, collapsed, onCollapse, filtered, incomplete, loading, ctx, phone = false, done, match, dragId = null, takesBack = false, top, traces, noMatch = false }: {
+function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = false, onOpen, onAdd, collapsed, onCollapse, filtered, incomplete, loading, ctx, phone = false, done, match, dragId = null, takesBack = false, top, traces, noMatch = false, lead }: {
   id: Status; label: string; hint: string; claude: boolean; tickets: Ticket[]; loading: boolean;
   /** In Progress only: tickets waiting their turn on the folder, in start order. */
   queue?: Ticket[];
@@ -345,6 +348,8 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
   traces?: Trace[];
   /** A search matched cards elsewhere but none here: the tile folds to its header, so the matches come up the page. */
   noMatch?: boolean;
+  /** In Progress only: the searched card's id, drawn above the rest when it is in the queue. */
+  lead?: string | null;
 }) {
   // Need me takes no drops but a tracked card's (it turns Tracking only off): it is a view of what waits on you, with no
   // status to give a card. It is still measured, so a
@@ -404,7 +409,10 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
     el.focus({ preventScroll: true });
     el.scrollIntoView({ block: "nearest", inline: "nearest" });
   });
-  const sortIds = useSameArray(useMemo(() => [...drawn, ...queue].map((t) => t.id), [drawn, queue]));
+  // The searched card leads the tile from the queue too, with its place in line still on it.
+  const leadAt = lead ? queue.findIndex((t) => t.id === lead) : -1;
+  const queueCard = (t: Ticket, i: number) => <SortableCard key={t.id} ticket={t} onOpen={onOpen} queued={i + 1} held={held} ctx={ctx} />;
+  const sortIds = useSameArray(useMemo(() => leadFirst([...drawn, ...queue], leadAt < 0 ? null : lead).map((t) => t.id), [drawn, queue, lead, leadAt]));
   // The count bumps when a card arrives.
   const countRef = useRef<HTMLSpanElement>(null);
   const lastCount = useRef(count);
@@ -506,6 +514,7 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
           {!loading && top}
           {loading && Array.from({ length: PLACEHOLDERS[id] }, (_, i) => <div key={i} className="card skeleton-card" aria-hidden><i /><i /><i /></div>)}
           {win.top > 0 && <div className="card-spacer" aria-hidden style={{ height: win.top, flex: "none" }} />}
+          {leadAt >= 0 && queueCard(queue[leadAt], leadAt)}
           {drawn.map((t) => (
             <SortableCard key={t.id} ticket={t} onOpen={onOpen} ctx={ctx} need={id === "review"} />
           ))}
@@ -515,10 +524,8 @@ function Column({ id, label, hint, claude, tickets, queue = NO_QUEUE, held = fal
               <span className="need-trace-title">{t.title}</span> moved to {placeLabel(t.to)}
             </div>
           ))}
-          {queue.length > 0 && <div className="queue-sep" title="These start in this order as the folder frees up">Queued</div>}
-          {queue.map((t, i) => (
-            <SortableCard key={t.id} ticket={t} onOpen={onOpen} queued={i + 1} held={held} ctx={ctx} />
-          ))}
+          {queue.length > (leadAt < 0 ? 0 : 1) && <div className="queue-sep" title="These start in this order as the folder frees up">Queued</div>}
+          {queue.map((t, i) => (i === leadAt ? null : queueCard(t, i)))}
           {peek && !loading && count > shown.length && (
             <button className="link-btn tile-more" onClick={(e) => {
               // detail 0: pressed with Enter or Space (a mouse click counts from 1), so only then does the keyboard move on.
@@ -827,7 +834,15 @@ export function Board({ tickets, loading = false, onOpen, onMove, onAdd, onTrack
 
   // A search whose matches are all in folded tiles opens the first of them until the search is cleared (desktop: a
   // folded tile; phone: a small tile). A settled search gets one chance; the user's own folding or picking wins.
+  // A card searched by its full id opens its own tile, even when other matches are in view.
   const key = filter?.key;
+  const lead = filter?.lead;
+  const leadTile = useMemo(() => {
+    const t = lead ? tickets.find((x) => x.id === lead) : undefined;
+    return t && boardColumnOf(t);
+  }, [lead, tickets]);
+  // What was handled last: a search (with its lead, which Done's search may bring later), or the user's own pick.
+  const goal = key && lead ? `${key} ${lead}` : key;
   const handled = useRef<string>();
   const phoneOrigin = useRef<Status | null | undefined>(undefined);
   const lastCollapsed = useRef(collapsed);
@@ -844,7 +859,7 @@ export function Board({ tickets, loading = false, onOpen, onMove, onAdd, onTrack
     setTemporary(null);
   }, [phone, slug, setTemporary]);
   const pickMini = (id: Status) => {
-    handled.current = key;
+    handled.current = BY_USER;
     phoneOrigin.current = undefined;
     const next = phoneOpen === id ? null : id;
     opening.current = next;
@@ -865,7 +880,7 @@ export function Board({ tickets, loading = false, onOpen, onMove, onAdd, onTrack
     // Both the tile controls and the command bar update the saved set.
     if (lastCollapsed.current !== collapsed) {
       lastCollapsed.current = collapsed;
-      handled.current = key;
+      handled.current = BY_USER;
     }
     if (!key) {
       if (temporary) setTemporary(null);
@@ -875,12 +890,12 @@ export function Board({ tickets, loading = false, onOpen, onMove, onAdd, onTrack
       }
       return;
     }
-    if (loading || key !== settled || handled.current === key) return;
+    if (loading || key !== settled || handled.current === goal || handled.current === BY_USER) return;
     const hits = BOARD_COLUMNS.map(({ id }) => !!byColumn.get(id)?.length || (id === "in_progress" && !!byColumn.get("ready")?.length));
-    const first = hits.indexOf(true);
+    const first = leadTile && leadTile !== "tracking" ? BOARD_COLUMNS.findIndex((c) => c.id === leadTile) : hits.indexOf(true);
     if (first < 0) return;
     const shownTile = (id: Status) => (phone ? !PHONE_MINIS.includes(id) || phoneOpen === id : !collapsed.has(id) || temporary === id);
-    const visible = !!byColumn.get("tracking")?.length || BOARD_COLUMNS.some(({ id }, i) => hits[i] && shownTile(id));
+    const visible = leadTile ? leadTile === "tracking" || shownTile(BOARD_COLUMNS[first].id) : !!byColumn.get("tracking")?.length || BOARD_COLUMNS.some(({ id }, i) => hits[i] && shownTile(id));
     if (!visible) {
       const id = BOARD_COLUMNS[first].id;
       if (phone) {
@@ -891,8 +906,8 @@ export function Board({ tickets, loading = false, onOpen, onMove, onAdd, onTrack
         return;
       }
     }
-    handled.current = key;
-  }, [key, settled, loading, byColumn, phone, phoneOpen, collapsed, temporary, setTemporary]);
+    handled.current = goal;
+  }, [key, goal, leadTile, settled, loading, byColumn, phone, phoneOpen, collapsed, temporary, setTemporary]);
 
   // Once a search settles, its first match comes into view (a tile under a notice, or below the fold, could hide the
   // only one). The scroll moves no focus, so typing carries on; each search reveals once.
@@ -900,7 +915,8 @@ export function Board({ tickets, loading = false, onOpen, onMove, onAdd, onTrack
   useEffect(() => {
     // Done's search still running can reshape the tiles: wait for it.
     if (!key || loading || filter?.incomplete || key !== settled || revealed.current === key) return;
-    const card = document.querySelector<HTMLElement>(".board.bento .column:not(.collapsed) .column-body .card:not(.skeleton-card)");
+    const card = lead ? [...document.querySelectorAll<HTMLElement>(".board.bento .sortable-card")].find((c) => c.dataset.ticket === lead)
+      : document.querySelector<HTMLElement>(".board.bento .column:not(.collapsed) .column-body .card:not(.skeleton-card)");
     if (!card) return;
     revealed.current = key;
     card.scrollIntoView?.({ block: "nearest", inline: "nearest" });
@@ -913,7 +929,7 @@ export function Board({ tickets, loading = false, onOpen, onMove, onAdd, onTrack
     const c = BOARD_COLUMNS.find((x) => x.id === id)!;
     const here = (byColumn.get(id)?.length ?? 0) + (id === "in_progress" ? byColumn.get("ready")?.length ?? 0 : 0) + (id === "done" ? done?.more ?? 0 : 0);
     return (
-      <Column key={c.id} {...c} tickets={byColumn.get(c.id) ?? []} queue={c.id === "in_progress" ? byColumn.get("ready") : undefined} held={restartPending} onOpen={onOpen} onAdd={onAdd} filtered={filtered} incomplete={filter?.incomplete} loading={loading} ctx={ctx} phone={phone}
+      <Column key={c.id} {...c} tickets={leadFirst(byColumn.get(c.id) ?? [], lead)} lead={c.id === "in_progress" ? lead : undefined} queue={c.id === "in_progress" ? byColumn.get("ready") : undefined} held={restartPending} onOpen={onOpen} onAdd={onAdd} filtered={filtered} incomplete={filter?.incomplete} loading={loading} ctx={ctx} phone={phone}
         done={c.id === "done" ? done : undefined} dragId={dragId} takesBack={c.id === "review" && !!dragging && comesBack(dragging)} top={c.id === "backlog" ? backlogTop : undefined}
         traces={c.id === "review" ? traces : undefined} noMatch={anyMatch && here === 0 && !(id === "done" && filter?.incomplete) && !(id === "review" && traces.length > 0)}
         match={phone && filter && totals ? { total: totals(c.id), clear: filter.clear } : undefined}
@@ -932,7 +948,7 @@ export function Board({ tickets, loading = false, onOpen, onMove, onAdd, onTrack
 
   const tracking = !loading && tracked.length > 0 && (
     <TrackingRow tickets={tracked} open={trackRow.open} onToggle={trackRow.toggle} drop={dragging ? trackDrop(dragging) : null}>
-      {tracked.map((t) => <SortableCard key={t.id} ticket={t} onOpen={onOpen} ctx={ctx} />)}
+      {leadFirst(tracked, lead).map((t) => <SortableCard key={t.id} ticket={t} onOpen={onOpen} ctx={ctx} />)}
     </TrackingRow>
   );
 

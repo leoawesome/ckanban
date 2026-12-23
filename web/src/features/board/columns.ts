@@ -152,6 +152,12 @@ export function dropOrder<T extends Placed>(ticket: T, targetStatus: Status, lis
 const shownIn = <T extends Placed>(byColumn: Map<Place, T[]>, id: Place): T[] =>
   id === "in_progress" ? [...(byColumn.get("in_progress") ?? []), ...(byColumn.get("ready") ?? [])] : byColumn.get(id) ?? [];
 
+/** A column's cards with the searched one (its id was typed in full) moved to the top; the same array when nothing moves. */
+export function leadFirst<T extends { id: string }>(list: T[], lead: string | null | undefined): T[] {
+  const at = lead ? list.findIndex((t) => t.id === lead) : -1;
+  return at > 0 ? [list[at], ...list.slice(0, at), ...list.slice(at + 1)] : list;
+}
+
 /** The place a ticket's card sits in: queued tickets and replies waiting for a slot show under In Progress. */
 export const boardColumnOf = (t: Placed): Place => {
   const at = placeOf(t);
@@ -164,8 +170,9 @@ export const placeLabel = (p: Place): string => (p === "tracking" ? "Tracking" :
 /** Whether the user moving this card to a status takes it off Tracking only (else it would jump back to the row). */
 export const leavesTracking = (t: Placed, to: Status): boolean => !!t.tracking?.on && boardColumnOf(t) !== (to === "ready" ? "in_progress" : to);
 
-/** Ids of the tickets in one board column, top to bottom. */
-export const columnOrder = (tickets: Placed[], column: Place): string[] => shownIn(groupByColumn(tickets), column).map((t) => t.id);
+/** Ids of the tickets in one board column, top to bottom (`lead`: the search's exact match, see leadFirst). */
+export const columnOrder = (tickets: Placed[], column: Place, lead?: string | null): string[] =>
+  leadFirst(shownIn(groupByColumn(tickets), column), lead).map((t) => t.id);
 
 /**
  * Prev/next of the open ticket in a column order captured earlier. Tickets deleted or moved out of that column
@@ -186,10 +193,10 @@ export function columnNeighbours(order: string[], column: Place, openId: string,
  * opened in), in the board's current order. Null when it is the column's last card or isn't on the board (then the
  * panel closes). `tickets`: the cards the board shows.
  */
-export function nextInColumn(tickets: Placed[], id: string): string | null {
+export function nextInColumn(tickets: Placed[], id: string, lead?: string | null): string | null {
   const t = tickets.find((x) => x.id === id);
   if (!t) return null;
-  const ids = columnOrder(tickets, boardColumnOf(t));
+  const ids = columnOrder(tickets, boardColumnOf(t), lead);
   const at = ids.indexOf(id);
   return at >= 0 && at < ids.length - 1 ? ids[at + 1] : null;
 }

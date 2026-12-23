@@ -74,6 +74,8 @@ After bringing in new main commits, repeat related checks even when conflicts ne
 - `callers.test.ts`: a board run (the fake Claude in `call` mode, calling the API without the run header) gets 403 on
   user-only routes while a program outside the board may delete a schedule; behind a front server its internal port
   refuses requests without the secret; the event stream delivers events while it stays open; the terminal's WebSocket.
+- `practice-board.test.ts`: `bun run practice-board` (`scripts/practice-board.ts`) starts its scenes in a folder of its own
+  and leaves nothing behind after a stop or a kill -9.
 - `connections.test.ts`: MCP servers in the Connections window: add, read settings, edit, recheck, sign-in errors and
   remove a user-wide server (against `fake-claude-mcp.ts`, a fake of `claude mcp`), a board-only tool and its
   `board-tools.json` (owner-only), moving it to all projects and back, validation, the missing user check (a quirk);

@@ -1,0 +1,276 @@
+/**
+ * A safe trial board with sample tickets, to look at a screen or try a change:
+ *
+ *   bun run practice-board <scene>       (start it in the background; it runs until its process is stopped)
+ *
+ * It prints one line `Practice board: http://127.0.0.1:<port>/`. Every start gets its own port, data folder and project
+ * folder, all inside one new folder in /tmp, and takes no path, so it can't be pointed at a real project or at
+ * ~/.claude-kanban. On a Mac the server also runs in a sandbox that refuses to write anywhere else or to reach
+ * other machines. The AIs, Chrome, notifications and so on are the tests' stand-ins
+ * (test/contract/daemon.ts). The folder goes when the board stops, also after a kill -9 (see `guard`).
+ */
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import type { Daemon } from "../test/contract/daemon";
+import type { Step } from "../test/contract/runs";
+import { chatLine, encodeProjectDir, ticketText } from "./speedcheck/sample-files";
+
+const SRC = resolve(import.meta.dir, "..");
+const SLUG = "bakery";
+/** The sample board's own teammate (defaultId in test/contract/huddle-bots.ts). */
+const PIP = "a".repeat(32);
+
+const SCENES: Record<string, { about: string; tickets: (b: Board) => void; after?: (d: Daemon) => Promise<void> }> = {
+  mixed: { about: "tickets in every column: planned, at work, asking, stuck, tracked and done", tickets: mixed, after: planning },
+  feature: { about: "a running feature: two tasks done, two at work, two still to come", tickets: feature },
+  huddle: { about: "an open meeting (huddle) on a ticket, with three teammates, messages and a finding", tickets: huddleHost, after: huddle },
+};
+
+const name = process.argv[2] ?? "";
+const scene = Object.hasOwn(SCENES, name) && process.argv.length === 3 ? SCENES[name] : null;
+if (!scene) {
+  if (name && !Object.hasOwn(SCENES, name)) console.error(`There is no scene "${name}".`);
+  console.error(`Usage: bun run practice-board <scene>\n\nScenes:\n${Object.entries(SCENES).map(([k, s]) => `  ${k.padEnd(8)} ${s.about}`).join("\n")}`);
+  process.exit(2);
+}
+
+// The newest server built in this copy: the quick build, a release build, or the one `bun run test` picked.
+const server = ["rust/target/debug", "rust/target/release", "node_modules/.cache/ckanban-rs"].map((d) => join(SRC, d, "ckanban-rs"))
+  .filter((f) => existsSync(f)).sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
+const missing = [
+  ...(server ? [] : ["There is no server build in this copy yet. Run: (cd rust && ~/.cargo/bin/cargo build)"]),
+  // Its test asks for the board only, where the page may not be built.
+  ...(existsSync(join(SRC, "web/dist/index.html")) || process.env.PRACTICE_BOARD_NO_PAGE === "1" ? [] : ["There is no web page in this copy yet. Run: bun run build:web"]),
+];
+if (missing.length) {
+  console.error(missing.join("\n"));
+  process.exit(1);
+}
+
+const ROOT = mkdtempSync(join(realpathSync(existsSync("/tmp") ? "/tmp" : "/var/tmp"), "ckanban-practice-"));
+/** Sample runs "work" until this file exists. */
+const STOP = join(ROOT, "stop");
+// Everything startDaemon (and the server) puts in the temp folder lands in ROOT.
+process.env.TMPDIR = ROOT;
+
+// Cleans up when this process can't (kill -9): waits for it to be gone, ends the sample runs and the server, removes ROOT.
+const guard = Bun.spawn(["/bin/sh", "-c", `
+while kill -0 "$1" 2>/dev/null; do sleep 1; done
+[ -d "$2" ] || exit 0
+touch "$2/stop"
+# No pid yet: killed while the server started, which then ends by itself within 5 seconds (CKANBAN_PARENT_PID).
+pid=$(cat "$2/server.pid" 2>/dev/null) && kill "$pid" 2>/dev/null || sleep 7
+n=0; while [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; do n=$((n+1)); [ $n -gt 10 ] && kill -9 "$pid"; sleep 1; done
+rm -rf "$2"`, "guard", String(process.pid), ROOT], { stdio: ["ignore", "ignore", "ignore"], detached: true });
+guard.unref();
+
+let board: Daemon | null = null;
+let starting: Promise<Daemon> | null = null;
+let stopping = false;
+async function stop(code: number): Promise<void> {
+  if (stopping) return;
+  stopping = true;
+  writeFileSync(STOP, "");
+  // Stopped while the server starts: it is only known, and stoppable, once it answers.
+  board ??= await (starting as Promise<Daemon> | null)?.catch(() => null) ?? null;
+  await board?.stop();
+  rmSync(ROOT, { recursive: true, force: true });
+  process.exit(code);
+}
+for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(sig, () => void stop(0));
+// `bun run` was stopped without passing it on.
+const parent = process.ppid;
+if (process.env.npm_lifecycle_event === "practice-board") setInterval(() => process.ppid !== parent && void stop(0), 1000);
+
+/** The server's command: on a Mac in a sandbox that can't write outside ROOT or reach other machines. */
+function command(bin: string): string[] {
+  const rules = `(version 1)(allow default)
+(deny file-write*)(allow file-write* (subpath (param "ROOT")) (subpath "/dev"))
+(deny network-outbound (remote ip "*:*"))(allow network-outbound (remote ip "localhost:*"))`;
+  const box = ["/usr/bin/sandbox-exec", "-D", `ROOT=${ROOT}`, "-p", rules];
+  // A sandbox can't start inside another one; that other one already limits what this may change.
+  if (existsSync(box[0]) && Bun.spawnSync([...box, "/usr/bin/true"]).exitCode === 0) return [...box, bin, "dev"];
+  console.log("Note: no sandbox here, so don't add a real project folder to this board.");
+  return [bin, "dev"];
+}
+
+async function send(d: Daemon, method: string, path: string, body: unknown, headers?: Record<string, string>): Promise<any> {
+  const r = await d.api(method, path, body, headers);
+  if (r.status >= 300) throw new Error(`${method} ${path}: ${r.status} ${r.text}`);
+  return r.data;
+}
+
+/** Writes the sample tickets into the data folder before the server starts. */
+class Board {
+  private order = 0;
+  private chats = 0;
+  constructor(readonly home: string, readonly claudeDir: string, readonly project: string) {}
+
+  ticket(key: string, title: string, status: string, o: { body?: string; hoursAgo?: number; work?: Step; chat?: [string, string]; fields?: Record<string, unknown> } = {}): void {
+    const at = new Date(Date.now() - (o.hoursAgo ?? 30) * 3_600_000).toISOString();
+    const fields: Record<string, unknown> = { mode: "auto", ...(status === "done" ? { doneAt: at, outcome: "done", runCount: 1, lastRunAt: at } : {}), ...o.fields };
+    if (typeof fields.lastActivity === "string") fields.lastActivity = JSON.stringify(fields.lastActivity);
+    if (o.chat) Object.assign(fields, { sessionId: this.chat(o.chat, at), sessionStarted: true, worktree: JSON.stringify(this.project), runCount: 1, lastRunAt: at });
+    if (o.work) {
+      // The stand-in's script for this ticket's run, tied to it by name (FAKE_SCRIPT_DIR in test/fixtures/fake-claude.ts).
+      writeFileSync(join(ROOT, "scripts", `${key}.json`), JSON.stringify([{ waitFile: STOP, ...o.work }]));
+      writeFileSync(join(ROOT, "scripts", `${SLUG}--${id(key)}.name`), key);
+    }
+    const dir = join(this.home, "profiles", SLUG, "tickets", id(key));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "ticket.md"), ticketText(id(key), title, status, this.order++, at, fields) + (o.body ?? ""));
+  }
+
+  private chat([asked, answered]: [string, string], at: string): string {
+    const sid = `00000000-0000-4000-8000-${String(++this.chats).padStart(12, "0")}`;
+    const dir = join(this.claudeDir, "projects", encodeProjectDir(this.project));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `${sid}.jsonl`), [
+      chatLine(sid, `${sid}-1`, at, "user", asked, this.project),
+      chatLine(sid, `${sid}-2`, at, "assistant", [{ type: "text", text: answered }]),
+    ].join("\n") + "\n");
+    return sid;
+  }
+}
+
+/** A sample ticket's id: the board's format, with a 4-letter key. */
+function id(key: string): string {
+  return `t_20260901_${key}`;
+}
+
+function tryIt(text: string) {
+  return { at: new Date().toISOString(), text };
+}
+
+/** A run at work: its checklist, with `at` as the step it is on, and the files it looks at. */
+function working(steps: string[], at: number, files: string[]): Step {
+  const items = steps.map((text, i) => ({ text, state: i < at ? "done" : i === at ? "doing" : "todo" }));
+  return {
+    calls: [{ method: "POST", path: `/api/profiles/${SLUG}/tickets/{ticket}/run-plan`, body: { items } }],
+    tools: files.map((f) => ({ name: "Read", input: { file_path: f } })),
+  };
+}
+
+function mixed(b: Board): void {
+  b.ticket("hols", "Holiday opening hours on every page", "backlog", { body: "We close early on 24 and 31 December.", hoursAgo: 50 });
+  b.ticket("menu", "Print version of the cake menu", "backlog", { hoursAgo: 72, fields: { tags: ["menu"] } });
+  b.ticket("lang", "Spanish translation of the order page", "backlog", { hoursAgo: 120 });
+  b.ticket("gift", "Gift cards: how should they work?", "planning", {
+    hoursAgo: 3, chat: ["We want to sell gift cards. Plan it with me.", "Gift cards could be a fixed amount or any amount. Fixed amounts are quicker to build and easier to explain at the counter.\n\nShould a card work **online only**, or in the shop too?"],
+    fields: { mode: "interview", interviewed: true },
+    work: { tools: [{ name: "Read", input: { file_path: "src/order/form.ts" } }] },
+  });
+  b.ticket("pick", "Let customers pick a pickup time", "ready", {
+    body: "Customers choose a 15 minute slot between 8:00 and 17:00.", hoursAgo: 1,
+    work: working(["Read the order form", "Add the time slots", "Check it on a phone"], 1, ["src/order/form.ts", "src/order/slots.ts"]),
+  });
+  b.ticket("phot", "Smaller photos so the home page opens faster", "ready", { hoursAgo: 1, work: working(["Find the large photos", "Save smaller copies"], 0, ["src/home/photos.ts"]) });
+  b.ticket("bags", "New cake boxes from the printer", "review", {
+    hoursAgo: 26, chat: ["Ask the printer for a price for 500 boxes.", "I wrote to the printer. They answer within two days."],
+    fields: { outcome: "done", lastActivity: "Waits for the printer's price.", tracking: { on: true, since: new Date(Date.now() - 26 * 3_600_000).toISOString() } },
+  });
+  b.ticket("logo", "Which logo goes on the new bags?", "review", {
+    hoursAgo: 2, chat: ["Put our logo on the new bag design.", "I found two logos: the round one from the website and the older one with the wheat. Which one should go on the bags?"],
+    fields: { outcome: "needs_input", lastActivity: "Which logo should go on the bags: the round one or the one with the wheat?" },
+  });
+  b.ticket("cart", "Cart keeps its cakes after a reload", "review", {
+    hoursAgo: 5, chat: ["The cart is empty after a reload. Fix it.", "The cart now stays as it was after a reload, for 7 days.\n\nI changed `src/cart/store.ts` and added a test that reloads the page."],
+    fields: { outcome: "done", lastActivity: "The cart keeps its cakes for 7 days, also after a reload.", tryIt: tryIt("Put a cake in the cart and reload the page: it is still there.") },
+  });
+  b.ticket("pays", "Card payments fail for some customers", "review", {
+    hoursAgo: 8, chat: ["Find out why some card payments fail.", "I can't open the payment provider's log without a login, so I can't see why these payments fail."],
+    fields: { outcome: "blocked", lastActivity: "Needs a login for the payment provider to read its log." },
+  });
+  for (const [i, t] of ["Contact form sends a copy to the customer", "Allergy icons on every cake", "Fix the broken link to the wedding page", "Bigger text on the opening hours sign", "Old prices removed from the footer"].entries()) {
+    b.ticket(`don${i}`, t, "done", { hoursAgo: 6 + i * 20, fields: { lastActivity: "Done and checked on phone and desktop." } });
+  }
+}
+
+/** The planning chat goes on, so its ticket sits in Planning (one that waits for an answer is in Need me). */
+async function planning(d: Daemon): Promise<void> {
+  await send(d, "POST", `/api/profiles/${SLUG}/tickets/${id("gift")}/chat`, { text: "In the shop too, please." });
+}
+
+function feature(b: Board): void {
+  const task = (key: string, title: string, status: string, o: Parameters<Board["ticket"]>[3] = {}) =>
+    b.ticket(key, title, status, { ...o, fields: { teammate: PIP, tool: true, partOf: id("shop"), parentId: id("shop"), planKey: key, startedBy: "ai", ...o.fields } });
+  b.ticket("shop", "Online shop: order a cake and pick it up", "review", {
+    body: "Customers order a cake online, pay by card and pick it up in the shop.", hoursAgo: 4,
+    chat: ["Build an online shop for our cakes.", "I split this into six tasks. The cake list and the cart are done; the pickup times and the card payment are being built now."],
+    // Its own short check-in when the plan starts.
+    work: { waitFile: undefined, text: "The pickup times and the card payment are at work. The order email comes next.", summary: "Two tasks done, two at work, two to come.", tryIt: "Open the shop page and put a cake in the cart." },
+    fields: { main: true, outcome: "done", lastActivity: "Two tasks done, two at work, two to come.", plan: { state: "running" } },
+  });
+  task("list", "List the cakes with photos and prices", "done", { hoursAgo: 3, fields: { kind: "build", lastActivity: "The page shows all 24 cakes." } });
+  task("cart", "Cart that keeps its cakes", "done", { hoursAgo: 2, fields: { kind: "build", lastActivity: "The cart stays as it was after a reload." } });
+  task("slot", "Pick a pickup time", "ready", { hoursAgo: 1, fields: { kind: "build" }, work: working(["Read the order form", "Add the time slots", "Check it on a phone"], 1, ["src/order/form.ts", "src/order/slots.ts"]) });
+  task("card", "Pay by card", "ready", { hoursAgo: 1, fields: { kind: "build" }, work: working(["Add the payment page", "Show a failed payment", "Test with a trial card"], 2, ["src/pay/page.ts"]) });
+  task("send", "Email with the order and the pickup time", "backlog", { hoursAgo: 1, fields: { kind: "build", dependsOn: ["slot", "card"] } });
+  task("walk", "Order a cake on a phone from start to end", "backlog", { hoursAgo: 1, fields: { kind: "test", dependsOn: ["send"] } });
+  b.ticket("hols", "Holiday opening hours on every page", "backlog", { hoursAgo: 50 });
+}
+
+function huddleHost(b: Board): void {
+  b.ticket("page", "New order page: is it ready for customers?", "review", {
+    body: "Check the new order page together before it goes live.", hoursAgo: 2,
+    chat: ["Get the new order page ready to go live.", "The order page is built. A last look by a few others would help before customers see it."],
+    fields: { outcome: "done", lastActivity: "The order page is built and waits for a last look.", tryIt: tryIt("Open the order page and order a cake.") },
+  });
+  b.ticket("hols", "Holiday opening hours on every page", "backlog", { hoursAgo: 50 });
+}
+
+async function huddle(d: Daemon): Promise<void> {
+  const { fixtureBot } = await import("../test/contract/huddle-bots");
+  const { readFileSync } = await import("node:fs");
+  const { until } = await import("../test/contract/daemon");
+  const base = `/api/profiles/${SLUG}/huddles`;
+  const seats = { pip: "Tests on a phone", codex: "Reads the code", gemini: "Checks the words" };
+  const h = await send(d, "POST", base, {
+    ticketId: id("page"), topic: "Is the new order page ready for customers?",
+    roster: Object.entries(seats).map(([bot, role]) => ({ botId: fixtureBot(d, bot), handle: bot, role, prompt: `${role}.` })),
+  });
+  const saved = () => JSON.parse(readFileSync(join(d.home, "profiles", SLUG, "huddles", `${h.id}.json`), "utf8"));
+  const say = (from: string, text: string, kind?: string) => send(d, "POST", `${base}/${h.id}/messages`, { text, kind }, from === "you" ? undefined : {
+    "x-ckanban-run": `${SLUG}/${id("page")}`, ...(from === "main" ? {} : { "x-ckanban-huddle-agent": `${h.id}/${from}/${saved().participants.find((p: any) => p.handle === from).token}` }),
+  });
+  // Their (stand-in) first turns end before they speak, so the messages stay in this order.
+  await until(() => saved().participants.every((p: any) => p.status !== "working"), 20_000, "the teammates to join");
+  await say("pip", "I ordered a cake on a phone. It works from start to end, but the Pay button is under the keyboard until I scroll.");
+  await say("codex", "The code is fine. One gap: two people can take the last pickup time at the same moment.");
+  await say("gemini", "The text reads well. \"Submit\" could be \"Order now\", which says what happens.");
+  await say("you", "Good catches. The Pay button has to be fixed before we go live.");
+  await send(d, "POST", `${base}/${h.id}/findings`, { action: "add", text: "The Pay button is hidden behind the keyboard on phones" });
+}
+
+try {
+  // Loaded now, with TMPDIR set, and only once it is known what to start.
+  const { startAgentDaemon } = await import("../test/contract/huddle-bots");
+  mkdirSync(join(ROOT, "scripts"));
+  starting = startAgentDaemon({
+    cmd: command(server),
+    env: { FAKE_SCRIPT_DIR: join(ROOT, "scripts") },
+    before({ home, claudeDir, project }) {
+      // Belt and braces: never a real folder.
+      for (const p of [home, claudeDir, project]) if (!realpathSync(p).startsWith(`${ROOT}/`)) throw new Error(`refusing to use ${p}`);
+      const profile = join(home, "profiles", SLUG, "profile.json");
+      mkdirSync(dirname(profile), { recursive: true });
+      writeFileSync(profile, JSON.stringify({ name: "Corner bakery", slug: SLUG, path: project, baseBranch: "main", model: null, createdAt: "2026-09-01T08:00:00.000Z" }, null, 2) + "\n");
+      // A board in use: no first-start notice (and, by its age, no Get started list).
+      writeFileSync(join(home, "helper-state.json"), JSON.stringify({ noticeSeenAt: new Date().toISOString() }) + "\n");
+      scene.tickets(new Board(home, claudeDir, project));
+    },
+  });
+  board = await starting;
+  if (stopping) await new Promise(() => {});
+  writeFileSync(join(ROOT, "server.pid"), String(board.pid));
+  await scene.after?.(board);
+  if (!stopping) console.log(`Practice board: ${board.url}/\nScene: ${name}. Server: ${server.slice(SRC.length + 1)}. Stop it with: kill ${process.pid}`);
+  await board.exited();
+  if (!stopping) {
+    console.error(`The practice board's server ended by itself:\n${board.log().split("\n").slice(-20).join("\n")}`);
+    await stop(1);
+  }
+} catch (e) {
+  if (!stopping) console.error(`The practice board didn't start: ${(e as Error).message}`);
+  await stop(1);
+}

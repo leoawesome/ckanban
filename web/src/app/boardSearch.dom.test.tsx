@@ -126,6 +126,90 @@ test("Done search keeps partial results and retries without reporting a false ze
   }
 });
 
+/** The board with these open tickets; `server` answers the Done search. `search` types into the board's search. */
+async function searchedBoard(width: number, open: object[], server: (q: string) => object[], run: (search: (text: string) => Promise<void>) => Promise<void>) {
+  const original = globalThis.fetch;
+  window.happyDOM.setInnerWidth(width);
+  location.hash = "#/east";
+  globalThis.fetch = (async (path: string) => {
+    const url = new URL(path, location.href);
+    if (url.pathname === "/api/profiles") return Response.json([{ slug: "east", name: "East", path: "/east" }]);
+    if (url.pathname.endsWith("/tickets")) {
+      const tickets = url.searchParams.get("scope") === "search" ? server(url.searchParams.get("q") ?? "") : open;
+      return Response.json({ tickets, doneTotal: 150 });
+    }
+    return new Promise(() => {});
+  }) as unknown as typeof fetch;
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  try {
+    root.render(createElement(App));
+    await find(".sortable-card");
+    if (width < 720) (await find(".board-search-btn")).click();
+    const input = await find(".search input") as HTMLInputElement;
+    await run(async (text) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await until(() => document.body.textContent!.includes("Searching Done"));
+      await until(() => !document.body.textContent!.includes("Searching Done"));
+      await settled(300);
+    });
+  } finally {
+    root.unmount();
+    window.happyDOM.setInnerWidth(1280);
+    globalThis.fetch = original;
+  }
+}
+const at = "2026-12-01T00:00:00.000Z";
+const ticket = (id: string, x: object = {}) => ({ id, title: id, body: "", status: "review", order: 1, createdAt: at, updatedAt: at, ...x });
+const cardsIn = (column: string) => [...document.querySelectorAll<HTMLElement>(`.column.col-${column} .sortable-card`)].map((c) => c.dataset.ticket);
+
+test("search by ID: a running ticket is found, before pinned cards that only mention it, and part of an ID matches", async () => {
+  const open = [
+    ticket("t_20261201_aaaa", { title: "Mentions", body: "see t_20261223_291p", status: "in_progress", pinnedAt: at }),
+    ticket("t_20261223_291p", { title: "Loop", status: "in_progress", running: true, order: 9 }),
+    ticket("t_20261201_bbbb", { title: "Other", status: "in_progress" }),
+    ticket("t_20261224_qqqq", { title: "Waiting", status: "ready", order: 1, body: "t_20261224_wwww" }),
+    ticket("t_20261224_wwww", { title: "Last in line", status: "ready", order: 2 }),
+  ];
+  await searchedBoard(1280, open, () => [], async (search) => {
+    await search("  T_20261223_291P ");
+    expect(cardsIn("in_progress")).toEqual(["t_20261223_291p", "t_20261201_aaaa"]);
+    // Part of an ID keeps the board's order: only the exact one moves up.
+    await search("291p");
+    expect(cardsIn("in_progress")).toEqual(["t_20261201_aaaa", "t_20261223_291p"]);
+    // A queued one comes first too, and still says its real place in the queue.
+    await search("t_20261224_wwww");
+    expect(cardsIn("in_progress")).toEqual(["t_20261224_wwww", "t_20261224_qqqq"]);
+    expect(document.querySelector('[data-ticket="t_20261224_wwww"]')!.textContent).toContain("Queued · #2");
+    await search("t_20261223_zzzz");
+    expect(document.querySelector(".sortable-card")).toBeNull();
+    expect(document.body.textContent).toContain("No matching tickets");
+  });
+});
+
+test("search by ID: a task without a card shows its main ticket first, named by the task", async () => {
+  const open = [
+    ticket("t_20261201_cccc", { title: "Mentions", body: "t_20261223_task", pinnedAt: at }),
+    ticket("t_20261201_main", { title: "Feature", body: "plan: t_20261223_task", main: true, order: 9 }),
+    ticket("t_20261223_task", { title: "Hidden step", tool: true, partOf: "t_20261201_main", status: "in_progress" }),
+  ];
+  await searchedBoard(1280, open, () => [], async (search) => {
+    await search("t_20261223_task");
+    expect(cardsIn("review")).toEqual(["t_20261201_main", "t_20261201_cccc"]);
+    expect(document.querySelector('[data-ticket="t_20261201_main"]')!.textContent).toContain("Hidden step");
+  });
+});
+
+test("search by ID on a phone: an older finished ticket opens the Done tile, though an open card mentions it", async () => {
+  const old = ticket("t_20260101_oldd", { title: "Shipped long ago", status: "done", order: 9 });
+  const done = ticket("t_20260601_dddd", { title: "Newer", body: "t_20260101_oldd", status: "done" });
+  await searchedBoard(390, [ticket("t_20261201_eeee", { title: "Mentions", body: "t_20260101_oldd" })], () => [done, old], async (search) => {
+    await search("t_20260101_oldd");
+    expect(cardsIn("review")).toEqual(["t_20261201_eeee"]);
+    expect(cardsIn("done")).toEqual(["t_20260101_oldd", "t_20260601_dddd"]);
+  });
+});
+
 test("Connections stays available before the first board is created", async () => {
   window.happyDOM.setInnerWidth(1280);
   const original = globalThis.fetch;

@@ -186,16 +186,34 @@ pub fn done_page(list: &BoardList, offset: f64, limit: f64, after: Option<&str>)
     Picked { tickets, done_total: column.len(), done_head: None }
 }
 
-/// The Done search (`doneSearch`): text in the title or description, any of the tags; newest matches first.
+/// The Done search (`doneSearch`): text in the title or description, or in the id; any of the tags. The newest
+/// `SEARCH_LIMIT` text matches, then matches on part of the id in the room they leave; a ticket whose id is exactly the
+/// text always comes along, however old. The page puts that one first (`toolTickets.ts`).
 pub fn done_search(list: &BoardList, text: &str, tags: &[String]) -> Picked {
     let q = crate::index::text::js_trim(text).to_lowercase();
     let column = &list.scope().column;
     if q.is_empty() && tags.is_empty() {
         return Picked { tickets: vec![], done_total: column.len(), done_head: None };
     }
-    let hit = |t: &Tk| (q.is_empty() || format!("{}\n{}", t.title, t.body).to_lowercase().contains(&q)) && t.has_tags(tags);
-    let found: Vec<usize> = (0..list.tickets.len()).filter(|&i| list.at(i).status == "done" && hit(list.at(i))).collect();
-    let found = &found[found.len().saturating_sub(SEARCH_LIMIT)..];
+    let (mut found, mut by_id, mut exact) = (Vec::new(), Vec::new(), None);
+    for i in 0..list.tickets.len() {
+        let t = list.at(i);
+        if t.status != "done" || !t.has_tags(tags) {
+            continue;
+        }
+        let id = t.id.to_lowercase();
+        if !q.is_empty() && id == q {
+            exact = Some(i);
+        } else if q.is_empty() || format!("{}\n{}", t.title, t.body).to_lowercase().contains(&q) {
+            found.push(i);
+        } else if id.contains(&q) {
+            by_id.push(i);
+        }
+    }
+    let newest = |v: &[usize], n: usize| v[v.len().saturating_sub(n)..].to_vec();
+    let mut found = newest(&found, SEARCH_LIMIT);
+    found.extend(newest(&by_id, SEARCH_LIMIT - found.len()));
+    found.extend(exact);
     let hidden: Vec<usize> = found.iter().copied().filter(|&i| !list.at(i).on_board()).collect();
     let shown: HashSet<usize> = found.iter().copied().filter(|&i| list.at(i).on_board()).collect();
     let families: HashSet<usize> = if hidden.is_empty() { HashSet::new() } else { with_families(list, hidden.into_iter()).into_iter().collect() };
@@ -325,5 +343,34 @@ mod tests {
         assert_eq!(ids(&page.tickets), ["t_1"]);
         assert_eq!(page.done_left, 31);
         assert_eq!(count_scope(&l), (33, 1, 31));
+    }
+
+    #[test]
+    fn done_search_by_id() {
+        let mut v = vec![
+            json!({"id": "t_20260101_oldd", "title": "Old", "status": "done", "order": 1, "createdAt": "1"}),
+            json!({"id": "t_20260102_main", "title": "Main", "status": "done", "order": 2, "createdAt": "2", "main": true}),
+            json!({"id": "t_20260103_task", "title": "Task", "status": "done", "order": 3, "createdAt": "3", "partOf": "t_20260102_main", "tool": true}),
+        ];
+        // More newer mentions than a search answers with.
+        for i in 0..120 {
+            v.push(json!({"id": format!("t_20260601_{i:04}"), "title": "Later", "body": "see t_20260101_oldd and t_20260103_task", "status": "done", "order": 10 + i, "createdAt": "4"}));
+        }
+        let l = board(v);
+        let find = |q: &str| done_search(&l, q, &[]).tickets.iter().map(|&i| l.at(i).id.clone()).collect::<Vec<_>>();
+        let old = find("  T_20260101_OLDD ");
+        assert_eq!(old[0], "t_20260101_oldd");
+        // The mentions found before are all still there.
+        assert_eq!(old.len(), SEARCH_LIMIT + 1);
+        assert_eq!(old[1], "t_20260601_0020");
+        // A task without a card brings its main ticket.
+        assert_eq!(&find("t_20260103_task")[..2], ["t_20260102_main", "t_20260103_task"]);
+        // Part of an ID, and one that isn't there.
+        assert_eq!(find("0101_ol"), find("t_20260101_ol"));
+        assert!(find("0102_main").contains(&"t_20260102_main".to_string()));
+        assert!(find("t_20260101_none").is_empty());
+        // Matches on part of an ID never push out matches in the text.
+        assert_eq!(find("t_2026").len(), SEARCH_LIMIT);
+        assert_eq!(find("later").len(), SEARCH_LIMIT);
     }
 }

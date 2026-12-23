@@ -67,7 +67,7 @@ import { ColumnPicker } from "../components/ColumnPicker";
 import { setThemeChoice, type ThemeChoice } from "./theme";
 import { afterBar, ticketActions } from "../features/board/ticketActions";
 import { onBoard } from "../features/family/family";
-import { searchBoard } from "../features/ticket/toolTickets";
+import { searchBoard, textMatch } from "../features/ticket/toolTickets";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { DeleteTicketDialog } from "../features/ticket/DeleteTicketDialog";
 import { parkNeedsConfirm, parkText, parkTitle } from "../features/family/familyActions";
@@ -984,8 +984,8 @@ export function App() {
   const activeFilters = FILTERS.filter((f) => filters.has(f.id));
   // Tasks have no card unless shown on the board: a search that finds a hidden one shows its main ticket's card, "via" the task.
   const visibleTickets = runTickets;
-  const { shown: shownTickets, via: viaNow } = useMemo(() => searchBoard(tickets, (t) => !q || `${t.title}\n${t.body}`.toLowerCase().includes(q),
-    (t) => hasTags(t, tagsWanted) && (!activeFilters.length || activeFilters.some((f) => f.test(t))), !!q),
+  const { shown: shownTickets, via: viaNow, lead } = useMemo(() => searchBoard(tickets, (t) => !q || textMatch(t, q),
+    (t) => hasTags(t, tagsWanted) && (!activeFilters.length || activeFilters.some((f) => f.test(t))), !!q, q),
   [tickets, query, tagFilter, filters]);
   // The same Map while its content is the same (one shared empty Map without a search): a new one would redraw every card.
   const viaRef = useRef<Map<string, string>>(NO_VIA);
@@ -1026,7 +1026,7 @@ export function App() {
   // moving the open ticket (e.g. Planning to Done) keeps Next in Planning, and the ends of the column stop
   // there. Stepping keeps that order; deleted tickets are skipped.
   const openColumn = open ? boardColumnOf(open) : null;
-  const liveOrder = useMemo(() => (openColumn ? { column: openColumn, ids: columnOrder(shownTickets, openColumn) } : null), [shownTickets, openColumn]);
+  const liveOrder = useMemo(() => (openColumn ? { column: openColumn, ids: columnOrder(shownTickets, openColumn, lead) } : null), [shownTickets, openColumn, lead]);
   const orderMissing = !!openId && !navOrder?.ids.includes(openId);
   useEffect(() => {
     if (!openId) setNavOrder(null);
@@ -1037,9 +1037,9 @@ export function App() {
   const { prev: prevId, next: nextId } = useMemo(() => (open && navIn ? columnNeighbours(navIn.ids, navIn.column, open.id, tickets) : { prev: null, next: null }),
     [open?.id, navIn, tickets]);
   // Marked Done: the next card of the column the ticket is in now. Worked out only when asked (one pass over the board).
-  const shownRef = useRef(shownTickets);
-  shownRef.current = shownTickets;
-  const afterDone = useCallback((id: string) => nextInColumn(shownRef.current, id), []);
+  const shownRef = useRef({ shownTickets, lead });
+  shownRef.current = { shownTickets, lead };
+  const afterDone = useCallback((id: string) => nextInColumn(shownRef.current.shownTickets, id, shownRef.current.lead), []);
   const perBoard = useMemo(() => {
     const m = new Map<string, number>();
     for (const i of inbox) m.set(i.profile, (m.get(i.profile) ?? 0) + 1);
@@ -1557,7 +1557,7 @@ export function App() {
             }} restartPending={restart.pending}
             collapsed={collapsed} temporary={temporary} setTemporary={setTemporary} onCollapse={setColumnCollapsed}
             slug={slug ?? undefined} jobs={jobs ?? undefined} onOpenJobs={openSchedules} via={searchVia}
-            filter={filtering ? { incomplete: !!doneStatus, key: JSON.stringify([slug, q, tagKey, [...filters]]), all: visibleTickets, doneMore: doneUnseen, clear: () => { clearSearch(); setFilters(new Set()); } } : undefined}
+            filter={filtering ? { incomplete: !!doneStatus, lead, key: JSON.stringify([slug, q, tagKey, [...filters]]), all: visibleTickets, doneMore: doneUnseen, clear: () => { clearSearch(); setFilters(new Set()); } } : undefined}
             backlogTop={!filtering && boardIsNew(profile.createdAt) ? (
               <SetupChecklist key={profile.slug} slug={profile.slug} teammate={mates ? !mates.needsFirst : null} onTeammate={openSetup} ranTicket={doneUnseen > 0 || tickets.some((t) => t.status === "review" || t.status === "done")}
                 onNewTicket={() => setNewTicket(true)} onAlerts={() => setNotifications("push")} onPhone={() => setPhoneAccess(true)} />
