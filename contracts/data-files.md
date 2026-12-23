@@ -89,7 +89,7 @@ it listed).
     huddle-notes/<role>.md          CORE   (older versions: one teammate's own lines; moved into the facts at start)
     memory-backup/<time>-<id>/      CORE   (the files as they were before their lines moved into the shared memory)
     run-logs-compressed.jsonl       CACHE
-    run-times.json                  CACHE  (how long the last first runs took)
+    run-times.json                  CACHE  (how long the last runs and features took)
     .key-backups/...                CORE   (secrets)
     tickets/<ticket id>/
       ticket.md                     CORE
@@ -1083,7 +1083,7 @@ Read once and held in memory; the daemon's next save overwrites outside edits.
 | `last-update.json` | pretty JSON +nl `{ "from": "<old version>", "to": "<new version>", "at": ISO }` | `rust/src/self_update.rs` (`record_swap`), atomic, after Update now or `ckanban update` swapped the binary in | read once at daemon start for `justUpdated` of `GET /api/version` |
 | `learned/scanned-at.json` | compact JSON +nl `{ "<slug>/<id>": updatedAt }` | `learner.ts`, atomic, 2 s after a change | read once |
 | `profiles/<slug>/run-logs-compressed.jsonl` | JSONL `{ id, key }` with `key` = `` `${doneAt ?? updatedAt}|${runCount ?? 0}` `` | `RunLogCompressor`, append | read once per board |
-| `profiles/<slug>/run-times.json` | compact JSON +nl `{ "version": 1, "filled": bool, "kinds": { "<task kind or card>": [{ "id", "at": ISO, "ms", "build"?, "tests"?, "shell"?, "by"?, "noted"? }] } }`: the last 40 first work runs that ended well per kind of work, with the ms their builds, tests and commands took, the finish time they showed (`by`) and when they got a late note (`noted`) | `runloop/finish_time.rs`, atomic, once a run ends well | read when a first run starts, for its `finishTime`. Missing or damaged: filled again from the saved tickets at the next daemon start (`filled`) |
+| `profiles/<slug>/run-times.json` | compact JSON +nl `{ "version": 1, "filled": bool, "features": bool, "kinds": { "<task kind, card or reply>": [{ "id", "at": ISO, "ms", "build"?, "tests"?, "shell"?, "by"?, "noted"? }], "feature2" / "feature3" / "feature4": [{ "id", "at", "ms", "by"?, "late"? }] } }`: the last 40 runs that ended well per kind of work (a ticket may be there more than once; of the replies only those over 5 minutes), with the ms their builds, tests and commands took, the finish time they showed (`by`) and when they got a late note (`noted`); and the last 40 stretches of work of features with 2, 3, and 4 or more tasks | `runloop/finish_time.rs` and `feature_time.rs`, atomic, once a run ends well or a feature has rested for 15 minutes | read when a run starts, for its `finishTime`, and when a feature gets its second task or grows, for its `featureTime`. Missing or damaged: filled again from the saved tickets at the next daemon start (`filled`, `features`) |
 | `automation-bin/ckanban` | `#!/bin/sh` + `exec '<ckanban argv>' "$@"`, mode `0755` | `integrations/script.ts`, plain write when it differs | |
 
 ## Scratch and logs

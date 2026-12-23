@@ -273,7 +273,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   // The shared 30s ticker only for a card with something to time: its "Your turn" pulse, or a "5m ago" under a day old.
   // Older ones read "3d ago" and change at most once a day: the shared hourly ticker keeps them moving.
   const showsAgo = !!lastAt && !working && !(ownWorking && ticket.runStartedAt);
-  const timed = working && !!(ticket.finishTime?.by || fc?.finish);
+  const timed = working && !!(ticket.finishTime?.by || fc?.finish || fc?.finishAll);
   const now = useNow(att || timed || (showsAgo && Date.now() - Date.parse(lastAt!) < 86_400_000) ? true : showsAgo ? "hourly" : false);
   // The desk: who sits here, one word, the count of its steps (a main ticket's tasks while it has none of its own).
   const desk = cardDesk(ticket, ai, { now, works: !ownWorking && familyWorks && !att ? (fc?.line ? familyLineText(fc.line, fc) : "its tasks work") : null, tasks: fc ? taskCount(fc) : null });

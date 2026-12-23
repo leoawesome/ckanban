@@ -46,7 +46,7 @@
     },
     "finishTime": {
       "type": ["object", "null"],
-      "description": "While a ticket's first work run goes: its group (kind) and start (from), and with at least 10 past runs of that group when it is probably over: by (3 in 4 were), late (9 in 10 were), guess (the new time once it is late), usual (builds and tests, ms). noted: when its late note was written. Kept over a restart, gone with the run's end.",
+      "description": "While a run does the ticket's work: its group (kind; a reply's is reply) and start (from), and with at least 10 past runs of that group when it is probably over: by (3 in 4 were), late (9 in 10 were), guess (the new time once it is late), usual (builds and tests, ms), and for a reply after (5 minutes in: it shows no time before that). noted: when its late note was written. Kept over a restart, gone with the run's end.",
       "properties": {
         "kind": { "type": "string" },
         "from": { "type": "string", "format": "date-time" },
@@ -54,9 +54,22 @@
         "late": { "type": "string", "format": "date-time" },
         "guess": { "type": "string", "format": "date-time" },
         "usual": { "$ref": "#/$defs/obj" },
+        "after": { "type": "string", "format": "date-time" },
         "noted": { "type": "string", "format": "date-time" }
       },
       "required": ["kind", "from"]
+    },
+    "featureTime": {
+      "type": ["object", "null"],
+      "description": "On a main ticket, while its feature works with 2 or more tasks: when the first one started (from), the size it was guessed by (tasks: 2, 3, or 4 for 4 and more), and with at least 10 past features when all tasks are probably done (by, late, guess, as in finishTime). Worked out again when the feature grows into the next size; gone once nothing of it worked for 15 minutes.",
+      "properties": {
+        "from": { "type": "string", "format": "date-time" },
+        "tasks": { "type": "integer", "minimum": 2, "maximum": 4 },
+        "by": { "type": "string", "format": "date-time" },
+        "late": { "type": "string", "format": "date-time" },
+        "guess": { "type": "string", "format": "date-time" }
+      },
+      "required": ["from", "tasks"]
     },
     "runPlanHistory": { "type": "array", "maxItems": 10, "description": "Earlier runs' lists, newest first.", "items": { "type": "object" } },
     "lastRunAt": { "type": ["string", "null"] },

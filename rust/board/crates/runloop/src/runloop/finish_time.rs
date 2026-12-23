@@ -1,17 +1,20 @@
 //! When a working ticket will probably be finished, and the one note when it runs late. No AI: the guess comes from how
-//! long the last first runs of the same kind of work took on this board.
+//! long the last runs of the same kind of work took on this board. A whole feature's time is in `feature_time.rs`.
 //!
-//! - The history: `profiles/<slug>/run-times.json`, the last `KEEP` first runs that ended well per kind of work, each
-//!   with the time its builds, tests and commands took. Filled once from the saved tickets (`fill_run_times`, in the
+//! - The history: `profiles/<slug>/run-times.json`, the last `KEEP` runs that ended well per kind of work, each with the
+//!   time its builds, tests and commands took. Filled once from the saved tickets' first runs (`fill_run_times`, in the
 //!   background after a start), then one entry per run that ends well. It can be deleted: the next start fills it again.
-//! - The guess: worked out when a first run starts and saved on the ticket as `finishTime`, so it neither moves nor gets
-//!   lost in a restart. Every first run has `{kind, from}`; with at least `MIN_RUNS` past runs also `by` (3 in 4 were
-//!   done), `late` (9 in 10 were), `guess` (the new time once it is late) and `usual` (builds and tests, ms).
-//! - Only a ticket's first work run: not a chat reply, a later run or a main ticket's own run. The field goes with the
-//!   run's end.
+//! - The guess: worked out when a run starts and saved on the ticket as `finishTime`, so it neither moves nor gets lost in
+//!   a restart. Every such run has `{kind, from}`; with at least `MIN_RUNS` past runs also `by` (3 in 4 were done), `late`
+//!   (9 in 10 were), `guess` (the new time once it is late) and `usual` (builds and tests, ms).
+//! - A work run counts by what the ticket is for, a first one and a later one alike. A reply that does the ticket's work
+//!   is a kind of its own, `reply`: 4 in 5 are over within `REPLY_MS`, so only those that go on longer are kept, and the
+//!   time shows from then on (`after`). Not a planning chat, a reply to another ticket or a main ticket's own run. The
+//!   field goes with the run's end.
 //! - The note: `late_runs_tick` looks at the running tickets only, and writes one line in the ticket's chat
 //!   (`boardNotes`; a task's goes in its feature's chat). It alerts nobody and no AI reads it.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use ckanban_core::datafile::{self, formats};
@@ -22,6 +25,7 @@ use serde_json::{Map, Value, json};
 
 use super::board::{RunLoop, obj, ts};
 use super::followup::iso_ms;
+use super::rules;
 use super::types::Chat;
 use crate::index::ticket::Tk;
 
@@ -31,9 +35,9 @@ pub const KEEP: usize = 40;
 pub const MIN_RUNS: usize = 10;
 /// Runs with a build (or test) time needed before "usually 4" can be said.
 const MIN_USUAL: usize = 5;
-const MIN: f64 = 60_000.0;
+pub(super) const MIN: f64 = 60_000.0;
 /// A run this long or longer says nothing about the usual (a Mac that slept through the night).
-const MAX_MS: f64 = 600.0 * MIN;
+pub(super) const MAX_MS: f64 = 600.0 * MIN;
 /// No run is called late before this.
 const LATE_MIN_MS: f64 = 10.0 * MIN;
 /// The new guess of a late run, as a share of its late point: about 7 in 10 late runs were done by then.
@@ -43,6 +47,9 @@ const STEP_MS: f64 = 5.0 * MIN;
 /// A run cut off by a restart carries on with the same times; off for longer than this (a Mac shut down for the night),
 /// they move by the time it was off.
 const OFF_MS: f64 = 10.0 * MIN;
+/// The group of the replies, and how long one goes on before it shows a time.
+const REPLY: &str = "reply";
+const REPLY_MS: f64 = 5.0 * MIN;
 /// The kinds of tool time kept with a run (`tool_time.rs`).
 const TOOLS: [&str; 3] = ["build", "tests", "shell"];
 
@@ -116,12 +123,18 @@ fn saved_run(t: &Tk) -> Option<Value> {
     past_run(t, iso_ms(ts(t, "lastRunAt")?), iso_ms(ts(t, "runEndedAt")?))
 }
 
-/// Adds `runs` to a group: each ticket once, oldest first, the last `KEEP`.
-fn add(kinds: &mut Map<String, Value>, kind: &str, runs: Vec<Value>) {
+/// The same run: of one ticket, ended within a minute (the fill reads the saved end, a run's end takes the clock).
+fn same(a: &Value, b: &Value) -> bool {
+    let end = |r: &Value| time(Some(r), "at").unwrap_or(0.0);
+    a.get("id") == b.get("id") && (end(a) - end(b)).abs() < MIN
+}
+
+/// Adds `runs` to a group: each run once, oldest first, the last `KEEP`.
+pub(super) fn add(kinds: &mut Map<String, Value>, kind: &str, runs: Vec<Value>) {
     let slot = kinds.entry(kind.to_string()).or_insert_with(|| json!([]));
     let mut list = slot.as_array().cloned().unwrap_or_default();
     for r in runs {
-        if !list.iter().any(|x| x.get("id") == r.get("id")) {
+        if !list.iter().any(|x| same(x, &r)) {
             list.push(r);
         }
     }
@@ -130,7 +143,7 @@ fn add(kinds: &mut Map<String, Value>, kind: &str, runs: Vec<Value>) {
     *slot = Value::Array(list.split_off(drop));
 }
 
-fn time(f: Option<&Value>, k: &str) -> Option<f64> {
+pub(super) fn time(f: Option<&Value>, k: &str) -> Option<f64> {
     f?.get(k)?.as_str().map(iso_ms).filter(|x| x.is_finite())
 }
 
@@ -189,12 +202,12 @@ impl RunLoop {
     }
 
     /// The board's history. A missing or damaged file is an empty one: the next start fills it from the tickets.
-    fn run_times(&self, slug: &str) -> Map<String, Value> {
+    pub(super) fn run_times(&self, slug: &str) -> Map<String, Value> {
         let v = datafile::read_json(&self.run_times_file(slug)).ok().flatten();
         v.and_then(|v| v.as_object().cloned()).filter(|m| m.get("kinds").is_some_and(Value::is_object)).unwrap_or_else(|| obj(json!({ "version": 1, "filled": false, "kinds": {} })))
     }
 
-    fn change_run_times(&self, slug: &str, change: impl FnOnce(&mut Map<String, Value>)) {
+    pub(super) fn change_run_times(&self, slug: &str, change: impl FnOnce(&mut Map<String, Value>)) {
         let _g = WRITE.lock();
         let mut all = self.run_times(slug);
         change(&mut all);
@@ -210,32 +223,26 @@ impl RunLoop {
             if self.shutting_down() {
                 return;
             }
+            self.fill_feature_times(&slug);
             if self.run_times(&slug).get("filled") == Some(&Value::Bool(true)) {
                 continue;
             }
-            let mut found: Map<String, Value> = Map::new();
+            let mut found: HashMap<String, Vec<Value>> = HashMap::new();
             for t in self.tickets.list(&slug).tickets.iter().filter(|t| !self.is_running(&slug, &t.id)) {
                 if let Some(r) = saved_run(t) {
-                    found.entry(kind_of(t)).or_insert_with(|| json!([])).as_array_mut().expect("a list").push(r);
+                    found.entry(kind_of(t)).or_default().push(r);
                 }
             }
-            self.change_run_times(&slug, |all| {
-                if let Some(kinds) = all.get_mut("kinds").and_then(Value::as_object_mut) {
-                    for (kind, runs) in found {
-                        add(kinds, &kind, runs.as_array().cloned().unwrap_or_default());
-                    }
-                }
-                all.insert("filled".into(), Value::Bool(true));
-            });
+            self.add_runs(&slug, found, Some("filled"));
         }
     }
 
-    /// `finishTime` for a run that starts now; Null: this run gets none.
+    /// `finishTime` for a turn that starts now; Null: this one gets none.
     pub(super) fn finish_time(&self, slug: &str, t: &Tk, chat: Option<&Chat>, now: f64) -> Value {
-        if chat.is_some() || t.main || t.get("runCount").and_then(Value::as_f64).unwrap_or(0.0) > 0.0 {
+        if t.main || !rules::takes_slot(chat, false) {
             return Value::Null;
         }
-        // Still there: a restart cut this run off, and it carries on.
+        // Still there (a turn's end takes it away): a restart cut this run off, and it carries on.
         if let Some(f) = t.get("finishTime").and_then(Value::as_object)
             && let Some(from) = time(t.get("finishTime"), "from")
         {
@@ -243,7 +250,7 @@ impl RunLoop {
             let off = now - seen;
             let mut f = f.clone();
             if off > OFF_MS {
-                for k in ["from", "by", "late", "guess"] {
+                for k in ["from", "after", "by", "late", "guess"] {
                     if let Some(at) = time(t.get("finishTime"), k) {
                         // Shown times stay on the 5 minutes.
                         let at = at + off;
@@ -253,34 +260,42 @@ impl RunLoop {
             }
             return Value::Object(f);
         }
-        let kind = kind_of(t);
+        let kind = if chat.is_some() { REPLY.to_string() } else { kind_of(t) };
         let past = self.run_times(slug).get("kinds").and_then(|k| k.get(&kind)).and_then(Value::as_array).cloned().unwrap_or_default();
         let mut f = obj(json!({ "kind": kind, "from": iso(now) }));
-        f.extend(guess(&past, now).unwrap_or_default());
+        if let Some(times) = guess(&past, now) {
+            f.extend(times);
+            if kind == REPLY {
+                f.insert("after".into(), iso(now + REPLY_MS).into());
+            }
+        }
         Value::Object(f)
     }
 
-    /// A first run is over: one that ended well goes into the history (blocking).
-    pub(super) fn first_run_ended(&self, slug: &str, id: &str) {
+    /// A turn is over: its times go, and one that ended well goes into the history (blocking). Cut off by a shutdown it
+    /// keeps them: it carries on after the next start.
+    pub(super) fn turn_ended(&self, slug: &str, id: &str) {
         if self.shutting_down() {
             return;
         }
-        let Some(t) = self.get(slug, id) else { return };
-        if !t.outcome_is("done") || t.get("runCount").and_then(Value::as_f64) != Some(1.0) {
+        let Some(t) = self.get(slug, id).filter(|t| t.is("finishTime")) else { return };
+        self.keep_turn(slug, &t);
+        self.patch_quiet(slug, id, obj(json!({ "finishTime": null })));
+    }
+
+    fn keep_turn(&self, slug: &str, t: &Tk) {
+        let Some(kind) = t.get("finishTime").and_then(|f| f.get("kind")).and_then(Value::as_str).filter(|_| t.outcome_is("done")) else { return };
+        let Some(mut r) = time(t.get("finishTime"), "from").and_then(|from| past_run(t, from, self.now())) else { return };
+        if kind == REPLY && r["ms"].as_f64().is_none_or(|ms| ms < REPLY_MS) {
             return;
         }
-        let Some(mut r) = time(t.get("finishTime"), "from").and_then(|from| past_run(&t, from, self.now())) else { return };
         // What it was told, so how good the guesses are can be counted later.
         for k in ["by", "noted"] {
             if let Some(v) = t.get("finishTime").and_then(|f| f.get(k)) {
                 r[k] = v.clone();
             }
         }
-        self.change_run_times(slug, |all| {
-            if let Some(kinds) = all.get_mut("kinds").and_then(Value::as_object_mut) {
-                add(kinds, &kind_of(&t), vec![r]);
-            }
-        });
+        self.add_runs(slug, HashMap::from([(kind.to_string(), vec![r])]), None);
     }
 
     /// Runs past their late point get their note. Cheap: it looks only at the tickets running now.
@@ -334,22 +349,22 @@ impl RunLoop {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::board::{ActiveRun, RunSt};
     use super::super::test_board::{Board, board, open_at, ticket};
     use super::*;
 
-    const T0: f64 = 1_800_000_000_000.0; // on a full 5 minutes
+    pub const T0: f64 = 1_800_000_000_000.0; // on a full 5 minutes
 
     /// Past runs of these lengths, in minutes.
-    fn past(mins: &[f64]) -> Vec<Value> {
+    pub fn past(mins: &[f64]) -> Vec<Value> {
         mins.iter().enumerate().map(|(i, m)| json!({ "id": format!("t{i}"), "at": iso(T0 - 1e9 + i as f64), "ms": m * MIN })).collect()
     }
     fn at(f: &Map<String, Value>, k: &str) -> f64 {
         (iso_ms(f[k].as_str().unwrap()) - T0) / MIN
     }
     /// A board whose clock the test moves, with a history of ten builds of 11 to 20 minutes.
-    fn timed() -> (Board, std::sync::Arc<Mutex<f64>>) {
+    pub fn timed() -> (Board, std::sync::Arc<Mutex<f64>>) {
         let mut b = board();
         let clock = std::sync::Arc::new(Mutex::new(T0));
         (b.core, b.runs) = again(&b, &clock);
@@ -361,18 +376,18 @@ mod tests {
         (b, clock)
     }
     /// The board as a restart opens it, from the same files.
-    fn again(b: &Board, clock: &std::sync::Arc<Mutex<f64>>) -> (std::sync::Arc<crate::core::Core>, std::sync::Arc<RunLoop>) {
+    pub fn again(b: &Board, clock: &std::sync::Arc<Mutex<f64>>) -> (std::sync::Arc<crate::core::Core>, std::sync::Arc<RunLoop>) {
         let profile = serde_json::from_slice(&std::fs::read(b.runs.root.join("profiles/b/profile.json")).unwrap()).unwrap();
         let c = clock.clone();
         open_at(&b.runs.root, profile, std::sync::Arc::new(move || *c.lock()))
     }
     /// The ticket counts as running.
-    fn hold(runs: &RunLoop, id: &str) {
+    pub fn hold(runs: &RunLoop, id: &str) {
         let (done, _) = tokio::sync::watch::channel(false);
         let run = ActiveRun { slug: "b".into(), id: id.into(), no_edit: false, st: Mutex::new(RunSt { started: true, ..Default::default() }), done };
         runs.state.lock().runs.insert(RunLoop::key("b", id), std::sync::Arc::new(run));
     }
-    fn get(b: &Board, id: &str) -> std::sync::Arc<Tk> {
+    pub fn get(b: &Board, id: &str) -> std::sync::Arc<Tk> {
         b.runs.get("b", id).unwrap()
     }
     fn notes(b: &Board, id: &str) -> Vec<Value> {
@@ -444,7 +459,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn only_a_first_work_run_with_enough_past_runs_gets_times() {
+    async fn a_run_that_does_the_tickets_work_gets_times_once_there_are_enough_past_ones() {
         let (b, _) = timed();
         let of = |fields: Value, chat: Option<&Chat>| {
             let id = ticket(&b, "T", fields);
@@ -455,10 +470,35 @@ mod tests {
         // Too few of its kind: the start is kept for the history, without times.
         assert_eq!(of(json!({ "kind": "fix" }), None), json!({ "kind": "fix", "from": iso(T0) }));
         assert_eq!(of(json!({}), None), json!({ "kind": "card", "from": iso(T0) }));
-        // A chat reply, a later run and a main ticket's own run get none.
-        assert_eq!(of(json!({ "kind": "build" }), Some(&Chat::default())), Value::Null);
-        assert_eq!(of(json!({ "kind": "build", "runCount": 1 }), None), Value::Null);
+        // A later run is guessed like a first one.
+        assert_eq!(of(json!({ "kind": "build", "runCount": 3 }), None), f);
+        // A planning chat, a reply to another ticket and a main ticket's own run get none.
+        let act = Chat { mode: "act".into(), ..Default::default() };
+        assert_eq!(of(json!({ "kind": "build" }), Some(&Chat { mode: "refine".into(), ..act.clone() })), Value::Null);
+        assert_eq!(of(json!({ "kind": "build" }), Some(&Chat { quiet: true, ..act.clone() })), Value::Null);
         assert_eq!(of(json!({ "kind": "build", "main": true }), None), Value::Null);
+        assert_eq!(of(json!({ "kind": "build", "main": true }), Some(&act)), Value::Null);
+        // A reply that does the work is a kind of its own, and shows its time only once it has gone on for 5 minutes.
+        assert_eq!(of(json!({ "kind": "build" }), Some(&act)), json!({ "kind": "reply", "from": iso(T0) }));
+        b.runs.add_runs("b", HashMap::from([("reply".to_string(), past(&[14.0; 10]))]), None);
+        let r = of(json!({ "kind": "build" }), Some(&act));
+        assert_eq!((r["after"].as_str(), r["by"].as_str()), (Some(iso(T0 + 5.0 * MIN).as_str()), Some(iso(T0 + 15.0 * MIN).as_str())));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_turns_end_takes_its_times_away_so_the_next_one_starts_its_own() {
+        let (b, clock) = timed();
+        for outcome in ["done", "needs_input"] {
+            *clock.lock() = T0;
+            let id = ticket(&b, "T", json!({ "kind": "build" }));
+            let f = b.runs.finish_time("b", &get(&b, &id), None, T0);
+            b.core.tickets.patch("b", &id, obj(json!({ "finishTime": f, "outcome": outcome, "runStartedAt": iso(T0) }))).unwrap();
+            *clock.lock() = T0 + 30.0 * MIN;
+            b.runs.turn_ended("b", &id);
+            assert!(!get(&b, &id).is("finishTime"), "{outcome}");
+            // A run that starts right away, before the last one is cleared off the card.
+            assert_eq!(b.runs.finish_time("b", &get(&b, &id), None, T0 + 30.0 * MIN)["from"], iso(T0 + 30.0 * MIN));
+        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -496,13 +536,25 @@ mod tests {
         // A run that ends well is added, once; one that ends with a question isn't.
         let start = iso(b.runs.now() - 5.0 * MIN);
         let c = run(5.0, json!({ "finishTime": { "kind": "fix", "from": start } }));
-        b.runs.first_run_ended("b", &c);
-        b.runs.first_run_ended("b", &c);
+        b.runs.turn_ended("b", &c);
+        b.runs.turn_ended("b", &c);
         let d = run(5.0, json!({ "outcome": "needs_input", "finishTime": { "kind": "fix", "from": start } }));
-        b.runs.first_run_ended("b", &d);
+        b.runs.turn_ended("b", &d);
         let ids: Vec<Value> = kinds()["fix"].as_array().unwrap().iter().map(|r| r["id"].clone()).collect();
         assert_eq!(ids.len(), 2);
         assert!(ids.contains(&json!(c)));
+        // A later run of the same ticket counts too. Of the replies only the long ones do.
+        let ended = |kind: &str, mins: f64| b.core.tickets.patch("b", &c, obj(json!({ "runCount": 2, "finishTime": { "kind": kind, "from": iso(b.runs.now() - mins * MIN) } }))).map(|_| b.runs.turn_ended("b", &c)).unwrap();
+        b.runs.change_run_times("b", |all| {
+            let old = all["kinds"]["fix"].as_array_mut().unwrap().iter_mut().find(|r| r["id"] == json!(c)).unwrap();
+            old["at"] = iso(iso_ms(old["at"].as_str().unwrap()) - 60.0 * MIN).into();
+        });
+        ended("fix", 9.0);
+        assert_eq!(kinds()["fix"].as_array().unwrap().len(), 3);
+        ended("reply", 4.0);
+        assert_eq!(kinds().get("reply"), None);
+        ended("reply", 6.0);
+        assert_eq!(kinds()["reply"][0]["ms"].as_f64().map(|ms| (ms / MIN).round()), Some(6.0));
     }
 
     #[test]

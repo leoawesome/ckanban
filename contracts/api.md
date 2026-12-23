@@ -177,12 +177,13 @@ Most ticket routes return a `TicketView`: a `Ticket` plus these fields (built by
 also has `pendingProposalId`, the card's id), `links`, `outputDir`, `shareJobs`,
 `canCopyFile`, `terminalOpen`, `recovery`, `devices`, `signInPause`, `chromeAbove`, `browsersAbove`, `folderWait`, `taskFolderWait` (main tickets), `folderShare`, `sameFiles`, `userWait`,
 `attention`, `snoozed`, `huddleBusy`, `huddleLine`, `costUsd`, `planUsed`; for a main ticket also `familyWorking`,
-`stepsRunning`, `familyCard` (with `plan`, the feature's plan %, and `finish`, `{id, from, by, late, guess}[]` of the tasks running now, left out when none runs or one of them has no finish time); for a sub-feature `subFeatureOf`; for a tool ticket `mainTicket`. Board listings add
+`stepsRunning`, `familyCard` (with `plan`, the feature's plan %, and `finish`, `{id, from, by, late, guess, after?}[]` of the tasks running now, left out when none runs or one of them has no finish time, and `finishAll`, `{from, by, late, guess}` for when all its tasks are usually done, left out with fewer than 2 tasks at work or too few past features); for a sub-feature `subFeatureOf`; for a tool ticket `mainTicket`. Board listings add
 `feature: true` on open features. `links` is `{url, label, at, source}[]` newest first (`board/links.ts`): claude.ai
 artifact URLs from the ticket's session, its huddle teammates' sessions (`huddle:@<handle>`) and its `ai` comments
 (`result`; label from the Markdown link text, else `claude.ai artifact`), plus its share links (`share`).
-A ticket whose first work run goes has `finishTime` (`schemas/ticket.schema.json`): with at least 10 past runs of its kind
-on this board also when it is usually done (`by`), late (`late`) and, once late, probably done (`guess`). A run past `late`
+A ticket whose run does its work (a work run, or a reply that acts; not a main ticket's own run) has `finishTime`
+(`schemas/ticket.schema.json`): with at least 10 past runs of its kind on this board also when it is usually done (`by`),
+late (`late`) and, once late, probably done (`guess`); a reply's shows only from `after` on. A run past `late`
 adds one `boardNotes` line `{at, ticketId, text, late, guess}` to its chat (a task's to its feature's chat), once per run
 and without an alert; not while the run is `stalled` or in a sign-in pause.
 `signInPause` is null unless its run (or a huddle helper working on it) waits in a sign-in pause:

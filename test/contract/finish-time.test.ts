@@ -68,6 +68,37 @@ test("with too few past runs a first run gets no time, and one that ends well jo
   expect(over.finishTime ?? null).toBeNull();
   await until(() => times().kinds.card.length === 10, WAIT, "the run in the history");
   expect(times().kinds.card.at(-1)).toMatchObject({ id: run.id });
+
+  // A reply that does the work: too few long ones yet, so only its start; a quick one says nothing and isn't kept.
+  const gate = s.gate("reply");
+  expect((await d.api("POST", `${T}/${run.id}/chat`, { text: `Also this. ${s.set("reply", [{ waitFile: gate.file }])}` })).status).toBe(202);
+  const reply = await until(async () => { const v = await view(d, SLUG, run.id); return v.running && v.finishTime ? v : null; }, WAIT, "the reply to start");
+  expect(reply.finishTime).toEqual({ kind: "reply", from: expect.any(String) });
+  gate.release();
+  await until(async () => { const v = await view(d, SLUG, run.id); return !v.running && !v.finishTime; }, WAIT, "the reply to end");
+  expect(times().kinds.reply).toBeUndefined();
+
+  // A later run is guessed like a first one: now there are ten.
+  expect((await d.api("PATCH", `${T}/${run.id}`, { status: "ready" })).status).toBe(200);
+  const later = await until(async () => { const v = await view(d, SLUG, run.id); return v.finishTime?.kind === "card" ? v : null; }, WAIT, "the later run to start");
+  expect(Date.parse(later.finishTime.by)).toBeGreaterThan(Date.parse(later.finishTime.from));
+  await settled(d, SLUG, run.id, (t) => t.outcome === "done", WAIT);
+}, 3 * WAIT);
+
+test("a feature with two tasks shows when both are usually done", async () => {
+  writeFileSync(timesFile(), JSON.stringify({ version: 1, filled: true, features: true, kinds: { feature2: past(10) } }));
+  const gates = ["fa", "fb"].map((n) => s.gate(n));
+  const tasks = gates.map((g, i) => ({ method: "POST", path: T, body: { title: `Part ${i}`, kind: "build", planKey: `p${i}`, body: `x ${s.set(`part${i}`, [{ waitFile: g.file }])}` } }));
+  const made = await d.api("POST", T, { title: "The feature", body: `Do it. ${s.set("lead", [{ calls: tasks }, {}, {}, {}])}`, status: "ready", mode: "auto", main: true });
+  expect(made.status, made.text).toBe(201);
+  const t = await until(async () => { const v = await view(d, SLUG, made.data.id); return v.familyCard?.finishAll ? v : null; }, WAIT, "the feature's time");
+  const all = t.familyCard.finishAll;
+  expect(Date.parse(all.by) % (5 * MIN)).toBe(0);
+  expect(Date.parse(all.by)).toBeGreaterThanOrEqual(Date.parse(all.from) + 17 * MIN);
+  // The tasks have no past runs of their kind, and so no time of their own.
+  expect(t.familyCard.finish).toBeUndefined();
+  gates.forEach((g) => g.release());
+  await until(async () => (await view(d, SLUG, made.data.id)).familyCard.toolsDone === 2, WAIT, "both tasks to end");
 }, 2 * WAIT);
 
 test("a late run: one note, the same times and no second note after a restart, no alert", async () => {

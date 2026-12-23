@@ -291,6 +291,8 @@ pub struct RunLoop {
     /// The quick chats and huddle teammates that work now, as `active_list` gives them.
     pub(super) working: Mutex<Vec<WorkList>>,
     pub(super) run_ended: Mutex<Vec<RunEnded>>,
+    /// The features working now or a moment ago (`feature_time.rs`).
+    pub(super) features_seen: Mutex<super::feature_time::Seen>,
     /// Running ask_ticket forks with what to tell their asker if a restart cuts them off.
     pub(super) asks: Mutex<Vec<(Arc<RunHandle>, CutOff, Option<(String, String)>)>>,
     /// Runs as each attempt's activity log number (`runCount + 1` at the start of a work run).
@@ -409,6 +411,7 @@ impl RunLoop {
             restart_busy: Mutex::new(Vec::new()),
             working: Mutex::new(Vec::new()),
             run_ended: Mutex::new(Vec::new()),
+            features_seen: Mutex::new(None),
             asks: Mutex::new(Vec::new()),
             versions,
             digests: crate::runs::activity_digest::ActivityDigests::new(),
@@ -1015,12 +1018,8 @@ impl RunLoop {
                 && !down
                 && !again
             {
-                if ["runStartedAt", "interrupted", "waitingOn", "stalled", "followUpRun", "finishTime"].iter().any(|k| now.is(k)) {
-                    let mut over = obj(json!({ "runStartedAt": null, "interrupted": null, "waitingOn": null, "stalled": null, "followUpRun": null }));
-                    if now.is("finishTime") {
-                        over.insert("finishTime".into(), Value::Null);
-                    }
-                    me.patch_quiet(&r.slug, &r.id, over);
+                if ["runStartedAt", "interrupted", "waitingOn", "stalled", "followUpRun"].iter().any(|k| now.is(k)) {
+                    me.patch_quiet(&r.slug, &r.id, obj(json!({ "runStartedAt": null, "interrupted": null, "waitingOn": null, "stalled": null, "followUpRun": null })));
                 } else {
                     me.tickets.emit(&r.slug, &now);
                 }
@@ -1242,7 +1241,7 @@ impl RunLoop {
         {
             p.extend(self.conversation_mark(slug, t));
         }
-        // When it will probably be finished: a first work run only (`finish_time.rs`).
+        // When it will probably be finished (`finish_time.rs`).
         if let Some(t) = &t {
             let finish = self.finish_time(slug, t, chat.as_ref(), self.now());
             if !finish.is_null() || t.is("finishTime") {
@@ -1271,10 +1270,7 @@ impl RunLoop {
         Box::pin(async move {
             let started_at = now_iso();
             self.clone().execute_once(run.clone(), false, None).await;
-            if run.chat().is_none() {
-                let (me, r) = (self.clone(), run.clone());
-                let _ = tokio::task::spawn_blocking(move || me.first_run_ended(&r.slug, &r.id)).await;
-            }
+            self.clone().keep_time(&run).await;
             if run.chat().is_some_and(|c| c.follow_up) {
                 self.follow_up_cost(&run.slug, &run.id).await;
             }
@@ -1295,10 +1291,17 @@ impl RunLoop {
                 return;
             }
             self.clone().execute_once(run.clone(), false, None).await;
+            self.clone().keep_time(&run).await;
             if run.chat().is_some_and(|c| c.follow_up) {
                 self.follow_up_cost(&run.slug, &run.id).await;
             }
         }
+    }
+
+    /// The finish time of the turn that just ended goes, and how long it took is kept (`finish_time.rs`).
+    async fn keep_time(self: Arc<Self>, run: &Arc<ActiveRun>) {
+        let r = run.clone();
+        let _ = tokio::task::spawn_blocking(move || self.turn_ended(&r.slug, &r.id)).await;
     }
 
     /// One step of `drainQueue` before its run: true when a next turn begins.

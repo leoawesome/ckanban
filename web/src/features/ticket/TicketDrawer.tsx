@@ -383,7 +383,7 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     ? { kind: "questions", label: "Needs your answer" } : att;
   const ps = phoneStatus(ticket, finish, headerRequest, activeTasks);
   // When it is probably finished: the header's bottom edge and the words beside its status. What needs the user wins.
-  useNow(!!(ticket.finishTime?.by || ticket.familyCard?.finish));
+  useNow(!!(ticket.finishTime?.by || ticket.familyCard?.finish || ticket.familyCard?.finishAll));
   const timed = timeBar(ticket, Date.now(), resume || !!finish || !!questionLink || (!!headerRequest && headerRequest.kind !== "review"));
   const bodyRef = useRef<HTMLDivElement>(null);
   const side = useSidebarWidth(bodyRef);

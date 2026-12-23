@@ -344,8 +344,9 @@ export interface Ticket {
   interrupted?: { at: string; partial?: string; held?: boolean } | null;
   /** A chat reply waiting for the folder (another ticket edits it in place): shown queued in In Progress. */
   slotWait?: { at: string; from: { status: Status; outcome: Outcome } } | null;
-  /** Its first run's start and, with enough past runs of its kind, when it is probably over (`features/board/finishTime.ts`). */
-  finishTime?: { kind: string; from: string; by?: string; late?: string; guess?: string } | null;
+  /** Its run's start and, with enough past runs of its kind, when it is probably over (`features/board/finishTime.ts`).
+   *  after: a reply shows its time only from then on. */
+  finishTime?: { kind: string; from: string; after?: string; by?: string; late?: string; guess?: string } | null;
   /** The run has sent no output for the board's stall time: Stop, Keep waiting or Restart. */
   stalled?: { at: string; minutes: number } | null;
   /** Set with outcome "limit": when it resets and whether the board sends "continue" then. */
@@ -587,7 +588,9 @@ export interface FamilyCardInfo {
   /** "With you" steps waiting for the user's answer in this chat, oldest first. */
   needsYou?: { id: string; label: string; attention: string; since: string }[];
   /** The times of the tasks running now; missing: none runs, or one of them has no time. */
-  finish?: { id: string; from: string; by: string; late: string; guess: string }[];
+  finish?: { id: string; from: string; by: string; late: string; guess: string; after?: string }[];
+  /** When all its tasks are usually done; missing: fewer than 2 tasks at work, or too few past features to guess from. */
+  finishAll?: { from: string; by: string; late: string; guess: string };
   /** Its sub-features (main tickets linked under it), oldest first; working: it or anything under it works. Missing from an older server. */
   subFeatures?: { id: string; title: string; working: boolean }[];
   /** How many sub-features are working now: "· 1 sub-feature running". Counted once each in working. */

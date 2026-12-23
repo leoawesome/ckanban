@@ -27,6 +27,7 @@ pub mod prompt;
 mod queue;
 mod resting;
 mod desk;
+pub mod feature_time;
 pub mod finish_time;
 pub mod leaving;
 pub mod seat;

@@ -40,6 +40,30 @@ test("a feature shows its running task, and of several the one done last", () =>
   expect(see(feature(second, run), 50)).toEqual(["these tasks take much longer than usual", 100, true]);
 });
 
+test("a feature with several tasks shows when all of them are done", () => {
+  const whole = (all: FinishTime, ...finish: FinishTime[]) => ({ status: "review", main: true, familyCard: { finish, finishAll: all, line: { tone: "work" } } });
+  const all: FinishTime = { from: at(0), by: at(58), late: at(80), guess: at(148) };
+  expect(see(whole(all, run), 29)).toEqual(["all tasks usually done by 15:00", 50, false]);
+  // Also between two tasks, and when the running one has no time of its own.
+  expect(see(whole(all), 29)![0]).toBe("all tasks usually done by 15:00");
+  expect(see(whole(all, run), 60)![0]).toBe("a little longer than usual");
+  expect(see(whole(all, run), 81)).toEqual(["longer than usual, now about 16:30", 100, true]);
+  expect(see(whole(all, run), 150)![0]).toBe("much longer than usual");
+  // Never before a task that runs now is done.
+  const long = { from: at(50), by: at(73), late: at(90), guess: at(120) };
+  expect(see(whole(all, long), 55)![0]).toBe("all tasks usually done by 15:15");
+  // A task that asks or fails wins.
+  expect(see({ ...whole(all, run), familyCard: { finishAll: all, finish: [run], line: { tone: "fail" } } }, 29)).toBeNull();
+});
+
+test("a reply shows its time only once it has gone on for a while", () => {
+  const reply = { ...run, after: at(5) };
+  expect(see({ ...own, status: "review", finishTime: { kind: "reply", ...reply } }, 4)).toBeNull();
+  expect(see({ ...own, status: "review", finishTime: { kind: "reply", ...reply } }, 6)).toEqual(["usually done by 14:20", 33, false]);
+  expect(see(feature(run, reply), 4)).toBeNull();
+  expect(see(feature(run, reply), 6)![0]).toBe("these tasks usually done by 14:20");
+});
+
 test("no guess, no time bar", () => {
   expect(see({ status: "in_progress", running: true }, 6)).toBeNull();
   // Too few past runs: the server keeps only the start.
