@@ -149,7 +149,7 @@ impl RunLoop {
 
     /// Every AI's state for a hand-off, Codex first. Blocking (waits for the first probe if none is kept yet).
     pub fn ai_states(&self) -> Vec<AiState> {
-        let setups: Option<Arc<Vec<Value>>> = self.catalog.get().and_then(|c| c.kept().or_else(|| self.rt.block_on(c.probed())));
+        let setups: Option<Arc<Vec<Value>>> = self.catalog.get().and_then(|c| c.kept().or_else(|| Some(self.rt.block_on(c.first()))));
         self.ai_states_from(setups)
     }
 

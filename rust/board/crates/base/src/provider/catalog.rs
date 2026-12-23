@@ -37,6 +37,8 @@ pub struct Catalog {
     providers: Providers,
     kept: Mutex<Option<(Instant, Arc<Vec<Value>>)>>,
     probing: AtomicBool,
+    /// Held while the first probe runs, so those who wait for it don't each start their own.
+    first: tokio::sync::Mutex<()>,
     claude: OnceLock<Arc<dyn ClaudeLogin>>,
     /// Which models are new here (`new_models.rs`; set once by board mode, without it nothing is new).
     new_models: OnceLock<Arc<NewModels>>,
@@ -44,7 +46,7 @@ pub struct Catalog {
 
 impl Catalog {
     pub fn new(providers: Providers) -> Arc<Catalog> {
-        Arc::new(Catalog { providers, kept: Mutex::new(None), probing: AtomicBool::new(false), claude: OnceLock::new(), new_models: OnceLock::new() })
+        Arc::new(Catalog { providers, kept: Mutex::new(None), probing: AtomicBool::new(false), first: tokio::sync::Mutex::new(()), claude: OnceLock::new(), new_models: OnceLock::new() })
     }
 
     /// Where Claude's sign-in state comes from (set once by board mode; without it Claude's stays unknown).
@@ -77,7 +79,8 @@ impl Catalog {
 
     /// Starts the first probe in the background (board start).
     pub fn warm(self: &Arc<Self>) {
-        self.refresh_soon();
+        let me = self.clone();
+        tokio::spawn(async move { me.first_probe().await });
     }
 
     /// Every AI, in `PROVIDER_IDS` order; `usage(id)` gives each one's usage, else the provider's own kept answer
@@ -91,7 +94,7 @@ impl Catalog {
                 }
                 list
             }
-            None => self.probe().await,
+            None => self.first_probe().await,
         };
         let list = self.with_login(list);
         Value::Array(
@@ -137,7 +140,22 @@ impl Catalog {
         self.kept.lock().as_ref().map(|(at, _)| *at)
     }
 
-    /// The first probe's answer, waiting for it (each AI's own timeout bounds it).
+    /// The kept answer, or the first probe's, waiting for it (each AI's own timeout bounds it).
+    /// Everyone who asks before it ends shares one probe.
+    pub async fn first(&self) -> Arc<Vec<Value>> {
+        self.with_login(self.first_probe().await)
+    }
+
+    async fn first_probe(&self) -> Arc<Vec<Value>> {
+        let _one = self.first.lock().await;
+        let kept = self.kept.lock().as_ref().map(|(_, list)| list.clone());
+        match kept {
+            Some(list) => list,
+            None => self.probe().await,
+        }
+    }
+
+    /// Probes every AI now, whatever is kept (an AI's tool or models changed).
     pub async fn probed(&self) -> Option<Arc<Vec<Value>>> {
         Some(self.with_login(self.probe().await))
     }
@@ -316,6 +334,62 @@ pub fn provider_setting_keys(provider: &str) -> (&'static str, &'static str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
+
+    use futures_util::future::BoxFuture;
+
+    use crate::provider::*;
+
+    /// An AI whose setup takes a moment and counts how often it is asked; nothing else of it is used.
+    #[derive(Default)]
+    struct SlowAi(Arc<std::sync::atomic::AtomicUsize>);
+
+    impl Provider for SlowAi {
+        fn id(&self) -> &'static str { CLAUDE }
+        fn capabilities(&self) -> Capabilities { Capabilities::default() }
+        fn setup(&self) -> BoxFuture<'static, Setup> {
+            let asked = self.0.clone();
+            Box::pin(async move {
+                asked.fetch_add(1, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                Setup { found: true, ..Default::default() }
+            })
+        }
+        fn setup_hint(&self, _: &str) -> Option<&'static str> { None }
+        fn start(&self, _: RunSetup, _: RunWatch) -> RunHandle { unimplemented!() }
+        fn fork(&self, _: &str, _: &Path) -> Result<String, String> { unimplemented!() }
+        fn discard(&self, _: &str) {}
+        fn open_elsewhere(&self, _: &str, _: Option<&str>) -> BoxFuture<'static, bool> { unimplemented!() }
+        fn text_rules(&self) -> &'static clean::TextRules { unimplemented!() }
+        fn final_text(&self, _: &[Value]) -> String { unimplemented!() }
+        fn turn_texts(&self, _: &[Value]) -> Vec<String> { unimplemented!() }
+        fn conversation_started(&self, _: &[Value]) -> bool { unimplemented!() }
+        fn conversation_id(&self, _: &[Value]) -> Option<String> { unimplemented!() }
+        fn message_spend(&self, _: &Value) -> Option<MessageSpend> { unimplemented!() }
+        fn limit(&self, _: &[Value], _: &str) -> Option<LimitHit> { unimplemented!() }
+        fn transient_error(&self, _: &[Value], _: &str) -> Option<String> { unimplemented!() }
+        fn conversation_missing(&self, _: &str, _: &[Value]) -> bool { unimplemented!() }
+        fn exit_words(&self, _: i32) -> String { unimplemented!() }
+        fn missing_words(&self, _: &str) -> String { unimplemented!() }
+        fn history(&self) -> &dyn ChatHistory { unimplemented!() }
+        fn side_call(&self, _: SideCallInput) -> BoxFuture<'static, SideCallResult> { unimplemented!() }
+    }
+
+    /// A page that opens right after a start asks for the AIs from several places at once: they share one check.
+    #[tokio::test]
+    async fn requests_before_the_first_check_ends_share_it() {
+        let ai = SlowAi::default();
+        let asked = ai.0.clone();
+        let c = Catalog::new(Providers::with(vec![Arc::new(ai)]));
+        c.warm();
+        let (a, b, d) = tokio::join!(c.list(|_| Value::Null), c.first(), c.first());
+        assert!(a[0]["installed"] == true && b[0]["installed"] == true && d[0]["installed"] == true);
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        // "Check again" and a changed tool still ask anew.
+        c.probed().await;
+        c.refresh(|_| Value::Null).await;
+        assert_eq!(asked.load(Ordering::SeqCst), 3);
+    }
 
     #[test]
     fn an_ai_without_code_is_listed_as_not_installed() {

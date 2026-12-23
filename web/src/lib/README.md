@@ -1,7 +1,7 @@
 # lib
 
 Plain helpers with no React components that several features use: the API client (`api.ts`, code in `api/`), time, fuzzy search, models, drafts, links, layers, motion and the like. Some (`fuzzy.ts`, `models.ts`) are also imported by the server in `src/`, so they stay free of DOM and React.
-`api/`: `types/` holds the shapes the daemon sends, one file per feature (re-exported by `types/index.ts`); `request.ts` the fetch wrapper and the live event connection; `client.ts` the `api` object. Import from `lib/api`.
+`api/`: `types/` holds the shapes the daemon sends, one file per feature (re-exported by `types/index.ts`); `request.ts` the fetch wrapper and the live event connection; `client.ts` the `api` object. `lane.ts` sends the background calls that may wait seconds for the board's first check of the AI tools one at a time, so they never take all of the browser's six connections; a new page-load call that needs the AIs' state goes through `aiLane` in `client.ts`. Import from `lib/api`.
 `boardDown.ts`: whether the board answers this page (a failed request or a dropped live connection starts the checks); the strip in `features/offline` and the error toasts read it.
 `boardOrder.ts`: the order boards are listed in (main boards, then the folded "Less used" ones) and which boards the 1…9 keys reach; the header menu, the B dialog, ⌘K and the board keys use it.
 `host.ts`: which computer the board runs on (`host` of `/api/version`, set by App): `machine()` gives "Mac" or "computer" and `fileApp()` "Finder" or "folder" for text the user reads; `hostKind()` hides Mac-only controls (the folder chooser) on Linux.

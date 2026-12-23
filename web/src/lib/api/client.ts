@@ -6,6 +6,7 @@ import type { PrStatus } from "../../features/ticket/prText";
 import type { SlashCommand } from "../../features/chat/slashText";
 import type { TicketUsage, UsageResult } from "../../features/usage/usage";
 import { isImageFile } from "../attachText";
+import { lane } from "./lane";
 import { req } from "./request";
 import type { TicketHit } from "../ticketLinkContext";
 
@@ -79,16 +80,23 @@ function checkedScope(m: Teammate) {
   return m.scope === "global" ? "checked-global" : m.shared ? "checked-override" : "checked-board";
 }
 
+/**
+ * Page-load calls that wait for the board's first check of the AI tools: it takes seconds soon after a board start.
+ * `teammates` and `floatingAis` wait for it too, but the first setup and the chat faces need their answers, so they
+ * never stand in line behind these. A page asks for them three times at most, which leaves a connection free.
+ */
+const aiLane = lane(1);
+
 export const api = {
   claudeProjects: () => req<ClaudeProject[]>("GET", "/api/claude/projects"),
   /** Claude's own default model, and the version each alias means as learned from real runs ({ fable: "5.2" }). */
   /** `slug`: with the Claude settings in that board's folder. */
   claudeDefaults: (slug?: string) => req<ClaudeDefaults & { versions?: Record<string, string>; versionsSince?: Record<string, string> }>("GET", `/api/claude/defaults${slug ? `?profile=${encodeURIComponent(slug)}` : ""}`),
   /** Every AI tickets can run on: installed, signed in, models, capabilities (kept by the server, refreshed in the background). */
-  providers: () => req<ProviderInfo[]>("GET", "/api/providers"),
+  providers: () => aiLane(() => req<ProviderInfo[]>("GET", "/api/providers")),
   /** The same list, from a screen that shows plan usage (the usage popover, Settings): the server keeps Gemini's and
    *  Grok's meters polling while someone looks, and polls now when what it kept is old. */
-  providersForUsage: () => req<ProviderInfo[]>("GET", "/api/providers?usage=1"),
+  providersForUsage: () => aiLane(() => req<ProviderInfo[]>("GET", "/api/providers?usage=1")),
   /** "Check again": probes every AI now and answers with the new list. */
   refreshProviders: () => req<ProviderInfo[]>("POST", "/api/providers/refresh", {}),
   /** Each AI tool's installed and newest version, and its update (kept by the server, checked in the background). */
@@ -250,7 +258,7 @@ export const api = {
   searchDone: (slug: string, q: string, tags: string[]) => req<TicketPage>("GET",
     `${t(slug)}?scope=search&q=${encodeURIComponent(q)}${tags.length ? `&tags=${tags.map(encodeURIComponent).join(",")}` : ""}`),
   huddleRoles: (slug: string) => req<import("./types/huddle").HuddleRoles>("GET", `/api/profiles/${encodeURIComponent(slug)}/huddle-roles`),
-  huddlePresets: (slug: string) => req<HuddlePreset[]>("GET", `/api/profiles/${encodeURIComponent(slug)}/huddle-presets`),
+  huddlePresets: (slug: string) => aiLane(() => req<HuddlePreset[]>("GET", `/api/profiles/${encodeURIComponent(slug)}/huddle-presets`)),
   /** scope: global (every board) or this board. */
   saveHuddlePreset: (slug: string, p: Partial<Omit<HuddlePreset, keyof LayerInfo>> & { name: string }, scope: Level) =>
     req<HuddlePreset>("POST", `/api/profiles/${encodeURIComponent(slug)}/huddle-presets`, { ...p, scope }),
@@ -385,7 +393,7 @@ export const api = {
   /** What changed in the memory, and the weekly clean-up. */
   learned: (slug: string) => req<MemoryChanges>("GET", `/api/profiles/${encodeURIComponent(slug)}/learned`),
   /** Only how many lessons are new (the count on Memory). */
-  learnedCount: (slug: string) => req<{ newCount: number }>("GET", `/api/profiles/${encodeURIComponent(slug)}/learned?count=1`),
+  learnedCount: (slug: string) => aiLane(() => req<{ newCount: number }>("GET", `/api/profiles/${encodeURIComponent(slug)}/learned?count=1`)),
   /** The user opened the list of changes: the new count goes back to 0. */
   learnedSeen: (slug: string) => req<MemoryChanges>("POST", `/api/profiles/${encodeURIComponent(slug)}/learned/seen`),
   /** Starts a clean-up now; `learned.updated` comes when it is done. */

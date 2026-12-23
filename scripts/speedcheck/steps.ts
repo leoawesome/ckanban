@@ -363,7 +363,10 @@ export const PHONE: Step[] = [
       const matches = teammates.filter((m: { handle: string }) => m.handle === "claude");
       const id = matches.length === 1 && matches[0].botId;
       if (!/^[a-f0-9]{32}$/.test(id)) throw new Error("no single teammate called claude");
-      const icon = need(await page.rect(`document.querySelector('button.ai-fab[data-ai="teammate:${id}"]')`), "no saved Claude icon");
+      const face = `document.querySelector('button.ai-fab[data-ai="teammate:${id}"]')`;
+      // The icons come with the board's first check of the AI tools, which can still be going on here soon after a start.
+      need(await page.waitFor(face, 20_000), "no saved Claude icon");
+      const icon = need(await page.rect(face), "no saved Claude icon");
       const t = performance.now();
       await page.tap(icon);
       // The ticket transcript has the same ending. Check both the topic and the visible reply in this pane.

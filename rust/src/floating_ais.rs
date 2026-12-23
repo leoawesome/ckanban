@@ -68,7 +68,7 @@ fn faces(team: &Team, slug: Option<&str>, kept: &[Value], login: Option<bool>) -
 pub async fn of_board(catalog: &Arc<Catalog>, team: &Arc<Team>, slug: Option<String>) -> Faces {
     let kept = match catalog.kept() {
         Some(k) => k,
-        None => catalog.probed().await.unwrap_or_default(),
+        None => catalog.first().await,
     };
     let t = team.clone();
     let login = catalog.claude_login().and_then(|l| l.signed_in());
