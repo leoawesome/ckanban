@@ -849,7 +849,7 @@ Each tool's `inputSchema` is `{"type": "object", "properties": {...}, "required"
 | `update_ticket` | `profile` string, `id`* string, `title` string, `body` string, `status` string (backlog\|planning\|ready\|in_progress\|review\|done), `mode` string (interview\|auto), `dependsOn` string[], `needs` string[], `tags` string[], `release` boolean, `showOnBoard` boolean, `oneSession` boolean, `addTags` string[], `tracking` boolean, `model` string, `effort` string, `teammate` string, `provider` string (claude\|codex\|gemini\|grok\|), `browsers` array\|null, `snooze` number\|string\|boolean, `skipDoneCheck` boolean, `shapeCheck` boolean, `pinned` boolean, `freshChat` boolean, `ownWork` boolean |  |
 | `suggest_tags` | `tags`* string[], `profile` string, `id` string |  |
 | `answer_review` | `answers`* object[], `profile` string, `id` string |  |
-| `follow_up` | `after` string, `at` string, `note`* string, `cancelOnReply` boolean, `profile` string |  |
+| `follow_up` | `after` string, `at` string, `waitsFor` object, `note`* string, `cancelOnReply` boolean, `profile` string |  |
 | `cancel_follow_up` | `reason`* string, `profile` string |  |
 | `notify_user` | `message`* string, `urgent` boolean, `why` string, `profile` string |  |
 | `take_devices` | `names`* string[], `profile` string |  |

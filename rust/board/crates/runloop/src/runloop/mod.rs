@@ -14,6 +14,9 @@ pub mod rules;
 pub mod types;
 pub mod board;
 mod followups;
+mod followup_wait;
+mod followup_waits;
+pub use followup_wait::PR_LOOK_MS;
 mod limits;
 #[cfg(test)]
 mod test_board;

@@ -49,6 +49,9 @@ struct Prep {
     /// The prompt carries a lost session's old chat as text: once the new session starts, its `earlierSessions` entry
     /// is marked `carried` (the chat's divider says so).
     carried: bool,
+    /// The prompt says that the restart its follow-up waited for happened: that follow-up (`setAt`) is over once the
+    /// run starts.
+    restart_told: Option<String>,
 }
 
 /// Whether a ticket whose session file is missing had a session that started (so it was lost, and the next run
@@ -753,8 +756,15 @@ impl RunLoop {
                 }
             }
         }
-        // This run asked for the restart it comes back from: told once that it is done.
-        if let Some(note) = super::restart_asked::told(&self.root, &format!("{slug}/{id}"), "run") {
+        // This run asked for the restart it comes back from: told once that it is done. One whose follow-up waited for that
+        // restart hears it here too, so it isn't woken for the same restart again.
+        let asked = super::restart_asked::told(&self.root, &format!("{slug}/{id}"), "run");
+        // So does a main ticket woken for its plan. Only what the user writes, and side turns, stay without it.
+        let carries_on = asked.is_some()
+            || chat.as_ref().is_none_or(|c| c.raw && (c.text == crate::prompts::chat::interrupted_prompt() || (c.act() && !c.user && !c.nudge && !c.host_wake)));
+        let (waited, restart_told) = if carries_on && !quiet { self.restart_reached_run(&t).unzip() } else { (None, None) };
+        let note = [asked, waited].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
+        if !note.is_empty() {
             let block = crate::prompts::chat::restart_done_note(&note);
             if prompt.trim_start().starts_with('/') {
                 add(&mut system_prompt, block);
@@ -777,7 +787,7 @@ impl RunLoop {
         // The prompt carries the lost session's old chat (`fresh_chat_context` / `fresh_prompt` add it when the log has
         // messages of it).
         let carried = t.is("carryChat") && resume_none && (fresh_chat || (chat.is_none() && fresh_prompt)) && self.carried_chat(slug, &t).is_some();
-        Some(Prep { prompt, system_prompt, fresh, fresh_chat, refine, quiet, run_no, one_session_start, output_dir, profile, ticket: t, artifacts, provider, handoff, carried })
+        Some(Prep { prompt, system_prompt, fresh, fresh_chat, refine, quiet, run_no, one_session_start, output_dir, profile, ticket: t, artifacts, provider, handoff, carried, restart_told })
     }
 
     /// The notes on top of the prompt and the claude process (blocking): from the browsers to `startRun`.
@@ -963,6 +973,9 @@ impl RunLoop {
         } else { None };
         let handle = Arc::new(prep.provider.start(setup, watch));
         drop(guard);
+        if let Some(set_at) = &prep.restart_told {
+            self.restart_told(&slug, &id, set_at);
+        }
         // A Stop that came while the run got ready (after the last stop check, before there was a handle) only set
         // `stop_requested`: act on it now. Set and read under one lock, so `stop_run` either sees the handle or this
         // sees its request (a second stop does nothing).
@@ -1498,7 +1511,7 @@ impl RunLoop {
             && super::text::stays(&final_text)
             && !self.huddle_open(slug, id)
         {
-            self.patch_quiet(slug, id, with(json!({ "status": st, "outcome": outcome_after_reply(oc), "error": null, "lastActivity": null })));
+            self.patch_quiet(slug, id, with(json!({ "status": st, "outcome": outcome_after_reply(oc), "badEndAt": current.get("badEndAt"), "error": null, "lastActivity": null })));
             return Next::Done;
         }
         // A quiet schedule's run that found nothing: Done without a word to the user.
@@ -1932,6 +1945,24 @@ mod one_session_prompt_tests {
 
     fn act(text: &str) -> Chat {
         Chat { text: text.into(), mode: "act".into(), user: true, ..Default::default() }
+    }
+
+    /// The follow-up stays until the AI's process has the note: a run that never gets that far leaves it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_run_after_the_restart_its_follow_up_waited_for_hears_it_and_keeps_it_until_it_starts() {
+        let (_d, core, runs) = board();
+        let follow = json!({ "dueAt": "2099-01-01T10:00:00.000Z", "note": "check the live page", "cancelOnReply": true, "setAt": "2026-12-01T10:00:00.000Z", "wait": { "kind": "restart" } });
+        let id = make(&core, json!({ "status": "in_progress", "runCount": 1, "sessionStarted": true, "followUp": follow }));
+        let raw = |text: &str| Chat { text: text.into(), mode: "act".into(), raw: true, ..Default::default() };
+        // Carrying on by itself, and a main ticket woken for its plan.
+        for chat in [None, Some(raw(&crate::prompts::chat::interrupted_prompt())), Some(raw("What happened on the plan since"))] {
+            let (prompt, _) = prompt_of(&runs, &id, chat, true).await;
+            assert!(prompt.contains("The board restarted") && prompt.contains("check the live page"), "{prompt}");
+            assert!(core.tickets.get("b", &id).unwrap().is("followUp"));
+        }
+        // The user's own message isn't mixed with it.
+        let (prompt, _) = prompt_of(&runs, &id, Some(act("Hi")), true).await;
+        assert!(!prompt.contains("check the live page"), "{prompt}");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -3,14 +3,14 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { LoopIcon } from "../../components/icons";
 import { createPortal } from "react-dom";
 import { api, type Ticket } from "../../lib/api";
-import { followUpCount, followUpDate, followUpHistory, followUpLabel, followUpWhen } from "./followUpText";
+import { followUpCount, followUpDate, followUpHistory, followUpLabel, followUpWaitsFor, followUpWhen } from "./followUpText";
 import { useLayer } from "../../lib/layers";
 import { MenuSheet } from "../../components/MenuSheet";
 
 const MENU_WIDTH = 340;
 
 /**
- * The card's follow-up badge ("↻ Follows up tomorrow 09:00"): Claude comes back to this ticket by itself. Clicking it
+ * The card's follow-up badge ("↻ Follows up tomorrow 09:00", "↻ Waits for the board restart"): Claude comes back to this ticket by itself. Clicking it
  * opens Claude's note, what happened so far, and Follow up now / Stop following up. After Claude stopped following
  * up, a plain badge says why. The menu is portalled and fixed-positioned like the Share menu, so the column doesn't clip it.
  */
@@ -79,24 +79,27 @@ export function FollowUpChip({ slug, ticket, onError, disabled }: {
       setBusy(null);
     }
   };
+  const waits = f.missedAt ? null : followUpWaitsFor(f);
   const history = followUpHistory(ticket.followUpLog);
   return (
     <>
       <button ref={button} type="button" className={`badge follow-up${f.missedAt ? " missed" : ""}`} aria-haspopup="dialog" aria-expanded={open}
         title={f.note} disabled={disabled}
         onClick={(e) => { e.stopPropagation(); setOpen((o) => !o); }} onKeyDown={(e) => e.stopPropagation()}>
-        <LoopIcon size={12} aria-hidden /> {followUpLabel(f, now)}
+        <LoopIcon size={12} aria-hidden /> <span className="fu-line">{followUpLabel(f, now)}</span>
       </button>
       {open && createPortal(
         <MenuSheet onClose={close}>
           <div className="follow-up-menu" role="dialog" aria-label="Follow-up" ref={menu} onClick={(e) => e.stopPropagation()}
             style={pos ? { top: pos.top, left: pos.left } : { visibility: "hidden" }}>
-            <h3>{f.missedAt ? `${Who} missed a follow-up` : `${Who} follows up on this ticket`}</h3>
+            <h3>{f.missedAt ? `${Who} missed a follow-up` : waits ? `${Who} waits for ${waits}` : `${Who} follows up on this ticket`}</h3>
             <div className="fu-when">
               {f.missedAt
                 ? `It was due ${followUpDate(f.dueAt)}, while the board was off.`
+                : waits ? `Comes back when it happens, ${followUpDate(f.dueAt)} at the latest.`
                 : `Next: ${followUpDate(f.dueAt)}${new Date(f.dueAt) > now ? ` (${followUpWhen(f.dueAt, now)})` : ""}`}
             </div>
+            {f.wait?.blind && !f.missedAt && <div className="fu-when fu-blind">The board can't look at pull request {f.wait.number} right now ({f.wait.blind}), so it comes back at the set time.</div>}
             <div className="fu-note"><b>{Who}'s note:</b> {f.note}</div>
             {history.length > 0 && <ul className="fu-hist">{history.map((h, i) => <li key={i}>{h}</li>)}</ul>}
             <div className="fu-row">

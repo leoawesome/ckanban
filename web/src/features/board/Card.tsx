@@ -247,7 +247,10 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
       ? <span className="badge queued" title="A daemon restart is pending; queued tickets start right after it">Waits for restart</span>
       : <span className="badge queued" title="Starts as soon as nothing else holds it back (another ticket editing the folder, or a restart)">Queued · #{queued}</span>)
     : ownWorking || (ticket.outcome === "limit" && ticket.desk) ? null : outcomeBadge(ticket);
-  const showActivity = ownWorking && ticket.lastActivity && !quietActivity(ticket.lastActivity);
+  // What woke a follow-up's run ("The board restarted"), said before what it does now.
+  const wokeBy = ownWorking ? ticket.followUpRun?.event : undefined;
+  const nowLine = ticket.lastActivity && !quietActivity(ticket.lastActivity) ? ticket.lastActivity : null;
+  const showActivity = ownWorking && (nowLine || wokeBy);
   // Claude's own "did X, next is Y" line, above the live line; muted once its run is over.
   const note = cardNote(ticket, ownWorking);
   // Its own huddle working while its own run isn't: the blue edge of a working card ("Needs you" wins).
@@ -383,10 +386,11 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   const ref = useRef<HTMLElement>(null);
   const onDelivered = useCardResult(ticket, dragging ? undefined : limit?.slug, ref);
   useEffect(() => (moving && ref.current ? watchMotion(ref.current) : undefined), [moving]);
+  const line = [wokeBy && `${wokeBy}.`, nowLine].filter(Boolean).join(" ");
   const activity = showActivity ? (
     // Keyed on the text, so each new step fades in instead of swapping.
-    <div key={ticket.lastActivity!} id={a11yId ? `${a11yId}-line` : undefined} className="card-activity" title={step ? `${ticket.lastActivity!}\n${step.quiet ? "No new step" : "Last step"} ${step.text} ago` : ticket.lastActivity!}>
-      <span className="activity-text">{ticket.lastActivity}</span>
+    <div key={line} id={a11yId ? `${a11yId}-line` : undefined} className="card-activity" title={step ? `${line}\n${step.quiet ? "No new step" : "Last step"} ${step.text} ago` : line}>
+      <span className="activity-text">{wokeBy && <b className="woke-by">{wokeBy}.</b>}{wokeBy && nowLine && " "}{nowLine}</span>
       {step && !(desk.state === "working" && ticket.stalled?.minutes) && <span className={`step-age${step.quiet ? " quiet" : ""}`}>{step.quiet ? ` · quiet for ${step.text}` : ` · ${step.text}`}</span>}
     </div>
   ) : null;

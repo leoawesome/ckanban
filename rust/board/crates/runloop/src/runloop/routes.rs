@@ -7,6 +7,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use super::board::{RunError, RunLoop, ts};
+use super::followups::FollowSet;
 use super::types::ChatOptions;
 use crate::tickets::rights::{Who, split_run};
 use crate::tickets::routes::{Reply, Req, Writes, body_obj};
@@ -346,9 +347,17 @@ fn route(runs: &Arc<RunLoop>, w: &Writes, req: &Req, slug: &str, id: &str, rest:
                     Some(Value::Bool(x)) => Some(*x),
                     Some(_) => return Err(bad("cancelOnReply must be true or false")),
                 };
-                runs.set_follow_up(slug, id, opt("after").as_deref(), opt("at").as_deref(), opt("note").as_deref(), cancel).map_err(err)?;
+                let set = runs.set_follow_up(slug, id, opt("after").as_deref(), opt("at").as_deref(), opt("note").as_deref(), cancel, b.get("waitsFor")).map_err(err)?;
+                let stands = match set {
+                    FollowSet::Already(what) => return Ok(Reply::Json(200, json!({ "already": what }))),
+                    FollowSet::Set(_, stands) => stands,
+                };
                 note("Follow-up set");
-                return Ok(Reply::Json(201, view(id)));
+                let mut v = view(id);
+                if !stands.is_empty() {
+                    v["waitNote"] = json!(stands);
+                }
+                return Ok(Reply::Json(201, v));
             }
             let b = body_obj(req).unwrap_or_default();
             let reason = b.get("reason").map(|v| s(Some(v)));

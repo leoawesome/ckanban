@@ -538,8 +538,14 @@ pub fn restart(now: bool) -> u8 {
 /// What `ckanban restart` says while the restart waits for `n` active runs.
 pub fn restart_waiting(n: u32) -> String {
     let (runs, are) = if n == 1 { ("run", "is") } else { ("runs", "are") };
+    // A board run asked: its own end is what the restart waits for, so it can't wait here.
+    let run = if std::env::var_os("CKANBAN_TICKET").is_some_and(|t| !t.is_empty()) {
+        " Work left for after the restart: call the ckanban follow_up tool with waitsFor {\"restart\": true} and end your run; the board wakes you once it is back."
+    } else {
+        ""
+    };
     format!(
-        "Restart waiting: {n} {runs} {are} active. New work keeps starting; the board restarts as soon as nothing is running (after {RESTART_QUIET_MAX_H} hours it holds new work and restarts within {RESTART_MAX_WAIT_MIN} minutes). Use `ckanban restart --now` to restart at once."
+        "Restart waiting: {n} {runs} {are} active. New work keeps starting; the board restarts as soon as nothing is running (after {RESTART_QUIET_MAX_H} hours it holds new work and restarts within {RESTART_MAX_WAIT_MIN} minutes). Use `ckanban restart --now` to restart at once.{run}"
     )
 }
 

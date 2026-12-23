@@ -60,13 +60,19 @@ export interface RewindUndoState { available: boolean; blocked: string | null; m
 /** What Undo rewind brought back. filesReason: why files didn't come back (the rewind changed none, couldn't save them first, or chat only was asked). */
 export interface UndoRewindResult { messages: number; files: number; filesRestored: boolean; filesReason: "unchanged" | "not-saved" | "skipped" | null }
 
-export interface FollowUp { dueAt: string; note: string; cancelOnReply: boolean; setAt: string; missedAt?: string | null }
+export interface FollowUp { dueAt: string; note: string; cancelOnReply: boolean; setAt: string; missedAt?: string | null; wait?: FollowUpWait | null }
+/** What a follow-up waits for (dueAt is then the latest moment). blind: why the board can't look at the pull request now. */
+export interface FollowUpWait { kind: string; title?: string; number?: number; blind?: string; happened?: { what: string; at: string } }
 export interface FollowUpLogEntry {
   at: string;
   kind: "set" | "woke" | "cancelled" | "replied" | "missed";
   dueAt?: string;
   note?: string;
   by?: "user" | "claude" | "reply";
+  /** The kind of thing it waited for, on a follow-up that named one. */
+  waited?: string;
+  /** On "woke": what happened ("The board restarted"); none when its time came. */
+  event?: string;
   run?: number;
   costUsd?: number;
 }
@@ -286,6 +292,8 @@ export interface Ticket {
   followUp?: FollowUp | null;
   /** Follow-ups set, woken, cancelled and replied to, oldest first. */
   followUpLog?: FollowUpLogEntry[];
+  /** Set while a follow-up's run goes: event is what woke it (none: its time came). */
+  followUpRun?: { returnTo: string; event?: string } | null;
   /** Claude stopped following up, and why (shown on the card until a new follow-up is set). */
   followUpStopped?: { at: string; reason: string } | null;
   seenAt?: string | null;

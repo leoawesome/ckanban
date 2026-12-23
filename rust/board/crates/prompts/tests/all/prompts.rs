@@ -172,7 +172,7 @@ fn call(f: &str, a: &[Value]) -> Out {
             opt::<FollowUpPlace>(a, 9).as_ref(),
         ),
         "followUpRule" => p::follow_up_rule(&ticket(0), opt::<FollowUpPlace>(a, 1).as_ref()),
-        "followUpWakePrompt" => p::follow_up_wake_prompt(&ticket(0), ms(&s(a, 1)), b(a, 2)),
+        "followUpWakePrompt" => p::follow_up_wake_prompt(&ticket(0), ms(&s(a, 1)), b(a, 2), &Default::default()),
         "featureMainNote" => p::feature_main_note(&s(a, 0)),
         "featureMemberNote" => {
             let top: IdTitle = arg(a, 0);

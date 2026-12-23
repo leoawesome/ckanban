@@ -209,6 +209,8 @@ pub struct RunLoopOptions {
     pub mask_json: TextMask,
     /// The clock for limits and follow-ups (ms since the epoch).
     pub now: Arc<dyn Fn() -> f64 + Send + Sync>,
+    /// GitHub, for the pull requests follow-ups wait for (tests give their own).
+    pub gh: Arc<dyn crate::git::pr::Gh>,
     /// The command a run's MCP config starts the board's tools with (this program's `mcp`).
     pub mcp_argv: Vec<String>,
     /// The board tools' fingerprint (`toolsVersion`); None: unknown, nothing noted.
@@ -230,6 +232,7 @@ impl RunLoopOptions {
             mask: Arc::new(|s: &str| s.to_string()),
             mask_json: Arc::new(|s: &str| s.to_string()),
             now: Arc::new(|| ckanban_core::time::now_ms() as f64),
+            gh: Arc::new(crate::git::pr::GhCli),
             mcp_argv: vec![exe, "mcp".into()],
             tools_version: None,
             connections: crate::runs::connections::Connections::new(),
@@ -267,6 +270,11 @@ pub type RunEnded = Arc<dyn Fn(&str, &str) + Send + Sync>;
 
 pub struct RunLoop {
     pub(super) me: Weak<RunLoop>,
+    /// When this board started (ms): a follow-up that waits for a restart is over once this is later than its start.
+    pub(super) started_ms: f64,
+    /// When a look at the pull request each ticket's follow-up waits for last answered (ms), by ticket key; only recent
+    /// ones are kept.
+    pub(super) pr_looks: Mutex<HashMap<String, f64>>,
     pub root: PathBuf,
     pub tickets: Arc<Tickets>,
     pub bus: Arc<Bus>,
@@ -392,6 +400,8 @@ impl RunLoop {
         let provider: Arc<dyn Provider> = providers.claude();
         Arc::new_cyclic(|me| RunLoop {
             me: me.clone(),
+            started_ms: (d.opts.now)(),
+            pr_looks: Default::default(),
             root: d.root,
             tickets: d.tickets,
             bus: d.bus,
@@ -544,7 +554,8 @@ impl RunLoop {
     }
 
     /// `Board.patch`: written and sent; Done drops the rewind copies (R7b).
-    pub fn patch(&self, slug: &str, id: &str, patch: Map<String, Value>) -> Result<Arc<Tk>, RunError> {
+    pub fn patch(&self, slug: &str, id: &str, mut patch: Map<String, Value>) -> Result<Arc<Tk>, RunError> {
+        super::followup_waits::mark_bad_end(&mut patch, self.now());
         let done = patch.get("status").and_then(Value::as_str) == Some("done");
         let t = self.tickets.patch(slug, id, patch)?;
         if done {
@@ -555,7 +566,8 @@ impl RunLoop {
 
     /// A patch whose failure is only logged (Bun's `try { this.patch(...) } catch {}` places and patches that
     /// can't fail in practice).
-    pub(super) fn patch_quiet(&self, slug: &str, id: &str, patch: Map<String, Value>) -> Option<Arc<Tk>> {
+    pub(super) fn patch_quiet(&self, slug: &str, id: &str, mut patch: Map<String, Value>) -> Option<Arc<Tk>> {
+        super::followup_waits::mark_bad_end(&mut patch, self.now());
         let done = patch.get("status").and_then(Value::as_str) == Some("done");
         match self.tickets.patch(slug, id, patch) {
             Ok(t) => {
@@ -1205,7 +1217,15 @@ impl RunLoop {
             st.chat.clone()
         };
         let t = self.get(slug, id);
-        let follow_up_run = chat.as_ref().filter(|c| c.follow_up).and_then(|c| c.return_to.clone()).map(|r| json!({ "returnTo": r }));
+        let follow_up_run = chat.as_ref().filter(|c| c.follow_up).and_then(|c| c.return_to.clone()).map(|r| {
+            let mut m = json!({ "returnTo": r });
+            // What woke it (none: its time came), for the card's activity line.
+            let woke = t.as_ref().and_then(|t| t.get("followUpLog")).and_then(Value::as_array).and_then(|l| l.iter().rev().find(|e| e["kind"] == "woke"));
+            if let Some(e) = woke.and_then(|e| e.get("event")).filter(|e| e.is_string()) {
+                m["event"] = e.clone();
+            }
+            m
+        });
         if follow_up_run.is_some() || t.as_ref().is_some_and(|t| t.is("followUpRun")) {
             self.patch(slug, id, obj(json!({ "followUpRun": follow_up_run.unwrap_or(Value::Null) })))?;
         }

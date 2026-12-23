@@ -62,10 +62,21 @@ async fn follow_up(a: &Value, cx: &Ctx) -> R<String> {
     if let Some(b) = js::bool_of(a, "cancelOnReply") {
         input.insert("cancelOnReply".into(), json!(b));
     }
+    if let Some(w) = get(a, "waitsFor").filter(|w| !w.is_null()) {
+        input.insert("waitsFor".into(), w.clone());
+    }
     let tk = cx.client.set_follow_up(&slug, own, &Value::Object(input), cx.run_env()).await?;
+    if let Some(what) = js::s(&tk, "already") {
+        return Ok(format!("It has happened already: {what}. No follow-up was set and an earlier one is unchanged: go on with your work now."));
+    }
     let f = get(&tk, "followUp").cloned().unwrap_or(Value::Null);
     let cancel = if t(&f, "cancelOnReply") { " It is cancelled if the user writes in this chat first." } else { "" };
-    Ok(format!("Follow-up set: the board wakes this conversation at {} (local time).{cancel}", js::local_time_of(get(&f, "dueAt"))))
+    let at = js::local_time_of(get(&f, "dueAt"));
+    if get(&f, "wait").is_none_or(Value::is_null) {
+        return Ok(format!("Follow-up set: the board wakes this conversation at {at} (local time).{cancel}"));
+    }
+    let note = js::s(&tk, "waitNote").map(|n| format!(" {n}")).unwrap_or_default();
+    Ok(format!("Follow-up set: the board wakes this conversation as soon as what you wait for happens, at the latest at {at} (local time).{cancel}{note}"))
 }
 
 async fn cancel_follow_up(a: &Value, cx: &Ctx) -> R<String> {

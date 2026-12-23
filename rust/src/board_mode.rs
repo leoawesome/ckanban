@@ -790,6 +790,17 @@ fn start_run_timers(core: &Arc<Core>, runs: &Arc<RunLoop>, ops: Arc<TicketOps>, 
     every("limit-watcher", tick_ms.unwrap_or(30_000), Arc::new(move || r.limit_tick()));
     let r = runs.clone();
     every("followups", tick_ms.unwrap_or(30_000), Arc::new(move || r.follow_up_tick()));
+    // The pull requests follow-ups wait for. Its own task: a slow `gh` never holds up the timers above.
+    let r = runs.clone();
+    let looks = tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_millis(tick_ms.unwrap_or(ckanban_board::runloop::PR_LOOK_MS)));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            r.clone().pr_look_round().await;
+        }
+    });
+    core.on_stop("follow-up-looks", move || looks.abort());
     // Runs past their late point get their one note, and features at work their time.
     let r = runs.clone();
     every("late-runs", tick_ms.unwrap_or(30_000), Arc::new(move || {

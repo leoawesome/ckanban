@@ -137,10 +137,34 @@ fn known_tool(name: &str) -> bool {
     T.get_or_init(|| tool_lines().filter_map(tool_name).collect()).contains(name)
 }
 
-/// The tools/list array of a process on this Mac: every tool.
-fn own_tools_list() -> &'static str {
+/// The tools/list array of a process on this Mac: every tool. `prs`: `offers_prs`.
+fn own_tools_list(prs: bool) -> &'static str {
     static T: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    T.get_or_init(|| tool_lines().collect::<Vec<_>>().join(","))
+    static NO_PRS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    if prs {
+        T.get_or_init(|| tool_lines().collect::<Vec<_>>().join(","))
+    } else {
+        NO_PRS.get_or_init(|| tool_lines().map(without_prs).collect::<Vec<_>>().join(","))
+    }
+}
+
+/// follow_up without its pull request part; any other tool as it is.
+fn without_prs(line: &str) -> String {
+    if tool_name(line).as_deref() != Some("follow_up") {
+        return line.to_string();
+    }
+    let mut v: Value = serde_json::from_str(line).unwrap_or_default();
+    if let Some(p) = v.pointer_mut("/inputSchema/properties/waitsFor/properties").and_then(Value::as_object_mut) {
+        p.shift_remove("pullRequest");
+        p.shift_remove("events");
+    }
+    v.to_string()
+}
+
+/// Whether waiting for a pull request can work where this process runs: a folder with version history, on a computer
+/// with GitHub's `gh`. The board refuses it otherwise too (`runloop/followup_waits.rs`).
+fn offers_prs(cwd: &std::path::Path, path: &str) -> bool {
+    cwd.ancestors().any(|d| d.join(".git").exists()) && ckanban_board::provider::claude::install::which("gh", path).is_some()
 }
 
 /// The tools/list array a remote agent gets: only `REMOTE_ALLOWED`.
@@ -277,7 +301,7 @@ pub async fn handle_message(msg: &Value, ctx: &Ctx) -> Option<String> {
             } else if ctx.remote.is_some() {
                 remote_tools_list().to_owned()
             } else {
-                own_tools_list().to_owned()
+                own_tools_list(offers_prs(&ctx.cwd, &std::env::var("PATH").unwrap_or_default())).to_owned()
             }
         )),
         Some("tools/call") => {
@@ -689,11 +713,28 @@ mod tests {
     }
 
     #[test]
+    fn pull_requests_are_offered_only_where_they_can_work() {
+        let props = |list: &str| {
+            let v: Value = serde_json::from_str(&format!("[{list}]")).unwrap();
+            let t = v.as_array().unwrap().iter().find(|t| t["name"] == "follow_up").unwrap().clone();
+            t["inputSchema"]["properties"]["waitsFor"]["properties"].as_object().unwrap().keys().cloned().collect::<Vec<_>>()
+        };
+        assert_eq!(props(own_tools_list(true)), ["restart", "ticket", "board", "pullRequest", "events"]);
+        assert_eq!(props(own_tools_list(false)), ["restart", "ticket", "board"]);
+        assert_eq!(own_tools_list(true).matches("\"name\":\"").count(), own_tools_list(false).matches("\"name\":\"").count());
+        assert!(!own_tools_list(false).contains("With pullRequest"));
+        let d = std::env::temp_dir().join(format!("ck-prs-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("a/b")).unwrap();
+        assert!(!offers_prs(&d.join("a/b"), "/nonexistent"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn tools_json_is_complete() {
         let list: Vec<Value> = serde_json::from_str(TOOLS_JSON).unwrap();
         assert_eq!(list.len(), 89);
         assert!(["update_board", "restart_board", "run_control"].iter().all(|n| known_tool(n)));
-        let own: Vec<Value> = serde_json::from_str(&format!("[{}]", own_tools_list())).unwrap();
+        let own: Vec<Value> = serde_json::from_str(&format!("[{}]", own_tools_list(true))).unwrap();
         assert_eq!(own, list, "a run sees every tool");
     }
 

@@ -64,6 +64,8 @@ After bringing in new main commits, repeat related checks even when conflicts ne
 - `board-cards.test.ts`: card routes (user-only refusals, squad and teammate answers saved), `seen`, follow-up set
   and stop, `own-work` refusals, Done paging (offset, cursor, `doneHead`, `scope=list` with `next`) on a board with 45
   Done tickets, board PATCH (`profile.json`) and DELETE.
+- `waits-for.test.ts`: follow-ups that name what they wait for: a restart, another ticket (Done, blocked, deleted, two that
+  wait for each other), a pull request (a stand-in `gh`), their set time, and what the wake prompt says.
 - `schedules.test.ts`: create, list, pause, resume, history and delete a schedule, its `<id>.json` and
   `<id>.history.jsonl`, validation errors.
 - `usage.test.ts`: `GET /api/usage` against a local fake of Anthropic's endpoint (first call, cache hits counted on

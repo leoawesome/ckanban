@@ -17,6 +17,21 @@ test("the badge says when, the way a person would", () => {
   expect(followUpLabel({ dueAt: local(18, 9), missedAt: local(19, 13) }, now)).toBe("Missed follow-up");
 });
 
+test("a follow-up that names what it waits for says only that, until it is due or the board can't look", () => {
+  const dueAt = local(20, 9);
+  const label = (wait: any, more = {}) => followUpLabel({ dueAt, wait, ...more }, now);
+  expect(label({ kind: "restart" })).toBe("Waits for the board restart");
+  expect(label({ kind: "ticket", title: "Numbers for last week" })).toBe("Waits for “Numbers for last week”");
+  expect(label({ kind: "pr", number: 410 })).toBe("Waits for pull request 410");
+  expect(label({ kind: "pr", number: 410, blind: "GitHub is signed out on this computer" })).toBe("Follows up tomorrow 09:00");
+  expect(label({ kind: "pr", number: 410, happened: { what: "x", at: dueAt } })).toBe("Follows up soon");
+  expect(label({ kind: "restart" }, { dueAt: local(19, 13) })).toBe("Follows up soon");
+  expect(label({ kind: "restart" }, { missedAt: dueAt })).toBe("Missed follow-up");
+  expect(label({ kind: "from a newer board" })).toBe("Follows up tomorrow 09:00");
+  expect(label(null)).toBe("Follows up tomorrow 09:00");
+  expect(followUpHistory([{ at: local(19, 20, 14), kind: "woke", event: "The board restarted" }])).toEqual(["Mon 19 Oct 20:14 · The board restarted, your teammate came back"]);
+});
+
 test("the menu counts follow-ups and their cost, and tells the history in plain words", () => {
   const log = [
     { at: local(19, 14), kind: "set", dueAt: local(20, 9) },

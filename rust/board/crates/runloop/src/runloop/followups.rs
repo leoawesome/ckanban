@@ -6,10 +6,20 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use super::board::{RunError, RunLoop, obj};
+use super::followup_wait::{Ask, parse_ask, words};
+use super::followup_waits::Asked;
 use super::followup::{FOLLOW_UP_LATE_MS, FOLLOW_UP_NOTE_MAX, FOLLOW_UP_REASON_MAX, follow_up_time, format_at, iso_ms, log_follow_up};
 use super::types::ChatOptions;
 use crate::index::ticket::Tk;
 use crate::runs::js;
+
+/// What `set_follow_up` did.
+pub enum FollowSet {
+    /// Set; the text is how what it waits for stands now ("" for a follow-up with only a time).
+    Set(Arc<Tk>, String),
+    /// What it would wait for has happened already, so nothing was set or changed.
+    Already(String),
+}
 
 /// A follow-up refusal (`FollowUpError`): the routes answer 400.
 fn fu(msg: impl Into<String>) -> RunError {
@@ -21,13 +31,16 @@ fn iso(ms: f64) -> String {
 }
 
 impl RunLoop {
-    fn log_of(t: &Tk) -> Vec<Value> {
+    pub(super) fn log_of(t: &Tk) -> Vec<Value> {
         t.get("followUpLog").and_then(Value::as_array).cloned().unwrap_or_default()
     }
 
-    /// `setFollowUp`: when Claude (or the user) wants the conversation woken again; replaces the pending one.
-    pub fn set_follow_up(&self, slug: &str, id: &str, after: Option<&str>, at: Option<&str>, note: Option<&str>, cancel_on_reply: Option<bool>) -> Result<Arc<Tk>, RunError> {
-        let t = self.get(slug, id).ok_or_else(|| RunError::other(format!("ticket {id} not found")))?;
+    /// `setFollowUp`: when Claude (or the user) wants the conversation woken again; replaces the pending one. `waits`:
+    /// what it waits for (`followup_wait::parse_ask`); its time is then the latest moment. Blocking (a pull request is
+    /// looked at).
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_follow_up(&self, slug: &str, id: &str, after: Option<&str>, at: Option<&str>, note: Option<&str>, cancel_on_reply: Option<bool>, waits: Option<&Value>) -> Result<FollowSet, RunError> {
+        self.get(slug, id).ok_or_else(|| RunError::other(format!("ticket {id} not found")))?;
         let note = note.map(js::trim).unwrap_or("");
         if note.is_empty() {
             return Err(fu("note is required: why you come back, and what to check then"));
@@ -37,14 +50,48 @@ impl RunLoop {
         }
         let now = self.now();
         let due = follow_up_time(after, at, now).map_err(fu)?;
-        let follow = json!({ "dueAt": iso(due), "note": note, "cancelOnReply": cancel_on_reply != Some(false), "setAt": iso(now) });
-        self.note(slug, id, &format!("Follow-up set for {}: {note}", format_at(&iso(due))));
-        let log = log_follow_up(&Self::log_of(&t), json!({ "at": iso(now), "kind": "set", "dueAt": iso(due), "note": note }));
-        self.patch(slug, id, obj(json!({ "followUp": follow, "followUpStopped": null, "followUpLog": log })))
+        let ask = parse_ask(waits).map_err(fu)?;
+        // Before the lock below: looking at a pull request takes a moment.
+        let looked = match &ask {
+            Some(a @ Ask::Pr { .. }) => Some(self.ask_wait(slug, id, a)?),
+            _ => None,
+        };
+        // Two tickets that start to wait for each other at the same moment: the second one sees the first.
+        let _g = self.decide.lock();
+        let asked = match (&ask, looked) {
+            (Some(a), None) => Some(self.ask_wait(slug, id, a)?),
+            (_, looked) => looked,
+        };
+        let (wait, stands) = match asked {
+            Some(Asked::Already(e)) => return Ok(FollowSet::Already(format!("{} ({})", e.what, format_at(&e.at)))),
+            Some(Asked::Wait(w, stands)) => (Some(w), stands),
+            None => (None, String::new()),
+        };
+        let t = self.get(slug, id).ok_or_else(|| RunError::other(format!("ticket {id} not found")))?;
+        let mut follow = json!({ "dueAt": iso(due), "note": note, "cancelOnReply": cancel_on_reply != Some(false), "setAt": iso(now) });
+        let mut entry = json!({ "at": iso(now), "kind": "set", "dueAt": iso(due), "note": note });
+        match &wait {
+            Some(w) => {
+                let what = words(w).unwrap_or_default();
+                self.note(slug, id, &format!("Waits for {what}, {} at the latest: {note}", format_at(&iso(due))));
+                if let Some(why) = w.get("blind").and_then(Value::as_str) {
+                    self.cant_look(slug, id, w, why, &iso(due));
+                }
+                entry["waited"] = w["kind"].clone();
+                entry["waitsFor"] = Value::String(what);
+                follow["wait"] = w.clone();
+            }
+            None => self.note(slug, id, &format!("Follow-up set for {}: {note}", format_at(&iso(due)))),
+        }
+        let log = log_follow_up(&Self::log_of(&t), entry);
+        let t = self.patch(slug, id, obj(json!({ "followUp": follow, "followUpStopped": null, "followUpLog": log })))?;
+        Ok(FollowSet::Set(t, stands))
     }
 
     /// `cancelFollowUp`: by "claude" (cancel_follow_up, with its reason) or "user" (Stop following up).
     pub fn cancel_follow_up(&self, slug: &str, id: &str, by: &str, reason: Option<&str>) -> Result<Arc<Tk>, RunError> {
+        // A look at a pull request can't put back the follow-up this takes away.
+        let _g = self.decide.lock();
         let t = self.get(slug, id).ok_or_else(|| RunError::other(format!("ticket {id} not found")))?;
         let why = reason.map(js::trim).filter(|w| !w.is_empty());
         if by == "claude" && why.is_none() {
@@ -70,6 +117,7 @@ impl RunLoop {
 
     /// `userReplied`: the user wrote in the ticket chat; a cancel-on-reply follow-up stops.
     pub fn user_replied(&self, slug: &str, id: &str) {
+        let _g = self.decide.lock();
         let Some(t) = self.get(slug, id) else { return };
         let Some(f) = t.get("followUp").filter(|f| js::truthy(Some(f))) else { return };
         let at = iso(self.now());
@@ -82,7 +130,8 @@ impl RunLoop {
         self.patch_quiet(slug, id, obj(json!({ "followUp": null, "followUpLog": log })));
     }
 
-    /// `dueFollowUps`: tickets whose follow-up is due and that are free to take it.
+    /// `dueFollowUps`: tickets whose follow-up is due (its time came, or what it waits for happened) and that are
+    /// free to take it.
     pub fn due_follow_ups(&self, slug: &str) -> Vec<String> {
         let now = self.now();
         let list = self.tickets.list(slug);
@@ -91,13 +140,14 @@ impl RunLoop {
             .filter(|t| {
                 let Some(f) = t.get("followUp").filter(|f| js::truthy(Some(f))) else { return false };
                 !js::truthy(f.get("missedAt"))
-                    && f.get("dueAt").and_then(Value::as_str).map(iso_ms).is_some_and(|d| d <= now)
                     && !self.is_running(slug, &t.id)
                     && t.status != "in_progress"
                     && !t.is("slotWait")
                     && self.waiting(slug, &t.id).is_empty()
                     && !(t.s("outcome") == Some("limit") && t.is("limit"))
                     && !super::board::corrupt(t)
+                    // Last: a wait for another ticket looks at that ticket's file.
+                    && (f.get("dueAt").and_then(Value::as_str).map(iso_ms).is_some_and(|d| d <= now) || self.wait_event(f).is_some())
             })
             .map(|t| t.id.clone())
             .collect()
@@ -118,8 +168,10 @@ impl RunLoop {
         let now = self.now();
         let due = f.get("dueAt").and_then(Value::as_str).unwrap_or("").to_string();
         let late = now - iso_ms(&due);
-        if !manual && late > FOLLOW_UP_LATE_MS {
-            if js::truthy(f.get("missedAt")) {
+        // What it waited for happened: told as that, also when its time passed meanwhile.
+        let event = self.wait_event(&f);
+        if !manual && event.is_none() && late > FOLLOW_UP_LATE_MS {
+            if js::truthy(f.get("missedAt")) || self.look_first(slug, id, &f) {
                 return Ok(t);
             }
             self.note(slug, id, &format!("Missed follow-up: it was due {}, while the computer was asleep or the board was off. Press Follow up now to let your teammate check, or stop it.", format_at(&due)));
@@ -132,8 +184,8 @@ impl RunLoop {
         if let Ok(p) = self.run_provider(slug, id) {
             super::prompt::set_prompt_ai(&mut pticket, &self.root, p.as_ref());
         }
-        let text = crate::prompts::chat::follow_up_wake_prompt(&pticket, now, manual);
-        let log = log_follow_up(&Self::log_of(&t), json!({ "at": iso(now), "kind": "woke", "dueAt": due, "note": f.get("note").cloned().unwrap_or(Value::Null) }));
+        let text = crate::prompts::chat::follow_up_wake_prompt(&pticket, now, manual, &self.waited(&f, event.as_ref()));
+        let log = log_follow_up(&Self::log_of(&t), self.woke_entry(&f, event.as_ref()));
         let mut woke = obj(json!({ "followUp": null, "followUpLog": log }));
         // Tracking only: this follow-up's request is the one time the ticket asks for the user (`tracking_break`).
         if crate::index::attention::tracking_on(&t)

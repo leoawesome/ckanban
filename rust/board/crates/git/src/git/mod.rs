@@ -9,6 +9,7 @@ pub mod repo;
 pub mod diff;
 pub mod ops;
 pub mod pr;
+pub mod pr_look;
 pub mod setup;
 pub mod files;
 pub mod share;

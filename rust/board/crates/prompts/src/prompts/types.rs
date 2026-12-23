@@ -92,6 +92,17 @@ pub struct FollowUp {
     pub due_at: String,
 }
 
+/// What a woken follow-up waited for (`runloop/followup_waits.rs`): nothing for one with only a time.
+#[derive(Debug, Clone, Default)]
+pub struct Waited {
+    /// "the board restart", "“Title”", "pull request 12".
+    pub words: Option<String>,
+    /// What happened and when; None: its time came first.
+    pub event: Option<String>,
+    /// Why the board couldn't look at it.
+    pub blind: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct FollowUpLogEntry {

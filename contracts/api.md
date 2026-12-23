@@ -1365,6 +1365,28 @@ and schedules fire within a second of their time; unset or out of range, the per
 any limit: a job's `at` and a schedule's cron minute still decide when it is due, a follow-up is still at least 1
 minute away, and an automation is still checked at most every `everyMinutes`. The daemon logs the period it uses.
 
+### What a follow-up waits for
+
+`waitsFor` on `POST /follow-up` names one thing the board can see happen; the time stays required and is the latest
+moment. Saved as `followUp.wait` (see `schemas/ticket.schema.json`); a follow-up without it has only its time.
+
+- `{restart: true}`: the board started after the follow-up was set (a clean stop, a crash or a new build alike).
+- `{ticket, board?}`: that ticket is Done. A new run of it that fails or ends blocked, or its deletion, wakes too and says
+  so. Tickets that would wait for each other (by follow-ups or `dependsOn`, also through others) are refused.
+- `{pullRequest: <link>, events?: ["review", "checks", "merge"]}`: a submitted review (not the author's own answers),
+  its checks all finished, or merged; a merge or a close always wakes. Refused on a board whose folder has no version
+  history or without `gh`. Each pull request is looked at once per round (90 s; `CKANBAN_TICK_MS`) however many tickets
+  wait for it, and not for a ticket that works now. A change is told at the look after the one that found it, so
+  changes that come together wake once; a merge or close at once. Failed checks the board sends to the ticket itself
+  don't count. After 3 failed looks (or one when it is set) `wait.blind` says why, the ticket gets one comment, and the
+  looks go on.
+
+The follow-up timer (30 s) wakes the ticket when it happened, under the same rules as at its time (not while it works,
+turns in a shared folder...), also over 12 hours late. The `woke` line of `followUpLog` has `waited` (`restart`,
+`ticket`, `pr`) and, unless its time came first, `event` (what happened); `followUpRun.event` holds it while that run
+goes. A run that a restart cut off, and that carries on with a wait for that restart, is told in its prompt instead of
+being woken again.
+
 ## Team: presets, templates, squads, learned, notes
 
 Prefix `/api/profiles/:slug`. Writes here are for the user or a live run ([Who is calling](#who-is-calling)), else 403. `scope` is
@@ -2554,7 +2576,7 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 | POST | `/move` | `{board}` | 201 `TicketView` on the target board | 403 not the user or a live run, 404 board, 400 |
 | POST | `/follow-up-work` | `{title, body, start?, teammate?}` | 201 `TicketView` of the new work, done by `teammate` (see "Who does tasks") | 403 not the user or a live run, 404 unknown teammate, 400 (also on a main ticket: its own plan adds steps) |
 | POST | `/send-file` | `{path}`: an absolute path inside the ticket's outputs folder or its working folder (`workdir`, else `worktree`, else the board's folder) after links are resolved, not hidden (no part starting with `.`), an attachment kind, at most 25 MB; only the ticket's own run or chat (not the user, a huddle helper, a remote agent or another ticket's run) | 201 `{name, url, bytes, image}`: the file copied into the attachments (`url` is `/api/attachments/<file>`) | 403 not the ticket's own run, or outside its folders or hidden; 404 no such file; 400 empty or relative path, a folder; 415 a kind the chat can't show; 413 over 25 MB. Each refusal names where the file is and what to do instead |
-| POST | `/follow-up` | `{after?, at?, note?, cancelOnReply?}` | 201 `TicketView` | 403 run of another ticket, 400 |
+| POST | `/follow-up` | `{after?, at?, note?, cancelOnReply?, waitsFor?}` (see "What a follow-up waits for") | 201 `TicketView` (with `waitNote`, how things stand, for the AI), or 200 `{already}` when what it waits for has happened: nothing is set and a follow-up set earlier stays | 403 run of another ticket, 400 (also a wait for itself, for a ticket that isn't there, or for one that waits back) |
 | POST | `/follow-up/now` | body ignored; user only (no run header) | 202 `TicketView` | 403, 400 |
 | DELETE | `/follow-up` | `{reason?}` (optional body) | 200 `TicketView` | 403, 400 |
 | POST | `/snooze` | `{hours?}` (default `SNOOZE_MS`, 0..720) or `{forever: true}` | 200 `TicketView` | 403 not the user or a live run, 400 hours, 409 nothing to snooze |

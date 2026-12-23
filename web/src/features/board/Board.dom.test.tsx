@@ -85,6 +85,17 @@ test("a working card has the step and the finish time in one line under its bar"
   expect(el.querySelector(".time-bar")?.getAttribute("aria-valuetext")).toStartWith("usually done by ");
 });
 
+test("a card says what its follow-up waits for, and what woke it while that run goes", () => {
+  const at = (min: number) => new Date(Date.now() + min * 60_000).toISOString();
+  const waits = draw([card({ followUp: { dueAt: at(300), setAt: at(-5), note: "n", cancelOnReply: true, wait: { kind: "restart" } } })]);
+  expect(waits.querySelector(".follow-up")?.textContent?.trim()).toBe("Waits for the board restart");
+  const run = { status: "in_progress", running: true, runStartedAt: at(-1), lastActivityAt: at(0), desk: { who: "claude", state: "working" } as Ticket["desk"] } as const;
+  const woke = draw([card({ ...run, lastActivity: "Checking the new version", followUpRun: { returnTo: "review", event: "The board restarted" } })]);
+  expect(woke.querySelector(".activity-text")?.textContent).toBe("The board restarted. Checking the new version");
+  const timed = draw([card({ ...run, lastActivity: "Checking the new version", followUpRun: { returnTo: "review" } })]);
+  expect(timed.querySelector(".activity-text")?.textContent).toBe("Checking the new version");
+});
+
 test("Backlog and Done are rows: a face only for another teammate, and what needs attention still shows", () => {
   const face = () => document.querySelector(".sortable-card .card-face");
   expect(draw([card({ id: "row", status: "backlog", teammate: "claude", tags: ["ui"] })]).querySelector(".card-head")?.textContent).toBe("Ship#ui");

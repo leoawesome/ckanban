@@ -1,8 +1,9 @@
 // Words for a ticket's follow-up (Claude comes back to it later): the card badge, its menu and its history.
 // No imports from ./api: the server's tests import this file, and api.ts needs the browser's types.
 
-interface FollowUpLike { dueAt: string; missedAt?: string | null }
-interface LogEntry { at: string; kind: string; dueAt?: string; note?: string; by?: string; costUsd?: number }
+interface WaitLike { kind: string; title?: string; number?: number; blind?: string; happened?: unknown }
+interface FollowUpLike { dueAt: string; missedAt?: string | null; wait?: WaitLike | null }
+interface LogEntry { at: string; kind: string; dueAt?: string; note?: string; by?: string; costUsd?: number; event?: string }
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -32,10 +33,21 @@ export function followUpWhen(iso: string, now: Date): string {
   return `${d.getDate()} ${MONTHS[d.getMonth()]} ${hm(d)}`;
 }
 
-/** The card badge: "Follows up tomorrow 09:00", "Missed follow-up", or "Follows up soon" once it is due (Claude is busy). */
+/** What it waits for ("the board restart", "“Title”", "pull request 12"); null for a time only, or while the board can't look. */
+export function followUpWaitsFor(f: FollowUpLike): string | null {
+  const w = f.wait;
+  if (!w || w.blind) return null;
+  return w.kind === "restart" ? "the board restart"
+    : w.kind === "ticket" && w.title ? `“${w.title}”`
+    : w.kind === "pr" && w.number ? `pull request ${w.number}` : null;
+}
+
+/** The card badge: "Waits for the board restart", "Follows up tomorrow 09:00", "Missed follow-up", or "Follows up soon" once it is due (Claude is busy). */
 export function followUpLabel(f: FollowUpLike, now: Date): string {
   if (f.missedAt) return "Missed follow-up";
-  return new Date(f.dueAt).getTime() <= now.getTime() ? "Follows up soon" : `Follows up ${followUpWhen(f.dueAt, now)}`;
+  if (new Date(f.dueAt).getTime() <= now.getTime() || f.wait?.happened) return "Follows up soon";
+  const what = followUpWaitsFor(f);
+  return what ? `Waits for ${what}` : `Follows up ${followUpWhen(f.dueAt, now)}`;
 }
 
 /** "2 so far": follow-ups woken (their share of the plan is in the ticket's Usage tab). */
@@ -48,7 +60,7 @@ export function followUpLine(e: LogEntry): string {
   const when = followUpDate(e.at);
   switch (e.kind) {
     case "set": return `${when} · Follow-up set for ${e.dueAt ? followUpDate(e.dueAt) : "later"}`;
-    case "woke": return `${when} · Your teammate followed up`;
+    case "woke": return e.event ? `${when} · ${e.event}, your teammate came back` : `${when} · Your teammate followed up`;
     case "replied": return `${when} · You wrote in the chat`;
     case "missed": return `${when} · Missed: the board was off when it was due`;
     case "cancelled":

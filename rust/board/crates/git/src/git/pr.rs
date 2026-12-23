@@ -347,6 +347,11 @@ pub trait Gh: Send + Sync {
     fn state(&self, url: &str) -> BoxFuture<'_, Option<String>>;
     fn merge(&self, url: &str) -> BoxFuture<'_, Result<(), String>>;
     fn failed_log(&self, check: &Value) -> BoxFuture<'_, Option<String>>;
+    /// A look for a follow-up that waits for this pull request (`pr_look.rs`); Err: why it couldn't, in plain words.
+    fn look(&self, url: &str) -> BoxFuture<'_, Result<super::pr_look::Look, String>> {
+        let url = url.to_string();
+        Box::pin(async move { super::pr_look::look_with_gh(&url).await })
+    }
 }
 
 /// The `gh` command on PATH.
