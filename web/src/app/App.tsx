@@ -53,6 +53,7 @@ import { useUsageAlert } from "../features/usage/PlanUsage";
 import { LowDiskBanner } from "../features/disk/LowDiskBanner";
 import { UpdateBanner } from "../features/update/UpdateBanner";
 import { BoardDownStrip, useBoardDown } from "../features/offline/BoardDownStrip";
+import { RestartNote } from "../features/update/RestartNote";
 import { restartPill } from "../features/update/updateText";
 import type { RestartState, VersionInfo } from "../lib/api/types/disk";
 import { ClaudeSignInStrip } from "../features/claudeSignin/ClaudeSignInStrip";
@@ -1096,7 +1097,7 @@ export function App() {
   const knownTags = useMemo(() => boardTags(tickets), [tickets]);
 
   const updateKey = `update:${version?.latest}`;
-  const pill = !boardDown && restartPill(restart, version?.install.state === "installed");
+  const pill = !boardDown && !phone && version?.install.state !== "installed" && restartPill(restart);
   const pathKey = `path:${missing.join(",")}`;
   const folderKey = `folder:${profile?.slug}`;
   const toggleFilter = (id: FilterId) => setFilters((f) => {
@@ -1357,7 +1358,7 @@ export function App() {
         <div className="spacer" />
         <StatusPill state={usage} openRequest={usageRequest}
           board={!profile ? undefined : !ticketsLoaded ? null : { ...running, queued, awake }} />
-        {pill && <span className="pill warn" title={pill.title}>{pill.text}</span>}
+        {pill && <RestartNote note={pill} />}
         {profile && !msgRoute && !routine && (phoneTab === "board" && (!phone || compactSearch)) && (
             <div className={`search${tagFilter.length ? " has-tags" : ""}`}>
               <SearchIcon className="icon search-icon" />
@@ -1422,7 +1423,7 @@ export function App() {
       <ClaudeSignInStrip used={!!mates && (mates.teammates.some((m) => m.runsOn.ai === "claude") || (!mates.default && !mates.needsFirst && (profile?.provider ?? "claude") === "claude"))} />
       <LowDiskBanner />
       <PushPrompt profile={slug} />
-      <UpdateBanner version={version} restart={restart} newHidden={dismissed.has(updateKey)} onHideNew={() => dismiss(updateKey)} hidden={boardDown} />
+      <UpdateBanner version={version} restart={restart} newHidden={dismissed.has(updateKey)} onHideNew={() => dismiss(updateKey)} phone={phone} hidden={boardDown} />
       {missing.length > 0 && !dismissed.has(pathKey) && (
         <div className="banner info" role="status">
           <span>
@@ -1540,7 +1541,7 @@ export function App() {
               }}>Retry</button>
             )}
           </div>
-          <Board tickets={boardTickets} ai={ticketProvider(null, profile)} loading={!ticketsLoaded} done={{ more: filtering ? 0 : doneUnseen + (doneWaiting?.size ?? 0), loading: doneLoading, loadMore: loadMoreDone }} filtered={filtering} onOpen={openCard} onMove={move} onPin={pin} onAdd={() => setNewTicket(true)} restartPending={restart.pending}
+          <Board tickets={boardTickets} ai={ticketProvider(null, profile)} usual={mates ? starter?.name ?? ticketProvider(null, profile) : undefined} loading={!ticketsLoaded} done={{ more: filtering ? 0 : doneUnseen + (doneWaiting?.size ?? 0), loading: doneLoading, loadMore: loadMoreDone }} filtered={filtering} onOpen={openCard} onMove={move} onPin={pin} onAdd={() => setNewTicket(true)} restartPending={restart.pending}
             collapsed={collapsed} temporary={temporary} setTemporary={setTemporary} onCollapse={setColumnCollapsed}
             slug={slug ?? undefined} jobs={jobs ?? undefined} onOpenJobs={openSchedules} via={searchVia}
             filter={filtering ? { incomplete: !!doneStatus, key: JSON.stringify([slug, q, tagKey, [...filters]]), all: visibleTickets, doneMore: doneUnseen, clear: () => { clearSearch(); setFilters(new Set()); } } : undefined}

@@ -4,7 +4,8 @@ import { toast } from "../../components/toast";
 import { api, onReconnect, safeHref } from "../../lib/api";
 import type { RestartState, UpdateInstall, VersionInfo } from "../../lib/api/types/disk";
 import { AiUpdateBanner } from "./AiUpdateBanner";
-import { failReason, restartPhase, updateView, waitingText } from "./updateText";
+import { RestartNote } from "./RestartNote";
+import { failReason, restartPill, updateView, waitingText } from "./updateText";
 
 /** The `at` of the last "You're on vX" this browser has shown: it shows once per update. */
 const SEEN = "ckanban.updateSeen";
@@ -18,11 +19,13 @@ const seenAt = () => {
  * With nothing to say about ckanban, the line is about the AI tools (`AiUpdateBanner`): never two update lines at once.
  * `version.install` comes with `GET /api/version` and App keeps it current from `update.updated` events.
  */
-export function UpdateBanner({ version, restart, newHidden, onHideNew, hidden }: {
+export function UpdateBanner({ version, restart, newHidden, onHideNew, phone, hidden }: {
   version: VersionInfo | null;
   restart: RestartState;
   newHidden: boolean;
   onHideNew: () => void;
+  /** A computer's top bar already says that a restart waits; a phone has no room there, so it gets a strip here. */
+  phone: boolean;
   /** The board isn't answering: its own strip shows instead (this keeps its state for when the board is back). */
   hidden?: boolean;
 }) {
@@ -57,13 +60,8 @@ export function UpdateBanner({ version, restart, newHidden, onHideNew, hidden }:
   }, [view?.kind, just]);
   if (hidden) return null;
   if (!view) {
-    // A source build has no update banner. On phones the header pill is hidden too.
-    const phase = restartPhase(restart);
-    return phase ? (
-      <div className="banner update-banner wait" role="status">
-        <span>{restart.waiting ? waitingText({ phase, running: restart.waiting }) : "The board is restarting."}</span>
-      </div>
-    ) : <AiUpdateBanner />;
+    const wait = phone ? restartPill(restart) : null;
+    return wait ? <div className="restart-strip" role="status"><RestartNote note={wait} /></div> : <AiUpdateBanner />;
   }
 
   const start = async () => {

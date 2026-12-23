@@ -7,9 +7,9 @@ test("review cards say Mark done, never Approve", () => {
 });
 
 test("planning questions answer, failed runs say what went wrong", () => {
-  expect(needAction({ status: "planning", attention: { kind: "questions", label: "3 questions" } })).toEqual({ label: "Answer questions", done: false });
-  expect(needKind({ status: "planning", attention: { kind: "questions", label: "3 questions" } }).text).toBe("Planning");
-  expect(needAction({ status: "in_progress", attention: { kind: "failed", label: "Failed" } }).label).toBe("See what went wrong");
+  expect(needAction({ status: "planning", attention: { kind: "questions", label: "3 questions" } })).toEqual({ label: "Answer", done: false });
+  expect(needKind({ status: "planning", attention: { kind: "questions", label: "3 questions" } })).toEqual({ text: "Questions", tone: "plan" });
+  expect(needAction({ status: "in_progress", attention: { kind: "failed", label: "Failed" } }).label).toBe("See why");
   expect(needKind({ status: "in_progress", attention: { kind: "failed", label: "Failed" } })).toEqual({ text: "Failed", tone: "stop" });
   expect(needAction({ status: "in_progress", attention: { kind: "stalled", label: "Quiet" } }).label).toBe("Open");
 });
@@ -17,4 +17,12 @@ test("planning questions answer, failed runs say what went wrong", () => {
 test("a Review card with no wait flag still says Review and Mark done", () => {
   expect(needKind({ status: "review", attention: null }).text).toBe("Review");
   expect(needAction({ status: "review", attention: null })).toEqual({ label: "Mark done", done: true });
+});
+
+test("a wait that isn't a question form says Your turn, and the button says what to do", () => {
+  for (const label of ["Needs your answer", "Add keys", "Connect a service"]) {
+    expect(needKind({ status: "planning", attention: { kind: "questions", label } }).text).toBe("Your turn");
+  }
+  expect(needAction({ status: "planning", attention: { kind: "questions", label: "Needs your answer" } }).label).toBe("Reply");
+  expect(needKind({ status: "in_progress", attention: { kind: "reply", label: "Reply" } })).toEqual({ text: "Your turn", tone: "ask" });
 });

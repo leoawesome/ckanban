@@ -37,11 +37,75 @@ const open = (id: string) => !!document.querySelector(".col-" + id + ":not(.coll
 // A search settles 250 ms after the last key; then the page still has to draw what that changes.
 const settle = () => settled(300);
 
-test("desktop tiles run in the order work moves, with Planning right above Backlog", () => {
-  show("", "backlog", "planning", "review");
-  const stacks = [...document.querySelectorAll(".bento-stack")].map((s) =>
+test("desktop has Need me over In Progress in the middle, Planning over Backlog, and Done alone, also when they are empty", () => {
+  const stacks = () => [...document.querySelectorAll(".bento-stack")].map((s) =>
     [...s.querySelectorAll(".column")].map((c) => /col-(\w+)/.exec(c.className)![1]));
-  expect(stacks).toEqual([["planning", "backlog"], ["in_progress"], ["review", "done"]]);
+  const places = [["planning", "backlog"], ["review", "in_progress"], ["done"]];
+  show("", "backlog", "planning", "review");
+  expect(stacks()).toEqual(places);
+  show("");
+  expect(stacks()).toEqual(places);
+});
+
+const card = (over: Partial<Ticket>) => ({ id: "one", title: "Ship", status: "review", order: 1, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), ...over } as Ticket);
+function draw(tickets: Ticket[], over: Partial<Parameters<typeof Board>[0]> = {}) {
+  root ??= createRoot(document.body.appendChild(document.createElement("div")));
+  flushSync(() => root!.render(createElement(Board, {
+    tickets, collapsed: new Set<Status>(["done"]), temporary: null, usual: "claude", slug: "b",
+    setTemporary() {}, onCollapse() {}, onOpen() {}, onAdd() {}, onMove() {}, ...over,
+  })));
+  return document.querySelector<HTMLElement>(`[data-ticket="${tickets[0].id}"] .card`)!;
+}
+const said = (text: string) => ({ updatedAt: new Date().toISOString(), lastMessage: { role: "assistant", text, at: new Date().toISOString() } }) as Ticket["session"];
+
+test("a Need me card says its status once: title, one update, then the teammate, the status and the button", () => {
+  const since = new Date().toISOString();
+  const el = draw([card({ outcome: "failed", session: said("The site sign-in expired."), attention: { kind: "failed", label: "Failed", since } as Ticket["attention"], desk: { who: "claude", state: "need" } as Ticket["desk"] })]);
+  expect(el.querySelector(".card-foot")?.textContent).toBe("@claudeFailedSee why");
+  expect(el.textContent!.match(/Failed|Got stuck/g)).toEqual(["Failed"]);
+  expect(el.querySelector(".card-head .card-time")).not.toBeNull();
+  expect(el.querySelector(".card-last")?.textContent).toContain("The site sign-in expired.");
+  // A lost sign-in is the status, in place of Failed.
+  const out = draw([card({ outcome: "failed", session: said("Not logged in"), attention: { kind: "failed", label: "Failed", since } as Ticket["attention"], desk: { who: "claude", state: "need" } as Ticket["desk"] })]);
+  expect(out.querySelector(".card-state")?.textContent).toBe("Sign-in needed");
+  expect(out.textContent).not.toContain("Failed");
+  // Asked in words: the question itself shows, not only that there is one.
+  const asked = draw([card({ status: "planning", session: said("Post it now or tomorrow?"), attention: { kind: "questions", label: "Needs your answer", since } as Ticket["attention"], desk: { who: "claude", state: "need" } as Ticket["desk"] })]);
+  expect(asked.textContent).toContain("Post it now or tomorrow?");
+  expect(asked.textContent).not.toContain("Needs your answer");
+});
+
+test("a working card has the step and the finish time in one line under its bar", () => {
+  const at = (min: number) => new Date(Date.now() + min * 60_000).toISOString();
+  const el = draw([card({ status: "in_progress", running: true, runStartedAt: at(-5), lastActivityAt: at(0), desk: { who: "claude", state: "working", step: true } as unknown as Ticket["desk"],
+    runPlan: { at: at(-5), runStartedAt: at(-5), items: [{ text: "a", state: "done" }, { text: "b", state: "doing" }] } as unknown as Ticket["runPlan"],
+    finishTime: { from: at(-5), by: at(10), late: at(20), guess: at(30) } as Ticket["finishTime"] })]);
+  expect(el.querySelector(".time-bar + .card-foot .card-state")?.textContent).toBe("Step 2 of 2");
+  expect(el.querySelector(".card-foot > .time-words")?.textContent).toStartWith("done by ");
+  expect(el.querySelector(".time-bar")?.getAttribute("aria-valuetext")).toStartWith("usually done by ");
+});
+
+test("Backlog and Done are rows: a face only for another teammate, and what needs attention still shows", () => {
+  const face = () => document.querySelector(".sortable-card .card-face");
+  expect(draw([card({ id: "row", status: "backlog", teammate: "claude", tags: ["ui"] })]).querySelector(".card-head")?.textContent).toBe("Ship#ui");
+  expect(face()).toBeNull();
+  draw([card({ id: "row", status: "backlog", teammate: "codex" })]);
+  expect(face()?.getAttribute("aria-label")).toBe("@codex");
+  expect(draw([card({ id: "row", status: "backlog", outcome: "stopped" })]).querySelector(".card-meta")?.textContent).toBe("Stopped");
+  const working = draw([card({ id: "row", status: "backlog", teammate: "claude", running: true, desk: { who: "claude", state: "working" } as Ticket["desk"] })]);
+  expect(working.querySelector(".card-foot")?.textContent).toBe("@claudeWorking");
+  const done = draw([card({ id: "row", status: "done", teammate: "codex", tags: ["ui"], followUp: { dueAt: new Date(Date.now() + 3_600_000).toISOString(), note: "n" } as Ticket["followUp"] })]);
+  expect(face()).toBeNull();
+  expect(done.querySelector(".card-foot")).toBeNull();
+  expect(done.textContent).not.toContain("Done");
+  expect(done.querySelector(".card-tags")?.textContent).toBe("#ui");
+  expect(done.querySelector(".follow-up")).not.toBeNull();
+});
+
+test("folded Done previews 5 tickets", () => {
+  draw(Array.from({ length: 9 }, (_, i) => card({ id: `d${i}`, status: "done", order: i })));
+  expect(document.querySelectorAll(".col-done .sortable-card").length).toBe(5);
+  expect(document.querySelector(".tile-more")?.textContent).toBe("See all 9");
 });
 
 test("late Done matches open temporarily and clear restores the strip", async () => {

@@ -32,7 +32,7 @@ States (`DeskState`): `plain`, `working`, `resting` (carries on by itself), `nee
 | `CloseUpDesk` | `CloseUpDesk.tsx` | `mate` (null: empty), `state?`, `height?` (240, or a length such as "100%"), `plate?`, `away?`, `flat?`, `children?` | Setup, a teammate's page, an empty desk |
 
 Used by: the ticket's bar and sheets (`features/ticket`), the message box and the meeting's answer (`features/chat`,
-`features/huddle`), board cards (`features/board/CardDeskLine.tsx`).
+`features/huddle`), board cards (`features/board/CardFoot.tsx`).
 
 Rules worth knowing:
 - Small faces are 3D everywhere (Leo, 17 Dec 2026), from baked pictures only, never a live canvas per face. The flat

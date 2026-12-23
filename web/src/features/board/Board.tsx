@@ -58,6 +58,8 @@ interface Props {
   tickets: Ticket[];
   /** The board's default AI: the column hints name it ("Codex interviews you…"). Missing: Claude. */
   ai?: ProviderId;
+  /** The board's usual teammate (its default): Backlog shows a face only for another one. */
+  usual?: string;
   /** The board's tickets haven't loaded yet: grey placeholder cards, no counts and no "empty" texts. */
   loading?: boolean;
   onOpen: (id: string) => void;
@@ -99,6 +101,7 @@ export interface DonePaging { more: number; loading: boolean; loadMore: () => vo
 /** Card props shared down the columns. */
 interface CardCtx {
   limit?: { slug: string; onError: (msg: string) => void }; jobs?: BadgeReader; onOpenJobs?: (ticketId: string) => void; via?: Map<string, string>;
+  usual?: string;
   /** 📌 Pin (true) or unpin a ticket: the card's pin button. */
   onPin?: (id: string, on: boolean) => void;
   /** Need me's Mark done button: move the ticket to the top of Done. */
@@ -153,7 +156,7 @@ const SortableCard = memo(function SortableCard({ ticket, onOpen, queued, held, 
       {...listeners}
       aria-roledescription="card"
       aria-labelledby={`${a11y}-title`}
-      aria-describedby={[`${a11y}-turn`, `${a11y}-turn-time`, `${a11y}-line`, `${a11y}-meta`, attributes["aria-describedby"]].join(" ")}
+      aria-describedby={[`${a11y}-turn`, `${a11y}-turn-time`, `${a11y}-line`, `${a11y}-facts`, `${a11y}-meta`, attributes["aria-describedby"]].join(" ")}
       data-ticket={ticket.id}
       onKeyDown={(e) => {
         if (e.key === "Enter" && e.target === e.currentTarget) {
@@ -166,7 +169,7 @@ const SortableCard = memo(function SortableCard({ ticket, onOpen, queued, held, 
     >
       <Card a11yId={a11y} ticket={ticket} onClick={open} queued={queued} held={held}
         limit={ctx.limit} jobs={ctx.jobs} onOpenJobs={ctx.onOpenJobs} via={ctx.via?.get(ticket.id)} onOpenTicket={onOpen}
-        onPin={pin} need={act} />
+        onPin={pin} need={act} usual={ctx.usual} />
     </div>
   );
 });
@@ -223,7 +226,7 @@ const TILE_HINT: Partial<Record<Status, string>> = {
 const PLACEHOLDERS: Record<Status, number> = { backlog: 3, planning: 2, ready: 0, in_progress: 2, review: 2, done: 3 };
 const CLAUDE_TAG = "A teammate starts by itself when a card is here";
 /** Done's newest cards shown while the tile is folded ("See all" opens the paged list). */
-export const DONE_PEEK = 3;
+export const DONE_PEEK = 5;
 /** How long a card that left Need me on its own leaves its "moved to Planning" trace. */
 const TRACE_MS = 2500;
 /** The three small tiles a phone shows as counts under Need me and In progress; a tap opens one's list. */
@@ -525,15 +528,19 @@ function MiniTile({ id, label, count, unknown, needYou, open, onPick, dragging }
   );
 }
 
-// Keyboard: ←/→ jump to the next tile (top of its list), ↑/↓ move within the tile.
+// Keyboard: ←/→ jump to the next tile that takes a drop (top of its list; Need me takes none), ↑/↓ move within the tile.
 const keyboardCoordinates: KeyboardCoordinateGetter = (event, args) => {
   if (event.code !== "ArrowLeft" && event.code !== "ArrowRight") return sortableKeyboardCoordinates(event, args);
   const rect = args.context.collisionRect;
   if (!rect) return undefined;
-  const cols = [...document.querySelectorAll<HTMLElement>(".board .column")].map((c) => c.getBoundingClientRect());
+  const tiles = [...document.querySelectorAll<HTMLElement>(".board .column")];
+  const cols = tiles.map((c) => c.getBoundingClientRect());
   const mid = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
   const at = cols.findIndex((c) => mid.x >= c.left && mid.x <= c.right && mid.y >= c.top && mid.y <= c.bottom);
-  const next = cols[at + (event.code === "ArrowRight" ? 1 : -1)];
+  const step = event.code === "ArrowRight" ? 1 : -1;
+  let to = at + step;
+  while (tiles[to]?.classList.contains("col-review")) to += step;
+  const next = cols[to];
   if (at < 0 || !next) return undefined;
   event.preventDefault();
   return { x: next.left + (next.width - rect.width) / 2, y: next.top + 70 };
@@ -566,7 +573,7 @@ const onMinis = (p: { x: number; y: number }) => {
   return !!r && p.x >= r.left && p.x <= r.right && p.y >= r.top && p.y <= r.bottom;
 };
 
-export function Board({ tickets, loading = false, onOpen, onMove, onAdd, filtered = false, restartPending = false, slug, jobs, onOpenJobs, via, collapsed, temporary, setTemporary, onCollapse: setColumnCollapsed, filter, onPin, done, backlogTop }: Props) {
+export function Board({ tickets, loading = false, onOpen, onMove, onAdd, filtered = false, restartPending = false, slug, jobs, onOpenJobs, via, collapsed, temporary, setTemporary, onCollapse: setColumnCollapsed, filter, onPin, done, backlogTop, usual }: Props) {
   // The latest onPin and onMove, so the cards' context doesn't change on every render.
   const pinRef = useRef(onPin);
   pinRef.current = onPin;
@@ -582,10 +589,10 @@ export function Board({ tickets, loading = false, onOpen, onMove, onAdd, filtere
     if (order !== null) onMove(id, "done", order);
   };
   const ctx = useMemo(() => ({
-    limit: slug ? { slug, onError: (msg: string) => toast(msg, { tone: "error" }) } : undefined, jobs, onOpenJobs, via,
+    limit: slug ? { slug, onError: (msg: string) => toast(msg, { tone: "error" }) } : undefined, jobs, onOpenJobs, via, usual,
     onPin: canPin ? (id: string, on: boolean) => pinRef.current?.(id, on) : undefined,
     onDone: (id: string) => doneRef.current?.(id),
-  }), [slug, jobs, onOpenJobs, via, canPin]);
+  }), [slug, jobs, onOpenJobs, via, canPin, usual]);
   const phone = usePhone();
   // Options kept the same object between draws: new ones would give dnd-kit new sensors, and every card would redraw.
   const sensors = useSensors(
@@ -853,13 +860,13 @@ export function Board({ tickets, loading = false, onOpen, onMove, onAdd, filtere
           <div className="bento-minis" role="group" aria-label="More tiles">{PHONE_MINIS.map(mini)}</div>
           {phoneOpen && columnOf(phoneOpen)}
         </> : <>
-          {/* In the order work moves, so dragging Backlog to Planning is a short move up. */}
+          {/* What waits for the user in the middle, over the work itself; Backlog to Planning is a short drag up. */}
           <div className="bento-stack">{columnOf("planning")}{columnOf("backlog")}</div>
-          <div className="bento-stack wide">{columnOf("in_progress")}</div>
-          <div className="bento-stack">{columnOf("review")}{columnOf("done")}</div>
+          <div className="bento-stack">{columnOf("review")}{columnOf("in_progress")}</div>
+          <div className="bento-stack">{columnOf("done")}</div>
         </>}
       </main>
-      <DragOverlay>{dragging ? <Card ticket={dragging} dragging /> : null}</DragOverlay>
+      <DragOverlay>{dragging ? <Card ticket={dragging} dragging usual={usual} /> : null}</DragOverlay>
     </DndContext>
   );
 }

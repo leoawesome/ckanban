@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { cardDesk } from "../ticket/deskView";
-import { CardDeskLine } from "./CardDeskLine";
+import { CardFoot } from "./CardFoot";
 import { timeBar, timeText, type FinishTime } from "./finishTime";
 
 const MIN = 60_000;
@@ -86,14 +86,14 @@ test("what needs the user, and a quiet run, win over the finish time", () => {
 test("the card shows the time bar in place of the step bar, and the step bar when there is no guess", () => {
   const desk = { ...cardDesk({ status: "in_progress", desk: { state: "working", who: "reviewer" } }, "codex", { now: 0 }), note: "Step 3 of 4", edge: { steps: 4, done: 2, kind: "working" as const } };
   const card = (min: number, t: Parameters<typeof timeBar>[0]) =>
-    renderToStaticMarkup(createElement(CardDeskLine, { ticketId: "one", ai: "codex", id: "one-turn", desk, bar: timeBar(t, T0 + min * MIN) }));
+    renderToStaticMarkup(createElement(CardFoot, { ai: "codex", id: "one-turn", desk, bar: timeBar(t, T0 + min * MIN) }));
   const ok = card(9, own);
   expect(ok).toContain("Step 3 of 4");
   expect(ok).toContain('class="card-progress time-bar"');
   expect(ok).toContain('value="0.5" max="1"');
   // Screen readers hear the same words as on screen.
   expect(ok).toContain('aria-valuetext="usually done by 14:20"');
-  expect(ok).toContain('id="one-turn-time">usually done by <b>14:20</b>');
+  expect(ok).toContain('id="one-turn-time" title="usually done by 14:20, started 14:02">done by <b>14:20</b>');
   expect(ok).not.toContain("Completed steps");
   expect(card(24, own)).toContain('class="card-progress time-bar late"');
   const none = card(9, { ...own, finishTime: null });

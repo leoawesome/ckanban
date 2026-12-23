@@ -75,14 +75,13 @@ test("up to date is said only after a click here", () => {
 });
 
 test("the restart pill says new work keeps going while it waits", () => {
-  expect(restartPill(none, false)).toBeNull();
-  expect(restartPill(quiet(2), true)?.text).toBe("Update waiting · 2 running");
-  expect(restartPill(quiet(1), false)?.text).toBe("Restart waiting · 1 running");
-  expect(restartPill(quiet(2), false)?.title).toContain("New tickets can start");
-  expect(restartPill({ pending: true, waiting: 3, mode: "holding" }, false)?.text).toBe("New tickets wait · 3 running");
-  expect(restartPill({ pending: true, waiting: 3, mode: "holding" }, false)?.title).toContain("New tickets wait");
+  expect(restartPill(none)).toBeNull();
+  expect(restartPill(quiet(1))?.text).toBe("Restart waiting · 1 running");
+  expect(restartPill(quiet(2))?.title).toContain("New tickets can start");
+  expect(restartPill({ pending: true, waiting: 3, mode: "holding" })?.text).toBe("New tickets wait · 3 running");
+  expect(restartPill({ pending: true, waiting: 3, mode: "holding" })?.title).toContain("New tickets wait");
   // An older daemon without `mode`.
-  expect(restartPill({ pending: true, waiting: 1 }, false)?.text).toBe("New tickets wait · 1 running");
+  expect(restartPill({ pending: true, waiting: 1 })?.text).toBe("New tickets wait · 1 running");
 });
 
 test("a second tab sees new tickets wait when a quiet restart starts holding", () => {
@@ -104,7 +103,7 @@ test("a second tab sees new tickets wait when a quiet restart starts holding", (
 test("restart notices agree with the queue and clear after reconnect", () => {
   const installed = install({ state: "installed", version: "0.21.0" });
   for (const state of [quiet(1), { pending: true, waiting: 3, mode: "holding" } as const, { pending: true, waiting: 1 }]) {
-    const pill = restartPill(state, false);
+    const pill = restartPill(state);
     const banner = updateView(ver(), installed, state, local());
     if (banner?.kind !== "waiting") throw Error("Expected waiting notice");
     expect(pill?.title).toContain(waitingText(banner));
@@ -112,7 +111,7 @@ test("restart notices agree with the queue and clear after reconnect", () => {
     expect(pill?.title).toContain(state.waiting === 1 ? "1 job is running" : "3 jobs are running");
     expect(updateView(ver(), installed, state, local({ restartAsked: true }))?.kind).toBe("restarting");
   }
-  expect(restartPill({ pending: true, waiting: 0 }, false)?.text).toBe("Restarting");
-  expect(restartPill(none, false)).toBeNull();
+  expect(restartPill({ pending: true, waiting: 0 })?.text).toBe("Restarting");
+  expect(restartPill(none)).toBeNull();
   expect(updateView(ver({ updateAvailable: false }), null, none, local())).toBeNull();
 });

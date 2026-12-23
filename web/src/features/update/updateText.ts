@@ -76,13 +76,14 @@ export function waitingText({ phase, running }: { phase: RestartPhase; running: 
   return "Restart the board to start using it.";
 }
 
-export function restartPill(restart: RestartState, updateInstalled: boolean) {
+/** The one restart message: the top bar's label on a computer, the strip on a phone; `title` is its details. */
+export function restartPill(restart: RestartState) {
   const phase = restartPhase(restart);
   if (!phase) return null;
   const running = restart.waiting;
   if (!running) return { text: "Restarting", title: "The board is restarting." };
   return {
-    text: phase === "holding" ? `New tickets wait · ${running} running` : `${updateInstalled ? "Update" : "Restart"} waiting · ${running} running`,
+    text: phase === "holding" ? `New tickets wait · ${running} running` : `Restart waiting · ${running} running`,
     title: waitingText({ phase, running }) + (phase === "holding"
       ? " Huddle wakes and Planning interviews also wait. Chat replies continue."
       : " After 6 hours, new tickets wait and the board restarts within 2 minutes."),
