@@ -96,6 +96,7 @@ import { copyFile, downloadFile } from "../../lib/share";
 import { draftKey, formKey } from "../../lib/drafts";
 import { fullTime, timeAgo } from "../../lib/time";
 import { useNow } from "../../hooks/useNow";
+import { AskAbout } from "./AskAbout";
 import { Markdown } from "./Transcript";
 import { TicketText } from "../../components/TicketText";
 import { usePersistentState } from "../../hooks/usePersistentState";
@@ -1588,6 +1589,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
       <div className="chat-jump">
         {waiting.length > 0 && <WaitingButton items={waiting} onPick={pickWaiting} />}
         {jump && !docked && <JumpLatest fresh={jump.fresh} onClick={toBottom} />}
+        <AskAbout log={scroller} box={composer} setDraft={setDraft} />
       </div>
 
       {ticket.terminalOpen && !running && caps.terminal && (

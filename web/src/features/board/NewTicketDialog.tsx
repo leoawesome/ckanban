@@ -1,5 +1,5 @@
 import { useDraftSave } from "../../hooks/useDraftSave";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type Profile, type Status, type TicketMode } from "../../lib/api";
 import { claudeDefaultEffort, type ProviderId } from "../../lib/models";
 import { aiEfforts, aiModelLabel, aiModelOptions, boardAiEffort, boardAiModel, defaultAiModel } from "../../lib/aiModels";
@@ -13,6 +13,8 @@ import { boardStarter, startLabel, startsFirst, readsThen } from "./startWords";
 import { Select } from "../../components/Select";
 import { DescriptionEditor } from "../ticket/DescriptionEditor";
 import { useImagePaste } from "../../lib/imagePaste";
+import { keepDraft, type SharedFiles } from "./shareIn";
+import { useSettled } from "./useShareIn";
 import { linkBody, linkOnly, picturesOnly, ticketBody, ownWords } from "./newTicketText";
 import { autoGrow } from "../../lib/autoGrow";
 import { ModeToggle } from "../../components/ModeToggle";
@@ -26,12 +28,14 @@ function effortLabel(value: string) {
   return value === "xhigh" ? "Extra high" : value.charAt(0).toUpperCase() + value.slice(1);
 }
 
-export function NewTicketDialog({ initial, slug, profile, mates, onAddMate, onSetup, onClose, onCreate }: {
-  initial?: { title: string; body: string; teammate: string };
+export function NewTicketDialog({ initial, shared, slug, profile, mates, onAddMate, onSetup, onClose, onCreate }: {
+  initial?: { title: string; body: string; teammate?: string; files?: string };
+  /** Filled in from another app's Share (shareIn.ts): what to attach, and the form says where it came from. */
+  shared?: SharedFiles;
   slug: string;
   /** The board: its model, Main ticket model and effort (and its AI with each other AI's model and effort) are what
    *  "Board default" means here. */
-  profile?: Pick<Profile, "model" | "effort" | "provider" | "codexModel" | "codexEffort" | "geminiModel" | "geminiEffort" | "grokModel" | "grokEffort"> | null;
+  profile?: Pick<Profile, "name" | "model" | "effort" | "provider" | "codexModel" | "codexEffort" | "geminiModel" | "geminiEffort" | "grokModel" | "grokEffort"> | null;
   /** Who can start at the desk (null: not known, the board's default does). */
   mates: Teammates | null;
   /** "Who joins next?" over this form. */
@@ -45,9 +49,20 @@ export function NewTicketDialog({ initial, slug, profile, mates, onAddMate, onSe
   const [subject, setSubject] = useState(initial?.title ?? "");
   const noteRef = useRef<HTMLTextAreaElement>(null);
   const [note, setNote] = useState(initial?.body ?? "");
-  const [files, setFiles] = useState("");
+  const [files, setFiles] = useState(initial?.files ?? "");
   const images = useImagePaste(setNote, setFiles);
   const body = ticketBody(note, files);
+  const added = useRef(false);
+  useEffect(() => {
+    if (!shared || added.current || !noteRef.current) return;
+    added.current = true;
+    if (shared.pictures.length || shared.left.length) images.pick(noteRef.current, shared.pictures, shared.left);
+  }, []);
+  const settled = useSettled(!!shared);
+  // Sharing from another app opens the board anew, in place of this window: what is typed here is offered back then.
+  const typed = useRef({ profile: slug, title: subject, body: note, files, outside: !!shared });
+  typed.current = { profile: slug, title: subject, body: note, files, outside: !!shared };
+  useEffect(() => keepDraft(() => typed.current), []);
   const title = subject.trim();
   const link = linkOnly(subject);
   const pictures = picturesOnly(subject, body);
@@ -55,6 +70,7 @@ export function NewTicketDialog({ initial, slug, profile, mates, onAddMate, onSe
   const reads = !!link || !!pictures;
   // Unless the description says what they want: that is the go-ahead.
   const words = reads && ownWords(body, link?.url);
+  const then = readsThen(words);
   // Model and effort for this ticket ("" = whoever starts uses their own). Not remembered.
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("");
@@ -95,7 +111,7 @@ export function NewTicketDialog({ initial, slug, profile, mates, onAddMate, onSe
   };
   useLayoutEffect(() => autoGrow(noteRef.current, 10), [note]);
 
-  const disabled = busy || !picked || (!title && !pictures) || images.uploading;
+  const disabled = busy || !settled || !picked || (!title && !pictures) || images.uploading;
   const submit = (status: Status) => {
     if (disabled) return;
     void save(signal => onCreate({
@@ -109,7 +125,7 @@ export function NewTicketDialog({ initial, slug, profile, mates, onAddMate, onSe
   };
 
   return (
-    <Modal title="New ticket" className="new-ticket-modal" onClose={() => { if (!busy) onClose(); }} guard={!busy && (!!title || !!note.trim() || !!files || images.uploading)}
+    <Modal title="New ticket" subtitle={shared && profile?.name} className="new-ticket-modal" onClose={() => { if (!busy) onClose(); }} guard={!busy && (!!title || !!note.trim() || !!files || images.uploading)}
       onKeys={(e) => {
         const k = newTicketKey(e.nativeEvent);
         if (!k) return;
@@ -120,8 +136,9 @@ export function NewTicketDialog({ initial, slug, profile, mates, onAddMate, onSe
         else if (k === "mode" && !reads) setMode((m) => (m === "interview" ? "auto" : "interview"));
       }}>
       <form className="form" onSubmit={(e) => e.preventDefault()}>
+        {shared && <p id="new-ticket-shared" className="new-ticket-shared">Shared from another app, check it before you start.</p>}
         <label>Title, link or picture
-          <input id="new-ticket-title" required={!pictures} autoFocus readOnly={busy} placeholder="What needs doing?"
+          <input id="new-ticket-title" aria-describedby={shared && "new-ticket-shared"} required={!pictures} autoFocus readOnly={busy} placeholder="What needs doing?"
             value={subject} onChange={(e) => setSubject(e.target.value)} enterKeyHint="next"
             onPaste={(e) => {
               // A picture pasted here goes where pictures live. Text copied together with one (a table cell) stays text.
@@ -137,8 +154,8 @@ export function NewTicketDialog({ initial, slug, profile, mates, onAddMate, onSe
             }} />
         </label>
         <div className="new-ticket-link" role="status">
-          {link && <p><b>{link.name[0].toUpperCase() + link.name.slice(1)}.</b> {who} reads it, {readsThen(words)}</p>}
-          {pictures > 0 && <p>{who} looks at the {pictures > 1 ? "pictures" : "picture"}, {readsThen(words)}</p>}
+          {link && <p><b>{link.name[0].toUpperCase() + link.name.slice(1)}.</b> {who} reads it, {then}</p>}
+          {pictures > 0 && <p>{who} looks at the {pictures > 1 ? "pictures" : "picture"}, {then}</p>}
         </div>
         <div className="new-ticket-description">
           <label className="field-label" htmlFor="new-ticket-note">Description <span className="muted">(optional)</span></label>

@@ -20,6 +20,7 @@ use super::{lessons, noise, SideFn};
 use crate::api::{RunControl, SessionInfo};
 use crate::bus::Bus;
 use crate::index::store::Index;
+use crate::runs::retry::{is_limit_text, is_transient_text};
 use crate::runs::side_call::{add_side_spend, SideCallInput, SideCallResult};
 use crate::team::facts::{self, Fact};
 use crate::team::memory::{self, RULES, RULES_CAP, RULE_MAX};
@@ -36,6 +37,15 @@ pub const CLEAN_MODEL: &str = "sonnet";
 const NEW_DAYS: f64 = 7.0;
 /// Changes the Memory page lists.
 const SHOWN_MAX: usize = 100;
+/// Tickets whose learning call failed that one round of the hourly job takes.
+const RETRY_AT_ONCE: usize = 3;
+/// Lessons ready to be saved that one round of the hourly job takes.
+const SAVE_AT_ONCE: usize = 3;
+/// Failed tries after which a ticket's messages are given up, and a lesson that can't be saved is left alone until a new
+/// correction matches it. For messages a usage limit, a passing network or service error, or nobody to do the job is no try.
+const RETRY_TRIES: u64 = 5;
+/// How long after a failure a ticket or a lesson is tried again at the earliest: the hourly job also runs a minute after each start.
+const RETRY_GAP_MS: f64 = 30.0 * 60_000.0;
 /// Why a lesson wasn't saved when the check gave no reason.
 const REPEATS_WHY: &str = "Every run is already told this.";
 
@@ -45,6 +55,47 @@ pub struct LearnError(pub u16, pub String);
 
 fn err(status: u16, m: impl Into<String>) -> LearnError {
     LearnError(status, m.into())
+}
+
+/// What one learning call reads of a ticket, for marking it as read once the call answered.
+#[derive(Clone)]
+struct Reading {
+    /// `<slug>/<id>`.
+    k: String,
+    /// The keys of the messages the call is shown.
+    fresh: Vec<String>,
+    /// All of the ticket's keys, once these are read.
+    keys: Vec<String>,
+    updated_at: String,
+}
+
+impl Reading {
+    /// The messages count as read: `scanned` has them, and the ticket leaves the `retry` list.
+    fn mark(&self, pile: &mut Value) {
+        if !pile["scanned"].is_object() {
+            pile["scanned"] = json!({});
+        }
+        pile["scanned"][&self.k] = json!(self.keys);
+        forget_retry(pile, &self.k);
+    }
+}
+
+/// Takes ticket `k` off the pile's `retry` list, the others in their order. False: it wasn't there.
+fn forget_retry(pile: &mut Value, k: &str) -> bool {
+    let Some(m) = pile.get_mut("retry").and_then(Value::as_object_mut) else { return false };
+    let had = m.shift_remove(k).is_some();
+    if m.is_empty()
+        && let Some(p) = pile.as_object_mut()
+    {
+        p.shift_remove("retry");
+    }
+    had
+}
+
+/// Whether `retry` entry `e` already waits with all of these messages.
+fn waits_with(e: &Value, keys: &[String]) -> bool {
+    let has = e.get("keys").and_then(Value::as_array);
+    keys.iter().all(|k| has.is_some_and(|a| a.iter().any(|x| x.as_str() == Some(k))))
 }
 
 fn learnable(status: &str) -> bool {
@@ -66,6 +117,9 @@ pub struct LearnerOptions {
     pub user_rules: Option<PathBuf>,
     /// Who does a board's clean-up (its @handle), for the Memory page; None without teammates.
     pub cleaner: Arc<dyn Fn(&str) -> Option<String> + Send + Sync>,
+    /// Whether a board's learning call has to wait: nobody can do it now, or the AI it goes to is at its usage limit.
+    /// Asked after a failed call. Blocking.
+    pub held: Arc<dyn Fn(&str) -> bool + Send + Sync>,
 }
 
 /// A clean-up the user started from the Memory page.
@@ -292,6 +346,7 @@ impl Learner {
                 tokio::time::sleep(Duration::from_millis(60_000)).await;
                 loop {
                     let Some(l) = me.upgrade() else { return };
+                    l.retry_failed().await;
                     l.clean_if_due().await;
                     l.trim_rules().await;
                     l.sort_rules().await;
@@ -303,6 +358,138 @@ impl Learner {
         }
     }
 
+    /// Hourly: lessons that are ready but weren't saved are saved, then tickets whose learning call failed are read
+    /// again. A few of each a round, the one that waited longest first.
+    pub async fn retry_failed(self: &Arc<Self>) {
+        self.save_ready().await;
+        let due = {
+            let _g = self.serial.lock().await;
+            let me = self.clone();
+            tokio::task::spawn_blocking(move || me.due_retries()).await.unwrap_or_default()
+        };
+        for (slug, id) in due {
+            if let Err(e) = self.scan(&slug, &id, true).await {
+                eprintln!("learning from {slug}/{id} failed: {e}");
+            }
+        }
+    }
+
+    /// Lessons that are ready and still wait: the board stopped, or saving failed, after their messages were marked as
+    /// read. The lock is taken per lesson, so the user's clicks get in between.
+    async fn save_ready(self: &Arc<Self>) {
+        let mut done: Vec<String> = Vec::new();
+        while done.len() < SAVE_AT_ONCE {
+            let _g = self.serial.lock().await;
+            let (me, skip) = (self.clone(), done.clone());
+            let next = tokio::task::spawn_blocking(move || me.next_ready(&skip)).await.unwrap_or_default();
+            let Some((slug, ticket, id)) = next else { return };
+            self.save_unless_repeat(&slug, &ticket, std::slice::from_ref(&id)).await;
+            done.push(id);
+        }
+    }
+
+    /// The next ready lesson, as (board, ticket of its last correction, id): one that wasn't tried yet first, then the
+    /// one whose last try is oldest. Not one in `skip`, given up, tried just now, or of a board that is gone.
+    fn next_ready(&self, skip: &[String]) -> Option<(String, String, String)> {
+        let pile = self.read_pile();
+        let failed = |c: &Value| c.get("saveFailed").cloned().unwrap_or(Value::Null);
+        let mut ready: Vec<&Value> = learn::candidates(&pile)
+            .iter()
+            .filter(|c| s(c, "kind") == "ticket" && learn::should_promote(c) && !skip.iter().any(|x| x == s(c, "id")))
+            .filter(|c| {
+                let f = failed(c);
+                f["tries"].as_u64().unwrap_or(0) < RETRY_TRIES && (s(&f, "at").is_empty() || self.now() - ms(s(&f, "at")) >= RETRY_GAP_MS)
+            })
+            .collect();
+        ready.sort_by_key(|c| s(&failed(c), "at").to_string());
+        ready.into_iter().find_map(|c| {
+            let slug = s(&c["dest"], "slug");
+            self.dir.profile(slug)?;
+            let ticket = c["sources"].as_array().and_then(|a| a.last()).map_or("", |x| s(x, "id"));
+            Some((slug.to_string(), ticket.to_string(), s(c, "id").to_string()))
+        })
+    }
+
+    /// What the log says about candidate `id`, when the board stopped after saving it and before the pile was written: its state
+    /// and the change's id. The log is written before the memory, so an entry counts only when the lesson `text` is in the
+    /// memory, or a later change found it there (it was reworded or taken away since). None: it isn't saved yet.
+    fn saved_before(&self, changes: &[Value], slug: &str, id: &str, text: &str) -> Option<(&'static str, Value)> {
+        let at = changes.iter().rposition(|c| s(c, "candidateId") == id && s(c, "kind") == "saved")?;
+        let change = changes[at]["id"].clone();
+        if ckanban_core::jsnum::truthy(changes[at].get("undoneAt")) {
+            return Some(("undone", change));
+        }
+        let key = note_key(text);
+        let there = [Scope::Repo, Scope::General].into_iter().any(|scope| {
+            memory::lines(&self.dir, slug, ALL_ROLES, scope).iter().any(|n| note_key(&n.text) == key)
+                || facts::read(&facts::file(&self.dir, slug, scope)).unwrap_or_default().iter().any(|f| note_key(&f.text) == key)
+        });
+        let was_there = || {
+            changes[at + 1..].iter().filter_map(|c| c["edits"].as_array()).flatten().any(|e| match &e["before"] {
+                Value::String(md) => memory::every_line(md).iter().any(|n| note_key(&n.text) == key),
+                Value::Array(facts) => facts.iter().any(|f| note_key(s(f, "text")) == key),
+                _ => false,
+            })
+        };
+        (there || was_there()).then_some(("saved", change))
+    }
+
+    /// The first tickets on the `retry` list that can be read now; ones that are gone leave it. It stops at
+    /// `RETRY_AT_ONCE`, so of a long list only the first few tickets are looked up. The caller holds `serial`.
+    fn due_retries(&self) -> Vec<(String, String)> {
+        let mut pile = self.read_pile();
+        let (mut out, mut gone) = (Vec::new(), Vec::new());
+        for (k, e) in pile.get("retry").and_then(Value::as_object).into_iter().flatten() {
+            if out.len() == RETRY_AT_ONCE {
+                break;
+            }
+            if self.now() - ms(s(e, "at")) < RETRY_GAP_MS {
+                continue;
+            }
+            match k.split_once('/').and_then(|(slug, id)| Some((slug, id, self.index.ticket(slug, id)?))) {
+                None => gone.push(k.clone()),
+                Some((slug, id, t)) if learnable(&t.status) && !self.o.runs.is_running(slug, id) => out.push((slug.to_string(), id.to_string())),
+                // Back at work: it is read when it has settled again.
+                Some(_) => {}
+            }
+        }
+        if !gone.is_empty() {
+            for k in &gone {
+                forget_retry(&mut pile, k);
+            }
+            self.write_pile(&pile);
+        }
+        out
+    }
+
+    /// A learning call failed: the messages stay unread and the ticket goes to the end of the `retry` list. After
+    /// `RETRY_TRIES` errors that aren't a limit, an outage or a missing teammate they count as read. Blocking; the caller holds `serial`.
+    fn call_failed(self: &Arc<Self>, slug: &str, r: &Reading, error: &str) {
+        let held = is_limit_text(error) || is_transient_text(error) || (self.o.held)(slug);
+        let mut pile = self.read_pile();
+        let was = pile.get("retry").and_then(|m| m.get(&r.k)).cloned();
+        // Tries count for the same messages: a new one starts them again.
+        let same = was.as_ref().is_some_and(|e| waits_with(e, &r.fresh));
+        let tries = was.filter(|_| same).and_then(|e| e["tries"].as_u64()).unwrap_or(0) + u64::from(!held);
+        if tries >= RETRY_TRIES {
+            r.mark(&mut pile);
+            self.write_pile(&pile);
+            self.note_scanned(&r.k, &r.updated_at);
+            eprintln!("learning from {}: {error} (gave up after {tries} tries, {} messages left unlearned)", r.k, r.fresh.len());
+            return;
+        }
+        forget_retry(&mut pile, &r.k);
+        if !pile.get("retry").is_some_and(Value::is_object) {
+            pile["retry"] = json!({});
+        }
+        pile["retry"][&r.k] = json!({ "tries": tries, "at": iso(self.now()), "keys": r.fresh });
+        self.write_pile(&pile);
+        // A wait can last for days: said once.
+        if !held || !same {
+            eprintln!("learning from {}: {error} (tried again later)", r.k);
+        }
+    }
+
     fn settled_while_down(&self) -> Vec<(String, String)> {
         let mut pile = self.read_pile();
         if s(&pile, "since").is_empty() {
@@ -311,11 +498,14 @@ impl Learner {
         }
         let since = s(&self.read_pile(), "since").to_string();
         let scanned = self.scanned_at();
+        // A failed call's ticket is the hourly job's.
+        let retry = pile.get("retry").and_then(Value::as_object);
         let mut out = Vec::new();
         for p in self.dir.list_profiles().unwrap_or_default() {
             let Some(slug) = p.slug().map(str::to_string) else { continue };
             for t in self.index.list(&slug).tickets.iter() {
-                if learnable(&t.status) && t.updated_at.as_str() >= since.as_str() && scanned.get(&format!("{slug}/{}", t.id)).and_then(Value::as_str) != Some(t.updated_at.as_str()) {
+                let k = format!("{slug}/{}", t.id);
+                if learnable(&t.status) && t.updated_at.as_str() >= since.as_str() && scanned.get(&k).and_then(Value::as_str) != Some(t.updated_at.as_str()) && !retry.is_some_and(|r| r.contains_key(&k)) {
                     out.push((slug.clone(), t.id.clone()));
                 }
             }
@@ -402,12 +592,19 @@ impl Learner {
     /// be a correction (`noise.rs`). A correction goes into the pile; one that came back or that the user made a
     /// standing rule is saved, unless it only repeats what every run reads anyway; one that matches a saved rule only
     /// dates that rule. Something true that fits this project only becomes a fact at once. Nothing is saved without the
-    /// user's own words for it. The candidates it touched.
+    /// user's own words for it. The messages count as read once the call answered, also with nothing to learn; when it
+    /// failed the ticket waits on the pile's `retry` list for the hourly job. The candidates it touched.
     pub async fn scan_ticket(self: &Arc<Self>, slug: &str, id: &str) -> Result<Vec<Value>, String> {
+        self.scan(slug, id, false).await
+    }
+
+    /// `scan_ticket`; `retry`: for the hourly job, which alone reads a ticket on the `retry` list again (else only a new
+    /// message does).
+    async fn scan(self: &Arc<Self>, slug: &str, id: &str, retry: bool) -> Result<Vec<Value>, String> {
         let _g = self.serial.lock().await;
         let me = self.clone();
         let (sl, i) = (slug.to_string(), id.to_string());
-        type Prep = (Map<String, Value>, Vec<Value>, Vec<(Scope, Note)>, String, Value, String, Vec<(String, Option<String>)>);
+        type Prep = (Map<String, Value>, Vec<Value>, Vec<(Scope, Note)>, String, Value, String, Vec<(String, Option<String>)>, Reading);
         let prep: Option<Prep> = tokio::task::spawn_blocking(move || {
             let t = me.index.ticket(&sl, &i)?;
             if !learnable(&t.status) || me.o.runs.is_running(&sl, &i) {
@@ -425,12 +622,19 @@ impl Learner {
                 return None;
             }
             let k = format!("{sl}/{i}");
-            me.note_scanned(&k, &t.updated_at);
             let list = me.index.list(&sl);
             let all = lessons::corrections(&t.json, &entries);
             let seen: Vec<String> = pile["scanned"].get(&k).and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
             let fresh = learn::new_corrections(&all, &seen);
+            let fresh_keys = learn::correction_keys(&fresh);
             if fresh.messages.is_empty() {
+                if forget_retry(&mut pile, &k) {
+                    me.write_pile(&pile);
+                }
+                me.note_scanned(&k, &t.updated_at);
+                return None;
+            }
+            if !retry && pile.get("retry").and_then(|m| m.get(&k)).is_some_and(|e| waits_with(e, &fresh_keys)) {
                 return None;
             }
             let mut keys = seen.clone();
@@ -439,11 +643,7 @@ impl Learner {
                     keys.push(x);
                 }
             }
-            if !pile["scanned"].is_object() {
-                pile["scanned"] = json!({});
-            }
-            pile["scanned"][&k] = json!(keys);
-            me.write_pile(&pile);
+            let reading = Reading { k, fresh: fresh_keys, keys, updated_at: t.updated_at.clone() };
             let dest = json!({ "kind": "rules", "slug": sl });
             let said: String = fresh.messages.iter().map(|e| s(e, "text")).collect::<Vec<_>>().join("\n");
             // Saved lessons are matched through the rules file itself (SAVED), which the clean-up may have reworded.
@@ -461,12 +661,11 @@ impl Learner {
                 learn::known_text(&known)
             );
             let chain: Vec<(String, Option<String>)> = list.tickets.iter().map(|x| (x.id.clone(), x.json.get("madeFrom").and_then(Value::as_str).map(str::to_string))).collect();
-            Some((t.json.clone(), short, rules, said, dest, prompt, chain))
+            Some((t.json.clone(), short, rules, said, dest, prompt, chain, reading))
         })
         .await
         .map_err(|e| e.to_string())?;
-        let Some((t, short, rules, said, dest, prompt, chain)) = prep else { return Ok(Vec::new()) };
-        let k = format!("{slug}/{id}");
+        let Some((t, short, rules, said, dest, prompt, chain, reading)) = prep else { return Ok(Vec::new()) };
         let r = self.ask(SideCallInput {
             system: learn::LEARN_SYSTEM.clone(),
             prompt,
@@ -476,17 +675,22 @@ impl Learner {
             ..Default::default()
         })
         .await;
-        let (text, cost, by) = match r {
-            SideCallResult::Err { error, .. } => {
-                eprintln!("learning from {k}: {error}");
-                return Ok(Vec::new());
-            }
-            SideCallResult::Ok { text, cost_usd, by, .. } => (text, cost_usd, by),
-        };
         let me = self.clone();
         let (sl, i) = (slug.to_string(), id.to_string());
         let (touched, due) = tokio::task::spawn_blocking(move || {
+            let (answer, cost, by) = match r {
+                SideCallResult::Ok { text, cost_usd, by, .. } if learn::answered(&text) => (Ok(text), cost_usd, by),
+                SideCallResult::Ok { cost_usd, by, .. } => (Err("the answer wasn't the JSON asked for".to_string()), cost_usd, by),
+                SideCallResult::Err { error, cost_usd } => (Err(error), cost_usd.unwrap_or(0.0), None),
+            };
             let _ = add_side_spend(&me.dir.side_spend_path(&sl, &i), "learn", cost, None);
+            let text = match answer {
+                Ok(text) => text,
+                Err(error) => {
+                    me.call_failed(&sl, &reading, &error);
+                    return (Vec::new(), Vec::new());
+                }
+            };
             let mut ids: Vec<String> = short.iter().map(|c| s(c, "id").to_string()).collect();
             ids.extend(learn::saved_ids(rules.len()));
             let mut found = learn::parse_learned(&text, &ids, 3, false).unwrap_or_default();
@@ -508,13 +712,17 @@ impl Learner {
                     saved += me.save_fact(&sl, Scope::Repo, f, &[source(&evidence, &iso(me.now()), &key)], &by) as usize;
                 }
             }
+            // Read, in the same write as what was learned: a stop in between can't make one message count twice.
+            let mut pile = me.read_pile();
+            reading.mark(&mut pile);
             if found.is_empty() {
+                me.write_pile(&pile);
+                me.note_scanned(&reading.k, &reading.updated_at);
                 if saved > 0 {
                     me.emit(Some(&sl));
                 }
                 return (Vec::new(), Vec::new());
             }
-            let mut pile = me.read_pile();
             let at = iso(me.now());
             let (mut touched, mut due) = (Vec::new(), Vec::new());
             for l in found {
@@ -525,6 +733,10 @@ impl Learner {
                 }
                 let idx = learn::add_to_pile(&mut pile, &l, "ticket", &dest, &source, Some(&said), &mut || (me.o.new_id)());
                 learn::written_by(&mut pile, idx, &by);
+                // A new correction: a lesson that couldn't be saved gets all its tries again.
+                if let Some(c) = learn::candidates_mut(&mut pile)[idx].as_object_mut() {
+                    c.shift_remove("saveFailed");
+                }
                 let c = &learn::candidates(&pile)[idx];
                 if learn::should_promote(c) && !due.contains(&s(c, "id").to_string()) {
                     due.push(s(c, "id").to_string());
@@ -533,6 +745,7 @@ impl Learner {
             }
             learn::prune(&mut pile, me.now(), PILE_CAP);
             me.write_pile(&pile);
+            me.note_scanned(&reading.k, &reading.updated_at);
             me.emit(Some(&sl));
             (touched, due)
         })
@@ -616,18 +829,38 @@ impl Learner {
 
     /// Lessons ready to be saved to a board's rules (`due`, candidate ids), each checked first with one small call:
     /// a lesson that only repeats what every run reads anyway is dropped instead (its `repeats` says why). A failed
-    /// check saves it: the weekly clean-up looks again.
+    /// check saves it: the weekly clean-up looks again. One that is in the memory already, from before a stop, is only
+    /// marked in the pile. The caller holds `serial`.
     async fn save_unless_repeat(self: &Arc<Self>, slug: &str, ticket: &str, due: &[String]) {
         let me = self.clone();
         let sl = slug.to_string();
         let ids = due.to_vec();
         let (already, texts) = tokio::task::spawn_blocking(move || {
-            let pile = me.read_pile();
-            let texts: Vec<(String, String)> = ids.iter().filter_map(|id| learn::candidates(&pile).iter().find(|c| s(c, "id") == id).map(|c| (id.clone(), s(c, "text").to_string()))).collect();
+            let mut pile = me.read_pile();
+            let changes = me.changes();
+            let (mut texts, mut marked) = (Vec::new(), false);
+            for id in ids {
+                let Some(c) = learn::candidates_mut(&mut pile).iter_mut().find(|c| s(c, "id") == id) else { continue };
+                let text = s(c, "text").to_string();
+                if let Some((state, change)) = me.saved_before(&changes, &sl, &id, &text) {
+                    c["state"] = state.into();
+                    c["changeId"] = change;
+                    marked = true;
+                } else {
+                    texts.push((id, text));
+                }
+            }
+            if marked {
+                me.write_pile(&pile);
+                me.emit(Some(&sl));
+            }
             (me.already(&sl), texts)
         })
         .await
         .unwrap_or_default();
+        if texts.is_empty() {
+            return;
+        }
         let mut verdicts: Vec<(String, Option<(bool, String)>, f64)> = Vec::new();
         for (id, text) in texts {
             let r = (self.o.side)(SideCallInput {
@@ -665,8 +898,19 @@ impl Learner {
                         c["state"] = Value::String("dropped".into());
                         c["repeats"] = Value::String(if why.is_empty() { REPEATS_WHY.into() } else { why });
                     }
-                    // Not saved: it keeps waiting for the next time.
-                    _ => me.promote(&mut c).unwrap_or_else(|e| eprintln!("saving a lesson of {sl}: {e}")),
+                    _ => {
+                        // Not saved: it waits for the hourly job, or after the last try for a new correction.
+                        if let Err(e) = me.promote(&mut c) {
+                            let tries = c["saveFailed"]["tries"].as_u64().unwrap_or(0) + 1;
+                            eprintln!("saving a lesson of {sl}: {e} (try {tries} of {RETRY_TRIES})");
+                            c["saveFailed"] = json!({ "tries": tries, "at": iso(me.now()) });
+                        }
+                    }
+                }
+                if s(&c, "state") != "watching"
+                    && let Some(o) = c.as_object_mut()
+                {
+                    o.shift_remove("saveFailed");
                 }
                 learn::candidates_mut(&mut pile)[i] = c;
             }
@@ -1282,6 +1526,10 @@ fn undoable(c: &Value) -> bool {
 mod bugs;
 
 #[cfg(test)]
+#[path = "learner_retry_tests.rs"]
+mod retries;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::api::StandIn;
@@ -1309,10 +1557,14 @@ mod tests {
         pub(super) root: PathBuf,
         pub(super) learner: Arc<Learner>,
         pub(super) chats: Arc<Chats>,
-        now: Arc<Mutex<f64>>,
+        pub(super) now: Arc<Mutex<f64>>,
+        side: SideFn,
+        ids: Arc<Mutex<u32>>,
+        /// Nobody can do the learning call now, or its AI is at its limit (`LearnerOptions::held`).
+        pub(super) held: Arc<Mutex<bool>>,
         /// (system, prompt) of every side call, in order.
         pub(super) calls: Arc<Mutex<Vec<(String, String)>>>,
-        /// The learning call's answers, first in first out.
+        /// The learning call's answers, first in first out. One that starts with `!` is a failed call with that error.
         pub(super) answers: Arc<Mutex<Vec<String>>>,
     }
 
@@ -1354,16 +1606,26 @@ mod tests {
                     let mut a = a.lock();
                     if a.is_empty() { r#"{"ops":[]}"#.to_string() } else { a.remove(0) }
                 };
-                Box::pin(async move { SideCallResult::Ok { text, cost_usd: 0.001, model: "haiku".into(), by: None } })
+                Box::pin(async move {
+                    match text.strip_prefix('!') {
+                        Some(e) => SideCallResult::Err { error: e.into(), cost_usd: None },
+                        None => SideCallResult::Ok { text, cost_usd: 0.001, model: "haiku".into(), by: None },
+                    }
+                })
             });
-            let clock = now.clone();
-            let n = Arc::new(Mutex::new(0u32));
-            let learner = Learner::new(
-                &root,
-                Index::new(&root),
+            let (ids, held) = (Arc::default(), Arc::default());
+            let learner = Self::learner(&root, &side, &chats, &now, &ids, &held);
+            World { _dir: dir, root, learner, chats, now, side, ids, held, calls, answers }
+        }
+
+        fn learner(root: &Path, side: &SideFn, chats: &Arc<Chats>, now: &Arc<Mutex<f64>>, ids: &Arc<Mutex<u32>>, held: &Arc<Mutex<bool>>) -> Arc<Learner> {
+            let (clock, n, held) = (now.clone(), ids.clone(), held.clone());
+            Learner::new(
+                root,
+                Index::new(root),
                 Arc::new(Bus::new()),
                 LearnerOptions {
-                    side,
+                    side: side.clone(),
                     sessions: chats.clone(),
                     runs: Arc::new(StandIn),
                     now: Arc::new(move || *clock.lock()),
@@ -1374,11 +1636,17 @@ mod tests {
                     }),
                     settle_ms: 0,
                     tidy_check_ms: 0,
-                    user_rules: Some(dir.path().join("user.md")),
+                    user_rules: Some(root.parent().unwrap().join("user.md")),
                     cleaner: Arc::new(|_| Some("claude".to_string())),
+                    held: Arc::new(move |_| *held.lock()),
                 },
-            );
-            World { _dir: dir, root, learner, chats, now, calls, answers }
+            )
+        }
+
+        /// The board stops and starts again on the same files.
+        pub(super) fn restart(&mut self) {
+            self.learner.stop();
+            self.learner = Self::learner(&self.root, &self.side, &self.chats, &self.now, &self.ids, &self.held);
         }
 
         pub(super) fn ticket(&self, id: &str, updated: &str) {
@@ -1763,6 +2031,7 @@ mod tests {
                 tidy_check_ms: 0,
                 user_rules: Some(crate::provider::claude::history::files::config_dir().join(lessons::USER_RULES_FILE)),
                 cleaner: Arc::new(|_| None),
+                held: Arc::new(|_| false),
             },
         )
     }

@@ -123,3 +123,93 @@ test("all three failures have separate controls and retrying open tickets keeps 
     globalThis.fetch = original;
   }
 });
+
+/** The bar with these open tickets, opened with words typed; the chat search answers when the test says so. */
+async function opened(words: string, titles: string[], run: (o: { host: HTMLElement; chats: (total: number) => void; rows: () => string[]; key: (k: string) => void }) => Promise<void>) {
+  const original = globalThis.fetch;
+  let answer: (r: Response) => void = () => {};
+  let asked = false;
+  globalThis.fetch = (async (url: string) => {
+    if (url.includes("chat-search")) return new Promise<Response>((resolve) => { asked = true; answer = resolve; });
+    if (url.includes("scope=open")) return Response.json(titles.map((title, i) => ({ profile: "west", profileName: "West", id: `t_${i}`, title, status: "ready", updatedAt: `2026-12-${20 - i}`, body: "", summary: "" })));
+    return Response.json([]);
+  }) as unknown as typeof fetch;
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const noop = () => {};
+  try {
+    root.render(createElement(CommandBar, { profiles: [], current: "east", tickets: [], needYou: new Map(), actions: [], initial: words,
+      onOpenTicket: noop, onOpenChat: noop, onSwitchBoard: noop, onClose: noop }));
+    await wait(() => asked);
+    await run({
+      host,
+      chats: (total) => answer(Response.json({ total, indexing: false, hits: total ? [{ board: "west", ticketId: "t_c", title: "West chat", snippet: words, uuid: "u", at: "", who: "you" }] : [] })),
+      rows: () => [...host.querySelectorAll('[role="option"] .cmdbar-title')].map((o) => o.textContent!),
+      key: (k) => host.querySelector("input")!.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true })),
+    });
+  } finally {
+    root.unmount();
+    host.remove();
+    globalThis.fetch = original;
+  }
+}
+
+test("words that came along are typed already; with chat messages the tickets stop at five, and More tickets opens the rest", async () => {
+  const titles = Array.from({ length: 7 }, (_, i) => `Zircon ${i}`);
+  await opened("zircon", titles, async ({ host, chats, rows, key }) => {
+    expect(host.querySelector("input")!.value).toBe("zircon");
+    const folded = [...titles.slice(0, 5), "More tickets"];
+    // Folded before the chats answer too, so nothing above them moves.
+    await wait(() => rows().length === 6);
+    expect(rows()).toEqual(folded);
+    chats(3);
+    await wait(() => host.textContent!.includes("West chat"));
+    expect(rows().slice(0, 6)).toEqual(folded);
+    for (let i = 0; i < 5; i++) key("ArrowDown");
+    await wait(() => host.querySelector('[aria-selected="true"]')!.textContent === "More tickets");
+    key("Enter");
+    await wait(() => rows().length === 8);
+    expect(rows().slice(0, 7)).toEqual(titles);
+    expect(host.querySelector('[aria-selected="true"]')!.textContent).toContain("Zircon 5");
+  });
+});
+
+test("without chat messages every ticket is listed", async () => {
+  const titles = Array.from({ length: 7 }, (_, i) => `Topaz ${i}`);
+  await opened("topaz", titles, async ({ chats, rows }) => {
+    await wait(() => rows().length === 6);
+    chats(0);
+    await wait(() => rows().length === 7);
+    expect(rows()).toEqual(titles);
+  });
+});
+
+test("titles with only the letters scattered wait for the chats, and show only when nothing else matches", async () => {
+  await opened("mango", ["Confirm Nango"], async ({ host, chats, rows }) => {
+    await wait(() => host.textContent!.includes("Searching"));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(rows()).toEqual([]);
+    chats(1);
+    await wait(() => rows().length > 0);
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toContain("West chat");
+  });
+  await opened("mang", ["Confirm Nango", "Mangos"], async ({ chats, rows }) => {
+    chats(0);
+    await wait(() => rows().length === 1);
+    expect(rows()).toEqual(["Mangos"]);
+  });
+});
+
+test("on a phone two tickets come before the chat messages, so they stay above the keyboard", async () => {
+  window.happyDOM.setInnerWidth(390);
+  try {
+    await opened("garnet", ["Garnet 0", "Garnet 1", "Garnet 2"], async ({ host, chats, rows }) => {
+      chats(1);
+      await wait(() => host.textContent!.includes("West chat"));
+      expect(rows().slice(0, 3)).toEqual(["Garnet 0", "Garnet 1", "More tickets"]);
+    });
+  } finally {
+    window.happyDOM.setInnerWidth(1280);
+  }
+});

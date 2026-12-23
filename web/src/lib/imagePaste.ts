@@ -128,8 +128,8 @@ export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placem
     if (picked) touched.current.add(el);
   };
 
-  const insert = (el: HTMLTextAreaElement, all: File[], picked = false) => {
-    const refused = all.map(refusal).filter((r): r is string => !!r);
+  const insert = (el: HTMLTextAreaElement, all: File[], picked = false, left: string[] = []) => {
+    const refused = [...left, ...all.map(refusal).filter((r): r is string => !!r)];
     setError(refused.length ? `Not added: ${refused.join("; ")}` : null);
     const files = all.filter((f) => !refusal(f));
     if (!files.length) return;
@@ -183,8 +183,8 @@ export function useImagePaste(setValue: Dispatch<SetStateAction<string>>, placem
     },
   };
 
-  /** Add images and files chosen in a file picker. */
-  const pick = (el: HTMLTextAreaElement, files: File[]) => insert(el, files, true);
+  /** Add images and files chosen in a file picker, or shared from another app (`left`: what was left out there, and why). */
+  const pick = (el: HTMLTextAreaElement, files: File[], left?: string[]) => insert(el, files, true, left);
 
   // One screenshot at a time: a second click while the crosshair is open does nothing.
   const shooting = useRef(false);

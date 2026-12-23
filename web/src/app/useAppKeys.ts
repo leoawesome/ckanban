@@ -25,7 +25,7 @@ export function useAppKeys({
   profiles: Profile[] | null;
   setBoardSwitcher: Dispatch<SetStateAction<boolean>>;
   setCmdCard: Dispatch<SetStateAction<string | null>>;
-  setCommandBar: Dispatch<SetStateAction<boolean>>;
+  setCommandBar: Dispatch<SetStateAction<boolean | string>>;
   setMoveAsk: Dispatch<SetStateAction<string | null>>;
   setNewTicket: Dispatch<SetStateAction<boolean>>;
   setShortcuts: Dispatch<SetStateAction<boolean>>;

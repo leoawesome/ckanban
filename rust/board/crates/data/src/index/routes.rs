@@ -12,6 +12,7 @@ use serde_json::{Map, Value, json};
 use super::cmdbar::{CMD_SEARCH_LIMIT, CmdRow, DoneSearch, with_main};
 use super::family::{feature_root, main_of};
 use super::links::Comments;
+use super::run_result::RunResults;
 use super::scope::{DONE_PAGE, ListQuery, board_scope, count_scope, done_page, done_search, ids_scope, list_scope};
 use super::store::{BoardList, Index};
 use super::text::js_trim;
@@ -87,11 +88,12 @@ pub struct Reads {
     pub index: Arc<Index>,
     pub viewer: Viewer,
     pub live: Arc<dyn Live>,
+    results: RunResults,
 }
 
 impl Reads {
     pub fn new(index: Arc<Index>, live: Arc<dyn Live>) -> Reads {
-        Reads { viewer: Viewer::new(index.clone()), index, live }
+        Reads { viewer: Viewer::new(index.clone()), index, live, results: RunResults::default() }
     }
 
     pub(super) fn data(&self) -> DataDir {
@@ -201,7 +203,13 @@ impl Reads {
                 let offset = num("offset") as usize;
                 let tickets: Vec<_> = rows.iter().skip(offset).take(20).map(|&i| {
                     let t = list.at(i);
-                    json!({"id": t.id, "title": t.title, "status": t.status, "createdAt": t.created_at})
+                    let running = self.live.running(slug, &t.id);
+                    // While it works again, the last result is an old one.
+                    let result = if running { None } else { self.results.of(&self.index.ticket_dir(slug, &t.id)) };
+                    json!({
+                        "id": t.id, "title": t.title, "status": t.status, "createdAt": t.created_at,
+                        "outcome": t.get("outcome"), "running": running, "result": result,
+                    })
                 }).collect();
                 (200, json!({"total": rows.len(), "tickets": tickets}))
             }
@@ -496,5 +504,74 @@ mod tests {
         assert_eq!(js_number(None), 0.0);
         assert_eq!(path_parts("/api/profiles//b%20x/tickets").unwrap(), ["profiles", "b x", "tickets"]);
         assert!(path_parts("/api/profiles/%E0%A4").is_none());
+    }
+
+    /// One ticket works, nothing else is known.
+    struct OneRuns(&'static str);
+
+    impl Live for OneRuns {
+        fn running(&self, _: &str, id: &str) -> bool {
+            id == self.0
+        }
+        fn holds_slot(&self, _: &str, _: &str) -> bool {
+            false
+        }
+        fn board_running(&self, _: &str) -> usize {
+            1
+        }
+        fn session(&self, _: &str) -> Option<Value> {
+            None
+        }
+        fn host(&self, _: &str, _: &str) -> Option<Value> {
+            None
+        }
+        fn devices(&self, _: &str, _: &str) -> Value {
+            json!([])
+        }
+        fn share_jobs(&self, _: &str, _: &str) -> Vec<Value> {
+            Vec::new()
+        }
+        fn terminal_open(&self, _: &str, _: &str) -> bool {
+            false
+        }
+        fn folder_wait(&self, _: &str, _: &Tk) -> bool {
+            false
+        }
+        fn cost(&self, _: &str, _: &str) -> f64 {
+            0.0
+        }
+        fn huddle_spend(&self, _: &str, _: &str) -> f64 {
+            0.0
+        }
+        fn teammate_artifacts(&self, _: &str, _: &str) -> Vec<(String, Vec<Value>)> {
+            Vec::new()
+        }
+    }
+
+    #[test]
+    fn a_routines_page_says_how_its_20_runs_ended_and_reads_only_those() {
+        let d = tempfile::tempdir().unwrap();
+        for i in 10..55 {
+            let dir = d.path().join(format!("profiles/b/tickets/t_{i}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            let link = if i % 2 == 0 { "source: {loopId: watch}" } else { "scheduleId: daily" };
+            let end = if i == 53 { "blocked" } else { "done" };
+            std::fs::write(dir.join("ticket.md"), format!("---\nid: t_{i}\ntitle: Run {i}\nstatus: done\noutcome: {end}\n{link}\ncreatedAt: 2026-12-{i}\n---\n")).unwrap();
+            let say = |text: String| json!({ "author": "ai", "text": text }).to_string();
+            std::fs::write(dir.join("comments.jsonl"), format!("{}\n{}\n", say(format!("Did {i}.")), say("Planner moved it to done.".into()))).unwrap();
+        }
+        let reads = Reads::new(Index::new(d.path()), Arc::new(OneRuns("t_51")));
+        let page = |q: &str| reads.ticket_list("b", &Map::new(), &format!("scope=routine&{q}")).1;
+        let v = page("kind=schedule&id=daily");
+        assert_eq!((v["total"].as_u64(), v["tickets"].as_array().unwrap().len()), (Some(22), 20));
+        assert_eq!(v["tickets"][0], json!({ "id": "t_53", "title": "Run 53", "status": "done", "createdAt": "2026-12-53", "outcome": "blocked", "running": false, "result": "Did 53." }));
+        assert_eq!((&v["tickets"][1]["running"], &v["tickets"][1]["result"]), (&json!(true), &Value::Null));
+        // The working run's file isn't read either.
+        assert_eq!(reads.results.files_read(), 19);
+        page("kind=schedule&id=daily");
+        assert_eq!(reads.results.files_read(), 19);
+        assert_eq!(page("kind=schedule&id=daily&offset=20")["tickets"].as_array().unwrap().len(), 2);
+        assert_eq!(reads.results.files_read(), 21);
+        assert_eq!(page("kind=loop&id=watch")["tickets"][0]["result"], "Did 54.");
     }
 }

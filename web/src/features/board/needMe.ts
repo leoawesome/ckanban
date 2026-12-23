@@ -2,15 +2,17 @@
 import type { SendCard } from "../../lib/api";
 import { CHECK, attentionGoal } from "./attentionGoal";
 
-interface Waiting { status: string; attention?: { kind: string; label: string } | null; }
+interface Waiting { status: string; outcome?: string | null; attention?: { kind: string; label: string } | null; }
 
-/** The kind chip in a Need me card's bottom line, its one status ("Review", "Questions", "Failed"…). */
+/** The kind chip in a Need me card's bottom line, its one status ("Review", "Stopped", "Questions", "Failed"…). */
 export function needKind(t: Waiting): { text: string; tone: "check" | "plan" | "stop" | "ask" } {
   const kind = t.attention?.kind;
   if (kind === "failed") return { text: "Failed", tone: "stop" };
   if (kind === "stalled") return { text: "Stalled", tone: "stop" };
   if (kind === "limit") return { text: "Limit", tone: "stop" };
   if (kind === "blocked") return { text: "Blocked", tone: "stop" };
+  // The user stopped its run: nothing is ready to check. In Done an old outcome says nothing.
+  if (t.outcome === "stopped" && t.status !== "done" && (!kind || kind === "review")) return { text: "Stopped", tone: "stop" };
   if (kind === "review" || (t.status === "review" && !kind)) return { text: "Review", tone: "check" };
   const tone = t.status === "planning" ? "plan" : "ask";
   if (kind === "huddle") return { text: "Huddle", tone };

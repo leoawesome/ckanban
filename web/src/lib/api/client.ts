@@ -31,7 +31,7 @@ import type { FileContent, FileEntry, FileRootName, OutputFile, TicketDiff, Tick
 import type { RecapAnswer } from "./types/recap";
 import type { DroppedPushDevice, InboxItem, NotifyPatch, NotifyState, PushDevice } from "./types/helper";
 import type { GenericSquadResult, HandIn, Huddle, HuddleFinding, HuddleLearning, HuddleMessage, HuddleMode, HuddleParticipant, HuddlePreset, HuddleTemplate, LayerInfo, MeetingOptions, MeetingResult, TeammateGallery, Teammate, Teammates, TeammateNow, Handover, MemoryLine, MemoryOwn, MemoryPatch, MemoryView, Level, ParticipantSession, RosterEntry, SquadCardRef, SquadCardState, SquadDraft, TeammateCardState } from "./types/huddle";
-import type { AllBoards, BoardCount, BoardItem, CronPreview, Job, LoopListRow, Schedule, ScheduleHistoryItem, ScheduleInput, ScheduleListRow } from "./types/schedules";
+import type { AllBoards, BoardCount, BoardItem, CronPreview, Job, LoopListRow, RoutineRun, Schedule, ScheduleHistoryItem, ScheduleInput, ScheduleListRow } from "./types/schedules";
 import type { BugBlock, BugBlockId, BugReportResult, MemoryChange, MemoryChanges, RemoteState, CfState, RemoteAgentsState, RemoteAgent, RemoteAgentLog } from "./types/settings";
 import type { RunStepsEntry } from "../../features/board/runSteps";
 import type { ActivityEntry, AlwaysOk, Comment, FamilyViewRow, FeatureStatus, Handoff, HandoffInfo, Proposal, RewindResult, RewindUndoState, RunUndo, RunUndoResult, SendCard, SentComment, SentMessage, Ticket, TicketMode, UndoRewindResult, Workspace } from "./types/ticket";
@@ -759,7 +759,7 @@ export const api = {
   deleteSchedule: (slug: string, id: string) => req<void>("DELETE", sch(slug, id)),
   runSchedule: (slug: string, id: string) => req<{ entry: ScheduleHistoryItem; schedule: Schedule }>("POST", `${sch(slug, id)}/run`),
   routineTickets: (slug: string, kind: "schedule" | "loop", id: string, offset: number) =>
-    req<{ total: number; tickets: Pick<Ticket, "id" | "title" | "status" | "createdAt">[] }>("GET",
+    req<{ total: number; tickets: RoutineRun[] }>("GET",
       `${t(slug)}?scope=routine&kind=${kind}&id=${encodeURIComponent(id)}&offset=${offset}`),
   scheduleHistory: (slug: string, id: string) => req<ScheduleHistoryItem[]>("GET", `${sch(slug, id)}/history`),
   /** Upcoming jobs plus every one that finished in the last 7 days. */

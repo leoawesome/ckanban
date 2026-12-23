@@ -474,7 +474,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
 
       {foot && (
         <CardFoot desk={footDesk} quiet={quietRow && !atWork} ai={ai} bar={bar} status={status} action={action} onDelivered={onDelivered} id={a11yId && `${a11yId}-turn`}
-          title={att ? attWhy : taskProgress ? workingNames.join(", ") : undefined}>
+          title={kind?.text === "Stopped" ? undefined : att ? attWhy : taskProgress ? workingNames.join(", ") : undefined}>
           {followUp}
           {factsLine}
         </CardFoot>

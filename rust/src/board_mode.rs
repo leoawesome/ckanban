@@ -1949,6 +1949,10 @@ impl BoardMode {
         if crate::remote_agents::api::claims(req.uri().path()) && !wants_upgrade(req.headers()) {
             return self.answer_remote_agents(req, peer, via).await;
         }
+        // A form shared from another app that the page's service worker didn't take. The checks above came first.
+        if *req.method() == Method::POST && req.uri().path() == crate::web::SHARE_PATH {
+            return crate::web::lost_share(req.into_body()).await;
+        }
         // 3. Own routes.
         if !wants_upgrade(req.headers())
             && let Some(own) = own_route(req.method(), req.uri().path())

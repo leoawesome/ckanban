@@ -51,6 +51,9 @@ bytes, images, the event stream, an HTML OAuth page, the WebSocket).
      `https://<tailnet host>`.
 2. Paths not starting with `/api/` serve the web UI: a built file from the web folder (or the embedded assets of the
    binary), else `index.html` (SPA fallback). No UI built: 404 text `UI not built. Run: bun run build:web`.
+   `POST /share-target` (Android's Share, `share_target` in the manifest) is normally answered by the page's service
+   worker and never reaches the daemon. When it does, after the checks in 1: `303` to `/?share=lost`; the body is thrown away as it comes in.
+   The worker drops a form sent by a web page unread (`303` to `/?share=lost`). The page takes a share only in the installed app; in a normal browser tab it deletes it unread.
 3. `/api/attachments/...` is handled next (uploads are raw bytes).
 4. Every POST, PATCH or PUT must send `content-type: application/json` (parameters ignored), else
    `415 {"error":"content-type must be application/json"}`. This applies even when the route reads no body.
@@ -2070,6 +2073,11 @@ Prefix `/api/profiles/:slug/tickets`. Ticket ids look like `t_...`. A route with
 - `scope=done`: query `offset`, `limit` (default `DONE_PAGE`), `after`.
 - `scope=search`: query `q`, `tags`; searches Done tickets only, in the title, description and id. The ticket whose id is exactly `q` always comes along, also past the newest 100 matches.
 - `scope=ids`: query `ids`.
+- `scope=routine`: query `kind` (`schedule` or `loop`), `id`, `offset`; the tickets a schedule or an automation made,
+  newest first, 20 a page: `{total, tickets: [{id, title, status, createdAt, outcome, running, result}]}`. `outcome` is
+  the ticket's own (`done`, `blocked`, `needs_input`, `failed`, `stopped`, `limit` or null). `result` is what the run
+  last said, as one plain line of at most 300 characters, without the board's own lines ("Follow-up set…", "Moved
+  it to…"); null while the run works or when it said nothing. It comes from an AI: show it as text, never as HTML.
 - board, done, search and ids answer `{tickets: TicketView[], doneTotal, doneHead?}`.
 
 **DELETE and waiting jobs.** A delete (one ticket, a bulk delete of many, a main ticket with its tool tickets, the
@@ -2087,7 +2095,7 @@ up the waiting jobs itself and only the user's click cancels anything.
 
 **POST body.** `title` (required, but not with `fromPicture`), `body`, `status` (one of `STATUSES`, default `backlog`), `mode` (`auto` or
 `interview`, default interview), `parentId`, `planKey`, `dependsOn: string[]`, `needs: string[]`, `tags: string[]`,
-`partOf`, `kind` (`TICKET_KINDS`), `provider` (see "Which AI" below), `model`, `effort`, `main: boolean` (the user's own new ticket, with no run header, `parentId`, `partOf` or `sessionId`, is a main ticket even with `main: false`), `fromLink` (a web link; the user only, without `partOf`, `parentId` or `sessionId`, else 400: the ticket is only this link, so it is a plain ticket in interview mode and its teammate reads the link, names the ticket and suggests the next step; `body` should hold the link too), `fromPicture: true` (a picture without a title, with the same limits as `fromLink`: `body` must hold an attached picture, `![...](/api/attachments/<name>)`, else 400; the ticket is named "Picture" for now and works like a link ticket, its `fromLink` saying `picture: true`; a typed `title` or a `fromLink` wins and `fromPicture` is then ignored), `gather: {id, group}[]` (only with
+`partOf`, `kind` (`TICKET_KINDS`), `provider` (see "Which AI" below), `model`, `effort`, `main: boolean` (the user's own new ticket, with no run header, `parentId`, `partOf` or `sessionId`, is a main ticket even with `main: false`), `fromLink` (a web link; the user only, without `partOf`, `parentId` or `sessionId`, else 400: the ticket is only this link, so it is a plain ticket in interview mode and its teammate reads the link, names the ticket and suggests the next step; `body` should hold the link too; words of the user in `body` beside the link and attached files set `fromLink.said`, their go-ahead, also after a later edit by the user; a line `Shared from another app:` with the lines starting with `>` under it is what another app shared and never counts), `fromPicture: true` (a picture without a title, with the same limits as `fromLink`: `body` must hold an attached picture, `![...](/api/attachments/<name>)`, else 400; the ticket is named "Picture" for now and works like a link ticket, its `fromLink` saying `picture: true`; a typed `title` or a `fromLink` wins and `fromPicture` is then ignored), `gather: {id, group}[]` (only with
 `main: true`), `newGroup`, `sessionId` (link an existing Claude session). Rules: `main: true` from a live run
 needs no message from the user and refuses `parentId` and `sessionId` (400). A main
 ticket's (or tool group's) run adds tool tickets to its own family (400 unknown dependency). A plain ticket's own

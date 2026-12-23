@@ -3,8 +3,8 @@ import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "
 import { api, COLUMNS, type ChatHit, type Profile, type Ticket, type TicketRow } from "../lib/api";
 import { avatarColor, avatarLetter } from "../features/avatar/avatar";
 import { mainTicketOf, onBoard } from "../features/family/family";
-import { fuzzyMatch, highlightRuns, rankTickets, type Snippet } from "../lib/fuzzy";
-import { ChatIcon, CheckIcon, ChevronRightIcon, SearchIcon } from "../components/icons";
+import { bestMatch, highlightRuns, matchTier, rankTickets, type Snippet } from "../lib/fuzzy";
+import { ChatIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, SearchIcon } from "../components/icons";
 import { wordHits } from "../features/chatsearch/chatHits";
 import { fullTime, timeAgo } from "../lib/time";
 import { Keys } from "../components/KeyHint";
@@ -28,11 +28,13 @@ export interface CommandAction {
 
 type Item =
   | { kind: "ticket"; key: string; row: TicketRow; at: number[]; snippet?: Snippet }
+  /** The rest of the tickets, folded so the chat messages under them are in sight. */
+  | { kind: "more"; key: string }
   | { kind: "action"; key: string; action: CommandAction; at: number[] }
   | { kind: "chat"; key: string; hit: ChatHit; at: number[] }
   | { kind: "board"; key: string; profile: Profile; num: number | null; at: number[] };
 
-const GROUP_TITLE = { ticket: "Tickets", chat: "In chats", action: "Actions", board: "Boards" } as const;
+const GROUP_TITLE = { ticket: "Tickets", more: "Tickets", chat: "In chats", action: "Actions", board: "Boards" } as const;
 const SWITCH = "Switch to ";
 const SNIPPET_LABEL = { summary: "Result", body: "Description", pr: "Pull request" } as const;
 
@@ -61,6 +63,10 @@ const SEARCH_WAIT_MS = 180;
 const chatFound = new Map<string, { hits: ChatHit[]; total: number; indexing: boolean }>();
 /** Chat messages listed under the tickets. */
 const CHAT_HITS = 8;
+/** Tickets listed above the chat messages, until "More tickets" is picked. Fewer on a phone: its keyboard takes half the screen. */
+const TICKETS_OVER_CHATS = 5, TICKETS_OVER_CHATS_PHONE = 2;
+/** The board's chat line asks again this often while the daemon still reads older chats. */
+const INDEXING_WAIT_MS = 3000;
 
 const noTickets: TicketRow[] = [];
 const noChats = { hits: [], total: 0, indexing: false };
@@ -91,39 +97,77 @@ function useSearchSource<T>(label: string, cache: Map<string, T>, key: string | 
     failed: settled && answer.failed, retry: () => retry(n => n + 1) };
 }
 
+/** The chat search for what is typed (2 letters or more): one wait and one cache for ⌘K and the board's chat line. */
+function useChatSearch(text: string) {
+  const trimmed = text.trim();
+  const query = trimmed.length >= 2 ? trimmed : "";
+  return { query, ...useSearchSource("chats", chatFound, query.toLowerCase() || null,
+    useMemo(() => () => api.chatSearch(query, CHAT_HITS), [query]), SEARCH_WAIT_MS) };
+}
+
+/**
+ * One line under the board's search: how many chat messages, on every board, have the typed words. A click opens ⌘K
+ * with them. No line without a match, or when the chat search fails (⌘K has its Retry).
+ */
+export function ChatLine({ text, className = "", onOpen }: { text: string; className?: string; onOpen: () => void }) {
+  const { data, pending, failed, retry } = useChatSearch(text);
+  const indexing = !!data?.indexing;
+  useEffect(() => {
+    if (!indexing || pending || failed) return;
+    const timer = setTimeout(retry, INDEXING_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [indexing, pending, failed]);
+  const total = failed ? 0 : data?.total ?? 0;
+  const reading = !failed && indexing;
+  return (
+    <div role="status" className={total || reading ? className : "sr-only"}>
+      {total > 0 && (
+        <button type="button" className="link-btn chat-line" title="Chat messages on every board" onClick={onOpen}>
+          <ChatIcon size={14} />In chats: {total} message{total === 1 ? "" : "s"}
+        </button>
+      )}
+      {reading && <span>{total > 0 ? "still reading older chats" : "Still reading older chats"}</span>}
+    </div>
+  );
+}
+
 /**
  * ⌘K: one box for tickets on every board, board actions and board switching.
  * Tickets on the shown board come from the live list; other boards' open tickets load when the bar opens (kept for
  * the session), and Done tickets on every board come from a search on the daemon a moment after typing.
  */
-export function CommandBar({ profiles, current, tickets, needYou, actions, onOpenTicket, onOpenChat, onSwitchBoard, onClose }: {
+export function CommandBar({ profiles, current, tickets, needYou, actions, initial = "", onOpenTicket, onOpenChat, onSwitchBoard, onClose }: {
   profiles: Profile[];
   current: string | null;
   tickets: Ticket[];
   needYou: Map<string, number>;
   actions: CommandAction[];
+  /** Words typed before it opened (the board's search). */
+  initial?: string;
   onOpenTicket: (board: string, id: string) => void;
   /** Opens a ticket's chat at one message (a hit of the chat search). */
   onOpenChat: (hit: ChatHit, query: string) => void;
   onSwitchBoard: (slug: string) => void;
   onClose: () => void;
 }) {
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(initial);
   const [active, setActive] = useState(0);
+  const [allTickets, setAllTickets] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLDivElement>(null);
   useLayer(onClose);
   useFocusTrap(box);
+  // Words that came along: typing goes on after them.
+  useEffect(() => input.current?.setSelectionRange(initial.length, initial.length), []);
   const backdrop = useBackdropClose(onClose);
   const phone = usePhone();
 
   const query = q.trim();
-  const chatQuery = query.length >= 2 ? query : "";
   const open = useSearchSource("open tickets", openRows, "all", api.openTickets);
   const done = useSearchSource("Done tickets", doneFound, query ? `${current ?? ""}\u0000${query.toLowerCase()}` : null,
     useMemo(() => () => api.findDoneTickets(query, current), [query, current]), SEARCH_WAIT_MS);
-  const chat = useSearchSource("chats", chatFound, chatQuery.toLowerCase() || null,
-    useMemo(() => () => api.chatSearch(chatQuery, CHAT_HITS), [chatQuery]), SEARCH_WAIT_MS);
+  const chat = useChatSearch(q);
+  const chatQuery = chat.query;
   const others = open.data;
   const found = done.data ?? noTickets;
   const chats = chat.data ?? noChats;
@@ -158,17 +202,20 @@ export function CommandBar({ profiles, current, tickets, needYou, actions, onOpe
     // Tool tickets are found (by query only) but open their main ticket; a tool ticket without one isn't listed.
     const ranked = rankTickets(rows.filter((r) => r.mainTicket !== null && (query || !r.mainTicket)), query, current, query ? 30 : 8);
     const seen = new Set<string>();
-    const ticketItems: Item[] = ranked.flatMap(({ row, at, snippet }): Item[] => {
+    const listed: Item[] = ranked.flatMap(({ row, at, snippet }): Item[] => {
       const shown = row.mainTicket ? { ...row, id: row.mainTicket.id, title: row.mainTicket.title, via: row.title } : row;
       const key = `t:${shown.profile}/${shown.id}`;
       if (seen.has(key)) return [];
       seen.add(key);
       return [{ kind: "ticket", key, row: shown, at: row.mainTicket ? [] : at, snippet: row.mainTicket ? undefined : snippet }];
     }).slice(0, query ? 15 : 8);
+    // An action or a board with the typed words.
+    let real = false;
     // Keep the list order when nothing is typed; otherwise best match first.
     const matched = <T,>(list: T[], text: (x: T) => string) => {
       const out = list.flatMap((x, i) => {
-        const m = fuzzyMatch(text(x), query);
+        const m = bestMatch(text(x), query);
+        if (m && query && matchTier(m.score) < 2) real = true;
         return m ? [{ x, i, at: m.at, score: m.score }] : [];
       });
       return query ? out.sort((a, b) => a.score - b.score) : out;
@@ -178,14 +225,29 @@ export function CommandBar({ profiles, current, tickets, needYou, actions, onOpe
     const boardItems: Item[] = matched(profiles, (p) => p.name)
       .map(({ x, i, at }) => ({ kind: "board", key: `b:${x.slug}`, profile: x, num: i < 9 ? i + 1 : null, at }));
     const chatItems: Item[] = chatQuery ? chats.hits.map((h) => ({ kind: "chat", key: `c:${h.board}/${h.ticketId}/${h.uuid}`, hit: h, at: wordHits(h.snippet, chatQuery) })) : [];
-    // Typing an action's name ("Board settings") lists the actions first, so Enter runs it rather than a ticket.
-    if (actionItems.some((a) => a.kind === "action" && namesAction(a.action.label, query))) return [...actionItems, ...ticketItems, ...chatItems, ...boardItems];
+    // Titles that only hold the letters scattered are a last resort: they wait for every search to answer, so no row
+    // takes their place under the pointer.
+    const shown = ranked[0]?.loose && (real || pending || chatItems.length) ? [] : listed;
+    // Typing an action's name ("Board settings") lists the actions first, so Enter runs it rather than a ticket. They
+    // take the room of some tickets, and the ones that don't have the name go last, so a chat message stays in sight.
+    const named = actionItems.filter((a) => a.kind === "action" && namesAction(a.action.label, query));
+    const withChats = chatItems.length > 0 || chat.pending;
+    const first = Math.max(1, (phone ? TICKETS_OVER_CHATS_PHONE : TICKETS_OVER_CHATS) - named.length);
+    // Folded while the chat search runs too: with no chat message the rest simply joins below.
+    const ticketItems: Item[] = !allTickets && withChats && shown.length > first
+      ? [...shown.slice(0, first), { kind: "more", key: "more" }] : shown;
+    if (named.length) {
+      return withChats ? [...named, ...ticketItems, ...chatItems, ...actionItems.filter((a) => !named.includes(a)), ...boardItems]
+        : [...actionItems, ...ticketItems, ...boardItems];
+    }
     return [...ticketItems, ...chatItems, ...actionItems, ...boardItems];
-  }, [query, rows, current, actions, profiles, chats, chatQuery]);
+  }, [query, rows, current, actions, profiles, chats, chatQuery, pending, chat.pending, allTickets, phone]);
 
   const at = Math.min(active, Math.max(0, items.length - 1));
   const run = (item: Item | undefined) => {
     if (!item) return;
+    // The first of the added tickets takes this row's place, so it is the one selected.
+    if (item.kind === "more") { setActive(items.indexOf(item)); setAllTickets(true); return; }
     onClose();
     if (item.kind === "ticket") onOpenTicket(item.row.profile, item.row.id);
     else if (item.kind === "chat") onOpenChat(item.hit, chatQuery);
@@ -215,7 +277,7 @@ export function CommandBar({ profiles, current, tickets, needYou, actions, onOpe
           <input ref={input} autoFocus value={q} placeholder={phone ? "Search tickets and chats" : "Search tickets and chats on every board, actions and boards…"} aria-label="Search tickets, chats, actions and boards"
             role="combobox" aria-expanded aria-controls="cmdbar-list" aria-autocomplete="list"
             aria-activedescendant={items[at] ? optionId(items[at]) : undefined}
-            onChange={(e) => { setQ(e.target.value); setActive(0); }} onKeyDown={onKey} />
+            onChange={(e) => { setQ(e.target.value); setActive(0); setAllTickets(false); }} onKeyDown={onKey} />
           {phone ? <button type="button" className="link-btn cmdbar-cancel" onClick={onClose}>Cancel</button> : <kbd aria-hidden>esc</kbd>}
         </div>
         <div role="status" style={{ overflowY: "auto" }}>
@@ -232,7 +294,7 @@ export function CommandBar({ profiles, current, tickets, needYou, actions, onOpe
         <div className="cmdbar-list" id="cmdbar-list" role="listbox" aria-label="Results">
           {items.length === 0 && !pending && !failures.length && !chats.indexing && <div className="picker-empty">Nothing matches “{q.trim()}”.</div>}
           {items.map((item, i) => {
-            const head = i === 0 || items[i - 1].kind !== item.kind;
+            const head = i === 0 || GROUP_TITLE[items[i - 1].kind] !== GROUP_TITLE[item.kind];
             const on = i === at;
             return (
               <Fragment key={item.key}>
@@ -259,6 +321,12 @@ export function CommandBar({ profiles, current, tickets, needYou, actions, onOpe
                       </span>
                       <span className={`cmdbar-board${item.row.profile === current ? " here" : ""}`}>{item.row.profileName}</span>
                       <span className={`cmdbar-status st-${item.row.running ? "running" : item.row.status}`}>{status(item.row)}</span>
+                    </>
+                  )}
+                  {item.kind === "more" && (
+                    <>
+                      <span className="cmdbar-icon" aria-hidden><ChevronDownIcon size={14} /></span>
+                      <span className="cmdbar-title">More tickets</span>
                     </>
                   )}
                   {item.kind === "chat" && (

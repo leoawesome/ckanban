@@ -28,6 +28,31 @@ export function fuzzyMatch(text: string, query: string): FuzzyMatch | null {
   return { score, at };
 }
 
+/**
+ * fuzzyMatch, but typed words with spaces between them count as found when the text has them as a phrase, or each one
+ * at the start of a word, in any order. fuzzyMatch alone (kept the same as the daemon's, cmdbar.rs) drops the spaces,
+ * so "holiday hours" would only be scattered letters in "Holiday hours on every page".
+ */
+export function bestMatch(text: string, query: string): FuzzyMatch | null {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const t = text.toLowerCase();
+  // Lower-casing can change a string's length (rare letters): the positions would be wrong.
+  if (words.length < 2 || t.length !== text.length) return fuzzyMatch(text, query);
+  const wordStart = (i: number) => i === 0 || /\W/.test(t[i - 1]);
+  const span = (i: number, n: number) => Array.from({ length: n }, (_, k) => i + k);
+  const phrase = words.join(" ");
+  const direct = t.indexOf(phrase);
+  if (direct >= 0) return { score: Math.min((wordStart(direct) ? -1000 : -500) + direct, -1), at: span(direct, phrase.length) };
+  const at = new Set<number>();
+  for (const w of words) {
+    let i = t.indexOf(w);
+    while (i >= 0 && !wordStart(i)) i = t.indexOf(w, i + 1);
+    if (i < 0) return fuzzyMatch(text, query);
+    for (const k of span(i, w.length)) at.add(k);
+  }
+  return { score: -1, at: [...at].sort((a, b) => a - b) };
+}
+
 /** Text split into plain and matched runs, for <mark>. */
 export function highlightRuns(text: string, at: number[]): { text: string; hit: boolean }[] {
   const hits = new Set(at);
@@ -50,6 +75,7 @@ export function matchTier(score: number): 0 | 1 | 2 {
 
 /** The fields ranking needs (TicketRow in api.ts); kept here so this file has no browser imports. */
 export interface RankRow {
+  id?: string;
   profile: string;
   title: string;
   status: string;
@@ -72,6 +98,8 @@ export interface TicketHit<R extends RankRow> {
   row: R;
   at: number[];
   snippet?: Snippet;
+  /** Only the letters are in the title, scattered: nothing really matched. */
+  loose?: true;
 }
 
 const SNIPPET_BEFORE = 40;
@@ -131,8 +159,9 @@ function otherMatch(row: RankRow, query: string): (Snippet & { score: number }) 
 }
 
 /**
- * ⌘K ticket results. With a query: the title first (word start, then anywhere), then the PR number,
- * result summary or description (shown as a snippet), then titles holding the letters in order. Within
+ * ⌘K ticket results. With a query: the ticket with exactly that ID, then the title (word start, then anywhere),
+ * then the PR number, result summary or description (shown as a snippet). Titles that only hold the letters
+ * in order (`loose`) are listed when no ticket matches any other way. Within
  * the same kind of match the current board's tickets come first. Without a query: tickets still in play
  * (not Done), running ones first, then the most recently touched, current board first.
  */
@@ -145,10 +174,15 @@ export function rankTickets<R extends RankRow>(rows: R[], query: string, current
       .slice(0, limit)
       .map((row) => ({ row, at: [] }));
   }
-  // Ranks: 0-1 title substring, 2 PR/summary/description, 3 title letters in order.
+  const id = query.trim().toLowerCase();
+  // Ranks: -1 the exact ID, 0-1 title substring, 2 PR/summary/description, 3 title letters in order.
   const hits: (TicketHit<R> & { rank: number; score: number })[] = [];
   for (const row of rows) {
-    const m = fuzzyMatch(row.title, query);
+    if (row.id?.toLowerCase() === id) {
+      hits.push({ row, at: [], rank: -1, score: 0 });
+      continue;
+    }
+    const m = bestMatch(row.title, query);
     const tier = m ? matchTier(m.score) : null;
     if (m && tier !== 2) {
       hits.push({ row, at: m.at, rank: tier!, score: m.score });
@@ -158,11 +192,12 @@ export function rankTickets<R extends RankRow>(rows: R[], query: string, current
     if (other) {
       const { score, ...snippet } = other;
       hits.push({ row, at: [], snippet, rank: 2, score });
-    } else if (m) hits.push({ row, at: m.at, rank: 3, score: m.score });
+    } else if (m) hits.push({ row, at: m.at, rank: 3, score: m.score, loose: true });
   }
-  return hits
+  const real = hits.filter((h) => h.rank < 3);
+  return (real.length ? real : hits)
     .sort((a, b) => a.rank - b.rank || here(a.row) - here(b.row) || a.score - b.score
       || b.row.updatedAt.localeCompare(a.row.updatedAt))
     .slice(0, limit)
-    .map(({ row, at, snippet }) => (snippet ? { row, at, snippet } : { row, at }));
+    .map(({ row, at, snippet, loose }) => ({ row, at, ...(snippet ? { snippet } : {}), ...(loose ? { loose } : {}) }));
 }

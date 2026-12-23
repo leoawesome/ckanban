@@ -89,6 +89,23 @@ pub fn side_caller(team: Option<Arc<crate::team::Team>>) -> SideFn {
     })
 }
 
+/// Whether a small job for board `slug` has to wait: nobody can do it (by the rules of `side_caller`), or its AI is
+/// signed out or at its usage limit. Blocking: the AIs' states (kept) and a few small files.
+fn small_job_held(team: Option<&crate::team::Team>, slug: &str) -> bool {
+    let ai = match team.map(|t| t.job_run(Some(slug), SMALL)) {
+        Some(JobRun::Off(_)) => return true,
+        Some(JobRun::On(seat)) => seat.ai,
+        Some(JobRun::Settings) | None => {
+            let ai = provider::board_pick(board_profile(slug).as_ref(), provider::HELPER_AI);
+            if provider::pick_refusal(provider::HELPER_AI, ai).is_some() {
+                return true;
+            }
+            ai
+        }
+    };
+    team.is_some_and(|t| t.ais().iter().any(|a| a.id == ai && !a.can_run()))
+}
+
 /// A board's `profile.json`, if it reads as an object.
 fn board_profile(slug: &str) -> Option<serde_json::Map<String, serde_json::Value>> {
     let file = ckanban_core::DataDir::from_env().profile_dir(slug).join("profile.json");
@@ -139,6 +156,10 @@ impl Extras {
                 settle_ms: std::env::var("CKANBAN_LEARN_SETTLE_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(120_000),
                 tidy_check_ms: 3_600_000,
                 user_rules: Some(crate::provider::claude::history::files::config_dir().join(lessons::USER_RULES_FILE)),
+                held: {
+                    let team = team.clone();
+                    Arc::new(move |slug: &str| small_job_held(team.as_deref(), slug))
+                },
                 cleaner: Arc::new(move |slug: &str| team.as_ref()?.job_handle(Some(slug), SMALL)),
             },
         );

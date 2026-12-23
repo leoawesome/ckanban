@@ -3,16 +3,78 @@
 // data, events, sockets): those always go to the daemon.
 const CACHE = "ckanban-shell-v3";
 
+// Shared from another app (Android's Share, "share_target" in manifest.webmanifest): the pictures, link and text wait in
+// a cache of their own until the page takes them, once (web/src/features/board/shareIn.ts, which has the same names and
+// limits). A form from a web page is dropped; anything else is still outside content, so this only keeps what it gets and
+// opens the board: nothing is sent to the daemon, the page fills in New ticket and the user decides.
+const SHARE_PATH = "/share-target";
+const SHARES = "ckanban-share";
+const SHARE_MS = 60 * 60 * 1000;
+const SHARE_PICTURES = 5;
+const SHARE_BYTES = 25 * 1024 * 1024;
+const SHARE_TEXT = 20000;
+const SHARE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+/** Deletes shares older than an hour, and all but the newest four, so a new one makes five at most. */
+async function sweepShares() {
+  if (!(await caches.has(SHARES))) return;
+  const c = await caches.open(SHARES);
+  // A key is /share-target/<time>-<random id>, or that with /<number> for a picture.
+  const idOf = (r) => new URL(r.url).pathname.split("/")[2] || "";
+  const keys = await c.keys();
+  const fresh = [...new Set(keys.map(idOf))].filter((id) => Math.abs(Date.now() - parseInt(id, 10)) < SHARE_MS).sort().slice(-4);
+  await Promise.all(keys.filter((r) => !fresh.includes(idOf(r))).map((r) => c.delete(r)));
+}
+
+/**
+ * A web page sent this form, not Android's Share: dropped unread. Chrome on Android moves the board's address into the
+ * installed app, so the page's own check for the app isn't enough. A page can hide that it is behind the form (a popup, a
+ * sealed frame), but its form always has the boundary Chrome gives to pages; a share has another one.
+ */
+const fromPage = (e) => !!e.clientId || !!e.request.referrer
+  || !/^multipart\/form-data; *boundary=(?!-*WebKitFormBoundary)/i.test(e.request.headers.get("content-type") || "");
+
+async function keepShare(request) {
+  try {
+    const form = await request.formData();
+    // One letter over the limit tells the page that the rest was cut off.
+    const words = (name) => {
+      const v = form.get(name);
+      return typeof v === "string" ? v.slice(0, SHARE_TEXT + 1) : "";
+    };
+    const sent = form.getAll("pictures").filter((f) => typeof f !== "string" && (f.size || f.name));
+    await sweepShares();
+    const id = `${Date.now()}-${crypto.randomUUID()}`;
+    const c = await caches.open(SHARES);
+    const files = [];
+    for (const [i, f] of sent.slice(0, SHARE_PICTURES).entries()) {
+      const kept = SHARE_TYPES.includes(f.type) && f.size > 0 && f.size <= SHARE_BYTES;
+      // Never under the type it came with: nothing here can be opened as a page.
+      if (kept) await c.put(`${SHARE_PATH}/${id}/${i}`, new Response(f, { headers: { "content-type": "application/octet-stream" } }));
+      files.push({ name: String(f.name || "").slice(0, 200), type: f.type, size: f.size, kept });
+    }
+    // Last, so a share the page can see is complete.
+    await c.put(`${SHARE_PATH}/${id}`, Response.json({ title: words("title"), text: words("text"), url: words("url"), files, more: sent.length - files.length }));
+    return Response.redirect(`/?share=${id}`, 303);
+  } catch {
+    return Response.redirect("/?share=lost", 303); // the page says it didn't arrive
+  }
+}
+
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(["/", "/manifest.webmanifest", "/icon-192.png"])).then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", (e) => {
-  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== SHARES).map((k) => caches.delete(k)))).then(() => sweepShares()).catch(() => {}).then(() => self.clients.claim()));
 });
 
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
+  if (e.request.method === "POST" && e.request.mode === "navigate" && url.origin === location.origin && url.pathname === SHARE_PATH) {
+    e.respondWith(fromPage(e) ? Promise.resolve(Response.redirect("/?share=lost", 303)) : keepShare(e.request));
+    return;
+  }
   if (e.request.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/")) return;
   // Network first, so a rebuilt UI shows at once; the cached copy only covers a daemon that is briefly down.
   e.respondWith(
@@ -27,7 +89,7 @@ self.addEventListener("fetch", (e) => {
         });
       }
       return res;
-    }).catch(() => caches.match(e.request.mode === "navigate" ? "/" : e.request).then((hit) => hit ?? Response.error())),
+    }).catch(() => caches.open(CACHE).then((c) => c.match(e.request.mode === "navigate" ? "/" : e.request)).then((hit) => hit ?? Response.error())),
   );
 });
 

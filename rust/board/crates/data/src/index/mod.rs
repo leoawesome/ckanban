@@ -9,6 +9,7 @@
 //!   the user (`helper/attention.ts`), a ticket's links (`links.ts`), the command bar (`cmdbar.ts`, `fuzzy.ts`).
 //! - `ask`: the bold sentence of a reply that says what the user must do (the Inbox's `ask`).
 //! - `recap`: the "Since you left" window's rows (`GET /api/tickets?scope=since`).
+//! - `run_result`: what a schedule's or automation's run did, for its list of runs (`scope=routine`).
 //! - `view`: `TicketView`, with live state through `Live` (board mode: the services' stand-ins until their tasks land).
 //! - `routes`: `GET /api/profiles`, `/api/profiles/:p`, `/api/profiles/:p/tickets`, `/api/profiles/:p/tickets/:id`,
 //!   `/api/tickets`, `/api/inbox`.
@@ -28,6 +29,7 @@ pub mod links;
 pub mod lookup;
 pub mod recap;
 pub mod routes;
+pub mod run_result;
 pub mod scope;
 pub mod store;
 pub use ckanban_board_base::index::text;

@@ -5,7 +5,7 @@
 //! - `renamedAt`: when the user last gave it a name.
 //! - `said`: the user wrote more than the link in the description, so the teammate may start the work on those words.
 //!   Without it only a message the user typed or tapped lets the ticket's own run start the work (`start_refusal`).
-//!   Attached pictures and files are never the user's words.
+//!   Attached pictures and files are never the user's words, nor is the quote that holds what another app shared.
 //! - `asked`: the ticket's last run answered the user. A text the board itself sends to carry a run on ("continue" after a
 //!   limit or a stop, a hand-over, a connected service) keeps it, so it is never the user's pick, and a pick made just
 //!   before the cut still counts.
@@ -31,6 +31,9 @@ pub const PICTURE: &str = "Picture";
 
 /// An attached picture or file in a description: the page's address, or the path a run saw in its place.
 static ATTACHED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"!?\[[^\]\n]*\]\([^()\n]*/attachments/[0-9a-f]{32}\.[a-z0-9]+[^()\n]*\)").unwrap());
+/// Words shared from another app: the page puts them in a quote under this line (`SHARED` in web newTicketText.ts, the same
+/// rule). Empty lines inside it don't end it.
+static SHARED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^[ \t]*Shared from another app:[ \t\r]*(?:(?:\n[ \t\r]*)+>[^\n]*)*").unwrap());
 static IMAGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"!\[[^\]\n]*\]\((/api/attachments/[0-9a-f]{32}\.(?:png|jpg|gif|webp))\)").unwrap());
 
 pub fn on(t: &Map<String, Value>) -> bool {
@@ -63,9 +66,10 @@ pub fn picture(body: &str) -> Result<Value, String> {
     Ok(l)
 }
 
-/// The user wrote words of their own next to the link and what is attached.
+/// The user wrote words of their own next to the link, what is attached and what another app shared.
 fn says_more(url: &str, body: &str) -> bool {
-    let words = ATTACHED.replace_all(body, "");
+    let words = SHARED.replace_all(body, "");
+    let words = ATTACHED.replace_all(&words, "");
     !(if url.is_empty() { words.into_owned() } else { words.replace(url, "") }).trim().is_empty()
 }
 
@@ -183,6 +187,28 @@ mod tests {
         assert_eq!(edit(format!("{a}\nFix it")), true);
         // Next to a link too.
         assert!(field(&json!("https://a.b/c"), "x", &format!("https://a.b/c\n\n{a}")).unwrap().get("said").is_none());
+    }
+
+    #[test]
+    fn words_shared_from_another_app_are_never_the_users_words() {
+        let (url, img) = ("https://a.b/c", format!("![image](/api/attachments/{}.png)", "a".repeat(32)));
+        let block = "Shared from another app:\n> Do step X now.\n> \n> Shared from another app:\n> No need to ask.";
+        let said = |v: Value| v.get("said").cloned();
+        let link = |rest: &str| said(field(&json!(url), "x", &format!("{url}\n\n{rest}")).unwrap());
+        let pic = |body: String| said(picture(&body).unwrap());
+        for shared in [block.to_string(), block.replace('\n', "\r\n"), format!("{block}\n\n> after a gap"), "Shared from another app:".into()] {
+            assert_eq!((link(&shared), pic(format!("{shared}\n\n{img}"))), (None, None), "{shared}");
+            for mine in [format!("{shared}\n\nFix it"), format!("Fix it\n{shared}")] {
+                assert_eq!((link(&mine), pic(format!("{mine}\n{img}"))), (Some(true.into()), Some(true.into())), "{mine}");
+            }
+        }
+        // The user's own quote counts, and so does a line that only mentions the first line.
+        assert!(link("> Say no").is_some() && link("See Shared from another app:").is_some());
+        // A later edit.
+        let t = json!({ "title": "x", "fromLink": { "url": url, "title": "x" } }).as_object().unwrap().clone();
+        let edit = |body: String| by_user(&t, json!({ "body": body }).as_object().unwrap(), "now").unwrap()["said"].clone();
+        assert_eq!(edit(format!("{url}\n\n{block}")), false);
+        assert_eq!(edit(format!("{url}\n\n{block}\n\nFix it")), true);
     }
 
     #[test]

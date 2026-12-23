@@ -113,7 +113,9 @@ test("Done search keeps partial results and retries without reporting a false ze
     document.querySelector<HTMLButtonElement>(".board-search-btn")!.click();
     await wait(() => !!document.querySelector(".silver-header.searching"));
     expect(document.querySelector(".silver-header .phone-only.topbar-icon") === null).toBe(true);
-    // All boards opens the command bar, where the windows the Menu doesn't list are found by name.
+    document.querySelector<HTMLButtonElement>(".search-clear")?.click();
+    await wait(() => !document.querySelector<HTMLInputElement>(".search input")!.value);
+    // With nothing typed, All boards opens the command bar, where the windows the Menu doesn't list are found by name.
     [...document.querySelectorAll<HTMLButtonElement>(".silver-header button")].find((b) => b.textContent === "All boards")!.click();
     await wait(() => !!document.querySelector(".cmdbar"));
     const actions = [...document.querySelectorAll(".cmdbar [role=option]")].map((o) => o.textContent ?? "");
@@ -127,17 +129,19 @@ test("Done search keeps partial results and retries without reporting a false ze
 });
 
 /** The board with these open tickets; `server` answers the Done search. `search` types into the board's search. */
-async function searchedBoard(width: number, open: object[], server: (q: string) => object[], run: (search: (text: string) => Promise<void>) => Promise<void>) {
+async function searchedBoard(width: number, open: object[], server: (q: string) => object[], run: (search: (text: string) => Promise<void>) => Promise<void>, chats?: (q: string) => Response) {
   const original = globalThis.fetch;
   window.happyDOM.setInnerWidth(width);
   location.hash = "#/east";
   globalThis.fetch = (async (path: string) => {
     const url = new URL(path, location.href);
     if (url.pathname === "/api/profiles") return Response.json([{ slug: "east", name: "East", path: "/east" }]);
+    if (url.pathname === "/api/tickets") return Response.json([]);
     if (url.pathname.endsWith("/tickets")) {
       const tickets = url.searchParams.get("scope") === "search" ? server(url.searchParams.get("q") ?? "") : open;
       return Response.json({ tickets, doneTotal: 150 });
     }
+    if (chats && url.pathname === "/api/chat-search") return chats(url.searchParams.get("q")!);
     return new Promise(() => {});
   }) as unknown as typeof fetch;
   const root = createRoot(document.body.appendChild(document.createElement("div")));
@@ -208,6 +212,55 @@ test("search by ID on a phone: an older finished ticket opens the Done tile, tho
     expect(cardsIn("review")).toEqual(["t_20261201_eeee"]);
     expect(cardsIn("done")).toEqual(["t_20260101_oldd", "t_20260601_dddd"]);
   });
+});
+
+const chatLine = () => document.querySelector<HTMLButtonElement>(".chat-line");
+const found = (total: number, indexing = false) => Response.json({ total, indexing, hits: total ? [{ board: "east", ticketId: "t_1", title: "Order boxes", snippet: "Ask Rosa", uuid: "u", at, who: "you" }] : [] });
+
+for (const width of [1280, 390]) test(`chats have the typed word: one line says how many and opens the command bar with it (${width}px)`, async () => {
+  const asked: string[] = [];
+  let indexing = true;
+  await searchedBoard(width, [ticket("t_20261201_aaaa", { title: "Boxes", tags: ["shop"] })], () => [], async (search) => {
+    await search("Rosa #shop");
+    expect(chatLine()!.textContent).toBe("In chats: 2 messages");
+    // Asked once for the words as typed, without the tag.
+    expect(asked).toEqual(["Rosa"]);
+    chatLine()!.click();
+    const input = await find(".cmdbar input") as HTMLInputElement;
+    expect(input.value).toBe("Rosa");
+    await until(() => document.querySelector(".cmdbar")!.textContent!.includes("Order boxes"));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }));
+    await until(() => !document.querySelector(".cmdbar"));
+    // Opened by its key it starts empty again.
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true }));
+    expect((await find(".cmdbar input") as HTMLInputElement).value).toBe("");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true }));
+    await until(() => !document.querySelector(".cmdbar"));
+    await search("nobody");
+    expect(chatLine()).toBeNull();
+    await search("broken");
+    expect(chatLine()).toBeNull();
+    const before = asked.length;
+    await search("R");
+    expect(asked.length).toBe(before);
+    // Older chats still being read: it says so, asks again, and shows the count once they are read.
+    await search("later");
+    expect(document.body.textContent).toContain("Still reading older chats");
+    indexing = false;
+    await until(() => chatLine()?.textContent === "In chats: 1 message", 5000);
+    expect(document.body.textContent).not.toContain("till reading older chats");
+  }, (q) => {
+    asked.push(q);
+    return q === "Rosa" ? found(2) : q === "later" ? found(indexing ? 0 : 1, indexing) : q === "broken" ? new Response("", { status: 503 }) : found(0);
+  });
+}, 15000);
+
+test("phone: All boards keeps the typed words", async () => {
+  await searchedBoard(390, [ticket("t_20261201_aaaa", { title: "Boxes" })], () => [], async (search) => {
+    await search("Rosa");
+    [...document.querySelectorAll<HTMLButtonElement>(".silver-header button")].find((b) => b.textContent === "All boards")!.click();
+    expect((await find(".cmdbar input") as HTMLInputElement).value).toBe("Rosa");
+  }, () => found(0));
 });
 
 test("Connections stays available before the first board is created", async () => {

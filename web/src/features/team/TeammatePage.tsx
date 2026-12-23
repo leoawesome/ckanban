@@ -15,7 +15,7 @@ import { DeskFace } from "../desk/DeskFace";
 import { deskMate } from "../desk/desk";
 import { SOFTWARE } from "../joining/joinText";
 import { BotProfile } from "./BotProfile";
-import { nowhereText, placeNeeds, placeNote, placesNote, placeState, runsOnText, stepText } from "./teamPageText";
+import { nowhereText, placeNeeds, placeNote, placesNote, placeState, runsOnText, stepsDone, stepText } from "./teamPageText";
 
 const clock = (iso: string) => clockTime(iso);
 /** The page asks again where the teammate is this often while it is open (a cheap read from memory on the server). */
@@ -182,7 +182,7 @@ function PlaceRow({ p, mate, phone, now, actions: a }: { p: TeammatePlace; mate:
   const steps = stepText(p);
   const state = placeState(p);
   const right = needs && open ? <button type="button" className="btn" onClick={open}>Answer</button>
-    : steps && !phone ? <span className="tp-step">{steps}<DeskEdge steps={p.steps ?? 0} done={p.step ?? 0} kind={state === "resting" ? "resting" : "working"} size="mini" still /></span>
+    : steps && !phone ? <span className="tp-step">{steps}<DeskEdge steps={p.steps ?? 0} done={stepsDone(p)} kind={state === "resting" ? "resting" : "working"} size="mini" still /></span>
     : undefined;
   return (
     <Line lead={<DeskFace mate={mate} state={state} size={48} ai={false} still={state !== "working"} />} title={p.title}

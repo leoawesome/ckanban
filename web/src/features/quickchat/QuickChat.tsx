@@ -2,6 +2,7 @@ import { SendRecovery, useSendRecovery } from "../chat/SendRecovery";
 import { uploadTokens } from "../../lib/attachText";
 import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { gapOf } from "../chat/chatFollow";
+import { AskAbout } from "../chat/AskAbout";
 import { JumpLatest } from "../chat/JumpLatest";
 import { useChatFollow } from "../../hooks/useChatFollow";
 import { ContextChip } from "../chat/ContextPanel";
@@ -1166,7 +1167,7 @@ function ChatThread({ available, targets, onAssigned, onMissing, slug, ai, claud
           </div>
         )}
       </div>
-      <div className="chat-jump">{jump && <JumpLatest fresh={jump.fresh} onClick={toBottom} />}</div>
+      <div className="chat-jump">{jump && <JumpLatest fresh={jump.fresh} onClick={toBottom} />}<AskAbout log={scroller} box={composer} setDraft={setDraft} /></div>
       {tailFailed && (
         <div className="banner warn inline recovery qc-read-error" role="status">
           <span>{page ? "Couldn't refresh messages." : "Couldn't load messages."}</span>

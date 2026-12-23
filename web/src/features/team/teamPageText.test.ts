@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { UsageResult } from "../usage/usage";
 import {
   cardNow, cardTag, deskStepText, handoverNote, everyoneResting, filterMates, handleHint, jobOff, leavesText, newDefault, nobodyCanWork, nowhereText, placeNote, placesNote, placeState, runsOnText,
-  startTakers, teamOrder, whereWords, type MateFacts, type PlaceFacts,
+  startTakers, stepsDone, stepText, teamOrder, whereWords, type MateFacts, type PlaceFacts,
 } from "./teamPageText";
 
 const clock = (iso: string) => iso.slice(11, 16);
@@ -67,6 +67,19 @@ describe("a teammate's page", () => {
     expect(placeNote(place({ state: "done", note: "Ready for review" }), clock, NOW)).toBe("Ready for review");
     expect(placeState(place({ state: "pick" }))).toBe("choose");
   });
+  test("a desk's step is the one it is on, as the board card says, with the steps before it done", () => {
+    // The server counts from 1: "Step 1 of 2" on the card.
+    expect([1, 2].map((step) => stepText(place({ step, steps: 2 })))).toEqual(["1 of 2", "2 of 2"]);
+    expect([1, 2].map((step) => stepsDone(place({ step, steps: 2 })))).toEqual([0, 1]);
+    expect(stepsDone(place({ state: "done", step: 3, steps: 3 }))).toBe(3);
+    expect(stepText(place({}))).toBeNull();
+  });
+  test("a meeting's step is how many are done, as its line says", () => {
+    const m = place({ kind: "meeting", state: "working", step: 1, steps: 3 });
+    expect(placeNote(m, clock, NOW)).toBe("1 of 3 done");
+    expect(stepText(m)).toBe("1 of 3");
+    expect(stepsDone(m)).toBe(1);
+  });
   test("several places explain their separate conversations", () => {
     expect(placesNote([place({}), place({ kind: "meeting" })])).toBe("1 desk and 1 meeting. Each has its own conversation, so answers in one stay there.");
     expect(placesNote([place({})])).toBeNull();
@@ -97,7 +110,7 @@ describe("the hand-over", () => {
     expect(deskStepText({ status: "review", state: "done", running: false })).toBe("Ready for review");
     expect(deskStepText({ status: "review", state: "need", running: false })).toBe("Needs your answer");
     expect(deskStepText({ status: "in_progress", running: true })).toBe("Working now");
-    expect(deskStepText({ status: "in_progress", running: false, step: 2, steps: 5 })).toBe("From step 3 of 5");
+    expect(deskStepText({ status: "in_progress", running: false, step: 2, steps: 5 })).toBe("From step 2 of 5");
     expect(deskStepText({ status: "planning", running: false })).toBe("Planning");
     expect(deskStepText({ status: "backlog", running: false })).toBe("Not started yet");
   });

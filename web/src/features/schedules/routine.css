@@ -103,8 +103,36 @@
   border-radius: var(--r-md);
 }
 .routine-page small { font-size: var(--fs-xs); color: var(--muted); }
-.routine-link { align-items: center; border-top: 1px solid var(--border); }
-.routine-link strong { flex: 1; }
+/* A run: when and how it ended, its title, what it did. With room for it, the first three share a line. */
+.routine-runs { container-type: inline-size; }
+.routine-link {
+  display: grid;
+  grid-template: "when end" "title title" / minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--sp-2) var(--sp-3);
+  border-top: 1px solid var(--border);
+}
+.routine-link small { grid-area: when; }
+.routine-link strong { grid-area: title; }
+.routine-end { grid-area: end; text-transform: none; white-space: nowrap; }
+.routine-end.ok { background: var(--ok-soft); color: var(--ok); }
+.routine-end.work { background: var(--info-soft); color: var(--info); }
+.routine-end.bad { background: var(--err-soft); color: var(--err); }
+/* The page greys --warn; this one keeps its amber. */
+.routine-end.ask { background: color-mix(in srgb, var(--st-review) var(--tile-mix), var(--surface)); color: var(--st-review); }
+.routine-result {
+  grid-column: 1 / -1;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+@container (min-width: 34rem) {
+  .routine-link { grid-template: "when title end" / 10.5rem minmax(0, 1fr) auto; }
+  .routine-result { grid-column: 2 / -1; }
+}
 .routine-content .sched-history { max-height: none; background: var(--surface); }
 .routine-content .sched-entry { padding-block: var(--sp-4); border-top: 1px solid var(--border); }
 .routine-page .auto-li { flex-wrap: wrap; }

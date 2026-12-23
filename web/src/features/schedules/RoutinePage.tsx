@@ -4,6 +4,7 @@ import { api } from "../../lib/api";
 import { LoadState } from "../../components/formParts";
 import { ChevronLeftIcon } from "../../components/icons";
 import { BoardMark, type BoardName } from "./boards";
+import { runEnding, runTime } from "./runEnding";
 import "./routine.css";
 
 // A job chip or automation card can open the page from inside a ticket.
@@ -102,11 +103,17 @@ export function RoutineDetail({ slug, board, on, kind, id, name, status, subtitl
     {tab === 2 ? setup : tab === 1 ? history : <>
       <div className="routine-line"><h3>Created tickets</h3><small>Newest first</small></div>
       {error || !page ? <LoadState error={error} onRetry={() => setRetry(n => n + 1)} rows={2} /> :
-        !page.total ? <p className="muted">No tickets created yet.</p> : <div>
-          {page.tickets.map(t => <button key={t.id} className="routine-link" onClick={() => onOpenTicket(t.id)}>
-            <small>{new Date(t.createdAt).toLocaleDateString()}</small><strong>{t.title}</strong>
-            <span className="routine-pill">{t.status.replace("_", " ")}</span>
-          </button>)}
+        !page.total ? <p className="muted">No tickets created yet.</p> : <div className="routine-runs">
+          {page.tickets.map(t => {
+            const end = runEnding(t);
+            return <button key={t.id} className="routine-link" onClick={() => onOpenTicket(t.id)}>
+              <small>{runTime(t.createdAt)}</small>
+              <span className={`routine-pill routine-end ${end.tone}`}>{end.text}</span>
+              <strong>{t.title}</strong>
+              {/* An AI wrote it: plain text only. */}
+              {t.result && <span className="routine-result">{t.result}</span>}
+            </button>;
+          })}
           {(offset > 0 || page.total > page.tickets.length) && <div className="routine-line routine-pager">
             <button className="btn" disabled={!offset} onClick={() => move(Math.max(0, offset - 20))}>Previous</button>
             {offset + 1} to {offset + page.tickets.length} of {page.total}

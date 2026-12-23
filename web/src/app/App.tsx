@@ -74,6 +74,7 @@ import { ConfirmDialog } from "../components/ConfirmDialog";
 import { DeleteTicketDialog } from "../features/ticket/DeleteTicketDialog";
 import { parkNeedsConfirm, parkText, parkTitle } from "../features/family/familyActions";
 import { NewTicketDialog } from "../features/board/NewTicketDialog";
+import { useShareIn } from "../features/board/useShareIn";
 import { ProfileDialog } from "../features/settings/ProfileDialog";
 import { BoardSettingsDialog } from "../features/settings/BoardSettingsDialog";
 import { SchedulesPage } from "../features/schedules/SchedulesPage";
@@ -83,7 +84,7 @@ import { OPEN_SNIPPETS_EVENT } from "../features/board/snippets";
 import { FindLinksDialog } from "../features/ticket/FindLinksDialog";
 import { BoardPicker } from "./BoardPicker";
 import { BoardSwitcher, ShortcutsDialog } from "./Shortcuts";
-import { CommandBar, type CommandAction } from "./CommandBar";
+import { ChatLine, CommandBar, type CommandAction } from "./CommandBar";
 import { requestChatJump } from "../features/chatsearch/chatJump";
 import { HintLegend, KeyHint, useHintReveal } from "../components/KeyHint";
 import { huddlesLive } from "../features/huddle/huddleText";
@@ -241,7 +242,8 @@ export function App() {
   useHintReveal(); // its legend, <HintLegend />, sits at the top of the JSX below
   const [bugReport, setBugReport] = useState(false);
   // ⌘K command bar and usage popover.
-  const [commandBar, setCommandBar] = useState(false);
+  /** ⌘K is open; a text: with these words typed. */
+  const [commandBar, setCommandBar] = useState<boolean | string>(false);
   const [usageRequest, setUsageRequest] = useState<UsageRequest | null>(null);
   // Plan usage and the plan's totals: the header pill, and the Menu on phones.
   const usage = useUsage();
@@ -912,6 +914,11 @@ export function App() {
   );
 
   const profile = useMemo(() => profiles?.find((p) => p.slug === slug) ?? null, [profiles, slug]);
+  // Shared from another app (Android): New ticket opens filled in, on the board used last.
+  const share = useShareIn(!!profile && !newTicket, (board) => {
+    if (board && profiles?.some((p) => p.slug === board)) switchBoard(board);
+    setNewTicket(true);
+  });
   // Take over More's entry even while PhonePanels loads. Switching panels keeps this same step.
   useBackEntry(!!(phone && profile && phonePanel), () => setPhonePanel(null));
   const phoneAi = phoneChat && phoneChat.slug === slug ? phoneChat.id : askAi;
@@ -985,6 +992,8 @@ export function App() {
   }, [huddleTab, open?.id]);
   const search = parseSearch(query);
   const q = search.text;
+  // What is typed, as typed and without its #tags (chats have none): the chat line and "All boards" take it to ⌘K.
+  const typedWords = query.trim().split(/\s+/).filter((w) => !w.startsWith("#")).join(" ");
   const tagsWanted = [...new Set([...tagFilter, ...search.tags])];
   const activeFilters = FILTERS.filter((f) => filters.has(f.id));
   // Tasks have no card unless shown on the board: a search that finds a hidden one shows its main ticket's card, "via" the task.
@@ -1396,7 +1405,7 @@ export function App() {
               <KeyHint keys="/" />
             </div>
         )}
-        {compactSearch && <button className="link-btn board-search-done" onClick={() => setCommandBar(true)}>All boards</button>}
+        {compactSearch && <button className="link-btn board-search-done" onClick={() => setCommandBar(typedWords || query.trim() || true)}>All boards</button>}
         {compactSearch && <button className="link-btn board-search-done" onClick={() => setPhoneSearch(false)}>Done</button>}
         {phone && !compactSearch && <>
           {!msgRoute && !routine && phoneTab === "board" && profile ? (
@@ -1542,7 +1551,9 @@ export function App() {
           {!phone && filtering && <div className="silver-results">
             {(!doneStatus || activeFilters.length > 0) && <span>{activeFilters.length > 0 && <b>{activeFilters.map((f) => f.label).join(", ")}</b>}{activeFilters.length > 0 && !doneStatus && ": "}{!doneStatus && <>{shownTickets.length} of {visibleTickets.length} ticket{visibleTickets.length === 1 ? "" : "s"}</>}</span>}
             <button className="link-btn" onClick={() => { clearSearch(); setFilters(new Set()); }}>Clear all</button>
+            <ChatLine text={typedWords} className="silver-results-chats" onOpen={() => setCommandBar(typedWords)} />
           </div>}
+          {phone && <ChatLine text={typedWords} className="board-search-status" onOpen={() => setCommandBar(typedWords)} />}
           {/* Keep feedback available when phone search is folded. */}
           <div className={doneStatus ? "board-search-status" : "sr-only"}>
             <span role="status">{doneStatus || (filtering ? `${shownTickets.length} of ${visibleTickets.length} ticket${visibleTickets.length === 1 ? "" : "s"} match` : "")}</span>
@@ -1675,6 +1686,7 @@ export function App() {
       )}
       {commandBar && (
         <CommandBar profiles={profiles ?? []} current={profile?.slug ?? null} tickets={tickets} needYou={perBoard} actions={commandActions}
+          initial={typeof commandBar === "string" ? commandBar : ""}
           onClose={() => setCommandBar(false)} onSwitchBoard={pickBoard}
           onOpenTicket={(board, id) => {
             if (board !== slug && !switchBoard(board)) return;
@@ -1758,19 +1770,25 @@ export function App() {
           }}
         />
       )}
+      {share.ask && (
+        <ConfirmDialog title="You were writing a ticket" tone="primary" confirmLabel="Add to my ticket" cancelLabel="Keep only mine" onConfirm={share.ask.add} onCancel={share.ask.keep}>
+          <p>{share.ask.title ? <>“{share.ask.title}” isn’t saved yet.</> : "It isn’t saved yet."} Add what you shared to it, or leave the shared things out.</p>
+        </ConfirmDialog>
+      )}
       {newTicket && profile && (
-        <NewTicketDialog initial={botDraft?.profile === profile.slug ? botDraft : undefined} key={"new-ticket:" + profile.slug}
+        <NewTicketDialog initial={share.form ?? (botDraft?.profile === profile.slug ? botDraft : undefined)} shared={share.form?.shared} key={"new-ticket:" + profile.slug}
           slug={profile.slug}
           profile={profile}
           mates={mates}
           onAddMate={() => setAddMate(true)}
           onSetup={openSetup}
-          onClose={() => setNewTicket(false)}
+          onClose={() => { share.done(); setNewTicket(false); }}
           onCreate={async (input, signal) => {
             const t = await api.createTicket(profile.slug, input, signal);
             if (signal.aborted || slugRef.current !== profile.slug) return;
             if (!t?.id) throw new Error("Missing ticket confirmation.");
             setTickets((ts) => (ts.some((x) => x.id === t.id) ? ts : [...ts, t]));
+            share.done();
             setNewTicket(false);
             // Planning starts the interview immediately: open the ticket so the questions are in view.
             if (t.status === "planning") openTicket(t.id);

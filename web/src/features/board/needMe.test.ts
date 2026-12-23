@@ -38,3 +38,17 @@ test("a message to send says who and what in one line, and Check opens it", () =
   expect(needKind({ ...t, attention: { kind: "questions", label: "A message was not sent" } }).text).toBe("Not sent");
   expect(needKind({ ...t, attention: { kind: "questions", label: "Check if a message went out" } }).text).toBe("Sent?");
 });
+
+test("a stopped ticket says Stopped, not Review, and keeps Mark done", () => {
+  const review = { kind: "review", label: "Ready for review" };
+  for (const t of [{ status: "review", outcome: "stopped", attention: review }, { status: "review", outcome: "stopped", attention: null }]) {
+    expect(needKind(t)).toEqual({ text: "Stopped", tone: "stop" });
+    expect(needAction(t)).toEqual({ label: "Mark done", done: true });
+  }
+  expect(needKind({ status: "planning", outcome: "stopped" }).text).toBe("Stopped");
+  // One that asks something says that, and Done means accepted.
+  expect(needKind({ status: "review", outcome: "stopped", attention: { kind: "questions", label: "3 questions" } }).text).toBe("Questions");
+  expect(needKind({ status: "planning", outcome: "stopped", attention: { kind: "reply", label: "Reply" } }).text).toBe("Your turn");
+  expect(needKind({ status: "done", outcome: "stopped" }).text).not.toBe("Stopped");
+  expect(needKind({ status: "review", outcome: "done", attention: review }).text).toBe("Review");
+});

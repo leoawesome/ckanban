@@ -13,4 +13,4 @@ Team and Memory are pages in the board's place (`openTeam`, `openMemory` in `App
 
 `Shortcuts.tsx` also holds the B / ⌘B board switcher: main boards first, then a folded "Less used" group (the board's `lessUsed` flag, set from each row's ⋯ menu through `PATCH /api/profiles/:slug`). The order comes from `lib/boardOrder.ts`, which the header menu, ⌘K and the 1…9 and `[` `]` keys share.
 
-`CommandBar.tsx` (⌘K) also lists "In chats": messages from every board's ticket chats that have every typed word (the daemon's `GET /api/chat-search`); picking one opens that chat at the message (`features/chatsearch/`).
+`CommandBar.tsx` (⌘K) also lists "In chats": messages from every board's ticket chats that have every typed word (the daemon's `GET /api/chat-search`); picking one opens that chat at the message (`features/chatsearch/`). With chat messages the tickets stop at five (two on a phone), then a "More tickets" row; titles that only hold the letters scattered show when nothing else matches.

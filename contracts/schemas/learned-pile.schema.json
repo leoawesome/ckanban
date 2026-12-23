@@ -10,8 +10,22 @@
     "candidates": { "type": "array", "items": { "$ref": "#/$defs/Candidate" }, "description": "At most 300 per kind after pruning; watching candidates seen once expire after 60 days." },
     "scanned": {
       "type": "object",
-      "description": "Correction keys already read (msg:<uuid|at>, reopen, changes, addon:<id>), by \"<slug>/<ticketId>\".",
+      "description": "Correction keys already read, written once the learning call answered (msg:<uuid|at>, reopen, changes, addon:<id>), by \"<slug>/<ticketId>\".",
       "additionalProperties": { "type": "array", "items": { "type": "string" } }
+    },
+    "retry": {
+      "type": "object",
+      "description": "Tickets whose learning call failed, by \"<slug>/<ticketId>\", the one that waited longest first; their messages aren't in scanned yet. The hourly job reads at most 3 a round and takes a ticket off once a call answered. tries counts errors other than a usage limit, a passing network or service error or nobody to do the job, for the messages in keys; at 5 the messages go to scanned unlearned. Missing when empty and in files from before Dec 2026; older versions of the board keep it and don't read it.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": ["tries", "at", "keys"],
+        "properties": {
+          "tries": { "type": "integer", "minimum": 0, "maximum": 4 },
+          "at": { "type": "string", "format": "date-time", "description": "The last failure; tried again 30 minutes later at the earliest." },
+          "keys": { "type": "array", "items": { "type": "string" }, "description": "The unread messages the call was shown." }
+        }
+      }
     },
     "since": { "type": "string", "format": "date-time", "description": "Tickets updated before this aren't read. Set on the first start." },
     "tidyAt": { "type": ["string", "null"], "format": "date-time", "description": "The last weekly clean-up." },
@@ -50,6 +64,13 @@
         "replies": { "type": "boolean", "description": "Board lessons: true when it is only for runs the user talks to (how Claude replies, asks and reports, or putting the work live), false when every run needs it. Missing: not sorted yet. Saved into the rules file as its tag." },
         "repeats": { "type": "string", "description": "Board lessons: why it was dropped instead of saved (it only repeats the board's instructions, the project's AGENTS.md or CLAUDE.md, or the user's own CLAUDE.md)." },
         "sharpenedAt": { "type": "string", "format": "date-time", "description": "Board lessons: when a repeat correction from a later ticket last made its rule sharper (until Dec 2026)." },
+        "saveFailed": {
+          "type": "object",
+          "description": "Board lessons: it is ready but couldn't be saved. The hourly job tries again 30 minutes after at the earliest, until tries is 5; a new correction that matches it starts again. Missing otherwise.",
+          "additionalProperties": true,
+          "required": ["tries", "at"],
+          "properties": { "tries": { "type": "integer", "minimum": 1 }, "at": { "type": "string", "format": "date-time" } }
+        },
         "changeId": { "type": "string", "description": "The learned/changes.json entry that saved it." },
         "by": { "type": "object", "description": "The teammate that wrote it, as it was then: { name, label, face }. Missing on older ones.", "additionalProperties": true, "required": ["name"], "properties": { "name": { "type": "string" }, "label": { "type": "string" } } }
       }

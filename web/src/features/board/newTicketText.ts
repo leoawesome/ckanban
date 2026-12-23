@@ -25,9 +25,61 @@ export const linkBody = (url: string, body: string) => (body.trim() ? `${url}\n\
 
 const ATTACHED = /!?\[[^\]\n]*\]\((?:[^()\n]*\/attachments\/[0-9a-f]{32}\.[a-z0-9]+[^()\n]*|#upload-\d+)?\)/g;
 
-/** The user's own words beside the link and what is attached: the teammate then does what they say instead of waiting for a
- *  pick. The server decides it the same way (`says_more` in tickets/from_link.rs). */
-export const ownWords = (body: string, url = "") => !!body.replace(ATTACHED, "").replaceAll(url || "\0", "").trim();
+/** The first line of the quote that holds words shared from another app. Every line after it starts with "> ". */
+const SHARED_FROM = "Shared from another app:";
+/** That quote. Empty lines inside it don't end it. */
+const SHARED = new RegExp(`^[ \\t]*${SHARED_FROM}[ \\t\\r]*(?:(?:\\n[ \\t\\r]*)+>[^\\n]*)*`, "gm");
+
+/** The user's own words beside the link, what is attached and what another app shared: the teammate then does what they
+ *  say instead of waiting for a pick. The server decides it the same way (`says_more` in tickets/from_link.rs). */
+export const ownWords = (body: string, url = "") => !!body.replace(SHARED, "").replace(ATTACHED, "").replaceAll(url || "\0", "").trim();
 
 /** No title, but a picture in the description (also while it uploads): how many, 0 for any other ticket. */
 export const picturesOnly = (title: string, body: string) => (title.trim() ? 0 : draftPhotos(body).length);
+
+export interface TicketFields { title: string; body: string }
+
+/** Letters that don't show, which could hide words from the person checking the form. Joiners that emoji and some
+ *  languages need stay. */
+const UNSEEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u200b\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]/gu;
+
+/** Words from another app or website, as they may stand in the form: all of them visible, near each other, and none
+ *  taken for a picture or file attached here. */
+export const outsideText = (text: string) => text.replace(/\r\n?|[\u2028\u2029]/g, "\n").replace(UNSEEN, "")
+  .replace(/[^\S\n]{20,}/g, " ").replace(/\n(?:[^\S\n]*\n){2,}/g, "\n\n")
+  .replace(/\]\((?=[^()\n]*\/attachments\/|#upload-|\))/g, "] (").trim();
+
+/** The words of a share, as the marked quote that is never the user's own (`ownWords`). The empty line after it is where
+ *  the cursor lands, so what the user types there is outside. */
+const quoted = (parts: string[]) => {
+  const text = parts.filter(Boolean).join("\n\n");
+  return text && `${SHARED_FROM}\n${text.replace(/^/gm, "> ")}\n\n`;
+};
+
+type Share = { title: string; text: string; url: string; pictures: readonly unknown[] };
+
+/** A share's link, if it has one, and its other words. The app's own name for it (a page's title, a picture's file name)
+ *  only comes along with plain text: beside a link or picture it says nothing new. */
+function shareParts(s: Share): { link: string; words: string[] } {
+  const text = outsideText(s.text);
+  const link = (linkOnly(text) ?? linkOnly(outsideText(s.url)))?.url ?? "";
+  if (link) return { link, words: [text.endsWith(link) ? text.slice(0, -link.length).trim() : text] };
+  const name = outsideText(s.title).replace(/\s+/g, " ").slice(0, 200);
+  return { link, words: [s.pictures.length || name === text ? "" : name, text] };
+}
+
+/**
+ * Where a share goes in New ticket. A link goes in the title, so the teammate reads it first (Android often sends the
+ * link as the text); all other words in the description, as a quote. The title is otherwise the user's to type.
+ */
+export function sharedFields(s: Share): TicketFields {
+  const { link, words } = shareParts(s);
+  return { title: link, body: quoted(words) };
+}
+
+/** A share added to a ticket the user was writing: nothing of theirs is replaced. */
+export function sharedInto(own: TicketFields, s: Share): TicketFields {
+  const { link, words } = shareParts(s);
+  const title = own.title.trim() ? own.title : link;
+  return { title, body: [own.body, quoted([title.trim() === link ? "" : link, ...words])].filter((t) => t.trim()).join("\n\n") };
+}

@@ -584,6 +584,10 @@ body.show-hints .sortable-card:not(:focus) .key-hint.card-keys { display: none; 
 .board-search-row { display: contents; }
 .board-search-status { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-3); padding: var(--sp-3) var(--sp-5) 0; }
 .board-search-status .btn { min-height: var(--tap); }
+/* The board search's chat line: a row of its own on a phone, in the results row on a desktop. */
+.chat-line { display: inline-flex; align-items: center; gap: var(--sp-2); }
+.silver-results-chats { display: flex; align-items: center; gap: var(--sp-3); }
+@media (max-width: 720px) { .chat-line { min-height: var(--tap); } }
 .chip {
   display: inline-flex; align-items: center; gap: var(--sp-2h); border: 1px solid var(--border-strong); background: var(--surface);
   border-radius: var(--r-pill); padding: var(--sp-2) var(--sp-3h); font-size: var(--fs-sm); font-weight: 600; cursor: pointer; color: var(--muted);
@@ -2536,6 +2540,15 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 }
 .chat-jump { position: relative; flex: none; height: 0; z-index: var(--z-raised); }
 .chat-jump > .jump-latest { position: absolute; right: var(--sp-4); bottom: var(--sp-3); }
+/* "Ask" by words selected in an answer (AskAbout.tsx places it). Over the jump arrow, inside the chat's own layer. */
+.ask-anchor { position: absolute; top: 0; left: 0; right: 0; height: 0; z-index: 1; }
+.ask-btn {
+  position: absolute; min-height: var(--sp-7); padding: 0 var(--sp-4); font-size: var(--fs-sm); font-weight: 600; box-shadow: var(--shadow-pop);
+  animation: ask-in var(--dur-fast) var(--ease-out);
+}
+.ask-btn:active { background: var(--border); }
+@keyframes ask-in { from { opacity: 0; transform: translateY(var(--sp-1)); } }
+@media (prefers-reduced-motion: reduce) { .ask-btn { animation: none; } }
 .jump-latest.fresh { background: var(--accent-strong); border-color: var(--accent-strong); color: var(--on-accent); }
 /* "↑ Answer N questions": centred just above the message box while the open questions form is scrolled out of view
    (Chat.tsx). It takes its own row at the end of the log, so at the bottom it sits under the last message, not on it. */
@@ -2568,7 +2581,6 @@ p.waiting-jobs-note { margin: 0; font-size: var(--fs-sm); }
 .qcard.answered .qcard-title { color: var(--ok); }
 .qsteps { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--sp-2); min-width: 0; }
 .qstep { width: 8px; height: 8px; border-radius: 50%; border: 0; padding: 0; background: var(--border); cursor: pointer; }
-.qstep.done { background: color-mix(in srgb, var(--accent) 45%, var(--border)); }
 .qstep.on { background: var(--accent); width: 18px; border-radius: var(--r-sm); }
 .qbody { padding: var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-3h); }
 .qquestion { font-size: var(--fs-lg); font-weight: 600; }
@@ -5887,7 +5899,8 @@ a.tk-link:hover { text-decoration-style: solid; }
 /* New ticket keeps the note and attachments together, above the avatar and mode choices. */
 .new-ticket-modal .form { gap: var(--sp-3h); padding-top: var(--sp-2); }
 .new-ticket-link:empty { display: none; }
-.new-ticket-link p { margin: 0; padding: var(--sp-3) var(--sp-3h); border-radius: var(--r-sm); background: var(--surface-2); font-size: var(--fs-md); overflow-wrap: anywhere; }
+.new-ticket-link p, .new-ticket-shared { margin: 0; padding: var(--sp-3) var(--sp-3h); border-radius: var(--r-sm); background: var(--surface-2); font-size: var(--fs-md); overflow-wrap: anywhere; }
+.new-ticket-shared { background: var(--warn-soft); color: var(--warn); }
 .new-ticket-description { display: flex; flex-direction: column; gap: var(--sp-2); }
 .new-ticket-description .muted { font-weight: 400; }
 .new-ticket-modal .desc-editor textarea { font-size: var(--fs-lg); resize: none; }

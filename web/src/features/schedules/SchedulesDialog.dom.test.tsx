@@ -178,7 +178,8 @@ test("created tickets page through older runs and open the selected ticket", asy
     requests.push(query);
     const offset = Number(query.get("offset"));
     return Response.json({ total: 21, tickets: Array.from({ length: offset ? 1 : 20 }, (_, i) => ({
-      id: String(i + offset), title: "Run " + (i + offset), status: "review", createdAt: "2026-12-01",
+      id: String(i + offset), title: "Run " + (i + offset), status: "done", createdAt: "2026-12-01",
+      outcome: i ? "done" : "blocked", running: false, result: i ? null : "Nothing posted: <b>signed out</b>",
     })) });
   }) as typeof fetch;
   try {
@@ -186,7 +187,14 @@ test("created tickets page through older runs and open the selected ticket", asy
       slug: "pine", kind: "loop", id: "watch", name: "Watcher", status: "On", subtitle: "", actions: null,
       last: "", next: "", setup: null, history: null, refresh: 1, onOpenTicket: id => { opened = id; },
     })));
-    expect(host.querySelectorAll(".routine-link")).toHaveLength(20);
+    const rows = host.querySelectorAll(".routine-link");
+    expect(rows).toHaveLength(20);
+    expect(rows[0].querySelector(".routine-end")?.textContent).toBe("Blocked, now Done");
+    // An AI's words stay text.
+    expect(rows[0].querySelector(".routine-result")?.textContent).toBe("Nothing posted: <b>signed out</b>");
+    expect(rows[0].querySelector("b")).toBeNull();
+    expect(rows[1].querySelector(".routine-end")?.textContent).toBe("Done");
+    expect(rows[1].querySelector(".routine-result")).toBeNull();
     await act(async () => Array.from(host.querySelectorAll("button")).find(b => b.textContent === "Next")!.click());
     expect(requests[1].get("offset")).toBe("20");
     expect(requests[1].get("kind")).toBe("loop");

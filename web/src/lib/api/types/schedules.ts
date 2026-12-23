@@ -136,6 +136,13 @@ export type ScheduleHistoryItem = { at: string } & (
     }
 ) & { ticket: { id: string; title: string; status: Status; outcome: Outcome; running: boolean } | null };
 
+/** One ticket a schedule or an automation made, as its list of runs shows it. */
+export interface RoutineRun {
+  id: string; title: string; status: Status; createdAt: string; outcome: Outcome; running: boolean;
+  /** What the run last said, one plain line; null while it works or when it said nothing. An AI's words: show as text. */
+  result: string | null;
+}
+
 export interface CronPreview {
   valid: boolean;
   error: string | null;

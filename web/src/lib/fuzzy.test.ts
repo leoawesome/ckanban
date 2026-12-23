@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { findSnippet, fuzzyMatch, highlightRuns, rankTickets, type RankRow } from "./fuzzy";
+import { bestMatch, findSnippet, fuzzyMatch, highlightRuns, rankTickets, type RankRow } from "./fuzzy";
 
 type Row = RankRow & { id: string };
 
@@ -28,7 +28,7 @@ test("highlightRuns groups matched characters into runs", () => {
 test("rankTickets puts the current board first within the same kind of match", () => {
   const rows = [row("other", "Usage report"), row("here", "Fix usage pill"), row("here", "u-s-a loose")];
   const ids = rankTickets(rows, "usa", "here").map((h) => h.row.id);
-  expect(ids).toEqual(["here:Fix usage pill", "other:Usage report", "here:u-s-a loose"]);
+  expect(ids).toEqual(["here:Fix usage pill", "other:Usage report"]);
 });
 
 test("rankTickets without a query lists active tickets, current board and running first, then most recent", () => {
@@ -50,13 +50,33 @@ test("rankTickets finds a word only in the result summary, with a snippet, below
     row("here", "w-e-b-s-o-c-k-e-t letters"),
   ];
   const hits = rankTickets(rows, "websocket", "here");
-  expect(hits.map((h) => h.row.title)).toEqual(["Websocket reconnect", "Board polish", "Wide layout", "w-e-b-s-o-c-k-e-t letters"]);
+  expect(hits.map((h) => h.row.title)).toEqual(["Websocket reconnect", "Board polish", "Wide layout"]);
   const snip = hits[1].snippet!;
   expect(snip.field).toBe("summary");
   expect(hits[1].at).toEqual([]);
   expect(snip.at.map((i) => snip.text[i]).join("")).toBe("Websocket");
   expect(hits[2].snippet!.field).toBe("body");
   expect(hits[0].snippet).toBeUndefined();
+});
+
+test("rankTickets lists titles that only hold the letters scattered when no ticket has the words, and says so", () => {
+  const rows = [row("here", "Confirm Nango"), row("here", "Buy mangoes")];
+  expect(rankTickets(rows, "mango", "here")).toEqual([{ row: rows[1], at: [4, 5, 6, 7, 8] }]);
+  expect(rankTickets(rows.slice(0, 1), "mango", "here").map((h) => h.loose)).toEqual([true]);
+});
+
+test("rankTickets: a title with the typed words is a real match, also with spaces between them or in another order", () => {
+  const rows = [row("here", "Hours for the holiday"), row("here", "Holiday hours on every page")];
+  const hits = rankTickets(rows, "holiday  hours", "here");
+  expect(hits.map((h) => [h.row.title, h.loose])).toEqual([["Holiday hours on every page", undefined], ["Hours for the holiday", undefined]]);
+  expect(hits[0].at).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  // Only the letters of a word, or a word's middle, is not the word.
+  expect(bestMatch("Print the menu", "in menu")!.score).toBeGreaterThan(0);
+});
+
+test("rankTickets puts the ticket with exactly the typed ID first", () => {
+  const rows = [row("here", "t_1 is mentioned"), row("other", "Shop", { id: "t_1" })];
+  expect(rankTickets(rows, " T_1 ", "here").map((h) => h.row.title)).toEqual(["Shop", "t_1 is mentioned"]);
 });
 
 test("rankTickets matches a PR number", () => {

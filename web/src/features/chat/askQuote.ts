@@ -1,0 +1,76 @@
+/** Words picked in an answer, as quote lines for the message box (AskAbout.tsx draws the button). */
+
+/** Fewer letters than this is a slip of the mouse, not a question. */
+export const MIN_LETTERS = 3;
+
+/** An answer's own words, in the ticket chat, the floating chats and a visitor's answer. Not one still being written: its text is replaced as it grows. */
+const ANSWER = ".reply-text:not(.writing), .guest-bubble > .md";
+/** Boxes with their own Copy button: code, a drafted message, a diagram. */
+const OWN_COPY = ".code-block, .draft-card, .diagram";
+
+/** "> " in front of every line, with single empty lines kept as ">" so it stays one quote. */
+export function quoteOf(text: string): string {
+  return text
+    .replace(/\u00a0/g, " ")
+    .replace(/\t+/g, " | ") // table cells
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .join("\n")
+    .trim()
+    .replace(/\n{3,}/g, "\n\n")
+    .split("\n")
+    .map((l) => (l ? `> ${l}` : ">"))
+    .join("\n");
+}
+
+/** The draft with the words quoted under it and an empty line to type on: right under a quote, typed words would join it. */
+export function addQuote(draft: string, text: string): string {
+  const gap = !draft.trim() ? "" : draft.endsWith("\n\n") ? "" : draft.endsWith("\n") ? "\n" : "\n\n";
+  return `${draft.trim() ? draft : ""}${gap}${quoteOf(text)}\n\n`;
+}
+
+/**
+ * The words selected in one of `log`'s answers and where they stand on screen, or null when there is nothing to ask
+ * about. Looks at the text that is really selected: a triple click also touches the start of the next message, which
+ * doesn't count. Only reads the selection. Stops at the first text outside the answer, so "select all" in a long chat costs nothing.
+ */
+export function pickedIn(log: HTMLElement, sel: Selection | null): { text: string; range: Range; backward: boolean } | null {
+  if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+  const range = sel.getRangeAt(0);
+  if (!log.contains(range.startContainer) && !log.contains(range.endContainer)) return null;
+  const top = range.commonAncestorContainer;
+  const texts: Text[] = [];
+  let answer: Element | null = null;
+  const take = (n: Text) => {
+    const from = n === range.startContainer ? range.startOffset : 0;
+    const to = n === range.endContainer ? range.endOffset : n.length;
+    if (!n.data.slice(from, to).trim()) return true;
+    const at = n.parentElement;
+    const mine = at?.closest(ANSWER);
+    if (!mine || !log.contains(mine) || at!.closest(OWN_COPY) || (answer && mine !== answer)) return false;
+    answer = mine;
+    texts.push(n);
+    return true;
+  };
+  if (top.nodeType === Node.TEXT_NODE) take(top as Text);
+  else {
+    const walker = document.createTreeWalker(top, NodeFilter.SHOW_TEXT);
+    // From the first text at or after the selection's start, not from the top of the chat.
+    walker.currentNode = range.startContainer.childNodes[range.startOffset] ?? range.startContainer;
+    let n = walker.currentNode.nodeType === Node.TEXT_NODE ? walker.currentNode : walker.nextNode();
+    for (; n; n = walker.nextNode()) {
+      const where = range.comparePoint(n, n === range.startContainer ? range.startOffset : 0);
+      if (where > 0) break;
+      if (where < 0) continue; // an end-of-element start: the walk begins just before it
+      if (!take(n as Text)) return null;
+    }
+  }
+  if (!texts.length) return null;
+  const text = sel.toString().trim();
+  if ((text.match(/[\p{L}\p{N}]/gu) ?? []).length < MIN_LETTERS) return null;
+  const words = document.createRange();
+  const first = texts[0], last = texts[texts.length - 1];
+  words.setStart(first, first === range.startContainer ? range.startOffset : 0);
+  words.setEnd(last, last === range.endContainer ? range.endOffset : last.length);
+  return { text, range: words, backward: sel.focusNode === range.startContainer && sel.focusOffset === range.startOffset };
+}

@@ -78,6 +78,15 @@ fn plain(md: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The whole reply as one plain line: no code blocks, quotes, heading marks or bullets.
+pub(super) fn plain_line(md: &str) -> String {
+    let words = |b: &String| {
+        let mark = b.split_once(' ').filter(|(m, _)| matches!(*m, "-" | "+" | "*") || (!m.is_empty() && m.bytes().all(|c| c == b'#')));
+        plain(mark.map_or(b.as_str(), |(_, rest)| rest))
+    };
+    blocks(md).iter().map(words).filter(|b| !b.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
 /// Three words or more; Chinese and the like have no spaces, so two of their letters count as a word.
 fn long_enough(s: &str) -> bool {
     let words = s.split(' ').count();

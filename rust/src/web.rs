@@ -224,6 +224,34 @@ fn connection_tokens(h: &HeaderMap) -> Vec<String> {
         .collect()
 }
 
+/// Where Android's Share sends its form (`share_target` in manifest.webmanifest).
+pub const SHARE_PATH: &str = "/share-target";
+/// The most of a shared form that is waited for: a little over the five 25 MB pictures the page takes.
+const SHARE_MAX: usize = 130 * 1024 * 1024;
+
+/// A shared form that reached the server: the page's service worker normally takes it before it leaves the phone. Opens
+/// the board, which says it didn't arrive. The form is thrown away as it comes in, never kept or looked at: an answer
+/// sent before the browser is done sending shows up there as a lost connection.
+pub async fn lost_share<B>(mut body: B) -> Response<Body>
+where
+    B: hyper::body::Body<Data = Bytes> + Unpin,
+{
+    let thrown_away = async {
+        let mut got = 0;
+        while let Some(Ok(f)) = body.frame().await {
+            got += f.data_ref().map_or(0, Bytes::len);
+            if got > SHARE_MAX {
+                break;
+            }
+        }
+    };
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(60), thrown_away).await;
+    let mut r = plain(StatusCode::SEE_OTHER, "");
+    r.headers_mut().insert("location", HeaderValue::from_static("/?share=lost"));
+    r.headers_mut().insert("cache-control", HeaderValue::from_static("no-store"));
+    r
+}
+
 pub fn full(b: Bytes) -> Body {
     Full::new(b).map_err(|never| match never {}).boxed()
 }

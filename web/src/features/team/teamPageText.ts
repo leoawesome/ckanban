@@ -206,8 +206,15 @@ export function placeNote(p: PlaceFacts, clock: (iso: string) => string, now = D
   }
 }
 
-/** "3 of 7" for a place with steps. */
-export const stepText = (p: Pick<PlaceFacts, "step" | "steps">): string | null => (p.steps ? `${Math.min(p.steps, (p.step ?? 0) + 1)} of ${p.steps}` : null);
+/** "3 of 7" for a place with steps: the step a desk is on (the server counts from 1, as the board card does), or how
+ *  many a meeting has done. */
+export const stepText = (p: Pick<PlaceFacts, "step" | "steps">): string | null => (p.steps ? `${Math.min(p.steps, p.step ?? 0)} of ${p.steps}` : null);
+
+/** How many of a place's steps are done, for its edge: the ones before a desk's step, all when it finished on its last. */
+export function stepsDone(p: Pick<PlaceFacts, "kind" | "state" | "step" | "steps">): number {
+  const step = p.step ?? 0;
+  return p.kind === "meeting" || (p.state === "done" && step === p.steps) ? step : Math.max(0, step - 1);
+}
 
 /** Under the places: "2 desks and 2 meetings. Each has its own conversation, so answers in one stay there." */
 export function placesNote(places: Pick<PlaceFacts, "kind">[]): string | null {
@@ -263,7 +270,7 @@ export function handleHint(handle: string, problem: string | null): string {
 
 /** Where a desk being handed over stands. */
 export function deskStepText(i: { status?: string; state?: string; running?: boolean; step?: number | null; steps?: number | null }): string {
-  if (i.steps) return `From step ${Math.min(i.steps, (i.step ?? 0) + 1)} of ${i.steps}`;
+  if (i.steps) return `From step ${Math.min(i.steps, i.step ?? 1)} of ${i.steps}`;
   if (i.running) return "Working now";
   if (i.state === "need") return "Needs your answer";
   if (i.status === "review" || i.state === "done") return "Ready for review";

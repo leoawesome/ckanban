@@ -247,3 +247,12 @@ function upgrade(port: number, headers: Record<string, string>): Promise<string>
     s.write(`GET /api/profiles/${SLUG}/shell?cols=80&rows=24 HTTP/1.1\r\n${Object.entries(h).map(([k, v]) => `${k}: ${v}`).join("\r\n")}\r\n\r\n`);
   });
 }
+
+test("a share that reaches the daemon opens the board; another website's form is refused as any change", async () => {
+  const form = () => { const f = new FormData(); f.append("text", "hi"); f.append("pictures", new File(["x".repeat(8_000_000)], "a.png", { type: "image/png" })); return f; };
+  const send = (origin?: string) => fetch(`${d.url}/share-target`, { method: "POST", body: form(), redirect: "manual", headers: origin ? { origin } : {} });
+  const own = await send(new URL(d.url).origin);
+  expect([own.status, own.headers.get("location")]).toEqual([303, "/?share=lost"]);
+  expect((await send("https://evil.example")).status).toBe(403);
+  expect((await send("null")).status).toBe(403);
+});

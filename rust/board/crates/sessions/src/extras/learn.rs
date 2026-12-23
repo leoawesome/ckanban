@@ -449,6 +449,12 @@ pub fn too_long_note(long: &[String]) -> String {
     )
 }
 
+/// Whether the learning call's answer is one: the JSON it was asked for, also with nothing in it.
+pub fn answered(text: &str) -> bool {
+    let Some(Value::Object(m)) = json_object(text) else { return false };
+    m.is_empty() || ["lessons", "facts"].iter().any(|k| m.get(*k).is_some_and(Value::is_array))
+}
+
 /// `parseLearned`. A rule over the limit comes back as "": it is still listed, so its correction is kept (without
 /// general words) and can come up again.
 pub fn parse_learned(text: &str, ids: &[String], max: usize, keep_empty: bool) -> Option<Vec<Learned>> {
