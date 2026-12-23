@@ -186,7 +186,15 @@ async fn create_ticket(a: &Value, cx: &Ctx) -> R<String> {
     // The AI is named only when it isn't Claude, so a Claude ticket's reply reads as before.
     let ai = s(&tk, "provider").filter(|p| !p.is_empty() && *p != ckanban_board::provider::CLAUDE).map(|p| ckanban_board::provider::provider_name(p).to_string());
     // Who does it, when it is somebody else than the AI by its own name.
-    let who = s(&tk, "teammate").filter(|n| !n.is_empty() && !ckanban_board::provider::known_provider(n)).map(|n| format!("@{n}"));
+    let who = match s(&tk, "teammate").filter(|n| !n.is_empty()) {
+        // A permanent id: the board says its handle. No name when it has none or can't be asked.
+        Some(key) if ckanban_board::team::memory::personal_id(key) && !t(&tk, "tool") => {
+            let runs = cx.client.runs_on(&slug, sh(&tk, "id").as_ref()).await.unwrap_or(Value::Null);
+            s(&runs, "who").and_then(|w| w.strip_prefix('@')).map(str::to_string)
+        }
+        key => key.map(str::to_string),
+    };
+    let who = who.filter(|n| !ckanban_board::provider::known_provider(n)).map(|n| format!("@{n}"));
     // A task's reply names its teammate, model and effort in a sentence of its own.
     let tool = t(&tk, "tool");
     let runs = if tool { format!(" {}", runs_on_text(&tk)) } else { String::new() };

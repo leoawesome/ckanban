@@ -41,6 +41,10 @@ chrono.workspace = true
 # Already in the build (the board's push notifications); same features, so nothing new is compiled.
 aws-lc-rs.workspace = true
 
+[dev-dependencies]
+# A stand-in browser for the browser tools' unit test; already in the build (the browsers crate).
+tokio-tungstenite.workspace = true
+
 [features]
 # Release builds (scripts/build-bin.ts): the built web page (web/dist) goes into the binary (build.rs), as an installed
 # binary has no source folder. A build from source leaves it off and serves web/dist from the folder.

@@ -272,6 +272,27 @@ fn cdp_err(e: CdpError) -> String {
     e.0
 }
 
+/// The longest one `browser_wait_for` waits, in seconds (`time` and `timeout`).
+const WAIT_MAX: f64 = 120.0;
+
+/// How long `browser_wait_for` with only `time` waits, and what it answers: a cut wait says so.
+fn wait_time(asked: f64) -> (f64, String) {
+    let asked = if asked.is_nan() { 0.0 } else { asked.max(0.0) };
+    let secs = asked.min(WAIT_MAX);
+    let n = |x: f64| to_string(&json!(x));
+    let said = if asked > secs { format!("Waited {}s of the {}s you asked for. Call again for the rest.", n(secs), n(asked)) } else { format!("Waited {}s.", n(secs)) };
+    (secs, said)
+}
+
+/// `browser_evaluate` ran out of its 30 seconds.
+const SCRIPT_TOO_LONG: &str = "The script ran longer than 30 seconds, or the page is stuck. It may still be running: look at the page before you repeat a click. To wait, use browser_wait_for.";
+
+/// A script's failure as `browser_evaluate` answers it. Only `Cdp::send`'s time-out gets other words; a closed browser
+/// and the script's own error keep theirs.
+fn script_err(e: String) -> String {
+    if e == "the browser didn't answer Runtime.evaluate in time" { SCRIPT_TOO_LONG.into() } else { e }
+}
+
 impl BrowserMcp {
     fn st(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().expect("state")
@@ -809,7 +830,7 @@ impl BrowserMcp {
                 } else {
                     format!("({f})()")
                 };
-                let v = self.eval30(&call, &s.1).await?;
+                let v = self.eval30(&call, &s.1).await.map_err(script_err)?;
                 let t = match v {
                     None => "undefined".to_string(),
                     Some(v) => pretty1(&v),
@@ -821,19 +842,15 @@ impl BrowserMcp {
                 let s = self.page().await?;
                 let has = |k: &str| a.get(k).is_some();
                 if has("time") && !has("text") && !has("textGone") && !has("selector") {
-                    let mut secs = number(a.get("time"));
-                    if secs.is_nan() {
-                        secs = 0.0;
-                    }
-                    let secs = secs.clamp(0.0, 60.0);
+                    let (secs, said) = wait_time(number(a.get("time")));
                     tokio::time::sleep(Duration::from_secs_f64(secs)).await;
-                    return text(format!("Waited {}s.", to_string(&json!(secs))));
+                    return text(said);
                 }
                 let mut t = number(a.get("timeout"));
                 if t.is_nan() || t == 0.0 {
                     t = 30.0;
                 }
-                let end = Instant::now() + Duration::from_secs_f64(t.clamp(1.0, 120.0));
+                let end = Instant::now() + Duration::from_secs_f64(t.clamp(1.0, WAIT_MAX));
                 let part = |k: &str, f: &dyn Fn(String) -> String| if has(k) { f(q(&Value::String(to_string(&a[k])))) } else { "true".into() };
                 let check = format!(
                     "(() => {{ const t = document.body ? document.body.innerText : \"\";\n  return {}\n    && {}\n    && {}; }})()",
@@ -1230,6 +1247,41 @@ mod tests {
         assert!(turn_refused(&ckanban_board::browsers::board_browsers::not_your_turn("WhatsApp", "wa", false)));
         assert!(turn_refused(&ckanban_board::browsers::board_browsers::not_your_turn("WhatsApp", "wa", true)));
         assert!(turn_refused(ckanban_board::browsers::board_browsers::SIGNING_IN));
+    }
+
+    #[test]
+    fn a_wait_says_when_it_was_cut() {
+        assert_eq!(wait_time(300.0), (120.0, "Waited 120s of the 300s you asked for. Call again for the rest.".into()));
+        assert_eq!(wait_time(120.0), (120.0, "Waited 120s.".into()));
+        assert_eq!(wait_time(8.0), (8.0, "Waited 8s.".into()));
+        assert_eq!(wait_time(2.5), (2.5, "Waited 2.5s.".into()));
+        assert_eq!(wait_time(-1.0), (0.0, "Waited 0s.".into()));
+        assert_eq!(wait_time(f64::NAN), (0.0, "Waited 0s.".into()));
+    }
+
+    /// The real connection's own errors, so a change of its words shows here.
+    #[tokio::test]
+    async fn only_a_script_out_of_time_gets_the_time_out_words() {
+        use futures_util::StreamExt;
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        let (close, closed) = tokio::sync::oneshot::channel::<()>();
+        // Takes calls and never answers, until told to close.
+        tokio::spawn(async move {
+            let mut ws = tokio_tungstenite::accept_async(l.accept().await.unwrap().0).await.unwrap();
+            tokio::select! {
+                _ = async { while ws.next().await.is_some() {} } => {}
+                _ = closed => {}
+            }
+        });
+        let (cdp, _events) = Cdp::connect(port, "/devtools/browser/x").await.unwrap();
+        let run = |t: u64| cdp.send("Runtime.evaluate", json!({}), None, ms(t));
+        assert_eq!(script_err(cdp_err(run(50).await.unwrap_err())), SCRIPT_TOO_LONG);
+        let (gone, _) = tokio::join!(run(10_000), async { close.send(()).unwrap() });
+        let gone = cdp_err(gone.unwrap_err());
+        assert_eq!(gone, "the browser closed the connection");
+        assert_eq!(script_err(gone.clone()), gone);
+        assert_eq!(script_err("Error: boom".into()), "Error: boom");
     }
 
     #[test]

@@ -94,7 +94,7 @@ export interface WhereWords {
 
 /** A list row's right side, as the design words it: free teammates say nothing. */
 export function whereWords(m: MateFacts, clock: (iso: string) => string, now = Date.now()): WhereWords {
-  const needs = m.counts?.needsYou ? `${m.counts.needsYou} needs you` : undefined;
+  const needs = m.counts?.needsYou ? `${m.counts.needsYou} ${m.counts.needsYou === 1 ? "needs" : "need"} you` : undefined;
   if (!m.canWork) return { where: restText(m, clock, now), quiet: true, needs, state: needs ? "choose" : "resting" };
   const parts = placesWords(m);
   if (parts.length) return { where: parts.join(", "), needs, state: needs ? "needs" : "working" };

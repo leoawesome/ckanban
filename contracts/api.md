@@ -1235,7 +1235,8 @@ gpt-6.1-sol offers the efforts low, medium, high; "max" isn't one of them.`). Cl
 check took. Picking another `provider` without a `model`/`effort` drops ones the new AI doesn't offer. A teammate is
 checked only when the request sets it, so a schedule whose teammate went away can still be edited or paused.
 
-List rows of a teammate schedule add `teammateAi: {provider, model, effort}` or
+A teammate schedule's view has `teammateHandle`, the name to show (`teammate` may be a permanent id); left out when the
+teammate is gone or has no handle. List rows of a teammate schedule add `teammateAi: {provider, model, effort}` or
 `teammateGone: true` when it no longer exists (no `teammateAi` then).
 
 ```json

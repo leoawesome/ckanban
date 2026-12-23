@@ -31,21 +31,29 @@ pub const BOARD_NOTES: [&str; 9] = [
 ];
 
 /// A ticket made by a schedule that runs as a teammate (`teammate`, `teammatePrompt`): the teammate's prompt as the
-/// run's instructions. None for every other ticket.
-pub fn teammate_instructions(t: &Tk) -> Option<String> {
-    let name = t.get("teammate").and_then(Value::as_str).filter(|s| !s.is_empty())?;
+/// run's instructions, as `handle` (the saved key is only for routing). None for every other ticket.
+pub fn teammate_instructions(t: &Tk, handle: &str) -> Option<String> {
+    t.get("teammate").and_then(Value::as_str).filter(|s| !s.is_empty())?;
     let prompt = t.get("teammatePrompt").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())?;
-    Some(teammate_words(name, prompt))
+    Some(teammate_words(handle, prompt))
 }
 
+/// `name`: its handle, "" when it has none (`desk_words`).
 pub fn teammate_words(name: &str, prompt: &str) -> String {
-    format!("{}\n\nYour instructions as @{name}:\n\n{prompt}", desk_words(name))
+    let who = if name.is_empty() { String::new() } else { format!(" as @{name}") };
+    format!("{}\n\nYour instructions{who}:\n\n{prompt}", desk_words(name))
 }
 
 /// Who the run is and how the board's teammates work together: short, every ticket run gets it.
+/// `name`: its handle, "" for a deleted teammate or one without a handle, which gets plain words.
 pub fn desk_words(name: &str) -> String {
+    let (head, names) = if name.is_empty() {
+        ("one of the board's teammates".to_string(), "When you name another teammate, use its @name, not the AI behind it.".to_string())
+    } else {
+        (format!("@{name}"), format!("When you name yourself or another teammate, use these names (@{name}), not the AI behind them."))
+    };
     format!(
-        "# You are @{name}\nYou are one of the board's teammates, and this ticket is at your desk: you do its work until the user gives the desk to another teammate, who goes on from this chat. When you name yourself or another teammate, use these names (@{name}), not the AI behind them. Teammates the user asks into this chat only visit: their answers come with their own name, and the work stays yours. A meeting (huddle) is a room of its own where several teammates talk and end with one result. The board keeps what you should remember from the user's corrections; you don't save lessons yourself."
+        "# You are {head}\nYou are one of the board's teammates, and this ticket is at your desk: you do its work until the user gives the desk to another teammate, who goes on from this chat. {names} Teammates the user asks into this chat only visit: their answers come with their own name, and the work stays yours. A meeting (huddle) is a room of its own where several teammates talk and end with one result. The board keeps what you should remember from the user's corrections; you don't save lessons yourself."
     )
 }
 

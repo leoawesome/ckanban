@@ -6,7 +6,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { defaultId, fixtureBot } from "./huddle-bots";
+import { fixtureBot } from "./huddle-bots";
 import { type Daemon, until } from "./daemon";
 import { notLive } from "./files";
 import { startRoomDaemon as startDaemon } from "./huddle-bots";
@@ -686,7 +686,7 @@ describe("schedules group", () => {
     expect(listed).toMatchObject({ name: "Nightly", title: "Nightly {date}", body: "Check.", cron: "0 3 * * *", enabled: true });
     expect((await user.call("list_schedules")).text).toContain(id);
 
-    expect((await user.call("update_schedule", { id, enabled: false })).text).toBe(`Updated: ${id}  [paused]  Nightly: Every day at 03:00 (0 3 * * *); runs as @${defaultId}`);
+    expect((await user.call("update_schedule", { id, enabled: false })).text).toBe(`Updated: ${id}  [paused]  Nightly: Every day at 03:00 (0 3 * * *); runs as @pip`);
     expect((await d.api("GET", `${P}/schedules`)).data.find((s: any) => s.id === id).enabled).toBe(false);
 
     const hist = await user.call("schedule_history", { id });

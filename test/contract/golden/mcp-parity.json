@@ -357,7 +357,7 @@
  },
  {
   "label": "user list_schedules",
-  "value": "{\"name\":\"list_schedules\",\"isError\":false,\"text\":\"Schedules on board par:\\n<id0>  [active]  Nightly: Every day at 03:00 (0 3 * * *); next <time>; runs as @aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa on claude\"}"
+  "value": "{\"name\":\"list_schedules\",\"isError\":false,\"text\":\"Schedules on board par:\\n<id0>  [active]  Nightly: Every day at 03:00 (0 3 * * *); next <time>; runs as @pip on claude\"}"
  },
  {
   "label": "user update_schedule",
@@ -373,11 +373,11 @@
  },
  {
   "label": "user update_schedule",
-  "value": "{\"name\":\"update_schedule\",\"isError\":false,\"text\":\"Updated: <id0>  [active]  Nightly: Every day at 03:00 (0 3 * * *); next <time>; runs as @aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}"
+  "value": "{\"name\":\"update_schedule\",\"isError\":false,\"text\":\"Updated: <id0>  [active]  Nightly: Every day at 03:00 (0 3 * * *); next <time>; runs as @pip\"}"
  },
  {
   "label": "user schedule_history",
-  "value": "{\"name\":\"schedule_history\",\"isError\":false,\"text\":\"<id0>  [active]  Nightly: Every day at 03:00 (0 3 * * *); next <time>; runs as @aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa on claude\\nticket title: Nightly {date}\\nmode: auto, skip while previous runs: yes\\n\\nNew prompt\\n with  space\\n\\nHistory:\\n<time>  updated body by the user\\n    previous body: Do it\\n<time>  created by the user\"}"
+  "value": "{\"name\":\"schedule_history\",\"isError\":false,\"text\":\"<id0>  [active]  Nightly: Every day at 03:00 (0 3 * * *); next <time>; runs as @pip on claude\\nticket title: Nightly {date}\\nmode: auto, skip while previous runs: yes\\n\\nNew prompt\\n with  space\\n\\nHistory:\\n<time>  updated body by the user\\n    previous body: Do it\\n<time>  created by the user\"}"
  },
  {
   "label": "user schedule_history",

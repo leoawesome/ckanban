@@ -38,6 +38,11 @@ pub struct WorkNow {
     ais: HashMap<&'static str, Work>,
 }
 
+/// The handle a run is told as its own; "": the teammate is gone (`there` false) or has none.
+fn told_handle(team: Option<&Who>, key: &str, there: bool) -> String {
+    if there { super::seat::display_handle(team, key) } else { String::new() }
+}
+
 pub type WorkKey = (Option<std::time::Instant>, u64, Option<std::time::SystemTime>);
 
 fn work_now(ais: &[AiInfo]) -> WorkNow {
@@ -88,13 +93,19 @@ impl RunLoop {
     /// The run instructions of the teammate at `t`'s desk: who it is, then the prompt saved on the ticket, else its row's
     /// while it has its own (an AI's own teammate has none until the user writes some).
     pub(super) fn desk_instructions(&self, slug: &str, t: &Tk) -> Option<String> {
-        if t.s("teammate").is_some_and(|n| !n.is_empty()) {
-            return super::prompt::teammate_instructions(t).or_else(|| t.s("teammate").map(super::prompt::desk_words));
+        let who = self.who(slug);
+        let seat = self.at_desk(slug, t);
+        if let Some(key) = t.s("teammate").filter(|n| !n.is_empty()) {
+            // Without a list of teammates (`who` None) nothing says the named one is gone.
+            let (key, there) = seat.as_ref().map_or((key, true), |s| (s.name.as_str(), s.row.is_some()));
+            let handle = told_handle(who.as_deref(), key, there);
+            return super::prompt::teammate_instructions(t, &handle).or_else(|| Some(super::prompt::desk_words(&handle)));
         }
-        let seat = self.at_desk(slug, t)?;
+        let seat = seat?;
+        let handle = told_handle(who.as_deref(), &seat.name, seat.row.is_some());
         Some(match seat.row.as_ref().and_then(own_prompt) {
-            Some(p) => super::prompt::teammate_words(&seat.name, &p),
-            None => super::prompt::desk_words(&seat.name),
+            Some(p) => super::prompt::teammate_words(&handle, p),
+            None => super::prompt::desk_words(&handle),
         })
     }
 
@@ -152,6 +163,34 @@ mod tests {
 
     fn ai(id: &'static str, ready: bool, at_limit: bool) -> AiInfo {
         AiInfo { id, ready, why: None, at_limit, reset_at: at_limit.then(|| "2030-01-01T14:00:00.000Z".to_string()), models: vec![] }
+    }
+
+    #[test]
+    fn a_run_is_told_its_handle_never_the_id() {
+        let row = |v: Value| v.as_object().cloned().unwrap();
+        let (id, bare) = ("c7".repeat(16), "d8".repeat(16));
+        let team = |handle: &str| Who::new(vec![row(json!({ "name": id, "handle": handle })), row(json!({ "name": bare })), row(json!({ "name": "scout" }))], None, None);
+        let first = |w: &Who, key: &str, prompt: Option<&str>| {
+            let handle = told_handle(Some(w), key, w.get(key).is_some());
+            let s = match prompt {
+                Some(p) => crate::runloop::prompt::teammate_words(&handle, p),
+                None => crate::runloop::prompt::desk_words(&handle),
+            };
+            assert!(!s.contains(&id) && !s.contains(&bare) && !s.contains("@,") && !s.contains("@)"), "{s}");
+            s
+        };
+        let w = team("claude");
+        assert!(first(&w, &id, None).starts_with("# You are @claude\n"));
+        let own = first(&w, &id, Some("Be brief."));
+        assert!(own.starts_with("# You are @claude\n") && own.ends_with("\n\nYour instructions as @claude:\n\nBe brief."), "{own}");
+        // Renamed: the new handle. An older board's key is the handle.
+        assert!(first(&team("fox"), &id, None).starts_with("# You are @fox\n"));
+        assert!(first(&w, "scout", None).starts_with("# You are @scout\n"));
+        // Deleted, or without a handle: plain words.
+        for key in [&"e9".repeat(16), &bare, "gone"] {
+            let s = first(&w, key, Some("Be brief."));
+            assert!(s.starts_with("# You are one of the board's teammates\n") && s.ends_with("\n\nYour instructions:\n\nBe brief.") && !s.contains("You are @"), "{s}");
+        }
     }
 
     #[test]

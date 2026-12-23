@@ -114,7 +114,9 @@ fn schedule_line(sc: &Value) -> String {
     if t(sc, "teammate") {
         let gone = if t(sc, "teammateGone") { " (no longer exists: it doesn't run)".to_string() } else { String::new() };
         let ai = get(sc, "teammateAi").filter(|x| js::truthy(Some(x))).map(runs_on_words).map(|w| format!(" on {w}")).unwrap_or_default();
-        bits.push(format!("runs as @{}{gone}{ai}", sh(sc, "teammate")));
+        // `teammate` may be a permanent id, which says nothing to an AI.
+        let who = if t(sc, "teammateHandle") { format!("@{}", sh(sc, "teammateHandle")) } else { "a teammate".into() };
+        bits.push(format!("runs as {who}{gone}{ai}"));
     } else if t(sc, "provider") || t(sc, "effort") {
         let w = runs_on_words(sc);
         bits.push(format!("runs on {w}"));

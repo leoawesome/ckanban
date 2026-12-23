@@ -326,7 +326,8 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   const used = fc ? fc.plan : ticket.planUsed;
   const planFact = cardPlan(used, ai);
   const facts: { key: string; node: ReactNode }[] = [];
-  const taskProgress = fc && !att && working && (desk.state === "plain" || (desk.state === "working" && !ticket.desk?.step && !ticket.stalled)) && taskCount(fc).total
+  // While only its tasks work, its own chat's step is old news: the update line names the task, the words and the bar count tasks.
+  const taskProgress = fc && !att && working && (desk.state === "plain" || (desk.state === "working" && (!ownWorking || (!ticket.desk?.step && !ticket.stalled)))) && taskCount(fc).total
     ? stepsText(fc) : null;
   if (fc && !taskProgress && stepsShown(fc)) facts.push({ key: "steps", node: (
     <span title={workingNames.length ? `Working now:\n${workingNames.join("\n")}` : "No task is working now"}>{stepsText(fc)}</span>
@@ -415,7 +416,8 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   const ask = last?.role === "assistant" && !signIn && (asked || att?.kind === "reply") ? askLine(last.text) : null;
   const needsDetail = question || !asked && att && desk.state === "needs" && desk.note && (att.kind === "blocked" || att.kind === "questions");
   const message = messageLine(ticket);
-  const footDesk = taskProgress ? { ...desk, state: "working" as const, word: "Working", note: taskProgress } : desk;
+  const tasks = fc && taskProgress ? taskCount(fc) : null;
+  const footDesk = tasks ? { ...desk, state: "working" as const, word: "Working", note: taskProgress!, edge: { steps: tasks.total, done: tasks.done, kind: "working" as const } } : desk;
   const stalled = !!limit && !dragging && stallWait(ticket);
   const action = dragging ? null
     : onBack ? <button type="button" className="btn small card-act" onClick={(e) => { e.stopPropagation(); onBack(); }} onPointerDown={stop} onKeyDown={stop}>Bring back</button>

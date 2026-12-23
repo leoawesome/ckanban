@@ -97,6 +97,14 @@ impl Schedules {
         let mut v = s.clone();
         v.insert("summary".into(), cron::describe(st(s, "cron")).into());
         v.insert("active".into(), active.into());
+        // Its teammate's name to show: `teammate` may be a permanent id. Left out when it is gone or has none.
+        if let Some(key) = s.get("teammate").and_then(Value::as_str).filter(|t| !t.is_empty()) {
+            let who = self.team.get().map(|t| t.who(slug));
+            let handle = crate::runloop::seat::display_handle(who.as_deref(), key);
+            if !handle.is_empty() {
+                v.insert("teammateHandle".into(), handle.into());
+            }
+        }
         if js::truthy(s.get("partOf")) {
             v.insert("partOfTitle".into(), self.title_of(slug, st(s, "partOf")).map(Value::from).unwrap_or(Value::Null));
         }

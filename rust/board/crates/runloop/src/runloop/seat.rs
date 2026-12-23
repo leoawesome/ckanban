@@ -75,8 +75,9 @@ impl Seat {
 
 }
 
-/// A permanent key is only for routing. Older boards already use handles as keys.
-pub(super) fn display_handle(team: Option<&Who>, key: &str) -> String {
+/// A teammate's handle by its key; "" when it is gone or has none. A permanent key is only for routing. Older boards
+/// already use handles as keys.
+pub fn display_handle(team: Option<&Who>, key: &str) -> String {
     let handle = if crate::team::memory::personal_id(key) {
         team.and_then(|w| w.get(key)).and_then(|r| r.get("handle")?.as_str()).unwrap_or("")
     } else {

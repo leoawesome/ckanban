@@ -58,6 +58,10 @@ describe("the list", () => {
     const w = whereWords(mate("a", { counts: { desks: 2, visiting: 0, meetings: 2, tasks: 0, needsYou: 0 } }), clock, NOW);
     expect(JSON.stringify(w)).toContain("2 desks, 2 meetings");
   });
+  test("one needs you, two need you", () => {
+    const needs = (needsYou: number) => whereWords(mate("a", { counts: { desks: 2, visiting: 0, meetings: 0, tasks: 0, needsYou } }), clock, NOW).needs;
+    expect([0, 1, 2].map(needs)).toEqual([undefined, "1 needs you", "2 need you"]);
+  });
 });
 
 describe("a teammate's page", () => {

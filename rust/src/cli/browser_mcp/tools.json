@@ -160,7 +160,7 @@
  },
  {
   "name": "browser_evaluate",
-  "description": "Run a JavaScript function in the page and get its result as JSON, e.g. \"() => document.title\". With ref, the function gets that element: \"(el) => el.innerText\".",
+  "description": "Run a JavaScript function in the page and get its result as JSON, e.g. \"() => document.title\". With ref, the function gets that element: \"(el) => el.innerText\". The function has 30 seconds. To wait, use browser_wait_for.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -183,7 +183,7 @@
  },
  {
   "name": "browser_wait_for",
-  "description": "Wait until text shows on the page, text is gone, or a CSS selector matches (up to timeout seconds, default 30, at most 120); or just wait time seconds. Use this, not a fixed delay, for slow pages like WhatsApp Web.",
+  "description": "Wait until text shows on the page, text is gone, or a CSS selector matches (up to timeout seconds, default 30); or just wait time seconds. Both take at most 120 seconds. Use this, not a fixed delay, for slow pages like WhatsApp Web.",
   "inputSchema": {
    "type": "object",
    "properties": {
