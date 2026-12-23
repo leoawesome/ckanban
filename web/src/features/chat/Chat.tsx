@@ -13,7 +13,7 @@ import { taskStart, TASK_START_HINT } from "../ticket/taskStart";
 import { revealPassage } from "../chatsearch/passage";
 import { finishJump, pendingJump, useChatJump } from "../chatsearch/chatJump";
 import {
-  api, NotStarted, onReconnect, subscribe, type Huddle, type MeetingResult, type OutputFile, type QueuedMessage, type SessionEntry, type Ticket,
+  api, NotStarted, onReconnect, subscribe, type Huddle, type MeetingResult, type OutputFile, type QueuedMessage, type SessionEntry, type TryIt, type Ticket,
 } from "../../lib/api";
 import { HuddleCard } from "../huddle/HuddleCard";
 import { HuddleDigest } from "../huddle/HuddleDigest";
@@ -70,6 +70,7 @@ import { blankReply, replyText, simplifiable } from "../ticket/simplifyText";
 import { ChatTeammate, ErrorTurn, LIVE_THINKING, LetterAvatar, ReplyActions, ReplyAnnouncer, StepsLine, TimeDivider, Turn, WorkingRow, useWorkingRing } from "./ConvTurn";
 import { DoneCheckCard } from "./DoneCheckCard";
 import { TryItCard } from "./TryItCard";
+import { changedWith } from "./filePaths";
 import { IdeasCard } from "../ideas/IdeasCard";
 import { SnippetOfferCard } from "./SnippetOfferCard";
 import { SendAll, SendCard } from "./SendCard";
@@ -734,13 +735,15 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
     if (b.kind !== "entry") return [...base, b.kind, ...b.items];
     const e = b.e;
     if (CARDS.some((k) => e[k]) || e.mockups || e.unreadable) return null;
-    if (e.kind === "board" && e.handoff) return [...base, e, ticket.desk?.undo?.at, ...(foldedTries.get(blocks.indexOf(b)) ?? []).map((t) => t.at)];
+    if (e.kind === "board" && e.handoff) return [...base, e, ticket.desk?.undo?.at, ...(foldedTries.get(blocks.indexOf(b)) ?? []).map((t) => t.at),
+      // What its "Try this" cards link to.
+      ...(foldedTries.has(blocks.indexOf(b)) ? [files, ticket.outputDir, runUndo.runs.map((r) => r.id).join()] : [])];
     if (e.kind === "board" || e.commandOutput || e.peer?.automation || e.peer?.outside) return [...base, e];
     if (e.huddleId) return [...base, e, !!onOpenHuddle];
     if (e.peer?.ticketId) return [...base, e, ticketById.get(e.peer.ticketId)?.title];
     if (e.role === "user") return [...base, e, actionsOff, ticket.title, counts.textAfter[b.index], commands, b === seenBlock, claude, caps.rewind];
-    const files = cards.get(e.uuid);
-    return [...base, e, simpler.sig(e.uuid), files ? files.map((f) => `${f.name}:${f.size}`).join("|") : "",
+    const mine = cards.get(e.uuid);
+    return [...base, e, simpler.sig(e.uuid), mine ? mine.map((f) => `${f.name}:${f.size}:${f.updatedAt}`).join("|") : "",
       !!ticket.canCopyFile, !!onOpenOutput];
   };
   /** One block of the conversation; old = copied history of a branched ticket (shown dimmed); l: its place in its turn. */
@@ -779,7 +782,7 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
           }
           const e = b.e;
           if (e.kind === "board" && e.handoff) {
-            return <CarriedOn key={e.uuid} slug={slug} ticket={ticket} entry={e} old={old} tries={foldedTries.get(blocks.indexOf(b))} onError={latestError} />;
+            return <CarriedOn key={e.uuid} slug={slug} ticket={ticket} entry={e} old={old} tries={foldedTries.get(blocks.indexOf(b))?.map(tryCard)} onError={latestError} />;
           }
           if (e.kind === "board" && e.undone) return <UndoneTurn key={e.uuid} slug={slug} ticketId={ticket.id} entry={e} old={old} />;
           if (e.kind === "board" && e.wake) return <WakeNote key={e.uuid} entry={e} old={old} />;
@@ -931,7 +934,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
                 </div>
               )}
               {!!cards.get(e.uuid)?.length && (
-                <ChatFiles files={cards.get(e.uuid)!} canCopy={!!ticket.canCopyFile} onOpen={(n) => latest.current.onOpenOutput?.(n)}
+                <ChatFiles files={cards.get(e.uuid)!} canCopy={!!ticket.canCopyFile}
+                  pictureUrl={(f) => `${api.outputUrl(slug, ticket.id, f.name)}?v=${encodeURIComponent(f.updatedAt)}`} onOpen={(n) => latest.current.onOpenOutput?.(n)}
                   onCopy={(n) => copyFile(slug, ticket.id, n)} onDownload={(n) => downloadFile(slug, ticket.id, n)} />
               )}
               {e.unreadable && (
@@ -1010,7 +1014,8 @@ export function Chat({ slug, ticket, tickets, onOpenTicket, onOpenTasks, onOpenO
   // An earlier chat's own "Try this" goes inside it (EarlierChat), not loose before it.
   const foldAt = new Set(blocks.flatMap((b, i) => (b.kind === "entry" && b.e.kind === "board" && b.e.handoff ? [i] : [])));
   const { main: triesAt, folded: foldedTries } = splitFolded(placeByTime(ticket.tryIts ?? [], blockAts, page, ready), foldAt);
-  const tryView = (i: number) => triesAt.get(i)?.map((t) => <TryItCard key={`try-${t.at}`} item={t} />);
+  const tryCard = (t: TryIt) => <TryItCard key={`try-${t.at}`} item={t} outputs={files} outputDir={ticket.outputDir} changed={changedWith(t.at, runUndo.runs)} />;
+  const tryView = (i: number) => triesAt.get(i)?.map(tryCard);
   // Each run's "Ideas Claude didn't act on", after that run's last reply.
   const ideasAt = placeByTime(ideaGroups(ticket.ideas ?? []), blockAts, page, ready);
   const ideasView = (i: number) => ideasAt.get(i)?.map((g) => (

@@ -3,7 +3,7 @@
 Teammates, squads and memory: the Team page (`Team.tsx`), the Memory page (`MemoryPage.tsx`), and the teammate and squad cards in the chat. Both are full pages that `app/App.tsx` puts in the board's place; neither is a side panel.
 
 The Team page has three tabs (saved in `ckanban.team.view`):
-- **Defaults** uses the settings editor to change the shared choices or one board at a time.
+- **Defaults** uses the settings editor to change the shared choices or one board at a time. It starts on All boards; Board settings opens it on This board (`board` in `TeamRequest`).
 - **Teammates**: a card each (`TeammateList.tsx`: default first, then A to Z; All, Busy and Resting; Find from 13 teammates). A card opens the teammate at full width (`TeammatePage.tsx`: head with Chat and Start a meeting, Right now, How it works, Routines, Jobs, Meetings, Access and activity, Make default, Delete); a shared teammate's own parts are in `BotProfile.tsx`. The cards stay mounted out of sight, so going back finds the same scroll and keyboard place. When no AI is signed in it shows "Nobody can work yet" with a Sign in row per AI.
 - **Squads**: `../huddle/HuddleTemplates.tsx` (each squad's purpose and faces, a sheet with who is in it, Start a meeting, Edit or Copy to change, Reset or Delete), then past meetings (`../huddle/HuddleList`), which used to be the Huddles segment.
 

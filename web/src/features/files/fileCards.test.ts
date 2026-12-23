@@ -45,8 +45,32 @@ test("a main ticket's status files never show under a reply (Where we are pins t
   const entries = [e("u1", "2026-10-06T10:00:00Z", "user"), e("a1", "2026-10-06T10:00:05Z", "assistant")];
   const files = [f("status.json", "2026-10-06T10:00:02Z"), f("status.md", "2026-10-06T10:00:03Z"), f("plan.md", "2026-10-06T10:00:04Z")];
   expect(filesByReply(entries, files, STATUS_FILES).get("a1")?.map((x) => x.name)).toEqual(["plan.md"]);
-  // Other tickets keep them: a status.md Claude wrote there is its own file.
-  expect(filesByReply(entries, files).get("a1")?.map((x) => x.name)).toEqual(["plan.md", "status.json", "status.md"]);
+  // On another ticket the pair is the same board copy (it was a main ticket once), but a status.md alone is the AI's own file.
+  expect(filesByReply(entries, files).get("a1")?.map((x) => x.name)).toEqual(["plan.md"]);
+  expect(filesByReply(entries, files.slice(1)).get("a1")?.map((x) => x.name)).toEqual(["plan.md", "status.md"]);
+});
+
+const one = [e("u1", "2026-10-06T10:00:00Z", "user"), e("a1", "2026-10-06T10:00:30Z", "assistant")];
+const at = "2026-10-06T10:00:10Z";
+
+test("the AI's own notes never show under a reply, only at the top level and by their exact names", () => {
+  const names = (list: string[]) => filesByReply(one, list.map((n) => f(n, at))).get("a1")?.map((x) => x.name);
+  expect(names(["notes.md", "saved-changes.md"])).toBeUndefined();
+  expect(names(["notes.md", "price.pdf"])).toEqual(["price.pdf"]);
+  expect(names(["meeting/notes.md", "my-notes.md", "Notes.md", "notes.txt"])).toHaveLength(4);
+});
+
+test("a picture send_file already put in the chat isn't listed again, unless it changed after or its name is shared", () => {
+  const shot = (text: string) => ({ ...e("s1", "2026-10-06T10:00:20Z", "assistant"), text });
+  const link = "/api/attachments/0123456789abcdef0123456789abcdef.png";
+  const run = (text: string, files: ReturnType<typeof f>[]) => filesByReply([one[0], shot(text), one[1]], files).get("a1")?.map((x) => x.name) ?? [];
+  expect(run(`Here it is\n\n![shot.png](${link})`, [f("shot.png", at)])).toEqual([]);
+  expect(run(`![shot.png](${link})`, [f("shot.png", "2026-10-06T10:00:25Z")])).toEqual(["shot.png"]);
+  expect(run(`![shot.png](${link})`, [f("a/shot.png", at), f("b/shot.png", at)])).toHaveLength(2);
+  expect(run("I saved shot.png", [f("shot.png", at)])).toEqual(["shot.png"]);
+  // The one sent in an earlier turn says nothing about this turn's file.
+  const later = [one[0], shot(`![shot.png](${link})`), e("u2", "2026-10-06T11:00:00Z", "user"), e("a2", "2026-10-06T11:00:30Z", "assistant")];
+  expect(filesByReply(later, [f("shot.png", "2026-10-06T11:00:10Z")]).get("a2")).toHaveLength(1);
 });
 
 test("a paused step's line says when it resumes", async () => {

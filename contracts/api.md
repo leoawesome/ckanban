@@ -2673,8 +2673,9 @@ Prefix `/api/profiles/:slug/tickets/:id`.
 - `GET /api/cron/preview` answers 200 with `valid: false` and an `error` field for a bad or empty expression.
 - `POST /api/huddles/:hid/generic-squad` always answers 200, with any failure in its `error` field.
 - `POST /api/bug-report` answers 201 when an issue was filed and 200 otherwise (the result says why).
-- `PATCH /api/profiles/:slug` doesn't check `path` (a missing folder is saved) or `name` (an empty name is saved);
-  only `POST` checks them.
+- `PATCH /api/profiles/:slug` doesn't check `name` (an empty name is saved); only `POST` does. A changed `path` is
+  checked as `POST` does (`~` expands, spaces around it go, 400 not a directory); the saved one sent back passes also
+  when that folder has gone since.
 - `DELETE .../follow-up` answers 200 also when there is no follow-up to stop.
 - Status codes for similar actions differ: `POST .../chat`, `queued` POST, `key-cards`, `connect-cards`, `follow-up/now`,
   `limit` continue, `pr/send-failures` and `pr/resolve-conflicts` answer 202; `pr/merge`, `stall`,

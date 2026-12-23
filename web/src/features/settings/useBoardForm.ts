@@ -28,6 +28,8 @@ export function useBoardForm(profile: Profile | null, inherited?: TaskModels | n
   const [name, setName] = useState(profile?.name ?? "");
   const [nameTouched, setNameTouched] = useState(!isNew);
   const [path, setPath] = useState(profile?.path ?? "");
+  /** Why the server refused the folder on Save; goes once the folder changes. */
+  const [pathErr, setPathErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [model, setModel] = useState(profile?.model ?? "");
@@ -107,6 +109,7 @@ export function useBoardForm(profile: Profile | null, inherited?: TaskModels | n
   const choose = (p: string) => {
     setPath(p);
     setErr(null);
+    setPathErr(null);
     setPickErr(false);
     if (!nameTouched) setName(folderName(p));
   };
@@ -185,9 +188,11 @@ export function useBoardForm(profile: Profile | null, inherited?: TaskModels | n
   const changed = changes(opened, fields);
   /** After a save: what is in the form now is what is saved. A file typed but not added was saved (copyFilesNow), so
    *  it moves into the list as a chip. */
-  const markSaved = (savedTasks: TaskModels) => {
+  const markSaved = (savedTasks: TaskModels, savedPath = path) => {
     setTasks(meaningful(savedTasks));
-    setOpened(fieldsFor(meaningful(savedTasks)));
+    // The server writes "~" out.
+    setPath(savedPath);
+    setOpened({ ...fieldsFor(meaningful(savedTasks)), path: { ...fields.path, value: savedPath } });
     if (newFile.trim()) addFile();
   };
   /** Changes whenever any setting in the form changes (Board settings clears a save error then). */
@@ -195,7 +200,7 @@ export function useBoardForm(profile: Profile | null, inherited?: TaskModels | n
   const dirty = !saving && changed.count > 0;
 
   return {
-    isNew, name, typeName, nameTouched, path, choose, browse, picking, pickErr, saving, setSaving, err, setErr,
+    isNew, name, typeName, nameTouched, path, choose, browse, picking, pickErr, pathErr, setPathErr, saving, setSaving, err, setErr,
     model, setModel, effort, setEffort, ultracode, setUltracode, claudeModel, claude,
     tasks, tasksDefault, setTaskWho, setTaskStep, resetTasks, resetTask,
     boardAi, setBoardAi, aiDefaults, setAiDefaults, helperAis, setHelperAis,

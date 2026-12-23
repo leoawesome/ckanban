@@ -2,7 +2,7 @@ import { useDeskName } from "../ticket/DeskName";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, copy, isArtifactLink, safeHref, subscribe, type OutputFile, type Ticket, type TicketLink } from "../../lib/api";
-import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, CopyIcon, ExternalIcon, FileCodeIcon, FileIcon, FileImageIcon, FileTextIcon, LinkIcon } from "../../components/icons";
+import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, CopyIcon, ExternalIcon, LinkIcon } from "../../components/icons";
 import { fullTime, timeAgo } from "../../lib/time";
 import { useNow } from "../../hooks/useNow";
 import { baseName, BINARY, dragFile, HTML, IMAGE, MARKDOWN } from "../../lib/share";
@@ -15,6 +15,8 @@ import { browserStore } from "../../lib/drafts";
 import { type FormPreview, isPicked, pickFromPreview, previewOptions, flipTo } from "../ticket/formPreview";
 import { DesignPickBar } from "../ticket/DesignPickBar";
 import { findOutput } from "./outputFind";
+import { isAutoPicture } from "./fileCards";
+import { fileIcon } from "./fileIcon";
 import { Markdown } from "../chat/Transcript";
 
 function kb(n: number): string {
@@ -83,18 +85,14 @@ export function featuredFiles(files: OutputFile[]): OutputFile[] {
   return out;
 }
 
+/** The closed group for pictures the board's browser took: a key no folder can have (paths never start with "/"). */
+const AUTO_GROUP = "/auto";
+const notAuto = (f: OutputFile) => !isAutoPicture(f.name);
+
 /** Keep in step with the `@container (max-width: 640px)` rules for .outputs in styles.css. */
 const NARROW = 640;
 
 const PDF = /\.pdf$/i;
-
-function fileIcon(name: string) {
-  if (IMAGE.test(name) || /\.svg$/i.test(name)) return <FileImageIcon />;
-  if (HTML.test(name)) return <FileCodeIcon />;
-  if (PDF.test(name)) return <FileTextIcon />;
-  if (BINARY.test(name)) return <FileIcon />;
-  return <FileTextIcon />;
-}
 
 const escapeAttr = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -268,8 +266,8 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
     const names = new Set(fs.map((f) => f.name));
     setOpen((cur) => (cur && names.has(cur) ? cur : null)
       ?? (asked.current ? findOutput(names, asked.current) ?? asked.current : null)
-      ?? featuredFiles(fs).find((f) => REPORT.test(baseName(f.name)))?.name
-      ?? fs.slice().sort((a, b) => depthOf(a.name) - depthOf(b.name)).find((f) => MARKDOWN.test(f.name))?.name ?? fs[0]?.name ?? null);
+      ?? featuredFiles(fs.filter(notAuto)).find((f) => REPORT.test(baseName(f.name)))?.name
+      ?? fs.slice().sort((a, b) => depthOf(a.name) - depthOf(b.name)).find((f) => MARKDOWN.test(f.name))?.name ?? (fs.find(notAuto) ?? fs[0])?.name ?? null);
   };
 
   useEffect(() => { load(); }, [slug, ticketId]);
@@ -297,13 +295,14 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
 
   const needle = filter.trim().toLowerCase();
   const shown = useMemo(() => (files && needle ? files.filter((f) => f.name.toLowerCase().includes(needle)) : files ?? []), [files, needle]);
-  const tree = useMemo(() => buildTree(shown), [shown]);
+  const tree = useMemo(() => buildTree(shown.filter(notAuto)), [shown]);
+  const autos = useMemo(() => shown.filter((f) => !notAuto(f)).sort((a, b) => a.name.localeCompare(b.name)), [shown]);
   // The selected file's folders always stay open; while filtering every match is visible.
-  const forcedOpen = useMemo(() => new Set(open ? ancestors(open) : []), [open]);
-  const featured = useMemo(() => featuredFiles(files ?? []), [files]);
+  const forcedOpen = useMemo(() => new Set(open ? (isAutoPicture(open) ? [AUTO_GROUP] : ancestors(open)) : []), [open]);
+  const featured = useMemo(() => featuredFiles((files ?? []).filter(notAuto)), [files]);
   // A long list with folders starts with its folders shut; "Reports and recent" sits above them.
   const shutByDefault = featured.length > 0;
-  const isOpen = (path: string) => !!needle || forcedOpen.has(path) || shutByDefault === flipped.has(path);
+  const isOpen = (path: string) => !!needle || forcedOpen.has(path) || (shutByDefault || path === AUTO_GROUP) === flipped.has(path);
   const toggle = (path: string) => setFlipped((c) => {
     const next = new Set(c);
     if (next.has(path)) next.delete(path); else next.add(path);
@@ -311,7 +310,7 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
   });
 
   const readerOn = narrow && reading && !!open && !!files && (!!current || missing);
-  const order = useMemo(() => flatten(tree), [tree]);
+  const order = useMemo(() => [...flatten(tree), ...autos.map((f) => f.name)], [tree, autos]);
   const at = open ? order.indexOf(open) : -1;
   const closeReader = () => {
     setReading(false);
@@ -367,16 +366,20 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
   if (!files.length && !missing) return withLinks(<div className="muted">No output files yet. Research and writing tasks save their report here.</div>);
 
   const pad = (depth: number) => ({ paddingLeft: `calc(var(--sp-3) + ${depth} * var(--sp-4))` });
+  /** A folder's row, or the automatic pictures' one: a tap opens or shuts it. */
+  const groupRow = (key: string, title: string, name: string, count: number, depth: number) => (
+    <button className="tree-row" style={pad(depth)} title={title} role="treeitem" aria-expanded={isOpen(key)}
+      disabled={!!needle || forcedOpen.has(key)} onClick={() => toggle(key)}>
+      <span className="tree-caret" aria-hidden>{isOpen(key) ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}</span>
+      <span className="tree-dir output-name">{name}</span>
+      <span className="output-count muted small">{count}</span>
+    </button>
+  );
   const renderFolder = (d: Folder, depth: number): React.ReactNode => (
     <>
       {d.folders.map((s) => (
         <div key={s.path} role="none">
-          <button className="tree-row" style={pad(depth)} title={s.path} role="treeitem" aria-expanded={isOpen(s.path)}
-            disabled={!!needle || forcedOpen.has(s.path)} onClick={() => toggle(s.path)}>
-            <span className="tree-caret" aria-hidden>{isOpen(s.path) ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}</span>
-            <span className="tree-dir output-name">{s.name}</span>
-            <span className="output-count muted small">{s.count}</span>
-          </button>
+          {groupRow(s.path, s.path, s.name, s.count, depth)}
           {isOpen(s.path) && <div role="group">{renderFolder(s, depth + 1)}</div>}
         </div>
       ))}
@@ -483,7 +486,15 @@ function TicketOutputs({ slug, ticket, onCount, focus, onOpenFile, from = null, 
         )}
         <nav className="file-tree output-files" aria-label="Outputs" role="tree">
           {featuredGroup}
-          {shown.length ? renderFolder(tree, 0) : <div className="tree-note muted small">{files.length ? "No matches" : "No output files yet"}</div>}
+          {shown.length ? <>
+            {renderFolder(tree, 0)}
+            {autos.length > 0 && (
+              <div role="none">
+                {groupRow(AUTO_GROUP, "Pictures the board's browser took while the AI worked", "Pictures taken while working", autos.length, 0)}
+                {isOpen(AUTO_GROUP) && <div role="group">{autos.map((f) => fileRow(f, 1, true))}</div>}
+              </div>
+            )}
+          </> : <div className="tree-note muted small">{files.length ? "No matches" : "No output files yet"}</div>}
         </nav>
       </div>
       {!narrow && view}

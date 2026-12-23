@@ -2,7 +2,7 @@
 // summary in the side list, the unsaved-change count and the footer's lines. Plain helpers, no React, so tests can
 // import them.
 import { PROVIDERS, TASK_ROWS, type ProviderId, type TaskModels } from "../../lib/models";
-import { rowKey } from "./taskWho";
+import { rowCounts, rowKey } from "./taskWho";
 
 export type SectionId = "general" | "ai" | "tasks" | "work" | "checks";
 
@@ -80,6 +80,48 @@ export interface FieldProblem { section: SectionId; text: string }
 
 /** The footer's line for the first problem: "Fix the stalled-run time in Checks and limits." */
 export const problemText = (p: FieldProblem): string => `${p.text} in ${sectionName(p.section)}.`;
+
+/** What the folder field says when the server refused the folder on Save; null for any other refusal. */
+export function folderRefusal(message: string): string | null {
+  const missing = /^path is not a directory: (.*)$/s.exec(message);
+  if (missing) return `There is no folder at ${missing[1]}. Choose one that exists.`;
+  return /already uses this folder/.test(message) ? message : null;
+}
+export const FOLDER_NOTE = "Nothing was saved. Fix the folder, then save again.";
+
+/** The values in the page's two folds, as the form has them now. */
+export interface FoldValues extends Pick<BoardValues, "copyFiles" | "setupCommand" | "cleanupCommand" | "doneCheck" | "reviewText" | "stallText" | "freshText" | "ultracode"> {
+  detected: { copyFiles: string[]; setupCommand: string } | null;
+  huddleProvider: ProviderId;
+  /** null: that row isn't shown on this board. */
+  helperProvider: ProviderId | null;
+}
+
+/** Which folds hold a setting that differs from its default, so they open by themselves. What the board found in the
+ *  folder by itself (files, setup command) is that setting's default. */
+export function foldsHold(v: FoldValues): { copy: boolean; checks: boolean } {
+  return {
+    copy: JSON.stringify(unordered(v.copyFiles)) !== JSON.stringify(unordered(v.detected?.copyFiles ?? []))
+      || v.setupCommand.trim() !== (v.detected?.setupCommand ?? "").trim() || !!v.cleanupCommand.trim(),
+    checks: !!v.doneCheck.trim() || v.reviewText.trim() !== "400" || v.stallText.trim() !== "20" || !!v.freshText.trim()
+      || v.ultracode || v.huddleProvider !== "claude" || (v.helperProvider ?? "claude") !== "claude",
+  };
+}
+
+/** The "Teammates and models" row: `who` new tickets start with, `also` what else this board sets itself. */
+export interface TeamLine { who: string; also: string | null }
+
+/** `name`: the default teammate as shown ("@pip"), null without one. `own`: this board picked it itself. */
+export function teamLine(name: string | null, own: boolean, set: { tasks: TaskModels; small: boolean; models: boolean }): TeamLine {
+  const what = [
+    ...TASK_ROWS.filter(({ kind }) => rowCounts(set.tasks[kind])).map((r) => r.label),
+    ...(set.small ? ["Small jobs"] : []), ...(set.models ? ["Models"] : []),
+  ];
+  return {
+    who: name ? `${name}, ${own ? "set for this board" : "same as all boards"}` : "Nobody picked for new tickets yet",
+    also: what.length ? `${own ? "Also set" : "Set"} for this board: ${what.join(", ")}.` : null,
+  };
+}
 
 // The side list's one-line summaries, from the values in the form now (saved or not).
 

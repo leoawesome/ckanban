@@ -1,4 +1,5 @@
-// Board settings and Team use the same exception editor. Only Team can write shared choices.
+// Board settings (the page of one board) and Team's Defaults (who does what, for all boards or one) are two forms over the
+// same saved settings, with one Save each. Board settings has one row about teammates that opens Team.
 import { Select } from "../../components/Select";
 import { useEffect, useRef, useState } from "react";
 import { api, type Profile } from "../../lib/api";
@@ -9,14 +10,17 @@ import { usePhone } from "../../hooks/usePhone";
 import { useDiscardAsk } from "../../hooks/useDiscardAsk";
 import { Modal, ModalCancel } from "../../components/Modal";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
-import { aisInUse } from "./AiSection";
-import { AiSection } from "./AiSection";
-import { GeneralSection } from "./GeneralSection";
-import { WorkSection } from "./WorkSection";
+import { AiSection, aisInUse } from "./AiSection";
+import { BoardAiGroups, backupAi } from "./BoardAiGroups";
+import { DeleteGroup, GeneralSection } from "./GeneralSection";
+import { CopySection, WorkSection } from "./WorkSection";
 import { ChecksSection } from "./ChecksSection";
 import { TasksGroup, useBoardTeammates } from "./TasksGroup";
 import { useBoardForm } from "./useBoardForm";
-import { IDLE_NOTE, problemText, SAVED_NOTE, SAVED_SHOW_MS, unsavedText } from "./boardSettingsText";
+import { Fold, Group } from "./settingsParts";
+import { TeamRow } from "./WhoRows";
+import { botNames } from "../../hooks/botNames";
+import { FOLDER_NOTE, folderRefusal, foldsHold, IDLE_NOTE, problemText, SAVED_NOTE, SAVED_SHOW_MS, teamLine, unsavedText } from "./boardSettingsText";
 
 type Defaults = Awaited<ReturnType<typeof api.teamDefaults>>;
 type BoardProps = {
@@ -26,16 +30,18 @@ type BoardProps = {
   /** Saved: the window stays open and says so; the board reloads its list of boards. */
   onSaved: (p: Profile, starterChanged?: boolean) => void;
   onDeleted: () => void;
-  /** Close and open this teammate in the Team screen. */
-  onOpenTeam?: (name: string) => void;
+  /** Open Team's Defaults on this board. */
+  onOpenTeam?: () => void;
 };
 
 export function BoardSettingsDialog(props: BoardProps) {
   return <SettingsPage {...props} />;
 }
 
-export function TeamDefaults({ slug, reload, onDirty }: { slug: string; reload: () => void; onDirty: (v: boolean) => void }) {
-  const [scope, setScope] = useState("");
+/** `scope`: the board whose own choices show; "" is all boards. */
+export function TeamDefaults({ slug, scope, onScope: setScope, reload, onDirty }: {
+  slug: string; scope: string; onScope: (scope: string) => void; reload: () => void; onDirty: (v: boolean) => void;
+}) {
   const [boards, setBoards] = useState<Profile[]>([]);
   const [dirty, setDirty] = useState(false);
   const [boardError, setBoardError] = useState("");
@@ -145,8 +151,8 @@ function Editor({ data, page }: { data: Defaults; page: BoardProps | TeamProps }
         if (!shared) savedProfile.current = result as Profile;
         // The server can merge edits by other people. Show the merged rows
         // and compare the next edit against exactly what is now visible.
-        savedFields.current = { ...body, taskModels: result.taskModels ?? null };
-        f.markSaved(result.taskModels ?? {});
+        savedFields.current = { ...body, taskModels: result.taskModels ?? null, ...(shared ? {} : { path: (result as Profile).path }) };
+        f.markSaved(result.taskModels ?? {}, shared ? undefined : (result as Profile).path);
         savedGroups.push(saving);
         onSaved(savedProfile.current);
       }
@@ -172,6 +178,9 @@ function Editor({ data, page }: { data: Defaults; page: BoardProps | TeamProps }
       }
       setJustSaved(true);
     } catch (err: any) {
+      const folder = embedded ? null : folderRefusal(err.message);
+      f.setPathErr(folder);
+      if (folder) return f.setErr(FOLDER_NOTE);
       const saved = savedGroups.map(group => `${group} saved. `).join("");
       f.setErr(`${saved}${saving} could not be saved. ${err.message}`);
     } finally {
@@ -186,21 +195,41 @@ function Editor({ data, page }: { data: Defaults; page: BoardProps | TeamProps }
   const pane = useRef<HTMLDivElement>(null);
   useKeepFocusVisible(pane, footShown);
   const scopedTeam = shared && team.list ? { ...team, list: { ...team.list, default: core, teammates: team.list.teammates.filter(m => m.shared) } } : team;
+  const holds = foldsHold({ ...f, copyFiles: f.newFile.trim() ? [...f.copyFiles, f.newFile] : f.copyFiles,
+    huddleProvider: f.helperAis.huddleProvider, helperProvider: backupAi(team.list) ? f.helperAis.helperProvider : null });
+  const starts = team.list?.default ?? "";
+  const line = teamLine(starts ? `@${botNames(team.list)(starts)}` : null, savedCore ? !!team.list?.boardOverride : !!starts, {
+    tasks: f.tasks, small: !!board.teammateJobs?.small,
+    models: !!f.model || !!f.effort || Object.values(f.aiDefaults).some((v) => !!v.model || !!v.effort),
+  });
   const form = (
       <form className="bset-form" onSubmit={save}>
         <div ref={pane} className="bset-pane" {...(f.saving ? { inert: "" } : {})}>
           <div className="bset-content">
-            {!embedded && <>
-              <GeneralSection f={f} ticketCount={ticketCount} onDelete={() => setConfirmDelete(true)} />
+            {!embedded ? <>
+              <GeneralSection f={f} />
               <WorkSection f={f} />
-              <ChecksSection f={f} slug={profile.slug} shown />
-            </>}
-            <h3 className="bset-heading">{shared ? "Settings for all boards" : embedded ? `Settings for ${board.name}` : "Settings for this board"}</h3>
+              <Group title="Team">
+                <TeamRow line={team.list ? line : { who: team.failed ? "Couldn't load the teammates." : "Loading…", also: null }}
+                  mate={team.list?.teammates.find((m) => m.name === starts) ?? null} problem={team.list?.defaultProblem} onChange={page.onOpenTeam} />
+              </Group>
+              <Fold title="Getting each copy ready" inside="Files to copy, setup command, cleanup command" holds={holds.copy}>
+                <CopySection f={f} />
+              </Fold>
+              <Fold title="Checks and limits" inside="Done check, big changes, stalled runs, long chats, Ultracode, meetings" holds={holds.checks}
+                error={f.problems.find((p) => p.section === "checks")?.text}>
+                <ChecksSection f={f} slug={profile.slug} />
+                <BoardAiGroups f={f} mates={team.list} />
+              </Fold>
+              <DeleteGroup ticketCount={ticketCount} onDelete={() => setConfirmDelete(true)} />
+            </> : <>
+            <h3 className="bset-heading">{shared ? "Settings for all boards" : `Settings for ${board.name}`}</h3>
             <p className="bset-sec-intro">{shared ? "Every board uses these unless it has its own. Existing tickets keep their teammates."
               : "A choice that says Same as all boards follows changes made for all boards. Existing tickets keep their teammates."}</p>
             <AiSection shared={shared} defaults={data.shared} small={small} setSmall={setSmall} sharedSmall={data.small}
-              core={core} local={local} onCore={setCorePick} starter={starter} onStarter={setPick} f={f} team={scopedTeam} embedded={embedded} />
+              core={core} local={local} onCore={setCorePick} starter={starter} onStarter={setPick} f={f} team={scopedTeam} />
             <TasksGroup f={f} team={scopedTeam} list={list} inUse={inUse} defaults={shared ? undefined : data.shared} />
+            </>}
           </div>
         </div>
         {footShown && (

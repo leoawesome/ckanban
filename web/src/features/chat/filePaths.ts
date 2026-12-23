@@ -25,6 +25,52 @@ export function textPaths(text: string): { at: number; path: string }[] {
   return [...text.matchAll(TEXT_PATH)].map((m) => ({ at: m.index!, path: m[1] }));
 }
 
+/** A file name on its own in prose: "cost.md", not a part of a path, an address or a mail address. */
+const BARE_NAME = /(?<![\p{L}\p{N}_@+./~:-])([\p{L}\p{N}_+-][\p{L}\p{N}_+.-]*\.[\p{L}\p{N}]{1,8})(?![\p{L}\p{N}_@+/-]|\.[\p{L}\p{N}])/gu;
+
+/**
+ * Files a run of prose names, with where they are. Without `names`: paths with a folder, as in every message. With it
+ * ("Try this"): also the bare names in that list, each with the path it stands for, and none inside a command.
+ */
+export function fileSpots(text: string, names?: ReadonlyMap<string, string>): { at: number; written: string; path: string }[] {
+  const paths = textPaths(text).map((m) => ({ ...m, written: m.path }));
+  if (!names) return paths;
+  const bare = [...text.matchAll(BARE_NAME)].flatMap((m) => {
+    const path = names.get(m[1]);
+    return path ? [{ at: m.index!, written: m[1], path }] : [];
+  });
+  return [...paths, ...bare].sort((a, b) => a.at - b.at).filter((m) => !inCommand(text.slice(0, m.at)));
+}
+
+/** Programs an AI writes out as a command in a sentence, without backticks. */
+const COMMAND = /(?:^|[\s("'])(?:curl|wget|git|gh|npx|npm|pnpm|yarn|bunx?|python3?|node|cargo|ssh|scp|brew|docker|bash|sh)\s(?:[^.;:,]|[.:,](?=\S))*$/;
+
+/** Whether the words just before something are a command it belongs to: "Run curl -fsSL " but not "Run bun test. Then open ". */
+export const inCommand = (before: string): boolean => COMMAND.test(before);
+
+/**
+ * The files a bare name in "Try this" may open: a name exactly one file has, among the ticket's outputs and what that
+ * run changed (never a deleted one). An output opens by its full place, so a file of the same name in the project isn't
+ * opened instead.
+ */
+export function namedFiles(outputs: readonly { name: string }[], outputDir: string | undefined, changed: readonly { path: string; change: string }[] = []): Map<string, string> {
+  const byName = new Map<string, string | null>();
+  const add = (path: string, opens: string) => {
+    const name = path.slice(path.lastIndexOf("/") + 1);
+    byName.set(name, byName.has(name) ? null : opens);
+  };
+  for (const f of outputs) add(f.name, outputDir ? `${outputDir}/${f.name}` : f.name);
+  for (const f of changed) if (f.change !== "deleted") add(f.path, f.path);
+  return new Map([...byName].filter((e): e is [string, string] => e[1] !== null));
+}
+
+/** The files the run behind a "Try this" changed: the run that ended with it (both are written as it ends). */
+export function changedWith<F>(at: string, runs: readonly { endedAt: string; files?: F }[]): F | undefined {
+  const gap = (r: { endedAt: string }) => Math.abs(Date.parse(r.endedAt) - Date.parse(at));
+  const near = runs.filter((r) => gap(r) <= 120_000).sort((a, b) => gap(a) - gap(b))[0];
+  return near?.files;
+}
+
 /** Tools whose step label argument is one file path (the server's `tool_label` takes their `file_path`). */
 const PATH_TOOLS = new Set(["Read", "Edit", "Write", "MultiEdit"]);
 /** The server cuts a label's argument at this many UTF-16 units, with no "…" (rust `tool_label`). */

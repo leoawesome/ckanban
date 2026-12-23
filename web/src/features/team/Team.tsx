@@ -49,10 +49,10 @@ export type HuddleSeed = { preset: string } | { template: string };
 export type UsageMap = Record<string, TeamUsage>;
 
 /**
- * What the Team page is asked to show: one of its tabs, Who joins next?, the editor filled in (a proposal's Edit first), a
+ * What the Team page is asked to show: one of its tabs (`board`: Defaults on this board's own choices, not all boards'), Who joins next?, the editor filled in (a proposal's Edit first), a
  * teammate (`cards`: it was opened from its card, so Back goes to the cards first), the past meetings, the squads, or the squad editor filled in (a squad card's Edit first, "Save as squad…").
  */
-export type TeamRequest = { action: "show"; view: TeamView } | { action: "new" } | ({ action: "edit" } & TeammateEditRequest) | { action: "open"; name: string; cards?: boolean } | { action: "huddles" }
+export type TeamRequest = { action: "show"; view: TeamView; board?: boolean } | { action: "new" } | ({ action: "edit" } & TeammateEditRequest) | { action: "open"; name: string; cards?: boolean } | { action: "huddles" }
   | { action: "squads" } | { action: "squad"; draft: SquadDraft; card?: SquadCardRef };
 
 /** One teammate's saved or default face. */
@@ -100,6 +100,8 @@ export function TeamPage({ onDirty, slug, boardName, request, onPlace, onStartHu
   /** A proposal's "Edit first": the full editor in the page's place. */
   const [proposal, setProposal] = useState<{ draft: EditorDraft; isNew: boolean; scope: Level; card?: TeammateEditRequest["card"] } | null>(null);
   const [proposalDirty, setProposalDirty] = useState(false);
+  /** Whose choices Defaults shows: a board, or "" for all boards. */
+  const [scope, setScope] = useState("");
   const [defaultsDirty, setDefaultsDirty] = useState(false);
   const [squadDirty, setSquadDirty] = useState(false);
   const dirty = defaultsDirty || squadDirty || (!!proposal && proposalDirty);
@@ -147,7 +149,7 @@ export function TeamPage({ onDirty, slug, boardName, request, onPlace, onStartHu
   // `keep`: a ticket opened from the teammate carries it, so a dialog closing over that ticket doesn't close the teammate.
   useBackEntry(showPage && !direct, back, { keep: true });
   const place = showPage && !proposal ? selected : null;
-  useEffect(() => { onPlace?.(place ? { action: "open", name: place, cards: !direct } : { action: "show", view }); }, [onPlace, place, view, direct]);
+  useEffect(() => { onPlace?.(place ? { action: "open", name: place, cards: !direct } : { action: "show", view, board: view === "defaults" && scope === slug }); }, [onPlace, place, view, direct, scope, slug]);
   const tabFade = useEdgeFade<HTMLDivElement>();
 
   const answer = (r: NonNullable<typeof request>) => {
@@ -166,6 +168,7 @@ export function TeamPage({ onDirty, slug, boardName, request, onPlace, onStartHu
     } else {
       setOpened(false);
       setView(r.action === "show" ? r.view : "squads");
+      if (r.action === "show") setScope(r.board ? slug : "");
       if (r.action === "huddles") setTimeout(() => document.getElementById(`tp-meetings-${slug}`)?.scrollIntoView({ block: "start" }), 50);
       if (r.action === "squad") setSquadEdit({ draft: r.draft, card: r.card, n: r.n });
       if (r.action === "squad" || r.action === "squads") loadTemplates();
@@ -289,7 +292,7 @@ export function TeamPage({ onDirty, slug, boardName, request, onPlace, onStartHu
           <div className="segmented tp-tabs" role="tablist" aria-label="Team" {...tabFade}>
             {([["teammates", "Teammates"], ["squads", "Squads"], ["defaults", "Defaults"]] as const).map(([id, label]) => (
               <button key={id} type="button" role="tab" aria-selected={view === id} className={view === id ? "on" : undefined}
-                onClick={() => ask.leave(() => { setView(id); setErr(null); setProposal(null); setOpened(false); })}>
+                onClick={() => ask.leave(() => { if (id !== view) setScope(""); setView(id); setErr(null); setProposal(null); setOpened(false); })}>
                 {label}
                 {id === "squads" && liveCount > 0 && <span className="tab-count ok">{liveCount} live</span>}
               </button>
@@ -301,7 +304,7 @@ export function TeamPage({ onDirty, slug, boardName, request, onPlace, onStartHu
       )}
       {err && <p className="tp-alert tp-pad-s" role="alert">{err}</p>}
 
-      {view === "defaults" && <TeamDefaults key={slug} slug={slug} reload={reload} onDirty={setDefaultsDirty} />}
+      {view === "defaults" && <TeamDefaults key={slug} slug={slug} scope={scope} onScope={setScope} reload={reload} onDirty={setDefaultsDirty} />}
       {view === "teammates" && (
         team === null ? <LoadState error={listError} onRetry={retryList} rows={4} className="tm-loading" />
         : nobody ? <NobodyCanWork count={team.teammates.length} gallery={gallery} onRetry={async () => { await reloadMates(); await loadGallery(); }} />

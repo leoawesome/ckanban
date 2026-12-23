@@ -173,3 +173,37 @@ test("a mockup opened from a questions form: the bar flips, picks into the saved
   expect(localStorage.getItem("form")).toContain('"picked":["b"]');
   localStorage.clear();
 });
+
+const shot = (n: number) => ({ name: `kanban-2026-12-14T13-04-09-${n}Z.png`, size: 6, updatedAt: "2026-01-02T00:00:00Z" });
+const group = () => [...document.querySelectorAll<HTMLButtonElement>(".tree-row[aria-expanded]")].find((b) => b.textContent!.includes("Pictures taken while working"));
+const listed = () => [...document.querySelectorAll(".output-file .output-name")].map((n) => n.textContent);
+
+test("automatic pictures sit in one closed group at the end; the group opens, and search looks inside", async () => {
+  await render();
+  await settle(lists[0], [shot(526), shot(397), ...files, { ...files[0], name: "kanban-photo.png" }, ...Array.from({ length: 8 }, (_, i) => ({ ...files[0], name: `x${i}.txt` }))]);
+  expect(group()?.textContent).toBe("Pictures taken while working2");
+  expect(group()?.getAttribute("aria-expanded")).toBe("false");
+  expect(listed()).toContain("kanban-photo.png");
+  expect(listed().some((n) => n!.includes("T13"))).toBe(false);
+  const rows = [...document.querySelectorAll(".tree-row")];
+  expect(rows.at(-1)).toBe(group());
+  // Never the file shown first by itself.
+  expect(document.querySelector(".output-bar-name")?.textContent).toBe("amber.txt");
+  await click(".tree-row[aria-expanded]");
+  expect(listed().at(-1)).toBe("kanban-2026-12-14T13-04-09-526Z.png");
+  await click(".tree-row[aria-expanded]");
+  expect(listed()).toHaveLength(11);
+  const input = document.querySelector<HTMLInputElement>(".file-filter input")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "09-397");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(listed()).toEqual(["kanban-2026-12-14T13-04-09-397Z.png"]);
+});
+
+test("an automatic picture asked for by name opens its group", async () => {
+  await render("red", "one", shot(526).name);
+  await settle(lists[0], [...files, shot(397), shot(526)]);
+  expect(group()?.getAttribute("aria-expanded")).toBe("true");
+  expect(document.querySelector(".output-file.selected")?.textContent).toContain("526Z.png");
+});

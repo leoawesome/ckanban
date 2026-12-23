@@ -30,3 +30,9 @@ test("the huddle proposal line names its roster in a few words", () => {
   expect(rosterNames([{ role: "  " }])).toBe("custom role");
   expect(rosterNames([])).toBe("");
 });
+
+test("on a phone the Changes list can get narrower than its longest name, so the line counts stay on screen", async () => {
+  const css = await Bun.file(new URL("../../app/styles.css", import.meta.url)).text();
+  const phone = css.slice(css.indexOf("/* Phone: one pane at a time, the file list full width"));
+  expect(/\.changes-side \{([^}]*)\}/.exec(phone)?.[1]).toContain("min-width: 0");
+});

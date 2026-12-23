@@ -1,6 +1,6 @@
 import { botNames } from "../../hooks/botNames";
-// Board settings → AI and models. Each card shows sign-in, usage and the default model and effort.
-// Claude also has Ultracode.
+// Team → Defaults: who new tickets start with, who does the small jobs, and a card per AI with sign-in, usage and the
+// default model and effort. Ultracode and the AI of meetings are set per board: BoardAiGroups.tsx, in Board settings.
 import { useState } from "react";
 import { api, type Profile } from "../../lib/api";
 import type { ProviderInfo } from "../../lib/api/types/providers";
@@ -15,7 +15,7 @@ import { RefreshIcon } from "../../components/icons";
 import { hostKind } from "../../lib/host";
 import { aiState, aiWindows, planName, usageLine, usageWarning } from "./aiSettingsText";
 import { usageTone } from "../usage/usage";
-import { Group, HeadAction, Row, SwitchRow } from "./settingsParts";
+import { Group, HeadAction, Row } from "./settingsParts";
 import type { useBoardTeammates } from "./TasksGroup";
 import { jobOff } from "../team/teamPageText";
 import { smallJob } from "./WhoRows";
@@ -33,11 +33,6 @@ export type HelperKey = keyof HelperAis;
 /** The board's other AI picks: for teammates in a meeting that have no AI of their own, and for the small jobs while
  *  no teammate does them (a board without a default teammate). */
 export const HELPER_PICKS: HelperKey[] = ["huddleProvider", "helperProvider"];
-const MEETING_LABEL = "In meetings, teammates without their own AI use";
-const SMALL_LABEL = "Small jobs use";
-/** AIs small jobs can't run on (the server's `outside_refusal`): they read outside text, and Gemini always keeps a tool. */
-const NO_OUTSIDE_TEXT: ProviderId[] = ["gemini"];
-const READS_OUTSIDE_TEXT: HelperKey[] = ["helperProvider"];
 
 /** "Codex", "Codex or Gemini", "Codex, Gemini or Grok". */
 export const orList = (names: string[]): string => names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names.at(-1)}` : names[0] ?? "";
@@ -98,8 +93,8 @@ function AiHead({ id, info, isDefault }: { id: ProviderId; info: ProviderInfo | 
   );
 }
 
-export function AiSection({ f, team, core, local, onCore, starter, onStarter, shared, defaults, small: job, sharedSmall, setSmall, embedded }: {
-  shared: boolean; defaults: Partial<Profile>; small: string; sharedSmall: string | null; setSmall: (s: string) => void; embedded: boolean;
+export function AiSection({ f, team, core, local, onCore, starter, onStarter, shared, defaults, small: job, sharedSmall, setSmall }: {
+  shared: boolean; defaults: Partial<Profile>; small: string; sharedSmall: string | null; setSmall: (s: string) => void;
   core: string; local: string; onCore: (name: string) => void;
   starter?: string | null; onStarter: (name: string) => void;
   f: BoardForm; team: ReturnType<typeof useBoardTeammates>;
@@ -110,7 +105,6 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, sh
   const tools = useAiTools();
   const checkedAt = tools?.map((t) => t.checkedAt ?? "").sort().at(-1);
   useWantUsage();
-  const mac = hostKind() === "mac";
   const [checking, setChecking] = useState(false);
   const [checkErr, setCheckErr] = useState<string | null>(null);
   const check = async () => {
@@ -137,19 +131,8 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, sh
   const canInherit = eligible.some(m => m.name === core && m.shared);
   const defaultChoices = (shared: boolean) => eligible.filter(m => !shared || m.shared)
     .map(m => ({ value: m.name, label: `@${handle(m.name)}`, hint: m.why || m.runsOn.aiName }));
-  // The board's default AI: Claude, then every AI on this computer (and the board's own pick, even when it isn't).
-  const choices = PROVIDERS.filter((p) => p === "claude" || p === "codex" || !!providerInfo(list, p)?.installed || p === boardAi);
   const setDefaults = (id: OtherAi, patch: Partial<{ model: string; effort: string }>) => f.setAiDefaults({ ...aiDefaults, [id]: { ...aiDefaults[id], ...patch } });
   const claudeInfo = providerInfo(list, "claude");
-  // A helper pick lists the same AIs (and its own pick); an AI that can't run now is shown but can't be picked.
-  const helperOptions = (key: HelperKey) => PROVIDERS.filter((p) => choices.includes(p) || p === f.helperAis[key]).map((p) => {
-    const info = providerInfo(list, p);
-    const usable = aiUsable(p, info);
-    const blocked = READS_OUTSIDE_TEXT.includes(key) && NO_OUTSIDE_TEXT.includes(p);
-    const hint = blocked ? "Can't do this job: Gemini can't turn all its tools off" : usable ? undefined : aiState(info, AI_NAMES[p], mac).label;
-    return { value: p, label: info?.name ?? AI_NAMES[p], disabled: (blocked || !usable) && p !== f.helperAis[key], hint };
-  });
-
   return (
     <>
       {team.list && <Group title="New tickets" foot="Existing tickets keep their teammates. Small jobs include summaries and quick checks.">
@@ -189,8 +172,6 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, sh
                 options={[{ value: "", label: inherit(defaults.effort, "Default effort") }, ...EFFORTS.map((e) => ({ value: e, label: e }))]} />
             </div>
           </Row>
-          {!embedded && <SwitchRow label={<>Ultracode <span className="badge stopped">Claude only</span></>} checked={f.ultracode} onChange={f.setUltracode}
-            help="Extra agents on every big task: more thorough, uses much more of your plan." />}
         </div>
         {cards.map((id) => {
           const info = providerInfo(list, id);
@@ -214,20 +195,6 @@ export function AiSection({ f, team, core, local, onCore, starter, onStarter, sh
           );
         })}
       </Group>
-
-      {!embedded && <Group title="Meetings" foot={<>
-        A teammate with an AI of its own keeps it. One that already started keeps the AI it has. Changes apply from the next run.
-        {!small && ` Choose a teammate for Small jobs in Team Defaults.`}
-      </>}>
-        <Row label={MEETING_LABEL} help="If that AI can't work, the first one that can takes its place.">
-          <Select ariaLabel={MEETING_LABEL} value={f.helperAis.huddleProvider} onChange={(p) => f.setHelperAis({ ...f.helperAis, huddleProvider: p })} options={helperOptions("huddleProvider")} />
-        </Row>
-        {!small && team.list && !("legacyOwners" in team.list) && (
-          <Row label="Backup AI for small jobs">
-            <Select ariaLabel={SMALL_LABEL} value={f.helperAis.helperProvider} onChange={(p) => f.setHelperAis({ ...f.helperAis, helperProvider: p })} options={helperOptions("helperProvider")} />
-          </Row>
-        )}
-      </Group>}
     </>
   );
 }

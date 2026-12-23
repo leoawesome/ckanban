@@ -4,7 +4,7 @@
 // it; and Undo, "Clean up now" and the list of changes.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { type Daemon, until } from "./daemon";
 import { defaultId, fixtureBot, startRoomDaemon as startDaemon } from "./huddle-bots";
 import { readJsonl } from "./files";
@@ -236,6 +236,36 @@ describe("/memory", () => {
     expect((await view()).claude[0].opened).toBe(1);
     for (const [method, body] of [["PUT", { text: "changed" }], ["DELETE", undefined]] as const) expect((await d.api(method, `${base}/memory/${own.id}`, body)).status).toBe(404);
     expect(readFileSync(file, "utf8")).toBe(CLAUDE_FILE);
+  }, 60_000);
+
+  test("a saved or changed rule tells the AI to change the older lines too, naming the board's own folder; a fact or a forgotten line doesn't", async () => {
+    const folder = join(dirname(d.project), "shop");
+    mkdirSync(folder);
+    const shop = (await d.api("POST", "/api/profiles", { name: "Shop", path: folder })).data;
+    const tail = (where: string) =>
+      ` If this changes something the user said before, older lines that say the opposite still win in a ticket or skill. Change them too: the instructions and skills in ${where}, its schedules and its open tickets. Change only what the user's words clearly cover, keep every other limit, and ask about a line you are unsure of. Name what you changed.`;
+    const m = await startMcp(d);
+    try {
+      // Saved from the Mem board for another one: the folder is the other board's.
+      const change = async (args: object) => {
+        const r = await m.call("change_memory", { profile: shop.slug, ...args });
+        expect(r.isError, r.text).toBe(false);
+        return { text: r.text, id: /\[([^\]]+)\]/.exec(r.text)?.[1] ?? "" };
+      };
+      const added = await change({ action: "add", kind: "rule", text: "Send clear WhatsApp replies." });
+      expect(added.text).toBe(`Saved as a rule: Send clear WhatsApp replies. [${added.id}]. Every teammate gets it from the next reply on; the user can undo it on the Memory page.${tail(shop.path)}`);
+      const edited = await change({ action: "edit", id: added.id, text: "Send clear replies." });
+      expect(edited.text).toBe(`Changed to a rule: Send clear replies. [${edited.id}]. The user can undo it on the Memory page.${tail(shop.path)}`);
+      const all = await change({ action: "edit", id: edited.id, scope: "all" });
+      expect(all.text).toBe(`Changed to a rule, for all boards: Send clear replies. [${all.id}]. The user can undo it on the Memory page.${tail("each board this touches")}`);
+      const gone = await change({ action: "forget", id: all.id });
+      expect(gone.text).toBe("Forgotten, a rule, for all boards: Send clear replies.. The user can bring it back on the Memory page.");
+      const fact = await change({ action: "add", kind: "fact", topic: "prices", title: "Visits are free", text: "Visits are free." });
+      expect(fact.text).toBe(`Saved as a fact: Prices | Visits are free [${fact.id}]. Every teammate gets it from the next reply on; the user can undo it on the Memory page.`);
+      await change({ action: "forget", id: fact.id });
+    } finally {
+      await m.close();
+    }
   }, 60_000);
 
   test("a program the board started can't change it by leaving its header out; the user's browser and phone can", async () => {

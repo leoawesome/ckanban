@@ -34,6 +34,19 @@ fn real_folder(p: &str) -> String {
     std::fs::canonicalize(p).map(|x| x.to_string_lossy().into_owned()).unwrap_or_else(|_| p.to_string())
 }
 
+/// The folder a person or an AI typed for a board: spaces around it go, "~" is the home folder, and it must be there.
+fn board_folder(v: Option<&Value>) -> Result<String, Refusal> {
+    let raw = js_trim(&js_string(v, "")).to_string();
+    let path = match raw.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("{}{rest}", std::env::var("HOME").unwrap_or_else(|_| "~".into())),
+        _ => raw,
+    };
+    if path.is_empty() || !Path::new(&path).is_dir() {
+        return Err(bad(format!("path is not a directory: {path}")));
+    }
+    Ok(path)
+}
+
 /// `refuseSharedFolder`: one board per folder.
 fn refuse_shared(others: &[Map<String, Value>], path: &str) -> Result<(), Refusal> {
     let want = real_folder(path);
@@ -69,17 +82,10 @@ pub fn create(w: &Writes, req: &Req) -> Result<Reply, Refusal> {
     req.no_strangers("Making a board")?;
     let b = body_obj(req)?;
     let name = js_trim(&js_string(b.get("name"), "")).to_string();
-    let raw = js_trim(&js_string(b.get("path"), "")).to_string();
-    let path = match raw.strip_prefix('~') {
-        Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("{}{rest}", std::env::var("HOME").unwrap_or_else(|_| "~".into())),
-        _ => raw,
-    };
     if name.is_empty() {
         return Err(bad("name is required"));
     }
-    if path.is_empty() || !Path::new(&path).is_dir() {
-        return Err(bad(format!("path is not a directory: {path}")));
-    }
+    let path = board_folder(b.get("path"))?;
     if truthy(b.get("effort")) && !valid_effort(&js_string(b.get("effort"), "")) {
         return Err(bad(format!("\"{}\" is not an effort level. Use {}.", js_string(b.get("effort"), ""), effort_help())));
     }
@@ -402,7 +408,11 @@ pub fn routes(w: &Writes, req: &Req, slug: &str) -> Result<Reply, Refusal> {
     };
     for k in ["name", "path", "baseBranch"] {
         if let Some(v) = b.get(k) {
-            set(&mut next, k, js_string(Some(v), "").into());
+            let text = js_string(Some(v), "");
+            // Without its folder no ticket on the board starts. The saved folder sent back passes also when it has gone
+            // since, so the other settings can still be saved.
+            let text = if k == "path" && text != folder { board_folder(Some(v))? } else { text };
+            set(&mut next, k, text.into());
         }
     }
     if let Some(v) = b.get("model") {

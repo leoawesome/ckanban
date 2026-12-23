@@ -32,6 +32,8 @@ const go = async (key: string, name: string) => {
 
 const original = globalThis.fetch;
 let root: ReturnType<typeof createRoot>;
+/** The boards' folders are missing. */
+let gone = false;
 const loop = { id: "l_1", name: "Watcher", enabled: true, state: "ok", problems: [], everyMinutes: 5, lastCheckedAt: null, lastError: null, service: "Mail", script: "", passes: [], passViews: [],
   lastItems: [], lastFound: 0, instructions: "", column: "backlog", askClaude: { on: false } };
 beforeEach(() => {
@@ -40,9 +42,12 @@ beforeEach(() => {
   const ticket = { id: "t_one", title: "Opal", status: "review", tags: [], createdAt: day, updatedAt: day, body: "" };
   globalThis.fetch = (async (path: string) => {
     const url = new URL(path, location.href);
-    if (url.pathname === "/api/profiles") return Response.json(["east", "west"].map((slug) => ({ slug, name: slug, path: `/${slug}` })));
+    if (url.pathname === "/api/profiles") return Response.json(["east", "west"].map((slug) => ({ slug, name: slug, path: `/${slug}`, ...(gone ? { pathExists: false } : {}) })));
     if (/\/loops$/.test(url.pathname)) return Response.json({ rows: [loop], detail: loop, total: 1, offset: 0 });
     if (url.pathname === "/api/passes") return Response.json({ passes: [] });
+    if (url.searchParams.has("teamDefaults")) return Response.json({ shared: {}, board: { slug: "east", name: "east", path: "/east" }, small: null });
+    if (url.pathname.endsWith("/teammates")) return Response.json({ coreAgent: "pip", coreRevision: 1, boardOverride: null, default: "pip", legacyOwners: [], jobs: [],
+      teammates: [{ name: "pip", handle: "pip", label: "Pip", shared: true, scope: "global", canWork: true, isDefault: true, runsOn: { ai: "claude", aiName: "Claude" }, counts: { desks: 0, visiting: 0, meetings: 0, tasks: 0, needsYou: 0 } }] });
     if (url.pathname.endsWith("/tickets")) return Response.json({ tickets: [ticket], doneTotal: 0 });
     return new Promise(() => {});
   }) as unknown as typeof fetch;
@@ -54,6 +59,7 @@ const start = async (width: number) => {
   await wait(() => get(".sortable-card, .card"));
 };
 afterEach(() => {
+  gone = false;
   root.unmount();
   document.body.innerHTML = "";
   globalThis.fetch = original;
@@ -87,6 +93,44 @@ for (const width of [390, 1280]) {
     expect(history.length).toBe(depth);
     await back();
     expect(page()).toBe("Memory");
+    await back();
+    expect(page()).toBe("Board");
+  });
+
+  test(`${width}: Board settings opens Team on this board, Back returns, and both ask about unsaved edits`, async () => {
+    await start(width);
+    await go(",", "Settings");
+    const change = () => wait(() => button("Change in Team"));
+    const name = await wait(() => all(".bset-form input").find((i) => (i as HTMLInputElement).value === "east")) as HTMLInputElement;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "east 2");
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+    await settled(20);
+    (await change()).click();
+    await wait(() => get("[role=dialog], [role=alertdialog]")?.textContent?.includes("Discard changes?"));
+    expect(page()).toBe("Settings");
+    button("Discard", "[role=dialog] button, [role=alertdialog] button")!.click();
+    await at("Team");
+    await wait(() => get(".bset-scope .select-value")?.textContent === "This board");
+    expect(get(".tp-tabs [aria-selected=true]")?.textContent).toBe("Defaults");
+    await back();
+    await at("Settings");
+    // The dropped edit is gone, and the next Back leaves for the board.
+    await wait(() => all(".bset-form input").some((i) => (i as HTMLInputElement).value === "east"));
+    await back();
+    expect(page()).toBe("Board");
+    // Opened any other way, Defaults shows all boards.
+    width === 390 ? button("Team", ".phone-nav button")!.click() : press("t");
+    await at("Team");
+    button("Defaults", ".tp-tabs button")!.click();
+    await wait(() => get(".bset-scope .select-value")?.textContent === "All boards");
+  });
+
+  test(`${width}: the missing folder's banner opens Board settings`, async () => {
+    gone = true;
+    await start(width);
+    (await wait(() => button("Choose the folder"))).click();
+    await at("Settings");
+    expect(button("Choose the folder")).toBeUndefined();
     await back();
     expect(page()).toBe("Board");
   });

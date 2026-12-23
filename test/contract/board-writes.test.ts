@@ -5,7 +5,7 @@
 // set) the same script also runs on Bun alone and both must answer the same and leave the same bytes in the data
 // folder (ids and times aside). Nothing here starts a run: no ticket goes to Ready or Planning.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { type Daemon, startDaemon, until } from "./daemon";
 import { parseTicketFile } from "./files";
@@ -276,5 +276,70 @@ test("a fresh board saves Design with its first Team default and rejects unknown
     });
   } finally {
     await fresh.stop();
+  }
+}, 60_000);
+
+test("Board settings refuses a folder that isn't there, and still saves the rest when the saved one has gone", async () => {
+  const d = await startDaemon();
+  const board = "/api/profiles/shop";
+  const saved = () => JSON.parse(readFileSync(join(d.home, "profiles", "shop", "profile.json"), "utf8"));
+  try {
+    expect((await d.api("POST", "/api/profiles", { name: "Shop", path: d.project })).status).toBe(201);
+    const before = readFileSync(join(d.home, "profiles", "shop", "profile.json"), "utf8");
+    const missing = join(d.project, "nowhere");
+    const file = join(d.project, "list.txt");
+    writeFileSync(file, "one\n");
+    // Refused as a whole: the other settings sent with it aren't saved either.
+    for (const path of [missing, file, "", "~/ck-no-such-folder"]) {
+      const r = await d.api("PATCH", board, { path, stallMinutes: 33 });
+      expect({ path, status: r.status }).toEqual({ path, status: 400 });
+      expect(r.data.error).toStartWith("path is not a directory: ");
+      expect(readFileSync(join(d.home, "profiles", "shop", "profile.json"), "utf8")).toBe(before);
+    }
+    // "~" is the home folder here too (as when a board is made); spaces around a path go.
+    const home = await d.api("PATCH", board, { path: "~" });
+    expect(home.status).toBe(200);
+    expect(home.data.path).toStartWith("/");
+    expect(saved().path).toBe(home.data.path);
+    const moved = join(d.project, "moved");
+    mkdirSync(moved);
+    expect((await d.api("PATCH", board, { path: ` ${moved} ` })).data.path).toBe(moved);
+    // Gone since: sending it back unchanged with another setting still saves that one.
+    rmSync(moved, { recursive: true });
+    const other = await d.api("PATCH", board, { path: moved, stallMinutes: 33 });
+    expect(other.status).toBe(200);
+    expect(saved()).toMatchObject({ path: moved, stallMinutes: 33 });
+    expect((await d.api("PATCH", board, { path: d.project })).data.path).toBe(d.project);
+  } finally {
+    await d.stop();
+  }
+}, 60_000);
+
+test("a board's own default teammate and review row outlive a save of Board settings, and each place saves its own part", async () => {
+  const d = await startDaemon();
+  const board = "/api/profiles/shop";
+  const file = join(d.home, "profiles", "shop", "profile.json");
+  try {
+    await until(() => existsSync(join(d.home, "bots-v1/active/index.json")), 30_000, "published bot registry");
+    expect((await d.api("POST", "/api/profiles", { name: "Shop", path: d.project })).status).toBe(201);
+    const pip = (await d.api("POST", board + "/teammates/first", { ai: "claude", name: "Pip" })).data.default;
+    // Team, on this board: its own default teammate, a review row and a model.
+    const team = async () => (await d.api("GET", board + "/teammates")).data;
+    const t = await team();
+    const expected = { coreRevision: t.coreRevision, default: t.default, boardOverride: t.boardOverride };
+    expect((await d.api("POST", board + "/teammates/default", { name: pip, scope: "board", expected })).status).toBe(200);
+    expect((await d.api("PATCH", board, { model: "opus", taskModels: { review: { teammate: pip } }, expectedTaskModels: null })).status).toBe(200);
+    const before = JSON.parse(readFileSync(file, "utf8"));
+    const own = await team();
+    expect([own.boardOverride, before.taskModels.review.teammate, before.model]).toEqual([pip, pip, "opus"]);
+    // Board settings sends only what changed there.
+    expect((await d.api("PATCH", board, { name: "Shop 2", stallMinutes: 30 })).status).toBe(200);
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ ...before, name: "Shop 2", stallMinutes: 30 });
+    expect((await team()).boardOverride).toBe(pip);
+    // And Team's next save leaves Board settings' alone.
+    expect((await d.api("PATCH", board, { taskModels: null, expectedTaskModels: before.taskModels })).status).toBe(200);
+    expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ name: "Shop 2", stallMinutes: 30, model: "opus", path: before.path });
+  } finally {
+    await d.stop();
   }
 }, 60_000);

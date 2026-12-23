@@ -1,22 +1,24 @@
 // The chat of whoever sat at the desk before, read only: newest page first with "Show earlier messages", the summary the
 // next one started from on top, and that chat's own "Try this" cards at its end. Opened from its line in the chat
 // (DeskEvents.tsx).
-import { useCallback, useEffect, useState } from "react";
-import { api, type SessionEntry, type TryIt } from "../../lib/api";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { api, type SessionEntry } from "../../lib/api";
 import { Modal } from "../../components/Modal";
 import { fullTime, timeAgo } from "../../lib/time";
 import { earlierText } from "../usage/handoffText";
 import { Markdown } from "./Transcript";
-import { TryItCard } from "./TryItCard";
+import { FileLinksProvider } from "../files/FileViewer";
 
 /** The old chat, read-only, newest page first with "Show earlier messages" (GET /conversation?earlier=n). */
 export function EarlierChat({ slug, ticketId, earlier, title, summary, undone, author, tries, onClose }: {
-  slug: string; ticketId: string; earlier: number; title: string; summary?: string; undone?: boolean; author?: string | null; tries?: TryIt[]; onClose: () => void;
+  slug: string; ticketId: string; earlier: number; title: string; summary?: string; undone?: boolean; author?: string | null; tries?: ReactNode[]; onClose: () => void;
 }) {
   const [entries, setEntries] = useState<SessionEntry[] | null>(null);
   const [start, setStart] = useState(0);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // A file opened from here shows over this dialog, not under it in the ticket.
+  const box = useRef<HTMLDivElement>(null);
   const load = useCallback(async (before?: number) => {
     setBusy(true);
     try {
@@ -33,6 +35,7 @@ export function EarlierChat({ slug, ticketId, earlier, title, summary, undone, a
   useEffect(() => { void load(); }, [load]);
   return (
     <Modal title={title} onClose={onClose} wide className="earlier-chat" focusDialog>
+      <FileLinksProvider slug={slug} ticketId={ticketId} panel={box}>
       <div className="earlier-body">
         <p className="earlier-sub muted">{undone ? "Read only. This turn was undone, so it isn't part of the chat any more." : "Read only. A summary of this chat was saved for the next teammate."}</p>
         {summary && (
@@ -50,10 +53,12 @@ export function EarlierChat({ slug, ticketId, earlier, title, summary, undone, a
             )}
             {entries.length === 0 && <p className="muted">No messages.</p>}
             {entries.map((e) => <EarlierEntry key={e.uuid} e={e} author={author} />)}
-            {tries?.map((t) => <TryItCard key={`try-${t.at}`} item={t} />)}
+            {tries}
           </div>
         )}
       </div>
+      </FileLinksProvider>
+      <div ref={box} className="earlier-file" />
     </Modal>
   );
 }

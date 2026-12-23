@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useState } from "react";
 import { api, onReconnect, subscribe, type RunUndo } from "../../lib/api";
 import { Modal, ModalCancel } from "../../components/Modal";
 import { FormError } from "../../components/formParts";
 import { useUsdAsPlan } from "../../hooks/usePlanTotals";
+import { FileLinkContext } from "../../lib/fileLinkContext";
 import { confirmText, filesChanged, resultNote, runLength } from "./runUndoText";
 
 /** File names shown before "Show all". */
@@ -55,6 +56,17 @@ export function RunUndoCard({ slug, ticketId, run, onChange }: { slug: string; t
   const note = resultNote(run);
   const can = run.state === "ready" || run.state === "undone";
 
+  // The names on screen that still exist open with a tap, as paths in a reply do (a deleted file, or one put back, doesn't).
+  const links = useContext(FileLinkContext);
+  const [there, setThere] = useState<ReadonlySet<string>>(() => new Set());
+  const asked = run.state === "unavailable" ? "" : shown.filter((f) => f.change !== "deleted").map((f) => f.path).join("\n");
+  useEffect(() => {
+    if (!links || !asked) return setThere(new Set());
+    let live = true;
+    void links.find(asked.split("\n")).then((s) => { if (live) setThere(s); });
+    return () => { live = false; };
+  }, [links, asked, run.state]);
+
   const act = async () => {
     setBusy(true);
     setErr(null);
@@ -86,7 +98,9 @@ export function RunUndoCard({ slug, ticketId, run, onChange }: { slug: string; t
       </div>
       {files.length > 0 && (
         <ul className="run-card-files">
-          {shown.map((f) => <li key={f.path}><span className="run-card-change">{f.change}</span><span className="run-card-path">{f.path}</span></li>)}
+          {shown.map((f) => <li key={f.path}><span className="run-card-change">{f.change}</span><span className="run-card-path">
+            {links && there.has(f.path) && f.change !== "deleted" ? <button type="button" className="path-chip" title={`Open ${f.path}`} onClick={() => links.open(f.path)}>{f.path}</button> : f.path}
+          </span></li>)}
         </ul>
       )}
       {shown.length < files.length && (

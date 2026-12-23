@@ -552,8 +552,17 @@ for (const start of ["now", "later", "waits"] as const) {
   });
 }
 
-test("Board settings saves the default for this board only, with Save", async () => {
-  const { BoardSettingsDialog } = await import("../settings/BoardSettingsDialog");
+/** Team's Defaults, on all boards ("") or one. */
+async function teamDefaults(scope: string) {
+  const { TeamDefaults } = await import("../settings/BoardSettingsDialog");
+  const { useState } = await import("react");
+  return createElement(function Defaults() {
+    const [now, onScope] = useState(scope);
+    return createElement(TeamDefaults, { slug: "demo", scope: now, onScope, reload() {}, onDirty() {} });
+  });
+}
+
+test("Team on this board saves the default for this board only, with Save", async () => {
   providers("claude", "codex");
   answers["GET /api/plan"] = { plans: { claude: {} } };
   const path = "/api/profiles/demo/teammates";
@@ -561,11 +570,8 @@ test("Board settings saves the default for this board only, with Save", async ()
   answers[`GET ${path}`] = { default: "claude", teammates };
   answers[`POST ${path}/default`] = { default: "codex", teammates };
   answers["GET /api/profiles/demo?teamDefaults=1"] = { board: demo, shared: {}, small: null };
-  await render(createElement(BoardSettingsDialog, {
-    profile: { slug: "demo", name: "Demo", path: "/demo" } as import("../../lib/api").Profile,
-    onClose() {}, onSaved() {}, onDeleted() {},
-  }));
-  expect(sent.shift()).toEqual({ method: "POST", path: "/api/profiles/demo/detect-check", body: {} });
+  answers["GET /api/profiles"] = [demo];
+  await render(await teamDefaults("demo"));
   await click(button("Default teammate"));
   await click([...document.querySelectorAll<HTMLElement>('[role="option"]')].find(el => el.textContent?.includes("@codex"))!);
   expect(sent).toEqual([]);
@@ -693,22 +699,12 @@ function choices(coreAgent: string | null, boardOverride: string | null = null) 
   };
 }
 async function settings(shared = false, core: string | null = null) {
-  const { BoardSettingsDialog } = await import("../settings/BoardSettingsDialog");
   providers("claude", "codex");
   answers["GET /api/plan"] = { plans: { claude: {} } };
   answers[defaultsGet] = choices(core);
   answers["GET /api/profiles"] = [demo];
-  if (shared) {
-    const { TeamDefaults } = await import("../settings/BoardSettingsDialog");
-    answers["GET /api/profiles/demo?teamDefaults=1"] = { board: demo, shared: {}, small: null };
-    return render(createElement(TeamDefaults, { slug: "demo", reload() {}, onDirty() {} }));
-  }
   answers["GET /api/profiles/demo?teamDefaults=1"] = { board: demo, shared: {}, small: null };
-  await render(createElement(BoardSettingsDialog, {
-    profile: { slug: "demo", name: "Demo", path: "/demo" } as import("../../lib/api").Profile,
-    onClose() {}, onSaved() {}, onDeleted() {},
-  }));
-  expect(sent.shift()).toEqual({ method: "POST", path: "/api/profiles/demo/detect-check", body: {} });
+  await render(await teamDefaults(shared ? "" : "demo"));
 }
 async function choose(field: string, value: string) {
   await click(button(field));
@@ -735,7 +731,7 @@ test("Team saves the shared starter without setting a board exception", async ()
   expect(button("Save").disabled).toBe(true);
 });
 
-test("Board settings overrides the starter and can return to the all-boards default", async () => {
+test("Team on this board overrides the starter and can return to the all-boards default", async () => {
   await settings(false, "claude");
   expect(button("Default teammate").textContent).toContain("Same as all boards");
   await choose("Default teammate", "@codex");
@@ -751,7 +747,7 @@ test("Board settings overrides the starter and can return to the all-boards defa
   expect(button("Save").disabled).toBe(true);
 });
 
-test("Settings refreshes the revision on conflict and retains the draft for explicit retry", async () => {
+test("Team refreshes the revision on conflict and retains the draft for explicit retry", async () => {
   await settings();
   await choose("Default teammate", "@claude");
   answers[defaultsGet] = choices("claude", "codex");
@@ -876,7 +872,7 @@ test("board uses merged rows for retry after partial save", async () => {
   answers[defaultsPost] = unavailable();
   await click(button("Save"));
   expect(sent[0].body).toEqual({ taskModels: { design: row }, expectedTaskModels: null });
-  expect(words()).toContain("Board settings saved. Default teammate could not be saved.");
+  expect(words()).toContain("Models and tasks saved. Default teammate could not be saved.");
   expect(button(/^Build:/).textContent).toContain("@claude");
   await pickWho("Build", "@codex");
   answers[defaultsPost] = choices("claude", "codex");

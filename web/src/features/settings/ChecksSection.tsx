@@ -5,18 +5,13 @@ import { api } from "../../lib/api";
 import { Group, Row, UnitInput } from "./settingsParts";
 import type { BoardForm } from "./useBoardForm";
 
-export function ChecksSection({ f, slug, shown }: {
-  f: BoardForm;
-  slug: string;
-  /** The section is on screen: the suggestion is looked up then (it reads a few files in the board's folder). */
-  shown: boolean;
-}) {
+/** Shown only while its fold is open: the suggestion is looked up then (it reads a few files in the board's folder). */
+export function ChecksSection({ f, slug }: { f: BoardForm; slug: string }) {
   const id = useId();
   const [found, setFound] = useState<{ command: string; from: string | null } | null>(null);
   useEffect(() => {
-    if (!shown || found) return;
     api.detectCheck(slug).then(setFound).catch(() => setFound({ command: "", from: null }));
-  }, [shown]);
+  }, []);
   return (
     <>
       <Group title="Before a ticket is done">

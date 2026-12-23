@@ -22,6 +22,22 @@ fn place(v: &Value) -> &'static str {
     if s(v, "scope") == Some("all") { ", for all boards" } else { "" }
 }
 
+/// Said after a rule is saved: an older "ask first" line in a ticket or a skill wins over a newer rule, so the old line
+/// has to change too. These words were tried on a made-up board; shorter ones freed more than the user had said.
+async fn old_lines_too(slug: &str, rule: &Value, cx: &Ctx) -> String {
+    let place = if s(rule, "scope") == Some("all") {
+        "each board this touches".to_string()
+    } else {
+        // The rule is saved by now, so a failed look at the boards doesn't fail the answer.
+        let boards = cx.client.list_profiles().await.unwrap_or_default();
+        let path = boards.as_array().into_iter().flatten().find(|p| s(p, "slug") == Some(slug)).and_then(|p| s(p, "path"));
+        path.filter(|p| !p.is_empty()).unwrap_or("the board's folder").to_string()
+    };
+    format!(
+        " If this changes something the user said before, older lines that say the opposite still win in a ticket or skill. Change them too: the instructions and skills in {place}, its schedules and its open tickets. Change only what the user's words clearly cover, keep every other limit, and ask about a line you are unsure of. Name what you changed."
+    )
+}
+
 async fn open_memory(a: &Value, cx: &Ctx) -> R<String> {
     let slug = cx.slug(a).await?;
     if super::js::is_true(a, "changes") {
@@ -105,9 +121,10 @@ async fn change_memory(a: &Value, cx: &Ctx) -> R<String> {
     let what = if s(&r, "kind") == Some("rule") { format!("rule{}: {}", place(&r), sh(&r, "text")) } else { format!("fact{}: {} | {}", place(&r), sh(&r, "topic"), sh(&r, "title")) };
     let moved: Vec<&str> = arr(&r, "moved").iter().filter_map(Value::as_str).collect();
     let moved = if moved.is_empty() { String::new() } else { format!("\nThere were more than 30 rules, so the oldest became a fact: {}. Tell the user.", moved.join("; ")) };
+    let old = if action != "forget" && s(&r, "kind") == Some("rule") { old_lines_too(board, &r, cx).await } else { String::new() };
     Ok(match action {
-        "add" => format!("Saved as a {what} [{}]. Every teammate gets it from the next reply on; the user can undo it on the Memory page.{moved}", sh(&r, "id")),
-        "edit" => format!("Changed to a {what} [{}]. The user can undo it on the Memory page.{moved}", sh(&r, "id")),
+        "add" => format!("Saved as a {what} [{}]. Every teammate gets it from the next reply on; the user can undo it on the Memory page.{moved}{old}", sh(&r, "id")),
+        "edit" => format!("Changed to a {what} [{}]. The user can undo it on the Memory page.{moved}{old}", sh(&r, "id")),
         _ => format!("Forgotten, a {what}. The user can bring it back on the Memory page."),
     })
 }

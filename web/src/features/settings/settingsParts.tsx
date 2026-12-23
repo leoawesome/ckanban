@@ -1,7 +1,8 @@
 // Building blocks of the Board settings window's sections: a titled group box, a row (label and help on the left, the
 // control on the right; on a phone the control goes under its label, except a switch), a switch row and a number box
 // with its unit. Styles: `.bset-*` in styles.css.
-import { useId, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
+import { ChevronRightIcon } from "../../components/icons";
 
 /** A group: its small heading (with an optional action on the right), then its rows in one box on --surface. */
 export function Group({ title, action, off, offNote, foot, plain, children }: {
@@ -22,6 +23,39 @@ export function Group({ title, action, off, offNote, foot, plain, children }: {
       {off && offNote && <div className="bset-grp-off">{offNote}</div>}
       {plain ? children : <div className="bset-grp-box">{children}</div>}
       {foot && <div className="bset-grp-foot">{foot}</div>}
+    </section>
+  );
+}
+
+/** Settings few boards change, closed under one line that says what is inside. `holds`: something in it differs from the
+ *  default, or needs fixing; the fold opens by itself when that starts, and closes only by hand. */
+export function Fold({ title, inside, error, holds, children }: {
+  title: string;
+  inside: string;
+  /** What needs fixing in it, in place of `inside`. */
+  error?: string | null;
+  holds: boolean;
+  children: ReactNode;
+}) {
+  const id = useId();
+  const [open, setOpen] = useState(holds);
+  const wrong = !!error;
+  useEffect(() => { if (holds || wrong) setOpen(true); }, [holds, wrong]);
+  return (
+    <section className="bset-grp bset-fold" aria-labelledby={`${id}-t`}>
+      <div className="bset-grp-box">
+        <h4>
+          <button type="button" className="bset-fold-head" aria-expanded={open} aria-controls={open ? `${id}-in` : undefined}
+            aria-labelledby={`${id}-t`} aria-describedby={`${id}-h`} onClick={() => setOpen((v) => !v)}>
+            <span className="bset-row-text">
+              <span id={`${id}-t`} className="bset-row-label">{title}</span>
+              <span id={`${id}-h`} className={error ? "field-error" : "bset-row-help"}>{error || inside}</span>
+            </span>
+            <ChevronRightIcon size={16} className="icon bset-fold-chev" aria-hidden />
+          </button>
+        </h4>
+      </div>
+      {open && <div id={`${id}-in`} className="bset-fold-body">{children}</div>}
     </section>
   );
 }

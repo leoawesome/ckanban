@@ -1550,6 +1550,7 @@ body > .output-view.reader { position: fixed; }
 .run-card-files li { display: flex; gap: var(--sp-3); min-width: 0; }
 .run-card-change { flex: none; width: calc(var(--sp-7) * 2); color: var(--muted); }
 .run-card-path { min-width: 0; overflow-wrap: anywhere; font-family: var(--mono); }
+.run-card-path .path-chip { border: 0; background: none; padding: 0; font: inherit; text-align: left; }
 .btn.run-card-more { align-self: flex-start; min-height: calc(var(--sp-7) + var(--sp-3)); }
 .run-card-note { font-size: var(--fs-sm); padding: var(--sp-3) var(--sp-4); border-radius: var(--r-sm); color: var(--text); }
 .run-card-note.ok { background: var(--ok-soft); }
@@ -2825,16 +2826,19 @@ button.your-turn.go:focus-visible { outline: 2px solid currentColor; outline-off
 .chat-mockup { display: inline-flex; align-items: center; gap: var(--sp-2h); border: 1px solid var(--border); background: var(--bg); color: inherit; border-radius: var(--r-sm); padding: var(--sp-2h) var(--sp-3h); font-size: var(--fs-sm); cursor: pointer; }
 .chat-mockup:hover { border-color: var(--accent); }
 .chat-file {
-  display: flex; align-items: center; gap: var(--sp-3); margin-top: var(--sp-3); padding: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-3h); max-width: 560px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); margin-top: var(--sp-3); padding: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-3h); max-width: 560px;
   border: 1px solid var(--border); background: var(--surface-2); border-radius: var(--r-md); font-size: var(--fs-sm);
 }
 .chat-file > svg { flex: none; color: var(--muted); }
-.chat-file b { font-family: var(--mono); font-size: var(--fs-xs); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* In a narrow column the buttons go to a second line before the name is gone. */
+/* The name gives way in its middle (splitFileName), so its ending always shows. */
+.chat-file b { flex: 1 1 calc(var(--tap) * 2); font-family: var(--mono); font-size: var(--fs-xs); min-width: 0; overflow: hidden; white-space: nowrap; }
 .chat-file > .muted { flex: none; }
 .chat-file-actions { margin-left: auto; display: flex; gap: var(--sp-2h); flex: none; }
 .chat-file + .chat-file { margin-top: var(--sp-2h); }
 .chat-files { display: flex; flex-direction: column; max-width: 560px; }
-.chat-files > .chat-file:first-child { margin-top: var(--sp-3); }
+.chat-files > :is(.chat-file, .qphotos):first-child { margin-top: var(--sp-3); }
+.chat-files > .qphotos { margin: var(--sp-2h) 0 0; }
 .chat-files-head {
   display: flex; align-items: center; gap: var(--sp-3); margin-top: var(--sp-3); padding: var(--sp-2h) var(--sp-3h); min-height: 36px; width: 100%; cursor: pointer;
   border: 1px solid var(--border); background: var(--surface-2); border-radius: var(--r-md); color: var(--text); font: inherit; font-size: var(--fs-sm); font-weight: 600; text-align: left;
@@ -3861,7 +3865,8 @@ button.device-ticket { min-height: var(--sp-6); }
   .changes-count .tap-tip-btn { min-width: var(--tap); min-height: var(--tap); align-items: center; }
   .changes-bar { padding-left: var(--sp-4); padding-right: var(--sp-2); }
   .changes-icon { width: var(--tap); height: var(--tap); }
-  .changes-side { width: auto; flex: 1; border-right: 0; }
+  /* min-width: a long file name is cut in its row instead of widening the list past the screen. */
+  .changes-side { width: auto; flex: 1; min-width: 0; border-right: 0; }
   .changes-files { flex: 1; }
   .changes-file, .changes-dir { min-height: 44px; font-size: var(--fs-sm); }
   .cbox .btn.small, .changes-tray .btn { min-height: var(--tap); }
@@ -4913,6 +4918,8 @@ button.hd-pt:active::before { transform: translate(-50%, -50%) scale(0.9); }
 }
 /* The old chat, read only. */
 .earlier-body { padding: var(--sp-2) var(--sp-5) var(--sp-5); }
+/* A file opened from this dialog covers the screen; it stays inside the dialog for the keyboard focus. */
+.earlier-file > .output-view.reader { position: fixed; }
 .earlier-chat .earlier-sub { margin: 0 0 var(--sp-4); font-size: var(--fs-sm); }
 .earlier-sum { margin-bottom: var(--sp-4); padding: var(--sp-3h) var(--sp-4); border-radius: var(--r-md); background: var(--info-soft); font-size: var(--fs-sm); }
 .earlier-sum > summary { min-height: 24px; font-weight: 600; cursor: pointer; }
@@ -5869,11 +5876,11 @@ body:has(.overlay) .push-prompt { display: none; }
 
 /* File paths in chat that exist in the ticket's folders: tap to open (FileViewer.tsx). */
 /* Plain accent text with a dotted underline; long paths break after a "/" (Transcript.tsx fileChips). */
-.md a.path-chip {
+.md a.path-chip, .run-card-path .path-chip {
   color: var(--accent-text); text-decoration: underline dotted; text-decoration-thickness: 1px; text-underline-offset: 3px;
   overflow-wrap: break-word; cursor: pointer;
 }
-.md a.path-chip:hover { text-decoration-style: solid; }
+.md a.path-chip:hover, .run-card-path .path-chip:hover { text-decoration-style: solid; }
 .md a.path-chip code { background: none; padding: 0; color: inherit; font-size: var(--fs-sm); overflow-wrap: break-word; }
 .md a.path-chip:not(:has(code)) { font-family: var(--mono); font-size: var(--fs-sm); }
 /* Ticket ids in any text (ticketChips.ts, TicketText.tsx): the id in mono before and after the board answers, so
@@ -6172,7 +6179,7 @@ label.bset-row.disabled { cursor: default; }
 .bset-row-label { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-3); font-size: var(--fs-md); font-weight: 600; }
 .bset-mate { display: flex; align-items: center; gap: var(--sp-3h); min-width: 0; }
 .bset-mate-t { display: flex; flex-direction: column; min-width: 0; }
-.bset-mate-t b { overflow-wrap: anywhere; }
+.bset-mate-t b { font-weight: 600; overflow-wrap: anywhere; }
 .bset-mate-t small { font-size: var(--fs-xs); font-weight: 400; color: var(--muted); }
 .bset-row-help { font-size: var(--fs-xs); color: var(--muted); }
 .bset-why { display: block; color: var(--warn); }
@@ -6181,7 +6188,10 @@ label.bset-row.disabled { cursor: default; }
 .bset-row-ctl .segmented { align-self: flex-start; }
 .bset-row > .segmented { justify-self: start; }
 .bset-text { width: 260px; max-width: 100%; }
+.bset-path { flex-wrap: wrap; }
 .bset-path input { flex: 1; min-width: 0; }
+/* Right under the field: below the row on a computer, above Browse on a phone. */
+.bset-path > .field-error { order: 1; flex-basis: 100%; }
 /* Commands and paths (Done check, Setup, Cleanup, Files to copy) in the code font, at the field's own size. */
 .bset-pane :is(input, textarea).mono { font-family: var(--mono); }
 .bset-pair { display: flex; gap: var(--sp-3); max-width: 100%; }
@@ -6293,6 +6303,7 @@ label.bset-row.disabled { cursor: default; }
   .bset-row-help { font-size: var(--fs-sm); }
   .bset-text { width: 100%; }
   .bset-path { flex-direction: column; }
+  .bset-path > .field-error { order: 0; flex-basis: auto; }
   .bset-pair > .select, .bset-pair > .select.bset-eff { flex: 1; width: auto; }
   .bset-unit input { flex: 1; width: auto; text-align: left; }
   .bset-unit-mark { font-size: var(--fs-md); }
@@ -9465,6 +9476,18 @@ div.phone-who > .ticket-title, .pw-status .question-link { min-height: var(--tap
 .bot-stack label:has(> input[type="checkbox"]) { display: flex; align-items: center; gap: var(--sp-3); cursor: pointer; }
 .bot-stack label > input[type="checkbox"] { width: var(--sp-5); height: var(--sp-5); margin: 0; accent-color: var(--accent-strong); }
 .bot-stack label > input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* A fold in Board settings: one row in a box, its groups under it. */
+.bset-fold > .bset-grp-box > h4 { margin: 0; font: inherit; }
+.bset-fold-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); width: 100%; min-height: var(--tap); padding: var(--sp-4) var(--sp-5); border: 0; border-radius: var(--r-md); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.bset-fold-head:hover { background: var(--surface-2); }
+.bset-fold-head:active { background: color-mix(in srgb, var(--surface-2) 70%, var(--border)); }
+.bset-fold-head:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.bset-fold-chev { flex: none; color: var(--muted); transition: transform var(--dur-base); }
+.bset-fold-head[aria-expanded="true"] .bset-fold-chev { transform: rotate(90deg); }
+.bset-fold + .bset-fold { margin-top: var(--sp-4); }
+.bset-fold-body > .bset-grp { margin-top: var(--sp-4); }
+@media (prefers-reduced-motion: reduce) { .bset-fold-chev { transition: none; } }
 
 /* Shared editor for Team and a board's exceptions. */
 .bset-content { max-width: 800px; margin-inline: auto; }

@@ -23,8 +23,10 @@ export function QuestionPhotos({ photos }: { photos: string[] }) {
 }
 
 /** The thumbnail buttons: a placeholder for a photo in `broken`, "+N" on the last one when there are more. */
-export function PhotoThumbs({ photos, broken, onOpen, onBroken }: {
+export function PhotoThumbs({ photos, names, broken, onOpen, onBroken }: {
   photos: string[];
+  /** The pictures' file names, for the tooltip and screen readers. */
+  names?: string[];
   broken: ReadonlySet<string>;
   onOpen: (at: number) => void;
   onBroken: (src: string) => void;
@@ -33,8 +35,8 @@ export function PhotoThumbs({ photos, broken, onOpen, onBroken }: {
   return (
     <>
       {shown.map((src, i) => (
-        <button key={`${i}:${src}`} type="button" className="qthumb" onClick={() => onOpen(i)}
-          aria-label={`Open photo ${i + 1} of ${photos.length}${broken.has(src) ? " (couldn't load)" : ""}`}>
+        <button key={`${i}:${src}`} type="button" className="qthumb" title={names?.[i]} onClick={() => onOpen(i)}
+          aria-label={`Open photo ${i + 1} of ${photos.length}${names?.[i] ? `, ${names[i]}` : ""}${broken.has(src) ? " (couldn't load)" : ""}`}>
           {broken.has(src)
             ? <span className="qthumb-broken" aria-hidden><ImageIcon size={20} /></span>
             : <img src={src} alt="" loading="lazy" decoding="async" onError={() => onBroken(src)} />}

@@ -2758,10 +2758,12 @@ impl Huddles {
         let can_run = t.status != "done"
             && sid.is_some_and(session_exists)
             && jsv::truthy(t.json.get("sessionStarted"));
-        let ask = format!(
+        // The board's own message (`wake`, as in `close_note`): one grey line in the chat, never the user's words.
+        let words = format!(
             "Huddle {hid} was closed without a summary. Write it to {}: what was decided, the findings and their state, what is left to do. The huddle is closed, so don't post there; just write the file and end your turn.",
             file.display()
         );
+        let ask = crate::prompts::js::context("The board says the meeting is over", &words, &[("wake", "the meeting is over".to_string())]);
         let chat = if can_run { self.runner().chat_ticket(slug, &t.id, ask) } else { None };
         let Some(fut) = chat else { return self.write_fallback_summary(slug, hid) };
         let key = format!("{slug}/{hid}");

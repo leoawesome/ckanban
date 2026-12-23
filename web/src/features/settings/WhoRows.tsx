@@ -6,8 +6,21 @@ import { useSavedAvatars } from "../avatar/AvatarFace";
 import { DeskFace } from "../desk/DeskFace";
 import { deskMate } from "../desk/desk";
 import { HeadAction, Row } from "./settingsParts";
+import type { TeamLine } from "./boardSettingsText";
 
 export type OpenTeam = (name: string) => void;
+
+/** Board settings' one row about its teammates: who new tickets start with, and what this board sets itself. */
+export function TeamRow({ line, mate, problem, onChange }: { line: TeamLine; mate: BoardTeammate | null; problem?: string | null; onChange?: () => void }) {
+  const saved = useSavedAvatars();
+  return (
+    <Row help={(line.also || problem) && <>{line.also}{problem && <span className="bset-why">{problem}</span>}</>}
+      label={<span className="bset-mate">{mate && <DeskFace mate={deskMate(mate.name, { ai: mate.runsOn.ai, saved })} size={36} still />}
+        <span className="bset-mate-t"><b>Teammates and models</b><small>{line.who}</small></span></span>}>
+      {onChange && <button type="button" className="btn" onClick={onChange}>Change in Team</button>}
+    </Row>
+  );
+}
 
 /** A teammate's face, name and what it runs on, with "Change in Team". */
 export function MateRow({ mate, label, help, onOpenTeam }: { mate: BoardTeammate; label?: string; help?: string; onOpenTeam?: OpenTeam }) {

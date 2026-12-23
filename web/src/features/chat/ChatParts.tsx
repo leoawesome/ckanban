@@ -1,5 +1,5 @@
 import { useDeskName } from "../ticket/DeskName";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { type SessionEntry, type Ticket } from "../../lib/api";
 import { ChevronDownIcon, CopyIcon, DownloadIcon, FileTextIcon, MoreIcon } from "../../components/icons";
 import { MoreSheet } from "../../app/PhoneNav";
@@ -13,8 +13,13 @@ import { repeatsForm } from "../ticket/questionForms";
 import { fullTime, timeAgo } from "../../lib/time";
 import { Markdown } from "./Transcript";
 import { usePhone } from "../../hooks/usePhone";
+import { PhotoViewer } from "../../components/PhotoViewer";
+import { arrangeFiles, filesInWords } from "../files/fileCards";
+import { fileIcon } from "../files/fileIcon";
+import { PhotoThumbs } from "../ticket/QuestionPhotos";
+import { splitFileName } from "./filePaths";
 
-/** File cards shown under one reply; the rest are in the Outputs tab. */
+/** File rows shown under one reply; the rest are in the Outputs tab. */
 const MAX_FILE_CARDS = 8;
 
 /** m:ss (h:mm:ss past an hour) since `iso`. */
@@ -155,47 +160,72 @@ export const RETRY = "That run stopped with an error. Please try again from wher
 
 export const REFINE = (s: Ticket["status"]) => s === "backlog" || s === "planning";
 
+interface ReplyFile { name: string; size: number; updatedAt: string }
+
 /**
- * The files a reply wrote: one compact row each (name, size, Open; Copy file and Download behind ⋯ on a phone, beside
- * Open on a wider screen). More than two fold into one "N files" row that opens the list.
+ * The files a reply wrote: results first, then other files, one compact row each (icon by kind, name cut in its middle,
+ * size, Open; Copy file and Download behind ⋯ on a phone, beside Open on a wider screen), then the pictures as one row
+ * of thumbnails that open the photo viewer. A picture that won't load is a row too. More than two entries (the pictures
+ * are one) fold into a row that says what is inside.
  */
-export function ChatFiles({ files, canCopy, onOpen, onCopy, onDownload }: {
-  files: { name: string; size: number }[]; canCopy: boolean;
+export function ChatFiles({ files, canCopy, pictureUrl, onOpen, onCopy, onDownload }: {
+  files: ReplyFile[]; canCopy: boolean; pictureUrl: (f: ReplyFile) => string;
   onOpen: (name: string) => void; onCopy: (name: string) => void; onDownload: (name: string) => void;
 }) {
   const phone = usePhone();
-  const [open, setOpen] = useState(files.length <= 2);
+  // Null until the user taps: then the number of entries decides, also when files join or move to a newer reply.
+  const [flipped, setFlipped] = useState<boolean | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
-  const shown = files.slice(0, MAX_FILE_CARDS);
+  // Pictures that failed to load, by address (a new version of the file has another one).
+  const [broken, setBroken] = useState<ReadonlySet<string>>(() => new Set());
+  // The addresses as they were at the tap: a picture that fails in the viewer must not shift the others.
+  const [viewing, setViewing] = useState<{ photos: string[]; at: number } | null>(null);
+  const { rows, pictures } = useMemo(() => arrangeFiles(files, (f) => broken.has(pictureUrl(f))), [files, broken]);
+  const fail = (src: string) => setBroken((s) => (s.has(src) ? s : new Set(s).add(src)));
+  const folds = rows.length + (pictures.length ? 1 : 0) > 2;
+  const open = !folds || flipped === true;
+  const photos = pictures.map(pictureUrl);
   return (
     <div className="chat-files">
-      {files.length > 2 && (
-        <button className="chat-files-head" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-          <FileTextIcon size={14} /><span>{files.length} files</span><span className="fold-chev side" aria-hidden>▸</span>
+      {folds && (
+        <button className="chat-files-head" aria-expanded={open} onClick={() => setFlipped(!open)}>
+          <FileTextIcon size={14} /><span>{filesInWords(files)}</span><span className="fold-chev side" aria-hidden>▸</span>
         </button>
       )}
-      {open && shown.map((f) => (
-        <div key={f.name} className="chat-file">
-          <FileTextIcon size={14} />
-          <b title={f.name}>{dirName(f.name) && <span className="chat-file-dir">{dirName(f.name)}</span>}{baseName(f.name)}</b>
-          <span className="muted small chat-file-size">{kb(f.size)}</span>
-          <span className="chat-file-actions">
-            <button className="btn small view" onClick={() => onOpen(f.name)}>Open</button>
-            {phone ? (
-              <button className="btn small icon-only chat-file-more" aria-label={`More for ${baseName(f.name)}`} aria-haspopup="menu"
-                onClick={() => setMenu(f.name)}><MoreIcon size={16} /></button>
-            ) : <>
-              {canCopy && <button className="btn small" onClick={() => onCopy(f.name)}>Copy file</button>}
-              <button className="btn small" onClick={() => onDownload(f.name)}>Download</button>
-            </>}
-          </span>
+      {open && rows.slice(0, MAX_FILE_CARDS).map((f) => {
+        const name = splitFileName(baseName(f.name));
+        return (
+          <div key={f.name} className="chat-file">
+            {fileIcon(f.name)}
+            <b title={f.name}>
+              {dirName(f.name) && <span className="chat-file-dir">{dirName(f.name)}</span>}
+              <span className="cut-file"><span className="cut-stem">{name.stem}</span><span className="cut-tail">{name.tail}</span></span>
+            </b>
+            <span className="muted small chat-file-size">{kb(f.size)}</span>
+            <span className="chat-file-actions">
+              <button className="btn small view" aria-label={`Open ${baseName(f.name)}`} onClick={() => onOpen(f.name)}>Open</button>
+              {phone ? (
+                <button className="btn small icon-only chat-file-more" aria-label={`More for ${baseName(f.name)}`} aria-haspopup="menu"
+                  onClick={() => setMenu(f.name)}><MoreIcon size={16} /></button>
+              ) : <>
+                {canCopy && <button className="btn small" onClick={() => onCopy(f.name)}>Copy file</button>}
+                <button className="btn small" onClick={() => onDownload(f.name)}>Download</button>
+              </>}
+            </span>
+          </div>
+        );
+      })}
+      {open && rows.length > MAX_FILE_CARDS && (
+        <button className="link-btn small chat-more-files" onClick={() => onOpen(rows[MAX_FILE_CARDS].name)}>
+          +{rows.length - MAX_FILE_CARDS} more files in the Outputs tab
+        </button>
+      )}
+      {open && photos.length > 0 && (
+        <div className="qphotos">
+          <PhotoThumbs photos={photos} names={pictures.map((f) => baseName(f.name))} broken={broken} onBroken={fail} onOpen={(at) => setViewing({ photos, at })} />
         </div>
-      ))}
-      {open && files.length > MAX_FILE_CARDS && (
-        <button className="link-btn small chat-more-files" onClick={() => onOpen(files[MAX_FILE_CARDS].name)}>
-          +{files.length - MAX_FILE_CARDS} more files in the Outputs tab
-        </button>
       )}
+      {viewing && <PhotoViewer photos={viewing.photos} start={viewing.at} broken={broken} onBroken={fail} onClose={() => setViewing(null)} />}
       {menu && (
         <MoreSheet label={baseName(menu)} onClose={() => setMenu(null)} items={[
           ...(canCopy ? [{ label: "Copy file", icon: <CopyIcon />, onSelect: () => onCopy(menu) }] : []),

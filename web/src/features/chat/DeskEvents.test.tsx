@@ -1,8 +1,11 @@
-import { expect, test } from "bun:test";
+import { expect, mock, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Handoff, SessionEntry, Ticket } from "../../lib/api";
 import { BotNames, botNames } from "../../hooks/botNames";
-import { CarriedOn, UndoneTurn } from "./DeskEvents";
+
+// The earlier chat can open files, so it pulls in the PDF viewer, whose worker is a Vite `?url` import Bun can't load.
+mock.module("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({ default: "/pdf.worker.js" }));
+const { CarriedOn, UndoneTurn } = await import("./DeskEvents");
 
 const mira = "a".repeat(32);
 const pip = "b".repeat(32);

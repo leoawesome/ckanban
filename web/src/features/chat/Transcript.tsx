@@ -12,7 +12,7 @@ import { diagramBlocks, drawDiagrams, endsInOpenFence, redrawOnTheme, toggleSour
 import { DiagramZoom } from "./DiagramZoom";
 import { PhotoViewer } from "../../components/PhotoViewer";
 import { draftText } from "./draftText";
-import { codePath, textPaths } from "./filePaths";
+import { codePath, fileSpots, inCommand } from "./filePaths";
 import { opensNewTab } from "../../lib/links";
 import { ClaudeFace } from "./ConvTurn";
 import { useUsdAsPlan } from "../../hooks/usePlanTotals";
@@ -51,7 +51,7 @@ const IMAGE_NAME = /\.(?:png|jpg|gif|webp)$/;
 /** Ticket ids to link (found ones) and the board the page shows; absent outside the app (no TicketLinkContext). */
 type TicketsShown = { found: ReadonlyMap<string, TicketHit>; board: string | null };
 
-function thumbnails(html: string, commands?: SlashCommand[] | null, handles?: string[], files?: Set<string>, drafts?: boolean, writing?: boolean, tickets?: TicketsShown, guarded?: boolean): string {
+function thumbnails(html: string, commands?: SlashCommand[] | null, handles?: string[], files?: Set<string>, drafts?: boolean, writing?: boolean, tickets?: TicketsShown, guarded?: boolean, names?: ReadonlyMap<string, string>): string {
   const doc = new DOMParser().parseFromString(html, "text/html");
   if (guarded) keepInside(doc);
   if (commands?.length) mentionChips(doc, commands);
@@ -63,6 +63,7 @@ function thumbnails(html: string, commands?: SlashCommand[] | null, handles?: st
     img.setAttribute("src", `/api/attachments/${m[1]}`);
     img.classList.add("attachment");
   });
+  if (names) commandLinks(doc);
   // Clicking a link must not replace the board: open it in a new tab.
   doc.querySelectorAll("a").forEach((a) => {
     if (!opensNewTab(a.getAttribute("href"))) return;
@@ -70,36 +71,54 @@ function thumbnails(html: string, commands?: SlashCommand[] | null, handles?: st
     a.setAttribute("rel", "noopener noreferrer");
   });
   fileCards(doc);
-  if (files?.size) fileChips(doc, files);
+  if (files?.size) fileChips(doc, files, names);
   if (tickets) ticketChips(doc, tickets.found, tickets.board);
-  foldPaths(doc);
+  if (!names) foldPaths(doc);
   diagramBlocks(doc, writing, guarded);
   copyBars(doc);
   if (drafts) draftCards(doc);
   return doc.body.innerHTML;
 }
 
-/** Inline code (not code blocks) and prose outside links, where file paths are looked for. */
-function pathSpots(doc: Document) {
+/** An address inside a typed-out command ("Run curl https://…") goes back to plain text. */
+function commandLinks(doc: Document) {
+  doc.querySelectorAll("a").forEach((a) => {
+    let before = "";
+    for (let n = a.previousSibling; n && n.nodeName !== "BR"; n = n.previousSibling) before = (n.textContent ?? "") + before;
+    if (inCommand(before)) a.replaceWith(doc.createTextNode(a.textContent ?? ""));
+  });
+  doc.body.normalize();
+}
+
+/** Inline code (not code blocks) and prose outside links, where file paths are looked for (bare names too with `bare`). */
+function pathSpots(doc: Document, bare: boolean) {
   const codes = [...doc.querySelectorAll("code")].filter((c) => !c.closest("pre, a"));
   const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
   const texts: Text[] = [];
   while (walker.nextNode()) {
     const n = walker.currentNode as Text;
-    if (n.nodeValue?.includes("/") && !n.parentElement?.closest("code, pre, a")) texts.push(n);
+    if (n.nodeValue?.includes(bare ? "." : "/") && !n.parentElement?.closest("code, pre, a")) texts.push(n);
   }
   return { codes, texts };
 }
 
+/** The path a code span opens; with `names`, a name without a folder only opens the file listed for it. */
+function codeTarget(code: string, names?: ReadonlyMap<string, string>): string | null {
+  const p = codePath(code);
+  return p && names && !p.includes("/") ? names.get(p) ?? null : p;
+}
+
 /** File paths a rendered message mentions, as written. */
-function pathsIn(html: string): string[] {
-  const { codes, texts } = pathSpots(new DOMParser().parseFromString(html, "text/html"));
+function pathsIn(html: string, names?: ReadonlyMap<string, string>): string[] {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  if (names) commandLinks(doc);
+  const { codes, texts } = pathSpots(doc, !!names);
   const out = new Set<string>();
   for (const c of codes) {
-    const p = codePath(c.textContent ?? "");
+    const p = codeTarget(c.textContent ?? "", names);
     if (p) out.add(p);
   }
-  for (const n of texts) for (const m of textPaths(n.nodeValue ?? "")) out.add(m.path);
+  for (const n of texts) for (const m of fileSpots(n.nodeValue ?? "", names)) out.add(m.path);
   return [...out];
 }
 
@@ -135,7 +154,7 @@ function foldPaths(doc: Document) {
 }
 
 /** Paths of files that exist become links that open the file (FileViewer.tsx). Long paths break after a "/". */
-function fileChips(doc: Document, files: Set<string>) {
+function fileChips(doc: Document, files: Set<string>, names?: ReadonlyMap<string, string>) {
   const breakable = (text: string) => {
     const frag = doc.createDocumentFragment();
     text.split(/(?<=\/)/).forEach((part, i) => {
@@ -153,9 +172,9 @@ function fileChips(doc: Document, files: Set<string>) {
     a.append(content);
     return a;
   };
-  const { codes, texts } = pathSpots(doc);
+  const { codes, texts } = pathSpots(doc, !!names);
   for (const c of codes) {
-    const p = codePath(c.textContent ?? "");
+    const p = codeTarget(c.textContent ?? "", names);
     if (!p || !files.has(p)) continue;
     const a = chip(p, doc.createTextNode(""));
     c.replaceWith(a);
@@ -164,13 +183,13 @@ function fileChips(doc: Document, files: Set<string>) {
   }
   for (const node of texts) {
     const text = node.nodeValue ?? "";
-    const hits = textPaths(text).filter((m) => files.has(m.path));
+    const hits = fileSpots(text, names).filter((m) => files.has(m.path));
     if (!hits.length) continue;
     const frag = doc.createDocumentFragment();
     let last = 0;
     for (const m of hits) {
-      frag.append(text.slice(last, m.at), chip(m.path, breakable(m.path)));
-      last = m.at + m.path.length;
+      frag.append(text.slice(last, m.at), chip(m.path, breakable(m.written)));
+      last = m.at + m.written.length;
     }
     frag.append(text.slice(last));
     node.replaceWith(frag);
@@ -372,13 +391,15 @@ const sameHits = (a: ReadonlyMap<string, TicketHit>, b: ReadonlyMap<string, Tick
  * `commands`: `/name` mentions of these render as chips (ticket descriptions). `handles`: `@handle` mentions (huddles).
  * `drafts`: Claude's replies, where a quote becomes a Draft card with its own Copy button.
  * `guarded`: text written by alerts or Small jobs, where nothing may load from another address (outsideText.ts).
+ * `names`: a short line that says what to open ("Try this"): the files a bare name may open ("cost.md"), by name. Commands
+ * in it stay plain text, and many files keep their sentence instead of folding.
  * `tagsAsTyped`: a schedule's instructions, where <time> is a placeholder and no HTML is meant.
  */
-export function Markdown({ text, commands, handles, drafts, guarded, tagsAsTyped }: { text: string; commands?: SlashCommand[] | null; handles?: string[]; drafts?: boolean; guarded?: boolean; tagsAsTyped?: boolean }) {
+export function Markdown({ text, commands, handles, drafts, guarded, tagsAsTyped, names }: { text: string; commands?: SlashCommand[] | null; handles?: string[]; drafts?: boolean; guarded?: boolean; tagsAsTyped?: boolean; names?: ReadonlyMap<string, string> }) {
   const links = useContext(FileLinkContext);
   const clean = useMemo(() => DOMPurify.sanitize((tagsAsTyped ? asTyped.parse(text, { async: false }) : marked.parse(text, { async: false, breaks: true })) as string, PURIFY), [text, tagsAsTyped]);
   // Inside a ticket, paths of files that exist become chips; they show once the board says which exist.
-  const wanted = useMemo(() => (links ? pathsIn(clean) : []), [clean, links]);
+  const wanted = useMemo(() => (links ? pathsIn(clean, names) : []), [clean, links, names]);
   const [files, setFiles] = useState<Set<string> | undefined>();
   useEffect(() => {
     if (!links || !wanted.length) return setFiles(undefined);
@@ -401,7 +422,7 @@ export function Markdown({ text, commands, handles, drafts, guarded, tagsAsTyped
   const board = tickets?.board ?? null;
   const shown = useMemo(() => (tickets && ids.length ? { found, board } : undefined), [tickets, ids.length > 0, found, board]);
   const writing = useMemo(() => endsInOpenFence(text), [text]);
-  const html = useMemo(() => thumbnails(clean, commands, handles, files, drafts, writing, shown, guarded), [clean, commands, handles?.join(" "), files, drafts, writing, shown, guarded]);
+  const html = useMemo(() => thumbnails(clean, commands, handles, files, drafts, writing, shown, guarded, names), [clean, commands, handles?.join(" "), files, drafts, writing, shown, guarded, names]);
   const [zoomed, setZoomed] = useState<HTMLElement | null>(null);
   // A photo opened from this text: the viewer steps through this message's photos.
   const [photos, setPhotos] = useState<{ srcs: string[]; at: number } | null>(null);

@@ -1498,6 +1498,7 @@ export function App() {
       {profile && profile.pathExists === false && !dismissed.has(folderKey) && (
         <div className="banner warn" role="status">
           <span>Board folder <code>{profile.path}</code> does not exist. Tickets will not be picked up.</span>
+          {!(phoneTab === "settings" && !routine && !msgRoute) && <button className="btn small" onClick={() => showPhoneTab("settings")}>Choose the folder</button>}
           <button className="icon-btn" aria-label="Dismiss" title="Hide until next time" onClick={() => dismiss(folderKey)}><CloseIcon size={12} /></button>
         </div>
       )}
@@ -1563,9 +1564,10 @@ export function App() {
           <InboxPage {...inboxProps} onSetupPush={() => setNotifications(true)} />
         ) : phoneTab === "settings" ? (
           <main className="settings-page">
-            <h2>Board settings</h2>
+            {/* The top bar names the page on a computer. */}
+            <h2 className={phone ? undefined : "sr-only"}>Board settings</h2>
             <BoardSettingsDialog key={profile.slug} profile={profile} onDirty={setSettingsDirty}
-              onClose={() => showPhoneTab("board")}
+              onClose={() => showPhoneTab("board")} onOpenTeam={() => openTeam({ action: "show", view: "defaults", board: true })}
               onSaved={(_, starterChanged) => { if (starterChanged) void reloadMates(); else loadProfiles(); }}
               onDeleted={() => { setPhoneTab("board"); setSlug(null); loadProfiles(); }} />
           </main>

@@ -3,7 +3,7 @@ import { deskLocked } from "../ticket/deskLock";
 // Undo while that is still possible), teammates went into a meeting. The chat of whoever sat here before opens from its
 // line, read only.
 import { useState, type ReactNode } from "react";
-import { api, showTicket, type Huddle, type SessionEntry, type Ticket, type TryIt } from "../../lib/api";
+import { api, showTicket, type Huddle, type SessionEntry, type Ticket } from "../../lib/api";
 import { toast } from "../../components/toast";
 import { fullTime } from "../../lib/time";
 import { useOwnerName } from "../../hooks/botNames";
@@ -20,7 +20,7 @@ export function DeskEvent({ time, old, children }: { time?: string | null; old?:
 export function CarriedOn({ slug, ticket, entry, old, tries, onError }: {
   slug: string; ticket: Ticket; entry: SessionEntry; old: boolean;
   /** The earlier chat's own "Try this" cards: they show at its end, not loose in this one. */
-  tries?: TryIt[];
+  tries?: ReactNode[];
   onError: (m: string) => void;
 }) {
   const [open, setOpen] = useState(false);

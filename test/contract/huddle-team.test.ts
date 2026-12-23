@@ -264,6 +264,27 @@ describe("team", () => {
     expect(r.data.teammates.pip.huddles).toBeGreaterThanOrEqual(2);
     await d.api("POST", `${base}/huddles/${h.id}/close`, {});
   }, 60_000);
+
+  test("closed without a summary: the board asks the ticket's AI for one in its own name, never as the user's words", async () => {
+    const t = await newTicket("Summary host");
+    const chat = async () => (await d.api("GET", `${base}/tickets/${t.id}/conversation`)).data.entries as any[];
+    const idle = () => until(async () => !(await d.api("GET", `${base}/tickets/${t.id}`)).data.running, 20_000, "the ticket's AI to be idle");
+    expect((await d.api("POST", `${base}/tickets/${t.id}/chat`, { text: "Hello from me." })).status).toBe(202);
+    await until(async () => (await chat()).some((e) => e.role === "user"), 20_000, "the user's message");
+    await idle();
+    const h = (await d.api("POST", `${base}/huddles`, { ticketId: t.id, roster: [{ botId: defaultId, handle: "reviewer" }] })).data;
+    await settled(h.id);
+    await idle();
+    expect((await d.api("POST", `${base}/huddles/${h.id}/close`, {})).data.status).toBe("closed");
+    // The chat shows the board's one line; the AI gets the whole request.
+    const line = await until(async () => (await chat()).find((e) => e.kind === "board" || JSON.stringify(e).includes("without a summary")), 20_000, "the board's line");
+    expect(line).toMatchObject({ kind: "board", wake: "the meeting is over" });
+    expect(line.text).not.toContain("without a summary");
+    const told = await until(() => readJsonl(d.env.FAKE_ARGS_FILE).map((l: any) => JSON.stringify([l.prompt, l.args])).find((l) => l.includes(`Huddle ${h.id} was closed without a summary`)), 20_000, "the request at the AI");
+    expect(told).toContain(join("outputs", "huddles", h.id, "summary.md"));
+    // Only what the user typed is theirs.
+    expect((await chat()).filter((e) => e.role === "user" && e.kind === "text").map((e) => e.text)).toEqual(["Hello from me."]);
+  }, 90_000);
 });
 
 describe("huddle start tool", () => {
