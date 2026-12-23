@@ -12,6 +12,7 @@ import { deskMate } from "../desk/desk";
 import { DeskStrip } from "../desk/DeskStrip";
 import { LookIn } from "../huddle/LookIn";
 import { MeetingSheet } from "../huddle/MeetingSheet";
+import type { HuddleSeed } from "../team/Team";
 import { seatsIn } from "../huddle/meetingPeople";
 import { CarrySheet, carryOn } from "./CarrySheet";
 import { RunSheet, type Settings } from "./RunSettings";
@@ -56,7 +57,7 @@ export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket,
   pausing: boolean;
   onPause?: () => Promise<string | undefined>;
   /** The whole meeting; "say": with the cursor in its message box; "form": its start form. */
-  onOpenMeeting: (how: "read" | "say" | "form", template?: string) => void;
+  onOpenMeeting: (how: "read" | "say" | "form", seed?: HuddleSeed) => void;
   onStarted: () => void;
   onAddMate?: () => void;
   onError: (m: string) => void;
@@ -187,7 +188,7 @@ export function TicketDesk({ renderDetails, closeDetails, slug, profile, ticket,
       {sheet === "switch" && <RunSheet profile={profile} ticket={ticket} settings={settings}
         locked={locked} pausing={pausing} onPause={onPause} onStartWork={onStartWork} onClose={() => setSheet(null)} />}
       {sheet === "carry" && <CarrySheet slug={slug} ticket={ticket} boardAi={profile.provider} onClose={() => setSheet(null)} />}
-      {sheet === "meeting" && <MeetingSheet slug={slug} ticketId={ticket.id} onStarted={onStarted} onLook={look} onMore={(template) => onOpenMeeting("form", template)} onClose={() => setSheet(null)} />}
+      {sheet === "meeting" && <MeetingSheet slug={slug} ticketId={ticket.id} onStarted={onStarted} onLook={look} onMore={(seed) => onOpenMeeting("form", seed)} onClose={() => setSheet(null)} />}
       {sheet === "look" && open && <LookIn slug={slug} huddle={open} onRead={() => onOpenMeeting("read")} onSay={() => onOpenMeeting("say")} onError={onError} onClose={() => setSheet(null)} />}
       {sheet === "signin" && <SignInSheet onClose={() => setSheet(null)} />}
     </>

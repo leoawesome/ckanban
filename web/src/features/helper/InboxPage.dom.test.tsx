@@ -50,3 +50,41 @@ test("an urgent card says what is asked and has its ticket's Mark done and Snooz
     host.remove();
   }
 });
+
+test("a finished ticket's last reply is muted, what to try isn't, and only Mark done is outlined", () => {
+  const at = new Date().toISOString();
+  const item = (id: string, ask: string | undefined, kind: string, label: string) => ({ profile: "p", profileName: "P", id, title: id, ask, attention: { kind, label, since: at } });
+  const items = [
+    item("t_said", "The cart keeps its cakes.", "review", "Ready for review"),
+    item("t_try", "Try this: Open the page", "review", "Ready for review"),
+    item("t_none", "No way to try this given. Check the work before you rely on it.", "review", "Ready for review"),
+    item("t_ask", "Which logo?", "questions", "Needs your answer"),
+    item("t_urgent", "The price list is ready.", "review", "Ready for review"),
+  ] as any[];
+  const view = { open: 1, handled: [], waiting: [{ id: "a", board: "p", boardName: "P", ticketId: "t_urgent", key: "p/t_urgent", tickets: 1, oneLine: "Mantin replied", at, reminders: 0 }] } as any;
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const status = { on: true, line: "", lines: { "p/t_said": "In the 7:00 summary: Ready for review" } };
+  act(() => root.render(createElement(InboxPage, {
+    items, rows: inboxRows(items, [], view.waiting), alerts: { view, error: null, load: () => {} }, inboxState: "ready", retryInbox: () => {},
+    helper: { status, onShouldHavePinged: () => {}, onNoticeSeen: () => {} },
+    onPick: () => {}, onMarkDone: () => {}, onSnooze: () => {}, onSnoozeAll: () => {}, onSetupPush: () => {},
+  } as any)));
+  try {
+    const row = (id: string) => host.querySelector(`[data-entry="p/${id}"]`)!.closest(".inbox-entry")!;
+    const ask = (id: string) => row(id).querySelector(".inbox-ask")!.className;
+    expect(ask("t_said")).toBe("inbox-ask brief said");
+    expect(ask("t_try")).toBe("inbox-ask brief");
+    expect(ask("t_none")).toBe("inbox-ask brief");
+    expect(ask("t_ask")).toBe("inbox-ask");
+    expect(host.querySelector(".alert-ask")!.className).toBe("alert-ask brief said");
+    // Said once: the grey line doesn't say it again.
+    expect(row("t_said").querySelector(".inbox-why")!.textContent).toBe("Ready for review · just now");
+    const main = (id: string) => { const b = row(id).querySelector(".inbox-actions > .btn")!; return [b.textContent, b.classList.contains("primary")]; };
+    expect(main("t_said")).toEqual(["Mark done", false]);
+    expect(main("t_ask")).toEqual(["Answer", true]);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});

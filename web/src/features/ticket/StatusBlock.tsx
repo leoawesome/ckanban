@@ -1,18 +1,20 @@
 // The feature's status at the top of its main ticket's Tasks tab (the family's top ticket), above the task list:
-// "N of M done" with a thin bar, then one line each for Waiting on you, Now (what runs), Next and Broken / Paused (each
+// "N of M done" with the plan's Pause and a thin bar, then one block each for Waiting on you, Broken / Paused (each
 // failed or paused task says why, with one button to move it on: Try again, Resume; the Paused tasks also show in the
-// drawer's "Where we are" panel, PausedSteps). Goal, what is done, groups, pull
-// requests and "Add a note" sit behind "More". Counts, test results and pull requests come from the board; goal, done,
+// drawer's "Where we are" panel, PausedSteps), Sub-features and Next. What runs now is in the list below. Goal, what is
+// done, groups, pull requests, the plan's check-ins and "Add a note" sit behind "More". Counts, test results and pull requests come from the board; goal, done,
 // broken, waiting on you and next step from Claude's update_status. The chat lists what waits on the user in its
 // "N waiting on you" button (TaskSheet.tsx).
 import { useDeskName } from "./DeskName";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { api, NotStarted, type FeatureStatus, type Ticket } from "../../lib/api";
-import { familyOf, featureRows, isFeature, STATE_WORDS, shownState, workingInFamily, type FamilyState } from "../family/family";
+import { featureRows, isFeature, STATE_WORDS, shownState, type FamilyState } from "../family/family";
+import { CHECK_INS, PlanActions, planDone, PlanFinished, planHeld, PlanState, PlanStuck } from "../family/PlanPanel";
+import { checkInsText } from "../family/planText";
 import { InfoIcon } from "../../components/icons";
 import { pausedLine } from "../usage/limitText";
 import { HandoffButtons, useHandoffInfo } from "../usage/HandoffButtons";
-import { namesText, taskProgress } from "./tasksText";
+import { taskProgress } from "./tasksText";
 import { ticketParts } from "../board/ticketLinks";
 import { TicketText } from "../../components/TicketText";
 import { toast } from "../../components/toast";
@@ -155,7 +157,11 @@ export function PausedSteps({ slug, paused, onChanged, onOpenTicket }: {
   );
 }
 
-export function StatusBlock({ slug, ticket, tickets, status, onChanged, onOpenTicket }: {
+/** The plan of a ticket that runs tasks: what its buttons and lines need. */
+export interface BlockPlan { tasks: Ticket[]; onError: (m: string) => void; onMarkDone?: () => void; onAddMore: () => void }
+
+export function StatusBlock({ slug, ticket, tickets, status, plan, onChanged, onOpenTicket }: {
+  plan?: BlockPlan;
   slug: string; ticket: Ticket; tickets: Ticket[]; status: FeatureStatus; onChanged: () => void; onOpenTicket: (id: string) => void;
 }) {
   const { Who } = useDeskName();
@@ -166,10 +172,6 @@ export function StatusBlock({ slug, ticket, tickets, status, onChanged, onOpenTi
   const [err, setErr] = useState<string | null>(null);
   const { saved, facts: f } = status;
   const updated = saved?.updatedAt ?? ticket.statusAt ?? null;
-  const working = useMemo(
-    () => workingInFamily(familyOf(tickets, ticket.id).map((r) => r.ticket), ticket.id, (t) => !!t.running || t.status === "in_progress"),
-    [tickets, ticket.id],
-  );
   const save = async () => {
     if (!note.trim()) return;
     setBusy(true);
@@ -189,6 +191,11 @@ export function StatusBlock({ slug, ticket, tickets, status, onChanged, onOpenTi
   const { done, total } = taskProgress(f);
   const pct = total ? Math.round((done / total) * 100) : 0;
 
+  const finished = !!plan && planDone(plan.tasks).finished;
+  const going = !!plan && !finished;
+  // Paused or stuck: its two buttons sit under the bar, one button sits on the count's line.
+  const held = going && planHeld(ticket.plan ?? null);
+
   const doneGroups = f.groups.filter((g) => g.settled && g.total);
   const looseDone = n(f.loose.counts, "done", "passed", "problem");
   const running = f.groups.filter((g) => !g.settled && g.total);
@@ -201,7 +208,7 @@ export function StatusBlock({ slug, ticket, tickets, status, onChanged, onOpenTi
   const after = () => onChanged();
   // Shown: what moves the work on, one line each. The rest sits behind "More".
   // attn: a data-attn mark "See what Claude needs" finds and flashes (TicketDrawer's goTo).
-  const rows: { label: string; tone?: "you" | "bad"; attn?: string; body: React.ReactNode }[] = [];
+  const rows: { label: string; aside?: string; tone?: "you" | "bad"; attn?: string; body: React.ReactNode }[] = [];
   const extra: { label: string; body: React.ReactNode }[] = [];
   if (f.needsYou.length || saved?.waiting) {
     rows.push({
@@ -210,20 +217,6 @@ export function StatusBlock({ slug, ticket, tickets, status, onChanged, onOpenTi
       </>,
     });
   }
-  if (working.length) {
-    rows.push({ label: "Now", body: <span title={working.map((t) => t.title).join("\n")}>{namesText(working.map((t) => t.title))}</span> });
-  }
-  // Each sub-feature in one line: its own state and its status's next step (its tasks are its own).
-  if (f.subFeatures?.length) {
-    rows.push({
-      label: "Sub-features", body: <div className="ws-lines">
-        {f.subFeatures.map((s) => (
-          <span key={s.id}>{link(s.id, s.title)} · {s.state in STATE_WORDS ? shownState(s.state as FamilyState) : s.state}{s.headline ? ` · ${s.headline}` : ""}</span>
-        ))}
-      </div>,
-    });
-  }
-  if (saved?.next) rows.push({ label: "Next", body: <span className="ws-next">{linked(saved.next)}</span> });
   if (f.broken.length || saved?.broken) {
     rows.push({
       label: "Broken", tone: "bad", body: <div className="ws-lines">
@@ -237,6 +230,18 @@ export function StatusBlock({ slug, ticket, tickets, status, onChanged, onOpenTi
     });
   }
   if (f.paused?.length) rows.push({ label: "Paused", body: <PausedSteps slug={slug} paused={f.paused} onChanged={onChanged} onOpenTicket={onOpenTicket} /> });
+  // Each sub-feature in one line: its own state and its status's next step (its tasks are its own).
+  if (f.subFeatures?.length) {
+    rows.push({
+      label: "Sub-features", body: <div className="ws-lines">
+        {f.subFeatures.map((s) => (
+          <span key={s.id}>{link(s.id, s.title)} · {s.state in STATE_WORDS ? shownState(s.state as FamilyState) : s.state}{s.headline ? ` · ${s.headline}` : ""}</span>
+        ))}
+      </div>,
+    });
+  }
+  const ago = updated ? `updated ${timeAgo(updated)}` : undefined;
+  if (saved?.next) rows.push({ label: "Next", aside: ago, body: <Clamped>{linked(saved.next)}</Clamped> });
   if (saved?.goal) extra.push({ label: "Goal", body: linked(saved.goal) });
   if (doneGroups.length || looseDone || saved?.done) {
     extra.push({
@@ -286,20 +291,34 @@ export function StatusBlock({ slug, ticket, tickets, status, onChanged, onOpenTi
       </Clamped>,
     });
   }
+  // The check-ins, and the time the status was updated when no Next carries it.
+  const facts = [!saved?.next && ago, going && ticket.plan && checkInsText(ticket.plan.wakeups)].filter(Boolean).join(" · ");
   return (
     <section className="tasks-status" aria-label="Progress">
       <div className="tstat-head">
         <b>{done} of {total} done</b>
         <span className="ws-info" title={source} aria-label={source} role="img"><InfoIcon size={12} /></span>
-        {updated && <span className="muted small tstat-updated">updated {timeAgo(updated)}</span>}
+        {going && ticket.plan?.state !== "running" && <PlanState plan={ticket.plan ?? null} />}
+        {going && !held && <span className="tstat-act"><PlanActions slug={slug} ticket={ticket} onError={plan.onError} /></span>}
       </div>
       <div className="tstat-bar" role="progressbar" aria-label="Tasks done" aria-valuemin={0} aria-valuemax={total} aria-valuenow={done}><i style={{ width: `${pct}%` }} /></div>
+      {plan && (finished || held) && (
+        <div className="plan-panel">
+          {finished ? <PlanFinished ticket={ticket} onMarkDone={plan.onMarkDone} onAddMore={plan.onAddMore} /> : (
+            <>
+              <PlanStuck plan={ticket.plan ?? null} tasks={plan.tasks} onOpenTicket={onOpenTicket} />
+              <div className="plan-actions"><PlanActions slug={slug} ticket={ticket} onError={plan.onError} /></div>
+            </>
+          )}
+        </div>
+      )}
       {rows.map((r) => (
-        <div key={r.label} className={`tstat-row${r.tone ? ` ${r.tone}` : ""}`} data-attn={r.attn}><div className="tstat-k">{r.label}</div><div className="tstat-v">{r.body}</div></div>
+        <div key={r.label} className={`tstat-row${r.tone ? ` ${r.tone}` : ""}`} data-attn={r.attn}><div className="tstat-k">{r.label}{r.aside && <span className="tstat-aside">{r.aside}</span>}</div><div className="tstat-v">{r.body}</div></div>
       ))}
       {more && extra.map((r) => (
         <div key={r.label} className="tstat-row"><div className="tstat-k">{r.label}</div><div className="tstat-v">{r.body}</div></div>
       ))}
+      {more && facts && <p className="muted small tstat-facts" title={going ? CHECK_INS : undefined}>{facts}</p>}
       {more && (noting ? (
         <div className="ws-note-form">
           <textarea autoFocus value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder="What happened outside the board, e.g. a decision made on Slack"

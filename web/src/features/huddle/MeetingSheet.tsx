@@ -11,20 +11,22 @@ import { useSavedAvatars } from "../avatar/AvatarFace";
 import { deskMate } from "../desk/desk";
 import { DeskFace, FaceStack } from "../desk/DeskFace";
 import { OptionRow, RadioGroup } from "../desk/rows";
+import type { HuddleSeed } from "../team/Team";
 import { TOPIC_MAX } from "../team/squadText";
 import { overPage } from "../ticket/CarrySheet";
 import { clockTime } from "../usage/limitText";
 import { HAND_MAX, groupActs, groupLine, handGroup } from "./meetingText";
 
 const FACES = 4;
+const seat = (p: { botId?: string; handle: string }) => (p.botId ? { botId: p.botId } : { preset: p.handle });
 
 export function MeetingSheet({ slug, ticketId, onStarted, onLook, onMore, onClose }: {
   slug: string; ticketId: string;
   onStarted: (h: Huddle) => void;
   /** A meeting is on at this desk already. */
   onLook: () => void;
-  /** The whole start form, in the Huddle tab, with this squad filled in. */
-  onMore: (template?: string) => void;
+  /** The whole start form, in the Huddle tab, with the squad or teammates picked here and the question filled in. */
+  onMore: (seed: HuddleSeed) => void;
   onClose: () => void;
 }) {
   const now = useNow(true);
@@ -60,7 +62,7 @@ export function MeetingSheet({ slug, ticketId, onStarted, onLook, onMore, onClos
     try {
       const some = group.canCome < group.of;
       const h = await api.startMeeting(slug, ticketId, {
-        ...(squad ? { template: squad.name } : { roster: group.people.map((p) => (p.botId ? { botId: p.botId } : { preset: p.handle })) }),
+        ...(squad ? { template: squad.name } : { roster: group.people.map(seat) }),
         ...(question.trim() ? { question: question.trim() } : {}),
         ...(wait ? { waitUntil: group.allAt! } : some ? { only: group.people.filter((p) => p.canCome).map((p) => p.handle) } : {}),
       });
@@ -74,6 +76,11 @@ export function MeetingSheet({ slug, ticketId, onStarted, onLook, onMore, onClos
       setBusy(false);
     }
   };
+  // What the whole form opens with; with nobody picked, the reviewer.
+  const seed = (): HuddleSeed => ({
+    ...(squad ? { template: squad.name } : group?.of ? { roster: group.people.map(seat) } : { preset: "reviewer" }),
+    ...(question.trim() ? { question: question.trim() } : {}),
+  });
   const go = (f: () => void) => () => { onClose(); f(); };
   if (o?.open) {
     return overPage(
@@ -113,7 +120,7 @@ export function MeetingSheet({ slug, ticketId, onStarted, onLook, onMore, onClos
         )}
         {o && pick === "" && hand.length >= HAND_MAX && <p className="dk-note" role="status">{`${HAND_MAX} is the most that fit in one meeting.`}</p>}
         {group && group.of > 0 && <p className="dk-note">{group.of} seat{group.of === 1 ? "" : "s"} · {group.people.map(p => "@" + p.handle + (p.role && p.role !== p.name ? " · " + p.role : "")).join(", ")}. Each seat uses its agent’s plan.</p>}
-        <button type="button" className="link-btn dk-more-form" onClick={go(() => onMore(squad?.name))}>Change who does what, or the spending limit</button>
+        <button type="button" className="link-btn dk-more-form" onClick={go(() => onMore(seed()))}>Change who does what, or the spending limit</button>
       </div>
       <div className="dk-foot">
         {/* With the buttons, so it stays in sight on a phone, where the squads scroll. */}

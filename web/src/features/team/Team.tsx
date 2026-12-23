@@ -5,7 +5,7 @@
 import { TeamDefaults } from "../settings/BoardSettingsDialog";
 import { BotEditor } from "./BotProfile";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api, type Huddle, type HuddlePreset, type HuddleTemplate, type Level, type SquadCardRef, type SquadDraft, type TeamUsage, type Teammate, type TeammateGallery, type TeammateJob } from "../../lib/api";
+import { api, type Huddle, type HuddlePreset, type HuddleTemplate, type Level, type RosterEntry, type SquadCardRef, type SquadDraft, type TeamUsage, type Teammate, type TeammateGallery, type TeammateJob } from "../../lib/api";
 import { useAvatar } from "../avatar/AvatarFace";
 import type { FaceMood } from "../avatar/avatarLook";
 import { AvatarFace } from "../avatar/AvatarFace";
@@ -43,8 +43,9 @@ export type TeamView = "teammates" | "squads" | "defaults";
 /** Today's tab from what an older version saved (Memory was one, before it had its own page). */
 const viewOf = (v: string | null): TeamView => v === "defaults" ? "defaults" : (v === "templates" || v === "huddles" || v === "squads" ? "squads" : "teammates");
 
-/** What Start huddle opens: a roster with one teammate, or a squad (`template`: its name). */
-export type HuddleSeed = { preset: string } | { template: string };
+/** What Start huddle opens: a roster with one teammate, several (`roster`: picked in Call a meeting), or a squad
+ *  (`template`: its name). `question`: what was already typed there, in place of the ticket's own text. */
+export type HuddleSeed = ({ preset: string } | { roster: RosterEntry[] } | { template: string }) & { question?: string };
 
 export type UsageMap = Record<string, TeamUsage>;
 

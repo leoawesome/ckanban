@@ -61,7 +61,7 @@ import { ChatTeammate } from "../chat/ConvTurn";
 import { useProvider } from "../../hooks/useProviders";
 import { useDeskRun } from "./useDeskRun";
 import { TicketMenu } from "./TicketMenu";
-import { ticketPlan, UsagePanel, usageChipText, usageChipTitle, usagePlanOf } from "../usage/UsagePanel";
+import { UsagePanel, usageChipText, usageChipTitle, usagePlanOf } from "../usage/UsagePanel";
 import { planOf, planPct } from "../../lib/plan";
 import { Markdown } from "../chat/Transcript";
 import { NeedsField } from "../helper/Needs";
@@ -232,12 +232,12 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   // What the open chat waits for, as it tells the desk's bar; and the desk's own "ask someone" for the message box.
   const [need, setNeed] = useState<ChatNeed | null>(null);
   const [askRequest, setAskRequest] = useState<{ handle: string; n: number } | null>(null);
-  // "Change who does what" in Call a meeting: the Huddle tab's whole form, with that squad filled in.
+  // "Change who does what" in Call a meeting: the Huddle tab's whole form, with the squad or teammates and the question filled in.
   const [formSeed, setFormSeed] = useState<{ seed: HuddleSeed; n: number } | null>(null);
-  const openMeeting = (how: "read" | "say" | "form", template?: string) => {
+  const openMeeting = (how: "read" | "say" | "form", seed?: HuddleSeed) => {
     setHuddlePick(null);
     setTab("huddle");
-    if (how === "form") setFormSeed({ seed: template ? { template } : { preset: "reviewer" }, n: Date.now() });
+    if (how === "form" && seed) setFormSeed({ seed, n: Date.now() });
     if (how === "say") {
       const until = performance.now() + 2000;
       const look = () => {
@@ -258,10 +258,10 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     if (was.split(":")[0] === shownStatus.split(":")[0] && tabPick === "huddle") setTab("chat");
   }, [shownStatus]);
   const {
-    openQuestions, backToChat, diffState, formRequest, hasUsage, help, openOutput, openTab, outputCount, outputFocus, outputFrom, setLinkFile, setOutputCount,
-    setOutputFocus, tab, tabs, ticketUsage, usage, whereShown,
+    openQuestions, backToChat, diffState, formRequest, hasUsage, help, openOutput, openTab, outputFocus, outputFrom, setLinkFile, setOutputCount,
+    setOutputFocus, strip, tab, tabs, ticketUsage, usage, whereShown,
   } = useDrawerTabs({
-    children, familySize, huddleState, linked0, setTab, slug, tabPick, ticket, tickets,
+    ai: ai.id, children, familySize, huddleState, linked0, setTab, slug, tabPick, ticket, tickets,
   });
   const [titleSave, setTitleSave] = useState<"saving" | "saved" | null>(null);
   const panelRef = useRef<HTMLElement>(null);
@@ -985,6 +985,8 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
   const costChip = usage && planChip ? (
     <button className={`head-cost head-plan${usagePlan ? "" : " off"}`} onClick={() => openTab("usage")} title={usageChipTitle(usage, ai.id)}>{planChip}</button>
   ) : null;
+  // The strip's numbers: this open's answers, or the last open's until they come (useDrawerTabs).
+  const { meeting } = strip, outputs = strip.outputs + links.length;
   const tabLabel: Record<DrawerTab, React.ReactNode> = {
     ticket: "Ticket",
     chat: <>Chat{working && <span className="dot" role="img" aria-label={`${claude} is working`} />}</>,
@@ -994,17 +996,17 @@ export function TicketDrawer({ profile, ticket, tickets, onOpenTicket, onClose: 
     ) : <>Tasks</>,
     huddle: (
       <>
-        Huddle{huddle && huddle.status !== "closed" && <span className={`tab-count${huddle.status === "live" ? " ok" : ""}`}>{members(huddle).length}</span>}
-        {huddle && huddle.status !== "closed" && !!huddle.forYou && (
-          <span className="for-you-pill" title={`${huddle.forYou} ${huddle.forYou === 1 ? "message tags" : "messages tag"} you`}>{huddle.forYou}</span>
+        Huddle{meeting && meeting.status !== "closed" && <span className={`tab-count${meeting.status === "live" ? " ok" : ""}`}>{members(meeting).length}</span>}
+        {meeting && meeting.status !== "closed" && !!meeting.forYou && (
+          <span className="for-you-pill" title={`${meeting.forYou} ${meeting.forYou === 1 ? "message tags" : "messages tag"} you`}>{meeting.forYou}</span>
         )}
-        {huddle?.status === "live" && huddle.participants.some((p) => p.status === "working") && <span className="dot" />}
+        {meeting?.status === "live" && meeting.participants.some((p) => p.status === "working") && <span className="dot" />}
       </>
     ),
-    changes: <>Changes{!!diffState.diff?.files.length && <span className="tab-count" title={`${diffState.diff.files.length} files`}>{diffState.diff.files.length}</span>}</>,
-    outputs: <>Outputs{outputCount + links.length > 0 && <span className="tab-count" title={`${outputCount + links.length} outputs`}>{outputCount + links.length}</span>}</>,
-    usage: <>Usage{usage && hasUsage && usagePlan && ticketPlan(usage, "fiveHour", usagePlan) !== null && (
-      <span className="tab-count" title={`Share of your ${usagePlan === "codex" ? "Codex " : ""}5-hour plan window`}>{planPct(ticketPlan(usage, "fiveHour", usagePlan))}</span>
+    changes: <>Changes{strip.changes > 0 && <span className="tab-count" title={`${strip.changes} files`}>{strip.changes}</span>}</>,
+    outputs: <>Outputs{outputs > 0 && <span className="tab-count" title={`${outputs} outputs`}>{outputs}</span>}</>,
+    usage: <>Usage{strip.usagePct && (
+      <span className="tab-count" title={`Share of your ${usagePlan === "codex" ? "Codex " : ""}5-hour plan window`}>{strip.usagePct}</span>
     )}</>,
   };
   return (

@@ -43,7 +43,7 @@ test("Back to Tasks restores Done, the second page and row focus only on the ori
   await render(2);
   expect(history.state.ckDepth).toBe(1);
   expect(panel.querySelector(".ft-done-fold")?.getAttribute("aria-expanded")).toBe("true");
-  expect(panel.querySelectorAll(".ft-open")).toHaveLength(62);
+  expect(panel.querySelectorAll(".ft-open")).toHaveLength(61);
   expect(panel.querySelector(".ft-plan-list")).toBeTruthy();
   expect(document.activeElement?.getAttribute("title")).toBe(last.title);
   history.forward();
@@ -204,7 +204,7 @@ test("a row's ⋯ holds Show on board and Make it its own work, with the reason 
     await act(async () => root.render(<FamilyTab slug="b" profile={{ slug: "b" } as Profile} ticket={ticket} tickets={tickets}
       planTasks={[]} onError={() => {}} onOpenTicket={() => {}} onAddMore={() => {}} />));
     // Needs you, working, waiting.
-    expect([...panel.querySelectorAll(".ft-row .ft-title")].map((e) => e.textContent)).toEqual(["Project", "Card", "Busy", "Idle"]);
+    expect([...panel.querySelectorAll(".ft-row .ft-title")].map((e) => e.textContent)).toEqual(["Card", "Busy", "Idle"]);
     expect(panel.querySelector("input")).toBeNull();
     open("Busy");
     expect(items()[0].getAttribute("aria-checked")).toBe("true");
@@ -239,7 +239,9 @@ test("on a phone only a row with a ⋯ menu lets its step line run on under it",
   const plan = { runPlan: { items: [{ text: "Build it", state: "doing" }] }, status: "in_progress", running: true };
   const ticket = { id: "own", title: "Main", main: true, ...plan } as unknown as Ticket;
   const task = { id: "task", title: "Task", tool: true, partOf: "own", parentId: "own", ...plan } as unknown as Ticket;
-  await act(async () => root.render(<FamilyTab slug="b" profile={{ slug: "b" } as Profile} ticket={ticket} tickets={[ticket, task]}
+  // The feature's own row shows only from a group inside it.
+  const group = { id: "grp", title: "Group", kind: "group", tool: true, partOf: "own", parentId: "own", status: "ready" } as unknown as Ticket;
+  await act(async () => root.render(<FamilyTab slug="b" profile={{ slug: "b" } as Profile} ticket={group} tickets={[ticket, task, group]}
     planTasks={[]} onError={() => {}} onAddMore={() => {}} onOpenTicket={() => {}} />));
   const css = (await Bun.file(new URL("../../app/styles.css", import.meta.url)).text()).replace(/\/\*[\s\S]*?\*\//g, "");
   // The rules that make the line or its unfolded plan wider than its row.
@@ -253,4 +255,49 @@ test("on a phone only a row with a ⋯ menu lets its step line run on under it",
   expect(hit("own")).toEqual([false, false]);
   act(() => root.unmount());
   panel.remove();
+});
+
+test("the feature's tab: count and Pause first, then Broken and Next, then the tasks without the feature's own row", async () => {
+  const panel = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(panel);
+  const original = api.featureStatus;
+  const plan = { state: "running", wakeups: 3 };
+  const main = { id: "top", title: "Shop", main: true, status: "in_progress", plan } as unknown as Ticket;
+  const group = { id: "grp", title: "Checks", kind: "group", tool: true, partOf: "top", parentId: "top", status: "ready" } as unknown as Ticket;
+  const task = { id: "one", title: "Cart", kind: "build", tool: true, partOf: "grp", parentId: "grp", status: "in_progress", running: true } as unknown as Ticket;
+  const status = { saved: { next: "Build the email", broken: "The phone check", updatedAt: new Date().toISOString() },
+    facts: { groups: [], loose: { total: 1, counts: { working: 1 } }, rounds: [], broken: [], paused: [], needsYou: [], prs: [] } };
+  api.familyView = async () => [];
+  api.featureStatus = (async () => status) as never;
+  const show = (ticket: Ticket) => act(async () => root.render(<FamilyTab key={ticket.id} slug="b" profile={{ slug: "b" } as Profile} ticket={ticket} tickets={[main, group, task]}
+    planTasks={[task]} onError={() => {}} onOpenTicket={() => {}} onAddMore={() => {}} />));
+  const text = (sel: string) => [...panel.querySelectorAll(sel)].map((e) => e.textContent);
+  const click = (sel: string) => act(async () => panel.querySelector<HTMLButtonElement>(sel)!.click());
+  try {
+    await show(main);
+    expect(text(".tstat-head")).toEqual(["0 of 1 donePause"]);
+    expect(text(".tstat-k")).toEqual(["Broken", "Nextupdated just now"]);
+    expect(text(".ft-title")).toEqual(["Checks", "Cart"]);
+    expect(panel.textContent).not.toContain("checked in");
+    await click(".tstat-more");
+    expect(text(".tstat-facts")).toEqual(["Your teammate checked in 3 times"]);
+    // Stuck: its word, its reason and both buttons.
+    await show({ ...main, id: "top", plan: { ...plan, state: "stuck", reason: "Two tasks wait." } } as unknown as Ticket);
+    expect(text(".tstat-head")).toEqual(["0 of 1 doneStuck"]);
+    expect(text(".plan-reason")).toEqual(["Two tasks wait."]);
+    expect(text(".plan-actions button")).toEqual(["Resume plan", "Mark plan done"]);
+    // From a group: the whole feature, its top row too, and the group's own plan line.
+    await show(group);
+    expect(text(".ft-title")).toEqual(["Shop", "Checks", "Cart"]);
+    expect(text(".plan-actions button")).toEqual(["Start plan"]);
+    // No status to show: the state and Pause stay.
+    api.featureStatus = async () => { throw new Error("offline"); };
+    await show({ ...main, statusAt: "x" } as Ticket);
+    expect(text(".plan-head")).toEqual(["Plan · Running · 0 of 1 done"]);
+    expect(text(".plan-actions button")).toEqual(["Pause"]);
+  } finally {
+    act(() => root.unmount());
+    panel.remove();
+    api.featureStatus = original;
+  }
 });

@@ -2891,6 +2891,8 @@ button.your-turn.go:focus-visible { outline: 2px solid currentColor; outline-off
 .inbox-why.att-failed, .inbox-why.att-blocked, .inbox-told { color: var(--err); }
 /* What the last reply asks (lib/askLine.ts), what to try or why it is blocked: one line; a phone shows up to three, two of a hint (.brief). */
 .inbox-ask { font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Only the start of the last reply: nothing to do in it. */
+:is(.inbox-ask, .alert-ask).said { color: var(--muted); }
 .inbox-entry { border-radius: var(--r-sm); padding-bottom: var(--sp-2); }
 .inbox-entry:hover, .inbox-entry:focus-within { background: var(--surface-2); }
 .inbox-entry .inbox-item:hover { background: none; }
@@ -6340,6 +6342,7 @@ label.bset-row.disabled { cursor: default; }
   padding-bottom: var(--sp-5);
 }
 .connections-page > .cx-page { flex: 1; }
+.connections-page .cx-body { min-height: 0; overflow-y: auto; }
 .connections-page .conn-panel h2 { margin-inline: 0; }
 @media (max-width: 720px) {
   .connections-page :is(.btn, .icon-btn, .conn-tabs button) { min-height: var(--tap); }
@@ -6625,7 +6628,7 @@ label.bset-row.disabled { cursor: default; }
   /* Inbox: one full-width button + ⋯ instead of hover-only actions. */
   .inbox-secondary { display: none; }
   .inbox-actions .row-more { display: inline-flex; }
-  .inbox-actions > .btn.primary { flex: 1; }
+  .inbox-actions > .btn:not(.ghost) { flex: 1; }
   /* No keys to press: hide key badges and key hints (desktop keeps them). */
   .key-hint, .hint-legend { display: none !important; }
   .header-menu-list kbd, .cmdbar-input kbd, .cmdbar-keys, .search-kbd, .cmdbar-foot > span:not(.cmdbar-foot-note) { display: none; }
@@ -6723,7 +6726,14 @@ label.bset-row.disabled { cursor: default; }
 .tasks-status { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-1) var(--sp-1) var(--sp-3h); border-bottom: 1px solid var(--border); font-size: var(--fs-sm); line-height: 1.45; }
 /* tstat-: TicketSheet.tsx owns the ts- names (its .ts-row is a flex row that squeezed these labels into a narrow column). */
 .tstat-head { display: flex; align-items: center; gap: var(--sp-3); font-size: var(--fs-md); }
-.tstat-updated { margin-left: auto; }
+/* The plan's button at the end of the count's line. */
+.tstat-act { margin-left: auto; }
+@media (pointer: coarse) { .tstat-act { margin-top: calc(-1 * var(--sp-2)); margin-bottom: calc(-1 * var(--sp-2)); } }
+.tstat-head .plan-state { font-size: var(--fs-sm); }
+.tstat-head .plan-state.stopped { color: var(--muted); }
+.tstat-aside { margin-left: var(--sp-3); font-weight: 400; text-transform: none; letter-spacing: normal; }
+.tstat-facts { margin: 0; }
+.tasks-status .plan-finished { margin-bottom: var(--sp-2h); }
 .tstat-bar { height: 6px; border-radius: var(--r-pill); background: var(--surface-2); overflow: hidden; margin: var(--sp-1) 0 var(--sp-2h); }
 .tstat-bar i { display: block; height: 100%; background: var(--ok); border-radius: inherit; transition: width var(--dur-slow); }
 /* Each row: a small label on its own line, then the text at full width. */
@@ -6737,7 +6747,6 @@ label.bset-row.disabled { cursor: default; }
 .ws-act:hover { text-decoration: underline; }
 .ws-lines { display: flex; flex-direction: column; gap: var(--sp-1); }
 .ws-lines a { color: inherit; }
-.ws-next { font-weight: 600; }
 .ws-pill { display: inline-block; font-size: var(--fs-2xs); font-weight: 600; padding: 0 var(--sp-3); border-radius: var(--r-pill); margin-right: var(--sp-2); }
 .ws-pill.ok { background: var(--ok-soft); color: var(--ok); }
 .ws-pill.run { background: var(--info-soft); color: var(--info); }
@@ -7894,6 +7903,7 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 .empty-state-title { font-size: var(--fs-lg); font-weight: 600; color: var(--text); text-wrap: balance; }
 .empty-state-text { margin-top: var(--sp-2); font-size: var(--fs-sm); max-width: 44ch; }
 .empty-state-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-3); margin-top: var(--sp-5); }
+.empty-state-actions .form-error { width: 100%; overflow-wrap: anywhere; }
 
 .saved-note { font-size: var(--fs-xs); font-weight: 600; color: var(--ok); opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
 .saved-note.on { opacity: 1; }
@@ -7902,7 +7912,7 @@ ul.family-tab-tree { list-style: none; margin: 0; }
 
 @media (max-width: 720px) {
   .empty-state-text { font-size: var(--fs-md); }
-  .empty-state-actions { flex-direction: column; align-self: stretch; }
+  .empty-state-actions { flex-direction: column; flex-wrap: nowrap; align-self: stretch; }
   .empty-state-actions .btn { min-height: var(--tap); font-size: var(--fs-lg); }
   .load-banner .btn { min-height: var(--tap); }
   .device-cap input { min-height: var(--tap); width: 64px; }

@@ -63,10 +63,12 @@ export function useAlertsView() {
 
 /** What the Inbox adds to an urgent card, which stands for its ticket's row there. */
 export interface InboxExtra {
-  /** What the ticket's last reply asks, what to try or why it is blocked. */
+  /** What the ticket's last reply asks or said, what to try or why it is blocked. */
   ask?: string;
   /** At most two lines of it on a phone (briefAsk in Inbox.tsx). */
   brief?: boolean;
+  /** It is only what the last reply said, so muted (saidAsk in Inbox.tsx). */
+  said?: boolean;
   /** "Told your phone 0:56, next reminder 1:26", in place of "reminded once". */
   told?: string;
   /** In the card's ⋯, only while the ticket itself waits. */
@@ -194,7 +196,7 @@ export function WaitingCard({ card: c, now, onDone, fromInbox, onNavigate, inbox
       <div className="alert-main">
         {c.practice && <span className="msg-badge b-urgent alert-practice">Practice</span>}
         <p className="alert-text">{c.oneLine}</p>
-        {inbox?.ask && <p className={`alert-ask${inbox.brief ? " brief" : ""}`} title={inbox.ask}>{inbox.ask}</p>}
+        {inbox?.ask && <p className={`alert-ask${inbox.brief ? " brief" : ""}${inbox.said ? " said" : ""}`} title={inbox.ask}>{inbox.ask}</p>}
         <p className="alert-meta">
           {c.by && <span className="msg-by"><AlertsMateFace name={c.by.name} size={16} />{alertsMateWords(c.by).who} · </span>}
           {where && <>{where} · </>}

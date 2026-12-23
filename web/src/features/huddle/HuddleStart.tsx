@@ -30,20 +30,25 @@ export function StartHuddle({ slug, ticket, tickets, onError, onBack, onStarted,
   const templates = useTemplates(slug);
   const rate = usePlanRate();
   const [draft, setDraft] = useState<RosterDraft>(() => rosterDraft([]));
-  // Start huddle from the Team page: that teammate alone, or the squad's people and rules (once they load).
+  // Start huddle from the Team page: that teammate alone, or the squad's people and rules (once they load); from
+  // Call a meeting: what was picked and typed there.
   const seeded = useRef(0);
   useEffect(() => {
     if (!data || !seed || seeded.current === seed.n) return;
+    if ("template" in seed.seed && !templates) return;
+    seeded.current = seed.n;
+    if (seed.seed.question) setTopic(seed.seed.question);
     if ("preset" in seed.seed) {
-      seeded.current = seed.n;
       const id = seed.seed.preset;
       setDraft(rosterDraft([{ botId: data.bots.find(b => b.botId === id || b.name === id)?.botId ?? id }]));
       return;
     }
-    if (!templates) return;
-    seeded.current = seed.n;
+    if ("roster" in seed.seed) {
+      setDraft(rosterDraft(seed.seed.roster));
+      return;
+    }
     const name = seed.seed.template;
-    const t = templates.find((x) => x.name === name);
+    const t = templates?.find((x) => x.name === name);
     if (t) setDraft((d) => applyTemplate(d, t));
     else onError(`No squad "${name}" on this board.`);
   }, [seed?.n, templates, data]);

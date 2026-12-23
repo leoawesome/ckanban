@@ -16,13 +16,6 @@ export function taskProgress(f: { groups: { total: number; counts: Counts }[]; l
   return { done, total };
 }
 
-/** "Build the login page", "A, B and 2 more": the tasks working now, by name. */
-export function namesText(names: string[], max = 2): string {
-  const shown = names.slice(0, max);
-  const more = names.length - shown.length;
-  return `${shown.join(", ")}${more ? ` and ${more} more` : ""}`;
-}
-
 /** The chat's one line while the status says something waits on the user ("" when nothing does). */
 export function waitingLine(saved: { waiting?: string } | null | undefined): string {
   const w = saved?.waiting?.trim();

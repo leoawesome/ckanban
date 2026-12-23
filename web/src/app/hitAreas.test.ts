@@ -201,3 +201,14 @@ test("the ticket title gives way before the 40px head buttons do", () => {
 test("on computers a message is cut to two lines like on phones, so a stack of Undo messages stays short", () => {
   expect(rulesFor(desktop, ".toast:not(.error) .toast-text").some(rule => rule.includes("-webkit-line-clamp: 2"))).toBe(true);
 });
+test("a connection's own page scrolls, so Save, Sign out and Remove can be reached", () => {
+  expect(css).toMatch(/\.connections-page \.cx-body \{ min-height: 0; overflow-y: auto; \}/);
+});
+test("an error under an empty page's buttons takes its own line and wraps", () => {
+  expect(css).toMatch(/\.empty-state-actions \.form-error \{ width: 100%; overflow-wrap: anywhere; \}/);
+  // A column that may wrap put the error in a second column, past a phone's right edge.
+  expect(phone(css)).toMatch(/\.empty-state-actions \{[^}]*flex-wrap: nowrap/);
+});
+test("an Inbox row's one button is as wide on touch whether it is filled or outlined", () => {
+  expect(css).toMatch(/\.inbox-actions > \.btn:not\(\.ghost\) \{ flex: 1; \}/);
+});

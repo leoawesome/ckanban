@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes } from "react";
-import { openedAt, shouldPulse } from "../board/cardState";
+import { openedAt, shouldPulse, TRY_MISSING } from "../board/cardState";
 import type { InboxItem } from "../../lib/api";
 import { useLayer } from "../../lib/layers";
 import { MenuSheet } from "../../components/MenuSheet";
@@ -23,7 +23,13 @@ export interface InboxHelper {
   onNoticeSeen: () => void;
 }
 
-/** What to try or why it is blocked: a hint, so at most two lines on a phone (a question gets three). */
+/**
+ * The line is only the start of a finished ticket's last reply (it named nothing to try): muted, since it asks nothing.
+ * The other review lines are routes.rs `ask_of`'s "Try this: …" and TRY_MISSING.
+ */
+export const saidAsk = (i: InboxItem | undefined) => i?.attention.kind === "review" && !!i.ask && !i.ask.startsWith("Try this: ") && i.ask !== TRY_MISSING;
+
+/** What to try, what the last reply said or why it is blocked: a hint, so at most two lines on a phone (a question gets three). */
 export const briefAsk = (i: InboxItem | undefined) => i?.attention.kind === "review" || i?.attention.kind === "blocked";
 
 const keyOf = (i: InboxItem) => `${i.profile}/${i.id}`;
@@ -194,8 +200,8 @@ export function Inbox({ items, snoozed = [], openRequest, ...rest }: InboxProps 
  * (review, reply), each newest first: the title, what the last reply asks (`ask`), then one grey line "Ready for
  * review · 10m · Told your phone 0:56" (red only for failed, blocked and urgent). On a computer the buttons are at the
  * row's right, on a phone below. Items
- * waiting over a week fold into "Older" with Snooze all. Each entry shows one button (Mark done for review, else
- * Answer/Open); its other actions appear on hover or focus, or behind ⋯ on a touch screen. On a touch screen a row also
+ * waiting over a week fold into "Older" with Snooze all. Each entry shows one button (an outlined Mark done for review,
+ * else a filled Answer/Open, as on the board); its other actions appear on hover or focus, or behind ⋯ on a touch screen. On a touch screen a row also
  * swipes: right marks done, left snoozes for a day (SwipeRow.tsx). A cleared row shrinks away and clicks pause briefly,
  * so the next row's button can't be hit by mistake. Snoozed ones sit in a collapsed section with time left and Unsnooze.
  * ↑↓ move, Enter opens, d marks done, s snoozes (or unsnoozes; on the Older row: snoozes them all), Esc closes.
@@ -315,7 +321,7 @@ export function InboxList({ inboxState, retryInbox, items, snoozed = [], onPick,
             <button role="menuitem" data-entry={key} className="inbox-item" onClick={() => pick(i)}
               title={touch ? undefined : `Enter ${answers(i) ? "answers" : "opens"} · d marks done · s snoozes for a day`}>
               <span className="inbox-title">{i.title}</span>
-              {i.ask && <span className={`inbox-ask${briefAsk(i) ? " brief" : ""}`} title={i.ask}>{i.ask}</span>}
+              {i.ask && <span className={`inbox-ask${briefAsk(i) ? " brief" : ""}${saidAsk(i) ? " said" : ""}`} title={i.ask}>{i.ask}</span>}
               <span className={`inbox-why att-${i.attention.kind}`}>
                 {i.attention.label} · <time dateTime={i.attention.since} title={`Waiting since ${fullTime(i.attention.since)}`}>{waitedFor(i.attention.since, now)}</time>
                 {several && <> · {i.profileName}</>}
@@ -323,7 +329,7 @@ export function InboxList({ inboxState, retryInbox, items, snoozed = [], onPick,
               </span>
             </button>
             <span className="inbox-actions">
-              <button className="btn small primary" tabIndex={-1} onClick={primary.run} title={primary.title}>{primary.label}</button>
+              <button className={`btn small${primary === markDone ? "" : " primary"}`} tabIndex={-1} onClick={primary.run} title={primary.title}>{primary.label}</button>
               <span className="inbox-secondary">
                 {others.map((a) => <button key={a.label} className="btn small ghost" tabIndex={-1} onClick={a.run} title={a.title}>{a.label}</button>)}
                 <RowMore label={i.title} actions={menu} />

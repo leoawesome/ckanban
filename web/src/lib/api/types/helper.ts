@@ -83,7 +83,7 @@ export interface InboxItem {
   id: string;
   title: string;
   attention: Attention;
-  /** What the last reply asks, while it waits with a new reply or a question asked in words (lib/askLine.ts). */
+  /** What the last reply asks (lib/askLine.ts), what to try, else the start of a finished ticket's last reply, or why it is blocked. */
   ask?: string;
   /** Snoozed from the Inbox until then: listed apart, not counted. */
   snoozedUntil?: string;

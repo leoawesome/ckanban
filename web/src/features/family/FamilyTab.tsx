@@ -1,4 +1,4 @@
-// The Tasks tab (DrawerTab "family"): on a feature's top ticket its status on top (StatusBlock), then the whole feature from its top ticket down, grouped and folded, with each ticket's model, cost and
+// The Tasks tab (DrawerTab "family"): on a feature's top ticket its status on top (StatusBlock), then the whole feature below its top ticket (that ticket's row too when a group inside it is open), grouped and folded, with each ticket's model, cost and
 // status, a short view of the clicked row, the plan controls of a main ticket, and "Add tickets…" (GatherDialog).
 import { useTaskReturn } from "./useTaskReturn";
 import { PlanLine } from "../board/PlanLine";
@@ -222,7 +222,10 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
     }
     return out;
   };
-  const shown = unfolded([rows[0], ...needsFirst(openUnits.flat(), rowState)]);
+  // The feature's own row shows only when a ticket inside it is open (a group): on its own tab the head says it all.
+  const own = top.id === ticket.id;
+  const shown = unfolded([...(own ? [] : [rows[0]]), ...needsFirst(openUnits.flat(), rowState)]);
+  const hasPlan = runsTasks(ticket) && planTasks.length > 0;
   const shownDone = doneIsOpen ? unfolded(doneUnits.slice(0, doneShown).flat()) : [];
   // Plan % of the 5-hour window: a ticket's own number where the board has it, else its cost at the recent rate (the
   // family view rows carry dollars only); 0 while neither is known.
@@ -298,7 +301,7 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
     return (
       <li key={t.id} data-task-id={t.id} aria-current={t.id === ticket.id ? "true" : undefined}
         className={`ft-row${group ? " group" : ""}${t.id === ticket.id ? " me" : ""}${peek === t.id ? " peeked" : ""}`}
-        style={{ paddingLeft: `calc(var(--sp-3) + ${r.depth} * var(--sp-5))` }}>
+        style={{ paddingLeft: `calc(var(--sp-3) + ${own ? r.depth - 1 : r.depth} * var(--sp-5))` }}>
         {holds(r, kids) && r.depth > 0 ? (
           <button type="button" className="ft-chev" aria-label={`${isOpen(r) ? "Fold" : "Unfold"} ${t.title}`} aria-expanded={isOpen(r)}
             onClick={() => setOpen((o) => ({ ...o, [t.id]: !isOpen(r) }))}>
@@ -352,9 +355,10 @@ export function FamilyTab({ slug, profile, ticket, tickets, planTasks, onOpenTic
   };
   return (
     <section ref={section} className="family-tab">
-      {feature.status && <StatusBlock slug={slug} ticket={ticket} tickets={tickets} status={feature.status} onChanged={feature.reload} onOpenTicket={onOpenTicket} />}
-      {runsTasks(ticket) && planTasks.length > 0 && (
-        <PlanControls slug={slug} ticket={ticket} tasks={planTasks} onOpenTicket={onOpenTicket} onError={onError} onMarkDone={onMarkDone} onAddMore={onAddMore} countShown={!!feature.status} />
+      {feature.status && <StatusBlock slug={slug} ticket={ticket} tickets={tickets} status={feature.status} onChanged={feature.reload} onOpenTicket={onOpenTicket}
+        plan={hasPlan ? { tasks: planTasks, onError, onMarkDone, onAddMore } : undefined} />}
+      {hasPlan && !feature.status && (
+        <PlanControls slug={slug} ticket={ticket} tasks={planTasks} onOpenTicket={onOpenTicket} onError={onError} onMarkDone={onMarkDone} onAddMore={onAddMore} />
       )}
       <div className="family-tab-head">
         <b>Tasks</b>

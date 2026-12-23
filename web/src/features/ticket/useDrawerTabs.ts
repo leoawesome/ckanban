@@ -2,19 +2,36 @@ import { hashIsTicket, withTabLink } from "./tabLink";
 import { afterBackSteps } from "../../app/backEntry";
 import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import type { HuddleState } from "../huddle/huddle";
-import { type Ticket } from "../../lib/api";
+import { type Huddle, type Ticket } from "../../lib/api";
 import { useTicketDiff } from "../files/Changes";
 import { useHelp } from "../../app/HelpMenu";
 import { drawerTabs, type DrawerTab } from "../../app/keynav";
 import { isFeature, parentLink, runsTasks } from "../family/family";
 import { useShareNotices } from "../../lib/share";
-import { useTicketUsage } from "../usage/UsagePanel";
+import { planPct } from "../../lib/plan";
+import type { ProviderId } from "../../lib/models";
+import { ticketPlan, usagePlanOf, useTicketUsage } from "../usage/UsagePanel";
 import { closeOutput, type FormPreview, openOutput as openOutputState } from "./formPreview";
+
+/** What a ticket's tab strip showed: which of its late tabs, and the numbers on them. */
+interface TabStrip { changes: number; huddle: boolean; meeting: Huddle | null; outputs: number; usage: boolean; usagePct: string | null }
+
+/** The strip each ticket showed last, while this page is open, so a second open draws its tabs in place at once
+ *  instead of moving them as the answers come. The newest STRIPS tickets only. */
+const strips = new Map<string, TabStrip>();
+const STRIPS = 200;
+function keepStrip(key: string, s: TabStrip) {
+  strips.delete(key);
+  strips.set(key, s);
+  if (strips.size > STRIPS) strips.delete(strips.keys().next().value!);
+}
 
 /** The ticket panel's tabs: which show, the open one, its link, and what they count (moved from TicketDrawer.tsx). */
 export function useDrawerTabs({
-  children, familySize, huddleState, linked0, setTab, slug, tabPick, ticket, tickets,
+  ai, children, familySize, huddleState, linked0, setTab, slug, tabPick, ticket, tickets,
 }: {
+  /** The AI it runs on: whose plan the Usage tab's number is a share of. */
+  ai: ProviderId;
   children: Ticket[];
   familySize: number;
   huddleState: HuddleState;
@@ -36,20 +53,36 @@ export function useDrawerTabs({
   // its parent's family as if it were its own.
   const hasFamily = children.length > 0 || familySize > 1;
   const tasksTab = runsTasks(ticket) ? hasFamily : !ticket.tool && !parentLink(ticket) && hasFamily;
+  const stripKey = `${slug}/${ticket.id}`;
+  const [last] = useState(() => strips.get(stripKey));
+  const huddleAnswered = huddleState.loaded && !huddleState.error;
   const ticketUsage = useTicketUsage(slug, ticket.id);
   const usage = ticketUsage.usage;
   const hasUsage = !!usage?.runs.length;
+  const [outputCount, setOutputCount] = useState(last?.outputs ?? 0);
+  // Each answer replaces what the last open showed; without changes to load (no copy, no start commit) none ever comes.
+  const latest = huddleState.latest;
+  const plan = usagePlanOf(ai);
+  const pct = usage && plan ? ticketPlan(usage, "fiveHour", plan) : null;
+  const strip: TabStrip = {
+    changes: diffState.diff?.files.length ?? (ticket.worktree || ticket.baseSha ? last?.changes ?? 0 : 0),
+    huddle: huddleState.list.length > 0 || (!huddleAnswered && !!last?.huddle),
+    meeting: latest?.hostTicket === ticket.id ? latest : huddleAnswered ? null : last?.meeting ?? null,
+    outputs: outputCount,
+    usage: usage ? hasUsage : !!last?.usage,
+    usagePct: usage ? (hasUsage && pct !== null ? planPct(pct) : null) : last?.usagePct ?? null,
+  };
+  useEffect(() => keepStrip(stripKey, strip));
   const tabs = drawerTabs({
     family: tasksTab,
-    changes: !!(ticket.worktree || inFolder) && (!!diffState.diff?.files.length || tabPick === "changes"),
-    huddle: huddleState.list.length > 0 || tabPick === "huddle",
-    usage: hasUsage || tabPick === "usage",
+    changes: !!(ticket.worktree || inFolder) && (strip.changes > 0 || tabPick === "changes"),
+    huddle: strip.huddle || tabPick === "huddle",
+    usage: strip.usage || tabPick === "usage",
   });
   const tab = tabs.includes(tabPick) ? tabPick : "chat";
   // The Tasks tab shows the plan's progress (the feature status) for a feature's top ticket, so the sidebar's Plan row steps aside.
   const whereShown = useMemo(() => isFeature(tickets, ticket), [tickets, ticket]);
   const help = useHelp(slug, ticket, !!diffState.diff?.files.length);
-  const [outputCount, setOutputCount] = useState(0);
   const openTab = (t: typeof tabPick) => {
     setFormRequest(0);
     if (t === "changes") diffState.reload();
@@ -100,5 +133,5 @@ export function useDrawerTabs({
     setTab("chat");
     setFormRequest(Date.now());
   };
-  return { openQuestions, backToChat, diffState, formRequest, hasUsage, help, openOutput, openTab, outputCount, outputFocus, outputFrom, setLinkFile, setOutputCount, setOutputFocus, tab, tabs, ticketUsage, usage, whereShown };
+  return { openQuestions, backToChat, diffState, formRequest, hasUsage, help, openOutput, openTab, outputFocus, outputFrom, setLinkFile, setOutputCount, setOutputFocus, strip, tab, tabs, ticketUsage, usage, whereShown };
 }
