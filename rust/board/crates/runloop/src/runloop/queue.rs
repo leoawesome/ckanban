@@ -117,7 +117,11 @@ impl RunLoop {
         } else if b("peer") || b("hostWake") || b("followUp") {
             localize_attachments(text_in, &dir)
         } else {
-            localize_attachments(&crate::prompts::chat::steer_prompt(text_in), &dir)
+            let mut x = crate::prompts::chat::steer_prompt(text_in);
+            if b("fromPlanner") && let Some(t) = self.get(&run.slug, &run.id) {
+                x.push_str(&self.form_open_note(&run.slug, &t, text_in));
+            }
+            localize_attachments(&x, &dir)
         };
         let Some(h) = handle else { return false };
         // The user's own message carries what chat guests answered since this AI last heard from them (once).
@@ -164,7 +168,7 @@ impl RunLoop {
     /// `delivered`: Claude echoed a user message back: it has read it, so it leaves the queue, and the chat guests'
     /// answers it carried count as delivered.
     pub(super) fn delivered(&self, run: &Arc<ActiveRun>, text: &str) {
-        let (msg, notes) = {
+        let (msg, notes, steered) = {
             let mut st = run.st.lock();
             let (msg, carrier) = match st.in_flight.iter().position(|(_, sent)| sent == text) {
                 Some(i) => {
@@ -175,12 +179,19 @@ impl RunLoop {
             };
             let (read, left): (Vec<_>, Vec<_>) = std::mem::take(&mut st.guest_notes).into_iter().partition(|(m, _)| *m == carrier);
             st.guest_notes = left;
-            (msg, read.into_iter().flat_map(|(_, ids)| ids).collect::<Vec<String>>())
+            (msg, read.into_iter().flat_map(|(_, ids)| ids).collect::<Vec<String>>(), carrier.is_some())
         };
         if !notes.is_empty() {
             self.mark_guest_notes(&run.slug, &run.id, &notes);
         }
         if let Some(m) = msg {
+            // Sent into this run (the message that started it closes the form by itself).
+            if steered
+                && let Some(x) = self.get(&run.slug, &run.id).and_then(|t| queued_of(&t).into_iter().find(|x| msg_id(x) == m))
+                && let Some(form) = x.get("closesForm").and_then(Value::as_str)
+            {
+                self.form_answered(&run.slug, &run.id, form, x.get("from"));
+            }
             // Read, so a run that carries this one on keeps it. One it never read goes out again by itself.
             if self.get(&run.slug, &run.id).is_some_and(|t| queued_of(&t).iter().any(|x| msg_id(x) == m && typed_by_user(x))) {
                 self.save_asked(&run.slug, &run.id, true);

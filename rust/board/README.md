@@ -507,7 +507,9 @@ once the ticket writes, families and R6's `landing::Git` exist.
   probably over, from the last 40 like it, and the one chat note when it runs late), `feature_time.rs` (the same for all
   tasks of a feature, from how long such features worked at a stretch), `slots.rs`
   (running, holds a slot, `dispatch`, the folder wait, stopping a workflow), `limits.rs` (stall actions, caps, usage
-  limits and the automatic continue), `followups.rs`, `recovery.rs` (Stop, a main ticket's family Stop, shutdown, the
+  limits and the automatic continue), `followups.rs` (due ones wake
+  their ticket; a main ticket also while it is In Progress without a run of its own, but not while its plan is waking it
+  or it is about to start from Ready), `recovery.rs` (Stop, a main ticket's family Stop, shutdown, the
   restart gate, `recover`, fresh session, fresh chat, take over, link a session, the status nudge), `ask.rs`,
   `guest.rs` (chat guests: a user's `@codex` or `@teammate` message answered by that AI in its own kept conversation
   on the ticket, the note to the ticket's AI, `GET .../guests` and `.../guest-options`), `branch.rs` (Branch and the PR box), `followwork.rs`, `handoff.rs` (hand a ticket to another AI: a new chat whose

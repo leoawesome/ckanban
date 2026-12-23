@@ -338,3 +338,14 @@ fn subagent_activity_tracks_each_thread_across_refreshes() {
     assert_eq!(saved.entries[0]["agent"]["status"], "done");
     assert_eq!(saved.entries[1]["agent"]["status"], "running");
 }
+
+#[test]
+fn another_tickets_message_leaves_a_codex_form_open() {
+    let ask = line(json!({ "type": "McpToolCall", "id": "c1", "server": "ckanban", "tool": "ask_questions", "arguments": { "questions": [{ "question": "Which colour?", "options": ["Red", "Blue"] }] }, "status": "completed", "result": { "content": [] } }));
+    let msg = |text: &str| line(json!({ "type": "UserMessage", "id": "m1", "content": [{ "type": "text", "text": text }] }));
+    let open = |text: &str| parse_rollout(&format!("{ask}{}", msg(text))).pending["openQuestions"].clone();
+    let from = "Message from ticket t_20261224_abcd (\"Other\"): News.";
+    assert_eq!(open(&format!("{from}\n\n<ckanban-context note=\"Questions form still open\">\nIt is open.\n</ckanban-context>")), json!(1));
+    assert_eq!(open(from), json!(0), "written before the rule");
+    assert_eq!(open("Take red"), json!(0));
+}

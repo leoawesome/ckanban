@@ -85,6 +85,11 @@ pub fn in_family(site: &str, family: &str) -> bool {
     site == family || site.strip_suffix(family).is_some_and(|rest| rest.ends_with('.'))
 }
 
+/// Whether a sign-in to that family also signs in to this site ("accounts.google.com" with "google.com").
+pub fn same_login(site: &str, family: &str) -> bool {
+    in_family(&login_family(site), family)
+}
+
 /// `classifyByAddress`; None for a blank or non-web tab (says nothing).
 pub fn classify_by_address(url: &str, _title: &str) -> Option<ByAddress> {
     let u = js::parse_url(url)?;

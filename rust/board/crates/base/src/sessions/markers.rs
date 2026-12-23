@@ -431,6 +431,11 @@ pub fn from_automation(text: &str) -> Option<(String, String)> {
     Some((m[1].to_string(), js::trim(&m[2]).to_string()))
 }
 
+/// The title of the board's note in another ticket's message that leaves the open questions form open
+/// (`prompts::chat::form_still_open_note`). The note is the mark: a message without it closes the form above it, so chats
+/// from before the note read as they did and an old form never opens again.
+pub const FORM_OPEN_NOTE: &str = "Questions form still open";
+
 /// A user message as the chat shows it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UserText {
@@ -445,6 +450,8 @@ pub struct UserText {
     pub command: Option<String>,
     /// A message the board sent by itself: its one-line summary.
     pub wake: Option<String>,
+    /// The board told the AI that its questions form is still open (`FORM_OPEN_NOTE`).
+    pub form_open: bool,
 }
 
 static HUDDLE_ATTR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#" huddle="([^"]*)""#).expect("valid regex"));
@@ -481,7 +488,7 @@ pub fn user_text(content: &Value) -> Option<UserText> {
         Value::String(s) => s,
         _ => return None,
     };
-    let plain = |kind, text: String| UserText { kind, text, huddle: None, setup: None, command: None, wake: None };
+    let plain = |kind, text: String| UserText { kind, text, huddle: None, setup: None, command: None, wake: None, form_open: false };
     // A box's resume message: never shown (only a setup the same run did stays, as its row).
     let (stripped, hidden) = without_hidden(content);
     let content: &str = &stripped;
@@ -503,7 +510,8 @@ pub fn user_text(content: &Value) -> Option<UserText> {
             return Some(UserText { setup, wake: Some(wake), ..plain("board", typed) });
         }
         if !typed.is_empty() {
-            return Some(UserText { setup, huddle: huddle.filter(|h| !h.is_empty()), ..plain("text", typed) });
+            let form_open = content[ctx..].contains(&format!("{CONTEXT_TAG} note=\"{FORM_OPEN_NOTE}\">"));
+            return Some(UserText { setup, huddle: huddle.filter(|h| !h.is_empty()), form_open, ..plain("text", typed) });
         }
         let note = attr(&NOTE_ATTR, &content[ctx..]).filter(|n| !n.is_empty());
         return Some(UserText { setup, ..plain("board", note.unwrap_or_else(|| "Board sent instructions".into())) });

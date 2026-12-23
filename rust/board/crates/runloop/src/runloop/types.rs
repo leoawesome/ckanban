@@ -117,6 +117,9 @@ pub struct ChatOptions {
     pub after_limit: bool,
     /// The board's own words, not a message that waited (`Chat::carries_on`; kept in the queue as `carriesOn`).
     pub carries_on: bool,
+    /// Sent by the ticket's own main ticket while this questions form (its id) was open: it answers for the user, so the
+    /// form closes when the message is read (kept in the queue as `closesForm`).
+    pub closes_form: Option<String>,
 }
 
 impl ChatOptions {
@@ -164,6 +167,9 @@ impl ChatOptions {
         if self.carries_on {
             m.insert("carriesOn".into(), Value::Bool(true));
         }
+        if let Some(f) = &self.closes_form {
+            m.insert("closesForm".into(), Value::String(f.clone()));
+        }
         m
     }
 
@@ -185,6 +191,7 @@ impl ChatOptions {
             board_resume: b("boardResume"),
             after_limit: b("afterLimit"),
             carries_on: b("carriesOn"),
+            closes_form: m.get("closesForm").and_then(Value::as_str).map(str::to_string),
             ..Default::default()
         }
     }

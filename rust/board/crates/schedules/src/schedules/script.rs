@@ -17,7 +17,11 @@ use super::text::{Item, parse_items};
 pub const SCRIPT_TIMEOUT_MS: u64 = 60_000;
 /// Most output a check may print; more is an error, not a cut-off list.
 pub const OUTPUT_MAX: usize = 1_000_000;
+/// Most error output read from a check.
+const STDERR_MAX: usize = 256_000;
 const STDERR_KEEP: usize = 4000;
+/// Longer than any key in practice.
+const KEY_ROOM: usize = 20_000;
 /// Command output kept in a job's result.
 const OUTPUT_KEEP: usize = 4096;
 
@@ -127,8 +131,9 @@ fn code_of(st: &std::process::ExitStatus) -> i32 {
     st.code().unwrap_or_else(|| 128 + st.signal().unwrap_or(0))
 }
 
-/// `runScript`: the script file with bash (`pipefail`), killed after `timeout_ms`.
-pub fn run_script(file: &Path, cwd: &Path, env: &[(String, String)], timeout_ms: u64) -> ScriptRun {
+/// `runScript`: the script file with bash (`pipefail`), killed after `timeout_ms`. `mask` hides saved keys in its error
+/// output before that is cut short: half a key would no longer be found.
+pub fn run_script(file: &Path, cwd: &Path, env: &[(String, String)], timeout_ms: u64, mask: &dyn Fn(&str) -> String) -> ScriptRun {
     let started = Instant::now();
     let ms = |s: Instant| s.elapsed().as_millis() as f64;
     let cwd = if cwd.is_dir() { cwd.to_path_buf() } else { ckanban_core::home::home_dir() };
@@ -143,7 +148,7 @@ pub fn run_script(file: &Path, cwd: &Path, env: &[(String, String)], timeout_ms:
     };
     let pid = child.id();
     let out_rx = capped(child.stdout.take().expect("piped stdout"), OUTPUT_MAX + 1);
-    let err_rx = capped(child.stderr.take().expect("piped stderr"), 256_000);
+    let err_rx = capped(child.stderr.take().expect("piped stderr"), STDERR_MAX);
     let status = wait_until(&mut child, started + Duration::from_millis(timeout_ms));
     let timed_out = status.is_none();
     if timed_out {
@@ -155,7 +160,7 @@ pub fn run_script(file: &Path, cwd: &Path, env: &[(String, String)], timeout_ms:
     let limit = Instant::now() + Duration::from_millis(1000);
     let out = out_rx.recv_timeout(limit.saturating_duration_since(Instant::now()));
     let err = err_rx.recv_timeout(limit.saturating_duration_since(Instant::now()));
-    let (Ok((out, over)), Ok((err, _))) = (out, err) else {
+    let (Ok((out, over)), Ok((err, err_over))) = (out, err) else {
         return ScriptRun {
             items: None,
             error: Some("The check's output didn't finish (a program it started kept it open)".into()),
@@ -163,7 +168,11 @@ pub fn run_script(file: &Path, cwd: &Path, env: &[(String, String)], timeout_ms:
             duration_ms: ms(started),
         };
     };
-    let err_text = String::from_utf8_lossy(&err).into_owned();
+    let mut err_text = mask(&String::from_utf8_lossy(&err));
+    if err_over {
+        // Read only up to STDERR_MAX: what is kept ends well before that, where a key may be cut in half.
+        err_text = crate::runs::js::head16(&err_text, crate::runs::js::len16(&err_text).saturating_sub(KEY_ROOM)).to_string();
+    }
     let stderr = if crate::runs::js::len16(&err_text) > STDERR_KEEP { crate::runs::js::tail16(&err_text, STDERR_KEEP).to_string() } else { err_text };
     let duration_ms = ms(started);
     let last_line = crate::runs::js::trim(&stderr).split('\n').next_back().unwrap_or("").to_string();
@@ -178,7 +187,7 @@ pub fn run_script(file: &Path, cwd: &Path, env: &[(String, String)], timeout_ms:
     if over {
         return fail("The check printed more than 1 MB: return fewer items".into());
     }
-    match parse_items(&String::from_utf8_lossy(&out)) {
+    match parse_items(&String::from_utf8_lossy(&out), mask) {
         Ok(items) => ScriptRun { items: Some(items), error: None, stderr, duration_ms },
         Err(e) => fail(e),
     }
@@ -307,18 +316,50 @@ mod tests {
 
     #[test]
     fn scripts_print_items() {
+        let same = |t: &str| t.to_string();
         let d = tempfile::tempdir().unwrap();
         let f = d.path().join("c.sh");
         std::fs::write(&f, "echo '{\"id\":\"1\",\"title\":\"one\"}'\necho oops >&2\n").unwrap();
-        let r = run_script(&f, d.path(), &script_env(d.path(), 1, "t", &[]), 5000);
+        let r = run_script(&f, d.path(), &script_env(d.path(), 1, "t", &[]), 5000, &same);
         assert_eq!(r.items.unwrap().len(), 1);
         assert_eq!(r.stderr, "oops\n");
         std::fs::write(&f, "echo bad >&2; exit 3\n").unwrap();
-        let r = run_script(&f, d.path(), &[], 5000);
+        let r = run_script(&f, d.path(), &[], 5000, &same);
         assert_eq!(r.error.as_deref(), Some("The check failed (exit 3): bad"));
         std::fs::write(&f, "sleep 5\n").unwrap();
-        let r = run_script(&f, d.path(), &[], 300);
+        let r = run_script(&f, d.path(), &[], 300, &same);
         assert_eq!(r.error.as_deref(), Some("The check took longer than 0 s and was stopped"));
+    }
+
+    #[test]
+    fn a_key_is_masked_before_a_long_error_is_cut() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("c.sh");
+        // One long line: the cut to the last STDERR_KEEP characters falls inside the key.
+        std::fs::write(&f, format!("echo 's3cret-value{}' >&2; exit 1\n", "x".repeat(STDERR_KEEP - 6))).unwrap();
+        let r = run_script(&f, d.path(), &[], 5000, &|t| t.replace("s3cret-value", "***"));
+        assert!(!r.stderr.contains("value") && !r.error.unwrap().contains("value"));
+    }
+
+    #[test]
+    fn a_key_is_masked_before_any_part_of_the_output_is_cut() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("c.sh");
+        let run = |script: String| {
+            std::fs::write(&f, script).unwrap();
+            run_script(&f, d.path(), &[], 5000, &|t| t.replace("s3cret-value", "***"))
+        };
+        // A refusal instead of JSON: its line is cut to 80 characters, inside the key.
+        let e = run(format!("echo '{} s3cret-value'\n", "x".repeat(72))).error.unwrap();
+        assert!(e.contains("isn't JSON: xxx") && !e.contains("s3cret"), "{e}");
+        // An item's title and text, each longer than what is kept.
+        let long = |n: usize| format!("{}s3cret-value", "x".repeat(n - 6));
+        let i = run(format!("echo '{{\"id\":\"1\",\"title\":\"{}\",\"text\":\"{}\"}}'\n", long(300), long(20_000))).items.unwrap().remove(0);
+        assert!(i.title.starts_with("xxx") && !i.title.contains("s3cret"), "{}", i.title);
+        assert!(!i.text.unwrap().contains("s3cret"));
+        // More error output than is read: the last piece read ends inside the key.
+        let r = run(format!("head -c {} /dev/zero | tr '\\0' x >&2; echo 's3cret-value refused' >&2; exit 1\n", STDERR_MAX - 6));
+        assert!(r.stderr.contains("xxx") && !r.stderr.contains("s3cret") && !r.error.unwrap().contains("s3cret"));
     }
 
     #[test]

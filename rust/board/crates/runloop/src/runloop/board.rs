@@ -802,6 +802,8 @@ impl RunLoop {
         if t.main && t.plan_state() == Some("paused") && user && !opts.follow_up && !local && self.families.resume_stopped_plan(slug, id, "you wrote in its chat") {
             t = self.get(slug, id).unwrap_or(t);
         }
+        // Kept with the message: which form it answers is known now, not when it is read.
+        opts.closes_form = self.form_answered_by(slug, &t, opts.from.as_ref());
         if let Some(active) = active {
             let stopping = active.st.lock().stop_requested;
             if stopping || self.shutting_down() {
@@ -820,7 +822,8 @@ impl RunLoop {
             let msg = self.queued_msg(&text, &opts);
             return self.append_queued(slug, id, msg, Map::new());
         }
-        if !opts.peer && !opts.fresh && !opts.keep && opts.automation.is_none() {
+        // A fresh chat would lose the open form another ticket's message must leave open.
+        if !opts.peer && !opts.fresh && !opts.keep && opts.automation.is_none() && self.form_open_note(slug, &t, &text).is_empty() {
             t = self.auto_fresh(slug, t);
         }
         let mut m = obj(json!({ "text": text }));

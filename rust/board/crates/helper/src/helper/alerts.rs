@@ -9,8 +9,9 @@
 //! An alert is open while the user hasn't tapped Stop reminders or Not urgent on any of its messages and at least one of its
 //! tickets still waits: the ticket exists, its wait record is open, and it wasn't opened after the newest urgent
 //! message. A practice alert is open until its tap, a newer practice alert, or a day after it was sent. An urgent
-//! alert about no ticket (like "Browser logged out") is open until its tap or a day after its newest message; the same
-//! one line sent again while it is open joins it as a reminder.
+//! alert about no ticket (like "Browser logged out") is open until its tap, until what it is about is over (`endedAt`:
+//! the browser is signed in again, the automation makes tickets again) or a day after its newest message; the same one
+//! line sent again while it is open joins it as a reminder.
 //!
 //! Worked out per request from the message list and the wait records: both are capped (500 sent messages within 30
 //! days plus 200 held; open records plus a week of closed ones), so one pass over them is cheap. The ticket and board
@@ -201,10 +202,16 @@ fn tap(g: &Group) -> Option<(&'static str, f64)> {
         .min_by(|a, b| a.1.total_cmp(&b.1))
 }
 
-/// Whether an alert about no ticket still waited at `at`: not tapped by then, and within a day of its newest message.
+/// How and when an alert about no ticket stopped waiting before its day was over: the tap, or what it is about ended.
+fn ticketless_end(g: &Group) -> Option<(&'static str, f64)> {
+    let ended = g.msgs.iter().filter_map(|m| ro(m, "endedAt").and_then(parse_date)).min_by(f64::total_cmp).map(|at| ("stopped", at));
+    tap(g).into_iter().chain(ended).min_by(|a, b| a.1.total_cmp(&b.1))
+}
+
+/// Whether an alert about no ticket still waited at `at`: not ended by then, and within a day of its newest message.
 fn ticketless_open_at(g: &Group, at: f64) -> bool {
-    let tapped = tap(g).is_some_and(|(_, t)| !(t > at));
-    !tapped && at < at_ms(g.msgs[g.msgs.len() - 1]) + TICKETLESS_END_MS
+    let ended = ticketless_end(g).is_some_and(|(_, t)| !(t > at));
+    !ended && at < at_ms(g.msgs[g.msgs.len() - 1]) + TICKETLESS_END_MS
 }
 
 /// One ticket of a real alert: open, or how and when it stopped waiting.
@@ -255,7 +262,7 @@ fn state_of(g: &Group, recs: &Records, newer_practice_at: Option<f64>, now: f64,
         return if end <= now { State::Settled("expired", Some(end)) } else { State::Open };
     }
     if g.ticketless {
-        if let Some((how, at)) = tapped {
+        if let Some((how, at)) = ticketless_end(g) {
             return State::Settled(how, Some(at));
         }
         let end = at_ms(g.msgs[g.msgs.len() - 1]) + TICKETLESS_END_MS;
@@ -384,12 +391,15 @@ fn pass(newest: &[Msg], recs: &[Rec], now: f64, title: &dyn Fn(&str, &str) -> Op
                 if g.practice {
                     row.insert("practice".into(), true.into());
                 }
-                // A sign-in alert: its browser, for the card's Sign in and I'm signed in.
                 if let Some(by) = g.alert.get("by") {
                     row.insert("by".into(), by.clone());
                 }
+                // A sign-in alert: its browser, for the card's Sign in and I'm signed in.
                 if let Some(s) = g.alert.get("signIn").filter(|s| s.is_object()) {
                     row.insert("signIn".into(), s.clone());
+                }
+                if let Some(a) = g.alert.get("automation").filter(|a| a.is_object()) {
+                    row.insert("automation".into(), a.clone());
                 }
                 out.waiting.push(Value::Object(row));
             }

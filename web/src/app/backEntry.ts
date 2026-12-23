@@ -109,11 +109,14 @@ export function afterPendingBack(fn: () => void) {
   else fn();
 }
 
+function listen() {
+  if (listening) return;
+  win().addEventListener("popstate", onPop);
+  listening = true;
+}
+
 function push(l: Layer) {
-  if (!listening) {
-    win().addEventListener("popstate", onPop);
-    listening = true;
-  }
+  listen();
   const s = (nav().state ?? {}) as Record<string, unknown>;
   live.push(l);
   // A layer closing in this same moment (a menu item closes its sheet and opens a dialog): the new layer takes over
@@ -194,6 +197,19 @@ export function keptLayers(state: unknown): string[] {
 export function pageAgainState(state: unknown): object | null {
   const layer = keptLayers(state).slice(0, 1);
   return layer.length ? { ckLayers: layer, ckStay: layer[0] } : null;
+}
+
+/**
+ * After a reload the entry still names the layers that were open, but none is: goes back over their entries, so none is
+ * left as a Back that does nothing. Returns whether it did.
+ */
+export function leaveOldLayers(): boolean {
+  const n = live.length || queued || ignore > 0 ? 0 : layersOf(nav().state).length;
+  if (!n) return false;
+  listen();
+  ignore++;
+  nav().go(-n);
+  return true;
 }
 
 /** Whether any layer has a history entry now (exitGuard.ts adds its guard only with none). */

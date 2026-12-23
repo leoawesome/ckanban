@@ -512,12 +512,12 @@ impl BoardBrowsers {
     }
 
     /// The user signed in to `site` in the plain window: it shows as signed in by hand, its "out" looks turn "in", and
-    /// a task's "signed out" mark on it goes. Wrong (the page saved something but the sign-in failed)? The next task
+    /// a task's "signed out" mark and the logged-out alert on it go. Wrong (the page saved something but the sign-in failed)? The next task
     /// that sees its sign-in page marks it signed out again.
     async fn signed_in_by_hand(&self, id: &str, site: &str) {
         let fam = sign_in::login_family(site);
-        let same = |k: &str| sign_in::in_family(&sign_in::login_family(k), &fam);
-        {
+        let same = |k: &str| sign_in::same_login(k, &fam);
+        let back: Vec<String> = {
             let mut s = self.state.lock();
             let Some(b) = s.get_mut(id) else { return };
             b.hand.shift_remove(&fam);
@@ -533,6 +533,12 @@ impl BoardBrowsers {
                 b.check = Some(super::SignInCheck { state: "in".into(), site: Some(fam.clone()), at: now_iso() });
                 b.signed_in = true;
             }
+            // Also a site that reads "in" already: a public page of it may have done that while its alert stayed open.
+            b.sites.iter().flat_map(|m| m.keys()).filter(|k| same(k)).cloned().collect()
+        };
+        let f = self.on_signed_in.lock().clone();
+        if let Some(f) = f {
+            back.iter().for_each(|site| f(id, site));
         }
         self.note(id, &format!("sign-in: signed in to {fam} in the user's window"));
         self.save();
@@ -732,6 +738,33 @@ mod tests {
         assert!(!bb.signing_in("g"));
         // Relaunched with the port, never while the plain one ran.
         assert!(started.lock().last().unwrap().iter().any(|a| a == "--remote-debugging-port=0"));
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_in_the_users_window_ends_the_logged_out_alert() {
+        // The second round: its tab already moved on to a public page, so the site reads "in" while the alert is open.
+        for seen in ["out", "in"] {
+            let d = tempfile::tempdir().unwrap();
+            let windows = Arc::new(AtomicU32::new(2));
+            let bb = BoardBrowsers::new(d.path(), Arc::new(|| {}), deps(d.path(), Arc::new(Mutex::new(1_000_000.0)), Arc::new(Mutex::new(Vec::new())), windows.clone(), true));
+            let back = Arc::new(Mutex::new(Vec::<String>::new()));
+            let k = back.clone();
+            bb.set_on_signed_in(Arc::new(move |id, site| k.lock().push(format!("{id} {site}"))));
+            bb.init().await;
+            {
+                let mut s = bb.state.lock();
+                let sites = s.get_mut("g").unwrap().sites.as_mut().unwrap();
+                sites.insert("accounts.google.com".into(), json!(seen));
+                sites.insert("shop.example.com".into(), json!("out"));
+            }
+            bb.open_window_as("g", &json!("accounts.google.com"), true).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            assert!(back.lock().is_empty(), "nobody signed in yet");
+            windows.store(1, Ordering::SeqCst);
+            until(|| !back.lock().is_empty()).await;
+            assert_eq!(bb.get("g").unwrap().sites.unwrap()["accounts.google.com"], "in");
+            assert_eq!(*back.lock(), ["g accounts.google.com"], "only the site signed in to, seen as {seen}");
+        }
     }
 
     // Current-thread on purpose: the "dropped midway" step below relies on open_plain's spawned job not running until

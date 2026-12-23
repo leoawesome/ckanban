@@ -58,6 +58,8 @@ export interface Loop {
   lastCheckedAt: string | null;
   lastFiredAt: string | null;
   lastError: string | null;
+  /** The last failed check, kept after a good one (absent until one fails, and from older servers). */
+  lastFailure?: { at: string; error: string } | null;
   /** The feature each new ticket goes into as a task (a main ticket's or group's id), and its title; null: its own card. */
   partOf?: string | null;
   partOfTitle?: string | null;

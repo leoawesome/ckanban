@@ -610,7 +610,31 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
             }
         });
     }));
+    let (w, hc, rt) = (helper.watch.clone(), helper.core.clone(), tokio::runtime::Handle::current());
+    schedules.set_loop_alert(Arc::new(move |slug: &str, id: &str, name: &str, news: ckanban_board::schedules::LoopNews| {
+        use ckanban_board::schedules::LoopNews::*;
+        if news == Over {
+            return hc.automation_over(slug, id);
+        }
+        let (w, slug, id, name) = (w.clone(), slug.to_string(), id.to_string(), name.to_string());
+        rt.spawn(async move {
+            let e = match news {
+                NoTicket(why) => w.automation_no_ticket(&slug, &id, &name, &why).await,
+                Failing { count, error } => w.automation_failing(&slug, &id, &name, count, &error).await,
+                Over => None,
+            };
+            if let Some(e) = e {
+                eprintln!("[schedules] {slug}: automation {id}: notice: {e}");
+            }
+        });
+    }));
     let _ = helper_runner.set(helper.runner.clone());
+    let hc = helper.core.clone();
+    browsers.board_browsers.set_on_signed_in(Arc::new(move |bid: &str, site: &str| {
+        // Off this thread: it may write the messages file.
+        let (hc, bid, site) = (hc.clone(), bid.to_string(), browsers::sign_in::site_name(Some(site)));
+        tokio::task::spawn_blocking(move || hc.browser_signed_in(&bid, &site));
+    }));
     let (w, broot) = (helper.watch.clone(), root.to_path_buf());
     browsers.board_browsers.set_on_logged_out(Arc::new(move |bid: &str, name: &str, site: Option<&str>| {
         let (w, bid, name, site) = (w.clone(), bid.to_string(), name.to_string(), browsers::sign_in::site_name(site));
@@ -631,7 +655,7 @@ pub async fn prepare(root: &Path, public_port: u16, remote_port: u16) -> Result<
         };
         tokio::spawn(async move {
             let names: Vec<String> = using.iter().map(|(_, n)| n.clone()).collect();
-            let err = w.browser_logged_out(&name, &site, using.first().map(|(s, _)| s.as_str()), &names).await;
+            let err = w.browser_logged_out(&bid, &name, &site, using.first().map(|(s, _)| s.as_str()), &names).await;
             eprintln!("[browsers] {name} ({bid}): logged-out alert sent{}", if err.is_some() { " (one channel failed; see Settings, Notifications)" } else { "" });
         });
     }));

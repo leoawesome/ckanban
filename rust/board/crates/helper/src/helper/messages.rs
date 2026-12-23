@@ -41,7 +41,10 @@ pub struct NewMessage {
     pub night_ask: bool,
     pub held_overnight: Option<String>,
     /// A sign-in alert's `{browserId, browserName, site}` (`signIn`); messages without it are any other kind.
+    /// "Browser logged out" has it too, without a ticket on `items`.
     pub sign_in: Option<Value>,
+    /// The automation it is about: `{board, boardName, loopId, name}`.
+    pub automation: Option<Value>,
 }
 
 impl NewMessage {
@@ -166,6 +169,9 @@ impl MessageStore {
         if let Some(s) = m.sign_in {
             msg.insert("signIn".into(), s);
         }
+        if let Some(a) = m.automation {
+            msg.insert("automation".into(), a);
+        }
         if let Some(by) = &self.by {
             msg.insert("by".into(), by.clone());
         }
@@ -217,6 +223,22 @@ impl MessageStore {
         // Every tap can end an alert (even one already read), so the bell is worked out again each time.
         self.changed();
         Some(out)
+    }
+
+    /// The urgent messages about no ticket that `is` picks are over by themselves (`endedAt`): nothing left to do.
+    pub fn end_ticketless(&mut self, is: impl Fn(&Msg) -> bool) {
+        let at = iso((self.now)());
+        let mut any = false;
+        for m in self.items().iter_mut() {
+            if rs(m, "level") == "urgent" && items(m).is_empty() && ro(m, "endedAt").is_none() && is(m) {
+                m.insert("endedAt".into(), at.clone().into());
+                any = true;
+            }
+        }
+        if any {
+            self.save();
+            self.changed();
+        }
     }
 
     pub fn mark_read(&mut self, id: &str) -> Option<Msg> {

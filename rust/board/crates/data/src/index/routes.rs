@@ -78,7 +78,7 @@ const TRY_MISSING: &str = "No way to try this given. Check the work before you r
 /// What a waiting ticket's last reply asks, while it waits with a new reply or a question asked in words (the page's
 /// `ASKED_IN_WORDS`). A form, a Send card or a failure says what it needs itself. Work to check says what to try and
 /// a blocked ticket why, as their cards do. Reads no file: all of it is in memory.
-fn ask_of(t: &Tk, attention: &Value, session: Option<&Value>) -> Option<String> {
+pub(super) fn ask_of(t: &Tk, attention: &Value, session: Option<&Value>) -> Option<String> {
     let s = |k: &str| attention.get(k).and_then(Value::as_str);
     let short = |x: &str| x.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(super::ask::MAX).collect::<String>();
     let said = || session?.get("lastMessage").filter(|m| m.get("role").and_then(Value::as_str) == Some("assistant"))?.get("text")?.as_str();

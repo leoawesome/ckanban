@@ -49,25 +49,25 @@ export function RoutinePage({ title, item, action, head, list, children, back, e
   </main>;
 }
 
-/** A status word; `on`: it runs by itself. */
-function Status({ children, on }: { children: string; on?: boolean }) {
-  return <span className={`routine-pill${on ? " on" : ""}`}>{children}</span>;
+/** A status word; `on`: it runs by itself, `bad`: it fails. */
+function Status({ children, on, bad }: { children: string; on?: boolean; bad?: boolean }) {
+  return <span className={`routine-pill${bad ? " bad" : on ? " on" : ""}`}>{children}</span>;
 }
 
-export function RoutineItem({ title, subtitle, status, on, selected, onClick }: {
-  title: string; subtitle: string; status?: string; on?: boolean; selected: boolean; onClick: () => void;
+export function RoutineItem({ title, subtitle, status, on, bad, selected, onClick }: {
+  title: string; subtitle: string; status?: string; on?: boolean; bad?: boolean; selected: boolean; onClick: () => void;
 }) {
   return <button className="routine-item" aria-current={selected} onClick={onClick}>
     <strong>{title}</strong><span className="muted small">{subtitle}</span>
-    {status && <Status on={on}>{status}</Status>}
+    {status && <Status on={on} bad={bad}>{status}</Status>}
   </button>;
 }
 
 type Page = Awaited<ReturnType<typeof api.routineTickets>>;
 
-export function RoutineDetail({ slug, board, on, kind, id, name, status, subtitle, actions, last, next, history, setup, issue, onOpenTicket, refresh }: {
+export function RoutineDetail({ slug, board, on, bad, kind, id, name, status, subtitle, actions, last, next, history, setup, issue, onOpenTicket, refresh }: {
   /** The item's own board: its slug, and its name as shown. */
-  slug: string; board?: BoardName; on?: boolean; kind: "loop" | "schedule"; id: string; name: string; status: string; subtitle: ReactNode;
+  slug: string; board?: BoardName; on?: boolean; bad?: boolean; kind: "loop" | "schedule"; id: string; name: string; status: string; subtitle: ReactNode;
   actions: ReactNode; last: string; next: string; history: ReactNode; setup: ReactNode; issue?: ReactNode;
   onOpenTicket: (id: string) => void; refresh: unknown;
 }) {
@@ -89,7 +89,7 @@ export function RoutineDetail({ slug, board, on, kind, id, name, status, subtitl
   const move = (to: number) => { setPage(undefined); setOffset(to); };
   const loop = kind === "loop";
   return <>
-    <div className="routine-line"><h2>{name}</h2><Status on={on}>{status}</Status></div>
+    <div className="routine-line"><h2>{name}</h2><Status on={on} bad={bad}>{status}</Status></div>
     <div className="muted routine-sub">{board && <BoardMark board={board} />}<span>{subtitle}</span></div>
     <div className="routine-actions">{actions}</div>
     <div className="routine-stats">

@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashSet};
 use serde_json::{Map, Value, json};
 
 use super::family::{feature_root, main_of};
-use super::routes::{Answer, Reads, js_number, param};
+use super::routes::{Answer, Reads, ask_of, js_number, param};
 use super::store::BoardList;
 use super::ticket::Tk;
 use super::view::attention_of;
@@ -92,6 +92,17 @@ pub fn group_of(list: &BoardList, card: usize, members: &[usize], since: &str, n
         .map(|(_, m)| (Group::Finished, m))
 }
 
+/// A Needs you row's line: what the ticket asks, to try or is blocked by, as the Inbox says it, else its label. A blocked
+/// ticket keeps the word: its button only says "Open".
+fn needs_line(t: &Tk, attention: &Value, session: Option<&Value>) -> String {
+    let label = attention.get("label").and_then(Value::as_str).unwrap_or("");
+    match ask_of(t, attention, session) {
+        Some(why) if attention.get("kind").and_then(Value::as_str) == Some("blocked") => format!("{label}: {why}"),
+        Some(ask) => ask,
+        None => label.to_string(),
+    }
+}
+
 struct Pick {
     slug: String,
     name: Value,
@@ -149,16 +160,17 @@ impl Reads {
     fn recap_row(&self, p: &Pick) -> Value {
         let card = p.list.at(p.card);
         let by = p.list.at(p.by);
+        let session = || by.s("sessionId").filter(|s| !s.is_empty()).and_then(|s| self.live.session(s));
         let activity = || by.s("lastActivity").unwrap_or("").to_string();
         let (line, at) = match p.group {
             Group::Needs => (
-                p.attention.get("label").and_then(Value::as_str).unwrap_or("").to_string(),
+                needs_line(card, &p.attention, session().as_ref()),
                 p.attention.get("since").cloned().unwrap_or(Value::Null),
             ),
             Group::Working => (activity(), by.get("runStartedAt").cloned().unwrap_or(Value::Null)),
             Group::Finished => {
                 // What the card shows under the title: Claude's last message, else its last result comment.
-                let session = by.s("sessionId").filter(|s| !s.is_empty()).and_then(|s| self.live.session(s));
+                let session = session();
                 let last = session.as_ref().and_then(|s| s.get("lastMessage")).filter(|m| m.get("role").and_then(Value::as_str) == Some("assistant"));
                 let text = last.and_then(|m| m.get("text")).and_then(Value::as_str).map(str::to_string)
                     .or_else(|| self.viewer.comments.last_ai(&self.index.ticket_dir(&p.slug, &by.id)))
@@ -190,6 +202,26 @@ impl Reads {
 mod tests {
     use super::*;
     use crate::index::family::tests::board;
+
+    #[test]
+    fn a_needs_row_says_what_is_needed() {
+        let l = board(vec![
+            json!({"id": "try", "title": "Cart", "status": "review", "order": 1, "tryIt": {"text": "Open the cart"}}),
+            json!({"id": "why", "title": "Pay", "status": "review", "order": 2, "outcome": "blocked"}),
+            json!({"id": "old", "title": "Old", "status": "review", "order": 3}),
+        ]);
+        let said = |text: &str| json!({"lastMessage": {"role": "assistant", "text": text}});
+        let line = |id: &str, kind: &str, label: &str, session: Option<Value>| {
+            needs_line(l.at(l.idx(id).unwrap()), &json!({"kind": kind, "label": label}), session.as_ref())
+        };
+        assert_eq!(line("try", "review", "Ready for review", None), "Try this: Open the cart");
+        assert_eq!(line("old", "questions", "Needs your answer", Some(said("Two logos.\n\n**Which one goes on the bags?**"))), "Which one goes on the bags?");
+        assert_eq!(line("why", "blocked", "Blocked", Some(said("I need a login."))), "Blocked: I need a login.");
+        // Nothing to say it with, or a label that is the reason itself: today's words.
+        assert_eq!(line("old", "review", "Ready for review", None), "Ready for review");
+        assert_eq!(line("why", "blocked", "Plan stuck", Some(said("I need a login."))), "Plan stuck");
+        assert_eq!(line("why", "blocked", "Blocked", None), "Blocked");
+    }
 
     #[test]
     fn picks_changed_cards_and_rolls_tasks_up() {

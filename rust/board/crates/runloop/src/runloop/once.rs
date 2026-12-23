@@ -641,6 +641,8 @@ impl RunLoop {
                     // Typed instead of answering the open form: tell Claude the form closed unanswered.
                     if c.user && c.slash.is_none() && !c.text.trim_start().starts_with(super::rules::ANSWER_PREFIX) {
                         x.push_str(&crate::prompts::chat::form_skipped_note(self.open_form(&t).len()));
+                    } else if !c.user {
+                        x.push_str(&self.form_open_note(slug, &t, &c.text));
                     }
                     // It waited while this AI rested: the work the limit cut off goes on too.
                     if c.after_limit && c.slash.is_none() && session.existed {
@@ -1680,6 +1682,59 @@ impl RunLoop {
             return Vec::new();
         }
         s.and_then(|s| s.get("openForm").and_then(Value::as_array).cloned()).unwrap_or_default()
+    }
+
+    /// Its id, while it waits.
+    fn open_form_id(&self, t: &Tk) -> Option<String> {
+        let s = ts(t, "sessionId").and_then(|s| self.sessions.summary(s))?;
+        if crate::index::family::form_closed(t, Some(&s)) {
+            return None;
+        }
+        s.get("openFormId").and_then(Value::as_str).map(str::to_string)
+    }
+
+    /// `from` is the ticket's own main ticket (or the group it is a task of): its message answers for the user.
+    fn own_main(&self, slug: &str, t: &Tk, from: &str) -> bool {
+        if from == t.id {
+            return false;
+        }
+        let list = self.tickets.list(slug);
+        t.parent_link().is_some_and(|(p, _)| p == from) || crate::index::family::main_of(&list, t).is_some_and(|i| list.tickets[i].id == from)
+    }
+
+    /// The form a message from ticket `from` closes once it is read: only its own main ticket's does.
+    pub(super) fn form_answered_by(&self, slug: &str, t: &Tk, from: Option<&Value>) -> Option<String> {
+        let from = from?.get("ticketId")?.as_str()?;
+        if self.own_main(slug, t, from) { self.open_form_id(t) } else { None }
+    }
+
+    /// What another ticket's message (`text`, as the chat route writes it) adds while the user's form is open; "" for
+    /// any other message.
+    pub(super) fn form_open_note(&self, slug: &str, t: &Tk, text: &str) -> String {
+        match crate::sessions::markers::from_ticket(text) {
+            Some((from, ..)) if !self.own_main(slug, t, &from) => crate::prompts::chat::form_still_open_note(self.open_form(t).len()),
+            _ => String::new(),
+        }
+    }
+
+    /// The ticket's own main ticket answered this form in a message a working run just read. Such a message closes no
+    /// form in the chat itself (`closes_form`: it was sent mid-run), so it is recorded; by "main", not "user", or the AI
+    /// would hear that the user pressed Skip. A message that starts a run closes the form by itself.
+    pub(super) fn form_answered(&self, slug: &str, id: &str, form: &str, from: Option<&Value>) {
+        let Some(t) = self.get(slug, id) else { return };
+        // Answered, replaced or skipped meanwhile.
+        if self.open_form_id(&t).as_deref() != Some(form) {
+            return;
+        }
+        let run = t.get("runEndedAt").cloned().filter(|v| !v.is_null()).unwrap_or_else(|| json!(""));
+        let sid = ts(&t, "sessionId").unwrap_or("").to_string();
+        let who = from.and_then(|f| f.get("ticketId")).cloned().unwrap_or(Value::Null);
+        let form = form.to_string();
+        let _ = self.tickets.update_with(slug, id, move |meta| {
+            let mut c = meta.get("closedForms").and_then(Value::as_object).cloned().unwrap_or_default();
+            c.insert(form, json!({ "at": now_iso(), "by": "main", "ticketId": who, "run": run, "sessionId": sid }));
+            Ok(obj(json!({ "closedForms": c })))
+        });
     }
 
     /// How many questions the last run's form had when the user skipped it (Skip: `closedForms[id].by == "user"`

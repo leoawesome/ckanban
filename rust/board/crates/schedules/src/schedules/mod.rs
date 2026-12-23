@@ -20,6 +20,8 @@ pub mod files;
 pub mod history;
 pub mod jobs;
 pub mod loops;
+#[cfg(test)]
+mod loops_tests;
 mod pages;
 pub mod passbook;
 pub mod runs_on;
@@ -89,9 +91,24 @@ pub struct Grant {
 /// that is on. Set once the helper exists; called from any thread (it hands the send to the runtime itself).
 pub type Alert = Arc<dyn Fn(&str, &str, &str) + Send + Sync>;
 
+/// What the user hears about an automation.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LoopNews {
+    /// It found something, but the ticket for it could not be made (why).
+    NoTicket(String),
+    /// Its check itself keeps failing: how many times in a row, and why the last time.
+    Failing { count: u64, error: String },
+    /// A `NoTicket` is over: a ticket was made again, or the automation was saved or deleted.
+    Over,
+}
+/// Tells the user about an automation (board, id, name). Called like `Alert`; `Over` is done when it returns, so a
+/// `NoTicket` right after it is a new alert.
+pub type LoopAlert = Arc<dyn Fn(&str, &str, &str, LoopNews) + Send + Sync>;
+
 pub struct Schedules {
     pub d: Deps,
     alert: std::sync::OnceLock<Alert>,
+    loop_alert: std::sync::OnceLock<LoopAlert>,
     /// The teammates, for schedules that run as one (set once the team exists; without it no teammate is known).
     team: std::sync::OnceLock<Arc<crate::team::Team>>,
     pub files: Arc<Files>,
@@ -151,6 +168,10 @@ impl Schedules {
         let _ = self.alert.set(f);
     }
 
+    pub fn set_loop_alert(&self, f: LoopAlert) {
+        let _ = self.loop_alert.set(f);
+    }
+
     /// `alert` when set, else the log (tests, or before the helper starts).
     pub(crate) fn alert(&self, title: &str, body: &str, slug: &str) {
         match self.alert.get() {
@@ -165,6 +186,7 @@ impl Schedules {
         let s = Arc::new(Schedules {
             d,
             alert: std::sync::OnceLock::new(),
+            loop_alert: std::sync::OnceLock::new(),
             team: std::sync::OnceLock::new(),
             files,
             spend,

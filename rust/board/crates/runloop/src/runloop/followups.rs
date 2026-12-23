@@ -141,7 +141,9 @@ impl RunLoop {
                 let Some(f) = t.get("followUp").filter(|f| js::truthy(Some(f))) else { return false };
                 !js::truthy(f.get("missedAt"))
                     && !self.is_running(slug, &t.id)
-                    && t.status != "in_progress"
+                    // A main ticket stays In Progress while its tasks work, without a run of its own.
+                    && (t.status != "in_progress" || t.main)
+                    && !run_coming(t)
                     && !t.is("slotWait")
                     && self.waiting(slug, &t.id).is_empty()
                     && !(t.s("outcome") == Some("limit") && t.is("limit"))
@@ -163,6 +165,10 @@ impl RunLoop {
             if manual {
                 return Err(RunError::conflict("A teammate is working on this ticket; follow up once it has finished"));
             }
+            return Ok(t);
+        }
+        // Looked at again here: the plan may have started its wake since the list was made.
+        if !manual && run_coming(&t) {
             return Ok(t);
         }
         let now = self.now();
@@ -264,5 +270,99 @@ impl RunLoop {
             return Ok(t);
         }
         self.patch(slug, id, obj(json!({ "seenAt": iso(now) })))
+    }
+}
+
+/// A main ticket about to get a run anyway: from Ready, or its plan is waking it (`Families::wake`) or will for an
+/// event it holds. Its follow-up waits for that run to end, so it is never woken twice at once.
+fn run_coming(t: &Tk) -> bool {
+    if !t.main {
+        return false;
+    }
+    if t.status == "ready" {
+        return !super::ai_wait::waits_for_ai(t);
+    }
+    // In Backlog and Done a plan keeps its events without waking the ticket.
+    if t.status == "backlog" || t.status == "done" || !matches!(t.plan_state(), Some("running" | "finishing")) {
+        return false;
+    }
+    t.get("plan").is_some_and(|p| js::truthy(p.get("awaiting")) || p.get("inbox").and_then(Value::as_array).is_some_and(|a| !a.is_empty()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_board::{Board, board, ticket};
+    use super::*;
+
+    const SET: &str = "2026-12-01T10:00:00.000Z";
+
+    fn due(b: &Board, title: &str, fields: Value) -> String {
+        // Due a minute ago: late, but far from "missed".
+        let at = iso(b.runs.now() - 60_000.0);
+        let mut f = obj(json!({ "followUp": { "dueAt": at, "note": "check", "cancelOnReply": false, "setAt": SET } }));
+        f.extend(obj(fields));
+        ticket(b, title, Value::Object(f))
+    }
+    fn main_with(plan: Value) -> Value {
+        let mut p = json!({ "state": "running", "wakeups": 1, "inbox": [], "seen": {}, "awaiting": null });
+        p.as_object_mut().unwrap().extend(obj(plan));
+        json!({ "main": true, "status": "in_progress", "outcome": "done", "plan": p })
+    }
+    fn woke(b: &Board, id: &str) -> usize {
+        RunLoop::log_of(&b.runs.get("b", id).unwrap()).iter().filter(|e| e["kind"] == "woke").count()
+    }
+
+    // Bug t_20261223_y0zm: a main ticket stays In Progress while its tasks work, so its follow-up never ran.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_main_ticket_in_progress_without_a_run_gets_its_follow_up_once() {
+        let b = board();
+        let main = due(&b, "Main", main_with(json!({})));
+        let plain = due(&b, "Ordinary", json!({ "status": "in_progress" }));
+        let slot = due(&b, "Waits for the folder", json!({ "main": true, "status": "in_progress", "slotWait": { "at": SET, "from": { "status": "review", "outcome": null } } }));
+        let limit = due(&b, "At its limit", json!({ "main": true, "status": "in_progress", "outcome": "limit", "limit": { "auto": true } }));
+        assert_eq!(b.runs.due_follow_ups("b"), [main.clone()], "not {plain}, {slot} or {limit}");
+        b.runs.follow_up_tick();
+        b.runs.follow_up_tick();
+        assert_eq!(woke(&b, &main), 1);
+        assert!(!b.runs.get("b", &main).unwrap().is("followUp"));
+        assert_eq!(woke(&b, &plain), 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_main_ticket_in_progress_is_told_when_its_time_passed_long_ago() {
+        let b = board();
+        let main = due(&b, "Main", main_with(json!({})));
+        b.runs.patch("b", &main, obj(json!({ "followUp": { "dueAt": SET, "note": "check", "cancelOnReply": false, "setAt": SET } }))).unwrap();
+        b.runs.follow_up_tick();
+        let t = b.runs.get("b", &main).unwrap();
+        assert!(js::truthy(t.get("followUp").and_then(|f| f.get("missedAt"))));
+        assert_eq!(woke(&b, &main), 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_main_ticket_its_plan_is_waking_or_that_is_about_to_start_isnt_woken_twice() {
+        let b = board();
+        let event = due(&b, "A task just ended", main_with(json!({ "inbox": ["finished: t_1"] })));
+        let waking = due(&b, "Its plan wakes it now", main_with(json!({ "awaiting": "event" })));
+        let mut ready = main_with(json!({}));
+        ready["status"] = "ready".into();
+        let ready = due(&b, "About to start", ready);
+        assert!(b.runs.due_follow_ups("b").is_empty());
+        // The plan's wake came between the list and the wake: decided again there.
+        for id in [&event, &waking, &ready] {
+            b.runs.wake_follow_up("b", id, false).unwrap();
+            assert_eq!(woke(&b, id), 0);
+            assert!(b.runs.get("b", id).unwrap().is("followUp"), "kept for after that run");
+        }
+        // The plan's wake is over: the follow-up still comes.
+        b.runs.patch("b", &waking, obj(json!({ "status": "review", "plan": main_with(json!({}))["plan"] }))).unwrap();
+        assert_eq!(b.runs.due_follow_ups("b"), [waking]);
+        // Parked in Done or with a paused plan nothing else wakes it, so its follow-up does, as before.
+        let mut parked = main_with(json!({ "inbox": ["finished: t_1"] }));
+        parked["status"] = "done".into();
+        let parked = due(&b, "Parked", parked);
+        let paused = due(&b, "Paused", main_with(json!({ "state": "paused", "inbox": ["finished: t_1"] })));
+        let now = b.runs.due_follow_ups("b");
+        assert!(now.contains(&parked) && now.contains(&paused), "{now:?}");
     }
 }

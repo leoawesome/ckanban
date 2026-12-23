@@ -15,6 +15,7 @@ import { usePhone } from "../../hooks/usePhone";
 import { toast } from "../../components/toast";
 import { useCardSignIn, useSignInActions } from "./signInAlert";
 import { CardMenu } from "./AlertMenu";
+import { soloAction } from "./soloAlert";
 
 // Mark only an actual trip from the list. A fresh alert URL has no list underneath.
 function openListTicket(id: string, href: string) {
@@ -141,15 +142,16 @@ export function AlertsPage({ onBack, onSetupPush, backText = "Board" }: { onBack
 
 /**
  * One alert still waiting: its full text, board, how long it waited (red) and reminders; Open ticket and ⋯ (Stop
- * reminders, Not urgent, Details). An alert about no ticket (practice, "Browser logged out") has Stop reminders as its
- * main button and no board in its line. A sign-in alert names its task and has Open task and Sign in (I'm signed in
+ * reminders, Not urgent, Details). An alert about no ticket has its own way out as its main button ("Browser logged out":
+ * Sign in; an automation: Open automation), or Stop reminders when it has none (practice, older alerts). A sign-in alert names its task and has Open task and Sign in (I'm signed in
  * while the window is open, after which the server moves it to Handled).
  */
 export function WaitingCard({ card: c, now, onDone, fromInbox, onNavigate, inbox }: { card: AlertCard; now: number; onDone: () => void; fromInbox: boolean; onNavigate?: () => void; inbox?: InboxExtra }) {
   const [busy, setBusy] = useState<"got-it" | "not-urgent" | null>(null);
   const { where, reminded } = alertMeta(c);
-  // About no ticket: a practice alert, or one like "Browser logged out". Stop reminders is its main button, no Open.
+  // About no ticket: a practice alert, or one like "Browser logged out".
   const solo = !!c.practice || c.tickets === 0;
+  const fix = solo ? soloAction(c) : null;
   const several = c.tickets > 1;
   const signInCard = !solo && !several && isSignInCard(c);
   const signIn = useCardSignIn(c, signInCard);
@@ -209,12 +211,14 @@ export function WaitingCard({ card: c, now, onDone, fromInbox, onNavigate, inbox
             <button className={`btn${sign.gone ? " primary alert-open" : ""}`} data-alert-control={c.id} onClick={open}>Open task</button>
             {!sign.gone && <button className={`btn${sign.primary ? " primary" : ""} alert-open`} disabled={off || sign.off || !signIn} onClick={() => void sign.act()}>{sign.label}</button>}
           </>
+        ) : fix ? (
+          <button className="btn primary alert-open" disabled={off} onClick={() => { fix.run(); onNavigate?.(); }}>{fix.label}</button>
         ) : solo ? (
           <button className="btn primary alert-open" disabled={off} onClick={() => void stop("got-it")}>{busy === "got-it" ? "Stopping…" : "Stop reminders"}</button>
         ) : (
           <button className="btn primary alert-open" data-alert-control={c.id} onClick={open}>{several ? "Open tickets" : "Open ticket"}</button>
         )}
-        <CardMenu disabled={off} onStop={solo ? undefined : () => void stop("got-it")} onNotUrgent={() => void stop("not-urgent")} onDetails={details}
+        <CardMenu disabled={off} onStop={solo && !fix ? undefined : () => void stop("got-it")} onNotUrgent={() => void stop("not-urgent")} onDetails={details}
           onDone={inbox?.onDone} onSnooze={inbox?.onSnooze} />
       </div>
     </article>

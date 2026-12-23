@@ -124,6 +124,8 @@ export interface AlertCard {
   by?: ByTeammate;
   /** A task waits for the user to sign in to a site in a board browser (newer servers; else read the message). */
   signIn?: SignInInfo | null;
+  /** The automation it is about: its button opens that. */
+  automation?: AutomationInfo | null;
   /** An alert about several tickets: the ones still waiting. */
   each?: Pick<AlertCard, "key" | "board" | "boardName" | "ticketId" | "title">[];
 }
@@ -133,6 +135,14 @@ export interface SignInInfo {
   browserId: string;
   browserName: string;
   site: string;
+}
+
+/** The automation a message is about. */
+export interface AutomationInfo {
+  board: string;
+  boardName: string;
+  loopId: string;
+  name: string;
 }
 
 /**

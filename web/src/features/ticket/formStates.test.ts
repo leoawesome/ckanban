@@ -38,3 +38,13 @@ test("a message sent while the run still worked leaves its form open", () => {
   // A message typed after the run ended still replies instead of answering.
   expect(formStates([form("f"), steer("Reuse the avatar."), user("Why 4?")]).get(0)).toEqual({ state: "replied", by: 2 });
 });
+
+// Round 5 B: another ticket's message closed the user's open question. The server marks the ones that leave it open
+// (keepsForm); one without the mark (an old chat, or its own main ticket's answer) closes it as before.
+test("a message from another ticket leaves the form open when the server says so", () => {
+  const peer = (keepsForm?: true) => ({ ...user("News."), uuid: "p", peer: { dir: "in", ticketId: "t_1", title: "Other" }, ...(keepsForm ? { keepsForm } : {}) });
+  expect(formStates([form("f"), peer(true), peer(true)]).get(0)).toEqual({ state: "open", key: "f" });
+  expect(formStates([form("f"), peer(true), user(answers)]).get(0)).toEqual({ state: "answered", by: 2 });
+  expect(formStates([form("f"), peer(true), user("Take 4ft")]).get(0)).toEqual({ state: "replied", by: 2 });
+  expect(formStates([form("f"), peer()]).get(0)).toEqual({ state: "replied", by: 1 });
+});

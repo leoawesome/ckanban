@@ -487,6 +487,18 @@ impl HelperCore {
         }
     }
 
+    /// The board sees a browser signed in to this site again: its "Browser logged out" alert moves to Handled.
+    pub fn browser_signed_in(&self, browser: &str, site: &str) {
+        let is = |m: &Msg| m.get("signIn").is_some_and(|s| super::text::s(s, "browserId") == browser && super::text::s(s, "site") == site);
+        self.lock().messages.end_ticketless(is);
+    }
+
+    /// An automation makes tickets again, or was saved or deleted: its alert moves to Handled.
+    pub fn automation_over(&self, board: &str, id: &str) {
+        let is = |m: &Msg| m.get("automation").is_some_and(|a| super::text::s(a, "board") == board && super::text::s(a, "loopId") == id);
+        self.lock().messages.end_ticketless(is);
+    }
+
     /// Night and the user didn't allow urgent alerts at night (helper.json `nightOptIn`): when the morning starts.
     /// None by day, when night alerts are allowed, or when the helper isn't on (no night hours then, as before).
     pub fn night_hold(&self, settings: &Value) -> Option<f64> {

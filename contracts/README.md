@@ -145,6 +145,7 @@ After bringing in new main commits, repeat related checks even when conflicts ne
   delete|setup|take-device|release-device|report-bug`, the routes, query strings and bodies of `list|show|create|update`,
   argument errors, HTTP errors and identity headers, `call`, and the stdio `ckanban mcp` protocol (the tool list
   against `cli.md` section 6).
+- `open-form.test.ts`: an open questions form when another ticket, the own main ticket or the user writes into the chat.
 - `chat.test.ts`: the ticket chat beyond one message: questions forms (the `ask_questions` tool and the older
   `<ckanban-questions>` block, a broken block), answers (one run for the same answer twice), Close question, proposals
   (`propose_ticket`) and Apply, follow-up work, mockup blocks saved to `outputs/mockups`, a message that steers a working

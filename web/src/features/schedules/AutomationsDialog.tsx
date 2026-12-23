@@ -1,6 +1,6 @@
-import { Fragment, useEffect, useId, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api, type Loop, type LoopColumn, type LoopInput, type LoopTest, type Pass, type Profile, type Ticket } from "../../lib/api";
-import { COLUMN_LABEL, COLUMN_MEANING, EVERY_CHOICES, everyLabel, groupLastItems, loopStatus, loopSubtitle, saveBlocker } from "./automations";
+import { addsPass, COLUMN_LABEL, COLUMN_MEANING, EVERY_CHOICES, everyLabel, groupLastItems, loopStatus, loopSubtitle, saveBlocker } from "./automations";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { FeaturePicker } from "../board/FeaturePicker";
 import { ChevronDownIcon, ChevronLeftIcon, LoopIcon, MoreIcon, PenIcon, PlusIcon, SparkIcon } from "../../components/icons";
@@ -18,6 +18,8 @@ import { KeyHint } from "../../components/KeyHint";
 import { usePhone } from "../../hooks/usePhone";
 import { useBackEntry } from "../../app/backEntry";
 import { useSaveSend } from "./saveSend";
+import { runTime } from "./runEnding";
+import { Markdown } from "../chat/Transcript";
 
 type Tab = "settings" | "last" | "how";
 /** Its state in the page's words, the same as a schedule's. */
@@ -132,7 +134,7 @@ export function AutomationsDialog({ head, scope: shown, onDirty, profile, boards
       {byBoard(data.rows).map(({ board, rows }) => <Fragment key={board}>
         {all && <h3 className="routine-group"><BoardMark board={boardOf(boards, board)} /> · {data.boards?.find(b => b.slug === board)?.total}</h3>}
         {rows.map(l => <RoutineItem key={l.id} title={l.name} subtitle={loopSubtitle(l, timeAgo)}
-          status={word(l)} on={loopStatus(l).tone === "ok"} selected={itemKey(l) === (selected ?? (loop && itemKey(loop)))} onClick={() => choose(itemKey(l))} />)}
+          status={word(l)} on={loopStatus(l).tone === "ok"} bad={loopStatus(l).tone === "err"} selected={itemKey(l) === (selected ?? (loop && itemKey(loop)))} onClick={() => choose(itemKey(l))} />)}
       </Fragment>)}
       <Pager label="Automations" page={data} move={to => { setSelected(null); read.move(to); }} />
     </>}
@@ -172,7 +174,7 @@ export function AutomationsDialog({ head, scope: shown, onDirty, profile, boards
         {phone && loop && read.failed && <ListFeedback name="Automations" read={read} loaded />}
         {err && <FormError>{err} <button className="link-btn" onClick={load}>Retry</button></FormError>}
         {loop ? <RoutineDetail key={itemKey(loop)} kind="loop" id={loop.id} slug={loop.board} board={boardOf(boards, loop.board)} refresh={loop.board === home ? tickets : refreshKey}
-          onOpenTicket={openHere} name={loop.name} status={word(loop)} on={loopStatus(loop).tone === "ok"}
+          onOpenTicket={openHere} name={loop.name} status={word(loop)} on={loopStatus(loop).tone === "ok"} bad={loopStatus(loop).tone === "err"}
           subtitle={<>Every {everyLabel(loop.everyMinutes)} · {loop.service}</>}
           last={loop.lastCheckedAt ? timeAgo(loop.lastCheckedAt) : "Not checked"}
           next={!loop.enabled ? "Paused" : loop.state !== "ok" ? "Needs attention" : loop.lastError ? "Waiting" :
@@ -184,15 +186,16 @@ export function AutomationsDialog({ head, scope: shown, onDirty, profile, boards
           </>}
           issue={<>
             {loop.problems.map(p => <div className="mcp-msg" key={p}>{p}</div>)}
-            {loop.lastError && <div className="mcp-msg">Last check failed: {loop.lastError}</div>}
+            {loop.lastError ? <div className="mcp-msg">Last check failed: {loop.lastError}</div> :
+              loop.lastFailure && <div className="muted small">Last failure {runTime(loop.lastFailure.at)}: {loop.lastFailure.error}</div>}
           </>}
           history={<LastCheck loop={loop} busy={null} onOpenTicket={openHere} />}
-          setup={<>
+          setup={<div className="sched-setup">
             <h3>New tickets go to {loop.partOfTitle || COLUMN_LABEL[loop.column]}</h3>
-            <p>{loop.instructions}</p>
+            <Markdown tagsAsTyped text={loop.instructions} />
             {loop.passViews.map(p => <div key={p.id}>{p.name} · {p.status}</div>)}
             <button className="btn" onClick={edit}>Edit setup and check script</button>
-          </>} /> : selected ? read.failed || !read.current ?
+          </div>} /> : selected ? read.failed || !read.current ?
             <ListFeedback name="Automations" read={read} loaded={false} /> : <p>This automation no longer exists.</p> : null}
       </>}
     </RoutinePage>
@@ -250,7 +253,7 @@ function FieldHead({ label, help, id, htmlFor }: { label: string; help: ReactNod
 function statusChip(l: Loop): { label: string; tone: string } {
   const st = loopStatus(l);
   if (st.tone === "ok") return { label: "Working", tone: "ok" };
-  if (st.label === "Waiting") return { label: "Last check failed", tone: "blocked" };
+  if (st.tone === "err") return { label: "Last check failed", tone: "blocked" };
   return st;
 }
 
@@ -297,6 +300,10 @@ function LoopEditor({ slug, passes, tickets, loop, otherBoards = [], phone, onBa
   useEffect(() => { if (changed) setTab("how"); }, [changed]);
   const svc = service.trim() || passes.find((p) => p.id === passIds[0])?.name || "the service";
   const everyOptions = [...new Set([...EVERY_CHOICES, every])].sort((a, b) => a - b).map((m) => ({ value: String(m), label: everyLabel(m) }));
+  // A connection was added: the script (an AI may have written it) would run with its rights, so it is read first.
+  const added = addsPass(loop?.passes, passIds);
+  const readNote = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (added) readNote.current?.scrollIntoView?.({ block: "nearest" }); }, [added]);
   const blocker = saveBlocker({ name, script, column, autoStart });
 
   const act = async (key: string, fn: () => Promise<void>) => {
@@ -533,6 +540,7 @@ function LoopEditor({ slug, passes, tickets, loop, otherBoards = [], phone, onBa
                   It reaches a connection with <code>ckanban call &lt;name&gt; &lt;tool&gt; '&lt;json&gt;'</code>.
                 </>} />
                 <div className="auto-val">
+                  <div ref={readNote} role="status">{added && <div className="mcp-msg">Read the script: it will run with this connection.</div>}</div>
                   <textarea id={`${ids}-script`} rows={9} className="mono auto-script" value={script} onChange={(e) => setScript(e.target.value)} spellCheck={false} />
                   <div className="auto-line">
                     <button type="button" className="btn" disabled={!!busy || !script.trim()}

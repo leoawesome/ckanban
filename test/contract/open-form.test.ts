@@ -1,0 +1,119 @@
+// Outside-in contract: the user's open questions form and messages other tickets' AIs write into the chat. Another
+// ticket's message leaves the form open and answerable (the AI is told so); the ticket's own main ticket answers for
+// the user, so its message closes it, also one sent while a run works. See contracts/api.md (`GET .../conversation`).
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type Daemon, until } from "./daemon";
+import { startRoomDaemon } from "./huddle-bots";
+import { Scripts, type Step, scriptDir, view } from "./runs";
+
+let d: Daemon;
+let s: Scripts;
+let root: string;
+const SLUG = "forms";
+const P = `/api/profiles/${SLUG}`;
+const NOTE = "Your questions form is still open. Ask again only if this message changes the questions; a new form replaces it.";
+const QUESTIONS = [{ question: "Which colour?", options: [{ label: "Red", recommended: true }, { label: "Blue" }] }];
+const ask: Step = { status: "questions", summary: "Asked.", text: "One question.", tools: [{ name: "mcp__ckanban__ask_questions", input: { questions: QUESTIONS } }] };
+const done: Step = { status: "done", summary: "Read it.", text: "Read it." };
+
+beforeAll(async () => {
+  root = mkdtempSync(join(tmpdir(), "ck-contract-forms-"));
+  s = new Scripts(scriptDir(root));
+  d = await startRoomDaemon({ env: { FAKE_SCRIPT_DIR: s.dir, FAKE_TRANSCRIPT: "1" } });
+  expect((await d.api("POST", "/api/profiles", { name: "Forms", path: d.project, workspace: "folder" })).status).toBe(201);
+}, 60_000);
+
+afterAll(async () => {
+  await d?.stop();
+  rmSync(root, { recursive: true, force: true });
+}, 30_000);
+
+const make = async (title: string, script: string, steps: Step[], extra: Record<string, unknown> = {}) => {
+  const r = await d.api("POST", `${P}/tickets`, { title, body: s.set(script, steps), ...extra });
+  expect(r.status).toBe(201);
+  return r.data.id as string;
+};
+const say = async (id: string, text: string) => expect((await d.api("POST", `${P}/tickets/${id}/chat`, { text })).status).toBe(202);
+/** The ticket after its nth run of script `name`, at rest. */
+const after = (id: string, name: string, n: number) => until(async () => {
+  const t = await view(d, SLUG, id);
+  return s.runs(name).length >= n && !t.running && !(t.queued ?? []).length && t.status !== "in_progress" ? t : null;
+}, 20_000, `run ${n} of ${name}`);
+const messageTo = (id: string, text: string): Step => ({ ...done, calls: [{ method: "POST", path: `${P}/tickets/${id}/chat`, body: { text } }] });
+
+test("another ticket's message leaves the form open, and its answers still answer it", async () => {
+  const asker = await make("Asker", "asker", [ask, done, done, done]);
+  await say(asker, "Plan it");
+  const asked = await after(asker, "asker", 1);
+  expect(asked.attention).toMatchObject({ kind: "questions", label: "Answer 1 question" });
+  const form = asked.session.openFormId;
+
+  const other = await make("Other", "other", [messageTo(asker, "The header moved."), messageTo(asker, "It moved again.")]);
+  for (const n of [1, 2]) {
+    await say(other, "Tell it");
+    await after(other, "other", n);
+    const told = await after(asker, "asker", 1 + n);
+    expect(s.out("other").at(-1)!.status).toBe(202);
+    expect(told.session).toMatchObject({ openQuestions: 1, openFormId: form });
+    expect(told.attention).toMatchObject({ kind: "questions", label: "Answer 1 question" });
+    expect(told.closedForms ?? {}).toEqual({});
+    expect(s.runs("asker")[n].prompt).toContain(NOTE);
+  }
+  const entries = (await d.api("GET", `${P}/tickets/${asker}/conversation`)).data.entries;
+  expect(entries.filter((e: any) => e.peer).map((e: any) => [e.text, e.peer.ticketId, e.keepsForm])).toEqual([["The header moved.", other, true], ["It moved again.", other, true]]);
+
+  await say(asker, "My answers:\n- Which colour? → Red");
+  const answered = await after(asker, "asker", 4);
+  expect(answered.session.openQuestions).toBe(0);
+  expect(answered.attention?.kind).not.toBe("questions");
+  expect(s.runs("asker")[3].prompt).not.toContain(NOTE);
+}, 60_000);
+
+test("the user's own typed message still closes it", async () => {
+  const id = await make("Typed", "typed", [ask, done]);
+  await say(id, "Plan it");
+  await after(id, "typed", 1);
+  await say(id, "Forget it, take blue");
+  expect((await after(id, "typed", 2)).session.openQuestions).toBe(0);
+  expect(s.runs("typed")[1].prompt).toContain("Questions form not answered");
+}, 60_000);
+
+test("its own main ticket's message answers for the user, also while a run works", async () => {
+  const main = await make("Main", "main", []);
+  expect((await d.api("PATCH", `${P}/tickets/${main}`, { main: true })).status).toBe(200);
+  const gate = s.gate("busy");
+  const task = await make("Task", "task", [ask, done, ask, { ...done, waitFile: gate.file }, done], { partOf: main });
+  s.set("main", [messageTo(task, "Take red."), messageTo(task, "Take blue.")]);
+  await say(task, "Go");
+  expect((await after(task, "task", 1)).session.openQuestions).toBe(1);
+
+  await say(main, "Answer it");
+  const told = await after(task, "task", 2);
+  expect(told.session.openQuestions).toBe(0);
+  expect(told.attention?.kind).not.toBe("questions");
+  expect(s.runs("task")[1].prompt).toContain("Take red.");
+  expect(s.runs("task")[1].prompt).not.toContain(NOTE);
+
+  // Asked again; another ticket's message starts a run that leaves the form open, and the main ticket answers meanwhile.
+  await say(task, "Go on");
+  const form = (await after(task, "task", 3)).session.openFormId;
+  expect(form).toBeString();
+  const other = await make("Another", "another", [messageTo(task, "News.")]);
+  await say(other, "Tell it");
+  await until(async () => s.runs("task").length >= 4 && (await view(d, SLUG, task)).running, 20_000, "the task's run");
+  await say(main, "Answer it");
+  // The stand-in AI reads what was sent meanwhile once its gate opens.
+  await until(() => s.out("main").length === 2, 20_000, "the main ticket's message");
+  gate.release();
+  const closed = await until(async () => (await view(d, SLUG, task)).closedForms?.[form], 20_000, "the form to close");
+  expect(closed).toEqual({ at: expect.any(String), by: "main", ticketId: main, run: expect.any(String), sessionId: expect.any(String) });
+  const end = await after(task, "task", 4);
+  expect(end.attention?.kind).not.toBe("questions");
+  // The AI isn't told that the user pressed Skip.
+  await say(task, "And now?");
+  await after(task, "task", 5);
+  expect(s.runs("task")[4].prompt).not.toContain("pressed Skip");
+}, 90_000);

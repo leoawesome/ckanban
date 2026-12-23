@@ -17,6 +17,8 @@ interface SessionEntry {
   text?: string;
   /** Sent while the run still worked: it never closes that run's form, unless it is the form's answers. */
   steer?: boolean;
+  /** Another ticket's message that leaves the open form open. */
+  keepsForm?: boolean;
 }
 
 export interface Answer {
@@ -95,9 +97,10 @@ const answers = (e: SessionEntry) => e.role === "user" && e.kind === "text" && !
 /**
  * Whether a message closes the form above it; the server decides the same (`closes_form` in the Claude chat parser),
  * so the form the page shows open is the one Claude is told about. A message sent while the run still worked
- * (steer) closes it only when it is the form's answers: a note mid-reply isn't an answer.
+ * (steer) closes it only when it is the form's answers: a note mid-reply isn't an answer. Another ticket's message
+ * doesn't when the server marked it (keepsForm); one without the mark is from an old chat or its own main ticket.
  */
-const closesForm = (e: SessionEntry) => answers(e) && (!e.steer || (typeof e.text === "string" && ANSWERS_HEAD.test(e.text)));
+const closesForm = (e: SessionEntry) => answers(e) && !e.keepsForm && (!e.steer || (typeof e.text === "string" && ANSWERS_HEAD.test(e.text)));
 
 /**
  * The state of every questions form in the chat, by entry index. A form followed by another one before the user

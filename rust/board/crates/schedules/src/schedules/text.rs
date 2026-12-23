@@ -214,20 +214,22 @@ pub const ITEMS_MAX: usize = 500;
 const ITEM_TITLE_MAX: usize = 300;
 const TEXT_MAX: usize = 20_000;
 
-/// `str(v, max)`: a string or a number's text, cut to max UTF-16 units.
-fn item_str(v: Option<&Value>, max: usize) -> String {
+/// `str(v, max)`: a string or a number's text, masked, then cut to max UTF-16 units.
+fn item_str(v: Option<&Value>, max: usize, mask: &dyn Fn(&str) -> String) -> String {
     let s = match v {
         Some(Value::String(s)) => s.clone(),
         Some(n @ Value::Number(_)) => js::to_string(n),
         _ => String::new(),
     };
-    js::head16(&s, max).to_string()
+    js::head16(&mask(&s), max).to_string()
 }
 
 static HTTP_LINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"^https?://[^{}]+$", &js::WS[1..js::WS.len() - 1])).unwrap());
 
-/// `parseItems`: one JSON list, or one JSON object per line. Err is the plain-words message.
-pub fn parse_items(out: &str) -> Result<Vec<Item>, String> {
+/// `parseItems`: one JSON list, or one JSON object per line. Err is the plain-words message. `mask` hides saved keys in
+/// a quoted line and in the items (not their ids, which tell items apart) before those are cut short: half a key would
+/// no longer be found.
+pub fn parse_items(out: &str, mask: &dyn Fn(&str) -> String) -> Result<Vec<Item>, String> {
     let text = js::trim(out);
     if text.is_empty() {
         return Ok(Vec::new());
@@ -244,7 +246,7 @@ pub fn parse_items(out: &str) -> Result<Vec<Item>, String> {
         for (i, l) in text.split('\n').filter(|l| !js::trim(l).is_empty()).enumerate() {
             match js::parse(l) {
                 Some(x) => v.push(x),
-                None => return Err(format!("Line {} of the check's output isn't JSON: {}", i + 1, js::head16(l, 80))),
+                None => return Err(format!("Line {} of the check's output isn't JSON: {}", i + 1, js::head16(&mask(l), 80))),
             }
         }
         v
@@ -257,17 +259,17 @@ pub fn parse_items(out: &str) -> Result<Vec<Item>, String> {
     for (i, r) in raw.iter().enumerate() {
         let empty = Map::new();
         let o = r.as_object().unwrap_or(&empty);
-        let id = js::trim(&item_str(o.get("id"), 200)).to_string();
-        let title = js::trim(&item_str(o.get("title"), ITEM_TITLE_MAX)).to_string();
+        let id = js::trim(&item_str(o.get("id"), 200, &str::to_string)).to_string();
+        let title = js::trim(&item_str(o.get("title"), ITEM_TITLE_MAX, mask)).to_string();
         if id.is_empty() || title.is_empty() {
             return Err(format!("Item {} needs an \"id\" and a \"title\"", i + 1));
         }
         if !ids.insert(id.clone()) {
             continue;
         }
-        let text_value = item_str(o.get("text"), TEXT_MAX);
-        let link = js::trim(&item_str(o.get("link"), 2000)).to_string();
-        let thread = js::trim(&item_str(o.get("thread"), 200)).to_string();
+        let text_value = item_str(o.get("text"), TEXT_MAX, mask);
+        let link = js::trim(&item_str(o.get("link"), 2000, mask)).to_string();
+        let thread = js::trim(&item_str(o.get("thread"), 200, mask)).to_string();
         items.push(Item {
             id,
             title,
@@ -402,6 +404,8 @@ mod tests {
 
     #[test]
     fn items_parse_like_bun() {
+        let same = |t: &str| t.to_string();
+        let parse_items = |out: &str| parse_items(out, &same);
         let v = parse_items("{\"id\":1,\"title\":\"a\",\"link\":\"ftp://x\"}\n{\"id\":\"1\",\"title\":\"dup\"}").unwrap();
         assert_eq!(v, vec![Item { id: "1".into(), title: "a".into(), ..Default::default() }]);
         assert_eq!(parse_items("[{\"id\":\"x\"}]").unwrap_err(), "Item 1 needs an \"id\" and a \"title\"");

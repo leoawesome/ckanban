@@ -148,3 +148,28 @@ fn status() {
         j(Some(json!({ "facts": f, "markdown": md })))
     });
 }
+
+// Bug t_20261223_y0zm: a finished task with a pull request counted as waiting for its merge for ever, so a plan with
+// only a failed or blocked task left never said "Stuck".
+#[test]
+fn a_finished_task_with_a_pull_request_doesnt_hide_a_stuck_plan() {
+    let pr = "https://github.com/o/r/pull/1";
+    let step = |done: Value, left: Value| {
+        let kids = tks(&json!([done, left]));
+        let plan = json!({ "state": "running", "seen": { "a": format!("1:done:{pr}"), "b": format!("1:{}:", left["outcome"].as_str().unwrap()) } });
+        plan_step(plan.as_object().unwrap(), &kids, &|_| false, &|_| None, &|_| String::new(), &|_| None)
+    };
+    let task = |id: &str, status: &str, outcome: &str| json!({ "id": id, "title": id, "status": status, "tool": true, "runCount": 1, "outcome": outcome });
+    let mut merged = task("a", "done", "done");
+    merged["prUrl"] = pr.into();
+    for outcome in ["failed", "blocked"] {
+        let s = step(merged.clone(), task("b", "review", outcome));
+        assert_eq!(s.awaiting_merge, 0);
+        assert_eq!(s.dead_end, Some(format!("nothing can run; not done yet: \"b\" (review, {outcome})")));
+    }
+    // Its pull request is still open: the plan waits for it, as before.
+    let mut open = merged;
+    open["status"] = "review".into();
+    let s = step(open, task("b", "review", "failed"));
+    assert_eq!((s.awaiting_merge, s.dead_end), (1, None));
+}

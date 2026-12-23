@@ -846,13 +846,13 @@ chat.
 
 - `loops/<id>.json`: JSON object, pretty +nl, type `Loop` (`types.ts`): `{ version, id, name, enabled, service,
   passes, scriptHash, everyMinutes, column, autoStart, askClaude: { on, prompt }, instructions, allowedTools,
-  createdAt, updatedAt, lastCheckedAt, lastFiredAt, lastError, partOf? }`. Atomic (`Store.saveLoop`). `JsonDir`
+  createdAt, updatedAt, lastCheckedAt, lastFiredAt, lastError, lastFailure?: { at, error }, partOf? }`. Atomic (`Store.saveLoop`). `JsonDir`
   reader like schedules. A loop whose `version` is newer than the code knows is shown as unsupported and left alone.
   Files of an older version may lack fields (`passes` reads as `[]`). Schema: `schemas/loop.schema.json`. CORE.
 - `loops/<id>.sh`: the check script, text, atomic (`Store.saveLoopScript`). It only runs while its sha256 equals the
   loop's `scriptHash`. CORE.
 - `loops/<id>.state.json`: compact JSON +nl, type `LoopState`: `{ seen: string[], primed, failures, backoffUntil,
-  lastFound, lastItems, threads? }`. Atomic. Read every call, merged over defaults. STATE, but `seen` must survive:
+  lastFound, lastItems, threads?, checkFails?: { count, since, told }, ticketAlertAt? }`. Atomic. Read every call, merged over defaults. STATE, but `seen` must survive:
   it stops the same item making a second ticket.
 - Delete removes all three files.
 
@@ -1055,7 +1055,7 @@ Read once and held in memory; the daemon's next save overwrites outside edits.
 
 | Path | Format | Writer |
 | --- | --- | --- |
-| `messages.json` | compact JSON +nl `{ version: 1, messages: StoredMessage[] }` (helper's sent and held alerts; each new one with `by: {name, label, face}`, the teammate that told you) | `MessageStore.save` (`helper/messages.ts`), fixed-tmp |
+| `messages.json` | compact JSON +nl `{ version: 1, messages: StoredMessage[] }` (helper's sent and held alerts; each new one with `by: {name, label, face}`, the teammate that told you; optional `signIn: {browserId, browserName, site}`, `automation: {board, boardName, loopId, name}` and, on an urgent one about no ticket that is over by itself, `endedAt`) | `MessageStore.save` (`helper/messages.ts`), fixed-tmp |
 | `claude-signin.json` | compact JSON `{ warnedFor?: string, signedOutTold?: boolean, missingTold?: boolean }` (which sign-in notifications were sent) | `claude_signin.rs`, atomic | read at each status check |
 | Legacy `claude-accounts.json` and `claude-accounts/<id>/` | Ignored. Leave these folders intact because older versions linked them to Claude Code's history. | none | never |
 | `claude-signin-child.json` | compact JSON `{ pid, startedAt, daemon }`, only while a sign-in from the board runs | `claude_signin.rs`, atomic | read at daemon start: a sign-in left by a daemon killed hard is stopped if that pid is still a `claude auth login --claudeai` group leader started at `startedAt` (±10 s); removed |

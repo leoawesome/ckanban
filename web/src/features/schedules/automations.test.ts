@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Pass } from "./automationTypes";
-import { boardCell, everyLabel, groupLastItems, loopStatus, loopSubtitle, resolveProposedPass, saveBlocker } from "./automations";
+import { addsPass, automationHash, automationInHash, boardCell, everyLabel, groupLastItems, loopStatus, loopSubtitle, resolveProposedPass, saveBlocker } from "./automations";
 
 const pass = (p: Partial<Pass>): Pass => ({
   id: "p1", kind: "mcp", name: "linear", claudeName: null, url: null, envName: null, status: "connected", error: null, createdAt: "", usedBy: 0, ...p,
@@ -37,6 +37,11 @@ test("list labels say whether it runs, and why not", () => {
   expect(loopSubtitle({ ...base, enabled: false }, () => "x")).toBe("every 15 min");
   expect(loopSubtitle(base, () => "x")).toBe("every 15 min · not checked yet");
   expect(loopSubtitle({ ...base, state: "needs_connection", problems: ["Linear needs to be connected again (Connections)."] }, () => "x")).toBe("Linear needs to be connected again (Connections).");
+  expect(loopStatus({ ...base, lastError: "exit 1" })).toEqual({ label: "Failing", tone: "err" });
+  expect(loopStatus({ ...base, lastError: "exit 1", enabled: false }).label).toBe("Off");
+  const once = { ...base, lastCheckedAt: "now", lastFailure: { at: "then", error: "exit 1" } };
+  expect(loopSubtitle(once, (iso) => iso)).toBe("every 15 min · checked now · last failed then");
+  expect(loopSubtitle({ ...once, lastError: "exit 1" }, (iso) => iso)).toBe("exit 1");
   expect(everyLabel(60)).toBe("hour");
   expect(everyLabel(120)).toBe("2 hours");
 });
@@ -56,4 +61,16 @@ test("the Last check tab lists new and skipped items and folds the ones that wer
   expect(g.shown.map((i) => i.id)).toEqual(["b", "d"]);
   expect(g.first.map((i) => i.id)).toEqual(["a", "e"]);
   expect(g.seen.map((i) => i.id)).toEqual(["c"]);
+});
+
+test("an alert's address opens its automation on its board, and no other address does", () => {
+  expect(automationInHash(automationHash("my shop", "ab12"))).toBe("ab12");
+  for (const h of ["#/west", "#/west?browsers", "#/west/t_1?automation=x", "#/~messages/m_1?automation=x", "#/west?automation=", ""]) expect(automationInHash(h)).toBeNull();
+});
+
+test("adding a connection to a saved automation asks to read the script; a new one or taking one away doesn't", () => {
+  expect(addsPass(["a"], ["a", "b"])).toBe(true);
+  expect(addsPass(["a"], ["b"])).toBe(true);
+  expect(addsPass(["a", "b"], ["b"])).toBe(false);
+  expect(addsPass(undefined, ["a"])).toBe(false);
 });

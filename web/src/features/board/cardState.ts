@@ -115,6 +115,14 @@ export function cardFamily<F extends FamilyLike, A extends { kind: string }>(t: 
   return { fc, busy, familyWorks, working, att, doneHint: t.status === "review" && !working };
 }
 
+/**
+ * A main ticket's plan is under way while its own AI rests: the server keeps it "in_progress" until every task is done,
+ * also while none works. Its own last step, end mark and "Try this" are then old news, so the card tells of its tasks.
+ */
+export function featureUnderWay(t: { status: string; main?: boolean; running?: boolean; familyCard?: FamilyLike | null }, familyWorks: boolean): boolean {
+  return !!t.main && !t.running && (familyWorks || t.status === "in_progress");
+}
+
 /** Progress in words on the main card: "7 of 16 tasks" (its tasks by the Tasks tab's rule). */
 export function stepsText(f: FamilyLike): string {
   const { done, total } = taskCount(f);

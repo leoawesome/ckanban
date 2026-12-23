@@ -776,6 +776,8 @@ fn now_iso() -> String {
 
 /// Told when a signed-in browser is seen logged out: (id, name, site).
 pub type LoggedOut = Arc<dyn Fn(&str, &str, Option<&str>) + Send + Sync>;
+/// Told when a browser that was logged out of a site is seen signed in there again: (id, site).
+pub type SignedIn = Arc<dyn Fn(&str, &str) + Send + Sync>;
 
 /// Whether a run (its lease key and holder) has its turn on a one-at-a-time browser (id): the device queue's hold of
 /// the device named as the browser's id (`Browsers` plugs the device queue in). Not set: every claim is let through.
@@ -801,6 +803,7 @@ pub struct BoardBrowsers {
     ops: Ops,
     on_change: Arc<dyn Fn() + Send + Sync>,
     on_logged_out: Mutex<Option<LoggedOut>>,
+    on_signed_in: Mutex<Option<SignedIn>>,
     turn: Mutex<Option<TurnCheck>>,
     /// The board's browser list, held to on every grant and claim (`set_board_check`).
     board_check: Mutex<Option<BoardCheck>>,
@@ -836,6 +839,7 @@ impl BoardBrowsers {
             ops: Mutex::new(HashMap::new()),
             on_change,
             on_logged_out: Mutex::new(None),
+            on_signed_in: Mutex::new(None),
             turn: Mutex::new(None),
             board_check: Mutex::new(None),
             ready: tokio::sync::watch::channel(false).0,
@@ -848,6 +852,10 @@ impl BoardBrowsers {
             plain_wake: tokio::sync::Notify::new(),
             title_of: Mutex::new(None),
         })
+    }
+
+    pub fn set_on_signed_in(&self, f: SignedIn) {
+        *self.on_signed_in.lock() = Some(f);
     }
 
     pub fn set_on_logged_out(&self, f: LoggedOut) {
@@ -2359,6 +2367,7 @@ impl BoardBrowsers {
         let mut notes: Vec<String> = Vec::new();
         let mut by_hand: Vec<String> = Vec::new();
         let mut alert: Option<(String, String, String)> = None;
+        let mut back: Vec<String> = Vec::new();
         let changed = {
             let mut s = self.state.lock();
             // Stopped or restarted while this looked: what it saw is about a Chrome that is gone.
@@ -2447,7 +2456,7 @@ impl BoardBrowsers {
                         hand.insert(fam.clone(), json!(now));
                         // Its login page is behind it now: that page's site no longer reads as logged out.
                         for (k2, v2) in sites.iter_mut() {
-                            if v2.as_str() == Some("out") && sign_in::in_family(&sign_in::login_family(k2), &fam) {
+                            if v2.as_str() == Some("out") && sign_in::same_login(k2, &fam) {
                                 *v2 = json!("in");
                                 s.out_ticks.remove(&format!("{prefix}{k2}"));
                             }
@@ -2460,6 +2469,10 @@ impl BoardBrowsers {
             } else {
                 s.hand_wait.retain(|k, _| !k.starts_with(&prefix));
             }
+            // The alert ends only on proof: a site with a page check, or a sign-in by hand (also when a public page made
+            // the site read "in" before). On any other site a page that isn't its login page may be public.
+            let was_out = |site: &str| b.sites.as_ref().and_then(|m| m.get(site)).and_then(Value::as_str) == Some("out");
+            back.extend(sites.iter().filter(|(k, v)| v.as_str() == Some("in") && (sign_in::has_probe(k) && was_out(k) || by_hand.iter().any(|f| sign_in::same_login(k, f)))).map(|(k, _)| k.clone()));
             // A site's login look that didn't come back this tick starts over.
             s.out_ticks.retain(|k, _| !(k.starts_with(&prefix) && !pending.contains(&k[prefix.len()..])));
             let seen_out = |site: &str| seen.iter().any(|(x, v, _)| x == site && *v == PageSignIn::Out);
@@ -2506,6 +2519,10 @@ impl BoardBrowsers {
             && let Ok(folder) = self.folder(id)
         {
             let _ = tokio::task::spawn_blocking(move || super::login_health::clear_marks(&folder, &by_hand)).await;
+        }
+        let f = self.on_signed_in.lock().clone().filter(|_| !back.is_empty());
+        if let Some(f) = f {
+            back.iter().for_each(|site| f(id, site));
         }
         if let Some((bid, name, site)) = alert {
             let f = self.on_logged_out.lock().clone();
@@ -3576,11 +3593,19 @@ pub(crate) mod tests {
         let d = tempfile::tempdir().unwrap();
         let mut deps = fake(Arc::new(Mutex::new(Vec::new())));
         let alerts = Arc::new(Mutex::new(Vec::<String>::new()));
-        deps.probe = Arc::new(|_, _, _| Box::pin(async { Some(json!("out")) }));
+        let look = Arc::new(Mutex::new("out"));
+        let l = look.clone();
+        deps.probe = Arc::new(move |_, _, _| {
+            let v = json!(*l.lock());
+            Box::pin(async move { Some(v) })
+        });
         let bb = BoardBrowsers::new(d.path(), Arc::new(|| {}), deps);
         bb.add(&json!("Biz WhatsApp"), None, None).await.unwrap();
         let a = alerts.clone();
         bb.set_on_logged_out(Arc::new(move |_, _, site| a.lock().push(site.unwrap_or("").into())));
+        let back = Arc::new(Mutex::new(Vec::<String>::new()));
+        let k = back.clone();
+        bb.set_on_signed_in(Arc::new(move |id, site| k.lock().push(format!("{id} {site}"))));
         bb.state.lock().set_rt("biz-whatsapp", Runtime { pid: Some(1), port: 9, path: "/devtools/browser/abcdefgh".into(), mode: Mode::Hidden, started_at: "x".into() });
         let page = |url: &str| PageTarget { id: "T1".into(), title: String::new(), url: url.into() };
         // First look: signed in.
@@ -3593,8 +3618,46 @@ pub(crate) mod tests {
         assert!(alerts.lock().is_empty());
         let (views, _) = bb.view();
         assert_eq!(views[0]["signIn"], "Needs sign-in");
+        // Logged in again: told once, and only for the site that was logged out.
+        assert!(back.lock().is_empty());
+        *look.lock() = "in";
+        for _ in 0..2 {
+            bb.check_sign_in("biz-whatsapp", 9, &[page("https://web.whatsapp.com/"), page("https://news.example.com/")]).await;
+        }
+        assert_eq!(*back.lock(), ["biz-whatsapp web.whatsapp.com"]);
         // A port that changed meanwhile: nothing is kept.
         assert!(!bb.check_sign_in("biz-whatsapp", 10, &[page("https://web.whatsapp.com/")]).await);
+    }
+
+    #[tokio::test]
+    async fn a_public_page_doesnt_end_the_logged_out_alert_but_a_sign_in_by_hand_does() {
+        let d = tempfile::tempdir().unwrap();
+        let bb = BoardBrowsers::new(d.path(), Arc::new(|| {}), fake(Arc::new(Mutex::new(Vec::new()))));
+        bb.add(&json!("Shop"), None, None).await.unwrap();
+        let (out, back) = (Arc::new(Mutex::new(0)), Arc::new(Mutex::new(Vec::<String>::new())));
+        let (o, k) = (out.clone(), back.clone());
+        bb.set_on_logged_out(Arc::new(move |_, _, _| *o.lock() += 1));
+        bb.set_on_signed_in(Arc::new(move |_, site| k.lock().push(site.into())));
+        let mode = |mode| {
+            let mut s = bb.state.lock();
+            s.set_rt("shop", Runtime { pid: Some(1), port: 9, path: "/devtools/browser/abcdefgh".into(), mode, started_at: "x".into() });
+            s.get_mut("shop").unwrap().start_url = Some("https://shop.example.com/admin".into());
+        };
+        mode(Mode::Hidden);
+        let page = |url: &str| [PageTarget { id: "T1".into(), title: String::new(), url: url.into() }];
+        bb.check_sign_in("shop", 9, &page("https://shop.example.com/admin")).await;
+        for _ in 0..OUT_TICKS {
+            bb.check_sign_in("shop", 9, &page("https://shop.example.com/login")).await;
+        }
+        assert_eq!(*out.lock(), 1);
+        // Still logged out: the tab only shows the site's public front page.
+        bb.check_sign_in("shop", 9, &page("https://shop.example.com/")).await;
+        assert!(back.lock().is_empty(), "ended while still logged out");
+        // The user signs in, in the open window.
+        mode(Mode::Visible);
+        bb.check_sign_in("shop", 9, &page("https://shop.example.com/login")).await;
+        bb.check_sign_in("shop", 9, &page("https://shop.example.com/admin")).await;
+        assert_eq!(*back.lock(), ["shop.example.com"]);
     }
 
     #[tokio::test]

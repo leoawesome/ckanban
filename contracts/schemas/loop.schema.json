@@ -38,6 +38,12 @@
     "lastCheckedAt": { "type": ["string", "null"], "format": "date-time" },
     "lastFiredAt": { "type": ["string", "null"], "format": "date-time" },
     "lastError": { "type": ["string", "null"], "description": "Why the last check failed (cleared by the next good one)." },
+    "lastFailure": {
+      "type": ["object", "null"],
+      "additionalProperties": true,
+      "description": "The last failed check, kept after a good one; saved keys are masked. Absent until a check fails, and in files from before 24 Dec 2026.",
+      "properties": { "at": { "type": "string", "format": "date-time" }, "error": { "type": "string" } }
+    },
     "partOf": { "type": ["string", "null"], "description": "A main ticket's id or one of its groups': each new ticket goes there as a task. Null or missing: its own card." }
   }
 }

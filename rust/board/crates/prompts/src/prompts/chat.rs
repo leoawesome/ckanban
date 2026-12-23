@@ -275,6 +275,22 @@ pub fn form_skipped_note(open_questions: usize) -> String {
     )
 }
 
+/// Added to another ticket's message while a questions form still waits for the user: the form stays open and answerable
+/// ("" when no form waits). Its title is also the mark that keeps the form open in the chat (`markers::FORM_OPEN_NOTE`).
+pub fn form_still_open_note(open_questions: usize) -> String {
+    if open_questions == 0 {
+        return String::new();
+    }
+    format!(
+        "\n\n{}",
+        context(
+            crate::sessions::markers::FORM_OPEN_NOTE,
+            "Your questions form is still open. Ask again only if this message changes the questions; a new form replaces it.",
+            &[]
+        )
+    )
+}
+
 /// The first line of a Planning chat the board starts on its own. A ticket a remote agent made may have been put in
 /// Planning by that agent rather than the user, so the line doesn't say the user moved it or is waiting.
 fn planning_start(t: &Ticket) -> String {
@@ -1072,6 +1088,13 @@ mod tests {
         let a = start(&agent);
         assert!(!a.contains("The user just moved this ticket"));
         assert!(a.contains("This ticket, made by the remote agent \"Grok\", just entered Planning; the user reads your reply in the ticket chat, but may not be there yet. Start now:"));
+    }
+
+    #[test]
+    fn the_open_form_note_marks_the_message() {
+        assert_eq!(super::form_still_open_note(0), "");
+        let text = format!("Message from ticket t_1 (\"Other\"): News.{}", super::form_still_open_note(1));
+        assert!(crate::sessions::markers::user_text(&text.into()).unwrap().form_open);
     }
 
     #[test]

@@ -9,6 +9,19 @@ export function queryWords(q: string): string[] {
 
 const wordChar = (c: string | undefined) => !!c && /[\p{L}\p{N}_]/u.test(c);
 
+/** Characters kept in front of the found word on a phone, whose lines hold about 45 in all. */
+const LEAD = 16;
+
+/** The text from a few words before the first found word, for a phone: there the server's own start (about 53 characters
+ *  before it) fills the lines and the word is cut off. A word near the start leaves the text as it is. */
+export function fromHit(text: string, q: string): string {
+  const at = wordHits(text, q)[0] ?? 0;
+  if (at <= LEAD + 4) return text;
+  // At the start of a word; a longer word than the lead: at the found word itself.
+  const space = text.indexOf(" ", at - LEAD);
+  return `…${text.slice(space >= 0 && space < at ? space + 1 : at)}`;
+}
+
 /** Character indexes (UTF-16, as `highlightRuns` takes them) of every match of a query word at a word start. */
 export function wordHits(text: string, q: string): number[] {
   const lower = text.toLowerCase();

@@ -37,22 +37,33 @@ export function everyLabel(min: number): string {
   return `${min} min`;
 }
 
+/** Opens an automation on its board, from an alert or a notification (App.tsx takes it off the address again). */
+export const automationHash = (board: string, loopId: string) => `#/${encodeURIComponent(board)}?automation=${encodeURIComponent(loopId)}`;
+
+/** The automation such an address asks for. */
+export function automationInHash(hash: string): string | null {
+  return /^#\/[^/?~][^/?]*\?/.test(hash) ? new URLSearchParams(hash.slice(hash.indexOf("?") + 1)).get("automation") || null : null;
+}
+
+/** Whether a save would run the script with a connection or key it didn't have before (a saved automation only). */
+export const addsPass = (saved: string[] | undefined, now: string[]): boolean => !!saved && now.some((id) => !saved.includes(id));
+
 /** The badge in the list: whether it runs, and if not, the short reason. */
 export function loopStatus(l: Pick<Loop, "enabled" | "state" | "lastError">): { label: string; tone: string } {
   if (l.state === "unsupported") return { label: "Not supported", tone: "stopped" };
   if (l.state === "needs_connection") return { label: "Needs connecting", tone: "blocked" };
   if (l.state === "script_changed") return { label: "Review script", tone: "blocked" };
   if (!l.enabled) return { label: "Off", tone: "stopped" };
-  if (l.lastError) return { label: "Waiting", tone: "blocked" };
+  if (l.lastError) return { label: "Failing", tone: "err" };
   return { label: "On", tone: "ok" };
 }
 
 /** The line under the name in the list. */
-export function loopSubtitle(l: Pick<Loop, "everyMinutes" | "enabled" | "lastError" | "lastCheckedAt" | "state" | "problems">, ago: (iso: string) => string): string {
+export function loopSubtitle(l: Pick<Loop, "everyMinutes" | "enabled" | "lastError" | "lastFailure" | "lastCheckedAt" | "state" | "problems">, ago: (iso: string) => string): string {
   if (l.state !== "ok") return l.problems[0] ?? "";
   if (!l.enabled) return `every ${everyLabel(l.everyMinutes)}`;
   if (l.lastError) return l.lastError;
-  return `every ${everyLabel(l.everyMinutes)}${l.lastCheckedAt ? ` · checked ${ago(l.lastCheckedAt)}` : " · not checked yet"}`;
+  return `every ${everyLabel(l.everyMinutes)}${l.lastCheckedAt ? ` · checked ${ago(l.lastCheckedAt)}` : " · not checked yet"}${l.lastFailure ? ` · last failed ${ago(l.lastFailure.at)}` : ""}`;
 }
 
 /** What a server's card shows on the For automations tab of Connections. */

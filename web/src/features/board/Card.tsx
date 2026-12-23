@@ -26,7 +26,7 @@ import { bigChangeOf } from "./bigChange";
 import { sameFilesOthers } from "./sameFiles";
 import { TagChip } from "./Tags";
 import { IdeasChip } from "../ideas/IdeasChip";
-import { aiWaitLine, cardFamily, cardNote, folderShareText, folderWaitPill, familyLineText, partChip, cardHuddleLine, HUDDLE_WAIT, waitsForHuddle, HUDDLE_WORKING, huddleLineText, familyWorkingNames, finishMark, foldChips, previewShown, taskCount, tryLine, signInError, stepAge, stepsShown, stepsText, type FinishMark } from "./cardState";
+import { aiWaitLine, cardFamily, cardNote, folderShareText, folderWaitPill, familyLineText, featureUnderWay, partChip, cardHuddleLine, HUDDLE_WAIT, waitsForHuddle, HUDDLE_WORKING, huddleLineText, familyWorkingNames, finishMark, foldChips, previewShown, taskCount, tryLine, signInError, stepAge, stepsShown, stepsText, type FinishMark } from "./cardState";
 import { boardColumnOf } from "./columns";
 import { ASKED_IN_WORDS } from "./attentionGoal";
 import { askLine } from "../../lib/askLine";
@@ -195,8 +195,9 @@ function NeedButton({ ticket, need }: { ticket: Ticket; need: { open: () => void
   );
 }
 
+/** Its own run works. A main ticket stays "in_progress" while only its tasks work, so there the live run decides. */
 export function cardOwnWorking(ticket: Ticket) {
-  return (ticket.status === "in_progress" && !waitsForSlot(ticket) && !waitsForHuddle(ticket)) || !!ticket.running;
+  return (ticket.status === "in_progress" && !ticket.main && !waitsForSlot(ticket) && !waitsForHuddle(ticket)) || !!ticket.running;
 }
 
 /**
@@ -237,6 +238,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   // A main ticket with a step, or a ticket of its feature working: one card for the feature (working line, "7 of 16
   // steps", family cost).
   const { fc, busy: familyBusy, familyWorks, working, att, doneHint } = cardFamily(ticket, ownWorking);
+  const underWay = featureUnderWay(ticket, familyWorks) && !waitsForHuddle(ticket);
   // One status pill, and only when it says something the card doesn't: its own huddle working on it hides a stale
   // Blocked or Failed, and a running card's spinner and time sit in the muted line instead of a Running pill.
   // Waiting for the folder wins over the feature's working look: a user's card whose task waits isn't working yet.
@@ -247,7 +249,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
     : queued && !working ? (held
       ? <span className="badge queued" title="A daemon restart is pending; queued tickets start right after it">Waits for restart</span>
       : <span className="badge queued" title="Starts as soon as nothing else holds it back (another ticket editing the folder, or a restart)">Queued · #{queued}</span>)
-    : ownWorking || (ticket.outcome === "limit" && ticket.desk) ? null : outcomeBadge(ticket);
+    : ownWorking || underWay || (ticket.outcome === "limit" && ticket.desk) ? null : outcomeBadge(ticket);
   // What woke a follow-up's run ("The board restarted"), said before what it does now.
   const wokeBy = ownWorking ? ticket.followUpRun?.event : undefined;
   const nowLine = ticket.lastActivity && !quietActivity(ticket.lastActivity) ? ticket.lastActivity : null;
@@ -277,7 +279,8 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   // Claude Code's own "Not logged in" isn't Claude's last word: a red chip says what to do instead (nothing on Done).
   const signIn = !!last && last.role !== "user" && signInError(last.text);
   // The host has paused between turns. Save the finish mark for when the room closes.
-  const finish = useFinishMark(ownWorking || waitsForHuddle(ticket), ticket);
+  const ended = useFinishMark(ownWorking || waitsForHuddle(ticket), ticket);
+  const finish = underWay ? null : ended;
   // Claude just moved it here: a fading ring, then a "new" dot until hovered or opened.
   const arrival = useArrival(ticket.id);
   const lastAt = ticket.session ? ticket.session.lastMessage?.at || ticket.session.updatedAt : row && done ? ticket.updatedAt : null;
@@ -294,7 +297,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
   // Changes the runs left alone because the ticket didn't ask for them: "N ideas", each one tap from a Backlog ticket.
   // Keep pending checks mounted when the last open idea is marked before chat replies.
   const ideas = !!limit && !!ticket.ideas?.length;
-  const tryIt = tryLine(ticket, ownWorking || !!huddleLine, column);
+  const tryIt = tryLine(ticket, ownWorking || underWay || !!huddleLine, column);
   // A rough version waits for the user's look (the shape check).
   const shape = shapeChip(ticket, ownWorking || !!huddleLine);
   const artifact = newestArtifact(ticket);
@@ -395,6 +398,12 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
       {step && !(desk.state === "working" && ticket.stalled?.minutes) && <span className={`step-age${step.quiet ? " quiet" : ""}`}>{step.quiet ? ` · quiet for ${step.text}` : ` · ${step.text}`}</span>}
     </div>
   ) : null;
+  // The task at work, in place of the feature's own last step; amber only when the server says a task is stuck or waits.
+  const taskLine = underWay && !att && fc?.line ? (
+    <div key={fc.line.text} id={a11yId ? `${a11yId}-line` : undefined} className="card-activity" title={workingNames.length > 1 ? `Working now:\n${workingNames.join("\n")}` : fc.line.text}>
+      <span className={`activity-text${fc.line.tone === "work" ? "" : " warn"}`}>{familyLineText(fc.line, fc)}</span>
+    </div>
+  ) : null;
   // What it waits for in full, over the word. A main ticket's "with you" steps count as tasks of its own.
   const attWhy = att?.kind === "limit" ? limitLabel(ticket) : att?.label;
   // The board already gets the open form in its session summary. A child's wait is a different conversation.
@@ -463,7 +472,7 @@ export const Card = memo(function Card({ a11yId, ticket, onClick, dragging, queu
         <div className={`card-try${tryIt.warn ? " warn" : ""}`} title={tryIt.text}>
           {tryIt.warn ? tryIt.text : <><span className="card-try-label">Try this:</span> {tryIt.text}</>}
         </div>
-      ) : row ? null : note?.fresh && !att && !quiet ? (
+      ) : row ? null : taskLine ? taskLine : note?.fresh && !att && !quiet ? (
         <div key={note.text} className="card-note fresh" title={note.text}>{note.text}</div>
       ) : activity && !att ? activity : last && !signIn && previewShown(column) ? (
         <div className={`card-last${ask ? " card-ask" : ""}`} title={last.text}>

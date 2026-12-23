@@ -6,7 +6,7 @@ import { avatarColor, avatarLetter } from "../features/avatar/avatar";
 import { mainTicketOf, onBoard } from "../features/family/family";
 import { bestMatch, highlightRuns, matchTier, rankTickets, type Snippet } from "../lib/fuzzy";
 import { ChatIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, SearchIcon } from "../components/icons";
-import { wordHits } from "../features/chatsearch/chatHits";
+import { fromHit, wordHits } from "../features/chatsearch/chatHits";
 import { fullTime, timeAgo } from "../lib/time";
 import { Keys } from "../components/KeyHint";
 import { usePhone } from "../hooks/usePhone";
@@ -247,7 +247,10 @@ export function CommandBar({ profiles, current, tickets, inbox = noInbox, needYo
       .map(({ x, at }) => ({ kind: "action", key: `a:${x.id}`, action: x, at }));
     const boardItems: Item[] = matched(profiles, (p) => p.name)
       .map(({ x, i, at }) => ({ kind: "board", key: `b:${x.slug}`, profile: x, num: i < 9 ? i + 1 : null, at }));
-    const chatItems: Item[] = chatQuery ? chats.hits.map((h) => ({ kind: "chat", key: `c:${h.board}/${h.ticketId}/${h.uuid}`, hit: h, at: wordHits(h.snippet, chatQuery) })) : [];
+    const chatItems: Item[] = chatQuery ? chats.hits.map((h) => {
+      const hit = phone ? { ...h, snippet: fromHit(h.snippet, chatQuery) } : h;
+      return { kind: "chat", key: `c:${h.board}/${h.ticketId}/${h.uuid}`, hit, at: wordHits(hit.snippet, chatQuery) };
+    }) : [];
     // Titles that only hold the letters scattered are a last resort: they wait for every search to answer, so no row
     // takes their place under the pointer.
     const shown = ranked[0]?.loose && (real || pending || chatItems.length) ? [] : listed;

@@ -14,7 +14,7 @@ use super::files::Obj;
 use super::script::{SCRIPT_TIMEOUT_MS, ScriptRun, run_script, script_env};
 use super::sha256::hex as sha_hex;
 use super::text::{ASK_BODY, DECISION_SYSTEM, Decision, Item, VARIABLES, decision_prompt, parse_decision, thread_item_text, ticket_body, ticket_title, used_variables};
-use super::{Fail, Grant, Schedules, fail, js_str, now_iso, obj, st};
+use super::{Fail, Grant, LoopNews, Schedules, fail, js_str, now_iso, obj, st};
 use crate::runloop::followup::iso_ms;
 use crate::runs::js;
 use crate::runs::side_call::{SideCallInput, SideCallResult};
@@ -31,6 +31,11 @@ const ASK_PER_CHECK: usize = 20;
 const NEW_PER_CHECK: usize = 20;
 const BACKOFF_MIN_MS: f64 = 2.0 * 60_000.0;
 const BACKOFF_MAX_MS: f64 = 30.0 * 60_000.0;
+/// A check that fails this many times in a row, over at least this long, is told once.
+const FAILING_COUNT: u64 = 3;
+const FAILING_MS: f64 = 30.0 * 60_000.0;
+/// A check this much later than planned: the computer slept or the board was off in between.
+const LATE_MS: f64 = 10.0 * 60_000.0;
 const COLUMNS: [&str; 3] = ["backlog", "planning", "ready"];
 pub const DEFAULT_INSTRUCTIONS: &str = "Look at this item from {{service}} and do what it needs.\n\nLink: {{link}}";
 
@@ -61,7 +66,37 @@ fn text_or(input: &Obj, k: &str, fallback: &str) -> String {
     }
 }
 
+/// `checkFails` of the state file after one more failed check: `{count, since, told}`, and whether to tell the user
+/// now. `planned`: when this check was due at the latest; one that comes much later starts the count again, so a Mac
+/// that wakes a few times a night without internet says nothing.
+fn check_failed_again(prev: Option<&Value>, now: f64, planned: f64) -> (Value, bool) {
+    let get = |k: &str| prev.and_then(|p| p.get(k));
+    let told = get("told") == Some(&Value::Bool(true));
+    let since = get("since").and_then(Value::as_str).map(iso_ms).filter(|s| s.is_finite() && *s <= now);
+    let (count, since) = match since {
+        Some(s) if told || now <= planned + LATE_MS => (get("count").and_then(Value::as_u64).unwrap_or(0) + 1, s),
+        _ => (1, now),
+    };
+    let tell = !told && count >= FAILING_COUNT && now - since >= FAILING_MS;
+    (json!({ "count": count, "since": ckanban_core::time::iso(since), "told": told || tell }), tell)
+}
+
+/// What went wrong in a check.
+enum Broke<'a> {
+    /// The check itself.
+    Check,
+    /// The check found something, but its ticket could not be made (why).
+    Ticket { why: &'a str },
+}
+
 impl Schedules {
+    fn tell_loop(&self, slug: &str, id: &str, name: &str, news: LoopNews) {
+        match self.loop_alert.get() {
+            Some(f) => f(slug, id, name, news),
+            None => eprintln!("[schedules] {slug}: automation {id}: {news:?}"),
+        }
+    }
+
     /// `lock`: one check or edit of an automation at a time.
     fn loop_lock(&self, slug: &str, id: &str) -> Arc<parking_lot::Mutex<()>> {
         // A Mac's disk opens the same board under its name in capitals, so both names take the same lock.
@@ -114,7 +149,7 @@ impl Schedules {
         }
         if !detail {
             return obj(json!({"id":id,"name":l.get("name"),"enabled":l.get("enabled"),"state":state,
-                "problems":problems,"everyMinutes":l.get("everyMinutes"),"lastCheckedAt":l.get("lastCheckedAt"),"lastError":l.get("lastError")}));
+                "problems":problems,"everyMinutes":l.get("everyMinutes"),"lastCheckedAt":l.get("lastCheckedAt"),"lastError":l.get("lastError"),"lastFailure":l.get("lastFailure")}));
         }
         let stt = self.files.loop_state(slug, id);
         let mut v = l.clone();
@@ -341,15 +376,23 @@ impl Schedules {
             next.insert("allowedTools".into(), Value::Null);
         }
         let on = |o: &Obj| o.get("enabled") == Some(&Value::Bool(true));
+        let mut s2 = state.clone();
+        // A save is a new try: what it told the user about is over.
+        let told = s2.shift_remove("ticketAlertAt").is_some_and(|v| !v.is_null());
+        s2.shift_remove("checkFails");
         if restart || (on(&next) && !on(&current)) {
             next.insert("lastError".into(), Value::Null);
-            let mut s2 = state.clone();
             s2.insert("primed".into(), false.into());
             s2.insert("failures".into(), 0.into());
             s2.insert("backoffUntil".into(), Value::Null);
+        }
+        if s2 != state {
             self.files.save_loop_state(slug, id, &s2).map_err(|e| fail(500, e))?;
         }
         self.files.save_loop(slug, &next).map_err(|e| fail(500, e))?;
+        if told {
+            self.tell_loop(slug, id, st(&next, "name"), LoopNews::Over);
+        }
         self.emit_loop(slug, Some(&next), id);
         Ok((self.loop_view(slug, &next), old))
     }
@@ -359,7 +402,11 @@ impl Schedules {
         let lock = self.loop_lock(slug, id);
         let _g = lock.lock();
         let old = self.loop_view(slug, &self.get_loop(slug, id)?);
+        let told = self.files.loop_state(slug, id).get("ticketAlertAt").is_some_and(|v| !v.is_null());
         self.files.delete_loop(slug, id);
+        if told {
+            self.tell_loop(slug, id, st(&old, "name"), LoopNews::Over);
+        }
         self.emit_loop(slug, None, id);
         Ok(old)
     }
@@ -442,16 +489,11 @@ impl Schedules {
         self.grants.lock().insert(token.clone(), grant);
         let shim = self.shim.lock().clone().unwrap_or_else(|| super::script::ckanban_shim(&self.d.root));
         let env = script_env(&shim, self.d.port, &token, &self.d.passes.env_for(passes, slug));
-        let mut run = run_script(file, cwd, &env, SCRIPT_TIMEOUT_MS);
+        let mut run = run_script(file, cwd, &env, SCRIPT_TIMEOUT_MS, &|t| self.d.passes.mask(t));
         let grant = self.grants.lock().remove(&token).unwrap_or_default();
         run.error = run.error.map(|e| self.d.passes.mask(&e));
         run.stderr = self.d.passes.mask(&run.stderr);
         (run, grant)
-    }
-
-    fn mask_item(&self, i: &Item) -> Item {
-        let m = |s: &Option<String>| s.as_ref().map(|s| self.d.passes.mask(s));
-        Item { id: i.id.clone(), title: self.d.passes.mask(&i.title), text: m(&i.text), link: m(&i.link), thread: m(&i.thread) }
     }
 
     fn tool_label(&self, key: &str) -> String {
@@ -499,7 +541,7 @@ impl Schedules {
         let cwd = std::path::PathBuf::from(profile.get("path").and_then(Value::as_str).unwrap_or(""));
         let (run, grant) = self.run_with(slug, &file, &cwd, &passes, None);
         let _ = std::fs::remove_file(&file);
-        let items: Vec<Item> = run.items.unwrap_or_default().iter().map(|i| self.mask_item(i)).collect();
+        let items: Vec<Item> = run.items.unwrap_or_default();
         Ok(json!({
             "items": items.iter().take(PREVIEW).map(Item::to_json).collect::<Vec<_>>(), "found": items.len(), "error": run.error, "stderr": run.stderr,
             "durationMs": ckanban_core::jsnum::num(run.duration_ms), "toolsUsed": grant.used.iter().map(|k| self.tool_label(k)).collect::<Vec<_>>(),
@@ -594,28 +636,52 @@ impl Schedules {
             return Ok(());
         }
         let failures = state.get("failures").and_then(Value::as_f64).unwrap_or(0.0);
-        let fail_with = |message: &str, wait_ms: f64| {
+        let name = st(&lp, "name").to_string();
+        let every_ms = lp.get("everyMinutes").and_then(Value::as_f64).unwrap_or(DEFAULT_EVERY) * 60_000.0;
+        let fail_with = |message: &str, wait_ms: f64, broke: Broke| {
+            // Masked here, before it is saved, shown or sent: a service's refusal can hold the key it refused.
+            let message = self.d.passes.mask(message);
             let n = failures + 1.0;
             let wait = if wait_ms > 0.0 { wait_ms } else { BACKOFF_MAX_MS.min(BACKOFF_MIN_MS * 2f64.powf(n - 1.0)) };
-            self.save_check(
-                slug,
-                id,
-                obj(json!({ "lastCheckedAt": now_s, "lastError": message })),
-                obj(json!({ "failures": ckanban_core::jsnum::num(n), "backoffUntil": ckanban_core::time::iso(now + wait) })),
-            );
+            let mut stt = obj(json!({ "failures": ckanban_core::jsnum::num(n), "backoffUntil": ckanban_core::time::iso(now + wait) }));
+            let mut news = Vec::new();
+            match broke {
+                // A service that asks to slow down is no fault: it neither counts nor ends a row of failures.
+                Broke::Check if wait_ms > 0.0 => {}
+                Broke::Check => {
+                    let at = |v: Option<&Value>| v.and_then(Value::as_str).map(iso_ms).filter(|t| t.is_finite());
+                    let planned = at(lp.get("lastCheckedAt")).map_or(now, |t| t + every_ms).max(at(state.get("backoffUntil")).unwrap_or(0.0));
+                    let (fails, tell) = check_failed_again(state.get("checkFails"), now, planned);
+                    if tell {
+                        news.push(LoopNews::Failing { count: fails["count"].as_u64().unwrap_or(0), error: message.clone() });
+                    }
+                    stt.insert("checkFails".into(), fails);
+                }
+                Broke::Ticket { why } => {
+                    // Once per case, also when this check made other tickets: one item can fail at every check.
+                    if state.get("ticketAlertAt").is_none_or(Value::is_null) {
+                        news.push(LoopNews::NoTicket(self.d.passes.mask(why)));
+                        stt.insert("ticketAlertAt".into(), now_s.clone().into());
+                    }
+                    stt.insert("checkFails".into(), Value::Null);
+                }
+            }
+            self.save_check(slug, id, obj(json!({ "lastCheckedAt": now_s, "lastError": message, "lastFailure": { "at": now_s, "error": message } })), stt);
+            for n in news {
+                self.tell_loop(slug, id, &name, n);
+            }
         };
         let allowed = learned_tools(&lp);
         let cwd = std::path::PathBuf::from(profile.get("path").and_then(Value::as_str).unwrap_or(""));
         let passes = strs(lp.get("passes"));
         let (run, grant) = self.run_with(slug, &self.files.script_file(slug, id), &cwd, &passes, allowed.clone());
-        let Some(found) = run.items else {
-            fail_with(run.error.as_deref().unwrap_or("The check failed"), grant.rate_limit_ms);
+        let Some(items) = run.items else {
+            fail_with(run.error.as_deref().unwrap_or("The check failed"), grant.rate_limit_ms, Broke::Check);
             return Ok(());
         };
         // Learned from the first good check that really calls tools.
         let learned = allowed.or_else(|| (!grant.used.is_empty()).then(|| grant.used.iter().cloned().collect()));
         let learned_v = learned.map(|l| json!(l)).unwrap_or(Value::Null);
-        let items: Vec<Item> = found.iter().map(|i| self.mask_item(i)).collect();
         let mut seen: Vec<String> = strs(state.get("seen"));
         let mut seen_set: HashSet<String> = seen.iter().cloned().collect();
         let add_seen = |seen: &mut Vec<String>, set: &mut HashSet<String>, id: &str| {
@@ -648,17 +714,17 @@ impl Schedules {
                 slug,
                 id,
                 obj(json!({ "lastCheckedAt": now_s, "lastError": null, "allowedTools": learned_v })),
-                obj(json!({ "seen": seen, "primed": true, "failures": 0, "backoffUntil": null, "lastFound": items.len(), "lastItems": last })),
+                obj(json!({ "seen": seen, "primed": true, "failures": 0, "checkFails": null, "backoffUntil": null, "lastFound": items.len(), "lastItems": last })),
             );
             return Ok(());
         }
-        let name = st(&lp, "name").to_string();
         let service = st(&lp, "service").to_string();
         let auto_start = lp.get("autoStart") == Some(&Value::Bool(true));
         let ask = lp.get("askClaude").and_then(|a| a.get("on")) == Some(&Value::Bool(true));
         let ask_prompt = lp.get("askClaude").and_then(|a| a.get("prompt")).and_then(Value::as_str).unwrap_or("").to_string();
         let mut shown: Vec<Obj> = Vec::new();
         let mut fired: Option<String> = None;
+        let mut skipped = false;
         let (mut asked, mut made) = (0usize, 0usize);
         // Thread -> its ticket: a thread whose ticket is gone, or was put in Done without ever running, starts over.
         let open = |tid: &str| {
@@ -715,13 +781,15 @@ impl Schedules {
                 });
                 let d = match r {
                     SideCallResult::Err { error, .. } => {
-                        fail_with(&format!("The look at the item failed: {error}"), 0.0);
+                        let why = format!("The look at the item failed: {error}");
+                        fail_with(&why, 0.0, Broke::Ticket { why: &why });
                         return Ok(());
                     }
                     SideCallResult::Ok { text, .. } => match parse_decision(&text) {
                         Some(d) => d,
                         None => {
-                            fail_with("The answer about the item couldn't be read", 0.0);
+                            let why = "The answer about the item couldn't be read";
+                            fail_with(why, 0.0, Broke::Ticket { why });
                             return Ok(());
                         }
                     },
@@ -729,6 +797,7 @@ impl Schedules {
                 if !d.create {
                     add_seen(&mut seen, &mut seen_set, &item.id);
                     remember(&seen, &threads);
+                    skipped = true;
                     shown.push(with(base, "skipped", json!({ "note": d.summary })));
                     continue;
                 }
@@ -801,7 +870,7 @@ impl Schedules {
                     seen.retain(|s| s != &item.id);
                     seen_set.remove(&item.id);
                     remember(&seen, &threads);
-                    fail_with(&format!("Could not create the ticket: {e}"), 0.0);
+                    fail_with(&format!("Could not create the ticket: {e}"), 0.0, Broke::Ticket { why: &e });
                     return Ok(());
                 }
             }
@@ -816,17 +885,70 @@ impl Schedules {
         };
         shown.sort_by_key(order);
         let mut patch = obj(json!({ "lastCheckedAt": now_s, "lastError": null, "allowedTools": learned_v }));
+        let mut stt = obj(json!({ "seen": seen, "threads": threads, "failures": 0, "checkFails": null }));
+        // Items get through again (a ticket, or a look that said no): the alert that one couldn't is over. Not while an
+        // item is left for the next check: it may be the one that fails, and would be told again.
+        let all_done = items.iter().all(|i| seen_set.contains(&i.id));
+        let over = (fired.is_some() || skipped) && all_done && state.get("ticketAlertAt").is_some_and(|v| !v.is_null());
+        if over {
+            stt.insert("ticketAlertAt".into(), Value::Null);
+        }
         if let Some(f) = fired {
             patch.insert("lastFiredAt".into(), f.into());
         }
         let backoff = if grant.rate_limit_ms > 0.0 { Value::from(ckanban_core::time::iso(now + grant.rate_limit_ms)) } else { Value::Null };
         let last: Vec<Value> = shown.into_iter().take(PREVIEW).map(Value::Object).collect();
-        self.save_check(
-            slug,
-            id,
-            patch,
-            obj(json!({ "seen": seen, "threads": threads, "failures": 0, "backoffUntil": backoff, "lastFound": items.len(), "lastItems": last })),
-        );
+        stt.extend(obj(json!({ "backoffUntil": backoff, "lastFound": items.len(), "lastItems": last })));
+        self.save_check(slug, id, patch, stt);
+        if over {
+            self.tell_loop(slug, id, &name, LoopNews::Over);
+        }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MIN: f64 = 60_000.0;
+
+    /// Failed checks at these minutes, each planned `gap` minutes after the one before: when the user was told.
+    fn told_at(minutes: &[f64], gap: f64) -> Vec<f64> {
+        let start = iso_ms("2026-12-19T21:50:00.000Z");
+        let (mut fails, mut out, mut last) = (None::<Value>, Vec::new(), None::<f64>);
+        for m in minutes {
+            let (next, tell) = check_failed_again(fails.as_ref(), start + m * MIN, start + last.map_or(*m, |l| l + gap) * MIN);
+            if tell {
+                out.push(*m);
+            }
+            (fails, last) = (Some(next), Some(*m));
+        }
+        out
+    }
+
+    #[test]
+    fn a_failing_check_is_told_once_after_three_in_a_row_over_half_an_hour() {
+        assert_eq!(told_at(&[0.0, 15.0, 30.0, 45.0, 60.0], 15.0), [30.0]);
+        // Three quick ones aren't enough, and neither are two far apart.
+        assert_eq!(told_at(&[0.0, 2.0, 6.0, 14.0, 30.0], 16.0), [30.0]);
+        assert_eq!(told_at(&[0.0, 60.0], 60.0), [0.0; 0]);
+        assert_eq!(told_at(&[0.0, 60.0, 120.0], 60.0), [120.0]);
+    }
+
+    #[test]
+    fn a_mac_that_wakes_without_internet_says_nothing() {
+        // Asleep at night, awake for a moment every hour, each time before the network is back.
+        assert_eq!(told_at(&[0.0, 60.0, 120.0, 180.0, 240.0], 15.0), [0.0; 0]);
+        // Told already: a sleep in between doesn't tell it again.
+        assert_eq!(told_at(&[0.0, 15.0, 30.0, 300.0, 315.0, 330.0], 15.0), [30.0]);
+    }
+
+    #[test]
+    fn an_unreadable_count_starts_over() {
+        let now = iso_ms("2026-12-19T21:50:00.000Z");
+        for v in [json!(null), json!("x"), json!({ "count": 9 }), json!({ "count": 9, "since": "?" })] {
+            assert_eq!(check_failed_again(Some(&v), now, now), (json!({ "count": 1, "since": "2026-12-19T21:50:00.000Z", "told": false }), false));
+        }
     }
 }

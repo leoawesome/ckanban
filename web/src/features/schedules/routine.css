@@ -79,7 +79,11 @@
   color: var(--text);
   font-size: var(--fs-xs);
   text-transform: capitalize;
+  /* One line, whatever the name beside it needs. */
+  flex: none;
+  white-space: nowrap;
 }
+.routine-pill.bad { background: var(--err-soft); color: var(--err); }
 .routine-pill.on { background: var(--ok-soft); color: var(--ok); }
 .routine-content { flex: 1; }
 .routine-page .tabs { padding-inline: 0; }

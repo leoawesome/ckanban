@@ -1,5 +1,5 @@
 // Words and routes for the helper screens (no browser APIs here, so tests can load it).
-import type { AlertCard, AlertHow, ByTeammate, SignInInfo } from "../../lib/api/types/helper";
+import type { AlertCard, AlertHow, AutomationInfo, ByTeammate, SignInInfo } from "../../lib/api/types/helper";
 import { aboutPct } from "../../lib/plan";
 import { machine } from "../../lib/host";
 
@@ -64,6 +64,10 @@ export interface Message {
   by?: ByTeammate;
   /** A sign-in alert: the task waits for the user to sign in to this site in this board browser (items holds the task). */
   signIn?: SignInInfo | null;
+  /** The automation it is about. */
+  automation?: AutomationInfo | null;
+  /** An alert about no ticket that is over by itself (signed in again, the automation makes tickets again). */
+  endedAt?: string;
   /** Stop reminders ("got-it") or Not urgent was tapped on this alert. */
   tapped?: { how: "got-it" | "not-urgent"; at: string } | null;
   held?: boolean;
@@ -99,7 +103,8 @@ export function itemStateLabel(st: ItemState | undefined, time: (iso: string) =>
 }
 
 /** The alert's buttons show while some ticket of the alert is still open (or the page doesn't know: no states, no tickets). */
-export function anyItemOpen(m: Pick<Message, "items" | "itemState">): boolean {
+export function anyItemOpen(m: Pick<Message, "items" | "itemState" | "endedAt">): boolean {
+  if (m.endedAt) return false;
   if (!m.itemState || !m.items.length) return true;
   return m.items.some((i) => (m.itemState![itemStateKey(i)]?.state ?? "open") === "open");
 }
@@ -117,6 +122,10 @@ export function openedLine(m: Pick<Message, "items" | "itemState">, time: (iso: 
   const what = new Set(m.items.map((i) => `${i.board}/${i.ticketId}`)).size === 1 ? "the ticket" : "the tickets";
   return `You opened ${what}${at ? ` at ${time(at)}` : ""}. No more reminders.`;
 }
+
+/** An alert about no ticket that ended by itself: "No longer waiting since 11:52." */
+export const endedLine = (m: Pick<Message, "endedAt">, time: (iso: string) => string = clock): string | null =>
+  m.endedAt ? `No longer waiting since ${time(m.endedAt)}.` : null;
 
 /**
  * A reminder's text once the user opened the ticket, read as history: "Reminder 1 of 2, not opened yet." becomes
@@ -312,8 +321,8 @@ export function waitedFor(sinceIso: string, now = Date.now()): string {
 }
 
 /** A waiting card's line under the text: "fattinterior · waiting 46 min · reminded 2 times" (parts, so the wait can be red). */
-export function alertMeta(c: Pick<AlertCard, "boardName" | "tickets" | "reminders" | "practice">): { where: string | null; reminded: string | null } {
-  const where = c.practice ? null : c.boardName ?? (c.tickets > 1 ? `${c.tickets} tickets` : null);
+export function alertMeta(c: Pick<AlertCard, "boardName" | "tickets" | "reminders" | "practice" | "automation">): { where: string | null; reminded: string | null } {
+  const where = c.practice ? null : c.boardName ?? c.automation?.boardName ?? (c.tickets > 1 ? `${c.tickets} tickets` : null);
   const reminded = c.reminders > 0 ? `reminded ${c.reminders === 1 ? "once" : `${c.reminders} times`}` : null;
   return { where, reminded };
 }

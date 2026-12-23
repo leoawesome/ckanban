@@ -473,3 +473,69 @@ async fn a_message_to_send_is_alerted_once_whole_with_send_only_when_the_user_al
     assert_eq!((&sent[0].out["send"]["buttons"], &sent[0].out["send"]["version"]), (&json!(true), &json!(2)));
     assert_eq!(sent[1].out["send"]["buttons"], json!(false), "a text the alert can't show whole has no Send");
 }
+
+/// "Browser logged out" has no ticket: it carries its browser and site, and moves to Handled when the board sees that
+/// browser signed in to that site again (21 Dec 2026: it stayed 12 hours after the login was back).
+#[tokio::test]
+async fn a_logged_out_alert_ends_when_its_browser_is_signed_in_again() {
+    let rig = Rig::new("logged-out", true, None);
+    let boards = ["Product".to_string()];
+    assert!(rig.h.watch.browser_logged_out("b_1", "Work", "WhatsApp", Some("p"), &boards).await.is_none());
+    let card = rig.h.core.alerts().waiting[0].clone();
+    assert_eq!(card["signIn"], json!({ "browserId": "b_1", "browserName": "Work", "site": "WhatsApp" }));
+    assert_eq!((&card["tickets"], &card["ticketId"]), (&json!(0), &Value::Null));
+
+    rig.advance(MIN);
+    rig.h.core.browser_signed_in("b_2", "WhatsApp");
+    rig.h.core.browser_signed_in("b_1", "x.com");
+    assert_eq!(rig.h.core.alerts().open, 1, "another browser or site says nothing about this one");
+    rig.h.core.browser_signed_in("b_1", "WhatsApp");
+    let a = rig.h.core.alerts();
+    assert_eq!((a.open, &a.handled[0]["how"], &a.handled[0]["at"]), (0, &json!("stopped"), &json!("2026-11-29T03:37:00.000Z")));
+
+    // Logged out once more within the day: a new alert, not a reminder of the one that is over.
+    rig.advance(MIN);
+    rig.h.watch.browser_logged_out("b_1", "Work", "WhatsApp", Some("p"), &boards).await;
+    let a = rig.h.core.alerts();
+    assert_eq!((a.open, a.handled.len(), &a.waiting[0]["reminders"]), (1, 1, &json!(0)));
+}
+
+/// A sign-in alert about a ticket is not ended by the browser check: its pause does that.
+#[tokio::test]
+async fn a_signed_in_browser_leaves_a_waiting_task_alone() {
+    let rig = Rig::new("logged-out-task", true, None);
+    assert!(rig.h.watch.sign_in_waiting("p", "t2", "b_1", "Work", "WhatsApp", &|| true).await.is_none());
+    rig.h.core.browser_signed_in("b_1", "WhatsApp");
+    assert_eq!(rig.h.core.alerts().open, 1);
+}
+
+/// Where the taps go, and that the "failed" switch silences only the ordinary notice.
+#[tokio::test]
+async fn automation_alerts_open_their_automation() {
+    let rig = Rig::new("automation", true, None);
+    rig.h.watch.automation_no_ticket("p", "l1", "Orders", "Choose a saved bot for this task").await;
+    rig.h.watch.automation_failing("p", "l1", "Orders", 3, "exit 1").await;
+    let (urgent, notice) = (rig.sends("urgent"), rig.sends("message"));
+    assert_eq!((urgent.len(), notice.len()), (1, 1));
+    for s in [&urgent[0], &notice[0]] {
+        assert_eq!(s.out["url"], json!("http://localhost:4000/#/p?automation=l1"));
+    }
+    assert_eq!(urgent[0].out["everyDevice"], json!(true));
+    assert!(notice[0].out.get("everyDevice").is_none());
+    let a = rig.h.core.alerts();
+    assert_eq!((a.open, &a.waiting[0]["automation"]["name"]), (1, &json!("Orders")));
+    rig.h.core.automation_over("p", "l2");
+    assert_eq!(rig.h.core.alerts().open, 1);
+    rig.h.core.automation_over("p", "l1");
+    assert_eq!(rig.h.core.alerts().open, 0);
+}
+
+/// The first line has room for only the start of a long reason: the message's text has all of it.
+#[tokio::test]
+async fn an_automation_alert_tells_the_whole_reason() {
+    let rig = Rig::new("automation-long", true, None);
+    let why = "Could not write the ticket file: Permission denied (os error 13), in the folder of the board Corner bakery";
+    rig.h.watch.automation_no_ticket("p", "l1", "WhatsApp desk watcher", why).await;
+    let text = rig.sends("urgent")[0].out["text"].as_str().unwrap().to_string();
+    assert!(text.contains(why), "{text}");
+}

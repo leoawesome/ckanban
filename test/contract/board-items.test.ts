@@ -365,7 +365,8 @@ describe("board lists across boards", () => {
     const ids = ans.tickets.map((x: any) => x.id);
     expect(ids).not.toContain(e.id);
     const need = ans.tickets.find((x: any) => x.id === r.id);
-    expect(need).toMatchObject({ profile: SLUG, profileName: "Items", title: "Recap review", group: "needs", line: "Ready for review", attention: { kind: "review" } });
+    // The line is what the Inbox says about it, not the label: this run named nothing to try.
+    expect(need).toMatchObject({ profile: SLUG, profileName: "Items", title: "Recap review", group: "needs", line: "No way to try this given. Check the work before you rely on it.", attention: { kind: "review", label: "Ready for review" } });
     const fin = ans.tickets.find((x: any) => x.id === f.id);
     expect(fin).toMatchObject({ group: "finished", status: "done" });
     expect(fin.at > before).toBe(true);

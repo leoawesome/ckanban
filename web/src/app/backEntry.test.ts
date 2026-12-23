@@ -1,7 +1,7 @@
 // The phone's Back gesture closes the layer on top (web/src/app/backEntry.ts): each layer adds a history entry; Back pops
 // only the top one, and closing a layer another way goes back over its entry so none is left behind.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { afterBackSteps, afterPendingBack, keptLayers, layersOf, openBackEntry, resetBackEntries } from "./backEntry";
+import { afterBackSteps, afterPendingBack, keptLayers, layersOf, leaveOldLayers, openBackEntry, resetBackEntries } from "./backEntry";
 
 /** A browser history: entries with state, go() fires popstate later, like a real browser. */
 function fakeHistory() {
@@ -253,4 +253,22 @@ test("a source opened before the Menu popstate sees the jobs entry as soon as it
   env.pops.push(() => depths.push(keptLayers(env.h.state).length));
   await tick();
   expect(depths).toEqual([1, 1]);
+});
+
+test("after a reload the old layers' entries are stepped over, and the next layers work at once", async () => {
+  env.h.pushState({ ckLayers: ["l1"] });
+  env.h.pushState({ ckLayers: ["l1", "l2"] });
+  expect(leaveOldLayers()).toBe(true);
+  // React's StrictMode runs the effect twice.
+  expect(leaveOldLayers()).toBe(false);
+  await tick();
+  expect(env.h.index).toBe(0);
+  const closed: string[] = [];
+  openBackEntry(() => closed.push("page"));
+  openBackEntry(() => closed.push("item"));
+  expect(layersOf(env.h.state)).toHaveLength(2);
+  env.h.back();
+  await tick();
+  expect(closed).toEqual(["item"]);
+  expect(leaveOldLayers()).toBe(false);
 });

@@ -10,6 +10,13 @@
     "seen": { "type": "array", "items": { "type": "string" }, "description": "Every item id it has found, kept for good." },
     "primed": { "type": "boolean", "description": "False until the first check after it was switched on (that check only notes what is already there)." },
     "failures": { "type": "integer", "minimum": 0, "description": "Failed checks in a row." },
+    "checkFails": {
+      "type": ["object", "null"],
+      "additionalProperties": true,
+      "description": "The check itself failing in a row (not a service's slow down): how often, since when, and whether the user was told. Null or missing: it works.",
+      "properties": { "count": { "type": "integer" }, "since": { "type": "string", "format": "date-time" }, "told": { "type": "boolean" } }
+    },
+    "ticketAlertAt": { "type": ["string", "null"], "format": "date-time", "description": "When the user was alerted that a ticket could not be made. Null or missing: no such alert since a ticket was made or the automation was saved." },
     "backoffUntil": { "type": ["string", "null"], "format": "date-time" },
     "lastFound": { "type": "integer", "minimum": 0, "description": "How many items the last check found." },
     "lastItems": { "type": "array", "items": { "$ref": "#/$defs/seenItem" } },

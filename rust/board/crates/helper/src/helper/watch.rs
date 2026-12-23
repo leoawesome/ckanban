@@ -643,8 +643,10 @@ impl Watcher {
         Ok(Value::Object(v))
     }
 
-    /// A board browser was logged out: an urgent message on every channel (`browserLoggedOut`).
-    pub async fn browser_logged_out(&self, name: &str, site: &str, slug: Option<&str>, boards: &[String]) -> Option<String> {
+    /// A board browser was logged out: an urgent message on every channel (`browserLoggedOut`). It carries the browser
+    /// and site as a sign-in alert does (`signIn`), so it ends when the board sees them signed in again
+    /// (`HelperCore::browser_signed_in`).
+    pub async fn browser_logged_out(&self, id: &str, name: &str, site: &str, slug: Option<&str>, boards: &[String]) -> Option<String> {
         let body = format!("{name} is logged out of {site}. Open Browsers to sign in again.");
         let used = if boards.is_empty() { String::new() } else { format!("\n\nUsed by: {}.", boards.join(", ")) };
         let text = format!("{body}{used}\n\nOn a phone, the Browsers window shows the login page so you can sign in from there.");
@@ -652,7 +654,8 @@ impl Watcher {
             Some(s) => self.core.link(s, None),
             None => format!("{}/#/", self.core.board.base_url()),
         });
-        let m = NewMessage::new("urgent", body.clone(), text.clone());
+        let mut m = NewMessage::new("urgent", body.clone(), text.clone());
+        m.sign_in = Some(json!({ "browserId": id, "browserName": name, "site": site }));
         let out = OutBody::new("urgent", "Browser logged out", &body, &text, Some(url)).with("urgent", true).with("everyDevice", true).with("tag", format!("browser-{name}"));
         let (_, results) = self.core.send(m, out, None).await;
         first_error(&results)
@@ -710,6 +713,44 @@ impl Watcher {
         first_error(&results)
     }
 
+    /// `#/<board>?automation=<id>`: opens the automation, and what a message keeps about it.
+    fn automation(&self, slug: &str, id: &str, name: &str) -> (String, Value) {
+        let url = format!("{}?automation={}", self.core.link(slug, None), crate::tickets::files::encode_uri_component(id));
+        (url, json!({ "board": slug, "boardName": self.core.board.board_name(slug), "loopId": id, "name": name }))
+    }
+
+    /// An automation found something, but its ticket could not be made: urgent, like `browser_logged_out`. It ends
+    /// when a ticket is made again or the automation is saved (`HelperCore::automation_over`). `why` is masked.
+    pub async fn automation_no_ticket(&self, slug: &str, id: &str, name: &str, why: &str) -> Option<String> {
+        let (url, about) = self.automation(slug, id, name);
+        let full = format!("Automation \"{name}\" found something, but its ticket could not be made: {why}");
+        let body = super::text::cut1(&full);
+        // The one line may cut the reason: the text then has all of it.
+        let reason = if body == full { String::new() } else { format!("\n\nReason: {why}") };
+        let text = format!("{body}{reason}\n\nBoard: {}. The automation keeps trying, but what it found may be gone by the next check.", about_board(&about));
+        let mut m = NewMessage::new("urgent", body.clone(), text.clone());
+        m.automation = Some(about);
+        let out = OutBody::new("urgent", "Automation couldn't make its ticket", &body, &text, Some(url)).with("urgent", true).with("everyDevice", true).with("tag", format!("automation-{slug}-{id}"));
+        let (_, results) = self.core.send(m, out, None).await;
+        first_error(&results)
+    }
+
+    /// An automation's check keeps failing: an ordinary message, sent as `job_failed` is. `error` is masked.
+    pub async fn automation_failing(&self, slug: &str, id: &str, name: &str, count: u64, error: &str) -> Option<String> {
+        if !kind_on(&self.core.settings(), "failed") {
+            return None;
+        }
+        let (url, about) = self.automation(slug, id, name);
+        let title = format!("Automation \"{name}\" keeps failing");
+        let body = format!("Its last {count} checks failed. The last error: {error}");
+        let text = format!("{title} ({})\n\n{body}", about_board(&about));
+        let mut m = NewMessage::new("message", super::text::cut1(&format!("{title}: {body}")), text.clone());
+        m.automation = Some(about);
+        let out = OutBody::new("message", &title, &body, &text, Some(url));
+        let (_, results) = self.core.send(m, out, None).await;
+        first_error(&results)
+    }
+
     /// A one-time job failed after the ticket that scheduled it was deleted: there is no ticket to note it on, so the
     /// user hears it the way a failed run is told (every channel that is on, when "failed" alerts are on). A click
     /// opens the board. None: sent (or "failed" alerts are off); Some: the first channel error.
@@ -724,6 +765,10 @@ impl Watcher {
         let (_, results) = self.core.send(m, out, None).await;
         first_error(&results)
     }
+}
+
+fn about_board(about: &Value) -> &str {
+    about["boardName"].as_str().unwrap_or("")
 }
 
 /// Where an urgent alert went, in words: "1 phone and the Mac banner".

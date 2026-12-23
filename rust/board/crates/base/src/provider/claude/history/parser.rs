@@ -247,6 +247,9 @@ impl SessionParser {
         }
         if let Some((id, title, _)) = &from {
             e.insert("peer".into(), json!({"dir": "in", "ticketId": id, "title": title}));
+            if u.form_open {
+                e.insert("keepsForm".into(), Value::Bool(true));
+            }
         }
         if let Some((name, _)) = &auto {
             e.insert("peer".into(), json!({"dir": "in", "ticketId": null, "automation": name}));
@@ -666,9 +669,10 @@ fn answers(e: &Value) -> bool {
 }
 
 /// Whether a message closes the questions form above it (the page's `formStates` in `questionForms.ts` decides the
-/// same): one sent while the run still worked (`steer`) only when it is the form's answers ("My answers:").
+/// same): one sent while the run still worked (`steer`) only when it is the form's answers ("My answers:"), and another
+/// ticket's message not when the board marked it so (`keepsForm`, `markers::FORM_OPEN_NOTE`).
 pub fn closes_form(e: &Value) -> bool {
-    answers(e) && (!truthy(e.get("steer")) || str_at(e, "text").is_some_and(|t| t.trim_start().starts_with("My answers:\n")))
+    answers(e) && !truthy(e.get("keepsForm")) && (!truthy(e.get("steer")) || str_at(e, "text").is_some_and(|t| t.trim_start().starts_with("My answers:\n")))
 }
 
 pub fn pending_since(entries: &[Value]) -> Obj {
@@ -793,6 +797,38 @@ mod tests {
         let p = parse(&after);
         assert_eq!(p.pending["openQuestions"], json!(0));
         assert_eq!(p.entries.iter().find(|e| e["uuid"] == json!("u1")).unwrap().get("steer"), None);
+    }
+
+    // Round 5 B: any message closed the form above it, also one another ticket's AI wrote, so the user's question went
+    // away unanswered.
+    #[test]
+    fn another_tickets_message_with_the_open_form_note_leaves_the_form_open() {
+        let user = |uuid: &str, text: &str| json!({ "type": "user", "uuid": uuid, "timestamp": "2026-12-24T10:00:00Z", "message": { "role": "user", "content": text } });
+        let form = json!({ "type": "assistant", "uuid": "a1", "timestamp": "2026-12-24T09:00:00Z", "message": { "role": "assistant", "content": [
+            { "type": "tool_use", "id": "p1", "name": "mcp__ckanban__propose_ticket", "input": { "title": "T", "description": "D" } },
+            { "type": "tool_use", "id": "q1", "name": "mcp__ckanban__ask_questions", "input": { "questions": [{ "question": "Which one?", "options": [{ "label": "A" }, { "label": "B" }] }] } },
+        ] } });
+        let parse = |more: &[Value]| {
+            let lines: Vec<String> = [user("u0", "Plan it"), form.clone()].iter().chain(more).map(Value::to_string).collect();
+            parse_session(&format!("{}\n", lines.join("\n")))
+        };
+        let open = |more: &[Value]| parse(more).pending["openQuestions"].clone();
+        let rules = "<ckanban-context note=\"\">\nrules\n</ckanban-context>";
+        let note = "<ckanban-context note=\"Questions form still open\">\nIt is open.\n</ckanban-context>";
+        let from = |uuid: &str, more: &str| user(uuid, &format!("Message from ticket t_20261224_abcd (\"Other\"): News.\n\n{rules}{more}"));
+        assert_eq!(open(&[]), json!(1));
+        let p = parse(&[from("m1", &format!("\n\n{note}")), from("m2", &format!("\n\n{note}"))]);
+        assert_eq!(p.pending["openQuestions"], json!(1));
+        assert_eq!(p.entries.iter().find(|e| e["uuid"] == "m1").unwrap()["text"], "News.");
+        // The proposal cards keep their rule: any message answers them.
+        assert_eq!(p.pending["pendingProposal"], Value::Null);
+        // Without the note (written before this rule, or by its own main ticket): closed, so an old chat reads as it did.
+        assert_eq!(open(&[from("m1", "")]), json!(0));
+        // An automation's item never closed it; the user's own words do, whatever they quote, and so do the answers.
+        assert_eq!(open(&[user("i1", &format!("Message from automation (\"Mail\"): New.\n\n{rules}"))]), json!(1));
+        assert_eq!(open(&[from("m1", &format!("\n\n{note}")), user("u1", "Never mind, take A")]), json!(0));
+        assert_eq!(open(&[user("u1", &format!("Take A\n\n{note}"))]), json!(0));
+        assert_eq!(open(&[user("u1", "My answers:\n- Which one? → A")]), json!(0));
     }
 
     #[test]

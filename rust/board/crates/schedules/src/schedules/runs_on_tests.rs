@@ -16,15 +16,20 @@ use crate::runloop::RunLoop;
 use crate::runloop::board::{RunLoopDeps, RunLoopOptions};
 use crate::team::Team;
 
-struct Board {
-    d: tempfile::TempDir,
+pub(super) struct Board {
+    pub(super) d: tempfile::TempDir,
     core: Arc<Core>,
     runs: Arc<RunLoop>,
-    s: Arc<Schedules>,
+    pub(super) s: Arc<Schedules>,
     team: Arc<Team>,
 }
 
 fn board() -> Board {
+    board_with("no", |t| t.to_string())
+}
+
+/// `ask_error`: how every side call fails; `mask`: hides the saved keys.
+pub(super) fn board_with(ask_error: &'static str, mask: fn(&str) -> String) -> Board {
     let d = tempfile::tempdir().unwrap();
     let project = d.path().join("project");
     std::fs::create_dir_all(d.path().join("profiles/b/tickets")).unwrap();
@@ -56,8 +61,8 @@ fn board() -> Board {
         families,
         runs: runs.clone(),
         satellite: Arc::new(StandIn),
-        side: Arc::new(|_| Box::pin(async { crate::runs::side_call::SideCallResult::Err { error: "no".into(), cost_usd: None } })),
-        passes: super::passbook::PassBook::new(d.path(), Arc::new(|t: &str| t.to_string())),
+        side: Arc::new(move |_| Box::pin(async move { crate::runs::side_call::SideCallResult::Err { error: ask_error.into(), cost_usd: None } })),
+        passes: super::passbook::PassBook::new(d.path(), Arc::new(mask)),
         port: 0,
     });
     let team = Arc::new(Team::new(d.path()));

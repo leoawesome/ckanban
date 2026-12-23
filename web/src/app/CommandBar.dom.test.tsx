@@ -295,3 +295,31 @@ test("a hidden task's row says where its main ticket's card sits, the ticket it 
     "Main m1via Peridot step": "Tracking", "Main m2via Peridot step": "Done",
   });
 });
+
+test("a found chat's text starts near the word on a phone, and as sent on a computer", async () => {
+  const original = globalThis.fetch;
+  const snippet = "…so the printer can start on Monday, and the order for the round stamp goes out with the wheat logo on both sides of the bag…";
+  globalThis.fetch = (async (url: string) => Response.json(new URL(url, location.href).searchParams.get("scope") ? []
+    : { hits: [{ board: "east", ticketId: "t_1", title: "Bags", snippet, uuid: "a", who: "you" }], total: 1, indexing: false })) as unknown as typeof fetch;
+  const noop = () => {};
+  const wide = window.innerWidth;
+  try {
+    for (const [width, starts] of [[390, "…for the round stamp goes out"], [1280, "…so the printer can start"]] as const) {
+      window.happyDOM.setInnerWidth(width);
+      const host = document.body.appendChild(document.createElement("div"));
+      const root = createRoot(host);
+      root.render(createElement(CommandBar, { profiles: [], current: "east", tickets: [], needYou: new Map(), actions: [], onOpenTicket: noop, onOpenChat: noop, onSwitchBoard: noop, onClose: noop }));
+      const input = await wait(() => host.querySelector("input"));
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "stamp");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      const text = await wait(() => host.querySelector(".cmdbar-chat-text"));
+      expect(text.textContent).toStartWith(`You ${starts}`);
+      expect(text.querySelector("mark")?.textContent).toBe("stamp");
+      root.unmount();
+      host.remove();
+    }
+  } finally {
+    window.happyDOM.setInnerWidth(wide);
+    globalThis.fetch = original;
+  }
+});

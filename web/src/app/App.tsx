@@ -3,7 +3,7 @@ import { BotEditor } from "../features/team/BotProfile";
 import { BotNavigation, type Draft as BotDraft } from "../features/team/botHome";
 import { BotNames, botNames } from "../hooks/botNames";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { afterBackSteps, backLayersOpen, keptLayers, pageAgainState, useBackEntry } from "./backEntry";
+import { afterBackSteps, backLayersOpen, keptLayers, layersOf, leaveOldLayers, pageAgainState, useBackEntry } from "./backEntry";
 import { GUARD_MS, GUARD_NOTE, startExitGuard } from "./exitGuard";
 import { anyLayerOpen } from "../lib/layers";
 import { orderBoards } from "../lib/boardOrder";
@@ -12,7 +12,8 @@ import { markOpened } from "../features/board/cardState";
 import { setLearnedVersions } from "../lib/models";
 import { api, onReconnect, subscribe, waitsForSlot, type Health, type InboxItem, type McpState, type Profile, type Status, type Ticket } from "../lib/api";
 import { BugReportDialog } from "../features/settings/BugReportDialog";
-import { OPEN_AUTOMATIONS_EVENT } from "../features/schedules/AutomationCard";
+import { OPEN_AUTOMATIONS_EVENT, openAutomations } from "../features/schedules/AutomationCard";
+import { automationInHash } from "../features/schedules/automations";
 import { ConnectionsDialog } from "../features/connections/ConnectionsDialog";
 import { HeaderMenu, type MenuItem } from "./HeaderMenu";
 import { ThemePicker } from "./ThemePicker";
@@ -139,13 +140,14 @@ const TeamPage = lazy(() => import("../features/team/Team").then((m) => ({ defau
 const MemoryPage = lazy(() => import("../features/team/MemoryPage").then((m) => ({ default: m.MemoryPage }), () => ({
   default: () => <div className="empty">Couldn't load Memory. Reload the page.</div>,
 })));
-/** The two pages with a Back step of their own on computers too: Back returns to where they were opened from. */
 const isPage = (tab: PhoneTab): tab is "team" | "memory" => tab === "team" || tab === "memory";
-/** Where Team or Memory was opened from. */
+type Routine = "schedules" | "automations";
+const isRoutine = (page: PhoneTab | Routine): page is Routine => page === "schedules" || page === "automations";
+/** Where a page was opened from. */
 interface PageFrom {
   tab: PhoneTab;
   routine: "schedules" | "automations" | null;
-  /** What that page showed, when it was Team or Memory itself. */
+  /** What Team showed, when it was that page. */
   team: TeamRequest;
   /** The address of the ticket or alert the page was opened from, one history entry below. */
   over: string | null;
@@ -351,16 +353,14 @@ export function App() {
     return () => window.removeEventListener("beforeunload", warn);
   }, [settingsDirty]);
   const [routine, changeRoutine] = useState<"schedules" | "automations" | null>(null);
-  const setRoutine = useCallback((page: typeof routine) => {
-    if (!page) changeRoutine(null);
-    else leavePage.current(() => offTicket.current(() => {
-      // Alerts or a message page covers these pages: leave it as ‹ Board does.
-      if (messagesRoute(location.hash) && backToBoard(history, hashFor(slugRef.current)) === "replace") hashMoved();
-      cameFrom.current = null;
-      setPhoneTab("board");
-      changeRoutine(page);
-    }));
+  /** Opens the page (null: leaves it), and `link` picks an item on it: once the page is there, so on a phone Back closes
+   *  the item first. */
+  const setRoutine = useCallback((page: typeof routine, link?: () => void) => {
+    if (page) openRoutine.current(page, link);
+    else changeRoutine(null);
   }, []);
+  const openRoutine = useRef((_page: Routine, _link?: () => void) => {});
+  const [routineItem, setRoutineItem] = useState<(() => void) | null>(null);
   const schedulesOpen = routine === "schedules";
   const automationsOpen = routine === "automations";
   const routineBackLabel = schedulesOpen ? "Back to Schedules" : automationsOpen ? "Back to Automations" : undefined;
@@ -368,8 +368,7 @@ export function App() {
   // One-time scheduled jobs (Schedules → Upcoming, the chip on the ticket that scheduled them); jobFilter: one ticket's only.
   const [jobFilter, setJobFilter] = useState<string | null>(null);
   const openSchedules = useCallback((ticketId: string | null = null) => {
-    setJobFilter(ticketId);
-    setRoutine("schedules");
+    setRoutine("schedules", () => setJobFilter(ticketId));
   }, []);
   const [snippetsOpen, setSnippetsOpen] = useState(false);
   const [sentOpen, setSentOpen] = useState(false);
@@ -386,8 +385,8 @@ export function App() {
   const [automationPick, setAutomationPick] = useState<string | null>(null);
   useEffect(() => {
     const on = (e: Event) => {
-      setAutomationPick((e as CustomEvent<{ loopId?: string }>).detail?.loopId ?? null);
-      setRoutine("automations");
+      const id = (e as CustomEvent<{ loopId?: string }>).detail?.loopId ?? null;
+      setRoutine("automations", () => setAutomationPick(id));
     };
     window.addEventListener(OPEN_AUTOMATIONS_EVENT, on);
     return () => window.removeEventListener(OPEN_AUTOMATIONS_EVENT, on);
@@ -411,25 +410,35 @@ export function App() {
   // Phone Back (the gesture, browser Back, Ask's ‹) from any tab but Board goes to the Board tab, so the board is always
   // the last screen before leaving the app (exitGuard.ts takes over there). One entry for every other tab: switching
   // between them keeps it, the tab bar's Board goes back over it. `keep`: a ticket opened from the tab carries it.
-  // Team and Memory have one on computers too, and go back to where they were opened from (openPage below).
-  useBackEntry(isPage(phoneTab) || (phone && phoneTab !== "board"), () => leavePage.current(() => {
+  // Computers have the same one. A page opened by openPage below goes back to where it was opened from.
+  const paged = phoneTab !== "board" || !!routine;
+  const pagedRef = useRef(paged);
+  pagedRef.current = paged;
+  /** The board in the address under the open page, when another one was picked on it ("*": any, after a reload). */
+  const boardUnder = useRef<string | null>(null);
+  useBackEntry(paged, () => leavePage.current(() => {
+    // The phone's chat covers the Schedules page: back to that.
+    if (routine && phoneTab === "ask") return setPhoneTab("board");
     const from = cameFrom.current;
     // Another address replaced the page's own (a link to an alert): that is no Back, so only leave the page.
     if (!from || location.hash !== hashFor(slugRef.current)) {
       cameFrom.current = null;
+      changeRoutine(null);
       return setPhoneTab("board");
     }
     returnTo.current(from);
     // The ticket or alert it was opened from is one entry further down.
     if (from.over) afterBackSteps(() => history.back());
   }), { keep: true });
+  // After the page's own Back step above, so the item's comes on top of it.
+  useEffect(() => { if (routineItem) { setRoutineItem(null); routineItem(); } }, [routineItem]);
+  // A reload keeps the address but not the page: step back over what the page had added, or Back does nothing later.
+  useEffect(() => { if (!parseHash().ticket && !messagesRoute(location.hash) && leaveOldLayers()) boardUnder.current = "*"; }, []);
   const [teamRequest, setTeamRequest] = useState<(TeamRequest & { n: number }) | null>(null);
   const cameFrom = useRef<PageFrom | null>(null);
   /** What Team shows now (it reports it). */
   const teamPlace = useRef<TeamRequest>({ action: "show", view: "teammates" });
   const onTeamPlace = useCallback((p: TeamRequest) => { teamPlace.current = p; }, []);
-  const phoneTabRef = useRef(phoneTab);
-  phoneTabRef.current = phoneTab;
   const returnTo = useRef((from: PageFrom) => {
     cameFrom.current = from.prev;
     if (from.tab === "team") setTeamRequest({ ...from.team, n: Date.now() });
@@ -456,6 +465,18 @@ export function App() {
       if (!/^#\/[^?]*\?(.*&)?browsers(&|=|$)/.test(location.hash)) return;
       history.replaceState(history.state, "", location.hash.replace(/\?.*$/, ""));
       setBrowsersOpen(true);
+    };
+    take();
+    window.addEventListener("hashchange", take);
+    return () => window.removeEventListener("hashchange", take);
+  }, []);
+  // The same for an alert about an automation (#/<board>?automation=<id>).
+  useEffect(() => {
+    const take = () => {
+      const id = automationInHash(location.hash);
+      if (!id) return;
+      history.replaceState(history.state, "", location.hash.replace(/\?.*$/, ""));
+      openAutomations(id);
     };
     take();
     window.addEventListener("hashchange", take);
@@ -530,7 +551,14 @@ export function App() {
       pushedFrom = setupVisit.current && entry.navigationType === "push" ? entry.from.url : undefined;
     };
     const onHash = (e: HashChangeEvent) => {
-      const next = parseHash().slug;
+      let next = parseHash().slug;
+      // Back from a page on which another board was picked: the address under it still names the old one.
+      const under = boardUnder.current;
+      if (!layersOf(history.state).length) boardUnder.current = null;
+      if (under && next && next !== slugRef.current && (under === next || under === "*") && !parseHash().ticket) {
+        history.replaceState(history.state, "", hashFor(slugRef.current));
+        next = slugRef.current;
+      }
       if (next && next !== slugRef.current && ((pageDirty.current &&
           !window.confirm("Discard unsaved changes and switch boards?")) || !leaveSetup())) {
         const undoPush = setupVisit.current && pushedFrom && pushedFrom === e.oldURL;
@@ -543,9 +571,9 @@ export function App() {
       try {
         prev = new URL(e.oldURL).hash;
       } catch {}
-      // Back on the ticket or alert Team or Memory was opened from: the page under it is the one from before, too.
+      // Back on the ticket or alert a page was opened from: the page under it is the one from before, too.
       const from = cameFrom.current;
-      if (from?.over === location.hash && isPage(phoneTabRef.current)) {
+      if (from?.over === location.hash && pagedRef.current) {
         if (pageDirty.current && !window.confirm("Discard unsaved changes?")) return history.forward();
         returnTo.current(from);
       }
@@ -591,7 +619,12 @@ export function App() {
 
   // Keep the URL in step with the board shown (replace, so switching boards doesn't pile up history).
   useEffect(() => {
-    if (slug && !location.hash.startsWith("#/~") && parseHash().slug !== slug) history.replaceState(null, "", hashFor(slug, openId));
+    if (slug && !location.hash.startsWith("#/~") && parseHash().slug !== slug) {
+      // A page stays open (Schedules) or steps back by itself: its Back step is kept, and the address under it is put right then.
+      const layers = history.state?.ckDepth === undefined ? layersOf(history.state) : [];
+      if (layers.length) boardUnder.current ??= parseHash().slug;
+      history.replaceState(layers.length ? { ckLayers: layers } : null, "", hashFor(slug, openId));
+    }
   }, [slug]);
 
   const openTicket = useCallback((id: string, board = slug, source: boolean | "inbox" | "message" = false, returns = false) => {
@@ -601,10 +634,10 @@ export function App() {
     const origin = typeof source === "string" ? source : phoneRef.current ? history.state?.ckTicketFrom : undefined;
     // returns: closing it goes back to the page it was opened from, also when it is another board's.
     const ckDepth = origin || returns ? (history.state?.ckDepth ?? 0) + 1 : openDepth(history.state, parseHash().slug, board);
-    // The page under the ticket (Team, Memory; on a phone Ask and Inbox too) stays open while a dialog over the ticket comes and goes.
+    // The page under the ticket stays open while a dialog over the ticket comes and goes.
     const kept = keptLayers(history.state);
     const state = { ckDepth, ckBoard: board, ...(origin ? { ckTicketFrom: origin } : messagesRoute(location.hash) ? { ckTicketFrom: "message" } : {}), ...(kept.length ? { ckLayers: kept } : {}) };
-    if (source || origin || isPage(phoneTabRef.current)) {
+    if (source || origin || pagedRef.current) {
       // Setting location.hash fires popstate before replaceState can preserve the page underneath.
       const previous = location.href;
       history.pushState(state, "", target);
@@ -658,12 +691,12 @@ export function App() {
     }
   }, [slug]);
 
-  // Leaving Team or Memory with a ticket open over it (its dock buttons stay in reach on a computer): close the ticket
+  // Leaving a page with a ticket open over it (the dock buttons stay in reach on a computer): close the ticket
   // first, so its history entry and the page's go in order.
   const afterTicket = useRef<(() => void) | null>(null);
   const offTicket = useRef((fn: () => void) => fn());
   offTicket.current = (fn) => {
-    if (!isPage(phoneTab)) return fn();
+    if (!paged) return fn();
     withoutTicket(fn);
   };
   /** Closes the open ticket, then runs fn (at once when none is open). */
@@ -1169,7 +1202,7 @@ export function App() {
     inboxDone, inboxSnooze, inboxSnoozeAll, inboxTrack, openFrom: openInboxTicket,
   } = useInboxActions({
     loadInbox, loadTickets, move, setError, setInbox, setSlug, setSnoozed, setTickets, slug, slugRef, track,
-    openTicket: (id, board) => openTicket(id, board, phone && (msgRoute ? "message" : "inbox")),
+    openTicket: (id, board) => openTicket(id, board, phone && (msgRoute ? "message" : "inbox"), !phone && !msgRoute && paged),
   });
 
   const openFrom = (board: string, id: string) => {
@@ -1196,7 +1229,7 @@ export function App() {
   };
   // A navigation tab. Alerts or a message page covering the tabs is left the way ‹ Board does. The phone's Team page
   // opens on the meetings while one is live, and on its cards when it is tapped again.
-  const showPhoneTab = (t: PhoneTab) => leavePage.current(() => offTicket.current(() => {
+  const showPhoneTab = (t: PhoneTab) => !phone && (t === "inbox" || t === "settings" || t === "connections") ? openPage(t, () => {}) : leavePage.current(() => offTicket.current(() => {
     const again = t === phoneTab && !msgRoute && !routine;
     cameFrom.current = null;
     setRoutine(null);
@@ -1206,15 +1239,16 @@ export function App() {
     setPhoneTab(t);
   }));
   /**
-   * Opens Team or Memory from a button, key or link and notes where from, so Back returns there. `show` tells the page
+   * Opens a page from a button, key or link and notes where from, so Back returns there. `show` tells the page
    * what to show. From a ticket or an alert the page gets an entry of its own above that one.
    */
-  const openPage = (tab: "team" | "memory", show: () => void) => {
-    const here = phoneTab === tab && !routine;
+  const openPage = (page: Exclude<PhoneTab, "board" | "ask"> | Routine, show: () => void) => {
+    // Schedules and Automations are two tabs of one page: going from one to the other is no step.
+    const here = isRoutine(page) ? !!routine : phoneTab === page && !routine;
     const over = msgRoute || openId ? location.hash : null;
     const go = () => {
       if (!here || over) {
-        cameFrom.current = { tab: phoneTab, routine, team: teamPlace.current, over, prev: isPage(phoneTab) && !routine ? cameFrom.current : null };
+        cameFrom.current = { tab: phoneTab, routine, team: teamPlace.current, over, prev: paged ? cameFrom.current : null };
       }
       if (over) {
         // Only the page's own layer goes along (always the lowest): a teammate open under the ticket closes with it.
@@ -1222,16 +1256,17 @@ export function App() {
         history.pushState(pageAgainState(history.state), "", hashFor(slug));
         hashMoved(previous);
       }
-      changeRoutine(null);
+      changeRoutine(isRoutine(page) ? page : null);
       setPhonePanel(null);
-      if (!phone && panels.state.open) panels.close();
+      if (!phone && !isRoutine(page) && panels.state.open) panels.close();
       show();
-      setPhoneTab(tab);
+      setPhoneTab(isRoutine(page) ? "board" : page);
     };
     // The page itself asks about its own unsaved edits when it is only told to show something else.
-    if (here) over ? afterBackSteps(go) : go();
+    if (here && !isRoutine(page)) over ? afterBackSteps(go) : go();
     else leavePage.current(() => (over ? afterBackSteps(go) : go()));
   };
+  openRoutine.current = (page, link) => openPage(page, () => { if (link) setRoutineItem(() => link); });
   const openTeam = (r: TeamRequest = { action: "show", view: "teammates" }) => {
     // Already on Team: the teammate opens over its cards, so Back shows them again.
     const cards = phoneTab === "team" && !routine && !msgRoute && !openId;
@@ -1263,9 +1298,9 @@ export function App() {
     }
   });
   const openMemory = () => openPage("memory", () => {});
-  // Alerts opened over Team or Memory keep the page underneath, so Back returns to it.
+  // Alerts opened over a page keep it underneath, so Back returns to it.
   const openAlerts = () => {
-    if (!isPage(phoneTab) || openId || msgRoute) { location.hash = MESSAGES_HASH; return; }
+    if (!paged || openId || msgRoute) { location.hash = MESSAGES_HASH; return; }
     // The page is built again on the way back: it shows what it shows now, not what it was last asked for.
     setTeamRequest({ ...teamPlace.current, n: Date.now() });
     const previous = location.href;
@@ -1363,7 +1398,7 @@ export function App() {
     <BotNames.Provider value={names}>
     <SetupNavigation.Provider value={setupVisit}>
     <TicketLinkContext.Provider value={ticketLinks}>
-    <PageTakesBack.Provider value={isPage(phoneTab)}>
+    <PageTakesBack.Provider value={paged}>
     {/* A phone's Messages pages draw their own header (‹ Board · Messages), so the board's top bar steps aside. */}
     <div ref={appRef} className={`app${phone && msgRoute ? " msg-route" : ""}${phone && phoneTab === "ask" && !msgRoute ? " ask-route" : ""}`}
       style={{ "--right-cover": `${rightCover}px`, "--page-cover": `${panelOpen ? pageCover(rightCover, windowWidth) : 0}px` } as CSSProperties}>

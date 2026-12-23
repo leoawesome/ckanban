@@ -185,7 +185,8 @@ pub fn plan_step(
         });
         match ev {
             Some(ev) if seen.and_then(|s| s.get(&t.id)).and_then(Value::as_str) != Some(ev.sig.as_str()) => events.push(ev),
-            Some(_) if t.is("prUrl") && t.outcome_is("done") => awaiting_merge += 1,
+            // A finished task's link stays on it: only one still open waits for its merge.
+            Some(_) if t.is("prUrl") && t.outcome_is("done") && !is_complete(t) => awaiting_merge += 1,
             _ => {}
         }
     }
